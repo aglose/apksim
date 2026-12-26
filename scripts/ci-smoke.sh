@@ -950,6 +950,7 @@ shares() { docker logs "$NAME" 2>&1 | grep -cF "[apksim] shared: $1" || true; }
 shared="$(shares 'trip report words') $(shares 'from a thread') $(shares plain)"
 [[ "$shared" == "3 50 150" ]] || { echo "documents: 3, 50 and 150 shares, of which $shared reached the share menu" >&2; exit 1; }
 # A picture the app asks another app to view goes to the Mac (here, the log), named after its type and not the app's name for it.
+# One before it, whose provider throws when asked for the type, opens nothing and leaves the app running.
 documents 'text="View picture"' "a picture to view" 'tap-text View picture' 'wait 1000'
 docker logs "$NAME" 2>&1 | grep -qE '\[apksim\] viewed: image/png .*/photo\.command\.png$' \
   || { echo "documents: the picture the app asked to view was not opened" >&2; exit 1; }

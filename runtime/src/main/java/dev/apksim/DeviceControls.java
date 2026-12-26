@@ -506,7 +506,8 @@ final class DeviceControls {
 
   /**
    * A link the app opens outside itself: web and mail links go to the Mac's browser and mail app, as the iOS
-   * Simulator hands them to Safari. Other schemes stay ignored (they could launch arbitrary Mac apps).
+   * Simulator hands them to Safari, and the app's own pictures and PDFs to its viewer ({@link #view}). Other schemes stay
+   * ignored (they could launch arbitrary Mac apps).
    */
   static boolean openOnHost(Intent intent) {
     if (Intent.ACTION_CHOOSER.equals(intent.getAction())) {
@@ -607,10 +608,17 @@ final class DeviceControls {
    */
   private static boolean view(Intent intent, Uri uri) {
     String type = intent.getType();
-    if (type == null || type.endsWith("/*")) type = RuntimeEnvironment.getApplication().getContentResolver().getType(uri);
+    if (type == null || type.endsWith("/*")) {
+      try {
+        type = RuntimeEnvironment.getApplication().getContentResolver().getType(uri);
+      } catch (RuntimeException e) {  // the app's provider threw: a device's ContentResolver answers null
+        System.err.println("[apksim] no type for " + uri + ": " + e);
+        return false;
+      }
+    }
     String ext = type == null ? null : switch (type.toLowerCase(Locale.ROOT)) {
       case "image/png" -> ".png";
-      case "image/jpeg" -> ".jpg";
+      case "image/jpeg", "image/jpg" -> ".jpg";
       case "image/gif" -> ".gif";
       case "image/webp" -> ".webp";
       case "application/pdf" -> ".pdf";

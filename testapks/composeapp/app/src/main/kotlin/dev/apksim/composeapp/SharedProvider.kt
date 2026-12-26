@@ -45,6 +45,7 @@ class SharedProvider : ContentProvider() {
   override fun getType(uri: Uri) = when (uri.lastPathSegment) {
     "clip.mp4" -> "video/mp4"
     "photo.command" -> "image/png"
+    "no-type" -> throw UnsupportedOperationException("as the template's getType")
     else -> "text/plain"
   }
   override fun insert(uri: Uri, values: ContentValues?): Uri? = null
