@@ -44,12 +44,10 @@ final class WearOngoing {
   /** By name, a String or a {@link Timer}. */
   private final Map<String, Object> parts = new HashMap<>();
 
-  /** The ongoing activities among {@code shown}, newest first; those posted in one turn of the main thread have one time, and no order. */
+  /** The ongoing activities among {@code shown}, newest first. */
   static List<WearOngoing> of(List<StatusBarNotification> shown, ClassLoader loader) {
-    List<WearOngoing> found = new ArrayList<>();
-    for (StatusBarNotification sbn : shown) if (is(sbn.getNotification())) found.add(new WearOngoing(sbn, loader));
-    found.sort(Comparator.comparingLong((WearOngoing o) -> o.notification.getPostTime()).reversed());
-    return found;
+    return shown.stream().filter(s -> is(s.getNotification())).sorted(Comparator.comparingLong(ShadowSimNotificationManager::order).reversed())
+        .map(s -> new WearOngoing(s, loader)).toList();
   }
 
   /** The system takes one only from a notification that is ongoing. */
