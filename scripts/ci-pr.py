@@ -9,11 +9,11 @@ import sys
 LEGS = "app timing serve replay crawl sweep suites options tools".split()
 # Every subset keeps the whole device suite, app smoke, observer and the separate minified/Wear job.
 RULES = {
-    r"runtime/src/main/java/dev/apksim/(ble|health|wear|camera)/(?!ShadowSimPackageManager\.)\w+\.java": "options",
+    r"runtime/src/main/java/dev/apksim/(ble|health|wear|camera)/(?!ShadowSimPackageManager\.)\w+\.java": "options replay",
     r"runtime/src/main/java/dev/apksim/skin/\w+\.java": "serve replay",
     r"runtime/src/main/java/dev/apksim/rec/\w+\.java": "replay sweep options",
-    r"testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/\w+Test\.kt": "options tools",
-    r"testapks/wearapp/src/(main|androidTest)/.*\.(kt|xml)": "options",
+    r"testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/\w+Test\.kt": "options tools replay",
+    r"testapks/wearapp/src/(main|androidTest)/.*\.(kt|xml)": "options replay",
     r"scripts/health-services-check\.sh": "options",
     r"runtime/src/main/java/dev/apksim/(AdbShell|Dumpsys|ShadowSimUiAutomation|LiveInstrumentation)\.java": "tools options replay",
     r"scripts/(adb|crossapp)-check\.py": "tools",

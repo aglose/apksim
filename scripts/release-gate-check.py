@@ -27,7 +27,7 @@ class Proof(unittest.TestCase):
             jobs = [{"name": j, "conclusion": self.states.get(j, "success")}
                     for j in self.jobs[int(path.split("/")[2])]]
             return {"jobs": jobs, "total_count": len(jobs)}
-        if path == "commits/" + TAG:
+        if path == "commits/refs/tags/" + TAG:
             return {"sha": self.commit}
         self.assertEqual(path, f"compare/{SHA}...main?per_page=1")
         return {"status": self.relation}
@@ -53,6 +53,18 @@ class Proof(unittest.TestCase):
         self.jobs[3].remove("check (arm64, tests-2)")
         with self.assertRaises(SystemExit):
             self.proof(current=3)
+
+    def test_runner_retry(self):
+        self.run = {"conclusion": "failure", "run_attempt": 1}
+        self.states = {"mac-native": "cancelled"}
+        self.assertFalse(self.proof(retry_grace=True))
+        self.states["linux (app)"] = "failure"
+        with self.assertRaises(SystemExit):
+            self.proof(retry_grace=True)
+        self.run["run_attempt"] = 3
+        self.states.pop("linux (app)")
+        with self.assertRaises(SystemExit):
+            self.proof(retry_grace=True)
 
     def test_wrong_run(self):
         self.run = {"status": "queued"}

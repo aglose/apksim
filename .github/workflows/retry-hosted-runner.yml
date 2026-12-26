@@ -20,8 +20,7 @@ jobs:
     if: >-
       ((github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') ||
        github.event.workflow_run.event == 'pull_request' ||
-       (github.event.workflow_run.name == 'release' &&
-        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'release') &&
+       ((github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'release') &&
         startsWith(github.event.workflow_run.head_branch, 'v'))) &&
       (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') &&
       github.event.workflow_run.run_attempt < 3
@@ -30,6 +29,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
+      WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -57,7 +57,7 @@ jobs:
               text=True,
           )
           jobs = [json.loads(line) for line in raw.splitlines() if line.strip()]
-          gates = {"linux-smoke", "linux-smoke-arm64", "release-checks"}
+          gates = {"linux-smoke", "linux-smoke-arm64", "release-checks", "verified-release"}
           bad = [j for j in jobs if j["name"] not in gates and j.get("conclusion") not in ("success", "skipped")]
           if not bad:
               print(f"run {run_id}: no failed/cancelled non-gate jobs found")
@@ -94,7 +94,7 @@ jobs:
                           if r["ref"] == f"refs/tags/{branch}"), None)
               if tag and tag["type"] == "tag":
                   tag = api(f"repos/{repo}/git/tags/{tag['sha']}")["object"]
-              runs = api(f"repos/{repo}/actions/workflows/release.yml/runs?event=push&branch={branch}&per_page=1")["workflow_runs"]
+              runs = api(f"repos/{repo}/actions/workflows/{int(os.environ['WORKFLOW_ID'])}/runs?event=push&branch={branch}&per_page=1")["workflow_runs"]
               current = bool(tag) and tag["sha"] == head_sha and [str(r["id"]) for r in runs] == [run_id]
           else:
               wanted = "main"

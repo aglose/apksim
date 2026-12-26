@@ -948,7 +948,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 The optional webhook is the `MAIN_TRIAGE_URL` secret in an environment named `main-triage`, restricted to the main
 branch. It receives only the workflow name and run id. The receiver must independently check the current failures
 before doing anything. A run that went green, an old attempt, a PR and a cancellation replaced by the next push
-need no repair. The same failed job and step on consecutive runs sends one alert. Run the script without arguments
+need no repair. Deduplicate deliveries by run id at the receiver. Consecutive failures of the same step
+can be different regressions. Advisory-only failures wait for the periodic sweep. Run the script without arguments
 with authenticated gh for a periodic second look, including repeated failures and scheduled checks.
 
 The script distinguishes an unavailable hosted runner by its annotation, leaves retries to retry-hosted-runner.yml

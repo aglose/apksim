@@ -41,7 +41,7 @@ def classify(workflow, jobs):
         return "needs inspection"
     if workflow == "main-commits" or any(j["name"] == "changes" for j in failed):
         return "privacy or policy"
-    if workflow == "ci" and all(j["name"] in ADVISORY or j["name"].startswith("linux-arm64 (") for j in failed):
+    if workflow == "ci" and len(failed) == len(jobs) and all(j["name"] in ADVISORY or j["name"].startswith("linux-arm64 (") for j in failed):
         return "advisory"
     if workflow == "startup-gate":
         return "performance or Mac setup"
@@ -69,11 +69,10 @@ def inspect(workflow, trigger=None):
         return None
     jobs = failures(run)
     kind = classify(workflow, jobs)
-    if trigger:
-        # retry-hosted-runner owns capacity retries. A new failure in a different step still merits a look.
-        if kind == "runner capacity" or (len(runs) > 1 and runs[1]["conclusion"] in BAD
-                                         and signature(jobs) and signature(jobs) == signature(failures(runs[1]))):
-            return None
+    # Delivery deduplication uses the run id at the receiver. Two pushes can break the very
+    # same step for different reasons. Leave advisory-only incidents to the scheduled sweep.
+    if trigger and kind in ("runner capacity", "advisory"):
+        return None
     return {"workflow": workflow, "state": kind, "run": run["id"], "attempt": run["run_attempt"],
             "sha": run["head_sha"][:12], "jobs": [j["name"][:70] for j in jobs[:6]],
             "failed_steps": [s[:90] for _, s in signature(jobs)[:5]],
@@ -89,7 +88,7 @@ def notify():
         return
     alert = inspect(name, (run["id"], run["run_attempt"]))
     if not alert or "run" not in alert:
-        print("Superseded, duplicate or handled by the capacity retry workflow")
+        print("Superseded, advisory or handled by the capacity retry workflow")
         return
     print("Triage:", name, alert["state"])
     url = os.environ.get("MAIN_TRIAGE_URL")
@@ -111,6 +110,8 @@ if __name__ == "__main__":
     elif sys.argv[1:] in ([], ["--ci-only"]):
         with concurrent.futures.ThreadPoolExecutor(3) as pool:
             reports = [x for x in pool.map(inspect, WATCH) if x]
-        print(json.dumps(reports) if reports else "No outstanding failures in monitored main workflows.")
+            if sys.argv[1:]:
+                reports = [r for r in reports if r["state"] not in ("advisory", "runner capacity")]
+        print(json.dumps(reports) if reports else "No actionable failures in monitored main workflows.")
     else:
         sys.exit("usage: main-triage.py [--ci-only | --notify]")
