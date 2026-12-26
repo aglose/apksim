@@ -2,6 +2,9 @@ package dev.apksim.composeapp
 
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -40,15 +43,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 
 /**
- * apksim://inspect[?cells=N][&spin=1][&tick=1][&depth=N]: a screen for the `ui` commands (scripts/ui-inspect-check.py and the
- * frame-pacing measurements in docs/internals/control-commands.md).
+ * apksim://inspect[?cells=N][&spin=1][&tick=1][&depth=N][&dynamicSpinner=1]: a screen for the `ui` commands
+ * (scripts/ui-inspect-check.py and the frame-pacing measurements in docs/internals/control-commands.md).
  *
  * A header inflated from XML through AndroidView (res/layout/inspect_header.xml, which includes inspect_included.xml
- * and the merge layout inspect_merged.xml: the layout each view came from is what `ui tree` must say), a "Count" button
- * whose taps recompose [Counter] alone, and a grid of N cells of four layout nodes each (250 by default: about a thousand
- * nodes in one composition). `spin=1` turns a box every frame in the draw phase (frames with no recomposition);
- * `tick=1` changes a state every frame, so one small composable recomposes at the frame rate. `depth=N` adds a text
- * ("deep", test tag `inspect_deep`) inside N nested boxes: a tree deeper than any other screen here has.
+ * and the merge layout inspect_merged.xml: the layout each view came from is what `ui tree` must say), plus programmatic
+ * views with non-resource ids (`View.generateViewId()` and a small integer tag `0x000005b4`, and with `dynamicSpinner=1`
+ * an indeterminate ProgressBar with id `0x000005b5`), a "Count" button whose taps recompose [Counter] alone, and a grid
+ * of N cells of four layout nodes each (250 by default: about a thousand nodes in one composition). `spin=1` turns a box
+ * every frame in the draw phase (frames with no recomposition); `tick=1` changes a state every frame, so one small
+ * composable recomposes at the frame rate. `depth=N` adds a text ("deep", test tag `inspect_deep`) inside N nested boxes:
+ * a tree deeper than any other screen here has.
  */
 class InspectActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,14 +63,21 @@ class InspectActivity : ComponentActivity() {
     val spin = uri?.getQueryParameter("spin") == "1"
     val tick = uri?.getQueryParameter("tick") == "1"
     val depth = uri?.getQueryParameter("depth")?.toIntOrNull() ?: 0
-    setContent { InspectScreen(cells, spin, tick, depth) }
+    val dynamicSpinner = uri?.getQueryParameter("dynamicSpinner") == "1"
+    setContent { InspectScreen(cells, spin, tick, depth, dynamicSpinner) }
   }
 }
 
 @Composable
-private fun InspectScreen(cells: Int, spin: Boolean, tick: Boolean, depth: Int) {
+private fun InspectScreen(cells: Int, spin: Boolean, tick: Boolean, depth: Int, dynamicSpinner: Boolean) {
   Column(Modifier.statusBarsPadding().background(Color(0xFF101418))) {
-    AndroidView({ ctx -> LayoutInflater.from(ctx).inflate(R.layout.inspect_header, null) }, Modifier.fillMaxWidth())
+    AndroidView({ ctx ->
+      (LayoutInflater.from(ctx).inflate(R.layout.inspect_header, null) as LinearLayout).apply {
+        addView(TextView(ctx).apply { id = View.generateViewId(); text = "Generated id" })
+        addView(TextView(ctx).apply { id = 0x000005b4; text = "Runtime tag" })
+        if (dynamicSpinner) addView(ProgressBar(ctx).apply { id = 0x000005b5; isIndeterminate = true; contentDescription = "Dynamic spinner" })
+      }
+    }, Modifier.fillMaxWidth())
     Row(Modifier.fillMaxWidth().height(40.dp)) {
       Counter()
       if (spin) Spinner()

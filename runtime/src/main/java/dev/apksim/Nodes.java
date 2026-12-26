@@ -15,8 +15,21 @@ import java.util.function.Predicate;
  * The screen as accessibility services see it: every view and every virtual node (Compose publishes its
  * semantics this way), with text, hint, state and actions. Framework API only, so it works on minified apps.
  */
-final class Nodes {
+public final class Nodes {
   private Nodes() {}
+
+  /**
+   * True when {@code id} has the shape of an Android resource id ({@code 0xPPTTEEEE} with a real package byte
+   * {@code 0x01..0xfe} and a non-zero type byte). Skips {@link View#NO_ID} (-1), {@code 0} ({@code Resources.ID_NULL}),
+   * {@link View#generateViewId()} ({@code 0x00000001..0x00ffffff}), dynamic view tags (package 0), small negative ids
+   * (package {@code 0xff}) and type-0 values that {@code CppAssetManager2.FindEntry} logs as {@code Invalid ID 0x...}
+   * on stderr, while allowing framework ({@code 0x01}), shared/split ({@code 0x02..0x7e}, {@code 0x80..0xfe}) and app
+   * ({@code 0x7f}) resource ids.
+   */
+  public static boolean isResourceId(int id) {
+    int pkg = id >>> 24;
+    return pkg != 0 && pkg != 0xff && (id & 0x00ff0000) != 0;
+  }
 
   private static final String TEST_TAG = "androidx.compose.ui.semantics.testTag";
 
@@ -173,11 +186,12 @@ final class Nodes {
     listItem(v, info);
     // A View reports its id only to a service that asked for ids (FLAG_REPORT_VIEW_IDS): given here, as UiAutomator
     // would get it, so `nodes` and journeys can find an unlabelled button by its id.
-    if (info.getViewIdResourceName() == null && v.getId() != View.NO_ID && v.getId() > 0) {
+    int id = v.getId();
+    if (info.getViewIdResourceName() == null && isResourceId(id)) {
       try {
-        info.setViewIdResourceName(v.getResources().getResourceName(v.getId()));
+        info.setViewIdResourceName(v.getResources().getResourceName(id));
       } catch (RuntimeException e) {
-        // a generated id with no resource name
+        // a resource id absent from the table
       }
     }
     visit.accept(new Node(v, AccessibilityNodeProvider.HOST_VIEW_ID, info), depth);

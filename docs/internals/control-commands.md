@@ -490,7 +490,11 @@ holds that an app without a view that answers null is not told. *Not done*: `apk
 `nodes` gives each node `role="..."` (`Nodes.Node.role`: the role description Compose sets for a Tab or Switch, else the
 class's simple name, so a Compose node without a role is `View`) and, when it has any, `actions="click,long-click,set-text,scroll"`
 (from its accessibility actions; any scroll direction is `scroll`), after the attributes it had (none renamed: readers
-that list the keys they know, as `mcp.py` did, add these two).
+that list the keys they know, as `mcp.py` did, add these two). Resource-name lookups (`Nodes`, `PageTree`, `ViewTree`,
+`InspectTree`, `Host.spinners`, `ResourceHits`) guard ids with `Nodes.isResourceId` (package byte `0x01..0xfe` and
+non-zero type byte) so dynamic non-resource view ids (`View.generateViewId()`, React Native Fabric view tags, `0`, `-1`,
+small negative ints) do not reach `CppAssetManager2.FindEntry` and spam stderr with `Invalid ID 0x...`
+(`scripts/check-resource-ids.sh`, `ui-inspect-check.py`).
 `ui find SELECTOR [limit=N]` (`Selector`, issue 836): the accessibility nodes of the windows `nodes` reads that meet every
 `KEY=VALUE` word, as `{"count":N,"nodes":[...]}`, the first N (20) in `nodes` order, each with its `ui tree` id (as
 `nodes tree ids`), `bounds`, `text`/`desc`/`hint`/`resId`/`testTag` when set, `role`, `actions`, `clickable`, `enabled`,

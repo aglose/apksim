@@ -83,6 +83,10 @@ public final class ResourceHits {
     List<String> out = new ArrayList<>();
     for (int id : ids) {
       if (!all && (id >>> 24) == 0x01) continue;
+      if (!Nodes.isResourceId(id)) {
+        out.add(String.format("0x%08x", id));
+        continue;
+      }
       try {
         String pkg = r.getResourcePackageName(id);
         String n = r.getResourceTypeName(id) + "/" + r.getResourceEntryName(id);

@@ -954,10 +954,13 @@ public class Host {
     if (v instanceof android.widget.ProgressBar p && p.isIndeterminate()
         && p.getIndeterminateDrawable() instanceof android.graphics.drawable.Animatable a && a.isRunning()) {
       String id = "";
-      try {
-        if (p.getId() != View.NO_ID) id = "#" + p.getResources().getResourceEntryName(p.getId());
-      } catch (RuntimeException e) {
-        // an id with no name
+      int viewId = p.getId();
+      if (Nodes.isResourceId(viewId)) {
+        try {
+          id = "#" + p.getResources().getResourceEntryName(viewId);
+        } catch (RuntimeException e) {
+          // an id with no name
+        }
       }
       int[] at = new int[2];
       p.getLocationOnScreen(at);

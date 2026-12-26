@@ -251,6 +251,8 @@ python3 "$ROOT/scripts/agent-controls-check.py" "$PORT"
 # The `ui` inspection (docs/ui-inspection.md): the tree of views and Compose layout nodes, XML provenance, ids, `since`,
 # the hit test, node details, composables' names and call sites, recomposition counts, on apksim://inspect.
 python3 "$ROOT/scripts/ui-inspect-check.py" "$PORT" --file /work/ui-tree.json "$OUT/ui-tree.json"
+bad_ids="$(docker logs "$NAME" 2>&1 | grep -E 'Invalid ID 0x|No package ID ff' | grep -v 'Invalid ID 0x00000000\.' || true)"
+[[ -z "$bad_ids" ]] || { echo "non-resource view ids logged resource lookup errors:" >&2; echo "$bad_ids" | head -10 >&2; exit 1; }
 drive 'settle 10000 100' >/dev/null
 
 trip() { drive nodes | grep -oE 'text="(Italian|Roman) vacation"' | head -1; }

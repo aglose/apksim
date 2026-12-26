@@ -11,6 +11,7 @@ import android.view.accessibility.AccessibilityNodeInfo.RangeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
 import android.webkit.WebView;
 import dev.apksim.Host;
+import dev.apksim.Nodes;
 import java.util.HashMap;
 import java.util.Map;
 import org.json.JSONArray;
@@ -182,11 +183,12 @@ final class PageTree extends AccessibilityNodeProvider {
   private AccessibilityNodeInfo host() {
     AccessibilityNodeInfo i = AccessibilityNodeInfo.obtain(view);
     view.onInitializeAccessibilityNodeInfo(i);
-    if (i.getViewIdResourceName() == null && view.getId() > 0) {  // as Nodes gives it for a view without a provider
+    int viewId = view.getId();
+    if (i.getViewIdResourceName() == null && Nodes.isResourceId(viewId)) {  // as Nodes gives it for a view without a provider
       try {
-        i.setViewIdResourceName(view.getResources().getResourceName(view.getId()));
-      } catch (android.content.res.Resources.NotFoundException e) {
-        // a generated id with no resource name
+        i.setViewIdResourceName(view.getResources().getResourceName(viewId));
+      } catch (RuntimeException e) {
+        // a resource id absent from the table
       }
     }
     if (root != 0) i.addChild(view, root);
