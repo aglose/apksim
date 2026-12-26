@@ -1407,6 +1407,13 @@ device_notices() {
     [[ -z "$missing" ]] || { echo "no /usr/share/doc/PACKAGE/copyright for:$missing" >&2; exit 1; }
     echo "notices: $(wc -l <<<"$packages") Ubuntu packages and the Java runtime carry their licences"'
 }
+device_show_taps() {
+  # Show taps (`debug taps`, show_touches): off at a fresh launch, the command and --setting turn it on, no slot keeps it.
+  # The spots themselves are the Mac window's (--window there).
+  docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
+    /checks/show-taps-check.py app.apk --apksim apksim
+}
+device_notices_then_taps() { device_notices; device_show_taps; }
 device_standby_and_pressure() {
   # A pool of standbys: several apps launched together all launch warm, each in a JVM of its own (APKSIM_STANDBYS).
   # --init: a JVM a standby became is not the script's child, and only PID 1 can reap it.
@@ -1423,7 +1430,7 @@ device_standby_and_pressure() {
   docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash "$IMAGE" \
     /checks/check-memory-pressure.sh app.apk apksim
 }
-run_lanes "slot::device_slot" "net-cache-crossapp::device_net_cache_crossapp" "standby-pressure::device_standby_and_pressure" "notices::device_notices"
+run_lanes "slot::device_slot" "net-cache-crossapp::device_net_cache_crossapp" "standby-pressure::device_standby_and_pressure" "notices-taps::device_notices_then_taps"
 fi  # device
 
 if part replay; then

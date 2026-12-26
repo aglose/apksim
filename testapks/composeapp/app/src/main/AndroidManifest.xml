@@ -276,6 +276,15 @@
                 <data android:scheme="apksim" android:host="touches" />
             </intent-filter>
         </activity>
+        <!-- apksim://taps: buttons that count taps and the show_touches setting, for Debug > Show Taps (`debug taps`). -->
+        <activity android:name=".TapsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="taps" />
+            </intent-filter>
+        </activity>
         <!-- apksim://frame-order: what runs first, a frame's drawing or a message posted in the frame (issue 1079). -->
         <activity android:name=".FrameOrderActivity" android:exported="true">
             <intent-filter>

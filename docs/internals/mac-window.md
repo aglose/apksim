@@ -69,7 +69,7 @@ Text Cmd+Shift+=/-/0, Language and Region..., Location > None/Custom/City Run/Bi
 Enrolled/Matching Cmd+Opt+M/Non-matching Cmd+Opt+N, Network > Online/Offline/3G/Lossy/Wi-Fi/Mobile Data, Camera > Off/Test Pattern/Image
 File... (`--camera fake`), Open URL... Cmd+Shift+O), Window (Actual Size Cmd+1, Fit Screen
 Cmd+3, Zoom In/Out Cmd+=/-, Minimize Cmd+M, Float on Top Cmd+Opt+T; the app menu has Hide Cmd+H), Debug (Slow Animations Cmd+T, Simulate Memory Warning Cmd+Shift+M, Show Layout Bounds,
-Accessibility Audit), and Device > Status Bar / Navigation Bar (see `bars`). Permission requests
+Show Taps (`debug taps`), Accessibility Audit), and Device > Status Bar / Navigation Bar (see `bars`). Permission requests
 and biometric prompts show as sheets on the window; notifications as a banner (click opens it).
 Saves go to `work/screenshots` (the sandbox keeps the app out of ~/Desktop). Option-drag pinches around the screen
 centre, Option-Shift-drag pans with two fingers, trackpad pinch/rotate map to two fingers. The status bar (clock,

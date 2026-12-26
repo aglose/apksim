@@ -27,6 +27,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 colour and tap count per level) over what is running, and its "Deeper" stacks another, for stack checks;
 `apksim-qa://home|item|late` opens it through the alias `.QaLinks`, whose filter has DEFAULT without BROWSABLE, `apksim-qa://web` with both,
 and `apksim-qa://nodefault` has neither, so nothing may open it (`adb-check.py`, issue 1046);
+`apksim://taps` (`TapsActivity`, plain views) counts taps and long presses on three buttons and shows Settings.System
+`show_touches` as an app reads it ("unset" until written), for Show taps (`debug taps`; `scripts/show-taps-check.py`);
 `apksim://floating` a dialog-themed `FloatingActivity`; `apksim://floating-tall[?bars=hide]` a floating, translucent,
 dimming WRAP_CONTENT window with a list taller than the display (`FloatingTallActivity`, issue 506; `ci-smoke.sh` checks its size);
 `apksim://bottomsheet?kind=material|compose|plain[&rows=N]` (`BottomSheetActivity`) a bottom sheet over a screen that counts taps
