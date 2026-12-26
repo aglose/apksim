@@ -417,6 +417,25 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     app, not run on a device. `translate-all.java`: one of the test app's 34,904 classes changes, CameraX's
     `CameraExecutor`, which makes such a call.
 
+- **Limit-bounded `ArrayList` and `Vector` iterators** (`dev.apksim.ArtListIterators`): Android's `ojluni` `ArrayList.Itr`
+  and `Vector.Itr` capture `int limit = size` at iterator creation and test `cursor < limit` in `hasNext()`
+  ("Android-changed" in libcore, preserved from Apache Harmony for app compatibility), whereas OpenJDK tests
+  `cursor != size`. When an app clears, shrinks, or appends to an `ArrayList`/`Vector`/`Stack` during the last element's
+  loop body, Android exits the loop cleanly while OpenJDK enters another `next()` and throws
+  `ConcurrentModificationException`. `MethodTranslator.artListIterator` rewrites `iterator()`, `listIterator()`, and
+  `listIterator(int)` on known `Iterable`/`List` supertypes (`INVOKEVIRTUAL` / `INVOKEINTERFACE`) and `super.` calls on
+  `ArrayList`/`Vector`/`Stack` (`INVOKESPECIAL`) to `ArtListIterators` (single `INVOKESTATIC`, no extra bytecode), and
+  guards app-defined interface calls with `tryIterator`/`tryListIterator` falling back to the app's call. Plain
+  `ArrayList`, `Vector`, and `Stack` take a fast class-equality path; subclasses overriding those methods keep their own
+  overrides (with `super.` still limit-bounded). Reads `AbstractList.modCount`, `ArrayList.elementData`/`size`, and
+  `Vector.elementData`/`elementCount` lazily through `VarHandle` after opening `java.util`, matching `ThreadPools`.
+  - **Siblings:** `LinkedList.ListItr` (`nextIndex < size`), `HashMap`/`LinkedHashMap` (`next != null`), and `TreeMap`
+    (`next != null`) already match Android's termination check on OpenJDK; `ArrayList` and `Vector` (with `Stack`) are
+    the only `java.util` collections with `ojluni`'s limit-bounded iterator. Calls inside untranslated JDK helpers (such
+    as `Collections.synchronizedList`) keep OpenJDK's iterator.
+  - **Checks:** `testapks/translator-fixture/list-iterators.dex` (`scripts/check-translator.sh`, fails before the fix) and
+    `ListIteratorTest` in the test app.
+
 - What the caches leave of a launch (2026-12-12, launch.md "Apps the cache was not trained on"): with a class cache
   and load hints, three corpus apps' warm launches translate nothing on the main thread and define their 2,000-2,600
   classes mostly on the load-ahead threads (4-7% of the main thread's samples are class loading); without the cache
