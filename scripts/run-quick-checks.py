@@ -87,6 +87,7 @@ CHECKS = [
     ("GNU tools first in PATH", ["scripts/check-gnu-tools.sh"]),
     ("Exit statuses of training", ["scripts/check-train-status.sh"]),
     ("Saved launch options", ["scripts/check-launch-config.sh"]),
+    ("Snapshot worker state", [sys.executable, "scripts/snapshot-state-check.py"]),
     ("visual-diff.py check", [sys.executable, "scripts/visual-diff-check.py"]),
     ("ci-fetch-artifact.py check", [sys.executable, "scripts/ci-fetch-artifact.py", "--self-test"]),
     ("replay-adb.py check", [sys.executable, "scripts/replay-adb-check.py"]),

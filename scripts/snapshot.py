@@ -6,7 +6,8 @@ Usage: snapshot.py SPEC.json [--apk APK] [--update] [--raw] [-j N] [--out DIR] [
 
 SPEC.json names the screens (a deep link and/or control commands each), the matrix (device, appearance, locale,
 fontscale) and the golden folder; paths in it are relative to the spec's own folder. docs/snapshots.md has the format
-and what makes captures deterministic. Starts N headless instances (`apksim --headless --snapshot --fresh`), each
+and what makes captures deterministic. Starts N headless instances (`apksim --headless --snapshot --fresh`) in a
+temporary APKSIM_HOME for this run (including any --data-slots passed after --), each
 taking every Nth combination: it applies the combination with configuration changes, then for each screen sets the
 clock, restarts the app's activity (`restart URL`: no state from the screen before), runs the steps, waits for the UI
 to settle (`settle`) and takes `shot` (or `shot --raw` when `--raw` or the spec/screen's `"raw": true` is set). Each capture is compared with GOLDENS/<screen>/<combination>.png (the
@@ -18,7 +19,7 @@ or differed from its golden beyond the screen's tolerance (or had none), 2 for a
 started, else 0.
 """
 import contextlib
-import html, itertools, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
+import html, itertools, json, os, re, shutil, socket, stat, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -159,6 +160,25 @@ class Closed(Exception):
     pass
 
 
+@contextlib.contextmanager
+def report_log(path):
+    """Publish a fresh file before Popen. Never truncate a linked file or follow a redirected logs folder."""
+    folder = os.open(os.path.dirname(path), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        name = ".snapshot-" + os.urandom(12).hex()
+        # As for open(..., "w"), respect umask. CI copies a container's logs as the host user (#952).
+        fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o666, dir_fd=folder)
+        with os.fdopen(fd, "w+") as log:
+            try:
+                os.replace(name, os.path.basename(path), src_dir_fd=folder, dst_dir_fd=folder)
+            except OSError:
+                os.unlink(name, dir_fd=folder)
+                raise
+            yield log
+    finally:
+        os.close(folder)
+
+
 class Worker:
     """One headless instance and the combinations it captures."""
 
@@ -185,37 +205,50 @@ class Worker:
                "--timezone", spec.get("timezone", "UTC")]
         if spec.get("clock"):
             cmd += ["--clock", spec["clock"]]
+        if "snapshot_home" in self.ctx:
+            home = self.ctx["snapshot_home"]
+            # EXTRA follows the launcher's default -Dapksim.cacheRoot. Host takes its slots below this
+            # directory, while Autofill.load still looks in its parent, without staging any sign-in files.
+            cmd += ["--jvm", "-Dapksim.cacheRoot=" + home,
+                    "--rec-crash-dir", os.path.join(home, "crashes"), "--rec-crash-id", f"{self.i:012x}"]
         # own_options: an instance's own (crawl.py's --keep-data gives each its own copy of the prepared data slot).
         cmd += ["--device", self.combos[0]["device"], *self.ctx["apksim"], *getattr(self, "own_options", ()), self.ctx["apk"]]
         # ctx "spawn": crawl.py's lock and stop flag, so a stop's kill never misses an instance being started.
         lock, stopping = self.ctx.get("spawn") or (contextlib.nullcontext(), None)
-        with lock, open(self.log, "w") as log:
-            if stopping is not None and stopping.is_set():
-                raise Closed(f"instance {self.i}: the run is being stopped")
-            # Cold launches by default (a standby has read the GPU switches --snapshot sets before the launch);
-            # GPU-rendered --diff-seed / --standby runs opt in via ctx["standby"] for sub-second warm handoffs.
-            env = dict(os.environ)
-            if self.ctx.get("explore_fast", False):
-                env.setdefault("APKSIM_CRAWL_MEM", "1")
-            if not self.ctx.get("standby", False) or self.ctx.get("snapshot", True):
-                env["APKSIM_STANDBY"] = "0"
-            else:
-                pool = int(os.environ.get("APKSIM_STANDBY_POOL") or self.ctx.get("standby_pool") or 2)
-                env.setdefault("APKSIM_STANDBY_SLOT", str(self.i % max(1, pool)))
-                if self.ctx.get("standby_opt_in", False):
-                    # On Linux standbys are opt-in (APKSIM_STANDBY=1); an explicit APKSIM_STANDBY=0 still forces cold.
-                    env.setdefault("APKSIM_STANDBY", "1")
-            self.proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
-        deadline = time.time() + 180
-        port = None
-        while time.time() < deadline and self.proc.poll() is None and port is None:
-            try:
-                with open(self.log, errors="replace") as f:
-                    m = re.search(r"\[apksim\] control port (\d+)", f.read())
-                port = m and int(m[1])
-            except OSError:
-                pass
-            time.sleep(0.01)
+        with contextlib.ExitStack() as files:
+            with lock:
+                log = files.enter_context(report_log(self.log) if "snapshot_home" in self.ctx else open(self.log, "w+"))
+                if stopping is not None and stopping.is_set():
+                    raise Closed(f"instance {self.i}: the run is being stopped")
+                # Cold launches by default (a standby has read the GPU switches --snapshot sets before the launch);
+                # GPU-rendered --diff-seed / --standby runs opt in via ctx["standby"] for sub-second warm handoffs.
+                env = dict(os.environ, **self.ctx.get("launch_env", {}))
+                if self.ctx.get("explore_fast", False):
+                    env.setdefault("APKSIM_CRAWL_MEM", "1")
+                if not self.ctx.get("standby", False) or self.ctx.get("snapshot", True):
+                    env["APKSIM_STANDBY"] = "0"
+                else:
+                    pool = int(os.environ.get("APKSIM_STANDBY_POOL") or self.ctx.get("standby_pool") or 2)
+                    env.setdefault("APKSIM_STANDBY_SLOT", str(self.i % max(1, pool)))
+                    if self.ctx.get("standby_opt_in", False):
+                        # On Linux standbys are opt-in (APKSIM_STANDBY=1); an explicit APKSIM_STANDBY=0 still forces cold.
+                        env.setdefault("APKSIM_STANDBY", "1")
+                self.proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
+            # Read the same regular file, even if its name is replaced. pread leaves the child's write
+            # position alone. Bound each read and keep enough overlap for a port line split across writes.
+            deadline = time.time() + 180
+            port, offset, tail = None, 0, b""
+            while time.time() < deadline and self.proc.poll() is None:
+                chunk = os.pread(log.fileno(), 65536, offset)
+                if not chunk:
+                    time.sleep(0.01)
+                    continue
+                offset += len(chunk)
+                m = re.search(rb"\[apksim\] control port (\d+)\s", tail + chunk)
+                if m:
+                    port = int(m[1])
+                    break
+                tail = (tail + chunk)[-64:]
         while port and time.time() < deadline and self.proc.poll() is None:
             try:
                 self.sock = socket.create_connection(("127.0.0.1", port), timeout=2)
@@ -488,6 +521,77 @@ Red pixels differ beyond the screen's delta, yellow ones within it.</p>
     return counts
 
 
+def seed_framework(state, home):
+    """Private copies only. Let the launcher validate the AOT root, release and age against its actual build."""
+    def copy(directory, name, dest):
+        # Never follow links or open a pipe left by another launch. No writable links back into the cache.
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as src:
+            if not os.path.samestat(info, os.fstat(fd)):
+                return
+            target = os.path.join(dest, name)
+            with open(target, "xb") as out:
+                shutil.copyfileobj(src, out, 1024 * 1024)
+            os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with contextlib.ExitStack() as stack:
+        def folder(path, parent=None):
+            fd = os.open(path, flags, dir_fd=parent)
+            stack.callback(os.close, fd)
+            return fd
+
+        root = folder(state)
+        if not os.environ.get("APKSIM_NOCACHE"):
+            for name in ("app.aot.root", "app.aot.release", "app.aot"):
+                with contextlib.suppress(FileNotFoundError):
+                    copy(root, name, home)
+        try:
+            framework = folder("framework", folder("cache", root))
+        except (FileNotFoundError, NotADirectoryError):
+            return
+        dest = os.path.join(home, "framework")
+        os.mkdir(dest)
+        for name in os.listdir(framework):
+            if re.fullmatch(r"resources-[a-f0-9]+-[0-9]+\.arsc|cp-[a-f0-9]{16}\.idx|fontmap-[a-f0-9]+\.bin", name):
+                with contextlib.suppress(FileNotFoundError):
+                    copy(framework, name, dest)
+
+
+def has_diagnostics(home):
+    """Look only in the launcher's scratch and the recorder's crash directory. Leave uncertain layouts alone."""
+    with os.scandir(home) as entries:
+        for entry in entries:
+            if entry.name == "crashes" and (not entry.is_dir(follow_symlinks=False) or os.listdir(entry.path)):
+                return True
+            if entry.name != "tmp":
+                continue
+            if not entry.is_dir(follow_symlinks=False):
+                return True
+            with os.scandir(entry.path) as dirs:
+                for scratch in dirs:
+                    if scratch.is_symlink():
+                        return True
+                    if scratch.is_dir() and any(name.startswith("hs_err_pid") for name in os.listdir(scratch.path)):
+                        return True
+    return False
+
+
+def remove_owned(path, created, check_crashes=False):
+    try:
+        if check_crashes and os.path.samestat(created, os.lstat(path)) and has_diagnostics(path):
+            print(f"snapshot: retaining private state for crash diagnostics in {path}", file=sys.stderr)
+        elif not os.path.samestat(created, os.lstat(path)):
+            print(f"snapshot: temporary folder replaced, leaving {path} alone", file=sys.stderr)
+        else:
+            shutil.rmtree(path)
+    except OSError as e:
+        print(f"snapshot: could not remove temporary state in {path}: {e}", file=sys.stderr)
+
+
 def main():
     opts = parse_args(sys.argv[1:])
     spec, apk, goldens, combos, screens = load_spec(opts)
@@ -502,8 +606,21 @@ def main():
     if os.path.commonpath([real_out, real_goldens]) in (real_out, real_goldens):
         fail(f"--out {out} and the golden folder {goldens} overlap: put the report elsewhere (a copy of the goldens"
              " from a report can be used by copying it out first)")
-    for d in ("actual", "golden", "diff"):
-        shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+    state = os.path.realpath(state)
+    if os.path.commonpath([state, real_out]) == real_out:
+        fail("put --out outside the state folder or in a separate subfolder so it cannot include private state")
+    if (any(arg.partition("=")[0] == "-Dapksim.cacheRoot" for arg in opts["apksim"])
+            or "-Dapksim.cacheRoot" in os.environ.get("_JAVA_OPTIONS", "")):
+        fail("snapshot owns apksim.cacheRoot so --fresh cannot clear another run's data")
+    if opts["out"]:
+        for d in ("actual", "golden", "diff"):
+            shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+    else:
+        # Two runs starting in the same second must not read each other's control ports from logs/.
+        try:
+            os.makedirs(out)
+        except FileExistsError:
+            out = tempfile.mkdtemp(prefix=os.path.basename(out) + "-", dir=os.path.dirname(out))
     os.makedirs(os.path.join(out, "logs"), exist_ok=True)
     jobs = opts["jobs"] or max(1, min(4, (os.cpu_count() or 2) // 2))
     jobs = min(jobs, len(combos))
@@ -521,9 +638,28 @@ def main():
     workers = [Worker(i, combos[len(combos) * i // jobs:len(combos) * (i + 1) // jobs], ctx) for i in range(jobs)]
     total = sum(len(applicable(screens, c)) for c in combos)
     print(f"{total} captures: {len(screens)} screens x {len(combos)} combinations on {jobs} instance(s)", flush=True)
-    stage = tempfile.mkdtemp(prefix="apksim-snapshot-")
-    if re.search(r"\s", stage):
-        fail(f"the temporary folder {stage!r} has whitespace in its path, which the control protocol cannot carry: set TMPDIR")
+    # Direct runs only. Keep shot/diff paths space-free even when STATE is in Application Support.
+    tmp = os.path.realpath(tempfile.gettempdir())
+    if re.search(r'\s', tmp):
+        fail(f"set TMPDIR to a path without whitespace for the control protocol: {tmp!r}")
+    if re.search(r'["\\\r\n]', state):
+        fail("the state path cannot contain quotes, backslashes or newlines in the sandbox profile")
+    os.makedirs(state, exist_ok=True)
+    home = tempfile.mkdtemp(prefix="apksim-snapshot-", dir=state)
+    created = os.lstat(home)
+    try:
+        seed_framework(state, home)
+        stage = tempfile.mkdtemp(prefix="apksim-shots-", dir=tmp)
+    except OSError as e:
+        remove_owned(home, created)
+        fail(f"could not prepare snapshot state: {e}")
+    shots = os.lstat(stage)
+    ctx["snapshot_home"] = home
+    ctx["launch_env"] = {"APKSIM_HOME": home, "APKSIM_NO_TRAIN": "1", "APKSIM_APK_AOT": "0"}
+    # Setting APKSIM_HOME skips the launcher's installed skin store default.
+    if (not os.environ.get("APKSIM_HOME") and not os.environ.get("APKSIM_SKINS_DIR")
+            and os.path.isfile(os.path.join(ROOT, "work", "release"))):
+        ctx["launch_env"]["APKSIM_SKINS_DIR"] = os.path.join(state, "skins")
     for w in workers:
         w.stage = os.path.join(stage, str(w.i))
         os.makedirs(w.stage)
@@ -534,14 +670,20 @@ def main():
     for t in threads:
         t.join()
     seconds = time.time() - t0
-    shutil.rmtree(stage, ignore_errors=True)
+    # Never sweep other runs, or tear down state under a child still using it after quit timed out.
+    running = any(w.proc is not None and w.proc.poll() is None for w in workers)
+    if running:
+        print(f"snapshot: an instance did not exit, leaving {home} and {stage}", file=sys.stderr)
+    else:
+        remove_owned(stage, shots)
+        remove_owned(home, created, check_crashes=True)
     counts = report(out, results, os.path.abspath(opts["spec"]), opts["update"], seconds)
     print(f"{len(results)} captures in {seconds:.1f} s: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
     print(f"report: {os.path.join(out, 'report.html')}")
     if len(results) != total:
         print(f"snapshot: {total - len(results)} of {total} captures have no result", file=sys.stderr)
         sys.exit(2)
-    if any(w.error for w in workers):
+    if running or any(w.error for w in workers):
         sys.exit(2)
     bad = sum(counts.get(s, 0) for s in ("error", "mismatch") + (() if opts["update"] else ("missing",)))
     sys.exit(1 if bad else 0)

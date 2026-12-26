@@ -60,6 +60,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   and the runner options).
   `docs/examples/parallel-tests.yml` shows a multi-suite job on a hosted Mac, a persistent Mac or a Linux runner
   (docs/parallel.md "Runner recipes"). The experiment and the remaining measurements are in docs/throughput-plan.md.
+  `snapshot-state-check.py` (quick checks) intercepts `snapshot.py` launches with synthetic slots, sign-in
+  settings, startup caches and crashes. A direct run makes a private child of STATE its workers' `APKSIM_HOME`
+  and `-Dapksim.cacheRoot`. `--fresh` clears slots under that child, while `Autofill.load` still uses the
+  parent. Only the framework AOT files and framework cache entries are copied in. Background training is off.
+  Shot/diff staging stays in a space-free temporary folder. Workers write straight to fresh report logs, even
+  on failure (#952). The driver reads the port with `pread` on that file without moving the writer's offset.
+  After shutdown, ordinary failures release the private cache too. A native dump or crash recording keeps it.
+  The default report and crawl.py's shared Worker still use the caller's state.
   Other scripts include `scene.py` (a scene: roles with their own APK, device and options driven step by step,
   waiting on one another, against one shared fixture; `scene-check.sh` in CI; docs/scenes.md), `snapshot.py` (ci-smoke.sh keeps the instance logs from each pass as snapshot-*.log, #952; screenshot tests: screens × device/appearance/locale/fontscale matrix against
   goldens, HTML report, `--update`; see docs/snapshots.md), `visual-diff.py` (the pull request's visual diff against the default branch: `report`, `default-branch`, `guard`; `visual-diff-check.py` checks it with a stand-in run; ci.yml's `visual-diff` job, and `.github/workflows/visual-diff.yml` for the goldens guard; docs/visual-diff.md), `instrument.py` (androidTest suites, JUnit XML;
