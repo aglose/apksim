@@ -7,6 +7,7 @@ name: startup-gate
 on:
   push:
     branches: [main]
+    tags: ['v*']  # full suite for the exact release commit, even a docs tag
   pull_request:
   workflow_dispatch:
     inputs:
@@ -93,7 +94,7 @@ jobs:
           github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
           vars[format('MAC_STARTUP_GATE_{0}_{1}_{2}', github.event.pull_request.head.sha,
                       github.run_attempt == '1' && 'NEW' || github.run_id, github.run_attempt)] ||
-          fromJSON((vars.STARTUP_GATE_RUNNER && (github.event_name != 'pull_request' ||
+          fromJSON((github.ref_type != 'tag' && vars.STARTUP_GATE_RUNNER && (github.event_name != 'pull_request' ||
           github.event.pull_request.head.repo.full_name == github.repository)) && vars.STARTUP_GATE_RUNNER || '"macos-15"') }}
     timeout-minutes: 60
     env:

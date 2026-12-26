@@ -204,9 +204,14 @@ started at the merge, let alone its legs, can be much faster; a build started *b
 - **Alongside notarization**, `check` runs the legs on the released images (pulled by digest) with the candidate's test app:
   on each architecture the smoke test in six and the androidTest suite in four (a pull request runs one of the
   x86_64 ones; scripts-docs-ci.md "How long a pull request waits").
-  They no longer hold the draft back; in ~60 releases a tag's legs had never failed what a pull request's passed.
-  Publishing does not wait for them either: the release skill publishes unless one has already failed, and reports
-  their state.
+  The tag also runs full CI and startup-gate independently of main's queues and path selection. The startup job
+  uses a hosted Mac. `verified-release` checks every image leg and waits up to two hours for both workflows.
+  `scripts/release-gate.py` checks job names and conclusions (including Flutter and Mac native), the current tag,
+  and ancestry on main. A skipped, missing or cancelled test blocks both drafting paths and versioned image tags.
+  Re-run the failed tag checks, then the failed release jobs. A renamed or added matrix leg needs the list in
+  release-gate.py updated. Local signing keys its cache by promoted artifact id too, since a rerun can replace it.
+  Run the gate again before publishing. It also guards release-images, the tap and latest. GitHub's manual Publish
+  button itself is outside Actions. The older tag-to-draft timings below predate these checks.
 - **Fallback.** No candidate (none built, its run failed or was cancelled, its artifacts expired, or the commits since
   change more than `INERT`), or promotion fails. In those cases the tag rebuilds, checks and signs the package, its tags
   moving only once every leg and Mac notarization and verification passed. The fallback starts when `promote` gives up, not before: a candidate still
