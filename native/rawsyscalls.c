@@ -177,6 +177,7 @@ __attribute__((visibility("hidden"), used)) void raw_syscall(uint64_t *tp) {
 // When the calling thread is inside a raw svc #0 syscall, returns the instruction immediately after svc #0 in the
 // module (decoded from the thunk's return branch) and optionally its saved LR; else 0.
 uintptr_t raw_caller_pc(uintptr_t *lr_out) {
+  if (!usable) return 0;  // no library with an svc yet: the key is not made, and 0 is another owner's
   uint64_t *tp = pthread_getspecific(key);
   if (!tp || !tp[432 / 8]) return 0;
   if (lr_out) *lr_out = (uintptr_t)tp[392 / 8];

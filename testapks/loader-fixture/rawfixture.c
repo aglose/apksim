@@ -361,10 +361,14 @@ static const char *output(void) {
 }
 
 // Its own `svc` that takes execute permission from the page it is on (issue 1289): refused on a Mac, whose way back from
-// the call would be a SIGBUS.
-static const char *mprotect_self(void) {
+// the call would be a SIGBUS. The svc is written here, not in raw(), to be on this function's page.
+__attribute__((noinline, aligned(16384))) static const char *mprotect_self(void) {
 #ifdef __aarch64__
-  long page = sysconf(_SC_PAGESIZE), r = raw(226, (long)&raw & ~(page - 1), page, 3, 0, 0, 0);
+  long page = sysconf(_SC_PAGESIZE);
+  register long x8 __asm__("x8") = 226, x0 __asm__("x0") = (long)&mprotect_self & ~(page - 1);
+  register long x1 __asm__("x1") = page, x2 __asm__("x2") = PROT_READ | PROT_WRITE;
+  __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory", "cc");
+  long r = x0;
   if (r != -EACCES) FAIL("mprotect gave %ld", r);
 #endif
   return "ok";

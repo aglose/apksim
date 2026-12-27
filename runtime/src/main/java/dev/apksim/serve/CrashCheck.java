@@ -158,6 +158,8 @@ public final class CrashCheck {
         "rwx mmap lib/arm64-v8a/libfoo.so+0x1200\n"
             + "self lib/arm64-v8a/libfoo.so 0x7000004000 0x700000c000 0x4000 0xc000 lib/arm64-v8a/libfoo.so+0x46f8\n"
             + "strip lib/arm64-v8a/libfoo.so 0x7000004000 0x700000c000 0x4000 0xc000 0x3 lib/arm64-v8a/libfoo.so+0x1400\n"
+            + "strip lib/arm64-v8a/libnear.so 0x7000004000 0x7000008000 0x4000 0x8000 0x3 lib/arm64-v8a/libnear.so+0x1400\n"
+            + "strip lib/arm64-v8a/libother.so 0x7000010000 0x7000014000 0x4000 0x8000 0x3 lib/arm64-v8a/libother.so+0x1400\n"
             + "rwx mmap lib/arm64-v8a/libother.so+0x200\n");
     String wxBus = bare.replace("0x0000007000004608", "0x00000070000046f8")
         .replace("SIGSEGV (0xb)", "SIGBUS (0xa)")
@@ -168,7 +170,9 @@ public final class CrashCheck {
         has(wxOut, "[apksim]   mmap(PROT_WRITE|PROT_EXEC) was refused earlier in lib/arm64-v8a/libfoo.so+0x1200 (macOS Apple Silicon enforces W^X)"));
     check("launcher: wx self-mprotect note for crashing library",
         has(wxOut, "[apksim]   mprotect refused to remove execute permission from active code page of lib/arm64-v8a/libfoo.so (0x4000-0xc000, caller lib/arm64-v8a/libfoo.so+0x46f8); macOS Apple Silicon enforces W^X and 16 KB pages"));
-    check("launcher: wx strip note for fault in stripped code range",
+    check("launcher: wx strip note of another library whose range the fault is in",
+        has(wxOut, "[apksim]   mprotect changed code pages of lib/arm64-v8a/libnear.so (0x4000-0x8000) to non-executable (prot=0x3, caller lib/arm64-v8a/libnear.so+0x1400) before this fault; macOS Apple Silicon enforces W^X and 16 KB pages"));
+    check("launcher: wx strip note of the crashing library",
         has(wxOut, "[apksim]   mprotect changed code pages of lib/arm64-v8a/libfoo.so (0x4000-0xc000) to non-executable (prot=0x3, caller lib/arm64-v8a/libfoo.so+0x1400) before this fault; macOS Apple Silicon enforces W^X and 16 KB pages"));
     check("launcher: no wx note for unrelated library", wxOut.stream().noneMatch(l -> l.contains("libother")));
     Files.writeString(dir.resolve("hs_err_pid7.log"), vm);
