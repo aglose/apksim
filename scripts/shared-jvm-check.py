@@ -1199,6 +1199,14 @@ def isolation_check(folder):
             .replace('android:label="Alpha"', f'android:label="{label}"')
             .replace("<!-- EXTRA_PERMS -->", extra_perms)
         )
+        if label == "Gamma":  # its launcher is a splash, its main screen private
+            text = manifest.read_text()
+            assert text.count('".IsolationApp" android:exported="true"') == 1
+            manifest.write_text(text.replace(
+                '".IsolationApp" android:exported="true"', '".IsolationApp$Splash" android:exported="true"').replace(
+                '    <activity android:name=".IsolationApp$SecretScreen"',
+                '    <activity android:name=".IsolationApp" android:exported="false" />\n'
+                '    <activity android:name=".IsolationApp$SecretScreen"'))
         java_file = src_dir / "IsolationApp.java"
         java_file.write_text(java_tpl.replace("package dev.apksim.isoalpha;", f"package {pkg};", 1))
         apk = folder / f"{pkg}.apk"
@@ -1301,6 +1309,15 @@ def isolation_check(folder):
         tap("alpha Ordered")
         status("alpha", "ord=start+", "+alpha", "+beta", "+gamma")
 
+        tap("alpha Aborted")
+        status("alpha", "ord=by-beta")  # first by its priority, and the last
+
+        # One of the device's that manifest receivers of new apps may have too.
+        assert not ctl(port, "timezone Asia/Tokyo").startswith("error")
+        for short in ("alpha", "beta", "gamma"):
+            tap(f"{short} CheckUid")
+            status(short, "tz=1 ")
+
         # One Intent object sent twice: the second start has a caller too, so neither reaches a private activity.
         log_off = log.stat().st_size
         tap("alpha SecretTwice")
@@ -1378,6 +1395,15 @@ def isolation_check(folder):
         assert wait_for(port, "none", cmd="stack dev.apksim.isobeta") == "none"
         tap("alpha Ping")
         wait_for(port, "alpha ping=4")
+        # No frame of one app's alone: the one in use, and never all of them.
+        tap("alpha ReviveBeta")
+        wait_for(port, f"beta ready uid={uids['beta']}")
+        log_off = log.stat().st_size
+        tap("beta CrashLibrary")
+        wait_log(log_off, "FATAL EXCEPTION", "dev.apksim.isobeta", "library boom")
+        assert wait_for(port, "none", cmd="stack dev.apksim.isobeta") == "none"
+        tap("alpha Ping")
+        wait_for(port, "alpha ping=5")
         assert stats(port)["pid"] == pid
 
         time.sleep(2)

@@ -53,6 +53,7 @@ public class IsolationApp extends Activity {
 
   /** Registered with the Application, not the activity: it has to outlive a restart of the activities. */
   private static int airplane;
+  static int zones;
   private static boolean listening;
 
   private static String shortName(String pkg) {
@@ -103,7 +104,7 @@ public class IsolationApp extends Activity {
         + " net=" + net + " vib=" + vib + " cam=" + cam + " sc=" + selfCall
         + " gen=" + generation + " own=" + (getApplication().getClassLoader() == getClass().getClassLoader())
         + " night=" + ((getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-            == Configuration.UI_MODE_NIGHT_YES) + " air=" + airplane + " ord=" + ordered);
+            == Configuration.UI_MODE_NIGHT_YES) + " air=" + airplane + " tz=" + zones + " ord=" + ordered);
   }
 
   @Override protected void onCreate(Bundle saved) {
@@ -126,6 +127,14 @@ public class IsolationApp extends Activity {
           }, 50);
         }
       }, new IntentFilter("dev.apksim.iso.ORDERED"), Context.RECEIVER_EXPORTED);
+      IntentFilter stop = new IntentFilter("dev.apksim.iso.STOP");
+      stop.setPriority(me.equals("beta") ? 10 : 0);
+      getApplicationContext().registerReceiver(new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+          setResultData("by-" + shortName(c.getPackageName()));
+          if (shortName(c.getPackageName()).equals("beta")) abortBroadcast();
+        }
+      }, stop, Context.RECEIVER_EXPORTED);
     }
 
     LinearLayout layout = new LinearLayout(this);
@@ -190,15 +199,22 @@ public class IsolationApp extends Activity {
           startActivity(secret);
         });
 
-    addRow(this, layout, me + " Ordered", v -> sendOrderedBroadcast(new Intent("dev.apksim.iso.ORDERED"), null,
-        new BroadcastReceiver() {
-          @Override public void onReceive(Context c, Intent i) {
-            ordered = getResultData();
-            updateUidStatus();
-          }
-        }, null, RESULT_OK, "start", null), null, null);
+    addRow(this, layout, me + " Ordered", v -> sendOrdered("dev.apksim.iso.ORDERED"),
+        me + " Aborted", v -> sendOrdered("dev.apksim.iso.STOP"));
+
+    // Nothing in this one's stack is one app's alone.
+    addRow(this, layout, me + " CrashLibrary", v -> MAIN.post(new Shared()), null, null);
 
     setContentView(layout);
+  }
+
+  private void sendOrdered(String action) {
+    sendOrderedBroadcast(new Intent(action), null, new BroadcastReceiver() {
+      @Override public void onReceive(Context c, Intent i) {
+        ordered = getResultData();
+        updateUidStatus();
+      }
+    }, null, RESULT_OK, "start", null);
   }
 
   @Override protected void onSaveInstanceState(Bundle out) {
@@ -272,6 +288,21 @@ public class IsolationApp extends Activity {
       layout.addView(tv);
       layout.addView(compactButton(this, me + " GuestClose", v -> finish()));
       setContentView(layout);
+    }
+  }
+
+  /** Gamma's launcher: hands over to its private main screen before the desktop is there, and goes. */
+  public static final class Splash extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      startActivity(new Intent(this, IsolationApp.class));
+      finish();
+    }
+  }
+
+  public static final class ZoneReceiver extends BroadcastReceiver {
+    @Override public void onReceive(Context c, Intent i) {
+      zones++;
     }
   }
 

@@ -13,13 +13,15 @@ import android.os.Looper;
 import android.os.Process;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowApplication;
+import org.robolectric.shadows.ShadowBroadcastReceiver;
 import org.robolectric.shadows.ShadowInstrumentation;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -63,7 +65,7 @@ final class DesktopBroadcasts {
       code = pr.getResultCode();
       data = pr.getResultData();
       extras = pr.getResultExtras(false);
-      aborted = pr.getAbortBroadcast();
+      aborted |= pr.getAbortBroadcast();
     }
   }
 
@@ -174,9 +176,10 @@ final class DesktopBroadcasts {
       Bundle extras = ordered ? state.extras : null;
       BroadcastReceiver.PendingResult pr = new BroadcastReceiver.PendingResult(code, data, extras, type, ordered, false,
           false, null, 0, 0, senderUid, senderPkg);
-      give(receiver, pr);
+      AtomicBoolean abort = give(receiver, pr);
       receiver.onReceive(t.receiverContext, copy);
       if (!ordered) return;
+      state.aborted = abort.get();
       if (receiver.getPendingResult() == pr) state.take(pr);
       else held[0] = pr;
     });
@@ -184,8 +187,12 @@ final class DesktopBroadcasts {
   }
 
   /** Not setPendingResult: its shadow queues an ordered result for Robolectric's own delivery, which never comes here. */
-  private static void give(BroadcastReceiver receiver, BroadcastReceiver.PendingResult result) {
+  private static AtomicBoolean give(BroadcastReceiver receiver, BroadcastReceiver.PendingResult result) {
     ReflectionHelpers.setField(BroadcastReceiver.class, receiver, "mPendingResult", result);
+    // The shadow's abortBroadcast() sets only this, and it runs no receiver whose last one is set.
+    AtomicBoolean abort = new AtomicBoolean();
+    ReflectionHelpers.setField(ShadowBroadcastReceiver.class, Shadow.extract(receiver), "abort", abort);
+    return abort;
   }
 
   private static BroadcastReceiver instantiateManifestReceiver(DesktopIpc.AppEntry entry, ActivityInfo info, Intent intent) {
@@ -217,7 +224,13 @@ final class DesktopBroadcasts {
     List<Target> out = new ArrayList<>();
     Application primaryApp = RuntimeEnvironment.getApplication();
     String primaryPkg = primaryApp != null ? primaryApp.getPackageName() : null;
-    Map<String, Boolean> primaryManifest = primaryApp != null ? RemoteBroadcasts.manifestReceivers(primaryApp) : Map.of();
+    // Robolectric registers one receiver for each of the primary's <receiver>s, disabled ones too, before any code of
+    // the app runs: the first of its class here. Section 2 has those; a later one the app registered itself.
+    Set<String> primaryManifest = new HashSet<>();
+    DesktopIpc.AppEntry primary = DesktopIpc.entry(primaryPkg);
+    if (primary != null && primary.parsed != null && primary.parsed.receivers != null) {
+      for (PackageParser.Activity recv : primary.parsed.receivers) primaryManifest.add(recv.info.name);
+    }
 
     ComponentName comp = intent.getComponent();
     String targetPkg = comp != null ? comp.getPackageName() : intent.getPackage();
@@ -233,11 +246,7 @@ final class DesktopBroadcasts {
             ? w.context.getPackageName() : primaryPkg;
         if (receiverPkg == null) continue;
         String cls = w.broadcastReceiver.getClass().getName();
-        // Skip primary's manifest receivers pre-registered by Robolectric (handled uniformly in section 2).
-        if (primaryPkg != null && primaryPkg.equals(receiverPkg) && w.context == primaryApp
-            && w.scheduler == null && w.flags == 0 && primaryManifest.containsKey(cls)) {
-          continue;
-        }
+        if (receiverPkg.equals(primaryPkg) && primaryManifest.remove(cls)) continue;
         if (targetPkg != null && !targetPkg.equals(receiverPkg)) continue;
         if (comp != null && !comp.getClassName().equals(cls)) continue;
 
@@ -266,7 +275,12 @@ final class DesktopBroadcasts {
       }
     }
 
-    // 2. Manifest <receiver>s across primary and every registered guest.
+    // 2. Manifest <receiver>s across primary and every registered guest. (The device's own broadcasts say themselves
+    // whether Android 8's limit holds for them: those a manifest receiver may not have are REGISTERED_ONLY.)
+    if ((intent.getFlags() & Intent.FLAG_RECEIVER_REGISTERED_ONLY) != 0) {
+      out.sort(Comparator.comparingInt(Target::priority).reversed());
+      return out;
+    }
     for (DesktopIpc.AppEntry entry : DesktopIpc.entries()) {
       if (entry.parsed == null || entry.parsed.receivers == null || entry.app == null) continue;
       String receiverPkg = entry.pkg;
@@ -284,7 +298,7 @@ final class DesktopBroadcasts {
         } else {
           if (!sameApp) {
             if (!system && !info.exported) continue;
-            if (!explicit && targetSdk >= 26) continue;
+            if (!explicit && !system && targetSdk >= 26) continue;
           }
           boolean matched = false;
           int bestPriority = Integer.MIN_VALUE;

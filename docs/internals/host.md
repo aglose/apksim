@@ -60,7 +60,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the like for every window and each guest's Application). Robolectric's `configurationChange` attaches the
   new instance to the JVM's one Application, so the plugin makes it, as at a start, and
   `ActivityResults.rebuilt` and `Permissions.rebuilt` move what it owes and is owed to the new record.
-  `DesktopTasks.callers` keeps one asker per queued start: with one per Intent, an app that sent
+  `DesktopTasks.CALLERS` (static, as a guest's splash starts its main screen before the desktop is
+  installed) keeps one asker per queued start: with one per Intent, an app that sent
   the same Intent object twice had no caller the second time and passed the `exported` check.
 - Shared-JVM IPC, virtual UIDs, guest jobs and crash containment:
   - `DesktopIpc` (public registry, `active` flag, `withPackage` scoping active package and
@@ -110,7 +111,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `ClassLoader` check first on background threads, stack/cause/suppressed walk via
     `DesktopIpc.packageOfClass` (Tier 2), and main-thread isolated loader fallback (Tier 3),
     returning `null` for unattributed host bugs. A class
-    that several apps bring (androidx, Kotlin) names none of them, and the walk goes on. `Crashes.KillApplication` (honoring
+    that several apps bring (androidx, Kotlin) names none of them, and the walk goes on. With no other
+    frame it is the focused app if that has the class, else the first that does. `Crashes.KillApplication` (honoring
     `-Dapksim.crashes=log`) and `Host.run()` hand attributed crashes to
     `Host.crashDesktopPackage` / `containDesktopCrash`: logs via `Crashes.logForPackage`,
     cancels cross-app `ActivityResults` (`cancelCallee`/`cancelRequester`) and pending

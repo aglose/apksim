@@ -177,9 +177,7 @@ public class Host {
   }
 
   static void recordDesktopCaller(Intent intent, Context who) {
-    Host h = current;
-    DesktopTasks tasks = h == null ? null : h.desktop;
-    if (tasks != null) tasks.requested(intent, who);
+    if (Main.HAS_PLUGINS) DesktopTasks.requested(intent, who);
   }
 
   static String packageOfView(View v) {
@@ -442,6 +440,12 @@ public class Host {
 
   private ArrayDeque<ActivityController<? extends Activity>> focusedStack() {
     return desktop == null ? stack : desktop.focused();
+  }
+
+  /** The package of the desktop's focused window, or null. */
+  static String focusedDesktopPackage() {
+    Activity a = current == null || current.desktop == null ? null : current.focusedActivity();
+    return a == null ? null : a.getPackageName();
   }
 
   private Activity focusedActivity() {
@@ -2836,7 +2840,7 @@ public class Host {
   private void startDesktop(ShadowActivity.IntentForResult start) throws Exception {
     Intent next = start.intent;
     ComponentName c = next.getComponent();
-    DesktopTasks.Asker asker = desktop.caller(next);
+    DesktopTasks.Asker asker = DesktopTasks.caller(next);
     Context caller = asker == null ? null : asker.context().get();
     Activity callerActivity = DesktopTasks.activityOf(caller);
     DesktopTasks.Caller found = callerActivity == null ? null : desktop.findActivity(callerActivity);

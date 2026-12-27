@@ -13,6 +13,7 @@ import android.view.WindowManagerGlobal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import org.robolectric.util.ReflectionHelpers;
@@ -63,11 +64,16 @@ final class DesktopCrash {
 
     // Tier 2: walk throwable, causes, and suppressed exceptions looking for the first app-owned frame.
     Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-    String byStack = attributeFromStack(e, seen, 0);
+    Set<String> candidates = new LinkedHashSet<>();
+    String byStack = attributeFromStack(e, seen, 0, candidates);
     if (byStack != null) return byStack;
 
     // Tier 3: main-thread context ClassLoader fallback (excluding the shared system loader so host bugs stay null).
-    return isMain ? attributeFromLoader(t) : null;
+    String byLoader = isMain ? attributeFromLoader(t) : null;
+    if (byLoader != null || candidates.isEmpty()) return byLoader;
+    // Only library code that several apps bring: an app's crash for certain, whose is a guess. The one in use, if it can be.
+    String focused = Host.focusedDesktopPackage();
+    return candidates.contains(focused) ? focused : candidates.iterator().next();
   }
 
   private static String attributeFromLoader(Thread t) {
@@ -101,21 +107,23 @@ final class DesktopCrash {
     return false;
   }
 
-  private static String attributeFromStack(Throwable cur, Set<Throwable> seen, int depth) {
+  /** The first frame only one app can have made; those of a class several apps bring add these to {@code candidates}. */
+  private static String attributeFromStack(Throwable cur, Set<Throwable> seen, int depth, Set<String> candidates) {
     if (cur == null || depth >= MAX_CAUSE_DEPTH || !seen.add(cur)) return null;
     StackTraceElement[] trace = cur.getStackTrace();
     if (trace != null) {
       for (StackTraceElement frame : trace) {
         String cls = frame.getClassName();
         if (cls == null || cls.isEmpty() || isJdkClass(cls)) continue;
-        String pkg = DesktopIpc.packageOfClass(cls.replace('.', '/'));
-        if (pkg != null) return pkg;
+        List<String> pkgs = DesktopIpc.packagesOfClass(cls.replace('.', '/'));
+        if (pkgs.size() == 1) return pkgs.get(0);
+        candidates.addAll(pkgs);
       }
     }
-    String fromCause = attributeFromStack(cur.getCause(), seen, depth + 1);
+    String fromCause = attributeFromStack(cur.getCause(), seen, depth + 1, candidates);
     if (fromCause != null) return fromCause;
     for (Throwable sup : cur.getSuppressed()) {
-      String fromSup = attributeFromStack(sup, seen, depth + 1);
+      String fromSup = attributeFromStack(sup, seen, depth + 1, candidates);
       if (fromSup != null) return fromSup;
     }
     return null;

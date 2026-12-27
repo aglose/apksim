@@ -89,7 +89,11 @@ final class DesktopTasks {
   /** Who asked for a queued start. The package outlives a short-lived Context. */
   record Asker(String pkg, WeakReference<Context> context) {}
 
-  private final Map<Intent, ArrayDeque<Asker>> callers = new WeakHashMap<>();
+  /**
+   * Static: the plugin makes the guests, whose onCreate may start another activity and finish (a splash), before it
+   * installs the desktop that handles those starts. Weak keys: an ordinary launch with a plugin asks for none back.
+   */
+  private static final Map<Intent, ArrayDeque<Asker>> CALLERS = new WeakHashMap<>();
   private int nextSlotId;
   private String lastTasksLine;
   boolean changed;
@@ -146,17 +150,17 @@ final class DesktopTasks {
 
   // The process-wide start queue records the request code but not the requesting activity.
   // A timer in an unfocused pane can start an activity, even while another pane takes input.
-  synchronized void requested(Intent intent, Context who) {
+  static synchronized void requested(Intent intent, Context who) {
     // One per start: an app may send the same Intent object twice before either is handled.
-    callers.computeIfAbsent(intent, k -> new ArrayDeque<>())
+    CALLERS.computeIfAbsent(intent, k -> new ArrayDeque<>())
         .add(new Asker(who == null ? null : who.getPackageName(), new WeakReference<>(who)));
   }
 
-  synchronized Asker caller(Intent intent) {
-    ArrayDeque<Asker> askers = callers.get(intent);
+  static synchronized Asker caller(Intent intent) {
+    ArrayDeque<Asker> askers = CALLERS.get(intent);
     if (askers == null) return null;
     Asker first = askers.poll();
-    if (askers.isEmpty()) callers.remove(intent);
+    if (askers.isEmpty()) CALLERS.remove(intent);
     return first;
   }
 
