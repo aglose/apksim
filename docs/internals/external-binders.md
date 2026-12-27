@@ -105,6 +105,15 @@ main thread after the call. Its answer goes to `onActivityResult`, or to the Act
 - Not done: the app's activity stays resumed behind the stand-in, where a device would pause or stop it, and an answer
   while the app is in the background comes at once, not on its return. A platform fragment's `startIntentSenderForResult` is not offered, and the app's other processes (`--processes declared`) have no plugins.
 
+**Control commands (`PluginContext.addCommand`).** What a developer does with a simulated service (deliver this push message, decline the next
+payment) is a control command, `plugin ID [ARGS...]`. Under the plugin's id, as a name of its own could be one that apksim gets later, and in a
+test run would have hidden apksim's own that only a running app answers. `Host.runCommand` answers it, and `AdbShell.testRunControl` in a test
+run, both on the main thread, and it goes with its plugin before the next test. As apksim cannot know what a plugin's command does, it runs
+after the input sent before it (`Host.afterInput`), as `open` does, and counts as a write under `claim`. An exception, or a class missing from
+the JAR, is a failed answer and not a crash of the app. The log has its class and frames but not its text, which may quote an argument. After
+`am force-stop` the app stays stopped until a command starts an activity (`scripts/service-plugin/stopped.py`), one started later than the
+command's answer aside. Not done: the flight recorder does not keep these commands, so a replay does not repeat them.
+
 `scripts/build.sh` writes the API classes to `work/plugin-api.jar` for plugin authors. See the
 [example](../../examples/service-plugin/) for the format, build and `scripts/service-plugin-check.sh`.
 

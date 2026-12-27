@@ -2641,7 +2641,7 @@ final class AdbShell {
   }
 
   /** Control commands in a test run, where there is no Host or device controls: what a test's shell calls reach. */
-  private static String testRunControl(String[] a) {
+  private static String testRunControl(String[] a) throws Exception {
     switch (a[0]) {
       case "animscale" -> {
         DeviceControls.setAnimatorScale(app(), a.length < 2 ? 1f : Float.parseFloat(a[1]));
@@ -2714,6 +2714,7 @@ final class AdbShell {
         return "ok";
       }
       default -> {
+        if (Main.HAS_PLUGINS && a[0].equals("plugin")) return onMain(() -> ServicePlugins.command(a));
         return "error: " + a[0] + " is not available in a test run";
       }
     }

@@ -22,6 +22,7 @@ import dev.apksim.art.ServicePlugins.Service;
 import dev.apksim.plugin.ActivityHandler;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.BoundServiceHandler;
+import dev.apksim.plugin.CommandHandler;
 import dev.apksim.plugin.PluginContext;
 import dev.apksim.plugin.PortablePlugin;
 import dev.apksim.plugin.TileRenderer;
@@ -270,6 +271,10 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
 
     @Override public void addActivity(Predicate<Intent> matcher, ActivityHandler handler) {
       throw new UnsupportedOperationException("addActivity needs the default engine");
+    }
+
+    @Override public void addCommand(CommandHandler handler) {
+      throw new UnsupportedOperationException("addCommand needs the default engine");
     }
   }
 

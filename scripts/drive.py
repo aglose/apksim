@@ -58,6 +58,8 @@ def shown_command(cmd):
     if verb == "devpush" and len(parts) > 1:
         rest = stripped.split(None, 2)[2] if len(parts) > 2 else ""
         return f"devpush {parts[1]} ({len(rest)} characters)"
+    if verb == "plugin" and len(parts) > 2:
+        return f"plugin {parts[1]} ({len(stripped.split(None, 2)[2])} characters)"
     if verb == "system" and len(parts) > 3 and parts[1] == "bound":
         return f"system bound {parts[2]} (endpoint hidden)"
     if verb == "system" and len(parts) > 2 and parts[1] in ("deliver", "result", "bind", "broadcast"):

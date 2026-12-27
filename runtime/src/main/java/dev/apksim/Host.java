@@ -1098,7 +1098,8 @@ public class Host {
     String reply;
     boolean hostOwned = Watchdog.hostOwned(cmd.args[0]);
     if (hostOwned) Watchdog.hold();
-    if (startsActivity(cmd.args) || cmd.args[0].equals("restart")) Updates.stopAsked = false;
+    boolean plugin = cmd.args[0].equals("plugin");  // it may only ask something: the app stays stopped unless it starts an activity (below)
+    if (startsActivity(cmd.args) && !plugin || cmd.args[0].equals("restart")) Updates.stopAsked = false;
     try {
       if (cmd instanceof ArtemisHelper.Edit edit) {
         try {
@@ -1128,6 +1129,7 @@ public class Host {
       return;
     } finally {
       if (hostOwned) Watchdog.release();
+      if (plugin && shadowOf(app).peekNextStartedActivityForResult() != null) Updates.stopAsked = false;
     }
     if (Answers.isFailed(reply)) cmd.fail(reply);
     else cmd.finish(reply);
@@ -2056,7 +2058,9 @@ public class Host {
   }
 
   private static boolean startsActivity(String[] a) {
-    return a[0].equals("open") || a.length > 1 && (a[0].equals("system") && (a[1].equals("deliver") || a[1].equals("activate"))
+    // A plugin's command too, as only the plugin knows what it does.
+    return a[0].equals("open") || Main.HAS_PLUGINS && a[0].equals("plugin")
+        || a.length > 1 && (a[0].equals("system") && (a[1].equals("deliver") || a[1].equals("activate"))
         || (a[0].equals("tile") || a[0].equals("watchface")) && a[1].equals("show") || a[0].equals("complication") && a[1].equals("tap")
         || a[0].equals("notifications") && (a[1].equals("open") || a[1].equals("action") || a[1].equals("reply")
             || a[1].equals("ongoing") && a.length > 2));
@@ -5792,6 +5796,7 @@ public class Host {
       }
       default -> {
         String r = controls.run(a);
+        if (Main.HAS_PLUGINS && a[0].equals("plugin")) r = ServicePlugins.command(a);
         return r != null ? r : Answers.failed("unknown command: " + a[0]);
       }
     }

@@ -9,6 +9,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 includes the key that admits a connection to another app's Binder server. `ControlCheck` and
 `scripts/control-echo-check.py` cover this, including `checked system bound`.
 
+`plugin ID [ARGS...]` is a `--plugin` JAR's own command (`PluginContext.addCommand`, external-binders.md "Local service plugins").
+
 For the optional interpreter's subset see docs/art.md. Its `Stats.read` reports `frames`, `heapUsedMb`,
 `footprintMb`, `cpuMs` and `pid` in the default engine's units, plus `engine=art`, loaded guest classes and
 executed DEX instructions. ARM64 translation adds JNI invocation count `arm64Calls`, CPU steps
@@ -684,7 +686,7 @@ check) uses temporary slots and holds a lock across processes in checkout, insta
 `scripts/ctl.py list` / `ctl.py [@PID|@PORT|@APKNAME] CMD [ARGS] [';' CMD...]` finds running instances by themselves
 (each writes `work/tmp/<pid>/control.port`, and `launch.info` with APK, device and launch owner); `--control auto` takes a free port.
 `ctl.py` (for a chain of commands) and `drive.py` print the length instead of the text of `type`, `type64`, `replace64`, `autofill fill`,
-`devpush` (not its package), the last word (the extras) of `system deliver|result|bind|broadcast`, a `key` that types, `clipboard set` and `auth`: the instance's
+`devpush` (not its package), `plugin` (not its ID), the last word (the extras) of `system deliver|result|bind|broadcast`, a `key` that types, `clipboard set` and `auth`: the instance's
 own log line (`CommandLog`) hides the same ones. A `key` that types (`CommandLog.typingKey`: letters, digits, symbols, Space, the number pad,
 Shift and Alt; the flight recorder's rule for a password field too) is `key (1 characters)`, its modifiers left out, since a password also comes a key at a
 time: UiAutomation's `injectInputEvent` (Maestro's `inputText`) and `adb shell input keyevent` (issue 1129). A line a key tells the length, as `type` does.

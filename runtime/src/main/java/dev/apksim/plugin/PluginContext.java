@@ -35,4 +35,10 @@ public interface PluginContext {
    * match. For PackageManager to know the activity, name it in {@link PackageInfo#activities} of a package added.
    */
   void addActivity(Predicate<Intent> matcher, ActivityHandler handler);
+
+  /**
+   * Answers the control command {@code plugin ID [ARGS...]}, ID being this plugin's, sent as any other (--control, ctl.py,
+   * {@code adb shell apksim plugin ID ...}) or from a test with UiAutomation.executeShellCommand. Once per plugin.
+   */
+  void addCommand(CommandHandler handler);
 }

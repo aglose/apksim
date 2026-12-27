@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What scripts/drive.py and scripts/ctl.py print of the commands they send (#913).
 
-An instance logs the text of `type`, `type64`, `autofill fill`, `devpush`, `system deliver|result|bind|broadcast`, of a
+An instance logs the text of `type`, `type64`, `autofill fill`, `devpush`, `plugin`, `system deliver|result|bind|broadcast`, of a
 `key` that types (#1129), of `clipboard set` and of an `auth` token (#1241) by its length only (CommandLog.java), so that a password or a pasted token stays out of a terminal, a CI log and an agent's transcript. The
 `command -> reply` line of the two clients must not undo that. A fake instance (a socket on an ephemeral port that
 answers `ok` and keeps every line it gets) stands in for `--control auto`. For each command the check wants:
@@ -28,6 +28,7 @@ CASES = [
     (f"checked replace64 {B64} v3", f"checked replace64 ({len(B64)} Base64 characters)"),
     (f"autofill fill {SECRET}", f"autofill fill ({N} characters)"),
     (f"devpush example.app {SECRET}", f"devpush example.app ({N} characters)"),
+    (f"plugin some.id {SECRET}", f"plugin some.id ({N} characters)"),
     *((f"system {verb} example.app {EXTRAS}", f"system {verb} example.app ({len(EXTRAS)} characters)")
       for verb in ("deliver", "result", "bind", "broadcast")),
     (f"system bound 7 12345:{SECRET} 2", "system bound 7 (endpoint hidden)"),
