@@ -242,6 +242,7 @@ public final class SkinsCheck {
 
       // 4h. Every built-in skin still passes Skin.check()
       Path builtin = Skins.builtinDir();
+      check(builtin != null && Files.isDirectory(builtin), "built-in skins directory available", String.valueOf(builtin));
       if (builtin != null && Files.isDirectory(builtin)) {
         List<Path> builtins;
         try (Stream<Path> st = Files.list(builtin)) {

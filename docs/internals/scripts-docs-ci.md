@@ -280,7 +280,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `check-migrate-state.sh` (CI quick check: linked scratch, failed moves, partial copies, collisions and concurrent
   retries in disposable homes. A stand-in launch opens a test slot only after migration succeeds),
   `watch-round-check.py` (the device sensor loop in `ci-smoke.sh` compares default and raw watch screenshots pixel by pixel and checks identical phone PNGs),
-  `skin-check.py` (`apksim skin` against a frame drawn with a known hole), `share-check.py` and `share-swarm.java` (a
+  `skin-check.py` (`apksim skin` against a frame drawn with a known hole),
+  `check-skins.sh` (CI quick check, `dev.apksim.skin.SkinsCheck`: `--force` backup/restore replacement under fault-injected moves and staged PNG/cover validation in a disposable store), `share-check.py` and `share-swarm.java` (a
   shared serve session's view-only link and many viewers at once, see "apksim serve"), `rec-check.py` (the flight recorder against the test app and the network fixture: every channel, a checkpoint read
   back, the saved bundle, a crash bundle), `crash-capture-check.py` (CI quick check in disposable JVMs, no APK or
   sockets, checks the last response in startup and running crash bundles and a standalone HAR, an earlier save

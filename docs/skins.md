@@ -81,7 +81,7 @@ apksim skin export NAME [--out ZIP]
   and 2) and exits 2; it never guesses.
 - `skin show` and `skin add` warn when the frame covers more than 10% of the screen rectangle (the position is
   probably wrong); `skin preview` draws the frame over the pattern, so any misfit shows.
-- Images given as JPEG or GIF are stored as PNG. `--force` replaces a skin of the same name.
+- Direct `skin add` converts JPEG or GIF images to PNG; `skin add --from` requires PNG images. `--force` replaces a skin of the same name.
 - `skin add --from` takes a folder, a zip (files at the top or inside one folder) or an http(s) URL of a zip, at most
   64 MB unpacked, with no paths that leave the folder. The name is the one in its skin.json. `skin export` writes the
   same layout, so the two round-trip.
