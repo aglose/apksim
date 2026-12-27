@@ -8,7 +8,7 @@ set -euo pipefail
 # On Linux (containers, CI) there is no window, Metal or sandbox-exec: the app runs headless and the
 # container is its sandbox.
 # Builtins only up to the warm-launch hand-off below: every fork costs a few ms there.
-case "${OSTYPE:-}" in darwin*) OS=Darwin ;; linux*) OS=Linux ;; *) OS="$(uname -s)" ;; esac
+case "${OSTYPE:-}" in darwin*) OS=Darwin ;; linux*) OS=Linux ;; msys*) OS=Windows ;; *) OS="$(uname -s)" ;; esac
 # Only the JVM gets the runtime's preloads (DYLD_INSERT_LIBRARIES, from ENVP below), never this script: an instance's
 # JVM has them, and the launchers it runs (the next standby, --crash-summary) inherit them wherever macOS passes DYLD_*
 # variables on (System Integrity Protection off, as on GitHub's Mac runners). There dyld refuses the arm64 libraries to
@@ -25,6 +25,42 @@ if [[ "$SRC" == */* ]]; then
   CDPATH= cd -- "${SRC%/*}" >/dev/null; ROOT="$PWD"; CDPATH= cd -- "$OLDPWD" >/dev/null
 else
   ROOT="$PWD"
+fi
+if [[ "$OS" == Windows ]]; then
+  # Git Bash sees C:/dir and /c/dir as the same file. Normalize drive paths before the
+  # absolute-path checks below. Never reinterpret an instrumentation argument or regex.
+  export PATH="/usr/bin:$PATH"
+  WINDOWS_SCRATCH="${APKSIM_WINDOWS_SCRATCH:-}"
+  unset APKSIM_WINDOWS_SCRATCH
+  if [[ -n "${EPOCHREALTIME:-}" ]]; then
+    start="${EPOCHREALTIME/./}"
+    export APKSIM_T0="${APKSIM_T0:-${start:0:13}}"
+  fi
+  win_args=()
+  literal=0
+  for arg in "$@"; do
+    if ((literal)); then literal=$((literal-1))
+    elif [[ "$arg" == -e ]]; then literal=2
+    elif [[ "$arg" == --bundles-redact || "$arg" == --network-redact || "$arg" == --jvm ]]; then literal=1
+    elif [[ "$arg" =~ ^([a-zA-Z]):[\\/] ]]; then
+      drive="${BASH_REMATCH[1]}"
+      arg="/${drive,,}/${arg:3}"
+      arg="${arg//\\//}"
+    fi
+    win_args+=("$arg")
+  done
+  set -- "${win_args[@]}"
+  # Java child launches must use the same Git Bash, never the WSL bash.exe on PATH.
+  APKSIM_GIT_BASH="$(cd "${BASH%/*}" && pwd -W)/${BASH##*/}"
+  export APKSIM_GIT_BASH
+  # A warm JVM, a sandboxed Beam agent and the other hosts' native helpers are not available here.
+  export APKSIM_STANDBY=0 APKSIM_DEVICE_PATHS=0 APKSIM_APK_AOT=0
+  case "${1:-}" in
+    mcp|compat|maestro|map)
+      echo "Use apksim.ps1 $1 with Docker Desktop for this command." >&2; exit 2 ;;
+    beam|avd|emulator|finder|gles|use|os|--spawn-standby|--stop-standbys)
+      echo "apksim $1 is unavailable on Windows" >&2; exit 2 ;;
+  esac
 fi
 # What apksim writes (the startup cache, translated classes, app data, scratch, screenshots): a source checkout keeps
 # it in its own work/, an installed release (work/release, from scripts/package-release.sh) in the user's state folder
@@ -171,6 +207,22 @@ EXTRA_CP=""  # not from the environment: only opt-in experimental flags add jars
 build_base_cp() {
   TMP="${TMPDIR:-/tmp}"
   LIBDIR="$ROOT/work/runtime/lib"
+  if [[ "$OS" == Windows ]]; then
+    # No symlink privilege required. Git Bash converts this path list to a Windows class path.
+    LIBS="$LIBDIR"
+    CP="$ROOT/work/apksim.jar"
+    local jar
+    if [[ "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 && -f "$ROOT/work/runtime/android-all-flat.jar" ]]; then
+      CP="$CP:$ROOT/work/runtime/android-all-flat.jar"
+    fi
+    for jar in "$LIBDIR"/*.jar; do
+      [[ "$jar" == */nativeruntime-dist-* ]] && continue
+      [[ "$jar" == */android-all-instrumented-* && "$CP" == *"/android-all-flat.jar"* ]] && continue
+      CP="$CP:$jar"
+    done
+    CP="$CP${EXTRA_CP:+:$EXTRA_CP}"
+    return
+  fi
   LIBS="${TMP%/}/apksim-rt-$(printf '%s' "$ROOT" | { shasum 2>/dev/null || sha1sum; } | cut -c1-12)"
   [[ -L "$LIBS" && ! -e "$LIBS" ]] && rm -f "$LIBS"
   if [[ -e "$LIBS" && "$(readlink "$LIBS")" != "$LIBDIR" ]]; then
@@ -963,7 +1015,14 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --replay-dir) EXTRA+=("-Dapksim.replay=$2"); shift 2 ;;
     --replay-out) mkdir -p "$2" && REPLAY_OUT="$(cd "$2" && pwd -P)"; EXTRA+=("-Dapksim.replay.out=$REPLAY_OUT"); shift 2 ;;
     # Run a test APK (androidTest build) against the app, as `am instrument -w -r [-e KEY VALUE]...` would.
-    --instrument) TEST_APK="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; EXTRA+=("-Dapksim.instrument=$TEST_APK"); TEST_RUN=1; shift 2 ;;
+    --instrument)
+      if [[ "$OS" == Windows ]]; then
+        TEST_APK="${2//\\//}"
+        [[ "$TEST_APK" == /* ]] || TEST_APK="$PWD/$TEST_APK"
+      else
+        TEST_APK="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+      fi
+      EXTRA+=("-Dapksim.instrument=$TEST_APK"); TEST_RUN=1; shift 2 ;;
     -e) EXTRA+=("-Dapksim.instrument.$2=$3"); shift 3 ;;
     # A pre-warmed test process (instrument.py --isolate's pool): boots, then reads the test's -e pairs from stdin.
     --pooled) EXTRA+=("-Dapksim.pooled=true"); shift ;;
@@ -1417,7 +1476,21 @@ unset APKSIM_RESTART APKSIM_RELAUNCH
 # dependency path, so always go through a link without any.
 build_base_cp
 # `exec` keeps this PID, which is how a later launch knows whether this scratch dir is still in use.
-mkdir -p "$STATE/tmp/$$"
+SCRATCH="$STATE/tmp/$$"
+if [[ "$OS" == Windows ]]; then
+  # An MSYS PID is not the Windows JVM's PID. Storage sweeps dead numeric folders.
+  if [[ "$WINDOWS_SCRATCH" =~ ^windows[.][a-f0-9]{32}$ && -d "$STATE/tmp/$WINDOWS_SCRATCH" ]]; then
+    SCRATCH="$STATE/tmp/$WINDOWS_SCRATCH"
+    EXTRA+=(-Dapksim.windowsSupervisor=true)
+  else
+    mkdir -p "$STATE/tmp"
+    SCRATCH="$(mktemp -d "$STATE/tmp/windows.XXXXXXXX")"
+  fi
+  EXTRA+=(-Dapksim.quickExit=false)
+  export MSYS2_ARG_CONV_EXCL="-Dapksim.instrument.;-Dapksim.bundles.redact.;-Dapksim.networkRedact=;-Dapksim.setting.;-Dapksim.sysfs."
+else
+  mkdir -p "$SCRATCH"
+fi
 # An APK runs as ordinary code in this process, with no VM around it, so confine it: it can only
 # write under its state folder (work/, or the install's state folder) and temp, and cannot read credentials. Network stays on unless --no-network.
 SANDBOX=()
@@ -1740,6 +1813,10 @@ if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && -n "${APKSIM_BEAM_ENV:-}" ]]; then
     ENVP+=("${BEAM_ENV_PAIRS[@]}")
   fi
 fi
+if [[ "$OS" == Windows && -n "${NO_NET:-}" ]]; then
+  echo "[apksim] Windows native mode cannot enforce --no-network. Use apksim.ps1 sandbox app.apk." >&2
+  exit 2
+fi
 if [[ "$OS" != Darwin && -n "${NO_NET:-}" ]]; then
   echo "[apksim] --no-network is macOS-only; in a container use docker run --network none" >&2
 fi
@@ -1860,8 +1937,9 @@ if [[ -n "${APKSIM_NO_CORE:-}" ]]; then NOCORE=(-XX:-CreateCoredumpOnCrash); uli
 # the hook is only set when both paths are made of plain characters (and spaces, which the quotes cover). APKSIM_SCRATCH is where the ELF loader lists the
 # libraries it mapped (their addresses are anonymous to the JVM) and the summary leaves its marker for the abort handler.
 unset APKSIM_SCRATCH
+if [[ "$OS" = Windows ]]; then export APKSIM_SCRATCH="$SCRATCH"; fi
 CRASHREPORT=()
-if [[ -z "${APKSIM_NO_CORE:-}" && -z "${APKSIM_BEAM_SANDBOX:-}" && "$ROOT" =~ ^[A-Za-z0-9_./+@:,=-]+$ && "$STATE" =~ ^[A-Za-z0-9_./+@:,=\ -]+$ ]]; then
+if [[ "$OS" != Windows && -z "${APKSIM_NO_CORE:-}" && -z "${APKSIM_BEAM_SANDBOX:-}" && "$ROOT" =~ ^[A-Za-z0-9_./+@:,=-]+$ && "$STATE" =~ ^[A-Za-z0-9_./+@:,=\ -]+$ ]]; then
   export APKSIM_SCRATCH="$STATE/tmp/$$"
   # The paths are single-quoted for that shell: the state folder of an installed release has a space in it on a Mac.
   CRASHREPORT=("-XX:ErrorFile=$STATE/tmp/$$/hs_err_pid%p.log" "-XX:OnError='$ROOT/apksim' --crash-summary '$STATE/tmp/$$/hs_err_pid%p.log' 134")
@@ -1941,6 +2019,6 @@ exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE
   --add-opens=java.base/sun.util.calendar=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED \
   --enable-native-access=ALL-UNNAMED \
   -Drobolectric.offline=true -Drobolectric.dependency.dir="$LIBS" -Drobolectric.enabledSdks=37 -Drobolectric.pixelCopyRenderMode=hardware \
-  -Djava.io.tmpdir="$STATE/tmp/$$" -Dapksim.root="$ROOT" -Dapksim.cacheRoot="$STATE/cache" -Dapksim.runtime="$ROOT/work/runtime" "${AOT[@]+"${AOT[@]}"}" "${JIT[@]+"${JIT[@]}"}" \
+  -Djava.io.tmpdir="$SCRATCH" -Dapksim.root="$ROOT" -Dapksim.cacheRoot="$STATE/cache" -Dapksim.runtime="$ROOT/work/runtime" "${AOT[@]+"${AOT[@]}"}" "${JIT[@]+"${JIT[@]}"}" \
   "${MALLOC_TRIM[@]+"${MALLOC_TRIM[@]}"}" "${EXTRA[@]+"${EXTRA[@]}"}" \
   -cp "$CP" dev.apksim.Main "$APK"

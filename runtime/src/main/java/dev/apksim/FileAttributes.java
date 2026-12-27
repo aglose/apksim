@@ -149,14 +149,17 @@ final class FileAttributes {
       refused = call.equals("setxattr") ? OsConstants.EPERM : OsConstants.ENODATA;
     } else if (length == USER.length()) {
       refused = OsConstants.EINVAL;
-    } else if (!permits(p, write)) {
-      refused = OsConstants.EACCES;
     }
     if (refused != 0) throw new ErrnoException(call, refused);
-    return view(call, p);
+    UserDefinedFileAttributeView attributes = view(call, p);
+    if (!permits(p, write)) throw new ErrnoException(call, OsConstants.EACCES);
+    return attributes;
   }
 
   private static UserDefinedFileAttributeView view(String call, Path p) throws ErrnoException {
+    // Windows exposes alternate data streams here and has no POSIX owner bits. Android's
+    // ContextImpl tolerates EOPNOTSUPP when tagging a cache directory with its inode.
+    if (HostOs.WINDOWS) throw new ErrnoException(call, OsConstants.EOPNOTSUPP);
     UserDefinedFileAttributeView view = Files.getFileAttributeView(p, UserDefinedFileAttributeView.class);
     if (view == null) throw new ErrnoException(call, OsConstants.EOPNOTSUPP);
     return view;

@@ -39,6 +39,7 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
   private ByteBuffer tapScratch;
   /** Set for a track with no sound device (the Linux image): its head is a clock, {@link VirtualOut}. [out] is then 1. */
   private VirtualOut virt;
+  private WindowsAudio speakers;
 
   /**
    * Whether tracks here get a virtual output (issue 545): hosts with no sound device, in running instances (test runs
@@ -68,6 +69,9 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     int bytesPerFrame = channels * (encoding == AudioFormat.ENCODING_PCM_FLOAT ? 4 : encoding == AudioFormat.ENCODING_PCM_8BIT ? 1 : 2);
     if (virtual) {
       virt = new VirtualOut(real.getSampleRate(), bytesPerFrame, bufferBytes);
+      if (dev.apksim.HostOs.WINDOWS && !Boolean.getBoolean("apksim.virtualAudio")) {
+        speakers = WindowsAudio.open(real.getSampleRate(), channels, bufferBytes / Math.max(1, bytesPerFrame));
+      }
       out = 1;
     } else {
       out = SimAudio.nativeOutCreate(real.getSampleRate(), channels, encoding, bufferBytes);
@@ -107,10 +111,12 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
 
   private void oPlay(long o, boolean on) {
     if (virt != null) virt.play(on); else SimAudio.nativeOutPlay(o, on);
+    if (speakers != null) speakers.play(on);
   }
 
   private void oFlush(long o) {
     if (virt != null) virt.flush(); else SimAudio.nativeOutFlush(o);
+    if (speakers != null) speakers.flush();
   }
 
   private long oPlayed(long o) {
@@ -139,7 +145,7 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     long at = tap ? System.currentTimeMillis() * 1000L : 0;  // before a write that may block for room
     int n = oWrite(o, direct, offset, bytes - bytes % frameBytes, blocking);
     STATS.addAndGet(1, n / frameBytes);
-    if (tap && n > 0) tap(direct, offset, n, queued, at);
+    if ((tap || speakers != null) && n > 0) tap(direct, offset, n, queued, at);
     return n;
   }
 
@@ -169,7 +175,8 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
       pcm = tapScratch;
       bytes = samples * 2;
     }
-    AudioTap.offer(trackId, real.getSampleRate(), real.getChannelCount(), pcm, bytes, queued, atMicros);
+    if (speakers != null) speakers.write(pcm, bytes);
+    if (AudioTap.wanted()) AudioTap.offer(trackId, real.getSampleRate(), real.getChannelCount(), pcm, bytes, queued, atMicros);
   }
 
   /** AudioTrack.getNativeOutputSampleRate, AudioManager's PROPERTY_OUTPUT_SAMPLE_RATE too. */
@@ -359,6 +366,7 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     if (virt != null) {
       STATS.addAndGet(2, virt.underruns());
       virt.close();
+      if (speakers != null) speakers.close();
     } else {
       STATS.addAndGet(2, SimAudio.nativeOutUnderruns(o));
       SimAudio.nativeOutRelease(o);

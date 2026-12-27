@@ -150,7 +150,8 @@ final class Warmer {
     List<String> cmd = new ArrayList<>();
     if (Files.isExecutable(Path.of("/usr/bin/nice"))) cmd.addAll(List.of("/usr/bin/nice", "-n", "10"));
     // Background work, as the nice says: not at an app's own priority (ThreadQos).
-    cmd.addAll(List.of(serve.launcher.toString(), "--jvm", "-Dapksim.noBoost=true", "--headless", "--fresh", "--no-autofill", "--data-slots", serve.home,
+    cmd.addAll(dev.apksim.HostOs.launcher(serve.launcher));
+    cmd.addAll(List.of("--jvm", "-Dapksim.noBoost=true", "--headless", "--fresh", "--no-autofill", "--data-slots", serve.home,
         "--exit-after-first-frame", "--control", "auto"));  // its control port: how its JVM is known (below)
     if (serve.noNetwork) cmd.add("--no-network");
     if (serve.moveSharedData) cmd.add("--move-shared-data");
@@ -164,7 +165,7 @@ final class Warmer {
     if (serve.beam) SharedDataLibs.addFlag(cmd, j.apk, build, j.app.name(), System.err::println);
     cmd.add(j.apk.toString());
     Files.createDirectories(serve.logs);
-    ProcessBuilder pb = new ProcessBuilder(cmd).redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
+    ProcessBuilder pb = new ProcessBuilder(cmd).redirectInput(dev.apksim.HostOs.nullInput())
         .redirectErrorStream(true).directory(serve.logs.toFile());
     serve.instanceEnvironment(pb);
     // On Linux a warm-up launches cold (issue 561): it exits at its first frame, and taking the standby would leave the

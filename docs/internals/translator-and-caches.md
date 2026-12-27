@@ -3,6 +3,12 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Windows cache reads
+Windows disallows replacing a mapped pack. `ClassCache.Pack.open` reads a private, read-only direct buffer
+there. Other hosts still map the file. Both read the same bytes, so this choice does not change a translation.
+`ReplacedClasses` keys Windows exclusions by canonical path, size and modified time. On Unix the inode must
+be printed unsigned like stat, including when an overlay filesystem sets the high bit.
+
 ## Code notes
 - `invoke-direct` can name a constructor whose forwarding body the optimizer removed. ART finds the same descriptor up
   the superclass chain. HotSpot requires the declaring class at `invokespecial` (`MethodTranslator.constructorOwner`).

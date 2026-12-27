@@ -48,7 +48,9 @@ final class StreamBars {
     if (navPx > 0 && navPx <= height) {
       bottom = strip(width, navPx, density, c -> nav(c, width / density, navPx / density, darkNav, buttons));
     }
-    FrameStream.setBars(new Overlay(width, height, top, bottom));
+    Overlay overlay = new Overlay(width, height, top, bottom);
+    SimWindow.desktopBars(overlay);
+    FrameStream.setBars(overlay);
   }
 
   /** Left edge of the clock in dp (occupies 16..56 dp, shifted 8 dp past an overlapping cutout). */

@@ -280,6 +280,8 @@ zoom stays Cocoa's. Its frames are the test movie's (`TestRecorder.LIVE`: the wi
 stderr, as for a movie; the window's own failure costs the movie nothing (its own try). Not with `-Dapksim.instrument.log` (listing runs), nor off a Mac (a line on stderr says the run
 stays headless). Checked: `scripts/observer-gate.py --window background` on the whole test app's suite gave the same
 460 tests and outcomes; a window-only run of the suite matched; `scripts/record-check.py` still passes; and
+On Windows x64, an explicit `--window` also enables `TestRecorder.LIVE`. The Swing viewer discards input
+and writes binary PPM captures for the same test hook as the Mac viewer.
 `scripts/test-window-check.py` saves the window's own pixels after each test (`-Dapksim.testWindow.shots=DIR`,
 `Class#method.ppm`, the `wshot` capture, a binary PPM) and checks that each has at least 16 colours on a sample grid, that
 two tests ending on different screens (Home, Trips) left different pictures and that most pictures differ (a frozen

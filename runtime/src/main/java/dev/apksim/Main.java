@@ -36,6 +36,12 @@ public final class Main {
       // Still single-threaded before initTestEnvironmentAhead(): replace JarLoaders with zero-heap mmapped readers
       // so cold launches never retain ~9 MB of ZipFile$Source CEN tables on the Java heap (disabled during AOT train).
       MappedClassPath.install(true);
+      // RobolectricTestRunner sets java.awt.headless=true in its static initializer.
+      // Let AWT choose and cache the real desktop mode before starting that thread.
+      if (HostOs.WINDOWS && (System.getProperty("apksim.testWindow") != null
+          || !Boolean.getBoolean("apksim.headless") && System.getProperty("apksim.instrument") == null)) {
+        java.awt.GraphicsEnvironment.isHeadless();
+      }
       initTestEnvironmentAhead();
     }
     try {

@@ -3,6 +3,15 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Windows desktop
+`SimWindow` uses `DesktopWindow` on Windows. Its internal headless flag guards the Mac JNI calls. Ask
+`isHeadless()` about the app, which may have a Swing window or an input-free instrumentation viewer.
+`Main` lets AWT determine display availability before Robolectric sets the headless property. Swing owns the
+window on the event dispatch thread. It sends timestamped events to Host's queue and wakes Host, mapping clicks
+through the same scale and offset used for drawing. The raster thread copies the BGRA frame before returning.
+The system bars come from `StreamBars`. The panel and `wshot` use the same compositing path, at different scales.
+Keep the menu tags in sync with `DeviceControls.MENU`. Video uses the portable AVI recorder.
+
 ## Simulator features (Mac window)
 With one usable slot left in the Mac input queue, a move can replace the preceding move of the same kind.
 That leaves room for the lift after a long drag. With three slots left (two-finger centre, press and lift), wheel deltas at the same point in

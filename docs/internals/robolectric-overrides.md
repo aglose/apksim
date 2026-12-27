@@ -3,6 +3,13 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Windows runtime
+`FastNativeLoader` supplies a platform-specific trailing separator to the native font loader. The Windows
+build uses the x86_64 DLLs in android-all-instrumented and nativeruntime-dist-compat. The DLLs implement
+framework services such as HWUI. Loading Android libraries supplied by an APK separately requires the ELF
+loader (native.md, Windows x64 bridge). ShadowSimStatFs normalizes Windows separators before testing
+device paths such as /data. A device path absent on the host uses the app data volume's free space.
+
 ## Code notes
 - At the end of a Parcel, Android's `readInt()` returns 0 and leaves the position alone. OpenUDID writes an int,
   sends a different Parcel to its service and reads the first one at its end in `onServiceConnected`. Robolectric's

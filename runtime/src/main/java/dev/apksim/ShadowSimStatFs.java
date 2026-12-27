@@ -41,7 +41,7 @@ public class ShadowSimStatFs extends ShadowStatFs {
     if (registered) return;
     File f = new File(path);
     if (!f.exists()) {
-      Application app = DEVICE.matcher(path).matches() ? RuntimeEnvironment.getApplication() : null;
+      Application app = DEVICE.matcher(path.replace(File.separatorChar, '/')).matches() ? RuntimeEnvironment.getApplication() : null;
       if (app == null) {
         throw new IllegalArgumentException("Invalid path: " + path, new ErrnoException("statvfs", OsConstants.ENOENT));
       }

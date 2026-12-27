@@ -9,7 +9,14 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE  // dladdr on glibc
 #endif
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#define PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP PTHREAD_RECURSIVE_MUTEX_INITIALIZER
+#define dlsym(h, name) ((void *)GetProcAddress((HMODULE)(h), name))
+#else
 #include <dlfcn.h>
+#endif
 #include <jni.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -23,7 +30,9 @@
 #endif
 
 #include "elfloader.h"
+#ifndef _WIN32
 #include "gles_abi.h"
+#endif
 
 enum { RESULT_SUCCESS = 0, RESULT_BAD_PARAMETER = -1, RESULT_JNI_EXCEPTION = -2, RESULT_ALLOCATION_FAILED = -3 };
 
@@ -70,7 +79,9 @@ void jnigraphics_init(void *jenv) {
     return;
   }
   helper = (*env)->NewGlobalRef(env, c);
+#ifndef _WIN32
   hwbuffer_init(env);
+#endif
 }
 
 // A Java exception from a call of ours is reported and cleared: native code calling the NDK does not expect one.
@@ -302,8 +313,15 @@ static _Atomic(GlesProc) get_proc;  // the real eglGetProcAddress, once either s
 #ifndef __APPLE__
 static _Atomic(void *) egl_exports, gles_exports;  // the libEGL and libGLESv2 those functions are in
 static void *library_of(void *fn) {
+#ifdef _WIN32
+  HMODULE module;
+  if (fn && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                              (LPCWSTR)fn, &module)) return module;
+  return NULL;
+#else
   Dl_info in;
   return fn && dladdr(fn, &in) && in.dli_fname ? dlopen(in.dli_fname, RTLD_LAZY | RTLD_NOLOAD) : NULL;
+#endif
 }
 #endif
 
@@ -468,6 +486,7 @@ void *gles_library_function(const char *name) {
   return proc(name);
 }
 
+#ifndef _WIN32
 // What a call by that name goes to: an external texture's calls are ours (externaltex.c), and on the Mac a few framebuffer
 // functions (msaaresolve.c). No name is in both.
 static void *gles_function(const char *name) {
@@ -549,10 +568,13 @@ static const unsigned char *gl_get_string(unsigned name) {
   return NULL;
 }
 
+#endif
 void *jnigraphics_lookup(const char *name) {
+#ifndef _WIN32
   if (!strcmp(name, "glGetString")) return (void *)gl_get_string;
   void *buffers = hwbuffer_lookup(name);
   if (buffers) return buffers;
+#endif
   if (strncmp(name, "AndroidBitmap_", 14)) return NULL;
   static const struct { const char *name; void *fn; } table[] = {
       {"getInfo", (void *)bm_get_info}, {"lockPixels", (void *)bm_lock_pixels}, {"unlockPixels", (void *)bm_unlock_pixels},

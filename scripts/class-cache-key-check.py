@@ -53,6 +53,7 @@ ALLOWED = {
         "dev/apksim/TestAot": "notes which classes a test process asked for, for the pair's startup cache",
     },
     "dev/apksim/ClassCache": {
+        "dev/apksim/HostOs": "selects how a pack is read (mapped or copied), with identical bytes",
         "dev/apksim/BeamSandbox": "the folders a beamed app's caches are in, each named by the key itself",
         "dev/apksim/Storage": "names temporary files",
     },

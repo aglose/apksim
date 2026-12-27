@@ -17,7 +17,14 @@
 // - Calls into the library hold gles_lock (but those that only read the thread's own state), calls into Java never do: a
 //   Java thread may hold it for a collection to wait for. `lock` guards the two lists here, over neither.
 // What is not done is listed in docs/internals/native.md "Native EGL".
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#define dlsym(h, name) ((void *)GetProcAddress((HMODULE)(h), name))
+#define dlerror() "could not load ANGLE"
+#else
 #include <dlfcn.h>
+#endif
 #include <errno.h>
 #include <jni.h>
 #include <pthread.h>
@@ -141,6 +148,19 @@ static void *open_library(const char *name) {
   char path[1100];
   snprintf(path, sizeof path, "%s/%s.dylib", library_dir, name);
   return library_dir[0] ? dlopen(path, RTLD_NOW | RTLD_LOCAL) : NULL;
+}
+#elif defined(_WIN32)
+#define HOW "Set APKSIM_GLES_DIR to the directory containing the ANGLE DLLs"
+#define NONE ", and Windows could not find ANGLE. " HOW
+static void *gles_names;
+static void *open_library(const char *name) {
+  wchar_t path[1152];
+  char utf8[1152];
+  if (!library_dir[0]) return NULL;
+  snprintf(utf8, sizeof utf8, "%s/%s.dll", library_dir, name);
+  if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, path, 1152)) return NULL;
+  for (wchar_t *p = path; *p; ++p) if (*p == L'/') *p = L'\\';
+  return LoadLibraryExW(path, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
 }
 #else
 #define HOW "Install Mesa's (Ubuntu's libegl1, libgles2, libegl-mesa0 and libgl1-mesa-dri), or set APKSIM_GLES_DIR to a folder with a libEGL.so and a libGLESv2.so"
@@ -349,6 +369,9 @@ static const char *const lacking[] = {
 };
 
 int nativegl_binds(const char *name) {
+#ifdef _WIN32
+  return 0;  // all supported calls are resolved eagerly by bionic_lookup
+#endif
   if (!is_gl(name) && !is_egl(name)) return 0;
   for (size_t i = 0; i < sizeof lacking / sizeof lacking[0]; i++) {
     if (!strcmp(name, lacking[i])) return 0;
@@ -790,7 +813,7 @@ static EGLDisplay e_get_display(void *native) {
     EGLDisplay d = LOCKED(real.GetPlatformDisplayEXT(EGL_PLATFORM_ANGLE_ANGLE, NULL, metal));
     if (d) return d;
   }
-#else
+#elif !defined(_WIN32)
   EGLDisplay d = real.GetPlatformDisplay ? LOCKED(real.GetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL)) : NULL;
   if (d) return d;
   real.GetError();  // another EGL's, without that platform
@@ -1081,10 +1104,53 @@ static EGLBoolean e_copy_buffers(EGLDisplay display, EGLSurface surface, void *t
   return LOCKED(real.CopyBuffers(display, pbuffer, target));
 }
 
+#ifdef _WIN32
+// With ANGLE's D3D11 backend a second engine can change renderer state
+// while the first thread still has its window current. On Wine the next
+// glDrawElements then faults inside libGLESv2. Repeating MakeCurrent with
+// the same arguments is a no-op. Refresh only a still-live native window,
+// once on returning to GLES after a context switch on another thread.
+static _Atomic uint64_t binding_epoch;
+static __thread uint64_t window_epoch;
+static __thread EGLSurface current_window;
+
+void nativegl_refresh_window(void) {
+  if (!current_window || window_epoch == atomic_load_explicit(&binding_epoch, memory_order_relaxed)) return;
+  WinSurface *ws = surface_use(current_window);
+  if (!ws) {
+    current_window = NULL;
+    return;
+  }
+  gles_lock();
+  EGLContext context = real.GetCurrentContext();
+  EGLSurface draw = ws->pbuffer;
+  if (context && draw && real.GetCurrentSurface(EGL_DRAW) == draw && real.GetCurrentSurface(EGL_READ) == draw) {
+    if (real.MakeCurrent(ws->display, NULL, NULL, NULL)) {
+      if (!real.MakeCurrent(ws->display, draw, draw, context)) {
+        current_window = NULL;
+        gles_set_current(NULL);
+      }
+      ++binding_epoch;
+    }
+  } else current_window = NULL;
+  window_epoch = binding_epoch;
+  gles_unlock();
+  surface_done(ws);
+}
+#endif
+
 static EGLBoolean e_make_current(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLContext context) {
   if (!ready()) return EGL_FALSE;
   EGLSurface draw_buffer = inner(draw), read_buffer = read == draw ? draw_buffer : inner(read);
-  EGLBoolean r = LOCKED(real.MakeCurrent(display, draw_buffer, read_buffer, context));
+  gles_lock();
+  EGLBoolean r = real.MakeCurrent(display, draw_buffer, read_buffer, context);
+#ifdef _WIN32
+  if (r) {
+    current_window = context && draw == read && draw != draw_buffer ? draw : NULL;
+    window_epoch = ++binding_epoch;
+  }
+#endif
+  gles_unlock();
   if (r) gles_set_current(context ? real.glGetString : NULL);
   return r;
 }
@@ -1092,7 +1158,12 @@ static EGLBoolean e_make_current(EGLDisplay display, EGLSurface draw, EGLSurface
 static EGLBoolean e_release_thread(void) {
   if (!atomic_load(&loaded)) return EGL_TRUE;
   EGLBoolean r = LOCKED(real.ReleaseThread());
-  if (!real.GetCurrentContext()) gles_set_current(NULL);
+  if (!real.GetCurrentContext()) {
+#ifdef _WIN32
+    current_window = NULL;
+#endif
+    gles_set_current(NULL);
+  }
   return r;
 }
 

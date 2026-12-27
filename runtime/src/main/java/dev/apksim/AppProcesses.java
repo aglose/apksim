@@ -324,7 +324,8 @@ final class AppProcesses {
     try (var out = Files.newBufferedWriter(file)) {
       p.store(out, null);
     }
-    List<String> cmd = new ArrayList<>(List.of(System.getProperty("apksim.root") + "/apksim", "--no-defaults", "--headless",
+    List<String> cmd = new ArrayList<>(HostOs.launcher(Path.of(System.getProperty("apksim.root"), "apksim")));
+    cmd.addAll(List.of("--no-defaults", "--headless",
         "--no-activity", "--no-relaunch-on-exit", "--process", file.toString()));
     if (Boolean.getBoolean("apksim.noNetwork")) cmd.add("--no-network");
     for (String k : System.getProperties().stringPropertyNames()) {
@@ -335,7 +336,7 @@ final class AppProcesses {
     }
     cmd.add(System.getProperty("apksim.apk"));
     ProcessBuilder b = new ProcessBuilder(cmd).redirectErrorStream(true)
-        .redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));
+        .redirectInput(HostOs.nullInput());
     b.environment().put("APKSIM_DEVICE_PROFILE", "");  // what the default device profile says is in the options above
     if (!endsWithThis) {
       endsWithThis = true;

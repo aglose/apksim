@@ -36,6 +36,8 @@ final class Libc {
   }
 
   private static long invoke(String name, MemoryLayout answer, Object[] args) throws ErrnoException {
+    // A matching CRT symbol does not imply the Unix ABI or descriptor numbering.
+    if (HostOs.WINDOWS) throw new ErrnoException(name, android.system.OsConstants.ENOSYS);
     MethodHandle f = FUNCTIONS.computeIfAbsent(name, n -> function(n, answer, args));
     try (Arena arena = Arena.ofConfined()) {
       Object[] all = new Object[args.length + 1];

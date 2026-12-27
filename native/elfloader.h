@@ -150,7 +150,9 @@ void *signals_new_thread(void);          // its state; holds a lock until
 void signals_made(void *state, pthread_t id, int failed);
 void signals_begin(void *state);         // on the thread
 int signal_syscall(long n, long a, long b, long c, long d, long *answer);  // 1: one of its system calls; minus the host's errno
+#ifndef _WIN32
 locale_t bionic_locale(void);          // Android's: Unicode characters, all else as in "C"
+#endif
 void *libc_lookup(const char *name);   // bionic_libc.c
 void *fts_lookup(const char *name);    // bionic_fts.c
 extern char bionic_sF[];               // bionic's __sF, and the host's FILE for a place in it
@@ -249,6 +251,9 @@ int nativegl_available(void);              // whether there is such a library on
 int nativegl_binds(const char *name);      // whether an import of this gl* or egl* name is that library's
 int nativegl_load(void);                   // loads it, once; 0 if there is none or it cannot be
 const char *nativegl_problem(void);        // why not, for the end of "NAME draws with OpenGL ES"
+#ifdef _WIN32
+void nativegl_refresh_window(void);
+#endif
 int nativegl_current(void);                // whether native code has a context of it current on this thread
 void nativegl_error(int error);            // what the next eglGetError on this thread says; 0: what the library does
 void *nativegl_surfaces_end(void);         // the display ends: takes every window surface off the list, for

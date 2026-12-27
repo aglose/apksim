@@ -4,6 +4,21 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## The launcher
+- PowerShell dispatches `sdk`, `wsl` and `sandbox` before the native or Docker argument parsers.
+  `sdk` takes an AVD or an explicit emulator serial. `wsl` passes argv through wsl.exe --exec to
+  Bash in the default distribution. Linux setup records a Linux JDK and builds under the user's home.
+  `wsl sandbox` uses Bubblewrap with private namespaces, a temporary filesystem and read-only inputs.
+  `sandbox` launches a Windows Sandbox WSB file with networking, vGPU, input devices and clipboard sharing
+  disabled and only its own staged folder mapped read-only. Neither isolation mode may fall back to native.
+- On Windows x64, `apksim.ps1 native` hands individual arguments to Git Bash. The MSYS branch of `apksim`
+  normalizes drive paths, keeps instrumentation arguments literal and lets Git translate the class path for
+  java.exe. It uses the runtime directory directly because creating a symlink can require elevated privileges.
+  `HostOs.launcher` supplies the same shell to child JVM launches. There is no sandbox, standby, per-APK AOT,
+  POSIX exec or native preloading. The PowerShell launcher creates a unique scratch folder for each JVM.
+  The launcher sets APKSIM_SCRATCH there for the ELF module address list without Unix crash hooks.
+  `Standby.relaunch` writes the restart state there and exits. PowerShell validates that state, removes the folder
+  after the DLLs unload and starts the launcher with `APKSIM_RESTART`. Passing open Unix sockets is unsupported.
+  `--no-network` must fail before running the APK.
 - `--plugin FILE.jar` is a local option, repeated in order. The launcher gives each absolute path its own
   `apksim.plugin.N` property, outside the standby hand-off list, and skips per-APK AOT. Never extend the JVM
   class path for these JARs. `Main` captures the selection before APK code and only then loads

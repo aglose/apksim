@@ -817,6 +817,7 @@ public final class Serve {
    * `APKSIM_STANDBY=0`, on Linux too (the launcher's own default there stays off: serve tells its instances, below).
    */
   boolean standbys() {
+    if (dev.apksim.HostOs.WINDOWS) return false;
     if (warmStandby >= 0) return warmStandby == 1;
     return !"0".equals(System.getenv("APKSIM_STANDBY"));
   }

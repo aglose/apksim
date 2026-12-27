@@ -38,7 +38,7 @@ Drive the app by hand, from scripts or with `adb`. Run Compose, Espresso and UiA
 apksim --instrument app-debug-androidTest.apk app-debug.apk
 ```
 
-On Windows, run the Linux image through Docker Desktop with `apksim.ps1` (headless runs, tests, and `serve` in a browser): see [docs/windows.md](docs/windows.md).
+On Windows x64, install Git for Windows and a Windows x64 JDK 24. From the full [Windows preview](docs/windows.md) zip, run `.\apksim.ps1 native app.apk` for trusted Java, Kotlin, Compose and supported x86_64 native APKs. This runs directly on the Windows JVM. The native bridge has run LocalSend (Flutter) and Bluesky (React Native and Hermes) under Wine. Building from source with `.\apksim.ps1 setup` also requires the optional DLL build for these engines. Use `sandbox` for an offline Windows Sandbox session.
 
 The first launch builds a startup cache in the background. See the [quick start](https://apksim.dev/latest/quickstart/), [installation options](https://apksim.dev/latest/installation/) and [Linux image](https://apksim.dev/latest/linux-and-docker/) for CI.
 

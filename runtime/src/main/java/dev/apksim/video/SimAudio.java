@@ -67,7 +67,7 @@ public final class SimAudio {
       java.nio.file.Path lib = dev.apksim.HostOs.runtimeLib("libsimaudio");
       // Linux: libsimaudio.so is the codecs alone (docker/Dockerfile), and an install without it just has none.
       if (!dev.apksim.HostOs.MAC && !java.nio.file.Files.exists(lib)) return false;
-      System.load(lib.toString());
+      dev.apksim.HostOs.loadCodec("libsimaudio");
       return true;
     } catch (Throwable t) {
       System.err.println("[apksim] no sound: " + t);

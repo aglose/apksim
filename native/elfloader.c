@@ -3,7 +3,15 @@
 // on macOS, linux/bionic_linux.c on Linux), the thread pointer on arm64 and, on macOS, the variadic ABI.
 #include "elfloader.h"
 
+#ifdef _WIN32
+#include "windows/elfmem.h"
+#define elf_access win_access
+#else
+#define ELF_CALL
+#define elf_access access
 #include <dlfcn.h>
+#include <sys/mman.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #ifdef __APPLE__
@@ -17,7 +25,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -412,7 +419,7 @@ static uint64_t call_irelative(uintptr_t address) {
   struct IfuncArgs args = {sizeof args, aux ? aux(16) : 0, aux ? aux(26) : 0};
   return ((uint64_t (*)(uint64_t, const struct IfuncArgs *))address)(args.hwcap | (1ULL << 62), &args);
 #else
-  return ((uint64_t (*)(void))address)();
+  return ((uint64_t (ELF_CALL *)(void))address)();
 #endif
 }
 
@@ -1225,7 +1232,7 @@ Module *elf_loaded(const char *basename) { return elf_loaded_in(0, basename); }
 
 static Module *loaded_file_in(uint64_t space, const char *path) {
   struct stat st;
-  int has_st = !stat(path, &st);
+  int has_st = !stat(path, &st) && st.st_ino != 0;  // Windows CRT reports zero for every file
   for (Module *m = modules; m; m = m->next) {
     if (m->space != space) continue;
     if (has_st && m->file_dev == (uint64_t)st.st_dev && m->file_ino == (uint64_t)st.st_ino) return m;
@@ -1264,22 +1271,38 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     snprintf(err, errlen, "cannot reserve address space");
     goto done;
   }
+#ifdef _WIN32
+  int fd = win_read(path);
+#else
   int fd = open(path, O_RDONLY);
+#endif
   if (fd < 0) {
     if (errno == ENOENT) snprintf(err, errlen, APK_ENTRY " is not in the APK", base_name);
     else snprintf(err, errlen, APK_ENTRY " cannot be opened: %s", base_name, strerror(errno));
     goto done;
   }
   struct stat st;
-  fstat(fd, &st);
-  uint8_t *file = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
-  if (file == MAP_FAILED || memcmp(file, "\177ELF", 4) || file[4] != 2 || *(uint16_t *)(file + 18) != ELF_MACHINE) {
+  if (fstat(fd, &st)) {
     close(fd);
+    snprintf(err, errlen, APK_ENTRY " cannot be read", base_name);
+    goto done;
+  }
+  uint8_t *file = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  if (file == MAP_FAILED || st.st_size < 64 || memcmp(file, "\177ELF", 4) || file[4] != 2 || *(uint16_t *)(file + 18) != ELF_MACHINE) {
+    close(fd);
+    if (file != MAP_FAILED) munmap(file, st.st_size);
     snprintf(err, errlen, APK_ENTRY " is not an " ELF_ARCH " ELF", base_name);
     goto done;
   }
-  const Phdr *ph = (const Phdr *)(file + *(uint64_t *)(file + 32));
+  uint64_t phoff = *(uint64_t *)(file + 32);
   int phnum = *(uint16_t *)(file + 56);
+  if (phoff > (uint64_t)st.st_size || phnum * sizeof(Phdr) > (uint64_t)st.st_size - phoff) {
+    munmap(file, st.st_size);
+    close(fd);
+    snprintf(err, errlen, APK_ENTRY " has a truncated ELF header", base_name);
+    goto done;
+  }
+  const Phdr *ph = (const Phdr *)(file + phoff);
   uint64_t max_va = 0;
   const Phdr *dyn = NULL;
   for (int i = 0; i < phnum; i++) {
@@ -1288,6 +1311,8 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   }
 #ifdef __APPLE__
   size_t page = 16384;
+#elif defined(_WIN32)
+  size_t page = 4096;
 #else
   size_t page = (size_t)sysconf(_SC_PAGESIZE);
 #endif
@@ -1321,6 +1346,9 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   if (plan) total = (move_hi + move_by + page - 1) & ~(page - 1);
 #endif
   size_t prefix = 0;
+#ifdef _WIN32
+  prefix = page;
+#endif
 #ifdef __aarch64__
   // Small images use the usual trailing bank. On large ones keep each site near
   // its end of the image. Use the same split for counting and patching, even
@@ -1366,8 +1394,21 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     snprintf(err, errlen, APK_ENTRY ": mprotect failed", base_name);
     goto done;
   }
+#ifdef _WIN32
+  if (total > INT32_MAX - page || win_guard((void *)reservation,page)) {
+    close(fd);
+    munmap(file, st.st_size);
+    release_range(reservation, prefix + total, page);
+    snprintf(err, errlen, APK_ENTRY ": cannot map Android stack guard", base_name);
+    goto done;
+  }
+#endif
   for (int i = 0; i < phnum; i++) {
     if (ph[i].type == PT_LOAD) load_segment(base, &ph[i], file, fd, page);
+#ifdef _WIN32
+    if (ph[i].type == PT_LOAD && (ph[i].flags & 1))
+      win_stack_loads((uint8_t *)(base + ph[i].vaddr), ph[i].filesz, reservation);
+#endif
   }
 #if defined(__APPLE__) && defined(__aarch64__)
   if (!strcmp(base_name, "libflutter.so")) dart_write_protect(base, file, st.st_size, ph, phnum);
@@ -1520,7 +1561,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
         // A loader's library needs its neighbours first, whatever the app has of that name.
         if (loaded_in(space, dep)) continue;
         snprintf(dep_path, sizeof dep_path, "%s/%s", m->dir, dep);
-        if (!access(dep_path, F_OK)) {
+        if (!elf_access(dep_path, F_OK)) {
           if (load_in(space, dep_path, err, errlen)) continue;
           goto dep_failed;
         }
@@ -1528,7 +1569,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
       if (system == ELF_SYSTEM || loaded_in(0, dep)) continue;
       snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
       // The APK's own copy of one nothing here implements goes ahead of stubs, as it does on a device.
-      if (access(dep_path, F_OK)) {
+      if (elf_access(dep_path, F_OK)) {
         if (system) continue;
         snprintf(err, errlen, APK_ENTRY " is not in the APK", dep);
         goto dep_failed;
@@ -1554,7 +1595,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
     if (dir && snprintf(path, sizeof path, "%s/elf-modules", dir) < (int)sizeof path) {
       int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
       if (fd >= 0) {
-        int n = snprintf(line, sizeof line, "0x%lx 0x%lx " APK_ENTRY "\n", (unsigned long)base, (unsigned long)total, base_name);
+        int n = snprintf(line, sizeof line, "0x%llx 0x%llx " APK_ENTRY "\n", (unsigned long long)base, (unsigned long long)total, base_name);
         if (n > 0 && n < (int)sizeof line) (void)!write(fd, line, n);
         close(fd);
       }
@@ -1568,6 +1609,14 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   free(m->scope);
   free(m->called);
   m->scope = NULL, m->scope_count = 0, m->called = NULL, m->called_count = 0;
+#ifdef _WIN32
+  // No Unix libc fallthrough on Windows. Reject the load before any constructor
+  // can call an unresolved function with a different calling convention.
+  if (m->missing_count) {
+    snprintf(err, errlen, APK_ENTRY ": unsupported Windows imports: %s", base_name, m->missing_names);
+    goto protection_failed;
+  }
+#endif
   if (m->pending_irelative < 0) {
     snprintf(err, errlen, APK_ENTRY ": IRELATIVE target shares a code page, rebuild for 16 KB pages", base_name);
     goto protection_failed;
@@ -1685,9 +1734,9 @@ protection_failed:
     apply_relas(m, arela, arelasz, rela, relasz, jmprel, pltsz, resolve_irelative);
     m->pending_irelative = 0;
   }
-  if (init) ((void (*)(int, char **, char **))(base + init))(0, NULL, NULL);
+  if (init) ((void (ELF_CALL *)(int, char **, char **))(base + init))(0, NULL, NULL);
   if (inita) {
-    void (**fn)(int, char **, char **) = (void *)at(m, base + inita);
+    void (ELF_CALL **fn)(int, char **, char **) = (void *)at(m, base + inita);
     for (size_t i = 0; i < initasz / 8; i++) {
       if (fn[i] && (uintptr_t)fn[i] != (uintptr_t)-1) fn[i](0, NULL, NULL);
     }

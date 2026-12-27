@@ -233,7 +233,10 @@ final class ElfLoader {
   private static synchronized Path extracted() throws IOException {
     if (libDir != null) return libDir;
     Path dir = libraryDir();
+    if (HostOs.WINDOWS && !Files.isRegularFile(HostOs.runtimeLib("libelfloader"))) throw new UnsatisfiedLinkError(
+        "Windows native bridge missing. Build libelfloader.dll or use apksim.ps1 wsl or sdk.");
     System.load(HostOs.runtimeLib("libelfloader").toString());
+    if (HostOs.WINDOWS) return libDir = dir;
     nativeSetScratch(Storage.scratch().toString());
     Path sys = syslibDir();
     if (sys != null) nativeSetSyslibDir(sys.toString());
@@ -254,7 +257,9 @@ final class ElfLoader {
       while (entries.hasMoreElements()) {
         ZipEntry e = entries.nextElement();
         if (!e.getName().startsWith(ABI_DIR) || !e.getName().endsWith(".so")) continue;
-        Path out = dir.resolve(e.getName().substring(ABI_DIR.length()));
+        String leaf = e.getName().substring(ABI_DIR.length());
+        if (leaf.contains("/") || leaf.contains("\\") || leaf.contains(":")) continue;
+        Path out = dir.resolve(leaf);
         Path crc = dir.resolve(out.getFileName() + ".crc");
         String want = Long.toHexString(e.getCrc());
         if (Files.exists(out) && Files.exists(crc) && Files.readString(crc).equals(want)) continue;
@@ -364,7 +369,7 @@ final class ElfLoader {
     }
     // An import the native census does not know is a missing one (native.md "The native census"); for one release this
     // takes it from the host's libraries again.
-    nativeSetFallthrough(Boolean.getBoolean("apksim.nativeFallthrough"));
+    if (!HostOs.WINDOWS) nativeSetFallthrough(Boolean.getBoolean("apksim.nativeFallthrough"));
     long space = loader == null ? 0 : SPACES.computeIfAbsent(loader, l -> ++spaces);
     try {
       long handle = nativeLoad(so.toString(), dir.toString(), space);
@@ -445,6 +450,12 @@ final class ElfLoader {
   private static volatile String[] refused;
 
   private static UnsatisfiedLinkError refused(String soName, UnsatisfiedLinkError why) {
+    if (HostOs.WINDOWS && why.getMessage() != null && why.getMessage().contains("unsupported Windows imports")) {
+      UnsatisfiedLinkError failure = new UnsatisfiedLinkError(why.getMessage()
+          + ". Use apksim.ps1 wsl for the Linux runtime or apksim.ps1 sdk for the Android emulator.");
+      failure.initCause(why);
+      why = failure;
+    }
     if (why.getMessage() != null) refused = new String[] {soName, why.getMessage()};
     return why;
   }
@@ -682,6 +693,15 @@ final class ElfLoader {
     for (Class<?> p : m.getParameterTypes()) b.append(p.descriptorString());
     return b.append(')').append(m.getReturnType().descriptorString()).toString();
   }
+
+  static int detachWindowsFile(java.io.FileDescriptor file) throws IOException {
+    extracted();
+    int fd = nativeDetachFile(file);
+    if (fd < 0) throw new IOException("Could not detach Windows file handle");
+    return fd;
+  }
+
+  private static native int nativeDetachFile(java.io.FileDescriptor file) throws IOException;
 
   /** Space 0 marks the app's own libraries. */
   private static native long nativeLoad(String path, String searchDir, long space);

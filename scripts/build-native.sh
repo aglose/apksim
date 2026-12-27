@@ -2,6 +2,7 @@
 # Builds the native window. The app's own dylib must be arm64 like the JVM.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ "$OSTYPE" == msys* || -n "${WINDOWS_JDK:-}" ]]; then exec "$ROOT/scripts/build-windows-native.sh"; fi
 source "$ROOT/scripts/jdk.sh"   # JNI headers
 mkdir -p "$ROOT/work/runtime"
 # The compilers run side by side; a failure of any fails the build once all are done.

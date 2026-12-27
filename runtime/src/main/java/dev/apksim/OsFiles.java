@@ -87,6 +87,16 @@ final class OsFiles {
 
   private static StructStat stat(String call, Path p, int owner, LinkOption... links) throws ErrnoException {
     try {
+      if (HostOs.WINDOWS) {
+        // No unix attribute view on NTFS. Give Android the file type and effective owner access.
+        var a = Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes.class, links);
+        int type = a.isSymbolicLink() ? OsConstants.S_IFLNK : a.isDirectory() ? OsConstants.S_IFDIR : OsConstants.S_IFREG;
+        int mode = type | (Files.isReadable(p) ? 0444 : 0) | (Files.isWritable(p) ? 0200 : 0)
+            | (a.isDirectory() || Files.isExecutable(p) ? 0111 : 0);
+        Object key = a.fileKey() != null ? a.fileKey() : p.toAbsolutePath().normalize();
+        return new StructStat(1, Integer.toUnsignedLong(key.hashCode()), mode, 1, owner, owner, 0, a.size(),
+            time(a.lastAccessTime()), time(a.lastModifiedTime()), time(a.creationTime()), 4096, (a.size() + 511) / 512);
+      }
       Map<String, Object> a = Files.readAttributes(p, ATTRIBUTES, links);
       long size = (Long) a.get("size");
       // The JDK does not tell the blocks: a sparse file looks full.
@@ -98,7 +108,11 @@ final class OsFiles {
   }
 
   private static StructTimespec time(Map<String, Object> attributes, String name) {
-    Instant t = ((FileTime) attributes.get(name)).toInstant();
+    return time((FileTime) attributes.get(name));
+  }
+
+  private static StructTimespec time(FileTime value) {
+    Instant t = value.toInstant();
     return new StructTimespec(t.getEpochSecond(), t.getNano());
   }
 
@@ -122,6 +136,15 @@ final class OsFiles {
   }
 
   static StructStatVfs statvfs(String path) throws ErrnoException {
+    if (HostOs.WINDOWS) {
+      try {
+        var disk = Files.getFileStore(path("statvfs", path));
+        return new StructStatVfs(4096, 4096, disk.getTotalSpace() / 4096, disk.getUnallocatedSpace() / 4096,
+            disk.getUsableSpace() / 4096, 0, 0, 0, 0, disk.isReadOnly() ? 1 : 0, 255);
+      } catch (IOException e) {
+        throw Errnos.of("statvfs", e);
+      }
+    }
     return beamed(statvfs("statvfs", HostOs.MAC ? "statfs" : "statvfs", path));
   }
 

@@ -9,14 +9,17 @@ source "$ROOT/scripts/jdk.sh"
 "$JDK/bin/java" -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -cp "$(ls "$ROOT"/work/lib/asm*.jar | tr '\n' ':')" \
   "$ROOT/scripts/relocate-libs.java" "$ROOT/work/lib" "$ROOT/work/runtime/lib" "$ROOT/scripts/relocate-libs.java"
 CP="$(ls "$ROOT"/work/runtime/lib/*.jar | tr '\n' ':')"
+CP="${CP%:}"
 rm -rf "$ROOT/work/classes"
 mkdir -p "$ROOT/work/classes"
 # Signatures of libraries that APKs bring (libwebrtc), compiled against but not packaged.
 rm -rf "$ROOT/work/stubs"
 mkdir -p "$ROOT/work/stubs"
 "$JDK/bin/javac" -nowarn -Xlint:none --release 22 -cp "$CP" -d "$ROOT/work/stubs" $(find "$ROOT/runtime/stubs" -name "*.java")
-find "$ROOT/runtime/src/main/java" -name "*.java" | sed "s/.*/\"&\"/" > "$ROOT/work/sources.txt"
-"$JDK/bin/javac" -nowarn -Xlint:none --release 22 -cp "$CP:$ROOT/work/stubs" -d "$ROOT/work/classes" @"$ROOT/work/sources.txt"
+# javac reads @files itself. Git Bash cannot translate the paths inside one.
+cd "$ROOT"
+find runtime/src/main/java -name "*.java" | sed "s/.*/\"&\"/" > "$ROOT/work/sources.txt"
+"$JDK/bin/javac" -nowarn -Xlint:none --release 22 -cp "$CP:$ROOT/work/stubs" -d "$ROOT/work/classes" @work/sources.txt
 cp -R "$ROOT/runtime/src/main/resources/." "$ROOT/work/classes/"
 # Write beside it and rename, so instances already running keep reading the jar they started with.
 "$JDK/bin/jar" cf0 "$ROOT/work/apksim.jar.new" -C "$ROOT/work/classes" .

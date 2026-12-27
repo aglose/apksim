@@ -136,6 +136,14 @@ Invoke-Case 'cwd is the only rw mount' @('app.apk') @('img:test', '/work/app.apk
 # -Port and -Apps are read here, and only here
 Invoke-Case 'control -Port' @('control', 'app.apk', '-Port', '7411') `
   @('img:test', '--control', '7411', '--control-bind', '0.0.0.0', '/work/app.apk') { param($g) $g -contains '127.0.0.1:7411:7411' }
+Invoke-Case 'control publishes adb only on loopback' @('control', '--adb', '5555', 'app.apk') @('img:test', '--control', '7400', '--control-bind', '0.0.0.0', '--adb', '5555', '/work/app.apk') {
+  param($g) ($g -contains '127.0.0.1:5555:5555') -and ($g -contains '127.0.0.1:7400:7400')
+}
+Invoke-Refused 'control and adb share a port' @('control', '--adb=7400', 'app.apk') '*different ports*'
+Invoke-Refused 'adb needs a fixed published port' @('control', '--adb', 'auto', 'app.apk') '*port number*'
+Invoke-Case 'mcp keeps stdin and a read-only catalog' @('mcp', '-Apps', '.') @('img:test', 'mcp', '--apps', '/work') {
+  param($g) ($g -ccontains '-i') -and ((Get-Volumes $g) -like '*:/work:ro')
+}
 Invoke-Case 'serve -Apps -Port, token read-only' @('serve', '-Apps', (Join-Path $Outside 'other.apk'), '-Port', '8099') `
   @('img:test', 'serve', '--bind', '0.0.0.0', '--port', '8099', '--token', '/state/serve-token', '--apps', '/mnt/1/other.apk') `
   { param($g) ($g -contains '127.0.0.1:8099:8099') -and ($g | Where-Object { $_ -match ':/state:ro$' }) }

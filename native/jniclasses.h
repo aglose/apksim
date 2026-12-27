@@ -45,7 +45,11 @@ static void run_onload(JNIEnv *env, JavaVM *vm, Module *m, jobject loader) {
   } else {
     if (m->jni_onload == ONLOAD_RAN) return;
     m->jni_onload = ONLOAD_RAN;
+#ifdef _WIN32
+    jint (__attribute__((sysv_abi)) *onload)(JavaVM *, void *) = elf_find_in_group(m, "JNI_OnLoad");
+#else
     jint (*onload)(JavaVM *, void *) = elf_find_in_group(m, "JNI_OnLoad");
+#endif
     if (!onload) return;
     jobject outer = onload_loader;
     onload_loader = loader;

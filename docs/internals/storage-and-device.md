@@ -3,6 +3,16 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Windows storage
+An MSYS process number cannot identify a Windows JVM. Use a unique `windows.XXXXXXXX` scratch folder.
+`Storage.initScratch` writes the real process ID into `.owner` before sweeping. A concurrent launch leaves
+folders without an owner alone. `OsFiles` uses basic file attributes and the volume's space counters on NTFS.
+Unix descriptor calls in `Libc` return ENOSYS because Windows CRT handles have a different ABI.
+Before application attach, `Host.usePersistentDataDir` points the Windows app's `LoadedApk` and
+`ApplicationInfo` directly at the locked slot. This avoids requiring directory symlink privileges.
+Windows exposes alternate data streams through the JDK's user attribute API. `FileAttributes`
+reports EOPNOTSUPP for user extended attributes so Android can skip its optional cache tags.
+
 ## Code notes
 - `Storage`: per-PID scratch under `work/tmp` (swept on next launch) and persistent app data under
   `work/cache/data/<pkg>/default` (or `instance-N` when several run); `--fresh` empties the slot it takes first.

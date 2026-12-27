@@ -1,0 +1,7 @@
+# Git Bash runs the same launcher and build scripts as the Unix hosts.
+apksim text eol=lf
+*.sh text eol=lf
+gradlew text eol=lf
+docker/scripts.list text eol=lf
+scripts/*.py text eol=lf
+scripts/launch-options.tsv text eol=lf

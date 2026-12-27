@@ -3,6 +3,15 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Windows x64
+
+`scripts/windows-codecs.sh` builds shared FFmpeg and static Opus. `scripts/build-windows-native.sh` links
+the Linux decoder and Opus JNI sources against them. HostOs.loadCodec preloads the dependency DLLs by
+absolute path. WindowsAudio mirrors the existing virtual AudioTrack clock to a Java Sound SourceDataLine
+when one opens. It reuses the audio tap's PCM conversion and stream gain. A mixer without enough room
+may drop samples. With no device, the clock and browser tap still run. The Windows package check uses
+`selftest` with the media-fixture H.264, HEVC, AAC and MP3 clips. A clock check cannot verify speaker output.
+
 ## Video
 WebRTC (libwebrtc in the APK) works end to end: `bionic_net.c` translates sockets and emulates the netlink
 interface dump; `HostNetworks` shows the host's interfaces to ConnectivityManager (libwebrtc ignores unnamed ones);

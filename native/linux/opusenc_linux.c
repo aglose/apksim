@@ -3,7 +3,11 @@
 // Opus gets 16-bit PCM as before. Built against libopus-dev in the image's build stage. Input is 48 kHz 16-bit PCM,
 // interleaved, one Opus frame per call (AudioTap resamples and frames it); output is one raw Opus packet (RFC 6716),
 // which WebCodecs' AudioDecoder takes as is.
+#ifdef _WIN32
+#include <opus/opus.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <jni.h>
 #include <opus/opus.h>
 #include <pthread.h>
@@ -25,6 +29,13 @@ static struct {
 static pthread_once_t opusOnce = PTHREAD_ONCE_INIT;
 
 static void opusLoadOnce(void) {
+#ifdef _WIN32
+  opusApi.create = (__typeof__(opusApi.create))opus_encoder_create;
+  opusApi.encode = (__typeof__(opusApi.encode))opus_encode;
+  opusApi.ctl = (__typeof__(opusApi.ctl))opus_encoder_ctl;
+  opusApi.destroy = (__typeof__(opusApi.destroy))opus_encoder_destroy;
+  opusApi.loaded = 1;
+#else
   const char *names[] = {"libopus.so.0", "libopus.so"};
   for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
     void *lib = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
@@ -43,6 +54,7 @@ static void opusLoadOnce(void) {
     }
     dlclose(lib);
   }
+#endif
 }
 
 static int opusLoad(void) {

@@ -735,7 +735,7 @@ final class Session {
       cmd = deviceCommand(apk);
       ws.sendText("p connecting to the device " + deviceSerial());
     } else {
-      cmd = new ArrayList<>(List.of(serve.launcher.toString()));
+      cmd = new ArrayList<>(dev.apksim.HostOs.launcher(serve.launcher));
       cmd.addAll(serve.beam ? List.of("--window", "hidden") : List.of("--headless"));
       // A session whose data came from the server (phase 5) runs in the slot the agent unpacked it into, not a fresh one.
       if (seedSlot != null) cmd.addAll(List.of("--no-autofill", "--data-slots", seedSlot, "--control", "auto"));
@@ -834,7 +834,7 @@ final class Session {
    * null. {@code first}: the session's first launch, which also does what the link asked (its deep link).
    */
   private void launch(List<String> cmd, String restart, boolean first) throws Exception {
-    ProcessBuilder pb = new ProcessBuilder(cmd).redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")))
+    ProcessBuilder pb = new ProcessBuilder(cmd).redirectInput(dev.apksim.HostOs.nullInput())
         .redirectErrorStream(true);
     // Where the JVM writes a crash report (hs_err_pid<N>.log), found and removed by exited(). A beamed instance may not
     // read or write the agent's folders: the state folder's tmp (its report goes to its scratch, -XX:ErrorFile).

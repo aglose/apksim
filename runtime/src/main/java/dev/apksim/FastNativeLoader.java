@@ -40,7 +40,7 @@ public final class FastNativeLoader extends DefaultNativeRuntimeLoader {
       throw new AssertionError(e);
     }
     Path dir = Path.of(System.getProperty("apksim.runtime"));
-    System.setProperty("robolectric.nativeruntime.fontdir", dir.resolve("fonts") + "/");
+    System.setProperty("robolectric.nativeruntime.fontdir", dir.resolve("fonts") + java.io.File.separator);
     String keepIcuPath = System.getProperty("icu.data.path");
     System.setProperty("icu.data.path", dir.resolve("icu/icudt.dat").toString());
     System.setProperty("icu.locale.default", java.util.Locale.getDefault().toLanguageTag());

@@ -9,7 +9,11 @@
 // Synchronous like AudioToolbox's: one access unit in, the PCM it decodes to out (a decoder holding a frame back returns
 // none for it and two later). The decoding logic is plain C (aud_*), which native/linux/avaudio_check.c includes with
 // AUDEC_NO_JNI to test without a JVM.
+#ifdef _WIN32
+#include <opus/opus.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
@@ -36,6 +40,12 @@ static struct {
 static pthread_once_t opusOnce = PTHREAD_ONCE_INIT;
 
 static void opus_load_once(void) {
+#ifdef _WIN32
+  opusApi.create = (__typeof__(opusApi.create))opus_decoder_create;
+  opusApi.decode = (__typeof__(opusApi.decode))opus_decode;
+  opusApi.ctl = (__typeof__(opusApi.ctl))opus_decoder_ctl;
+  opusApi.destroy = (__typeof__(opusApi.destroy))opus_decoder_destroy;
+#else
   const char *names[] = {"libopus.so.0", "libopus.so"
 #ifdef AUDEC_OPUS_LIB
                          , AUDEC_OPUS_LIB
@@ -51,6 +61,7 @@ static void opus_load_once(void) {
     if (create && opusApi.decode && opusApi.ctl && opusApi.destroy) *(void **)&opusApi.create = create;
     else dlclose(lib);
   }
+#endif
 }
 
 static int opus_available(void) {

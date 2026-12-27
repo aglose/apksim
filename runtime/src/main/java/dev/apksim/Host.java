@@ -1836,7 +1836,7 @@ public class Host {
   }
 
   /**
-   * Swaps the temp "pkg-dataDir" Robolectric made for a link to a directory that outlives the process. Once: the
+   * Points the app at a data directory that outlives the process. Once: the
    * first call is before Application.attachBaseContext (ShadowSimApplication.callAttach), so files and directories made
    * during attachBaseContext or onCreate land in the slot and the slot's serial is known; later calls finish the
    * post-attach setup (AppOps, font scale) once the Application has its base context.
@@ -1873,6 +1873,16 @@ public class Host {
     // slot when the session ends, even if the app never got that far.
     if (System.getProperty("apksim.dataSlots") != null) {
       System.err.println("[apksim] data slot " + data + " pid " + ProcessHandle.current().pid());
+    }
+    if (HostOs.WINDOWS) {
+      // Creating a directory symlink requires privileges on Windows. Point ContextImpl's
+      // LoadedApk at the locked slot before the app can cache its files or preferences path.
+      while (app instanceof android.content.ContextWrapper wrapper) app = wrapper.getBaseContext();
+      Object loaded = ReflectionHelpers.getField(app, "mPackageInfo");
+      app.getApplicationInfo().dataDir = data.toString();
+      ReflectionHelpers.setField(loaded, "mDataDir", data.toString());
+      ReflectionHelpers.setField(loaded, "mDataDirFile", data.toFile());
+      return;
     }
     Path link = RuntimeEnvironment.getTempDirectory().getBasePath().resolve(pkg + "-dataDir");
     Storage.deleteTree(link);

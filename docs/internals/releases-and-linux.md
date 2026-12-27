@@ -3,6 +3,19 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Windows x64 package
+From a built checkout, run `scripts/prepare-windows.sh` and `python3 scripts/package-windows.py` on any
+build host with the full Gradle dependencies. This creates `dist/apksim-windows-x64.zip`. The package needs
+Git for Windows and a Windows x64 JDK 24. It includes the two Robolectric DLLs, fonts, hyphenation data,
+ICU, relocated libraries, flattened classes, the framework resource jar, launcher, helpers and notices.
+Never archive the whole work directory. It holds private state and machine-specific caches. The Mac package
+and Linux image have separate native dependencies. For the full archive, run `scripts/windows-codecs.sh`
+with WINDOWS_JDK set and `scripts/windows-angle.sh` before packaging. Include the matching FFmpeg source
+tarball and notices. Keep the static adapter assembly, generators and GL signature table together with
+the source. The Windows engine check expects locally supplied APKs and the full DLL set. The WSL setup script builds the Linux C sources, uses the two Linux shared objects
+extracted from the original Gradle jars in work/wsl and copies the scripts in docker/scripts.list.
+The archive's stripped resource jar cannot supply native code for either platform.
+
 ## Releases (Homebrew, install.sh)
 The Mac package and both Linux images ship `scripts/throughput.py` beside `instrument.py` so an app can
 measure its own suites without a checkout. The release checks run `--machine` from the package and the

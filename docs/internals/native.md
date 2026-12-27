@@ -3,6 +3,47 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Windows x64 bridge
+
+`scripts/build-windows-native.sh` uses MinGW-w64 POSIX and the Windows JDK headers. `windows/elfmem.h`
+reserves the image arena with VirtualAlloc, maps the input with MapViewOfFile and changes protections
+with VirtualProtect. Never return an ordinary Windows function pointer to Android x86_64 code. Its calling
+convention is SysV, including constructors, indirect resolvers, JNI_OnLoad and bionic. Unknown required
+imports fail before constructors. The Windows shim never resolves an unknown name in a host DLL. Android
+stack-guard loads in mapped executable segments use the module's read-only random guard instead of the
+Linux FS slot. The original APK and extracted library stay unchanged.
+
+`windows/bridge.c` keeps the original host JNIEnv per thread. `scripts/windows-jni.py` generates the
+guest-facing JNI table from jni.h. Varargs use JVMTI method signatures and the JVM's A entry points.
+For the reverse direction, `windows/entries.S` holds 4096 permanent method adapters. They separate
+integer and floating-point arguments into SysV register banks and preserve the Windows nonvolatile
+registers. No writable code cache is needed. `scripts/windows-imports.py` collects B(name) functions and
+generates fixed-signature wrappers. Keep the Windows LLP64 and Android LP64 layouts separate.
+
+`windows/eventfd.h` shares wake pipes, timerfd, epoll and local socket pairs between native library
+threads and the NDK looper. Each edge-triggered watch tracks a read generation. Linux eventfd writes
+wake the reader even when the previous count is unread. Tokio relies on this for LocalSend's upload
+decision. A short TCP read can drain and refill before FIONREAD samples the queue again.
+The Windows GL entry points refresh the active native window after another thread switches EGL
+contexts. Without an unbind and rebind, ANGLE on Wine faults at the first draw after a second
+Flutter engine starts. The LocalSend transfer check exercises this through the foreground service.
+`windows/network.h` translates Winsock handles, options and address layouts.
+`windows/files.h` supplies Dart's executable link and maps Skia's font catalog. File operations outside
+these mappings use the host filesystem. Unsupported POSIX calls have explicit error paths.
+`windows-engine-check.py` checks real, locally supplied LocalSend and Bluesky APKs (docs/windows.md).
+The `--lan-peer` mode uses two LocalSend instances on a trusted test LAN. On Windows a Java
+FileDescriptor for a selected file has a HANDLE and fd -1. For detachFd, `nativeDetachFile` duplicates
+that handle with the same access and offset, creates a non-inheritable binary descriptor in the bridge's
+CRT, and closes the Java owner with its cleanup. The Windows JNI fixture checks the offset, CRLF,
+Ctrl-Z and ownership after the Java streams close.
+The Linux and Windows paths share `jniexports.h` for enumerating a local group. The APK in `testapks/loader-fixture/windows`
+uses the existing depjava NDK libraries to check dependency binding, class lookup and registration before
+testing Android EGL14 and GLES20 readback. Its freestanding probe also tests mixed JNI arguments, a
+variadic callback, epoll, a socket pair, a timer, loopback UDP, file locking, shared mappings and GL calls through both imports and
+eglGetProcAddress. Build with `python testapks/loader-fixture/windows/build.py` on Linux x64 with cc and
+JDK 24, using ANDROID_HOME or D8_JAR. On Windows CI the Linux job supplies work/windows/libwinprobe.so.
+The resulting unsigned APK is only for apksim.
+
 ## Code notes
 - `ElfLoader`, `Natives`: load the APK's arm64 `.so` files through `native/`.
 - `ApplicationInfo.nativeLibraryDir` (and `nativeLibraryRootDir`) is the folder the libraries are extracted to

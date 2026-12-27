@@ -24,9 +24,17 @@ final class ReplacedClasses {
     String apk = System.getProperty("apksim.apk"), root = System.getProperty("apksim.cacheRoot");
     if (apk == null || root == null || BeamSandbox.ON) return null;
     try {
+      if (HostOs.WINDOWS) {
+        // No unix:ino or per-APK AOT here. Keep the load-ahead exclusions for this file version.
+        Path path = Path.of(apk).toRealPath();
+        var attrs = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class);
+        return Path.of(root, "replaced", "win-" + java.util.UUID.nameUUIDFromBytes(
+            path.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "_" + attrs.size()
+            + "_" + attrs.lastModifiedTime().toMillis());
+      }
       var a = Files.readAttributes(Path.of(apk), "unix:ino,size,lastModifiedTime");
       long time = ((java.nio.file.attribute.FileTime) a.get("lastModifiedTime")).to(java.util.concurrent.TimeUnit.SECONDS);
-      return Path.of(root, "replaced", a.get("ino") + "_" + a.get("size") + "_" + time);
+      return Path.of(root, "replaced", Long.toUnsignedString((Long) a.get("ino")) + "_" + a.get("size") + "_" + time);
     } catch (IOException | RuntimeException e) {
       return null;
     }

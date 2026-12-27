@@ -622,6 +622,27 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   in-process; a prototype), `corpus.md` (the offline app corpus: what it checks, how to add an app, the findings and
   which are real), `stub-census.tsv` and `stub-census-registered.txt` (generated: every framework native and what
   covers it; `scripts/stub-census.sh`).
+- `apksim.ps1 setup` uses Git Bash, `scripts/setup-windows.sh`, the existing Gradle wrapper and `scripts/build.sh`.
+  The javac response file uses relative paths because MSYS cannot convert paths inside it. `scripts/prepare-windows.sh`
+  stages DLLs from the two runtime jars. `scripts/package-windows.py` assembles an archive (releases-and-linux.md).
+  `.github/workflows/windows-native.yml` builds it on Windows x64. `scripts/windows-native-check.py` extracts it
+  and launches the back and manifest fixtures using Windows PowerShell 5.1 and PowerShell 7. It checks a PNG,
+  four instrumentation tests, the adb handshake, the window state, the accessibility tree and a rotated capture.
+  The DLL job cross compiles with `scripts/windows-codecs.sh`, `scripts/build-windows-native.sh` and
+  the generators `scripts/windows-jni.py`, `scripts/windows-imports.py` and `scripts/windows-gl.py`.
+  `scripts/windows-engine-check.py` exercises the full zip with user-supplied LocalSend and Bluesky APKs.
+  LocalSend's optional `--transfer` sends random data over HTTPS to the APK on loopback and checks
+  both its completion screen and the exact bytes in Download. With `--lan-peer` each machine drives
+  one APK, matching the peer's IP in LocalSend's discovery log and its alias on screen. Use a trusted
+  isolated network for this two-way check.
+  The DLL job extracts ANGLE with `scripts/windows-angle.sh`. Windows runs the JNI/GLES
+  APK and media selftests from that distribution. `scripts/windows-sdk.ps1` targets Android SDK emulators
+  only. `scripts/windows-routes-check.py` checks argument forwarding and offline staging on Linux with PowerShell 7.
+  `scripts/windows-sandbox.ps1` stages the Windows runtime. `scripts/wsl.sh` builds the Linux runtime
+  and dispatches offline captures to `scripts/wsl-sandbox.sh` (launch.md).
+  The Windows JVM launches explicitly use `native`. The Docker wrapper keeps its existing default. Its `mcp` command
+  preserves stdin without a tty and uses a read-only work mount. `control --adb N` publishes a second, distinct
+  fixed port on loopback.
 - `apksim.ps1`, `scripts/windows-check.ps1`, `.github/workflows/windows-wrapper.yml`: Windows (docs/windows.md). `apksim.ps1`
   runs the Linux image in Docker Desktop and translates paths. It has no `param` block: PowerShell would match `-e`,
   `-v` and `-d` to its common parameters and drop `--`, so `-Port` and `-Apps` are read from `$args` and the rest goes

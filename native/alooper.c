@@ -14,7 +14,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
-#include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -24,12 +23,20 @@
 #include <unistd.h>
 
 #include "elfloader.h"
+#ifdef _WIN32
+#define LOOPER
+#include "windows/events.h"
+#define CALLBACK_ABI __attribute__((sysv_abi))
+#else
+#include <poll.h>
+#define CALLBACK_ABI
+#endif
 
 enum { POLL_WAKE = -1, POLL_CALLBACK = -2, POLL_TIMEOUT = -3, POLL_ERROR = -4 };
 enum { EV_INPUT = 1, EV_OUTPUT = 2, EV_ERROR = 4, EV_HANGUP = 8, EV_INVALID = 16 };
 enum { PREPARE_ALLOW_NON_CALLBACKS = 1 };
 
-typedef int (*Callback)(int fd, int events, void *data);
+typedef int (CALLBACK_ABI *Callback)(int fd, int events, void *data);
 typedef struct {
   int fd, ident, events, seq;
   Callback cb;
@@ -43,9 +50,9 @@ typedef struct {
 typedef struct AChoreographerFrameCallbackData {
   int64_t frame_time, vsync_id, deadline, presentation;
 } FrameData;
-typedef void (*FrameCallback)(int64_t time, void *data);          // AChoreographer_frameCallback, ...64: long is 64 bits
-typedef void (*VsyncCallback)(const FrameData *frame, void *data);  // AChoreographer_vsyncCallback
-typedef void (*RateCallback)(int64_t period, void *data);         // AChoreographer_refreshRateCallback
+typedef void (CALLBACK_ABI *FrameCallback)(int64_t time, void *data);          // AChoreographer_frameCallback, ...64: long is 64 bits
+typedef void (CALLBACK_ABI *VsyncCallback)(const FrameData *frame, void *data);  // AChoreographer_vsyncCallback
+typedef void (CALLBACK_ABI *RateCallback)(int64_t period, void *data);         // AChoreographer_refreshRateCallback
 typedef struct {
   FrameCallback frame;
   VsyncCallback vsync;  // one of the two

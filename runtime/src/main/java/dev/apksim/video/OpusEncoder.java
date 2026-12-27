@@ -32,7 +32,7 @@ public final class OpusEncoder implements OpusTap.Encoder {
     try {
       java.nio.file.Path lib = dev.apksim.HostOs.runtimeLib("libaudioenc");
       if (!java.nio.file.Files.exists(lib)) return false;
-      System.load(lib.toString());
+      dev.apksim.HostOs.loadCodec("libaudioenc");
       return nativeAvailable();
     } catch (Throwable t) {
       return false;

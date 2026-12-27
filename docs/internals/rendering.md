@@ -3,6 +3,19 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Windows EGL
+
+Gl loads the x64 ANGLE pair from `work/runtime/gles` or APKSIM_GLES_DIR with FFM. The GLES library loads
+before EGL so Windows can resolve the dependency. For Java EGL clients WindowsEgl counts users by display
+and only the last terminate reaches ANGLE. For native libraries, `nativegl.c` opens ANGLE by
+absolute path, provides Android windows and posts pbuffer readback to NativeWindows. The Khronos signatures
+in `native/windows/gl.txt` feed `scripts/windows-gl.py`. Direct imports, dlsym and eglGetProcAddress
+return the same SysV entry. Never return a raw Windows GL address to guest code. Callback-taking driver
+extensions and AHardwareBuffer imports need separate adapters. The loader
+fixture draws a red pixel in an ES 2 pbuffer and checks glReadPixels through the Android APIs. This exercises
+the driver chosen by ANGLE. It says nothing about physical acceleration on a particular GPU. Android HWUI
+and the Swing presentation of its bitmap are separate.
+
 ## Code notes
 - The host draws into its own surface. ViewRootImpl never gets a valid surface on which to
   submit its frame commit callbacks. Before each main-looper hardware window's `dispatchOnDraw`,

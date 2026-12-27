@@ -42,7 +42,7 @@ final class TestRecorder {
    * `--window MODE` with `--instrument` (issue 881): the same frames go to a window that only watches
    * ({@link SimWindow#openViewer}), for every test, with or without a movie.
    */
-  static final boolean LIVE = System.getProperty("apksim.testWindow") != null && TestActivities.testRun() && HostOs.MAC
+  static final boolean LIVE = System.getProperty("apksim.testWindow") != null && TestActivities.testRun() && (HostOs.MAC || HostOs.WINDOWS)
       && !Boolean.parseBoolean(System.getProperty("apksim.instrument.log"));
   /** For scripts/test-window-check.py: the window's own pixels after each test, DIR/Class#method.ppm (`wshot`'s capture). */
   private static final String WINDOW_SHOTS = System.getProperty("apksim.testWindow.shots");

@@ -326,6 +326,12 @@ final class Standby {
     try {
       System.err.flush();
       System.out.flush();
+      if (HostOs.WINDOWS) {
+        if (!Boolean.getBoolean("apksim.windowsSupervisor")) return "restart requires apksim.ps1 native";
+        if (sockets.length != 0) return "Windows cannot hand off Unix sockets";
+        Files.writeString(Storage.scratch().resolve("restart"), state, java.nio.file.StandardOpenOption.CREATE_NEW);
+        Runtime.getRuntime().halt(0);
+      }
       System.load(HostOs.runtimeLib("libstandby").toString());
       if (adopted) {
         spawnNext();

@@ -1,0 +1,113 @@
+name: windows-native
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apksim'
+      - 'apksim.ps1'
+      - 'runtime/**'
+      - 'experimental/**'
+      - 'scripts/*windows*'
+      - 'scripts/wsl*.sh'
+      - 'native/**'
+      - 'docker/scripts.list'
+      - 'testapks/loader-fixture/**'
+      - 'testapks/media-fixture/**'
+      - 'testapks/composeapp/app/src/main/jniLibs/x86_64/libdepjava*'
+      - 'scripts/build.sh'
+      - 'scripts/jdk.sh'
+      - 'scripts/relocate-libs.java'
+      - 'testapks/back-fixture/**'
+      - 'testapks/manifest-fixture/**'
+      - 'testapks/composeapp/gradle/wrapper/**'
+      - '*.gradle.kts'
+      - '.gitattributes'
+      - '.github/workflows/windows-native.yml'
+  pull_request:
+    paths:
+      - 'apksim'
+      - 'apksim.ps1'
+      - 'runtime/**'
+      - 'experimental/**'
+      - 'scripts/*windows*'
+      - 'scripts/wsl*.sh'
+      - 'native/**'
+      - 'docker/scripts.list'
+      - 'testapks/loader-fixture/**'
+      - 'testapks/media-fixture/**'
+      - 'testapks/composeapp/app/src/main/jniLibs/x86_64/libdepjava*'
+      - 'scripts/build.sh'
+      - 'scripts/jdk.sh'
+      - 'scripts/relocate-libs.java'
+      - 'testapks/back-fixture/**'
+      - 'testapks/manifest-fixture/**'
+      - 'testapks/composeapp/gradle/wrapper/**'
+      - '*.gradle.kts'
+      - '.gitattributes'
+      - '.github/workflows/windows-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-native-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  dlls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check PowerShell routes without a device
+        run: python3 scripts/windows-routes-check.py
+      - name: Build x64 loader, codecs and graphics bundle
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64-posix nasm
+          curl -fLsS --retry 3 'https://github.com/adoptium/temurin24-binaries/releases/download/jdk-24.0.2%2B12/OpenJDK24U-jdk_x64_windows_hotspot_24.0.2_12.zip' -o "$RUNNER_TEMP/jdk.zip"
+          echo "3890b8ed5af12224b80ee8a3b2476edc9e0e7276ce2cd35a50952e4fd7b68b4f  $RUNNER_TEMP/jdk.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/jdk.zip" '*/include/*' -d "$RUNNER_TEMP"
+          WINDOWS_JDK="$RUNNER_TEMP/jdk-24.0.2+12" scripts/windows-codecs.sh
+          scripts/windows-angle.sh
+          cc -shared -nostdlib -fPIC -O2 -fstack-protector-strong -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            testapks/loader-fixture/windows/bridge.c -o work/windows/libwinprobe.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-libraries
+          retention-days: 1
+          path: |
+            work/runtime/*.dll
+            work/runtime/gles/
+            work/windows/libwinprobe.so
+            work/windows/ffmpeg.tar.xz
+            work/windows/opus-LICENSE
+            work/windows/mingw-copyright
+  smoke:
+    needs: dlls
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install Temurin 24 x64
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'jdk.zip'
+          Invoke-WebRequest 'https://github.com/adoptium/temurin24-binaries/releases/download/jdk-24.0.2%2B12/OpenJDK24U-jdk_x64_windows_hotspot_24.0.2_12.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '3890b8ed5af12224b80ee8a3b2476edc9e0e7276ce2cd35a50952e4fd7b68b4f') { throw 'JDK checksum mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          "JAVA_HOME=$env:RUNNER_TEMP\jdk-24.0.2+12" >> $env:GITHUB_ENV
+      - name: Build the Windows runtime
+        run: ./apksim.ps1 setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-libraries
+          path: work
+      - name: Build JNI and GLES fixture
+        run: python testapks/loader-fixture/windows/build.py
+      - name: Package the runtime
+        run: python scripts/package-windows.py
+      - name: Launch the extracted zip and check screenshots, adb, control and instrumentation
+        run: python scripts/windows-native-check.py

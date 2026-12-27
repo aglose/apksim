@@ -99,7 +99,16 @@ final class ClassCache {
       } catch (IOException ignored) {
       }
       try (FileChannel ch = FileChannel.open(path, StandardOpenOption.READ)) {
-        ByteBuffer b = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size());
+        // Windows refuses a rename over a mapped pack, even by its reader. A save can
+        // extend the same pack several times during one launch. Keep a private snapshot.
+        ByteBuffer b;
+        if (HostOs.WINDOWS) {
+          b = ByteBuffer.allocateDirect(Math.toIntExact(ch.size()));
+          while (b.hasRemaining()) if (ch.read(b) < 0) throw new IOException("short pack");
+          b = b.flip().asReadOnlyBuffer();
+        } else {
+          b = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size());
+        }
         if (b.getInt(0) != MAGIC) return new Pack(null, 0, 0, false, file);
         int count = b.getInt(4), table = b.getInt(8);
         if (count < 0 || table < HEAD || (long) table + 8L * count != ch.size()) throw new IOException("not whole");

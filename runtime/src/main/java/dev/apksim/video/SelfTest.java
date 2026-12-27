@@ -78,6 +78,17 @@ public final class SelfTest {
     SurfaceTexture texture = new SurfaceTexture(false);
     VideoSurfaces.attach(texture, new TextureView(context));
     Surface surface = new Surface(texture);
+    try {
+      return render(texture, surface, all, units, hevc, vp9);
+    } finally {
+      surface.release();
+      VideoSurfaces.detach(texture);
+      texture.release();
+    }
+  }
+
+  private static String render(SurfaceTexture texture, Surface surface, byte[] all, List<int[]> units,
+                               boolean hevc, boolean vp9) throws Exception {
     // By name, as media players create codecs (and the lookup that once fell back to Robolectric's 512-byte default).
     MediaCodec codec = MediaCodec.createByCodecName(vp9 ? ShadowSimMediaCodec.VP9_DECODER
         : hevc ? ShadowSimMediaCodec.HEVC_DECODER : ShadowSimMediaCodec.AVC_DECODER);
@@ -129,7 +140,6 @@ public final class SelfTest {
     codec.stop();
     codec.release();
     Bitmap p = VideoSurfaces.picture(texture);
-    VideoSurfaces.detach(texture);
     if (p == null) return "codec " + name + ": nothing drawn from " + units.size() + " units";
     int c = p.getPixel(p.getWidth() / 16, p.getHeight() / 2);  // testsrc2's leftmost bar, red.
     boolean red = (c >> 16 & 255) > 200 && (c & 255) < 60;

@@ -97,6 +97,13 @@ public final class Descriptors {
   static int take(FileDescriptor fd) {
     synchronized (fd) {
       int n = number(fd);
+      if (HostOs.WINDOWS && n < 0 && fd.valid()) {
+        try {
+          return ElfLoader.detachWindowsFile(fd);
+        } catch (IOException e) {
+          throw new IllegalStateException(e);
+        }
+      }
       set(fd, -1);  // drops the JDK's cleanup with the number
       return n;
     }

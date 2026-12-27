@@ -44,6 +44,10 @@ final class Storage {
     scratch = Path.of(System.getProperty("java.io.tmpdir"));
     // Not a beamed instance's to do: it may not read the others' (BeamSandbox); ordinary launches and the agent sweep.
     if (BeamSandbox.ON) return;
+    // Git Bash's PID is unrelated to the Windows JVM. Publish the owner after startup.
+    if (HostOs.WINDOWS && scratch.getFileName().toString().startsWith("windows.")) {
+      Files.writeString(scratch.resolve(".owner"), Long.toString(ProcessHandle.current().pid()));
+    }
     try {
       sweepDeadInstances(scratch.getParent());
     } catch (IOException e) {
@@ -62,6 +66,16 @@ final class Storage {
             if (ProcessHandle.of(owner).map(ProcessHandle::isAlive).orElse(false)) return;
             deleteTree(d);
             return;
+          }
+          if (HostOs.WINDOWS && name.matches("windows[.]([a-zA-Z0-9]{8}|[a-f0-9]{32})")) {
+            Path owner = d.resolve(".owner");
+            if (!Files.isDirectory(d, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(owner, LinkOption.NOFOLLOW_LINKS)) return;
+            try {
+              name = Files.readString(owner);
+            } catch (IOException e) {
+              return;
+            }
           }
           long pid = Long.parseLong(name);
           if (ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)) return;

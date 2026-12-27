@@ -1,5 +1,6 @@
 package dev.apksim.gl;
 
+import dev.apksim.HostOs;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -77,8 +78,8 @@ public final class Gl {
       if (sdk != null && !sdk.isEmpty()) dirs.add(Path.of(sdk, "emulator", "lib64", "gles_angle"));
     }
     for (Path d : dirs) {
-      if (Files.isRegularFile(d.resolve(mac ? "libEGL.dylib" : "libEGL.so"))
-          && Files.isRegularFile(d.resolve(mac ? "libGLESv2.dylib" : "libGLESv2.so"))) {
+      if (Files.isRegularFile(d.resolve(HostOs.runtimeLibName("libEGL")))
+          && Files.isRegularFile(d.resolve(HostOs.runtimeLibName("libGLESv2")))) {
         return d;
       }
     }
@@ -93,25 +94,27 @@ public final class Gl {
   }
 
   private static boolean load() {
-    boolean wanted = nativeGl || System.getProperty("apksim.instrument") != null || Boolean.getBoolean("apksim.gles");
+    boolean wanted = HostOs.WINDOWS || nativeGl || System.getProperty("apksim.instrument") != null || Boolean.getBoolean("apksim.gles");
     if (!wanted || "false".equals(System.getProperty("apksim.gles"))) return false;
     boolean mac = System.getProperty("os.name", "").toLowerCase().contains("mac");
-    String eglName = mac ? "libEGL.dylib" : "libEGL.so";
-    String glesName = mac ? "libGLESv2.dylib" : "libGLESv2.so";
+    String eglName = HostOs.runtimeLibName("libEGL");
+    String glesName = HostOs.runtimeLibName("libGLESv2");
     Arena global = Arena.global();
     Path d = libraryDir();
     if (d != null) {
       if (mac) Native.beforeAngle();
       try {
+        // On Windows EGL imports GLES. Load that dependency by absolute path first.
+        if (HostOs.WINDOWS) gles = SymbolLookup.libraryLookup(d.resolve(glesName), global);
         egl = SymbolLookup.libraryLookup(d.resolve(eglName), global);
-        gles = SymbolLookup.libraryLookup(d.resolve(glesName), global);
+        if (!HostOs.WINDOWS) gles = SymbolLookup.libraryLookup(d.resolve(glesName), global);
         System.err.println("[apksim] GLES: " + d);
         return true;
       } catch (RuntimeException e) {
         System.err.println("[apksim] GLES: could not load " + d + ": " + e);
       }
     }
-    if (!mac) {
+    if (!mac && !HostOs.WINDOWS) {
       try {
         egl = SymbolLookup.libraryLookup("libEGL.so.1", global);
         gles = SymbolLookup.libraryLookup("libGLESv2.so.2", global);
@@ -122,7 +125,7 @@ public final class Gl {
       }
     }
     System.err.println("[apksim] GLES: no OpenGL ES library "
-        + (!mac ? "(Mesa's libEGL.so.1 and libGLESv2.so.2)" : d == null ? "on this Mac (ANGLE). To get it, run: apksim gles install" : "that loads")
+        + (HostOs.WINDOWS ? "(ANGLE libEGL.dll and libGLESv2.dll)" : !mac ? "(Mesa's libEGL.so.1 and libGLESv2.so.2)" : d == null ? "on this Mac (ANGLE). To get it, run: apksim gles install" : "that loads")
         + "; GL calls do nothing");
     return false;
   }
@@ -130,7 +133,7 @@ public final class Gl {
   /** The first Java window gives native EGL the callbacks for handles passed to it by the app. */
   static synchronized void watchWindows() {
     if (watching) return;
-    Native.windows(dev.apksim.video.EglWindow.class);
+    if (!HostOs.WINDOWS) Native.windows(dev.apksim.video.EglWindow.class);
     watching = true;
   }
 
@@ -161,15 +164,45 @@ public final class Gl {
 
   /** eglInitialize, counted with native code's (jnigraphics.c): the display ends with the last {@link #terminate}. [version]: major, minor. */
   static boolean initialize(long display, int[] version) {
+    if (HostOs.WINDOWS) return WindowsEgl.initialize(display, version);
     return Native.initialize(egl.find("eglInitialize").orElseThrow().address(), display, version);
   }
 
   /** 0: failed, 1: others still use the display, 2: it ended, and its contexts and surfaces with it. */
   static int terminate(long display) {
+    if (HostOs.WINDOWS) return WindowsEgl.terminate(display);
     return Native.terminate(egl.find("eglTerminate").orElseThrow().address(), display);
   }
 
+  // Android clients share a display. ANGLE's eglTerminate ends it for every client.
+  private static final class WindowsEgl {
+    private static final java.util.Map<Long, Integer> users = new java.util.HashMap<>();
+
+    static synchronized boolean initialize(long display, int[] version) {
+      try (Arena a = Arena.ofConfined()) {
+        MemorySegment major = a.allocate(ValueLayout.JAVA_INT);
+        MemorySegment minor = a.allocate(ValueLayout.JAVA_INT);
+        if ((int) call("eglInitialize", "IJPP", display, major, minor) == 0) return false;
+        version[0] = major.get(ValueLayout.JAVA_INT, 0);
+        version[1] = minor.get(ValueLayout.JAVA_INT, 0);
+        users.merge(display, 1, Integer::sum);
+        return true;
+      }
+    }
+
+    static synchronized int terminate(long display) {
+      int count = users.getOrDefault(display, 0);
+      if (count > 1) {
+        users.put(display, count - 1);
+        return 1;
+      }
+      users.remove(display);
+      return (int) call("eglTerminate", "IJ", display);
+    }
+  }
+
   static void current(long context) {
+    if (HostOs.WINDOWS) return;
     if (context == 0) Native.bind(0, 0, 0);
     else if (on()) Native.bind(gles.find("glGetString").orElseThrow().address(), egl.find("eglGetProcAddress").orElseThrow().address(), 0);
     else Native.bind(0, 0, (int) context); // ShadowEGL14 uses the requested client version as the handle.
@@ -222,7 +255,7 @@ public final class Gl {
   private static MethodHandle handle(String name, String sig) {
     SymbolLookup lib = name.startsWith("egl") ? egl : gles;
     MemorySegment fn = lib.find(name).orElseThrow(() -> new UnsupportedOperationException("GLES has no " + name));
-    long ours = Native.replacement(name, gles.find("glGetString").orElseThrow().address(), egl.find("eglGetProcAddress").orElseThrow().address());
+    long ours = HostOs.WINDOWS ? 0 : Native.replacement(name, gles.find("glGetString").orElseThrow().address(), egl.find("eglGetProcAddress").orElseThrow().address());
     if (ours != 0) fn = MemorySegment.ofAddress(ours);
     MemoryLayout[] params = new MemoryLayout[sig.length() - 1];
     for (int i = 1; i < sig.length(); i++) params[i - 1] = layout(sig.charAt(i));

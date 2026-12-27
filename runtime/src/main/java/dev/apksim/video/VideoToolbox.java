@@ -71,7 +71,7 @@ public final class VideoToolbox {
 
   private static boolean load() {
     try {
-      System.load(dev.apksim.HostOs.runtimeLib("libvtdecoder").toString());
+      dev.apksim.HostOs.loadCodec("libvtdecoder");
       return true;
     } catch (Throwable t) {
       System.err.println("[apksim] no H.264 decoder: " + t);

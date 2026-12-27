@@ -154,3 +154,13 @@ release (`apksim-testapp-VERSION.apk`), in no package. Its `webrtc` module depen
 (Apache 2.0, with libwebrtc, BSD 3-Clause), and ships nowhere.
 
 Running an APK does not change the APK's own license, and apksim's license does not apply to it.
+
+## Windows x64 optional components
+
+The Windows media build dynamically links unmodified FFmpeg 7.1.5 (LGPL-2.1 or later). See
+[FFmpeg](licenses/ffmpeg.txt) and [LGPL](licenses/LGPL-2.1.txt). The archive includes its corresponding source
+in `work/windows/ffmpeg.tar.xz`. See `scripts/windows-codecs.sh` for the build configuration. The DLLs can be
+replaced in `work/runtime`. The same build uses Opus 1.5.2 (BSD, `work/windows/opus-LICENSE`) and MinGW-w64
+winpthreads (`work/windows/mingw-copyright`).
+When ANGLE is included the EGL and GLES DLLs come from Electron v36.3.2. See `work/runtime/gles/LICENSE`
+and `work/runtime/gles/LICENSES.chromium.html` in that archive.

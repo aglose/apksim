@@ -618,7 +618,7 @@ final class DeviceControls {
     int left = inBar ? bounds[0] : 0;
     int right = inBar ? bounds[2] : 0;
     SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons, left, right);
-    if (FrameStream.drawsBars()) {
+    if (SimWindow.desktopOpen() || FrameStream.drawsBars()) {
       StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density(), left, right);
     }
   }
@@ -795,7 +795,7 @@ final class DeviceControls {
         try {
           if (op.equals("start")) {
             // On a Mac window: H.264 QuickTime through AVFoundation. Headless or on Linux: Motion-JPEG AVI.
-            boolean avi = SimWindow.isHeadless() || (a.length > 2 && a[2].endsWith(".avi"));
+            boolean avi = !HostOs.MAC || SimWindow.isHeadless() || (a.length > 2 && a[2].endsWith(".avi"));
             String path = a.length > 2 ? Storage.absolute(a[2]).toString() : newMediaFile(avi ? "avi" : "mov").toString();
             if (recording != null) return Answers.failed("already recording");
             // The sandbox may deny the folder (AVFoundation then fails silently): open the file here, where it says so.
