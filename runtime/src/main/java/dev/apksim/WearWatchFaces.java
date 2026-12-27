@@ -270,7 +270,7 @@ final class WearWatchFaces {
       System.err.println("[apksim] " + apk + ": " + e);
     }
     if (info == null) throw new IllegalArgumentException("not an APK that can be read: " + apk);
-    if (info.packageName.equals(app.getPackageName())) throw new IllegalArgumentException("that is the app itself, not a watch face for it to draw");
+    if (info.packageName.equals(app.getPackageName())) return info.packageName;  // installed already: a face run as the app, its runtime a plugin's
     info.applicationInfo.sourceDir = info.applicationInfo.publicSourceDir = apk.toString();
     info.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED;
     ShadowPackageManager packages = Shadows.shadowOf(app.getPackageManager());

@@ -67,7 +67,7 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
   matchers look at the intent's package as Android does. The plugin creates the services itself: `attach`, `onCreate`, then `onBind`.
   Code in a plugin's JAR sees none of the Wear shared libraries that apksim stands in for (the Wear SDK), and an APK that the plugin loads does. A plugin can bring its own
   copies of any library class: they come before apksim's, for such an APK too.
-  So a tool with its own player for the format shows faces beside any app. `scripts/format-runtime-plugin/Runtime.java` is a small one.
+  So a tool with its own player for the format shows faces beside any app, or with the face itself as the app (`--no-activity`, as it has none). `scripts/format-runtime-plugin/Runtime.java` is a small one.
 
 ## Checked
 - `scripts/wear-watch-face-check.sh` on the fixture's `PlainFace`, in `ci-smoke.sh`'s part `wear`. The face draws what it was told: that it was
@@ -82,7 +82,7 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
 - By hand: `kill-restore` brings the face back, with its default style and sources.
 - The Watch Face Format, in the same check: `FormatFace`, the fixture's runtime, draws `testapks/wearapp/formatface`, which has no code, and a copy of it with another
   colour and the same size and time. A recording that begins with the first is replayed.
-- `scripts/format-runtime-plugin-check.sh`: the same face, with `FormatFace` as a plugin's package beside the tile fixture, which has no runtime.
+- `scripts/format-runtime-plugin-check.sh`: the same face, with `FormatFace` as a plugin's package beside the tile fixture, which has no runtime. With FORMATFACE.apk as the first argument too, the face is the app.
 
 ## Not done
 - A replay begins with the face's default style and sources, as a restart does: a checkpoint has not what the user chose before it. And a `watchface show FACE.apk`

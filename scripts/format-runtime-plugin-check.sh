@@ -1,6 +1,6 @@
 #!/bin/bash
 # A face in the Watch Face Format, drawn by a runtime for it that a plugin adds as another package beside the app (docs/internals/wear-watch-faces.md).
-# format-runtime-plugin-check.sh WEAR.apk WATCHFACE.apk FORMATFACE.apk OUTPUT [IMAGE]   Needs scripts/build-tile-host.sh first, or
+# format-runtime-plugin-check.sh WEAR.apk WATCHFACE.apk FORMATFACE.apk OUTPUT [IMAGE]   WEAR.apk can be the face too. Needs scripts/build-tile-host.sh first, or
 # WEAR_TILE_HOST=FILE. WATCHFACE.apk is where the runtime's classes come from. With IMAGE the plugin is compiled here, against the image's
 # runtime, and all else runs in it.
 set -euo pipefail
