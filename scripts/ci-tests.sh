@@ -216,7 +216,7 @@ modes_device() {
   # Health Connect seeded
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-health.xml -e class dev.apksim.composeapp.HealthConnectTest -e healthSeed week -- --health week
-  python3 scripts/ci-no-skips.py tests/junit-health.xml 18
+  python3 scripts/ci-no-skips.py tests/junit-health.xml 19
   # Simulated camera
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-camera-fake.xml -e class dev.apksim.composeapp.CameraTest,dev.apksim.composeapp.CameraLeftOpenTest \

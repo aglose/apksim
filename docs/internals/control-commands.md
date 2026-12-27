@@ -223,7 +223,7 @@ groups; no priority lists) with the platform's permission checks (`HealthConnect
 category); an open filter end the framework filled from the real clock is moved by SimClock's offset (`openEnd`).
 Health permissions are runtime permissions (InstallState, `permission grant health.X`), and `ShadowSimPackageManager`
 keeps the app's PackageInfo GRANTED flags for them in step with its grants, which AndroidX's getGrantedPermissions
-reads. `HealthConnectTest` (18; all but three apksim-only ones pass on an API 36 emulator), `apksim://health`
+reads. `HealthConnectTest` (19; all but three apksim-only ones pass on an API 36 emulator), `apksim://health`
 (`HealthActivity`, ci-smoke.sh, with the week preset's stability across clocks).
 Only a ready store can queue a save. An empty `health add` does nothing, even before the first read. A failed
 read clears partial records and blocks access until `Health.reset`, so neither seed reconciliation nor a later

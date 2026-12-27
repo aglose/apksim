@@ -36,13 +36,18 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import org.junit.After;
 import org.junit.AssumptionViolatedException;
 import org.junit.Before;
 import org.junit.Test;
@@ -74,28 +79,62 @@ public final class WearableInstrumentTest {
         return Uri.parse(text);
     }
 
-    /** Items outlive a test, as on a device. */
-    @Before
-    public void deleteItems() throws Exception {
-        await(data.deleteDataItems(uri("wear://*/"), DataClient.FILTER_PREFIX));
-        Waits.pause();
-        SyncService.events.clear();
-    }
-
     private final DataClient data = Wearable.getDataClient(context);
     private final Events events = new Events();
     private final DataClient.OnDataChangedListener listener = events;
+    private final String scope = "/test-" + UUID.randomUUID();
+    private final Set<Uri> ownedPrefixes = new LinkedHashSet<>();
+    private boolean listenerAdded;
+
+    private String scoped(String path) {
+        ownedPrefixes.add(uri("wear://local-1" + scope + "/"));
+        return scope + path;
+    }
+
+    private String scopedService(String path) {
+        ownedPrefixes.add(uri("wear://local-1/service" + scope + "/"));
+        return "/service" + scope + path;
+    }
+
+    @Before
+    public void clearEvents() {
+        SyncService.events.clear();
+    }
+
+    /** Deletes only items under this test's unique path prefixes so unrelated items survive. */
+    @After
+    public void deleteOwnedItems() throws Exception {
+        if (listenerAdded) {
+            await(data.removeListener(listener));
+            listenerAdded = false;
+        }
+        if (ownedPrefixes.isEmpty()) return;
+        boolean touchedService = false;
+        for (Uri prefix : ownedPrefixes) {
+            int deleted = await(data.deleteDataItems(prefix, DataClient.FILTER_PREFIX));
+            if (deleted > 0 && prefix.getPath() != null && prefix.getPath().startsWith("/service/")) {
+                touchedService = true;
+            }
+        }
+        ownedPrefixes.clear();
+        if (touchedService) {
+            Waits.pause();
+            SyncService.events.clear();
+        }
+    }
 
     @Test
     public void dataItemIsStoredReportedAndDeleted() throws Exception {
         await(data.addListener(listener));
-        PutDataMapRequest map = PutDataMapRequest.create("/settings/theme");
+        listenerAdded = true;
+        String path = scoped("/settings/theme");
+        PutDataMapRequest map = PutDataMapRequest.create(path);
         map.getDataMap().putString("name", "dark");
         map.getDataMap().putInt("count", 3);
         DataItem put = await(data.putDataItem(map.asPutDataRequest()));
-        assertEquals("wear://local-1/settings/theme", put.getUri().toString());
+        assertEquals("wear://local-1" + path, put.getUri().toString());
         int size = put.getData().length;
-        events.await("changed wear://local-1/settings/theme " + size + " []");
+        events.await("changed wear://local-1" + path + " " + size + " []");
 
         // The same contents again are not a change.
         await(data.putDataItem(map.asPutDataRequest()));
@@ -107,40 +146,55 @@ public final class WearableInstrumentTest {
         assertEquals(3, read.getInt("count"));
 
         assertEquals(1, (int) await(data.deleteDataItems(put.getUri())));
-        events.await("deleted wear://local-1/settings/theme null []");
+        events.await("deleted wear://local-1" + path + " null []");
         assertNull(await(data.getDataItem(put.getUri())));
         assertEquals(0, (int) await(data.deleteDataItems(put.getUri())));
         events.await();
         await(data.removeListener(listener));
+        listenerAdded = false;
         await(data.putDataItem(map.asPutDataRequest()));
         events.await();
     }
 
     @Test
     public void queriesAndListenersFilter() throws Exception {
-        await(data.addListener(listener, uri("wear://*/a"), DataClient.FILTER_PREFIX));
-        for (String path : new String[] {"/a/1", "/a/2", "/b/1"}) {
+        String a = scoped("/a");
+        String a1 = a + "/1";
+        String a2 = a + "/2";
+        String b1 = scoped("/b/1");
+        await(data.addListener(listener, uri("wear://*" + a), DataClient.FILTER_PREFIX));
+        listenerAdded = true;
+        for (String path : new String[] {a1, a2, b1}) {
             await(data.putDataItem(PutDataRequest.create(path)));
         }
-        events.await("changed wear://local-1/a/1 null []", "changed wear://local-1/a/2 null []");
-        assertEquals("/a/1 /a/2 /b/1", paths(data.getDataItems()));
-        assertEquals("/a/1 /a/2", paths(data.getDataItems(uri("wear://*/a/"), DataClient.FILTER_PREFIX)));
-        assertEquals("/b/1", paths(data.getDataItems(uri("wear:/b/1"))));
-        assertEquals("", paths(data.getDataItems(uri("wear://other/a/1"))));
-        assertEquals("", paths(data.getDataItems(uri("wear://*/a"))));
-        assertEquals(8, failure(data.getDataItems(uri("http://local-1/a/1"))));
-        assertEquals(8, failure(data.deleteDataItems(uri("http://local-1/a/1"))));
-        assertEquals(13, failure(data.getDataItem(uri("wear://*/a/1"))));
-        assertEquals(13, failure(data.getDataItem(uri("wear:/a/1"))));
-        assertEquals(2, (int) await(data.deleteDataItems(uri("wear://*/a"), DataClient.FILTER_PREFIX)));
-        assertEquals("/b/1", paths(data.getDataItems()));
+        events.await("changed wear://local-1" + a1 + " null []", "changed wear://local-1" + a2 + " null []");
+        assertEquals(a1 + " " + a2 + " " + b1, paths(data.getDataItems(), scope + "/"));
+        assertEquals(a1 + " " + a2, paths(data.getDataItems(uri("wear://*" + a + "/"), DataClient.FILTER_PREFIX)));
+        assertEquals(b1, paths(data.getDataItems(uri("wear:" + b1))));
+        assertEquals("", paths(data.getDataItems(uri("wear://other" + a1))));
+        assertEquals("", paths(data.getDataItems(uri("wear://*" + a))));
+        assertEquals(8, failure(data.getDataItems(uri("http://local-1" + a1))));
+        assertEquals(8, failure(data.deleteDataItems(uri("http://local-1" + a1))));
+        assertEquals(13, failure(data.getDataItem(uri("wear://*" + a1))));
+        assertEquals(13, failure(data.getDataItem(uri("wear:" + a1))));
+        assertEquals(2, (int) await(data.deleteDataItems(uri("wear://*" + a), DataClient.FILTER_PREFIX)));
+        assertEquals(b1, paths(data.getDataItems(), scope + "/"));
         await(data.removeListener(listener));
+        listenerAdded = false;
     }
 
     private static String paths(Task<DataItemBuffer> task) throws Exception {
+        return paths(task, null);
+    }
+
+    private static String paths(Task<DataItemBuffer> task, String prefix) throws Exception {
         StringBuilder out = new StringBuilder();
         DataItemBuffer buffer = await(task);
-        for (DataItem item : buffer) out.append(out.length() == 0 ? "" : " ").append(item.getUri().getPath());
+        for (DataItem item : buffer) {
+            String path = item.getUri().getPath();
+            if (prefix != null && (path == null || !path.startsWith(prefix))) continue;
+            out.append(out.length() == 0 ? "" : " ").append(path);
+        }
         buffer.release();
         return out.toString();
     }
@@ -148,22 +202,32 @@ public final class WearableInstrumentTest {
     @Test
     public void assetsAreReadBack() throws Exception {
         await(data.addListener(listener));
+        listenerAdded = true;
         byte[] picture = new byte[300_000];  // more than a pipe holds
         new Random(1).nextBytes(picture);
-        PutDataRequest request = PutDataRequest.create("/art").setData(new byte[] {1, 2});
+        String art = scoped("/art");
+        PutDataRequest request = PutDataRequest.create(art).setData(new byte[] {1, 2});
         request.putAsset("cover", Asset.createFromBytes(picture));
         request.putAsset("empty", Asset.createFromBytes(new byte[0]));
         DataItem put = await(data.putDataItem(request));
-        events.await("changed wear://local-1/art 2 " + put.getAssets().keySet());
+        events.await("changed wear://local-1" + art + " 2 " + put.getAssets().keySet());
         assertEquals(new HashSet<>(Arrays.asList("cover", "empty")), put.getAssets().keySet());
         byte[] sha1 = MessageDigest.getInstance("SHA-1").digest(picture);
         String id = Base64.encodeToString(sha1, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
         assertEquals(id, put.getAssets().get("cover").getId());
 
         DataItemBuffer buffer = await(data.getDataItems());
-        assertEquals(1, buffer.getCount());
-        DataItem got = buffer.get(0).freeze();
+        DataItem got = null;
+        int matched = 0;
+        for (DataItem item : buffer) {
+            String path = item.getUri().getPath();
+            if (path != null && path.startsWith(scope + "/")) {
+                got = item.freeze();
+                matched++;
+            }
+        }
         buffer.release();
+        assertEquals(1, matched);
         assertArrayEquals(picture, read(data.getFdForAsset(got.getAssets().get("cover"))));
         assertArrayEquals(new byte[0], read(data.getFdForAsset(got.getAssets().get("empty"))));
         assertArrayEquals(picture, read(data.getFdForAsset(Asset.createFromRef(id))));
@@ -174,6 +238,7 @@ public final class WearableInstrumentTest {
         got = await(data.getDataItem(got.getUri()));
         assertArrayEquals(picture, read(data.getFdForAsset(got.getAssets().get("cover"))));
         await(data.removeListener(listener));
+        listenerAdded = false;
     }
 
     private static byte[] read(Task<DataClient.GetFdForAssetResponse> task) throws Exception {
@@ -182,17 +247,52 @@ public final class WearableInstrumentTest {
 
     @Test
     public void largestDataItem() throws Exception {
+        String prefix = scoped("/large/");
         for (int i = 0; i < 25; i++) {  // more than one cursor window
-            await(data.putDataItem(PutDataRequest.create("/large/" + i).setData(new byte[102_384])));
+            await(data.putDataItem(PutDataRequest.create(prefix + i).setData(new byte[102_384])));
         }
         DataItemBuffer buffer = await(data.getDataItems());
-        assertEquals(25, buffer.getCount());
-        for (int i = 0; i < 25; i++) {
-            assertEquals("/large/" + i, buffer.get(i).getUri().getPath());
-            assertEquals(102_384, buffer.get(i).getData().length);
+        List<DataItem> matched = new ArrayList<>();
+        for (DataItem item : buffer) {
+            String path = item.getUri().getPath();
+            if (path != null && path.startsWith(prefix)) matched.add(item.freeze());
         }
         buffer.release();
-        assertEquals(4003, failure(data.putDataItem(PutDataRequest.create("/larger").setData(new byte[102_385]))));
+        assertEquals(25, matched.size());
+        for (int i = 0; i < 25; i++) {
+            assertEquals(prefix + i, matched.get(i).getUri().getPath());
+            assertEquals(102_384, matched.get(i).getData().length);
+        }
+        assertEquals(4003, failure(data.putDataItem(PutDataRequest.create(scoped("/larger")).setData(new byte[102_385]))));
+    }
+
+    @Test
+    public void unrelatedDataItemsSurviveSetupAndTeardown() throws Exception {
+        String sentinelRoot = "/sentinel-" + UUID.randomUUID();
+        Uri sentinelA = null;
+        Uri sentinelB = null;
+        try {
+            sentinelA = await(data.putDataItem(PutDataRequest.create(sentinelRoot + "/keep").setData(new byte[] {7, 8}))).getUri();
+            sentinelB = await(data.putDataItem(PutDataRequest.create(sentinelRoot + "/nested/keep").setData(new byte[] {9}))).getUri();
+            clearEvents();
+            assertArrayEquals(new byte[] {7, 8}, await(data.getDataItem(sentinelA)).getData());
+            assertArrayEquals(new byte[] {9}, await(data.getDataItem(sentinelB)).getData());
+
+            Uri ownedA = await(data.putDataItem(PutDataRequest.create(scoped("/a/1")).setData(new byte[] {1}))).getUri();
+            Uri ownedB = await(data.putDataItem(PutDataRequest.create(scoped("/b/1")).setData(new byte[] {2}))).getUri();
+            assertEquals(1, (int) await(data.deleteDataItems(uri("wear://local-1" + scope + "/a/"), DataClient.FILTER_PREFIX)));
+            assertNull(await(data.getDataItem(ownedA)));
+            assertArrayEquals(new byte[] {2}, await(data.getDataItem(ownedB)).getData());
+
+            deleteOwnedItems();
+            assertNull(await(data.getDataItem(ownedB)));
+            assertEquals("", paths(data.getDataItems(), scope + "/"));
+            assertArrayEquals(new byte[] {7, 8}, await(data.getDataItem(sentinelA)).getData());
+            assertArrayEquals(new byte[] {9}, await(data.getDataItem(sentinelB)).getData());
+        } finally {
+            if (sentinelA != null) await(data.deleteDataItems(sentinelA));
+            if (sentinelB != null) await(data.deleteDataItems(sentinelB));
+        }
     }
 
     @Test
@@ -224,11 +324,13 @@ public final class WearableInstrumentTest {
 
     @Test
     public void listenerServiceIsWoken() throws Exception {
-        await(data.putDataItem(PutDataRequest.create("/elsewhere")));
-        await(data.putDataItem(PutDataRequest.create("/service/1")));
-        await(data.deleteDataItems(uri("wear://local-1/service/1")));
-        Events.await(SyncService.events, "SyncService created", "SyncService changed wear://local-1/service/1",
-                "SyncService deleted wear://local-1/service/1");
+        String elsewhere = scoped("/elsewhere");
+        String serviceItem = scopedService("/1");
+        await(data.putDataItem(PutDataRequest.create(elsewhere)));
+        await(data.putDataItem(PutDataRequest.create(serviceItem)));
+        await(data.deleteDataItems(uri("wear://local-1" + serviceItem)));
+        Events.await(SyncService.events, "SyncService created", "SyncService changed wear://local-1" + serviceItem,
+                "SyncService deleted wear://local-1" + serviceItem);
         MessageClient messages = Wearable.getMessageClient(context);
         await(messages.sendMessage("local-1", "/service/m", new byte[0]));
         Events.await(SyncService.events, "SyncService message /service/m= from local-1");

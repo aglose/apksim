@@ -9,6 +9,7 @@ import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.ExerciseSegment
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.WeightRecord
@@ -30,7 +31,10 @@ import java.time.Period
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import java.util.UUID
+import kotlin.reflect.KClass
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -39,6 +43,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
+import org.junit.AssumptionViolatedException
 import org.junit.Before
 import org.junit.FixMethodOrder
 import org.junit.Test
@@ -50,9 +55,10 @@ import org.junit.runners.MethodSorters
  * apksim's stand-in (docs/health-connect.md) and an emulator's real service give the same answers. Availability,
  * granted permissions, insert and read back (order, paging, which intervals a time filter takes), upserts by client
  * id, aggregates (heart-rate statistics, hourly groups; steps' totals split by overlap on apksim only), change tokens,
- * and a read without its permission. Each test grants itself what it needs with `pm grant`, starts from no records of
- * its own and reads only its own (other apps', or apksim's seeds, may be there). Every test but the two marked apksim
- * only passes on an API 36 emulator too.
+ * and a read without its permission. Each test grants itself what it needs with `pm grant`, tracks only the records it
+ * inserts, deletes only those exact record ids on teardown, and reads within its own window/origin (other apps',
+ * apksim's seeds, or pre-existing records of this package may be there and must survive). Every test but the three
+ * marked apksim only passes on an API 36 emulator too.
  * `-e healthSeed week` with `--health week` also checks the seeded week, apksim only.
  */
 @RunWith(AndroidJUnit4::class)
@@ -67,22 +73,34 @@ class HealthConnectTest {
   private val zone = ZoneOffset.UTC
   /** This app's own records: a device's other apps (or apksim's --health seeds) may have written some too. */
   private val own = setOf(DataOrigin(pkg))
+  /** Exact record ids inserted by the current test, deleted on teardown so pre-existing records are never touched. */
+  private val ownedIds = LinkedHashMap<KClass<out Record>, MutableSet<String>>()
 
   @Before
   fun setUp() {
     for (p in GRANTED) shell("pm grant $pkg $p")
     assertEquals(HealthConnectClient.SDK_AVAILABLE, HealthConnectClient.getSdkStatus(context))
     client = HealthConnectClient.getOrCreate(context)
+  }
+
+  @After
+  fun tearDown() {
+    if (ownedIds.isEmpty()) return
     runBlocking {
-      // On a device the store outlives the test: start from none of this app's own records.
-      client.deleteRecords(StepsRecord::class, TimeRangeFilter.after(Instant.EPOCH))
-      client.deleteRecords(HeartRateRecord::class, TimeRangeFilter.after(Instant.EPOCH))
-      for ((type, write) in OWN_TYPES) {
-        if (context.checkSelfPermission(write) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-          client.deleteRecords(type, TimeRangeFilter.after(Instant.EPOCH))
+      for ((type, ids) in ownedIds) {
+        if (ids.isEmpty()) continue
+        for (batch in ids.chunked(500)) {
+          client.deleteRecords(type, batch, emptyList())
         }
       }
     }
+    ownedIds.clear()
+  }
+
+  private suspend fun <T : Record> insertTracked(type: KClass<T>, records: List<T>): List<String> {
+    val ids = client.insertRecords(records).recordIdsList
+    ownedIds.getOrPut(type) { LinkedHashSet() }.addAll(ids)
+    return ids
   }
 
   private fun shell(cmd: String): String =
@@ -106,7 +124,7 @@ class HealthConnectTest {
 
   @Test
   fun b_insertAndReadBackInOrderAndByPage() = runBlocking {
-    val ids = client.insertRecords(listOf(steps(base, 60, 1000), steps(base.plus(1, ChronoUnit.HOURS), 60, 500))).recordIdsList
+    val ids = insertTracked(StepsRecord::class, listOf(steps(base, 60, 1000), steps(base.plus(1, ChronoUnit.HOURS), 60, 500)))
     assertEquals(2, ids.size)
     val window = TimeRangeFilter.between(base, base.plus(2, ChronoUnit.HOURS))
     val up = client.readRecords(ReadRecordsRequest(StepsRecord::class, window, own)).records
@@ -125,7 +143,7 @@ class HealthConnectTest {
 
   @Test
   fun c_aReadFiltersIntervalsByTheirStart() = runBlocking {
-    client.insertRecords(listOf(steps(base, 60, 1000)))
+    insertTracked(StepsRecord::class, listOf(steps(base, 60, 1000)))
     // An interval belongs to the window its start is in: one that began before the filter is not read, even though it
     // runs on into it; one that begins inside it is, even though it ends after it.
     val later = TimeRangeFilter.between(base.plus(30, ChronoUnit.MINUTES), base.plus(3, ChronoUnit.HOURS))
@@ -138,16 +156,18 @@ class HealthConnectTest {
 
   @Test
   fun d_anUpsertByClientIdReplacesTheRecord() = runBlocking {
-    client.insertRecords(listOf(steps(base, 60, 100, clientId = "walk-1", version = 1)))
-    client.insertRecords(listOf(steps(base, 60, 300, clientId = "walk-1", version = 2)))
-    val all = client.readRecords(ReadRecordsRequest(StepsRecord::class, TimeRangeFilter.after(base.minusSeconds(1)), own)).records
+    val clientId = "walk-${UUID.randomUUID()}"
+    insertTracked(StepsRecord::class, listOf(steps(base, 60, 100, clientId = clientId, version = 1)))
+    insertTracked(StepsRecord::class, listOf(steps(base, 60, 300, clientId = clientId, version = 2)))
+    val window = TimeRangeFilter.between(base.minusSeconds(1), base.plus(2, ChronoUnit.HOURS))
+    val all = client.readRecords(ReadRecordsRequest(StepsRecord::class, window, own)).records
     assertEquals(listOf(300L), all.map { it.count })
-    assertEquals("walk-1", all[0].metadata.clientRecordId)
+    assertEquals(clientId, all[0].metadata.clientRecordId)
   }
 
   @Test
   fun e_heartRateAggregates() = runBlocking {
-    client.insertRecords(listOf(heartRate(base, 60, 70, 80), heartRate(base.plus(1, ChronoUnit.HOURS), 90)))
+    insertTracked(HeartRateRecord::class, listOf(heartRate(base, 60, 70, 80), heartRate(base.plus(1, ChronoUnit.HOURS), 90)))
     val two = TimeRangeFilter.between(base, base.plus(2, ChronoUnit.HOURS))
     val r = client.aggregate(AggregateRequest(setOf(HeartRateRecord.BPM_AVG, HeartRateRecord.BPM_MIN,
       HeartRateRecord.BPM_MAX, HeartRateRecord.MEASUREMENTS_COUNT), two, own))
@@ -173,7 +193,7 @@ class HealthConnectTest {
   @Test
   fun e_stepsTotalsSplitIntervalsByOverlap() = runBlocking {
     assumeTrue("an emulator counts only apps in its priority list, which pm grant does not add to", onApksim)
-    client.insertRecords(listOf(steps(base, 60, 1000), steps(base.plus(1, ChronoUnit.HOURS), 60, 500)))
+    insertTracked(StepsRecord::class, listOf(steps(base, 60, 1000), steps(base.plus(1, ChronoUnit.HOURS), 60, 500)))
     val two = TimeRangeFilter.between(base, base.plus(2, ChronoUnit.HOURS))
     assertEquals(1500L, client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), two, own))[StepsRecord.COUNT_TOTAL])
     // A sum counts the part of an interval inside the window.
@@ -187,14 +207,15 @@ class HealthConnectTest {
   @Test
   fun f_changesTokenSeesAnInsertThenADeletion() = runBlocking {
     val token = client.getChangesToken(ChangesTokenRequest(setOf(StepsRecord::class), own))
-    val id = client.insertRecords(listOf(steps(base, 30, 42))).recordIdsList.single()
-    client.insertRecords(listOf(heartRate(base, 61)))  // another type: not this token's
+    val id = insertTracked(StepsRecord::class, listOf(steps(base, 30, 42))).single()
+    insertTracked(HeartRateRecord::class, listOf(heartRate(base, 61)))  // another type: not this token's
     val first = client.getChanges(token)
     assertEquals(1, first.changes.size)
     val up = first.changes.single() as UpsertionChange
     assertEquals(42L, (up.record as StepsRecord).count)
     assertFalse(first.hasMore)
     client.deleteRecords(StepsRecord::class, listOf(id), emptyList())
+    ownedIds[StepsRecord::class]?.remove(id)
     val second = client.getChanges(first.nextChangesToken)
     assertEquals(id, (second.changes.single() as DeletionChange).recordId)
     assertTrue(client.getChanges(second.nextChangesToken).changes.isEmpty())
@@ -236,16 +257,19 @@ class HealthConnectTest {
     shell("pm grant $pkg ${HealthPermission.getWritePermission(SleepSessionRecord::class)}")
     assumeFalse("READ_SLEEP was granted earlier on this device", context.checkSelfPermission(
       HealthPermission.getReadPermission(SleepSessionRecord::class)) == android.content.pm.PackageManager.PERMISSION_GRANTED)
-    client.insertRecords(listOf(sleep(base.minus(10, ChronoUnit.HOURS))))
-    val month = TimeRangeFilter.after(base.minus(30, ChronoUnit.DAYS))
-    val read = client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, month, own)).records
+    val night = base.minus(10, ChronoUnit.HOURS)
+    val id = insertTracked(SleepSessionRecord::class, listOf(sleep(night))).single()
+    val window = TimeRangeFilter.between(night.minus(1, ChronoUnit.HOURS), night.plus(9, ChronoUnit.HOURS))
+    val read = client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, window, own)).records
+    assertEquals(listOf(id), read.map { it.metadata.id })
     assertEquals(listOf(pkg), read.map { it.metadata.dataOrigin.packageName })
+    val month = TimeRangeFilter.after(base.minus(30, ChronoUnit.DAYS))
     deniedWithoutPermission("read everyone's sleep") { client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, month)) }
   }
 
   @Test
   fun j_descendingPagesAndReadByIdAndUpdate() = runBlocking {
-    val ids = client.insertRecords((0L..2L).map { steps(base.plus(it, ChronoUnit.HOURS), 30, 100 * (it + 1)) }).recordIdsList
+    val ids = insertTracked(StepsRecord::class, (0L..2L).map { steps(base.plus(it, ChronoUnit.HOURS), 30, 100 * (it + 1)) })
     val window = TimeRangeFilter.between(base, base.plus(3, ChronoUnit.HOURS))
     val first = client.readRecords(ReadRecordsRequest(StepsRecord::class, window, own, ascendingOrder = false, pageSize = 2))
     assertEquals(listOf(300L, 200L), first.records.map { it.count })
@@ -269,9 +293,10 @@ class HealthConnectTest {
   /** An empty client record id is none: two such records are two records, not one replacing the other. */
   @Test
   fun k_anEmptyClientIdIsNone() = runBlocking {
-    client.insertRecords(listOf(steps(base, 10, 10, clientId = "")))
-    client.insertRecords(listOf(steps(base.plus(20, ChronoUnit.MINUTES), 10, 20, clientId = "")))
-    assertEquals(listOf(10L, 20L), client.readRecords(ReadRecordsRequest(StepsRecord::class, TimeRangeFilter.after(base.minusSeconds(1)), own)).records.map { it.count })
+    insertTracked(StepsRecord::class, listOf(steps(base, 10, 10, clientId = "")))
+    insertTracked(StepsRecord::class, listOf(steps(base.plus(20, ChronoUnit.MINUTES), 10, 20, clientId = "")))
+    val window = TimeRangeFilter.between(base.minusSeconds(1), base.plus(1, ChronoUnit.HOURS))
+    assertEquals(listOf(10L, 20L), client.readRecords(ReadRecordsRequest(StepsRecord::class, window, own)).records.map { it.count })
   }
 
   /** Instant records (weight) aggregate the samples inside the window. */
@@ -279,8 +304,7 @@ class HealthConnectTest {
   fun l_weightAggregates() = runBlocking {
     shell("pm grant $pkg ${HealthPermission.getReadPermission(WeightRecord::class)}")
     shell("pm grant $pkg ${HealthPermission.getWritePermission(WeightRecord::class)}")
-    client.deleteRecords(WeightRecord::class, TimeRangeFilter.after(Instant.EPOCH))
-    client.insertRecords(listOf(70.0, 72.0, 74.0).mapIndexed { i, kg ->
+    insertTracked(WeightRecord::class, listOf(70.0, 72.0, 74.0).mapIndexed { i, kg ->
       WeightRecord(base.plus(i.toLong(), ChronoUnit.HOURS), zone, Mass.kilograms(kg), Metadata.manualEntry()) })
     val r = client.aggregate(AggregateRequest(setOf(WeightRecord.WEIGHT_AVG, WeightRecord.WEIGHT_MIN, WeightRecord.WEIGHT_MAX),
       TimeRangeFilter.between(base, base.plus(2, ChronoUnit.HOURS)), own))
@@ -297,7 +321,7 @@ class HealthConnectTest {
     // 23:30 local (+02:00) on [day], and 00:30 local the next day.
     val late = day.atTime(23, 30).toInstant(plus2)
     val early = day.plusDays(1).atTime(0, 30).toInstant(plus2)
-    client.insertRecords(listOf(late to 80L, early to 90L).map { (t, bpm) ->
+    insertTracked(HeartRateRecord::class, listOf(late to 80L, early to 90L).map { (t, bpm) ->
       HeartRateRecord(t, plus2, t.plusSeconds(60), plus2, listOf(HeartRateRecord.Sample(t, bpm)), Metadata.manualEntry()) })
     val local = TimeRangeFilter.between(day.atTime(23, 0), day.plusDays(1).atTime(0, 0))
     assertEquals(listOf(80L), client.readRecords(ReadRecordsRequest(HeartRateRecord::class, local, own)).records.map { it.samples[0].beatsPerMinute })
@@ -323,7 +347,7 @@ class HealthConnectTest {
   @Test
   fun o_changesComeInPagesAndABadTokenIsExpired() = runBlocking {
     val token = client.getChangesToken(ChangesTokenRequest(setOf(StepsRecord::class), own))
-    client.insertRecords((0L until 1005L).map { steps(base.plus(it, ChronoUnit.MINUTES), 1, it + 1) })
+    insertTracked(StepsRecord::class, (0L until 1005L).map { steps(base.plus(it, ChronoUnit.MINUTES), 1, it + 1) })
     val first = client.getChanges(token)
     assertEquals(1000, first.changes.size)
     assertTrue(first.hasMore)
@@ -345,14 +369,14 @@ class HealthConnectTest {
       shell("pm grant $pkg ${HealthPermission.getWritePermission(p)}")
     }
     val night = base.minus(10, ChronoUnit.HOURS)
-    client.insertRecords(listOf(sleep(night)))
+    insertTracked(SleepSessionRecord::class, listOf(sleep(night)))
     val all = TimeRangeFilter.between(night.minus(1, ChronoUnit.HOURS), night.plus(9, ChronoUnit.HOURS))
     assertEquals(Duration.ofMinutes(450), client.aggregate(AggregateRequest(setOf(SleepSessionRecord.SLEEP_DURATION_TOTAL), all, own))[SleepSessionRecord.SLEEP_DURATION_TOTAL])
     // The first three hours hold the half hour awake: 2.5 h.
     val part = TimeRangeFilter.between(night, night.plus(3, ChronoUnit.HOURS))
     assertEquals(Duration.ofMinutes(150), client.aggregate(AggregateRequest(setOf(SleepSessionRecord.SLEEP_DURATION_TOTAL), part, own))[SleepSessionRecord.SLEEP_DURATION_TOTAL])
     val run = base.minus(20, ChronoUnit.HOURS)
-    client.insertRecords(listOf(ExerciseSessionRecord(startTime = run, startZoneOffset = zone, endTime = run.plus(60, ChronoUnit.MINUTES),
+    insertTracked(ExerciseSessionRecord::class, listOf(ExerciseSessionRecord(startTime = run, startZoneOffset = zone, endTime = run.plus(60, ChronoUnit.MINUTES),
       endZoneOffset = zone, exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, metadata = Metadata.manualEntry(),
       segments = listOf(ExerciseSegment(run, run.plus(20, ChronoUnit.MINUTES), ExerciseSegment.EXERCISE_SEGMENT_TYPE_RUNNING),
         ExerciseSegment(run.plus(20, ChronoUnit.MINUTES), run.plus(30, ChronoUnit.MINUTES), ExerciseSegment.EXERCISE_SEGMENT_TYPE_PAUSE),
@@ -383,16 +407,91 @@ class HealthConnectTest {
     val sleep = client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, week)).records
     assertTrue("sleep sessions ${sleep.size}", sleep.size >= 6)
     assertTrue(sleep[0].stages.isNotEmpty())
-    // The app's own records sit beside the seeded ones; deleting its own leaves the seeds.
-    client.insertRecords(listOf(steps(Instant.now().minus(10, ChronoUnit.MINUTES), 5, 77)))
-    client.deleteRecords(StepsRecord::class, TimeRangeFilter.after(Instant.EPOCH))
+    // The app's own records sit beside the seeded ones; deleting only the inserted record leaves the seeds intact.
+    val ownStart = Instant.now().minus(10, ChronoUnit.MINUTES)
+    val ownId = insertTracked(StepsRecord::class, listOf(steps(ownStart, 5, 77))).single()
+    assertEquals(77L, client.readRecord(StepsRecord::class, ownId).record.count)
+    client.deleteRecords(StepsRecord::class, listOf(ownId), emptyList())
+    ownedIds[StepsRecord::class]?.remove(ownId)
+    val ownWindow = TimeRangeFilter.between(ownStart.minusSeconds(1), ownStart.plus(6, ChronoUnit.MINUTES))
+    assertTrue(client.readRecords(ReadRecordsRequest(StepsRecord::class, ownWindow, own)).records.none { it.metadata.id == ownId })
     assertEquals(steps, client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), week))[StepsRecord.COUNT_TOTAL])
   }
 
+  /** Pre-existing unrelated records of this package must survive setup, assumption skips, and teardown. */
+  @Test
+  fun q_preexistingUnrelatedRecordsSurviveSetupSkipAndTeardown() = runBlocking {
+    shell("pm grant $pkg ${HealthPermission.getReadPermission(WeightRecord::class)}")
+    shell("pm grant $pkg ${HealthPermission.getWritePermission(WeightRecord::class)}")
+    shell("pm grant $pkg ${HealthPermission.getWritePermission(SleepSessionRecord::class)}")
+    if (onApksim) {
+      shell("pm grant $pkg ${HealthPermission.getReadPermission(ExerciseSessionRecord::class)}")
+      shell("pm grant $pkg ${HealthPermission.getWritePermission(ExerciseSessionRecord::class)}")
+    }
+    val sentinelTime = base.minus(10, ChronoUnit.DAYS)
+    val runId = UUID.randomUUID().toString()
+    var stepsSentinelId: String? = null
+    var hrSentinelId: String? = null
+    var weightSentinelId: String? = null
+    var sleepSentinelId: String? = null
+    var exerciseSentinelId: String? = null
+    suspend fun assertSentinelsPresent() {
+      assertEquals(777L, client.readRecord(StepsRecord::class, stepsSentinelId!!).record.count)
+      assertEquals(listOf(64L), client.readRecord(HeartRateRecord::class, hrSentinelId!!).record.samples.map { it.beatsPerMinute })
+      assertEquals(75.5, client.readRecord(WeightRecord::class, weightSentinelId!!).record.weight.inKilograms, 0.001)
+      assertEquals(sleepSentinelId, client.readRecord(SleepSessionRecord::class, sleepSentinelId!!).record.metadata.id)
+      if (exerciseSentinelId != null) {
+        assertEquals(exerciseSentinelId, client.readRecord(ExerciseSessionRecord::class, exerciseSentinelId!!).record.metadata.id)
+      }
+    }
+    try {
+      stepsSentinelId = client.insertRecords(listOf(steps(sentinelTime, 30, 777, clientId = "sentinel-steps-$runId", version = 1))).recordIdsList.single()
+      hrSentinelId = client.insertRecords(listOf(heartRate(sentinelTime, 64))).recordIdsList.single()
+      weightSentinelId = client.insertRecords(listOf(WeightRecord(sentinelTime, zone, Mass.kilograms(75.5), Metadata.manualEntry()))).recordIdsList.single()
+      sleepSentinelId = client.insertRecords(listOf(sleep(sentinelTime))).recordIdsList.single()
+      if (onApksim) {
+        exerciseSentinelId = client.insertRecords(listOf(ExerciseSessionRecord(
+          startTime = sentinelTime, startZoneOffset = zone, endTime = sentinelTime.plus(30, ChronoUnit.MINUTES),
+          endZoneOffset = zone, exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_WALKING, metadata = Metadata.manualEntry()))).recordIdsList.single()
+      }
+
+      // 1. Setup for a subsequent test does not delete pre-existing records.
+      setUp()
+      assertSentinelsPresent()
+
+      // 2. An assumption-skipped test deletes nothing.
+      try {
+        setUp()
+        assumeTrue("simulated assumption skip", false)
+      } catch (_: AssumptionViolatedException) {
+        // expected
+      } finally {
+        tearDown()
+      }
+      assertSentinelsPresent()
+
+      // 3. A test that inserts tracked records cleans up only its own ids, leaving every sentinel intact.
+      setUp()
+      val testStepId = insertTracked(StepsRecord::class, listOf(steps(base, 15, 123))).single()
+      val testHrId = insertTracked(HeartRateRecord::class, listOf(heartRate(base, 88))).single()
+      val testWeightId = insertTracked(WeightRecord::class, listOf(WeightRecord(base, zone, Mass.kilograms(68.0), Metadata.manualEntry()))).single()
+      tearDown()
+
+      val testWindow = TimeRangeFilter.between(base.minusSeconds(1), base.plus(1, ChronoUnit.HOURS))
+      assertTrue(client.readRecords(ReadRecordsRequest(StepsRecord::class, testWindow, own)).records.none { it.metadata.id == testStepId })
+      assertTrue(client.readRecords(ReadRecordsRequest(HeartRateRecord::class, testWindow, own)).records.none { it.metadata.id == testHrId })
+      assertTrue(client.readRecords(ReadRecordsRequest(WeightRecord::class, testWindow, own)).records.none { it.metadata.id == testWeightId })
+      assertSentinelsPresent()
+    } finally {
+      stepsSentinelId?.let { client.deleteRecords(StepsRecord::class, listOf(it), emptyList()) }
+      hrSentinelId?.let { client.deleteRecords(HeartRateRecord::class, listOf(it), emptyList()) }
+      weightSentinelId?.let { client.deleteRecords(WeightRecord::class, listOf(it), emptyList()) }
+      sleepSentinelId?.let { client.deleteRecords(SleepSessionRecord::class, listOf(it), emptyList()) }
+      exerciseSentinelId?.let { client.deleteRecords(ExerciseSessionRecord::class, listOf(it), emptyList()) }
+    }
+  }
+
   companion object {
-    /** Types a test writes beyond steps and heart rate, cleaned up at setup where the app may write them. */
-    val OWN_TYPES = listOf(SleepSessionRecord::class, ExerciseSessionRecord::class, WeightRecord::class).map {
-      it to HealthPermission.getWritePermission(it) }
     /** apksim's test runs keep Robolectric's build fingerprint. */
     val onApksim = android.os.Build.FINGERPRINT.contains("robolectric")
     val GRANTED = setOf(

@@ -176,7 +176,7 @@ class) is made at the app's first `getSystemService("healthconnect")`.
 
 - `python3 scripts/health-store-check.py TEST_APP.apk` (Mac, without elevated privileges) checks records and change
   history across headless launches in a temporary slot, including an empty add, failed reads and recovery.
-- `HealthConnectTest` in the test app's suite (18 tests): availability, the granted permissions the client reads,
+- `HealthConnectTest` in the test app's suite (19 tests): availability, the granted permissions the client reads,
   insert and read back (order, pages both ways, by id), update, which intervals a time filter takes, upserts by client
   id and an empty client id, heart-rate and weight aggregates, hourly groups, groups by period and a local-time filter,
   the 5000-group cap, a change token seeing an insert and then a deletion, changes in pages of 1000 and a bad token read

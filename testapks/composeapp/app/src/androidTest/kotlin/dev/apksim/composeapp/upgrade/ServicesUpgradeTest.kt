@@ -568,42 +568,96 @@ class ServicesUpgradeTest {
     val pkg = context.packageName
     for (p in HealthActivity.PERMISSIONS + "android.permission.health.WRITE_SLEEP") shell("pm grant $pkg $p")
     val client = HealthConnectClient.getOrCreate(context)
+    val own = setOf(DataOrigin(pkg))
     val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
     val woke = now.minus(2, ChronoUnit.HOURS)
-    fun clear() = runBlocking {
-      for (type in listOf(StepsRecord::class, HeartRateRecord::class, SleepSessionRecord::class)) {
-        client.deleteRecords(type, TimeRangeFilter.after(Instant.EPOCH))
-      }
+    val runId = UUID.randomUUID().toString()
+    fun beats(secondsAgo: Long, vararg bpm: Long): HeartRateRecord {
+      val from = now.minusSeconds(secondsAgo)
+      return HeartRateRecord(from, ZoneOffset.UTC, from.plusSeconds(60), ZoneOffset.UTC,
+        bpm.mapIndexed { i, b -> HeartRateRecord.Sample(from.plusSeconds(i * 30L), b) }, Metadata.manualEntry())
     }
-    clear()
+    var sentinelStepsId: String? = null
+    var sentinelHrId: String? = null
+    var sentinelSleepId: String? = null
+    val createdHrIds = mutableListOf<String>()
+    val createdSleepIds = mutableListOf<String>()
+    val createdStepIds = LinkedHashSet<String>()
+    val stepWindowStart = now.minusSeconds(600)
+    var existingStepIds: Set<String>? = null
     try {
-      fun beats(secondsAgo: Long, vararg bpm: Long): HeartRateRecord {
-        val from = now.minusSeconds(secondsAgo)
-        return HeartRateRecord(from, ZoneOffset.UTC, from.plusSeconds(60), ZoneOffset.UTC,
-          bpm.mapIndexed { i, b -> HeartRateRecord.Sample(from.plusSeconds(i * 30L), b) }, Metadata.manualEntry())
-      }
+      // Pre-existing unrelated records for this package must survive setup, the screen's insert, and teardown.
       runBlocking {
-        client.insertRecords(listOf(
-          beats(600, 61, 133),
-          SleepSessionRecord(startTime = woke.minus(7 * 60 + 52, ChronoUnit.MINUTES), startZoneOffset = ZoneOffset.UTC,
-            endTime = woke, endZoneOffset = ZoneOffset.UTC, metadata = Metadata.manualEntry()),
-        ))
+        sentinelStepsId = client.insertRecords(listOf(StepsRecord(now.minusSeconds(400), ZoneOffset.UTC,
+          now.minusSeconds(340), ZoneOffset.UTC, 42, Metadata.manualEntry("sentinel-steps-$runId", 1)))).recordIdsList.single()
+        val sentinelHrTime = now.minus(12, ChronoUnit.HOURS)
+        sentinelHrId = client.insertRecords(listOf(HeartRateRecord(sentinelHrTime, ZoneOffset.UTC,
+          sentinelHrTime.plusSeconds(60), ZoneOffset.UTC, listOf(HeartRateRecord.Sample(sentinelHrTime, 55)),
+          Metadata.manualEntry("sentinel-hr-$runId", 1)))).recordIdsList.single()
+        sentinelSleepId = client.insertRecords(listOf(SleepSessionRecord(
+          startTime = now.minus(30, ChronoUnit.HOURS), startZoneOffset = ZoneOffset.UTC,
+          endTime = now.minus(24, ChronoUnit.HOURS), endZoneOffset = ZoneOffset.UTC,
+          metadata = Metadata.manualEntry("sentinel-sleep-$runId", 1)))).recordIdsList.single()
       }
-      ActivityScenario.launch<HealthActivity>(view("apksim://health", HealthActivity::class.java)).use { s ->
-        s.waitForLine("health: available")
-        s.waitForLine("permissions: 5 of 5 granted")
-        s.waitForLine("sleep: 7 h 52 min last night")
-        assertTrue("the latest sample: ${s.lines()}", s.line("heart rate: ").startsWith("heart rate: 133 bpm at "))
-        runBlocking { client.insertRecords(listOf(beats(120, 140, 88))) }
-        onView(withText("Insert 100 steps")).perform(click())
-        s.waitForLine("inserted: 1 record")
-        waitFor({ "the newer heart rate in ${s.lines()}" }) { s.lines().any { it.startsWith("heart rate: 88 bpm at ") } }
-        assertEquals(listOf(100L), runBlocking {
-          client.readRecords(ReadRecordsRequest(StepsRecord::class, TimeRangeFilter.after(now.minusSeconds(600)), setOf(DataOrigin(pkg)))).records.map { it.count }
-        })
+      try {
+        runBlocking {
+          createdHrIds += client.insertRecords(listOf(beats(600, 61, 133))).recordIdsList
+          createdSleepIds += client.insertRecords(listOf(SleepSessionRecord(
+            startTime = woke.minus(7 * 60 + 52, ChronoUnit.MINUTES), startZoneOffset = ZoneOffset.UTC,
+            endTime = woke, endZoneOffset = ZoneOffset.UTC, metadata = Metadata.manualEntry()))).recordIdsList
+        }
+        ActivityScenario.launch<HealthActivity>(view("apksim://health", HealthActivity::class.java)).use { s ->
+          s.waitForLine("health: available")
+          s.waitForLine("permissions: 5 of 5 granted")
+          s.waitForLine("sleep: 7 h 52 min last night")
+          assertTrue("the latest sample: ${s.lines()}", s.line("heart rate: ").startsWith("heart rate: 133 bpm at "))
+          runBlocking { createdHrIds += client.insertRecords(listOf(beats(120, 140, 88))).recordIdsList }
+          existingStepIds = runBlocking {
+            client.readRecords(ReadRecordsRequest(StepsRecord::class, TimeRangeFilter.after(stepWindowStart), own))
+              .records.map { it.metadata.id }.toSet()
+          }
+          onView(withText("Insert 100 steps")).perform(click())
+          s.waitForLine("inserted: 1 record")
+          waitFor({ "the newer heart rate in ${s.lines()}" }) { s.lines().any { it.startsWith("heart rate: 88 bpm at ") } }
+          val insertedSteps = runBlocking {
+            client.readRecords(ReadRecordsRequest(StepsRecord::class, TimeRangeFilter.after(stepWindowStart), own))
+              .records.filter { it.metadata.id !in existingStepIds!! }
+          }
+          createdStepIds += insertedSteps.map { it.metadata.id }
+          assertEquals(listOf(100L), insertedSteps.map { it.count })
+        }
+      } finally {
+        runBlocking {
+          existingStepIds?.let { before ->
+            createdStepIds += client.readRecords(ReadRecordsRequest(StepsRecord::class, TimeRangeFilter.after(stepWindowStart), own))
+              .records.map { it.metadata.id }.filter { it !in before }
+          }
+          if (createdStepIds.isNotEmpty()) client.deleteRecords(StepsRecord::class, createdStepIds.toList(), emptyList())
+          if (createdHrIds.isNotEmpty()) client.deleteRecords(HeartRateRecord::class, createdHrIds, emptyList())
+          if (createdSleepIds.isNotEmpty()) client.deleteRecords(SleepSessionRecord::class, createdSleepIds, emptyList())
+        }
+      }
+      // Every pre-existing sentinel survived, while the records created by this test were removed.
+      runBlocking {
+        assertEquals(42L, client.readRecord(StepsRecord::class, sentinelStepsId!!).record.count)
+        assertEquals(listOf(55L), client.readRecord(HeartRateRecord::class, sentinelHrId!!).record.samples.map { it.beatsPerMinute })
+        assertEquals(sentinelSleepId, client.readRecord(SleepSessionRecord::class, sentinelSleepId!!).record.metadata.id)
+        val remainingSteps = client.readRecords(ReadRecordsRequest(StepsRecord::class, TimeRangeFilter.after(stepWindowStart), own))
+          .records.map { it.metadata.id }.toSet()
+        assertTrue("created steps should be cleaned up: $createdStepIds", createdStepIds.none { it in remainingSteps })
+        val remainingHr = client.readRecords(ReadRecordsRequest(HeartRateRecord::class, TimeRangeFilter.after(now.minusSeconds(700)), own))
+          .records.map { it.metadata.id }.toSet()
+        assertTrue("created heart rate should be cleaned up: $createdHrIds", createdHrIds.none { it in remainingHr })
+        val remainingSleep = client.readRecords(ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.after(woke.minus(10, ChronoUnit.HOURS)), own))
+          .records.map { it.metadata.id }.toSet()
+        assertTrue("created sleep should be cleaned up: $createdSleepIds", createdSleepIds.none { it in remainingSleep })
       }
     } finally {
-      clear()
+      runBlocking {
+        sentinelStepsId?.let { client.deleteRecords(StepsRecord::class, listOf(it), emptyList()) }
+        sentinelHrId?.let { client.deleteRecords(HeartRateRecord::class, listOf(it), emptyList()) }
+        sentinelSleepId?.let { client.deleteRecords(SleepSessionRecord::class, listOf(it), emptyList()) }
+      }
     }
   }
 
