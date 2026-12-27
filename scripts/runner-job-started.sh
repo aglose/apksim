@@ -16,7 +16,8 @@
 #
 # Install before the runner first starts: copy it outside the runner's work folder (the job must not be able to rewrite
 # it), e.g. to ~/actions-runner-hooks/job-started.sh, and add to the runner's .env (restart the runner after a change):
-#   ACTIONS_RUNNER_HOOK_JOB_STARTED=/Users/RUNNER_USER/actions-runner-hooks/job-started.sh   (Linux: /home/RUNNER_USER/...)
+#   ACTIONS_RUNNER_HOOK_JOB_STARTED=/Users/RUNNER_USER/actions-runner-hooks/job-started.sh
+# (on Linux the path starts with /home)
 set -u
 
 refuse() {
