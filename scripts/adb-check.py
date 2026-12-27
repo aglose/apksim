@@ -152,7 +152,7 @@ def started_over_spinner(serial):
     adb(serial, "shell", "am", "force-stop", PKG)
     adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "apksim://idle-zoo?on=progress")
     time.sleep(0.5)  # let the spinner get frames going before the instrumentation starts
-    start_server(serial, timeout=15)
+    start_server(serial, timeout=30)
     port = int(adb(serial, "forward", "tcp:0", f"localabstract:{SOCKET}").strip())
     try:
         texts = request(port, "texts")

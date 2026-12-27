@@ -2034,8 +2034,8 @@ public final class TestActivities {
      * An instrumentation started over adb (LiveInstrumentation) runs in its own process on a device, with an empty
      * main looper of its own; here it shares the app's main looper, where a continuous animation (such as an
      * indeterminate ProgressBar: issue 1272) keeps a traversal sync barrier at the head of the queue so IdleHandlers
-     * never fire. Running a posted Runnable on the main thread drains onCreate's posts without waiting for the app's
-     * frame loop to go quiet.
+     * never fire. Running a posted Runnable on the main thread waits for what was posted before it, as onCreate's
+     * posts, and not for the app's frame loop to go quiet. Nor for what those posts post themselves, as a device does.
      */
     @Implementation
     protected void waitForIdleSync() {
