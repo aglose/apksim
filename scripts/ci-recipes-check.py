@@ -244,7 +244,7 @@ for tool, flags in {
         "--shard-label", "--coverage", "--mapping", "--source-prefix",
         "--record-deps", "--affected-by", "--changed", "--repo", "--record", "--record-dir",
     ],
-    "throughput.py": ["--arms", "--rounds", "--logs", "--json", "--markdown", "--compare-xml", "--machine"],
+    "throughput.py": ["--arms", "--arm", "--rounds", "--logs", "--json", "--markdown", "--compare-xml", "--machine"],
     "snapshot.py": ["--apk", "--update", "--out", "--screens", "--goldens", "-j"],
     "journey.py": ["--start", "--apk", "--xml", "--timeout"],
     "compat.py": ["--json"],
@@ -255,7 +255,7 @@ for tool, flags in {
         assert has_flag(usage, flag), f"CI recipes need {tool} {flag}"
 
 launcher_help = subprocess.check_output([str(root / "apksim"), "--help"], text=True)
-for token in ("compat", "gles", "maestro", "--prepare", "--headless", "--fresh", "--no-network", "--timeout", "--anr-timeout", "--train"):
+for token in ("compat", "gles", "maestro", "--prepare", "--headless", "--fresh", "--no-network", "--timeout", "--anr-timeout", "--train", "--uia"):
     assert has_flag(launcher_help, token), f"CI recipes need apksim {token}"
 launcher_src = (root / "apksim").read_text()
 for flag in ("--max-fps)", "--anim-scale)", "--audio)", "--video)"):
