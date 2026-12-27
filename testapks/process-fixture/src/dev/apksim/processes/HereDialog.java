@@ -1,0 +1,53 @@
+package dev.apksim.processes;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Bundle;
+import android.util.Log;
+import android.view.MotionEvent;
+
+/** As a dialog, in the default process. */
+public class HereDialog extends Activity {
+  @Override
+  protected void onCreate(Bundle saved) {
+    super.onCreate(saved);
+    if (getIntent().hasExtra("changes")) {
+      java.util.ArrayList<String> list = new java.util.ArrayList<>(java.util.List.of("one"));
+      startActivity(new Intent(this, WebActivity.class).putStringArrayListExtra("list", list));
+      new android.os.Handler(getMainLooper()).postDelayed(() -> list.add("two"), 200);  // while its process starts
+    }
+    if (!getIntent().hasExtra("two")) return;
+    if (getIntent().getStringExtra("two").equals("dialogs")) {  // this one stays below them
+      startActivity(new Intent(this, WebDialog.class).putExtra("do", "beside"));
+      startActivity(new Intent(this, WebActivity.class).putExtra("do", "only dialog"));
+      return;
+    }
+    // Both are there before the first is drawn. The see-through one is to be on top: apksim starts the last one asked for first.
+    startActivity(new Intent(this, WebActivity.class).putExtra("do", "see through"));
+    startActivity(new Intent(this, WebActivity.class));
+    finish();
+  }
+
+  @Override
+  protected void onResume() {
+    super.onResume();
+    Log.i("Processes", "WEB HereDialog resumed");
+  }
+
+  @Override
+  public boolean dispatchGenericMotionEvent(MotionEvent e) {
+    Log.i("Processes", "WEB HereDialog wheel " + e.getAxisValue(MotionEvent.AXIS_VSCROLL));
+    return true;
+  }
+
+  @Override
+  protected void onNewIntent(Intent i) {
+    Log.i("Processes", "WEB HereDialog new intent");
+  }
+
+  @Override
+  public boolean dispatchTouchEvent(MotionEvent e) {
+    Log.i("Processes", "WEB HereDialog touch " + MotionEvent.actionToString(e.getActionMasked()));
+    return true;
+  }
+}

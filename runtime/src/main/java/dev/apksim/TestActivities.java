@@ -870,6 +870,7 @@ public final class TestActivities {
     @SuppressWarnings("rawtypes")
     public <T extends Activity> void attachController(ActivityController controller) {
       super.attachController(controller);
+      if (realActivity instanceof AwayActivity a) a.unseen();
       AppTasks.attached(realActivity, controller);
     }
 

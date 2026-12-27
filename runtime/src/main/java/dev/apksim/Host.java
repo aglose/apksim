@@ -724,7 +724,7 @@ public class Host {
             // A swipe's events carry the app time they were due (Drag.swipe), and it lifts with its final MOVE: a turn
             // of >40 ms made VelocityTracker see a stationary finger (#948). A drag holds on purpose.
             Drag swipe = replayed == null && drag != null && !drag.hold ? drag : null;
-            lastInput = start;
+            lastInput = inputAt = start;
             if (scripted && cursorOn() && !TapSpots.on) SimWindow.cursor(e);  // show taps draws every finger itself
             if (e.type() == SimWindow.COMMAND) {
               menuCommand((int) e.x());
@@ -963,7 +963,7 @@ public class Host {
         boolean offVsync = !firstFrame && !ranVsync && vsyncWanted();
         // Its display vsync is used: the next vsync asked for waits for the display's next one (above).
         if (ranVsync && !OFF_VSYNC_FRAMES) frameAtNanos = 0;
-        boolean want = !controls.hidden() && (firstFrame ? laidOut(roots) : needsFrame(roots) && capAllowsFrame());
+        boolean want = !controls.hidden() && (firstFrame ? laidOut(roots) && !awaitsPicture() : needsFrame(roots) && capAllowsFrame());
         if (want && offVsync && !OFF_VSYNC_FRAMES) heldForVsync++;
         else if (want) {
           if (offVsync) offVsyncFrames++;
@@ -1002,7 +1002,7 @@ public class Host {
         if (Inspect.wanted()) {
           Activity top = focusedActivity();
           Inspect.serve(roots, frames != framesAtTurnStart, !firstFrame && vsyncWanted(),
-              System.nanoTime() - looperStart, w, h, top == null ? null : top.getClass().getName());
+              System.nanoTime() - looperStart, w, h, top == null ? null : AwayActivity.className(top));
         }
         if (events != null) events.sample(focusedActivity(), roots);
         if (settle != null) settle.roots = roots;
@@ -1052,6 +1052,8 @@ public class Host {
         NativeVsync.turnThrew();
       }
     }
+    int lost = closed ? 0 : AwayActivity.status(lastFinished);
+    if (lost != 0) exit(lost, AwayActivity.lost(lastFinished));
     exit(0, closed ? "the window was closed (or Cmd+Q)" : Exits.lastActivityFinished(lastFinished));
   }
 
@@ -1174,7 +1176,7 @@ public class Host {
     }
 
     private boolean finishWith(String body) {
-      String act = focusedActivity().getClass().getName();
+      String act = AwayActivity.className(focusedActivity());
       keepSettledTree(Inspect.rev(), act, body);
       pending.finish(act + "\u001d" + body);
       return true;
@@ -1249,7 +1251,7 @@ public class Host {
               lastTreeSampleFrames = frames;
               lastTreeSampleChanges = Inspect.rev() - frames;
               Activity focused = focusedActivity();
-              String act = focused == null ? "none" : focused.getClass().getName();
+              String act = focused == null ? "none" : AwayActivity.className(focused);
               String body = Nodes.tree(AccessibleWindows.reported(roots), false);
               String sig = act + "\n" + body;
               if (sig.equals(lastTreeSig)) {
@@ -1914,6 +1916,8 @@ public class Host {
   private static final int AFTER_INPUT = 102;
   /** Holds the place of a single guarded replacement through its last character. */
   private static final int REPLACE = 103;
+  /** In another process: a touch went down beside the windows of the activity whose stand-in is the event's value. */
+  static final int OUTSIDE = 104;
   /** The longest a command waits for the input before it (minutes of `rotary`, a page of text): less than the 30 s drive.py waits for an answer. */
   private static final long AFTER_INPUT_NANOS = 20_000_000_000L;
 
@@ -2418,7 +2422,8 @@ public class Host {
   private void start(String name, Intent intent) throws Exception {
     Intent started = intent.getComponent() == null
         ? new Intent(intent).setComponent(new ComponentName(System.getProperty("apksim.package"), name)) : intent;
-    String className = AppInfo.activityClass(name);
+    String className = AppProcesses.awayActivity(started.getComponent()) == null ? AppInfo.activityClass(name)
+        : AwayActivity.class.getName();  // it runs in another process of the app's
     boolean stopped = controls.leaveWearHome();
     Crashes.app(() -> {
       Class<? extends Activity> cls = Class.forName(className, true, Host.class.getClassLoader()).asSubclass(Activity.class);
@@ -2427,10 +2432,16 @@ public class Host {
         if (cls == SpecialAccessActivity.class && (intent.getFlags() & Intent.FLAG_ACTIVITY_NO_USER_ACTION) == 0) top.userLeaving();
         top.pause();
       }
+      if (cls != AwayActivity.class) AwayActivity.alone = false;
       ActivityController<? extends Activity> c = AppTasks.start(intent, () -> Robolectric.buildActivity(cls, started));
       boolean wasEmpty = stack.isEmpty();
       stack.push(c);
       if (wasEmpty) AppProcesses.processStateChanged();
+      if (startingFor != 0) {  // before its onCreate, which may finish it and end the process
+        AwayActivities.started(c, startingFor);
+        controls.results().startedFor(c, startingFor);
+        startingFor = 0;
+      }
       Restarts.beforeCreate(className, started);
       c.setup();
       // One that finished in onCreate (a redirect trampoline that started the real target and finished) never comes
@@ -2562,8 +2573,13 @@ public class Host {
    * one): on a device the activity below then stays paused and visible, not stopped.
    */
   static boolean seeThrough(Activity a) {
+    if (a instanceof AwayActivity stand && stand.ready()) return stand.seeThrough;
+    return seeThrough(a.getTheme());
+  }
+
+  static boolean seeThrough(android.content.res.Resources.Theme theme) {
     for (int attr : new int[] {android.R.attr.windowIsTranslucent, android.R.attr.windowIsFloating}) {
-      android.content.res.TypedArray t = a.getTheme().obtainStyledAttributes(new int[] {attr});
+      android.content.res.TypedArray t = theme.obtainStyledAttributes(new int[] {attr});
       try {
         if (t.getBoolean(0, false)) return true;
       } finally {
@@ -2597,6 +2613,7 @@ public class Host {
   private static void arrangeNow(List<? extends ActivityController<?>> topFirst, boolean backgrounded, boolean onlyUp) {
     boolean shown = !backgrounded;
     boolean first = true;
+    boolean away = AppProcesses.other();  // each is as its stand-in in the default process (AwayActivity)
     List<Activity> order = new ArrayList<>();
     for (ActivityController<?> c : topFirst) {
       Activity a = c.get();
@@ -2604,8 +2621,9 @@ public class Host {
       boolean guide = shadowOf(a) instanceof TestActivities.ShadowSimActivity sim
           && sim.guide(order.size() == 1 && order.get(0) instanceof SpecialAccessActivity);
       order.add(guide ? order.size() : 0, a);
+      if (away) shown = AwayActivities.state(c) != 0;
       boolean visible = shown || (guide && !backgrounded);
-      int target = !visible ? 0 : first ? 2 : 1;
+      int target = away ? AwayActivities.state(c) : !visible ? 0 : first ? 2 : 1;
       first = false;
       int now = state(a);
       if (onlyUp && target <= now) {
@@ -2623,9 +2641,10 @@ public class Host {
           setWindowVisible(a, false);
         }
       });
-      if (visible && shown) shown = seeThrough(a);
+      if (visible && shown) shown = seeThrough(a) || a instanceof AwayActivity stand && !stand.ready();
     }
     windowsInOrder(order);
+    if (AppProcesses.on && !away) AwayActivity.arranged(order);
   }
 
   /** The activities' windows (bottom first) in that order, and the focus on the top visible one. */
@@ -2710,7 +2729,7 @@ public class Host {
     boolean onTop = true;
     for (ActivityController<? extends Activity> c : stack) {  // top first
       if (c.get().isFinishing()) continue;
-      if ((slot == null || c.get().getPackageName().equals(info.packageName)) && c.get().getClass().getName().equals(className)) {
+      if ((slot == null || c.get().getPackageName().equals(info.packageName)) && AwayActivity.className(c.get()).equals(className)) {
         target = c;
         break;
       }
@@ -2823,11 +2842,175 @@ public class Host {
     return start;
   }
 
+  // The activities another process of the app runs (AwayActivity in the default one, AwayActivities in that one).
+
+  /** In the other process: the stand-in whose activity is being started, 0 for none. */
+  private int startingFor;
+
+  /** In the other process: since when what the default one's stand-ins ask waits for the input sent before it, 0 while none does. */
+  private long awayHeld;
+  /** When the last input was dispatched. */
+  private long inputAt;
+
+  /**
+   * In the other process: what the default one's stand-ins ask, in order. Input goes behind what is still queued, as any,
+   * and the rest waits for it, so that an activity has all that was typed as it pauses, and the next one none of it.
+   */
+  private void awayActivities(ActivityResults results) throws Exception {
+    for (AwayActivities.Ask a; (a = AwayActivities.next()) != null; ) {
+      long now = System.nanoTime();
+      // Also for a moment after the last of it, as the next event would: a click is posted as the finger lifts.
+      if (a.what() != AwayActivities.INPUT && (!pendingScript.isEmpty() || drag != null || now - inputAt < 7_000_000L)) {
+        if (awayHeld == 0) awayHeld = now;
+        if (now - awayHeld < KEY_WAIT_NANOS) return;
+      }
+      awayHeld = 0;
+      AwayActivities.Ask ask = AwayActivities.asked();
+      if (ask.what() == AwayActivities.START) {
+        startingFor = ask.token();
+        start(ask.intent().getComponent().getClassName(), ask.intent());
+        AppProcesses.forwardActivities();  // what its onCreate started, as the asker is the one on top
+        continue;
+      }
+      if (ask.what() == AwayActivities.INPUT) {
+        pendingScript.add(ask.input());
+        continue;
+      }
+      if (ask.what() == AwayActivities.ARRANGE) {
+        for (int i = 0; i < ask.order().length; i += 2) {
+          ActivityController<? extends Activity> c = awayActivity(ask.order()[i]);
+          if (c == null) continue;
+          AwayActivities.state(c, ask.order()[i + 1]);
+          stack.remove(c);
+          stack.push(c);
+        }
+        AwayActivities.arranged(ask.order());
+        arrange(new ArrayList<>(stack), false);
+        continue;
+      }
+      ActivityController<? extends Activity> to = awayActivity(ask.token());
+      if (to == null || to.get().isFinishing()) {  // it has finished, and its stand-in is about to hear
+        if (ask.what() != AwayActivities.STATE) continue;
+        if (to != null) Crashes.app(() -> {  // finished just now, and finishActivities has yet to pause it
+          if (to.get().isResumed()) to.pause();
+        });
+        AwayActivities.paused(ask);
+        continue;
+      }
+      Crashes.app(() -> {
+        switch (ask.what()) {
+          case AwayActivities.STATE -> {
+            AwayActivities.state(to, ask.a());
+            arrange(new ArrayList<>(stack), false);
+            AwayActivities.paused(ask);
+          }
+          case AwayActivities.NEW_INTENT -> to.newIntent(ask.intent());
+          case AwayActivities.RESULT -> {
+            if (ask.order()[0] == 1 && isStopped(to.get())) to.restart();  // between onStart and onResume, as below
+            results.fromElsewhere(ask.a(), ask.b(), ask.intent());
+          }
+          case AwayActivities.LEAVE -> to.userLeaving();
+          case AwayActivities.FINISH -> to.get().finish();
+          case AwayActivities.FOCUS -> AwayActivities.focused(to, ask.order()[0] == 1);
+          case AwayActivities.DIM -> AwayActivities.dimmedAbove(to, ask.order()[0] == 1);
+          default -> throw new IllegalArgumentException("away " + ask.what());
+        }
+        return null;
+      });
+    }
+  }
+
+  private ActivityController<? extends Activity> awayActivity(int token) {
+    for (ActivityController<? extends Activity> c : stack) if (AwayActivities.token(c) == token) return c;
+    return null;
+  }
+
+  /** In the other process, which is about to end: the stand-ins of the activities that have finished hear their results first. */
+  static void awayFinishing() {
+    Host h = current;
+    if (h != null) h.controls.results().answerFinishing();
+  }
+
+  /** In the other process: the number of the stand-in for the activity that starts another one, 0 when a service does. */
+  static int awayAsking() {
+    Host h = current;
+    return h == null ? 0 : AwayActivities.token(h.stack.peek());
+  }
+
+  /**
+   * In the other process: where touches are for the windows of the stand-in TOKEN's activity (left, top, right, bottom of each),
+   * for its stand-in. Everywhere for one that is touch modal, nowhere for one with FLAG_NOT_TOUCHABLE. Main thread.
+   */
+  static int[] awayTakes(int token) {
+    Host h = current;
+    if (h == null) return AwayActivity.EVERYTHING;
+    List<Integer> places = new ArrayList<>();
+    for (View r : rootViews()) {
+      Activity a = TestActivities.activityOf(r);
+      if (a == null || !HwRenderer.drawn(r) || !AwayActivities.is(a, token)) continue;
+      if (isUntouchable(r)) continue;
+      if (!isTouchThrough(r)) return AwayActivity.EVERYTHING;
+      int[] at = h.position(r);
+      places.addAll(List.of(at[0], at[1], at[0] + r.getWidth(), at[1] + r.getHeight()));
+    }
+    return places.stream().mapToInt(i -> i).toArray();
+  }
+
+  /** In the other process: a number for START's request, which the answer comes back with. */
+  static int awayRequest(ShadowActivity.IntentForResult start) {
+    Host h = current;
+    return h == null || h.stack.isEmpty() ? 0 : h.controls.results().elsewhere(new ActivityResults.Request(h.stack.peek(), start));
+  }
+
+  /** Main thread: waits for the frame that is being rasterized, if any. */
+  static void finishRaster() {
+    Host h = current;
+    if (h != null && h.hw != null) h.hw.finish();
+  }
+
+  /** In the default process, main thread: a stand-in has its first picture, so what is below it may stop. */
+  static void awayDrawn() {
+    Host h = current;
+    if (h == null) return;
+    for (ActivityController<? extends Activity> c : new ArrayList<>(h.stack)) {
+      if (!(c.get() instanceof AwayActivity a) || a.covers == null || !a.ready() || a.seeThrough) continue;
+      Activity covered = a.covers;
+      a.covers = null;
+      if (!covered.isFinishing()) Crashes.app(covered::finish);
+    }
+    arrange(new ArrayList<>(h.stack), h.controls.away());
+  }
+
+  /** In the default process, main thread: Back on the activity A stands for, which the launcher's intent started. */
+  static void awayBack(AwayActivity a) {
+    Host h = current;
+    if (h != null && !a.isFinishing() && !h.controls.backToHome(a)) a.finish();
+  }
+
+  /** Whether E is for an activity another process runs, where it then goes as it is. Touches go to it as to any window. */
+  private boolean goesAway(SimWindow.Event e) {
+    switch (e.type()) {
+      case SimWindow.BACK, SimWindow.KEY, SimWindow.CHAR, SimWindow.WHEEL, SimWindow.ROTARY -> { }
+      default -> {
+        return false;
+      }
+    }
+    View root = e.type() == SimWindow.WHEEL && !Device.current().watch() ? wheelTarget(rootViews()) : keyTarget(rootViews());
+    if (root == null || !(TestActivities.activityOf(root) instanceof AwayActivity a) || a.getWindow().peekDecorView() != root) return false;
+    if (e.type() == SimWindow.KEY && !isBack(e) && controls.systemKey((int) e.value())) return true;
+    a.input(e.type(), e.x(), e.y(), e.value());
+    return true;
+  }
+
   private void updateActivityStack() throws Exception {
     ShadowActivity.IntentForResult start;
     ActivityResults results = controls.results();
     boolean forwards = AppProcesses.other();  // whose activities the app's default process starts
-    if (forwards) AppProcesses.forwardActivities();
+    if (forwards) {
+      AppProcesses.forwardActivities();
+      awayActivities(results);
+      AppProcesses.forwardActivities();  // before one that starts another and finishes (a redirect) says that it has finished
+    }
     while (!forwards && (start = nextStart()) != null) {
       controls.startedByApp();
       if (desktop != null) {
@@ -2895,7 +3078,10 @@ public class Host {
       // The task's earlier activities finish (issue 892), and a no-history one (a splash, a sign-in screen) once an
       // opaque start covers it, as a device finishes it on stop: the loops below stop and destroy them.
       Activity top = stack.peek().get();
-      boolean covered = requester != null && !top.isFinishing() && !seeThrough(top) && noHistory(requester);
+      boolean leaves = requester != null && !top.isFinishing() && noHistory(requester);
+      // Whether one of another process covers it is known with its picture: it may take another theme as it is made.
+      if (leaves && top instanceof AwayActivity stand && !stand.drawn()) stand.covers = requester;
+      boolean covered = leaves && !(top instanceof AwayActivity stand && !stand.drawn()) && !seeThrough(top);
       Crashes.app(() -> {
         for (ActivityController<? extends Activity> old : cleared) if (!old.get().isFinishing()) old.get().finish();
         if (covered && !requester.isFinishing()) requester.finish();
@@ -3141,11 +3327,13 @@ public class Host {
   private void finishActivities(ArrayDeque<ActivityController<? extends Activity>> stack) {
     ActivityResults results = controls.results();
     boolean popped = false;
+    boolean forwards = AppProcesses.other();
     while (!stack.isEmpty() && stack.peek().get().isFinishing()) {
       popped = true;
       if (desktop != null) desktop.changed = true;
       ActivityController<? extends Activity> done = stack.pop();
       lastFinished = done.get();
+      if (forwards) answerPaused(results, done);
       String donePkg = done.get().getPackageName();
       ActivityController<? extends Activity> below = stack.peek();
       if (below != null && !controls.away() && results.returnsTo(done, below.get())) {
@@ -3176,7 +3364,11 @@ public class Host {
         if (below != null) arrange(new ArrayList<>(stack), controls.away());
       }
     }
-    if (popped && stack.isEmpty()) AppProcesses.processStateChanged();
+    if (popped && stack.isEmpty()) {
+      AwayActivity.states = Map.of();
+      if (forwards) AwayActivities.ended();
+      AppProcesses.processStateChanged();
+    }
     // An activity below the top that finished (startActivity(next) then finish(), the usual hand-off) is destroyed
     // too, as the system server would. It stayed stopped instead, its window up and its ViewModels alive.
     boolean removed = false;
@@ -3184,6 +3376,7 @@ public class Host {
       ActivityController<? extends Activity> c = it.next();
       if (c == stack.peek() || !c.get().isFinishing()) continue;
       it.remove();
+      if (forwards) answerPaused(results, c);
       withPkg(c.get().getPackageName(), () -> {
         moveTo(c, 0);  // onStop first: arrange leaves a finishing one as it was (paused, in a hand-off)
         destroyActivity(c);
@@ -3199,6 +3392,14 @@ public class Host {
     }
   }
 
+  /** In the other process: DONE's stand-in hears of its end once it is paused, as the caller resumes then, and before its onDestroy, which may end the process. */
+  private static void answerPaused(ActivityResults results, ActivityController<? extends Activity> done) {
+    Crashes.app(() -> {
+      if (done.get().isResumed()) done.pause();
+    });
+    results.answerOther(done);
+  }
+
   // ---------------------------------------------------------------- input
 
   private static boolean startsWithoutActivity() {
@@ -3209,13 +3410,19 @@ public class Host {
   /**
    * The state a device's activity manager has this process in: TOP in front (being started for an activity, too),
    * TOP_SLEEPING behind the lock screen, CACHED_ACTIVITY behind the home screen and CACHED_EMPTY while it has no
-   * activity yet (--no-activity, after `am force-stop`). Any thread. Running services do not count (a foreground
+   * activity yet (--no-activity, after `am force-stop`). Another of the app's processes is SERVICE without one. Any thread. Running services do not count (a foreground
    * service's process is FOREGROUND_SERVICE on a device).
    */
   static int processState() {
+    if (AppProcesses.other()) {  // AwayActivity.states has the same for the others: the default one stops its activities
+      Host o = current;
+      if (o == null || o.stack.isEmpty()) return ActivityManager.PROCESS_STATE_SERVICE;
+      return AwayActivities.front == 0 ? ActivityManager.PROCESS_STATE_CACHED_ACTIVITY : ActivityManager.PROCESS_STATE_TOP;
+    }
     String by = hiddenBy();
     if (by != null) return by.equals("lock") ? ActivityManager.PROCESS_STATE_TOP_SLEEPING : ActivityManager.PROCESS_STATE_CACHED_ACTIVITY;
     Host h = current;
+    if (AppProcesses.on && AwayActivity.alone) return ActivityManager.PROCESS_STATE_CACHED_ACTIVITY;
     return (h == null || h.stack.isEmpty()) && startsWithoutActivity()
         ? ActivityManager.PROCESS_STATE_CACHED_EMPTY : ActivityManager.PROCESS_STATE_TOP;
   }
@@ -3409,6 +3616,7 @@ public class Host {
     if (Updates.stopAsked && !focusedStack().isEmpty() && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
     // Show taps: drawn above the app, the event goes on unchanged. A move of a further finger that is not down goes nowhere (below).
     if (TapSpots.on && (e.type() != SimWindow.SECOND_MOVE || fingers.containsKey(fingerId(e)))) TapSpots.event(e);
+    if (AppProcesses.on && !AppProcesses.other() && goesAway(e)) return false;
     switch (e.type()) {
       case SimWindow.DOWN, SimWindow.MOVE, SimWindow.UP, SimWindow.CANCEL -> {
         dispatchTouch(e, now, missed);
@@ -3427,6 +3635,10 @@ public class Host {
           sendFingers(down ? MotionEvent.ACTION_POINTER_DOWN : MotionEvent.ACTION_POINTER_UP, id, now);
           if (!down) fingers.remove(id);
         }
+      }
+      case OUTSIDE -> {
+        downTime = now;
+        sendOutsideTouches(rootViews().stream().filter(r -> AwayActivities.is(TestActivities.activityOf(r), (int) e.value())).toList(), 0, e, now);
       }
       case SimWindow.SECOND_MOVE -> fingers.computeIfPresent(fingerId(e), (id, was) -> new float[] {e.x(), e.y()});
       case SimWindow.TOUCH2_CENTRE, SimWindow.TOUCH2_DOWN, SimWindow.TOUCH2_MOVE, SimWindow.TOUCH2_UP -> dispatchTouch2(e, now, missed);
@@ -3746,7 +3958,8 @@ public class Host {
         // A hidden window (a stopped activity's) is not drawn, so it takes no touches either.
         if (r.getVisibility() != View.VISIBLE || r.getWidth() == 0 || r.getHeight() == 0) continue;
         int[] at = position(r);
-        boolean inside = e.x() >= at[0] && e.x() < at[0] + r.getWidth() && e.y() >= at[1] && e.y() < at[1] + r.getHeight();
+        boolean inside = e.x() >= at[0] && e.x() < at[0] + r.getWidth() && e.y() >= at[1] && e.y() < at[1] + r.getHeight()
+            && (!AppProcesses.on || AwayActivity.takes(r, e.x(), e.y()));
         touchTarget = r;
         if (inside || !isTouchThrough(r)) break;
       }
@@ -3809,6 +4022,14 @@ public class Host {
   private void sendOutsideTouches(List<View> roots, View target, SimWindow.Event e, long now) {
     int from = roots.indexOf(target) + 1;
     if (from <= 0) return;
+    for (int i = from; AppProcesses.on && i < roots.size(); i++) {
+      if (roots.get(i).getVisibility() == View.VISIBLE && TestActivities.activityOf(roots.get(i)) instanceof AwayActivity a
+          && !a.sameProcess(TestActivities.activityOf(target))) a.outside(e.x(), e.y());  // that process sees to its own as it gets the touch
+    }
+    sendOutsideTouches(roots, from, e, now);
+  }
+
+  private void sendOutsideTouches(List<View> roots, int from, SimWindow.Event e, long now) {
     List<View> watchers = new java.util.ArrayList<>();
     for (int i = from; i < roots.size(); i++) {
       View r = roots.get(i);
@@ -3836,7 +4057,7 @@ public class Host {
   /** FLAG_NOT_TOUCHABLE: InputDispatcher never targets the window with a pointer event, inside it or not. */
   private static boolean isUntouchable(View root) {
     return root.getLayoutParams() instanceof WindowManager.LayoutParams wl
-        && (wl.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0;
+        && (wl.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0 || AppProcesses.on && AwayActivity.untouchable(root);
   }
 
   /**
@@ -3850,7 +4071,7 @@ public class Host {
     ViewGroup.LayoutParams lp = root.getLayoutParams();
     return lp instanceof WindowManager.LayoutParams wl
         && (wl.flags & (WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)) != 0;
+            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)) != 0 || AppProcesses.on && AwayActivity.touchThrough(root);
   }
 
   // Two fingers (Option-drag, trackpad pinch and rotate, the `pinch` command): the first finger follows the event,
@@ -3987,6 +4208,12 @@ public class Host {
     return coords;
   }
 
+  /** The topmost window, not an untouchable overlay's. */
+  private static View wheelTarget(List<View> roots) {
+    for (int i = roots.size() - 1; i >= 0; i--) if (!isUntouchable(roots.get(i))) return roots.get(i);
+    return null;
+  }
+
   private void dispatchWheel(SimWindow.Event e, long now, boolean rotary) {
     MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
     props.id = 0;
@@ -4004,10 +4231,7 @@ public class Host {
         rotary ? InputDevice.SOURCE_ROTARY_ENCODER : InputDevice.SOURCE_MOUSE, 0);
     List<View> roots = rootViews();
     // Rotary input goes to the focused window, as keys do; a mouse wheel to the topmost.
-    View top = rotary ? keyTarget(roots) : null;
-    for (int i = roots.size() - 1; !rotary && i >= 0 && top == null; i--) {
-      if (!isUntouchable(roots.get(i))) top = roots.get(i);  // not an untouchable overlay's
-    }
+    View top = rotary ? keyTarget(roots) : wheelTarget(roots);
     if (top != null) {
       View target = top;
       int[] at = position(target);
@@ -4292,6 +4516,11 @@ public class Host {
   }
 
   // ---------------------------------------------------------------- rendering
+
+  /** Whether the activity in front runs in another process that has not drawn it yet: the app's first frame has it. */
+  private boolean awaitsPicture() {
+    return AppProcesses.on && !stack.isEmpty() && stack.peek().get() instanceof AwayActivity a && !a.isFinishing() && !a.drawn();
+  }
 
   /**
    * Whether the first frame can be drawn: the bottom window that is shown and has a size is laid out. Windows that are
@@ -5125,6 +5354,7 @@ public class Host {
           return given.state();
         }
         if (!op.isEmpty() && !op.equals("on") && !op.equals("off")) return Answers.failed("error: autofill [on|off|fill FIELDS]");
+        if (AppProcesses.on) ProcessDevice.done(app, a, "ok");
         if (autofill != null) {
           if (op.equals("off")) return autofill.disarm();
           if (op.equals("on")) autofill.rearm();
@@ -5153,11 +5383,11 @@ public class Host {
         // inspector (Inspect; find: Selector). From the control channel, `rev`, `tree` and `at` are answered without waiting for this loop.
         Activity top = focusedActivity();
         ClassLoader loader = top == null ? app.getClassLoader() : top.getClass().getClassLoader();
-        return Inspect.command(a, rootViews(), w, h, top == null ? null : top.getClass().getName(), loader);
+        return Inspect.command(a, rootViews(), w, h, top == null ? null : AwayActivity.className(top), loader);
       }
       case "activity" -> {
         Activity top = focusedActivity();
-        return top == null ? "none" : top.getClass().getName();
+        return top == null ? "none" : AwayActivity.className(top);
       }
       case "stack" -> {
         // stack: the activity stack from the top, "Class=resumed|paused|stopped|finishing; ..." (adb's dumpsys activity).
@@ -5181,7 +5411,7 @@ public class Host {
           return "id=" + AppTasks.id() + " slot=0 pkg=" + root.getPackageName()
               + " dynamic=0 focused=1 excluded=0 count=" + stack.size()
               + " affinity=" + root.getPackageName() + " bounds=0,0," + w + "," + h
-              + " base=" + root.getClass().getName() + " top=" + top.getClass().getName()
+              + " base=" + AwayActivity.className(root) + " top=" + AwayActivity.className(top)
               + " label=" + DesktopTasks.encodeLabel(root.getPackageName());
         }
         return desktop.describeTasks(filterPkg);
@@ -5216,13 +5446,13 @@ public class Host {
         if (a.length > 1 && a[1].equals("mcp")) {
           try {
             Selector selector = a.length > 2 ? Selector.parse(a, 2) : null;
-            return Nodes.mcp(AccessibleWindows.reported(rootViews()), top == null ? "none" : top.getClass().getName(), w, h, selector);
+            return Nodes.mcp(AccessibleWindows.reported(rootViews()), top == null ? "none" : AwayActivity.className(top), w, h, selector);
           } catch (IllegalArgumentException e) {
             return Answers.failed(e.getMessage());
           }
         }
         if (top == null) return "none";
-        String act = top.getClass().getName();
+        String act = AwayActivity.className(top);
         boolean checkTruncation = !(a.length > 1 && a[1].equals("fast"));
         if (!checkTruncation && settledTreeRev == Inspect.rev() && settledTreeBody != null
             && System.nanoTime() - settledTreeNanos < SETTLED_TREE_NANOS

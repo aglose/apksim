@@ -334,7 +334,7 @@ if __name__ == "__main__":
             launcher = tmp / "art"
             launcher.write_text(f'#!/bin/bash\nexec "{ROOT}/apksim" --engine art "$@"\n')
             launcher.chmod(0o755)
-            same = subprocess.run([ROOT / "scripts/app-processes-check.sh"], env=dict(os.environ, APKSIM=str(launcher)))
+            same = subprocess.run([ROOT / "scripts/app-processes-check.sh"], env=dict(os.environ, APKSIM=str(launcher), ACTIVITIES_HERE="1"))
             report("app-processes-check.sh", same.returncode == 0, "see above")
         instrumentation(tmp)
         no_activity(tmp)

@@ -59,6 +59,11 @@ final class HwRenderer {
   private Image current;
   // Main thread until go.release(), then the raster thread until idle.release().
   private volatile ArrayList<Runnable> inFlightCommits;
+  /** The stand-in this frame is for (AwayActivities), as above: by the time it is drawn another activity may be in front. */
+  private int awayToken;
+  private int[] awayTakes;
+  private int[] awayBelow;
+  private int awayFlags;
   private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
 
   // Looked up once: by name it was a walk up the window's classes for each, in every frame.
@@ -111,6 +116,9 @@ final class HwRenderer {
     worker.start();
   }
 
+  /** Frames that HWUI has taken: it has rasterized the one before by then. Main thread. */
+  static long syncs;
+
   private void signalSynced() {
     if (syncSignalled.compareAndSet(false, true)) synced.release();
   }
@@ -138,6 +146,7 @@ final class HwRenderer {
         }
         SimWindow.present(next.getPlanes()[0].getBuffer());
         if (FrameStream.active()) FrameStream.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
+        if (awayToken != 0) AwayActivities.frame(awayToken, next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight(), awayTakes, awayBelow, awayFlags);
         if (SharedSurface.active()) SharedSurface.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
         if (SharedFrames.active()) SharedFrames.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
         if (FlightRecorder.screen) FlightRecorder.frame(next.getPlanes()[0].getBuffer(), next.getWidth(), next.getHeight());
@@ -390,6 +399,11 @@ final class HwRenderer {
       if (drawn(root) && root.getLayoutParams() instanceof WindowManager.LayoutParams lp
           && (lp.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0) dimmer = root;
     }
+    boolean dims = dimmer != null;
+    if (AppProcesses.on) {
+      if (!AppProcesses.other()) dimmer = AwayActivity.dimmer(roots);
+      else if (AwayActivities.dimmedAbove()) dimmer = null;
+    }
     ArrayList<Object> shows = new ArrayList<>();
     shows.add(covered);
     for (View root : roots) {
@@ -433,10 +447,17 @@ final class HwRenderer {
       signalSynced();
     });
     dev.apksim.gpu.TrackedRuntimeShader.rasterBusy = true;
+    awayToken = AwayActivities.front == 0 ? 0 : AwayActivities.drawn();
+    if (awayToken != 0) {
+      awayTakes = Host.awayTakes(awayToken);
+      awayBelow = AwayActivities.below();
+      awayFlags = (AwayActivities.seeThrough() ? AwayActivity.SEE_THROUGH : 0) | (dims ? AwayActivity.DIMS : 0);
+    }
     go.release();
     try {
       // The callback fires after HWUI has taken its copy; the timeout is only a safety net.
       synced.tryAcquire(1, TimeUnit.SECONDS);
+      syncs++;
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
@@ -449,7 +470,11 @@ final class HwRenderer {
 
   private void recordRoot(ArrayList<Object> shows) {
     RecordingCanvas c = rootNode.beginRecording(width, height);
-    if (!(Boolean) shows.get(0)) c.drawColor(0xff000000);
+    // For the default process, whose own windows are below (AwayActivity), what none covers is see-through.
+    if (!(Boolean) shows.get(0)) {
+      if (AppProcesses.other()) c.drawColor(0, android.graphics.BlendMode.CLEAR);
+      else c.drawColor(0xff000000);
+    }
     for (int i = 1; i < shows.size(); i += 4) {
       int save = c.save();
       float dim = (Float) shows.get(i + 3);

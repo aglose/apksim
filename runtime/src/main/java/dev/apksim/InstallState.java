@@ -36,6 +36,7 @@ final class InstallState {
     if (AppProcesses.on) {
       AppProcesses.grantPermissions(app);
       AppProcesses.slotTaken();
+      if (AppProcesses.other()) RemoteProviders.ownElsewhere(app, PickedFiles.info(app));  // picked in the default process
     }
     installProviders(app);
     if (AppProcesses.on) AppProcesses.ready();

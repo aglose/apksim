@@ -588,8 +588,10 @@ public class ActivityController<T extends Activity>
     // TODO: throw on changedConfig == 0 since it non-intuitively calls onConfigurationChanged
 
     // Can the activity handle itself ALL configuration changes?
-    if ((getActivityInfo(component.getApplication()).configChanges & filteredChanges)
-        == filteredChanges) {
+    // apksim: the stand-in for an activity of another process does; that activity has the change there.
+    if (component instanceof dev.apksim.AwayActivity
+        || (getActivityInfo(component.getApplication()).configChanges & filteredChanges)
+            == filteredChanges) {
       transition(
           () -> {
             reflector(ActivityReflector.class, component)

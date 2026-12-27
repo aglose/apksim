@@ -120,7 +120,7 @@ final class RemoteProviders {
 
   /** This process's provider for AUTHORITY, for another of the app's processes: null when it has none. */
   static IBinder own(Application app, String authority) {
-    ProviderInfo info = app.getPackageManager().resolveContentProvider(authority, 0);
+    ProviderInfo info = PickedFiles.AUTHORITY.equals(authority) ? PickedFiles.info(app) : app.getPackageManager().resolveContentProvider(authority, 0);
     ContentProvider cp = info == null ? null : ShadowContentResolver.getProvider(Uri.parse("content://" + authority));
     return cp == null || cp instanceof Remote ? null : stubs.computeIfAbsent(authority, a -> new Stub(cp, info));
   }

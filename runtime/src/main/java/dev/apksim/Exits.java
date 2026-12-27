@@ -69,7 +69,7 @@ public final class Exits {
   static String lastActivityFinished(Activity a) {
     if (a == null) return "no activity left";
     Throwable by = FINISHED_BY.get(a);
-    StringBuilder s = new StringBuilder("the last activity, ").append(a.getClass().getName()).append(", finished");
+    StringBuilder s = new StringBuilder("the last activity, ").append(AwayActivity.className(a)).append(", finished");
     if (by == null) return s.toString();
     s.append(" (").append(by.getMessage()).append(caller(by.getStackTrace(), 2)).append(')');
     s.append(stack(by.getStackTrace(), 2));

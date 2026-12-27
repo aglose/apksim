@@ -105,7 +105,7 @@ public class ShadowSimActivityManager extends ShadowActivityManager {
 
   /**
    * Robolectric's entry says FOREGROUND for good. In a running instance this process's entry follows the app
-   * (Host.processState, or SERVICE in a declared child process), while sibling processes keep their reported
+   * (Host.processState), while sibling processes keep their reported
    * importance and process state. A new entry each time, as on a device.
    */
   @Implementation
@@ -148,7 +148,7 @@ public class ShadowSimActivityManager extends ShadowActivityManager {
   }
 
   private static void follow(ActivityManager.RunningAppProcessInfo p) {
-    p.processState = AppProcesses.other() ? ActivityManager.PROCESS_STATE_SERVICE : Host.processState();
+    p.processState = Host.processState();
     p.importance = ActivityManager.RunningAppProcessInfo.procStateToImportance(p.processState);
   }
 

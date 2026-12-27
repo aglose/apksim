@@ -98,12 +98,7 @@ final class SharedFrames {
       try (FileChannel c = FileChannel.open(next, java.util.Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
           StandardOpenOption.WRITE), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))) {
         gen++;  // only now: end() deletes the files up to this one, and one that was there already is not ours
-        // Written, not only sized: a full disk is an error here, but a fault in the copy of a hole's page.
-        ByteBuffer zeros = ByteBuffer.allocateDirect(1 << 20);
-        for (long at = 0; at < size; at += zeros.limit()) {
-          zeros.clear().limit((int) Math.min(zeros.capacity(), size - at));
-          for (long to = at; zeros.hasRemaining(); ) to += c.write(zeros, to);
-        }
+        fill(c, size);
         arena = Arena.ofShared();
         pixels = c.map(FileChannel.MapMode.READ_WRITE, 0, size, arena);
       }
@@ -207,5 +202,14 @@ final class SharedFrames {
   private static synchronized void publish(ByteBuffer pixels, int w, int h, boolean placeholder) {
     if (hidden != placeholder || pixels.remaining() != w * h * 4) return;
     for (Watch watch : WATCHES) watch.frame(pixels, w, h);
+  }
+
+  /** Written, not only sized: a full disk is an error here, but a fault in the copy to a hole's page once C is mapped. */
+  static void fill(FileChannel c, long size) throws IOException {
+    ByteBuffer zeros = ByteBuffer.allocateDirect(1 << 20);
+    for (long at = 0; at < size; at += zeros.limit()) {
+      zeros.clear().limit((int) Math.min(zeros.capacity(), size - at));
+      for (long to = at; zeros.hasRemaining(); ) to += c.write(zeros, to);
+    }
   }
 }

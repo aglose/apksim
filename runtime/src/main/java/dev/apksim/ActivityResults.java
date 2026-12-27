@@ -73,7 +73,8 @@ final class ActivityResults {
   // Across apps (SystemLink): this app's requests waiting on another app's activity, by id; and this app's activities
   // the system started for another app's request, with the token their result goes back under.
   private final Map<Integer, Request> elsewhere = new java.util.HashMap<>();
-  private final Map<ActivityController<? extends Activity>, Integer> forOther = new IdentityHashMap<>();
+  // (Another process's ending takes from it on any thread; a controller has no equals of its own.)
+  private final Map<ActivityController<? extends Activity>, Integer> forOther = new java.util.concurrent.ConcurrentHashMap<>();
   private int nextId = 1;
   private Request picking;
   private int pickTicket = -1;
@@ -151,8 +152,14 @@ final class ActivityResults {
 
   /** Answers other apps' requests RESULT_CANCELED, as when the activities they started go away (restart, rebuild). */
   void cancelForOthers() {
-    for (int token : forOther.values()) SystemLink.result(token, Activity.RESULT_CANCELED, null);
+    for (int token : forOther.values()) answerOther(token, Activity.RESULT_CANCELED, null);
     forOther.clear();
+  }
+
+  /** To the system, or in another process of the app to the stand-in in its default one. */
+  private static void answerOther(int token, int code, Intent data) {
+    if (AppProcesses.other()) AwayActivities.finished(token, code, data);
+    else SystemLink.result(token, code, data);
   }
 
   /** An activity started here for another app's request: its result goes back to the system under {@code token}. */
@@ -167,11 +174,7 @@ final class ActivityResults {
   }
 
   void finished(ActivityController<? extends Activity> done) {
-    Integer token = forOther.remove(done);
-    if (token != null) {
-      ShadowActivity s = shadowOf((Activity) done.get());
-      SystemLink.result(token, s.getResultCode(), s.getResultIntent());
-    }
+    answerOther(done);
     Request r = inApp.remove(done);
     if (r == null) return;
     ShadowActivity s = shadowOf((Activity) done.get());
@@ -182,6 +185,20 @@ final class ActivityResults {
       data = DesktopBinders.copyIntent(data, from, to);
     }
     deliver(r, s.getResultCode(), data);
+  }
+
+  /** Answers for all that are finishing, also one off the stack whose onPause ends the process. Any thread. */
+  void answerFinishing() {
+    for (ActivityController<? extends Activity> c : forOther.keySet()) if (c.get().isFinishing()) answerOther(c);
+  }
+
+  /** What DONE answers another app, or a stand-in in the app's default process, if one of those started it. Once; any thread. */
+  void answerOther(ActivityController<? extends Activity> done) {
+    Integer token = forOther.remove(done);
+    if (token != null) {
+      ShadowActivity s = shadowOf((Activity) done.get());
+      answerOther(token, s.getResultCode(), s.getResultIntent());
+    }
   }
 
   /** The types [intent] picks from: its own, or what the photo picker or the MediaStore collection it names has. */

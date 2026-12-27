@@ -162,7 +162,7 @@ final class AppTasks {
         // The field, as an app's getIntent may be an override that needs its onCreate, which has not run.
         Intent own = ReflectionHelpers.getField(a, "mIntent");
         base = own == null ? null : new Intent(own);
-        baseClass = a.getClass().getName();
+        baseClass = AwayActivity.className(a);
       }
       started = true;
       BY_RECORD.put(record, current);
@@ -426,6 +426,12 @@ final class AppTasks {
     return t;
   }
 
+  /** Another process of the app's removed the task, or brought it to the front ({@link AppProcesses#tellTask}). Main thread. */
+  static void asked(boolean remove) {
+    if (!remove) Host.taskToFront();
+    else if (!activities().isEmpty()) new Task(id()).finishAndRemoveTask();
+  }
+
   private static void onMain(Runnable r) {
     new Handler(Looper.getMainLooper()).post(r);
   }
@@ -461,6 +467,7 @@ final class AppTasks {
         return;
       }
       List<Activity> removed = activities(id);
+      if (AppProcesses.on && AppProcesses.other()) AppProcesses.tellTask(true);  // with those of the other processes
       removed(removed);  // the system removes the task in the call: gone from getAppTasks at once
       onMain(() -> {
         List<Activity> all = new ArrayList<>(removed);
@@ -483,6 +490,10 @@ final class AppTasks {
 
     @Override
     public void moveToFront(IApplicationThread thread, String callingPackage) {
+      if (AppProcesses.on && AppProcesses.other()) {
+        AppProcesses.tellTask(false);
+        return;
+      }
       onMain(() -> {
         if (TestActivities.testRun()) TestActivities.taskToFront();
         else if (Host.desktop() != null) Host.focusDesktopTask(id);

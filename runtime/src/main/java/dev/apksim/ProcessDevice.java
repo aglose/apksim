@@ -80,6 +80,7 @@ final class ProcessDevice {
       case "camera" -> a[1].equals("image") ? new String[] {"camera", "image", Storage.absolute(rest(a, 2)).toString()} : a;
       case "location" -> a[1].equals("gpx") ? new String[] {"location", "gpx", Storage.absolute(a[2]).toString()} : a;
       case "locale", "timezone", "thermal" -> a;
+      case "autofill" -> a[1].matches("on|off") ? a : null;  // each looks at its own activities
       default -> null;
     };
   }

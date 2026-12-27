@@ -33,6 +33,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public class MainActivity extends Activity {
   private static final String TAG = "Processes";
   private static volatile String back = "none";
+  private final BlockingQueue<String> results = new LinkedBlockingQueue<>();
+  private volatile String state = "created";
   private int passed, total;
   private TextView text;
 
@@ -59,6 +61,53 @@ public class MainActivity extends Activity {
       @Override public void onReceive(Context c, Intent i) { back = i.getStringExtra("text"); }
     }, new IntentFilter("dev.apksim.processes.BACK"), Context.RECEIVER_NOT_EXPORTED);
     if (state == null) new Thread(this::checks, "checks").start();
+  }
+
+  @Override
+  protected void onActivityResult(int request, int code, Intent data) {
+    results.add(request + " " + code + " " + (data == null ? "nothing" : data.getStringExtra("text")));
+  }
+
+  @Override protected void onResume() { super.onResume(); state = "resumed"; }
+  @Override protected void onPause() { super.onPause(); state = "paused"; }
+  @Override protected void onStop() { super.onStop(); state = "stopped"; }
+
+  /** What an activity of :web answers that is asked to DO something. */
+  private String answer(Class<?> activity, int request, String what) throws InterruptedException {
+    startActivityForResult(new Intent(this, activity).putExtra("do", what), request);
+    return results.poll(60, TimeUnit.SECONDS);
+  }
+
+  /** Activities that run in :web. */
+  private void activities(String pkg) throws Exception {
+    String web = pkg + ":web";
+    same("an activity runs in the process it declares, and answers", "5 -1 " + web, () -> answer(WebActivity.class, 5, "answer"));
+    becomes("the one that asked is in front again", "resumed", () -> state);
+    same("one that only finishes", "6 0 nothing", () -> answer(WebActivity.class, 6, "finish"));
+    same("one there asks one here", "7 -1 9 -1 " + pkg + " stopped paused 1", () -> answer(WebActivity.class, 7, "ask here"));
+    same("one there asks one there", "8 -1 9 -1 " + web + " paused 1", () -> answer(WebActivity.class, 8, "ask there"));
+    same("one on top is given the next intent", "9 -1 again to the same", () -> answer(WebActivity.class, 9, "single top"));
+    same("one there clears those above it", "10 -1 back to the same, above destroyed", () -> answer(WebActivity.class, 10, "clear top"));
+    same("the one below a dialog there is paused", "11 -1 " + web, () -> {
+      startActivityForResult(new Intent(this, WebDialog.class).putExtra("do", "wait"), 11);
+      for (int i = 0; i < 1200 && !App.ask(this, "local", "below").equals("shown"); i++) Thread.sleep(50);
+      Thread.sleep(300);
+      String below = state;
+      sendBroadcast(new Intent("dev.apksim.processes.GO").setPackage(pkg));
+      String r = results.poll(60, TimeUnit.SECONDS);
+      return below.equals("paused") ? r : below;
+    });
+    same("one whose process ends", "12 0 nothing", () -> answer(WebActivity.class, 12, "kill"));
+    same("and the next starts it again", "13 -1 " + web, () -> answer(WebActivity.class, 13, "answer"));
+    same("one that answers and ends its process", "14 -1 " + web, () -> answer(WebActivity.class, 14, "answer and end"));
+    same("one that ends it as it pauses", "18 -1 " + web, () -> answer(WebActivity.class, 18, "answer and end in onPause"));
+    same("one that starts as its process is killed", "16 -1 " + web, () -> {
+      answer(WebActivity.class, 15, "answer");
+      Process.killProcess(Integer.parseInt(App.ask(this, "web", "pid")));
+      return answer(WebActivity.class, 16, "answer");
+    });
+    same("ProcessPhoenix's runs here", "17 -1 " + pkg, () -> answer(com.jakewharton.processphoenix.PhoenixActivity.class, 17, "answer"));
+    same("the callbacks here hear of this process's activities alone", "[AnswerActivity, MainActivity, OtherActivity, PhoenixActivity]", () -> App.seen.toString());
   }
 
   private void same(String name, Object wanted, Fact got) {
@@ -352,6 +401,9 @@ public class MainActivity extends Activity {
         return jobs.getPendingJob(8) == null;
       });
       getFileStreamPath("ended").delete();
+      if (getIntent().getBooleanExtra("activities_here", false)) {  // the ART engine: app-processes-check.sh
+        same("an activity of another process runs here", "5 -1 " + pkg, () -> answer(WebActivity.class, 5, "answer"));
+      } else activities(pkg);
       var apart = new android.os.PersistableBundle();
       apart.putString("text", "holds");
       ComponentName service = new ComponentName(this, RemoteJob.class);

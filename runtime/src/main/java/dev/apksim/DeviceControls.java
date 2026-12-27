@@ -289,9 +289,9 @@ final class DeviceControls {
       return false;
     }
     String name = AppInfo.activityClass(wanted.getClassName());
-    if (mode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TOP) return task.get(task.size() - 1).get().getClass().getName().equals(name);
+    if (mode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TOP) return AwayActivity.className(task.get(task.size() - 1).get()).equals(name);
     if (mode != android.content.pm.ActivityInfo.LAUNCH_SINGLE_TASK && mode != android.content.pm.ActivityInfo.LAUNCH_SINGLE_INSTANCE) return false;
-    for (ActivityController<? extends Activity> c : task) if (c.get().getClass().getName().equals(name)) return true;
+    for (ActivityController<? extends Activity> c : task) if (AwayActivity.className(c.get()).equals(name)) return true;
     return false;
   }
 
@@ -721,7 +721,7 @@ final class DeviceControls {
         return "width=" + w + " height=" + h + " density=" + app.getResources().getDisplayMetrics().density + " rotation=" + rotation * 90
             + " round=" + now.isScreenRound() + " night=" + isNight() + " fontScale=" + now.fontScale + " locales=" + now.getLocales().toLanguageTags()
             + " api=" + android.os.Build.VERSION.SDK_INT + " package=" + app.getPackageName()
-            + " activity=" + (stack.isEmpty() ? "none" : stack.peek().get().getClass().getName())
+            + " activity=" + (stack.isEmpty() ? "none" : AwayActivity.className(stack.peek().get()))
             + " behind=" + (hiddenBy == null ? "none" : hiddenBy) + " kind=" + d.kind() + " name=" + d.name();
       }
       case "clock" -> {
@@ -1259,9 +1259,14 @@ final class DeviceControls {
     var stack = focusedStack();
     if (desktop != null && desktop.isDynamic(stack)) return false;
     ActivityController<? extends Activity> top = stack.peek();
-    if (hiddenBy != null || top == null || top.get() != a || stack.size() != 1) return false;
+    boolean away = AppProcesses.other();  // the default process knows whether it is the root
+    if (hiddenBy != null || top == null || top.get() != a || stack.size() != 1 && !away) return false;
     Intent in = a.getIntent();
     if (in == null || !Intent.ACTION_MAIN.equals(in.getAction()) || !in.hasCategory(Intent.CATEGORY_LAUNCHER)) return false;
+    if (away) {
+      AwayActivities.back(top);
+      return true;
+    }
     new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
       // Re-checked: the activity may have started another or finished since (super.onBackPressed(); startActivity(...)).
       if (stack == focusedStack() && stack.size() == 1 && stack.peek().get() == a && !a.isFinishing()) hide("home", false);

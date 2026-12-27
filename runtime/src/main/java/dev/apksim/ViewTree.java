@@ -57,7 +57,7 @@ final class ViewTree {
     for (String[] f : FLAGS) {
       if (flag(a, f[0])) flags.append(flags.length() == 0 ? "" : ",").append(f[1]);
     }
-    String name = a.getClass().getName();
+    String name = AwayActivity.className(a);
     String pkg = a.getPackageName();
     if (pkg != null && name.startsWith(pkg + ".")) name = name.substring(pkg.length());
     return name + "{" + (flags.length() == 0 ? "paused" : flags) + "}";

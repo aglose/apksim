@@ -1,7 +1,7 @@
 # An app's other processes (`dev.apksim.AppProcesses`, issue 877)
 
 With `--processes declared`, each process an app's manifest names with `android:process` is an apksim instance of its own:
-headless, with no activity, started the first time something calls into it. Off by default: then each hook is one check
+headless, started the first time something calls into it. Off by default: then each hook is one check
 of a flag of `AppProcesses`, and it starts no thread, process or connection. The class and the `PendingIntent` shadow are still loaded.
 
 **How a process starts.** The launch's instance is the app's default process. `AppProcesses.start` runs the launcher again
@@ -58,18 +58,38 @@ Processes then call each other directly.
 - A PendingIntent in a Parcel takes its intents, kind, code and flags along, and the process that reads it makes it again
   (`ShadowSimPendingIntent`). Robolectric writes only its number in a list of the writing process's. A mark comes first, so
   that an app without the option (`--peer`) skips what it does not use and gets null, and one with it knows a PendingIntent that has none, which is null to it: its number is of another process's list.
-- What a process asked of the others before it ends itself goes out first (`sendPending`).
+- Activities: the default process has the one stack, as the system has on a device. For an activity another process declares,
+  `Host.start` puts a stand-in there (`AwayActivity`), and that process makes the activity itself (`AwayActivities`). Starts,
+  launch modes, results and Back to the home screen are then decided as for any activity. The stand-in passes on what it goes
+  through: its state (resumed, paused, stopped), new intents, results, its finish. A pause or stop is told at once, as it comes before the next start, and a pause is waited for (`AwayActivity.onPause`, 500 ms at most, as AOSP does; its answer has the pause's number, so a late one to an earlier pause or stop does not count); what is
+  resumed, and the order, once the stack is arranged (`arranged`). In the other process `Host.arrange` gives each activity its stand-in's state instead of working one out, and with none of them in view the process is in the background (`Host.processState`), as the default one is with only stand-ins in view (`AwayActivity.alone`). One that is not resumed there has no window focus (`AwayActivities.behind`), as another process's window may have it, and neither has one whose stand-in has lost it to a window over it (`FOCUS`: apksim's file chooser). What is picked for it is read from the default process (`PickedFiles`, which the other processes have as a remote provider). An activity that finishes there is paused, sends its result, and the stand-in finishes with it.
+  One that starts another there asks the default process, with a number for its request, and the answer comes back under that number.
+  The app's `ActivityLifecycleCallbacks` in the default process hear nothing of a stand-in (`unseen`).
+- Their picture: that process renders its windows as it always does, with nothing where none is, and the raster thread copies each frame into
+  a file both have mapped (two pictures: the one being read and the newest). The default process copies it into a bitmap that the stand-in
+  draws, never one that a frame may still be rasterized from (`AwayActivity.Picture.show`), and unmaps the file as the stand-in is destroyed. The other process lets go of it with its last activity (`AwayActivities.ended`). A frame is for the activity in front as it is recorded (`AwayActivities.drawn`), not as it is ready, and says whether what is below shows, by the theme the activity has then. So a no-history activity that starts one there finishes with its first picture, if that covers it (`AwayActivity.covers`). It also says which others of the process are in it and whether they cover what is below, as one of them may never have a frame of its own (`AwayActivity.ready`). There is one dim layer, as in one process: a picture has its process's in it, so that one hears when a window above dims (`AwayActivity.dimmer`). One that a newer one overtakes is dropped, never the last. Until the first one the activity below stays in view, paused, and a launch has had no first frame yet (`Host.awaitsPicture`: `--shot`, `--exit-after-first-frame`), and it shows
+  around a dialog.
+- Their input: Back, keys, text and the wheel go to the process as the window's own events (`Host.goesAway`), touches as the stand-in's view gets them. A frame also says where the activity's windows take touches (`Host.awayTakes`: nowhere with `FLAG_NOT_TOUCHABLE` or before its first picture, only inside with `FLAG_NOT_TOUCH_MODAL`): others go to what is below the stand-in, and windows with `FLAG_WATCH_OUTSIDE_TOUCH` hear of them (`Host.OUTSIDE`; those of the process that gets the touch from that process itself). In the process, what is asked after input waits until that input is done (`Host.awayActivities`), so an activity has all that was typed as it pauses. Keys do not: a device gives no window below the focused activity the focus either (`DisplayContent.mFindFocusedWindow`).
+- What a process asked of the others before it ends itself goes out first (`sendPending`), and what it asked of the default
+  process before it kills that (`kill`): a restart helper's start is there when the kill comes, which the default process
+  does right behind it, so it is launched again (`Restarts`).
+- The run ends with the status of a process that took the last activity with it (`AwayActivity.lost`): 10 for a crash, as when
+  all runs in one. One killed by another of the app's processes does not count. With other activities on the stack the app runs on.
+- The clipboard is one (`ProcessClipboard`): a copy goes to the default process, whose order holds, and from there to each, and
+  so to the Mac's. A process that starts has it before `Application.onCreate`.
 - `Process.killProcess` of another of the app's processes, `getRunningAppProcesses` (preserving each peer's reported
   importance and process state: the default process's current `Host.processState()` — republished when the default
-  process hides, locks, resumes or empties/populates its activity stack — and `PROCESS_STATE_SERVICE` /
-  `IMPORTANCE_SERVICE` for declared child processes, matching `getMyMemoryState` in each), and permissions granted or
+  process hides, locks, resumes or empties/populates its activity stack — and for declared child processes
+  what their stand-ins say (`AwayActivity.states`): `PROCESS_STATE_TOP` with an activity in view, `PROCESS_STATE_CACHED_ACTIVITY`
+  with only stopped ones, `PROCESS_STATE_SERVICE` without any, matching `getMyMemoryState` in each), and permissions granted or
   revoked while it runs (`Permissions`).
 
 **Checked.** `scripts/app-processes-check.sh` (ci-smoke's device leg) with `testapks/process-fixture`: what a device
 guarantees across processes, with a third process of a full name, early process-name checks in `Application`'s static
 initializer, constructor and `attachBaseContext`, sibling importances in `getRunningAppProcesses` / `getMyMemoryState`
-(including `home`, child reattach while behind home, `resume`, `lock` and `unlock` transitions),
-a kill, the device changed while they run and before one starts, and no process left behind.
+(including `home`, child reattach while behind home, `resume`, `lock` and `unlock` transitions, and an activity of a child in front),
+a kill, the device changed while they run and before one starts, and no process left behind. Activities there: results both ways, launch modes, a dialog, a kill, the colours on the
+screen, touches with one and two fingers, the wheel, text, keys, Home, another theme and Back, the clipboard, a crash of the only activity and a restart helper.
 The fixture requests `ACCESS_NETWORK_STATE` for the call to `getActiveNetworkInfo()` in
 `App.device` at startup. `scripts/art-check.py` also checks its first frame offline in the
 single-process interpreter, where an undeclared permission fails at that call.
@@ -88,8 +108,15 @@ with the first are counted in both.
 - A call that comes back while its caller waits runs on another thread, not on the waiting one as the kernel's driver has it:
   a monitor the caller holds is then a deadlock (`DeepBinder` in the fixture, which only the ART engine passes). A pipe
   cannot be sent.
-- An activity declared in another process runs in the default one, and so does any that a service there starts. Its screen
-  would have to come from that process, as `apksim os` shows an app's.
+- The picture of a process has all its visible activities, so a stand-in below another of its process draws nothing (`AwayActivity.inAnother`). With a see-through activity of another process between two of them, the upper one's picture has the lower one in it, and hides the one between.
+- Of an activity in another process: `nodes`, `tap-text`, `ui tree` and `wait` look at the default process's windows, and `settle` does not wait
+  for it. `recreate` answers `ok` and does not make it again. Its size stays the one the process started with (`rotate`, `size`, `device`, `fold`), and `setRequestedOrientation` is not heard. The system
+  bars and the keyboard that apksim draws follow the stand-in's window. A permission it asks for is answered in its process: with
+  `--permissions ask` the `permission` command does not reach it, and what is granted there is not granted in the others.
+  `getTaskId`, `isTaskRoot` and `getAppTasks` there see that process's activities alone; removing the task or bringing it to the front is for the whole of it (`tellTask`). The history of a touch (`getHistorySize`) is not passed on.
+- `process-death` makes an activity of another process anew without its saved state.
+- ProcessPhoenix's activity runs in the default process, whose end it brings about (`Restarts`).
+- When its process ends, an activity finishes with RESULT_CANCELED. A device makes one that had stopped again when the user returns to it.
 - Alarms and jobs belong to the process that makes them: they end with it, another process's JobScheduler does not list or
   cancel them, and two processes that schedule the same id have a job each. Cancelling a PendingIntent, or
   changing its extras, does not reach the copies other processes were given, and an old copy sent back brings the old extras.
@@ -101,6 +128,8 @@ with the first are counted in both.
 - `Application.onConfigurationChanged` and a service's: apksim calls neither in any process, only the activities'. The
   resources have the new configuration. The launch's theme, locale and font scale come after `Application.onCreate`, also in
   the default process.
+- `autofill` without an argument answers for the default process, and `autofill fill` hands a sign-in to that one alone. The owner's saved one is looked for in each
+  process, unless `--no-autofill`; `autofill on|off` reaches them all.
 - Ordered broadcasts (they arrive as plain ones).
 - A provider of another process that is asked for in `attachBaseContext`, before any is registered, is made in the asking one.
 - Cookies and Health Connect records a process other than the default one writes are lost when it ends.
@@ -212,6 +241,8 @@ children. It does not save the dying guest over a persistent slot.
 **Limits specific to ART.** The shared limits above apply except that ART supports nested Binder calls and pipes.
 - Instrumentation refuses persistent slots. For an app with secondary processes, `--instrument --processes declared`
   also refuses `--coverage` and `--network replay`. Children do not report hits or replay misses to the test runner.
+- An activity that another process declares runs in the default one. Only the default engine moves it,
+  and the shared check leaves that part out here (`ACTIVITIES_HERE=1`).
 - `FileChannel.lock` does not hold between processes, and a FileObserver hears only its own process's changes.
 - A descriptor has an independent offset after transfer. A descriptor for a deleted file cannot be sent.
 - A Keystore key made in another process loses its creation details in `KeyInfo`. Files shared to `/sdcard` are visible

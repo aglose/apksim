@@ -38,7 +38,7 @@ final class AgentEvents {
     if (top == null || top.get() != activity || (activity == null) != noActivity) {
       noActivity = activity == null;
       top = new WeakReference<>(activity);
-      append("activity", activity == null ? "none" : activity.getClass().getName());
+      append("activity", activity == null ? "none" : AwayActivity.className(activity));
     }
     View focus = Host.keyTarget(roots);
     if (focus != null && (activity == null || activity.getWindow().peekDecorView() == focus
