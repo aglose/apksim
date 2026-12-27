@@ -439,7 +439,7 @@ The restart count starts again at `am force-stop` and `pm clear`, and a loop (a 
 (`Uia.announce`), which is how Maestro's driver finds a toast for `assertVisible` (`scripts/maestro-toast.yaml`). That UiAutomation is forgotten at each
 test's setup (`SimRunner`, with or without `--uia engine`, and with the engine's connection, before the Application is made: its own
 toast does not reach the last test's listener) and when a live instrumentation ends or fails to start, if that UiAutomation is its own
-(`ShadowSimUiAutomation.forgetOwnedBy`; another package's newer one stays), so a listener an earlier test set hears
+(`ShadowSimUiAutomation.forgetOwnedBy` uses compare-and-set to preserve a newer listener installed during cleanup), so a listener an earlier test set hears
 nothing of a later test's toasts (`ToastListenerTest`, two ordered tests, the second's Application showing one; CI runs it in the whole suite and with the
 engine), and one of a stopped or failed server hears none (`adb-check.py`, `toast_listeners`). With the UiAutomator engine off
 (`--uia engine` is off by default) `executeAndWaitForEvent` still does not see it, and every toast is announced as `show()`

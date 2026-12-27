@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Implementation;
@@ -61,15 +62,15 @@ import org.robolectric.util.ReflectionHelpers;
 public class ShadowSimUiAutomation extends ShadowUiAutomation {
   @org.robolectric.annotation.RealObject private UiAutomation real;
   /** The shadow of the UiAutomation made last in this test: Maestro's driver gets one, and listens on it for toasts ({@link Uia#announce}). */
-  private static volatile ShadowSimUiAutomation latest;
+  private static final AtomicReference<ShadowSimUiAutomation> LATEST = new AtomicReference<>();
 
   public ShadowSimUiAutomation() {
-    latest = this;
+    LATEST.set(this);
   }
 
   /** At each test's setup: that UiAutomation and its listener are gone. */
   static void forgetLatest() {
-    latest = null;
+    LATEST.set(null);
   }
 
   /**
@@ -77,14 +78,17 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
    * that another package's instrumentation made since is not.
    */
   static void forgetOwnedBy(Instrumentation owner) {
-    ShadowSimUiAutomation s = latest;
+    ShadowSimUiAutomation s = LATEST.get();
     if (s == null || owner == null) return;
     Object shadow = Shadow.extract(owner);
-    if (shadow instanceof ShadowInstrumentation && ReflectionHelpers.getField(shadow, "uiAutomation") == s.real) latest = null;
+    if (shadow instanceof ShadowInstrumentation && ReflectionHelpers.getField(shadow, "uiAutomation") == s.real) {
+      // Another package may have connected while we were checking the owner.
+      LATEST.compareAndSet(s, null);
+    }
   }
 
   static UiAutomation latestReal() {
-    ShadowSimUiAutomation s = latest;
+    ShadowSimUiAutomation s = LATEST.get();
     return s == null ? null : s.real;
   }
   private AccessibilityServiceInfo serviceInfo = new AccessibilityServiceInfo();
