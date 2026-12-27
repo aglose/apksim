@@ -25,6 +25,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The Compose rule's test clock steps its frames without waiting for the screen: a second of its time takes far less
@@ -44,6 +45,9 @@ class ComposeClockStepTest {
   fun aSecondOfTestClockTimeTakesLessThanASecond() {
     assumeTrue(!onApksim || InstrumentationRegistry.getArguments().getString("realtimeClock") == "true")
     compose.mainClock.autoAdvance = false
+    val measuring = AtomicBoolean(false)
+    var observedFrames = 0
+    var peakPulse = 0f
     compose.setContent {
       val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
         initialValue = 20f,
@@ -51,6 +55,10 @@ class ComposeClockStepTest {
         animationSpec = infiniteRepeatable(tween(500, easing = LinearEasing), RepeatMode.Reverse),
         label = "width",
       )
+      if (measuring.get()) {
+        observedFrames++
+        if (pulse > peakPulse) peakPulse = pulse
+      }
       Column {
         Text("pulsing", Modifier.width(pulse.dp))
         AndroidView(factory = { context -> TextView(context).also { ticking = it } })
@@ -66,11 +74,38 @@ class ComposeClockStepTest {
         handler.postDelayed(this, 5)
       }
     }
-    compose.runOnUiThread { handler.post(tick) }
-    val start = System.nanoTime()
-    compose.mainClock.advanceTimeBy(1_000)
-    val tookMs = (System.nanoTime() - start) / 1_000_000
-    compose.runOnUiThread { handler.removeCallbacks(tick) }
+    var frames = 0
+    var peak = 0f
+    var ticks = 0
+    var clockBefore = 0L
+    var clockAfter = 0L
+    var tookMs = 0L
+    try {
+      compose.runOnUiThread {
+        measuring.set(true)
+        handler.post(tick)
+      }
+      clockBefore = compose.mainClock.currentTime
+      val start = System.nanoTime()
+      compose.mainClock.advanceTimeBy(1_000)
+      tookMs = (System.nanoTime() - start) / 1_000_000
+      clockAfter = compose.mainClock.currentTime
+      compose.runOnUiThread {
+        measuring.set(false)
+        handler.removeCallbacks(tick)
+        frames = observedFrames
+        peak = peakPulse
+        ticks = tick.ticks
+      }
+    } finally {
+      measuring.set(false)
+      handler.removeCallbacks(tick)
+    }
+    val advancedMs = clockAfter - clockBefore
+    assertTrue("test clock advanced $advancedMs ms (from $clockBefore to $clockAfter)", advancedMs in 1_000L..1_050L)
+    assertTrue("expected intermediate animation frames during 1,000 ms step, got $frames", frames >= 10)
+    assertTrue("expected reversing pulse to progress toward 200f during step, peaked at $peak", peak >= 150f)
+    assertTrue("expected posted view tick to run during step, got $ticks ticks", ticks >= 1)
     assertTrue("1,000 ms of test-clock time took $tookMs ms", tookMs < 500)
   }
 }

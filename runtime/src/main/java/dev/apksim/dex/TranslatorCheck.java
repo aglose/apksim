@@ -4,7 +4,9 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -57,9 +59,13 @@ public final class TranslatorCheck {
     // Define the fixture clock before parent delegation can pick up the instrumented framework jar.
     if (index.containsKey("android/os/SystemClock")) loader.findClass("android.os.SystemClock");
     String failures = (String) loader.loadClass("fixture.Checks").getMethod("run").invoke(null);
+    Map<String, AdviceSeen> seenAdvice = new HashMap<>();
     for (Map.Entry<String, Integer> e : index.entrySet()) {
       byte[] b = new ClassTranslator(dex, e.getValue(), owner -> isInterface(dex, index, parent, owner)).translate();
-      failures += adviceParameters(b);
+      failures += adviceParameters(b, seenAdvice);
+    }
+    if (index.containsKey("net/bytebuddy/asm/Advice")) {
+      failures += expectedAdviceFixture(seenAdvice);
     }
     if (!failures.isEmpty()) {
       System.err.print("translator check failed: " + path.getFileName() + "\n" + failures);
@@ -154,22 +160,37 @@ public final class TranslatorCheck {
    * A read-only parameter's slot must never be stored to, whatever the DEX register is reused for: Byte Buddy throws
    * "Cannot write to constant value" for one bound to a constant.
    */
+  private static final String ON_ENTER = "Lnet/bytebuddy/asm/Advice$OnMethodEnter;";
+  private static final String ON_EXIT = "Lnet/bytebuddy/asm/Advice$OnMethodExit;";
+
+  private record AdviceSeen(Set<String> annotations, boolean[] writable, Set<Integer> storedSlots) {}
+
   static String adviceParameters(byte[] translated) {
+    return adviceParameters(translated, null);
+  }
+
+  private static String adviceParameters(byte[] translated, Map<String, AdviceSeen> seen) {
     ClassNode c = new ClassNode();
     new ClassReader(translated).accept(c, ClassReader.SKIP_FRAMES);
     StringBuilder out = new StringBuilder();
     for (MethodNode m : c.methods) {
-      if (m.instructions.size() == 0 || !isAdvice(m)) continue;
+      if (m.instructions.size() == 0) continue;
+      Set<String> annots = adviceAnnotations(m);
+      if (annots.isEmpty()) continue;
       int params = (Type.getArgumentsAndReturnSizes(m.desc) >> 2) - ((m.access & Opcodes.ACC_STATIC) != 0 ? 1 : 0);
       boolean[] writable = writableSlots(m, params);
+      Set<Integer> storedSlots = new HashSet<>();
       AbstractInsnNode prev = null;
       for (AbstractInsnNode i = m.instructions.getFirst(); i != null; i = i.getNext()) {
         if (i.getOpcode() < 0) continue;
         int stored = i instanceof IincInsnNode inc ? inc.var
             : i instanceof VarInsnNode v && v.getOpcode() >= Opcodes.ISTORE && v.getOpcode() <= Opcodes.ASTORE ? v.var : params;
-        if (stored < params && !writable[stored]) {
-          out.append(c.name).append('.').append(m.name).append(m.desc).append(": store to read-only parameter slot ")
-              .append(stored).append(" (Byte Buddy refuses it)\n");
+        if (stored < params) {
+          storedSlots.add(stored);
+          if (!writable[stored]) {
+            out.append(c.name).append('.').append(m.name).append(m.desc).append(": store to read-only parameter slot ")
+                .append(stored).append(" (Byte Buddy refuses it)\n");
+          }
         }
         if (prev instanceof VarInsnNode load && i instanceof VarInsnNode store
             && load.getOpcode() >= Opcodes.ILOAD && load.getOpcode() <= Opcodes.ALOAD
@@ -180,8 +201,41 @@ public final class TranslatorCheck {
         }
         prev = i;
       }
+      if (seen != null) seen.put(c.name + "." + m.name + m.desc, new AdviceSeen(annots, writable, storedSlots));
     }
     return out.toString();
+  }
+
+  /**
+   * Positive checks for {@code advice.dex}: named Byte Buddy advice annotations must survive translation (suppressing
+   * them would let {@link #adviceParameters} inspect zero methods), and written advice parameters — notably void
+   * {@code Checks.exit}'s slot 0, which {@code Checks.run()} cannot observe — must be stored in their own slots.
+   */
+  private static String expectedAdviceFixture(Map<String, AdviceSeen> seen) {
+    StringBuilder out = new StringBuilder();
+    requireAdvice(out, seen, "fixture/Checks.exit(Ljava/lang/Object;Ljava/util/concurrent/Callable;)V", ON_EXIT, 0);
+    requireAdvice(out, seen, "fixture/Checks.enter(IJLjava/lang/Object;D)J", ON_ENTER, 0, 1, 3, 4);
+    requireAdvice(out, seen, "fixture/Checks.enterLocal(Ljava/lang/Object;Ljava/lang/Object;)V", ON_ENTER, 1);
+    requireAdvice(out, seen, "fixture/Checks.exitOn(Ljava/lang/Object;Ljava/util/concurrent/Callable;)Ljava/lang/Object;", ON_EXIT, 1);
+    requireAdvice(out, seen, "fixture/Reuse.enter(Ljava/lang/String;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/util/concurrent/Callable;", ON_ENTER);
+    requireAdvice(out, seen, "fixture/Reuse.enterPlain(ILjava/lang/String;Ljava/lang/Object;)I", ON_ENTER);
+    return out.toString();
+  }
+
+  private static void requireAdvice(StringBuilder out, Map<String, AdviceSeen> seen, String method, String annotation, int... expectedStores) {
+    AdviceSeen got = seen.get(method);
+    if (got == null || !got.annotations().contains(annotation)) {
+      out.append(method).append(": missing visible advice annotation ").append(annotation).append('\n');
+      return;
+    }
+    for (int slot : expectedStores) {
+      if (slot >= got.writable().length || !got.writable()[slot]) {
+        out.append(method).append(": parameter slot ").append(slot).append(" is not marked writable\n");
+      }
+      if (!got.storedSlots().contains(slot)) {
+        out.append(method).append(": missing store to writable parameter slot ").append(slot).append('\n');
+      }
+    }
   }
 
   /** Which of an advice method's first {@code params} local slots hold a parameter Byte Buddy lets it write. */
@@ -200,12 +254,16 @@ public final class TranslatorCheck {
     return writable;
   }
 
-  private static boolean isAdvice(MethodNode m) {
-    if (m.visibleAnnotations == null) return false;
+  private static Set<String> adviceAnnotations(MethodNode m) {
+    if (m.visibleAnnotations == null) return Set.of();
+    Set<String> found = null;
     for (AnnotationNode a : m.visibleAnnotations) {
-      if (a.desc.endsWith("/asm/Advice$OnMethodEnter;") || a.desc.endsWith("/asm/Advice$OnMethodExit;")) return true;
+      if (a.desc.endsWith("/asm/Advice$OnMethodEnter;") || a.desc.endsWith("/asm/Advice$OnMethodExit;")) {
+        if (found == null) found = new HashSet<>();
+        found.add(a.desc);
+      }
     }
-    return false;
+    return found == null ? Set.of() : found;
   }
 
   private static boolean isInterface(DexFile dex, Map<String, Integer> index, ClassLoader parent, String owner) {

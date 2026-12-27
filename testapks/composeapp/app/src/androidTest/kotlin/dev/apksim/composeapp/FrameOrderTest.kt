@@ -38,10 +38,20 @@ class FrameOrderTest {
    */
   @Test
   fun aViewItsMessageInvalidatesIsDrawnOncePerFrame() {
-    val ran = orderAfter("Step", events = 9).split(", ")
+    val order = orderAfter("Step", events = 9)
+    val ran = if (order.isEmpty()) emptyList() else order.split(", ")
+    assertEquals("$ran", 9, ran.size)
+    assertEquals("$ran", 4, ran.count { it == "frame" })
     assertEquals("$ran", 3, ran.count { it == "draw" })
     assertEquals("$ran", 2, ran.count { it == "message" })
-    val drawsPerFrame = ran.joinToString("") { it.take(1) }.split("f").drop(1).map { frame -> frame.count { it == 'd' } }
+    assertEquals("$ran", "frame", ran.first())
+    assertEquals("$ran", listOf("draw", "message", "draw", "message", "draw"), ran.filter { it != "frame" })
+    val drawsPerFrame = mutableListOf<Int>()
+    for (event in ran) {
+      if (event == "frame") drawsPerFrame += 0
+      else if (event == "draw") drawsPerFrame[drawsPerFrame.lastIndex]++
+    }
+    assertEquals("$ran", 4, drawsPerFrame.size)
     assertEquals("$ran", 1, drawsPerFrame.max())
   }
 
@@ -53,7 +63,7 @@ class FrameOrderTest {
       var order = ""
       scenario.onActivity { it.window.decorView.button(button)!!.performClick() }
       val deadline = SystemClock.uptimeMillis() + 5_000
-      while (order.split(", ").size < events && SystemClock.uptimeMillis() < deadline) {
+      while ((if (order.isEmpty()) 0 else order.split(", ").size) < events && SystemClock.uptimeMillis() < deadline) {
         SystemClock.sleep(50)
         instrumentation.waitForIdleSync()
         scenario.onActivity { order = it.order }
