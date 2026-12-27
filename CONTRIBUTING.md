@@ -176,6 +176,11 @@ Run commands from the repository root. Use headless instances with `--control au
 window. Quit only your own instance with `python3 scripts/drive.py PORT quit`. For an existing build in a
 new worktree, follow the separate runtime and cache instructions in AGENTS.md.
 
+**Language.** Keep code under `runtime/` in Java. It shares a class path with the app, so a bundled Kotlin
+standard library could conflict with the app's own copy. Java also avoids loading extra classes at startup
+and keeps the build to plain `javac`. Kotlin is welcome in test apps and in standalone tools that stay off
+the app's class path.
+
 | Change | Local evidence to include |
 |---|---|
 | Java runtime | `scripts/build.sh && scripts/train.sh`, then the affected test. A failed build invalidates the run. |
@@ -185,11 +190,6 @@ new worktree, follow the separate runtime and cache instructions in AGENTS.md.
 | Corpus runner | `python3 scripts/corpus-run.py --selftest` checks classification and baseline coverage without fetching or launching apps. Use [the corpus guide](docs/corpus.md) for actual runs. |
 | Site or docs | `scripts/docs-site.py --strict` with [website dependencies](website/requirements.txt) installed. Register new pages in the nav or the hidden list. Check repository-only links separately. |
 | Startup, memory or frame pacing | Follow the [measurement rules](docs/internals/launch.md) and [startup gate](docs/startup-gate.md). Include interleaved comparisons, machine load and what you measured. |
-
-**Language.** Keep code under `runtime/` in Java. It shares a class path with the app, so a bundled Kotlin
-standard library could conflict with the app's own copy. Java also avoids loading extra classes at startup
-and keeps the build to plain `javac`. Kotlin is welcome in test apps and in standalone tools that stay off
-the app's class path.
 
 These checks combine when a change spans areas. Run `git diff --check` and `git diff --cached --check`.
 Add a new image check to the part of `scripts/ci-smoke.sh` or `scripts/ci-tests.sh` whose leg has room (`scripts/ci-leg.sh`). Document behavior and limits in
