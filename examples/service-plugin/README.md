@@ -36,7 +36,12 @@ and runs both on a headless launch and in a four-test suite. Neither JAR include
    calls the matcher. Binding also calls the handler, which can return null to refuse.
 4. To draw the app's Wear tiles and widgets yourself, call `addTileRenderer` in `onInstall`.
    [Renderers.java](../../scripts/renderer-plugin/Renderers.java) is a small one.
-5. Release listeners, threads and other resources in `close`. It can run after partial
+5. To answer a screen of another app that yours starts, such as a sign-in, call `addActivity`.
+   The matcher sees each start of an activity that isn't the app's own, permission requests
+   aside. The handler gets the
+   intent, the activity that asked, to show a dialog over, and a `Result` to call once, now or
+   later. [Screens.java](../../scripts/service-plugin/Screens.java) is a small one.
+6. Release listeners, threads and other resources in `close`. It can run after partial
    installation or off the main thread. Each instrumentation test gets a new instance and
    class loader, unless it is lasting (below). Process termination by force cannot guarantee cleanup.
 
@@ -98,7 +103,7 @@ Omit `--engine art` to use that JAR with the default runtime after building it. 
 `work/art-plugin.jar` beside `work/art.jar` when deploying ART. It supplies the host adapter
 only on launches with plugins. Do not bundle either API or adapter classes in the plugin.
 Plugins are trusted host code. Android-specific plugins may need APIs outside the adapter's
-package, intent and Binder subset. Run `python3 scripts/art_plugin_check.py` with both
+package, intent and Binder subset, and `addActivity` is refused there. Run `python3 scripts/art_plugin_check.py` with both
 runtimes built to check binding, transactions, teardown, reconnection and failed installs.
 
 ## Offline pilots

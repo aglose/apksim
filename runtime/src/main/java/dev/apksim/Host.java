@@ -158,6 +158,17 @@ public class Host {
     h.desktop.publish();
   }
 
+  /** Whether INTENT is for an activity of an app that runs here or beside this one: on the shared desktop, or by the system (SystemLink). */
+  static boolean appStarts(String callerPkg, Intent intent) {
+    ComponentName c = intent.getComponent();
+    if (DesktopIpc.hasPackage(c != null ? c.getPackageName() : intent.getPackage())) return true;  // which answers for what it has not, too
+    Host h = current;
+    // The app's PackageManager doesn't know, as it may not see the other app (package visibility).
+    DesktopTasks d = h == null ? null : h.desktop;  // read once: any thread asks, and a restart clears it
+    if (d != null && d.resolve.apply(callerPkg, intent) != null) return true;
+    return c != null ? SystemLink.startable(c) : SystemLink.resolve(intent) != null;
+  }
+
   /** Orders all visible windows across desktop slots (bottom slot first, focused slot last), keeping translucent children over their paused parents. */
   static void desktopWindowsInOrder(List<Integer> slotOrder) {
     Host h = current;
@@ -393,6 +404,7 @@ public class Host {
       shadowOf((Activity) made.get()).setCallingActivity(old.getCallingActivity());
       controls.permissions().rebuilt(c, made);
       controls.results().rebuilt(c, made);
+      if (Main.HAS_PLUGINS) ServicePlugins.rebuilt(c, made);
       List<ActivityController<? extends Activity>> records = new ArrayList<>(slot.stack);
       records.replaceAll(r -> r == c ? made : r);
       slot.stack.clear();
@@ -3090,6 +3102,7 @@ public class Host {
       if (forResult) results.started(stack.peek(), request);
       if (token != 0) results.startedFor(stack.peek(), token);
     }
+    if (Main.HAS_PLUGINS) ServicePlugins.forward(results);
     if (desktop == null) {
       finishActivities(stack);
     } else {
@@ -3324,6 +3337,12 @@ public class Host {
     });
   }
 
+  /** DONE's result goes back, unless it handed the request on, in the callback of a result of its own too. */
+  private static void finished(ActivityResults results, ActivityController<? extends Activity> done) {
+    if (Main.HAS_PLUGINS) ServicePlugins.forward(results);
+    results.finished(done);
+  }
+
   private void finishActivities(ArrayDeque<ActivityController<? extends Activity>> stack) {
     ActivityResults results = controls.results();
     boolean popped = false;
@@ -3343,7 +3362,7 @@ public class Host {
           Crashes.app(() -> {
             if (done.get().isResumed()) withPkg(donePkg, done::pause);
             if (isStopped(below.get())) withPkg(below.get().getPackageName(), below::restart);
-            results.finished(done);
+            finished(results, done);
             // The caller can finish inside its callback. Let the next iteration deliver its
             // own result before resuming the activity underneath it.
             if (!below.get().isFinishing()) arrange(new ArrayList<>(stack), false);
@@ -3360,7 +3379,7 @@ public class Host {
           moveTo(done, 0);  // a clear-task start's old activities may be paused or stopped already
           destroyActivity(done);
         });
-        results.finished(done);
+        finished(results, done);
         if (below != null) arrange(new ArrayList<>(stack), controls.away());
       }
     }
@@ -3381,7 +3400,7 @@ public class Host {
         moveTo(c, 0);  // onStop first: arrange leaves a finishing one as it was (paused, in a hand-off)
         destroyActivity(c);
       });
-      results.finished(c);
+      finished(results, c);
       removed = true;
     }
     // What it covered may now show: under a see-through top, the one below it is paused and visible again (it

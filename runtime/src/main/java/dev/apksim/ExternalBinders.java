@@ -6,6 +6,7 @@ import android.app.Application;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
@@ -238,6 +239,12 @@ public final class ExternalBinders {
         if (info.getLongVersionCode() > existing.getLongVersionCode()) {
           existing.setLongVersionCode(info.getLongVersionCode());
           if (info.versionName != null) existing.versionName = info.versionName;
+        }
+        if (info.activities != null) {
+          for (ActivityInfo a : info.activities) {
+            if (a.packageName == null) a.packageName = info.packageName;
+            spm.addOrUpdateActivity(a);
+          }
         }
       }
     }

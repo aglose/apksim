@@ -75,6 +75,8 @@ final class ActivityResults {
   private final Map<Integer, Request> elsewhere = new java.util.HashMap<>();
   // (Another process's ending takes from it on any thread; a controller has no equals of its own.)
   private final Map<ActivityController<? extends Activity>, Integer> forOther = new java.util.concurrent.ConcurrentHashMap<>();
+  /** The tokens of those whose activity handed the request on to a plugin's stand-in (ServicePlugins.forward). */
+  private final java.util.Set<Integer> handedOn = java.util.concurrent.ConcurrentHashMap.newKeySet();
   private int nextId = 1;
   private Request picking;
   private int pickTicket = -1;
@@ -152,8 +154,23 @@ final class ActivityResults {
 
   /** Answers other apps' requests RESULT_CANCELED, as when the activities they started go away (restart, rebuild). */
   void cancelForOthers() {
-    for (int token : forOther.values()) answerOther(token, Activity.RESULT_CANCELED, null);
-    forOther.clear();
+    for (ActivityController<? extends Activity> c : forOther.keySet()) {
+      Integer token = forOther.remove(c);
+      if (token != null) answerOther(token, Activity.RESULT_CANCELED, null);
+    }
+    for (int token : handedOn) answerHandedOn(token, Activity.RESULT_CANCELED, null);
+  }
+
+  /** The token of another app's request that CHILD forwards (FLAG_ACTIVITY_FORWARD_RESULT) and no longer answers, or null. */
+  Integer handOn(ActivityController<?> child) {
+    Integer token = forOther.remove(child);
+    if (token != null) handedOn.add(token);
+    return token;
+  }
+
+  /** The answer to a request handed on, unless it was cancelled meanwhile. */
+  void answerHandedOn(int token, int code, Intent data) {
+    if (handedOn.remove(token)) answerOther(token, code, data);
   }
 
   /** To the system, or in another process of the app to the stand-in in its default one. */

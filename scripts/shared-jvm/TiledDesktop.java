@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
 
@@ -52,6 +53,8 @@ public final class TiledDesktop implements ApksimPlugin, Application.ActivityLif
   private Path primaryApk;
   private final Map<String, GuestPackage> packages = new LinkedHashMap<>();
   private final Map<String, PackageParser.Package> manifests = new LinkedHashMap<>();
+  /** The guests' manifests for {@link #early}, once one is asked for. */
+  private Map<String, PackageParser.Package> guests;
   private final Map<Activity, DesktopWindow> frames = new IdentityHashMap<>();
   private final Map<Integer, Rect> bounds = new LinkedHashMap<>();
   private final List<Integer> order = new ArrayList<>();
@@ -64,6 +67,36 @@ public final class TiledDesktop implements ApksimPlugin, Application.ActivityLif
     app = context.application();
     app.registerActivityLifecycleCallbacks(this);
     app.registerComponentCallbacks(this);
+    if (System.getProperty("apksim.peer.0") == null) return;
+    try {
+      method(runtime("dev.apksim.ServicePlugins"), "beside", BiPredicate.class).invoke(null, (BiPredicate<String, Intent>) this::early);
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * Whether an app of this desktop has the activity INTENT starts, before the desktop is up: the apps may start one from Application.onCreate or
+   * their first activity. Any thread. The primary's PackageManager knows the primary's own.
+   */
+  private synchronized boolean early(String callerPkg, Intent intent) {
+    if (guests == null) {
+      guests = new LinkedHashMap<>();
+      for (int i = 0; ; i++) {
+        String peer = System.getProperty("apksim.peer." + i);
+        if (peer == null) break;
+        try {
+          PackageParser.Package parsed = GuestPackage.parse(Path.of(peer));
+          guests.put(parsed.packageName, parsed);
+        } catch (Exception ignored) {}  // which start() reports
+      }
+    }
+    String pkg = intent.getComponent() != null ? intent.getComponent().getPackageName() : intent.getPackage();
+    if (pkg != null) return guests.containsKey(pkg);
+    for (var guest : guests.values()) {
+      if (GuestPackage.resolve(guest, app.getContentResolver(), intent, !guest.packageName.equals(callerPkg)) != null) return true;
+    }
+    return false;
   }
 
   private void registerPrimary(int baseUid) throws Exception {

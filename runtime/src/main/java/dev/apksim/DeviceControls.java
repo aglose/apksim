@@ -1830,6 +1830,7 @@ final class DeviceControls {
         android.os.Bundle b = states.get(i);
         ActivityController<? extends Activity> c = org.robolectric.Robolectric.buildActivity(was.getClass(), was.getIntent());
         permissions.rebuilt(old.get(i), c);
+        if (Main.HAS_PLUGINS) ServicePlugins.rebuilt(old.get(i), c);
         TestActivities.ShadowSimActivity.replaced(was, c.get());
         c.create(b).start().restoreInstanceState(b).postCreate(b);
         if (i == old.size() - 1 && hiddenBy == null) {

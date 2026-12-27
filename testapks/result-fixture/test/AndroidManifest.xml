@@ -1,0 +1,6 @@
+<!-- The result fixture's test APK: only the test class, as JUnit and androidx.test's InstrumentationRegistry are the runtime's. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.resultfixture.test">
+  <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
+  <instrumentation android:name="androidx.test.runner.AndroidJUnitRunner" android:targetPackage="dev.apksim.resultfixture" />
+  <application />
+</manifest>

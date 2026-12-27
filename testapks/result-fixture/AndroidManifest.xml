@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.resultfixture">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+  <uses-permission android:name="android.permission.CAMERA" />
   <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
     <activity android:name=".Client" android:exported="true">
       <intent-filter>
@@ -11,5 +12,8 @@
     <activity android:name=".Client$DialogPage" android:theme="@android:style/Theme.Material.Light.Dialog" />
     <activity android:name=".Client$Late" />
     <activity android:name=".Client$Cover" />
+    <activity android:name=".Client$Waiting" />
+    <activity android:name=".Client$Outside" />
+    <activity android:name=".Client$Forward" android:exported="true" />
   </application>
 </manifest>

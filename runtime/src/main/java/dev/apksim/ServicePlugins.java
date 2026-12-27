@@ -1,10 +1,18 @@
 package dev.apksim;
 
+import static org.robolectric.Shadows.shadowOf;
+
+import android.app.Activity;
 import android.app.Application;
+import android.app.Instrumentation;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.ResolveInfo;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Parcel;
+import dev.apksim.plugin.ActivityHandler;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.BoundServiceHandler;
 import dev.apksim.plugin.PluginContext;
@@ -20,9 +28,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Queue;
 import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.jar.JarFile;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.util.ReflectionHelpers;
 
 /** Explicit local service JARs. No class path changes, scanning or plugin code on an ordinary launch. */
 final class ServicePlugins {
@@ -34,6 +53,29 @@ final class ServicePlugins {
   private static final Map<String, Loader> lasting = new HashMap<>();
   /** The services each of those registered for the test before. */
   private static final Map<String, Set<ComponentName>> lastingServices = new HashMap<>();
+
+  /** Not a record: one is never equal to that of the test before, even when a lasting plugin registers the same objects again. */
+  private static final class Outside {
+    final Predicate<Intent> matcher;
+    final ActivityHandler handler;
+
+    Outside(Predicate<Intent> matcher, ActivityHandler handler) {
+      this.matcher = matcher;
+      this.handler = handler;
+    }
+  }
+
+  private static final List<Outside> activities = new CopyOnWriteArrayList<>();
+  /** The activity in startIntentSenderForResult on this thread, which Robolectric's start of the PendingIntent does not name. */
+  static final ThreadLocal<Activity> SENDING = new ThreadLocal<>();
+  /** What an activity was rebuilt as (process-death), for the answers it waits for. Main thread only. */
+  private static final Map<ActivityController<?>, ActivityController<?>> rebuilt = new WeakHashMap<>();
+
+  /** Starts with FLAG_ACTIVITY_FORWARD_RESULT that wait for Host to hand over the request they answer ({@link #forward}). */
+  private static final Queue<Consumer<ActivityResults>> forwarding = new ConcurrentLinkedQueue<>();
+
+  /** Whether an app of the shared desktop has the activity a package starts, also before Host has the desktop. Null without one. */
+  private static volatile BiPredicate<String, Intent> beside;
 
   private ServicePlugins() {}
 
@@ -139,8 +181,161 @@ final class ServicePlugins {
     }
   }
 
+  // Called by the shared desktop's plugin as it is installed.
+  static void beside(BiPredicate<String, Intent> apps) {
+    beside = apps;
+  }
+
+  /**
+   * Whether a plugin stands in for the activity that INTENT starts, which is then another app's. The plugin gets it after the call, and Host
+   * never does. A test run records the start all the same, for the test to read. Without FROM there is nobody to answer, though Robolectric sends a PendingIntent with request code 0.
+   */
+  static boolean startActivity(android.content.Context who, Activity from, String target, Intent intent, int requestCode) {
+    // Asking for permissions is an activity too, which --permissions and apksim's dialog answer (Permissions).
+    if (activities.isEmpty() || "android.content.pm.action.REQUEST_PERMISSIONS".equals(intent.getAction())) return false;
+    boolean forward = (intent.getFlags() & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0;
+    if (forward && requestCode >= 0) return false;  // which Android refuses
+    Application app = RuntimeEnvironment.getApplication();
+    ComponentName c = intent.getComponent();
+    String owner = c != null ? c.getPackageName() : null;
+    if (owner == null) {
+      ResolveInfo r = app.getPackageManager().resolveActivity(intent, 0);
+      if (r != null && r.activityInfo != null) owner = r.activityInfo.packageName;
+    }
+    String caller = who == null ? "" : who.getPackageName();
+    if (app.getPackageName().equals(owner) || beside != null && beside.test(caller, intent) || Host.appStarts(caller, intent)) return false;
+    for (Outside o : activities) {
+      Intent started = received(intent, o.handler.getClass().getClassLoader());
+      try {
+        if (!o.matcher.test(started)) continue;
+      } catch (Exception | Error e) {  // one that reads the data of a start without any, say
+        System.err.println("[apksim] service plugin activity matcher failed, taken as no match: " + e);
+        continue;
+      }
+      // The controller, as the activity may be recreated before the answer. A child of an ActivityGroup has none.
+      ActivityController<?> asking = from == null ? null : TestActivities.controller(from);
+      if (forward && asking != null && !TestActivities.testRun()) {
+        // FROM asks for nothing itself. The answer goes to the activity that started it for a result, which FROM now owes nothing.
+        forwarding.add(results -> {
+          ActivityController<?> owing = current(asking);  // which may have been relaunched since, its request moved along
+          ActivityResults.Request r = results.takePending(owing);
+          Integer token = r == null ? results.handOn(owing) : null;
+          if (r != null) offer(o, r.record(), r.requester(), r.target(), started, r.code());
+          else if (token != null) offer(o, null, null, started, (code, data) -> results.answerHandedOn(token, code, data));
+          else offer(o, asking, from, target, started, requestCode);
+        });
+      } else {
+        offer(o, asking, from, target, started, requestCode);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** Host has made the activities started this turn, and is about to answer for those that finished: whose request a forwarded start answers is known. */
+  static void forward(ActivityResults results) {
+    for (Consumer<ActivityResults> f; (f = forwarding.poll()) != null; ) f.accept(results);
+  }
+
+  private static void offer(Outside o, ActivityController<?> asking, Activity from, String target, Intent started, int requestCode) {
+    offer(o, asking, from, started, (code, data) -> {
+      Activity a = current(asking, from);
+      if (a == null || requestCode < 0 || a.isDestroyed()) return;
+      Runnable dispatch = () -> shadowOf(a).internalCallDispatchActivityResult(target, requestCode, code, data);
+      if (DesktopIpc.active) DesktopIpc.withPackage(a.getPackageName(), dispatch);
+      else dispatch.run();
+    });
+  }
+
+  private static void offer(Outside o, ActivityController<?> asking, Activity from, Intent started, ActivityHandler.Result result) {
+    // Android answers for an activity in a new task as cancelled when it starts, and never with what it says.
+    boolean newTask = (started.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0;
+    new Handler(Looper.getMainLooper()).post(() -> ActivityController.whenSettled(() -> {
+      if (newTask && activities.contains(o)) result.set(Activity.RESULT_CANCELED, null);
+      start(o, current(asking, from), started, newTask ? (code, data) -> {} : result);
+    }));
+  }
+
+  /** The activity of ASKING as it is now, FROM itself when that has no controller. */
+  private static Activity current(ActivityController<?> asking, Activity from) {
+    asking = current(asking);
+    return asking == null ? from : (Activity) asking.get();
+  }
+
+  private static ActivityController<?> current(ActivityController<?> asking) {
+    while (rebuilt.containsKey(asking)) asking = rebuilt.get(asking);
+    return asking;
+  }
+
+  /** INTENT as another app gets it, its extras made anew by LOADER: the app and a plugin may each have a copy of a library's Parcelable. */
+  private static Intent received(Intent intent, ClassLoader loader) {
+    Parcel parcel = Parcel.obtain();
+    try {
+      intent.writeToParcel(parcel, 0);
+      parcel.setDataPosition(0);
+      Intent copy = Intent.CREATOR.createFromParcel(parcel);
+      copy.setExtrasClassLoader(loader);
+      return copy;
+    } finally {
+      parcel.recycle();
+    }
+  }
+
+  /** process-death, or a relaunch on the shared desktop: the activity of WAS lives on as that of NOW. */
+  static void rebuilt(ActivityController<?> was, ActivityController<?> now) {
+    if (!activities.isEmpty()) rebuilt.put(was, now);
+  }
+
+  /**
+   * START in a test run, then OFFER unless one of the test's ActivityMonitors took it. A blocking one opens nothing, but Instrumentation returns
+   * null for it as for any other start when no result is wanted or given, so its hits tell. They count every thread's starts: hence the lock,
+   * under which Instrumentation counts them.
+   */
+  static Instrumentation.ActivityResult afterMonitors(Instrumentation instrumentation, Supplier<Instrumentation.ActivityResult> start, Runnable offer) {
+    Instrumentation.ActivityResult r;
+    boolean taken;
+    synchronized (ReflectionHelpers.<Object>getField(instrumentation, "mSync")) {
+      int before = blocked(instrumentation);
+      r = start.get();
+      taken = r != null || blocked(instrumentation) != before;
+    }
+    if (!taken) offer.run();
+    return r;
+  }
+
+  private static int blocked(Instrumentation instrumentation) {
+    List<Instrumentation.ActivityMonitor> monitors = ReflectionHelpers.getField(instrumentation, "mActivityMonitors");
+    int hits = 0;
+    if (monitors != null) for (Instrumentation.ActivityMonitor m : monitors) if (m.isBlocking()) hits += m.getHits();
+    return hits;
+  }
+
+  /** RESULT gets one answer, on the main thread, unless the plugins are closed by then. */
+  private static void start(Outside o, Activity from, Intent intent, ActivityHandler.Result result) {
+    if (!activities.contains(o)) return;
+    AtomicBoolean answered = new AtomicBoolean();
+    ActivityHandler.Result once = (code, data) -> {
+      if (!activities.contains(o)) return;
+      Intent sent = data == null ? null : received(data, (from != null ? from : RuntimeEnvironment.getApplication()).getClassLoader());
+      if (!answered.compareAndSet(false, true)) return;
+      // Not inside onCreate or another transition, whose sleep runs the main queue in a test run.
+      new Handler(Looper.getMainLooper()).post(() -> ActivityController.whenSettled(() -> {
+        if (activities.contains(o)) result.set(code, sent);
+      }));
+    };
+    try {
+      o.handler.onStart(from, intent, once);
+    } catch (Exception | Error e) {  // a class missing from the JAR, say: the start's failure, not a crash of the app
+      System.err.println("[apksim] service plugin activity failed: " + e);
+      once.set(Activity.RESULT_CANCELED, null);
+    }
+  }
+
   static synchronized void closeAll() {
     if (!active.isEmpty()) TileRenderers.clear();
+    activities.clear();
+    forwarding.clear();
+    rebuilt.clear();
     while (!active.isEmpty()) {
       try {
         active.removeLast().close();
@@ -171,7 +366,7 @@ final class ServicePlugins {
 
     void checkInstall() {
       if (Thread.currentThread() != owner || !installing) {
-        throw new IllegalStateException("register services only during onInstall");
+        throw new IllegalStateException("register only during onInstall");
       }
     }
 
@@ -220,6 +415,11 @@ final class ServicePlugins {
     @Override public void addTileRenderer(TileRenderer renderer) {
       checkInstall();
       TileRenderers.add(renderer);
+    }
+
+    @Override public void addActivity(Predicate<Intent> matcher, ActivityHandler handler) {
+      checkInstall();
+      activities.add(new Outside(Objects.requireNonNull(matcher), Objects.requireNonNull(handler)));
     }
   }
 }

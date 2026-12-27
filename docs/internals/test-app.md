@@ -138,6 +138,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   The child waits 1 s (except for the finish in onCreate) and launches are spaced 750 ms after resume.
   The original four cases logged the same 14 events here and on an Android 13 phone. The additional
   focus checks and nested return have run on the Mac only.
+  Its `Outside` activity starts another app's activity in every way there is, for `scripts/service-plugin-check.sh`, whose plugin answers
+  (`Ticket` is compiled into both). `result-fixture-test.apk` does the same in a test run.
   With 150 ms and 100 ms respectively, the phone still had the caller paused for both opaque returns
   and destroyed several children together. The fixture checks settled transitions, not animation timing.
 

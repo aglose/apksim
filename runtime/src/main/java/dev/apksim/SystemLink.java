@@ -66,6 +66,13 @@ final class SystemLink {
 
   private SystemLink() {}
 
+  /** The peers now, for a loop on any thread: an app starts activities from its own while one is added. */
+  private static List<Peer> peers() {
+    synchronized (PEERS) {
+      return List.copyOf(PEERS.values());
+    }
+  }
+
   /** `system peer APK`: another app the system runs. Answers "ok PACKAGE visible|hidden". */
   static String addPeer(Application app, String apk) throws Exception {
     Peer p = parse(Path.of(apk));
@@ -87,7 +94,7 @@ final class SystemLink {
     if (PEERS.isEmpty()) return null;
     Intent probe = new Intent(intent);
     probe.addCategory(Intent.CATEGORY_DEFAULT);  // startActivity resolves with MATCH_DEFAULT_ONLY
-    for (Peer p : PEERS.values()) {
+    for (Peer p : peers()) {
       if (intent.getPackage() != null && !intent.getPackage().equals(p.pkg())) continue;
       for (PeerActivity a : p.activities()) {
         for (IntentFilter f : a.filters()) {
@@ -116,7 +123,7 @@ final class SystemLink {
     if (PEERS.isEmpty()) return null;
     ComponentName c = intent.getComponent();
     if (c == null && intent.getPackage() == null) {
-      for (Peer p : PEERS.values()) {
+      for (Peer p : peers()) {
         for (PeerActivity s : p.services()) {
           for (IntentFilter f : s.filters()) {
             if (f.match(null, intent, false, "apksim") >= 0) throw new IllegalArgumentException("Service Intent must be explicit: " + intent);
@@ -125,7 +132,7 @@ final class SystemLink {
       }
       return null;
     }
-    for (Peer p : PEERS.values()) {
+    for (Peer p : peers()) {
       if (!VISIBLE.contains(p.pkg())) continue;
       if (c != null && !c.getPackageName().equals(p.pkg())) continue;
       if (c == null && intent.getPackage() != null && !intent.getPackage().equals(p.pkg())) continue;

@@ -2,7 +2,10 @@ package dev.apksim.resultfixture;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Fragment;
+import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.IntentSender;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -163,6 +166,116 @@ public class Client extends Activity {
       super.onActivityResult(request, result, data);
       setResult(RESULT_OK);
       finish();
+    }
+  }
+
+  /** Starts activities that are not the app's, in each way there is, and notes the results (scripts/service-plugin-check.sh). */
+  @SuppressWarnings("deprecation")
+  public static class Outside extends Activity {
+    /** What came back, for the test run. */
+    public static final java.util.List<String> RESULTS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final String SCREEN = "check.SCREEN";
+
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      Asking fragment = new Asking();
+      getFragmentManager().beginTransaction().add(fragment, "asking").commit();
+      getFragmentManager().executePendingTransactions();
+      startActivityForResult(new Intent(SCREEN), 3);
+      startActivityForResult(new Intent(SCREEN).putExtra("later", 0), 4);
+      startActivityForResult(new Intent(SCREEN).putExtra("throw", true), 5);
+      fragment.startActivityForResult(new Intent(SCREEN), 6);
+      try {
+        startIntentSenderForResult(sender(7), 7, null, 0, 0, 0);
+        startIntentSenderForResult(sender(8), 8, new Intent().putExtra("row", 8), 0, 0, 0);
+        startActivity(new Intent(SCREEN));
+        startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));  // which nobody else here has
+        PendingIntent.getActivity(this, 9, new Intent(SCREEN).setPackage("check.screens"), PendingIntent.FLAG_IMMUTABLE).send();
+      } catch (IntentSender.SendIntentException | PendingIntent.CanceledException e) {
+        throw new IllegalStateException(e);
+      }
+      startActivityForResult(new Intent(SCREEN).putExtra("never", true), 10);
+      startActivityForResult(new Intent(SCREEN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), 19);  // cancelled, as a new task answers nobody
+      startActivityForResult(new Intent(SCREEN).putExtra("ticket", new Ticket("there")), 14);
+      requestPermissions(new String[] {android.Manifest.permission.CAMERA}, 13);  // an activity start too, but not another app's
+      // The app's own, though a plugin's matcher would take it.
+      startActivityForResult(new Intent(SCREEN).setClass(this, Page.class).putExtra("page", 4), 11);
+    }
+
+    private IntentSender sender(int code) {
+      return PendingIntent.getActivity(this, code, new Intent(SCREEN).setPackage("check.screens"), PendingIntent.FLAG_MUTABLE).getIntentSender();
+    }
+
+    static void add(String who, int request, int result, Intent data) {
+      String text = who + " " + request + " " + result + " " + (data == null ? null : data.getAction());
+      if (data != null && data.hasExtra("ticket")) text += " " + data.getParcelableExtra("ticket", Ticket.class).text;
+      RESULTS.add(text);
+      note("outside " + text);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      add("activity", request, result, data);
+      if (request == 11) startActivityForResult(new Intent(this, Forward.class), 16);  // a test run has no 11
+      if (request == 16) startActivityForResult(new Intent(this, Forward.class).putExtra("after", true), 18);
+      if (request == 18) startActivityForResult(new Intent(this, Forward.class).putExtra("task", true), 21);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+      add("permission", request, results.length == 0 ? -9 : results[0], null);
+    }
+
+    public static class Asking extends Fragment {
+      @Override public void onActivityResult(int request, int result, Intent data) {
+        add("fragment", request, result, data);
+      }
+    }
+  }
+
+  /** Hands on to another app's activity what it was started for: the answer is for who asked, though this one is gone by then. */
+  public static class Forward extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      if (getIntent().hasExtra("after")) startActivityForResult(new Intent(this, Page.class).putExtra("page", 4), 17);
+      else handOn();
+    }
+
+    private void handOn() {
+      startActivity(new Intent(Outside.SCREEN).putExtra("later", 500).addFlags(Intent.FLAG_ACTIVITY_FORWARD_RESULT
+          | (getIntent().hasExtra("task") ? Intent.FLAG_ACTIVITY_NEW_TASK : 0)));
+      finish();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      if (request == 17) handOn();
+      else Outside.add("forward", request, result, data);  // never
+    }
+  }
+
+  /** Is made anew before the answer comes: by itself with the extra "recreate", else by whoever starts it. With "sleep" its onCreate waits instead. */
+  public static class Waiting extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      if (saved != null) return;
+      if (getIntent().hasExtra("sleep")) {
+        startActivityForResult(new Intent(Outside.SCREEN), 15);
+        try {
+          Thread.sleep(200);  // in a test run the main queue goes on meanwhile
+        } catch (InterruptedException e) {
+          throw new IllegalStateException(e);
+        }
+        Outside.RESULTS.add("created");
+        return;
+      }
+      boolean recreate = getIntent().hasExtra("recreate");
+      if (recreate) recreate();  // before the plugin hears of the start
+      startActivityForResult(new Intent(Outside.SCREEN).putExtra("later", recreate ? 500 : 3000), 12);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      Outside.add("activity", request, result, data);
     }
   }
 

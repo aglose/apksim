@@ -19,6 +19,7 @@ import dev.apksim.art.ServicePlugins.Binding;
 import dev.apksim.art.ServicePlugins.Name;
 import dev.apksim.art.ServicePlugins.Request;
 import dev.apksim.art.ServicePlugins.Service;
+import dev.apksim.plugin.ActivityHandler;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.BoundServiceHandler;
 import dev.apksim.plugin.PluginContext;
@@ -265,6 +266,10 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
 
     @Override public void addTileRenderer(TileRenderer renderer) {
       throw new UnsupportedOperationException("the standalone interpreter shows no tiles, so no plugin can draw them");
+    }
+
+    @Override public void addActivity(Predicate<Intent> matcher, ActivityHandler handler) {
+      throw new UnsupportedOperationException("addActivity needs the default engine");
     }
   }
 
