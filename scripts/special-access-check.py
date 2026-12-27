@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the special access round trips in a fresh access-fixture.apk instance with --permissions screen.
 
-Usage: scripts/special-access-check.py PORT
+Usage: scripts/special-access-check.py PORT [--restored]   (second launch in the same slot)
 """
 import socket
 import sys
@@ -44,6 +44,11 @@ def leave():
     action("back")
 
 
+if sys.argv[2:] == ["--restored"]:
+    state("true", "true", 0, 1)
+    print("Both choices survived relaunch.")
+    sys.exit(0)
+
 state("false", "false", 0, 1)
 action("Overlay")
 command("stack", "Guide=stopped")
@@ -75,6 +80,9 @@ state("false", "false", 4, 6, 2)
 command("windows", "822x1782 focused .Guide{resumed}")
 action("Camera")
 command("permission", "waiting: CAMERA")
+command("tap 80 240", "ok")
+command("settle 10000 80 100", "settled")
+command("permission", "waiting: CAMERA")
 action("back")
 command("nodes", "Camera result 7 = -1")
 action("Camera")
@@ -84,4 +92,31 @@ command("permission", "waiting: CAMERA")
 action("Allow")
 command("nodes", "Camera result 7 = 0")
 command("permission", "waiting: none; granted: CAMERA")
+command("permission reset", "ok")
+action("Ask and finish")
+command("permission", "waiting: CAMERA")
+command("permission deny", "ok")
+action("Guide on leave")
+command("home", "ok")
+command("resume", "ok")
+command("settle 10000 80 100", "settled")
+command("nodes", "pip=false transitions=0")
+action("Overlay")
+command("stack", "Guide=stopped")
+action("back")
+action("With guide")
+for change in ("recreate", "process-death"):
+    command(change, "ok")
+    command("settle 10000 80 100", "settled")
+    command("stack", "Guide=paused")
+    command("windows", "411x231 .Guide{paused}")
+action("Guide demo")
+action("Allow display over other apps")
+leave()
+command("nodes", "pip=false transitions=2")
+command("windows", "822x1782 focused .Guide{resumed}")
+services()
+action("Allow")
+leave()
+command("nodes", "overlay=true active=true secure=true flag=1")
 print("Special access, PiP guide and on-screen permission checks passed.")

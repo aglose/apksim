@@ -156,7 +156,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   resumes the caller. Both starts work without a result too. The general Settings fallback is unchanged.
   A caller that enters PiP (also from userLeaving) stays paused. `ShadowSimActivity.guide` saves its window attributes,
   sizes it to the requested aspect, takes focus and input away and calls onPictureInPictureModeChanged. arrange puts
-  it above Settings and restores it before resume. No auto-entry, dragging, media controls or separate task. A
+  it above Settings and restores it before resume. A request that did not accompany a Settings start expires at
+  the end of that turn, including one from Home. DeviceControls passes the guide parameters to the new caller
+  on recreation and process-death, which saves its own window size before pinning. No auto-entry, dragging,
+  media controls or separate task. A
   handheld APK declaring both special access and PiP gets the feature unless --feature turns it off.
   The stack is kept as a device's activity manager keeps it (`Host.arrange`, where every
   path that changes it ends: start, finish (of the top or of one below it), `home`/`resume`, configuration changes,

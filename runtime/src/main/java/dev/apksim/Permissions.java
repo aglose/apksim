@@ -147,7 +147,8 @@ final class Permissions {
     DocumentChooser.close(screen);
     screen = null;
     if (owner.isDestroyed() || owner.isFinishing()) {
-      pending = null;
+      // The request belongs to the package even after its callback target goes away.
+      // A control command can still decide it. Leave the queue free to present later requests after that.
       question = null;
       return;
     }
@@ -161,7 +162,7 @@ final class Permissions {
         .setOnCancelListener(dialog -> { if (dialog == screen) answer(false); })
         .create();
     screen.setOwnerActivity(owner);
-    screen.show();
+    DocumentChooser.open(screen);
   }
 
   private void dismiss() {

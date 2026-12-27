@@ -144,6 +144,19 @@ public class Host {
 
   /** The running Host, for UiAutomation's synchronous injection (see {@link #inputQueued}). */
   private static volatile Host current;
+  private Activity pendingGuide;
+
+  static boolean requestGuide(Activity activity) {
+    Host h = current;
+    if (h == null || h.stack.isEmpty() || h.stack.peek().get() != activity) return false;
+    h.pendingGuide = activity;
+    return true;
+  }
+
+  static boolean requestedGuide(Activity activity) {
+    Host h = current;
+    return h != null && h.pendingGuide == activity;
+  }
 
   /**
    * Activity.recreate() of one activity in a running instance (TestActivities.runRecreate): as the `recreate`
@@ -514,6 +527,7 @@ public class Host {
         NativeVsync.clock(last, SystemClock.uptimeMillis());
         looperNanos += System.nanoTime() - looperStart - (hw.recordNanos - recordedBefore);  // recordIfRunning's part
         updateActivityStack();
+        pendingGuide = null;  // an unmatched PiP request (e.g. on Home) cannot pin a later Settings visit
         // Something started the app (perhaps an activity that is gone already): from here on it is as any launch.
         if (background && !AppInfo.noActivity() && (!stack.isEmpty() || lastFinished != null)) {
           background = false;
@@ -2093,14 +2107,9 @@ public class Host {
       if (a.isFinishing() || a.isDestroyed()) continue;  // finish() ends those
       boolean guide = shadowOf(a) instanceof TestActivities.ShadowSimActivity sim
           && sim.guide(order.size() == 1 && order.get(0) instanceof SpecialAccessActivity);
-      if (guide && !backgrounded) {
-        order.add(a);
-        moveTo(c, 1);
-        setWindowVisible(a, true);
-        continue;
-      }
-      order.add(0, a);
-      int target = !shown ? 0 : first ? 2 : 1;
+      order.add(guide ? order.size() : 0, a);
+      boolean visible = shown || (guide && !backgrounded);
+      int target = !visible ? 0 : first ? 2 : 1;
       first = false;
       int now = state(a);
       if (onlyUp && target <= now) {
@@ -2108,11 +2117,11 @@ public class Host {
         continue;
       }
       moveTo(c, target);
-      if (shown) {
+      if (visible) {
         View decor = a.getWindow().peekDecorView();
         if (decor == null || decor.getViewRootImpl() == null) c.visible();
         setWindowVisible(a, true);
-        shown = seeThrough(a);
+        if (shown) shown = seeThrough(a);
       } else {
         setWindowVisible(a, false);
       }

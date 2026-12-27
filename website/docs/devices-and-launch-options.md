@@ -288,7 +288,9 @@ Open them from the app, with any runtime permission policy.
 
 Back goes to the list, then back to the app. Choices stay in the data slot until changed or cleared with `--fresh`.
 An activity that declares picture-in-picture support and calls `enterPictureInPictureMode` can keep a live guide
-over these pages. It stays in the bottom right and returns to full size on leaving Settings.
+over these pages. Call it when opening Settings or in `onUserLeaveHint`. The guide stays in the bottom right and returns
+to full size on leaving Settings. With `--processes declared`, secondary processes read these settings at
+startup. An already running secondary process keeps its earlier values.
 
 These pages simulate permission checks in a running instance. They don’t start an accessibility service, enforce
 overlay window access, draw across APKs, or provide general Android Settings or picture-in-picture controls.

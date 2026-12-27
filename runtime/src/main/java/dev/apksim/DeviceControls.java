@@ -1754,6 +1754,7 @@ final class DeviceControls {
         android.os.Bundle b = states.get(i);
         ActivityController<? extends Activity> c = org.robolectric.Robolectric.buildActivity(was.getClass(), was.getIntent());
         permissions.rebuilt(old.get(i), c);
+        TestActivities.ShadowSimActivity.replaced(was, c.get());
         c.create(b).start().restoreInstanceState(b).postCreate(b);
         if (i == old.size() - 1 && hiddenBy == null) {
           c.resume().visible();
@@ -1833,6 +1834,7 @@ final class DeviceControls {
     Activity a = c.get();
     c.configurationChange(new Configuration(a.getResources().getConfiguration()),
         a.getResources().getDisplayMetrics(), 0x80000000);
+    TestActivities.ShadowSimActivity.replaced(a, c.get());
     Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);
     return true;
   }
@@ -1845,7 +1847,9 @@ final class DeviceControls {
     int[] n = {0};
     Crashes.app(() -> {
       for (ActivityController<? extends Activity> c : stack) {
+        Activity old = c.get();
         c.configurationChange(config, app.getResources().getDisplayMetrics(), changed);
+        TestActivities.ShadowSimActivity.replaced(old, c.get());
         n[0]++;
       }
       Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);

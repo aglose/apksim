@@ -26,6 +26,15 @@ public class Guide extends Activity {
   }
   public static class Invalid extends Reader {}
 
+  public static class ShortRequest extends Activity {
+    @Override protected void onCreate(Bundle state) {
+      super.onCreate(state);
+      requestPermissions(new String[] {android.Manifest.permission.CAMERA}, 10);
+      finish();
+    }
+  }
+
+  private boolean enterOnLeave;
   private int returns, resumes, transitions;
   private TextView state;
   private LinearLayout buttons;
@@ -53,6 +62,14 @@ public class Guide extends Activity {
     camera.setText("Camera");
     camera.setOnClickListener(v -> requestPermissions(new String[] {android.Manifest.permission.CAMERA}, 7));
     buttons.addView(camera);
+    Button home = new Button(this);
+    home.setText("Guide on leave");
+    home.setOnClickListener(v -> enterOnLeave = true);
+    buttons.addView(home);
+    Button finish = new Button(this);
+    finish.setText("Ask and finish");
+    finish.setOnClickListener(v -> startActivity(new Intent(this, ShortRequest.class)));
+    buttons.addView(finish);
     setContentView(buttons);
   }
 
@@ -67,6 +84,13 @@ public class Guide extends Activity {
     });
     if (intent.resolveActivity(getPackageManager()) != null && (!pip || getPackageManager().hasSystemFeature(
         android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE))) buttons.addView(b);
+  }
+
+  @Override protected void onUserLeaveHint() {
+    if (enterOnLeave) {
+      enterOnLeave = false;
+      enterPictureInPictureMode();
+    }
   }
 
   @Override public void onRequestPermissionsResult(int request, String[] names, int[] grants) {

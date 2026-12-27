@@ -927,8 +927,16 @@ session_gaps
 # The fixtures that are not the test app: each its own session (the keyboard and the locale checks need their own APK).
 app_session_fixtures() {
   cp "$ROOT/testapks/access-fixture/access-fixture.apk" "$OUT/access-fixture.apk"
-  SESSION_APK=access-fixture.apk SESSION_JVM=-Dapksim.permissions=screen start_session special-access 7464
+  local access_data
+  access_data="$(mktemp -d "$OUT/access-data.XXXXXX")"
+  SESSION_APK=access-fixture.apk SESSION_JVM=-Dapksim.permissions=screen start_session special-access 7464 \
+    -v "$access_data:/opt/apksim/work/cache/data"
   python3 "$ROOT/scripts/special-access-check.py" "$PORT"
+  drive quit >/dev/null
+  docker wait "$NAME" >/dev/null
+  docker rm "$NAME" >/dev/null
+  SESSION_APK=access-fixture.apk start_session restored 7464 -v "$access_data:/opt/apksim/work/cache/data"
+  python3 "$ROOT/scripts/special-access-check.py" "$PORT" --restored
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   # The soft keyboard (testapks/keyboard-fixture): an explicit `keyboard show` raises it, and the app's own hide takes it
   # down for good (SoftKeyboard.tick; the show is held only until the keyboard is up).

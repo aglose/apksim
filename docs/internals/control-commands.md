@@ -163,7 +163,8 @@ the permission is granted or denied, as on a device. `scripts/permission-request
 `apksim://permissions`; a request in a test run: instrumentation-tests.md.
 With `--permissions screen`, an AlertDialog in the asking activity takes the place of the Mac sheet or the headless
 wait. The same control commands still answer it. Back queues cancel after the window has gone, so `Permissions.tick`
-keeps the dialog until its callback or a change of owner. An old dialog cannot answer the next request.
+keeps the dialog until its callback or a change of owner. An old dialog cannot answer the next request. Taps outside leave it open. If the requester finishes,
+the window goes away and `permission allow|deny` can still decide the package's request.
 Background work (`BackgroundWork`): started services run (and stop on stopSelf), JobScheduler jobs run once their
 delay passes (charging/idle ones wait for `jobs run ID`; WorkManager rides on this), alarms fire on the simulated clock
 (Robolectric's auto-schedule) and reach manifest receivers. Those set for a time of day (RTC, RTC_WAKEUP,

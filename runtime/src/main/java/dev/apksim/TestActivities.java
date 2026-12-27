@@ -680,48 +680,60 @@ public final class TestActivities {
    */
   @Implements(Activity.class)
   public static class ShadowSimActivity extends org.robolectric.shadows.ShadowActivity {
-    // Robolectric records entry but has no window manager to restore the activity on return from Settings.
+    // A request before startActivity or in onUserLeaveHint is for the Settings start on this loop turn.
+    // Only a pinned window remains in PiP after Host has drained the starts.
     private android.app.PictureInPictureParams picture;
-    private boolean restored;
     private android.view.WindowManager.LayoutParams fullSize;
+    private boolean repin;
 
     @Implementation
     @Override protected void enterPictureInPictureMode() {
-      restored = false;
-      super.enterPictureInPictureMode();
+      if (testRun()) super.enterPictureInPictureMode();
+      else enterPictureInPictureMode(null);
     }
 
     @Implementation
     @Override protected boolean enterPictureInPictureMode(android.app.PictureInPictureParams params) {
-      restored = false;
+      if (testRun()) return super.enterPictureInPictureMode(params);
+      if (!realActivity.getActivityInfo().supportsPictureInPicture()
+          || !realActivity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+        return false;
+      }
       picture = params;
-      return super.enterPictureInPictureMode(params);
+      return Host.requestGuide(realActivity);
     }
 
     @Implementation
     @Override protected boolean isInPictureInPictureMode() {
-      return !restored && super.isInPictureInPictureMode();
+      return testRun() ? super.isInPictureInPictureMode() : fullSize != null || repin || Host.requestedGuide(realActivity);
+    }
+
+    /** Carry the request to the new activity, which has its own full-size window attributes. */
+    static void replaced(Activity old, Activity replacement) {
+      if (old == replacement || !(Shadow.extract(old) instanceof ShadowSimActivity was) || was.fullSize == null) return;
+      ShadowSimActivity now = Shadow.extract(replacement);
+      now.picture = was.picture;
+      now.repin = true;
     }
 
     /** A guide is the caller's live window, paused and drawn above Settings without taking its focus or input. */
     boolean guide(boolean overSettings) {
-      if (overSettings && isInPictureInPictureMode() && realActivity.getActivityInfo().supportsPictureInPicture()
-          && realActivity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-        if (fullSize == null) {
+      boolean pin = overSettings && isInPictureInPictureMode();
+      repin = false;
+      if (pin) {
+        boolean entering = fullSize == null;
+        if (entering) {
           fullSize = new android.view.WindowManager.LayoutParams();
           fullSize.copyFrom(realActivity.getWindow().getAttributes());
-          SpecialAccessActivity.pin(realActivity, picture);
-          realActivity.onPictureInPictureModeChanged(true, realActivity.getResources().getConfiguration());
         }
-        return true;
-      }
-      if (fullSize != null) {
+        SpecialAccessActivity.pin(realActivity, picture);
+        if (entering) realActivity.onPictureInPictureModeChanged(true, realActivity.getResources().getConfiguration());
+      } else if (fullSize != null) {
         realActivity.getWindow().setAttributes(fullSize);
         fullSize = null;
-        restored = true;
         realActivity.onPictureInPictureModeChanged(false, realActivity.getResources().getConfiguration());
       }
-      return false;
+      return pin;
     }
 
     @Implementation

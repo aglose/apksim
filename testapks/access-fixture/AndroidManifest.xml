@@ -3,6 +3,7 @@
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.CAMERA"/>
   <application android:label="Guide demo" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <activity android:name=".Guide$ShortRequest"/>
     <activity android:name=".Guide" android:exported="true" android:supportsPictureInPicture="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
