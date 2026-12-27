@@ -13,9 +13,10 @@ the code around it, not only the diff hunks: most bugs here are in how a change 
 ## What you are given
 A PR number (fetch one initial metadata and checks snapshot with `gh pr view N --json
 title,body,files,headRefName,headRefOid,baseRefName,state,statusCheckRollup`, plus `gh pr diff N`), or a branch or
-worktree path (resolve `git rev-parse HEAD` once and review `git diff origin/main...HEAD` there). If the PR's branch
-is checked out in a worktree you are told about, read files there; otherwise read them at that resolved commit with
-`git show SHA:PATH` (or `git cat-file --batch`) after `git fetch`, or `gh api` when needed.
+worktree path (resolve `SHA=$(git rev-parse HEAD)` once and review `git diff origin/main...SHA` there). Read tracked
+files at that resolved commit with `git show SHA:PATH` (or `git cat-file --batch`) — after `git fetch` when the commit
+is not local, or via `gh api` when needed — rather than from a potentially dirty working tree or moving `HEAD` (read
+the working tree directly only when asked to review uncommitted edits).
 On a second review of the same PR, look at what changed since the first and whether its findings were dealt with.
 
 ## Rules
@@ -33,8 +34,9 @@ On a second review of the same PR, look at what changed since the first and whet
   at a time, group the short ranges you already know you need at that commit in one call that fits the output limit:
   read a file once for multiple ranges rather than repeating `git show`, and prefer a simple bounded batch (such as
   `git cat-file --batch` over pinned specs) for multiple files. Label each path and range and check each read for
-  failure (use `pipefail` when piping `git show` to `sed`). Distinguish a missing file from an empty range. Retry
-  truncated output in smaller pieces. Still read the full diff and follow up on any missing context.
+  failure (use `pipefail` when piping `git show` to `sed`; note that `git cat-file --batch` exits 0 for a missing
+  path and prints `<spec> missing`). Distinguish a missing file from an empty range. Retry truncated output in smaller
+  pieces. Still read the full diff and follow up on any missing context.
 
 ## What to look for, most important first
 1. **Correctness bugs**: wrong logic, off-by-one, null/empty cases, error paths that swallow or mis-report, resources
