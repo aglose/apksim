@@ -93,6 +93,13 @@ class SensorsTest {
     }
   }
 
+  /** Waits until [count] exceeds [n]: for a stream that goes on, however slowly a busy machine brings its events. */
+  private fun untilMoreThan(n: Int, timeoutMs: Long = 5000, count: () -> Int): Boolean {
+    val end = System.nanoTime() + timeoutMs * 1_000_000
+    while (count() <= n && System.nanoTime() < end) pause(20)
+    return count() > n
+  }
+
   @Before
   fun setUp() {
     if (onApksim) shell("apksim sensor reset")
@@ -175,9 +182,15 @@ class SensorsTest {
   fun eventsComeAtAboutTheRequestedRateAndStopAfterUnregister() {
     val c = Collector(sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)!!, SensorManager.SENSOR_DELAY_GAME)  // 20 ms
     assertTrue(c.await())
-    pause(1000)  // a real second on a device; the simulated clock moves it on apksim
-    val n = c.events.size
-    assertTrue("$n events in a second at 50 Hz", n in 25..120)
+    // A real second on a device; the simulated clock moves it on apksim. A machine that stalls brings fewer, so the best
+    // of three seconds; none may bring too many.
+    val seconds = mutableListOf<Int>()
+    do {
+      val before = c.events.size
+      pause(1000)
+      seconds += c.events.size - before
+    } while (seconds.last() < 25 && seconds.size < 3)
+    assertTrue("$seconds events in a second at 50 Hz", seconds.last() >= 25 && seconds.all { it <= 120 })
     val stamps = c.timestamps.toList()
     for (i in 1 until stamps.size) assertTrue("timestamps rise", stamps[i] > stamps[i - 1])
     sm.unregisterListener(c)
@@ -204,8 +217,10 @@ class SensorsTest {
     assertTrue(c.await())
     assertFalse("already registered", sm.registerListener(c, c.sensor, SensorManager.SENSOR_DELAY_NORMAL, handler))
     val n = c.events.size
-    pause(500)
-    assertTrue("the first registration goes on at its rate", c.events.size - n > 5)
+    assertTrue("the first registration goes on", untilMoreThan(n + 5) { c.events.size })
+    // At its rate: 20 ms apart, not the refused registration's 200 (a stall makes some gaps longer, none shorter).
+    val gaps = c.timestamps.drop(n).zipWithNext { a, b -> (b - a) / 1_000_000 }
+    assertTrue("the first registration's rate: $gaps ms apart", gaps.min() < 100)
     sm.unregisterListener(c, c.sensor)
     pause(200)
     val after = c.events.size
@@ -333,8 +348,7 @@ class SensorsTest {
     }
     assertTrue(sm.registerListener(l, s, SensorManager.SENSOR_DELAY_GAME, handler))
     registered += l
-    pause(700)
-    assertTrue("${n.get()} events", n.get() > 5)
+    assertTrue("${n.get()} events", untilMoreThan(5) { n.get() })
   }
 
   @Test

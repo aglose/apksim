@@ -505,8 +505,10 @@ public final class Sensors {
    * Whether periodic delivery is held to real time as well. A default test run has Robolectric's unpaused Choreographer,
    * which moves the simulated clock 15 ms per frame: a main-looper listener that updates a view per event made each
    * frame bring the next event due inside the same ShadowLooper.idle(), which never returned (the first Espresso check or
-   * waitForIdle hung). So there a continuous sensor delivers at most one event per period of real time; the message still
-   * repeats on simulated time (so idle() ends once nothing is due), it just does not call the listener early.
+   * waitForIdle hung). So there a continuous sensor delivers at most about one event per period of real time; the message still
+   * repeats on simulated time (so idle() ends once nothing is due), it just does not call the listener early. A quarter of
+   * a period early is let through: the clocks and threads jitter, and held to the whole period, an event a fraction of a
+   * millisecond early was dropped, and the next came a period later (16 of 50 in a second on an idle Mac).
    */
   private static boolean realTimeGate() {
     return TestActivities.testRun() && !RealTimeClock.requested();
@@ -573,7 +575,7 @@ public final class Sensors {
         if (nextNs < now) nextNs = now;  // late (a busy looper, a clock that jumped): drop events, as a device does
         long delayMs = Math.max(1, (nextNs - now) / 1_000_000L);
         handler.postDelayed(this, this, delayMs);
-        skip = lastReal != 0 && realTimeGate() && System.nanoTime() - lastReal < periodNs;
+        skip = lastReal != 0 && realTimeGate() && System.nanoTime() - lastReal < periodNs - periodNs / 4;
       }
       if (!skip) deliver(this, now);
     }
