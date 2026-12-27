@@ -4,9 +4,10 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import com.google.wear.services.ambient.AmbientManager;
 import com.google.wear.services.complications.ComplicationsManager;
+import com.google.wear.services.tiles.TilesManager;
 import org.robolectric.RuntimeEnvironment;
 
-/** The parts of the optional wear-sdk library for an activity's ambient mode and for updating complications. */
+/** The parts of the optional wear-sdk library for ambient mode, complication updates and installed tiles and widgets. */
 public final class Sdk {
   private Sdk() {}
 
@@ -41,6 +42,7 @@ public final class Sdk {
     if (!context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WATCH)) return null;
     if (type == AmbientManager.class) return type.cast(AmbientManager.INSTANCE);
     if (type == ComplicationsManager.class) return type.cast(ComplicationsManager.INSTANCE);
+    if (type == TilesManager.class) return type.cast(TilesManager.INSTANCE);
     return null;
   }
 

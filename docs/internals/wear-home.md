@@ -20,7 +20,8 @@ Behind an app on a watch are screens of the system: the watch face, and the list
 - `lock` still shows the still picture, over the face too, and `unlock` leads back. `device phone` brings the app back, as a phone has no such screens.
 
 ## Tiles
-A swipe to the left on the face, or `launcher tiles`, leads to the app's tiles (`WearTiles.carousel`): all of them, in the order of `tile list`. A
+A swipe to the left on the face, or `launcher tiles`, leads to the app's tiles and Wear widgets (`WearTiles.carousel`): all of them, in the order of `tile list`,
+which has the widgets last. A
 swipe goes to the next or the one before, and before the first is the face. `tile show` puts one there too and needs no activity for it, so
 the app is stopped behind its tile as on a watch, and `ProcessLifecycleOwner` says so. `tile remove` takes one out until `tile show` names it.
 
@@ -50,7 +51,8 @@ the recorded `home`.
 ## Checked
 - `scripts/wear-home-check.sh APK OUT [IMAGE]` (`ci-smoke.sh`'s part `wear`), with the fixture's `LifeActivity`, which shows the
   callbacks it got, and `OtherActivity`, of another affinity. Also a swipe to the tiles without the tile host.
-- `WEAR_TILES=1 scripts/wear-home-check.sh`: swipes, also over a tile that is all one button, an activity a tile starts, `tile show` and `tile remove`.
+- `WEAR_TILES=1 scripts/wear-home-check.sh`: swipes, also over a tile that is all one button, an activity a tile starts, `tile show` and `tile remove`;
+  a widget after the tiles, a swipe over its button, and its container after an activity it opened.
 - Home Assistant's released Wear APK, signed out: the first three of its five tiles, by swipes, on an earlier version of this; the list shows its two launcher activities, and a tap returns to where it was.
 - `apksim replay` of a recording with `--launcher`: the frames of the face and of the list are the same.
 - No watch was compared. The crown's button follows Pixel Watch guides; other makers let the user assign it.
@@ -59,6 +61,7 @@ the recorded `home`.
 - Ambient on the face: `ambient on` reaches the app's activities only.
 - Notifications, ongoing activities, the app's own watch face.
 - A tile's state (what its buttons counted) is lost when it is swiped away or an activity it started is in front. A watch keeps it.
+- A widget reached by a swipe is in the container it prefers. One that `tile show` put in another is in that one again when Back leads to it.
 - `lock` over one of these screens leads back to the app after `unlock`, not to that screen. `tile show` behind the lock screen is an activity,
   as without `--launcher`.
 - Tiles do not follow the finger, and nothing says which of them is shown.

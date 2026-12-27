@@ -276,6 +276,11 @@ See the fixture README for commands.
 `WeatherActivity` shows a watch's weather (wear-weather.md).
 `CounterTile`, `ClockTile`, `BrokenTile` and `DeepTile` are its tiles (wear-tiles.md).
 `EagerTile` is one more, which asks for an update of itself in every request. All of it is one button.
+`CounterWidget` is its Wear widget, whose texts say what container it was asked for and what events it got.
+In the small container and in a tile's place its document is one Glance does not write: its clicks' numbers are inside the first click.
+`LateWidget` is another, without metadata, which answers only after the request was given up, with how often it was added.
+`RefusedWidget` answers with a document that has an operation that the tile host's player refuses.
+
 `testapks/wearapp/watchface` is a second app of the same build, for what a watch face and its complications need: androidx.wear.watchface and
 com.google.android.support:wearable, which `ButtonsActivity` uses, have classes of the same names. `CountComplication`, `ClockComplication` and
 `BrokenComplication` are its complications (wear-complications.md); `OldComplication`, of the older library, is in the first app.

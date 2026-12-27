@@ -30,5 +30,9 @@ dependencies {
   implementation("androidx.wear.protolayout:protolayout-expression-pipeline:1.4.2")
   implementation("androidx.wear.protolayout:protolayout-proto:1.4.2")
   implementation("androidx.wear.protolayout:protolayout-renderer:1.4.2")
+  implementation("androidx.glance.wear:wear-core:1.0.0-alpha25")
+  implementation("androidx.compose.remote:remote-core:1.0.0-alpha26")
+  implementation("androidx.compose.remote:remote-player-core:1.0.0-alpha26")
+  implementation("androidx.compose.remote:remote-player-view:1.0.0-alpha26")
   implementation("com.google.guava:guava:33.2.1-android")
 }

@@ -45,6 +45,8 @@ final class WearHome {
   /** The tile on the screen, and the one {@link #TILES} leads to: the last one shown, or null for the first. */
   private WearTiles.Shown tile;
   private ComponentName lastTile;
+  /** Of {@link #lastTile}: the container a widget was asked for in, or -1 for the one it prefers. */
+  private int lastContainer = -1;
 
   /** {@code start}: what a tap on an app in the list does with its launcher intent. */
   WearHome(Application app, Consumer<Intent> start) {
@@ -69,23 +71,24 @@ final class WearHome {
     return screen;
   }
 
-  /** The tile on the screen, or null. */
-  ComponentName tile() {
-    return tile == null ? null : tile.tile;
+  /** What to show again to get back to the tile on the screen, or null. */
+  WearTiles.Asked tile() {
+    return tile == null ? null : tile.asked;
   }
 
-  /** One of the app's tiles. */
-  void show(ComponentName which) {
+  /** One of the app's tiles, or a widget in CONTAINER, -1 for the one it prefers. */
+  void show(ComponentName which, int container) {
     lastTile = which;
+    lastContainer = container;
     show(TILES);
   }
 
   /** The tile {@code by} places from the one shown, or from the face: before the first one is the face, after the last one nothing. */
   private void swipe(int by) {
     List<ComponentName> tiles = WearTiles.carousel(app);
-    int to = (tile == null ? -1 : tiles.indexOf(tile.tile)) + by;
+    int to = (tile == null ? -1 : tiles.indexOf(tile.asked.tile())) + by;
     if (to < 0) show(FACE);
-    else if (to < tiles.size()) show(tiles.get(to));
+    else if (to < tiles.size()) show(tiles.get(to), -1);
   }
 
   void show(String which) {
@@ -109,11 +112,12 @@ final class WearHome {
     screen = which;
     if (!which.equals(TILES)) return;
     FrameLayout place = (FrameLayout) ((Root) next).getChildAt(0);
-    tile = new WearTiles.Shown(context, lastTile, v -> {
+    tile = new WearTiles.Shown(context, lastTile, lastContainer, v -> {
       place.removeAllViews();
       place.addView(v);
     }, () -> {
       lastTile = null;
+      lastContainer = -1;
       show(FACE);
     });
     tile.open(true);
