@@ -91,7 +91,7 @@ same names, with each phone's punch-hole camera reported to the app as its displ
     (`battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`, `notifications`, `steps`, `heart-rate`), and
     `watchface style SETTING=OPTION` changes the style. `watchface remove` takes it away. A face in the Watch Face
     Format, which has no code, is drawn by a runtime app for that format, which apksim does not have: launch one that you may use with
-    `--device watch --no-activity`, and `watchface show FACE.apk`.
+    `--device watch --no-activity`, and `watchface show FACE.apk`. A `--plugin` can bring the runtime instead, beside any app.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
     for existing screenshot baselines (`snapshot.py --raw`, or `"raw": true` in its spec, does so for

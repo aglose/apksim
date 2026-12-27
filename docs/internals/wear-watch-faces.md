@@ -45,7 +45,7 @@ in `watchface`, until it is built again.
 ## Faces in the Watch Face Format
 Such a face is an APK with XML and pictures and no code. A watch draws it with a runtime, an app of its own with a wallpaper service
 (category `RUNTIME_WATCH_FACE_SERVICE`) that is told the face's package. apksim has no such runtime and supports none by name. `watchface show FACE.apk`
-has the face drawn by the app itself, if it has a service of that category. A runtime that asks for more than the Wear SDK and androidx have must bring it.
+has the face drawn by the app itself, if it has a service of that category, or else by a plugin's package beside the app (below). A runtime that asks for more than the Wear SDK and androidx have must bring it.
 The fixture has a small one of its own, `FormatFace`, which draws no more than the background and a bar:
 ```bash
 (cd testapks/wearapp && ../composeapp/gradlew :watchface:assembleDebug :formatface:assembleDebug)
@@ -61,6 +61,13 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
   package but the app's.
 - A runtime may animate from a Choreographer on a thread of its own. That such a one has frames is `ShadowSimDisplayEventReceiver`'s doing (robolectric-overrides.md);
   without them a sweeping hand moves once a second and the way to ambient stops half way.
+- **From a plugin** (`--plugin`, external-binders.md "Local service plugins"): `watchface show` takes the app's own runtime if it is one, else that of any other
+  package. There is no interface of apksim's for it, as Android has one: a plugin adds the package with `addPackage`, and with `addBoundService` its wallpaper
+  service of the category `RUNTIME_WATCH_FACE_SERVICE` (androidx's `WatchFaceRuntimeService` is the class to extend) and androidx's `WatchFaceControlService`, whose
+  matchers look at the intent's package as Android does. The plugin creates the services itself: `attach`, `onCreate`, then `onBind`.
+  Code in a plugin's JAR sees none of the Wear shared libraries that apksim stands in for (the Wear SDK), and an APK that the plugin loads does. A plugin can bring its own
+  copies of any library class: they come before apksim's, for such an APK too.
+  So a tool with its own player for the format shows faces beside any app. `scripts/format-runtime-plugin/Runtime.java` is a small one.
 
 ## Checked
 - `scripts/wear-watch-face-check.sh` on the fixture's `PlainFace`, in `ci-smoke.sh`'s part `wear`. The face draws what it was told: that it was
@@ -75,6 +82,7 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
 - By hand: `kill-restore` brings the face back, with its default style and sources.
 - The Watch Face Format, in the same check: `FormatFace`, the fixture's runtime, draws `testapks/wearapp/formatface`, which has no code, and a copy of it with another
   colour and the same size and time. A recording that begins with the first is replayed.
+- `scripts/format-runtime-plugin-check.sh`: the same face, with `FormatFace` as a plugin's package beside the tile fixture, which has no runtime.
 
 ## Not done
 - A replay begins with the face's default style and sources, as a restart does: a checkpoint has not what the user chose before it. And a `watchface show FACE.apk`

@@ -163,13 +163,14 @@ final class WearWatchFaces {
   }
 
   private static List<ServiceInfo> faces(Application app) {
-    return services(app, CATEGORY);
+    return services(app, CATEGORY, app.getPackageName());
   }
 
-  private static List<ServiceInfo> services(Application app, String category) {
+  /** Of the package PKG, or of any for null. */
+  private static List<ServiceInfo> services(Application app, String category, String pkg) {
     List<ServiceInfo> out = new ArrayList<>();
     for (ResolveInfo r : app.getPackageManager().queryIntentServices(
-        new Intent(ACTION).addCategory(category).setPackage(app.getPackageName()), PackageManager.GET_META_DATA)) {
+        new Intent(ACTION).addCategory(category).setPackage(pkg), PackageManager.GET_META_DATA)) {
       out.add(r.serviceInfo);
     }
     return out;
@@ -196,12 +197,16 @@ final class WearWatchFaces {
         : "no watch face " + asked + (all.isEmpty() ? " (the app has none)" : "; the app has " + String.join(", ", all)));
   }
 
-  /** The service that draws a face in the Watch Face Format: the app itself has it, which is then a runtime for that format. */
+  /**
+   * The service that draws a face in the Watch Face Format: the app's, which is then a runtime for that format, else one of another
+   * package, as on a watch. A plugin adds such a package.
+   */
   private static ComponentName runtime(Application app) {
-    List<ServiceInfo> all = services(app, RUNTIME_CATEGORY);
+    List<ServiceInfo> all = services(app, RUNTIME_CATEGORY, app.getPackageName());
+    if (all.isEmpty()) all = services(app, RUNTIME_CATEGORY, null);
     if (all.isEmpty()) {
-      throw new IllegalArgumentException("a face in the Watch Face Format is drawn by a runtime for it, and the app is not one:"
-          + " it has no service of the category " + RUNTIME_CATEGORY);
+      throw new IllegalArgumentException("a face in the Watch Face Format is drawn by a runtime for it, and there is none:"
+          + " neither the app nor a plugin's package has a service of the category " + RUNTIME_CATEGORY);
     }
     return name(all.get(0));
   }
