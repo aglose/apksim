@@ -349,20 +349,27 @@ class WebViewNavigationTest {
   @Test fun aViewThatIsForgottenAnswersWhatIsOpen() {
     val restless = "<script>setInterval(() => location.href = 'myapp://' + Math.random(), 3)</script>"
     override = { _, _ -> true }
+    // Keep the views reachable until they have started asking, or an early GC collects them before WebKit sends anything.
+    val kept = ArrayList<WebView>()
     val gone = (1..5).map {
       val web = web(keep = false)
       onMain { web.put(restless) }
+      kept += web
       WeakReference(web)
     }
     waitFor("questions") { heard.count { it.startsWith("asked") } > 20 }
+    kept.clear()
     waitFor("the views to be collected", 30) {
       System.gc()
       Thread.sleep(50)
       gone.count { it.get() == null } >= 4  // the last may still be in a register or a message
     }
     quiet(500)
-    onMain { web(keep = false).put(restless) }
-    waitFor("more questions") { heard.count { it.startsWith("asked") } > 40 }
+    heard.clear()
+    val left = web(keep = false)
+    onMain { left.put(restless) }
+    waitFor("more questions") { heard.count { it.startsWith("asked") } > 20 }
+    onMain { assertTrue(left.settings.javaScriptEnabled) }
   }
 
   /** WebKit says nothing of a page that was let go and then stopped: `settle` must not wait for it for good, and the app hears an end. */
