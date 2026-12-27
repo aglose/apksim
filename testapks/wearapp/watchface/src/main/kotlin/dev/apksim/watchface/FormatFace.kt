@@ -21,7 +21,7 @@ import java.time.ZonedDateTime
 import org.xmlpull.v1.XmlPullParser
 
 /**
- * Draws the face of another package, which has no code, as Google's runtime for the Watch Face Format does: that one is on
+ * Draws the face of another package, which has no code, as a watch's runtime for the Watch Face Format does: that one is on
  * watches only. Of the format it knows the Scene's background, and it draws a bar in the package's colour `bar`.
  */
 class FormatFace : WatchFaceRuntimeService() {

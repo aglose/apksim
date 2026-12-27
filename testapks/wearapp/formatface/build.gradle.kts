@@ -1,5 +1,5 @@
-// A watch face without code, as those in the Watch Face Format are. FormatFace in :watchface draws it, a stand-in for Google's
-// runtime, and reads no more of the format than the one attribute that is here.
+// A watch face without code, as those in the Watch Face Format are. FormatFace in :watchface draws it, as a watch's
+// runtime would, and reads no more of the format than the one attribute that is here.
 plugins {
   id("com.android.application")
 }

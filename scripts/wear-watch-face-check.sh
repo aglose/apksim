@@ -1,6 +1,6 @@
 #!/bin/bash
 # The Wear fixture's watch face, its style, taps, complications and ambient mode (docs/internals/wear-watch-faces.md), against the local runtime or a Linux image.
-# And the face without code beside it, which the fixture's FormatFace draws as Google's runtime does those in the Watch Face Format.
+# And the face without code beside it, which the fixture's FormatFace draws as a watch's runtime does those in the Watch Face Format.
 # wear-watch-face-check.sh APK FORMATFACE.apk OUTPUT [IMAGE]   Needs scripts/build-tile-host.sh first, or WEAR_TILE_HOST=FILE.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

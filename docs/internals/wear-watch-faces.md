@@ -44,8 +44,9 @@ in `watchface`, until it is built again.
 
 ## Faces in the Watch Face Format
 Such a face is an APK with XML and pictures and no code. A watch draws it with a runtime, an app of its own with a wallpaper service
-(category `RUNTIME_WATCH_FACE_SERVICE`) that is told the face's package. apksim has no such runtime. It runs one as it runs any other app, if you have one that
-you may use here. The fixture has a small one of its own, `FormatFace`, which draws no more than the background and a bar:
+(category `RUNTIME_WATCH_FACE_SERVICE`) that is told the face's package. apksim has no such runtime and supports none by name. `watchface show FACE.apk`
+has the face drawn by the app itself, if it has a service of that category. A runtime that asks for more than the Wear SDK and androidx have must bring it.
+The fixture has a small one of its own, `FormatFace`, which draws no more than the background and a bar:
 ```bash
 (cd testapks/wearapp && ../composeapp/gradlew :watchface:assembleDebug :formatface:assembleDebug)
 ./apksim --headless --device watch --no-activity --control 7400 testapks/wearapp/watchface/build/outputs/apk/debug/watchface-debug.apk
@@ -58,9 +59,7 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
   The copies stay in the slot, after `remove` too, so a recording holds every such face the slot has shown: erase the app's data (`--fresh`) before one to be shared.
 - `getResourcesForApplication` of another package has the resources of its own APK (`ShadowSimPackageManager`): Robolectric gives empty ones for any
   package but the app's.
-- Google's runtime asks for more of a watch than a face with code: the Wear SDK's `AppLaunchTransitionHelper` and the watch face side of `AmbientManager`, from which it has
-  its ambient mode, and the library `clockwork-ambient`, of which `DisplayOffloadManager.instance()` says that there is no second processor to draw.
-- Google's runtime animates from a Choreographer on a thread of its own. That such a one has frames is `ShadowSimDisplayEventReceiver`'s doing (robolectric-overrides.md);
+- A runtime may animate from a Choreographer on a thread of its own. That such a one has frames is `ShadowSimDisplayEventReceiver`'s doing (robolectric-overrides.md);
   without them a sweeping hand moves once a second and the way to ambient stops half way.
 
 ## Checked
@@ -74,22 +73,18 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
   its three settings change it, one of them a range, and ambient mode has its outlined hands. A release build shrunk by R8 works the same (the sample needs a keep rule for the
   `ComplicationDrawable` that only its XML names, or its own code fails).
 - By hand: `kill-restore` brings the face back, with its default style and sources.
-- The Watch Face Format, in the same check: `FormatFace`, a stand-in for Google's runtime, draws `testapks/wearapp/formatface`, which has no code, and a copy of it with another
-  colour and the same size and time. A recording that begins with the first is replayed. By hand, with Google's runtime (334500020), Google's samples SimpleDigital, SimpleAnalog (15 frames a second, its hands and ring in ambient), Flavors (its three settings),
-  Weather (what `watch weather` sets, and a change to it while the face shows: wear-weather.md), PhotosMulti, and Complications with each of the watch's own sources, also after a change of the language.
+- The Watch Face Format, in the same check: `FormatFace`, the fixture's runtime, draws `testapks/wearapp/formatface`, which has no code, and a copy of it with another
+  colour and the same size and time. A recording that begins with the first is replayed.
 
 ## Not done
 - A replay begins with the face's default style and sources, as a restart does: a checkpoint has not what the user chose before it. And a `watchface show FACE.apk`
   after the checkpoint needs the file where it was, as the recording has only its path.
 - Complications of other apps, and those of the watch that wear-complications.md lists as not done: their slots stay empty.
 - A photo of the user's for a face that takes one, the heart rate a face in the Watch Face Format can show (not tried), and installing one from an app (Watch Face Push).
-- The Wear SDK's classes that only Google's runtime uses have no automatic check.
+- The watch face side of the Wear SDK's `AmbientManager` has no automatic check. No runtime but the fixture's is tested.
 - A value of a style that is no text is listed as its size, and cannot be chosen.
 - The editor and a face's configuration activity, headless instances (previews), and the accessibility labels a face gives.
 - Ambient, taps and styles for faces without the control service: the older library's own messages are not sent.
 - A face drawn with OpenGL (`GlesRenderer`) was not tried.
 - `settle` does not end on a face that draws each second: use `wait`.
-- Google's Complications sample (no clock, so it draws only for new data) shows a changed text one update late: `watchface` and the runtime's log have the new one, the
-  picture the old. The runtime records the new text at once, in a RenderNode layer inside another, and HWUI's picture of the outer layer has the old inner one; without
-  either layer it is right. A test with the same calls (matrices, clips, sibling layers, colour filters) draws right, so the cause is not known. A face with a clock hides it.
 - `watchface` in a test run (`--instrument`).

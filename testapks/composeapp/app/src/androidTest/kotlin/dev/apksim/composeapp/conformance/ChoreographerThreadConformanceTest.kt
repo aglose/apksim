@@ -15,7 +15,7 @@ import org.junit.runner.RunWith
 
 /**
  * Every thread with a Looper has a Choreographer of its own (`Choreographer.getInstance`), which runs its frame
- * callbacks there, one vsync after the other: games, maps and Google's Watch Face Format runtime animate from one. On
+ * callbacks there, one vsync after the other: games, maps and some watch faces animate from one. On
  * apksim the one next vsync of the process went to the main thread's, and any other thread's never had a frame where
  * frames come at vsyncs (running instances, `--realtime-clock`).
  */

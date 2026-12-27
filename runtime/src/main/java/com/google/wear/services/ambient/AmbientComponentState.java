@@ -23,7 +23,7 @@ public final class AmbientComponentState {
     @Override public void onPause() { super.onPause(); }
   }
 
-  /** androidx.wear.watchface's: a watch face hears of it while it is visible. */
+  /** A watch face's, which may draw by the Wear SDK itself: it hears of it while it is visible. */
   public static final class WatchFaceStateRegistry extends Registry {
     private WatchFaceStateRegistry() {}
 

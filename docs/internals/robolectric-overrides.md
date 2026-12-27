@@ -341,7 +341,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - The same shadow gives every receiver that asked its vsync. Robolectric has one next vsync for the process, and the
     first receiver made, as a rule the main thread's, uses it up, asked or not. A Choreographer that misses the vsync it
     asked for asks for no other, so with frames at vsyncs (running instances, `--realtime-clock`) one on another thread
-    had no frame at all: Google's Watch Face Format runtime drew one frame a second for a hand that sweeps at 15. An app
+    had no frame at all: a watch face with a frame loop of its own drew one frame a second for a hand that sweeps at 15. An app
     with such a frame loop now keeps the loop at its frame rate, as on a device: `settle` and the idle memory trim wait.
     One that asks after a late frame may have the same vsync's time twice, as on a Wear OS 6 emulator (in 11 runs of 22).
     Not done: until the first frame is drawn each vsync asked for moves the clock on at once (`Host`), now also for a loop
