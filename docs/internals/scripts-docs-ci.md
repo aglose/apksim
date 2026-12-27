@@ -431,6 +431,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   skill a user's repository copies),
   `playout-check.cjs` (Node, CI quick-checks job via `run-quick-checks.py`, serve.html's decoded queue under simulated network jitter,
   startup and idle feedback, a slower display, delayed stills, a hidden tab, clock changes, resizing and teardown),
+  `report-isolation-check.cjs` (Node, CI quick-checks job via `run-quick-checks.py`, serve.html + report.html session switch
+  isolation: canvas clearing and per-session frame ownership before screenshot capture, draft note and inspector detail reset,
+  in-flight capture cancellation, and hosted vs Beam agent recording download routing),
   `serve-check.py` (a running `apksim serve` driven as a browser tab, see
   "apksim serve"; `check_still`: still frames, docs/serve.md "Stream"), `netem-check.py` (measures `apksim serve` VP9 and
   H.264 streams, adaptive vs pinned bitrate, across `tc netem` RTT/loss/bandwidth grids in two Docker containers on a

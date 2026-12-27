@@ -70,9 +70,9 @@ body.embed #reportCard, body.embed #inspectCard, body.embed #insp { display: non
 (() => {
 "use strict";
 const $r = id => document.getElementById(id);
-let info = null, sid = "", saved = null;
+let info = null, infoSock = null, sid = "", saved = null, reportSeq = 0;
 const exchanges = [];  // { id, t, method, url, status, ms, reqBytes, respBytes, type, rule, addedMs }
-let selected = 0;
+let selected = 0, rowsTimer = 0;
 
 // ---------------------------------------------------------------- messages from the server
 const baseOnText = onText;
@@ -86,15 +86,38 @@ onText = t => {
   if (t === "r replay complete, live input enabled" && info && info.rec && params.get("report") !== "0") send("rec on input logcat");
   baseOnText(t);
 };
-function sessionInfo(i) {
+function resetReportUi(clearNote) {
+  reportSeq++;
+  const w = saved; saved = null;
+  if (w) w(null);
+  $r("reportBtn").disabled = false;
   $r("reportTrace").hidden = true;
-  info = i; sid = i.id; exchanges.length = 0; selected = 0; saved = null;
+  $r("reportTrace").removeAttribute("href");
+  $r("reportHint").textContent = "";
+  if (clearNote) $r("reportNote").value = "";
+}
+function resetInspectorUi() {
+  exchanges.length = 0; selected = 0;
+  clearTimeout(rowsTimer); rowsTimer = 0;
+  $r("inspRows").replaceChildren();
+  $r("inspSide").textContent = "–";
+  $r("inspHint").textContent = "";
+  $r("inspCount").textContent = "none yet";
+  drawRules([]);
+}
+function sessionInfo(i) {
+  const switched = i.id !== sid;
+  resetReportUi(switched);
+  info = i; infoSock = ws; sid = i.id;
   $r("reportCard").classList.toggle("on", i.rec === true && params.get("report") !== "0");
   $r("inspectCard").classList.toggle("on", i.inspect === true);
-  if (!i.inspect) $r("insp").classList.remove("open");
+  if (!i.inspect) {
+    $r("insp").classList.remove("open");
+    $r("inspToggle").textContent = "Show requests";
+  }
   // What a report holds of the last minutes: the recorder's input and log channels, on from the session's start.
   if (i.rec === true && params.get("report") !== "0") send("rec on input logcat");
-  drawRows(); drawRules([]);
+  resetInspectorUi();
   if (i.inspect) send("inspect rule list");
 }
 
@@ -123,18 +146,36 @@ function zip(files) {
 }
 window.apksimZip = zip;  // for the check
 function say(text) { $r("reportHint").textContent = text; }
-async function recording(mine) {
-  const live = () => { if (ws !== mine.ws) throw new Error("the session ended or was replaced while the report was made"); };
+function hasCurrentFrame(sock, id) {
+  return !!(sock && id && frameW > 0 && frameH > 0 && canvasOwner && canvasOwner.sock === sock && canvasOwner.sid === id);
+}
+function recordingRequest(mine, id) {
+  if (mine.ws && mine.ws.onMac) {
+    const key = mine.ws.sessionKey || sessionKey;
+    if (!beam || !beam.url || !key) return null;
+    return {
+      url: beam.url + "/beam/sessions/" + encodeURIComponent(mine.sid) + "/recordings/" + encodeURIComponent(id) + "?key=" + encodeURIComponent(key),
+      init: { mode: "cors", credentials: "omit" },
+    };
+  }
+  return {
+    url: base + withToken("api/sessions/" + encodeURIComponent(mine.sid) + "/recordings/" + encodeURIComponent(id)),
+    init: undefined,
+  };
+}
+async function recording(mine, live) {
   live();
   const id = await new Promise(done => {
     const t = setTimeout(() => { saved = null; done(null); }, 60000);
-    saved = (rid, err) => { clearTimeout(t); done(rid); if (err) say("recording: " + err); };
+    saved = (rid, err) => { clearTimeout(t); done(rid); if (err && ws === mine.ws && sid === mine.sid) say("recording: " + err); };
     send("rec save 300");
   });
   live();
   if (!id) return null;
+  const req = recordingRequest(mine, id);
+  if (!req) return null;
   for (let i = 0; i < 20; i++) {  // 404 until the instance has written it
-    const r = await fetch(base + withToken("api/sessions/" + mine.sid + "/recordings/" + id));
+    const r = await (req.init ? fetch(req.url, req.init) : fetch(req.url));
     if (r.ok) {
       const b = new Uint8Array(await r.arrayBuffer());
       live();
@@ -145,25 +186,34 @@ async function recording(mine) {
       }
       return b;
     }
+    if (r.status && r.status !== 404) return null;
     await new Promise(r => setTimeout(r, 500));
     live();
   }
   return null;
 }
-function settings() {
+function settings(hasFrame) {
   const q = new URLSearchParams(location.search); q.delete("token");
   return { app: info ? info.app : "", session: sid, device: $r("device").value, appearance: state.appearance, locale: state.locale || null,
-    fontscale: state.fontscale || null, open: state.open || null, screen: { width: frameW, height: frameH }, stream: mode, time: new Date().toISOString(),
+    fontscale: state.fontscale || null, open: state.open || null, screen: { width: hasFrame ? frameW : 0, height: hasFrame ? frameH : 0 }, stream: mode, time: new Date().toISOString(),
     page: location.origin + base + (q.toString() ? "?" + q : "") };
 }
 $r("reportBtn").onclick = async () => {
+  if (!ws || ws !== infoSock || !sid) {
+    say("wait for the session to start");
+    return;
+  }
+  const seq = ++reportSeq;
   $r("reportTrace").hidden = true;
+  $r("reportTrace").removeAttribute("href");
   const btn = $r("reportBtn");
   btn.disabled = true;
+  const hasFrame = hasCurrentFrame(ws, sid);
   // Everything the report holds is taken from this session now, and the work stops if the session is replaced meanwhile
   // (Stop and Start, a move): a report never mixes two sessions' screenshot, settings, recording and requests.
-  const mine = { ws, sid, info, exchanges: exchanges.slice(), settings: settings(), note: $r("reportNote").value,
-    png: new Promise(done => canvas.toBlob(done, "image/png")) };
+  const mine = { ws, sid, info, exchanges: exchanges.slice(), settings: settings(hasFrame), note: $r("reportNote").value,
+    png: hasFrame ? new Promise(done => canvas.toBlob(done, "image/png")) : Promise.resolve(null) };
+  const live = () => { if (ws !== mine.ws || sid !== mine.sid || seq !== reportSeq) throw new Error("the session ended or was replaced while the report was made"); };
   // The issue page is opened now, while the click's permission to open a tab lasts, and pointed at the filled-in address once
   // the report is made; the link shown then is a fresh click for a browser that blocked it.
   const issueTab = mine.info && mine.info.issueUrl ? window.open("", "_blank") : null;
@@ -174,8 +224,14 @@ $r("reportBtn").onclick = async () => {
     files.push(["note.txt", enc.encode(note + "\n")]);
     files.push(["settings.json", enc.encode(JSON.stringify(mine.settings, null, 2) + "\n")]);
     const png = await mine.png;
-    if (png) files.push(["screenshot.png", new Uint8Array(await png.arrayBuffer())]);
-    const rec = $r("reportRec").checked ? await recording(mine) : null;
+    live();
+    if (png) {
+      const bytes = new Uint8Array(await png.arrayBuffer());
+      live();
+      files.push(["screenshot.png", bytes]);
+    }
+    const rec = $r("reportRec").checked ? await recording(mine, live) : null;
+    live();
     if (rec) files.push(["recording.apkrec", rec]);
     if (mine.exchanges.length) files.push(["network.json", enc.encode(JSON.stringify(mine.exchanges, null, 1) + "\n")]);
     const blob = zip(files), name = "apksim-report-" + new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19) + ".zip";
@@ -183,7 +239,10 @@ $r("reportBtn").onclick = async () => {
     a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    say("downloaded " + name + (rec ? "" : $r("reportRec").checked ? " (without a recording: none could be saved)" : " (without the recording, as asked)"));
+    const omitted = [];
+    if (!png) omitted.push("without a screenshot: no frame from this session yet");
+    if (!rec) omitted.push($r("reportRec").checked ? "without a recording: none could be saved" : "without the recording, as asked");
+    say("downloaded " + name + (omitted.length ? " (" + omitted.join("; ") + ")" : ""));
     // The reviewer's own browser opens the tracker's new-issue page; the zip is attached there by hand. Nothing is posted from here.
     if (mine.info && mine.info.issueUrl) {
       const first = note.split("\n")[0].trim().slice(0, 100) || "Problem in " + mine.info.app;
@@ -201,9 +260,9 @@ $r("reportBtn").onclick = async () => {
     }
   } catch (e) {
     if (issueTab) try { issueTab.close(); } catch (e2) { /* gone */ }
-    say("could not make the report: " + e.message);
+    if (seq === reportSeq) say("could not make the report: " + e.message);
   } finally {
-    btn.disabled = false;
+    if (seq === reportSeq) btn.disabled = false;
   }
 };
 
@@ -231,7 +290,6 @@ function push(e) {
   drawRows();
 }
 const fmtBytes = n => n < 0 ? "unknown size" : n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? (n / 1024).toFixed(1) + " KB" : n + " B";
-let rowsTimer = 0;
 function drawRows() {
   $r("inspCount").textContent = exchanges.length ? exchanges.length + " request" + (exchanges.length === 1 ? "" : "s") : "none yet";
   if (rowsTimer) return;

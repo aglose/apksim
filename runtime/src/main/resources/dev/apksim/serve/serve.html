@@ -468,7 +468,14 @@ $("file").onchange = () => {
 };
 
 // ---------------------------------------------------------------- session
-let takeover = null;
+let takeover = null, canvasOwner = null;
+function clearScreen() {
+  frameW = frameH = 0;
+  canvasOwner = null;
+  if (typeof canvas !== "undefined" && typeof ctx !== "undefined" && ctx && typeof ctx.clearRect === "function") {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+}
 function start() {
   cancelRestore();
   if (viewer) { watch(); return; }
@@ -477,8 +484,9 @@ function start() {
   clearTimeout(retryTimer); retryTimer = 0;  // a busy-retry pending for an earlier session is dropped
   // The old socket's close must not touch the new session, which may open its socket only later (on this Mac).
   if (ws) { const old = ws; ws = null; dropHold(old); socketClosed(old); old.close(); }
-  ended = false; onHome = false; frameW = frameH = 0;
+  ended = false; onHome = false; clearScreen();
   startedApp = state.app; sessionId = "";
+  if (typeof sessionKey !== "undefined") sessionKey = "";
   $("keepBox").hidden = true; $("macRow").hidden = true; $("moveDataBox").hidden = true; inWindow(false);
   if (fill.on) { fill.on = false; document.body.classList.remove("fill"); $("fitRow").hidden = true; }
   // The current app's defaults first (its own skin and device, which the query and the frame follow), unless they are
@@ -546,7 +554,7 @@ function sessionQuery() {
 }
 // A viewer's session: the socket of someone else's, which sends frames and takes only acknowledgements.
 function watch() {
-  startGen++; ended = false; frameW = frameH = 0;
+  startGen++; ended = false; clearScreen();
   if (ws) { socketClosed(ws); ws.close(); }
   $("empty").hidden = true; $("bezel").hidden = false;
   overlay("Joining…");
@@ -555,7 +563,8 @@ function watch() {
 }
 function openSocket(url, onMac, fallback) {
   const sock = ws = new WebSocket(url);
-  sock.fallback = fallback || null; sock.gen = startGen;
+  sock.fallback = fallback || null; sock.gen = startGen; sock.sessionId = ""; sock.sessionKey = "";
+  if (typeof sessionKey !== "undefined") sessionKey = "";
   sock.binaryType = "arraybuffer";
   bestRtt = Infinity; clockOffset = 0; resetPlayout();
   sock.onopen = () => {
@@ -725,7 +734,7 @@ function offerRestore() {
     const url = r.url;
     cancelRestore();
     if (ws || r.gen !== startGen || r.app !== state.app || $("runOn").value !== "server" || restoreLeft(r.until) <= 0) return;
-    startGen++; ended = false; onHome = false; frameW = frameH = 0; sessionId = "";
+    startGen++; ended = false; onHome = false; clearScreen(); sessionId = "";
     overlay("Restoring saved data…");
     openSocket(url, false);
     ws.restoreUntil = r.until;
@@ -743,7 +752,8 @@ function promote(m, first) {
   ws = sock;  // the old socket's handlers now do nothing; its last frame stays on the canvas
   socketClosed(old); old.onclose = null; old.close();
   wire(sock, m.to === "mac");
-  sock.fallback = null; sock.gen = startGen;
+  sock.fallback = null; sock.gen = startGen; sock.sessionId = ""; sock.sessionKey = "";
+  if (typeof sessionKey !== "undefined") sessionKey = "";
   bestRtt = Infinity; clockOffset = 0; resetPlayout();
   for (const t of m.texts) if (t[0] !== "t") onText(t);
   onFrame(first, sock);
@@ -971,7 +981,7 @@ function onText(t) {
       params.delete("takeover");
       history.replaceState(null, "", location.pathname + "?" + params);
     }
-    sessionId = i.id; shareKey = i.share || ""; $("shareRow").hidden = !shareKey; $("viewers").textContent = "";
+    sessionId = i.id; if (ws) ws.sessionId = i.id; shareKey = i.share || ""; $("shareRow").hidden = !shareKey; $("viewers").textContent = "";
     if (i.viewer) document.getElementById("watching").textContent = "Watching " + (i.app || "a session") + " (view only)";
     // Only the agent says it (docs/beam.md): a session on this Mac may keep its data when it ends.
     $("keepBox").hidden = typeof i.keep !== "boolean"; $("keep").checked = i.keep === true;
@@ -1047,7 +1057,7 @@ function onText(t) {
       off: "this server keeps no sessions (--keep-max)" };
     log("kept session: " + (d.why || said[d.kept] || d.kept));
   }
-  else if (kind === "f") sessionKey = body;  // the agent's per-session key (its files, log, inspector, a rejoin)
+  else if (kind === "f") { sessionKey = body; if (ws) ws.sessionKey = body; }  // the agent's per-session key (its files, log, inspector, a rejoin)
   else if (kind === "s") stats(JSON.parse(body));
   else if (kind === "h") { const f = ws && ws.onHandoff; if (f) { ws.onHandoff = null; f(JSON.parse(body)); } }
   else if (kind === "r") log(body);
@@ -1139,7 +1149,7 @@ async function tryRejoin() {
     url = "ws://127.0.0.1:" + h.port + "/ws?" + q;
   } else url = serverSocketUrl(q);
   const gen = ++startGen;
-  ended = false; frameW = frameH = 0; startedApp = h.app || "";
+  ended = false; clearScreen(); startedApp = h.app || "";
   if (h.app) state.app = h.app;
   mode = "jpeg"; closeDecoder();
   $("empty").hidden = true; $("bezel").hidden = false;
@@ -1264,7 +1274,7 @@ function presentTick() {
     standing = 0;
   }
   const f = ready.shift();
-  draw(f.image, f.w, f.h);
+  draw(f.image, f.w, f.h, f.sock);
   f.image.close();
   if (f.still) {
     stills++; drawsSinceVsync--;
@@ -1275,9 +1285,13 @@ function presentTick() {
   standing = ready.length && ready[0].due <= t ? standing + 1 : 0;
   schedulePresent();
 }
-function draw(image, w, h) {
+function draw(image, w, h, sock) {
   if (w !== frameW || h !== frameH) { frameW = canvas.width = w; frameH = canvas.height = h; fit(); fillFrame(w, h); getMacArm(); }
   ctx.drawImage(image, 0, 0, w, h);
+  if (typeof canvasOwner !== "undefined") {
+    const sid = (sock && sock.sessionId) || (typeof sessionId === "string" ? sessionId : "");
+    canvasOwner = sock && sid ? { sock, sid } : null;
+  }
   drawsSinceVsync++;
   if (ws && !ws.viewportSent && !viewportTimer) sendViewport();  // a socket that has none yet (a move keeps the size)
 }
@@ -1907,7 +1921,7 @@ async function attachHere(d, app) {
   const letGo = () => {
     if (moving) abandonMove(null);
     if (ws) { const old = ws; ws = null; dropHold(old); socketClosed(old); old.close(); }
-    ended = false; onHome = false; frameW = frameH = 0;
+    ended = false; onHome = false; clearScreen();
     $("keepBox").hidden = true; $("macRow").hidden = true; $("moveDataBox").hidden = true; inWindow(false);
     if (fill.on) { fill.on = false; document.body.classList.remove("fill"); $("fitRow").hidden = true; }
     mode = "jpeg"; closeDecoder();
