@@ -225,11 +225,11 @@ modes_uiautomator() {
   classes=dev.apksim.composeapp.UiAutomatorTest,dev.apksim.composeapp.conformance.UiAutomatorConformanceTest,dev.apksim.composeapp.UiaEngineTest,dev.apksim.composeapp.ToastListenerTest
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-uia-engine.xml -e class "$classes" -e uiaEngine true -- --uia engine
-  python3 scripts/ci-no-skips.py tests/junit-uia-engine.xml 25
+  python3 scripts/ci-no-skips.py tests/junit-uia-engine.xml 26
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-uia-engine-realtime.xml -e class "$classes" -e uiaEngine true -e realtimeClock true \
     -- --uia engine --realtime-clock
-  python3 scripts/ci-no-skips.py tests/junit-uia-engine-realtime.xml 25
+  python3 scripts/ci-no-skips.py tests/junit-uia-engine-realtime.xml 26
   # Repeated queries must still run a pending change, on either clock.
   local probe=dev.apksim.composeapp.UiaAdaptiveTest
   local adaptive=$probe,dev.apksim.composeapp.UiaEngineTest
