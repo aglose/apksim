@@ -113,6 +113,7 @@ final class SimWebView {
   private String dataUrl;
   private volatile String coming;  // the address of the load that has not committed yet
   private long comingAs;     // the decision that let the page go there; 0: a load of the app's
+  private boolean opened;    // or one that stands in for the page's own window.open()
   private boolean served;    // it is of a server, not from memory
   /** What the app last gave loadUrl for an address, which reload() and back and forward ask for it with too: names and values. */
   private final Map<String, String[]> headers = new java.util.LinkedHashMap<>() {
@@ -694,6 +695,7 @@ final class SimWebView {
     asks = data != null && base == null && form == 0 && !call.equals("window.open");  // that one is the page's doing
     sent = asks ? headers.get(written(shownUrl)) : null;
     comingAs = 0;
+    opened = call.equals("window.open");
     served = base == null && (web(scheme(shownUrl)) || testPage(scheme(shownUrl)));
     busy();
     if (!dev.apksim.HostOs.MAC && form != 0) Mac.armPost(loader().id(), form);
@@ -845,7 +847,7 @@ final class SimWebView {
       busy();
     } else if (main && redirect) {  // the load ends with it, and not once more when WebKit says so
       loading = false;
-      failed(to, () -> open(to), 0, comingAs == 0);
+      failed(to, () -> open(to), 0, comingAs == 0 && !opened);
       busy();
     }
     decide(goesOn);
@@ -1126,7 +1128,7 @@ final class SimWebView {
           if (unfinished) finished(s[0]);
         } else {
           loading = undrawn = false;
-          if (coming != null) failed(s[0], form != 0 ? sendsAgain(s[0], form) : () -> open(s[0]), form, comingAs == 0);
+          if (coming != null) failed(s[0], form != 0 ? sendsAgain(s[0], form) : () -> open(s[0]), form, comingAs == 0 && !opened);
           PageErrors e = PageErrors.of(s[1], n[2], s[0], since);
           fail(s[0], e.code(), e.text(), true, form != 0 ? "POST" : "GET", false, false);
         }
@@ -1260,7 +1262,7 @@ final class SimWebView {
     PageHistory.Entry now = history.current();
     // As on a phone: loadUrl() of the address it is at is a reload too, but only reload(), back and forward keep the entry's title.
     errorAgain = now != null && (target == null ? app && now.text == null && of.equals(now.url) : target == now);
-    errorOver = target == null ? null : title;
+    errorOver = target == null || pageUrl == null ? null : title;  // without a page yet the title is a restored list's, which the app has not heard
     errorOf = loads;
     PageHistory.Entry e = history.failed(target, of);
     e.form = form;
