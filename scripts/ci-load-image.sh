@@ -14,17 +14,46 @@
 # a step of its own, it took 2 to 40 s.
 set -euo pipefail
 usage="usage: ci-load-image.sh [--shipped] [--testapp] --artifact NAME | DIR | --image IMAGE"
-SHIPPED_ONLY="" IMAGE="" testapp=""
-[[ "${1:-}" != --shipped ]] || { SHIPPED_ONLY=1; shift; }
-if [[ "${1:-}" == --testapp ]]; then
-  shift
-  "$(dirname "$0")/ci-fetch-artifact.py" testapp --into "$(dirname "$0")/../testapks/composeapp" & testapp=$!
-fi
+SHIPPED_ONLY="" WANT_TESTAPP="" IMAGE="" testapp="" cid=""
+cleanup() {
+  local rc=$?
+  trap - EXIT INT TERM
+  if [[ -n "$testapp" ]]; then
+    kill "$testapp" 2>/dev/null || true
+    wait "$testapp" 2>/dev/null || true
+    testapp=""
+  fi
+  if [[ -n "$cid" ]]; then
+    docker rm -f "$cid" >/dev/null 2>&1 || true
+    cid=""
+  fi
+  exit "$rc"
+}
+wait_testapp() {
+  [[ -z "$testapp" ]] && return 0
+  local rc=0
+  wait "$testapp" || rc=$?
+  testapp=""
+  return "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --shipped) SHIPPED_ONLY=1; shift ;;
+    --testapp) WANT_TESTAPP=1; shift ;;
+    *) break ;;
+  esac
+done
 case "${1:?$usage}" in
   --artifact) NAME="${2:?$usage}"; file() { "$(dirname "$0")/ci-fetch-artifact.py" "$NAME" "$1"; } ;;
   --image) IMAGE="${2:?$usage}" ;;
   *) DIR="$1"; file() { cat "$DIR/$1"; } ;;
 esac
+if [[ -n "$WANT_TESTAPP" ]]; then
+  "$(dirname "$0")/ci-fetch-artifact.py" testapp --into "$(dirname "$0")/../testapks/composeapp" & testapp=$!
+fi
 command -v zstd >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q zstd; }
 if [[ -z "$IMAGE" ]]; then
   loaded="$(file image.tar.zst | zstd -dc | docker load)"  # "Loaded image: NAME"
@@ -35,6 +64,8 @@ else
   classes() {  # as the Dockerfile's `ci-classes`
     local apks
     apks="$(mktemp -d)"
+    # shellcheck disable=SC2064  # expand now: `apks` is local and unset by EXIT
+    trap "rm -rf $(printf %q "$apks")" EXIT
     "$(dirname "$0")/ci-class-apks.sh" "$apks"
     docker run --rm -v "$apks:/apks:ro" --entrypoint bash apksim:shipped -c '
       for apk in /apks/*.apk; do
@@ -43,19 +74,19 @@ else
         APKSIM_STANDBY=0 apksim --prepare "$apk" $test >&2 || exit 1
       done
       tar -C /opt/apksim/work/cache -cf - classes'
-    rm -rf "$apks"
   }
 fi
 docker tag "$IMAGE" apksim:shipped
 if [[ -n "$SHIPPED_ONLY" ]]; then
-  [[ -z "$testapp" ]] || wait "$testapp"
+  wait_testapp
   exit 0
 fi
-id="$(docker create apksim:shipped)"
-classes | docker cp - "$id:/opt/apksim/work/cache/"
-docker commit "$id" apksim:ci >/dev/null
-docker rm "$id" >/dev/null
+cid="$(docker create apksim:shipped)"
+classes | docker cp - "$cid:/opt/apksim/work/cache/"
+docker commit "$cid" apksim:ci >/dev/null
+docker rm "$cid" >/dev/null
+cid=""
 docker run --rm --entrypoint bash apksim:ci -c '
   n=$(ls /opt/apksim/work/cache/classes/*/*.pack 2>/dev/null | wc -l)
   echo "apksim:ci: $n class packs"; [ "$n" -gt 0 ]'
-[[ -z "$testapp" ]] || wait "$testapp"
+wait_testapp

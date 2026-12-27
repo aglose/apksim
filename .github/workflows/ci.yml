@@ -380,10 +380,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: testapp
-          path: testapks/composeapp
+      - name: Load the image and the test app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-load-image.sh --testapp --artifact image
       - uses: actions/download-artifact@v4
         with:
           name: minified
@@ -392,10 +392,6 @@ jobs:
         with:
           name: wearapp
           path: testapks/wearapp/build/outputs/apk
-      - name: Load the image
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-load-image.sh --artifact image
       - name: Checks (minified, wear, share)
         env:
           SHIPPED_IMAGE: apksim:shipped

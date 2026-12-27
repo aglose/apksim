@@ -111,6 +111,7 @@ CHECKS = [
     ("Snapshot worker state", [sys.executable, "scripts/snapshot-state-check.py"]),
     ("visual-diff.py check", [sys.executable, "scripts/visual-diff-check.py"]),
     ("ci-fetch-artifact.py check", [sys.executable, "scripts/ci-fetch-artifact.py", "--self-test"]),
+    ("ci-load-image.sh check", [sys.executable, "scripts/ci-load-image-check.py"]),
     ("replay-adb.py check", [sys.executable, "scripts/replay-adb-check.py"]),
     ("maestro.py with the app stopped", [sys.executable, "scripts/maestro-link-check.py"]),
     ("maestro.py translated classes", [sys.executable, "scripts/maestro-classes-check.py"]),
