@@ -136,9 +136,13 @@ final class Instrument {
     if (runners.isEmpty() && filter == null) return null;
     Request request = Request.runner(new org.junit.runners.Suite((Class<?>) null, runners) {});
     // Nothing matched: what is left is JUnit's "No tests found" error, which no annotation filter may take out.
-    boolean unmatched = filter != null
-        && leaves(request.getRunner().getDescription(), new ArrayList<>()).stream().noneMatch(filter::shouldRun);
-    if (filter != null) request = request.filterWith(filter);
+    boolean unmatched = false;
+    if (filter != null) {
+      // Ask JUnit for the result once. A runner selected as a whole can name its leaves after another class.
+      Runner selected = request.filterWith(filter).getRunner();
+      unmatched = selected instanceof org.junit.internal.runners.ErrorReportingRunner;
+      request = Request.runner(selected);
+    }
     Filter annotations = selectionFilter(args);
     for (Filter f : new Filter[] {unmatched ? null : annotations,
         shardFilter(args.get("numShards"), args.get("shardIndex"))}) {
@@ -411,8 +415,11 @@ final class Instrument {
     return new Filter() {
       @Override
       public boolean shouldRun(Description d) {
-        if (!d.isTest()) return d.getChildren().stream().anyMatch(this::shouldRun);  // a suite (or an error runner)
         String c = d.getClassName();
+        if (!d.isTest()) {
+          if (drop.contains(c)) return false;
+          return keep.contains(c) || d.getChildren().stream().anyMatch(this::shouldRun);
+        }
         String full = c + "#" + d.getMethodName();
         String bare = c + "#" + stripParameter(d.getMethodName());
         if (drop.contains(c) || drop.contains(full) || drop.contains(bare)) return false;

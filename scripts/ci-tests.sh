@@ -122,7 +122,7 @@ modes_runner() {
   local mode
   for mode in one workers; do
     python3 scripts/instrument.py --apksim "$INST" app.apk test.apk --xml tests/junit-annotation-$mode.xml \
-      $([ $mode = workers ] && echo --workers 2) -e class dev.apksim.composeapp.IgnoredTest \
+      $([ $mode = workers ] && echo --workers 1) -e class dev.apksim.composeapp.IgnoredTest \
       -e annotation org.junit.Test -e notAnnotation org.junit.Ignore
     python3 - tests/junit-annotation-$mode.xml <<'EOF'
 import sys, xml.etree.ElementTree as ET

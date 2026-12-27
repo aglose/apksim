@@ -287,6 +287,37 @@ public final class InstrumentRunnersCheck {
     checkKept("java.lang.String", null, "");  // a class that is no annotation: nothing carries it
   }
 
+  @RunWith(DelegatingRunner.class)
+  public static class DelegatingTest {}
+
+  /** A non-Filterable runner may report a child under a different class from its own. */
+  public static class DelegatingRunner extends Runner {
+    public DelegatingRunner(Class<?> ignored) {}
+
+    @Override
+    public Description getDescription() {
+      Description suite = Description.createSuiteDescription(DelegatingTest.class);
+      suite.addChild(Description.createTestDescription("example.Delegated", "canFail"));
+      return suite;
+    }
+
+    @Override
+    public void run(org.junit.runner.notification.RunNotifier notifier) {
+      throw new AssertionError("listing should not run tests");
+    }
+  }
+
+  private static void checkDelegatedSelection() throws Exception {
+    String own = DelegatingTest.class.getName();
+    String good = PlainNonIgnoredClassTest.class.getName();
+    List<Class<?>> both = List.of(DelegatingTest.class, PlainNonIgnoredClassTest.class);
+    checkSelected(List.of(DelegatingTest.class), Map.of("class", own), "Delegated#canFail");
+    checkSelected(both, Map.of("class", own + "," + good), "Delegated#canFail PlainNonIgnoredClassTest#passes");
+    checkSelected(both, Map.of("class", good), "PlainNonIgnoredClassTest#passes");
+    checkSelected(both, Map.of("notClass", own), "PlainNonIgnoredClassTest#passes");
+    checkSelected(List.of(DelegatingTest.class), Map.of("class", own, "annotation", Slow.class.getName()), "");
+  }
+
   /** An annotated class that no runner can be made for: its one test is JUnit's initializationError. */
   @Slow
   public static class SlowBrokenTest {
@@ -422,6 +453,7 @@ public final class InstrumentRunnersCheck {
     System.out.println("== -e annotation and notAnnotation");
     checkAnnotations();
     checkExcludedErrors();
+    checkDelegatedSelection();
     checkUnmatchedSelection();
     checkNoClasses();
 
