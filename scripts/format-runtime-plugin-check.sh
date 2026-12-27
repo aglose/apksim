@@ -68,6 +68,10 @@ expect() {
   got="$(drive "$@" | tee -a "$out/control.log")"
   grep -Fq -- "$text" <<<"$got" || { printf 'format-runtime-plugin-check: %s: no "%s" in\n%s\n' "$what" "$text" "$got" >&2; tail -30 "$out/runtime.log" >&2; exit 1; }
 }
+if ! cmp -s "$1" "$3"; then
+  got="$(drive "watchface show $in/wear.apk" 2>&1 | tee -a "$out/control.log" || true)"
+  grep -Fq 'that is the app itself, which is not in the Watch Face Format' <<<"$got" || { echo "format-runtime-plugin-check: the app was taken for a face: $got" >&2; exit 1; }
+fi
 expect "another package's runtime" '-> ok dev.apksim.formatface' "watchface show $in/face.apk"
 ok=
 for _ in $(seq 1 30); do
@@ -76,6 +80,14 @@ for _ in $(seq 1 30); do
   sleep 0.5
 done
 [[ -n "$ok" ]] || { cat "$out/pixels.log" >&2; tail -30 "$out/runtime.log" >&2; exit 1; }
+if cmp -s "$1" "$3"; then
+  # Built again to the same path: a new file with one more entry, as the runtime holds the resources of the one it was launched from.
+  cp "$out/wear.apk" "$out/again.apk"
+  python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "a").writestr("assets/again", "")' "$out/again.apk"
+  mv "$out/again.apk" "$out/wear.apk"
+  got="$(drive "watchface show $in/wear.apk" 2>&1 | tee -a "$out/control.log" || true)"
+  grep -Fq 'has changed since it was launched' <<<"$got" || { echo "format-runtime-plugin-check: another build of the app was taken for it: $got" >&2; exit 1; }
+fi
 [[ -z "$image" ]] || rm -rf "$built"
 drive quit >/dev/null
 echo "A plugin's runtime drew a face in the Watch Face Format"
