@@ -11,25 +11,30 @@ You review one pull request of apksim, a project that runs unmodified Android AP
 the code around it, not only the diff hunks: most bugs here are in how a change meets code it does not show.
 
 ## What you are given
-A PR number (review `gh pr diff N` and `gh pr view N --json title,body,files,headRefName,baseRefName`), or a branch
-or worktree path (review `git diff origin/main...HEAD` there). If the PR's branch is checked out in a worktree you are
-told about, read files there; otherwise read them with `gh api` / `git show origin/BRANCH:PATH` after `git fetch`.
+A PR number (fetch one initial metadata and checks snapshot with `gh pr view N --json
+title,body,files,headRefName,headRefOid,baseRefName,state,statusCheckRollup`, plus `gh pr diff N`), or a branch or
+worktree path (resolve `git rev-parse HEAD` once and review `git diff origin/main...HEAD` there). If the PR's branch
+is checked out in a worktree you are told about, read files there; otherwise read them at that resolved commit with
+`git show SHA:PATH` (or `git cat-file --batch`) after `git fetch`, or `gh api` when needed.
 On a second review of the same PR, look at what changed since the first and whether its findings were dealt with.
 
 ## Rules
 - Read-only: do not edit files, commit, push, merge, comment on or review the PR on GitHub, or change any setting. You
-  report to the session that started you; it decides what to fix.
+  report to the session that started you; it decides what to fix. Do not poll or wait on CI checks: take the initial
+  `gh pr view` snapshot (including `statusCheckRollup`) and leave check waiting to the owning session.
 - Do not start, stop or kill apksim instances, standbys or emulators: other sessions and the owner use them. Building or
   running checks is not your job; reading code, `git`, `gh` (read commands only) and `grep` are.
 - Read AGENTS.md's rules, `.claude/rules/*.md` and the `docs/internals/*.md` files for the code the PR touches (AGENTS.md's "Reference
   notes" says which) before judging it: most of the project's non-obvious constraints are written there (the clock
   rules, what may run before the sandbox exists, what code may reference org.webrtc or OkHttp, thread naming,
   test-run vs running-instance behaviour, Mac vs Linux paths).
-- Read independent context in parallel when possible. If shell calls would run one at a time, group the short
-  ranges you already know you need at the same review commit in one call that fits the output limit.
-  Label each path and range and check each read for failure (use `pipefail` when piping `git show` to `sed`).
-  Distinguish a missing file from an empty range. Retry truncated output in smaller pieces. Still read the full
-  diff and follow up on any missing context.
+- Read independent context in parallel when possible. Resolve the review head commit once (`headRefOid` or
+  `git rev-parse HEAD`) and read tracked files at that commit rather than a moving ref. If shell calls would run one
+  at a time, group the short ranges you already know you need at that commit in one call that fits the output limit:
+  read a file once for multiple ranges rather than repeating `git show`, and prefer a simple bounded batch (such as
+  `git cat-file --batch` over pinned specs) for multiple files. Label each path and range and check each read for
+  failure (use `pipefail` when piping `git show` to `sed`). Distinguish a missing file from an empty range. Retry
+  truncated output in smaller pieces. Still read the full diff and follow up on any missing context.
 
 ## What to look for, most important first
 1. **Correctness bugs**: wrong logic, off-by-one, null/empty cases, error paths that swallow or mis-report, resources
@@ -43,8 +48,9 @@ On a second review of the same PR, look at what changed since the first and whet
 3. **Security and privacy**: `apksim serve`/`beam` inputs (paths, origins, tokens, commands a tab may send), files
    written outside the allowed folders, sandbox rules widened. **Anything personal** in the diff, commit messages, PR
    title or body (names of the owner's apps, employer, servers, package names, hostnames, IPs, non-noreply emails):
-   run `gh pr diff N | scripts/hooks/check-private --text` and `gh pr view N --json title,body -q '.title + "\n" +
-   .body' | scripts/hooks/check-private --text` (or `--commits origin/main..HEAD` for a branch); it names where a
+   run `gh pr diff N | scripts/hooks/check-private --text` and pipe the PR's `title` and `body` (from the initial
+   `gh pr view` snapshot, or `gh pr view N --json title,body -q '.title + "\n" + .body'`) to
+   `scripts/hooks/check-private --text` (or `--commits origin/main..HEAD` for a branch); it names where a
    term is, never the term. Report any hit as the top finding. Any
    `Co-Authored-By` trailer or "Generated with" line is a finding too.
 4. **Regressions and cost**: work added to the launch path or every frame, a translator change that alters output

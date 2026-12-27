@@ -1174,6 +1174,40 @@ median and for some jobs never.
 Not done: Macs and runners are the account's. With 40 jobs at once (GitHub Pro) the same replay gives 7.5 on average;
 with no limit it would be under 7, which is `changes`, `build` and one leg.
 
+## Agent review and PR workflow
+
+Local tool-use rules for agents reviewing diffs, tracking pull requests and running local scripts (without changing
+launcher defaults or adding runtime dependencies):
+
+- **Batching known review reads** (`.claude/agents/pr-reviewer.md`). Resolve the review head commit once
+  (`headRefOid` from the PR snapshot, or `git rev-parse HEAD` in a worktree); do not cache mutable branch refs across
+  sessions or pushes. Run independent context reads in parallel where the host supports it. When shell reads run one at
+  a time, group known short ranges at that pinned commit into one bounded call rather than repeated single-range calls:
+  read each tracked file once for multiple ranges, and prefer a simple bounded batch (such as `git cat-file --batch`
+  over pinned object specs) across multiple files before adding a dedicated tool. Label every path and range, check
+  each read for failure (`pipefail` when piping `git show` to `sed`), require exact bytes per requested range,
+  distinguish missing files from empty ranges, bound output size and fall back to smaller batches on truncation. Keep
+  the full diff, mandatory `AGENTS.md` / `.claude/rules/*.md` / `docs/internals/*.md` reads, privacy checks
+  (`scripts/hooks/check-private`) and follow-up reads for missing context. (On a Mac, 16 ranges from one pinned file
+  dropped from 702.5 ms to 44 ms median when read from one blob, and 12 distinct files dropped from 750 ms to 130 ms
+  with one `git cat-file --batch` call.)
+- **PR metadata, checks and completion notifications.** Take one initial PR snapshot with
+  `gh pr view N --json title,body,files,headRefName,headRefOid,baseRefName,state,statusCheckRollup` instead of separate
+  metadata and check-status calls. Keep `pr-reviewer` strictly read-only and non-polling. In the owning session, when
+  blocked waiting for CI checks or review, use the host's completion notifications or PR watch instead of manual
+  polling loops (`sleep`, repeated `gh pr checks`, or `gh pr checks --watch`). Preserve every required gate
+  (`linux-smoke`, `startup-gate`, `release-checks` when applicable, `outside-approval`, and the `pr-reviewer` pass).
+  Do not reuse a cross-session status cache and do not enable GitHub auto-merge (`.claude/hooks/guard-command.py` blocks
+  `--auto` because it squashes with the account email instead of the noreply address). On completion, take one fresh
+  read of the PR (`gh pr view N --json headRefOid,state,mergeStateStatus,statusCheckRollup`) to verify `headRefOid`
+  still matches the reviewed/pushed commit and every required check passed on that head.
+- **Local jobs: fewer empty continuation turns.** Keep host-specific wait defaults outside the `apksim` launcher and
+  shared runtime. For local builds, checks and scripts (`build.sh`, `train.sh`, `run-quick-checks.py`, `*-check.*`),
+  request a longer bounded first wait (for example 10–15 s) only when no independent work or interactive input is
+  pending, instead of repeated 1 s continuation loops. Preserve streamed progress output, cancellation and the final
+  exit status so immediate failures, early actionable output and interactive prompts still surface promptly. Do not use
+  this pattern for PR or CI monitoring; use host completion notifications / PR watch there instead.
+
 ## Flutter in CI
 
 `flutter-check.py` runs on the Flutter fixture (`testapks/flutter-fixture`, test-app.md) in the Linux image, where Mesa draws. Two jobs:
