@@ -385,11 +385,33 @@ final class PageScripts {
           }
           return its;
         }
-        // The text field of the same form an input method's Next goes to (Chromium: NextFocusableElementForImeAndAutofill).
+        // Where an input method's Next goes (Chromium: NextFocusableElementForImeAndAutofill): the way of the Tab key, to a field or a
+        // list of the same form, or of none where this has none. A button that submits is the form's end. Not into frames and shadow roots.
+        const FOCUS = 'input,select,textarea,button,a[href],area[href],iframe,summary,audio[controls],video[controls],[tabindex],[contenteditable]';
+        const owner = e => 'form' in e ? e.form : e.closest('form');
+        const submits = e => e.localName === 'button' ? e.type === 'submit' : e.localName === 'input' && /^(submit|image)$/.test(e.type);
+        const reached = e => !e.matches(':disabled') && !e.closest('[inert]') && e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible' && (!e.checkVisibility || e.checkVisibility());
+        // These have a picker on a device; to WebKit on a Mac they are fields for text.
+        const picked = e => /^(color|date|datetime-local|month|time|week)$/i.test(e.getAttribute('type') || '');
+        const tab = e => e.isContentEditable && !e.hasAttribute('tabindex') ? 0 : e.tabIndex;
+        const turn = e => tab(e) || Infinity;  // 1, 2 and so on come before all the others
         function beside(e, step) {
-          const all = e.form ? [...e.form.elements].filter(n => (kind(n) && n.tabIndex >= 0 && n.getClientRects().length) || n === e) : [];
-          return all[all.indexOf(e) + step] || null;
+          const all = [...e.getRootNode().querySelectorAll(FOCUS)].filter(n => n === e || tab(n) >= 0);
+          if (tab(e) >= 0 && all.some(n => tab(n) > 0)) all.sort((a, b) => turn(a) === turn(b) ? 0 : turn(a) - turn(b));
+          const dialog = e.closest('dialog:modal');  // all the rest is inert, though no attribute says so
+          let i = all.indexOf(e);
+          for (let steps = 0; i >= 0 && steps < 50 && (i += step) >= 0 && i < all.length;) {
+            const n = all[i];
+            if (dialog && !dialog.contains(n) || !reached(n)) continue;
+            steps++;
+            if (submits(n)) return null;
+            if (owner(n) !== owner(e)) continue;
+            if (n.localName === 'select' || n.isContentEditable || n.localName === 'textarea' && writable(n) || n.localName === 'input' && TEXT[n.type] && !picked(n) && writable(n)) return n;
+          }
+          return null;
         }
+        // Not looked for where PageField has another action whatever comes next: this is said with each key.
+        const goesOn = (e, t) => !e.enterKeyHint && (t !== 'textarea' && t !== 'editable' || !!e.inputMode);
         function field() {
           const e = active(), t = kind(e);
           if (!t) return closed(e) ? {k: 'field', unknown: true} : {k: 'field'};
@@ -413,7 +435,7 @@ final class PageScripts {
           if (start == null) start = end = text.length;  // a number or an e-mail address does not say
           return {k: 'field', i: id(e), t, m: mode(e), a: e.enterKeyHint || (e.getAttribute('enterkeyhint') || '').toLowerCase(), c: capitals(e, t),
             off: (e.getAttribute('autocomplete') || (e.form && e.form.getAttribute('autocomplete')) || '').toLowerCase() === 'off', raw: e.getAttribute('autocorrect') === 'off',
-            was: passwords.has(e), next: !!beside(e, 1), text: text.slice(0, LIMIT), s: Math.min(start, LIMIT), e: Math.min(end, LIMIT)};
+            was: passwords.has(e), next: goesOn(e, t) && !!beside(e, 1), text: text.slice(0, LIMIT), s: Math.min(start, LIMIT), e: Math.min(end, LIMIT)};
         }
         // `tapped`: the page has just had a tap, which shows the keyboard for the field again. `edited`: an input method changed the
         // field, and its copy with it: what the page made of that counts, also when it is what there was before (maxlength).

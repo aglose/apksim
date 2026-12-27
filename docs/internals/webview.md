@@ -113,6 +113,9 @@ dropped, or a drag would jump back. `window.scrollY` is a whole number of CSS pi
   `wrap_content`: `getScrollY` then ran a whole view past the end.
 - `overflow: hidden` or `clip` on the root, or on the body where the root has none, keeps a finger and the wheel from the page, not
   `scrollTo` (`ways`). The body's own overflow is the document's then: with `overflow: auto` on it a drag scrolled nothing.
+  As on a phone for a page as wide as the screen. One that is wider a phone shows smaller, and there a finger moves over the picture whatever `overflow` says, unless both the root and the body are `hidden`; here no page is shown smaller.
+  An app's `scrollTo` moves such a page here; on a phone the View says that it has and the page stays.
+- **How far a finger moves the page** is the finger's way less the touch slop, each time the same. On a phone the same drag of 200 dp gave 447 and 498 px in two runs, so there is no number to copy. A turn of the wheel is 64 dp on both.
 - A page with `scroll-snap` stops elsewhere than it was told. The View takes that place once no finger or fling moves it
   (`rest`); taken after every step, a slow drag would never leave the first place.
 - A finger a parent took, or whose document went, scrolls and flings nothing with the answers that still come
@@ -136,10 +139,11 @@ An `inputmode` counts for text, `search`, a password, a `textarea` and a `conten
 `SupportsInputModeAttribute`). A field that was a password once is one still, also where the page showed it before its first focus (`types` in `PageScripts` watches
 that), but a script that makes and changes an element before it is in the page, or does so in a shadow root, is not seen. A recording leaves such a field out whatever
 its `inputmode` (`password`). The keyboard comes with the focus, also where the same field had it a moment ago (`again`), not with a change of the field. Of 101 kinds and changes compared with that phone the `inputType`
-is another for the six date, time and colour fields alone: no text fields there, and here they take text for want of a picker ("Date, time and colour" below). Not done: Next
-is offered within a form only, where a device also goes on between fields outside of any, to a `<select>`, and not past a submit button. Its text is
+is another for the six date, time and colour fields alone: no text fields there, and here they take text for want of a picker ("Date, time and colour" below).
+Next is Chromium's (`beside`, `NextFocusableElementForImeAndAutofill`): on the way of the Tab key, `tabindex` included, the first field, `contenteditable` or `<select>` of the same form, or of none where the field has none. What is disabled, read-only,
+unseen or no field is passed over, and a button that submits ends the way, in a form or not. All 33 pages compared with that phone say the same. Unlike a device's, it does not go into or out of a frame or a shadow root. The field's text is
 a copy, changed at once by its own edits and by the page's when no input is on its way. A commit has `keydown` and `keyup` 229 around
-it, and "\n" is Enter. The keyboard is asked for when a field gets the focus and the page has had a touch or key, and again
+it, and "\n" is Enter. A key that comes to the page itself has `keydown`, `keypress` and `keyup` on both; one that is injected on a phone goes through its keyboard app first, which may put the text in instead, and then there is no `keypress`. The keyboard is asked for when a field gets the focus and the page has had a touch or key, and again
 by a tap on it; it is hidden when no field has the focus, unless another view has it by then. An edit is always followed by the
 page's own text (`apksimReport`'s `edited`), as `maxlength` or a script may have left it out. `deleteSurroundingText` selects and deletes
 each side in the page (`apksimDelete`): the selection stays, and a count of any size costs no more than the text there is.
@@ -549,7 +553,7 @@ elements without knowing of pages. It was one empty view before.
   from what is known of Chromium's code: compare with a device before changing it.
 - A view that was never in a window but was measured and laid out has a picture too (an app that draws a receipt by
   itself), but a moment after `onPageFinished`: drawn within that call it is still empty.
-- Touch and pointer events of a finger are not trusted ones; a page that asks `isTrusted` of them sees it. A second tap is a click of
+- Touch and pointer events of a finger, and the `keydown` and `keyup` 229 around an input method's text, are not trusted here, though they are on a phone: a page that asks `isTrusted` of them sees it, and WebKit lets no script change it. A second tap is a click of
   its own, not `dblclick`. `matchMedia('(pointer: coarse)')` and `hover` answer for a Mac's mouse.
 - A frame of another origin gets the click and the keys, not the touch events, and nothing scrolls in it by a drag.
 - The tree ("The tree"): what is in a frame of another origin (the frame itself is there, empty), text of CSS `::before` and `::after`, list markers, tables' rows and columns
