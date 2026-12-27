@@ -3,7 +3,6 @@ package dev.apksim;
 import android.animation.ValueAnimator;
 import android.app.Application;
 import android.content.res.Configuration;
-import android.net.Uri;
 import android.os.IBinder;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -12,9 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.Implementation;
-import org.robolectric.annotation.Implements;
-import org.robolectric.shadows.ShadowContentResolver;
 
 /**
  * The device as the app's other processes see it ({@link AppProcesses}, --processes declared): a control command or a
@@ -197,16 +193,5 @@ final class ProcessDevice {
     if (!AppProcesses.other() || !c[0].equals("setting")) return null;
     set(c);
     return "ok";
-  }
-
-  /** ContentResolver.notifyChange reaches the observers in the app's other processes too, as the system's content service does. */
-  @Implements(android.content.ContentResolver.class)
-  public static class ShadowSimContentResolver extends ShadowContentResolver {
-    @Implementation
-    @Override
-    protected void notifyChange(Uri uri, android.database.ContentObserver observer, int flags) {
-      super.notifyChange(uri, observer, flags);
-      if (AppProcesses.on) AppProcesses.tellObservers(uri, flags);
-    }
   }
 }

@@ -9,6 +9,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.IContentProvider;
 import android.content.OperationApplicationException;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -65,6 +66,14 @@ public class ShadowSimContentResolver extends ShadowContentResolver {
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  /** Reaches the observers in the app's other processes too, as the system's content service does ({@link AppProcesses}). */
+  @Implementation
+  @Override
+  protected void notifyChange(Uri uri, ContentObserver observer, int flags) {
+    super.notifyChange(uri, observer, flags);
+    if (AppProcesses.on) AppProcesses.tellObservers(uri, flags);
   }
 
   @Implementation(minSdk = 26, methodName = "query")
