@@ -32,6 +32,7 @@ final class PageHistory {
     Text text;   // it is one
     long document;  // the page it is a place in: others with its number are reached without a load
     boolean moved;  // the page went there in itself: from anywhere else that is an ordinary address, whatever the page had come by
+    boolean failed;  // its load did, and it has an error page
     long form;   // it is what a server answered to a form: the decision that let it go (SimWebView.pageForm); -1: what was sent is not there any more
   }
 
@@ -89,7 +90,8 @@ final class PageHistory {
     Entry at = entries.contains(target) ? target : now != null && now.text == null && now.url.equals(url) ? now : push();
     index = entries.indexOf(at);
     at.url = url;
-    at.title = "";
+    if (!at.failed) at.title = "";  // else it has its error page's already
+    at.failed = true;
     at.text = null;
     at.moved = false;
     if (at.form != 0) at.item = 0;  // which would post again, and the entry may be an ordinary one now

@@ -71,6 +71,7 @@ class WebViewFilesTest {
     heard.clear()
     onMain { load(web) }
     waitFor("the end of $ends") { heard.contains("finished $ends") }
+    onMain {}  // an error page comes right after
   }
 
   private fun evaluate(web: WebView, script: String): String {
@@ -135,7 +136,7 @@ class WebViewFilesTest {
     val web = web()
     for (url in listOf("$ASSETS/none.html", "file:///android_res/raw/none.html", "file:///android_res/none", "file:///android_asset/", "content://${context.packageName}.none/x")) {
       loads(web, url)
-      assertEquals(listOf("started $url", "error $url -1 net::ERR_FILE_NOT_FOUND main", "finished $url"), heard.filter { !it.startsWith("resource") })
+      assertEquals(listOf("started $url", "error $url -1 net::ERR_FILE_NOT_FOUND main", "finished $url", "visited $url"), heard.filter { !it.startsWith("resource") })
     }
   }
 

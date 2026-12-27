@@ -304,7 +304,8 @@ class WebViewInputTest {
 
   /** Each frame of a page speaks for the fields it can see: what the app hears is always of the one that has the focus. */
   private fun fieldsInFrames(frame: String) = page("<input class=box style='top:40px'>" + frame) {
-    val text = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+    val text = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or
+      InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     val password = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
     for (round in 1..3) {
       tap(60f, 70f)
@@ -861,16 +862,44 @@ class WebViewInputTest {
     }
     val text = InputType.TYPE_CLASS_TEXT
     val web = text or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
-    val correct = InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+    val caps = InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    val correct = InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or caps
     val expected = mapOf("text" to (web or correct), "email" to (text or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS),
-      "number" to (InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL), "tel" to InputType.TYPE_CLASS_PHONE,
-      "url" to (text or InputType.TYPE_TEXT_VARIATION_URI), "search" to web, "password" to (text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD),
-      "numeric" to InputType.TYPE_CLASS_NUMBER, "area" to (web or correct or InputType.TYPE_TEXT_FLAG_MULTI_LINE),
+      "number" to (InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or caps), "tel" to (InputType.TYPE_CLASS_PHONE or caps),
+      "url" to (text or InputType.TYPE_TEXT_VARIATION_URI), "search" to (web or caps), "password" to (text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD),
+      "numeric" to (InputType.TYPE_CLASS_NUMBER or caps), "area" to (web or correct or InputType.TYPE_TEXT_FLAG_MULTI_LINE),
       "edit" to (web or correct or InputType.TYPE_TEXT_FLAG_MULTI_LINE), "check" to null, "ro" to null)
     assertEquals(expected, expected.keys.associateWith { of(it)?.inputType })
     assertEquals(EditorInfo.IME_ACTION_SEARCH, of("search")!!.imeOptions and EditorInfo.IME_MASK_ACTION)
     assertEquals(EditorInfo.IME_ACTION_SEND, of("send")!!.imeOptions and EditorInfo.IME_MASK_ACTION)
     assertEquals(EditorInfo.IME_ACTION_GO, of("text")!!.imeOptions and EditorInfo.IME_MASK_ACTION)
+  }
+
+  /** As a phone's WebView 159 answers for each of these. */
+  @Test fun aFieldOrItsFormSaysWhatIsCapital() {
+    val none = 0
+    val sentences = InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    val words = InputType.TYPE_TEXT_FLAG_CAP_WORDS
+    val characters = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+    val fields = listOf("<input>" to sentences, "<input autocapitalize=off>" to none, "<input autocapitalize=none>" to none, "<input autocapitalize=on>" to sentences,
+      "<input autocapitalize=WORDS>" to words, "<input autocapitalize=characters>" to characters, "<input autocapitalize=nonsense>" to sentences,
+      "<input inputmode=email>" to sentences, "<input type=tel autocapitalize=words>" to words,
+      "<input type=email autocapitalize=words>" to none, "<input type=url autocapitalize=sentences>" to none, "<input type=password autocapitalize=words>" to none,
+      "<form autocapitalize=words><input></form>" to words, "<form autocapitalize=off><textarea></textarea></form>" to none,
+      "<form autocapitalize=off><input autocapitalize=words></form>" to words,
+      "<form autocapitalize=off><div contenteditable>x</div></form>" to sentences, "<div autocapitalize=off><input></div>" to sentences)
+    page(fields.withIndex().joinToString("") { (i, f) -> "<section id=s$i>${f.first}</section>" }) {
+      onMain { web.requestFocus() }
+      val capitals = sentences or words or characters
+      assertEquals(fields, fields.mapIndexed { i, f ->
+        js("document.activeElement.blur()")
+        waitFor("no field") { connection() == null }
+        js("document.querySelector('#s$i input, #s$i textarea, #s$i [contenteditable]').focus()")
+        val info = EditorInfo()
+        waitFor("the field of ${f.first}") { connection(info) != null }
+        f.first to (info.inputType and capitals)
+      })
+    }
   }
 
   @Test fun anInputMethodEditsTheField() = page(form, "compositionstart compositionend input keydown") {

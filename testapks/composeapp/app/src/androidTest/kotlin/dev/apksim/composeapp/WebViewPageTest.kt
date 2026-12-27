@@ -300,7 +300,10 @@ class WebViewPageTest {
     waitFor("the error") { heard.contains("finished https://other.invalid/") }
     evaluate(web, "document.title = 'Third'")  // the page is still there, where a device shows its own error page
     Thread.sleep(300)
-    assertEquals("not the title of the page before", "https://other.invalid/ other.invalid/", onMain { "${web.url} ${web.title}" })
+    assertEquals("https://other.invalid/", onMain { web.url })
+    val title = onMain { web.title }
+    assertTrue("the error page's, in the device's language, not the address nor of the page before: $title", title !in listOf(null, "", "Second", "Third", "other.invalid/"))
+    assertEquals("what the app was told", "title $title", heard.last { it.startsWith("title") })
   }
 
   /** A script is enough for a page to be there, with no load of the app's before it. */
@@ -627,7 +630,8 @@ class WebViewPageTest {
       val web = web()
       onMain { web.loadUrl("$to/page") }
       waitFor("onPageFinished") { heard.contains("finished $to/page") }
-      assertEquals(listOf("started $to/page", "error $to/page -2 net::ERR_INTERNET_DISCONNECTED main", "finished $to/page"), heard)
+      onMain {}  // the error page comes right after
+      assertEquals(listOf("started $to/page", "error $to/page -2 net::ERR_INTERNET_DISCONNECTED main", "finished $to/page", "title ${onMain { web.title }}"), heard)
       heard.clear()
       onMain { web.postUrl("$to/post", ByteArray(1)); web.loadUrl("file:///android_asset/none.html") }
       waitFor("both errors") { heard.count { it.startsWith("error") } == 2 }

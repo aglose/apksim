@@ -43,6 +43,7 @@ check in CI compares that list with the jars, native libraries, fonts and hyphen
 | [Eclipse Temurin JDK 24](https://adoptium.net/) | The Java runtime: `work/jre` in a release's tarball, `/opt/java/openjdk` in the image. Its own notices are in its `legal` folder; its source is at https://github.com/adoptium/jdk24u | GPL-2.0 with Classpath Exception | [GPL-2.0-classpath.txt](licenses/GPL-2.0-classpath.txt) |
 | [OpenBSD `fts`](https://android.googlesource.com/platform/bionic/) | `native/bionic_fts.c`, part of `libelfloader`: changed from Android's copy | BSD-3-Clause | [openbsd-fts.txt](licenses/openbsd-fts.txt) |
 | [Android's ExpatParser](https://android.googlesource.com/platform/libcore/) | `native/expatparser.c` (`libexpatparser`): a C port of `org_apache_harmony_xml_ExpatParser.cpp`, Copyright 2008 The Android Open Source Project | Apache-2.0 | [Apache-2.0.txt](licenses/Apache-2.0.txt) |
+| [Chromium's translations of one title](https://chromium.googlesource.com/chromium/src/+/main/components/strings/) | `webview-error-titles.tsv` in `apksim.jar`: what WebView's page for a failed load is called | BSD-3-Clause | [chromium.txt](licenses/chromium.txt) |
 | [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) | `scripts/appmap.woff2` (its Latin part) and every map `apksim map` writes; the documentation site | OFL-1.1 | [appmap-font-OFL.txt](scripts/appmap-font-OFL.txt) |
 
 ### Inside the native libraries of Android's framework

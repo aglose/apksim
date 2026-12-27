@@ -129,7 +129,12 @@ WebKit sends a key the page has no use for to `NSApp` again; the hook in `keepIn
 focus or goes to `onUnhandledKeyEvent`. Back, volume and the like never go to the page. Ctrl+A, C, X, V, Z and Y are editing
 commands after the page has left the key alone.
 
-**An input method** gets an InputConnection for the focused field, with Chromium's `inputType` and action for it. Its text is
+**An input method** gets an InputConnection for the focused field, with Chromium's `inputType` and action for it. A sentence's first letter
+is capital unless `autocapitalize` says otherwise, on the field or on the form of an `input` or `textarea` (not of a `contenteditable`), and never in an
+address or a password (`capitals` in `PageScripts`; compared with WebView 159 on a phone, `WebViewInputTest`).
+Not done, of the kinds of field compared: `type=date`, `time` and `month` are no text fields there, `inputmode=text` leaves an e-mail, password, number or telephone field
+what it is, as `search` does the first two and `numeric` an e-mail field, and a field that
+was a password before its first focus is one still. Its text is
 a copy, changed at once by its own edits and by the page's when no input is on its way. A commit has `keydown` and `keyup` 229 around
 it, and "\n" is Enter. The keyboard is asked for when a field gets the focus and the page has had a touch or key, and again
 by a tap on it; it is hidden when no field has the focus, unless another view has it by then. An edit is always followed by the
@@ -328,6 +333,13 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
   `onLoadResource` for each, `onReceivedError` and `onReceivedHttpError` not for the main frame. A socket's failure is the page's alone.
 - `history.pushState` and `replaceState`: `doUpdateVisitedHistory`, and `getUrl` follows. A move to a `#place`: `onPageFinished` too. For
   pages from the web and from files only; of a text's own moves nothing is heard. All of it is read from `_committedURL`: WKWebView's `URL` is that of a link on its way.
+- After the `onPageFinished` of a load that failed the app hears of WebView's own error page, as on a phone (WebView 159): `doUpdateVisitedHistory`,
+  `onReceivedTitle`, `onPageCommitVisible` (`errorPage`). `loadUrl()` of the address that has just failed is a reload to it too; after `reload()`, back and
+  forward the title is said only where the app had last heard another one. Its title is Chromium's translation for the default locale
+  (`ErrorPage`, `webview-error-titles.tsv`, 82 languages of the version in `Mac.CHROMIUM`, the same words on Chromium's main in December 2026); a device reads its own once, when it starts the app. An app that loads something else from within
+  these hears of that instead. Not done: the page itself is not drawn, `document.title` is the page before's, and `getTitle` is the address and not
+  the page before's title until the error page is there. A link to a scheme nobody knows leaves the page (below), where a phone has the error page; and a text
+  whose base is a `javascript:` address, which WebKit does not load, is a page at about:blank there.
 - After a failed load the page before is gone to the app, though WebKit still has it (`gone`): an address in it with a `#place` is loaded, not moved to.
 - `file:` and `content:`: as a web address ("Files" below). A redirect to `content:` is `net::ERR_UNSAFE_REDIRECT`, after `shouldOverrideUrlLoading`; one to `file:` WebKit refuses itself, `net::ERR_FAILED` of the address asked for.
 - Any other address: started, `onReceivedError`, finished (`ERROR_UNSUPPORTED_SCHEME`). The page stays; if it was still loading

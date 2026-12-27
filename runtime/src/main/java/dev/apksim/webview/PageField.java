@@ -163,7 +163,7 @@ final class PageField {
     input |= switch (f.optString("c")) {
       case "characters" -> InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS;
       case "words" -> InputType.TYPE_TEXT_FLAG_CAP_WORDS;
-      case "sentences", "on" -> InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+      case "sentences" -> InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
       default -> 0;
     };
     if (was && !mode.equals("numeric") && type.equals("text")) input = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;

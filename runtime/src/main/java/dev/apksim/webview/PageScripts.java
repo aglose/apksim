@@ -361,6 +361,15 @@ final class PageScripts {
           if (e.localName === 'input') return writable(e) && !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/.test(e.type) ? TEXT[e.type] || 'text' : null;
           return e.isContentEditable ? 'editable' : null;
         }
+        // Chromium's: sentences unless the field says otherwise, or its form for an input and a textarea. Never an address or a password.
+        function capitals(e, t) {
+          if (/^(email|url|password)$/.test(t)) return 'none';
+          const said = n => {
+            const v = (n.getAttribute('autocapitalize') || '').toLowerCase();
+            return !v ? '' : v === 'off' || v === 'none' ? 'none' : v === 'words' || v === 'characters' ? v : 'sentences';
+          };
+          return said(e) || t !== 'editable' && e.form && said(e.form) || 'sentences';
+        }
         // The text field of the same form an input method's Next goes to (Chromium: NextFocusableElementForImeAndAutofill).
         function beside(e, step) {
           const all = e.form ? [...e.form.elements].filter(n => (kind(n) && n.tabIndex >= 0 && n.getClientRects().length) || n === e) : [];
@@ -386,7 +395,7 @@ final class PageScripts {
             try { start = e.selectionStart; end = e.selectionEnd; } catch (x) {}
           }
           if (start == null) start = end = text.length;  // a number or an e-mail address does not say
-          return {k: 'field', i: id(e), t, m: e.inputMode || '', a: e.enterKeyHint || (e.getAttribute('enterkeyhint') || '').toLowerCase(), c: (e.getAttribute('autocapitalize') || '').toLowerCase(),
+          return {k: 'field', i: id(e), t, m: e.inputMode || '', a: e.enterKeyHint || (e.getAttribute('enterkeyhint') || '').toLowerCase(), c: capitals(e, t),
             off: (e.getAttribute('autocomplete') || (e.form && e.form.getAttribute('autocomplete')) || '').toLowerCase() === 'off', raw: e.getAttribute('autocorrect') === 'off',
             was: passwords.has(e), next: !!beside(e, 1), text: text.slice(0, LIMIT), s: Math.min(start, LIMIT), e: Math.min(end, LIMIT)};
         }

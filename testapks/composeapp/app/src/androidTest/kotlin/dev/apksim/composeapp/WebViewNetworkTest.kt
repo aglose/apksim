@@ -114,6 +114,19 @@ class WebViewNetworkTest {
     }
   }
 
+  /** What comes after onPageFinished of a load that failed: WebView's own page for it, in whatever language. */
+  private fun errorPage(of: String) = listOf("visited $of", "title $errorTitle", "visible $of")
+
+  private val errorTitle by lazy {
+    val before = heard.toList()
+    val web = web()
+    onMain { web.loadUrl("myapp://none") }
+    waitFor("the error page") { heard.contains("visible myapp://none") }
+    heard.clear()
+    heard.addAll(before)
+    onMain { web.title!! }
+  }
+
   /** Loads and waits for its end; what the app heard. */
   private fun load(web: WebView, url: String, end: String = url): List<String> {
     heard.clear()
@@ -170,13 +183,16 @@ class WebViewNetworkTest {
     val web = web()
     val content = "content://${context.packageName}.shared/some"
     onMain { web.settings.allowFileAccess = true }
+    // Its address is heard of as visited only once, after the error and for the error page: never for what is there.
+    fun onlyRefused(to: String) = assertEquals(listOf("started $to", "error $to -1 net::ERR_UNSAFE_REDIRECT", "finished $to") + errorPage(to),
+      heard.filter { !it.startsWith("resource") && !it.startsWith("asked") })
     for (to in listOf("file:///android_asset/web/next.html", content)) {
       load(web, "$WEB/ok")
       heard.clear()
       onMain { web.loadUrl("$WEB/redirect?to=${enc(to)}") }
       waitFor("an end") { heard.any { it.startsWith("finished") } }
       quiet()
-      assertTrue("$heard", heard.none { it == "visited $to" } && heard.any { it.startsWith("error") })
+      if (to == content) onlyRefused(to) else assertTrue("$heard", heard.none { it == "visited $to" } && heard.any { it.startsWith("error") })
     }
     // Nor by going back to a page whose server has thought better of it.
     val once = "$WEB/once?to=${enc(content)}"
@@ -186,7 +202,7 @@ class WebViewNetworkTest {
     onMain { web.goBack() }
     waitFor("an end") { heard.any { it.startsWith("finished") } }
     quiet()
-    assertTrue("$heard", heard.contains("error $content -1 net::ERR_UNSAFE_REDIRECT") && heard.none { it == "visited $content" })
+    onlyRefused(content)
     onMain { web.settings.javaScriptCanOpenWindowsAutomatically = true }  // or neither would come as far as the question whose it is
     val frame = page("<a id=a target=_top href='$content'>a</a><script>onmessage = e => { if (e.data == 'link') document.getElementById('a').click(); else open('file:///android_asset/web/next.html') }; parent.postMessage('there', '*')</script>")
     load(web, "file:///android_asset/web/next.html")
@@ -348,14 +364,15 @@ class WebViewNetworkTest {
     for ((url, error) in names) {
       val end = if (url.contains("refused.apksim.test/b")) "https://refused.apksim.test/b" else url
       val got = load(web, url, end).filter { !it.startsWith("resource") && !it.startsWith("asked") }
-      assertEquals(listOf("started $end", "error $end $error", "finished $end"), got)
+      assertEquals(listOf("started $end", "error $end $error", "finished $end") + errorPage(end), got)
       assertEquals(end, onMain { web.url })
     }
     // Reloading what failed asks for that again.
     heard.clear()
     onMain { web.reload() }
     waitFor("the end") { heard.contains("finished https://refused.apksim.test/b") }
-    assertTrue("$heard", heard.any { it.startsWith("error https://refused.apksim.test/b") })
+    onMain {}
+    assertTrue("$heard", heard.any { it.startsWith("error https://refused.apksim.test/b") } && heard.contains("visited https://refused.apksim.test/b again"))
     // To the app the page before has gone: a #place in it is a page to load, not a move.
     val there = load(web, "$WEB/ok#there")
     assertEquals("$there", listOf("resource $WEB/ok", "started $WEB/ok#there"), there.filter { it.startsWith("resource") || it.startsWith("started") })
@@ -500,7 +517,7 @@ class WebViewNetworkTest {
     load(web, "https://b\u00fccher.apksim.test/ok", "https://xn--bcher-kva.apksim.test/ok")
     assertEquals("ok", text(web))
     val got = load(web, "https://999999999999/")
-    assertEquals(listOf("started https://999999999999/", "error https://999999999999/ -12 net::ERR_INVALID_URL", "finished https://999999999999/"), got)
+    assertEquals(listOf("started https://999999999999/", "error https://999999999999/ -12 net::ERR_INVALID_URL", "finished https://999999999999/") + errorPage("https://999999999999/"), got)
   }
 
   @Test fun aTextMayNameTheWeb() {
@@ -838,20 +855,20 @@ class WebViewNetworkTest {
     load(web, one)
     assertEquals("one text [one]", list(web))
     load(web, gone)
-    assertEquals("one text one [gone]", list(web))
+    assertEquals("one text one [$errorTitle]", list(web))
     load(web, gone)
     goes(gone) { web.reload() }
-    assertEquals("one text one [gone]", list(web))
+    assertEquals("one text one [$errorTitle]", list(web))
     assertEquals(arrives(one, "one"), goes(one) { web.goBack() })
     assertEquals(listOf("started $BASE", "visited about:blank", "visible $BASE", "title text", "finished $BASE"), goes(BASE) { web.goBack() })
-    assertEquals("one [text] one gone", list(web))
+    assertEquals("one [text] one $errorTitle", list(web))
     assertEquals("t", text(web))
     goes(one) { web.goBack() }
-    assertEquals("[one] text one gone", list(web))
+    assertEquals("[one] text one $errorTitle", list(web))
     goes(one) { web.goBackOrForward(2) }
-    assertEquals("one text [one] gone", list(web))
+    assertEquals("one text [one] $errorTitle", list(web))
     assertTrue(goes(gone) { web.goForward() }.contains("error $gone -6 net::ERR_CONNECTION_REFUSED"))
-    assertEquals("one text one [gone]", list(web))
+    assertEquals("one text one [$errorTitle]", list(web))
     goes(BASE) { web.goBackOrForward(-2) }
     val two = page("2", "two", OTHER)
     goes(two) { web.evaluateJavascript("location.href = '$two'", null) }
@@ -911,8 +928,8 @@ class WebViewNetworkTest {
     val after = page("after", "after")
     load(web, after)
     val miss = "error $WEB/posted -1 net::ERR_CACHE_MISS POST"
-    assertEquals(listOf("started $WEB/posted", miss, "finished $WEB/posted"), goes("$WEB/posted") { web.goBack() })
-    assertEquals("start [posted] after", list(web))
+    assertEquals(listOf("started $WEB/posted", miss, "finished $WEB/posted") + errorPage("$WEB/posted"), goes("$WEB/posted") { web.goBack() })
+    assertEquals("start [$errorTitle] after", list(web))
     heard.clear()
     onMain { web.reload() }
     quiet()
