@@ -55,6 +55,7 @@ want "runtime/src/main/java/dev/apksim/Libc.java" "code startup arm64 loader flu
 want "runtime/src/main/java/dev/apksim/LinuxVpn.java" "code startup arm64"
 want "runtime/src/main/java/dev/apksim/OsMemory.java" "code startup loader flutter"
 want "runtime/src/main/java/dev/apksim/OsEnv.java" "code startup loader"
+want "runtime/src/main/java/dev/apksim/ParcelBuffer.java" "code startup loader"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/OsEnvTest.kt" "code loader affected"
 want "runtime/src/main/java/dev/apksim/SysProps.java" "code startup loader"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/LogTagTest.kt" "code loader affected"

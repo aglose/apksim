@@ -4,25 +4,42 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Code notes
-- A primitive Parcel read without enough bytes returns the default and leaves the cursor alone. OpenUDID
-  writes an int, sends a different Parcel to its service and reads the first one at its end in
-  `onServiceConnected`. Robolectric's `ShadowParcel.ByteBuffer.readValue` threw `UnreliableBehaviorError`
-  there. `patchParcelBuffer` in `scripts/relocate-libs.java` suppresses its missing-rewind assertion and
-  checks available bytes before `readPrimitive` and `readZeroes` (#1565, #1566). A seek past the end
-  moves just the cursor. The reported size includes that position until the next seek, without changing
-  the stored extent. `appendFrom` checks its source range against that extent, copies at the cursor and
-  keeps the suffix. A partial overwrite still fails the item consistency check if a full read fits.
-  `ShadowSimParcel` retains complete descriptor copies before releasing overwritten descriptors, including
-  overlapping copies within one Parcel. Recheck the private buffer fields on Robolectric upgrades.
-  Checks: `ParcelReadTest` and `scripts/art-issues.py --engine apksim --case Cursor`.
-- `RemoteBinders` (binder calls across apps, docs/multi-app.md phase 4) reads and fills Robolectric's Parcel by
-  reflection on private names of `ShadowParcel`: `NATIVE_BYTE_BUFFER_REGISTRY`, `ByteBuffer.data`, `dataSize` and
-  `writeItem`, and `FakeEncodedItem(int, Object)` with its `sizeBytes` and `value`. Re-check them at every Robolectric
-  upgrade: only `scripts/crossapp-check.py` (ci-smoke's device leg) would catch a break. ShadowParcel stores a file
-  descriptor as its int, so a bare descriptor cannot cross (the other app reads null). `RemoteFds` subclasses `ShadowParcelFileDescriptor`
+- A Parcel's data is bytes, as a device's is (`ParcelBuffer`, under `ShadowSimParcel`'s natives, #1566), with the binders and
+  file descriptors in a table beside them. Robolectric's `ShadowParcel.ByteBuffer` keeps a typed value for each write and
+  throws where a device answers what the bytes say: a seek past the end, `appendFrom` before the end, an int read as a
+  float, a long half written over, a gap that `setDataSize` left. No native of Robolectric's is used now (nor its
+  `writeByteArray` and `writeBlob`, which call its own), so a new framework level's natives are to be added here.
+  - The rules were measured on an API 37 emulator, and `ParcelBufferTest` passes there too. AOSP's `Parcel.cpp` on main says
+    otherwise in places (its `appendFrom` always grows the size): go by the device.
+  - Too little left answers 0 or null and stays. A read that touches an object's 24 bytes answers 0 or null and moves on;
+    a write there throws SecurityException (a string, OutOfMemoryError). An object cut by a smaller size or by
+    `appendFrom`'s range is gone, and its descriptor closed.
+  - A position past the end is kept, and `dataSize` answers it. A write there works in the capacity there is, which grows
+    as a device's does (128 bytes, then half as much again), and throws IllegalArgumentException beyond it.
+  - Memory never written is zeros here and whatever was there on a device; after a smaller size, the old bytes on both.
+  - At the end, `readInt()` answers 0 and stays, just after a write as well: OpenUDID reads the wrong Parcel so in
+    `onServiceConnected` (`ParcelReadTest`, `scripts/art-issues.py --engine apksim --case Cursor`). A length read there is 0 too, so
+    `createByteArray()` gives an empty array. It gives null, and `readByteArray` throws, past the end and in a Parcel with no
+    room allocated: a local call's reply nobody wrote to. The same reply from another process has a buffer, so it is empty
+    (`fill`). Measured, on both.
+  - `marshall` gives the bytes, and refuses objects. It gave a Java stream of the typed values before, and checkpoints and
+    Health Connect stores on disk hold those: `unmarshall` still reads one (`theOldMarshalledFormIsRead`). An apksim from
+    before cannot read the new form (the Health Connect store's version says so, and it starts empty). A null binder takes 28
+    bytes here, as on a device, and took 20 there, so an old Bundle that holds one is misread after it: its lengths were
+    counted the old way.
+  - Between tests `closeDescriptors` goes through the Parcels still there while a thread of the last test may write to one, so the
+    tables are concurrent maps and whoever takes an entry out closes it, once.
+  - Not done: `writeString8` takes UTF-16's room, as Robolectric's did (a device's is UTF-8), and a blob has no word for how
+    it was sent (a device's has, and one over 16 KiB is shared memory). The old marshalled form does not tell either from
+    the plain kind, so its readers would need another way to. A ParcelFileDescriptor is Robolectric's int, not a descriptor. `hasFileDescriptors`, `hasBinders` and `compareData` still answer
+    a default (docs/stub-census.tsv).
+- `RemoteBinders` (binder calls across apps, docs/multi-app.md phase 4) sends a Parcel's bytes, then each binder and
+  ParcelFileDescriptor's file with its place in them. A bare descriptor is left out, so the other app reads null.
+  `RemoteFds` subclasses `ShadowParcelFileDescriptor`
   (running instances; SimRunner adds it) and reads its private `file`, `origFile`, `origMode`,
   `filesInTransitById` and `NEXT_FILE_ID`, and for `LocalSockets.ShadowSimParcelFileDescriptor`
-  `closed`, `handler` and `onCloseListener`: the same rule applies to them (`DescriptorOwnershipTest` reads those).
+  `closed`, `handler` and `onCloseListener`: re-check them at every Robolectric upgrade (`DescriptorOwnershipTest` reads
+  the last three, `scripts/crossapp-check.py` in ci-smoke's device leg the others).
 - ART's own methods of `java.io.FileDescriptor` (`getInt$`, `setInt$`, `release$`, `getOwnerId$`, `setOwnerId$`,
   `isSocket$`, `cloneForFork`), which the JDK's class lacks on the Mac and Linux alike. Robolectric's instrumentation
   answers the first three at the call site; `ShadowIoUtils.setFdOwner` and the shadow of `BlockGuardOs.close` replace callers of
@@ -49,10 +66,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   file's. `FileDescriptor.in`, `out` and `err` stay open: the process goes on printing. `dup` gives an owner, as `open` does; `dup2`'s only names its number.
   `dup2` onto a number in use is EBUSY unless the app was told of that number (`getFd`, `detachFd`, `adoptFd`, `fcntlInt`, an earlier `dup2`: `Descriptors.told`): the others are
   mostly the JVM's jars and apksim's own files and sockets, and a device's `dup2` closes whatever is there. So a number only native code knows is refused too; onto 1 and 2 it does nothing (native.md).
-  Who keeps the file once its sender closes it has a descriptor of its own: `ShadowSimParcel` writes the number of a duplicate, closed with the
-  Parcel's data (recycle, a smaller data size; an `appendFrom` shares it), and gives each reader another; a `ParcelFileDescriptor` puts a duplicate
+  Who keeps the file once its sender closes it has a descriptor of its own: `ParcelBuffer` keeps a duplicate, closed with the
+  Parcel's data (recycle, a smaller data size; an `appendFrom` makes one more), and gives each reader another; a `ParcelFileDescriptor` puts a duplicate
   in Robolectric's transit on every write, even when an earlier copy still waits there. Sharing an ID lost the second
-  transfer when two isolates got the same descriptor at once. `ShadowSimParcel.HELD` counts each transit ID
+  transfer when two isolates got the same descriptor at once. `ParcelBuffer.Sent` counts the Parcels that hold each transit ID
   across `appendFrom` and `DesktopBinders.copyParcel`. Recycling, destroying or shortening the last Parcel closes
   an unread duplicate, including one decoded from another app. The shadow wraps Robolectric's `CREATOR` to
   claim the file before returning the descriptor. It then belongs to the reader even when the Parcel goes away,

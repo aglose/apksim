@@ -29,11 +29,11 @@ import org.robolectric.shadows.ShadowParcelFileDescriptor;
  *
  * <p>Robolectric's ParcelFileDescriptor writes a number into the Parcel that only its own process can turn back into a
  * file (its "files in transit"), and that number cannot be told apart from any other int. So a running instance's
- * ParcelFileDescriptor (the shadow below, which SimRunner adds outside test runs) marks the Parcel item it writes with
+ * ParcelFileDescriptor (the shadow below, which SimRunner adds outside test runs) marks the int it writes with
  * where the file is: its path, the mode it was opened in and its offset. When {@link RemoteBinders} sends a marked
- * item, the other app opens the file again by that path at that offset and puts it in its own files in transit under
+ * int, the other app opens the file again by that path at that offset and puts it in its own files in transit under
  * a number of its own, so Robolectric's ParcelFileDescriptor.CREATOR there reads a working descriptor. Inside one app
- * nothing changes: the item keeps its number.
+ * nothing changes: the int keeps its number.
  *
  * <p>Reopening by path rather than handing over the descriptor itself (SCM_RIGHTS) works because every app's sandbox may
  * read the others' files (the launcher's sandbox limits writes to the state folder, which holds every app's data), and
@@ -43,7 +43,7 @@ import org.robolectric.shadows.ShadowParcelFileDescriptor;
  * encoding too. A bare Parcel.writeFileDescriptor is not carried.
  */
 final class RemoteFds {
-  /** Where a marked item's file is. */
+  /** Where a marked int's file is. */
   record Ref(String path, String mode, long position) {}
 
   /** A file that cannot cross (deleted while open, closed): refused when it would go to another app, not before. */
@@ -55,8 +55,6 @@ final class RemoteFds {
    */
   static final Ref NONE = new Ref(null, null, 0);
 
-  /** Marked Parcel items (ShadowParcel's FakeEncodedItem, which compares by identity) and their files. */
-  private static final Map<Object, Ref> marked = Collections.synchronizedMap(new WeakHashMap<>());
   /** The files this app opened for another app's descriptors, by path: their descriptors may be handed on again. */
   private static final Map<RandomAccessFile, Ref> opened = Collections.synchronizedMap(new WeakHashMap<>());
 
@@ -90,7 +88,7 @@ final class RemoteFds {
     return (Map<Integer, RandomAccessFile>) transit.get(null);
   }
 
-  /** Running instances only (SimRunner adds it outside test runs): marks the item writeToParcel writes. */
+  /** Running instances only (SimRunner adds it outside test runs): marks the int writeToParcel writes. */
   @Implements(ParcelFileDescriptor.class)
   public static class ShadowSharedParcelFileDescriptor extends LocalSockets.ShadowSimParcelFileDescriptor {
     @Implementation
@@ -104,7 +102,7 @@ final class RemoteFds {
         ref = UNREADABLE;  // fine in this app; refused if it goes to another
       }
       super.writeToParcel(out, flags);
-      if (ref != null) RemoteBinders.mark(out, at, ref);
+      if (ref != null) ShadowSimParcel.buffer(out).mark(at, ref);
     }
   }
 
@@ -223,21 +221,11 @@ final class RemoteFds {
     }
   }
 
-  /** The item's file, if it is a marked one. */
-  static Ref marked(Object item) {
-    return marked.get(item);
-  }
-
-  static void mark(Object item, Ref ref) {
-    marked.put(item, ref);
-  }
-
   /**
    * Discarded Parcel data, or encoded for another app (including a refusal). If CREATOR already
    * claimed the duplicate it is no longer in transit and belongs to that reader.
    */
-  static void sent(Object value) {
-    if (!(value instanceof Integer id)) return;
+  static void sent(int id) {
     try {
       RandomAccessFile f = transit().remove(id);
       if (f != null) f.close();

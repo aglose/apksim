@@ -35,7 +35,8 @@ final class Store {
   /** One change: a record of [type] from [pkg] written (upsert) or deleted at [time], numbered [seq]. */
   record Change(long seq, String uuid, int type, String pkg, boolean deleted, long time) {}
 
-  private static final int VERSION = 2;
+  /** 3: the records' parcels are bytes as a device's. 2 had Robolectric's form, which a Parcel here still reads. */
+  private static final int VERSION = 3;
 
   /** By UUID, in insertion order. */
   final Map<String, Entry> records = new LinkedHashMap<>();
@@ -150,7 +151,8 @@ final class Store {
     DataInputStream in = new DataInputStream(is);
     // An incompatible format deliberately starts empty. An I/O failure must reach Health instead.
     clear();
-    if (in.readInt() != VERSION) {
+    int version = in.readInt();
+    if (version != VERSION && version != 2) {
       System.err.println("[apksim] health: unknown health store version");
       return;
     }

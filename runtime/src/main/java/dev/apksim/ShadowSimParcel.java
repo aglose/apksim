@@ -1,173 +1,295 @@
 package dev.apksim;
 
+import android.os.IBinder;
 import android.os.Parcel;
 import java.io.FileDescriptor;
 import java.io.IOException;
-import java.util.HashMap;
 import java.util.Map;
-import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ShadowParcel;
+import org.robolectric.util.ReflectionHelpers;
 
 /**
- * A bare file descriptor in a Parcel. Robolectric's Parcel writes the sender's own number and reads that back, so a sender
- * that closed its descriptor took the reader's file with it. As a device's, this one keeps a duplicate, closed with the
- * Parcel's data, and gives each reader another, which is the reader's to close. The numbers stand where Robolectric's do.
+ * Parcel's native half over a {@link ParcelBuffer}, which is bytes as a device's is. Robolectric's keeps a typed value for
+ * each write and throws where a device answers what the bytes say (issue 1566), so none of its natives is used here.
  */
 @Implements(Parcel.class)
 public class ShadowSimParcel extends ShadowParcel {
-  /** A duplicate, and the Parcels that hold it (appendFrom). */
-  private static final class Held {
-    final FileDescriptor fd;
-    final int transitId;  // a ParcelFileDescriptor instead of a bare descriptor
-    int parcels = 1;
+  private static final Map<Long, ParcelBuffer> BUFFERS = new ConcurrentHashMap<>();
+  private static final AtomicLong LAST = new AtomicLong();
+  /** 'SYST', which an interface token has before its name. */
+  private static final int TOKEN = 0x53595354;
 
-    Held(FileDescriptor fd, int transitId) {
-      this.fd = fd;
-      this.transitId = transitId;
-    }
+  @RealObject private Parcel real;
+
+  private static ParcelBuffer buffer(long parcel) {
+    ParcelBuffer b = BUFFERS.get(parcel);
+    if (b != null) return b;
+    if (parcel != 0) throw new IllegalStateException("Not a Parcel's native object: " + parcel);
+    return new ParcelBuffer();  // a destroyed Parcel's is null, which a device reads as empty
   }
 
-  /** What each Parcel holds, by its native pointer and then by position. Nearly always empty. */
-  private static final Map<Long, TreeMap<Integer, Held>> HELD = new HashMap<>();
-  private static volatile boolean any;
-
-  /** A Parcel owns this duplicate until CREATOR takes it out of transit, or its last copy goes away. */
-  static void holdTransit(Parcel parcel, int at, int id) {
-    long ptr = org.robolectric.util.ReflectionHelpers.getField(parcel, "mNativePtr");
-    hold(ptr, at, new Held(null, id));
-  }
-
-  /** DesktopBinders copies items itself. Share transit IDs as appendFrom does, and let it dup bare fds. */
-  static Map<Integer, FileDescriptor> copyDescriptors(long from, long to) {
-    if (!any) return Map.of();
-    synchronized (HELD) {
-      TreeMap<Integer, Held> source = HELD.get(from);
-      if (source == null) return Map.of();
-      Map<Integer, FileDescriptor> bare = new HashMap<>();
-      source.forEach((at, h) -> {
-        if (h.fd != null) bare.put(at, h.fd);
-        else {
-          h.parcels++;
-          hold(to, at, h);
-        }
-      });
-      return bare;
-    }
+  static ParcelBuffer buffer(Parcel parcel) {
+    return buffer(ReflectionHelpers.<Long>getField(parcel, "mNativePtr"));
   }
 
   @Implementation
-  protected static long nativeWriteFileDescriptor(long parcel, FileDescriptor fd) {
-    FileDescriptor copy;
-    try {
-      copy = Descriptors.owning(Descriptors.dup(fd == null ? new FileDescriptor() : fd));
-    } catch (IOException e) {
-      throw new RuntimeException("Not a file descriptor to write to a Parcel", e);
-    }
-    int at = nativeDataPosition(parcel);
-    long answer = ShadowParcel.nativeWriteFileDescriptor(parcel, copy);
-    hold(parcel, at, new Held(copy, 0));
-    return answer;
-  }
-
-  /** Null for what is no descriptor, as on a device. */
-  @Implementation
-  protected static FileDescriptor nativeReadFileDescriptor(long parcel) {
-    int at = nativeDataPosition(parcel);
-    int number = nativeReadInt(parcel);
-    synchronized (HELD) {
-      TreeMap<Integer, Held> here = HELD.get(parcel);
-      Held h = here == null ? null : here.get(at);
-      if (h == null || h.fd == null || Descriptors.number(h.fd) != number) return null;
-      try {
-        return Descriptors.owning(Descriptors.dup(h.fd));
-      } catch (IOException e) {
-        return null;
-      }
-    }
-  }
-
-  @Implementation
-  protected static void nativeAppendFrom(long parcel, long from, int offset, int length) {
-    int at = nativeDataPosition(parcel);
-    ShadowParcel.nativeAppendFrom(parcel, from, offset, length);
-    if (!any || length == 0) return;
-    synchronized (HELD) {
-      // Robolectric stores the number as one int. Keep only descriptors copied in full, taking
-      // their references before releasing overwritten ones (the source may be this same Parcel).
-      TreeMap<Integer, Held> there = HELD.get(from);
-      Map<Integer, Held> copied = there == null || length < Integer.BYTES ? Map.of()
-          : new TreeMap<>(there.subMap(offset, offset + length - Integer.BYTES + 1));
-      copied.values().forEach(h -> h.parcels++);
-      TreeMap<Integer, Held> here = HELD.get(parcel);
-      if (here != null) {
-        Map<Integer, Held> gone = here.subMap(Math.max(0, at - Integer.BYTES + 1), at + length);
-        gone.values().forEach(ShadowSimParcel::letGo);
-        gone.clear();
-        if (here.isEmpty()) HELD.remove(parcel);
-      }
-      copied.forEach((position, held) -> hold(parcel, at + (position - offset), held));
-      any = !HELD.isEmpty();
-    }
-  }
-
-  @Implementation
-  protected static void nativeSetDataSize(long parcel, int size) {
-    ShadowParcel.nativeSetDataSize(parcel, size);
-    letGo(parcel, size);
+  public static long nativeCreate() {
+    long parcel = LAST.incrementAndGet();
+    BUFFERS.put(parcel, new ParcelBuffer());
+    return parcel;
   }
 
   @Implementation
   protected static void nativeFreeBuffer(long parcel) {
-    ShadowParcel.nativeFreeBuffer(parcel);
-    letGo(parcel, 0);
+    buffer(parcel).clear();
   }
 
   @Implementation
   protected static void nativeDestroy(long parcel) {
-    ShadowParcel.nativeDestroy(parcel);
-    letGo(parcel, 0);
+    ParcelBuffer b = BUFFERS.remove(parcel);
+    if (b != null) b.clear();
   }
 
-  /** Between tests (SimRunner), with Robolectric's own Parcels. */
-  static void resetSim() {
-    synchronized (HELD) {
-      for (Long parcel : HELD.keySet().toArray(new Long[0])) letGo(parcel, 0);
-    }
+  @Implementation
+  protected static int nativeDataSize(long parcel) {
+    return buffer(parcel).size();
   }
 
-  private static void hold(long parcel, int at, Held h) {
-    synchronized (HELD) {
-      letGo(HELD.computeIfAbsent(parcel, p -> new TreeMap<>()).put(at, h));
-      any = true;
-    }
+  @Implementation
+  protected static int nativeDataAvail(long parcel) {
+    ParcelBuffer b = buffer(parcel);
+    return b.size() - b.position();
   }
 
-  /** What [parcel] holds from [size] on. */
-  private static void letGo(long parcel, int size) {
-    if (!any) return;
-    synchronized (HELD) {
-      TreeMap<Integer, Held> here = HELD.get(parcel);
-      if (here == null) return;
-      Map<Integer, Held> gone = here.tailMap(Math.max(0, size - Integer.BYTES + 1));
-      gone.values().forEach(ShadowSimParcel::letGo);
-      gone.clear();
-      if (here.isEmpty()) HELD.remove(parcel);
-      any = !HELD.isEmpty();
-    }
+  @Implementation
+  protected static int nativeDataPosition(long parcel) {
+    return buffer(parcel).position();
   }
 
-  private static void letGo(Held h) {
-    if (h == null || --h.parcels > 0) return;
-    if (h.fd == null) {
-      RemoteFds.sent(h.transitId);
-      return;
+  @Implementation
+  protected static int nativeDataCapacity(long parcel) {
+    return buffer(parcel).capacity();
+  }
+
+  @Implementation
+  protected static void nativeSetDataSize(long parcel, int size) {
+    buffer(parcel).setSize(size);
+  }
+
+  @Implementation
+  protected static void nativeSetDataPosition(long parcel, int position) {
+    buffer(parcel).setPosition(position);
+  }
+
+  @Implementation
+  protected static void nativeSetDataCapacity(long parcel, int capacity) {
+    buffer(parcel).setCapacity(capacity);
+  }
+
+  @Implementation
+  protected static int nativeWriteInt(long parcel, int value) {
+    buffer(parcel).writeInt(value);
+    return 0;
+  }
+
+  @Implementation
+  protected static int nativeReadInt(long parcel) {
+    return buffer(parcel).readInt();
+  }
+
+  @Implementation
+  protected static int nativeWriteLong(long parcel, long value) {
+    buffer(parcel).writeLong(value);
+    return 0;
+  }
+
+  @Implementation
+  protected static long nativeReadLong(long parcel) {
+    return buffer(parcel).readLong();
+  }
+
+  @Implementation
+  protected static int nativeWriteFloat(long parcel, float value) {
+    buffer(parcel).writeInt(Float.floatToRawIntBits(value));
+    return 0;
+  }
+
+  @Implementation
+  protected static float nativeReadFloat(long parcel) {
+    return Float.intBitsToFloat(buffer(parcel).readInt());
+  }
+
+  @Implementation
+  protected static int nativeWriteDouble(long parcel, double value) {
+    buffer(parcel).writeLong(Double.doubleToRawLongBits(value));
+    return 0;
+  }
+
+  @Implementation
+  protected static double nativeReadDouble(long parcel) {
+    return Double.longBitsToDouble(buffer(parcel).readLong());
+  }
+
+  /** In UTF-16, as Robolectric has it; a device writes UTF-8. */
+  @Implementation
+  protected static void nativeWriteString8(long parcel, String value) {
+    buffer(parcel).writeString(value);
+  }
+
+  @Implementation
+  protected static String nativeReadString8(long parcel) {
+    return buffer(parcel).readString();
+  }
+
+  @Implementation
+  protected static void nativeWriteString16(long parcel, String value) {
+    buffer(parcel).writeString(value);
+  }
+
+  @Implementation
+  protected static String nativeReadString16(long parcel) {
+    return buffer(parcel).readString();
+  }
+
+  /** Robolectric's own, and its writeBlob, write to its buffer. */
+  @Implementation
+  @Override
+  protected void writeByteArray(byte[] bytes, int offset, int length) {
+    if (bytes == null) real.writeInt(-1);
+    else buffer(real).writeBytes(bytes, offset, length);
+  }
+
+  @Implementation
+  @Override
+  protected void writeBlob(byte[] bytes, int offset, int length) {
+    writeByteArray(bytes, offset, length);
+  }
+
+  @Implementation
+  protected static void nativeWriteByteArray(long parcel, byte[] bytes, int offset, int length) {
+    buffer(parcel).writeBytes(bytes, offset, length);
+  }
+
+  @Implementation
+  protected static byte[] nativeCreateByteArray(long parcel) {
+    return buffer(parcel).readBytes();
+  }
+
+  @Implementation
+  protected static boolean nativeReadByteArray(long parcel, byte[] into, int length) {
+    return buffer(parcel).readBytes(into, length);
+  }
+
+  @Implementation
+  protected static void nativeWriteBlob(long parcel, byte[] bytes, int offset, int length) {
+    buffer(parcel).writeBytes(bytes, offset, length);
+  }
+
+  @Implementation
+  protected static byte[] nativeReadBlob(long parcel) {
+    return buffer(parcel).readBlob();
+  }
+
+  @Implementation
+  protected static void nativeWriteStrongBinder(long parcel, IBinder binder) {
+    buffer(parcel).writeBinder(binder);
+  }
+
+  @Implementation
+  protected static IBinder nativeReadStrongBinder(long parcel) {
+    return buffer(parcel).readBinder();
+  }
+
+  /** A duplicate, as a device's: the sender may close its own. */
+  @Implementation
+  protected static long nativeWriteFileDescriptor(long parcel, FileDescriptor fd) {
+    ParcelBuffer b = buffer(parcel);
+    FileDescriptor own;
+    try {
+      own = Descriptors.owning(Descriptors.dup(fd == null ? new FileDescriptor() : fd));
+    } catch (IOException e) {
+      throw new RuntimeException("Bad file descriptor", e);
     }
     try {
-      Descriptors.close(h.fd);
+      b.writeDescriptor(own);
+    } catch (RuntimeException | Error e) {
+      close(own);
+      throw e;
+    }
+    return b.position();
+  }
+
+  /** Another duplicate, the reader's to close, or null for what is no descriptor. */
+  @Implementation
+  protected static FileDescriptor nativeReadFileDescriptor(long parcel) {
+    FileDescriptor held = buffer(parcel).readDescriptor();
+    if (held == null) return null;
+    try {
+      return Descriptors.owning(Descriptors.dup(held));
+    } catch (IOException e) {
+      return null;
+    }
+  }
+
+  private static void close(FileDescriptor fd) {
+    try {
+      Descriptors.close(fd);
     } catch (IOException ignored) {
       // Closed all the same.
     }
+  }
+
+  @Implementation
+  protected static byte[] nativeMarshall(long parcel) {
+    return buffer(parcel).marshall();
+  }
+
+  @Implementation
+  protected static void nativeUnmarshall(long parcel, byte[] bytes, int offset, int length) {
+    buffer(parcel).unmarshall(bytes, offset, length);
+  }
+
+  @Implementation
+  protected static void nativeAppendFrom(long parcel, long from, int offset, int length) {
+    try {
+      buffer(parcel).appendFrom(buffer(from), offset, length);
+    } catch (IOException e) {
+      throw new RuntimeException("Bad file descriptor", e);
+    }
+  }
+
+  /** The caller's strict mode policy (none here) and work source (unset) come before the token. */
+  @Implementation
+  protected static void nativeWriteInterfaceToken(long parcel, String name) {
+    ParcelBuffer b = buffer(parcel);
+    b.writeInt(0);
+    b.writeInt(-1);
+    b.writeInt(TOKEN);
+    b.writeString(name);
+  }
+
+  @Implementation
+  protected static void nativeEnforceInterface(long parcel, String name) {
+    ParcelBuffer b = buffer(parcel);
+    b.readInt();
+    b.readInt();
+    if (b.readInt() != TOKEN || !name.equals(b.readString())) {
+      throw new SecurityException("Binder invocation to an incorrect interface");
+    }
+  }
+
+  /** A ParcelFileDescriptor's duplicate waits in transit under [id], the int at [at]: this Parcel's until it is read. */
+  static void holdTransit(Parcel parcel, int at, int id) {
+    buffer(parcel).hold(at, id);
+  }
+
+  /** Between tests (SimRunner): the descriptors of Parcels nobody recycled. A thread of the last test may still use one. */
+  static void resetSim() {
+    BUFFERS.values().forEach(ParcelBuffer::closeDescriptors);
   }
 }

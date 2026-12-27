@@ -506,22 +506,20 @@ the service's app, which binds its own service as any bind and answers `[apksim]
 that hands a binder out serves it from a loopback socket of its own (`RemoteBinders`, over `BinderLink`), and the other app holds a proxy
 that sends each transaction's Parcel there and waits for the reply, as a BinderProxy does through the kernel. An
 endpoint takes only connections that open with its random key (ENDPOINT is "PORT:KEY", which only the system hands
-on). The instance log and command-line clients hide the endpoint on `system bound`. The endpoint caps frame sizes and
-reads Serializable values through a filter of JDK value classes. Robolectric's
-Parcel holds typed Java values, not bytes, so a Parcel is carried value by value, each binder in it as its app's
+on). The instance log and command-line clients hide the endpoint on `system bound`. The endpoint caps frame sizes.
+A Parcel goes as its bytes, then each binder in it as its app's
 endpoint and handle. `RemoteServices` is the binding's side. Measured in CI: 10,000 calls of a two-int AIDL method
 took 94 us each on CI's x86 Linux runner and 184 us on its arm64 one, both in Docker (`scripts/crossapp-check.py`
 prints the mean and fails over 1 ms; a device's binder takes tens of microseconds). The Mac's number is in the shell's
 check (`scripts/multiapp-check.sh`).
 
-A read at the end of a Parcel leaves the position there, even immediately after a write. As on Android,
-`readInt()` returns zero and `readString()` returns null. This also applies to calls within one app, including
-services queried at startup.
+A Parcel is bytes with a position, as on Android, within one app and across apps: a read answers what the bytes say,
+whichever type wrote them, and one with too little left returns zero or null and leaves the position.
 
 A ParcelFileDescriptor crosses too, as an argument or a return value (an AIDL method that opens a file for its
 caller): the other app gets a working descriptor for the same file, in the same mode, at the same offset, and a
 descriptor returned with PARCELABLE_WRITE_RETURN_VALUE is closed in the app that returned it, as on a device.
-`RemoteFds` marks the Parcel item a ParcelFileDescriptor writes (a number only its own app can turn back
+`RemoteFds` marks the int a ParcelFileDescriptor writes (a number only its own app can turn back
 into a file) with the file's path, mode and offset, and the other app opens the file again by path. That works because
 every app's sandbox may read the other apps' files. Beside other apps, `ParcelFileDescriptor.createPipe` uses files
 for this hand-over. The JavaScript sandbox uses host pipes for its own scripts and results. When the app

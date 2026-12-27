@@ -10,19 +10,9 @@ import android.os.Parcelable;
 import android.os.Process;
 import android.os.RemoteException;
 import android.os.UserHandle;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.FileDescriptor;
 import java.io.IOException;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
-import java.io.ObjectStreamClass;
-import java.io.Serializable;
 import java.lang.ref.WeakReference;
-import java.lang.reflect.Array;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -371,133 +361,16 @@ final class DesktopBinders {
 
   // ---------------------------------------------------------------- in-JVM Parcel copying
 
-  private static Field nativePtr, registry, dataField, dataSizeField, itemSizeField, itemValueField;
-  private static Method getNativeObject, writeItem;
-  private static Constructor<?> newItem;
-
-  private static synchronized void reflect() throws ReflectiveOperationException {
-    if (writeItem != null) return;
-    nativePtr = Parcel.class.getDeclaredField("mNativePtr");
-    nativePtr.setAccessible(true);
-    Class<?> shadow = Class.forName("org.robolectric.shadows.ShadowParcel", true, Parcel.class.getClassLoader());
-    registry = shadow.getDeclaredField("NATIVE_BYTE_BUFFER_REGISTRY");
-    registry.setAccessible(true);
-    Class<?> buffer = Class.forName("org.robolectric.shadows.ShadowParcel$ByteBuffer", true, shadow.getClassLoader());
-    Class<?> item = Class.forName("org.robolectric.shadows.ShadowParcel$ByteBuffer$FakeEncodedItem", true, shadow.getClassLoader());
-    dataField = buffer.getDeclaredField("data");
-    dataField.setAccessible(true);
-    dataSizeField = buffer.getDeclaredField("dataSize");
-    dataSizeField.setAccessible(true);
-    itemSizeField = item.getDeclaredField("sizeBytes");
-    itemSizeField.setAccessible(true);
-    itemValueField = item.getDeclaredField("value");
-    itemValueField.setAccessible(true);
-    newItem = item.getDeclaredConstructor(int.class, Object.class);
-    newItem.setAccessible(true);
-    writeItem = buffer.getDeclaredMethod("writeItem", item);
-    writeItem.setAccessible(true);
-    Object reg = registry.get(null);
-    getNativeObject = reg.getClass().getMethod("getNativeObject", long.class);
-  }
-
-  private static Object buffer(Parcel p) throws ReflectiveOperationException {
-    reflect();
-    return getNativeObject.invoke(registry.get(null), nativePtr.getLong(p));
-  }
-
   /**
-   * Deep-copies {@code src} into {@code dst}, translating {@link IBinder}s between {@code senderPkg} and
-   * {@code receiverPkg}, preserving in-JVM {@code ParcelFileDescriptor} transit IDs (pipes, regular files, unlinked
-   * temp files), duping bare {@link FileDescriptor}s held by {@link ShadowSimParcel}, cloning {@code byte[]} buffers,
-   * and round-tripping {@link Serializable} objects through the receiver's {@link ClassLoader}.
+   * Copies {@code src} into {@code dst}, its binders translated between {@code senderPkg} and {@code receiverPkg} and
+   * its file descriptors duplicated. A {@code ParcelFileDescriptor}'s transit id (a pipe, a file, an unlinked one) is
+   * an int among the bytes, which the receiver, in the same JVM, reads as the sender would. Both Parcels hold it.
    */
   static void copyParcel(Parcel src, Parcel dst, String senderPkg, String receiverPkg) {
     try {
-      reflect();
-      long srcPtr = nativePtr.getLong(src);
-      Object srcBuf = getNativeObject.invoke(registry.get(null), srcPtr);
-      Object items = dataField.get(srcBuf);
-      int size = dataSizeField.getInt(srcBuf);
-
-      dst.setDataSize(0);
-      dst.setDataPosition(0);
-      Object dstBuf = buffer(dst);
-
-      Map<Integer, FileDescriptor> bareFds = ShadowSimParcel.copyDescriptors(srcPtr, nativePtr.getLong(dst));
-      int pos = 0;
-      while (pos < size) {
-        Object it = Array.get(items, pos);
-        if (it == null) {
-          int n = 0;
-          while (pos + n < size && Array.get(items, pos + n) == null) n++;
-          writeItem.invoke(dstBuf, newItem.newInstance(n, new byte[n]));
-          pos += n;
-          continue;
-        }
-        int n = itemSizeField.getInt(it);
-        if (bareFds.containsKey(pos)) {
-          dst.setDataPosition(pos);
-          dst.writeFileDescriptor(bareFds.get(pos));
-          pos += Math.max(n, 1);
-          continue;
-        }
-        Object v = itemValueField.get(it);
-        RemoteFds.Ref fdRef = RemoteFds.marked(it);
-        Object copiedValue = copyValue(v, senderPkg, receiverPkg);
-        Object copiedItem = newItem.newInstance(n, copiedValue);
-        if (fdRef != null) RemoteFds.mark(copiedItem, fdRef);
-        writeItem.invoke(dstBuf, copiedItem);
-        pos += Math.max(n, 1);
-      }
-      dst.setDataPosition(0);
-    } catch (IOException | ReflectiveOperationException e) {
+      ShadowSimParcel.buffer(dst).copyOf(ShadowSimParcel.buffer(src), b -> proxy(b, senderPkg, receiverPkg));
+    } catch (IOException e) {
       throw new IllegalStateException("cannot copy desktop Parcel from " + senderPkg + " to " + receiverPkg + ": " + e, e);
     }
-  }
-
-  private static Object copyValue(Object v, String senderPkg, String receiverPkg) throws IOException {
-    if (v == null
-        || v instanceof Integer
-        || v instanceof Long
-        || v instanceof Float
-        || v instanceof Double
-        || v instanceof Boolean
-        || v instanceof Byte
-        || v instanceof Short
-        || v instanceof Character
-        || v instanceof String) {
-      return v;
-    }
-    if (v instanceof byte[] b) {
-      return b.clone();
-    }
-    if (v instanceof IBinder b) {
-      return proxy(b, senderPkg, receiverPkg);
-    }
-    if (v instanceof Serializable) {
-      ByteArrayOutputStream baos = new ByteArrayOutputStream();
-      try (ObjectOutputStream oos = new ObjectOutputStream(baos)) {
-        oos.writeObject(v);
-      }
-      ClassLoader receiverLoader = DesktopIpc.loaderOf(receiverPkg);
-      try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(baos.toByteArray())) {
-        @Override
-        protected Class<?> resolveClass(ObjectStreamClass desc) throws IOException, ClassNotFoundException {
-          if (receiverLoader != null) {
-            try {
-              return Class.forName(desc.getName(), false, receiverLoader);
-            } catch (ClassNotFoundException ignored) {
-              // Fall back to default resolution (JDK / framework classes).
-            }
-          }
-          return super.resolveClass(desc);
-        }
-      }) {
-        return ois.readObject();
-      } catch (ClassNotFoundException e) {
-        throw new IOException(e);
-      }
-    }
-    throw new IllegalArgumentException("a " + v.getClass().getName() + " in a Parcel cannot cross apps");
   }
 }

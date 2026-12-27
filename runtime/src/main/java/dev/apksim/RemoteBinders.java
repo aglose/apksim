@@ -11,13 +11,6 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.FileDescriptor;
 import java.io.IOException;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
-import java.io.Serializable;
-import java.lang.reflect.Array;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -39,9 +32,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>An endpoint is open to anything on loopback, so a connection first sends the endpoint's key (64 random bits, made
  * at start and handed to other apps only through the system, with the port: "PORT:KEY"); a connection without it is
- * closed before anything is read from it. Frames are capped (binder's own limit is 1 MB a transaction), and a
- * Serializable value is read with a filter that admits only JDK value classes. The connections themselves are
- * {@link BinderLink}'s, which the ART engine uses too.
+ * closed before anything is read from it. Frames are capped (binder's own limit is 1 MB a transaction).
+ * The connections themselves are {@link BinderLink}'s, which the ART engine uses too.
  *
  * <p>Each side of a connection says who it is first (its uid, pid and package), so a call served here runs with the
  * caller's identity, as a device's binder driver gives it: {@code Binder.getCallingUid()} and {@code getCallingPid()}
@@ -50,16 +42,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * fixed when its process starts, as an app's is on a device (two apps with the same one would see each other as
  * themselves; one in ten thousand for two apps).
  *
- * <p>Robolectric's Parcel is a list of typed Java values, not bytes, and Parcel.marshall refuses binders; this walks
- * that list (ShadowParcel's ByteBuffer, by reflection: robolectric-overrides.md) and writes each value with a tag.
- * A ParcelFileDescriptor is an item {@link RemoteFds} marked with its file, which the other app opens again; a bare
- * file descriptor is not carried: ShadowParcel stores one as its int, so the other app gets a number that means
- * nothing in its process and reads null (ShadowSimParcel; docs/multi-app.md "Not done yet").
+ * <p>A Parcel goes as its bytes, then the binders and files in it with their places ({@link ParcelBuffer}).
+ * A ParcelFileDescriptor is an int {@link RemoteFds} marked with its file, which the other app opens again; a bare
+ * file descriptor is not carried, and the other app reads null (docs/multi-app.md "Not done yet").
  */
 final class RemoteBinders {
-  private static final java.io.ObjectInputFilter VALUES = java.io.ObjectInputFilter.Config.createFilter(
-      "maxdepth=20;maxrefs=100000;maxbytes=" + BinderLink.MAX_FRAME + ";java.lang.*;java.util.*;java.math.*;java.time.*;!*");
-
   private static final BinderLink<IBinder> link = new BinderLink<>(false) {
     @Override protected Caller self() { return Self.CALLER; }
     @Override protected void met(Caller c) { known(c); }
@@ -320,253 +307,76 @@ final class RemoteBinders {
 
   // ---------------------------------------------------------------- Parcels
 
-  private static final byte T_NULL = 0, T_INT = 1, T_LONG = 2, T_FLOAT = 3, T_DOUBLE = 4, T_STRING = 5, T_BYTES = 6,
-      T_BINDER = 7, T_GAP = 8, T_OBJECT = 9, T_BOOL = 10, T_BYTE = 11, T_SHORT = 12, T_CHAR = 13,
-      T_FILE = 14, T_INTS = 15;
-
-  private static Field nativePtr, registry, data, dataSize, itemSize, itemValue;
-  private static Method getNativeObject, writeItem;
-  private static Constructor<?> newItem;
-
-  private static synchronized void reflect() throws ReflectiveOperationException {
-    if (writeItem != null) return;
-    nativePtr = Parcel.class.getDeclaredField("mNativePtr");
-    nativePtr.setAccessible(true);
-    Class<?> shadow = Class.forName("org.robolectric.shadows.ShadowParcel", true, Parcel.class.getClassLoader());
-    registry = shadow.getDeclaredField("NATIVE_BYTE_BUFFER_REGISTRY");
-    registry.setAccessible(true);
-    Class<?> buffer = Class.forName("org.robolectric.shadows.ShadowParcel$ByteBuffer", true, shadow.getClassLoader());
-    Class<?> item = Class.forName("org.robolectric.shadows.ShadowParcel$ByteBuffer$FakeEncodedItem", true, shadow.getClassLoader());
-    data = buffer.getDeclaredField("data");
-    data.setAccessible(true);
-    dataSize = buffer.getDeclaredField("dataSize");
-    dataSize.setAccessible(true);
-    itemSize = item.getDeclaredField("sizeBytes");
-    itemSize.setAccessible(true);
-    itemValue = item.getDeclaredField("value");
-    itemValue.setAccessible(true);
-    newItem = item.getDeclaredConstructor(int.class, Object.class);
-    newItem.setAccessible(true);
-    writeItem = buffer.getDeclaredMethod("writeItem", item);
-    writeItem.setAccessible(true);
-    Object reg = registry.get(null);
-    getNativeObject = reg.getClass().getMethod("getNativeObject", long.class);
-  }
-
-  private static Object buffer(Parcel p) throws ReflectiveOperationException {
-    reflect();
-    return getNativeObject.invoke(registry.get(null), nativePtr.getLong(p));
-  }
+  /** What follows a Parcel's bytes, each at its place in them: a binder's endpoint, or the file of a ParcelFileDescriptor. */
+  private static final byte BINDER = 1, FILE = 2;
 
   /** A Parcel's whole contents as bytes, binders as references to their endpoints. */
   static byte[] encode(Parcel p) {
     try {
-      Object buf = buffer(p);
-      Object items = data.get(buf);
-      int size = dataSize.getInt(buf);
+      ParcelBuffer buf = ShadowSimParcel.buffer(p);
       ByteArrayOutputStream bytes = new ByteArrayOutputStream();
       DataOutputStream o = new DataOutputStream(bytes);
+      byte[] data = buf.bytes();
+      o.writeInt(data.length);
+      o.write(data);
+      for (Map.Entry<Integer, Object> e : buf.objects().entrySet()) {
+        if (!(e.getValue() instanceof IBinder b)) continue;  // a bare descriptor: the other app reads null
+        o.writeByte(BINDER);
+        o.writeInt(e.getKey());
+        if (b instanceof Proxy proxy) {
+          o.writeInt(proxy.port);
+          o.writeLong(proxy.key);
+          o.writeInt(proxy.handle);
+        } else {
+          o.writeInt(link.port());
+          o.writeLong(link.key());
+          o.writeInt(export(b));
+        }
+      }
       String refused = null;
-      int pos = 0;
-      while (pos < size) {
-        Object it = Array.get(items, pos);
-        if (it == null) {
-          int n = 0;
-          while (pos + n < size && Array.get(items, pos + n) == null) n++;
-          o.writeByte(T_GAP);  // never written (setDataSize past the end): zeros, as ShadowParcel reads them
-          o.writeInt(n);
-          pos += n;
-          continue;
-        }
-        int n = itemSize.getInt(it);
-        int ints = 0;  // an int array's (a Bitmap's pixels): four bytes each, not an item each
-        while (pos + 4 * ints < size && plainInt(Array.get(items, pos + 4 * ints))) ints++;
-        if (ints > 8) {
-          o.writeByte(T_INTS);
-          o.writeInt(ints);
-          for (int i = 0; i < ints; i++) o.writeInt((Integer) itemValue.get(Array.get(items, pos + 4 * i)));
-          pos += 4 * ints;
-          continue;
-        }
-        o.writeByte(T_OBJECT + 100);  // an item: its size, then its value
-        o.writeInt(n);
-        Object v = itemValue.get(it);
-        RemoteFds.Ref file = RemoteFds.marked(it);
-        if (file == null) {
-          write(o, v);
-        } else if (file.path() == null) {
+      for (Map.Entry<Integer, ParcelBuffer.Sent> e : buf.files().entrySet()) {
+        RemoteFds.Ref file = e.getValue().file;
+        if (file == null) continue;  // no other apps here: only a number
+        if (file.path() == null) {
           // A made-up transit id leaves an uncloseable ParcelFileDescriptor in the receiver.
           // Finish walking the Parcel so later descriptors' local duplicates are released too.
           refused = file == RemoteFds.NONE ? "a bare descriptor" : "a deleted or closed file";
-          RemoteFds.sent(v);
-        } else {  // a ParcelFileDescriptor: the other app opens the same file
-          o.writeByte(T_FILE);
+        } else {  // the other app opens the same file
+          o.writeByte(FILE);
+          o.writeInt(e.getKey());
           o.writeUTF(file.path());
           o.writeUTF(file.mode());
           o.writeLong(file.position());
-          RemoteFds.sent(v);
         }
-        pos += Math.max(n, 1);
+        RemoteFds.sent(e.getValue().id);
       }
       if (refused != null) throw new IllegalArgumentException("a ParcelFileDescriptor of " + refused + " cannot go to another app");
       o.flush();
       return bytes.toByteArray();
-    } catch (IOException | ReflectiveOperationException e) {
+    } catch (IOException e) {
       throw new IllegalStateException("cannot send this Parcel to another app: " + e, e);
     }
   }
 
-  private static boolean plainInt(Object item) throws IllegalAccessException {
-    return item != null && itemSize.getInt(item) == 4 && itemValue.get(item) instanceof Integer && RemoteFds.marked(item) == null;
-  }
-
-  private static void write(DataOutputStream o, Object v) throws IOException {
-    if (v == null) o.writeByte(T_NULL);
-    else if (v instanceof Integer i) {
-      o.writeByte(T_INT);
-      o.writeInt(i);
-    } else if (v instanceof Long l) {
-      o.writeByte(T_LONG);
-      o.writeLong(l);
-    } else if (v instanceof Float f) {
-      o.writeByte(T_FLOAT);
-      o.writeFloat(f);
-    } else if (v instanceof Double d) {
-      o.writeByte(T_DOUBLE);
-      o.writeDouble(d);
-    } else if (v instanceof Boolean z) {
-      o.writeByte(T_BOOL);
-      o.writeBoolean(z);
-    } else if (v instanceof Byte b) {
-      o.writeByte(T_BYTE);
-      o.writeByte(b);
-    } else if (v instanceof Short s) {
-      o.writeByte(T_SHORT);
-      o.writeShort(s);
-    } else if (v instanceof Character c) {
-      o.writeByte(T_CHAR);
-      o.writeChar(c);
-    } else if (v instanceof String s) {
-      o.writeByte(T_STRING);
-      byte[] b = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-      o.writeInt(b.length);
-      o.write(b);
-    } else if (v instanceof byte[] b) {
-      o.writeByte(T_BYTES);
-      o.writeInt(b.length);
-      o.write(b);
-    } else if (v instanceof IBinder b) {
-      o.writeByte(T_BINDER);
-      if (b instanceof Proxy p) {
-        o.writeInt(p.port);
-        o.writeLong(p.key);
-        o.writeInt(p.handle);
-      } else {
-        o.writeInt(link.port());
-        o.writeLong(link.key());
-        o.writeInt(export(b));
-      }
-    } else if (v instanceof FileDescriptor) {
-      throw new IllegalArgumentException("a bare file descriptor cannot go to another app (docs/multi-app.md)");
-    } else if (v instanceof Serializable) {
-      o.writeByte(T_OBJECT);
-      ByteArrayOutputStream b = new ByteArrayOutputStream();
-      try (ObjectOutputStream oos = new ObjectOutputStream(b)) {
-        oos.writeObject(v);
-      }
-      o.writeInt(b.size());
-      b.writeTo(o);
-    } else {
-      throw new IllegalArgumentException("a " + v.getClass().getName() + " in a Parcel cannot go to another app");
-    }
-  }
-
-  /** Marks the item a ParcelFileDescriptor wrote at AT with its file ({@link RemoteFds}): a copy of the item, as items compare by identity. */
-  static void mark(Parcel p, int at, RemoteFds.Ref ref) {
-    try {
-      Object buf = buffer(p);
-      Object items = data.get(buf);
-      if (at < 0 || at >= Array.getLength(items)) return;
-      Object it = Array.get(items, at);
-      if (it == null) return;
-      Object copy = newItem.newInstance(itemSize.getInt(it), itemValue.get(it));
-      for (int i = at; i < Array.getLength(items) && Array.get(items, i) == it; i++) Array.set(items, i, copy);  // every byte of it
-      RemoteFds.mark(copy, ref);
-    } catch (ReflectiveOperationException | RuntimeException e) {
-      // Unmarked: it stays a number, which only this app can read.
-    }
-  }
-
-  /** Fills an empty Parcel from bytes {@link #encode} wrote, its position at the start. */
+  /** Fills a Parcel from bytes {@link #encode} wrote, its position at the start. */
   static void decode(byte[] bytes, Parcel p) {
     try {
-      Object buf = buffer(p);
+      ParcelBuffer buf = ShadowSimParcel.buffer(p);
       DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
+      int size = in.readInt();
+      if (size < 0 || size > in.available()) throw new IOException("a Parcel of " + size + " bytes in " + bytes.length);
+      buf.fill(in.readNBytes(size));
       while (in.available() > 0) {
         byte kind = in.readByte();
-        int n = in.readInt();
-        if (kind == T_INTS) {
-          for (int i = 0; i < n; i++) writeItem.invoke(buf, newItem.newInstance(4, in.readInt()));
-          continue;
+        int at = in.readInt();
+        switch (kind) {
+          case BINDER -> buf.placeBinder(at, get(in.readInt(), in.readLong(), in.readInt()));
+          case FILE -> buf.placeFile(at, RemoteFds.open(in.readUTF(), in.readUTF(), in.readLong()));
+          default -> throw new IOException("unknown Parcel object " + kind);
         }
-        Object v = kind == T_GAP ? new byte[n] : read(in, p);
-        writeItem.invoke(buf, newItem.newInstance(n, v));
       }
-      p.setDataPosition(0);
-    } catch (IOException | ReflectiveOperationException e) {
+    } catch (IOException e) {
       throw new IllegalStateException("cannot read a Parcel from another app: " + e, e);
-    }
-  }
-
-  private static Object read(DataInputStream in, Parcel parcel) throws IOException {
-    byte t = in.readByte();
-    switch (t) {
-      case T_NULL:
-        return null;
-      case T_INT:
-        return in.readInt();
-      case T_LONG:
-        return in.readLong();
-      case T_FLOAT:
-        return in.readFloat();
-      case T_DOUBLE:
-        return in.readDouble();
-      case T_BOOL:
-        return in.readBoolean();
-      case T_BYTE:
-        return in.readByte();
-      case T_SHORT:
-        return in.readShort();
-      case T_CHAR:
-        return in.readChar();
-      case T_STRING: {
-        byte[] b = new byte[in.readInt()];
-        in.readFully(b);
-        return new String(b, java.nio.charset.StandardCharsets.UTF_8);
-      }
-      case T_BYTES: {
-        byte[] b = new byte[in.readInt()];
-        in.readFully(b);
-        return b;
-      }
-      case T_FILE:
-        int id = RemoteFds.open(in.readUTF(), in.readUTF(), in.readLong());
-        ShadowSimParcel.holdTransit(parcel, parcel.dataPosition(), id);
-        return id;
-      case T_BINDER:
-        return get(in.readInt(), in.readLong(), in.readInt());
-      case T_OBJECT: {
-        byte[] b = new byte[in.readInt()];
-        in.readFully(b);
-        try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(b))) {
-          ois.setObjectInputFilter(VALUES);
-          return ois.readObject();
-        } catch (ClassNotFoundException e) {
-          throw new IOException(e);
-        }
-      }
-      default:
-        throw new IOException("unknown Parcel value tag " + t);
     }
   }
 }

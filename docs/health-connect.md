@@ -105,7 +105,7 @@ seeded by the date), so a past day is the same at every launch and keeps its rec
   test's setup fails instead. The slot's file is written by a thread of its own shortly after each change (and at
   every way an instance ends), and read only when something first asks for Health Connect: an app that never does
   pays nothing for it at launch. An incompatible store version or framework build starts empty because records use
-  that build's parcel format. If reading the file fails, the simulator leaves it untouched. Calls that need the store
+  that build's parcel format. Version 3 has them as a device's bytes; version 2, from before, is still read. If reading the file fails, the simulator leaves it untouched. Calls that need the store
   fail for the rest of that launch, including attempts to add records. Restore read access and relaunch to retry
   with the same seeds.
 - `health`: records per type, the app's health permissions (granted and not), and the service calls made since the

@@ -78,10 +78,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     pass, so `BIND_JOB_SERVICE` and a stranger's signature permission did too.
   - `DesktopBinders` wraps cross-app `IBinder`s in `DesktopBinderProxy` (`queryLocalInterface`
     returns `null`; sync `transact` runs on the `apksim-desktop-binder` daemon pool;
-    `FLAG_ONEWAY` runs on a per-binder serial FIFO queue), deep-copies `ShadowParcel.ByteBuffer`
-    preserving in-JVM `ParcelFileDescriptor` transit IDs (including pipes and unlinked files)
-    and `ShadowSimParcel.HELD` FDs, wraps/unwraps bidirectional `IBinder`s, copies
-    `Serializable` values with the receiver's `ClassLoader`, propagates calling identity and
+    `FLAG_ONEWAY` runs on a per-binder serial FIFO queue), copies a Parcel's
+    bytes (`ParcelBuffer.copyOf`), so in-JVM `ParcelFileDescriptor` transit IDs (including pipes and
+    unlinked files) stay as they are, duplicates its FDs, wraps/unwraps bidirectional `IBinder`s, propagates calling identity and
     `withPackage`, supports `linkToDeath`/`unlinkToDeath`, and delivers deaths on
     `teardown(pkg)`. `copyIntent` is the one way an Intent or a result crosses, activities too
     (`Host.prepareDesktopIntent`, `ActivityResults.finished`): a plain Parcel copy hands over a raw
