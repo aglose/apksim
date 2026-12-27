@@ -69,7 +69,7 @@ The saved `.apkrec` file is a plain zip archive containing `manifest.json`, `che
 
 !!! warning "Privacy"
 
-    A `.apkrec` bundle contains a snapshot of the app's data folder (including databases and sign-in state), logs, screen frames, and network bodies. Passwords typed into password fields are omitted from `input.jsonl` ([a replay can still type them](replay.md) with `apksim rec secrets on`), and `Authorization`/`Cookie`/`Set-Cookie` headers are redacted by default (`--network-redact` adds more) — still treat saved bundles as sensitive.
+    A `.apkrec` bundle contains a snapshot of the app's raw saved instance state (`checkpoint/state.bin`, which can hold a password field's text) and data folder (`checkpoint/data.zip`, including databases and sign-in state), logs, screen frames, and network bodies. Recognized password input is omitted from `input.jsonl` and matched values are redacted from recorded request bodies and URLs ([a replay can still type them](replay.md) with `apksim rec secrets on`), and `Authorization`/`Cookie`/`Set-Cookie` headers are redacted by default (`--network-redact` adds more) — treat signed-in bundles as private.
 
 ## Next steps
 

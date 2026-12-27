@@ -92,14 +92,145 @@ public final class ReplayMatchCheck {
         {"t=%3Dhunter2&u=1", "t=%3Dxxxxxxx&u=1"},
         {"{\"a\":\"\\u0022hunter2\\u0022\"}", "{\"a\":\"\\u0022xxxxxxx\\u0022\"}"},
         {"a\\nhunter2", "a\\nxxxxxxx"}, {"a\\rhunter2", "a\\rxxxxxxx"}, {"a\\thunter2", "a\\txxxxxxx"},
-        {"a\\bhunter2", "a\\bxxxxxxx"}, {"a\\fhunter2", "a\\fxxxxxxx"}}) {
+        {"a\\bhunter2", "a\\bxxxxxxx"}, {"a\\fhunter2", "a\\fxxxxxxx"},
+        {"a\\\\\\nhunter2", "a\\\\\\nxxxxxxx"}}) {
       check(c[1].equals(text(Recording.scrub(c[0].getBytes(StandardCharsets.UTF_8), "hunter2"))), "scrub: found right after an escape: " + c[0]);
     }
-    check(Recording.scrub("3Dhunter2 nhunter2".getBytes(StandardCharsets.UTF_8), "hunter2") == null, "scrub: the same letters without % or a backslash are a longer word");
+    check(Recording.scrub("3Dhunter2 nhunter2 a\\\\nhunter2 a\\\\u0022hunter2".getBytes(StandardCharsets.UTF_8), "hunter2") == null,
+        "scrub: the same letters without % or an unescaped backslash are a longer word");
     check("p=xxxx&u=1".equals(text(Recording.scrub("p=abc%25&u=1".getBytes(StandardCharsets.UTF_8), "abc%"))), "scrub: a last % that was encoded leaves nothing behind");
+
+    // ---- scrub: secrets with internal control characters (JSON short escapes, u00xx, percent-encoding)
+    for (String[] c : new String[][] {
+        {"ab\tcd", "{\"p\":\"ab\\tcd\"}", "{\"p\":\"xxxxx\"}"},
+        {"ab\ncd", "{\"p\":\"ab\\ncd\"}", "{\"p\":\"xxxxx\"}"},
+        {"ab\rcd", "{\"p\":\"ab\\rcd\"}", "{\"p\":\"xxxxx\"}"},
+        {"ab\bcd", "{\"p\":\"ab\\bcd\"}", "{\"p\":\"xxxxx\"}"},
+        {"ab\fcd", "{\"p\":\"ab\\fcd\"}", "{\"p\":\"xxxxx\"}"},
+        {"ab\u001fcd", "{\"p\":\"ab\\u001fcd\"}", "{\"p\":\"xxxxx\"}"},
+        {"ab\u001fcd", "{\"p\":\"ab\\u001Fcd\"}", "{\"p\":\"xxxxx\"}"},
+        {"ab\u0000cd", "{\"p\":\"ab\\u0000cd\"}", "{\"p\":\"xxxxx\"}"},
+        {"a\tb\nc\rd\be\ff\u001fg", "{\"p\":\"a\\tb\\nc\\rd\\be\\ff\\u001fg\"}", "{\"p\":\"" + "x".repeat(13) + "\"}"},
+        {"a\tb\nc\rd\be\ff\u001fg", "{\"p\":\"a\\u0009b\\u000ac\\rd\\be\\ff\\u001Fg\"}", "{\"p\":\"" + "x".repeat(13) + "\"}"},
+        {"\tabcd", "{\"p\":\"\\tabcd\"}", "{\"p\":\"xxxxx\"}"},
+        {"\tabcd", "{\"p\":\"\\\\\\tabcd\"}", "{\"p\":\"\\\\xxxxx\"}"},
+        {"\\\tabcd", "{\"p\":\"\\\\\\tabcd\"}", "{\"p\":\"xxxxxx\"}"},
+        {"ab\tcd", "p=ab%09cd&u=1", "p=xxxxx&u=1"}}) {
+      check(c[2].equals(text(Recording.scrub(c[1].getBytes(StandardCharsets.UTF_8), c[0]))),
+          "scrub: control escape in " + c[1]);
+    }
+    check(Recording.scrub("{\"p\":\"ab\\\\tcd\"}".getBytes(StandardCharsets.UTF_8), "ab\tcd") == null,
+        "scrub: literal \\\\t in JSON does not match a tab");
+    check(Recording.scrub("{\"p\":\"ab\\\\ncd\"}".getBytes(StandardCharsets.UTF_8), "ab\ncd") == null,
+        "scrub: literal \\\\n in JSON does not match a newline");
+    check(Recording.scrub("{\"p\":\"\\\\tabcd\"}".getBytes(StandardCharsets.UTF_8), "\tabcd") == null,
+        "scrub: escaped backslash before tabcd does not match leading tab");
+    check(Recording.scrub("{\"p\":\"\\\\tabcd\"}".getBytes(StandardCharsets.UTF_8), "\\\tabcd") == null,
+        "scrub: JSON \\\\t does not match backslash plus tab");
+    check(Recording.scrub("{\"p\":\"ab\\uZ009cd\"}".getBytes(StandardCharsets.UTF_8), "ab\tcd") == null,
+        "scrub: invalid hex in \\uXXXX does not match a control character");
+    check(Recording.scrub("{\"p\":\"xab\\tcd\"}".getBytes(StandardCharsets.UTF_8), "ab\tcd") == null
+        && Recording.scrub("{\"p\":\"ab\\tcdx\"}".getBytes(StandardCharsets.UTF_8), "ab\tcd") == null,
+        "scrub: word boundaries still hold around control-character secrets");
+    check(Recording.scrub("{\"p\":\"abcd\"}".getBytes(StandardCharsets.UTF_8), "ab\r\ncd") == null,
+        "scrub: CR/LF-stripped payload does not match secret with CR/LF");
+    check(Recording.scrub("{\"note\":\"hello\\tworld\\n\\u001f\"}".getBytes(StandardCharsets.UTF_8), "ab\tcd") == null,
+        "scrub: ordinary JSON control escapes without the secret are untouched");
+
+    // ---- NetEngine.Request.blanked with internal control characters
+    String ctrlReplay = "re\tplay\n\u001f";
+    NetEngine.Request ctrlReq = new NetEngine.Request();
+    ctrlReq.method = "POST";
+    ctrlReq.url = "https://h/v1?p=re%09play%0A%1F";
+    ctrlReq.body = "{\"password\":\"re\\tplay\\n\\u001f\"}".getBytes(StandardCharsets.UTF_8);
+    ctrlReq.headers.add(new String[] {"Content-Length", String.valueOf(ctrlReq.body.length)});
+    ctrlReq.bodySha = Recording.sha256(ctrlReq.body);
+    NetEngine.Request ctrlLiteral = new NetEngine.Request();
+    ctrlLiteral.method = "POST";
+    ctrlLiteral.url = "https://h/v1?p=other";
+    ctrlLiteral.body = "{\"password\":\"re\\\\tplay\\\\n\\\\u001f\"}".getBytes(StandardCharsets.UTF_8);
+    ctrlLiteral.headers.add(new String[] {"Content-Length", String.valueOf(ctrlLiteral.body.length)});
+    ctrlLiteral.bodySha = Recording.sha256(ctrlLiteral.body);
+    Net.blank(java.util.List.of(new Net.Blank(ctrlReplay, 12)));
+    try {
+      NetEngine.Request cbl = ctrlReq.blanked();
+      check(cbl.url.equals("https://h/v1?p=xxxxxxxxxxxx")
+          && text(cbl.body).equals("{\"password\":\"xxxxxxxxxxxx\"}")
+          && cbl.bodySha.equals(Recording.sha256(cbl.body))
+          && cbl.headers.get(0)[1].equals(String.valueOf(cbl.body.length)),
+          "NetEngine.blanked redacts JSON-escaped and percent-encoded control characters");
+      check(text(ctrlReq.body).contains("\\tplay\\n\\u001f"), "and leaves the original request untouched");
+      check(ctrlLiteral.blanked() == ctrlLiteral, "NetEngine.blanked ignores literal escaped backslashes");
+    } finally {
+      Net.blank(java.util.List.of());
+    }
+
     String pasted = "long pasted text ".repeat(4000);
     check(("a=" + "x".repeat(pasted.length())).equals(text(Recording.scrub(("a=" + pasted).getBytes(StandardCharsets.UTF_8), pasted))),
         "scrub: a long pasted text does not overflow the stack");
+
+    // ---- HAR export & replay matching for a secret with internal control characters
+    String ctrlSecret = "pw\t1\r\n2\b3\f4\u001f5";
+    String ctrlPlaceholder = "x".repeat(ctrlSecret.length());
+    String ctrlJsonBody = "{\"user\":\"ada\",\"password\":\"pw\\t1\\r\\n2\\b3\\f4\\u001f5\"}";
+    String ctrlLiteralBody = "{\"user\":\"ada\",\"note\":\"pw\\\\t1\\\\r\\\\n2\\\\b3\\\\f4\\\\u001f5\"}";
+    String ctrlOrdinaryBody = "{\"user\":\"ada\",\"note\":\"line1\\nline2\\tend\\u001f\"}";
+    Recording ctrlRec = new Recording(null, match);
+    ctrlRec.add(entry(2000, "POST", "https://api.example.test/v1/ctrl-signin", ctrlJsonBody, 200));
+    ctrlRec.add(entry(2100, "POST", "https://api.example.test/v1/ctrl-literal", ctrlLiteralBody, 200));
+    ctrlRec.add(entry(2200, "POST", "https://api.example.test/v1/ctrl-note", ctrlOrdinaryBody, 200));
+    int[] ctrlScrubbed = {0};
+    String ctrlHar = ctrlRec.harLater(w -> true, List.of(), null, List.of(new Recording.Typed(1500, ctrlSecret)), ctrlScrubbed).get();
+    Map<String, Object> ctrlRoot = (Map<String, Object>) Json.parse(ctrlHar);
+    List<Object> ctrlEntries = (List<Object>) ((Map<String, Object>) ctrlRoot.get("log")).get("entries");
+    check(ctrlScrubbed[0] == 1, "control-char HAR marks only the matching request (" + ctrlScrubbed[0] + ")");
+    Map<String, Object> ctrlSign = (Map<String, Object>) ctrlEntries.get(0);
+    Map<String, Object> ctrlSignReq = (Map<String, Object>) ctrlSign.get("request");
+    String expectedCtrlBody = "{\"user\":\"ada\",\"password\":\"" + ctrlPlaceholder + "\"}";
+    check(Boolean.TRUE.equals(ctrlSign.get("_apksimRedactedInput"))
+        && expectedCtrlBody.equals(((Map<String, Object>) ctrlSignReq.get("postData")).get("text"))
+        && sha(expectedCtrlBody).equals(ctrlSignReq.get("_bodySha256")),
+        "control-char HAR redacts the JSON body and updates its hash");
+    List<Object> ctrlSignHdrs = (List<Object>) ctrlSignReq.get("headers");
+    check(String.valueOf(expectedCtrlBody.length()).equals(((Map<String, Object>) ctrlSignHdrs.get(0)).get("value")),
+        "control-char HAR updates Content-Length to the redacted body length");
+    Map<String, Object> ctrlLitEntry = (Map<String, Object>) ctrlEntries.get(1);
+    Map<String, Object> ctrlOrdEntry = (Map<String, Object>) ctrlEntries.get(2);
+    check(ctrlLitEntry.get("_apksimRedactedInput") == null
+        && ctrlLiteralBody.equals(((Map<String, Object>) ((Map<String, Object>) ctrlLitEntry.get("request")).get("postData")).get("text")),
+        "control-char HAR leaves literal-backslash non-secret payload unmarked and untouched");
+    check(ctrlOrdEntry.get("_apksimRedactedInput") == null
+        && ctrlOrdinaryBody.equals(((Map<String, Object>) ((Map<String, Object>) ctrlOrdEntry.get("request")).get("postData")).get("text")),
+        "control-char HAR leaves ordinary JSON control-escape payload unmarked and untouched");
+    check(ctrlJsonBody.equals(text(ctrlRec.entries.get(0).reqBody)) && !ctrlRec.entries.get(0).redactedInput,
+        "control-char HAR export does not mutate the entry in memory");
+    Path ctrlFile = Files.createTempFile("apksim-replay-ctrl", ".har");
+    try {
+      Files.writeString(ctrlFile, ctrlHar);
+      Recording loadedCtrl = Recording.load(ctrlFile, match);
+      Recording.Entry ce = loadedCtrl.find("POST", "https://api.example.test/v1/ctrl-signin", List.of(), sha(expectedCtrlBody));
+      check(ce != null && ce.how.contains("exact"), "control-char replay matches placeholder body exactly");
+      NetEngine.Request replayedCtrl = new NetEngine.Request();
+      replayedCtrl.method = "POST";
+      replayedCtrl.url = "https://api.example.test/v1/ctrl-signin";
+      replayedCtrl.body = ctrlJsonBody.getBytes(StandardCharsets.UTF_8);
+      replayedCtrl.headers.add(new String[] {"Content-Length", String.valueOf(replayedCtrl.body.length)});
+      replayedCtrl.bodySha = Recording.sha256(replayedCtrl.body);
+      Net.blank(java.util.List.of(new Net.Blank(ctrlSecret, ctrlSecret.length())));
+      try {
+        NetEngine.Request blankedCtrl = replayedCtrl.blanked();
+        ce = loadedCtrl.find(blankedCtrl.method, blankedCtrl.url, List.of(), blankedCtrl.bodySha);
+        check(ce != null && ce.how.contains("exact"), "control-char replay matches blanked JSON-escaped request exactly");
+      } finally {
+        Net.blank(java.util.List.of());
+      }
+      ce = loadedCtrl.find("POST", "https://api.example.test/v1/ctrl-signin", List.of(), sha("{\"user\":\"ada\",\"password\":\"other\"}"));
+      check(ce != null && ce.how.contains("redacted-input"), "control-char replay falls back to redacted-input when body differs");
+      check(loadedCtrl.find("POST", "https://api.example.test/v1/ctrl-literal", List.of(), sha("{\"user\":\"ada\",\"note\":\"other\"}")) == null,
+          "unmarked literal-backslash entry still requires its exact body");
+    } finally {
+      Files.deleteIfExists(ctrlFile);
+    }
 
     // ---- a recording as the flight recorder saves it
     Recording rec = new Recording(null, match);

@@ -113,7 +113,7 @@ Replay a recording over `adb` on a disposable test device to distinguish app bug
     script saves the app's own data before replacing it. Without a data archive, it skips that backup and
     replacement, but it can still change settings and send input. The network is live.
 
-A recording never holds a password typed into a password field, so by default a replay types `x` for each character. With `apksim rec secrets on` the passwords are kept outside the bundle, encrypted for a key in your login Keychain that apps cannot read, and only a replay on your machine types them. Apps run outside `apksim beam` share one sandbox, so use a test account where you can ([details](https://github.com/aglose/apksim/blob/main/docs/replay.md#passwords-in-a-recording)).
+Recognized password input is omitted from `input.jsonl` and matched values are redacted from recorded request bodies and URLs, so by default a replay types `x` for each character. Checkpoints still capture raw saved instance state (`checkpoint/state.bin`, which can hold a password field's text) and app data (`checkpoint/data.zip`), alongside screen frames, logs, and response bodies, so treat signed-in recordings as private ([privacy limits](https://github.com/aglose/apksim/blob/main/docs/flight-recorder.md#privacy)). With `apksim rec secrets on` kept passwords are stored outside the bundle, encrypted for a key in your login Keychain that apps cannot read, and only a replay on your machine types them. Apps run outside `apksim beam` share one sandbox, so use a test account where you can ([details](https://github.com/aglose/apksim/blob/main/docs/replay.md#passwords-in-a-recording)).
 
 ## Options &amp; exit codes
 

@@ -186,8 +186,12 @@ failed in the recording, instead of the app retrying against 599s.
 
 ## Passwords in a recording
 
-A recording never holds a password typed into it, so by default a replay types `x` for each character. To replay a
-sign-in with the real one, have apksim keep passwords apart from the recordings:
+Recognized password input is left out of `input.jsonl` and matched values are redacted from recorded request bodies and
+URLs, so by default a replay types `x` for each character. Checkpoints still include raw saved instance state
+(`checkpoint/state.bin`, which can hold a password field's text) and app data (`checkpoint/data.zip`), alongside screen
+frames, logs, and response bodies, so treat signed-in recordings as private
+([flight-recorder.md](flight-recorder.md#privacy)). To replay a sign-in with the real password, have apksim keep
+passwords apart from the recordings:
 
 ```
 apksim rec secrets on            # once; off | list | forget ID|all
@@ -198,7 +202,8 @@ apksim replay --secrets off session.apkrec               # x, as before
 
 - **Off until you turn it on.** On, instances started from then on keep each password typed into a password field, when
   a recording with it is saved, in `secrets/ID.sealed` in the state folder (`~/Library/Application Support/apksim` for an installed release on a Mac), until `forget`. The recording has only the ID, the names (`s1`, `s2`)
-  and lengths, so it can be sent to someone else; they give their own with `--secrets FILE`.
+  and lengths for the sealed secrets (its checkpoint still holds raw saved state and app data, so treat a signed-in
+  bundle as private); another user can supply their own values with `--secrets FILE`.
 - **Who can open them.** The recorder runs in the app's sandbox with a public key only (`~/.apksim-secrets/public.key`,
   which an app may read and not change), so no app can open what it or another sealed. The private key is in your login
   Keychain, which the sandbox cannot reach (`scripts/check-secrets.sh --keychain` tries it); `apksim replay` reads it outside the sandbox. Anything that runs as you
