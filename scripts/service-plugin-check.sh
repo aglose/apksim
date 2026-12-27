@@ -47,25 +47,31 @@ grep -q 'probe closed' "$out/run.log"
 run "${both[@]}" --exit-after-first-frame
 grep -q 'probe received greeting' "$out/run.log"
 grep -q 'probe closed' "$out/run.log"
-run "${both[@]}" --instrument "$testapk"
-grep -q '^OK (4 tests)' "$out/run.log"
-[[ "$(grep -c 'probe received greeting' "$out/run.log")" == 4 ]]
-[[ "$(grep -c 'probe closed' "$out/run.log")" == 4 ]]
+# ClassRuleArgumentsTest in the manifest fixture reads this argument before the first test.
+run "${both[@]}" --instrument "$testapk" -e fixture given
+tests=5
+grep -q "^OK ($tests tests)" "$out/run.log"
+# Bash 3.2 on macOS can continue after a failed [[ ... ]] under set -e.
+test "$(grep -c 'probe received greeting' "$out/run.log")" -eq "$tests"
+test "$(grep -c 'probe closed' "$out/run.log")" -eq "$tests"
 # A service and a client that stay from test to test, and what must be reset all the same.
 lasting wrong lasting-service LastingService yes
 refuse 'lasting is true or false' --plugin "$out/wrong.jar"
 lasting lasting-service lasting-service LastingService true
 lasting lasting-client lasting-client LastingClient true
-run --plugin "$out/lasting-service.jar" --plugin "$out/lasting-client.jar" "${both[@]}" --instrument "$testapk"
-grep -q '^OK (4 tests)' "$out/run.log"
-[[ "$(grep -c 'probe received greeting' "$out/run.log")" == 4 ]]
-for test in 1 2 3 4; do grep -q "lasting client: test $test passed" "$out/run.log"; done
-[[ "$(grep -c 'lasting client: connected again' "$out/run.log")" == 3 ]]
+run --plugin "$out/lasting-service.jar" --plugin "$out/lasting-client.jar" "${both[@]}" --instrument "$testapk" -e fixture given
+grep -q "^OK ($tests tests)" "$out/run.log"
+test "$(grep -c 'probe received greeting' "$out/run.log")" -eq "$tests"
+for test in $(seq "$tests"); do grep -q "lasting client: test $test passed" "$out/run.log"; done
+test "$(grep -c 'lasting client: connected again' "$out/run.log")" -eq "$((tests - 1))"
 # An install that fails halfway fails its own test only, and leaves nothing.
 lasting lasting-broken lasting-broken LastingBroken true
-if run --plugin "$out/lasting-broken.jar" --instrument "$testapk"; then echo "expected a failed test" >&2; exit 1; fi
+# Without ClassRuleArgumentsTest: its class fixtures fail too when the first test's setup does.
+if run --plugin "$out/lasting-broken.jar" --instrument "$testapk" -e notClass dev.apksim.manifestfixture.ClassRuleArgumentsTest; then
+  echo "expected a failed test" >&2; exit 1
+fi
 grep -q '^Tests run: 4,  Failures: 1' "$out/run.log"
-[[ "$(grep -c 'lasting broken: refused' "$out/run.log")" == 3 ]]
+test "$(grep -c 'lasting broken: refused' "$out/run.log")" -eq 3
 run --jvm '-Xlog:class+load=info' --exit-after-first-frame
 if grep -E 'class,load.*(dev.apksim.ServicePlugins|dev.apksim.plugin\.|example.Greeting|check.Probe)' "$out/run.log"; then
   echo "ordinary launch loaded plugin classes" >&2; exit 1
