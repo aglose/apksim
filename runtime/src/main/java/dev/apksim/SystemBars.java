@@ -185,6 +185,14 @@ final class SystemBars {
     return describe(d);
   }
 
+  /** The command for what was chosen, launch options included; with nothing for a bar that is as the device has it. */
+  static String[] chosen() {
+    List<String> c = new java.util.ArrayList<>(List.of("bars"));
+    if (status != null) c.addAll(List.of("status", status ? "on" : "off"));
+    if (nav != null) c.addAll(List.of("nav", nav));
+    return c.toArray(new String[0]);
+  }
+
   /** What the device has and what the app sees, e.g. "status on (hidden by the app), nav gesture (shown)". */
   static String describe(Device d) {
     Object ui = systemUi();
@@ -288,6 +296,26 @@ final class SystemBars {
     } else {
       c.show(hidden);
     }
+  }
+
+  /** In another process: what the app wants of the bars in the window that has them, or null: the types it hid, their appearance, their behaviour. */
+  static int[] asked(List<View> roots) {
+    View top = topRoot(roots);
+    WindowInsetsController c = top == null ? null : top.getWindowInsetsController();
+    return c == null ? null : new int[] {hiddenTypes(Device.current()), c.getSystemBarsAppearance() & LIGHT, c.getSystemBarsBehavior()};
+  }
+
+  private static final int LIGHT = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+
+  /** What {@link #asked} gave, on the stand-in's window. */
+  static void ask(View root, int[] asked) {
+    WindowInsetsController c = root.getWindowInsetsController();
+    if (c == null) return;
+    c.setSystemBarsBehavior(asked[2]);
+    c.setSystemBarsAppearance(asked[1], LIGHT);
+    int bars = WindowInsets.Type.systemBars();
+    if (asked[0] != 0) c.hide(asked[0]);
+    c.show(bars & ~asked[0]);
   }
 
   /** The bar types this device has that the app has hidden. */

@@ -23,9 +23,12 @@
     <activity android:name=".HereDialog" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" android:exported="false" />
     <activity android:name=".AnswerActivity" android:exported="false" />
     <activity android:name=".WebActivity" android:process=":web" android:exported="false" />
+    <activity android:name=".BackActivity" android:process=":web" android:exported="false" android:enableOnBackInvokedCallback="true" />
     <activity android:name=".CrashActivity" android:process=":web" android:exported="false" />
+    <activity android:name=".LateCrashActivity" android:process=":web" android:exported="false" />
     <activity android:name=".RestartActivity" android:process=":web" android:exported="false" />
     <activity android:name="com.jakewharton.processphoenix.PhoenixActivity" android:process=":phoenix" android:exported="false" />
+    <activity android:name=".AskActivity" android:process=":web" android:exported="false" />
     <activity android:name=".WebDialog" android:process=":web" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar" android:exported="false" />
     <service android:name=".RemoteService" android:process=":remote"
         android:foregroundServiceType="specialUse" android:exported="false" />

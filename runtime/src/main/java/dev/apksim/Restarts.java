@@ -90,6 +90,18 @@ final class Restarts {
     lastStart = null;
   }
 
+  /** The start that an exit now would make a restart, or null: for the default process, when this other one kills it (AppProcesses). */
+  static String pending() {
+    String start = lastStart;
+    return start == null || System.nanoTime() - lastStartNanos > WINDOW_MS * 1_000_000 ? null : start;
+  }
+
+  /** START was that in the process that kills this one, whether it has landed here since or not. */
+  static void pending(String start) {
+    lastStart = start;
+    lastStartNanos = System.nanoTime();
+  }
+
   /** {@code -Dapksim.relaunch}: who launches a restarting app again. */
   static final int SELF = 0, SESSION = 1, OFF = 2;
   /** More restarts than this within {@link #PER_MS} is a loop. */

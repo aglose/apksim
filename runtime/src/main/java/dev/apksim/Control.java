@@ -22,12 +22,20 @@ final class Control {
     private final CountDownLatch done = new CountDownLatch(1);
     private String result = "ok";
     private boolean failed;
+    /** Whom to tell, for one that no client waits for. */
+    private final AwayCommands.Answer then;
 
     Pending(String[] args) {
+      this(args, null);
+    }
+
+    Pending(String[] args, AwayCommands.Answer then) {
       this.args = args;
+      this.then = then;
     }
 
     void finish(String r) {
+      if (then != null) then.is(r, failed);
       result = r;
       done.countDown();
     }

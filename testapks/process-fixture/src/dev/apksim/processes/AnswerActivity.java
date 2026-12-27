@@ -3,14 +3,23 @@ package dev.apksim.processes;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.widget.TextView;
 
-/** Answers with its process, and with whether the one that asked, in :web, has stopped. */
+/** Answers with its process, and with whether the one that asked, in :web, has stopped; with "stay" it shows the first only. */
 public class AnswerActivity extends Activity {
   @Override
   protected void onCreate(Bundle b) {
     super.onCreate(b);
     android.util.Log.i("Processes", "WEB AnswerActivity created");
-    if (getIntent().hasExtra("stay") || getIntent().hasExtra("behind")) return;
+    if (getIntent().hasExtra("behind")) return;
+    if (getIntent().hasExtra("stay")) {
+      TextView text = new TextView(this);
+      text.setText("In " + App.getProcessName());
+      text.setGravity(Gravity.CENTER);
+      setContentView(text);
+      return;
+    }
     new Thread(() -> {
       String asked = "";
       for (int i = 0; i < 200 && !asked.equals("stopped"); i++) {

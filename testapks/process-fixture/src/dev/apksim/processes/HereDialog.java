@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.view.WindowManager;
 
 /** As a dialog, in the default process. */
 public class HereDialog extends Activity {
@@ -16,6 +17,7 @@ public class HereDialog extends Activity {
       startActivity(new Intent(this, WebActivity.class).putStringArrayListExtra("list", list));
       new android.os.Handler(getMainLooper()).postDelayed(() -> list.add("two"), 200);  // while its process starts
     }
+    if (getIntent().hasExtra("keys")) getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);  // they are for the one below
     if (!getIntent().hasExtra("two")) return;
     if (getIntent().getStringExtra("two").equals("dialogs")) {  // this one stays below them
       startActivity(new Intent(this, WebDialog.class).putExtra("do", "beside"));
@@ -43,6 +45,7 @@ public class HereDialog extends Activity {
   @Override
   protected void onNewIntent(Intent i) {
     Log.i("Processes", "WEB HereDialog new intent");
+    if (getIntent().hasExtra("keys")) finish();
   }
 
   @Override

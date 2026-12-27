@@ -47,11 +47,27 @@ final class ProcessClipboard {
     }
   }
 
-  static synchronized void write(Parcel to) {
-    to.writeString(from);
-    if (from == null) return;
-    to.writeInt(number);
-    to.writeTypedObject(clipboard().getPrimaryClip(), 0);
+  /**
+   * A clip larger than this stays in its process: a frame over BinderLink.MAX_FRAME ends the connection, and in the one
+   * a process starts with there are notifications too. A device takes less than 1 MB.
+   */
+  private static final int MAX = 4 << 20;
+
+  /** False, with an empty one written, when what is on it is too large for the others. */
+  static synchronized boolean write(Parcel to) {
+    Parcel clip = Parcel.obtain();
+    try {
+      if (from != null) clip.writeTypedObject(clipboard().getPrimaryClip(), 0);
+      boolean fits = clip.dataSize() <= MAX;
+      to.writeString(fits ? from : null);
+      if (!fits) System.err.println("[apksim] what was copied is too large for the app's other processes: " + clip.dataSize() + " bytes");
+      if (!fits || from == null) return fits;
+      to.writeInt(number);
+      to.appendFrom(clip, 0, clip.dataSize());
+      return true;
+    } finally {
+      clip.recycle();
+    }
   }
 
   /** What {@link #write} wrote in another process, unless it is here already or a later one of this process's is on its way back. Main thread. */

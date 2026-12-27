@@ -185,6 +185,7 @@ final class AppProcesses {
     Told t = told;
     if (t == null) return;
     ProcessDevice.ready();
+    Inspect.ownRevisions();
     try {
       attachTo(t);
     } catch (RemoteException e) {
@@ -283,7 +284,9 @@ final class AppProcesses {
       if (status != null) return status;
       status = 0;
       try {
-        if (!killed && jvm != null && jvm.waitFor(pid == 0 ? 0 : 2000, TimeUnit.MILLISECONDS)) status = jvm.exitValue();
+        if (killed) return status;
+        if (jvm != null && jvm.waitFor(pid == 0 ? 0 : 2000, TimeUnit.MILLISECONDS)) status = jvm.exitValue();
+        else if (pid == 0) status = 1;  // it never came up
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
       }
@@ -299,6 +302,12 @@ final class AppProcesses {
   static int status(String name) {
     Other o = ENDS.get(name);
     return o == null ? 0 : o.status();
+  }
+
+  /** The status the process NAME that had NODE ended with, 0 while it runs. */
+  static int status(String name, IBinder node) {
+    Other o = ENDS.get(name);
+    return o == null || o.node.isCompletedExceptionally() || o.node.getNow(null) != node ? 0 : o.status();
   }
 
   /** The node of process NAME, started if START and it does not run; null when it does not run or could not start. */
@@ -349,7 +358,7 @@ final class AppProcesses {
       "networkReplayTiming", "networkReplayMark", "networkRedact", "audio", "mute", "virtualAudio", "aaudio", "video", "camera",
       "cameraSizes", "mic", "location", "sensors", "ble", "biometricsEnrolled", "biometricsAutoMatch", "moveSharedData",
       "firstInstallTime", "systemLimits", "anrTimeout", "noAutofill", "statusBar", "navBar", "maxFps", "windowExtensions", "touchMode", "webview", "experimental.gmsLocation", "gles", "gles.dir", "gles.sdk", "gles.installed",
-      "snapshot", "noGpu", "gpuBitmaps", "cpuLayerEffects", "agslCpu", "caretBlink", "realViewAnimations", "uiVectorAnimations");  // what is drawn, and how
+      "snapshot", "uiInspect", "noGpu", "gpuBitmaps", "cpuLayerEffects", "agslCpu", "caretBlink", "realViewAnimations", "uiVectorAnimations");  // what is drawn, and how
   private static final List<String> SHARED_GROUPS = List.of("apksim.build.", "apksim.setting.", "apksim.ble.", "apksim.sysfs.");
 
   private static void start(Other o) throws IOException {
@@ -623,19 +632,23 @@ final class AppProcesses {
   static void tellClipboard() {
     if (other()) {
       Parcel data = clipboard();
+      if (data == null) return;
       later(defaultName(), () -> call(hub(), CLIPBOARD, data).recycle());
       return;
     }
     for (var e : running(null).entrySet()) {
       Parcel data = clipboard();
+      if (data == null) return;
       later(e.getKey(), () -> call(e.getValue(), CLIPBOARD, data).recycle());
     }
   }
 
+  /** Null when what is on it is too large. */
   private static Parcel clipboard() {
     Parcel data = request();
-    ProcessClipboard.write(data);
-    return data;
+    if (ProcessClipboard.write(data)) return data;
+    data.recycle();
+    return null;
   }
 
   static void tellDevice(String process, IBinder node, String[] c) {
@@ -1609,6 +1622,27 @@ final class AppProcesses {
           if (a != null) a.finished(code, result);
         });
       }
+      case AwayActivities.PERMISSIONS -> {
+        int number = data.readInt();
+        String[] permissions = data.createStringArray();
+        main.post(() -> {
+          AwayActivity a = AwayActivity.of(token);
+          if (a != null) Permissions.askedBy(a, number, permissions);
+        });
+      }
+      case AwayActivities.BARS -> {
+        int[] asked = data.createIntArray();
+        main.post(() -> {
+          AwayActivity a = AwayActivity.of(token);
+          if (a != null) SystemBars.ask(a.getWindow().getDecorView(), asked);
+        });
+      }
+      case AwayActivities.ANSWER -> {
+        int number = data.readInt();
+        String reply = data.readString();
+        boolean failed = data.readInt() != 0;
+        main.post(() -> AwayCommands.answered(number, reply, failed));
+      }
       case AwayActivities.BACK -> main.post(() -> {
         AwayActivity a = AwayActivity.of(token);
         if (a != null) Host.awayBack(a);
@@ -1624,12 +1658,13 @@ final class AppProcesses {
   /** Process.killProcess of another of the app's processes: false when PID is none of them. */
   static boolean kill(int pid) {
     if (!pids.containsKey(pid) || pid == android.os.Process.myPid()) return false;
-    if (!other()) return killed(pid);
+    if (!other()) return killed(pid, null);
     // What it has asked for by now is the system's on a device: a helper that starts the app again starts first and kills then.
     if (defaultName().equals(pids.get(pid))) send(List.of(AppProcesses::forwardActivities, Host::awayFinishing), defaultName());
     try {
       Parcel data = request();
       data.writeInt(pid);
+      data.writeString(Restarts.pending());
       call(hub(), KILL, data).recycle();
     } catch (RemoteException e) {
       // The default process was the one: this one goes with it.
@@ -1637,15 +1672,18 @@ final class AppProcesses {
     return true;
   }
 
-  private static boolean killed(int pid) {
+  /** START: what the process that asks for it started right before, or null. */
+  private static boolean killed(int pid, String start) {
     if (pid == android.os.Process.myPid()) {
-      // Right behind the starts another process asked for, which the main thread has yet to take: they make it a restart
-      // (Restarts), but for one that has come up by then. At once if that thread is stuck.
+      // Right behind the starts another process asked for, which the main thread has yet to take. One may have come up by
+      // then, and START makes it a restart (Restarts) all the same. At once if that thread is stuck.
       var once = new AtomicBoolean();
       var taken = new CountDownLatch(1);
       Runnable end = () -> {
         taken.countDown();
-        if (once.compareAndSet(false, true)) android.os.Process.killProcess(pid);
+        if (!once.compareAndSet(false, true)) return;
+        if (start != null) Restarts.pending(start);
+        android.os.Process.killProcess(pid);
       };
       new Handler(Looper.getMainLooper()).post(end);
       try {
@@ -1835,7 +1873,7 @@ final class AppProcesses {
           reply.writeNoException();
         }
         case KILL -> {
-          killed(data.readInt());
+          killed(data.readInt(), data.readString());
           reply.writeNoException();
         }
         default -> {

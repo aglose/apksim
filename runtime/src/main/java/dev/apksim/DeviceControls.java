@@ -181,6 +181,11 @@ final class DeviceControls {
     SystemBars.launchOptions();
   }
 
+  /** `a11y show`'s sheet. */
+  static void showAudit(String result) {
+    SimWindow.ask("Accessibility audit", result.replace(" ; ", "\n"), new String[] {"OK"});
+  }
+
   /** True while the app is behind the home screen or the lock screen: nothing to draw, a tap brings it back. */
   boolean hidden() {
     return hiddenBy != null && wearHome == null;
@@ -688,7 +693,7 @@ final class DeviceControls {
   /** Handles a control command, or returns null if it is not one of these. */
   String run(String[] a) {
     if (!AppProcesses.on) return runHere(a);
-    String r = ProcessDevice.command(a);
+    String r = AppProcesses.other() && a[0].equals(ProcessDevice.DISPLAY) ? takeDisplay(a) : ProcessDevice.command(a);
     if (r != null) return r;
     r = runHere(a);
     ProcessDevice.done(app, a, r);
@@ -1096,7 +1101,7 @@ final class DeviceControls {
       case "a11y" -> {
         // a11y: unlabeled controls, small touch targets, undescribed focusable images. "a11y show": in a sheet too.
         String r = A11yAudit.run(AccessibleWindows.reported(rootViews()), app.getResources().getDisplayMetrics().density);  // the windows accessibility reaches, as `nodes`
-        if (a.length > 1 && a[1].equals("show")) SimWindow.ask("Accessibility audit", r.replace(" ; ", "\n"), new String[] {"OK"});
+        if (a.length > 1 && a[1].equals("show") && !AppProcesses.other()) showAudit(r);  // (another process has no window: AwayCommands.answered)
         return r;
       }
       case "zoom" -> {
@@ -1190,6 +1195,7 @@ final class DeviceControls {
           }
         } else {
           Fold.changed();
+          tellDisplay();
         }
         return r + Fold.describe(w, h, rotation);
       }
@@ -1623,6 +1629,7 @@ final class DeviceControls {
     windowsResized();
     showTitle();
     Fold.changed();
+    tellDisplay();
     return r + " (" + (nw > nh ? "landscape" : "portrait") + ", rotation " + rotation * 90 + ")";
   }
 
@@ -1702,6 +1709,7 @@ final class DeviceControls {
       setRotation(app, 0);
     } else {
       naturalRotation(app, rotation);
+      if (displayRotation >= 0) setRotation(app, displayRotation);
     }
     String skinOff = "";
     dev.apksim.skin.Skin skin = Skinning.current();
@@ -1724,6 +1732,7 @@ final class DeviceControls {
     showTitle();
     updateSystemBars();
     Fold.changed();
+    tellDisplay();
     return r + " (" + now.describe() + ", " + w + "x" + h + " px)" + skinOff;
   }
 
@@ -1792,6 +1801,51 @@ final class DeviceControls {
     if (Skinning.current() != null) fillSkinMenu();
     showTitle();
     updateSystemBars();
+    tellDisplay();
+  }
+
+  /** The app's other processes get the display as it is now: the device, its size, how it is turned and folded, its skin. */
+  private void tellDisplay() {
+    if (!AppProcesses.on || AppProcesses.other()) return;
+    Device d = Device.current();
+    String skin = Skinning.name();
+    ProcessDevice.display(new String[] {ProcessDevice.DISPLAY, d.name(), d.kind(), String.valueOf(d.density()), String.valueOf(w), String.valueOf(h),
+        String.valueOf(rotation), String.valueOf(app.getSystemService(android.view.WindowManager.class).getDefaultDisplay().getRotation()), Fold.state().name(), String.valueOf(Fold.angle()), skin == null ? "" : skin});
+  }
+
+  /** In another process, the default one's: what an app there is told, which is not always {@link #rotation} (naturalRotation). -1 until known. */
+  private int displayRotation = -1;
+
+  /** In another process: the default one's display. */
+  private String takeDisplay(String[] a) {
+    Configuration before = new Configuration(app.getResources().getConfiguration());
+    float density = Float.parseFloat(a[3]);
+    int pxW = Integer.parseInt(a[4]), pxH = Integer.parseInt(a[5]), turned = Integer.parseInt(a[6]);
+    Device to = new Device(a[1], a[2], Math.round(pxW / density), Math.round(pxH / density), density);
+    Fold.State state = Fold.State.valueOf(a[8]);
+    float angle = Float.parseFloat(a[9]);
+    boolean folds = state != Fold.state() || angle != Fold.angle();
+    if (folds) Fold.set(state, angle);
+    String was = Skinning.name(), skin = a[10].isEmpty() ? null : a[10];
+    if (!java.util.Objects.equals(was, skin)) {
+      try {
+        if (skin == null) Skinning.off();
+        else Skinning.use(skin);
+      } catch (java.io.IOException e) {
+        return Answers.failed("error: " + e.getMessage());
+      }
+    }
+    int shown = Integer.parseInt(a[7]);
+    boolean turns = shown != app.getSystemService(android.view.WindowManager.class).getDefaultDisplay().getRotation();
+    rotation = turned;
+    displayRotation = shown;
+    String r = reshape(to, pxW, pxH, false, before);
+    if (r.equals("unchanged")) {
+      if (turns) setRotation(app, shown);  // a square display: its size says nothing
+      if (folds) Fold.changed();
+      if (!java.util.Objects.equals(was, skin)) skinChanged();
+    }
+    return r;
   }
 
   /**

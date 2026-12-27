@@ -1,5 +1,6 @@
 package dev.apksim.processes;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.Dialog;
@@ -11,6 +12,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.Cursor;
 import android.net.Uri;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -24,11 +26,16 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.function.Consumer;
 
 /**
  * Runs in :web, does what its intent says ("do") once it is in front and answers; without that it stays, and logs what
@@ -43,6 +50,7 @@ public class WebActivity extends Activity {
   private String todo;
   private boolean done;
   private int pauses;
+  private int taps;
   private final int number = ++count;
   private static int count;
   private final BroadcastReceiver go = new BroadcastReceiver() {
@@ -52,7 +60,9 @@ public class WebActivity extends Activity {
   private ClipboardManager.OnPrimaryClipChangedListener listener;
 
   private static String copied(ClipboardManager c) {
-    return c.hasPrimaryClip() ? "copied " + c.getPrimaryClip().getItemAt(0).getText() : "nothing copied";
+    if (!c.hasPrimaryClip()) return "nothing copied";
+    String text = c.getPrimaryClip().getItemAt(0).getText().toString();
+    return "copied " + (text.length() > 100 ? text.length() + " characters" : text);
   }
 
   private void log(String what) {
@@ -65,9 +75,9 @@ public class WebActivity extends Activity {
   }
 
   @Override
-  protected void onCreate(Bundle b) {
+  protected void onCreate(Bundle saved) {
     if (String.valueOf(getIntent().getStringExtra("do")).startsWith("see through")) setTheme(android.R.style.Theme_Translucent_NoTitleBar);
-    super.onCreate(b);
+    super.onCreate(saved);
     todo = getIntent().getStringExtra("do");
     ClipboardManager clipboard = getSystemService(ClipboardManager.class);
     log("starts with " + copied(clipboard));
@@ -95,14 +105,36 @@ public class WebActivity extends Activity {
           SystemClock.sleep(300);
           finish();
         }
+        if (s.toString().equals("ask")) {
+          s.clear();
+          getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+          requestPermissions(new String[] {Manifest.permission.CAMERA}, 7);
+        }
+        if (s.toString().endsWith("stuck")) SystemClock.sleep(4000);
         if (s.toString().equals("hidden")) getWindow().getDecorView().setVisibility(View.INVISIBLE);
         if (s.toString().equals("copy")) getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("web", "from :web " + Process.myPid()));
+        if (s.toString().endsWith("much")) getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("web", "x".repeat(9 << 20)));
         if (s.toString().endsWith("remove")) getSystemService(ActivityManager.class).getAppTasks().get(0).finishAndRemoveTask();
         if (s.toString().equals("front")) text.postDelayed(() -> getSystemService(ActivityManager.class).getAppTasks().get(0).moveToFront(), 1500);
         if (s.toString().equals("again")) startActivity(new Intent(getIntent()).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
       }
     });
     all.addView(text, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 200, Gravity.BOTTOM));
+    LinearLayout buttons = new LinearLayout(this);
+    button(buttons, "More", b -> {
+      if ("slow".equals(todo)) b.setText("Tapped");
+      else b.postDelayed(() -> b.setText("More of " + number + (++taps > 1 ? " tapped " + taps : "")), 700);
+    });
+    button(buttons, "Elsewhere", b -> startActivity(new Intent(this, AnswerActivity.class).putExtra("stay", true)));
+    FrameLayout.LayoutParams above = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, 100, Gravity.BOTTOM);
+    above.bottomMargin = 220;  // the text field's 200, and a gap
+    all.addView(buttons, above);
+    button(buttons, "Bars", b -> {
+      WindowInsetsController c = getWindow().getInsetsController();
+      c.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+      c.hide(WindowInsets.Type.navigationBars());
+    });
+    button(buttons, "Camera", b -> requestPermissions(new String[] {Manifest.permission.CAMERA}, 7));
     int fill = ViewGroup.LayoutParams.MATCH_PARENT;
     setContentView(all, this instanceof WebDialog ? new ViewGroup.LayoutParams(500, 600) : new ViewGroup.LayoutParams(fill, fill));
     text.requestFocus();
@@ -142,6 +174,25 @@ public class WebActivity extends Activity {
     log("has noAutofill " + System.getProperty("apksim.noAutofill") + " anrTimeout " + System.getProperty("apksim.anrTimeout")
         + " navBar " + System.getProperty("apksim.navBar") + " maxFps " + System.getProperty("apksim.maxFps"));
     if (getIntent().hasExtra("list")) log("list " + getIntent().getStringArrayListExtra("list"));
+    log("is " + size());
+  }
+
+  private String size() {
+    Rect r = getWindowManager().getCurrentWindowMetrics().getBounds();
+    return r.width() + "x" + r.height() + " turned " + getDisplay().getRotation();
+  }
+
+  @Override
+  public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+    log("asked " + request + " " + permissions[0] + " " + results[0] + " " + checkSelfPermission(permissions[0]));
+  }
+
+  private void button(LinearLayout in, String text, Consumer<Button> does) {
+    Button b = new Button(this);
+    b.setText(text);
+    b.setAllCaps(false);
+    b.setOnClickListener(v -> does.accept(b));
+    in.addView(b);
   }
 
   /** Touches beside its window go to what is below. */
@@ -300,6 +351,7 @@ public class WebActivity extends Activity {
     if (action != MotionEvent.ACTION_MOVE || e.getPointerCount() > 1) {
       log("touch " + MotionEvent.actionToString(action) + " " + e.getPointerCount() + " at " + (int) e.getRawX() + "," + (int) e.getRawY());
     }
+    if (action == MotionEvent.ACTION_DOWN && "slow".equals(todo)) SystemClock.sleep(300);
     super.dispatchTouchEvent(e);
     return true;
   }

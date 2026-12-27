@@ -47,7 +47,7 @@ final class Permissions {
   private String question;
 
   /** One request, by its activity's controller: a recreated activity (or its recreated fragment) gets the answer. */
-  private static final class Request {
+  private static class Request {
     ActivityController<?> record;
     final Activity asker;  // for an activity with no controller (one inside an ActivityGroup)
     final String who;
@@ -91,7 +91,10 @@ final class Permissions {
     String[] permissions = intent.getStringArrayExtra(PackageManager.EXTRA_REQUEST_PERMISSIONS_NAMES);
     if (permissions == null) return;
     if (!TestActivities.testRun()) {
-      ASKED.add(new Request(a, who, code, permissions));
+      Request r = new Request(a, who, code, permissions);
+      int token = AppProcesses.on && AppProcesses.other() ? AwayActivities.token(r.record) : 0;
+      if (token == 0) ASKED.add(r);
+      else askThere(token, r);
     } else if (!who.equals(WHO)) {
       // In a test run nobody answers but where no dialog would show (the activity's own: ShadowSimActivity.requestPermissions).
       int[] results = InstallState.answerWithoutDialog(a, permissions);
@@ -99,6 +102,39 @@ final class Permissions {
       Request r = new Request(a, who, code, permissions);
       new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> r.deliver(results));
     }
+  }
+
+  // An activity in another process (AwayActivities): the default one asks the user, or answers, for all of them.
+
+  /** In the other process: what the default one has been asked, by number. Any thread may ask. */
+  private static final java.util.Map<Integer, Request> THERE = new java.util.concurrent.ConcurrentHashMap<>();
+  private static final java.util.concurrent.atomic.AtomicInteger NUMBERS = new java.util.concurrent.atomic.AtomicInteger();
+
+  private static void askThere(int token, Request r) {
+    int number = NUMBERS.incrementAndGet();
+    THERE.put(number, r);
+    AppProcesses.tellAway(null, AwayActivities.PERMISSIONS, token, d -> {
+      d.writeInt(number);
+      d.writeStringArray(r.permissions);
+    });
+  }
+
+  /** In the default process, main thread. */
+  static void askedBy(AwayActivity a, int number, String[] permissions) {
+    ASKED.add(new Request(a, WHO, 0, permissions) {
+      @Override
+      void deliver(int[] results) {
+        a.answerPermissions(number, results);
+      }
+    });
+  }
+
+  /** In the other process: the answer to NUMBER. What it grants may be told later than this. */
+  static void answeredThere(Application app, int number, int[] results) {
+    Request r = THERE.remove(number);
+    if (r == null) return;
+    for (int i = 0; i < results.length; i++) if (results[i] == PackageManager.PERMISSION_GRANTED) shadowOf(app).grantPermissions(r.permissions[i]);
+    r.deliver(results);
   }
 
   Permissions(Application app) {
@@ -140,11 +176,13 @@ final class Permissions {
   void rebuilt(ActivityController<?> was, ActivityController<?> now) {
     if (pending != null && pending.record == was) pending.record = now;
     for (Request r : ASKED) if (r.record == was) r.record = now;
+    for (Request r : THERE.values()) if (r.record == was) r.record = now;
   }
 
   /** `restart`: the activities that asked are gone, and the next screen's requests must not queue behind theirs. */
   void clear() {
     ASKED.clear();
+    THERE.clear();
     pending = null;
     dismiss();
   }

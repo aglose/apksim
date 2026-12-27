@@ -4,6 +4,7 @@ import android.animation.ValueAnimator;
 import android.app.Application;
 import android.content.res.Configuration;
 import android.os.IBinder;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -38,6 +39,17 @@ final class ProcessDevice {
   static void setting(String ns, String key, String value) {
     if (AppProcesses.other()) return;
     changed(value == null ? new String[] {"setting", ns, key} : new String[] {"setting", ns, key, value});
+  }
+
+  /** What the display is, of the default process's for the others. */
+  static final String DISPLAY = "display-as";
+
+  /** The display has changed here, to C. */
+  static void display(String[] c) {
+    synchronized (CHANGES) {
+      Change last = CHANGES.get(DISPLAY);
+      if (last == null || !Arrays.equals(last.command, c)) changed(c);
+    }
   }
 
   private static void changed(String[] c) {
@@ -76,6 +88,7 @@ final class ProcessDevice {
       case "sensor" -> a.length > 2 && a[1].matches("steps|step-counter") && a[2].startsWith("+") ? ("sensor " + r).split(" ")  // steps +N answers "steps TOTAL"
           : a.length > 2 || a[1].matches("shake|reset") ? a : null;
       case "sysfs" -> a.length > 2 ? a : null;
+      case "bars" -> SystemBars.chosen();
       // Another process's working directory can be a standby's.
       case "camera" -> a[1].equals("image") ? new String[] {"camera", "image", Storage.absolute(rest(a, 2)).toString()} : a;
       case "location" -> a[1].equals("gpx") ? new String[] {"location", "gpx", Storage.absolute(a[2]).toString()} : a;
@@ -144,6 +157,8 @@ final class ProcessDevice {
           p.setProperty("option." + option, rest(c, from));
         } else if (c[0].equals("setting")) {
           p.setProperty("setting." + settings++, rest(c, 1));
+        } else if (c[0].equals(DISPLAY)) {
+          p.setProperty("display", String.join("\n", c));
         }
       }
       return number;
@@ -154,6 +169,8 @@ final class ProcessDevice {
   static void take(Properties p) {
     for (String k : p.stringPropertyNames()) if (k.startsWith("option.")) System.setProperty("apksim." + k.substring(7), p.getProperty(k));
     for (String s; (s = p.getProperty("setting." + settings.size())) != null; ) settings.add(s);
+    String display = p.getProperty("display");
+    if (display != null) Control.submit(new Control.Pending(display.split("\n", -1)));  // before any activity: none is here before Host's loop runs
   }
 
   /** NAMESPACE KEY [VALUE] each: those {@code settings put} changed before this process started. */
@@ -175,7 +192,7 @@ final class ProcessDevice {
       publish.run();
       List<Change> l = new ArrayList<>(CHANGES.values());
       for (Change c : l) {
-        boolean there = option(c.command) != null || c.command[0].equals("setting");
+        boolean there = option(c.command) != null || c.command[0].matches("setting|" + DISPLAY);
         if (c.number > after || !there) AppProcesses.tellDevice(name, node, c.command);
       }
     }
@@ -189,8 +206,18 @@ final class ProcessDevice {
     else Control.submit(new Control.Pending(c));
   }
 
-  /** The one command that only another process of the app takes ({@link DeviceControls#run}). Null for any other. */
+  /** The commands that only another process of the app takes, and the dump of whichever has the screen ({@link DeviceControls#run}). Null for any other. */
   static String command(String[] c) {
+    if (!AppProcesses.on) return null;
+    if (c[0].equals(AwayCommands.UI_DUMP)) {
+      if (Host.awayInFront) return Answers.failed("no windows");  // but for a picture of another process's
+      try {
+        String xml = UiDump.xml(Boolean.parseBoolean(c[1]), Boolean.parseBoolean(c[2]));
+        return xml == null ? Answers.failed("no windows") : xml;
+      } catch (IOException e) {
+        return Answers.failed("error: " + e);
+      }
+    }
     if (!AppProcesses.other() || !c[0].equals("setting")) return null;
     set(c);
     return "ok";

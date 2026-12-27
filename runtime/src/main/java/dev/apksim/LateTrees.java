@@ -56,7 +56,7 @@ final class LateTrees {
   /** Whether a control command answers from the accessibility tree. */
   static boolean reads(String[] a) {
     return switch (a[0]) {
-      case "nodes", "tap-text", "ui-tree", "wait-tree", "a11y" -> true;  // `wait until` asks as it waits: its screen may be still to come
+      case "nodes", "tap-text", "ui-tree", "wait-tree", "a11y", AwayCommands.UI_DUMP -> true;  // `wait until` asks as it waits: its screen may be still to come
       case "ui" -> a.length > 1 && a[1].matches("tree|at|find|node");
       case "autofill" -> a.length > 1 && a[1].equals("fill");
       default -> false;

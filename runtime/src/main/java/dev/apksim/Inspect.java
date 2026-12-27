@@ -57,6 +57,12 @@ final class Inspect {
   /** Everything else that changes what a snapshot says: settings here, a recomposition counted. */
   private static final AtomicLong CHANGES = new AtomicLong();
 
+  /** In another process of the app: a client that follows the screen from one process to the next is not to take a revision of the one for the other's. */
+  static void ownRevisions() {
+    CHANGES.addAndGet(ProcessHandle.current().pid() * 1_000_000_000L);  // under 2^53, which JSON's readers keep exact
+  }
+
+
   /** Host, after each frame it drew. */
   static void frame(long count, List<View> roots) {
     frames = count;
@@ -103,6 +109,8 @@ final class Inspect {
       this.all = all;
     }
 
+    /** Another process has the screen by now. */
+    volatile boolean moved;
     volatile InspectTree.Snapshot snapshot;
     volatile String error;
   }
@@ -153,6 +161,14 @@ final class Inspect {
     }
   }
 
+  /** Host's loop, instead of {@link #serve}, while an activity of another process is in front: that one is asked, by the loop. */
+  static void moved() {
+    for (Request r; (r = PENDING.poll()) != null; ) {
+      r.moved = true;
+      r.done.countDown();
+    }
+  }
+
   /** The tree now. Main thread. [budgeted]: the app is drawing, so the slow parts keep to their budgets (Ctx). */
   static InspectTree.Snapshot capture(List<View> roots, int width, int height, String activity, boolean budgeted, boolean all) {
     long start = System.nanoTime();
@@ -181,7 +197,7 @@ final class Inspect {
     return s;
   }
 
-  /** The snapshot for the current revision from a thread that is not the main one: the last one, or a new capture. */
+  /** The snapshot for the current revision from a thread that is not the main one: the last one, or a new capture; null when another process has the screen by then. */
   private static InspectTree.Snapshot current(boolean all) throws InterruptedException {
     InspectTree.Snapshot s = last;
     if (s != null && s.rev == rev() && s.all == all) return s;
@@ -192,6 +208,7 @@ final class Inspect {
       PENDING.remove(r);
       throw new IllegalStateException("the app's main thread did not answer within 10 s");
     }
+    if (r.moved) return null;
     if (r.error != null) throw new IllegalStateException(r.error);
     return r.snapshot;
   }
@@ -216,6 +233,7 @@ final class Inspect {
    * at most (`rev`, `tree`, `at`); null for the rest, which run in Host's loop like any command.
    */
   static String fromControl(String[] a) {
+    if (Host.awayInFront) return null;  // another process's views: Host's loop asks it
     String op = a.length > 1 ? a[1] : "";
     try {
       switch (op) {
@@ -228,13 +246,14 @@ final class Inspect {
           if (t.since == rev()) return "{\"rev\":" + t.since + ",\"unchanged\":true}";
           if (TestActivities.testRun()) return Answers.failed(NOT_IN_TEST_RUNS);
           InspectTree.Snapshot s = current(t.all);
-          return t.reply(s, json(s, t.since));
+          return s == null ? null : t.reply(s, json(s, t.since));
         }
         case "at" -> {
           if (a.length < 4) return Answers.failed("error: usage: ui at X Y");
           int x = Math.round(Float.parseFloat(a[2])), y = Math.round(Float.parseFloat(a[3]));
           if (TestActivities.testRun()) return Answers.failed(NOT_IN_TEST_RUNS);
-          return InspectTree.hit(current(false), x, y, 16);
+          InspectTree.Snapshot s = current(false);
+          return s == null ? null : InspectTree.hit(s, x, y, 16);
         }
         default -> {
           return null;

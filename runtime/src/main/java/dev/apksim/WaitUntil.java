@@ -44,6 +44,26 @@ final class WaitUntil {
     this.maxMs = max;
   }
 
+  /** The command for the time that is left. */
+  String[] left() {
+    String[] a = pending.args;
+    int end = a.length;
+    if (a[end - 1].startsWith("timeout=") || a[end - 2].matches("present|absent") && a[end - 1].matches("[0-9]{1,5}")) end--;
+    String[] l = Arrays.copyOf(a, end + 1);
+    l[end] = "timeout=" + Math.max(1, maxMs - (System.nanoTime() - started) / 1_000_000);
+    return l;
+  }
+
+  /** When its time is up, as System.nanoTime. */
+  long deadline() {
+    return started + maxMs * 1_000_000L;
+  }
+
+  /** REPLY, of another process that was given what was left of the time: with the whole of it. */
+  String whole(String reply) {
+    return reply.replaceFirst("^(ok |error: timed out after )[0-9]+", "$1" + (System.nanoTime() - started) / 1_000_000);
+  }
+
   long nextCheckMs() {
     long now = System.nanoTime();
     return Math.min(100 - (now - checkedAt) / 1_000_000, maxMs - (now - started) / 1_000_000);

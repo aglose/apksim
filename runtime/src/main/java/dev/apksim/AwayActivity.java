@@ -338,6 +338,25 @@ public final class AwayActivity extends Activity {
     });
   }
 
+  String process() {
+    return process;
+  }
+
+  void answerPermissions(int number, int[] results) {
+    tell(AwayActivities.ANSWER_PERMISSIONS, d -> {
+      d.writeInt(number);
+      d.writeIntArray(results);
+    });
+  }
+
+  /** A control command for the process it runs in, whose answer comes back with NUMBER ({@link AwayCommands}). */
+  void command(int number, String[] command) {
+    tell(AwayActivities.COMMAND, d -> {
+      d.writeInt(number);
+      d.writeStringArray(command);
+    });
+  }
+
   @Override
   public void onBackPressed() {
     input(SimWindow.BACK, 0, 0, 0);
@@ -389,16 +408,27 @@ public final class AwayActivity extends Activity {
     });
   }
 
-  /** The status to end with when A was the last activity: its process's own, if that took it, as when all is in one process; else 0. */
+  /** It is over and its process has ended, or never started: nothing answers for it any more. */
+  boolean processGone() {
+    IBinder in = node;
+    return over && (in == null || !in.isBinderAlive());
+  }
+
+  /**
+   * The status to end with when A was the last activity: its process's own, as when all is in one process, if that took
+   * it or has ended since (its onStop and onDestroy come once it has finished here); else 0.
+   */
   static int status(Activity a) {
-    return a instanceof AwayActivity away ? away.lost : 0;
+    if (!(a instanceof AwayActivity away)) return 0;
+    if (away.lost == 0 && away.node != null) away.lost = AppProcesses.status(away.process, away.node);
+    return away.lost;
   }
 
   /** What {@link #status} is about, for the exit line. */
   static String lost(Activity a) {
     AwayActivity away = (AwayActivity) a;
-    return "process " + away.process + " ended with " + away.lost + (away.lost == 10 ? " (it crashed, see above)" : "")
-        + ", and the last activity, " + className(a) + ", with it";
+    return "process " + away.process + (away.node == null ? " did not start" : " ended with " + away.lost)
+        + (away.lost == 10 ? " (it crashed, see above)" : "") + ", and the last activity, " + className(a) + ", with it";
   }
 
   // ---------------------------------------------------------------- its picture
