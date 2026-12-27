@@ -1409,6 +1409,10 @@ class NativeLoaderTest {
   // gomobile points 1 and 2 at a pipe whose reader logs: the app hung once the pipe was full.
   @Test fun loggingGoesOnWithStderrSentToAPipe() = raw("output")
 
+  // Go's c-shared runtime installs an alternate signal stack, unblocks SIGPIPE via rt_sigprocmask, and requests
+  // SA_ONSTACK through bionic's sigaction: HotSpot's SIGPIPE handler must not run on a 1 KB goroutine stack.
+  @Test fun sigpipeUsesTheAlternateSignalStack() = raw("pipeStack")
+
   // libgofixture.so: the same two on x86_64, where Go's code is not rewritten. Before, Status crashed at its Go library's
   // first call, and then hung once the pipe was full.
   @Test fun goGetsAThreadSlotOfItsOwnOnX86() = assertEquals("ok", GoFixture.check("slot"))

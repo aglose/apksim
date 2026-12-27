@@ -155,6 +155,92 @@ def epoll_copies(lib, check):
             close(fd)
 
 
+def signal_altstack(lib, check):
+    """SA_ONSTACK reaches an existing host handler for SIGPIPE/SIGXFSZ only, leaving SIGSEGV and other signals alone."""
+    mac = sys.platform == "darwin"
+    flags_off, host_onstack = (12, 0x0001) if mac else (136, 0x08000000)
+    libc = C.CDLL(None)
+    libc.sigaction.argtypes, libc.sigaction.restype = [C.c_int, C.c_void_p, C.c_void_p], C.c_int
+    s_sigaction = C.CFUNCTYPE(C.c_int, C.c_int, C.c_void_p, C.c_void_p)(lib.common_lookup(b"sigaction"))
+    s_sigaction64 = C.CFUNCTYPE(C.c_int, C.c_int, C.c_void_p, C.c_void_p)(lib.common_lookup(b"sigaction64"))
+    s_signal = C.CFUNCTYPE(C.c_void_p, C.c_int, C.c_void_p)(lib.common_lookup(b"signal"))
+    s_bsd_signal = C.CFUNCTYPE(C.c_void_p, C.c_int, C.c_void_p)(lib.common_lookup(b"bsd_signal"))
+    guest_pipe, host_pipe = 13, signal.SIGPIPE
+    guest_xfsz, host_xfsz = 25, signal.SIGXFSZ
+    guest_segv, host_segv = 11, signal.SIGSEGV
+
+    def host_buf(sig=host_pipe):
+        buf = (C.c_ubyte * 160)()
+        assert libc.sigaction(sig, None, buf) == 0
+        return buf
+
+    def host_flags(sig=host_pipe):
+        return C.c_int32.from_buffer(host_buf(sig), flags_off).value
+
+    def host_handler(sig=host_pipe):
+        return C.c_void_p.from_buffer(host_buf(sig), 0).value
+
+    def clear_host_onstack(sig=host_pipe):
+        buf = host_buf(sig)
+        C.c_int32.from_buffer(buf, flags_off).value &= ~host_onstack
+        assert libc.sigaction(sig, buf, None) == 0
+        assert (host_flags(sig) & host_onstack) == 0
+
+    def guest_act(flags, handler):
+        return (C.c_uint64 * 4)(flags, handler, 0, 0)
+
+    saved = [(sig, host_buf(sig)) for sig in (host_pipe, host_xfsz, host_segv)]
+    nop = lambda *_: None
+    try:
+        for sig in (host_pipe, host_xfsz, host_segv):
+            signal.signal(sig, nop)
+            clear_host_onstack(sig)
+        want_handler = host_handler(host_pipe)
+        want_segv_flags = host_flags(host_segv)
+        check("sigaction without SA_ONSTACK leaves host SA_ONSTACK clear",
+              (s_sigaction(guest_pipe, guest_act(0x00000004, 0x4000), None), bool(host_flags() & host_onstack)),
+              (0, False))
+        check("sigaction with SIG_ERR leaves host SA_ONSTACK clear",
+              (s_sigaction(guest_pipe, guest_act(0x08000000, MINUS_ONE), None), bool(host_flags() & host_onstack)),
+              (0, False))
+        check("sigaction with SA_ONSTACK sets host SA_ONSTACK and keeps host handler",
+              (s_sigaction(guest_pipe, guest_act(0x08000004, 0x4000), None),
+               bool(host_flags() & host_onstack), host_handler()),
+              (0, True, want_handler))
+        clear_host_onstack()
+        check("sigaction64 with SA_ONSTACK sets host SA_ONSTACK",
+              (s_sigaction64(guest_pipe, guest_act(0x08000000, 0x4000), None), bool(host_flags() & host_onstack)),
+              (0, True))
+        clear_host_onstack()
+        check("sigaction with SIG_IGN sets host SA_ONSTACK",
+              (s_sigaction(guest_pipe, guest_act(0, 1), None), bool(host_flags() & host_onstack)),
+              (0, True))
+        clear_host_onstack()
+        s_signal(guest_pipe, 0x4000)
+        check("signal with a handler leaves host SA_ONSTACK clear", bool(host_flags() & host_onstack), False)
+        s_signal(guest_pipe, 1)
+        check("signal with SIG_IGN sets host SA_ONSTACK", bool(host_flags() & host_onstack), True)
+        clear_host_onstack()
+        s_bsd_signal(guest_pipe, 1)
+        check("bsd_signal with SIG_IGN sets host SA_ONSTACK", bool(host_flags() & host_onstack), True)
+        signal.signal(host_pipe, signal.SIG_DFL)
+        s_sigaction(guest_pipe, guest_act(0x08000004, 0x4000), None)
+        check("sigaction with SA_ONSTACK leaves a SIG_DFL host signal at SIG_DFL", host_handler(), None)
+        check("sigaction(SIGXFSZ, SA_ONSTACK) sets host SA_ONSTACK",
+              (s_sigaction(guest_xfsz, guest_act(0x08000004, 0x4000), None), bool(host_flags(host_xfsz) & host_onstack)),
+              (0, True))
+        check("sigaction(SIGSEGV, SA_ONSTACK) leaves host flags alone",
+              (s_sigaction(guest_segv, guest_act(0x08000004, 0x4000), None), host_flags(host_segv)),
+              (0, want_segv_flags))
+        s_signal(guest_segv, 1)
+        check("signal(SIGSEGV, SIG_IGN) leaves host flags alone", host_flags(host_segv), want_segv_flags)
+    finally:
+        for g in (guest_pipe, guest_xfsz, guest_segv):
+            s_signal(g, None)
+        for sig, buf in saved:
+            assert libc.sigaction(sig, buf, None) == 0
+
+
 def checks(path):
     lib = C.CDLL(path)
     lib.missing_stub.restype = lib.bionic_lookup.restype = C.c_void_p
@@ -262,6 +348,7 @@ def checks(path):
         os._exit(0)
     status = os.waitpid(child, 0)[1]
     check("tgkill with SIGABRT", os.WTERMSIG(status), 0 if sys.platform == "darwin" else signal.SIGABRT)
+    signal_altstack(lib, check)
 
     if sys.platform == "darwin":
         epoll_copies(lib, check)

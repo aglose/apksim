@@ -2,8 +2,9 @@
 // of a library's would break it. So nothing here installs a handler, changes a mask of the host's or waits for one of its
 // signals (but watch, which blocks all for the moment it starts a thread of apksim's, so that the thread has them
 // blocked). What an app sets is only remembered, but for Go's handler of a fault in its own code (rawsyscalls.c,
-// raw_handler); its masks are kept here, for each thread, and a signal it sends to itself while it is blocked is pending
-// here, until it is unblocked or taken (sigtimedwait and its kin, signalfd). docs/internals/native.md "Signals".
+// raw_handler) and SA_ONSTACK on HotSpot's SIGPIPE or SIGXFSZ handler when a library sets SA_ONSTACK or SIG_IGN; its
+// masks are kept here, for each thread, and a signal it sends to itself while it is blocked is pending here, until it
+// is unblocked or taken (sigtimedwait and its kin, signalfd). docs/internals/native.md "Signals".
 // Bionic's sigset_t is 8 bytes (glibc's 128, macOS's 4), and the signals' numbers in this file are Linux's.
 #include <dirent.h>
 #include <errno.h>
@@ -34,24 +35,32 @@ static int fail(int host_errno) {
 }
 static int result(int r) { return r < 0 ? fail(errno) : r; }
 
-enum { QUIT = 3, USR1 = 10, PIPE = 13 };
+enum { QUIT = 3, USR1 = 10, PIPE = 13, XFSZ = 25, A_SA_ONSTACK = 0x08000000 };
 static int valid(int s) { return s > 0 && s <= 64; }
 #define BIT(s) (1ull << ((s) - 1))
 
 static _Atomic char handled[65];  // has a handler of the app's (or is ignored)
+static void use_alt_stack(int s);
 static int s_sigaction(int s, const void *a, void *o) {
   if (o) memset(o, 0, 32);
   if (a && valid(s)) {
+    uint32_t flags = *(const uint32_t *)a;
     void *handler = *(void *const *)((const char *)a + 8);  // after the flags
     handled[s] = handler != NULL;
 #ifdef __APPLE__
     if (s == 7 || s == 11) raw_handler(s, handler, __builtin_return_address(0));
 #endif
+    if (handler == (void *)1 || ((uintptr_t)handler > 1 && handler != (void *)-1 && (flags & A_SA_ONSTACK))) {
+      use_alt_stack(s);
+    }
   }
   return 0;
 }
 static void *s_signal(int s, void *h) {
-  if (valid(s)) handled[s] = h != NULL;
+  if (valid(s)) {
+    handled[s] = h != NULL;
+    if (h == (void *)1) use_alt_stack(s);
+  }
   return NULL;
 }
 static int s_sigemptyset(uint64_t *m) { *m = 0; return 0; }
@@ -141,6 +150,26 @@ static void enter(void) {
   static pthread_once_t once = PTHREAD_ONCE_INIT;
   pthread_once(&once, init);
   grab();
+}
+// HotSpot catches SIGPIPE and SIGXFSZ in user space without SA_ONSTACK, solely to ignore them and return. When a
+// library asks for SA_ONSTACK or SIG_IGN on one of those two and runs on small goroutine or coroutine stacks with an
+// alternate signal stack, keep the host's handler and run it on that alternate stack when the thread has one. Other
+// signals (SIGSEGV, SIGBUS, SIGFPE, SIGILL, ...) are left alone so HotSpot's own fault handlers never move onto a
+// library's small alternate stack.
+static void use_alt_stack(int s) {
+  if (s != PIPE && s != XFSZ) return;
+  int h = signal_a2d(s);
+  if (h <= 0) return;
+  enter();
+  struct sigaction host;
+  if (!sigaction(h, NULL, &host)) {
+    uintptr_t fn = host.sa_flags & SA_SIGINFO ? (uintptr_t)host.sa_sigaction : (uintptr_t)host.sa_handler;
+    if (fn != (uintptr_t)SIG_DFL && fn != (uintptr_t)SIG_IGN && !(host.sa_flags & SA_ONSTACK)) {
+      host.sa_flags |= SA_ONSTACK;
+      sigaction(h, &host, NULL);
+    }
+  }
+  release();
 }
 
 static Thread *new_thread(uint64_t mask) {

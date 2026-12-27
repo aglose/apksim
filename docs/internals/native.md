@@ -1253,14 +1253,29 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
     `epoll` from before the fork still watches the parent's, as Linux's does (on a Mac it is a kqueue, which a child does not get). Different from Linux: a new set given to the descriptor is only for the process that gives it;
     in such an `epoll` the child's `EPOLL_CTL_MOD` and `DEL` of the descriptor answer ENOENT, where Linux's change the parent's entry; and
     a child goes on sharing the parent's pipe if it has no descriptors left for one, or cannot replace every number (one above a limit lowered since: `dup2` refuses it), as half of them would read another pipe than the rest. A `read` of less than 128 bytes takes part of a record where Linux says EINVAL.
+  - *Alternate stacks* (`SA_ONSTACK`): HotSpot unblocks `SIGPIPE` and `SIGXFSZ` and catches them in user space without
+    `SA_ONSTACK`, solely to ignore them and return. A Go `c-shared` or `gomobile` library gives each thread a 32 KB
+    `sigaltstack`, unblocks signals with a raw `rt_sigprocmask` system call, and calls bionic's `sigaction` (through
+    `runtime/cgo`'s `x_cgo_sigaction`) with `SA_ONSTACK`; Rust and C libraries ignore `SIGPIPE` with `SIG_IGN`. Without
+    `SA_ONSTACK` on HotSpot's handler, a broken-pipe or reset-socket `write` on a 2-4 KB goroutine stack pushed ~3 KB of
+    `rt_sigframe` and `javaSignalHandler` frames below the goroutine's stack base into the adjacent goroutine stack in
+    Go's `stackpool` (SIGSEGV or `fatal error: traceback did not unwind completely`). When `sigaction`/`sigaction64` sets
+    `SA_ONSTACK` or `SIG_IGN`, or `signal`/`bsd_signal` sets `SIG_IGN`, for `SIGPIPE` or `SIGXFSZ`, `use_alt_stack` adds
+    `SA_ONSTACK` to any handler the host already has installed for that signal (a no-op on threads with `SS_DISABLE`; on
+    the Mac it runs on `jt_alt_install`'s 256 KB stack, and raw `rt_sigaction` goes through `sigaction` too). Other
+    signals (such as `SIGSEGV`, `SIGBUS`, `SIGFPE` and `SIGILL`) are left alone so HotSpot's own fault handlers are not
+    moved onto a library's small alternate stack.
   - System calls: the Mac's `syscall()` and raw `svc` go here too (74, 137, 138, 240 besides those of before). On Linux
     `syscall()` is a shim for these alone, which keeps a library's `rt_sigprocmask` from the JVM's thread; a raw `svc` (Go's) is still the kernel's
     there, and does change the host's mask. A `how` there is none of, by which libunwind asks whether memory can be read, is answered as before.
-  - Not done: handlers do not run; a signal from outside (the kernel's SIGCHLD, a timer's, another process's) is never seen; the masks of `ppoll`,
+  - Not done: handlers do not run; `sigaction` zeroes `oldact`, so a library that only queries `sigaction(s, NULL, &old)`
+    before adding `SA_ONSTACK` (as Go's `initsig` does in `c-shared` mode for signals it leaves to the host, such as
+    `SIGXFSZ`) leaves `SIGXFSZ`'s host handler without `SA_ONSTACK`; a signal from outside (the kernel's SIGCHLD, a timer's, another process's) is never seen; the masks of `ppoll`,
     `pselect` and `epoll_pwait` (on Linux the kernel's, for the length of the call); EINTR; `sigsuspend` (it returns after a handler, so it is refused, on Linux too now) and
     the old BSD calls (`sigblock`, `sigpause`...); `killpg`.
   - Tests: `signalfixture.c` / `NativeLoaderTest.signalMasksAreKeptByThread`, `aBlockedSignalWaitsUntilItIsTaken`, `signalfdReadsBlockedSignals`, `aForkedChildHasNoSignalsOfItsParents` (Linux only; on a Mac `signalfork.c`, from `native-loader-check.sh`),
-    `aSignalToTheProcessWaitsForItsSender`, `javaRunsOnAThreadThatBlocksEverySignal`. Written from the kernel's and ART's sources, not compared with a device.
+    `aSignalToTheProcessWaitsForItsSender`, `javaRunsOnAThreadThatBlocksEverySignal`; `native-stubs-check.py` (`signal_altstack`) and
+    `rawfixture.c` `pipeStack` / `NativeLoaderTest.sigpipeUsesTheAlternateSignalStack`. Written from the kernel's and ART's sources, not compared with a device.
 
 ## Libraries that make their own system calls
 
@@ -1304,8 +1319,9 @@ How it works:
   refuses unaligned addresses are the shim's too; `/proc/self/auxv` has the page size, 16384.
 - A SIGSEGV or SIGBUS handler such a library sets (Mac) goes in front of HotSpot's: it is called only for a fault whose pc is in that library,
   on the stack it gave `sigaltstack`, with Linux's siginfo and context, whose registers are put back. Every other fault
-  goes to HotSpot, and nothing is installed until a library asks. On Linux Go's `rt_sigaction` reaches the kernel: its
-  handler is the process's, in front of HotSpot's, and passes on what is not Go's, as it does on a device with ART's.
+  goes to HotSpot, and nothing is installed until a library asks. On Linux a raw `rt_sigaction` reaches the kernel: its
+  handler is the process's, in front of HotSpot's, and passes on what is not its own (Go's `c-shared` and `gomobile`
+  builds link `runtime/cgo` instead and call bionic's `sigaction`, above).
 - `exit_group` (Go's `os.Exit(N)`) on the Mac prints `[apksim] exit N: native code ended the process ...` and ends at
   once, without the JVM's shutdown.
 

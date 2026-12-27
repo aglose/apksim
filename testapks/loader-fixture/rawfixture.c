@@ -691,6 +691,138 @@ static const char *reentrant(void) { return "ok"; }
 
 const char *check_thread_ids(const char *name);  // threadidfixture.c
 
+long raw_write_on_stack(void *stack, int fd, const void *buf, size_t len);
+ssize_t call_write_on_stack(void *stack, ssize_t (*fn)(int, const void *, size_t), int fd, const void *buf, size_t len);
+#ifdef __aarch64__
+__asm__(".text\n.p2align 2\n.globl raw_write_on_stack\n.hidden raw_write_on_stack\n.type raw_write_on_stack, %function\nraw_write_on_stack:\n"
+    "  stp x19, x30, [sp, #-16]!\n  mov x19, sp\n  mov sp, x0\n"
+    "  mov x0, x1\n  mov x1, x2\n  mov x2, x3\n  mov x8, #64\n  svc #0\n"
+    "  mov sp, x19\n  ldp x19, x30, [sp], #16\n  ret\n"
+    ".size raw_write_on_stack, .-raw_write_on_stack\n"
+    ".p2align 2\n.globl call_write_on_stack\n.hidden call_write_on_stack\n.type call_write_on_stack, %function\ncall_write_on_stack:\n"
+    "  stp x19, x30, [sp, #-16]!\n  mov x19, sp\n  mov sp, x0\n"
+    "  mov x16, x1\n  mov x0, x2\n  mov x1, x3\n  mov x2, x4\n  blr x16\n"
+    "  mov sp, x19\n  ldp x19, x30, [sp], #16\n  ret\n"
+    ".size call_write_on_stack, .-call_write_on_stack\n");
+#else
+__asm__(".text\n.p2align 4\n.globl raw_write_on_stack\n.hidden raw_write_on_stack\n.type raw_write_on_stack, @function\nraw_write_on_stack:\n"
+    "  pushq %rbx\n  movq %rsp, %rbx\n  movq %rdi, %rsp\n"
+    "  movl %esi, %edi\n  movq %rdx, %rsi\n  movq %rcx, %rdx\n  movl $1, %eax\n  syscall\n"
+    "  movq %rbx, %rsp\n  popq %rbx\n  ret\n"
+    ".size raw_write_on_stack, .-raw_write_on_stack\n"
+    ".p2align 4\n.globl call_write_on_stack\n.hidden call_write_on_stack\n.type call_write_on_stack, @function\ncall_write_on_stack:\n"
+    "  pushq %rbx\n  movq %rsp, %rbx\n  movq %rdi, %rsp\n"
+    "  movq %rsi, %rax\n  movl %edx, %edi\n  movq %rcx, %rsi\n  movq %r8, %rdx\n  callq *%rax\n"
+    "  movq %rbx, %rsp\n  popq %rbx\n  ret\n"
+    ".size call_write_on_stack, .-call_write_on_stack\n");
+#endif
+
+static void on_pipe(int sig, siginfo_t *info, void *context) {
+  (void)sig; (void)info; (void)context;
+}
+
+// Go's c-shared runtime gives each OS thread an alternate signal stack, unblocks SIGPIPE with a raw rt_sigprocmask, and
+// calls bionic's sigaction with SA_ONSTACK. HotSpot catches SIGPIPE in user space to ignore it: without SA_ONSTACK on
+// that host handler, writing to a broken pipe or reset socket from a small goroutine stack pushes the signal frame past
+// the bottom of the goroutine stack into the next one.
+static char pipe_err[256];
+static void *pipe_worker(void *arg) {
+  (void)arg;
+  size_t page = (size_t)sysconf(_SC_PAGESIZE), canary_len = 16384, room = 1024, map_len = page + canary_len + 4096;
+  unsigned char *alt = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  unsigned char *p = mmap(NULL, map_len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (alt == MAP_FAILED || p == MAP_FAILED) {
+    if (alt != MAP_FAILED) munmap(alt, 65536);
+    if (p != MAP_FAILED) munmap(p, map_len);
+    snprintf(pipe_err, sizeof pipe_err, "mmap failed");
+    return pipe_err;
+  }
+  if (mprotect(p, page, PROT_NONE)) {
+    munmap(p, map_len), munmap(alt, 65536);
+    snprintf(pipe_err, sizeof pipe_err, "mprotect failed");
+    return pipe_err;
+  }
+  stack_t stack = {.ss_sp = alt, .ss_size = 65536}, old_stack;
+  if (sigaltstack(&stack, &old_stack)) {
+    snprintf(pipe_err, sizeof pipe_err, "sigaltstack: errno %d", errno);
+    munmap(p, map_len), munmap(alt, 65536);
+    return pipe_err;
+  }
+  struct sigaction act, before;
+  memset(&act, 0, sizeof act);
+  act.sa_sigaction = on_pipe;
+  act.sa_flags = SA_SIGINFO | SA_ONSTACK;
+  if (sigaction(SIGPIPE, &act, &before)) {
+    snprintf(pipe_err, sizeof pipe_err, "sigaction: errno %d", errno);
+    old_stack.ss_flags &= ~SS_ONSTACK;
+    sigaltstack(&old_stack, NULL);
+    munmap(p, map_len), munmap(alt, 65536);
+    return pipe_err;
+  }
+  uint64_t pipe_mask = 1ull << (SIGPIPE - 1), old_mask = 0;
+  if (RAW(__NR_rt_sigprocmask, SIG_UNBLOCK, &pipe_mask, &old_mask, 8)) {
+    snprintf(pipe_err, sizeof pipe_err, "rt_sigprocmask failed");
+    sigaction(SIGPIPE, &before, NULL);
+    old_stack.ss_flags &= ~SS_ONSTACK;
+    sigaltstack(&old_stack, NULL);
+    munmap(p, map_len), munmap(alt, 65536);
+    return pipe_err;
+  }
+  (void)write(-1, "", 0);  // resolve imports and errno TLS before switching sp
+  int fds[2];
+  if (pipe(fds)) {
+    snprintf(pipe_err, sizeof pipe_err, "pipe: errno %d", errno);
+    RAW(__NR_rt_sigprocmask, SIG_SETMASK, &old_mask, 0, 8);
+    sigaction(SIGPIPE, &before, NULL);
+    old_stack.ss_flags &= ~SS_ONSTACK;
+    sigaltstack(&old_stack, NULL);
+    munmap(p, map_len), munmap(alt, 65536);
+    return pipe_err;
+  }
+  close(fds[0]);
+  unsigned char *canary = p + page, *stack_lo = canary + canary_len, *small_sp = stack_lo + room;
+  char byte = 'x';
+  const char *bad = NULL;
+  for (int mode = 0; mode < 2 && !bad; mode++) {
+    memset(canary, 0xa5, canary_len);
+    errno = 0;
+    long r = mode == 0 ? raw_write_on_stack(small_sp, fds[1], &byte, 1)
+                       : (long)call_write_on_stack(small_sp, write, fds[1], &byte, 1);
+    int w_errno = errno;
+    size_t touched = 0;
+    for (size_t i = 0; i < canary_len; i++) {
+      if (canary[i] != 0xa5) { touched = canary_len - i; break; }
+    }
+    if (mode == 0 && r != -EPIPE) {
+      snprintf(pipe_err, sizeof pipe_err, "raw write returned %ld, expected %d", r, -EPIPE);
+      bad = pipe_err;
+    } else if (mode == 1 && (r != -1 || w_errno != EPIPE)) {
+      snprintf(pipe_err, sizeof pipe_err, "write returned %ld (errno %d), expected -1 (EPIPE)", r, w_errno);
+      bad = pipe_err;
+    } else if (touched) {
+      snprintf(pipe_err, sizeof pipe_err, "SIGPIPE (%s) overflowed %zu bytes below stack base", mode == 0 ? "raw" : "libc", touched);
+      bad = pipe_err;
+    }
+  }
+  close(fds[1]);
+  RAW(__NR_rt_sigprocmask, SIG_SETMASK, &old_mask, 0, 8);
+  sigaction(SIGPIPE, &before, NULL);
+  old_stack.ss_flags &= ~SS_ONSTACK;
+  sigaltstack(&old_stack, NULL);
+  munmap(p, map_len);
+  munmap(alt, 65536);
+  return (void *)bad;
+}
+
+static const char *pipeStack(void) {
+  pthread_t t;
+  CHECK(!pthread_create(&t, NULL, pipe_worker, NULL));
+  void *r = NULL;
+  CHECK(!pthread_join(t, &r));
+  if (r) return (const char *)r;
+  return "ok";
+}
+
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_RawFixture_check(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL), *dir = (*env)->GetStringUTFChars(env, jdir, NULL);
@@ -709,6 +841,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_RawFixture_check(JNIEnv *en
   if (!strcmp(name, "events")) r = events();
   if (!strcmp(name, "mprotectSelf")) r = mprotect_self();
   if (!strcmp(name, "output")) r = output();
+  if (!strcmp(name, "pipeStack")) r = pipeStack();
   (*env)->ReleaseStringUTFChars(env, jname, name);
   (*env)->ReleaseStringUTFChars(env, jdir, dir);
   return (*env)->NewStringUTF(env, r);
