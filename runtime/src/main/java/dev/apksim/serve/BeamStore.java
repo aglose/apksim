@@ -55,10 +55,6 @@ final class BeamStore {
   record Config(double keepDays, boolean saveSessions, double keepSavedDays, String rec, String inspectNetwork, boolean allowAdb, List<String> forwardAllow, String allowLoopback, int max, boolean devices, boolean devicesInspect, String switchVersion) {
     static final Config DEFAULT = new Config(2, false, DEFAULT_KEEP_SAVED_DAYS, "input", "off", false, List.of(), "", 0, false, false, "before");
 
-    Config(double keepDays, boolean saveSessions, double keepSavedDays) {
-      this(keepDays, saveSessions, keepSavedDays, DEFAULT_REC, "off", false, List.of(), "", 0, false, false, "before");
-    }
-
     Config withRec(String r) {
       return new Config(keepDays, saveSessions, keepSavedDays, r, inspectNetwork, allowAdb, forwardAllow, allowLoopback, max, devices, devicesInspect, switchVersion);
     }
@@ -109,8 +105,6 @@ final class BeamStore {
           + ", devices-inspect " + (devicesInspect ? "on" : "off") + ", switch-version " + switchVersion;
     }
   }
-
-  static final String DEFAULT_REC = "input";
 
   /** `max` when the config does not say (issue 569): the agent runs on the visitor's own machine, so 4 (it was 2; serve keeps its own default). */
   static final int DEFAULT_MAX = 4;

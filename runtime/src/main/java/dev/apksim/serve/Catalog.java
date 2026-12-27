@@ -502,13 +502,8 @@ final class Catalog {
    * by content hash as uploads are (same expiry: a day after its last use). A session opened on the id meanwhile waits
    * for the download and shows its progress. `headers` go with the download only (an artifact store's
    * Authorization) and are not kept.
-   */
-  App addUrl(String url, String name, Map<String, String> headers, List<String> launch) throws IOException {
-    return addUrl(url, name, headers, launch, null);
-  }
-
-  /**
-   * As above, and with `sha256` (hex) naming a build serve stores already, the add is answered ready without fetching
+   *
+   * <p>With `sha256` (hex) naming a build serve stores already, the add is answered ready without fetching
    * anything (the URL is not even contacted): a front end that knows the build's hash from an earlier add of it. A hash
    * serve does not have is ignored and the URL is fetched as usual.
    */
@@ -1037,12 +1032,8 @@ final class Catalog {
     return gone;
   }
 
-  /** Deletes uploads not used for this long, and stored APKs no upload refers to any more. */
-  void sweep(long maxAgeMillis) {
-    sweep(maxAgeMillis, name -> false);
-  }
-
   /**
+   * Deletes uploads not used for this long, and stored APKs no upload refers to any more.
    * `held`: whether a starting or running session (or a warm-up) uses the stored APK with this file name: it is kept even
    * with no id naming it (an expired preview's), as a running app may open its APK again (`System.loadLibrary` reads
    * it by path); the next sweep after the session has ended deletes it.

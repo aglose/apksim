@@ -59,14 +59,9 @@ public final class AudioTap {
     active = any;
   }
 
-  /** Whether a listener that asks for Opus gets it: an encoder opens here (checked once, off the app's threads). */
-  private static boolean opusWorks() {
-    return OpusEncoder.works();
-  }
-
   /** The control connection's `audiowatch [opus]`: chunks go out until the watcher hangs up. */
   public static void serve(String[] args, BufferedReader in, PrintWriter out) {
-    boolean opus = args.length > 1 && args[1].equals("opus") && opusWorks();
+    boolean opus = args.length > 1 && args[1].equals("opus") && OpusEncoder.works();
     out.println("ok audiowatch");
     Listener l = new Listener(out);
     l.opus = opus;
@@ -90,7 +85,7 @@ public final class AudioTap {
         String t = line.trim();
         if (t.equals("stream off")) l.on = false;
         else if (t.equals("stream on")) l.on = true;
-        else if (t.equals("codec opus")) l.opus = opusWorks();
+        else if (t.equals("codec opus")) l.opus = OpusEncoder.works();
         else if (t.equals("codec pcm")) l.opus = false;
         else continue;
         recount();

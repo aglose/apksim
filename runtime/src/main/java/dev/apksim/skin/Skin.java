@@ -8,7 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -271,7 +270,6 @@ public final class Skin {
 
   /** The skin as `list --json` and `show --json` give it, with the resolved device. */
   public String describeJson() {
-    Map<String, Object> m = new LinkedHashMap<>();
     StringBuilder b = new StringBuilder("{\"name\":").append(q(name)).append(",\"title\":").append(q(title));
     b.append(",\"origin\":").append(q(origin)).append(",\"device\":").append(q(device));
     try {

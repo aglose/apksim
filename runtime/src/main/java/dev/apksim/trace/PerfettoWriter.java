@@ -342,20 +342,7 @@ final class PerfettoWriter {
       }
     }
 
-    Buf pkt = packetBuf.resetBuf();
-    pkt.writeVarintField(TP_TIMESTAMP, timestampNs);
-    pkt.writeVarintField(TP_TRUSTED_PACKET_SEQUENCE_ID, TRUSTED_SEQ_ID);
-    pkt.writeBytesField(TP_TRACK_EVENT, te);
-    if (intern != null) {
-      pkt.writeBytesField(TP_INTERNED_DATA, intern);
-    }
-    int flags = SEQ_NEEDS_INCREMENTAL_STATE;
-    if (firstInternPacket) {
-      flags |= SEQ_INCREMENTAL_STATE_CLEARED;
-      firstInternPacket = false;
-    }
-    pkt.writeVarintField(TP_SEQUENCE_FLAGS, flags);
-    emitPacket(pkt);
+    emitInternedPacket(timestampNs, TP_TRACK_EVENT, te, intern);
   }
 
   private void writeSample(PerfettoTracer.Event ev, Map<Long, String> threadNames) throws IOException {
@@ -409,10 +396,14 @@ final class PerfettoWriter {
     ps.writeVarintField(PS_CALLSTACK_IID, csIid);
     ps.writeVarintField(PS_CPU_MODE, PS_MODE_USER);
 
+    emitInternedPacket(ev.timestampNs, TP_PERF_SAMPLE, ps, intern);
+  }
+
+  private void emitInternedPacket(long timestampNs, int payloadField, Buf payload, Buf intern) throws IOException {
     Buf pkt = packetBuf.resetBuf();
-    pkt.writeVarintField(TP_TIMESTAMP, ev.timestampNs);
+    pkt.writeVarintField(TP_TIMESTAMP, timestampNs);
     pkt.writeVarintField(TP_TRUSTED_PACKET_SEQUENCE_ID, TRUSTED_SEQ_ID);
-    pkt.writeBytesField(TP_PERF_SAMPLE, ps);
+    pkt.writeBytesField(payloadField, payload);
     if (intern != null) {
       pkt.writeBytesField(TP_INTERNED_DATA, intern);
     }
@@ -475,16 +466,6 @@ final class PerfettoWriter {
     }
 
     Buf resetBuf() {
-      this.count = 0;
-      return this;
-    }
-
-    @Override
-    public synchronized void reset() {
-      this.count = 0;
-    }
-
-    Buf resetAndReturn() {
       this.count = 0;
       return this;
     }

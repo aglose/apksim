@@ -656,16 +656,8 @@ final class Beam {
 
   // ---------------------------------------------------------------- grants
 
-  String grant(Kind kind, String origin, String app, String sha256, String name, List<String> launch) {
-    return grant(kind, origin, app, sha256, name, launch, null);
-  }
-
   String grant(Kind kind, String origin, String app, String sha256, String name, List<String> launch, String extra) {
-    return grant(kind, origin, app, sha256, name, launch, extra, 1);
-  }
-
-  String grant(Kind kind, String origin, String app, String sha256, String name, List<String> launch, String extra, int protocol) {
-    return grant(kind, origin, app, sha256, name, launch, extra, protocol, null);
+    return grant(kind, origin, app, sha256, name, launch, extra, 1, null);
   }
 
   /** `label`: the page's own tag for the session this grant leads to (a start's `label`, issue 380), or null. */

@@ -365,12 +365,7 @@ public class ShadowWrangler implements ClassHandler {
         }
         cachedShadowClasses.putIfAbsent(definingClass, shadowClass);
       }
-      Method method = findShadowMethod(definingClass, name, paramTypes, shadowClass);
-      if (method == null) {
-        return CALL_REAL_CODE;
-      } else {
-        return method;
-      }
+      return findShadowMethod(definingClass, name, paramTypes, shadowClass);
     }
   }
 
@@ -394,7 +389,6 @@ public class ShadowWrangler implements ClassHandler {
 
     if (method == null) {
       // if the shadow's superclass shadows the same class as this shadow, then recurse.
-      // Buffalo buffalo buffalo buffalo buffalo buffalo buffalo.
       ShadowInfo shadowSuperclassInfo = shadowMethods.superclassShadowInfo;
       if (shadowSuperclassInfo != null && shadowSuperclassInfo.isShadowOf(definingClass)) {
         method =
@@ -510,9 +504,8 @@ public class ShadowWrangler implements ClassHandler {
     final String[] classNames;
 
     ShadowMethod(Method method) {
-      // Make the method accessible once, while the ShadowMethods index is built under the
-      // ClassValueMap's lock, rather than on every lookup. The Method is shared across threads, so
-      // calling setAccessible from find() was an unsynchronized write that ThreadSanitizer reports.
+      // Make the method accessible once before publishing ShadowMethods to cachedShadowMethods,
+      // avoiding unsynchronized setAccessible writes from concurrent find() calls.
       method.setAccessible(true);
       this.method = method;
       this.parameterTypes = method.getParameterTypes();

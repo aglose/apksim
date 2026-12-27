@@ -106,7 +106,6 @@ final class Mp4 {
   private long created;
   private long movieDurationUs = -1;
   private int samples;
-  boolean fragmented;
   String title, artist, album, albumArtist, composer, genre, year;
 
   private Mp4(MediaProbe.Source in) throws IOException {
@@ -179,11 +178,7 @@ final class Mp4 {
       int n = (int) be(b, p, t.nalLength);
       p += t.nalLength;
       if (n > b.length - p) break;
-      out.write(0);
-      out.write(0);
-      out.write(0);
-      out.write(1);
-      out.write(b, p, n);
+      startCoded(out, b, p, n);
       p += n;
     }
     return out.toByteArray();
@@ -267,8 +262,7 @@ final class Mp4 {
           moov = true;
           moov(b);
         } else if (type.equals("moof")) {
-          fragmented = true;
-          moof(b, p, header);
+          moof(b, p);
         } else if (type.equals("sidx")) {
           sidx(b);
         }
@@ -601,7 +595,7 @@ final class Mp4 {
 
   // ---------------------------------------------------------------- fragments
 
-  private void moof(byte[] b, long at, int header) throws IOException {
+  private void moof(byte[] b, long at) throws IOException {
     for (Box traf : boxes(b, 0, b.length)) {
       if (!traf.type.equals("traf")) continue;
       Track t = null;

@@ -314,20 +314,13 @@ public final class MediaProbeCheck {
     return out.toByteArray();
   }
 
-  private static byte[] oggPage(long granule, byte[] body) {
-    ByteBuffer b = le(28 + body.length);
-    b.put(ascii("OggS")).put((byte) 0).put((byte) 0).putLong(granule).putInt(1).putInt(0).putInt(0)
-        .put((byte) 1).put((byte) body.length).put(body);
-    return b.array();
-  }
-
-  private static byte[] ogg(int rate, long samples) throws Exception {
+  private static byte[] ogg(int rate, long samples) {
     ByteBuffer ident = le(30);
     ident.put((byte) 1).put(ascii("vorbis")).putInt(0).put((byte) 2).putInt(rate);
     ByteArrayOutputStream out = new ByteArrayOutputStream();
-    out.write(oggPage(0, ident.array()));
-    out.write(oggPage(samples / 2, new byte[200]));
-    out.write(oggPage(samples, new byte[200]));
+    page(out, 1, 0, 0, ident.array(), true);
+    page(out, 1, 0, samples / 2, new byte[200], true);
+    page(out, 1, 0, samples, new byte[200], true);
     return out.toByteArray();
   }
 

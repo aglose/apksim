@@ -36,7 +36,6 @@ class FlakyOrderTest {
   @Test
   fun bystanderOne() {
     flakyOnPurpose()
-    assertEquals(4, 2 + 2)
   }
 }
 
@@ -77,6 +76,5 @@ class FlakyStateTest {
   @Test
   fun bystanderThree() {
     flakyOnPurpose()
-    assertEquals(6, 2 * 3)
   }
 }

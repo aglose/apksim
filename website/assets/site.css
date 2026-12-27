@@ -830,9 +830,6 @@ body:has(.landing) :is(.md-header__inner, .md-tabs__list) { max-width: 62rem; ma
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.beam-url strong {
-  color: var(--md-accent-fg-color);
-}
 .beam-badge {
   font-size: 0.62rem;
   font-weight: 700;
@@ -943,15 +940,13 @@ body:has(.landing) :is(.md-header__inner, .md-tabs__list) { max-width: 62rem; ma
   margin-bottom: 0.4rem;
 }
 
-/* 2-column setup & security grids */
-.beam-setup,
+/* 2-column security grid */
 .beam-security {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
   margin: 1rem 0 1.8rem;
 }
-.beam-setup-card,
 .beam-sec-col {
   border: 0.05rem solid var(--md-default-fg-color--lightest);
   border-radius: 0.55rem;
@@ -960,15 +955,9 @@ body:has(.landing) :is(.md-header__inner, .md-tabs__list) { max-width: 62rem; ma
   font-size: 0.76rem;
   line-height: 1.6;
 }
-.beam-setup-card > p,
 .beam-sec-col > p {
   margin: 0.35rem 0 0.6rem;
   color: var(--md-default-fg-color--light);
-}
-.beam-setup-card > p:first-of-type {
-  color: var(--md-default-fg-color);
-  font-size: 0.86rem;
-  margin-top: 0.15rem;
 }
 .beam-sec-col ul {
   margin: 0.5rem 0 0;
@@ -982,7 +971,6 @@ body:has(.landing) :is(.md-header__inner, .md-tabs__list) { max-width: 62rem; ma
 @media screen and (max-width: 59.9375em) {
   .beam-hero,
   .beam-steps,
-  .beam-setup,
   .beam-security {
     grid-template-columns: minmax(0, 1fr);
   }

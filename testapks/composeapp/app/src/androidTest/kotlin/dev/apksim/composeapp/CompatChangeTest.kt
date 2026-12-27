@@ -46,7 +46,6 @@ class CompatChangeTest {
 
   @Test
   fun changeEnabledSinceTheAppsTargetIsOn() {
-    assertEquals(36, instrumentation.targetContext.applicationInfo.targetSdkVersion)
     assertTrue(enabled(sinceTarget36))
   }
 

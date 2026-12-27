@@ -26,7 +26,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -328,8 +327,7 @@ public class CppAssetManager2 {
     BuildDynamicRefTable();
     RebuildFilterList();
     if (invalidate_caches) {
-      //      InvalidateCaches(static_cast<int>(-1));
-      InvalidateCaches(-1);
+      invalidateCaches(-1);
     }
     return true;
   }
@@ -495,8 +493,7 @@ public class CppAssetManager2 {
 
     if (isTruthy(diff)) {
       RebuildFilterList();
-      //      InvalidateCaches(static_cast<int>(diff));
-      InvalidateCaches(diff);
+      invalidateCaches(diff);
     }
   }
 
@@ -721,7 +718,6 @@ public class CppAssetManager2 {
     LoadedPackage best_package = null;
     ResTable_type best_type = null;
     ResTable_config best_config = null;
-    ResTable_config best_config_copy;
     int best_offset = 0;
     int type_flags = 0;
 
@@ -807,8 +803,7 @@ public class CppAssetManager2 {
               best_cookie = cookie;
               best_package = loaded_package;
               best_type = type;
-              best_config_copy = this_config;
-              best_config = best_config_copy;
+              best_config = this_config;
               best_offset = offset;
             }
           }
@@ -1220,9 +1215,8 @@ public class CppAssetManager2 {
       }
       new_bag.type_spec_flags = entry.type_flags;
       new_bag.entry_count = entry_count;
-      ResolvedBag result = new_bag;
       cached_bags_.put(resid, new_bag);
-      return result;
+      return new_bag;
     }
 
     // In case the parent is a dynamic reference, resolve it.
@@ -1368,10 +1362,8 @@ public class CppAssetManager2 {
     // Combine flags from the parent and our own bag.
     new_bag.type_spec_flags = entry.type_flags | parent_bag.type_spec_flags;
     new_bag.entry_count = actual_count;
-    ResolvedBag result2 = new_bag;
-    // cached_bags_[resid] = std::move(new_bag);
     cached_bags_.put(resid, new_bag);
-    return result2;
+    return new_bag;
   }
 
   String GetResourceName(int resid) {
@@ -1512,11 +1504,6 @@ public class CppAssetManager2 {
 
   // Purge all resources that are cached and vary by the configuration axis denoted by the
   // bitmask `diff`.
-  //  void InvalidateCaches(int diff);
-  private void InvalidateCaches(int diff) {
-    invalidateCaches(diff);
-  }
-
   @VisibleForTesting
   void invalidateCaches(int diff) {
     cachedResolvedValues.clear();

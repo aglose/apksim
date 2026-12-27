@@ -157,8 +157,7 @@ class Side {
   reset() {
     this.sock = null; this.w = 0; this.h = 0; this.frames = 0; this.mode = "jpeg"; this.name = this.label || "";
     this.decoder = null; this.decoderCodec = ""; this.decoderW = 0; this.decoderH = 0; this.needKey = true; this.keyAsked = false;
-    this.decoding = []; this.chain = Promise.resolve(); this.sessionId = ""; this.up = false; this.gen = 0; this.ts = 0;
-    this.pending = [];  // commands sent before the socket opened
+    this.decoding = []; this.chain = Promise.resolve(); this.sessionId = ""; this.up = false; this.ts = 0;
     this.videoSeq = 0; this.still = null;  // the still frame decoding or waiting for the decoder (stillFrame)
     clearTimeout(this.stillTimer); this.stillTimer = 0; this.stillSeq = 0;  // the last drawn still's videoSeq: decoder frames up to it are older
   }
@@ -176,7 +175,6 @@ class Side {
     if (reqCodec) q.set("codec", reqCodec);
     if (reqCodec && stillOk) q.set("still", "1");
     this.reset();
-    this.gen = gen;
     this.say("Starting…");
     const sock = this.sock = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + base + withToken("ws?" + q));
     sock.binaryType = "arraybuffer";
