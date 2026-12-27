@@ -47,7 +47,7 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  * events come at real rates; in a test run it is the simulated clock, which the test (idleFor, Espresso's idle waits,
  * the main looper being run) moves, so events come per unit of simulated time and a test that does not advance the
  * clock sees the first event of each registration (and each on-change event) only; in a default test run a continuous
- * sensor also delivers at most one event per period of real time ({@link #realTimeGate}). As with any self-repeating message,
+ * sensor also delivers no more than one event per period of real time ({@link #realTimeGate}). As with any self-repeating message,
  * a test that runs the main queue to its end (ShadowLooper.runToEndOfTasks) while a continuous listener is registered
  * never finishes, so unregister first.
  *
@@ -505,10 +505,11 @@ public final class Sensors {
    * Whether periodic delivery is held to real time as well. A default test run has Robolectric's unpaused Choreographer,
    * which moves the simulated clock 15 ms per frame: a main-looper listener that updates a view per event made each
    * frame bring the next event due inside the same ShadowLooper.idle(), which never returned (the first Espresso check or
-   * waitForIdle hung). So there a continuous sensor delivers at most about one event per period of real time; the message still
-   * repeats on simulated time (so idle() ends once nothing is due), it just does not call the listener early. A quarter of
-   * a period early is let through: the clocks and threads jitter, and held to the whole period, an event a fraction of a
-   * millisecond early was dropped, and the next came a period later (16 of 50 in a second on an idle Mac).
+   * waitForIdle hung). So there a continuous sensor delivers one event per period of real time; the message
+   * still repeats on simulated time (so idle() ends once nothing is due), it just does not call the listener early. An
+   * event may come a quarter of a period early, as the clocks and threads jitter (held to the whole period, 16 of 50 in a
+   * second were dropped on an idle Mac), but the next is then due a period after this one was, not after it came: so
+   * frames that cost a little under a period cannot keep idle() going.
    */
   private static boolean realTimeGate() {
     return TestActivities.testRun() && !RealTimeClock.requested();
@@ -530,7 +531,9 @@ public final class Sensors {
     volatile boolean away;  // its sensor is not on the device now
     volatile long nextNs;
     private boolean told;  // onAccuracyChanged goes once, before the first event
-    private long lastTs, lastReal;
+    private long lastTs;
+    private long dueReal;  // System.nanoTime() at which realTimeGate has the next event due, once `delivered`
+    private boolean delivered;
 
     Reg(SensorEventListener l, Sensor sensor, Spec spec, Looper looper, long periodNs) {
       this.listener = l;
@@ -575,7 +578,7 @@ public final class Sensors {
         if (nextNs < now) nextNs = now;  // late (a busy looper, a clock that jumped): drop events, as a device does
         long delayMs = Math.max(1, (nextNs - now) / 1_000_000L);
         handler.postDelayed(this, this, delayMs);
-        skip = lastReal != 0 && realTimeGate() && System.nanoTime() - lastReal < periodNs - periodNs / 4;
+        skip = delivered && realTimeGate() && dueReal - System.nanoTime() > periodNs / 4;
       }
       if (!skip) deliver(this, now);
     }
@@ -593,7 +596,9 @@ public final class Sensors {
     synchronized (r) {
       ns = Math.max(ns, r.lastTs + 1);  // strictly rising, as a device's are
       r.lastTs = ns;
-      r.lastReal = System.nanoTime();
+      long real = System.nanoTime();
+      r.dueReal = (r.delivered && r.dueReal - real > 0 ? r.dueReal : real) + r.periodNs;  // an early event puts off the next
+      r.delivered = true;
     }
     SensorEvent e = ReflectionHelpers.callConstructor(SensorEvent.class, ClassParameter.from(int.class, v.length));
     System.arraycopy(v, 0, e.values, 0, v.length);
