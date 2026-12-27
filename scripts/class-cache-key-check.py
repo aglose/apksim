@@ -44,9 +44,11 @@ ALLOWED = {
         "dev/apksim/AppLoader$Added": "the same",
         "dev/apksim/AppInfo": "the manifest's classes and the activity a launch starts: which classes to translate ahead",
         "dev/apksim/BaselineProfile": "the APK's baseline profile: which classes to translate ahead",
+        "dev/apksim/DirectBuffers": "releases the private inflate buffer after mapping the same DEX bytes",
         "dev/apksim/MappedClassPath": "decodes the name a class path URL asks for (decodePercent): which class is looked"
                                       " up, not how it is translated",
         "dev/apksim/MockMakers": "rewrites a resource the app's class loader serves, not a class",
+        "dev/apksim/Prepare": "cache filling keeps its load-ahead policy even when it requests no activity",
         "dev/apksim/ReplacedClasses": "names of classes not to load ahead",
         "dev/apksim/Splits": "which APKs' DEX files there are (a set of splits): each is keyed by its own CRC",
         "dev/apksim/Storage": "names temporary files",

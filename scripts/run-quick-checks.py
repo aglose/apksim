@@ -135,6 +135,7 @@ CHECKS = [
     ("Licence notices", ["bash", "-c", f"{sys.executable} scripts/notices.py --self-test && {sys.executable} scripts/notices.py --artifacts work/runtime"]),
     ("Launch options", [sys.executable, "scripts/check-launch-options.py"]),
     ("multiapp nodes parsers", ["scripts/multiapp-check.sh", "--parse-check"]),
+    ("Headless cross-app routing", [sys.executable, "scripts/headless-os-routing-check.py"]),
     ("Native census", [sys.executable, "scripts/native-census.py"]),
     ("Bundle index", [sys.executable, "scripts/bundle-index-check.py"]),
     ("Coverage of changed lines", [sys.executable, "scripts/coverage-diff-check.py"]),

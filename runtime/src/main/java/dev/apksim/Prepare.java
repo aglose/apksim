@@ -79,7 +79,6 @@ final class Prepare {
         packs += n[1];
         of += tests.dexFiles().size();
       }
-      AppClasses.flushDexCache();
       System.err.printf("[apksim] prepare: %s (%d ms)%n", packs == 0 ? "the caches of " + of + " DEX files are filled already"
           : classes + " classes of " + packs + " of " + of + " DEX files translated", (System.nanoTime() - t0) / 1_000_000);
       return true;

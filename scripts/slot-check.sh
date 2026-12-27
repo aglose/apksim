@@ -29,6 +29,18 @@ check_sentinel() {
     echo "FAILED: /sdcard/$SENTINEL missing or changed $1" >&2; exit 1
   }
 }
+# Check the periodic save before quit gets a chance to flush. An empty expectation means absent.
+saved_setting() {
+  local file key="$1" expected="$2" end=$((SECONDS + 5))
+  for file in "$DATA"/dev.apksim.composeapp/slotcheck-*.device/settings.properties; do
+    while ((SECONDS < end)); do
+      if [[ -f "$file" && "$(grep "^$key=" "$file" || true)" == "$expected" ]]; then return; fi
+      sleep 0.1
+    done
+  done
+  echo "FAILED: periodic save of $key (wanted '$expected')" >&2
+  exit 1
+}
 drive() { python3 "$ROOT/scripts/drive.py" "$PORT" "$@"; }
 LAUNCHED=""
 cleanup() {
@@ -143,6 +155,10 @@ expect "seeded font scale" "$(text 'font scale:')" '^font scale: 1.3$'
 expect_after Write "written" 'now:' '^now: setting=written seed=seeded sdcard=written$'
 check_sentinel "after Write redrew the screen"
 expect "typed values" "$(text 'typed:')" '^typed: int=42 long=1234567890123 float=1.25 text=1.25$'
+saved_setting global/apksim_slot_int global/apksim_slot_int=42
+saved_setting secure/apksim_slot_long secure/apksim_slot_long=1234567890123
+saved_setting system/apksim_slot_float system/apksim_slot_float=1.25
+echo "ok: periodic save of all three settings namespaces"
 expect "saved through MediaStore" "$(text 'media:')" '^media: apksim-slot-saved.txt=saved$'
 stop fresh
 
@@ -167,6 +183,14 @@ expect "typed values kept" "$(text 'typed:')" '^typed: int=42 long=1234567890123
 if [[ ${#ADB_ARGS[@]} -gt 0 ]]; then
   "$ADB" connect "localhost:$ADB_PORT" >/dev/null
   shown="$("$ADB" -s "localhost:$ADB_PORT" shell settings get global apksim_slot_int) $("$ADB" -s "localhost:$ADB_PORT" shell settings get secure apksim_slot_long) $("$ADB" -s "localhost:$ADB_PORT" shell settings get system apksim_slot_float)"
+  # Same key count and colliding Java String hashes: neither is enough to identify an unchanged table.
+  for value in Aa BB; do
+    "$ADB" -s "localhost:$ADB_PORT" shell settings put system apksim_slot_probe "$value"
+    saved_setting system/apksim_slot_probe "system/apksim_slot_probe=$value"
+  done
+  "$ADB" -s "localhost:$ADB_PORT" shell settings delete system apksim_slot_probe >/dev/null
+  saved_setting system/apksim_slot_probe ""
+  echo "ok: periodic save of a replaced and deleted System value"
   # The app's download is a file adb reads, and one adb pushes is not the app's: MediaStore does not list it to it.
   "$ADB" -s "localhost:$ADB_PORT" pull /sdcard/Download/apksim-slot-saved.txt "$OUT/pulled.txt" >/dev/null
   echo pushed > "$OUT/pushed.txt"

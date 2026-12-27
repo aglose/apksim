@@ -89,6 +89,36 @@ final class ActivityResults {
     inApp.put(c, request);
   }
 
+  /** Transfers an in-app pending request away from {@code child} (FLAG_ACTIVITY_FORWARD_RESULT), or null if none. */
+  Request takePending(ActivityController<?> child) {
+    return child == null ? null : inApp.remove(child);
+  }
+
+  /** Immediately answers {@code r} with RESULT_CANCELED (refused target or for-result across tasks). */
+  void cancel(Request r) {
+    if (r != null) deliver(r, Activity.RESULT_CANCELED, null);
+  }
+
+  /** Cancels any pending result where {@code done} was the callee (e.g. crashed activity), notifying surviving requester. */
+  void cancelCallee(ActivityController<? extends Activity> done) {
+    if (done == null) return;
+    Integer token = forOther.remove(done);
+    if (token != null) SystemLink.result(token, Activity.RESULT_CANCELED, null);
+    Request r = inApp.remove(done);
+    if (r != null) deliver(r, Activity.RESULT_CANCELED, null);
+  }
+
+  /** Drops any pending requests whose requester is {@code gone} (e.g. crashed activity), closing any open picker it owned. */
+  void cancelRequester(ActivityController<? extends Activity> gone) {
+    if (gone == null) return;
+    inApp.values().removeIf(r -> r.record() == gone);
+    elsewhere.values().removeIf(r -> r.record() == gone);
+    if (picking != null && picking.record() == gone) {
+      closePicker();
+      picking = null;
+    }
+  }
+
   /** A for-result intent the system starts in another app: the id its result comes back under. */
   int elsewhere(Request request) {
     int id = nextId++;
@@ -130,7 +160,21 @@ final class ActivityResults {
     Request r = inApp.remove(done);
     if (r == null) return;
     ShadowActivity s = shadowOf((Activity) done.get());
-    deliver(r, s.getResultCode(), s.getResultIntent());
+    Intent data = s.getResultIntent();
+    if (data != null && !done.get().getPackageName().equals(r.requester().getPackageName())) {
+      if (DesktopIpc.active) {
+        DesktopProviders.grantForIntent(done.get().getPackageName(), r.requester().getPackageName(), data);
+      }
+      android.os.Parcel parcel = android.os.Parcel.obtain();
+      try {
+        data.writeToParcel(parcel, 0);
+        parcel.setDataPosition(0);
+        data = Intent.CREATOR.createFromParcel(parcel);
+      } finally {
+        parcel.recycle();
+      }
+    }
+    deliver(r, s.getResultCode(), data);
   }
 
   /** The types [intent] picks from: its own, or what the photo picker or the MediaStore collection it names has. */
@@ -579,8 +623,12 @@ final class ActivityResults {
   }
 
   private static void deliver(Request r, int code, Intent data) {
-    if (r.requester().isDestroyed()) return;
+    Activity requester = r.requester();
+    if (requester == null || requester.isDestroyed()) return;
+    if (data != null) data.setExtrasClassLoader(requester.getClassLoader());
     // receiveResult looks up the code by Intent.FilterComparison, which ignores extras.
-    shadowOf(r.requester()).internalCallDispatchActivityResult(r.target(), r.code(), code, data);
+    Runnable dispatch = () -> shadowOf(requester).internalCallDispatchActivityResult(r.target(), r.code(), code, data);
+    if (DesktopIpc.active) DesktopIpc.withPackage(requester.getPackageName(), dispatch);
+    else dispatch.run();
   }
 }

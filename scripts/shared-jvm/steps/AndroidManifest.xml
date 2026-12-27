@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.steps">
+  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+  <application android:label="Steps" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <activity android:name="dev.apksim.steps.Steps" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <activity android:name="dev.apksim.steps.Steps$Page" android:exported="false">
+      <intent-filter>
+        <action android:name="dev.apksim.steps.NEXT" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.tasksalpha">
+  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+  <application android:label="Alpha" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <activity android:name="dev.apksim.tasks.TasksApp" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <activity android:name="dev.apksim.tasks.TasksApp$DocExisting" android:exported="true" android:documentLaunchMode="intoExisting" />
+    <activity android:name="dev.apksim.tasks.TasksApp$DocAlways" android:exported="true" android:documentLaunchMode="always" />
+    <activity android:name="dev.apksim.tasks.TasksApp$MultiPage" android:exported="true" />
+    <activity android:name="dev.apksim.tasks.TasksApp$ToolsPage" android:exported="true" android:taskAffinity="dev.apksim.tasks.tools" />
+  </application>
+</manifest>

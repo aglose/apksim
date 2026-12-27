@@ -238,7 +238,6 @@ public final class Main {
       long t1 = System.nanoTime();
       TestAot.finish(code);
       ClassCache.flush();
-      AppClasses.flushDexCache();
       long t2 = System.nanoTime();
       Storage.deleteScratch();
       long t3 = System.nanoTime();
@@ -289,7 +288,6 @@ public final class Main {
     if (r.getRunCount() == 0) System.err.println("[apksim] the app did not start: runner found nothing to run");
     Exits.log(r.wasSuccessful() ? 0 : 1, "the main loop ended" + (r.wasSuccessful() ? "" : " with an error (above)"));
     ClassCache.flush();
-    AppClasses.flushDexCache();
     Storage.deleteScratch();
     Standby.halt(r.wasSuccessful() ? 0 : 1);
   }

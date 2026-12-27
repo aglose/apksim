@@ -380,7 +380,12 @@ final class AppInfo {
     } else if (start == null) {
       start = home;  // a home app with no launcher entry
     }
-    if (none) start = null;
+    // An icon tap can arrive after this process has already started for a service.
+    if (none) {
+      if (start != null) System.setProperty("apksim.deferredActivity", start.name);
+      else System.clearProperty("apksim.deferredActivity");
+      start = null;
+    }
     if (start == null && !testRun && !none && Restarts.updateId() == null && !Restarts.stopped()) {
       throw new LaunchError("no launcher activity in " + apk + " (choose one with --activity, or start it with none: --no-activity)");
     }

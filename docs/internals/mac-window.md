@@ -3,6 +3,98 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## Several apps in one window
+
+`apksim os` uses `native/shell.m`. With `--window background` it orders the window behind the active one
+as an accessory app. `APKSIM_STANDBY=0` skips the shell's pool as well as the launcher's standby handoff.
+
+With `os --shared-jvm TRUSTED_DIR` the shell has one ShellApp named Workspace and one surface feed.
+The three-pane icon, slot, card and open/close operations belong to the whole group. The launcher
+starts Workspace.apk headless with desktop.jar and one to five peer manifests. The single ASCII digit
+in `app-count` includes the primary. The shell builds guest-1.apk through guest-N.apk paths in
+order and checks the files before showing the dock. Without that marker it expects the original
+clock.apk and notes.apk demo. Only TiledDesktop instantiates the guests. Do not add them to shell.apps or a request
+could create a second JVM. The shell sets
+APKSIM_STANDBY=0 for this mode, skips icon discovery (that would rename the group after the primary),
+uses the sharedjvm data slot and sizes the Mac window for density 1. The device stays at 1233 × 820.
+ShellView and the shell control port both use pointerDown/pointerUp and typeText. DesktopWindow
+in the plugin handles the caption, lower-right resize grip and Tile all action in device pixels.
+Each slot keeps its bounds while the activities in it change. On pop restore those bounds on
+the previous decor, without adding a second caption or wrapping its callback again. A Back
+preview uses the focused stack's depth. Shell gestures still own the system bars and edges. No per-window Mac layer or extra feed is
+needed. Home uses the normal background task path. On return wait for `shown 0` to advance: `presentation 0` can say
+`frame=1` while still showing the saved preview. Per-task Recents in `--shared-jvm` mode keeps
+`self.apps` as the single `Workspace` entry and tracks live tasks in `self.sharedTasks`
+(`SharedTask`: `taskId`, `pkg`, `dynamic`, `excluded`, `bounds`, `label`), synced from
+`[apksim] system: tasks` lines (`none` or `;`-delimited
+`taskId|pkg|dynamic|excluded|x,y,w,h|base64(label)`) and cleared on `ended:` and `attach:port:`
+restart. When visible shared tasks exist, Recents renders one `task:<taskId>` card per task
+using bottom-left `CALayer.contentsRect` cropped from `ws.last` (`kCAGravityResizeAspect`), a
+colored package badge and a label (appending ` · #<taskId>` when a package has multiple tasks),
+keeping the rightmost focused card centered at `(616, 410)` at `recentsOffset = 0`. Tapping or
+pulling down a `task:<id>` card sends `task focus <id>` and opens `Workspace`; swiping it up
+sends `task close <id>`, optimistically removes it and goes Home if no visible tasks remain
+(**Clear all** still closes `Workspace`). The shell control port exposes `tasks`,
+`recents-cards`, `open-task TASK_ID` and `close-task TASK_ID`. See [the Mac shell check](../multi-app.md#one-shared-task-in-the-mac-shell).
+
+By default the shell sets `APKSIM_STANDBY_REFILL=0` for its children and asks for
+`min(2, stopped apps)` standbys itself. `warmStandbys:` starts at Home, and `refillStandbys` coalesces
+first control attachments and process exits for one second. Each launch invalidates pending requests,
+including the retry for a booting standby. Re-announcing a port in the same app does not consume a
+standby. The main thread counts processes without touching the slots. The launcher checks the shared
+pool and the shell reaps that helper off the main thread. Under elevated macOS pressure the shell
+skips the request. The next process change can request one again. Explicit pool or refill settings
+keep the older startup and refill behaviour. See launch.md and docs/multi-app.md.
+
+The Mac `os` branch execs the shell before the launcher sets up the JVM. It sets the same
+`MallocSpaceEfficient` default there so temporary allocations from drawing the wallpaper and preparing
+cards can go back to macOS. `loadWallpaper:` keeps the original for Home and samples it for the theme.
+Only the blurred copy for Recents is reduced, to at most 320 pixels on its longer side. Core Image runs
+the blur once on the CPU with a radius of 1/14 of the scaled width. The layer enlarges it behind the
+cards. There is no blur work on a gesture or a switch. See docs/multi-app.md for idle measurements.
+
+The shell draws Home and keeps the last app frame for Recents. Its headless instances used to draw
+another Home on each switch, allocating a bitmap and a direct pixel buffer (about 11.2 MiB together
+on a phone). `DeviceControls.hide` still stops the activity and sets `FrameStream.hidden(true)` before
+skipping that picture when headless with no stream or MJPEG recording. A stream that joins later gets
+its Home or Lock picture from the initial `redraw` through `streamHidden`. A window, an active stream
+or a recording still gets it immediately. See docs/multi-app.md for the physical footprint measurements.
+
+A bind, provider lookup or explicit broadcast starts a stopped peer with `--no-activity`. `attach:port:`
+connects input, registers peers and watches notifications. `attachDisplay:` starts the shared-surface feed
+only once a layer exists. An icon tap during startup queues `system activate` after the bind. Host resumes
+the task or, on an empty stack, starts the launcher alias or home activity AppInfo saved. A cross-app
+`system deliver` supplies its own target. A watched notification reports `[apksim] system: foreground` only
+for a local activity. When the last activity finishes in a deferred process, Host reports `[apksim] system: empty`.
+The shell checks the stack off the main thread before dropping the card, ignoring an answer from before
+another activation or process change. After 400 ms for the return animation it checks the activation
+and Recents membership again. A task reopened meanwhile keeps its display. Otherwise `discardDisplay:`
+removes the layer and splash and releases the last IOSurface.
+
+A live task keeps a frame (`a.last`) for the layer, Recents and predictive Back. After a second in the
+background, `releaseBackgroundFeedLater:` stops the feed. An app left while starting
+gets its first frame before this timer starts. `present:activate:` attaches a fresh watch behind the
+retained frame, including on a gesture back to a caller. The activation counter changes on attach and
+on every return, independently of the watch generation. An old timeout cannot stop a new foreground
+feed, and disconnecting the background feed cannot invalidate the last-activity check.
+
+`reduceSnapshot:` holds that last IOSurface across a serial utility queue. `CardSnapshot` compresses the
+original BGRA rows with LZ4 for Screenshot, then scales the preview with vImage to the card's width in
+backing pixels, clamped to 50–70% of the source. If the preview allocation and compressed bytes together
+exceed 85% of the original surface, or either operation fails, the shell keeps the original. Only the
+main thread replaces the frame and any visible card, after checking the activation, task, feed and
+surface identity again. Switching uses the preview directly. The next live frame or task teardown
+releases both parts. Only Screenshot decompresses the original, including its row padding.
+
+`stopFeed:` advances the watch generation under pinLock, resets the pin counters and interrupts the
+socket while the client is still valid.
+The reader unregisters its client under the same lock before closing it. Queued frames of an earlier watch
+cannot replace a new task's first frame. Frame sequences restart at 1 per watch, but `shown` counts frames
+for the life of the process. `presentation NAME|N` reports the feed, Recents membership, window visibility
+and shell activation. Its `frame` field says whether the layer holds the retained frame.
+`snapshot NAME|N` reports that surface's dimensions, allocated bytes and any compressed payload.
+See docs/multi-app.md for measurements.
+
 ## Simulator features (Mac window)
 With one usable slot left in the Mac input queue, a move can replace the preceding move of the same kind.
 That leaves room for the lift after a long drag. With three slots left (two-finger centre, press and lift), wheel deltas at the same point in

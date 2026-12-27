@@ -6,7 +6,9 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.Application;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -35,7 +37,13 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.IntSupplier;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -91,6 +99,269 @@ public class Host {
   private long turnNanos;
 
   private final ArrayDeque<ActivityController<? extends Activity>> stack = new ArrayDeque<>();
+  private volatile DesktopTasks desktop;
+  private final Set<String> crashingPackages = ConcurrentHashMap.newKeySet();
+  private Throwable lastThrown;
+  private String lastThrownPkg;
+
+  static DesktopTasks desktop() {
+    Host h = current;
+    return h == null ? null : h.desktop;
+  }
+
+  static boolean desktopActive() {
+    return desktop() != null;
+  }
+
+  static int desktopTaskId(int slotId) {
+    DesktopTasks d = desktop();
+    if (d == null) return -1;
+    DesktopTasks.TaskSlot s = d.slots.get(slotId);
+    return s == null ? -1 : s.taskId;
+  }
+
+  static boolean desktopIsDynamic(int slotId) {
+    DesktopTasks d = desktop();
+    if (d == null) return false;
+    DesktopTasks.TaskSlot s = d.slots.get(slotId);
+    return s != null && s.dynamic;
+  }
+
+  static void focusDesktopTask(int taskId) {
+    Host h = current;
+    if (h == null || h.desktop == null) return;
+    DesktopTasks.TaskSlot slot = h.desktop.slotByTaskId(taskId);
+    if (slot == null || slot.stack.isEmpty()) return;
+    h.desktop.raise(slot);
+    if (h.controls != null && h.controls.away()) h.controls.taskToFront();
+    h.desktop.publish();
+  }
+
+  /** Called from a background thread's UEH ({@link Crashes.KillApplication}) to tear down one desktop package on main. */
+  static void crashDesktopPackage(String pkg, Thread t, Throwable e) {
+    Host h = current;
+    if (h == null || h.desktop == null || pkg == null) return;
+    if (!h.crashingPackages.add(pkg)) return;
+    android.os.Handler async = android.os.Handler.createAsync(Looper.getMainLooper());
+    async.post(() -> h.containDesktopCrash(pkg, t, e, true));
+    wake();
+  }
+
+  // Called by the source-checkout desktop plugin after its guest launcher activities are attached.
+  static void installDesktop(List<ActivityController<?>> guests, BiFunction<String, Intent, ActivityInfo> resolve,
+      BiFunction<ActivityInfo, Intent, ActivityController<?>> create, BiConsumer<Map<Integer, Activity>, Integer> update,
+      IntSupplier focus, Runnable reset) {
+    Host h = current;
+    h.desktop = new DesktopTasks(h.stack, guests, resolve, create, update, focus, reset);
+    h.controls.desktop = h.desktop;
+    h.desktop.publish();
+  }
+
+  /** Orders all visible windows across desktop slots (bottom slot first, focused slot last), keeping translucent children over their paused parents. */
+  static void desktopWindowsInOrder(List<Integer> slotOrder) {
+    Host h = current;
+    if (h == null || h.desktop == null) return;
+    h.desktop.lastOrder = List.copyOf(slotOrder);
+    List<Activity> bottomFirst = new ArrayList<>();
+    for (int slotId : slotOrder) {
+      DesktopTasks.TaskSlot slot = h.desktop.slots.get(slotId);
+      if (slot == null) continue;
+      for (var it = slot.stack.descendingIterator(); it.hasNext(); ) {
+        Activity a = it.next().get();
+        if (a != null && !isStopped(a) && !a.isFinishing() && !a.isDestroyed()) bottomFirst.add(a);
+      }
+    }
+    windowsInOrder(bottomFirst);
+    h.desktop.notifyShellTasks();
+  }
+
+  static void recordDesktopCaller(Intent intent, Context who) {
+    Host h = current;
+    DesktopTasks tasks = h == null ? null : h.desktop;
+    if (tasks != null) tasks.requested(intent, who);
+  }
+
+  static String packageOfView(View v) {
+    if (v == null) return null;
+    Activity a = TestActivities.activityOf(v);
+    if (a != null) return a.getPackageName();
+    Context c = v.getContext();
+    return c == null ? null : c.getPackageName();
+  }
+
+  private static Throwable unwrapCrash(Throwable t) {
+    return t instanceof Crashes.AppCrash && t.getCause() != null ? t.getCause() : t;
+  }
+
+  private static void recordThrown(String pkg, Throwable t) {
+    Host h = current;
+    if (h == null || !Looper.getMainLooper().isCurrentThread()) return;
+    Throwable u = unwrapCrash(t);
+    if (h.lastThrown != u) {
+      h.lastThrown = u;
+      h.lastThrownPkg = pkg;
+    }
+  }
+
+  private <T> T withPkgCall(String pkg, DesktopIpc.ThrowingSupplier<T> action) throws Exception {
+    if (desktop == null || pkg == null) return action.get();
+    try {
+      return DesktopIpc.withPackage(pkg, action);
+    } catch (Throwable t) {
+      recordThrown(pkg, t);
+      throw t;
+    }
+  }
+
+  private void withPkg(String pkg, Runnable action) {
+    if (desktop == null || pkg == null) {
+      action.run();
+      return;
+    }
+    try {
+      DesktopIpc.withPackage(pkg, action);
+    } catch (Throwable t) {
+      recordThrown(pkg, t);
+      throw t;
+    }
+  }
+
+  private static void withPkgStatic(String pkg, Runnable action) {
+    Host h = current;
+    if (h == null || h.desktop == null || pkg == null) {
+      action.run();
+      return;
+    }
+    h.withPkg(pkg, action);
+  }
+
+  /**
+   * Isolates and tears down a single crashed package in shared-JVM desktop mode so sibling apps and
+   * tasks stay alive. Falls back to {@link Crashes#mainThreadDied} only when zero live activities remain.
+   */
+  private void containDesktopCrash(String pkg, Thread t, Throwable e, boolean alreadyLogged) {
+    if (desktop == null) {
+      Crashes.mainThreadDied(e);
+      return;
+    }
+    try {
+      if (!alreadyLogged) Crashes.logForPackage(t, e, pkg);
+      System.err.println("[apksim] desktop app crashed: " + pkg + " (" + e + "): isolating and tearing down package");
+
+      ActivityResults results = controls.results();
+      try {
+        controls.permissions().cancelFor(pkg);
+      } catch (Throwable ignored) {}
+
+      List<DesktopTasks.TaskSlot> toRearrange = new ArrayList<>();
+      List<ActivityController<? extends Activity>> calleesToCancel = new ArrayList<>();
+      List<Activity> destroyedActivities = new ArrayList<>();
+      for (DesktopTasks.TaskSlot slot : new ArrayList<>(desktop.slots.values())) {
+        ActivityController<? extends Activity> oldTop = slot.stack.peek();
+        List<ActivityController<? extends Activity>> removedFromSlot = new ArrayList<>();
+        for (var it = slot.stack.iterator(); it.hasNext(); ) {
+          ActivityController<? extends Activity> c = it.next();
+          Activity a = c.get();
+          if (a != null && pkg.equals(a.getPackageName())) {
+            it.remove();
+            removedFromSlot.add(c);
+            destroyedActivities.add(a);
+          }
+        }
+        if (removedFromSlot.isEmpty()) continue;
+        desktop.changed = true;
+        for (ActivityController<? extends Activity> c : removedFromSlot) {
+          try {
+            results.cancelRequester(c);
+          } catch (Throwable ignored) {}
+          calleesToCancel.add(c);
+          try {
+            DesktopIpc.withPackage(pkg, () -> {
+              moveTo(c, 0);
+            });
+          } catch (Throwable ignored) {}
+          try {
+            DesktopIpc.withPackage(pkg, () -> {
+              destroyActivity(c);
+            });
+          } catch (Throwable ignored) {}
+        }
+        if (slot.dynamic && slot.stack.isEmpty()) {
+          desktop.removeSlot(slot.slotId);
+        } else if (!slot.stack.isEmpty() && slot.stack.peek() != oldTop) {
+          toRearrange.add(slot);
+        }
+      }
+
+      for (View v : rootViews()) {
+        Activity owner = TestActivities.activityOf(v);
+        String vPkg = packageOfView(v);
+        if (pkg.equals(vPkg) || (owner != null && destroyedActivities.contains(owner))) {
+          try {
+            DesktopCrash.forceDetachWindow(v);
+          } catch (Throwable ignored) {}
+          try {
+            hw.dropWindow(v);
+          } catch (Throwable ignored) {}
+        }
+      }
+
+      if (touchTarget != null && pkg.equals(packageOfView(touchTarget))) {
+        touchTarget = null;
+        fingers.clear();
+      }
+      if ((backGestureCallback != null || backGestureDispatcher != null) && pkg.equals(backGesturePkg)) {
+        backGestureCallback = null;
+        backGestureDispatcher = null;
+        backGesturePkg = null;
+      }
+
+      try {
+        DesktopIpc.teardown(pkg);
+      } catch (Throwable ignored) {}
+      try {
+        DesktopCrash.cleanupPackageRuntime(pkg);
+      } catch (Throwable ignored) {}
+      try {
+        DesktopCrash.recoverMainLooper();
+      } catch (Throwable ignored) {}
+
+      for (ActivityController<? extends Activity> c : calleesToCancel) {
+        try {
+          results.cancelCallee(c);
+        } catch (Throwable ignored) {}
+      }
+      for (DesktopTasks.TaskSlot slot : toRearrange) {
+        if (!slot.stack.isEmpty()) {
+          try {
+            arrange(new ArrayList<>(slot.stack), controls.away());
+          } catch (Throwable ignored) {}
+        }
+      }
+      try {
+        desktop.publish();
+      } catch (Throwable ignored) {}
+      try {
+        DesktopCrash.recoverMainLooper();
+      } catch (Throwable ignored) {}
+
+      if (!desktop.hasLiveActivity()) {
+        Crashes.mainThreadDied(e);
+      }
+    } finally {
+      crashingPackages.remove(pkg);
+    }
+  }
+
+  private ArrayDeque<ActivityController<? extends Activity>> focusedStack() {
+    return desktop == null ? stack : desktop.focused();
+  }
+
+  private Activity focusedActivity() {
+    var top = focusedStack().peek();
+    return top == null ? null : top.get();
+  }
+
   private Application app;
   private int w;
   private int h;
@@ -315,6 +586,8 @@ public class Host {
     long exitAfterSettleAt = 0L;
     while (!closed) {
       try {
+        lastThrown = null;
+        lastThrownPkg = null;
         turnWakes = wakeCount.get();  // a wake from here on cuts this turn's idleWait short
         Watchdog.turn(firstFrame);  // the ANR watchdog: this thread answers (--anr-timeout)
         long framesAtTurnStart = frames;
@@ -382,6 +655,7 @@ public class Host {
         }
         if (autofill != null) autofill.tick(Host::rootViews);
         controls.tick();
+        if (DesktopIpc.active) DesktopServices.tick();
         recorder.tick(!firstFrame, frames + dev.apksim.video.VideoSurfaces.publishedCount());
         SlotDevice.tick();
         TimeTick.tick(app);
@@ -424,7 +698,7 @@ public class Host {
               continue;
             }
             if (waitTree != null) waitTree.pending.fail("error: replaced by another wait-tree");
-            waitTree = new WaitTree(cmd, maxMs, stack.isEmpty() ? "" : Nodes.tree(AccessibleWindows.reported(rootViews()), false));
+            waitTree = new WaitTree(cmd, maxMs, focusedStack().isEmpty() ? "" : Nodes.tree(AccessibleWindows.reported(rootViews()), false));
             continue;
           }
           if (cmd.args[0].equals("wait")) {
@@ -533,7 +807,7 @@ public class Host {
           background = false;
           emptySince = 0;
         }
-        if (stack.isEmpty() && (controls.hidden() || !controls.away())) {
+        if (focusedStack().isEmpty() && (controls.hidden() || !controls.away())) {
           if (nativeVsync) NativeVsync.callbacks(vsyncNanos(displayVsync, last));
           if (events != null) events.sample(null, List.of());
           if (Inspect.wanted()) Inspect.serve(rootViews(), false, false, 0, w, h, null);  // answered, with no windows
@@ -549,6 +823,10 @@ public class Host {
             if (lingered && !DeviceControls.launcher()) break;
             pace(last, false);
             continue;
+          }
+          if (lastFinished != null && AppInfo.noActivity()) {
+            lastFinished = null;
+            if (SystemLink.linked()) SystemLink.send("empty");
           }
           // Started with no activity (--no-activity), it is a process a device keeps for its services and providers:
           // it stays, before its first activity and after its last, until it is told to quit. Nothing on screen is
@@ -595,6 +873,9 @@ public class Host {
           if (firstFrame) {
             firstFrame = false;
             AppClasses.onFirstFrame();
+            // A service may have used its startup trim before loading any UI. Give the first screen
+            // the usual one idle trim too, without repeating it on subsequent switches.
+            memory.firstIdleDone = false;
             ProfileRecorder.firstFrame();
             applyFrameDelay(false);
             Timing.mark("first-frame");
@@ -621,10 +902,11 @@ public class Host {
         // A `ui tree` asked for from the control channel is captured here, after this turn's frame: the main thread has
         // the rest of the frame interval for it (Inspect).
         if (Inspect.wanted()) {
+          Activity top = focusedActivity();
           Inspect.serve(roots, frames != framesAtTurnStart, !firstFrame && vsyncWanted(),
-              System.nanoTime() - looperStart, w, h, stack.isEmpty() ? null : stack.peek().get().getClass().getName());
+              System.nanoTime() - looperStart, w, h, top == null ? null : top.getClass().getName());
         }
-        if (events != null) events.sample(stack.isEmpty() ? null : stack.peek().get(), roots);
+        if (events != null) events.sample(focusedActivity(), roots);
         if (settle != null) settle.roots = roots;
         if (settle != null && settle.check(firstFrame ? "no first frame yet" : busy(looper, roots),
             !firstFrame && pendingScript.isEmpty() && drag == null,
@@ -645,6 +927,27 @@ public class Host {
         memory.tick(still && frames == framesAtTurnStart && !vsyncWanted(), firstFrame, hw);
         if (!firstFrame || ShadowChoreographer.getNextVsyncTimeNanos() == 0) pace(last, quiet);
       } catch (Throwable crash) {
+        Throwable unwrapped = unwrapCrash(crash);
+        String activePkg = lastThrown == unwrapped ? lastThrownPkg : null;
+        lastThrown = null;
+        lastThrownPkg = null;
+        if (desktop != null) {
+          String pkg;
+          if (activePkg != null) {
+            String[] attr = new String[1];
+            DesktopIpc.withPackage(activePkg, () -> {
+              attr[0] = DesktopCrash.attribute(Thread.currentThread(), unwrapped);
+            });
+            pkg = attr[0];
+          } else {
+            pkg = DesktopCrash.attribute(Thread.currentThread(), unwrapped);
+          }
+          if (pkg != null) {
+            containDesktopCrash(pkg, Thread.currentThread(), unwrapped, false);
+            NativeVsync.turnThrew();
+            continue;
+          }
+        }
         // App code (a posted Runnable, input, a lifecycle callback, a draw) threw out of the main looper: on a
         // device the main thread dies with it (Crashes). Returns only with -Dapksim.crashes=log.
         Crashes.mainThreadDied(crash);
@@ -720,7 +1023,7 @@ public class Host {
       if (lastCheck != 0 && frames == lastFrameChecked && (now - lastCheck) < 16_000_000L) return false;
       lastCheck = now;
       lastFrameChecked = frames;
-      if (stack.isEmpty()) {
+      if (focusedStack().isEmpty()) {
         pending.finish("none");
         return true;
       }
@@ -750,7 +1053,7 @@ public class Host {
     }
 
     private boolean reply(List<View> roots) {
-      if (stack.isEmpty()) {
+      if (focusedStack().isEmpty()) {
         pending.finish("none");
         return true;
       }
@@ -758,7 +1061,7 @@ public class Host {
     }
 
     private boolean finishWith(String body) {
-      String act = stack.peek().get().getClass().getName();
+      String act = focusedActivity().getClass().getName();
       keepSettledTree(Inspect.rev(), act, body);
       pending.finish(act + "\u001d" + body);
       return true;
@@ -832,7 +1135,8 @@ public class Host {
               lastTreeSampleNanos = now;
               lastTreeSampleFrames = frames;
               lastTreeSampleChanges = Inspect.rev() - frames;
-              String act = stack.isEmpty() ? "none" : stack.peek().get().getClass().getName();
+              Activity focused = focusedActivity();
+              String act = focused == null ? "none" : focused.getClass().getName();
               String body = Nodes.tree(AccessibleWindows.reported(roots), false);
               String sig = act + "\n" + body;
               if (sig.equals(lastTreeSig)) {
@@ -1043,10 +1347,16 @@ public class Host {
     while (nextStart() != null) {
       // Starts not yet acted on belong to the activities being dropped.
     }
-    ActivityController<? extends Activity> top = stack.peek();
     Crashes.app(() -> {
-      if (top != null) top.pause().stop();
-      while (!stack.isEmpty()) destroyActivity(stack.pop());
+      if (desktop != null) {
+        desktop.destroyGuests();
+        controls.desktop = desktop = null;
+      }
+      while (!stack.isEmpty()) {
+        ActivityController<? extends Activity> done = stack.pop();
+        moveTo(done, 0);
+        destroyActivity(done);
+      }
     });
     controls.results().clear();
     controls.permissions().clear();
@@ -1498,7 +1808,7 @@ public class Host {
   private final ArrayDeque<AfterInput> afterInput = new ArrayDeque<>();
 
   private static boolean startsActivity(String[] a) {
-    return a[0].equals("open") || a.length > 1 && (a[0].equals("system") && a[1].equals("deliver")
+    return a[0].equals("open") || a.length > 1 && (a[0].equals("system") && (a[1].equals("deliver") || a[1].equals("activate"))
         || a[0].equals("tile") && a[1].equals("show") || a[0].equals("complication") && a[1].equals("tap")
         || a[0].equals("notifications") && (a[1].equals("open") || a[1].equals("action")));
   }
@@ -1749,7 +2059,7 @@ public class Host {
 
   /** The top activity's window while it is still to have its first layout, else null (also for one the app hides). */
   private View unlaidWindow() {
-    Activity top = stack.isEmpty() ? null : stack.peek().get();
+    Activity top = focusedActivity();
     View decor = top == null || top.getWindow() == null ? null : top.getWindow().peekDecorView();
     return decor != null && decor.getVisibility() == View.VISIBLE && !decor.isLaidOut() ? decor : null;
   }
@@ -1929,7 +2239,7 @@ public class Host {
     Crashes.app(() -> {
       Class<? extends Activity> cls = Class.forName(className, true, Host.class.getClassLoader()).asSubclass(Activity.class);
       ActivityController<? extends Activity> top = stack.peek();
-      if (top != null && !stopped) {
+      if (top != null && !stopped && (desktop == null || top.get().isResumed())) {
         if (cls == SpecialAccessActivity.class && (intent.getFlags() & Intent.FLAG_ACTIVITY_NO_USER_ACTION) == 0) top.userLeaving();
         top.pause();
       }
@@ -1941,7 +2251,7 @@ public class Host {
       // up on a device, and the one below is not resumed for it: it gets the pending start's onNewIntent first. Resumed
       // here, an SDK that reads its old intent on resume reported a cancel and finished, and the start then made a
       // second instance (issue 435). updateActivityStack arranges once the pending starts are handled.
-      if (!c.get().isFinishing()) arrange(new ArrayList<>(stack), false);
+      if (!c.get().isFinishing()) arrange(new ArrayList<>(stack), desktop != null && controls.away());
       return null;
     });
   }
@@ -2116,15 +2426,18 @@ public class Host {
         if (shown) shown = seeThrough(a);
         continue;
       }
-      moveTo(c, target);
-      if (visible) {
-        View decor = a.getWindow().peekDecorView();
-        if (decor == null || decor.getViewRootImpl() == null) c.visible();
-        setWindowVisible(a, true);
-        if (shown) shown = seeThrough(a);
-      } else {
-        setWindowVisible(a, false);
-      }
+      boolean showNow = visible;
+      withPkgStatic(a.getPackageName(), () -> {
+        moveTo(c, target);
+        if (showNow) {
+          View decor = a.getWindow().peekDecorView();
+          if (decor == null || decor.getViewRootImpl() == null) c.visible();
+          setWindowVisible(a, true);
+        } else {
+          setWindowVisible(a, false);
+        }
+      });
+      if (visible && shown) shown = seeThrough(a);
     }
     windowsInOrder(order);
   }
@@ -2201,34 +2514,47 @@ public class Host {
     } catch (android.content.pm.PackageManager.NameNotFoundException e) {
       return false;
     }
-    String className = AppInfo.activityClass(name);
+    return deliverToRunning(stack, null, info, AppInfo.activityClass(name), intent, intent, null);
+  }
+
+  private boolean deliverToRunning(ArrayDeque<ActivityController<? extends Activity>> stack,
+      DesktopTasks.TaskSlot slot, ActivityInfo info, String className, Intent original, Intent opened,
+      String callerPkg) throws Exception {
     ActivityController<? extends Activity> target = null;
     boolean onTop = true;
     for (ActivityController<? extends Activity> c : stack) {  // top first
       if (c.get().isFinishing()) continue;
-      if (c.get().getClass().getName().equals(className)) {
+      if (c.get().getPackageName().equals(info.packageName) && c.get().getClass().getName().equals(className)) {
         target = c;
         break;
       }
       onTop = false;
     }
     boolean singleTop = info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TOP
-        || (intent.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0;
-    if (!(singleTop && onTop && target != null) && AppTasks.bringsToFront(intent, className, info)) {
-      controls.taskToFront();
-      return true;
+        || (original.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0;
+    if (!(singleTop && onTop && target != null)) {
+      if (slot != null) {
+        if (!stack.isEmpty() && DesktopTasks.bringsToFront(slot, original, className, info)) {
+          desktop.raise(slot);
+          controls.taskToFront();
+          return true;
+        }
+      } else if (stack == this.stack && AppTasks.bringsToFront(original, className, info)) {
+        controls.taskToFront();
+        return true;
+      }
     }
     if (target == null) return false;
     boolean task = info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TASK
         || info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_INSTANCE;
-    boolean clearTop = (intent.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0
+    boolean clearTop = (original.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0
         && (singleTop || info.launchMode != android.content.pm.ActivityInfo.LAUNCH_MULTIPLE);
-    if (clearsTask(intent)) return false;
-    if ((intent.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0 && !clearTop) {
+    if (clearsTask(original)) return false;
+    if ((original.getFlags() & Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0 && !clearTop) {
       ActivityController<? extends Activity> last = target;
       Crashes.app(() -> {
         for (ActivityController<? extends Activity> c : stack) {  // top first, down to the target
-          if (!c.get().isFinishing()) c.get().finish();
+          if (!c.get().isFinishing()) withPkg(c.get().getPackageName(), () -> c.get().finish());
           if (c == last) break;
         }
         return null;
@@ -2236,8 +2562,8 @@ public class Host {
       return false;
     }
     if (!task && !clearTop && !(singleTop && onTop)) return false;
-    Intent delivered = intent.getComponent() == null
-        ? new Intent(intent).setComponent(new ComponentName(app.getPackageName(), name)) : intent;
+    Intent delivered = opened.getComponent() == null
+        ? new Intent(opened).setComponent(new ComponentName(info.packageName, info.name)) : opened;
     ActivityController<? extends Activity> running = target;
     ActivityResults results = controls.results();
     controls.leaveWearHome();
@@ -2245,15 +2571,32 @@ public class Host {
       // Those above it go (the finishing ones too: they would be destroyed at this turn's end anyway).
       while (stack.peek() != running) {
         ActivityController<? extends Activity> above = stack.pop();
-        if (!above.get().isFinishing()) above.get().finish();
-        lastFinished = above.get();
-        moveTo(above, 0);
-        destroyActivity(above);
+        String abovePkg = above.get().getPackageName();
+        withPkg(abovePkg, () -> {
+          if (!above.get().isFinishing()) above.get().finish();
+          lastFinished = above.get();
+          moveTo(above, 0);
+          destroyActivity(above);
+        });
         results.finished(above);
       }
       // As ActivityThread: a resumed one is paused around onNewIntent; a stopped one gets it before onRestart.
-      if (running.get().isResumed()) running.pause();
-      running.newIntent(delivered);
+      String runPkg = running.get().getPackageName();
+      withPkg(runPkg, () -> {
+        if (running.get().isResumed()) running.pause();
+        delivered.setExtrasClassLoader(running.get().getClassLoader());
+        if (callerPkg != null) {
+          String previousReferrer = ReflectionHelpers.getField(running.get(), "mReferrer");
+          ReflectionHelpers.setField(Activity.class, running.get(), "mReferrer", callerPkg);
+          try {
+            running.newIntent(delivered);
+          } finally {
+            ReflectionHelpers.setField(Activity.class, running.get(), "mReferrer", previousReferrer);
+          }
+        } else {
+          running.newIntent(delivered);
+        }
+      });
       arrange(new ArrayList<>(stack), controls.away());
       return null;
     });
@@ -2267,9 +2610,14 @@ public class Host {
   }
 
   /** FLAG_ACTIVITY_NO_HISTORY on the intent that started it, or android:noHistory in the manifest. */
-  private static boolean noHistory(Activity a) {
+  private boolean noHistory(Activity a) {
     Intent started = a.getIntent();  // null once an app calls setIntent(null)
     if (started != null && (started.getFlags() & Intent.FLAG_ACTIVITY_NO_HISTORY) != 0) return true;
+    // A guest's secondary activities are local to its manifest, outside the global PackageManager.
+    if (desktop != null) {
+      ActivityInfo info = ReflectionHelpers.getField(a, "mActivityInfo");
+      return info != null && (info.flags & ActivityInfo.FLAG_NO_HISTORY) != 0;
+    }
     try {
       return (a.getPackageManager().getActivityInfo(a.getComponentName(), 0).flags
           & android.content.pm.ActivityInfo.FLAG_NO_HISTORY) != 0;
@@ -2295,12 +2643,16 @@ public class Host {
     boolean forwards = AppProcesses.other();  // whose activities the app's default process starts
     if (forwards) AppProcesses.forwardActivities();
     while (!forwards && (start = nextStart()) != null) {
+      if (desktop != null) {
+        startDesktop(start);
+        continue;
+      }
       Intent next = start.intent;
-      ActivityController<? extends Activity> asking = stack.isEmpty() ? null : stack.peek();
+      ComponentName c = next.getComponent();
+      ActivityController<? extends Activity> asking = stack.peek();
       Activity requester = asking == null ? null : asking.get();
       boolean forResult = requester != null && start.requestCode >= 0;
       ActivityResults.Request request = forResult ? new ActivityResults.Request(asking, start) : null;
-      ComponentName c = next.getComponent();
       // Delivered by the system for another app (SystemLink): the token its result goes back under.
       int token = next.getIntExtra(SystemLink.TOKEN_EXTRA, 0);
       if (token != 0) next.removeExtra(SystemLink.TOKEN_EXTRA);
@@ -2365,30 +2717,276 @@ public class Host {
       if (forResult) results.started(stack.peek(), request);
       if (token != 0) results.startedFor(stack.peek(), token);
     }
+    if (desktop == null) {
+      finishActivities(stack);
+    } else {
+      for (var slot : new ArrayList<>(desktop.slots.values())) {
+        finishActivities(slot.stack);
+        if (slot.dynamic && slot.stack.isEmpty()) desktop.removeSlot(slot.slotId);
+      }
+      if (desktop.changed) desktop.publish();
+    }
+  }
+
+  private static Intent prepareDesktopIntent(Intent next, ActivityInfo info, boolean crossApp) {
+    Intent copy;
+    if (crossApp) {
+      android.os.Parcel parcel = android.os.Parcel.obtain();
+      try {
+        next.writeToParcel(parcel, 0);
+        parcel.setDataPosition(0);
+        copy = Intent.CREATOR.createFromParcel(parcel);
+      } finally {
+        parcel.recycle();
+      }
+    } else {
+      copy = new Intent(next);
+    }
+    return copy.setComponent(new ComponentName(info.packageName, info.name));
+  }
+
+  private void startDesktop(ShadowActivity.IntentForResult start) throws Exception {
+    Intent next = start.intent;
+    ComponentName c = next.getComponent();
+    Context caller = desktop.caller(next);
+    Activity callerActivity = DesktopTasks.activityOf(caller);
+    DesktopTasks.Caller found = callerActivity == null ? null : desktop.findActivity(callerActivity);
+    DesktopTasks.TaskSlot sourceSlot;
+    ArrayDeque<ActivityController<? extends Activity>> source;
+    ActivityController<? extends Activity> asking;
+    if (found != null) {
+      sourceSlot = found.slot();
+      source = found.stack();
+      asking = found.record();
+    } else {
+      String pkg = caller != null ? caller.getPackageName()
+          : c != null ? c.getPackageName() : next.getPackage();
+      sourceSlot = desktop.staticByPkg.getOrDefault(pkg, desktop.focusedSlot());
+      source = sourceSlot.stack;
+      asking = source.peek();
+    }
+    String callerPkg = caller != null ? caller.getPackageName()
+        : (asking != null ? asking.get().getPackageName() : app.getPackageName());
+    ActivityResults results = controls.results();
+    boolean forward = (next.getFlags() & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0;
+    ActivityResults.Request request = found != null && start.requestCode >= 0
+        ? new ActivityResults.Request(asking, start) : null;
+    if (forward && start.requestCode >= 0) {
+      System.err.println("[apksim] refusing FLAG_ACTIVITY_FORWARD_RESULT with requestCode >= 0: " + next);
+      if (request != null) Crashes.app(() -> results.cancel(request));
+      return;
+    }
+    ActivityResults.Request taken = forward && found != null ? results.takePending(asking) : null;
+    ActivityResults.Request forwarded = taken == null ? null
+        : new ActivityResults.Request(taken.record(), next, taken.code(), taken.target());
+    ActivityResults.Request activeRequest = request != null ? request : forwarded;
+
+    ActivityInfo info = desktop.resolve.apply(callerPkg, next);
+    if (info == null) {
+      boolean targetsDesktop = (c != null && desktop.staticByPkg.containsKey(c.getPackageName()))
+          || (next.getPackage() != null && desktop.staticByPkg.containsKey(next.getPackage()));
+      if (targetsDesktop) {
+        System.err.println("[apksim] refusing desktop activity " + next);
+        ActivityResults.Request cancelled = activeRequest;
+        if (cancelled != null) Crashes.app(() -> results.cancel(cancelled));
+        return;
+      }
+      if (activeRequest != null) {
+        results.outside(activeRequest);
+      } else if (android.provider.Settings.ACTION_SETTINGS.equals(next.getAction()) && next.getPackage() == null) {
+        System.err.println("[apksim] Android Settings is unavailable. Use locale fr-FR or launch with --locale fr-FR.");
+        Activity requester = asking == null ? null : asking.get();
+        if (requester != null && !requester.isFinishing() && !requester.isDestroyed()) {
+          new android.app.AlertDialog.Builder(requester, android.R.style.Theme_Material_Light_Dialog_Alert)
+              .setTitle("Device settings")
+              .setMessage("Android Settings is unavailable in this simulator. Use the simulator’s language control "
+                  + "or run locale fr-FR to change the language.")
+              .setPositiveButton(android.R.string.ok, null)
+              .show();
+        }
+      } else if (!"android.content.pm.action.REQUEST_PERMISSIONS".equals(next.getAction()) && !DeviceControls.openOnHost(next)) {
+        System.err.println("[apksim] no activity for " + next);
+      }
+      return;
+    }
+
+    int flags = next.getFlags();
+    int docMode = info.documentLaunchMode;
+    boolean newDoc = (flags & Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0;
+    boolean multiTask = (flags & Intent.FLAG_ACTIVITY_MULTIPLE_TASK) != 0;
+    boolean newTask = (flags & Intent.FLAG_ACTIVITY_NEW_TASK) != 0;
+    if (docMode == ActivityInfo.DOCUMENT_LAUNCH_NEVER) {
+      newDoc = false;
+    } else if (docMode == ActivityInfo.DOCUMENT_LAUNCH_ALWAYS) {
+      newDoc = true;
+      newTask = true;
+      multiTask = true;
+    } else if (docMode == ActivityInfo.DOCUMENT_LAUNCH_INTO_EXISTING) {
+      newDoc = true;
+      newTask = true;
+    } else if (newDoc) {
+      newTask = true;
+    }
+    boolean taskMode = info.launchMode == ActivityInfo.LAUNCH_SINGLE_TASK
+        || info.launchMode == ActivityInfo.LAUNCH_SINGLE_INSTANCE;
+
+    String targetClass = info.targetActivity == null ? info.name : info.targetActivity;
+    boolean crossApp = !callerPkg.equals(info.packageName);
+    if (crossApp) {
+      DesktopProviders.grantForIntent(callerPkg, info.packageName, next);
+    }
+    Intent opened = prepareDesktopIntent(next, info, crossApp);
+
+    DesktopTasks.TaskSlot homeSlot = desktop.staticByPkg.get(info.packageName);
+    String targetAffinity = info.taskAffinity;
+    DesktopTasks.TaskSlot targetSlot;
+    boolean createdDynamic = false;
+    boolean reuseDocument = false;
+
+    if (newDoc) {
+      if (multiTask) {
+        targetSlot = desktop.createDynamicSlot(info.packageName, targetAffinity, true, opened, targetClass);
+        createdDynamic = true;
+      } else {
+        DesktopTasks.TaskSlot existing = desktop.findDocumentSlot(info.packageName, targetClass, opened);
+        if (existing != null) {
+          targetSlot = existing;
+          reuseDocument = true;
+        } else {
+          targetSlot = desktop.createDynamicSlot(info.packageName, targetAffinity, true, opened, targetClass);
+          createdDynamic = true;
+        }
+      }
+    } else if (newTask && multiTask) {
+      targetSlot = desktop.createDynamicSlot(info.packageName, targetAffinity, false, opened, targetClass);
+      createdDynamic = true;
+    } else if (newTask || taskMode) {
+      if (targetAffinity != null && !targetAffinity.isEmpty()) {
+        DesktopTasks.TaskSlot existing = desktop.findAffinitySlot(targetAffinity);
+        if (existing != null) {
+          targetSlot = existing;
+        } else if (targetAffinity.equals(info.packageName) && homeSlot != null) {
+          targetSlot = homeSlot;
+        } else {
+          targetSlot = desktop.createDynamicSlot(info.packageName, targetAffinity, false, opened, targetClass);
+          createdDynamic = true;
+        }
+      } else {
+        targetSlot = desktop.createDynamicSlot(info.packageName, null, false, opened, targetClass);
+        createdDynamic = true;
+      }
+    } else if (callerActivity == null || source.isEmpty()) {
+      targetSlot = homeSlot != null ? homeSlot : sourceSlot;
+    } else {
+      targetSlot = sourceSlot;
+    }
+
+    var targetTask = targetSlot.stack;
+    boolean wasEmpty = targetTask.isEmpty();
+
+    if (activeRequest != null && (createdDynamic || targetSlot != sourceSlot || taskMode || newTask || newDoc)) {
+      ActivityResults.Request cancelled = activeRequest;
+      activeRequest = null;
+      Crashes.app(() -> results.cancel(cancelled));
+    }
+
+    desktop.changed = true;
+    if (createdDynamic || targetSlot != sourceSlot || wasEmpty || reuseDocument || newTask || taskMode) {
+      desktop.raise(targetSlot);
+    }
+
+    if (activeRequest == null && deliverToRunning(targetTask, targetSlot, info, targetClass, next, opened, callerPkg)) {
+      return;
+    }
+    if (reuseDocument && !clearsTask(next)) {
+      if (controls.away()) controls.taskToFront();
+      return;
+    }
+
+    if (!createdDynamic && wasEmpty) {
+      targetSlot.taskId = AppTasks.nextTaskId();
+      targetSlot.setBase(opened, info.packageName, targetClass, targetAffinity, newDoc);
+      targetSlot.excludedFromRecents = (flags & Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS) != 0;
+    }
+
+    boolean isPrimary = info.packageName.equals(app.getPackageName());
+    var previous = targetTask.peek();
+    var cleared = clearsTask(next) ? new ArrayList<>(targetTask) : List.<ActivityController<? extends Activity>>of();
+    ActivityResults.Request finalRequest = activeRequest;
+    DesktopTasks.TaskSlot finalTargetSlot = targetSlot;
+    boolean finalCreatedDynamic = createdDynamic;
+    Crashes.app(() -> {
+      if (previous != null && previous.get().isResumed()) {
+        withPkg(previous.get().getPackageName(), previous::pause);
+      }
+      ActivityController<? extends Activity> child;
+      try {
+        child = withPkgCall(info.packageName, () -> {
+          ActivityController<? extends Activity> made;
+          if (isPrimary) {
+            opened.setExtrasClassLoader(app.getClassLoader());
+            Class<? extends Activity> cls = Class.forName(targetClass, true, Host.class.getClassLoader()).asSubclass(Activity.class);
+            made = AppTasks.startInTask(finalTargetSlot.taskId, () -> Robolectric.buildActivity(cls, opened));
+            Restarts.beforeCreate(targetClass, opened);
+          } else {
+            made = AppTasks.startInTask(finalTargetSlot.taskId, () -> desktop.create.apply(info, opened));
+          }
+          ReflectionHelpers.setField(Activity.class, made.get(), "mReferrer", callerPkg);
+          shadowOf((Activity) made.get()).setCallingActivity(
+              finalRequest == null ? null : finalRequest.requester().getComponentName());
+          targetTask.push(made);
+          if (finalRequest != null) results.started(made, finalRequest);
+          made.setup();
+          return made;
+        });
+      } catch (Throwable t) {
+        if (finalCreatedDynamic && targetTask.isEmpty()) desktop.removeSlot(finalTargetSlot.slotId);
+        throw t;
+      }
+      if (!child.get().isFinishing()) arrange(new ArrayList<>(targetTask), controls.away());
+      for (var old : cleared) {
+        if (!old.get().isFinishing()) withPkg(old.get().getPackageName(), () -> old.get().finish());
+      }
+      if (previous != null && !child.get().isFinishing() && !seeThrough(child.get()) && noHistory(previous.get())
+          && !previous.get().isFinishing()) {
+        withPkg(previous.get().getPackageName(), () -> previous.get().finish());
+      }
+      return null;
+    });
+  }
+
+  private void finishActivities(ArrayDeque<ActivityController<? extends Activity>> stack) {
+    ActivityResults results = controls.results();
     while (!stack.isEmpty() && stack.peek().get().isFinishing()) {
+      if (desktop != null) desktop.changed = true;
       ActivityController<? extends Activity> done = stack.pop();
       lastFinished = done.get();
+      String donePkg = done.get().getPackageName();
       ActivityController<? extends Activity> below = stack.peek();
       if (below != null && !controls.away() && results.returnsTo(done, below.get())) {
         // Android delivers between the caller's onStart and onResume. Its result can depend on resources
         // the child releases in onStop or onDestroy. A translucent child has left the caller started.
         try {
           Crashes.app(() -> {
-            if (done.get().isResumed()) done.pause();
-            if (isStopped(below.get())) below.restart();
+            if (done.get().isResumed()) withPkg(donePkg, done::pause);
+            if (isStopped(below.get())) withPkg(below.get().getPackageName(), below::restart);
             results.finished(done);
             // The caller can finish inside its callback. Let the next iteration deliver its
             // own result before resuming the activity underneath it.
             if (!below.get().isFinishing()) arrange(new ArrayList<>(stack), false);
           });
         } finally {
-          moveTo(done, 0);
-          destroyActivity(done);
+          withPkg(donePkg, () -> {
+            moveTo(done, 0);
+            destroyActivity(done);
+          });
           if (!below.get().isFinishing()) ShadowSimWindowManagerImpl.focusTop();
         }
       } else {
-        moveTo(done, 0);  // a clear-task start's old activities may be paused or stopped already
-        destroyActivity(done);
+        withPkg(donePkg, () -> {
+          moveTo(done, 0);  // a clear-task start's old activities may be paused or stopped already
+          destroyActivity(done);
+        });
         results.finished(done);
         if (below != null) arrange(new ArrayList<>(stack), controls.away());
       }
@@ -2400,14 +2998,19 @@ public class Host {
       ActivityController<? extends Activity> c = it.next();
       if (c == stack.peek() || !c.get().isFinishing()) continue;
       it.remove();
-      moveTo(c, 0);  // onStop first: arrange leaves a finishing one as it was (paused, in a hand-off)
-      destroyActivity(c);
+      withPkg(c.get().getPackageName(), () -> {
+        moveTo(c, 0);  // onStop first: arrange leaves a finishing one as it was (paused, in a hand-off)
+        destroyActivity(c);
+      });
       results.finished(c);
       removed = true;
     }
     // What it covered may now show: under a see-through top, the one below it is paused and visible again (it
     // stayed stopped and hidden until the top finished).
-    if (removed) arrange(new ArrayList<>(stack), controls.away());
+    if (removed) {
+      arrange(new ArrayList<>(stack), controls.away());
+      if (desktop != null) desktop.changed = true;
+    }
   }
 
   // ---------------------------------------------------------------- input
@@ -2601,7 +3204,7 @@ public class Host {
   private boolean dispatch(SimWindow.Event e, long now, List<Due> missed) {
     settledTreeRev = -1;
     FlightRecorder.input(e, now, missed);
-    if (Updates.stopAsked && !stack.isEmpty() && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
+    if (Updates.stopAsked && !focusedStack().isEmpty() && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
     // Show taps: drawn above the app, the event goes on unchanged. A move of a further finger that is not down goes nowhere (below).
     if (TapSpots.on && (e.type() != SimWindow.SECOND_MOVE || fingers.containsKey(fingerId(e)))) TapSpots.event(e);
     switch (e.type()) {
@@ -2669,9 +3272,10 @@ public class Host {
    * callback is only invoked, as the framework does. The backEvent helper cannot make EDGE_NONE.
    */
   private boolean dispatchPredictiveBack() {
-    OnBackInvokedCallback top = topBackCallback();
+    View target = keyTarget(rootViews());
+    OnBackInvokedCallback top = topBackCallback(target);
     if (top == null) return false;
-    backInvoked(top);
+    withPkg(packageOfView(target), () -> backInvoked(top));
     return true;
   }
 
@@ -2696,6 +3300,7 @@ public class Host {
   /** Where a back gesture in progress goes (`backgesture start`): a platform callback, androidx's dispatcher, or null. */
   private OnBackInvokedCallback backGestureCallback;
   private Object backGestureDispatcher;
+  private String backGesturePkg;
 
   /**
    * {@code backgesture start X Y left|right | progress X Y P | cancel | commit}: a back swipe as the system's gesture
@@ -2724,20 +3329,27 @@ public class Host {
         if (a.length < 5) return Answers.failed("error: backgesture start X Y left|right");
         // A gesture still in progress (its end never came: the shell went) is cancelled first, as the system does.
         if (backGestureCallback != null || backGestureDispatcher != null) backGesture(new String[] {"backgesture", "cancel"});
-        OnBackInvokedCallback top = topBackCallback();
-        Activity act = stack.isEmpty() ? null : stack.peek().get();
+        View kt = keyTarget(rootViews());
+        OnBackInvokedCallback top = topBackCallback(kt);
+        var task = focusedStack();
+        Activity act = task.isEmpty() ? null : task.peek().get();
+        String targetPkg = kt != null ? packageOfView(kt) : (act != null ? act.getPackageName() : null);
         Object fallback = act == null ? null : ReflectionHelpers.getField(act, "mDefaultBackCallback");
         Object androidx = top == null || top instanceof android.window.OnBackAnimationCallback ? null : androidxBackDispatcher(act);
         boolean appTakes;
         if (top instanceof android.window.OnBackAnimationCallback c) {
           backGestureCallback = top;
+          backGesturePkg = targetPkg;
           android.window.BackEvent e = backEvent(a[2], a[3], 0, a[4]);
-          Crashes.app(() -> c.onBackStarted(e));
+          withPkg(targetPkg, () -> Crashes.app(() -> c.onBackStarted(e)));
           appTakes = true;
         } else if (androidx != null && androidxCall(androidx, "hasEnabledCallbacks") == Boolean.TRUE) {
           backGestureDispatcher = androidx;
-          if (androidxCall(androidx, "dispatchOnBackStarted", androidxEvent(androidx, a[2], a[3], 0, a[4])) == null) {
+          backGesturePkg = targetPkg;
+          Object started = withPkgCall(targetPkg, () -> androidxCall(androidx, "dispatchOnBackStarted", androidxEvent(androidx, a[2], a[3], 0, a[4])));
+          if (started == null) {
             backGestureDispatcher = null;  // an app whose androidx was renamed by R8: a plain Back on commit
+            backGesturePkg = null;
           }
           appTakes = true;
         } else {
@@ -2749,17 +3361,18 @@ public class Host {
           appTakes |= act != null && (fallback == null && overridesBack(act) || !isActivityWindowOnTop(act));
         }
         if (backGestureCallback != null || backGestureDispatcher != null) postInputFrames = Math.max(postInputFrames, 4);
-        String target = appTakes ? "app" : stack.size() <= 1 ? "home" : "activity";
+        String target = appTakes ? "app" : task.size() <= 1 ? "home" : "activity";
         return "target=" + target + " animated=" + (backGestureCallback != null || backGestureDispatcher != null ? 1 : 0);
       }
       case "progress" -> {
         if (a.length < 5) return Answers.failed("error: backgesture progress X Y P");
         float p = Math.max(0, Math.min(1, Float.parseFloat(a[4])));
+        String pkg = backGesturePkg;
         if (backGestureCallback instanceof android.window.OnBackAnimationCallback c) {
           android.window.BackEvent e = backEvent(a[2], a[3], p, backEdge);
-          Crashes.app(() -> c.onBackProgressed(e));
+          withPkg(pkg, () -> Crashes.app(() -> c.onBackProgressed(e)));
         } else if (backGestureDispatcher != null) {
-          androidxCall(backGestureDispatcher, "dispatchOnBackProgressed", androidxEvent(backGestureDispatcher, a[2], a[3], p, backEdge));
+          withPkg(pkg, () -> androidxCall(backGestureDispatcher, "dispatchOnBackProgressed", androidxEvent(backGestureDispatcher, a[2], a[3], p, backEdge)));
         } else {
           return "ok";
         }
@@ -2769,24 +3382,28 @@ public class Host {
       case "cancel" -> {
         OnBackInvokedCallback was = backGestureCallback;
         Object d = backGestureDispatcher;
+        String pkg = backGesturePkg;
         backGestureCallback = null;
         backGestureDispatcher = null;
-        if (was instanceof android.window.OnBackAnimationCallback c) Crashes.app(c::onBackCancelled);
-        if (d != null) androidxCall(d, "dispatchOnBackCancelled");
+        backGesturePkg = null;
+        if (was instanceof android.window.OnBackAnimationCallback c) withPkg(pkg, () -> Crashes.app(c::onBackCancelled));
+        if (d != null) withPkg(pkg, () -> androidxCall(d, "dispatchOnBackCancelled"));
         postInputFrames = Math.max(postInputFrames, 4);
         return "ok";
       }
       case "commit" -> {
         OnBackInvokedCallback c = backGestureCallback;
         Object d = backGestureDispatcher;
+        String pkg = backGesturePkg;
         backGestureCallback = null;
         backGestureDispatcher = null;
+        backGesturePkg = null;
         if (c != null || d != null) {
           // Recorded as the Back it is, which a replay sends the same way (dispatchPredictiveBack, or the key to
           // onBackPressed and androidx's dispatcher); the plain Back below is recorded as it is dispatched.
           FlightRecorder.input(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
-          if (c != null) Crashes.app(c::onBackInvoked);
-          else androidxCall(d, "onBackPressed");
+          if (c != null) withPkg(pkg, () -> Crashes.app(c::onBackInvoked));
+          else withPkg(pkg, () -> androidxCall(d, "onBackPressed"));
         } else {
           pendingScript.add(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
         }
@@ -2880,7 +3497,10 @@ public class Host {
   /** The callback Back goes to now: the top window's dispatcher's top callback. */
   private OnBackInvokedCallback topBackCallback() {
     // A toast can have a back dispatcher even though it cannot receive keys.
-    View target = keyTarget(rootViews());
+    return topBackCallback(keyTarget(rootViews()));
+  }
+
+  private OnBackInvokedCallback topBackCallback(View target) {
     if (target == null) return null;
     ViewRootImpl root = target.getViewRootImpl();
     if (root == null) return null;
@@ -2969,9 +3589,13 @@ public class Host {
       m.offsetLocation(-touchDx, -touchDy);
     }
     if (e.type() == SimWindow.DOWN) unbufferedAsked(touchTarget);  // forgets what an earlier gesture's moves asked for
-    touchTarget.dispatchTouchEvent(m);
+    View target = touchTarget;
+    try {
+      withPkg(packageOfView(target), () -> target.dispatchTouchEvent(m));
+    } finally {
+      m.recycle();
+    }
     if (e.type() == SimWindow.DOWN) unbuffered = touchTarget != null && unbufferedAsked(touchTarget);
-    m.recycle();
     if (e.type() == SimWindow.UP || e.type() == SimWindow.CANCEL) touchTarget = null;
   }
 
@@ -2999,8 +3623,11 @@ public class Host {
           ShadowSimInputManagerGlobal.TOUCHSCREEN_ID, 0);
       m.offsetLocation(-at[0], -at[1]);
       m.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-      r.dispatchTouchEvent(m);
-      m.recycle();
+      try {
+        withPkg(packageOfView(r), () -> r.dispatchTouchEvent(m));
+      } finally {
+        m.recycle();
+      }
     }
   }
 
@@ -3058,7 +3685,15 @@ public class Host {
     if (TapSpots.on) TapSpots.two(e.type(), x1, y1, x2, y2);
     if (e.type() == SimWindow.TOUCH2_DOWN) {
       dispatchTouch(new SimWindow.Event(SimWindow.DOWN, x1, y1, 0), now, List.of());
-      if (touchTarget != null) touchTarget.dispatchTouchEvent(twoFingers(MotionEvent.ACTION_POINTER_DOWN, now, x1, y1, x2, y2));
+      if (touchTarget != null) {
+        View target = touchTarget;
+        MotionEvent m = twoFingers(MotionEvent.ACTION_POINTER_DOWN, now, x1, y1, x2, y2);
+        try {
+          withPkg(packageOfView(target), () -> target.dispatchTouchEvent(m));
+        } finally {
+          m.recycle();
+        }
+      }
     } else if (touchTarget != null && e.type() == SimWindow.TOUCH2_MOVE) {
       // The missed moves first, as its history (dispatchTouch).
       Due own = new Due(e, now), first = missed.isEmpty() ? own : missed.get(0);
@@ -3069,9 +3704,20 @@ public class Host {
         float x = s.event().x() - touchDx, y = s.event().y() - touchDy;
         m.addBatch(s.at(), pairCoords(x, y, secondX(s.event().x()) - touchDx, secondY(s.event().y()) - touchDy), 0);
       }
-      touchTarget.dispatchTouchEvent(m);
+      View target = touchTarget;
+      try {
+        withPkg(packageOfView(target), () -> target.dispatchTouchEvent(m));
+      } finally {
+        m.recycle();
+      }
     } else if (touchTarget != null) {
-      touchTarget.dispatchTouchEvent(twoFingers(MotionEvent.ACTION_POINTER_UP, now, x1, y1, x2, y2));
+      View target = touchTarget;
+      MotionEvent m = twoFingers(MotionEvent.ACTION_POINTER_UP, now, x1, y1, x2, y2);
+      try {
+        withPkg(packageOfView(target), () -> target.dispatchTouchEvent(m));
+      } finally {
+        m.recycle();
+      }
       dispatchTouch(new SimWindow.Event(SimWindow.UP, x1, y1, 0), now, List.of());
     }
   }
@@ -3092,9 +3738,10 @@ public class Host {
 
   /** One event with every finger that is down; {@code id}: the one a POINTER_DOWN or POINTER_UP is about. */
   private void sendFingers(int action, int id, long now) {
+    View target = touchTarget;
     MotionEvent event = touch(action, id, now, fingers);
     try {
-      touchTarget.dispatchTouchEvent(event);
+      withPkg(packageOfView(target), () -> target.dispatchTouchEvent(event));
     } finally {
       event.recycle();
     }
@@ -3160,21 +3807,27 @@ public class Host {
       if (!isUntouchable(roots.get(i))) top = roots.get(i);  // not an untouchable overlay's
     }
     if (top != null) {
-      int[] at = position(top);
+      View target = top;
+      int[] at = position(target);
       m.offsetLocation(-at[0], -at[1]);  // raw on the screen, x and y in the window
       // Robolectric's ShadowInputEvent returns a stored device instead of resolving the event ID.
       // Clear it before the pooled event can be reused for a different source.
-      if (crown) {
-        org.robolectric.shadows.ShadowInputEvent shadow = org.robolectric.shadow.api.Shadow.extract(m);
-        shadow.setDevice(InputDevice.getDevice(m.getDeviceId()));
-        try {
-          top.dispatchGenericMotionEvent(m);
-        } finally {
-          shadow.setDevice(null);
+      try {
+        if (crown) {
+          org.robolectric.shadows.ShadowInputEvent shadow = org.robolectric.shadow.api.Shadow.extract(m);
+          shadow.setDevice(InputDevice.getDevice(m.getDeviceId()));
+          try {
+            withPkg(packageOfView(target), () -> target.dispatchGenericMotionEvent(m));
+          } finally {
+            shadow.setDevice(null);
+          }
+        } else {
+          withPkg(packageOfView(target), () -> target.dispatchGenericMotionEvent(m));
         }
-      } else {
-        top.dispatchGenericMotionEvent(m);
+      } finally {
+        m.recycle();
       }
+      return;
     }
     m.recycle();
   }
@@ -3211,8 +3864,10 @@ public class Host {
    * that no view takes then moves the focus. Not a pasted one (sendChar): an IME's text moves nothing.
    */
   private static void sendKeyEvent(View root, KeyEvent k) {
-    if (TouchMode.key(root, k) || root.dispatchKeyEvent(k)) return;
-    if (k.getAction() == KeyEvent.ACTION_DOWN && (k.getFlags() & KeyEvent.FLAG_KEEP_TOUCH_MODE) == 0) moveFocus(root, k);
+    withPkgStatic(packageOfView(root), () -> {
+      if (TouchMode.key(root, k) || root.dispatchKeyEvent(k)) return;
+      if (k.getAction() == KeyEvent.ACTION_DOWN && (k.getFlags() & KeyEvent.FLAG_KEEP_TOUCH_MODE) == 0) moveFocus(root, k);
+    });
   }
 
   /**
@@ -3403,24 +4058,26 @@ public class Host {
    * snapshot run the activity's window keeps the focus while a dialog is on top.
    */
   private void commitText(View root, String text, long now, boolean pasted) {
-    View focused = root.findFocus();
-    View target = focused != null ? focused : root;
-    android.view.inputmethod.InputConnection served = ShadowSimInputMethodManager.serves(target)
-        ? ShadowSimInputMethodManager.connectionTo(target)
-        : target.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
-    // Not served yet though an editor: Compose restarts its input in the frame after the focus.
-    android.view.inputmethod.InputConnection ic = served == null && target.onCheckIsTextEditor()
-        ? target.onCreateInputConnection(new android.view.inputmethod.EditorInfo()) : served;
-    if (ic != null) {
-      android.os.Handler h = ic.getHandler();  // an editor on another thread names it
-      if (h == null || h.getLooper().isCurrentThread()) ic.commitText(text, 1);
-      else h.post(() -> ic.commitText(text, 1));
-      return;
-    }
-    int flags = pasted ? KeyEvent.FLAG_KEEP_TOUCH_MODE : 0;
-    @SuppressWarnings("deprecation")
-    KeyEvent multi = new KeyEvent(now, text, KeyCharacterMap.VIRTUAL_KEYBOARD, flags);
-    sendKeyEvent(root, multi);
+    withPkg(packageOfView(root), () -> {
+      View focused = root.findFocus();
+      View target = focused != null ? focused : root;
+      android.view.inputmethod.InputConnection served = ShadowSimInputMethodManager.serves(target)
+          ? ShadowSimInputMethodManager.connectionTo(target)
+          : target.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+      // Not served yet though an editor: Compose restarts its input in the frame after the focus.
+      android.view.inputmethod.InputConnection ic = served == null && target.onCheckIsTextEditor()
+          ? target.onCreateInputConnection(new android.view.inputmethod.EditorInfo()) : served;
+      if (ic != null) {
+        android.os.Handler h = ic.getHandler();  // an editor on another thread names it
+        if (h == null || h.getLooper().isCurrentThread()) ic.commitText(text, 1);
+        else h.post(() -> ic.commitText(text, 1));
+        return;
+      }
+      int flags = pasted ? KeyEvent.FLAG_KEEP_TOUCH_MODE : 0;
+      @SuppressWarnings("deprecation")
+      KeyEvent multi = new KeyEvent(now, text, KeyCharacterMap.VIRTUAL_KEYBOARD, flags);
+      sendKeyEvent(root, multi);
+    });
   }
 
   // ---------------------------------------------------------------- rendering
@@ -3473,14 +4130,16 @@ public class Host {
     if (h == null || h.controls == null || root == null || !Looper.getMainLooper().isCurrentThread()) return;
     if (h.controls.hidden() || !root.isDirty() || !HwRenderer.drawn(root)) return;
     long start = System.nanoTime();
-    h.hw.captureCommits(root);
-    root.getViewTreeObserver().dispatchOnDraw();
-    dev.apksim.video.VideoSurfaces.unseenFrame = h.deferRaster();
-    try {
-      h.hw.record(root);
-    } finally {
-      dev.apksim.video.VideoSurfaces.unseenFrame = false;
-    }
+    withPkgStatic(packageOfView(root), () -> {
+      h.hw.captureCommits(root);
+      root.getViewTreeObserver().dispatchOnDraw();
+      dev.apksim.video.VideoSurfaces.unseenFrame = h.deferRaster();
+      try {
+        h.hw.record(root);
+      } finally {
+        dev.apksim.video.VideoSurfaces.unseenFrame = false;
+      }
+    });
     h.hw.recordNanos += System.nanoTime() - start;
   }
 
@@ -3659,9 +4318,19 @@ public class Host {
   private void flushRaster() {
     if (!rasterDirty && !hw.isSurfaceTrimmed()) return;
     List<View> roots = rootViews();
+    recordDesktopRoots(roots);
     // Deliver any commits already captured by a traversal whose recording draw() is about to consume.
     hw.draw(roots, this::position, hw.takeCommits(roots));
     rasterDirty = false;
+  }
+
+  private void recordDesktopRoots(List<View> roots) {
+    if (desktop == null) return;
+    for (View r : roots) {
+      if (HwRenderer.drawn(r) && !hw.recorded(r)) {
+        withPkg(packageOfView(r), () -> hw.record(r));
+      }
+    }
   }
 
   private void render(List<View> roots) {
@@ -3671,6 +4340,7 @@ public class Host {
       settledTreeRev = -1;
       lastRenderMs = SystemClock.uptimeMillis();
       dispatchOnDraw(roots);
+      recordDesktopRoots(roots);
       var commits = hw.takeCommits(roots);
       lastDrawn = roots.stream().filter(HwRenderer::drawn).toList();
       if (commits == null && deferRaster()) {
@@ -3698,8 +4368,10 @@ public class Host {
   private void dispatchOnDraw(List<View> roots) {
     for (View r : roots) {
       if (HwRenderer.drawn(r) && !hw.recorded(r) && (r.isDirty() || !lastDrawn.contains(r))) {
-        hw.captureCommits(r);
-        r.getViewTreeObserver().dispatchOnDraw();
+        withPkg(packageOfView(r), () -> {
+          hw.captureCommits(r);
+          r.getViewTreeObserver().dispatchOnDraw();
+        });
       }
     }
   }
@@ -4034,10 +4706,33 @@ public class Host {
 
   private String runCommand(String[] a) throws Exception {
     FlightRecorder.commandRan(a);
+    // Home icon or Recents. Decide and start on the activity thread in one turn: two taps must not both
+    // queue a launcher, and returning to a task opened by another app must leave its top activity alone.
+    if (a.length == 2 && a[0].equals("system") && a[1].equals("activate")) {
+      if (controls.away()) controls.show();
+      if (focusedStack().isEmpty()) updateActivityStack();  // a preceding system deliver may have just posted its start
+      if (focusedStack().isEmpty()) {
+        String name = System.getProperty(AppInfo.noActivity() ? "apksim.deferredActivity" : "apksim.startActivity");
+        if (name == null) {
+          if (SystemLink.linked()) SystemLink.send("empty");
+          return Answers.failed("error: no launcher activity");
+        }
+        Intent intent = new Intent(Intent.ACTION_MAIN)
+            .addCategory(name.equals(System.getProperty("apksim.launcher")) ? Intent.CATEGORY_LAUNCHER : Intent.CATEGORY_HOME)
+            .setComponent(new ComponentName(app.getPackageName(), name));
+        if (AppInfo.noActivity()) AppClasses.startingLauncher();
+        start(name, intent);
+        if (desktop != null) {
+          desktop.raise(stack);
+          desktop.publish();
+        }
+      }
+      return "ok";
+    }
     switch (a[0]) {
       case "kill-restore" -> { return killRestore(a); }
       case "events", "what-happened" -> {
-        String result = AgentEvents.command(a, stack.isEmpty() ? null : stack.peek().get());
+        String result = AgentEvents.command(a, focusedActivity());
         events = AgentEvents.current();
         return result;
       }
@@ -4242,21 +4937,70 @@ public class Host {
       case "ui" -> {
         // ui [rev | tree | find SELECTOR | node ID | at X Y | names | recompositions | attributes]: the UI hierarchy for an
         // inspector (Inspect; find: Selector). From the control channel, `rev`, `tree` and `at` are answered without waiting for this loop.
-        ClassLoader loader = stack.isEmpty() ? app.getClassLoader() : stack.peek().get().getClass().getClassLoader();
-        return Inspect.command(a, rootViews(), w, h, stack.isEmpty() ? null : stack.peek().get().getClass().getName(), loader);
+        Activity top = focusedActivity();
+        ClassLoader loader = top == null ? app.getClassLoader() : top.getClass().getClassLoader();
+        return Inspect.command(a, rootViews(), w, h, top == null ? null : top.getClass().getName(), loader);
       }
       case "activity" -> {
-        return stack.isEmpty() ? "none" : stack.peek().get().getClass().getName();
+        Activity top = focusedActivity();
+        return top == null ? "none" : top.getClass().getName();
       }
       case "stack" -> {
         // stack: the activity stack from the top, "Class=resumed|paused|stopped|finishing; ..." (adb's dumpsys activity).
-        return Dumpsys.stackLine(stack);
+        if (desktop != null && a.length > 1) {
+          if (a[1].matches("\\d+")) {
+            DesktopTasks.TaskSlot slot = desktop.slotByTaskId(Integer.parseInt(a[1]));
+            return slot == null ? Answers.failed("error: unknown task " + a[1]) : Dumpsys.stackLine(slot.stack);
+          }
+          DesktopTasks.TaskSlot slot = desktop.staticByPkg.get(a[1]);
+          return slot == null ? Answers.failed("error: unknown desktop package") : Dumpsys.stackLine(slot.stack);
+        }
+        return Dumpsys.stackLine(focusedStack());
+      }
+      case "tasks" -> {
+        String filterPkg = a.length > 1 ? a[1] : null;
+        if (desktop == null) {
+          if (stack.isEmpty()) return "none";
+          Activity root = stack.peekLast().get();
+          Activity top = stack.peek().get();
+          if (filterPkg != null && !filterPkg.equals(root.getPackageName())) return "none";
+          return "id=" + AppTasks.id() + " slot=0 pkg=" + root.getPackageName()
+              + " dynamic=0 focused=1 excluded=0 count=" + stack.size()
+              + " affinity=" + root.getPackageName() + " bounds=0,0," + w + "," + h
+              + " base=" + root.getClass().getName() + " top=" + top.getClass().getName()
+              + " label=" + DesktopTasks.encodeLabel(root.getPackageName());
+        }
+        return desktop.describeTasks(filterPkg);
+      }
+      case "task" -> {
+        if (desktop == null) return Answers.failed("error: no desktop");
+        if (a.length != 3 || !a[2].matches("\\d+")) return Answers.failed("usage: task focus|close TASK_ID");
+        int id = Integer.parseInt(a[2]);
+        return switch (a[1]) {
+          case "focus" -> {
+            DesktopTasks.TaskSlot slot = desktop.slotByTaskId(id);
+            if (slot == null) yield Answers.failed("error: unknown task " + id);
+            desktop.raise(slot);
+            desktop.publish();
+            yield "ok";
+          }
+          case "close" -> {
+            DesktopTasks.TaskSlot slot = desktop.slotByTaskId(id);
+            if (slot == null || !AppTasks.finishTask(id)) yield Answers.failed("error: unknown task " + id);
+            finishActivities(slot.stack);
+            if (slot.dynamic && slot.stack.isEmpty()) desktop.removeSlot(slot.slotId);
+            if (desktop.changed) desktop.publish();
+            yield "ok";
+          }
+          default -> Answers.failed("usage: task focus|close TASK_ID");
+        };
       }
       case "ui-tree" -> {
         // Combined activity + `nodes tree` in one control round-trip (scripts/crawl.py).
         // `ui-tree fast` skips TextTruncation reflection (only needed by font-scale/locale sweeps).
-        if (stack.isEmpty()) return "none";
-        String act = stack.peek().get().getClass().getName();
+        Activity top = focusedActivity();
+        if (top == null) return "none";
+        String act = top.getClass().getName();
         boolean checkTruncation = !(a.length > 1 && a[1].equals("fast"));
         if (!checkTruncation && settledTreeRev == Inspect.rev() && settledTreeBody != null
             && System.nanoTime() - settledTreeNanos < SETTLED_TREE_NANOS

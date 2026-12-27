@@ -54,7 +54,7 @@ PEER="${3:-$ROOT/testapks/composeapp/peer/build/outputs/apk/debug/peer-debug.apk
 APP=app-debug
 LOG="$OUT/shell.log"
 # --weather off: the check needs no network (its weather line is set below).
-"$ROOT/apksim" os --control auto --weather off "$APK" "$APK" ${PEER:+"$PEER"} > "$LOG" 2>&1 &
+"$ROOT/apksim" os --window background --control auto --weather off "$APK" "$APK" ${PEER:+"$PEER"} > "$LOG" 2>&1 &
 SHELL_PID=$!
 PORT="" P1="" P2=""
 fail() {
@@ -70,7 +70,7 @@ cleanup() {
   for _ in $(seq 1 20); do kill -0 "$SHELL_PID" 2>/dev/null || break; sleep 0.25; done
   kill "$SHELL_PID" 2>/dev/null || true
   # An app the shell did not end (a failed run) is quit through its own port.
-  for p in $P1 $P2; do python3 "$ROOT/scripts/drive.py" "$p" quit >/dev/null 2>&1 || true; done
+  for p in $P1 $P2; do APKSIM_DRIVE_TRIES=1 python3 "$ROOT/scripts/drive.py" "$p" quit >/dev/null 2>&1 || true; done
 }
 trap cleanup EXIT
 ok() { echo "multiapp-check: ok $1"; }
@@ -157,6 +157,11 @@ sleep 0.5
 sh "shot $OUT/recents.png" >/dev/null
 ok "gestures: home and recents"
 
+# Check that an old card can switch back to live frames by gesture too.
+parked() { [[ "$(sh "presentation $1")" == 'feed=0 recent=1 '*"frame=1" ]]; }
+wait_for "the shader card retained after releasing the feed" 10 parked "$APP"
+shader_count="$(sh "shown $APP")"
+
 # 4b. Along the gesture bar: the app before this one in recents slides in, and a swipe back the other way returns
 # (recents keeps its order for a moment after a quick switch). Each is a `resume` of a running app, not a launch.
 sh "open $APP-2" >/dev/null
@@ -165,6 +170,7 @@ sh "swipe 250 1770 650 1770 200" >/dev/null
 sleep 0.6
 [[ "$(sh state)" == "mode=app front=$APP "* ]] || fail "a swipe right along the gesture bar did not bring the previous app: $(sh state)"
 [[ "$(app "$APP-2")" == background:* ]] || fail "the app a quick switch left is not in the background: $(sh state)"
+(( $(sh "shown $APP") > shader_count )) || fail "quick switch left the shader frozen"
 sh "swipe 650 1770 250 1770 200" >/dev/null
 sleep 0.6
 [[ "$(sh state)" == "mode=app front=$APP-2 "* ]] || fail "a swipe back along the gesture bar did not return: $(sh state)"
@@ -325,11 +331,23 @@ if [[ -n "$PEER" ]]; then
   PP="$(app peer-debug | cut -d: -f2)"
   asked() { python3 "$ROOT/scripts/drive.py" "$PP" nodes | grep -q "question: six times seven?"; }
   wait_for "the question on the peer's screen" 20 asked
+  peer_cmd() { python3 "$ROOT/scripts/drive.py" "$PP" "$1" | sed 's/^.* -> //'; }
+  [[ "$(peer_cmd stack)" == dev.apksim.peer.AnswerActivity=resumed ]] || fail "unexpected task under the question: $(peer_cmd stack)"
+  wait_for "the first question drawn in the shell" 10 shown peer-debug
   sh "shot $OUT/crossapp-asked.png" >/dev/null
   python3 "$ROOT/scripts/drive.py" "$PP" 'tap-text Answer' >/dev/null
   wait_for "the test app back in front" 20 front "$APP"
   answered() { python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "answer: ok, 42 from dev.apksim.peer"; }
   wait_for "the peer's answer in the test app" 20 answered
+  # An unregistered name reaches Mach lookup only once the instance has released its single watch.
+  # Checking this too catches a shell that merely dropped its reference to a still-running reader.
+  display_released() {
+    [[ "$(sh 'presentation peer-debug')" == 'feed=0 recent=0 '* && "$(sh 'snapshot peer-debug')" == none &&
+       "$(peer_cmd activity)" == none &&
+       "$(peer_cmd "surfacewatch dev.apksim.unregistered.$$")" == *"no Mach service"* ]]
+  }
+  wait_for "the empty task's feed, watcher and Recents card gone" 10 display_released
+  [[ "$(sh 'presentation peer-debug')" == *'frame=0' ]] || fail "empty task retained its last frame"
   sh "shot $OUT/crossapp-answered.png" >/dev/null
   ok "across apps: the peer answered the test app's request (port $PP)"
 
@@ -420,15 +438,91 @@ if [[ -n "$PEER" ]]; then
   answered_once "answer: cancelled" || fail "another switch delivered the cancellation again: $(python3 "$ROOT/scripts/drive.py" "$P1" nodes)"
   ok "after a pending switch, cancellation arrives once and stays once"
 
+  # Close a foreground child with a pending request. Only its caller should come back.
+  ask_uniquely
+  sh "close peer-debug" >/dev/null
+  wait_for "the peer closed" 20 stopped peer-debug
+  wait_for "the caller resumed after the peer exited" 10 front "$APP"
+  wait_for "one cancellation after the peer exited" 10 answered_once "answer: cancelled"
+  ok "closing the foreground peer restored its caller and cancelled the pending request once"
+
   # 6c. A service across apps (phase 4): with the peer closed, the test app binds its service; the shell starts the
   # peer in the background (the test app stays in front, and the peer stays out of recents), the two call each other
   # through AIDL directly, and closing the peer tells the test app its binding died.
-  sh "close peer-debug" >/dev/null
-  wait_for "the peer closed" 20 stopped peer-debug
   python3 "$ROOT/scripts/drive.py" "$P1" 'open apksim://crossapp' settle 'tap-text Bind the service' >/dev/null
   connected() { python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "service: connected to .PeerService"; }
   wait_for "the peer's service bound (its app started in the background)" 120 connected
   [[ "$(sh state)" == *"front=$APP "* ]] || fail "binding a service brought its app to the front: $(sh state)"
+  PP="$(app peer-debug | cut -d: -f2)"
+  peer_pid() { peer_cmd stats | grep -Eo 'pid=[0-9]+'; }
+  pid="$(peer_pid)"
+  [[ -n "$pid" && "$(peer_cmd activity)" == none && "$(sh 'shown peer-debug')" == 0 ]] || fail "binding started a task"
+  peer_cmd stats | grep -Eq 'frames=0([^0-9]|$)' || fail "the bound peer drew a frame"
+  [[ "$(sh 'presentation peer-debug')" == 'feed=0 recent=0 visible=1 active=0 frame=0' ]] || fail "unexpected background presentation"
+  # Finish the only activity while keeping the binding. A new watch starts its sequence at 1,
+  # but the shell's shown count belongs to the process, so it must advance past the previous frame.
+  python3 "$ROOT/scripts/drive.py" "$P1" 'tap-text Ask the peer' >/dev/null
+  wait_for "a screen over the bound service" 10 shown peer-debug
+  wait_for "the question while bound" 10 asked
+  python3 "$ROOT/scripts/drive.py" "$PP" 'tap-text Answer' >/dev/null
+  wait_for "the answer while bound" 10 answered
+  wait_for "display released with the service still bound" 10 display_released
+  connected || fail "finishing the peer's task lost the binding"
+  before="$(sh 'shown peer-debug')"
+  sh 'open peer-debug' >/dev/null
+  sh 'open peer-debug' >/dev/null
+  fresh_frame() { (($(sh 'shown peer-debug') > before)); }
+  wait_for "a new frame from the reattached feed" 15 fresh_frame
+  full="$(sh 'snapshot peer-debug')"
+  [[ "$full" == 'width=822 height=1782 surfaceBytes='*' compressedBytes=0' ]] || fail "unexpected live frame: $full"
+  [[ "$(sh 'presentation peer-debug')" == 'feed=1 recent=1 visible=1 active=0 frame=1' ]] || fail "the peer was not presented"
+  sh home >/dev/null
+  sh recents >/dev/null
+  [[ "$(sh 'presentation peer-debug')" == 'feed=1 recent=1 '* ]] || fail "Home immediately detached the feed"
+  # Go back through the card while its feed is still up, then leave the app long enough to shed the ring.
+  before="$(sh 'shown peer-debug')"
+  sh 'tap 411 800' >/dev/null
+  wait_for "a fresh frame after a quick return" 10 fresh_frame
+  [[ "$(sh 'snapshot peer-debug')" == "$full" ]] || fail "quick return didn't keep the live frame size"
+  # Advance past the first pins. The next watch starts counting at 1 again.
+  for _ in 1 2 3; do
+    before="$(sh 'shown peer-debug')"
+    peer_cmd redraw >/dev/null
+    wait_for "the peer redraw" 10 fresh_frame
+  done
+  sh recents >/dev/null
+  retained_card() {
+    [[ "$(sh 'presentation peer-debug')" == 'feed=0 recent=1 visible=1 active=0 frame=1' &&
+       "$(peer_cmd "surfacewatch dev.apksim.unregistered.$$")" == *"no Mach service"* ]]
+  }
+  wait_for "one retained frame in Recents without a watcher" 10 retained_card
+  # The worker finishes after the watcher stops. Include the lossless Screenshot copy in the budget.
+  reduced_card() {
+    local snap
+    snap="$(sh 'snapshot peer-debug')"
+    [[ "$snap" != "$full" && "$snap" != none ]] || return 1
+    python3 - "$full" "$snap" <<'PY'
+import sys
+def parse(line):
+    return {k: int(v) for k, v in (item.split("=") for item in line.split())}
+full, card = map(parse, sys.argv[1:])
+size = card["surfaceBytes"] + card["compressedBytes"]
+sys.exit(0 if all(round(full[k] * .5) <= card[k] <= round(full[k] * .7) for k in ("width", "height"))
+         and card["compressedBytes"] > 0 and size <= .85 * full["surfaceBytes"] else 1)
+PY
+  }
+  wait_for "the idle peer's smaller Recents preview" 10 reduced_card
+  sh "shot $OUT/peer-recents.png" >/dev/null
+  before="$(sh 'shown peer-debug')"
+  sh 'tap 411 800' >/dev/null
+  wait_for "the live screen replacing the retained frame" 10 fresh_frame
+  [[ "$(sh 'snapshot peer-debug')" == "$full" ]] || fail "return didn't restore the full frame"
+  wait_for "the peer in front from its card" 10 front peer-debug
+  resumed_once() { [[ "$(peer_cmd stack)" == dev.apksim.peer.MainActivity=resumed ]]; }
+  wait_for "one resumed launcher after repeated taps and Recents" 10 resumed_once
+  [[ "$(peer_pid)" == "$pid" ]] || fail "opening the service's app replaced its process"
+  show_caller
+  ok "empty peer released its display, Recents reduced the frame, both returns restored full size and kept the PID"
   python3 "$ROOT/scripts/drive.py" "$P1" 'tap-text Call the service' >/dev/null
   latency() { python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "latency: 10000 calls"; }
   wait_for "10,000 calls to the peer's service" 60 latency
@@ -442,6 +536,26 @@ if [[ -n "$PEER" ]]; then
   wait_for "the test app told the peer's app ended" 20 died
   sh "shot $OUT/crossapp-service-died.png" >/dev/null
   ok "a service across apps: bound with its app in the background, AIDL calls and a callback, death ($each)"
+
+  # 6d. Cold provider and explicit broadcast. Exercise both paths from a stopped process.
+  wait_for "the service process closed" 20 stopped peer-debug
+  background_only() {
+    PP="$(app peer-debug | cut -d: -f2)"
+    front "$APP" && [[ "$(sh 'presentation peer-debug')" == 'feed=0 recent=0 '* ]] &&
+      [[ "$(peer_cmd activity)" == none ]] && peer_cmd stats | grep -Eq 'frames=0([^0-9]|$)'
+  }
+  python3 "$ROOT/scripts/drive.py" "$P1" 'open apksim://crossapp' settle 'drag 411 1500 411 300' settle \
+    'drag 411 1500 411 300' settle 'tap-text Use its provider' >/dev/null
+  file_read() { python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "provider file: a file from the peer"; }
+  wait_for "the file from the cold provider" 20 file_read
+  background_only || fail "provider lookup presented the peer"
+  sh "close peer-debug" >/dev/null
+  wait_for "the provider process closed" 20 stopped peer-debug
+  python3 "$ROOT/scripts/drive.py" "$P1" 'drag 411 1500 411 300' settle 'tap-text Ping the peer' >/dev/null
+  pong() { python3 "$ROOT/scripts/drive.py" "$P1" nodes | grep -q "pong 2 from dev.apksim.peer"; }
+  wait_for "the explicit broadcast answered" 20 pong
+  background_only || fail "broadcast presented the peer"
+  ok "cold provider and broadcast each answered without a screen"
 fi
 
 # 7. Quitting the shell ends every app's instance.
@@ -449,7 +563,7 @@ sh quit >/dev/null || true
 PORT=""
 sleep 3
 for p in "$P1" "$P2"; do
-  python3 "$ROOT/scripts/drive.py" "$p" ping >/dev/null 2>&1 && fail "the app on port $p outlived the shell"
+  APKSIM_DRIVE_TRIES=1 python3 "$ROOT/scripts/drive.py" "$p" ping >/dev/null 2>&1 && fail "the app on port $p outlived the shell"
 done
 ok "the shell's quit ended both apps"
 
@@ -458,7 +572,7 @@ ok "the shell's quit ended both apps"
 # inherit that, or the SIGTERM does nothing and the instance stays, holding its port and data slot.)
 for _ in $(seq 1 20); do kill -0 "$SHELL_PID" 2>/dev/null || break; sleep 0.25; done
 LOG="$OUT/shell-2.log"
-"$ROOT/apksim" os --control auto "$APK" > "$LOG" 2>&1 &
+"$ROOT/apksim" os --window background --control auto --weather off "$APK" > "$LOG" 2>&1 &
 SHELL_PID=$!
 for _ in $(seq 1 80); do
   PORT="$(sed -n 's/.*\[apksim\] shell control port \([0-9]*\).*/\1/p' "$LOG" | head -1)"

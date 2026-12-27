@@ -586,6 +586,7 @@ final class RemoteBinders {
       int size = dataSize.getInt(buf);
       ByteArrayOutputStream bytes = new ByteArrayOutputStream();
       DataOutputStream o = new DataOutputStream(bytes);
+      String refused = null;
       int pos = 0;
       while (pos < size) {
         Object it = Array.get(items, pos);
@@ -613,11 +614,12 @@ final class RemoteBinders {
         RemoteFds.Ref file = RemoteFds.marked(it);
         if (file == null) {
           write(o, v);
-        } else if (file == RemoteFds.NONE) {
-          write(o, -1);  // no file's number there
+        } else if (file.path() == null) {
+          // A made-up transit id leaves an uncloseable ParcelFileDescriptor in the receiver.
+          // Finish walking the Parcel so later descriptors' local duplicates are released too.
+          refused = file == RemoteFds.NONE ? "a bare descriptor" : "a deleted or closed file";
           RemoteFds.sent(v);
         } else {  // a ParcelFileDescriptor: the other app opens the same file
-          if (file.path() == null) throw new IllegalArgumentException("a ParcelFileDescriptor of a deleted or closed file cannot go to another app");
           o.writeByte(T_FILE);
           o.writeUTF(file.path());
           o.writeUTF(file.mode());
@@ -626,6 +628,7 @@ final class RemoteBinders {
         }
         pos += Math.max(n, 1);
       }
+      if (refused != null) throw new IllegalArgumentException("a ParcelFileDescriptor of " + refused + " cannot go to another app");
       o.flush();
       return bytes.toByteArray();
     } catch (IOException | ReflectiveOperationException e) {

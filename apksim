@@ -225,7 +225,9 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle S] [--apps DIR|FILE]...
        apksim beam [--port N] [--max N]    run browser sessions' apps on this Mac; beam saved|run ID: kept ones (docs/beam.md)
        apksim --instrument TEST.apk [-e KEY VALUE]... APP.apk
-       apksim os [--control PORT|auto] APP.apk [APP.apk...]   several apps in one window: home, recents, switching
+       apksim os --shared-jvm TRUSTED_DIR   experimental Mac desktop from scripts/shared_jvm.py (one sandbox)
+       apksim os --headless APP.apk PEER.apk [THIRD.apk]   start peers on demand, one control port per app
+       apksim os [--window front|background] [--control PORT|auto] APP.apk [APP.apk...]   several apps in one window: home, recents, switching
        apksim skin add|list|show|preview|remove|export   device skins (docs/skins.md)
        apksim map CRAWL_DIR [--site DIR|--file FILE.html]   a crawl's screens as a map in the browser (docs/app-map.md)
        apksim replay [--apk APK] [--live-network] [OPTIONS] BUNDLE.apkrec   a flight recording replayed (docs/replay.md)
@@ -392,12 +394,18 @@ EOF
     exit 0 ;;
   # APKs in a browser tab (docs/serve.md): an HTTP server that starts an instance per tab. Runs on a plain JVM below.
   serve) refuse_engine "$@"; SERVE=1; shift ;;
-  # Several apps in one window, as a device shows them (docs/multi-app.md): home screen, recents, switching; each app in
-  # an instance of its own, from the standby pool. Mac only (shared IOSurfaces).
+  # Several apps sharing SystemLink (docs/multi-app.md). Only the windowed shell needs the Mac's shared IOSurfaces.
   os) refuse_engine "$@"; shift
+    if [[ "${1:-}" == --headless ]]; then
+      shift
+      exec python3 -I "$ROOT/scripts/headless-os.py" "$ROOT/apksim" "$@"
+    fi
     [[ "$(uname)" == Darwin ]] || { echo "apksim os: Mac only (the shell composites the apps' shared IOSurfaces)" >&2; exit 2; }
     [[ -x "$ROOT/work/runtime/apksim-shell" ]] || { echo "apksim os: work/runtime/apksim-shell is missing (scripts/build-native.sh)" >&2; exit 2; }
-    [[ $# -gt 0 ]] || { echo "usage: apksim os [--control PORT|auto] [--theme light|dark] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] APP.apk [APP.apk...]" >&2; exit 2; }
+    [[ $# -gt 0 ]] || { echo "usage: apksim os [--window front|background] [--control PORT|auto] [--theme light|dark] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] (APP.apk [APP.apk...] | --shared-jvm TRUSTED_DIR)" >&2; exit 2; }
+    # The shell exits this launcher before the JVM's malloc setting below. Return its wallpaper
+    # and snapshot scratch buffers too, even when no app has been opened yet.
+    export MallocSpaceEfficient="${MallocSpaceEfficient:-1}"
     exec "$ROOT/work/runtime/apksim-shell" --root "$ROOT" --cache "$STATE/cache/shell" "$@" ;;
   # Its device has a state folder of its own, deleted at the end: the script links this install's startup cache into it.
   maestro) refuse_engine "$@"; shift; read_aot_root
@@ -531,6 +539,22 @@ if [[ "${1:-}" == --spawn-standby ]]; then
   # A pool of N standbys (APKSIM_STANDBYS, passed on by the instance or standby that runs this): the first empty slot
   # gets one. A standby that is ready starts the next one itself (Standby.await), so a pool fills one standby at a time.
   POOL="${3:-1}"; [[ "$POOL" =~ ^[1-8]$ ]] || POOL=1
+  # The Mac shell owns its refill decisions. Count even a sparse pool (a launch normally takes slot
+  # zero first), and leave all existing standbys alone. 75 asks the shell to check demand again later.
+  if [[ "${4:-}" == --reserve ]]; then
+    HAVE=0 BOOTING=""
+    while read -r S; do
+      [[ -f "$S.pid" ]] || continue
+      OWNER=""
+      { read -r OWNER < "$S.pid"; } 2>/dev/null || true
+      if [[ "$OWNER" =~ ^[1-9][0-9]*$ ]] && kill -0 "$OWNER" 2>/dev/null; then
+        HAVE=$((HAVE + 1))
+        [[ -S "$S" ]] || BOOTING=1
+      fi
+    done < <("$CLIENT" sock "$KEY" "$FLAGS" 8)
+    ((HAVE < POOL)) || exit 0
+    [[ -z "$BOOTING" ]] || exit 75
+  fi
   SOCK="" STALE="" DEAD="" NOW=""
   while read -r S; do
     # Alive (booting, or ready on its socket), or there and out of reach: a beamed instance (this runs in its sandbox)
@@ -562,7 +586,8 @@ if [[ "${1:-}" == --spawn-standby ]]; then
     NOW=""; { read -r NOW < "$SOCK.pid"; } 2>/dev/null || true
     if [[ "$NOW" == "$DEAD" ]]; then rm -f "$SOCK" "$SOCK.pid"; fi
   fi
-  export APKSIM_STANDBYS="$POOL"
+  # A reserve request starts at most one JVM. It must not chain another behind the shell's back.
+  if [[ "${4:-}" == --reserve ]]; then export APKSIM_STANDBYS=1; else export APKSIM_STANDBYS="$POOL"; fi
   ARGS=(--standby "$SOCK")
   [[ "$FLAGS" == *n* ]] && ARGS+=(--no-network)
   [[ "$FLAGS" == *s* ]] && ARGS+=(--no-sandbox)
@@ -578,6 +603,10 @@ if [[ "${1:-}" == --spawn-standby ]]; then
   if [[ "$FLAGS" == *m* ]]; then export APKSIM_CRAWL_MEM=1; else unset APKSIM_CRAWL_MEM; fi
   # A standby always maps device paths: one launch's APKSIM_DEVICE_PATHS=0 (cold, below) must not reach later launches.
   unset APKSIM_DEVICE_PATHS
+  if [[ "${4:-}" == --reserve ]] && ((HAVE + 1 < POOL)); then
+    "$CLIENT" detach "$SOCK.log" "$ROOT/apksim" "${ARGS[@]}"
+    exit 75
+  fi
   exec "$CLIENT" detach "$SOCK.log" "$ROOT/apksim" "${ARGS[@]}"
 fi
 if [[ "${1:-}" == --stop-standbys ]]; then
@@ -1812,6 +1841,12 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
           CP="$CP:$CDS_JAR"
           AOT=("-XX:AOTCache=$CDS_AOT" -XX:ArchiveRelocationMode=0)
           EXTRA+=("-Dapksim.apkAot=true")
+          # Several resident apps each keep C1 code for methods used mainly during startup. With the
+          # APK's classes already archived, wait longer to compile those methods. Leave loop thresholds
+          # alone. Without the APK archive this cost too much on the way to the first frame.
+          if [[ "$OS" == Darwin && -n "${PEER_N:-}" && -z "${TEST_RUN:-}" ]]; then
+            JIT+=(-XX:Tier3InvocationThreshold=512)
+          fi
           APK_AOT_OK=hit
         fi
       fi

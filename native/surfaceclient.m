@@ -253,6 +253,10 @@ int apksim_surface_pid(ApksimSurfaceClient *c) {
   return c->pid;
 }
 
+void apksim_surface_interrupt(ApksimSurfaceClient *c) {
+  shutdown(c->fd, SHUT_RDWR);
+}
+
 void apksim_surface_close(ApksimSurfaceClient *c) {
   if (!c) return;
   if (c->fd >= 0) close(c->fd);

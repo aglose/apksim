@@ -39,8 +39,8 @@ import org.robolectric.shadows.ShadowParcelFileDescriptor;
  * read the others' files (the launcher's sandbox limits writes to the state folder, which holds every app's data), and
  * because a pipe made beside other apps is a file too (LocalSockets' createPipe). What differs from a device: the two apps' offsets move apart after the
  * hand-over, and a file deleted while open (a temporary file unlinked at once) cannot be reopened, so it is refused.
- * A ParcelFileDescriptor made from a bare FileDescriptor (fromFd, adoptFd, dup(FileDescriptor)) is not carried either: the
- * other app gets one that cannot be read. A bare Parcel.writeFileDescriptor is not carried.
+ * A ParcelFileDescriptor made from a bare FileDescriptor (fromFd, adoptFd, dup(FileDescriptor)) is refused at
+ * encoding too. A bare Parcel.writeFileDescriptor is not carried.
  */
 final class RemoteFds {
   /** Where a marked item's file is. */
@@ -50,8 +50,8 @@ final class RemoteFds {
   private static final Ref UNREADABLE = new Ref(null, null, 0);
 
   /**
-   * One made from a bare descriptor: the other app is given no file, and the duplicate put in transit for a reader here
-   * ({@link #send}) is closed once the item was sent.
+   * One made from a bare descriptor. Close the duplicate put in transit for a reader here
+   * ({@link #send}) even when refusing to send it.
    */
   static final Ref NONE = new Ref(null, null, 0);
 
@@ -260,7 +260,7 @@ final class RemoteFds {
   }
 
   /**
-   * After a marked item went to another app, which has opened its own: the Parcel's duplicate waits in transit for a
+   * After encoding a marked item (including a refusal), the Parcel's duplicate waits in transit for a
    * reader here that will never come, so it is closed.
    */
   static void sent(Object value) {

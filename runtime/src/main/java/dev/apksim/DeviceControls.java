@@ -38,6 +38,7 @@ import org.robolectric.android.controller.ActivityController;
 final class DeviceControls {
   private final Application app;
   private final ArrayDeque<ActivityController<? extends Activity>> stack;
+  DesktopTasks desktop;
   private int w;
   private int h;
   private int rotation;  // quarter turns clockwise from the device's natural orientation
@@ -530,12 +531,14 @@ final class DeviceControls {
   /** Called every loop turn: keeps the app's clipboard and the Mac's in step, and the system bars' colours. */
   /** True while a permission, biometric, file-picker or web sign-in prompt needs timely polling. */
   boolean busy() {
-    return signingIn || (hiddenBy == null && !stack.isEmpty() && permissions.isPending()) || Biometrics.isPending() || results.isPending();
+    boolean hasActivity = desktop != null ? desktop.hasLiveActivity() : !stack.isEmpty();
+    return signingIn || (hiddenBy == null && hasActivity && permissions.isPending()) || Biometrics.isPending() || results.isPending();
   }
 
   void tick() {
     applyWindowResize();
-    if (hiddenBy == null && !stack.isEmpty()) permissions.tick();
+    boolean hasActivity = desktop != null ? desktop.hasLiveActivity() : !stack.isEmpty();
+    if (hiddenBy == null && hasActivity) permissions.tick();
     Biometrics.tick();
     results.tick();
     if (signingIn) {
@@ -567,7 +570,7 @@ final class DeviceControls {
     if (location != null) location.tick();
     if ((notifications != null || LazySystemServices.isLoaded("notification")) && !AppProcesses.other()) notifications().tick();
     followShowTaps();
-    if (BackgroundWork.used(app) || LazySystemServices.isLoaded("jobscheduler")) background().tick();
+    if (DesktopIpc.active || BackgroundWork.used(app) || LazySystemServices.isLoaded("jobscheduler")) background().tick();
     if (SimWindow.isHeadless()) return;
     if (clipboard == null) {
       clipboard = (ClipboardManager) app.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
@@ -623,9 +626,13 @@ final class DeviceControls {
     }
   }
 
+  private ArrayDeque<ActivityController<? extends Activity>> focusedStack() {
+    return desktop == null ? stack : desktop.focused();
+  }
+
   /** Whether the top activity asks for dark status bar icons and a dark navigation handle (light bars). */
   private boolean[] darkBars() {
-    ActivityController<? extends Activity> top = stack.peek();
+    ActivityController<? extends Activity> top = focusedStack().peek();
     if (hiddenBy != null || top == null) return new boolean[2];
     android.view.WindowInsetsController c = top.get().getWindow().getDecorView().getWindowInsetsController();
     int appearance = c == null ? 0 : c.getSystemBarsAppearance();
@@ -870,7 +877,7 @@ final class DeviceControls {
         return a.length == 3 || a.length == 2 ? TabFiles.push(a[1], a.length == 3 ? a[2] : "") : Answers.failed("error: usage: devpush DEVICE_PATH BASE64");
       }
       case "system" -> {
-        // system peer APK | deliver TOKEN INTENT | result ID CODE DATA: the system process running several apps
+        // system peer APK | activate | deliver TOKEN INTENT | result ID CODE DATA: the system process running several apps
         // (SystemLink, docs/multi-app.md).
         return system(a);
       }
@@ -1231,13 +1238,15 @@ final class DeviceControls {
    * non-root one, one not started from the launcher intent, or while the app is already hidden.
    */
   boolean backToHome(Activity a) {
+    var stack = focusedStack();
+    if (desktop != null && desktop.isDynamic(stack)) return false;
     ActivityController<? extends Activity> top = stack.peek();
     if (hiddenBy != null || top == null || top.get() != a || stack.size() != 1) return false;
     Intent in = a.getIntent();
     if (in == null || !Intent.ACTION_MAIN.equals(in.getAction()) || !in.hasCategory(Intent.CATEGORY_LAUNCHER)) return false;
     new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
       // Re-checked: the activity may have started another or finished since (super.onBackPressed(); startActivity(...)).
-      if (stack.size() == 1 && stack.peek().get() == a && !a.isFinishing()) hide("home", false);
+      if (stack == focusedStack() && stack.size() == 1 && stack.peek().get() == a && !a.isFinishing()) hide("home", false);
     });  // out of the key's dispatch
     return true;
   }
@@ -1262,13 +1271,14 @@ final class DeviceControls {
       return "ok";
     }
     if (hiddenBy != null && (wearHome == null || wear)) return "already " + hiddenBy;
-    ActivityController<? extends Activity> top = stack.peek();
+    ActivityController<? extends Activity> top = focusedStack().peek();
     if (top == null && !launcher()) return Answers.failed("no activity");
     if (wearHome != null) wearHome.close();  // the lock screen, over the watch's own
     wearHome = null;
     Crashes.app(() -> {
       if (why.equals("home") && leaving && top != null) top.userLeaving();
-      Host.arrange(new java.util.ArrayList<>(stack), true);  // every visible one stopped and hidden
+      if (desktop != null) desktop.arrange(true);
+      else Host.arrange(new java.util.ArrayList<>(stack), true);  // every visible one stopped and hidden
       if (why.equals("home")) app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     });
     hiddenBy = why;
@@ -1282,6 +1292,9 @@ final class DeviceControls {
       return "ok";
     }
     FrameStream.hidden(true);
+    // The Mac shell draws its own Home. Its headless instances have no use for a second screen
+    // (a bitmap and a direct buffer per switch). A stream joining later asks streamHidden() for it.
+    if (SimWindow.isHeadless() && !MjpegRecorder.recording() && !FrameStream.active()) return "ok";
     ByteBuffer screen = placeholder(why);
     // A stream shows where the app went (a touch there brings it back, as in the window).
     if (FrameStream.active()) FrameStream.placeholder(screen, w, h);
@@ -1323,9 +1336,10 @@ final class DeviceControls {
     keyboard.covered(false);
     FrameStream.hidden(false);
     AgentEvents.note("screen", "resume");
-    ActivityController<? extends Activity> top = stack.peek();
+    ActivityController<? extends Activity> top = focusedStack().peek();
     if (top != null) {
-      Host.arrange(new java.util.ArrayList<>(stack), false);
+      if (desktop != null) desktop.arrange(false);
+      else Host.arrange(new java.util.ArrayList<>(stack), false);
       top.get().getWindow().getDecorView().invalidate();
     }
     return "ok";
@@ -1444,6 +1458,7 @@ final class DeviceControls {
         }
         if (refused != null) {
           if (token != 0) SystemLink.result(token, Activity.RESULT_CANCELED, null);
+          if (stack.isEmpty() && SystemLink.linked()) SystemLink.send("empty");
           return Answers.failed("error: " + refused);
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1490,7 +1505,7 @@ final class DeviceControls {
         return results.fromElsewhere(Integer.parseInt(a[2]), code, data);
       }
       default -> {
-        return Answers.failed("usage: system peer APK | deliver TOKEN INTENT | result ID CODE DATA | bind TOKEN INTENT | unbind TOKEN | bound ID ENDPOINT HANDLE | unbound ID | broadcast INTENT");
+        return Answers.failed("usage: system peer APK | activate | deliver TOKEN INTENT | result ID CODE DATA | bind TOKEN INTENT | unbind TOKEN | bound ID ENDPOINT HANDLE | unbound ID | broadcast INTENT");
       }
     }
   }

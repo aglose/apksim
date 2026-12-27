@@ -534,6 +534,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.camera.FakeCamera")) dev.apksim.camera.FakeCamera.reset();
       if (isLoaded(loader, "dev.apksim.camera.ShadowSimCameraManager")) dev.apksim.camera.ShadowSimCameraManager.reset();
       if (isLoaded(loader, "dev.apksim.ExternalBinders")) ExternalBinders.clear();
+      if (isLoaded(loader, "dev.apksim.DesktopIpc")) DesktopIpc.unregisterAll();
       if (Main.HAS_PLUGINS) ServicePlugins.closeAll();
       if (isLoaded(loader, "dev.apksim.wear.HealthServices")) dev.apksim.wear.HealthServices.reset();
       if (isLoaded(loader, "dev.apksim.wear.Weather")) dev.apksim.wear.Weather.reset();
@@ -756,6 +757,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.system.Os", "dev.apksim.LocalSockets$ShadowSimOs", "0"},
       {"android.os.SharedMemory", "dev.apksim.ShadowSimSharedMemory", "0"},
       {"android.os.Parcel", "dev.apksim.ShadowSimParcel", "0"},
+      {"android.content.ContentResolver", "dev.apksim.ShadowSimContentResolver", "0"},
       {"android.database.CursorWindow", "dev.apksim.ShadowSimCursorWindow", "1"},
       {"android.os.ParcelFileDescriptor", "dev.apksim.LocalSockets$ShadowSimParcelFileDescriptor", "0"},
       {"android.net.ssl.SSLSockets", "dev.apksim.ShadowSimSSLSockets", "0"},

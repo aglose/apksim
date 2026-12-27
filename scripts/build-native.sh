@@ -184,6 +184,7 @@ TARGETS = (
             "-framework", "CoreText",
             "-framework", "CoreImage",
             "-framework", "UniformTypeIdentifiers",
+            "-framework", "Accelerate",
             "-lbsm",
         ),
         jni=False,

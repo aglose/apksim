@@ -1,0 +1,19 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.ipcalpha">
+  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+  <application android:name="dev.apksim.ipc.IpcApp$App" android:label="Alpha" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <activity android:name="dev.apksim.ipc.IpcApp" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <activity android:name="dev.apksim.ipc.IpcApp$GrantScreen" android:exported="true" />
+    <service android:name="dev.apksim.ipc.IpcApp$EchoService" android:exported="true" />
+    <service android:name="dev.apksim.ipc.IpcApp$PrivateService" android:exported="false" />
+    <service android:name="dev.apksim.ipc.IpcApp$WorkerService" android:exported="true" />
+    <service android:name="dev.apksim.ipc.IpcApp$SyncJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
+    <provider android:name="dev.apksim.ipc.IpcApp$PublicProvider" android:authorities="dev.apksim.ipcalpha.public" android:exported="true" />
+    <provider android:name="dev.apksim.ipc.IpcApp$PrivateProvider" android:authorities="dev.apksim.ipcalpha.private" android:exported="false" android:grantUriPermissions="true" />
+    <receiver android:name="dev.apksim.ipc.IpcApp$ManifestReceiver" android:exported="true" />
+  </application>
+</manifest>

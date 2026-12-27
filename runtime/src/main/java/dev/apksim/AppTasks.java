@@ -71,6 +71,9 @@ final class AppTasks {
   /** The task the activity being made was asked to start in ({@link #start}), or null. Main thread. */
   private static Integer starting;
 
+  /** Explicit task id for desktop multi-task launches ({@link #startInTask}), or null. Main thread. */
+  private static Integer startingTaskId;
+
   /**
    * The intent the task was started with and its activity's class (an alias's target), as Task.intent and realActivity.
    * They stay for the task's life: when that activity has finished, when another intent was delivered to it, and when a
@@ -79,14 +82,47 @@ final class AppTasks {
    * relinquishTaskIdentity, which is not simulated. Guarded by AppTasks.class.
    */
   private static Intent base;
+  private static String basePackage;
   private static String baseClass;
 
   /** Set while activities are rebuilt in the task they had (the process-death command): no new task for them. Main thread. */
   private static boolean rebuilding;
 
-  /** The current task's id. */
-  static synchronized int id() {
-    return current;
+  /** The current task's id (the focused task's id in desktop mode). */
+  static int id() {
+    DesktopTasks desktop = Host.desktop();
+    if (desktop != null && !TestActivities.testRun()) {
+      DesktopTasks.TaskSlot focused = desktop.focusedSlot();
+      if (focused != null) return focused.taskId;
+    }
+    synchronized (AppTasks.class) {
+      return current;
+    }
+  }
+
+  /** Allocates the next monotonic task id (used by desktop guest and dynamic tasks). */
+  static synchronized int nextTaskId() {
+    started = true;
+    return ++current;
+  }
+
+  /** Assigns {@code record} to {@code taskId}, overwriting any pre-desktop assignment. */
+  static synchronized void assignTask(Object record, int taskId) {
+    if (record == null) return;
+    BY_RECORD.put(record, taskId);
+    if (taskId > current) current = taskId;
+    started = true;
+  }
+
+  /** Makes an activity directly in {@code taskId} (desktop multi-task routing). Main thread. */
+  static <T> T startInTask(int taskId, Supplier<T> make) {
+    Integer prev = startingTaskId;
+    startingTaskId = taskId;
+    try {
+      return make.get();
+    } finally {
+      startingTaskId = prev;
+    }
   }
 
   /** The id of the task {@code a} is in (a child activity's is its parent's). */
@@ -105,6 +141,16 @@ final class AppTasks {
    */
   static void attached(Activity a, Object record) {
     if (record == null) return;
+    Integer explicit = startingTaskId;
+    if (explicit != null) {
+      synchronized (AppTasks.class) {
+        if (BY_RECORD.containsKey(record)) return;  // recreated: the same record, the same task
+        BY_RECORD.put(record, explicit);
+        if (explicit > current) current = explicit;
+        started = true;
+      }
+      return;
+    }
     boolean alive = rebuilding;
     if (!alive) {
       for (Activity o : activities()) alive |= o != a;
@@ -117,6 +163,7 @@ final class AppTasks {
         // The field, as an app's getIntent may be an override that needs its onCreate, which has not run.
         Intent own = ReflectionHelpers.getField(a, "mIntent");
         base = own == null ? null : new Intent(own);
+        basePackage = a.getPackageName();
         baseClass = a.getClass().getName();
       }
       started = true;
@@ -131,6 +178,7 @@ final class AppTasks {
    * a new one (findTask passes over a task whose activities are all finishing). Any thread.
    */
   static void requested(Intent intent, Context who) {
+    Host.recordDesktopCaller(intent, who);
     Integer task = null;
     if (!activities().isEmpty()) {
       task = id();
@@ -160,7 +208,8 @@ final class AppTasks {
         | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT;
     if ((intent.getFlags() & (Intent.FLAG_ACTIVITY_NEW_TASK | other)) != Intent.FLAG_ACTIVITY_NEW_TASK) return false;
     Integer task = REQUESTED.get(intent);
-    if (task == null || task != current || base == null || !className.equals(baseClass)) return false;
+    if (task == null || task != current || base == null
+        || !info.packageName.equals(basePackage) || !className.equals(baseClass)) return false;
     Intent same = new Intent(intent).setComponent(base.getComponent());
     if (same.getSelector() == null) same.setPackage(base.getPackage());
     return same.filterEquals(base);
@@ -191,6 +240,8 @@ final class AppTasks {
     current = FIRST;
     started = false;
     base = null;
+    basePackage = null;
+    baseClass = null;
     BY_RECORD.clear();
     REQUESTED.clear();
     REMOVED.clear();
@@ -240,19 +291,122 @@ final class AppTasks {
 
   /** The task, or nothing while no activity is alive. */
   static List<ActivityManager.AppTask> get() {
+    return get(null);
+  }
+
+  /** Tasks visible to {@code callingPkg}: in desktop mode, one AppTask per non-empty TaskSlot owned by {@code callingPkg}. */
+  static List<ActivityManager.AppTask> get(String callingPkg) {
+    DesktopTasks desktop = Host.desktop();
+    if (desktop != null && !TestActivities.testRun()) {
+      String pkg = callingPkg != null ? callingPkg : RuntimeEnvironment.getApplication().getPackageName();
+      List<ActivityManager.AppTask> out = new ArrayList<>();
+      for (DesktopTasks.TaskSlot slot : desktop.slotsForOwner(pkg)) {
+        if (!slotActivities(slot).isEmpty()) out.add(new ActivityManager.AppTask(new Task(slot.taskId)));
+      }
+      return out;
+    }
+    if (DesktopIpc.active && !TestActivities.testRun()) {
+      String pkg = callingPkg != null ? callingPkg : RuntimeEnvironment.getApplication().getPackageName();
+      Set<Integer> ids = new java.util.LinkedHashSet<>();
+      for (Activity a : activities()) {
+        if (pkg.equals(a.getPackageName())) ids.add(of(a));
+      }
+      List<ActivityManager.AppTask> out = new ArrayList<>(ids.size());
+      for (int tid : ids) out.add(new ActivityManager.AppTask(new Task(tid)));
+      return out;
+    }
     List<ActivityManager.AppTask> out = new ArrayList<>();
-    if (!activities().isEmpty()) out.add(new ActivityManager.AppTask(new Task()));
+    if (!activities().isEmpty()) out.add(new ActivityManager.AppTask(new Task(id())));
     return out;
+  }
+
+  /** Non-finishing activities in {@code slot}, bottom first. Any thread. */
+  private static List<Activity> slotActivities(DesktopTasks.TaskSlot slot) {
+    List<Activity> out = new ArrayList<>();
+    if (slot == null) return out;
+    Object[] topFirst = {};
+    for (int tries = 0; tries < 5; tries++) {
+      try {
+        topFirst = slot.stack.toArray();
+        break;
+      } catch (RuntimeException e) {
+        Thread.yield();
+      }
+    }
+    for (int i = topFirst.length - 1; i >= 0; i--) {
+      if (topFirst[i] instanceof org.robolectric.android.controller.ActivityController<?> c) {
+        Activity a = (Activity) c.get();
+        if (inTask(a)) out.add(a);
+      }
+    }
+    return out;
+  }
+
+  /** Finishes every activity in a desktop task (for {@code task close ID}). Main thread. */
+  static boolean finishTask(int id) {
+    DesktopTasks desktop = Host.desktop();
+    if (desktop == null) return false;
+    DesktopTasks.TaskSlot slot = desktop.slotByTaskId(id);
+    List<Activity> removed = slotActivities(slot);
+    if (slot == null || removed.isEmpty()) return false;
+    REMOVED.addAll(removed);
+    finishNow(removed, new Throwable("task close " + id));
+    desktop.changed = true;
+    return true;
+  }
+
+  private static void finishNow(List<Activity> removed, Throwable by) {
+    List<Activity> all = new ArrayList<>(removed);
+    all.removeIf(a -> a.isFinishing() || a.isDestroyed());
+    for (Activity a : all) {
+      Exits.finishing(a, by);
+      Bundles.finishing(a);
+      ReflectionHelpers.setField(Activity.class, a, "mFinished", true);
+    }
   }
 
   /** The task's activities, bottom first, if it is still task {@code id}; as the system's, an error for one that has gone. */
   private static List<Activity> activities(int id) {
     List<Activity> all = activities();
+    if (DesktopIpc.active && !TestActivities.testRun()) {
+      List<Activity> matched = new ArrayList<>();
+      for (Activity a : all) {
+        if (of(a) == id) matched.add(a);
+      }
+      if (matched.isEmpty()) throw new IllegalArgumentException("Unable to find task ID " + id);
+      return matched;
+    }
     if (all.isEmpty() || of(all.get(0)) != id) throw new IllegalArgumentException("Unable to find task ID " + id);
     return all;
   }
 
   private static ActivityManager.RecentTaskInfo info(int id) {
+    DesktopTasks desktop = Host.desktop();
+    if (desktop != null && !TestActivities.testRun()) {
+      DesktopTasks.TaskSlot slot = desktop.slotByTaskId(id);
+      List<Activity> all = slotActivities(slot);
+      if (slot == null || all.isEmpty()) throw new IllegalArgumentException("Unable to find task ID " + id);
+      Activity root = all.get(0);
+      Activity top = all.get(all.size() - 1);
+      ActivityManager.RecentTaskInfo t = new ActivityManager.RecentTaskInfo();
+      t.taskId = t.id = t.persistentId = id;
+      t.isRunning = true;
+      t.numActivities = all.size();
+      t.baseActivity = root.getComponentName();
+      t.topActivity = top.getComponentName();
+      Intent started = slot.baseIntent != null ? slot.baseIntent : root.getIntent();
+      t.baseIntent = started == null ? new Intent() : started.cloneFilter();
+      if (started != null) t.baseIntent.setFlags(started.getFlags());
+      if (t.baseIntent.getComponent() == null) t.baseIntent.setComponent(root.getComponentName());
+      if (slot.excludedFromRecents) t.baseIntent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+      else t.baseIntent.setFlags(t.baseIntent.getFlags() & ~Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
+      ActivityManager.TaskDescription d = ReflectionHelpers.getField(top, "mTaskDescription");
+      t.taskDescription = d == null ? new ActivityManager.TaskDescription() : new ActivityManager.TaskDescription(d);
+      t.isVisible = t.isVisibleRequested = !Host.isStopped(top);
+      t.lastActiveTime = android.os.SystemClock.elapsedRealtime();
+      t.topActivityInfo = ReflectionHelpers.getField(top, "mActivityInfo");
+      return t;
+    }
     List<Activity> all = activities(id);
     Activity root = all.get(0);
     Activity top = all.get(all.size() - 1);
@@ -284,7 +438,11 @@ final class AppTasks {
   private static final class Task implements IAppTask {
     private final IBinder token = new Binder();
     /** The task this handle is for: once it has gone, a new one is another task. */
-    private final int id = id();
+    private final int id;
+
+    Task(int id) {
+      this.id = id;
+    }
 
     @Override
     public IBinder asBinder() {
@@ -294,6 +452,18 @@ final class AppTasks {
     @Override
     public void finishAndRemoveTask() {
       Throwable by = new Throwable("AppTask.finishAndRemoveTask()");
+      DesktopTasks desktop = Host.desktop();
+      if (desktop != null && !TestActivities.testRun()) {
+        DesktopTasks.TaskSlot slot = desktop.slotByTaskId(id);
+        List<Activity> removed = slotActivities(slot);
+        if (slot == null || removed.isEmpty()) throw new IllegalArgumentException("Unable to find task ID " + id);
+        REMOVED.addAll(removed);
+        onMain(() -> {
+          finishNow(removed, by);
+          desktop.changed = true;
+        });
+        return;
+      }
       List<Activity> removed = activities(id);
       removed(removed);  // the system removes the task in the call: gone from getAppTasks at once
       onMain(() -> {
@@ -319,12 +489,23 @@ final class AppTasks {
     public void moveToFront(IApplicationThread thread, String callingPackage) {
       onMain(() -> {
         if (TestActivities.testRun()) TestActivities.taskToFront();
+        else if (Host.desktop() != null) Host.focusDesktopTask(id);
         else Host.taskToFront();
       });
     }
 
     @Override
     public void setExcludeFromRecents(boolean exclude) {
+      DesktopTasks desktop = Host.desktop();
+      if (desktop != null && !TestActivities.testRun()) {
+        DesktopTasks.TaskSlot slot = desktop.slotByTaskId(id);
+        if (slot != null) {
+          slot.excludedFromRecents = exclude;
+          if (Looper.getMainLooper().isCurrentThread()) desktop.notifyShellTasks();
+          else onMain(desktop::notifyShellTasks);
+        }
+        return;
+      }
       List<Activity> all = activities();
       excluded = exclude && !all.isEmpty() ? new WeakReference<>(all.get(0)) : null;
     }

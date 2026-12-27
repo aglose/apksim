@@ -62,6 +62,14 @@ On a control connection (after `auth TOKEN` where the instance asks for one):
    (the host stopped reading, or its service refused a ring), so the host's client sees the feed end (-1), not a
    still screen. One watcher at a time.
 
+To stop a feed from another thread, `apksim_surface_interrupt(c)` wakes a reader waiting on the socket.
+Keep the client alive until the interrupt returns. The reader still calls `apksim_surface_close(c)` to
+release its ring and Mach port. A host that retained a frame also releases its own reference and clears
+the layer that showed it. The Mac shell does this when a peer finishes its last activity.
+For a live task left in the background for a second, the Mac shell stops the watch and tries to
+replace its last surface with a smaller Recents preview and a lossless compressed copy for Screenshot.
+This happens once off the main thread, after streaming stops. Live frames take the same path as before.
+
 To bring the instance's presents just before the host's refresh (half a refresh of the 4.3 ms above is phase), the
 host can send its display link's timing as `vsync PERIOD_US SHIFT_US` on another control connection, as serve's page
 does.

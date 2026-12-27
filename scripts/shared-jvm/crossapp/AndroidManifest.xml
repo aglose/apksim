@@ -1,0 +1,25 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.crossalpha">
+  <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+  <application android:label="Alpha" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <activity android:name="dev.apksim.crossapp.CrossApp" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <activity android:name="dev.apksim.crossapp.CrossApp$Worker" android:exported="true">
+      <intent-filter>
+        <action android:name="dev.apksim.cross.WORK_ALPHA" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+    <activity android:name="dev.apksim.crossapp.CrossApp$Forward" android:exported="true" />
+    <activity android:name="dev.apksim.crossapp.CrossApp$Board" android:exported="true" android:launchMode="singleTask" />
+    <activity android:name="dev.apksim.crossapp.CrossApp$Secret" android:exported="false">
+      <intent-filter>
+        <action android:name="dev.apksim.cross.SECRET_ALPHA" />
+        <category android:name="android.intent.category.DEFAULT" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

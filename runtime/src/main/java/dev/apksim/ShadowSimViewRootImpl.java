@@ -3,6 +3,7 @@ package dev.apksim;
 import android.graphics.RecordingCanvas;
 import android.graphics.Rect;
 import android.graphics.RenderNode;
+import android.view.SurfaceControl;
 import android.view.View;
 import android.view.ViewRootImpl;
 import org.robolectric.annotation.Implementation;
@@ -91,6 +92,22 @@ public class ShadowSimViewRootImpl extends ShadowViewRootImpl {
     org.robolectric.shadow.api.Shadow.directlyOn(realObject, ViewRootImpl.class, "updateRenderTargetIfNeeded");
     android.view.Surface surface = ReflectionHelpers.getField(realObject, "mSurface");
     if (!surface.isValid()) ReflectionHelpers.setField(realObject, "mRenderTargetIsValid", false);
+
+    // On hide, API 37 moves the surface control to mCachedSurfaceControl. Robolectric's
+    // WindowSessionDelegate.relayout immediately fills the empty live slot with a dummy.
+    // With a valid live control, resume skips restoring the copy and the next hide would
+    // overwrite it without release. Discard only that redundant copy, as on detach.
+    View view = realObject.getView();
+    if (view != null && view.getVisibility() == View.INVISIBLE) {
+      SurfaceControl cached = ReflectionHelpers.getField(realObject, "mCachedSurfaceControl");
+      if (cached != null && cached.isValid()) {
+        SurfaceControl live = realObject.getSurfaceControl();
+        if (live != cached && live.isValid()) {
+          cached.release();
+          ReflectionHelpers.setField(realObject, "mCachedSurfaceControl", null);
+        }
+      }
+    }
   }
 
   /**

@@ -40,12 +40,14 @@ final class RemoteServices {
   static final String AUTHORITY_EXTRA = "dev.apksim.system.authority";
 
   /** A client's binding: its connection and where callbacks run. */
-  private static final class Binding {
+  private static final class Binding implements IBinder.DeathRecipient {
     final int id;
     final ServiceConnection connection;
     final Executor executor;
     final ComponentName name;
     volatile IBinder binder;
+    boolean answered;  // includes a null binding
+    boolean connected;  // onServiceConnected reached the connection's thread
     /** Its service went (onBindingDied was called); kept until unbindService, which then calls nothing back. */
     volatile boolean ended;
     /** A provider's binder waited for ({@link #acquire}): completed with it, or null when refused; no connection. */
@@ -57,6 +59,15 @@ final class RemoteServices {
       this.connection = connection;
       this.executor = executor;
       this.name = name;
+    }
+
+    @Override
+    public void binderDied() {
+      ended(id);
+    }
+
+    void unlink() {
+      if (binder != null) binder.unlinkToDeath(this, 0);
     }
   }
 
@@ -118,6 +129,7 @@ final class RemoteServices {
       synchronized (bindings) {
         bindings.remove(b.id);
       }
+      b.unlink();
       if (!b.ended) SystemLink.send("unbind " + b.id);
     }
     return binder;
@@ -141,7 +153,10 @@ final class RemoteServices {
       for (Binding b : bindings.values()) if (b.connection == connection) gone.add(b);
       for (Binding b : gone) bindings.remove(b.id);
     }
-    for (Binding b : gone) if (!b.ended) SystemLink.send("unbind " + b.id);
+    for (Binding b : gone) {
+      b.unlink();
+      if (!b.ended) SystemLink.send("unbind " + b.id);
+    }
     return !gone.isEmpty();
   }
 
@@ -150,30 +165,26 @@ final class RemoteServices {
     Binding b;
     synchronized (bindings) {
       b = bindings.get(id);
+      if (b == null || b.ended) return Answers.failed("no binding " + id);
+      if (b.answered) return "ok";
     }
-    if (b == null || b.ended) return Answers.failed("no binding " + id);  // unbound meanwhile: the system unbinds it there
-    if (b.waiter != null) {
-      if (endpoint.equals("0")) {
-        b.waiter.complete(null);
-        return "ok";
+    // Connecting can block. Do it outside the lock, then check again: the client may have unbound,
+    // a provider's waiter timed out or the peer died while linkToDeath was connecting.
+    IBinder binder = endpoint.equals("0") ? null : RemoteBinders.get(endpoint, handle);
+    if (binder != null) binder.linkToDeath(b, 0);
+    synchronized (bindings) {
+      if (bindings.get(id) != b || b.ended || b.answered) {
+        if (binder != null) binder.unlinkToDeath(b, 0);
+        return Answers.failed("no pending binding " + id);
       }
-      IBinder binder = RemoteBinders.get(endpoint, handle);
-      binder.linkToDeath(() -> ended(id), 0);
+      b.answered = true;
       b.binder = binder;
-      b.waiter.complete(binder);
-      return "ok";
     }
-    if (endpoint.equals("0")) {
-      run(b, () -> b.connection.onNullBinding(b.name));
-      return "ok";
-    }
-    IBinder binder = RemoteBinders.get(endpoint, handle);
-    // The service's process going is the binding dying, as LoadedApk's ServiceDispatcher sees it. Linked first: if
-    // it is already gone, the system's `unbound` follows and only the failure is logged (no disconnect without a
-    // connect).
-    binder.linkToDeath(() -> ended(id), 0);
-    b.binder = binder;
-    run(b, () -> b.connection.onServiceConnected(b.name, binder));
+    if (b.waiter != null) b.waiter.complete(binder);
+    else run(b, false, () -> {
+      if (binder == null) b.connection.onNullBinding(b.name);
+      else b.connection.onServiceConnected(b.name, binder);
+    });
     return "ok";
   }
 
@@ -189,14 +200,15 @@ final class RemoteServices {
       b.ended = true;
       if (b.waiter != null) bindings.remove(id);
     }
+    b.unlink();
     if (b.waiter != null) {
       b.waiter.complete(null);
       if (b.binder != null && b.onDeath != null) b.onDeath.run();
       return "ok";
     }
     if (b.binder != null) {
-      run(b, () -> {
-        b.connection.onServiceDisconnected(b.name);
+      run(b, true, () -> {
+        if (b.connected) b.connection.onServiceDisconnected(b.name);
         b.connection.onBindingDied(b.name);
       });
     } else {
@@ -205,9 +217,17 @@ final class RemoteServices {
     return "ok";
   }
 
-  private static void run(Binding b, Runnable r) {
-    if (b.executor != null) b.executor.execute(r);
-    else main.post(r);
+  private static void run(Binding b, boolean death, Runnable r) {
+    Runnable callback = () -> {
+      synchronized (bindings) {
+        // An executor or the main looper can hold this callback past unbind or the peer's death.
+        if (bindings.get(b.id) != b || b.ended != death) return;
+        if (!death && b.binder != null) b.connected = true;
+      }
+      r.run();
+    };
+    if (b.executor != null) b.executor.execute(callback);
+    else main.post(callback);
   }
 
   // ---------------------------------------------------------------- the service's side

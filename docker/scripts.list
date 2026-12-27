@@ -18,6 +18,7 @@ drive.py
 droidsim-engine.py
 flake-hunt.py
 gles.sh
+headless-os.py
 instrument.py
 journey.py
 launch-config.sh

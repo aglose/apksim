@@ -254,17 +254,28 @@ final class Dumpsys {
 
   /** dumpsys jobscheduler: the registered jobs; running is the ids of those BackgroundWork has started. */
   static String jobs(Application app, String pkg, java.util.Set<Integer> running) {
-    JobScheduler js = app.getSystemService(JobScheduler.class);
-    List<JobInfo> pending = js.getAllPendingJobs();
+    List<ShadowSimJobScheduler.PendingJob> all;
+    if (DesktopIpc.active) {
+      all = ShadowSimJobScheduler.allPendingJobs();
+    } else {
+      all = new ArrayList<>();
+      JobScheduler js = app.getSystemService(JobScheduler.class);
+      for (JobInfo j : js.getAllPendingJobs()) all.add(new ShadowSimJobScheduler.PendingJob(pkg, null, j));
+    }
     StringBuilder b = new StringBuilder("Current JobScheduler state:\n\n");
     b.append("Registered jobs:\n");
-    for (JobInfo j : pending) {
-      String svc = component(pkg, j.getService().getClassName());
-      b.append("  JOB #u0a").append(UID - 10000).append('/').append(j.getId()).append(": ").append(hash("job" + j.getId())).append(' ').append(svc).append('\n');
-      b.append("    u0a").append(UID - 10000).append(" tag=*job*/").append(svc).append('\n');
-      b.append("    Source: uid=u0a").append(UID - 10000).append(" user=0 pkg=").append(pkg).append('\n');
+    for (ShadowSimJobScheduler.PendingJob pj : all) {
+      JobInfo j = pj.job();
+      String jobPkg = pj.pkg();
+      int jobUid = DesktopIpc.active ? DesktopIpc.uidOf(jobPkg) : UID;
+      if (jobUid < 10000) jobUid = UID;
+      String svc = component(jobPkg, j.getService().getClassName());
+      b.append("  JOB #u0a").append(jobUid - 10000).append('/').append(j.getId()).append(": ").append(hash("job" + j.getId())).append(' ').append(svc).append('\n');
+      b.append("    u0a").append(jobUid - 10000).append(" tag=*job*/").append(svc).append('\n');
+      b.append("    Source: uid=u0a").append(jobUid - 10000).append(" user=0 pkg=").append(jobPkg).append('\n');
       b.append("    JobInfo:\n");
       b.append("      Service: ").append(svc).append('\n');
+      if (pj.namespace() != null) b.append("      Namespace: ").append(pj.namespace()).append('\n');
       if (j.isPeriodic()) b.append("      PERIODIC: interval=").append(j.getIntervalMillis()).append("ms flex=").append(j.getFlexMillis()).append("ms\n");
       b.append("      Requires: charging=").append(j.isRequireCharging()).append(" batteryNotLow=").append(j.isRequireBatteryNotLow())
           .append(" deviceIdle=").append(j.isRequireDeviceIdle()).append('\n');
@@ -278,10 +289,14 @@ final class Dumpsys {
       b.append("    Tracking:").append(running.contains(j.getId()) ? " RUNNING" : "").append('\n');
     }
     b.append('\n').append("Active jobs:\n");
-    for (JobInfo j : pending) {
+    for (ShadowSimJobScheduler.PendingJob pj : all) {
+      JobInfo j = pj.job();
       if (running.contains(j.getId())) {
-        b.append("  JOB #u0a").append(UID - 10000).append('/').append(j.getId()).append(": ").append(hash("job" + j.getId())).append(' ')
-            .append(component(pkg, j.getService().getClassName())).append('\n');
+        String jobPkg = pj.pkg();
+        int jobUid = DesktopIpc.active ? DesktopIpc.uidOf(jobPkg) : UID;
+        if (jobUid < 10000) jobUid = UID;
+        b.append("  JOB #u0a").append(jobUid - 10000).append('/').append(j.getId()).append(": ").append(hash("job" + j.getId())).append(' ')
+            .append(component(jobPkg, j.getService().getClassName())).append('\n');
       }
     }
     return b.toString();

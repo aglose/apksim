@@ -47,6 +47,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   feeds AccessibilityServiceInfo. Changing one keeps other entries and the simulated screen reader, and the manager
   stays enabled for UiAutomation and LateTrees too. No binding, event dispatch to the APK or live sync from shell
   settings writes. `--fresh` clears the values with the slot.
+- `SlotDevice.SettingsSnapshot` keeps a copy of the shadow maps from the last successful settings
+  check. The shadows have static final maps of strings and boxed values. Each tick compares them
+  directly, with System's rows copied and compared under the table lock. Only a difference needs
+  prefixed keys, string conversions and a diff against the slot defaults. The diff comes from the same
+  copy used for the next comparison, so changes during a save are picked up again. A failed write
+  leaves the previous copy in place for retry. Taking or closing a slot clears it. Health and cookie
+  flushes keep their own schedules. `scripts/slot-check.sh` checks the live file before exit and, with
+  adb, replacement and deletion of a System value. See docs/multi-app.md for idle JVM measurements.
 - `DeviceSettings`: the 37 settings of the probe's list that every device has and Robolectric lacks (the brightness, the
   rotation lock, `accessibility_enabled`, `default_input_method`, `device_name`...), so `getInt` without a default no
   longer throws SettingNotFoundException. `seed` puts them straight into the shadows' maps where nothing is there yet:

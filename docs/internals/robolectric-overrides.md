@@ -47,7 +47,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   mostly the JVM's jars and apksim's own files and sockets, and a device's `dup2` closes whatever is there. So a number only native code knows is refused too; onto 1 and 2 it does nothing (native.md).
   Who keeps the file once its sender closes it has a descriptor of its own: `ShadowSimParcel` writes the number of a duplicate, closed with the
   Parcel's data (recycle, a smaller data size; an `appendFrom` shares it), and gives each reader another; a `ParcelFileDescriptor` puts a duplicate
-  in Robolectric's transit (its reader threw before, for one with a file until the writer closed its own), which is closed again when the Parcel goes to another app (that app opens a file by its path, and gets one it cannot read for one made from a descriptor: `RemoteFds.NONE`). `SharedMemory` closes its number with a cleaner of its own, so its constructor
+  in Robolectric's transit (its reader threw before, for one with a file until the writer closed its own), which is closed again when the Parcel goes to another app (that app opens a file by its path).
+  For one made from a bare descriptor (`RemoteFds.NONE`), sending -1 made the peer's CREATOR construct a
+  ParcelFileDescriptor with no file in transit. Opening the stream failed before it could close that wrapper.
+  `RemoteBinders.encode` now releases the duplicates and refuses the call locally. The peer logged 50 CloseGuard
+  warnings for 50 attempts before this change and zero afterwards (`scripts/headless-os-check.py`).
+  `SharedMemory` closes its number with a cleaner of its own, so its constructor
   takes the JDK's cleanup off the descriptor it is given.
   `ParcelFileDescriptor.createPipe` and `createReliablePipe` make a pipe of the host's (`RemoteFds.pipe`). Robolectric's was a file both
   ends had open, so a read that caught up with the writer, or came first, answered the end of the content: a service
@@ -225,6 +230,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   a call a stand-in answers with a default by design is not told apart from one it answers by lack of work; a void
   method's answer is not judged.
 - `Gaps`, `gaps-baseline.txt`: the gap tripwire, framework natives no shadow covers that were called (described under `InvokeDynamicSupport` below; `gaps` command, exit line).
+- `org.robolectric.shadows.ShadowBinder` (`runtime/src/main/java/org/robolectric/shadows/ShadowBinder.java`,
+  apksim's copy of Robolectric 4.18.1's, ahead of it on the class path): implements
+  `Binder.clearCallingIdentity()` and `Binder.restoreCallingIdentity(long)` (unshadowed native
+  no-ops in Robolectric) with a per-thread saved-identity stack updating `callingIdsByThread` to
+  the current package's own UID/PID and restoring on exit, and adds a desktop virtual-UID
+  fallback in `getCallingUid()` (`DesktopIpc.uidOf(DesktopIpc.currentPackage())` when
+  `DesktopIpc.active` and no cross-UID calling identity is set on the current thread). Kept as
+  an override of `ShadowBinder` rather than a replacement shadow so Robolectric's five
+  subclasses (`ShadowCameraManager$ShadowCameraManagerGlobal`, `ShadowSecureElementService`,
+  `ShadowUwbAdapterStateListener`, `ShadowIAppOpsService$ShadowStub`, `ShadowRotationWatcher`)
+  plus apksim's `MediaHttp` and `ShadowSimInteractionClient` inherit it cleanly (`scripts/stub-census.sh`,
+  issue 898). Re-copy and re-apply both changes on Robolectric upgrades.
 - `org.robolectric.shadows.ShadowContextWrapper` (apksim's copy of Robolectric 4.18.1's): `registerReceiver` remembers the
   Activity, Service or Application it was called on while the shared base context registers (`registering()`), for
   `SystemLimits`. A copy, because every wrapper's shadow extends this class. The four grant and deny overloads
@@ -303,6 +320,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     beside HwRenderer or a screenshot: slower scrolling and captures of the frame before. Without them
     `ShadowSimViewRootImpl.updateRenderTargetIfNeeded` keeps 37's `mRenderTargetIsValid` false while there is no
     surface, or ViewRootImpl waits for a draw that never comes.
+  - On hide, `ViewRootImpl.updateSurfaceControl(INVISIBLE)` copies the live control into
+    `mCachedSurfaceControl` and releases the live handle. Robolectric's WindowSessionDelegate.relayout
+    immediately gives the live slot a new synthetic handle. On resume the framework sees a valid control,
+    skips restoring and releasing the cached copy and overwrites it on the next hide. A single keyboard
+    fixture showed two valid handles after each hide and the previous cached handle was still valid
+    after replacement. Five Home/Resume cycles and a collection logged four `VRI-cache` warnings.
+    `ShadowSimViewRootImpl.updateRenderTargetIfNeeded` releases and clears just that redundant copy when
+    the view is invisible and the live control is valid and distinct. The same trace then showed no
+    stale cache and no warnings. Releasing the live handle instead made restore call the unshadowed
+    `nativeSetBackgroundBlurRadius` on every resume. Robolectric uses counter values for handles here.
+    The warnings establish missed releases, not a measured leak of native display buffers.
   - `patchShadowChoreographer`: 37 keeps the vsync Choreographer. The one without vsync paces frames 15 ms apart
     whatever `setFrameDelay` says: 66 fps for 118. Its DisplayEventReceiver shadow is capped at 36, and the capped
     class's methods are not found through a subclass either, so `ShadowSimDisplayEventReceiver` declares each again

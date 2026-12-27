@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
@@ -57,6 +58,8 @@ final class SlotDevice {
   private static Map<String, String> defaults;
   /** What the settings file holds. */
   private static Map<String, String> saved;
+  /** The shadow values that produced saved, including settings excluded from the file. */
+  private static SettingsSnapshot lastSettings;
   private static long nextCheck;
 
   private SlotDevice() {}
@@ -95,7 +98,8 @@ final class SlotDevice {
     // --data-file is written at every launch, a restarted app's too (issue 752): it says how this app starts.
     // (a task restore, an update adb installed and `am force-stop` keep the app’s latest writes)
     if (!AppProcesses.other() && Restarts.restoreId() == null && !Updates.justInstalled() && !Restarts.stopped()) seedDataFiles(slot);
-    defaults = snapshot();
+    lastSettings = null;
+    defaults = new SettingsSnapshot().asStrings();
     restoreAppLocales(d, System.getProperty("apksim.package"));
     Map<String, String> stored = read(d.resolve(SETTINGS));
     stored.forEach((k, v) -> {
@@ -431,6 +435,7 @@ final class SlotDevice {
   static synchronized void close() {
     flush();
     dir = null;
+    lastSettings = null;
   }
 
   /** From Host's loop: writes the settings when they changed since the last check (at most every 250 ms). */
@@ -489,16 +494,21 @@ final class SlotDevice {
     if (AppProcesses.other()) return;
     if (LazyBinderServices.healthInitialized()) dev.apksim.health.Health.flush();  // Health Connect's records, kept beside these (health.store)
     if (dir == null) return;
+    SettingsSnapshot snapshot;
     Map<String, String> now;
     try {
-      now = changed(snapshot());
+      if (lastSettings != null && lastSettings.matches()) return;
+      snapshot = new SettingsSnapshot();
+      now = changed(snapshot.asStrings());
     } catch (RuntimeException e) {
       return;  // a write on another thread meanwhile: the next check reads it again
     }
-    if (now.equals(saved)) return;
     try {
-      write(dir.resolve(SETTINGS), now, "Settings.Global/Secure/System that differ from apksim's defaults (\"!\" + key: deleted)");
-      saved = now;
+      if (!now.equals(saved)) {
+        write(dir.resolve(SETTINGS), now, "Settings.Global/Secure/System that differ from apksim's defaults (\"!\" + key: deleted)");
+        saved = now;
+      }
+      lastSettings = snapshot;  // after a failed write the next tick must retry
     } catch (IOException e) {
       System.err.println("[apksim] could not save settings: " + e);
     }
@@ -521,19 +531,44 @@ final class SlotDevice {
     return (Table<Integer, String, Optional<Object>>) ReflectionHelpers.getStaticField(ShadowSettings.ShadowSystem.class, "settingsByUser");
   }
 
-  /** Every setting as "global/KEY", "secure/KEY", "system/KEY" (user 0) or "system@USER/KEY"; null for a deleted one. */
-  private static Map<String, String> snapshot() {
-    Map<String, String> m = new TreeMap<>();
-    global().forEach((k, v) -> m.put("global/" + k, v.map(String::valueOf).orElse(null)));
-    secure().forEach((k, v) -> m.put("secure/" + k, v.orElse(null)));
-    Table<Integer, String, Optional<Object>> sys = system();
-    synchronized (sys) {  // Tables.synchronizedTable: iteration holds its lock
-      for (Table.Cell<Integer, String, Optional<Object>> c : sys.cellSet()) {
-        String ns = c.getRowKey() == 0 ? "system" : "system@" + c.getRowKey();
-        m.put(ns + "/" + c.getColumnKey(), c.getValue().map(String::valueOf).orElse(null));
+  /**
+   * Compare the shadows directly on an idle tick. Rebuilding all the prefixed keys, sorted maps and
+   * default diff four times a second steadily dirtied idle heap pages. Values are immutable strings
+   * and boxed numbers. Serialize the same copies we compare against, so a racing write is seen next time.
+   */
+  private static final class SettingsSnapshot {
+    // All three shadow fields are static final. Resolve them once instead of reflecting each tick.
+    private static final Map<String, Optional<Object>> GLOBAL = global();
+    private static final Map<String, Optional<String>> SECURE = secure();
+    private static final Table<Integer, String, Optional<Object>> SYSTEM = system();
+    private final Map<String, Optional<Object>> globals = new HashMap<>(GLOBAL);
+    private final Map<String, Optional<String>> secureValues = new HashMap<>(SECURE);
+    private final Map<Integer, Map<String, Optional<Object>>> users = new HashMap<>();
+
+    SettingsSnapshot() {
+      synchronized (SYSTEM) {  // Tables.synchronizedTable: iteration holds its lock
+        SYSTEM.rowMap().forEach((user, row) -> users.put(user, new HashMap<>(row)));
       }
     }
-    return m;
+
+    boolean matches() {
+      if (!globals.equals(GLOBAL) || !secureValues.equals(SECURE)) return false;
+      synchronized (SYSTEM) {
+        return users.equals(SYSTEM.rowMap());
+      }
+    }
+
+    /** The file's keys and values, with null for a deleted setting. */
+    Map<String, String> asStrings() {
+      Map<String, String> m = new TreeMap<>();
+      globals.forEach((k, v) -> m.put("global/" + k, v.map(String::valueOf).orElse(null)));
+      secureValues.forEach((k, v) -> m.put("secure/" + k, v.orElse(null)));
+      users.forEach((user, row) -> {
+        String prefix = user == 0 ? "system/" : "system@" + user + "/";
+        row.forEach((k, v) -> m.put(prefix + k, v.map(String::valueOf).orElse(null)));
+      });
+      return m;
+    }
   }
 
   /** The settings that differ from the defaults, as the file keeps them. */

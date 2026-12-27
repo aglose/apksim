@@ -44,6 +44,7 @@ final class Crashes {
       "E/AndroidRuntime: FATAL EXCEPTION (logging it failed: out of memory?)\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
   private static volatile boolean installed;
+  private static final ThreadLocal<Boolean> inMainThreadDied = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
   /** Whether this is a running instance with the device's handler (not a test run, not a standby's warm-up). */
   static boolean installed() {
@@ -82,6 +83,24 @@ final class Crashes {
       } catch (Throwable unknown) {
         // The class may not initialize (out of memory): the app's.
       }
+      if (!Boolean.TRUE.equals(inMainThreadDied.get())) {
+        try {
+          if (Host.desktopActive()) {
+            String pkg = DesktopCrash.attribute(t, e);
+            if (pkg != null) {
+              logForPackage(t, e, pkg);
+              if (keepRunning) {
+                say("[apksim] -Dapksim.crashes=log: " + pkg + " keeps running (on a device the process ends here)");
+                return;
+              }
+              Host.crashDesktopPackage(pkg, t, e);
+              return;
+            }
+          }
+        } catch (Throwable unknown) {
+          // Cannot isolate (e.g. out of memory): fall through to process-wide crash handling.
+        }
+      }
       log(t, e);
       if (keepRunning) {
         say("[apksim] -Dapksim.crashes=log: the app keeps running (on a device the process ends here)");
@@ -104,10 +123,13 @@ final class Crashes {
     if (e instanceof AppCrash && e.getCause() != null) e = e.getCause();
     Thread t = Thread.currentThread();
     log(t, e);
+    inMainThreadDied.set(Boolean.TRUE);
     try {
       t.getUncaughtExceptionHandler().uncaughtException(t, e);
     } catch (Throwable ignored) {
       // As the JVM ignores what a handler throws.
+    } finally {
+      inMainThreadDied.set(Boolean.FALSE);
     }
     if (keepRunning) return;
     if (!crashing.compareAndSet(false, true)) {
@@ -230,10 +252,11 @@ final class Crashes {
   /** The last crash logged: what the flight recorder's crash bundle says (FlightRecorder.crashed). */
   private static volatile Throwable lastCrash;
 
-  private static void log(Thread t, Throwable e) {
+  /** Logs a crash for a specific desktop package once; never throws. */
+  static void logForPackage(Thread t, Throwable e, String pkg) {
     lastCrash = e;
     try {
-      ensureLogged(t, e);
+      ensureLogged(t, e, pkg);
     } catch (Throwable failed) {
       try {
         System.err.write(LOG_FAILED, 0, LOG_FAILED.length);
@@ -244,7 +267,21 @@ final class Crashes {
     }
   }
 
-  private static void ensureLogged(Thread t, Throwable e) {
+  private static void log(Thread t, Throwable e) {
+    lastCrash = e;
+    try {
+      ensureLogged(t, e, null);
+    } catch (Throwable failed) {
+      try {
+        System.err.write(LOG_FAILED, 0, LOG_FAILED.length);
+        System.err.flush();
+      } catch (Throwable ignored) {
+        // Nothing left to tell it with.
+      }
+    }
+  }
+
+  private static void ensureLogged(Thread t, Throwable e, String pkgOverride) {
     if (logged == e) return;
     logged = e;
     try {
@@ -257,7 +294,10 @@ final class Crashes {
     } catch (Throwable ignored) {
       // Logged as it is.
     }
-    String message = "FATAL EXCEPTION: " + threadName(t) + processLine;
+    String proc = pkgOverride != null
+        ? "\nProcess: " + pkgOverride + ", PID: " + ProcessHandle.current().pid()
+        : processLine;
+    String message = "FATAL EXCEPTION: " + threadName(t) + proc;
     boolean inLog = false;
     try {
       // The adb log's tee in front again at once: the app or `logcat on|off` may have just replaced ShadowLog.stream, and

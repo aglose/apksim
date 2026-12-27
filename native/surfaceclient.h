@@ -48,6 +48,10 @@ void apksim_surface_release(ApksimSurfaceClient *c, int64_t seq);
 // The instance's process id, which every ring message was checked against.
 int apksim_surface_pid(ApksimSurfaceClient *c);
 
+// Wakes a reader waiting on the socket. Only this call may run on another thread, and it must finish
+// before the reader closes the client. The reader still owns the ring and must call apksim_surface_close.
+void apksim_surface_interrupt(ApksimSurfaceClient *c);
+
 // Ends the feed and lets go of the ring and the connection.
 void apksim_surface_close(ApksimSurfaceClient *c);
 

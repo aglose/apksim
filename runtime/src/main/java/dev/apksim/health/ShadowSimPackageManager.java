@@ -66,7 +66,15 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   @Override
   protected int checkPermission(String permission, String packageName) {
     android.app.Application app = application();
-    if (app != null && app.getPackageName().equals(packageName)) return app.checkPermission(permission, Process.myPid(), Process.myUid());
+    if (app != null && packageName != null) {
+      if (app.getPackageName().equals(packageName)) {
+        return app.checkPermission(permission, Process.myPid(), Process.myUid());
+      }
+      if (dev.apksim.DesktopIpc.active && dev.apksim.DesktopIpc.hasPackage(packageName)) {
+        int uid = dev.apksim.DesktopIpc.uidOf(packageName);
+        if (uid >= 0) return app.checkPermission(permission, Process.myPid(), uid);
+      }
+    }
     return super.checkPermission(permission, packageName);
   }
 
@@ -183,8 +191,15 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     if (type != PackageManager.CERT_INPUT_RAW_X509 && type != PackageManager.CERT_INPUT_SHA256) {
       throw new IllegalArgumentException("Unknown certificate type " + type);
     }
-    android.app.Application app = application();
     if (certificate == null) return false;
+    String[] pkgs = getPackagesForUid(uid);
+    if (pkgs != null && pkgs.length > 0) {
+      for (String pkg : pkgs) {
+        if (hasSigningCertificate(pkg, certificate, type)) return true;
+      }
+      return false;
+    }
+    android.app.Application app = application();
     int ownUid = app != null && app.getApplicationInfo() != null ? app.getApplicationInfo().uid : Process.myUid();
     if (uid == ownUid || uid == Process.myUid()) {
       return hasSigningCertificate(ownPackage(), certificate, type);
@@ -280,7 +295,16 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
 
   private void syncPackageInfo(String packageName) {
     android.app.Application app = application();
-    if (app == null || packageName == null || !packageName.equals(app.getPackageName())) return;
+    if (app == null || packageName == null) return;
+    int uid;
+    if (packageName.equals(app.getPackageName())) {
+      uid = Process.myUid();
+    } else if (dev.apksim.DesktopIpc.active && dev.apksim.DesktopIpc.hasPackage(packageName)) {
+      uid = dev.apksim.DesktopIpc.uidOf(packageName);
+      if (uid < 0) return;
+    } else {
+      return;
+    }
     PackageInfo info = getInternalMutablePackageInfo(packageName);
     if (info == null || info.requestedPermissions == null) return;
     if (info.requestedPermissionsFlags == null || info.requestedPermissionsFlags.length != info.requestedPermissions.length) {
@@ -293,7 +317,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     for (int i = 0; i < info.requestedPermissions.length; i++) {
       String p = info.requestedPermissions[i];
       if (p == null) continue;
-      boolean granted = app.checkPermission(p, Process.myPid(), Process.myUid()) == PackageManager.PERMISSION_GRANTED;
+      boolean granted = app.checkPermission(p, Process.myPid(), uid) == PackageManager.PERMISSION_GRANTED;
       info.requestedPermissionsFlags[i] = granted
           ? info.requestedPermissionsFlags[i] | PackageInfo.REQUESTED_PERMISSION_GRANTED
           : info.requestedPermissionsFlags[i] & ~PackageInfo.REQUESTED_PERMISSION_GRANTED;

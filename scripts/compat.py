@@ -374,6 +374,17 @@ def native_activities(tags, superclasses, package):
     return found
 
 
+def requires_splits(tags):
+    for tag, attrs in tags:
+        if attrs is None:
+            continue
+        if ((tag == "manifest" and attrs.get("split")) or tag == "uses-split" or
+                (tag in ("manifest", "application") and (attrs.get("isSplitRequired") or attrs.get("requiredSplitTypes"))) or
+                (tag == "meta-data" and attrs.get("name") == "com.android.vending.splits.required" and attrs.get("value"))):
+            return True
+    return False
+
+
 def scan(path, abi=ABI):
     findings = []
 
@@ -400,14 +411,8 @@ def scan(path, abi=ABI):
         dex = sorted((e for e in files if re.fullmatch(r"classes[0-9]*\.dex", e.filename)),
                      key=lambda e: int(e.filename[len("classes"):-len(".dex")] or "1"))
         dex_data = [z.read(e) for e in dex]
-        for tag, attrs in tags:
-            if attrs is None:
-                continue
-            if ((tag == "manifest" and attrs.get("split")) or tag == "uses-split" or
-                    (tag in ("manifest", "application") and (attrs.get("isSplitRequired") or attrs.get("requiredSplitTypes"))) or
-                    (tag == "meta-data" and attrs.get("name") == "com.android.vending.splits.required" and attrs.get("value"))):
-                add(2, "splits", "Split package. Launch the complete .apks archive or folder of APKs.")
-                break
+        if requires_splits(tags):
+            add(2, "splits", "Split package. Launch the complete .apks archive or folder of APKs.")
         activities = native_activities(tags, dex_superclasses(dex_data), info["package"])
         if activities:
             launcher = any(is_launcher for _, is_launcher in activities)

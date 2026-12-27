@@ -2,12 +2,15 @@
 // running in an apksim instance of its own (a JVM, as an Android app has a process of its own), with a home screen,
 // an all-apps drawer, recents and gesture navigation drawn here, as Android's launcher and SystemUI draw them.
 //
+// With --shared-jvm one trusted desktop is one ShellApp. Its plugin owns the activity windows,
+// including keyboard focus. Only that desktop has a process, display feed, Home icon and Recents card.
+//
 // Each app runs headless (`apksim --headless --control auto APK`); its screen reaches this process as shared
 // IOSurfaces (`surfacewatch`, native/surfaceclient.m, docs/shared-surfaces.md) shown as a plain CALayer's contents, so
 // compositing costs no copy and no GPU work of its own. Input goes to the front app as `touch` control commands. A
 // backgrounded app gets `home` (onPause, onStop, onTrimMemory(UI_HIDDEN)) and stays alive with its state; switching back
-// is `resume` and a layer shown again, with no JVM work. Apps start from the folder's standby pool (APKSIM_STANDBYS,
-// which this sets to fit the apps it was given), so opening one costs a warm launch.
+// resumes its task. A process started for background IPC has no layer or feed until its first activity. Apps start
+// from the folder's standby pool (APKSIM_STANDBYS) unless APKSIM_STANDBY=0.
 //
 // Nothing here is Google's: the look follows a Pixel's launcher and system UI (the date line and the weather, a
 // four-column grid whose icons move, an unlabelled dock above a search pill, the swipe-up drawer, Android's status
@@ -17,13 +20,16 @@
 // here (or the user's own). docs/multi-app.md says what each does.
 //
 //   apksim-shell --root APKSIM_FOLDER --cache DIR [--control PORT] [--size WxH] [--theme light|dark]
-//                [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] APK...
+//                [--window front|background] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON]
+//                (APK... | --shared-jvm TRUSTED_DIR)
 //
 // --control PORT answers one-line commands (scripts/multiapp-check.sh): state, open NAME|N, home, recents, drawer,
 // back, close NAME, tap X Y, swipe X1 Y1 X2 Y2 [MS] [HOLD_MS], drag X1 Y1 X2 Y2 [PRESS_MS] [MS], wheel X Y DELTA,
 // type TEXT, key NAME, nav gestures|buttons, shade [open|close|toggle], qs [TILE on|off|toggle], notes, slots,
-// weather [set CELSIUS SYMBOL], fps NAME, shown NAME, shot FILE.png, film DIR MS, quit.
+// tasks, recents-cards, open-task TASK_ID, close-task TASK_ID, weather [set CELSIUS SYMBOL], fps NAME, shown NAME,
+// presentation NAME|N, snapshot NAME|N, shot FILE.png, film DIR MS, quit.
 // Coordinates are the device's pixels, as an instance's own commands take them.
+#import <Accelerate/Accelerate.h>
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
@@ -39,6 +45,7 @@
 #include <spawn.h>
 #include <stdatomic.h>
 #include <sys/socket.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -50,6 +57,9 @@ static int devW = 822, devH = 1782;  // device pixels; the window shows them at 
 static const CGFloat barPt = 24;     // the status bar, as an instance's (SystemBars: 24 dp)
 // The navigation bar: 24 dp with gesture navigation, 48 dp with three buttons (--nav buttons), as SystemBars has them.
 static BOOL navButtonsMode;
+static BOOL backgroundWindow;
+static NSArray<NSString *> *sharedPeers;
+static NSString *sharedDesktop;  // explicit local workspace directory, never inferred from ordinary APKs
 static CGFloat navPt = 24;
 
 static int64_t nowMs(void) {
@@ -124,6 +134,54 @@ static int spawnClean(pid_t *pid, const char **argv, posix_spawn_file_actions_t 
 
 typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
 
+// The Recents card is already smaller than the screen. Keep its pixels ready to show, and only
+// expand the original on a Screenshot tap. Both are private to this shell and never written to a cache.
+@interface CardSnapshot : NSObject
+@property IOSurfaceRef preview;
+@property(strong) NSData *original;
+@property size_t width, height, row;
+@end
+
+@implementation CardSnapshot
+- (void)dealloc {
+  if (_preview) CFRelease(_preview);
+}
+
++ (instancetype)fromSurface:(IOSurfaceRef)source scale:(double)scale {
+  size_t w = IOSurfaceGetWidth(source), h = IOSurfaceGetHeight(source), row = IOSurfaceGetBytesPerRow(source);
+  size_t pw = MAX(1, lround(w * scale)), ph = MAX(1, lround(h * scale));
+  CardSnapshot *card = [CardSnapshot new];
+  card.width = w;
+  card.height = h;
+  card.row = row;
+  if (IOSurfaceLock(source, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess) return nil;
+  @try {
+    void *pixels = IOSurfaceGetBaseAddress(source);
+    NSData *raw = [NSData dataWithBytesNoCopy:pixels length:row * h freeWhenDone:NO];
+    NSData *packed = [raw compressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
+    // A busy photo may compress poorly. Require at least 15% savings, including row and page rounding.
+    size_t budget = IOSurfaceGetAllocSize(source) * 85 / 100;
+    if (!packed || packed.length + pw * ph * 4 > budget) return nil;
+    NSDictionary *props = @{(id)kIOSurfaceWidth:@(pw), (id)kIOSurfaceHeight:@(ph),
+                             (id)kIOSurfaceBytesPerElement:@4, (id)kIOSurfacePixelFormat:@((uint32_t)'BGRA')};
+    IOSurfaceRef small = IOSurfaceCreate((__bridge CFDictionaryRef)props);
+    if (!small) return nil;
+    card.preview = small;
+    if (packed.length + IOSurfaceGetAllocSize(small) > budget || IOSurfaceLock(small, 0, NULL) != kIOReturnSuccess)
+      return nil;
+    vImage_Buffer src = {pixels, h, w, row};
+    vImage_Buffer dst = {IOSurfaceGetBaseAddress(small), ph, pw, IOSurfaceGetBytesPerRow(small)};
+    vImage_Error err = vImageScale_ARGB8888(&src, &dst, NULL, kvImageDoNotTile);
+    IOSurfaceUnlock(small, 0, NULL);
+    if (err) return nil;
+    card.original = packed;
+    return card;
+  } @finally {
+    IOSurfaceUnlock(source, kIOSurfaceLockReadOnly, NULL);
+  }
+}
+@end
+
 @interface ShellApp : NSObject
 @property(copy) NSString *apk, *name, *label, *key;
 @property(copy) NSString *cacheKey;  // the icon cache's file name: the APK's name and a hash of its path
@@ -133,6 +191,7 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
 @property pid_t clientPid;
 @property(strong) CALayer *layer;      // the app's screen, in the window
 @property(strong) CALayer *splash;     // the icon on a plain screen until the first frame
+@property BOOL deferred;                // started with --no-activity: an icon tap can start its launcher in place
 @property BOOL background;             // sent `home`: frames are not shown, the last one stays for recents
 @property BOOL darkStatus, darkNav;
 // What the app's last frame shows under each bar (bandLuma): YES when it is light, so the bar's icons must be dark.
@@ -142,6 +201,7 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
 @property int64_t lastUsed;
 @property int ctlFd;                   // a control connection kept open for input
 @property IOSurfaceRef last;           // the surface on screen (retained), also the recents card's
+@property(strong) CardSnapshot *snapshot;  // only while last holds the reduced frame
 @property(strong) NSThread *feed;
 @property int fps;                     // frames received in the last whole second
 @property int64_t shown;               // frames of this instance put in the window (`shown NAME`)
@@ -158,23 +218,25 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
 // When `resume` was last sent (CACurrentMediaTime): a bars poll on a connection of its own can be answered before the
 // instance has run it, and its "hidden=home" then means the app is still coming back, not that it left.
 @property double resumedAt;
+// Changes when an instance starts or its task comes forward. Stopping a hidden task's feed must
+// invalidate frames, but not an in-flight check for the last activity finishing in that same task.
+@property NSUInteger activation;
 @end
 
 @interface ShellApp () {
  @public
   atomic_int frames;     // frames received in the current second (the feed's thread counts, the main thread reads)
-  atomic_bool stopping;  // the feed's thread stops at its next turn
   // The frame `last` holds (its seq), which the feed must not give back to the instance: a surface given back is drawn
   // into again, and a backgrounded app's recents card showed whatever the instance drew next (an empty screen).
   // Both under pinLock: the feed decides what to give back and the main thread what to pin as one step each, or a
   // frame pinned just after the feed read the old pin would be given back anyway.
   os_unfair_lock pinLock;
+  ApksimSurfaceClient *watch;  // under pinLock so the main thread can interrupt a read without racing close
   int64_t pinned;
   int64_t released;  // the newest frame the feed gave back: one shown after it may already be drawn over
-  // Which instance the feed and the pin counters belong to. A new instance (reopened after a close, or restarted) counts
-  // its frames from 1 again: with the old counters every frame up to the old instance's last was taken as given back
-  // and thrown away. A frame of an older instance still on its way to the main thread is dropped by its generation.
-  int gen;
+  // A new watch starts counting at 1 even in the same process. Drop frames still on their way to the
+  // main thread from an earlier watch and reset its pin counters together with this generation.
+  atomic_int gen;
   int noteFetches;  // `notifications shell` fetches started (fetchNotes): only the newest is applied
 }
 @end
@@ -184,6 +246,43 @@ typedef NS_ENUM(int, AppState) { AppStopped, AppStarting, AppRunning };
   if (_last) CFRelease(_last);
 }
 @end
+
+// One Android task inside the single --shared-jvm Workspace, synced from `[apksim] system: tasks ...`.
+@interface SharedTask : NSObject
+@property int taskId;
+@property(copy) NSString *pkg, *label;
+@property BOOL dynamic, excluded;
+@property CGRect bounds;  // device pixels (top-down)
+@end
+
+@implementation SharedTask
+@end
+
+static NSString *decodeTaskLabel(NSString *b64, NSString *fallback) {
+  if (!b64.length || [b64 isEqualToString:@"-"]) return fallback ?: @"";
+  NSData *data = [[NSData alloc] initWithBase64EncodedString:b64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  if (!data) {
+    NSMutableString *norm = [[b64 stringByReplacingOccurrencesOfString:@"-" withString:@"+"] mutableCopy];
+    [norm replaceOccurrencesOfString:@"_" withString:@"/" options:0 range:NSMakeRange(0, norm.length)];
+    while (norm.length % 4) [norm appendString:@"="];
+    data = [[NSData alloc] initWithBase64EncodedString:norm options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  }
+  NSString *decoded = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+  return decoded.length ? decoded : (fallback ?: @"");
+}
+
+static int taskIdFromCardName(NSString *name) {
+  if (![name hasPrefix:@"task:"]) return 0;
+  NSString *rest = [name substringFromIndex:5];
+  if (!rest.length || [rest rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound)
+    return 0;
+  return rest.intValue;
+}
+
+static NSString *oneLine(NSString *s) {
+  if (!s.length) return @"";
+  return [[s stringByReplacingOccurrencesOfString:@"\r" withString:@" "] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+}
 
 #pragma mark - The shell
 
@@ -242,11 +341,16 @@ typedef NS_ENUM(int, Mode) { ModeHome, ModeApp, ModeRecents, ModeDrawer };
 @property CGRect releasedFrame;
 @property CGFloat releasedRadius;
 @property int controlPort;
+@property BOOL manageStandbys;
+@property NSUInteger standbyGeneration;
 // Requests for a result handed to another app: token -> {requester, its request id}.
 @property(strong) NSMutableDictionary<NSNumber *, NSArray *> *requests;
 // Bindings to another app's service: token -> {client, its binding id, the service's app}.
 @property(strong) NSMutableDictionary<NSNumber *, NSArray *> *binds;
 @property int lastToken;
+// Live Android tasks reported by the --shared-jvm Workspace, in bottom-to-top z-order (focused task last).
+@property(strong) NSMutableArray<SharedTask *> *sharedTasks;
+@property int openingTaskId;  // set briefly while openSharedTask: morphs from a specific Recents task card
 @end
 
 static Shell *shell;
@@ -525,20 +629,73 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
 
 #pragma mark Starting and stopping apps
 
-- (void)launch:(ShellApp *)a {
+// Only stopped apps can take a standby. Keep enough for an app and its first IPC peer, and let
+// the launcher's shared pool arbitrate the slots. Never retire another session's waiting JVM.
+- (void)warmStandbys:(int)retries {
+  if (!strcmp(getenv("APKSIM_STANDBY") ?: "1", "0")) return;
+  const char *pool = getenv("APKSIM_STANDBYS") ?: "2";
+  if (self.manageStandbys) {
+    int stopped = 0;
+    for (ShellApp *app in self.apps)
+      if (app.state == AppStopped) stopped++;
+    if (!stopped) return;
+    int pressure = 0;
+    size_t size = sizeof pressure;
+    if (!sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &size, NULL, 0) && pressure > 1) return;
+    pool = stopped == 1 ? "1" : "2";
+  }
+  NSString *launcher = [root stringByAppendingPathComponent:@"apksim"];
+  const char *argv[] = {launcher.UTF8String, "--spawn-standby", "", pool, self.manageStandbys ? "--reserve" : NULL, NULL};
+  pid_t pid;
+  if (spawnClean(&pid, argv, NULL)) return;
+  NSUInteger generation = self.standbyGeneration;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    int st;
+    while (waitpid(pid, &st, 0) < 0) {
+      if (errno != EINTR) return;
+    }
+    if (retries && WIFEXITED(st) && WEXITSTATUS(st) == 75) {
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        if (generation == self.standbyGeneration) [self warmStandbys:retries - 1];
+      });
+    }
+  });
+}
+
+// Coalesce a burst of launches or closes. Starting another app cancels a pending refill, including
+// when its launcher has yet to announce a port. A restart or a task switch consumes no slot.
+- (void)refillStandbys {
+  if (!self.manageStandbys) return;
+  NSUInteger generation = ++self.standbyGeneration;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    if (generation == self.standbyGeneration) [self warmStandbys:12];
+  });
+}
+
+- (void)launch:(ShellApp *)a deferred:(BOOL)deferred {
   if (a.state != AppStopped) return;
+  ++self.standbyGeneration;
   a.state = AppStarting;
-  a.background = NO;
-  atomic_store(&a->stopping, NO);
+  a.deferred = deferred;
+  a.background = !a.layer;
   int out[2];
   if (pipe(out) != 0) {
-    a.state = AppStopped;
+    [self ended:a];
     return;
   }
   NSString *launcher = [root stringByAppendingPathComponent:@"apksim"];
   NSMutableArray<NSString *> *args = [NSMutableArray arrayWithObjects:launcher, @"--headless", @"--control", @"auto", @"--nav-bar",
                                                                       navButtonsMode ? @"buttons" : @"gesture", nil];
   [args addObjectsFromArray:[self launchOptions]];
+  if (sharedDesktop) {
+    [args addObjectsFromArray:@[@"--no-defaults", @"--no-network", @"--no-autofill", @"--data-slots", @"sharedjvm",
+                                @"--locale", @"en-US",
+                                @"--device", @"1233x820@1", @"--device-kind", @"desktop",
+                                @"--plugin", [sharedDesktop stringByAppendingPathComponent:@"desktop.jar"]]];
+    for (NSString *peer in sharedPeers)
+      [args addObjectsFromArray:@[@"--peer", [sharedDesktop stringByAppendingPathComponent:peer]]];
+  }
+  if (deferred) [args addObject:@"--no-activity"];
   // The other apps, known to this one from its first line: `system peer` (below, once it runs) reaches it only after
   // its Application.onCreate and its first activity's, where an app that binds a companion's service found none.
   for (ShellApp *o in self.apps)
@@ -560,7 +717,7 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
   close(out[1]);
   if (err != 0) {
     close(out[0]);
-    a.state = AppStopped;
+    [self ended:a];
     NSLog(@"apksim-shell: cannot start %@: %s", a.apk, strerror(err));
     return;
   }
@@ -608,18 +765,24 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
 }
 
 - (void)attach:(ShellApp *)a port:(int)port {
-  // A second control port for the same app is a new instance (the app restarted its process): the old one's
+  // A second control announcement for the same app is a new instance (the app restarted its process): the old one's
   // connection and feed go, and its frame counters start again.
   if (a.ctlFd >= 0) close(a.ctlFd);
   a.ctlFd = -1;
   a.shown = 0;
-  os_unfair_lock_lock(&a->pinLock);
-  int gen = ++a->gen;
-  a->pinned = a->released = 0;
-  os_unfair_lock_unlock(&a->pinLock);
-  if (a.port && a.port != port) [self dropBindsOf:a];  // restarted: the old process's bindings went with it
+  ++a.activation;
+  [self stopFeed:a];
+  BOOL restarted = a.port != 0;
+  if (restarted) {
+    [self dropRoutesOf:a];
+    if (sharedDesktop && a == [self sharedWorkspaceApp]) {
+      [self.sharedTasks removeAllObjects];
+      if (self.mode == ModeRecents) [self layoutRecents:NO];
+    }
+  }
   a.port = port;
   a.state = AppRunning;
+  if (!restarted) [self refillStandbys];
   // Input goes down one connection kept open; its answers are read and dropped on a thread of its own.
   int fd = socket(AF_INET, SOCK_STREAM, 0);
   struct sockaddr_in sa = {.sin_family = AF_INET, .sin_port = htons(port)};
@@ -635,29 +798,128 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
     }];
   } else {
     close(fd);
-    a.ctlFd = -1;
+    [self closeApp:a];
+    return;
   }
+  if (a.layer) [self attachDisplay:a];
+  // The other apps, for its PackageManager and its intents (SystemLink), then what was waiting for it.
+  for (ShellApp *o in self.apps)
+    if (o != a) [self send:a command:[@"system peer " stringByAppendingString:o.apk]];
+  [self send:a command:navButtonsMode ? @"bars nav buttons" : @"bars nav gesture"];  // (changed while it started)
+  [self send:a command:@"notifications watch"];  // the shell draws its notifications (status bar, heads-up, shade)
+  for (NSString *c in a.waiting) [self send:a command:c];
+  [a.waiting removeAllObjects];
+  if (a.background && a.layer) [self backgroundTask:a sendHome:YES];  // left before it was up: `home` was not sent then
+  else if (a == self.front && self.mode == ModeApp)
+    [self send:a command:restarted && a.deferred ? @"system activate" : @"resume"];
+}
+
+// Invalidate queued frames before releasing the layer. Wake the reader even on a still screen so an
+// immediate reopen can take the single watcher slot. Only the reader closes the client and frees its ring.
+- (void)stopFeed:(ShellApp *)a {
+  os_unfair_lock_lock(&a->pinLock);
+  ++a->gen;
+  if (a->watch) apksim_surface_interrupt(a->watch);
+  a->watch = NULL;
+  a->pinned = a->released = 0;
+  atomic_store(&a->frames, 0);
+  os_unfair_lock_unlock(&a->pinLock);
+  a.fps = 0;
+  a.feed = nil;
+}
+
+- (void)discardDisplay:(ShellApp *)a {
+  [self stopFeed:a];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [a.layer removeAllAnimations];
+  [a.layer removeFromSuperlayer];
+  a.layer.contents = nil;
+  [CATransaction commit];
+  a.layer = nil;
+  a.splash = nil;
+  if (a.last) CFRelease(a.last);
+  a.last = NULL;
+  a.snapshot = nil;
+  a.sampled = NO;
+}
+
+// A stopped watch never reuses the pinned frame. Size the preview for the card on this display,
+// between half resolution (also used during the return animation) and the card's 70% scale.
+- (void)reduceSnapshot:(ShellApp *)a {
+  if (a.snapshot || !a.last) return;
+  static dispatch_queue_t queue;
+  if (!queue) queue = dispatch_queue_create("apksim recents", dispatch_queue_attr_make_with_qos_class(
+      DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+  double scale = self.cardSize.width * self.window.backingScaleFactor / IOSurfaceGetWidth(a.last);
+  NSUInteger activation = a.activation;
+  id frame = (__bridge id)a.last;  // strong capture until the worker and the main thread are done
+  dispatch_async(queue, ^{
+    @autoreleasepool {
+      CardSnapshot *card = [CardSnapshot fromSurface:(__bridge IOSurfaceRef)frame scale:MAX(0.5, MIN(0.7, scale))];
+      if (!card) return;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (a.activation != activation || !a.background || !a.lastUsed || a.feed || (__bridge id)a.last != frame) return;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        a.snapshot = card;
+        CFRelease(a.last);
+        a.last = (IOSurfaceRef)CFRetain(card.preview);
+        a.layer.contents = (__bridge id)a.last;
+        // Recents may already be open, even mid-drag. Replace only the contents of this card.
+        for (CALayer *layer in self.recentsLayer.sublayers)
+          if (layer.contents == frame) layer.contents = a.layer.contents;
+        [CATransaction commit];
+      });
+    }
+  });
+}
+
+// Keep the watch through quick switches. Do the one-off reduction only after the watch ends.
+- (void)releaseBackgroundFeedLater:(ShellApp *)a {
+  if (!a.feed || !a.lastUsed || !a.last) return;
+  NSUInteger activation = a.activation;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    if (a.activation != activation || !a.background || !a.lastUsed || !a.feed) return;
+    [self stopFeed:a];
+    [self reduceSnapshot:a];
+  });
+}
+
+- (void)backgroundTask:(ShellApp *)a sendHome:(BOOL)sendHome {
+  a.background = YES;
+  if (sendHome) [self send:a command:@"home"];
+  [self releaseBackgroundFeedLater:a];
+}
+
+// Reattach behind the retained frame. The new watch requests a redraw even for a still screen.
+- (void)attachDisplay:(ShellApp *)a {
+  if (a.state != AppRunning || (a.feed && !a.feed.isFinished)) return;
+  if (a.feed) [self stopFeed:a];  // a broken connection: its replacement also counts from 1
+  int port = a.port, gen = a->gen;
   // The screen: frames on a thread of the feed's own. Two are held at a time (the one shown and the next), so the
   // instance always has two of its ring's four surfaces free.
   ShellApp *__weak weak = a;
   NSThread *t = [[NSThread alloc] initWithBlock:^{
     char err[256] = "stopped";
     ApksimSurfaceClient *c = NULL;
-    for (int i = 0; i < 50 && !c && !atomic_load(&a->stopping); i++) {
+    for (int i = 0; i < 50 && !c && a->gen == gen; i++) {
       c = apksim_surface_attach(port, NULL, err, sizeof err);
       if (!c) usleep(100000);
     }
     if (!c) {
-      NSLog(@"apksim-shell: %@: no screen feed: %s", a.name, err);
+      if (a->gen == gen) NSLog(@"apksim-shell: %@: no screen feed: %s", a.name, err);
       return;
     }
+    os_unfair_lock_lock(&a->pinLock);
+    if (a->gen == gen) a->watch = c;
+    os_unfair_lock_unlock(&a->pinLock);
     int64_t shown = 0, previous = 0, held = 0;
     ApksimSurfaceFrame f;
-    while (!atomic_load(&a->stopping) && a->gen == gen) {
+    while (a->gen == gen) {
       int r = apksim_surface_next(c, &f, 250);
       if (r < 0) break;
       if (r == 0) continue;
-      atomic_fetch_add(&a->frames, 1);
       // The frame the shell shows last stays out of the ring until a newer one is shown (pinned): a held one that is
       // no longer pinned goes back first, then the one before this, unless it is the pinned one.
       int64_t give[2] = {0, 0};
@@ -666,6 +928,7 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
         os_unfair_lock_unlock(&a->pinLock);
         break;
       }
+      atomic_fetch_add(&a->frames, 1);
       if (held && held != a->pinned) give[0] = held, held = 0;
       if (previous) {
         if (previous == a->pinned) held = previous;
@@ -687,22 +950,16 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
         CFRelease(s);
       });
     }
+    os_unfair_lock_lock(&a->pinLock);
+    if (a->watch == c) a->watch = NULL;
+    os_unfair_lock_unlock(&a->pinLock);
     apksim_surface_close(c);
   }];
   t.name = [NSString stringWithFormat:@"feed %@", a.name];
   t.qualityOfService = NSQualityOfServiceUserInteractive;
   a.feed = t;
   [t start];
-  if ([self iconStale:a]) [self readIcon:a];
-  // The other apps, for its PackageManager and its intents (SystemLink), then what was waiting for it.
-  for (ShellApp *o in self.apps)
-    if (o != a) [self send:a command:[@"system peer " stringByAppendingString:o.apk]];
-  [self send:a command:navButtonsMode ? @"bars nav buttons" : @"bars nav gesture"];  // (changed while it started)
-  [self send:a command:@"notifications watch"];  // the shell draws its notifications (status bar, heads-up, shade)
-  for (NSString *c in a.waiting) [self send:a command:c];
-  [a.waiting removeAllObjects];
-  if (a.background) [self send:a command:@"home"];  // left before it was up: `home` was not sent then
-  else if (a == self.front && self.mode == ModeApp) [self send:a command:@"resume"];
+  if (!sharedDesktop && [self iconStale:a]) [self readIcon:a];
 }
 
 - (void)show:(ShellApp *)a surface:(IOSurfaceRef)s seq:(int64_t)seq gen:(int)gen width:(int)w height:(int)h {
@@ -756,12 +1013,17 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
   BOOL first = a.last == NULL;
   if (a.last) CFRelease(a.last);
   a.last = (IOSurfaceRef)CFRetain(s);
+  a.snapshot = nil;
   if (self.front == a && self.mode == ModeApp) [self sampleBars:a force:NO];
-  if (first && a.background && self.mode == ModeRecents) [self layoutRecents:NO];  // its card had only its icon
+  if (first && a.background) {
+    if (self.mode == ModeRecents) [self layoutRecents:NO];  // its card had only its icon
+    [self releaseBackgroundFeedLater:a];  // left during startup, before a frame was available to keep
+  }
 }
 
-- (void)ended:(ShellApp *)a {
-  atomic_store(&a->stopping, YES);
+- (void)dropRoutesOf:(ShellApp *)a {
+  ++a->noteFetches;
+  a.caller = nil;
   // Requests it made go with it; ones handed to it that it will not answer now are cancelled for their requesters.
   for (NSNumber *t in self.requests.allKeys) {
     NSArray *r = self.requests[t];
@@ -775,18 +1037,27 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
   [self notesChanged];
   for (ShellApp *o in self.apps)
     if (o.caller == a) o.caller = nil;
+}
+
+- (void)ended:(ShellApp *)a {
+  [self discardDisplay:a];
+  ShellApp *caller = a.caller;
+  [self dropRoutesOf:a];
+  if (sharedDesktop && a == [self sharedWorkspaceApp]) [self.sharedTasks removeAllObjects];
+  a.lastUsed = a.shown = 0;
   if (a.ctlFd >= 0) close(a.ctlFd);
   a.ctlFd = -1;
   a.state = AppStopped;
+  [self refillStandbys];
   a.port = 0;
   a.clientPid = 0;
-  [a.layer removeFromSuperlayer];
-  a.layer = nil;
-  if (a.last) CFRelease(a.last);
-  a.last = NULL;
   if (self.front == a) {
     self.front = nil;
-    if (self.mode == ModeApp) [self goHome:NO];
+    if (self.mode == ModeApp) {
+      // Cancellation was sent above. A stopped caller receives it only when its task resumes.
+      if (caller.state == AppRunning && caller.lastUsed) [self open:caller activate:NO];
+      else [self goHome:NO];
+    }
   }
   if (self.mode == ModeRecents) [self layoutRecents:NO];
 }
@@ -803,7 +1074,8 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
 
 - (void)send:(ShellApp *)a command:(NSString *)cmd {
   if (a.ctlFd < 0 || a.state != AppRunning) return;
-  if ([cmd isEqualToString:@"resume"]) a.resumedAt = CACurrentMediaTime();
+  if ([cmd isEqualToString:@"resume"] || [cmd isEqualToString:@"system activate"] || [cmd hasPrefix:@"system deliver "])
+    a.resumedAt = CACurrentMediaTime();
   NSString *line = [cmd stringByAppendingString:@"\n"];
   const char *b = line.UTF8String;
   size_t n = strlen(b), done = 0;
@@ -872,7 +1144,16 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
   l.cornerRadius = size / 2;
   l.masksToBounds = YES;
   l.contentsScale = 2;
-  if (a.icon) {
+  if (sharedDesktop) {
+    l.backgroundColor = [NSColor colorWithSRGBRed:0.08 green:0.17 blue:0.21 alpha:1].CGColor;
+    for (int i = 0; i < 3; i++) {
+      CALayer *pane = [CALayer layer];
+      pane.frame = CGRectMake(size * (0.17 + i * 0.23), size * 0.26, size * 0.19, size * 0.48);
+      pane.cornerRadius = size * 0.04;
+      pane.backgroundColor = (i == 1 ? NSColor.whiteColor : [NSColor colorWithSRGBRed:0.58 green:0.91 blue:0.8 alpha:1]).CGColor;
+      [l addSublayer:pane];
+    }
+  } else if (a.icon) {
     l.contents = a.icon;
     l.contentsGravity = kCAGravityResizeAspectFill;
   } else {
@@ -909,12 +1190,20 @@ static const CGFloat kIcon = 60, kSide = 14, kLabel = 13, kCardRadius = 24;
   self.wallLightTop = top > 0.62;
   self.wallLightBottom = bottom > 0.62;
   self.wallpaper = (__bridge_transfer id)img;
-  // Behind recents the wallpaper is blurred, as a Pixel's overview shows it: once, here.
+  // Only Recents uses the blur. It spans 1/14 of the width, so a small backdrop suffices.
+  // Render it once on the CPU to avoid keeping GPU resources for an idle shell.
   CIImage *ci = [CIImage imageWithCGImage:img];
+  CGFloat scale = MIN(1.0, 320.0 / MAX(ci.extent.size.width, ci.extent.size.height));
+  if (scale < 1) {
+    CGFloat sx = MAX(1, round(ci.extent.size.width * scale)) / ci.extent.size.width;
+    CGFloat sy = MAX(1, round(ci.extent.size.height * scale)) / ci.extent.size.height;
+    ci = [ci imageByApplyingTransform:CGAffineTransformMakeScale(sx, sy) highQualityDownsample:YES];
+  }
   CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
   [blur setValue:[ci imageByClampingToExtent] forKey:kCIInputImageKey];
-  [blur setValue:@(CGImageGetWidth(img) / 14.0) forKey:kCIInputRadiusKey];
-  CGImageRef soft = [[CIContext context] createCGImage:blur.outputImage fromRect:ci.extent];
+  [blur setValue:@(ci.extent.size.width / 14.0) forKey:kCIInputRadiusKey];
+  CIContext *context = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer:@YES}];
+  CGImageRef soft = [context createCGImage:blur.outputImage fromRect:ci.extent];
   self.wallpaperBlurred = soft ? (__bridge_transfer id)soft : self.wallpaper;
 }
 
@@ -1713,8 +2002,69 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 // it if it is not running, as a device starts a receiver's process.
 - (void)system:(ShellApp *)a line:(NSString *)line {
   NSArray<NSString *> *w = [line componentsSeparatedByString:@" "];
+  if ([w[0] isEqualToString:@"tasks"]) {
+    if (sharedDesktop && a == [self sharedWorkspaceApp]) {
+      NSString *rest = line.length > 5
+          ? [[line substringFromIndex:5] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
+          : @"";
+      [self.sharedTasks removeAllObjects];
+      if (rest.length && ![rest isEqualToString:@"none"]) {
+        for (NSString *rec in [rest componentsSeparatedByString:@";"]) {
+          if (!rec.length) continue;
+          NSArray<NSString *> *f = [rec componentsSeparatedByString:@"|"];
+          if (f.count < 6) continue;
+          int tid = f[0].intValue;
+          if (tid <= 0) continue;
+          SharedTask *t = [SharedTask new];
+          t.taskId = tid;
+          t.pkg = f[1];
+          t.dynamic = f[2].intValue != 0 || [f[2] isEqualToString:@"true"];
+          t.excluded = f[3].intValue != 0 || [f[3] isEqualToString:@"true"];
+          NSArray<NSString *> *b = [f[4] componentsSeparatedByString:@","];
+          if (b.count == 4) t.bounds = CGRectMake(b[0].doubleValue, b[1].doubleValue, b[2].doubleValue, b[3].doubleValue);
+          else t.bounds = CGRectMake(0, 0, devW, devH);
+          t.label = decodeTaskLabel(f[5], t.pkg);
+          [self.sharedTasks addObject:t];
+        }
+      }
+      if (self.mode == ModeRecents) {
+        self.recentsOffset = MAX(0, MIN([self recentsMaxOffset], self.recentsOffset));
+        [self layoutRecents:NO];
+      }
+    }
+    return;
+  }
   if ([w[0] isEqualToString:@"notifications"]) {
     [self fetchNotes:a];
+    return;
+  }
+  if ([line isEqualToString:@"foreground"] && a.state == AppRunning) {
+    [self open:a activate:NO];
+    return;
+  }
+  if ([line isEqualToString:@"empty"] && a.deferred && a.lastUsed) {
+    // The last activity finished but the process stays for its services. A new open may already be
+    // in flight: confirm the stack off the UI thread and discard stale answers.
+    int port = a.port;
+    NSUInteger activation = a.activation;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      if (![ctl(port, @"activity", 1500) isEqualToString:@"none"]) return;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (a.activation != activation || !a.port) return;
+        a.lastUsed = 0;
+        ShellApp *caller = a.caller;
+        a.caller = nil;
+        if (self.front == a && self.mode == ModeApp) {
+          if (caller.state == AppRunning) [self cross:caller from:a back:YES];
+          else [self goHome:YES];
+        } else if (self.mode == ModeRecents) [self layoutRecents:NO];
+        // The outgoing layer is still visible during the 300 ms return animation. A new task during
+        // that transition can reuse the feed. Never let this cleanup take a later task's display.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+          if (a.activation == activation && a.port && !a.lastUsed) [self discardDisplay:a];
+        });
+      });
+    });
     return;
   }
   if ([self binding:a words:w]) return;
@@ -1735,10 +2085,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     } else {
       if (!to.waiting) to.waiting = [NSMutableArray array];
       [to.waiting addObject:cmd];
-      if (to.state == AppStopped) {
-        [self launch:to];
-        to.background = YES;
-      }
+      if (to.state == AppStopped) [self launch:to deferred:YES];
     }
     return;
   }
@@ -1766,13 +2113,13 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     }
     to.caller = a;
     if (self.front == a && self.mode == ModeApp) [self cross:to from:a back:NO];
-    else [self open:to];
+    else [self open:to activate:NO];
   } else if ([w[0] isEqualToString:@"result"] && w.count == 4) {
     NSArray *r = self.requests[@(w[1].intValue)];
     if (!r || r[2] != a) return;  // not a request this app was given
     [self answer:w[1].intValue code:w[2].intValue data:w[3]];
     // The activity that answered finished: as in its caller's task on a device, the caller comes back.
-    ShellApp *caller = a.caller;
+    ShellApp *caller = r[0];
     if (caller && caller.state == AppRunning && self.front == a && self.mode == ModeApp) {
       a.caller = nil;
       [self cross:caller from:a back:YES];
@@ -1808,10 +2155,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     } else {
       if (!to.waiting) to.waiting = [NSMutableArray array];
       [to.waiting addObject:cmd];
-      if (to.state == AppStopped) {
-        [self launch:to];
-        to.background = YES;  // sent `home` once it is up (attach)
-      }
+      if (to.state == AppStopped) [self launch:to deferred:YES];
     }
     return YES;
   }
@@ -1889,6 +2233,29 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
   [self send:r[0] command:[NSString stringWithFormat:@"system result %@ %d %@", r[1], code, data]];
 }
 
+- (void)prepareTask:(ShellApp *)a {
+  self.front = a;
+  if (!a.lastUsed && a.last) {
+    // Its task finished but the service process survived. Never show the old task on a fresh open.
+    CFRelease(a.last);
+    a.last = NULL;
+    a.snapshot = nil;
+    a.layer.contents = nil;
+  }
+  a.lastUsed = nowMs();
+  self.mode = ModeApp;
+  if (!a.layer) {
+    a.layer = [CALayer layer];
+    a.layer.contentsGravity = kCAGravityResizeAspectFill;
+    a.layer.backgroundColor = tSurface().CGColor;
+    a.layer.masksToBounds = YES;
+  }
+  if (!a.last && !a.splash) {
+    a.splash = [self iconLayer:a size:96];
+    [a.layer addSublayer:a.splash];
+  }
+}
+
 // One app's activity over another's, as an activity started in the same task: the new one slides in from the right
 // edge and fades in over the old one, which drifts a little left under it; going back (BACK) reverses it. Android's
 // own activity transition, not the launcher's open from an icon.
@@ -1896,19 +2263,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
   if (!to || to == from) return;
   [self hideRecents];
   [self hideDrawer:NO];
-  self.front = to;
-  to.lastUsed = nowMs();
-  self.mode = ModeApp;
-  if (!to.layer) {
-    to.layer = [CALayer layer];
-    to.layer.contentsGravity = kCAGravityResizeAspectFill;
-    to.layer.backgroundColor = tSurface().CGColor;
-    to.layer.masksToBounds = YES;
-  }
-  if (!to.last && !to.splash) {
-    to.splash = [self iconLayer:to size:96];
-    [to.layer addSublayer:to.splash];
-  }
+  [self prepareTask:to];
   CGRect full = self.rootLayer.bounds;
   CGFloat W = full.size.width;
   CALayer *newL = to.layer, *oldL = from.layer;
@@ -1975,16 +2330,8 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
       [top removeAnimationForKey:@"cross"];
     });
   }
-  if (from && !from.background) {
-    from.background = YES;
-    [self send:from command:@"home"];
-  }
-  if (to.state == AppStopped) {
-    [self launch:to];
-  } else if (to.background) {
-    to.background = NO;
-    [self send:to command:@"resume"];
-  }
+  if (from && !from.background) [self backgroundTask:from sendHome:YES];
+  [self present:to activate:NO];
   [self sampleBars:to force:YES];
   [self updateBars];
   [self pollBars];
@@ -2010,9 +2357,33 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
   return CGRectMake(self.W / 2 - kIcon / 2, self.H / 2 - kIcon / 2, kIcon, kIcon);
 }
 
+// Only an icon or a task switch asks for the launcher. An intent or notification supplies its own activity.
+// If a bind won the race to start the process, queue the tap on the same connection after the binding.
+- (void)present:(ShellApp *)a activate:(BOOL)activate {
+  if (a.state == AppStopped) {
+    [self launch:a deferred:!activate];
+    return;
+  }
+  ++a.activation;
+  BOOL hidden = a.background;
+  a.background = NO;
+  [self attachDisplay:a];
+  if (activate && a.deferred) {
+    if (a.state == AppRunning) [self send:a command:@"system activate"];
+    else {
+      if (!a.waiting) a.waiting = [NSMutableArray array];
+      if (![a.waiting.lastObject isEqualToString:@"system activate"]) [a.waiting addObject:@"system activate"];
+    }
+  } else if (hidden) [self send:a command:@"resume"];
+}
+
 // Brings an app to the front: started if it is not running (a warm launch from the standby pool), shown again if it
 // is (`resume`, its last frame already on its layer). The layer grows out of the icon, as a launcher's opening does.
 - (void)open:(ShellApp *)a {
+  [self open:a activate:YES];
+}
+
+- (void)open:(ShellApp *)a activate:(BOOL)activate {
   if (!a) return;
   ShellApp *old = self.front;
   if (old && old != a && self.mode == ModeApp) [self background:old animated:NO];
@@ -2036,20 +2407,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     [self hideRecents];
   }
   [self hideDrawer:NO];
-  self.front = a;
-  a.lastUsed = nowMs();
-  self.mode = ModeApp;
-  BOOL fresh = a.layer == nil;
-  if (fresh) {
-    a.layer = [CALayer layer];
-    a.layer.contentsGravity = kCAGravityResizeAspectFill;
-    a.layer.backgroundColor = tSurface().CGColor;
-    a.layer.masksToBounds = YES;
-  }
-  if (!a.last && !a.splash) {
-    a.splash = [self iconLayer:a size:96];
-    [a.layer addSublayer:a.splash];
-  }
+  [self prepareTask:a];
   a.layer.zPosition = 10;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
@@ -2102,12 +2460,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     m.timingFunction = emphasized();
     [a.splash addAnimation:m forKey:@"follow"];
   }
-  if (a.state == AppStopped) {
-    [self launch:a];
-  } else if (a.background) {
-    a.background = NO;
-    [self send:a command:@"resume"];
-  }
+  [self present:a activate:activate];
   [self sampleBars:a force:YES];
   [self updateBars];  // the bars as the app last had them, until the poll below says otherwise
   [self pollBars];
@@ -2116,10 +2469,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 // The app goes to the background: `home` (onPause, onStop, onTrimMemory(UI_HIDDEN)); its process stays.
 - (void)background:(ShellApp *)a animated:(BOOL)animated {
   if (!a) return;
-  if (!a.background) {
-    a.background = YES;
-    [self send:a command:@"home"];
-  }
+  if (!a.background) [self backgroundTask:a sendHome:YES];
   CALayer *l = a.layer;
   BOOL fromFinger = self.released;
   CGRect from = fromFinger ? self.releasedFrame : self.rootLayer.bounds;
@@ -2270,6 +2620,68 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 
 #pragma mark Recents
 
+- (ShellApp *)sharedWorkspaceApp {
+  return sharedDesktop && self.apps.count ? self.apps[0] : nil;
+}
+
+- (NSArray<SharedTask *> *)visibleSharedTasks {
+  NSMutableArray<SharedTask *> *list = [NSMutableArray array];
+  for (SharedTask *t in self.sharedTasks)
+    if (!t.excluded) [list addObject:t];
+  return list;
+}
+
+- (BOOL)useSharedTaskRecents {
+  ShellApp *ws = [self sharedWorkspaceApp];
+  return ws && ws.state != AppStopped && ws.lastUsed && [self visibleSharedTasks].count > 0;
+}
+
+- (SharedTask *)sharedTaskWithId:(int)taskId {
+  for (SharedTask *t in self.sharedTasks)
+    if (t.taskId == taskId) return t;
+  return nil;
+}
+
+- (NSString *)displayLabelForTask:(SharedTask *)t counts:(NSDictionary<NSString *, NSNumber *> *)pkgCounts {
+  NSString *base = t.label.length ? t.label : (t.pkg.length ? t.pkg : [NSString stringWithFormat:@"Task %d", t.taskId]);
+  if (pkgCounts[t.pkg].intValue > 1) {
+    NSString *suffix = [NSString stringWithFormat:@"#%d", t.taskId];
+    if (![base containsString:suffix]) return [NSString stringWithFormat:@"%@ · #%d", base, t.taskId];
+  }
+  return base;
+}
+
+- (BOOL)openSharedTask:(int)taskId {
+  ShellApp *ws = [self sharedWorkspaceApp];
+  if (!ws || ws.state != AppRunning) return NO;
+  [self send:ws command:[NSString stringWithFormat:@"task focus %d", taskId]];
+  self.openingTaskId = taskId;
+  [self open:ws];
+  self.openingTaskId = 0;
+  return YES;
+}
+
+- (BOOL)closeSharedTask:(int)taskId {
+  ShellApp *ws = [self sharedWorkspaceApp];
+  if (!ws || ws.state != AppRunning) return NO;
+  [self send:ws command:[NSString stringWithFormat:@"task close %d", taskId]];
+  NSUInteger idx = [self.sharedTasks indexOfObjectPassingTest:^BOOL(SharedTask *t, NSUInteger i, BOOL *stop) {
+    return t.taskId == taskId;
+  }];
+  if (idx != NSNotFound) [self.sharedTasks removeObjectAtIndex:idx];
+  if (self.mode == ModeRecents) {
+    NSUInteger remaining = [self visibleSharedTasks].count;
+    if (!remaining) {
+      [self goHome:YES];
+    } else {
+      CGFloat cardMax = (CGFloat)(remaining - 1) * [self cardPitch];
+      if (self.recentsOffset > cardMax) self.recentsOffset = cardMax;
+      [self settleRecents:0];
+    }
+  }
+  return YES;
+}
+
 - (NSArray<ShellApp *> *)recentApps {
   NSMutableArray *list = [NSMutableArray array];
   for (ShellApp *a in self.apps)
@@ -2290,14 +2702,31 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
   return [self cardSize].width + 16;
 }
 
-- (CGRect)recentsCardFrame:(ShellApp *)a {
-  NSArray *list = [self recentApps];
-  NSUInteger i = [list indexOfObject:a];
+- (CGRect)recentsFrameAtIndex:(NSUInteger)i count:(NSUInteger)count {
   CGSize s = [self cardSize];
   CGFloat y = (self.H - s.height) / 2 + 6;
-  if (i == NSNotFound) return CGRectMake((self.W - s.width) / 2, y, s.width, s.height);
-  CGFloat x = self.W / 2 - s.width / 2 + ((CGFloat)i - (CGFloat)(list.count - 1)) * [self cardPitch] + self.recentsOffset;
+  if (i == NSNotFound || !count) return CGRectMake((self.W - s.width) / 2, y, s.width, s.height);
+  CGFloat x = self.W / 2 - s.width / 2 + ((CGFloat)i - (CGFloat)(count - 1)) * [self cardPitch] + self.recentsOffset;
   return CGRectMake(x, y, s.width, s.height);
+}
+
+- (CGRect)recentsCardFrame:(ShellApp *)a {
+  if ([self useSharedTaskRecents] && a == [self sharedWorkspaceApp]) {
+    NSArray<SharedTask *> *tasks = [self visibleSharedTasks];
+    NSUInteger idx = tasks.count - 1;
+    if (self.openingTaskId > 0) {
+      for (NSUInteger i = 0; i < tasks.count; i++) {
+        if (tasks[i].taskId == self.openingTaskId) {
+          idx = i;
+          break;
+        }
+      }
+    }
+    return [self recentsFrameAtIndex:idx count:tasks.count];
+  }
+  NSArray *list = [self recentApps];
+  NSUInteger i = [list indexOfObject:a];
+  return [self recentsFrameAtIndex:i count:list.count];
 }
 
 // The app whose card is nearest the middle: the one the actions under the cards are for.
@@ -2308,16 +2737,24 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
   return list[MAX(0, MIN((NSInteger)list.count - 1, i))];
 }
 
+- (SharedTask *)centeredSharedTask {
+  NSArray<SharedTask *> *tasks = [self visibleSharedTasks];
+  if (!tasks.count) return nil;
+  NSInteger i = (NSInteger)tasks.count - 1 - (NSInteger)lround(self.recentsOffset / [self cardPitch]);
+  return tasks[MAX(0, MIN((NSInteger)tasks.count - 1, i))];
+}
+
+- (NSUInteger)recentsCount {
+  return [self useSharedTaskRecents] ? [self visibleSharedTasks].count : [self recentApps].count;
+}
+
 - (void)showRecents {
   [self shadeTo:0 animated:YES];
   ShellApp *a = self.mode == ModeApp ? self.front : nil;
   CGRect from = self.released ? self.releasedFrame : self.rootLayer.bounds;
   CGFloat fromRadius = self.released ? self.releasedRadius : 0;
   self.released = NO;
-  if (a && !a.background) {
-    a.background = YES;
-    [self send:a command:@"home"];
-  }
+  if (a && !a.background) [self backgroundTask:a sendHome:YES];
   [self hideDrawer:NO];
   [self.recentsSettle invalidate];
   self.mode = ModeRecents;
@@ -2356,9 +2793,14 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     double secs = 0.3;
     // The app's own card waits under the moving window until it arrives: fading in at its place meanwhile, it showed
     // as a second card beside the moving one.
+    NSString *hideKey = a.key;
+    if ([self useSharedTaskRecents] && a == [self sharedWorkspaceApp]) {
+      SharedTask *focused = [self visibleSharedTasks].lastObject;
+      if (focused) hideKey = [NSString stringWithFormat:@"task:%d", focused.taskId];
+    }
     CALayer *card = nil;
     for (CALayer *c in self.recentsLayer.sublayers)
-      if ([c.name isEqualToString:a.key]) card = c;
+      if ([c.name isEqualToString:hideKey]) card = c;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     card.hidden = YES;
@@ -2440,45 +2882,122 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   r.sublayers = nil;
-  NSArray<ShellApp *> *list = [self recentApps];
-  if (!list.count) {
-    CATextLayer *none = textLayer(@"No recent items", 16, tOnSurface(), NO);
-    none.frame = CGRectMake(0, self.H / 2 - 11, self.W, 22);
-    [r addSublayer:none];
-  }
-  for (ShellApp *a in list) {
-    CGRect f = [self recentsCardFrame:a];
-    // A card a finger is lifting goes up with it and fades as it leaves.
-    CGFloat lift = [a.key isEqualToString:self.cardDragKey] ? self.cardDragDy : 0;
-    float alpha = (float)MAX(0.25, 1 - MAX(0, lift) / (self.H * 0.6));
-    f.origin.y += lift;
-    CALayer *card = [CALayer layer];
-    card.frame = f;
-    card.cornerRadius = kCardRadius;
-    card.masksToBounds = YES;
-    card.backgroundColor = tSurface().CGColor;
-    card.contentsGravity = kCAGravityResizeAspectFill;
-    card.opacity = alpha;
-    if (a.last) {
-      card.contents = (__bridge id)a.last;
-    } else {  // no picture yet (still starting): its icon, as its splash shows it
-      CALayer *mark = [self iconLayer:a size:kIcon];
-      mark.position = CGPointMake(f.size.width / 2, f.size.height / 2);
-      [card addSublayer:mark];
+  if ([self useSharedTaskRecents]) {
+    ShellApp *ws = [self sharedWorkspaceApp];
+    NSArray<SharedTask *> *tasks = [self visibleSharedTasks];
+    NSMutableDictionary<NSString *, NSNumber *> *pkgCounts = [NSMutableDictionary dictionary];
+    for (SharedTask *t in tasks) pkgCounts[t.pkg] = @(pkgCounts[t.pkg].intValue + 1);
+    for (NSUInteger i = 0; i < tasks.count; i++) {
+      SharedTask *t = tasks[i];
+      NSString *cardKey = [NSString stringWithFormat:@"task:%d", t.taskId];
+      CGRect f = [self recentsFrameAtIndex:i count:tasks.count];
+      CGFloat lift = [cardKey isEqualToString:self.cardDragKey] ? self.cardDragDy : 0;
+      float alpha = (float)MAX(0.25, 1 - MAX(0, lift) / (self.H * 0.6));
+      f.origin.y += lift;
+      CALayer *card = [CALayer layer];
+      card.frame = f;
+      card.cornerRadius = kCardRadius;
+      card.masksToBounds = YES;
+      card.backgroundColor = tSurface().CGColor;
+      card.opacity = alpha;
+      if (ws.last) {
+        card.contents = (__bridge id)ws.last;
+        card.contentsGravity = kCAGravityResizeAspect;
+        CGFloat rx = MAX(0, MIN((CGFloat)devW, t.bounds.origin.x));
+        CGFloat ry = MAX(0, MIN((CGFloat)devH, t.bounds.origin.y));
+        CGFloat rw = MAX(0, MIN((CGFloat)devW - rx, t.bounds.size.width));
+        CGFloat rh = MAX(0, MIN((CGFloat)devH - ry, t.bounds.size.height));
+        if (rw > 0 && rh > 0 && devW > 0 && devH > 0) {
+          CGFloat u = rx / (CGFloat)devW;
+          CGFloat v = card.contentsAreFlipped ? (ry / (CGFloat)devH) : (((CGFloat)devH - (ry + rh)) / (CGFloat)devH);
+          card.contentsRect = CGRectMake(u, v, rw / (CGFloat)devW, rh / (CGFloat)devH);
+        }
+      } else {
+        CALayer *mark = [self iconLayer:ws size:kIcon];
+        mark.position = CGPointMake(f.size.width / 2, f.size.height / 2);
+        [card addSublayer:mark];
+      }
+      card.name = cardKey;
+      [r addSublayer:card];
+
+      // Above each card: colored package badge + task label (disambiguated when >1 task shares the package).
+      CGFloat badgeSize = 32;
+      NSString *badgeSrc = t.label.length ? t.label : (t.pkg ?: @"");
+      NSString *initial = badgeSrc.length ? [[badgeSrc substringToIndex:1] uppercaseString] : @"?";
+      CALayer *badge = [CALayer layer];
+      badge.bounds = CGRectMake(0, 0, badgeSize, badgeSize);
+      badge.cornerRadius = badgeSize / 2;
+      badge.masksToBounds = YES;
+      badge.contentsScale = 2;
+      badge.backgroundColor = colorFor(t.pkg ?: @"").CGColor;
+      CGFloat bfs = badgeSize * 0.48;
+      CATextLayer *bt = textLayer(initial, bfs, NSColor.whiteColor, YES);
+      bt.frame = CGRectMake(0, (badgeSize - bfs * 1.25) / 2, badgeSize, bfs * 1.25);
+      [badge addSublayer:bt];
+
+      NSString *title = [self displayLabelForTask:t counts:pkgCounts];
+      CGFloat maxLabelW = MAX(40, f.size.width - badgeSize - 24);
+      CGFloat labelW = MIN(maxLabelW, textWidth(title, 14, YES) + 4);
+      CGFloat gap = 8;
+      CGFloat totalW = badgeSize + gap + labelW;
+      CGFloat startX = CGRectGetMidX(f) - totalW / 2;
+      CGFloat headerMidY = CGRectGetMaxY(f) + 12 + badgeSize / 2;
+      badge.position = CGPointMake(startX + badgeSize / 2, headerMidY);
+      badge.opacity = alpha;
+      [r addSublayer:badge];
+      CATextLayer *lbl = textLayer(title, 14, tOnSurface(), YES);
+      lbl.alignmentMode = kCAAlignmentLeft;
+      lbl.frame = CGRectMake(startX + badgeSize + gap, headerMidY - 9.5, labelW, 19);
+      lbl.opacity = alpha;
+      [r addSublayer:lbl];
     }
-    card.name = a.key;
-    [r addSublayer:card];
-    CALayer *icon = [self iconLayer:a size:40];
-    icon.position = CGPointMake(CGRectGetMidX(f), CGRectGetMaxY(f) + 12 + 20);
-    icon.opacity = alpha;
-    [r addSublayer:icon];
-  }
-  if (list.count) {
+    CGRect first = [self recentsFrameAtIndex:0 count:tasks.count];
     [r addSublayer:[self pill:@"Screenshot" glyph:shotPath(16) name:@"#screenshot"
-                       center:CGPointMake(self.W / 2, CGRectGetMinY([self recentsCardFrame:list[0]]) - 16 - 20)]];
-    CGRect first = [self recentsCardFrame:list[0]];
+                       center:CGPointMake(self.W / 2, CGRectGetMinY(first) - 16 - 20)]];
     CGFloat w = textWidth(@"Clear all", 14, YES) + 40;
-    [r addSublayer:[self pill:@"Clear all" glyph:NULL name:@"#clear" center:CGPointMake(first.origin.x - 24 - w / 2, self.H / 2)]];
+    [r addSublayer:[self pill:@"Clear all" glyph:NULL name:@"#clear"
+                       center:CGPointMake(first.origin.x - 24 - w / 2, self.H / 2)]];
+  } else {
+    NSArray<ShellApp *> *list = [self recentApps];
+    if (!list.count) {
+      CATextLayer *none = textLayer(@"No recent items", 16, tOnSurface(), NO);
+      none.frame = CGRectMake(0, self.H / 2 - 11, self.W, 22);
+      [r addSublayer:none];
+    }
+    for (ShellApp *a in list) {
+      CGRect f = [self recentsCardFrame:a];
+      // A card a finger is lifting goes up with it and fades as it leaves.
+      CGFloat lift = [a.key isEqualToString:self.cardDragKey] ? self.cardDragDy : 0;
+      float alpha = (float)MAX(0.25, 1 - MAX(0, lift) / (self.H * 0.6));
+      f.origin.y += lift;
+      CALayer *card = [CALayer layer];
+      card.frame = f;
+      card.cornerRadius = kCardRadius;
+      card.masksToBounds = YES;
+      card.backgroundColor = tSurface().CGColor;
+      card.contentsGravity = kCAGravityResizeAspectFill;
+      card.opacity = alpha;
+      if (a.last) {
+        card.contents = (__bridge id)a.last;
+      } else {  // no picture yet (still starting): its icon, as its splash shows it
+        CALayer *mark = [self iconLayer:a size:kIcon];
+        mark.position = CGPointMake(f.size.width / 2, f.size.height / 2);
+        [card addSublayer:mark];
+      }
+      card.name = a.key;
+      [r addSublayer:card];
+      CALayer *icon = [self iconLayer:a size:40];
+      icon.position = CGPointMake(CGRectGetMidX(f), CGRectGetMaxY(f) + 12 + 20);
+      icon.opacity = alpha;
+      [r addSublayer:icon];
+    }
+    if (list.count) {
+      [r addSublayer:[self pill:@"Screenshot" glyph:shotPath(16) name:@"#screenshot"
+                         center:CGPointMake(self.W / 2, CGRectGetMinY([self recentsCardFrame:list[0]]) - 16 - 20)]];
+      CGRect first = [self recentsCardFrame:list[0]];
+      CGFloat w = textWidth(@"Clear all", 14, YES) + 40;
+      [r addSublayer:[self pill:@"Clear all" glyph:NULL name:@"#clear" center:CGPointMake(first.origin.x - 24 - w / 2, self.H / 2)]];
+    }
   }
   [CATransaction commit];
   if (animated) {
@@ -2495,7 +3014,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 
 // How far the row may be scrolled: from the most recent card in the middle to "Clear all" past the oldest.
 - (CGFloat)recentsMaxOffset {
-  NSUInteger n = [self recentApps].count;
+  NSUInteger n = [self recentsCount];
   return n ? (CGFloat)(n - 1) * [self cardPitch] + 96 : 0;
 }
 
@@ -2503,7 +3022,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 - (void)settleRecents:(CGFloat)velocity {
   CGFloat pitch = [self cardPitch], max = [self recentsMaxOffset];
   CGFloat aim = self.recentsOffset + velocity * 140;  // where a flick would carry it
-  NSUInteger n = [self recentApps].count;
+  NSUInteger n = [self recentsCount];
   CGFloat to = aim > max - 60 && n ? max : MAX(0, MIN((CGFloat)(n ? n - 1 : 0), round(aim / pitch))) * pitch;
   CGFloat from = self.recentsOffset;
   [self.recentsSettle invalidate];
@@ -2525,15 +3044,32 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 // Recents' "Screenshot": the app's last frame as a PNG in the folder instances save theirs to.
 - (void)screenshot:(ShellApp *)a {
   IOSurfaceRef surf = a.last;
-  if (!surf || IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess) return;
+  if (!surf) return;
+  CardSnapshot *card = a.snapshot;
+  size_t w = card ? card.width : IOSurfaceGetWidth(surf);
+  size_t h = card ? card.height : IOSurfaceGetHeight(surf);
+  size_t row = card ? card.row : IOSurfaceGetBytesPerRow(surf);
+  NSData *pixels;
+  if (card) {
+    pixels = [card.original decompressedDataUsingAlgorithm:NSDataCompressionAlgorithmLZ4 error:nil];
+    if (pixels.length != row * h) {
+      [self toast:@"Couldn't restore the screenshot"];
+      return;
+    }
+  } else {
+    if (IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess) return;
+    pixels = [NSData dataWithBytesNoCopy:IOSurfaceGetBaseAddress(surf) length:row * h freeWhenDone:NO];
+  }
+  CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
   CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextRef c = CGBitmapContextCreate(IOSurfaceGetBaseAddress(surf), IOSurfaceGetWidth(surf), IOSurfaceGetHeight(surf), 8,
-                                         IOSurfaceGetBytesPerRow(surf), rgb, kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst);
-  CGImageRef img = c ? CGBitmapContextCreateImage(c) : NULL;
-  if (c) CGContextRelease(c);
+  CGImageRef img = data ? CGImageCreate(w, h, 8, 32, row, rgb, kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst,
+                                        data, NULL, false, kCGRenderingIntentDefault) : NULL;
   CGColorSpaceRelease(rgb);
-  IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
-  if (!img) return;
+  if (data) CGDataProviderRelease(data);
+  if (!img) {
+    if (!card) IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
+    return;
+  }
   // STATE/screenshots, beside STATE/cache/shell.
   NSString *dir = [cacheDir.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"screenshots"];
   [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -2549,6 +3085,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
     CFRelease(d);
   }
   CGImageRelease(img);
+  if (!card) IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
   fprintf(stderr, "[apksim] shell screenshot %s\n", ok ? path.UTF8String : "failed");
   [self toast:ok ? @"Screenshot saved" : @"Couldn't save the screenshot"];
 }
@@ -2560,11 +3097,12 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 - (void)pollBars {
   ShellApp *a = self.front;
   if (!a || a.state != AppRunning || self.mode != ModeApp) return;
-  int port = a.port;
+  int port = a.port, gen = a->gen;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     NSString *r = ctl(port, @"sysbars", 1000);
     if (!r) return;
     dispatch_async(dispatch_get_main_queue(), ^{
+      if (a->gen != gen || !a.port) return;
       // A backgrounded instance has no bars to report (both answer light): the app keeps the ones it last had, so
       // reopening it does not show white icons over a light app until the next poll.
       if ([r containsString:@"hidden=none"]) {
@@ -2574,7 +3112,7 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
       // An answer within a second of a `resume` may have been read before it (another connection): later polls tell.
       if ([r containsString:@"hidden=home"] && self.front == a && self.mode == ModeApp && !a.background &&
           CACurrentMediaTime() - a.resumedAt > 1.0) {
-        a.background = YES;  // it went itself: no `home` to send
+        [self backgroundTask:a sendHome:NO];  // it went itself: no `home` to send
         ShellApp *caller = a.caller;
         a.caller = nil;
         // Opened by another app's intent: Back out of it returns to that app, as in one task on a device.
@@ -2850,10 +3388,7 @@ static CGPoint speed(void) {
   CGRect inFrom = in.hidden ? CGRectOffset(full, -away, 0) : in.frame;
   CGFloat inRadius = in.hidden ? 0 : in.cornerRadius;
   [self putAwayNeighbors:to];
-  if (!from.background) {
-    from.background = YES;
-    [self send:from command:@"home"];
-  }
+  if (!from.background) [self backgroundTask:from sendHome:YES];
   self.front = to;
   self.mode = ModeApp;
   [CATransaction begin];
@@ -2881,12 +3416,7 @@ static CGPoint speed(void) {
   morph(in, inFrom, inRadius, full, 0, 0.3, standard());
   morph(out, outFrom, outRadius, CGRectOffset(full, away, 0), 0, 0.3, standard());
   [CATransaction commit];
-  if (to.state == AppStopped) {
-    [self launch:to];
-  } else if (to.background) {
-    to.background = NO;
-    [self send:to command:@"resume"];
-  }
+  [self present:to activate:YES];
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     if (self.front == to && self.mode == ModeApp) to.lastUsed = nowMs();
   });
@@ -3047,7 +3577,7 @@ static void backSend(NSString *cmd) {
   }
   // The app moves its task back itself (Activity.onBackPressed on its last activity): no `home` to send. The window goes
   // at once; if the app's task has not moved back within a second (it handled Back after all), it comes back.
-  a.background = YES;
+  [self backgroundTask:a sendHome:NO];
   a.caller = nil;
   int port = a.port;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -3058,7 +3588,7 @@ static void backSend(NSString *cmd) {
     }
     if (!r || [r containsString:@"hidden=home"]) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (a.port != port || !a.background || (self.mode == ModeApp && self.front != a && self.front != caller)) return;
+      if (a.port != port || !a.lastUsed || !a.background || (self.mode == ModeApp && self.front != a && self.front != caller)) return;
       if (self.mode != ModeHome && !(self.mode == ModeApp && self.front == caller)) return;
       a.background = NO;  // never left: shown again without a `resume`, which it does not need
       [self open:a];
@@ -3093,10 +3623,7 @@ static void backSend(NSString *cmd) {
     morph(l, from, self.releasedRadius, to, 40, 0.22, standard());
     fade(l, 1, 0, 0, 0.2);
     [CATransaction commit];
-    if (caller.background) {
-      caller.background = NO;
-      [self send:caller command:@"resume"];
-    }
+    [self present:caller activate:NO];
     [self sampleBars:caller force:YES];
     [self updateBars];
     [self pollBars];
@@ -3193,7 +3720,8 @@ static void backSend(NSString *cmd) {
         recentsAxis = fabs(dx) >= fabs(dy) ? 1 : 2;
         if (recentsAxis == 2) {
           for (CALayer *l in self.recentsLayer.sublayers)
-            if (CGRectContainsPoint(l.frame, downAt) && [self appNamed:l.name]) self.cardDragKey = l.name;
+            if (CGRectContainsPoint(l.frame, downAt) && ([l.name hasPrefix:@"task:"] || [self appNamed:l.name]))
+              self.cardDragKey = l.name;
         }
       }
       if (recentsAxis == 1) {
@@ -3356,12 +3884,19 @@ static void backSend(NSString *cmd) {
     BOOL twice = now - self.lastRecentsTap < 330;
     self.lastRecentsTap = now;
     if (self.mode == ModeRecents) {
-      ShellApp *a = [self centeredRecent];
-      if (twice) {
-        NSArray<ShellApp *> *list = [self recentApps];
-        if (list.count > 1) a = list[list.count - 2];
+      if ([self useSharedTaskRecents]) {
+        NSArray<SharedTask *> *tasks = [self visibleSharedTasks];
+        SharedTask *t = [self centeredSharedTask];
+        if (twice && tasks.count > 1) t = tasks[tasks.count - 2];
+        if (t) [self openSharedTask:t.taskId];
+      } else {
+        ShellApp *a = [self centeredRecent];
+        if (twice) {
+          NSArray<ShellApp *> *list = [self recentApps];
+          if (list.count > 1) a = list[list.count - 2];
+        }
+        if (a) [self open:a];
       }
-      if (a) [self open:a];
     } else {
       [self showRecents];
     }
@@ -3396,9 +3931,21 @@ static void backSend(NSString *cmd) {
 
 - (void)recentsUp:(CGPoint)p dy:(CGFloat)dy tap:(BOOL)tap speed:(CGPoint)v {
   if (recentsAxis == 2) {
-    ShellApp *a = self.cardDragKey ? [self appNamed:self.cardDragKey] : nil;
+    NSString *dragKey = self.cardDragKey;
     self.cardDragKey = nil;
     self.cardDragDy = 0;
+    int taskId = taskIdFromCardName(dragKey);
+    if (taskId > 0) {
+      if (dy > 90 || (dy > 24 && v.y > 0.5)) {
+        [self closeSharedTask:taskId];
+      } else if (dy < -60) {
+        [self openSharedTask:taskId];
+      } else {
+        [self layoutRecents:NO];
+      }
+      return;
+    }
+    ShellApp *a = dragKey ? [self appNamed:dragKey] : nil;
     if (a && (dy > 90 || (dy > 24 && v.y > 0.5))) {
       // A card swiped up: the app's process ends, as a device's recents does. Its card goes at once.
       a.lastUsed = 0;
@@ -3427,6 +3974,11 @@ static void backSend(NSString *cmd) {
     } else if ([l.name isEqualToString:@"#screenshot"]) {
       [self screenshot:[self centeredRecent]];
     } else {
+      int taskId = taskIdFromCardName(l.name);
+      if (taskId > 0) {
+        [self openSharedTask:taskId];
+        return;
+      }
       ShellApp *a = [self appNamed:l.name];
       if (!a) continue;
       [self open:a];
@@ -3715,12 +4267,8 @@ static CALayer *tinted(NSImage *img, CGRect frame, NSColor *color) {
   [self hideHeadsUp:NO];
   [self shadeTo:0 animated:YES];
   if (a.state != AppRunning) return;
-  [self open:a];
-  NSString *key = noteKey(n);
-  int port = a.port;
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    ctl(port, [@"notifications open " stringByAppendingString:key], 3000);
-  });
+  // Only a local activity asks to come forward. A broadcast tap must not create a launcher task.
+  [self send:a command:[@"notifications open " stringByAppendingString:noteKey(n)]];
 }
 
 #pragma mark Heads-up
@@ -4463,6 +5011,52 @@ static CALayer *weatherGlyph(NSString *symbol, CGFloat s, NSColor *c) {
     for (ShellApp *x in self.apps) [out addObject:[NSString stringWithFormat:@"%@=%@", x.key, x.slot.length ? x.slot : @"-"]];
     return [out componentsJoinedByString:@" "];
   }
+  if ([c isEqualToString:@"tasks"]) {
+    if (!self.sharedTasks.count) return @"none";
+    NSMutableArray *out = [NSMutableArray array];
+    for (SharedTask *t in self.sharedTasks) {
+      [out addObject:[NSString stringWithFormat:@"%d:%@:%d:%d:%d,%d,%d,%d:%@", t.taskId, t.pkg ?: @"", t.dynamic ? 1 : 0,
+                                                t.excluded ? 1 : 0, (int)lround(t.bounds.origin.x), (int)lround(t.bounds.origin.y),
+                                                (int)lround(t.bounds.size.width), (int)lround(t.bounds.size.height), oneLine(t.label)]];
+    }
+    return [out componentsJoinedByString:@"; "];
+  }
+  if ([c isEqualToString:@"recents-cards"]) {
+    if (self.mode != ModeRecents) return @"none";
+    NSMutableArray *out = [NSMutableArray array];
+    if ([self useSharedTaskRecents]) {
+      NSArray<SharedTask *> *tasks = [self visibleSharedTasks];
+      NSMutableDictionary<NSString *, NSNumber *> *pkgCounts = [NSMutableDictionary dictionary];
+      for (SharedTask *t in tasks) pkgCounts[t.pkg] = @(pkgCounts[t.pkg].intValue + 1);
+      for (NSUInteger i = 0; i < tasks.count; i++) {
+        SharedTask *t = tasks[i];
+        CGRect f = [self recentsFrameAtIndex:i count:tasks.count];
+        CGPoint d = [self device:CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f))];
+        NSString *title = oneLine([self displayLabelForTask:t counts:pkgCounts]);
+        [out addObject:[NSString stringWithFormat:@"%@:%d:%d,%d:%@", t.pkg ?: @"", t.taskId, (int)lround(d.x), (int)lround(d.y), title]];
+      }
+    } else {
+      NSArray<ShellApp *> *list = [self recentApps];
+      for (NSUInteger i = 0; i < list.count; i++) {
+        ShellApp *app = list[i];
+        CGRect f = [self recentsFrameAtIndex:i count:list.count];
+        CGPoint d = [self device:CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f))];
+        [out addObject:[NSString stringWithFormat:@"%@:0:%d,%d:%@", app.key, (int)lround(d.x), (int)lround(d.y), oneLine(app.label)]];
+      }
+    }
+    return out.count ? [out componentsJoinedByString:@"; "] : @"none";
+  }
+  if ([c isEqualToString:@"open-task"] || [c isEqualToString:@"close-task"]) {
+    if (a.count < 2 || [a[1] rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location != NSNotFound)
+      return [NSString stringWithFormat:@"error: %@ TASK_ID", c];
+    int tid = a[1].intValue;
+    if (tid <= 0) return [NSString stringWithFormat:@"error: %@ TASK_ID", c];
+    ShellApp *ws = [self sharedWorkspaceApp];
+    if (!ws || ws.state != AppRunning) return @"error: workspace not running";
+    if (![self sharedTaskWithId:tid]) return [NSString stringWithFormat:@"error: no task %d", tid];
+    BOOL ok = [c isEqualToString:@"open-task"] ? [self openSharedTask:tid] : [self closeSharedTask:tid];
+    return ok ? @"ok" : @"error: workspace not running";
+  }
   if ([c isEqualToString:@"notes"]) {
     // notes: the notifications the shell shows, newest first: APP:TITLE, joined by " ; ".
     NSMutableArray *out = [NSMutableArray array];
@@ -4474,13 +5068,24 @@ static CALayer *weatherGlyph(NSString *symbol, CGFloat s, NSColor *c) {
     else if (a.count >= 2) return @"error: nav gestures|buttons";
     return navButtonsMode ? @"buttons" : @"gestures";
   }
-  if ([c isEqualToString:@"open"] || [c isEqualToString:@"close"] || [c isEqualToString:@"fps"] || [c isEqualToString:@"shown"]) {
+  if ([c isEqualToString:@"open"] || [c isEqualToString:@"close"] || [c isEqualToString:@"fps"] || [c isEqualToString:@"shown"] ||
+      [c isEqualToString:@"presentation"] || [c isEqualToString:@"snapshot"]) {
     // The name is the rest of the line: an app's name can have spaces.
     NSString *name = a.count > 1 ? [[a subarrayWithRange:NSMakeRange(1, a.count - 1)] componentsJoinedByString:@" "] : @"";
     ShellApp *app = name.length ? [self appNamed:name] : nil;
     if (!app) return [NSString stringWithFormat:@"error: no app %@", name];
     if ([c isEqualToString:@"open"]) return [self open:app], @"ok";
     if ([c isEqualToString:@"close"]) return [self closeApp:app], @"ok";
+    if ([c isEqualToString:@"snapshot"]) {
+      IOSurfaceRef s = app.last;
+      if (!s) return @"none";
+      return [NSString stringWithFormat:@"width=%zu height=%zu surfaceBytes=%zu compressedBytes=%zu",
+                       IOSurfaceGetWidth(s), IOSurfaceGetHeight(s), IOSurfaceGetAllocSize(s), app.snapshot.original.length];
+    }
+    if ([c isEqualToString:@"presentation"])
+      return [NSString stringWithFormat:@"feed=%d recent=%d visible=%d active=%d frame=%d", app.feed.isExecuting,
+                       [[self recentApps] containsObject:app], self.window.isVisible, NSApp.isActive,
+                       app.last && app.layer.contents == (__bridge id)app.last];
     if ([c isEqualToString:@"shown"]) return [NSString stringWithFormat:@"%lld", (long long)app.shown];
     return [NSString stringWithFormat:@"%d", app.fps];
   }
@@ -4605,13 +5210,18 @@ static BOOL looksLikeHttp(NSString *line) {
 #pragma mark App lifecycle
 
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
-  NSRect frame = NSMakeRect(0, 0, devW / 2.0, devH / 2.0);
+  CGFloat zoom = 0.5;
+  if (sharedDesktop) {
+    NSSize available = NSScreen.mainScreen.visibleFrame.size;
+    zoom = MIN(1, 0.9 * MIN(available.width / devW, available.height / devH));
+  }
+  NSRect frame = NSMakeRect(0, 0, devW * zoom, devH * zoom);
   self.window = [[NSWindow alloc] initWithContentRect:frame
                                             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
                                                       NSWindowStyleMaskResizable
                                               backing:NSBackingStoreBuffered
                                                 defer:NO];
-  self.window.title = @"apksim";
+  self.window.title = sharedDesktop ? @"apksim · Shared JVM" : @"apksim";
   self.window.contentAspectRatio = frame.size;
   self.window.delegate = self;
   self.view = [[ShellView alloc] initWithFrame:frame];
@@ -4624,23 +5234,14 @@ static BOOL looksLikeHttp(NSString *line) {
   [self applyTheme];
   [self startWeather];
   [self.window center];
-  [self.window makeKeyAndOrderFront:nil];
+  if (backgroundWindow) [self.window orderBack:nil];
+  else [self.window makeKeyAndOrderFront:nil];
   [self.window makeFirstResponder:self.view];
-  [NSApp activateIgnoringOtherApps:YES];
+  if (!backgroundWindow) [NSApp activateIgnoringOtherApps:YES];
   [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
     [self tick];
   }];
-  // The pool's first standby boots now, while the home screen is up, so the first app opened launches warm.
-  NSString *launcher = [root stringByAppendingPathComponent:@"apksim"];
-  const char *pool = getenv("APKSIM_STANDBYS") ?: "2";
-  const char *argv[] = {launcher.UTF8String, "--spawn-standby", "", pool, NULL};
-  pid_t pid;
-  if (spawnClean(&pid, argv, NULL) == 0) {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-      int st;
-      waitpid(pid, &st, 0);
-    });
-  }
+  [self warmStandbys:self.manageStandbys ? 12 : 0];
   if (self.controlPort >= 0) [self serve:self.controlPort];
   // A shell ended by a signal ends its apps too, as a quit does: nothing else watches it, and its apps' instances
   // kept running, holding their ports and data slots.
@@ -4665,6 +5266,7 @@ static BOOL looksLikeHttp(NSString *line) {
 }
 
 - (void)applicationWillTerminate:(NSNotification *)n {
+  ++self.standbyGeneration;
   // Every app's instance ends with the shell: `quit`, then its client (and so the instance) if it is still there.
   for (ShellApp *a in self.apps)
     if (a.port) ctl(a.port, @"quit", 1500);
@@ -4801,7 +5403,9 @@ int main(int argc, char **argv) {
     shell.query = @"";
     shell.requests = [NSMutableDictionary dictionary];
     shell.binds = [NSMutableDictionary dictionary];
+    shell.sharedTasks = [NSMutableArray array];
     shell.qsWifi = shell.qsBluetooth = YES;  // as an instance starts: Wi-Fi and Bluetooth on, mobile data off
+    BOOL explicitSize = NO;
     NSMutableArray<NSString *> *apks = [NSMutableArray array];
     for (int i = 1; i < argc; i++) {
       NSString *a = [NSString stringWithUTF8String:argv[i]];
@@ -4816,7 +5420,22 @@ int main(int argc, char **argv) {
           return 2;
         }
         shell.controlPort = port;
+      } else if ([a isEqualToString:@"--window"] && i + 1 < argc) {
+        NSString *mode = [NSString stringWithUTF8String:argv[++i]];
+        if (![mode isEqualToString:@"background"] && ![mode isEqualToString:@"front"]) {
+          fprintf(stderr, "apksim-shell: --window takes front or background\n");
+          return 2;
+        }
+        backgroundWindow = [mode isEqualToString:@"background"];
+      } else if ([a isEqualToString:@"--shared-jvm"] && !sharedDesktop && i + 1 < argc) {
+        NSString *path = [NSString stringWithUTF8String:argv[++i]];
+        if (!path.length || [path hasPrefix:@"--"]) {
+          fprintf(stderr, "apksim-shell: --shared-jvm requires a trusted directory\n");
+          return 2;
+        }
+        sharedDesktop = [NSURL fileURLWithPath:path isDirectory:YES].standardizedURL.path;
       } else if ([a isEqualToString:@"--size"] && i + 1 < argc) {
+        explicitSize = YES;
         if (sscanf(argv[++i], "%dx%d", &devW, &devH) != 2 || devW < 100 || devH < 100) {
           fprintf(stderr, "apksim-shell: --size takes WIDTHxHEIGHT in device pixels\n");
           return 2;
@@ -4851,9 +5470,46 @@ int main(int argc, char **argv) {
         return 2;
       } else [apks addObject:a];
     }
+    if (sharedDesktop) {
+      if (apks.count || explicitSize) {
+        fprintf(stderr, "apksim-shell: --shared-jvm takes a prepared directory alone, without other APKs or --size\n");
+        return 2;
+      }
+      // Only the count comes from disk. Use fixed relative names and reject incomplete groups before launch.
+      NSString *marker = [sharedDesktop stringByAppendingPathComponent:@"app-count"];
+      sharedPeers = @[@"clock.apk", @"notes.apk"];  // original three-app demo
+      NSFileManager *fm = NSFileManager.defaultManager;
+      NSDictionary *attrs = [fm attributesOfItemAtPath:marker error:nil];
+      if (attrs) {
+        NSData *count = [attrs.fileType isEqualToString:NSFileTypeRegular] && attrs.fileSize == 1
+            ? [NSData dataWithContentsOfFile:marker] : nil;
+        int n = count.length == 1 ? *(const unsigned char *)count.bytes - '0' : 0;
+        if (n < 2 || n > 6) {
+          fprintf(stderr, "apksim-shell: invalid shared JVM app-count (expected 2 through 6)\n");
+          return 2;
+        }
+        NSMutableArray *names = [NSMutableArray array];
+        for (int i = 1; i < n; i++) [names addObject:[NSString stringWithFormat:@"guest-%d.apk", i]];
+        sharedPeers = names;
+      }
+      for (NSString *name in [@[@"Workspace.apk", @"desktop.jar"] arrayByAddingObjectsFromArray:sharedPeers]) {
+        NSString *path = [sharedDesktop stringByAppendingPathComponent:name];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
+        if (![attrs.fileType isEqualToString:NSFileTypeRegular] || !attrs.fileSize || ![fm isReadableFileAtPath:path]) {
+          fprintf(stderr, "apksim-shell: cannot read %s (prepare with scripts/shared_jvm.py)\n", path.UTF8String);
+          return 2;
+        }
+      }
+      fprintf(stderr, "[apksim] shared JVM: trusted plugin and APKs only, one sandbox and crash boundary\n");
+      [apks addObject:[sharedDesktop stringByAppendingPathComponent:@"Workspace.apk"]];
+      devW = 1233;
+      devH = 820;
+      setenv("APKSIM_STANDBY", "0", 1);
+      if (!weatherOption) weatherOption = @"off";
+    }
     if (!root || !cacheDir || !apks.count) {
       fprintf(stderr, "usage: apksim-shell --root APKSIM_FOLDER --cache DIR [--control PORT|auto] [--size WxH] [--theme light|dark|auto] "
-                      "[--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] APK...\n");
+                      "[--window front|background] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] (APK... | --shared-jvm TRUSTED_DIR)\n");
       return 2;
     }
     [[NSFileManager defaultManager] createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
@@ -4863,7 +5519,6 @@ int main(int argc, char **argv) {
     NSMutableDictionary<NSString *, NSNumber *> *seen = [NSMutableDictionary dictionary];
     for (NSString *apk in apks) {
       ShellApp *a = [ShellApp new];
-      a.apk = apk;
       a.ctlFd = -1;
       a.name = apk.lastPathComponent.stringByDeletingPathExtension;
       // The same APK twice runs twice (each instance takes its own data slot): its second gets a key of its own.
@@ -4874,22 +5529,26 @@ int main(int argc, char **argv) {
       // The icon cache goes by the APK's path, not its name: every debug build is app-debug.apk. The name is kept free
       // of spaces, since control commands are split on them.
       NSString *abs = [apk hasPrefix:@"/"] ? apk : [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:apk];
+      a.apk = abs.stringByStandardizingPath;
       uint32_t h = 2166136261u;
       for (const char *c = abs.stringByStandardizingPath.UTF8String; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
       NSString *safe = [[a.name componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet] componentsJoinedByString:@"_"];
       a.cacheKey = [NSString stringWithFormat:@"%@-%08x", safe, h];
-      [shell loadCachedIcon:a];
+      if (!sharedDesktop) [shell loadCachedIcon:a];
       [shell.apps addObject:a];
     }
     [shell loadHome];
-    // Opened apps start from the standby pool: one per app, two at least and four at most, unless asked otherwise.
-    if (!getenv("APKSIM_STANDBYS")) {
+    // Explicit pool settings retain the launcher's usual refill policy.
+    shell.manageStandbys = !getenv("APKSIM_STANDBYS") && !getenv("APKSIM_STANDBY_REFILL");
+    if (shell.manageStandbys) {
+      setenv("APKSIM_STANDBY_REFILL", "0", 1);
+    } else if (!getenv("APKSIM_STANDBYS")) {
       char n[8];
       snprintf(n, sizeof n, "%d", (int)MAX(2, MIN(4, apks.count)));
       setenv("APKSIM_STANDBYS", n, 1);
     }
     NSApplication *app = [NSApplication sharedApplication];
-    app.activationPolicy = NSApplicationActivationPolicyRegular;
+    app.activationPolicy = backgroundWindow ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular;
     app.delegate = shell;
     buildMenus();
     [app run];

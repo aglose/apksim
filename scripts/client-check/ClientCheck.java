@@ -292,11 +292,15 @@ public class ClientCheck {
       check("an open stream shows the home screen when the app goes to the background", home != null
           && !Arrays.equals(home.jpeg(), reopened.jpeg()) && !black(home), home);
       last.close();
+      // Leave again without a viewer. A headless instance now skips drawing Home until a stream joins.
+      app.command("resume");
+      app.command("settle");
+      app.command("home");
       Thread.sleep(4000); // past the idle trim, which drops the app's last picture
       app.command("settle");
       last = app.frames();
       ApksimFrame behind = last.next(Duration.ofSeconds(10));
-      check("and with the home screen while the app is in the background", behind != null && behind.deviceWidth() == w
+      check("a stream joining after an unwatched Home starts with the home screen", behind != null && behind.deviceWidth() == w
           && !Arrays.equals(behind.jpeg(), reopened.jpeg()) && !black(behind), behind);
       while (last.next(Duration.ofSeconds(1)) != null) { } // the redraw that a new stream asks for
       app.screenshot(); // a black picture by now, as the app draws nothing in the background

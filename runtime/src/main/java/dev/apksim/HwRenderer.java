@@ -342,6 +342,16 @@ final class HwRenderer {
     return result;
   }
 
+  /** Drops cached display lists and pending frame-commit callbacks for a window torn down after a crash. */
+  void dropWindow(View view) {
+    if (view == null) return;
+    recorded.remove(view);
+    recordedCommits.remove(view);
+    RenderNode sw = softwareNodes.remove(view);
+    if (sw != null) sw.discardDisplayList();
+    rootShows = null;
+  }
+
   /** Records the windows bottom-to-top and starts rasterizing them; returns once HWUI has synced. */
   void draw(List<View> roots, Placer placer, ArrayList<Runnable> commits) {
     boolean tracing = dev.apksim.trace.PerfettoTracer.enabled;

@@ -3529,7 +3529,7 @@ android.opengl.Visibility	computeBoundingSphere	([FII[FI)V	unshadowed	public
 android.opengl.Visibility	frustumCullSpheres	([FI[FII[III)I	unshadowed	public
 android.opengl.Visibility	visibilityTest	([FI[FI[CII)I	unshadowed	public
 android.os.Binder	blockUntilThreadAvailable	()V	unshadowed	public
-android.os.Binder	clearCallingIdentity	()J	unshadowed	public
+android.os.Binder	clearCallingIdentity	()J	shadowed-by org.robolectric.shadows.ShadowBinder	public
 android.os.Binder	clearCallingWorkSource	()J	unshadowed	public
 android.os.Binder	flushPendingCommands	()V	unshadowed	public
 android.os.Binder	forceDowngradeToSystemStability	()V	unshadowed	public
@@ -3542,7 +3542,7 @@ android.os.Binder	getThreadStrictModePolicy	()I	unshadowed	public
 android.os.Binder	hasExplicitIdentity	()Z	unshadowed	internal
 android.os.Binder	isDirectlyHandlingTransactionNative	()Z	unshadowed	public
 android.os.Binder	markVintfStability	()V	unshadowed	public
-android.os.Binder	restoreCallingIdentity	(J)V	unshadowed	public
+android.os.Binder	restoreCallingIdentity	(J)V	shadowed-by org.robolectric.shadows.ShadowBinder	public
 android.os.Binder	restoreCallingWorkSource	(J)V	unshadowed	public
 android.os.Binder	setCallingWorkSourceUid	(I)J	unshadowed	public
 android.os.Binder	setExtensionNative	(Landroid/os/IBinder;)V	unshadowed	internal

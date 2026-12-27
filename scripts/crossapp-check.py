@@ -623,7 +623,10 @@ def main():
                 l for l in re.findall(r"(?:service|peer died): [^|\n\"]*", app.ctl("nodes"))))
 
         # 7. An app started with no activity: the process alone, kept, and its service bound.
-        peer = Instance(launcher, peer.apk, "peer", ("--no-activity", "--adb", "auto"))
+        # The earlier launch seeded the class hints with MainActivity. Check the definition too:
+        # loading ahead pins its classes in Metaspace without ever creating an activity or drawing a frame.
+        peer = Instance(launcher, peer.apk, "peer", ("--no-activity", "--adb", "auto",
+                                                     "--jvm", "-Xlog:class+load=info:stdout"))
         end = time.time() + 300
         while peer.port is None and peer.proc.poll() is None and time.time() < end:
             time.sleep(0.1)
@@ -658,6 +661,18 @@ def main():
             ok("an app started with no activity (--no-activity) stays, and its service is bound")
         else:
             fail("the service of the peer started with no activity did not connect")
+
+        def launcher_loaded():
+            return any("dev.apksim.peer.MainActivity source:" in line for line in list(peer.log))
+
+        if launcher_loaded():
+            fail("the service loaded the launcher before activation")
+        if (peer.ctl("system activate") == "ok" and peer.ready.wait(15) and launcher_loaded()
+                and peer.ctl("activity") == "dev.apksim.peer.MainActivity"
+                and app.shows("service: connected to .PeerService")):
+            ok("activation loads the launcher in the bound process")
+        else:
+            fail("the deferred launcher did not open with the service still bound")
     except Exception as e:
         fail(str(e))
     finally:

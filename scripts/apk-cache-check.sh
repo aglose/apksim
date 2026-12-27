@@ -58,8 +58,40 @@ echo "== the same APK twice, touched in between"
 once a first.log
 A="$(entries)"
 [[ "$A" =~ ^app\.apk-[0-9a-f]{16}\ $ ]] || fail "one content-keyed entry after the first launch, got: $A"
+# A compressed DEX is mapped from the cache on the very first launch. Check every byte, then block one
+# atomic rename on the next launch: the inflater's original bytes must still work, with no orphaned tmp.
+DEX="$CACHE/${A% }/dex"
+blocked="$(python3 - "$OUT/a/app.apk" "$DEX" <<'EOF'
+import pathlib, re, sys, zipfile
+root = pathlib.Path(sys.argv[2])
+with zipfile.ZipFile(sys.argv[1]) as apk:
+    files = []
+    for entry in apk.infolist():
+        if entry.compress_type and re.fullmatch(r"classes\d*\.dex", entry.filename):
+            path = root / f"{entry.CRC:08x}-{entry.file_size}.dex"
+            with apk.open(entry) as src, path.open("rb") as saved:
+                while chunk := src.read(65536):
+                    if saved.read(len(chunk)) != chunk:
+                        sys.exit(f"wrong cached bytes for {entry.filename}")
+                if saved.read(1):
+                    sys.exit(f"extra cached bytes for {entry.filename}")
+            files.append(path)
+    if files:
+        print(files[0])
+EOF
+)"
+# Files created by an image on the shared volume can belong to root.
+if [[ -n "$blocked" && -z "$IMAGE" ]]; then
+  mv "$blocked" "$OUT/saved.dex"
+  mkdir "$blocked"
+fi
 touch "$OUT/a/app.apk"
 once a second.log
+if [[ -n "$blocked" && -z "$IMAGE" ]]; then
+  [[ -z "$(find "$DEX" -name '*.tmp' -print -quit)" ]] || fail "temporary DEX left on failed rename"
+  rmdir "$blocked"
+  mv "$OUT/saved.dex" "$blocked"
+fi
 [[ "$(entries)" == "$A" ]] || fail "a touched APK made another entry: $(entries)"
 echo "ok: one entry, $A"
 

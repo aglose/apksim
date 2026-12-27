@@ -71,7 +71,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   site's APK; `APKSIM_AOT_RELOCATE=1` keeps the JDK's relocation for any other launch, read as a JVM starts. In the
   Linux image the default address is free, 60 of 60 launches, and the gain is ~38 MB of each process moved from private
   memory to file pages its other processes share, not a smaller resident size); and `MallocSpaceEfficient=1` in the
-  JVM's environment (macOS;
+  JVM's environment and the Mac `os` shell's (macOS;
   `MallocSpaceEfficient=0` keeps the default), without which macOS's malloc keeps freed memory dirty and counted for
   good (the JIT's arenas after a launch, a busy screen's buffers; `malloc_zone_pressure_relief` returns none of it;
   seen on macOS 26.1, and the variable is not in malloc's man page: an OS that ignores it behaves as before). On Linux
@@ -92,7 +92,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   outside test runs (`InvokeDynamicSupport`: one ShadowMap for the process's life, so call sites other than managers'
   bind to a `ConstantCallSite`, ~1-1.5 MB less Tenured; `HeapTrim` also clears `InstallState.frameworkProtection` on
   idle full trims, and `Host.Memory` runs another full trim on a later idle only when footprint rose >32 MB above what
-  the last full trim left, at most once every 30 s).
+  the last full trim left, at most once every 30 s). An instance that already trimmed while running only
+  services gets one startup trim after its first UI too (host.md).
+  On macOS a cold app with `--peer` and a current per-APK archive raises only C1's
+  `Tier3InvocationThreshold` from 200 to 512. This leaves back-edge thresholds alone, so loops still
+  compile promptly. Standbys, single apps and instrumentation keep their settings. The extra first-frame
+  time without the per-APK archive was too high (1.00–1.02 s to 1.14–1.58 s in two headless pairs).
+  See [the two JVMs](../multi-app.md#memory-before-and-after-the-first-screen) for the cached runs.
   0.96.0 had `-Xmn16m -Xms32m -XX:MetaspaceSize=32m`, which made warm launches slower: more young collections, and on
   a large app a full one ("Metadata GC Threshold") before the first frame. Interleaved on one Mac, headless, against
   those flags: warm first frame 280 -> 266 ms (test app, 36 launches each) and 431 -> 386 ms (a large R8 app, 24 each;
@@ -223,6 +229,12 @@ A4, 2026-12-13, ~147 MB on `v0.88.0`, ~350 MB before 2026-11-14).
   in 1.5 GiB on arm64 (1 GiB does not fit four sessions with or without it). The image builds `libstandby.so` and
   `apksim-client` from the same sources. The plain launcher's Linux default was left off: nothing measured it outside
   serve, and a one-app container pays for a standby it never uses.
+- The Mac shell's internal `--spawn-standby FLAGS N --reserve` counts live claims across all eight slots
+  before looking for the first free one. After a handoff slot zero can be empty with slot one still
+  ready. A new standby boots with a pool size of one to suppress automatic chaining. Exit 75 tells
+  the shell a second slot could be needed after the first is ready. It retries at half-second intervals
+  at most twelve times while demand is unchanged. This is a target, not a hard limit on a shared pool.
+  A concurrent launch can still consume a slot or leave an extra JVM booting. No existing JVM is stopped.
 - **Who refills** (`-Dapksim.standbyRefill`, always passed, from `APKSIM_STANDBY_REFILL`): an instance starts the
   next standby itself unless it is `false`. serve sets `APKSIM_STANDBY_REFILL=0` for its instances and refills itself
   (`Serve.warmStandby`: at its start, a second after each session's first frame, and as a session ends), and starts

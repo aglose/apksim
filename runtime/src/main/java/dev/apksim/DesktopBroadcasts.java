@@ -1,0 +1,295 @@
+package dev.apksim;
+
+import android.app.Application;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageParser;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowApplication;
+import org.robolectric.shadows.ShadowInstrumentation;
+import org.robolectric.util.ReflectionHelpers;
+
+/**
+ * In-JVM broadcast dispatch across desktop packages, replacing Robolectric's process-wide receiver matcher when
+ * {@link DesktopIpc#active} is true.
+ *
+ * <p>Unifies dynamic receivers (honoring {@code RECEIVER_EXPORTED}/{@code RECEIVER_NOT_EXPORTED} and API 34 default
+ * non-exported rules) and manifest {@code <receiver>}s across primary and guests (honoring {@code exported}, Android 8
+ * API 26 implicit broadcast restrictions, explicit component/package targeting, and two-way permissions).
+ */
+@SuppressWarnings("deprecation")
+final class DesktopBroadcasts {
+  private static final Handler MAIN = new Handler(Looper.getMainLooper());
+  private static final int TYPE_COMPONENT = 0;
+  private static final int TYPE_REGISTERED = 1;
+  private static final int TYPE_UNREGISTERED = 2;
+
+  private record Target(
+      String receiverPkg,
+      Context receiverContext,
+      BroadcastReceiver dynamicReceiver,
+      DesktopIpc.AppEntry manifestEntry,
+      ActivityInfo manifestInfo,
+      Handler scheduler,
+      int priority) {}
+
+  private static final class OrderedState {
+    int code;
+    String data;
+    Bundle extras;
+    boolean aborted;
+
+    OrderedState(int code, String data, Bundle extras) {
+      this.code = code;
+      this.data = data;
+      this.extras = extras;
+    }
+  }
+
+  private DesktopBroadcasts() {}
+
+  static void send(Context caller, Intent intent, String receiverPermission) {
+    if (intent == null) return;
+    String senderPkg = DesktopIpc.callerPackage(caller);
+    int rawUid = DesktopIpc.uidOf(senderPkg);
+    int senderUid = rawUid >= 0 ? rawUid : Process.myUid();
+    boolean explicit = intent.getComponent() != null || intent.getPackage() != null;
+    List<Target> targets = collectTargets(senderPkg, intent, receiverPermission);
+    for (Target t : targets) {
+      Intent copy = prepareIntent(senderPkg, t.receiverPkg, intent, explicit);
+      Handler h = t.scheduler != null ? t.scheduler : MAIN;
+      h.post(() -> deliverOne(t, copy, senderUid, senderPkg, false, null));
+    }
+  }
+
+  static void sendOrdered(Context caller, Intent intent, String receiverPermission, BroadcastReceiver resultReceiver,
+      Handler scheduler, int initialCode, String initialData, Bundle initialExtras) {
+    if (intent == null) return;
+    String senderPkg = DesktopIpc.callerPackage(caller);
+    int rawUid = DesktopIpc.uidOf(senderPkg);
+    int senderUid = rawUid >= 0 ? rawUid : Process.myUid();
+    boolean explicit = intent.getComponent() != null || intent.getPackage() != null;
+    List<Target> targets = collectTargets(senderPkg, intent, receiverPermission);
+    OrderedState state = new OrderedState(initialCode, initialData, initialExtras);
+    deliverOrdered(0, targets, caller, senderPkg, senderUid, intent, explicit, resultReceiver, scheduler, state);
+  }
+
+  private static void deliverOrdered(int index, List<Target> targets, Context caller, String senderPkg, int senderUid,
+      Intent intent, boolean explicit, BroadcastReceiver resultReceiver, Handler resultScheduler, OrderedState state) {
+    if (state.aborted || index >= targets.size()) {
+      if (resultReceiver != null) {
+        Handler h = resultScheduler != null ? resultScheduler : MAIN;
+        Intent copy = new Intent(intent);
+        ClassLoader loader = DesktopIpc.loaderOf(senderPkg);
+        if (loader != null) copy.setExtrasClassLoader(loader);
+        h.post(() -> DesktopIpc.withPackage(senderPkg, () -> {
+          BroadcastReceiver.PendingResult pr = new BroadcastReceiver.PendingResult(state.code, state.data, state.extras,
+              TYPE_UNREGISTERED, true, false, false, null, 0, 0, senderUid, senderPkg);
+          resultReceiver.setPendingResult(pr);
+          Context ctx = caller != null ? caller : DesktopIpc.appOf(senderPkg);
+          resultReceiver.onReceive(ctx, copy);
+        }));
+      }
+      return;
+    }
+    Target t = targets.get(index);
+    Intent copy = prepareIntent(senderPkg, t.receiverPkg, intent, explicit);
+    Handler h = t.scheduler != null ? t.scheduler : MAIN;
+    h.post(() -> {
+      deliverOne(t, copy, senderUid, senderPkg, true, state);
+      deliverOrdered(index + 1, targets, caller, senderPkg, senderUid, intent, explicit, resultReceiver, resultScheduler, state);
+    });
+  }
+
+  private static void deliverOne(Target t, Intent copy, int senderUid, String senderPkg, boolean ordered, OrderedState state) {
+    DesktopIpc.withPackage(t.receiverPkg, () -> {
+      BroadcastReceiver receiver;
+      int type;
+      if (t.dynamicReceiver != null) {
+        receiver = t.dynamicReceiver;
+        type = TYPE_REGISTERED;
+      } else {
+        receiver = instantiateManifestReceiver(t.manifestEntry, t.manifestInfo, copy);
+        if (receiver == null) return;
+        type = TYPE_COMPONENT;
+      }
+      int code = ordered && state != null ? state.code : 0;
+      String data = ordered && state != null ? state.data : null;
+      Bundle extras = ordered && state != null ? state.extras : null;
+      BroadcastReceiver.PendingResult pr = new BroadcastReceiver.PendingResult(code, data, extras, type, ordered, false,
+          false, null, 0, 0, senderUid, senderPkg);
+      receiver.setPendingResult(pr);
+      receiver.onReceive(t.receiverContext, copy);
+      if (ordered && state != null) {
+        state.code = pr.getResultCode();
+        state.data = pr.getResultData();
+        state.extras = pr.getResultExtras(false);
+        state.aborted = pr.getAbortBroadcast();
+      }
+    });
+  }
+
+  private static BroadcastReceiver instantiateManifestReceiver(DesktopIpc.AppEntry entry, ActivityInfo info, Intent intent) {
+    try {
+      if (entry.factory != null) {
+        return entry.factory.instantiateReceiver(entry.loader, info.name, intent);
+      }
+      return Class.forName(info.name, true, entry.loader).asSubclass(BroadcastReceiver.class).getDeclaredConstructor().newInstance();
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("[apksim] desktop broadcast receiver " + entry.pkg + "/" + info.name + " failed: " + e);
+      return null;
+    }
+  }
+
+  private static Intent prepareIntent(String senderPkg, String receiverPkg, Intent intent, boolean explicit) {
+    boolean sameApp = senderPkg != null && senderPkg.equals(receiverPkg);
+    Intent copy = sameApp ? new Intent(intent) : DesktopBinders.copyIntent(intent, senderPkg, receiverPkg);
+    if (!sameApp && explicit) {
+      DesktopProviders.grantForIntent(senderPkg, receiverPkg, copy);
+    }
+    ClassLoader loader = DesktopIpc.loaderOf(receiverPkg);
+    if (loader != null) copy.setExtrasClassLoader(loader);
+    return copy;
+  }
+
+  // ---------------------------------------------------------------- matching
+
+  private static List<Target> collectTargets(String senderPkg, Intent intent, String receiverPermission) {
+    List<Target> out = new ArrayList<>();
+    Application primaryApp = RuntimeEnvironment.getApplication();
+    String primaryPkg = primaryApp != null ? primaryApp.getPackageName() : null;
+    Map<String, Boolean> primaryManifest = primaryApp != null ? RemoteBroadcasts.manifestReceivers(primaryApp) : Map.of();
+
+    ComponentName comp = intent.getComponent();
+    String targetPkg = comp != null ? comp.getPackageName() : intent.getPackage();
+    boolean explicit = targetPkg != null;
+
+    // 1. Dynamic receivers registered across primary and guests.
+    if (primaryApp != null) {
+      List<ShadowApplication.Wrapper> wrappers = Shadows.shadowOf(primaryApp).getRegisteredReceivers();
+      for (ShadowApplication.Wrapper w : wrappers) {
+        if (w.broadcastReceiver == null) continue;
+        String receiverPkg = w.context != null && w.context.getPackageName() != null
+            ? w.context.getPackageName() : primaryPkg;
+        if (receiverPkg == null) continue;
+        String cls = w.broadcastReceiver.getClass().getName();
+        // Skip primary's manifest receivers pre-registered by Robolectric (handled uniformly in section 2).
+        if (primaryPkg != null && primaryPkg.equals(receiverPkg) && w.context == primaryApp
+            && w.scheduler == null && w.flags == 0 && primaryManifest.containsKey(cls)) {
+          continue;
+        }
+        if (targetPkg != null && !targetPkg.equals(receiverPkg)) continue;
+        if (comp != null && !comp.getClassName().equals(cls)) continue;
+
+        boolean sameApp = senderPkg != null && senderPkg.equals(receiverPkg);
+        DesktopIpc.AppEntry receiverEntry = DesktopIpc.entry(receiverPkg);
+        if (!sameApp) {
+          int targetSdk = receiverEntry != null ? receiverEntry.targetSdkVersion() : 34;
+          boolean exported = (w.flags & Context.RECEIVER_EXPORTED) != 0
+              || ((w.flags & Context.RECEIVER_NOT_EXPORTED) == 0 && targetSdk < 34);
+          if (!exported) continue;
+        }
+        if (receiverPermission != null && !DesktopIpc.holdsPermission(receiverPkg, receiverPermission)) continue;
+        if (w.broadcastPermission != null && !DesktopIpc.holdsPermission(senderPkg, w.broadcastPermission)) continue;
+
+        int priority = 0;
+        if (comp == null) {
+          if (w.intentFilter == null
+              || w.intentFilter.match(intent.getAction(), intent.getType(), intent.getScheme(),
+                  intent.getData(), intent.getCategories(), "apksim") < 0) {
+            continue;
+          }
+          priority = w.intentFilter.getPriority();
+        }
+        Context ctx = w.context != null ? w.context : DesktopIpc.appOf(receiverPkg);
+        out.add(new Target(receiverPkg, ctx, w.broadcastReceiver, null, null, w.scheduler, priority));
+      }
+    }
+
+    // 2. Manifest <receiver>s across primary and every registered guest.
+    for (DesktopIpc.AppEntry entry : DesktopIpc.entries()) {
+      if (entry.parsed == null || entry.parsed.receivers == null || entry.app == null) continue;
+      String receiverPkg = entry.pkg;
+      if (targetPkg != null && !targetPkg.equals(receiverPkg)) continue;
+      if (receiverPermission != null && !DesktopIpc.holdsPermission(receiverPkg, receiverPermission)) continue;
+      boolean sameApp = senderPkg != null && senderPkg.equals(receiverPkg);
+      int targetSdk = entry.targetSdkVersion();
+      for (PackageParser.Activity recv : entry.parsed.receivers) {
+        ActivityInfo info = recv.info;
+        if (info == null || !info.enabled) continue;
+        int priority = 0;
+        if (comp != null) {
+          if (!comp.getClassName().equals(info.name)) continue;
+          if (!sameApp && !info.exported) continue;
+        } else {
+          if (!sameApp) {
+            if (!info.exported) continue;
+            if (!explicit && targetSdk >= 26) continue;
+          }
+          boolean matched = false;
+          int bestPriority = Integer.MIN_VALUE;
+          for (PackageParser.ActivityIntentInfo filter : recv.intents) {
+            if (filter.match(entry.app.getContentResolver(), intent, true, "desktop") >= 0) {
+              matched = true;
+              if (filter.getPriority() > bestPriority) bestPriority = filter.getPriority();
+            }
+          }
+          if (!matched) continue;
+          priority = bestPriority;
+        }
+        if (info.permission != null && !DesktopIpc.holdsPermission(senderPkg, info.permission)) continue;
+        out.add(new Target(receiverPkg, entry.app, null, entry, info, null, priority));
+      }
+    }
+
+    out.sort(Comparator.comparingInt(Target::priority).reversed());
+    return out;
+  }
+
+  // ---------------------------------------------------------------- teardown & clear
+
+  /** Removes all dynamically registered receivers belonging to {@code pkg}. */
+  static void teardown(String pkg) {
+    if (pkg == null) return;
+    List<ShadowApplication.Wrapper> registered = registeredWrappers();
+    if (registered == null) return;
+    synchronized (registered) {
+      registered.removeIf(w -> w.context != null && pkg.equals(w.context.getPackageName()));
+    }
+  }
+
+  /** Removes all guest dynamic receivers on desktop teardown. */
+  static void clear() {
+    String primaryPkg = DesktopIpc.primaryPackage();
+    List<ShadowApplication.Wrapper> registered = registeredWrappers();
+    if (registered == null) return;
+    synchronized (registered) {
+      registered.removeIf(w -> w.context != null && w.context.getPackageName() != null
+          && !w.context.getPackageName().equals(primaryPkg));
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<ShadowApplication.Wrapper> registeredWrappers() {
+    try {
+      Object si = Shadow.extract(ShadowInstrumentation.getInstrumentation());
+      if (si == null) return null;
+      return ReflectionHelpers.getField(si, "registeredReceivers");
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+}

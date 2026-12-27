@@ -188,12 +188,14 @@ final class Notifications {
       return;
     }
     ResolveInfo to = app.getPackageManager().resolveActivity(shadowOf(intent).getSavedIntent(), 0);
-    if (to != null && app.getPackageName().equals(to.activityInfo.packageName)) toFront.run();
+    boolean local = to != null && app.getPackageName().equals(to.activityInfo.packageName);
+    if (local) toFront.run();
     // As PendingIntent.send(), but for no result: Robolectric's own passes request code 0, which Host takes for a start
     // for a result, and so made a second copy of a singleTask activity where the running one gets onNewIntent.
     ReflectionHelpers.callInstanceMethod(ShadowPendingIntent.class, shadowOf(intent), "send",
         from(Context.class, app), from(int.class, 0), from(Intent.class, null), from(PendingIntent.OnFinished.class, null),
         from(Handler.class, null), from(String.class, null), from(Bundle.class, null), from(int.class, -1));
+    if (local && watched) SystemLink.send("foreground");
   }
 
   /**

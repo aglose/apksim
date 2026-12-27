@@ -35,7 +35,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `ApkAot` hands to `create` should fix it (tried by hand, on a launch cache only).
   DEX files are mapped from the APK (`DexFile` reads a `ByteBuffer`), not copied onto the heap; compressed ones
   (APKs for older Android versions) are inflated once into the APK's cache entry's `dex/` (`ApkCache`) and mapped from there
-  (inflating the test app's 36 MB took ~60 ms a launch). Classes are found by binary search of the DEX's sorted
+  (inflating the test app's 36 MB took ~60 ms a launch). On a miss `AppClasses.cacheInflated` writes the
+  bytes on the inflate worker, maps the complete temporary file read-only through the same open channel and
+  publishes it with an atomic rename. Another writer can replace the name without changing this reader's
+  bytes. Only then is the private inflate buffer released, before a DexFile or a thread's view can reference it.
+  The ZipFile fallback uses the same path for its byte array. A failed write, map or rename leaves the
+  original bytes usable and removes the temporary file when possible. This replaces the asynchronous writer
+  and its exit wait. The writer previously left the original buffers live until process exit. A cache miss
+  now waits for the writes, which can matter on a slower volume. Hits and uncompressed DEX keep their paths.
+  `scripts/apk-cache-check.sh` compares compressed entries with their cached bytes and, outside the image,
+  forces a failed rename on the next launch. Classes are found by binary search of the DEX's sorted
   type_ids (`DexFile.findClassType`), not a map of every class name (~80 ms for 21k classes). `loadAhead` defines
   the classes the app loaded last time (no static initializers, so no app code) on 2 threads while the main thread
   starts the framework: ~100 ms off a launch. Not in a test run (`-Dapksim.loadAhead=true` there for the old
@@ -44,6 +53,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   finishes the class in hand and takes no more, since the list includes later screens' classes, which the app then
   loads when it asks for them. On a build whose first frame comes first, the `translated N of M ... ahead` line (and
   `beam-bench.py`'s `ahead` column) counts only what was done by then.
+- With `--no-activity` the first frame might never come. Starting the workers then defined the previous launch's
+  UI classes for the life of a service, or, on a first launch, speculated from the manifest and baseline profile.
+  `AppClasses.deferAhead` covers DEX initialization, Main's second chance to load ahead and the first translation
+  on demand. While deferred the service still reads and writes translated classes, without keeping a list of
+  requests or adding them to the launch hints. `system activate` starts the workers once before the first launcher
+  in an empty task. An exported activity launched directly loads on demand. After the first frame all further
+  loads stay on demand. A per-APK AOT cache still supplies its classes directly. `-Dapksim.loadAhead=true` keeps
+  eager loading for comparison. `--prepare` and instrumentation keep their own policies.
 - `ApkCache`: the per-APK folder in `STATE/cache` (manifest, extracted `.so` files, inflated DEX), named
   `<file name>-<16 hex>`: CRC32 and Adler32 of the APK's ZIP central directory and its length, so a copy, `touch` or
   re-download of the same build reuses it (keyed by mtime, every rebuild and CI run left another, ~370 MB for a large
