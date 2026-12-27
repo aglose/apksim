@@ -118,7 +118,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The baseline (`runtime/src/main/resources/dev/apksim/gaps-baseline.txt`, sorted `Class.method(desc)`): 90 natives
   that are harmless as defaults (Trace, Binder, Parcel fds, Perfetto, VMRuntime (`setHiddenApiExemptions` among them: Media3's
   player calls it at startup; `CompatChangeTest.hiddenApiExemptionsIsNotAGap`), SurfaceControl, BLASTBufferQueue,
-  MotionEvent, input channels, XmlBlock flag info, OsConstantsHolder, finalizers, FileObserver's own thread, which ends at once as Robolectric's shadow watches instead), taken from the test app's session
+  MotionEvent, input channels, XmlBlock flag info, OsConstantsHolder, finalizers, FileObserver's own thread, which ends at once as Robolectric's shadow watches instead,
+  `DebugStore`'s events, which `JobServiceEngine` records around a job for the system's own reports: the 0 is only handed back to end the event), taken from the test app's session
   over the bottom tabs and ~30 `apksim://` screens
   (`--camera fake`, warm and cold: the same set). They are bound as if not gaps, with no counter (`Trace.nativeIsTagEnabled`
   was ~5,000 counted calls), parsed by `Gaps.preload` (standby warm-up, Main's ahead thread). `gaps` lists the others and

@@ -92,6 +92,9 @@ android.view.VelocityTracker.nativeInitialize(I)J
 com.android.internal.os.ApplicationSharedMemory.nativeCreate()I
 com.android.internal.os.ApplicationSharedMemory.nativeGetSystemNonceBlock(J)J
 com.android.internal.os.ApplicationSharedMemory.nativeInit(J)V
+com.android.internal.os.DebugStore.beginEventNative(Ljava/lang/String;Ljava/util/List;)J
+com.android.internal.os.DebugStore.endEventNative(JLjava/util/List;)V
+com.android.internal.os.DebugStore.recordEventNative(Ljava/lang/String;Ljava/util/List;)V
 dalvik.system.VMRuntime.notifyNativeAllocationsInternal()V
 dalvik.system.VMRuntime.registerNativeAllocation(J)V
 dalvik.system.VMRuntime.registerNativeFree(J)V
