@@ -434,6 +434,21 @@ public final class InstrumentRunnersCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    PrintStream ps = new PrintStream(bytes, true, StandardCharsets.UTF_8);
+    Instrument.RawListener raw = new Instrument.RawListener(ps, "androidx.test.runner.AndroidJUnitRunner");
+    ps.print("partial-line");
+    raw.ahead(" p.C\tm");
+    ps.print("partial-line");
+    raw.ahead("");
+    ps.print("partial-line");
+    Instrument.list(Description.createTestDescription("p.C", "m"), raw, false);
+    String lines = bytes.toString(StandardCharsets.UTF_8);
+    check(lines.contains("partial-line\nINSTRUMENTATION_APKSIM_AHEAD: p.C\tm\n")
+        && lines.contains("partial-line\nINSTRUMENTATION_APKSIM_AHEAD:\n")
+        && lines.contains("partial-line\nINSTRUMENTATION_STATUS: class=p.C\n"),
+        "partial lines do not hide either setup marker or the first listed test");
+
     System.out.println("== class-level @Ignore without @RunWith");
     checkIgnoredRunner(IgnoredPlainClassTest.class, "IgnoredPlainClassTest");
 

@@ -738,12 +738,19 @@ final class Instrument {
       if (TestRunnerSetup.reporter == this) out.print(block);  // the run can end while formatting a Bundle
     }
 
-    private synchronized void ahead(String test) {
-      out.println("INSTRUMENTATION_APKSIM_AHEAD:" + test);
+    synchronized void ahead(String test) {
+      // A runner can leave a partial line on stdout while being constructed or setting up.
+      System.out.flush();
+      out.println("\nINSTRUMENTATION_APKSIM_AHEAD:" + test);
       out.flush();  // (the process may end in the setup)
     }
 
     private synchronized void status(Description d, int statusCode, String stream, String stack) {
+      // Listing for recovery can follow that same runner output, without an ahead marker.
+      if (current == 1 && statusCode == START) {
+        System.out.flush();
+        out.println();
+      }
       // Where this test's failure bundle is (--bundles): an extra key, which am instrument parsers keep or ignore.
       String bundle = statusCode == START ? null : Bundles.bundleOf(d);
       if (bundle != null) out.println("INSTRUMENTATION_STATUS: apksim_bundle=" + bundle);
