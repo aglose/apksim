@@ -29,6 +29,7 @@ final class InstallState {
     else HostNetworks.arm(app);
     standInBrowser(app);  // before the providers: AndroidX Startup initializers may look for a browser
     standInPicker(app);
+    if (!TestActivities.testRun() && AppInfo.mayRequestSpecialAccess(app.getApplicationInfo().sourceDir)) SpecialAccess.install(app);
     standInWebView(app);  // and for the WebView's version (crash reporters, device info)
     MediaStoreProvider.install(app);  // a system provider: there before the app's own start
     DeviceDocuments.register(app);
@@ -391,7 +392,7 @@ final class InstallState {
     return grant;
   }
 
-  private static java.util.List<String> requested(android.content.Context context) {
+  static java.util.List<String> requested(android.content.Context context) {
     try {
       String[] r = context.getPackageManager().getPackageInfo(context.getPackageName(), android.content.pm.PackageManager.GET_PERMISSIONS)
           .requestedPermissions;

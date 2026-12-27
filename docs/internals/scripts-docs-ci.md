@@ -9,6 +9,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   checking the relay's socket mark, DNS, routing, restart, warm launcher disconnect and reconnection (network.md).
   It reads each rule list and route query in full before matching. With `pipefail`, an early `grep -q` match can
   leave `ip` writing to a closed pipe and report a missing rule that was there.
+- `scripts/special-access-check.py PORT` (app leg, access-fixture with `--permissions screen`) drives the two
+  Settings lists and switches, declines and confirms accessibility, checks the app after Back and the size and focus
+  of the PiP guide, and cancels and accepts a runtime permission dialog.
 - `scripts/check-activity-results.py` (the app part of ci-smoke, on the committed `testapks/result-fixture/result-fixture.apk`;
   `build.sh` there rebuilds it with Android SDK 36) checks nested result delivery, window focus (a late dialog's window
   hidden under a stopped activity) and finish-time snapshots in a headless instance. See test-app.md, “Test APKs”.

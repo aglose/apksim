@@ -169,9 +169,8 @@ final class ScreenReader {
     on = now;
     AccessibilityManager am = RuntimeEnvironment.getApplication().getSystemService(AccessibilityManager.class);
     ShadowAccessibilityManager shadow = Shadow.extract(am);
-    shadow.setEnabledAccessibilityServiceList(now ? List.of(serviceInfo()) : List.of());
+    SpecialAccess.updateManager(RuntimeEnvironment.getApplication());
     shadow.setTouchExplorationEnabled(now);
-    if (now || !(Uia.connected() || LateTrees.on())) shadow.setEnabled(now);  // a test's UiAutomation keeps accessibility on, as a query of a Flutter screen does
     if (!now) {
       SAID.clear();
       focus = null;
@@ -180,7 +179,7 @@ final class ScreenReader {
     record(now ? "on" : "off", "screen reader " + (now ? "on" : "off"));
   }
 
-  private static AccessibilityServiceInfo serviceInfo() {
+  static AccessibilityServiceInfo serviceInfo() {
     AccessibilityServiceInfo info = new AccessibilityServiceInfo();
     info.feedbackType = AccessibilityServiceInfo.FEEDBACK_SPOKEN;
     info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK;

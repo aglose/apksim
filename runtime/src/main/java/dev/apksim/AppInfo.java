@@ -26,7 +26,7 @@ final class AppInfo {
   }
 
   private record ParsedManifest(Path apk, Path manifestFile, String pkg, String applicationName, String process,
-      String appComponentFactory, int minSdk, int targetSdk, List<ReceiverSpec> receivers, boolean hasQueriesOrAll,
+      String appComponentFactory, int minSdk, int targetSdk, List<ReceiverSpec> receivers, boolean hasQueriesOrAll, boolean specialAccess, boolean guide,
       ManifestProperties.BackInvoked backInvoked) {}
 
   /** The manifest {@link #load} parsed when {@code sourceDir} is its APK, else null. */
@@ -154,6 +154,17 @@ final class AppInfo {
     }
   }
 
+  /** Skip Settings registration and service discovery for apps with neither kind of special access. */
+  static boolean mayRequestSpecialAccess(String sourceDir) {
+    ParsedManifest pm = parsedFor(sourceDir);
+    return pm == null || pm.specialAccess;
+  }
+
+  static boolean hasSettingsGuide(String sourceDir) {
+    ParsedManifest pm = parsedFor(sourceDir);
+    return pm != null && pm.specialAccess && pm.guide;
+  }
+
   private static final class ActivityEntry {
     final String name;
     final String enabled;
@@ -197,6 +208,7 @@ final class AppInfo {
     int[] minSdk = {0};
     boolean[] seenUsesSdk = {false};
     boolean[] hasQueriesOrAll = {false};
+    boolean[] specialAccess = {false}, pip = {false};
     Boolean[] appBackInvoked = {null};
     boolean[] backInvokedRef = {false};  // a flag that is a resource: the package parser resolves it (see below)
     Map<String, Boolean> activityBackInvoked = new LinkedHashMap<>();
@@ -229,7 +241,8 @@ final class AppInfo {
             }
           }
           case "queries" -> hasQueriesOrAll[0] = true;
-          case "uses-permission" -> {
+          case "uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m" -> {
+            if ("android.permission.SYSTEM_ALERT_WINDOW".equals(attrs.get(NS + "name"))) specialAccess[0] = true;
             if ("android.permission.QUERY_ALL_PACKAGES".equals(attrs.get(NS + "name"))) {
               hasQueriesOrAll[0] = true;
             }
@@ -266,6 +279,7 @@ final class AppInfo {
             }
           }
           case "activity", "activity-alias" -> {
+            if ("true".equals(attrs.get(NS + "supportsPictureInPicture"))) pip[0] = true;
             String n = attrs.getOrDefault(NS + "name", "");
             String full = fullName(pkgRef[0], n);
             ActivityEntry entry = new ActivityEntry(full, attrs.getOrDefault(NS + "enabled", ""), attrs.getOrDefault(NS + "targetActivity", ""));
@@ -290,6 +304,7 @@ final class AppInfo {
           }
           case "action" -> {
             String an = attrs.get(NS + "name");
+            if ("android.accessibilityservice.AccessibilityService".equals(an)) specialAccess[0] = true;
             if (curFilter != null && "android.intent.action.MAIN".equals(an)) {
               curFilter.main = true;
             } else if (inRecFilter && curRec != null && an != null && !an.isEmpty()) {
@@ -329,7 +344,7 @@ final class AppInfo {
     ManifestProperties.BackInvoked backInvoked = backInvokedRef[0] ? null
         : new ManifestProperties.BackInvoked(appBackInvoked[0], Map.copyOf(activityBackInvoked));
     parsed = new ParsedManifest(apk, manifest, pkgRef[0], appNameRef[0], processRef[0], appFactoryRef[0], minSdk[0],
-        targetSdk[0], List.copyOf(receivers), hasQueriesOrAll[0], backInvoked);
+        targetSdk[0], List.copyOf(receivers), hasQueriesOrAll[0], specialAccess[0], pip[0], backInvoked);
 
     if (needWrite && xml != null) {
       // Written beside it and renamed: processes started together (instrument.py --isolate) read it while others write.

@@ -40,6 +40,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   so the test's activities get it too). Test runs otherwise start each test from a clean device.
   `scripts/slot-check.sh` checks it (CI: `ci-smoke.sh`). Files written beside their final name and renamed into place get `Storage.tmpTag()`, PID plus a random part:
   containers sharing a cache volume repeat PIDs (the image's JVM is PID 1).
+- Special access (host.md) in running instances. `SpecialAccess.install` restores the slot's Secure values before
+  Application.onCreate. The private apksim_overlay_allowed_PACKAGE value feeds ShadowSettings and the overlay app
+  op. Accessibility uses enabled_accessibility_services (colon-separated components) and accessibility_enabled.
+  A service needs the AccessibilityService intent filter and BIND_ACCESSIBILITY_SERVICE on the service. Its metadata
+  feeds AccessibilityServiceInfo. Changing one keeps other entries and the simulated screen reader, and the manager
+  stays enabled for UiAutomation and LateTrees too. No binding, event dispatch to the APK or live sync from shell
+  settings writes. `--fresh` clears the values with the slot.
 - `DeviceSettings`: the 37 settings of the probe's list that every device has and Robolectric lacks (the brightness, the
   rotation lock, `accessibility_enabled`, `default_input_method`, `device_name`...), so `getInt` without a default no
   longer throws SettingNotFoundException. `seed` puts them straight into the shadows' maps where nothing is there yet:

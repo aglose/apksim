@@ -106,6 +106,9 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 - `testapks/vpn-fixture` runs a Java `VpnService` packet loop and relays UDP through a protected socket or the
   app's UID bypass. It declares the service in `:vpn` so `scripts/vpn-live-check.sh` can also check the VPN opt-out
   with `--processes declared` (app-processes.md). Its `build.sh` rebuilds the committed APK.
+- `testapks/access-fixture` declares an overlay permission, an accessibility service and a second one without the
+  required bind permission. Guide shows the public checks and result and resume counts, can stay up in PiP, and
+  asks for CAMERA. Rebuild the committed APK with its build.sh (SDK 36).
 - `testapks/result-fixture` runs the host activity stack through an opaque return, cancellation, a dialog, a
   finish in onCreate, a nested return where the caller finishes in its callback, and a child that finishes while
   an `AlertDialog` still holds window focus. It changes the result and its extras after finish. Run `scripts/check-activity-results.py`

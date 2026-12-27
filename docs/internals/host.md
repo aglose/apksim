@@ -149,6 +149,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instrumentation retain their separate paths. See scripts/check-activity-results.py.
   A device may defer the stop until a window transition ends. Host stops the caller once covered, so a
   child that finishes during that transition can still see a different sequence (test-app.md, result-fixture).
+  The two special-access starts (`SpecialAccess`, `SpecialAccessActivity`) resolve to a low-priority Settings component
+  for an APK declaring SYSTEM_ALERT_WINDOW or the accessibility service action. AppInfo records that and the
+  supportsPictureInPicture flag in the manifest pass so other APKs skip setup. Host starts a local activity as for
+  Wear tiles, with the APK's context. Back from a detail goes to its list, then finish delivers RESULT_CANCELED and
+  resumes the caller. Both starts work without a result too. The general Settings fallback is unchanged.
+  A caller that enters PiP (also from userLeaving) stays paused. `ShadowSimActivity.guide` saves its window attributes,
+  sizes it to the requested aspect, takes focus and input away and calls onPictureInPictureModeChanged. arrange puts
+  it above Settings and restores it before resume. No auto-entry, dragging, media controls or separate task. A
+  handheld APK declaring both special access and PiP gets the feature unless --feature turns it off.
   The stack is kept as a device's activity manager keeps it (`Host.arrange`, where every
   path that changes it ends: start, finish (of the top or of one below it), `home`/`resume`, configuration changes,
   `recreate`, `process-death`, test runs' launches): the top resumed; below it, while everything above is translucent or floating (a

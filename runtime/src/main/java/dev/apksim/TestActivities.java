@@ -680,6 +680,50 @@ public final class TestActivities {
    */
   @Implements(Activity.class)
   public static class ShadowSimActivity extends org.robolectric.shadows.ShadowActivity {
+    // Robolectric records entry but has no window manager to restore the activity on return from Settings.
+    private android.app.PictureInPictureParams picture;
+    private boolean restored;
+    private android.view.WindowManager.LayoutParams fullSize;
+
+    @Implementation
+    @Override protected void enterPictureInPictureMode() {
+      restored = false;
+      super.enterPictureInPictureMode();
+    }
+
+    @Implementation
+    @Override protected boolean enterPictureInPictureMode(android.app.PictureInPictureParams params) {
+      restored = false;
+      picture = params;
+      return super.enterPictureInPictureMode(params);
+    }
+
+    @Implementation
+    @Override protected boolean isInPictureInPictureMode() {
+      return !restored && super.isInPictureInPictureMode();
+    }
+
+    /** A guide is the caller's live window, paused and drawn above Settings without taking its focus or input. */
+    boolean guide(boolean overSettings) {
+      if (overSettings && isInPictureInPictureMode() && realActivity.getActivityInfo().supportsPictureInPicture()
+          && realActivity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+        if (fullSize == null) {
+          fullSize = new android.view.WindowManager.LayoutParams();
+          fullSize.copyFrom(realActivity.getWindow().getAttributes());
+          SpecialAccessActivity.pin(realActivity, picture);
+          realActivity.onPictureInPictureModeChanged(true, realActivity.getResources().getConfiguration());
+        }
+        return true;
+      }
+      if (fullSize != null) {
+        realActivity.getWindow().setAttributes(fullSize);
+        fullSize = null;
+        restored = true;
+        realActivity.onPictureInPictureModeChanged(false, realActivity.getResources().getConfiguration());
+      }
+      return false;
+    }
+
     @Implementation
     @Override
     protected void onBackPressed() {

@@ -1915,7 +1915,10 @@ public class Host {
     Crashes.app(() -> {
       Class<? extends Activity> cls = Class.forName(className, true, Host.class.getClassLoader()).asSubclass(Activity.class);
       ActivityController<? extends Activity> top = stack.peek();
-      if (top != null && !stopped) top.pause();
+      if (top != null && !stopped) {
+        if (cls == SpecialAccessActivity.class && (intent.getFlags() & Intent.FLAG_ACTIVITY_NO_USER_ACTION) == 0) top.userLeaving();
+        top.pause();
+      }
       ActivityController<? extends Activity> c = AppTasks.start(intent, () -> Robolectric.buildActivity(cls, started));
       stack.push(c);
       Restarts.beforeCreate(className, started);
@@ -2088,6 +2091,14 @@ public class Host {
     for (ActivityController<?> c : topFirst) {
       Activity a = c.get();
       if (a.isFinishing() || a.isDestroyed()) continue;  // finish() ends those
+      boolean guide = shadowOf(a) instanceof TestActivities.ShadowSimActivity sim
+          && sim.guide(order.size() == 1 && order.get(0) instanceof SpecialAccessActivity);
+      if (guide && !backgrounded) {
+        order.add(a);
+        moveTo(c, 1);
+        setWindowVisible(a, true);
+        continue;
+      }
       order.add(0, a);
       int target = !shown ? 0 : first ? 2 : 1;
       first = false;
@@ -2311,6 +2322,12 @@ public class Host {
           }
           continue;
         }
+      }
+      if (SpecialAccess.handles(c, next.getAction())) {
+        Intent page = SpecialAccess.local(app, next);
+        start(page.getComponent().getClassName(), page);
+        if (forResult) results.started(stack.peek(), request);
+        continue;
       }
       if (!c.getPackageName().equals(System.getProperty("apksim.package"))) {
         if (SystemLink.startable(c)) {

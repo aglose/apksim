@@ -260,7 +260,7 @@ at all. The app runs and renders the same in each; click the Dock icon to bring 
 
 | Option | Effect |
 |---|---|
-| `--permissions ask\|grant\|deny` | Runtime permission prompts; `grant` is like `adb install -g`, in test runs too (`instrument.py --grant-permissions`) |
+| `--permissions ask\|screen\|grant\|deny` | Runtime permission prompts; `grant` is like `adb install -g`, in test runs too (`instrument.py --grant-permissions`) |
 | `--biometrics enrolled\|auto` | Start with a fingerprint enrolled, and so with a secure screen lock (`auto` also answers every `BiometricPrompt` with a match, for headless walks and tests) |
 | `--soft-keyboard` | Draw a soft keyboard for text fields, with real IME insets |
 | `--status-bar on\|off`, `--nav-bar gesture\|buttons\|off` | Whether the device has a status bar and a navigation bar, gestures (a 24 dp bar with a handle) or three buttons (a 48 dp bar with Back, Home and Recents, which take the touches on it) (default: phone, foldable and tablet have both, with gestures; desktop and TV neither). A bar that is off is not drawn and gives the app no inset |
@@ -271,6 +271,28 @@ at all. The app runs and renders the same in each; click the Dock icon to bring 
 | `--data-file PATH=VALUE` | A file written into the app's own data folder (`files/`, `cache/`, `shared_prefs/`, `databases/`) before the app starts. Repeatable |
 | `--broadcast 'ACTION;es:K=V;ez:K=true'` | One broadcast to the app's own package, after `Application.onCreate` and before the first activity. Repeatable |
 | `--sysfs /sys/PATH=VALUE` | A hardware state file under `/sys` that the app reads itself (a camera privacy cover's state, say) answers with `VALUE`; the `sysfs` command changes it while the app runs. Repeatable |
+
+**Permission walkthroughs.** Use `apksim --permissions screen app.apk` to show runtime requests inside the simulated
+screen. This works headless too. `nodes` and screenshots include the dialog. Tap **Allow** or **Don’t allow**, press
+Back to deny, or send `permission allow` or `permission deny`. One answer covers the request. The default `ask` keeps
+the Mac sheet and waits for a control command when headless.
+
+Two Settings requests have their own pages when the APK asks for overlay access or declares an accessibility service.
+Open them from the app, with any runtime permission policy.
+
+- **Display over other apps** (`ACTION_MANAGE_OVERLAY_PERMISSION`) lists the running app if it declares
+  `SYSTEM_ALERT_WINDOW`. Tap its name, then **Allow display over other apps**. The app can check `Settings.canDrawOverlays`.
+- **Accessibility** (`ACTION_ACCESSIBILITY_SETTINGS`) lists the APK’s accessibility services under **Downloaded apps**.
+  Choose one, tap **Use** and confirm or decline. The app can read the enabled services from `AccessibilityManager`
+  and `Settings.Secure`.
+
+Back goes to the list, then back to the app. Choices stay in the data slot until changed or cleared with `--fresh`.
+An activity that declares picture-in-picture support and calls `enterPictureInPictureMode` can keep a live guide
+over these pages. It stays in the bottom right and returns to full size on leaving Settings.
+
+These pages simulate permission checks in a running instance. They don’t start an accessibility service, enforce
+overlay window access, draw across APKs, or provide general Android Settings or picture-in-picture controls.
+`--instrument` keeps its existing permission and intent handling.
 
 **If you used `--data-slots instance`**, choose a new name for future runs. Older versions could share
 `instance-1` and higher slots with ordinary launches of the same app. The old folders stay in place, including

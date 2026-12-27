@@ -122,6 +122,9 @@ final class SystemFeatures {
     for (String f : Sensors.features()) want.put(f, true);
     if (Cameras.fake()) for (String f : Cameras.FEATURES) want.put(f, true);  // --camera fake
     if (Microphone.present()) want.put(Microphone.FEATURE, true);  // --mic
+    // Only the special-access walkthrough has a PiP window. Keep the normal feature set elsewhere.
+    if (!TestActivities.testRun() && !d.watch() && !d.tv() && !d.auto()
+        && AppInfo.hasSettingsGuide(app.getApplicationInfo().sourceDir)) want.put("android.software.picture_in_picture", true);
     want.putAll(launchOptions());
     Map<String, Boolean> list = list();
     for (Map.Entry<String, Boolean> e : want.entrySet()) {
