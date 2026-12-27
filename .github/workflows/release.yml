@@ -460,7 +460,11 @@ jobs:
   apks:
     needs: promote
     if: ${{ !cancelled() && github.event_name != 'release' && needs.promote.result != 'failure' && needs.promote.outputs.promoted != 'true' }}
-    runs-on: ubuntu-latest
+    # LINUX_RUNNER sends it to a self-hosted Linux machine, for this repository's own branches
+    # (docs/internals/scripts-docs-ci.md "A self-hosted Linux runner"). A run started again uses GitHub's.
+    runs-on: >-
+      ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     outputs:
       package: ${{ steps.diff.outputs.package }}

@@ -2,11 +2,12 @@
 # A self-hosted runner's job-started hook (docs/startup-gate.md, "A self-hosted Mac"): it runs on the runner before
 # every job's own steps, outside anything a pull request can change.
 # The repository is public, and a fork's pull request may rewrite .github/workflows itself, so the `runs-on` condition
-# in a workflow is not what keeps forks off the Mac: this is. It lets through only two jobs of this repository:
+# in a workflow is not what keeps forks off the machine: this is. On a Mac it lets through only two jobs of this repository:
 # - startup-gate, for a push, a manual run, or a pull request whose head branch is in this repository. The job was in
 #   ci.yml before it had startup-gate.yml, and a run made then can still be started again: both pass;
 # - release.yml's package, for such a pull request only: what main and a tag package is what people download, and this
 #   Mac has run other branches' code.
+# On Linux: ci.yml's minified, instrument-checks and quick-checks and release.yml's apks, for such a pull request only.
 #
 # Exiting non-zero is not enough: the runner runs the hook as a step of the job, and a failed step only fails the job,
 # so a later step with `if: always()` or `failure()` (or an action's `pre-if`) still runs (actions/runner,
@@ -36,11 +37,12 @@ refuse() {
 [ -n "${GITHUB_REPOSITORY:-}" ] || refuse "GITHUB_REPOSITORY is not set"
 [ -r "${GITHUB_EVENT_PATH:-}" ] || refuse "no event payload (GITHUB_EVENT_PATH)"
 workflows="$GITHUB_REPOSITORY/.github/workflows"
-case "${GITHUB_JOB:-}:${GITHUB_WORKFLOW_REF:-}" in
-  "startup-gate:$workflows/startup-gate.yml@"* | "startup-gate:$workflows/ci.yml@"*) ;;
-  "package:$workflows/release.yml@"*)
-    [ "${GITHUB_EVENT_NAME:-}" = pull_request ] || refuse "package runs here for pull requests only, not for '${GITHUB_EVENT_NAME:-}'" ;;
-  *) refuse "job '${GITHUB_JOB:-}' of '${GITHUB_WORKFLOW_REF:-}' is neither startup-gate nor release.yml's package" ;;
+case "$(uname -s):${GITHUB_JOB:-}:${GITHUB_WORKFLOW_REF:-}" in
+  "Darwin:startup-gate:$workflows/startup-gate.yml@"* | "Darwin:startup-gate:$workflows/ci.yml@"*) ;;
+  "Darwin:package:$workflows/release.yml@"* | "Linux:apks:$workflows/release.yml@"* | \
+  "Linux:minified:$workflows/ci.yml@"* | "Linux:instrument-checks:$workflows/ci.yml@"* | "Linux:quick-checks:$workflows/ci.yml@"*)
+    [ "${GITHUB_EVENT_NAME:-}" = pull_request ] || refuse "$GITHUB_JOB runs here for pull requests only, not for '${GITHUB_EVENT_NAME:-}'" ;;
+  *) refuse "job '${GITHUB_JOB:-}' of '${GITHUB_WORKFLOW_REF:-}' is not one of this machine's" ;;
 esac
 
 # The event payload is GitHub's, not the workflow's: a fork cannot change who the head repository is.
