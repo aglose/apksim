@@ -47,12 +47,18 @@ the end of a test cut off is made again in the next one. Each test still gets a 
 services are registered anew. Statics stay, so reset them in `close`. Keep what the Binder answers with in a
 static, not in the instance, because the app may hold a Binder of an earlier instance. Set that up before
 `addBoundService`, which may make a waiting bind at once. A matcher may still be asked after `close`.
+Take `context.application()` anew in each `onInstall` and drop it in `close`, as each test has its own. A
+static initializer that throws in one test has failed for the rest of the run.
 [LastingService.java](../../scripts/service-plugin/LastingService.java) is a small one.
 
 Pass `--plugin FILE.jar` once per plugin in installation order. IDs and service components
 must be unique among the selected plugins. The first matching service wins. Bundle private
 dependencies in each JAR. Manifest `Class-Path` entries are rejected. The loader shares
-the JDK, Android and plugin API types. It does not add plugin classes to the APK class path.
+the JDK, the plugin API and Android's classes, those of `org.json` and `org.xmlpull` included.
+`android.support`, `android.arch` and `android.databinding` are libraries, so bundle them too.
+A bundled `org.json:json` gets Android's `JSONObject`, which has no `toMap()`, for example. Relocate
+that library to keep its own. The loader does not add plugin classes to
+the APK class path.
 
 Only use trusted local JARs. They execute inside the simulator process with its access
 to the app and host resources. Separate class loaders do not sandbox code. Keep the

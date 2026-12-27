@@ -81,11 +81,25 @@ final class ServicePlugins {
     }
 
     @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-      if (name.startsWith("android.") || name.startsWith("dev.apksim.plugin.")) {
+      if (name.startsWith("dev.apksim.plugin.") || platform(name)) {
         return ApksimPlugin.class.getClassLoader().loadClass(name);
       }
       return super.loadClass(name, resolve);
     }
+
+    /**
+     * Whether NAME is one of Android's beside the JDK's packages (but org.apache.http). The three under `android.` are libraries', so they
+     * come with whoever uses them.
+     */
+    private static boolean platform(String name) {
+      if (name.startsWith("android.support.") || name.startsWith("android.arch.") || name.startsWith("android.databinding.")) return false;
+      return name.startsWith("android.") || name.startsWith("dalvik.") || name.startsWith("javax.microedition.khronos.") || NAMED.contains(name);
+    }
+
+    /** By name, as libraries have more in these packages: org.json.XML, org.xmlpull.mxp1.MXParser. */
+    private static final Set<String> NAMED = Set.of("org.json.JSON", "org.json.JSONArray", "org.json.JSONException", "org.json.JSONObject",
+        "org.json.JSONStringer", "org.json.JSONTokener", "org.xmlpull.v1.XmlPullParser", "org.xmlpull.v1.XmlPullParserException",
+        "org.xmlpull.v1.XmlPullParserFactory", "org.xmlpull.v1.XmlSerializer", "org.xmlpull.v1.sax2.Driver");
   }
 
   static synchronized void install(Application app) {

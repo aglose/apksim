@@ -65,7 +65,10 @@ of unfinished binds across tests, unless they say `lasting=true` (below).
 
 `Main` checks the selected JARs' descriptors before app code. `TestActivities` installs them at the same
 point as the pilots, skipping the runner probe. Each JAR gets its own loader with the platform loader as
-parent. Android and API types come from the runtime. `SimRunner.resetState` clears bindings, then closes
+parent. API types and Android's (`android`, `dalvik`, EGL's and GL's interfaces, and by name those the
+runtime has of `org.json` and `org.xmlpull`) come from the runtime, but not `android.support`, `android.arch` and
+`android.databinding`: they are libraries', and without that rule a plugin that bundles
+some of them got the app's copy instead. `SimRunner.resetState` clears bindings, then closes
 plugins and their loaders in reverse order, but for the loader of a `lasting=true` plugin. `Standby.onHalt` covers the process exit paths that skip JVM
 shutdown hooks. Trusted plugins must stop their own work and avoid putting state in shared classes.
 
