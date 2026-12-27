@@ -1707,7 +1707,7 @@ def main():
         folder = Path(temp)
         for f in (ROOT / "work").glob("app.aot*"):
             if f.is_file():
-                subprocess.run(["cp", "-cp", f, folder], check=True)
+                subprocess.run(["/bin/cp", "-cp", f, folder], check=True)
         if args.stacks:
             activity_stacks(folder)
             return

@@ -43,6 +43,8 @@ public final class ClassCacheKeyCheck {
       "package-private ShadowMap.Builder bridge for lazy shadow registration: no app or test APK names it",
       "org/junit/internal/runners/statements/FailOnTimeout$Watchdog.class",
       "the timer thread of apksim's copy of FailOnTimeout: no app or test APK names it",
+      "org/robolectric/shadows/ShadowBinder$SavedIdentity.class",
+      "private record of apksim's copy of ShadowBinder (clearCallingIdentity): no app or test APK names it",
       "org/robolectric/util/reflector/Reflector$RuntimeGen.class",
       "lazy ASM fallback helper inside apksim's copy of Reflector: no app or test APK names it");
 

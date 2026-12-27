@@ -102,7 +102,7 @@ def main():
         for name in ("app.aot", "app.aot.root", "app.aot.release"):
             src = ROOT / "work" / name
             if src.exists():
-                subprocess.run(["cp", "-cp", src, home], check=True)
+                subprocess.run(["/bin/cp", "-cp", src, home], check=True)
         paths = subprocess.check_output([ROOT / "work/runtime/apksim-client", "sock", f"{ROOT}:{home}", "", "8"],
                                         env=env, text=True)
         log = Path(home) / "shell.log"
