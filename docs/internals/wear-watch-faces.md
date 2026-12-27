@@ -18,6 +18,8 @@ style and the data of its complications. apksim has no system UI, so an app's wa
 4. The face reports itself to the client, which reads its style schema and its slots.
 
 The client's calls are made from a thread of its own: the face runs them on the main thread and has the caller wait, as from another process.
+That thread also releases the face, as the client is closed. A face that reports itself only after that, as one that was taken away while it loaded, is
+released then.
 
 ## What a face gets
 - Ambient mode from `WearableActivityController`, as an activity (control-commands.md `ambient`), and a tick a minute. A touch while ambient
@@ -40,6 +42,8 @@ in `watchface`, until it is built again.
 ## Checked
 - `scripts/wear-watch-face-check.sh` on the fixture's `PlainFace`, in `ci-smoke.sh`'s part `wear`. The face draws what it was told: that it was
   hidden, and that an ambient screen asks for burn-in protection. The update of a complication is asked for in both ways (wear-complications.md).
+  The app's `LateControl` holds a face back until it was taken away, and the check wants it asked to be released: its engine is gone by then and has
+  dropped it anyway. That a face which takes longer than the 20 s, whose engine stays, is let go was read in androidx's code.
 - By hand: the ambient time moves on after a minute (that needs the tick), a face that throws as it is made (exit 10), and a small `CanvasWatchFaceService`
   of the older library: drawn, and again after `home`.
 - By hand: a debug build of Google's `WatchFaceKotlin` sample, unmodified (its last version before it was removed from wear-os-samples): it is drawn,

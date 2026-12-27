@@ -8,18 +8,18 @@ port="${WEAR_PORT:-7551}"
 cp "$1" "$out/wear.apk"
 good="${WEAR_TILE_HOST:-$root/work/runtime/wear-tile-host.apk}"
 [[ -f "$good" ]] || { echo "wear-watch-face-check: no tile host at $good" >&2; exit 1; }
-rm -f "$out/tile-host.apk"  # it comes later
+rm -f "$out/tile-host.apk" "$out/late"  # they come later
 args=(--headless --device watch --no-activity --control "$port")
 drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
 if [[ -n "${3:-}" ]]; then
   name=apksim-wear-watch-face-$$
   platform="linux/$(docker image inspect -f '{{.Architecture}}' "$3")"
   docker run -d --name "$name" --platform "$platform" -p "127.0.0.1:$port:$port" -v "$out:/work" "$3" \
-    "${args[@]}" --control-bind 0.0.0.0 --jvm -Dapksim.tileHost=/work/tile-host.apk wear.apk >/dev/null
+    "${args[@]}" --control-bind 0.0.0.0 --jvm -Dapksim.tileHost=/work/tile-host.apk --jvm -Dwatchface.late=/work/late wear.apk >/dev/null
   trap 'docker logs "$name" >"$out/runtime.log" 2>&1 || true; docker rm -f "$name" >/dev/null || true' EXIT
   shots=/work
 else
-  "${APKSIM:-$root/apksim}" "${args[@]}" --jvm "-Dapksim.tileHost=$out/tile-host.apk" "$out/wear.apk" >"$out/runtime.log" 2>&1 &
+  "${APKSIM:-$root/apksim}" "${args[@]}" --jvm "-Dapksim.tileHost=$out/tile-host.apk" --jvm "-Dwatchface.late=$out/late" "$out/wear.apk" >"$out/runtime.log" 2>&1 &
   pid=$!
   trap 'if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; fi' EXIT
   shots=$out
@@ -129,6 +129,24 @@ PY
 )"
 [[ "$got" == *$'\nok\nerror: no watch face is shown'* || "$got" == *$'\nok\nok' ]] || { printf 'wear-watch-face-check: a style right after remove:\n%s\n' "$got" >&2; exit 1; }
 expect 'taking it away' 'watchface -> no watch face' 'wait 500' watchface
+# A face that tells of itself only once it was taken away: it is released all the same.
+# says TEXT: the app prints it, within 15 s.
+says() {
+  for _ in $(seq 1 60); do
+    if [[ "$shots" == /work ]]; then docker logs "$name" >"$out/runtime.log" 2>&1; fi
+    if grep -Fq -- "$1" "$out/runtime.log"; then return; fi
+    sleep 0.25
+  done
+  echo "wear-watch-face-check: the app never said \"$1\"" >&2
+  exit 1
+}
+touch "$out/late"
+expect 'one that is late' '-> ok' 'watchface show PlainFace'
+says 'late face: made'
+expect 'which nobody knows of yet' '.PlainFace loading' watchface
+expect 'taking it away too soon' '-> ok' 'watchface remove' 'wait 500'
+rm "$out/late"
+says 'late face: released'
 expect 'a new one' '-> ok' 'watchface show .PlainFace'
 looks new 400000 400000 left
 drive quit >/dev/null

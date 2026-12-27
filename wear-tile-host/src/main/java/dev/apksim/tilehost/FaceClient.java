@@ -35,8 +35,9 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -54,7 +55,8 @@ public final class FaceClient {
   private final Runnable changed;
   private final Consumer<String> failed;
   private final Handler main = new Handler(Looper.getMainLooper());
-  private final ExecutorService calls = Executors.newSingleThreadExecutor(r -> {
+  /** One thread, which ends when it has had nothing to do: a face may still arrive after {@link #close}, so this is never shut down. */
+  private final ThreadPoolExecutor calls = new ThreadPoolExecutor(1, 1, 5, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> {
     Thread t = new Thread(r, "apksim-watch-face");
     t.setDaemon(true);
     return t;
@@ -74,6 +76,7 @@ public final class FaceClient {
 
   /** CHANGED runs on the main thread when the face is there, and when its slots have changed; FAILED hears why not. */
   public FaceClient(Context context, Runnable changed, Consumer<String> failed) {
+    calls.allowCoreThreadTimeOut(true);
     this.context = context;
     this.changed = changed;
     this.failed = failed;
@@ -99,6 +102,7 @@ public final class FaceClient {
         WallpaperInteractiveWatchFaceInstanceParams params = new WallpaperInteractiveWatchFaceInstanceParams(
             id, device, new WatchUiState(ambient, FILTER_ALL), new UserStyleWireFormat(Map.of()), List.of(), null, null);
         call(() -> {
+          if (closed) return;
           IInteractiveWatchFace there = control.getOrCreateInteractiveWatchFace(params, new IPendingInteractiveWatchFace.Stub() {
             @Override
             public int getApiVersion() {
@@ -107,7 +111,7 @@ public final class FaceClient {
 
             @Override
             public void onInteractiveWatchFaceCreated(IInteractiveWatchFace made) {
-              call(() -> made(made));
+              execute(() -> made(made));  // also after close(), to release it
             }
 
             @Override
@@ -129,13 +133,14 @@ public final class FaceClient {
     return false;
   }
 
+  /** On the thread of the calls, as is the release in {@link #close}: the one that comes last finds the face. */
   private void made(IInteractiveWatchFace made) throws Exception {
     if (closed) {
-      made.release();
+      release(made);
       return;
     }
-    UserStyleSchemaWireFormat schema = made.getUserStyleSchema();
     face = made;
+    UserStyleSchemaWireFormat schema = made.getUserStyleSchema();
     main.post(() -> {
       settings = schema == null || schema.mSchema == null ? List.of() : schema.mSchema;
       // What was asked for while the face was being made.
@@ -297,18 +302,22 @@ public final class FaceClient {
 
   public void close() {
     closed = true;
-    IInteractiveWatchFace f = face;
-    face = null;
-    calls.execute(() -> {
-      try {
-        if (f != null) f.release();
-      } catch (Exception | LinkageError e) {
-        Log.w("FaceClient", "releasing the face", e);
-      }
+    execute(() -> {
+      IInteractiveWatchFace f = face;
+      face = null;
+      if (f != null) release(f);
     });
-    calls.shutdown();
     if (connection != null) context.unbindService(connection);
     connection = null;
+  }
+
+  /** A face whose engine is destroyed by now has nothing left to release, and throws. */
+  private static void release(IInteractiveWatchFace face) {
+    try {
+      face.release();
+    } catch (Exception | LinkageError e) {
+      Log.w("FaceClient", "releasing the face", e);
+    }
   }
 
   private interface Call {
@@ -323,12 +332,15 @@ public final class FaceClient {
     if (face == null) return;
     call(() -> {
       IInteractiveWatchFace f = face;
-      if (f != null) c.run(f);
+      if (f != null && !closed) c.run(f);
     });
   }
 
   private void call(Call c) {
-    if (closed) return;
+    if (!closed) execute(c);
+  }
+
+  private void execute(Call c) {
     calls.execute(() -> {
       try {
         c.run();

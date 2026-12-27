@@ -1,9 +1,16 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-feature android:name="android.hardware.type.watch" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application android:name=".WatchApp" android:label="Watch face test">
         <uses-library android:name="com.google.android.wearable" android:required="false" />
         <uses-library android:name="wear-sdk" android:required="false" />
+        <service android:name="androidx.wear.watchface.control.WatchFaceControlService" tools:node="remove" />
+        <service android:name=".LateControl" android:exported="true" android:directBootAware="true"
+            android:permission="com.google.android.wearable.permission.BIND_WATCH_FACE_CONTROL">
+            <intent-filter>
+                <action android:name="com.google.android.wearable.action.WATCH_FACE_CONTROL" />
+            </intent-filter>
+        </service>
         <service android:name=".CountComplication" android:exported="true" android:label="Count"
             android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
             <intent-filter>

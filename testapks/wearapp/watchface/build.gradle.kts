@@ -15,5 +15,6 @@ android {
 
 dependencies {
   implementation("androidx.wear.watchface:watchface:1.2.1")
+  implementation("androidx.wear.watchface:watchface-data:1.2.1")  // the control service's AIDL, for LateControl
   implementation("androidx.wear.watchface:watchface-complications-data-source:1.3.0")
 }
