@@ -164,7 +164,9 @@ run "--gles with neither on nor off" 2 "on or off" build --gles maybe "$T/app.ap
 # ... and ApkAot's own, with a stand-in launcher that notes its options and fails.
 APK=""
 for f in testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk work/testapp.apk; do [[ ! -f "$f" ]] || { APK="$PWD/$f"; break; }; done
-JDK="$(cat work/jdk.path 2>/dev/null || true)"; [[ -z "$JDK" || "$JDK" == /* ]] || JDK="$PWD/$JDK"
+# (build.sh writes work/jdk.path on a Mac only: elsewhere the JDK it built with, as scripts/jdk.sh, before an older one on the PATH.)
+JDK="$(cat work/jdk.path 2>/dev/null || true)"; JDK="${JDK:-${APKSIM_JDK:-${JAVA_HOME:-}}}"
+[[ -z "$JDK" || "$JDK" == /* ]] || JDK="$PWD/$JDK"
 REAL="$JDK/bin/java"; [[ -x "$REAL" ]] || REAL="$(command -v java || true)"
 if [[ -n "$APK" && -x "$REAL" && -f work/apksim.jar ]]; then
   mkdir -p "$T/root" "$T/state"

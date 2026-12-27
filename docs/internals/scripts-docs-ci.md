@@ -1348,7 +1348,8 @@ The machine needs what the jobs take from `ubuntu-latest`, but no `sudo`:
 - on the `PATH`: a C compiler, `git`, `curl`, `python3`, `node`, `unzip`, `zstd` and `gh`;
 - Chrome (or `APKSIM_CHROME`): without it `appmap-check.py` skips its page and still passes, so the required check says
   less than on GitHub's runner;
-- memory for `minified`, whose R8 may take 6 GB.
+- memory for `minified`, whose R8 may take 6 GB: an 8 GB virtual machine without swap had a process killed (the build
+  still passed), and none with compressed swap in memory (zram).
 
 The list is from reading the jobs' scripts, so compare a first run there with GitHub's before trusting it. Give each job a
 fresh virtual machine with a just-in-time runner, throw it away after the job, and keep it off the machine and its network
