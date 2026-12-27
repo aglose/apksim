@@ -1126,6 +1126,13 @@ rewriting a particular reference will succeed or whether a missing import will b
   like adrp. Each review of the move found another class. `--skip-library NAME` makes the app's
   `System.loadLibrary(NAME)` throw without trying (`ElfLoader.skipped`; not DT_NEEDED or dlopen). Every loader error
   names the library's APK entry (`lib/arm64-v8a/NAME.so`) (issue 137).
+- Standalone JIT engines on Apple Silicon (#1457): native libraries that allocate JIT code pages via `mmap` +
+  `mprotect(PROT_READ | PROT_WRITE | PROT_EXEC)` (for example, standalone V8 builds separate from WebView) receive
+  `EACCES` on Apple Silicon macOS and can abort in their page allocator (V8's `CHECK_EQ(ENOMEM, errno)`), while
+  `bionic.c`'s `warn_rwx_refused_once` logs the refusal once. Starting V8 `--jitless` in the app avoids RWX allocations,
+  though builds without a Wasm interpreter omit `globalThis.WebAssembly` and can break embedder code that expects it.
+  Keep V8-specific hooks out of `elfloader.c`: treat this as a documented Apple Silicon W^X limitation (Linux hosts do
+  not have this restriction) unless a generic mechanism is found.
 - A `.so`'s code pages are mapped from the extracted file (`elfloader.c` `load_segment`), not copied, so pages nothing
   patches stay clean (a large app's WebRTC library: 6.1 of 10.9 MB). macOS refuses `mmap(PROT_EXEC)` of a file but
   allows `mprotect` to read+execute of a private file mapping; if refused, the range is copied as before. Never rewrite
