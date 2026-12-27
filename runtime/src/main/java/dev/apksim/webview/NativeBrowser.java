@@ -82,7 +82,7 @@ final class NativeBrowser implements BrowserProvider {
     @Override public void load(BrowserProvider.LoadRequest r) {
       if (!closed) {
         nativeLoad(id, r.token(), r.data(), r.mime(), r.baseUrl(), r.userAgent(), r.bridgeScript(),
-            r.javaScriptEnabled(), r.dark(), r.formId(), r.historyItem(), r.anew(), r.headers(), r.defaultEncoding());
+            r.javaScriptEnabled(), r.dark(), r.formId(), r.historyItem(), r.anew(), r.headers(), r.defaultEncoding(), r.files());
       }
     }
 

@@ -640,8 +640,15 @@ Each profile has one set of cookies: what it gives `CookieManager` is in its pag
   allow all of it, so `SimWebView` sets those defaults.
 - None there is `ERROR_UNKNOWN` with `net::ERR_FILE_NOT_FOUND`, not allowed `net::ERR_ACCESS_DENIED`. For a part of a page `onReceivedError` too, not for the main frame.
 - The type goes by the name, else by how the file begins. A page that does not say its encoding has the settings' (`setDefaultTextEncodingName`, UTF-8), one from the web too.
-- **Whose they are.** A page from a file, or a text with such a base, may show them; a page of the web's or a text without may not, and its link to one does nothing, without a word.
+- **Whose they are.** A page from a file, or a text with such a base, may show them; a page of the web's may not, and its link to one does nothing, without a word.
   WebKit does so for `file:`. For `content:`, an address like any to it, `policy` and `PageTasks` do, by the frame that asks.
+- **Texts with another base** (`loadDataWithBaseURL` with `http:`, `https:`, `about:blank` or a scheme of the app's) may show, frame and link to them too, on a phone and here: `AwContents.loadUrl` says so on purpose. `loadData` and a `data:` base
+  may not. WebKit refuses such a page `file:` before it asks anybody, and what tells it otherwise (`_setCORSDisablingPatterns:`) holds for the whole process and for good: tried, a server's page after a text had the app's files, and a worker read them.
+  So `PageTexts` writes `apksim-file:` for `file:` in the text's tags and style sheets, not in what it says nor in its scripts, and `webview.m` (`urlString`) and `PageScripts` say `file:` of it again to Java and the app. To WebKit that is another site's: the page
+  shows it, and `fetch`, `XMLHttpRequest`, a worker and a canvas read nothing. `textMayShow` gives it, and `content:`, to the text's own frame and to a frame the text sends there (`sends:to:`), not to somebody else's in it nor to the page before or after.
+  WebKit's memory asks nobody, so these answers are `no-store`. A link's page is loaded by Java, by its own address (`GOES_TEXT`).
+  They hold for the text as the app loads it. By `reload()`, back, forward and `restoreState` it comes without them, as on a phone (WebView 159): nothing shown, asked or gone to, and no error. A `reload()` before the text has been there keeps them, and so does a text with a
+  file's base, always (`files` of `nativeLoad`).
 - **What a page's scripts may read.** On a Mac WebKit lets a page from a file show only what is on the same disk volume, by `stat` in the page's own process, and `/android_asset` is on none: no picture,
   script or link worked. Only universal access is looked at before that, so each view has it (`create`), and `PageScripts.NO_READING` takes from the page what a device does not give: `fetch` and
   `XMLHttpRequest` of a file or content fail, unless the app calls `setAllowFileAccessFromFileURLs` or `setAllowUniversalAccessFromFileURLs`. A server's answer that a device would
@@ -748,6 +755,8 @@ elements without knowing of pages. It was one empty view before.
   only the app's form is filled and submitted when the page above it uses the same labels (`apksim://webview?login`).
 
 ## Not done
+- A text with another base than a file's ("Files"): a file that its script asks for (`img.src = 'file:///android_asset/…'`) is not shown, nor one that a style sheet of the assets names in full, a `<meta refresh>`, a form or a `srcdoc` frame leads to; a script that reads `img.src` or `innerHTML` back finds `apksim-file:`, and of a `fetch` that fails the app hears no
+  `onReceivedError`, as it does on a phone. On Linux (WebKitGTK) such a text shows no files at all.
 - `<video>` and `<audio>` from `file:///android_asset/` and `android_res` ("Files").
 - A page from a file may do more than on a device: `import` a module from a file, start a `Worker` from one, reach into its frames, and send another site any request without asking it first.
 - A page cannot go to a `data:` address in its main frame: WebKit itself refuses it after the decision. The app hears
@@ -762,9 +771,9 @@ elements without knowing of pages. It was one empty view before.
 - `loadUrl("javascript:'text'")` does not put the text in the page's place, and `loadUrl("javascript:1")` on a new view goes nowhere, where a phone tries `http://javascript:1/`.
 - `setBlockNetworkLoads(false)` of a view's settings does not throw in an app without the `INTERNET` permission, as an API 37 emulator's does.
 - Back and forward: an answer to a form is never shown from a cache, and a page's own `history.back()` to one does nothing. A page's `history.back()` goes by
-  WebKit's list, so it passes over texts and failed pages; `history.length` counts none of them either. Entries a page made without a touch are not
-  skipped, as Chromium may do. Moves within a text, and of a frame, are not entries. WebKit's list is in the order pages came: after a restored entry was gone back to,
-  the page's own `history.back()` may lead to one ahead of it. None of it was compared with a device.
+  WebKit's list, so it passes over texts and failed pages; `history.length` counts none of them either. Entries a page left without a touch are not
+  skipped: on a phone `canGoBack()` and `canGoBackOrForward(-1)` are false after a link that a script clicked, with the entry in the list, and true after a `loadUrl`. Moves within a text, and of a frame, are not entries. WebKit's list is in the order pages came: after a restored entry was gone back to,
+  the page's own `history.back()` may lead to one ahead of it. Only the entries without a touch were compared with a phone.
 - On macOS 15 (15.8.3) WebKit's list loses pages after a text's `#place`: with a text loaded over an item, then `#place`, then
   `about:blank`, the last two each took the place of the one before, and so did what came next. macOS 26.1 keeps the place and what
   follows. Without the `#place` both replace. A page's own `history.back()` then goes past them, to a `blob:` that is gone in one

@@ -751,8 +751,9 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     }
     target = next;
     next = null;
+    long before = documents;  // more of them later: the text has been there
     if (form != 0) again = sendsAgain(shownUrl, form);
-    else if (data != null) again = () -> load(call, data, mime, base, shownUrl, dataUrl, needsWeb, 0, item);
+    else if (data != null) again = () -> load(base != null && documents != before ? "reload" : call, data, mime, base, shownUrl, dataUrl, needsWeb, 0, item);
     else again = () -> load(call, shownUrl.getBytes(StandardCharsets.UTF_8), null, null, shownUrl, null, true, 0);  // for a reload() before this one's page is there
     loads++;
     this.dataUrl = dataUrl;
@@ -783,8 +784,11 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     if (!dev.apksim.HostOs.MAC && form != 0) Mac.armPost(loader().id(), form);
     // To WebKit a javascript: base is no address, and it drops the load; on a device the text is a page like any.
     instead = base != null && scheme(base).equals("javascript") ? base : null;
-    loader().load(new BrowserProvider.LoadRequest(loads, data, mime, instead == null ? base : "about:blank", settings.getUserAgentString(), script(), settings.getJavaScriptEnabled(), dark(), form, item, gone != null, sent,
-        settings.getDefaultTextEncodingName()));
+    // As on a phone: by reload(), back, forward and restoreState() such a text comes without the files it showed.
+    boolean files = call.equals("loadDataWithBaseURL");
+    byte[] shows = files && dev.apksim.HostOs.MAC && !PageFiles.local(scheme(base)) ? PageTexts.withFiles(data, mime) : data;
+    loader().load(new BrowserProvider.LoadRequest(loads, shows, mime, instead == null ? base : "about:blank", settings.getUserAgentString(), script(), settings.getJavaScriptEnabled(), dark(), form, item, gone != null, sent,
+        settings.getDefaultTextEncodingName(), files));
   }
 
   /** Whether WebKit gets there in the document it shows: to an entry of the same one, or a #place in it. */
@@ -915,8 +919,8 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
       load("window.open", to.getBytes(StandardCharsets.UTF_8), null, null, to, null, true, method.equalsIgnoreCase("GET") ? 0 : decision);  // which answers this one
       return;
     }
-    if (main && !redirect && (goes & Mac.GOES_HISTORY) == 0 && method.equalsIgnoreCase("GET") && loads(scheme) && !handles(false, true, to).equals(handled)
-        && !(to.contains("#") && withoutPlace(to).equals(withoutPlace(pageAt)))) {  // the page's own way to the app's pages, which this WKWebView would not ask it for
+    if (main && !redirect && (goes & Mac.GOES_HISTORY) == 0 && method.equalsIgnoreCase("GET") && loads(scheme) && ((goes & Mac.GOES_TEXT) != 0 || !handles(false, true, to).equals(handled))
+        && !(to.contains("#") && withoutPlace(to).equals(withoutPlace(pageAt)))) {  // the page's own way to the app's pages, which this WKWebView would not ask it for, or a text's to a file
       load("window.open", to.getBytes(StandardCharsets.UTF_8), null, null, to, null, true, 0);
       return;
     }
@@ -2079,7 +2083,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
       fail(to.url, WebViewClient.ERROR_UNKNOWN, "net::ERR_CACHE_MISS", true, "POST", false, false);
     } else if (to.text != null) {
       PageHistory.Text t = to.text;
-      load("loadDataWithBaseURL", t.data(), t.mime(), t.base(), t.history(), t.history(), t.needsWeb(), 0);
+      load("goBackOrForward", t.data(), t.mime(), t.base(), t.history(), t.history(), t.needsWeb(), 0);
     } else if (to.item != 0 && (here || !headers.containsKey(written(to.url)))) {  // WebKit would go to its item without them
       load("goBackOrForward", asciiUrl(to.url), null, null, to.url, null, fetched(scheme(to.url)), 0, to.item);
     } else {

@@ -51,7 +51,8 @@ public final class Mac {
 
   static final int GOES_MAIN = BrowserProvider.GOES_MAIN, GOES_REDIRECT = BrowserProvider.GOES_REDIRECT,
       GOES_GESTURE = BrowserProvider.GOES_GESTURE, GOES_HISTORY = BrowserProvider.GOES_HISTORY,
-      GOES_NEW_WINDOW = BrowserProvider.GOES_NEW_WINDOW, GOES_FILE = BrowserProvider.GOES_FILE;
+      GOES_NEW_WINDOW = BrowserProvider.GOES_NEW_WINDOW, GOES_FILE = BrowserProvider.GOES_FILE,
+      GOES_TEXT = BrowserProvider.GOES_TEXT;
 
   /** apksim-test: and apksim-test-hang: load, pages that take their time (webview.m, TestPages). For webview-check.py. */
   static final boolean TEST_PAGES = Boolean.getBoolean("apksim.webview.testPages");
@@ -533,10 +534,10 @@ public final class Mac {
    * move in the page there. `form`: what is sent to the address is what the page posted, by the decision on that; 0: nothing.
    * `item`: one of WebKit's list to go to, by the number EV_COMMITTED and EV_PLACE gave it; `data` is loaded where it is there no more.
    * `anew`: the app takes the page there for gone, so this is no move in it. `headers`: names and values to ask for the address with, or null.
-   * `encoding`: of a page that does not say its own.
+   * `encoding`: of a page that does not say its own. `files`: with a base, that the text may show the app's files whatever the base.
    */
   static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String userAgent, String script, boolean javaScript, boolean dark,
-      long form, long item, boolean anew, String[] headers, String encoding);
+      long form, long item, boolean anew, String[] headers, String encoding, boolean files);
 
   /** What the app posts to `url` (UTF-8), kept as a page's form is, by a number of Java's: nativeLoad's `form`. */
   static native void nativePost(long id, long form, byte[] url, byte[] body);

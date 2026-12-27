@@ -15,7 +15,7 @@ public interface BrowserProvider {
       EV_TASK_GONE = 28, EV_FETCH = 29;
 
   // Navigation policy bitflags (EV_POLICY nums[3]).
-  int GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16, GOES_FILE = 32;
+  int GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16, GOES_FILE = 32, GOES_TEXT = 64;
 
   // Text composition actions for Page.text(...).
   int TEXT_INSERT = 0, TEXT_COMPOSE = 1, TEXT_KEEP = 2;
@@ -28,10 +28,11 @@ public interface BrowserProvider {
     }
   }
 
-  /** Request to load a document (HTML bytes with baseUrl) or navigate to a URL (baseUrl == null, data == UTF-8 URL). */
+  /** Request to load a document (HTML bytes with baseUrl) or navigate to a URL (baseUrl == null, data == UTF-8 URL).
+   * With files the document may show the app's files whatever its baseUrl (PageTexts). */
   record LoadRequest(long token, byte[] data, String mime, String baseUrl, String userAgent, String bridgeScript,
       boolean javaScriptEnabled, boolean dark, long formId, long historyItem, boolean anew,
-      String[] headers, String defaultEncoding) {}
+      String[] headers, String defaultEncoding, boolean files) {}
 
   /** Called on the event thread. Copy the borrowed BGRA buffer before returning and call done
    * once the app has consumed the frame. Event fields follow native/webview.m. */

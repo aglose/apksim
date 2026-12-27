@@ -64,7 +64,7 @@ enum {                 // the same numbers in Mac.java
   EV_FETCH = 29,        // | url, method, names and values: <a download> of such an address
 };
 
-enum { GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16, GOES_FILE = 32 };  // EV_POLICY's, as in Mac.java
+enum { GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16, GOES_FILE = 32, GOES_TEXT = 64 };  // EV_POLICY's, as in Mac.java
 
 @interface Ev : NSObject {
  @public
@@ -138,8 +138,12 @@ static NSArray<NSString *> *strings(JNIEnv *env, jobjectArray from) {
 }
 
 // Not absoluteString first: that has "%23" for the '#' of a data: or about: address, and `fragment` is nil there.
+// Java and the app know no other name for a file: a text asks for one by a scheme of its own (PageTexts).
+static BOOL ofText(NSURL *u) { return [u.scheme.lowercaseString isEqualToString:@"apksim-file"]; }
+
 static NSString *urlString(NSURL *u) {
-  return (u ? [[NSString alloc] initWithData:u.absoluteURL.dataRepresentation encoding:NSUTF8StringEncoding] : nil) ?: u.absoluteString ?: @"";
+  NSString *s = (u ? [[NSString alloc] initWithData:u.absoluteURL.dataRepresentation encoding:NSUTF8StringEncoding] : nil) ?: u.absoluteString ?: @"";
+  return ofText(u) ? [@"file" stringByAppendingString:[s substringFromIndex:u.scheme.length]] : s;
 }
 
 // ---------------------------------------------------------------- the network
@@ -335,7 +339,7 @@ static void closeNetwork(void) {
   } else {
     whyNot = @"pages need macOS 14 or later";
   }
-  useRules(@"apksim-no-network", @[@"data", @"blob", @"about", @"file", @"content"], @"", ^{
+  useRules(@"apksim-no-network", @[@"data", @"blob", @"about", @"file", @"apksim-file", @"content"], @"", ^{
     if (whyNot) pagesAreReady();
     else namesAreKept(defaultStore->data, ^{ pagesAreReady(); });
   });
@@ -415,6 +419,12 @@ static NSURL *webAddress(NSString *text, BOOL *can) {
 }
 
 // The app's own, which PageTasks gets from it.
+static NSString *inFrame(WKFrameInfo *frame, NSURL *url) {
+  SEL s = NSSelectorFromString(@"_handle"), number = NSSelectorFromString(@"frameID");
+  id handle = [frame respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(frame, s) : nil;
+  return [NSString stringWithFormat:@"%llu %@", [handle respondsToSelector:number] ? ((uint64_t (*)(id, SEL))objc_msgSend)(handle, number) : 0, url.absoluteString];
+}
+
 static BOOL local(NSURL *url) { return [@[@"file", @"content"] containsObject:url.scheme.lowercaseString ?: @""]; }
 
 static BOOL ofTheWeb(NSURL *url) { return [@[@"http", @"https"] containsObject:url.scheme.lowercaseString ?: @""]; }
@@ -873,6 +883,7 @@ static void evaluate(WKWebView *web, NSString *script, WKContentWorld *world, vo
   NSURL *url;
   long long view;
   BOOL page;                  // the page itself, not something in it
+  BOOL once;                  // a text's: not to be kept, as WebKit's memory gives what it has to any frame or later page, and asks nobody
   NSURLRequest *request;      // of a web address: what is asked for by now; else nil
   NSData *body;               // what it sends, once Java has read it: WebKit forgets it on the way elsewhere
   int led;                    // how often a server has led it elsewhere
@@ -937,6 +948,8 @@ static void toTask(long long key, void (^what)(PageTask *t), dispatch_semaphore_
   long long view;
 }
 @end
+static BOOL textMayShow(long long view, WKFrameInfo *frame, NSURL *url);
+
 @implementation PageTasks
 - (void)webView:(WKWebView *)w startURLSchemeTask:(id<WKURLSchemeTask>)task {
   NSURL *url = task.request.URL;
@@ -948,7 +961,9 @@ static void toTask(long long key, void (^what)(PageTask *t), dispatch_semaphore_
   SEL s = NSSelectorFromString(@"_frame");
   WKFrameInfo *frame = [task respondsToSelector:s] ? ((WKFrameInfo * (*)(id, SEL))objc_msgSend)(task, s) : nil;
   BOOL page = [url isEqual:task.request.mainDocumentURL];
-  if (!page && [url.scheme.lowercaseString isEqualToString:@"content"] && ![@[@"file", @"content"] containsObject:frame.securityOrigin.protocol.lowercaseString ?: @""]) {
+  BOOL ofFile = [@[@"file", @"content", @"apksim-file"] containsObject:frame.securityOrigin.protocol.lowercaseString ?: @""];
+  BOOL shown = textMayShow(view, frame, url);  // asked for a file's frame too: where it was sent holds once
+  if (!page && (ofText(url) || [url.scheme.lowercaseString isEqualToString:@"content"]) && !ofFile && !shown) {
     [task didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNoPermissionsToReadFile userInfo:@{NSURLErrorFailingURLErrorKey: url}]];
     return;
   }
@@ -957,6 +972,7 @@ static void toTask(long long key, void (^what)(PageTask *t), dispatch_semaphore_
   t->url = url;
   t->view = view;
   t->page = page;
+  t->once = !page && (!ofFile || ofText(url));
   t->room = dispatch_semaphore_create(8);
   long long key = beginTask(t);
   emit(EV_RESOURCE, view, 0, 0, 0, @[urlString(url)]);
@@ -1080,7 +1096,9 @@ typedef void (^Answer)(NSString *answer);
   int drops;                       // how often WebKit has let go of it since the page last asked to go somewhere
   long long loadToken;             // Java's, to know which it was
   NSString *address;
+  NSMutableSet<NSString *> *framesTo;  // `inFrame` of where Java has let a frame of a text go
   BOOL fromText, thereFromText;    // it is loadDataWithBaseURL's; and so is the page there
+  BOOL files, thereFiles;          // and may show the app's files whatever its base
   BOOL toItem;                     // it goes to an item of WebKit's list
   NSString *itemPlace;             // which was a move to here in the page: the #place WebKit may name after it is the same one
   long long toldItem;              // the last `item` Java has
@@ -1162,10 +1180,14 @@ typedef void (^Answer)(NSString *answer);
   PageTasks *files = [PageTasks new];
   files->view = ident;
   @try {
-    for (NSString *s in @[@"file", @"content"]) [cfg setURLSchemeHandler:files forURLScheme:s];
+    for (NSString *s in @[@"file", @"content", @"apksim-file"]) [cfg setURLSchemeHandler:files forURLScheme:s];
   } @catch (NSException *e) {
     return @"this macOS's WebKit does not leave a page's files to the app";
   }
+  // Else none of it for a text whose base is https:.
+  id pool = [cfg valueForKey:@"processPool"];
+  SEL secure = NSSelectorFromString(@"_registerURLSchemeAsSecure:");
+  if ([pool respondsToSelector:secure]) for (NSString *s in @[@"apksim-file", @"content"]) ((void (*)(id, SEL, NSString *))objc_msgSend)(pool, secure, s);
   // On a Mac a page from a file may show only files on its own disk, and /android_asset is on none. This is asked before that, and
   // lets the page's scripts read anything too: PageScripts.NO_READING refuses them files, `heard:` tells of the rest.
   SEL all = NSSelectorFromString(@"_setAllowUniversalAccessFromFileURLs:");
@@ -1471,6 +1493,7 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
       refusing(^{ decisionHandler(WKNavigationActionPolicyCancel, preferences); });
       return;
     }
+    if (!main) [me sends:action.targetFrame to:url];
     SimWebView *v = main && !redirect ? me : nil;
     if (v) {
       [v over];
@@ -1495,8 +1518,8 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
     [self posts:action.request by:decision];
   }
   int flags = (main ? GOES_MAIN : 0) | (redirect ? GOES_REDIRECT : 0) | (gesture ? GOES_GESTURE : 0)
-      | (action.navigationType == WKNavigationTypeBackForward ? GOES_HISTORY : 0) | (action.targetFrame ? 0 : GOES_NEW_WINDOW);
-  emit(EV_POLICY, ident, decision, flags, 0, @[urlString(url), method, action.sourceFrame.securityOrigin.protocol ?: @""]);
+      | (action.navigationType == WKNavigationTypeBackForward ? GOES_HISTORY : 0) | (action.targetFrame ? 0 : GOES_NEW_WINDOW) | (ofText(url) ? GOES_TEXT : 0);
+  emit(EV_POLICY, ident, decision, flags, 0, @[urlString(url), method, [self from:action]]);
 }
 
 - (void)posts:(NSURLRequest *)request by:(long long)form {
@@ -1507,12 +1530,26 @@ static BOOL flag(WKNavigationAction *action, NSString *name) {  // a private one
   [formOrder removeObjectAtIndex:0];
 }
 
+- (void)sends:(WKFrameInfo *)frame to:(NSURL *)url {
+  if (!thereFiles || !(ofText(url) || [url.scheme.lowercaseString isEqualToString:@"content"])) return;
+  if (!framesTo) framesTo = [NSMutableSet set];
+  [framesTo addObject:inFrame(frame, url)];
+}
+
+// The scheme of the page or frame that goes there. To files and content a text goes as one of them does.
+- (NSString *)from:(WKNavigationAction *)action {
+  NSString *of = action.sourceFrame.securityOrigin.protocol ?: @"";
+  NSURL *url = action.request.URL;
+  BOOL named = ofText(url) || [url.scheme.lowercaseString isEqualToString:@"content"];
+  return [of.lowercaseString isEqualToString:@"apksim-file"] || (named && thereFiles && action.sourceFrame.isMainFrame) ? @"file" : of;
+}
+
 // window.open(), which WebKit asks about here alone. The page gets null for its window.
 - (WKWebView *)webView:(WKWebView *)w createWebViewWithConfiguration:(WKWebViewConfiguration *)c forNavigationAction:(WKNavigationAction *)action
     windowFeatures:(WKWindowFeatures *)features {
   NSURL *url = action.request.URL;
   if (urlString(url).length && ![url.scheme.lowercaseString isEqualToString:@"about"])
-    emit(EV_POLICY, ident, nextCall++, GOES_MAIN | GOES_NEW_WINDOW | (flag(action, @"_isUserInitiated") ? GOES_GESTURE : 0), 0, @[urlString(url), @"GET", action.sourceFrame.securityOrigin.protocol ?: @""]);
+    emit(EV_POLICY, ident, nextCall++, GOES_MAIN | GOES_NEW_WINDOW | (flag(action, @"_isUserInitiated") ? GOES_GESTURE : 0), 0, @[urlString(url), @"GET", [self from:action]]);
   return nil;
 }
 
@@ -1894,6 +1931,8 @@ static NSString *methodOf(id load) {
   long long which = [self of:navigation];
   if (navigation == coming || !coming) [self settled];
   thereFromText = ofApp && fromText;
+  thereFiles = thereFromText && files;
+  framesTo = nil;
   thereWith = withHeaders;
   withHeaders = nil;
   itemPlace = nil;
@@ -2248,6 +2287,17 @@ static uint64_t turns;
 
 @end
 
+// Files and content are for pages and frames that are one, and for a text of the app's: not for a frame of somebody else's in it, but as where the text sends
+// that frame, nor for the page before or after it.
+static BOOL textMayShow(long long view, WKFrameInfo *frame, NSURL *url) {
+  SimWebView *v = views[@(view)];
+  if (!v || !v->thereFiles) return NO;
+  NSString *there = inFrame(frame, url);
+  BOOL sent = [v->framesTo containsObject:there];
+  [v->framesTo removeObject:there];
+  return sent || frame.isMainFrame;
+}
+
 // WebKit sends a key the page had no use for to the app again (WebViewImpl::doneWithKeyEvent).
 static void unhandledKey(NSEvent *e) {
   for (SimWebView *v in views.allValues) if (v->window == e.window) v->keyUnhandled = YES;
@@ -2306,7 +2356,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeArtTasks(JNIEnv *env, j
       if (whyNot) return;
       ready = NO;
       artTasks = YES;
-      useRules(@"apksim-art-tasks", @[@"data", @"blob", @"about", @"file", @"content", @"http", @"https"], @"", ^{
+      useRules(@"apksim-art-tasks", @[@"data", @"blob", @"about", @"file", @"apksim-file", @"content", @"http", @"https"], @"", ^{
         webOpen = !whyNot;
         pagesAreReady();
       });
@@ -2381,7 +2431,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclas
     namesAreKept(defaultStore->data, ^{
       checkProfiles(profiles.objectEnumerator, ^{
         if (whyNot) done();
-        else useRules(@"apksim-web", @[@"data", @"blob", @"about", @"file", @"content", @"http", @"https", @"ws", @"wss"], noNetwork ? closedAddresses() : @"", done);
+        else useRules(@"apksim-web", @[@"data", @"blob", @"about", @"file", @"apksim-file", @"content", @"http", @"https", @"ws", @"wss"], noNetwork ? closedAddresses() : @"", done);
       });
     });
   };
@@ -2731,7 +2781,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeTransparent(JNIEnv *env
 // scripts. Without a base the data is an address, else a document at that one; no data: the page there again. `token`: for EV_PLACE.
 // `item`: goes to that one of WebKit's list, if it is there still. `form`: what the page posted there is sent (Java's decision on it). `anew`: to the app the page there has gone, so nothing is a move in it.
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclass c, jlong ident, jlong token, jbyteArray jdata, jstring jmime, jstring jbase,
-                                                               jstring juserAgent, jstring jscript, jboolean javaScript, jboolean dark, jlong form, jlong item, jboolean anew, jobjectArray jheaders, jstring jencoding) {
+                                                               jstring juserAgent, jstring jscript, jboolean javaScript, jboolean dark, jlong form, jlong item, jboolean anew, jobjectArray jheaders, jstring jencoding, jboolean files) {
   NSMutableData *data = jdata ? [[NSMutableData alloc] initWithLength:(*env)->GetArrayLength(env, jdata)] : nil;
   if (data) (*env)->GetByteArrayRegion(env, jdata, 0, (jsize)data.length, data.mutableBytes);
   NSString *mime = str(env, jmime), *base = str(env, jbase), *userAgent = str(env, juserAgent), *script = str(env, jscript);
@@ -2756,6 +2806,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(JNIEnv *env, jclas
     v->address = urlString(url);
     v->loadToken = token;
     v->fromText = base != nil;
+    v->files = files;
     // An address that differs from the page's behind the '#' only is a move in that page to WebKit, a text's base URL too,
     // which was then not loaded. Where either is a text it is a new page: loaded without its #place, which a script adds.
     v->place = nil;
@@ -2808,7 +2859,9 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeTaskResponse(JNIEnv
   NSString *type = str(env, jtype), *part = str(env, jpart);
   toTask(key, ^(PageTask *t) {
     NSURLResponse *r = part ? [[NSHTTPURLResponse alloc] initWithURL:t->url statusCode:206 HTTPVersion:@"HTTP/1.1"
-                                                        headerFields:@{@"Content-Type": type, @"Content-Length": @(length).stringValue, @"Content-Range": part, @"Accept-Ranges": @"bytes"}]
+                                                        headerFields:@{@"Content-Type": type, @"Content-Length": @(length).stringValue, @"Content-Range": part, @"Accept-Ranges": @"bytes", @"Cache-Control": t->once ? @"no-store" : @"no-cache"}]
+                    : t->once ? [[NSHTTPURLResponse alloc] initWithURL:t->url statusCode:200 HTTPVersion:@"HTTP/1.1"
+                                                        headerFields:@{@"Content-Type": type, @"Content-Length": @(length).stringValue, @"Cache-Control": @"no-store"}]
                             : [[NSURLResponse alloc] initWithURL:t->url MIMEType:type expectedContentLength:(NSInteger)length textEncodingName:nil];
     [t->task didReceiveResponse:r];
   }, nil);
@@ -2822,6 +2875,10 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeTaskAnswer(JNIEnv *
   NSMutableDictionary *headers = [NSMutableDictionary dictionary];
   for (NSUInteger i = 0; i + 1 < list.count; i += 2) headers[list[i]] = list[i + 1];
   toTask(key, ^(PageTask *t) {
+    if (t->once) {
+      for (NSString *name in headers.allKeys) if ([name caseInsensitiveCompare:@"Cache-Control"] == NSOrderedSame) [headers removeObjectForKey:name];
+      headers[@"Cache-Control"] = @"no-store";
+    }
     NSHTTPURLResponse *r = [[NSHTTPURLResponse alloc] initWithURL:t->url statusCode:status HTTPVersion:@"HTTP/1.1" headerFields:headers];
     if (t->request && !t->page) heard(t->view, r, t->request.HTTPMethod);  // _WKResourceLoadDelegate does not say it of these
     [t->task didReceiveResponse:r];

@@ -155,7 +155,9 @@ def webview_files(check):
         "WebViewFilesTest": "aPageFromAssetsHasItsParts linksReloadAndBackStayAmongAssets "
                             "aTextWithTheAddressOfAssetsHasThem whatIsNotThereIsAnError "
                             "filesAreForAnAppThatAllowsThem contentIsTheProviders aProvidersVideoPlays "
-                            "aLargeFileArrivesWholeAndIsLetGo otherPagesHaveNoFiles",
+                            "aLargeFileArrivesWholeAndIsLetGo otherPagesHaveNoFiles aTextOfAnyAddressShowsFiles "
+                            "aTextWithFilesSaysWhatItSaid aFileInATextsFrameReadsNone aTextOfAnyAddressGoesToFiles "
+                            "aTextThatComesAgainHasNoFiles",
     }, flags=("--webview", "offline", "-e", "webview", "true"))
 
 

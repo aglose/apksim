@@ -5,6 +5,7 @@ import dev.apksim.dex.DexFile.FieldRef;
 import dev.apksim.net.BrowserJson;
 import dev.apksim.webview.BrowserProvider;
 import dev.apksim.webview.Mac;
+import dev.apksim.webview.PageTexts;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -734,8 +735,9 @@ final class Web extends Box.Absolute {
     if (!within) dismissDialog();
     target = next;
     next = null;
+    long before = documents; // more of them later: the text has been there
     if (formId != 0) again = sendsAgain(shownUrl, formId);
-    else if (data != null) again = () -> loadNative(call, data, mime, base, shownUrl, dataUrl, needsWeb, 0, item);
+    else if (data != null) again = () -> loadNative(base != null && documents != before ? "reload" : call, data, mime, base, shownUrl, dataUrl, needsWeb, 0, item);
     else again = () -> loadNative(call, shownUrl.getBytes(StandardCharsets.UTF_8), null, null, shownUrl, null, true, 0, 0);
     loads++;
     this.dataUrl = dataUrl;
@@ -767,8 +769,11 @@ final class Web extends Box.Absolute {
     updateBusy();
     // To WebKit a javascript: base is no address, and it drops the load; on a device the text is a page like any.
     instead = base != null && scheme(base).equals("javascript") ? base : null;
-    p.load(new BrowserProvider.LoadRequest(loads, data, mime, instead == null ? base : "about:blank", userAgent(), buildScript(),
-        jsEnabled(), darkTheme, formId, item, gone != null, sentHeaders, defaultEncoding()));
+    // As on a phone: by reload(), back, forward and restoreState() such a text comes without the files it showed.
+    boolean files = call.equals("loadDataWithBaseURL");
+    byte[] shows = files && dev.apksim.HostOs.MAC && !WebRequests.local(scheme(base)) ? PageTexts.withFiles(data, mime) : data;
+    p.load(new BrowserProvider.LoadRequest(loads, shows, mime, instead == null ? base : "about:blank", userAgent(), buildScript(),
+        jsEnabled(), darkTheme, formId, item, gone != null, sentHeaders, defaultEncoding(), files));
     invalidate();
   }
 
@@ -950,6 +955,12 @@ final class Web extends Box.Absolute {
     if (win && loadable(sc)) {
       loadNative("window.open", to.getBytes(StandardCharsets.UTF_8), null, null, to, null, true,
           method.equalsIgnoreCase("GET") ? 0 : decision, 0);
+      return;
+    }
+    // A text's way to a file: WebKit goes there only as the app does.
+    if (main && !redirect && (goes & BrowserProvider.GOES_HISTORY) == 0 && method.equalsIgnoreCase("GET") && loadable(sc)
+        && (goes & BrowserProvider.GOES_TEXT) != 0) {
+      loadNative("window.open", to.getBytes(StandardCharsets.UTF_8), null, null, to, null, true, 0, 0);
       return;
     }
     boolean goesOn = loadable(sc) && !closed;
@@ -1812,7 +1823,7 @@ final class Web extends Box.Absolute {
       fail(to.url, -1, "net::ERR_CACHE_MISS", true, "POST", false, false);
     } else if (to.text != null) {
       WebHistory.Text t = to.text;
-      loadNative("loadDataWithBaseURL", t.data(), t.mime(), t.base(), t.history(), t.history(), t.needsWeb(), 0, 0);
+      loadNative("goBackOrForward", t.data(), t.mime(), t.base(), t.history(), t.history(), t.needsWeb(), 0, 0);
     } else if (to.item != 0 && (here || !headers.containsKey(written(to.url)))) {
       loadNative("goBackOrForward", asciiUrl(to.url), null, null, to.url, null, fetched(scheme(to.url)), 0, to.item);
     } else {

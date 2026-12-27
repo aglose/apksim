@@ -3716,8 +3716,9 @@ static void do_load(void *arg) { when_ready(do_load_ready, arg); }
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeLoad(
     JNIEnv *env, jclass c, jlong ident, jlong token, jbyteArray jdata, jstring jmime,
     jstring jbase, jstring juserAgent, jstring jscript, jboolean javaScript, jboolean dark,
-    jlong form, jlong item, jboolean anew, jobjectArray jheaders, jstring jencoding) {
+    jlong form, jlong item, jboolean anew, jobjectArray jheaders, jstring jencoding, jboolean files) {
   (void)c;
+  (void)files;  // a text has none here but with a file's base
   LoadArg *a = calloc(1, sizeof(LoadArg));
   a->ident = (int64_t)ident;
   a->token = (int64_t)token;

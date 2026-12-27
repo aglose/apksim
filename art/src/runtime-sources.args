@@ -42,3 +42,4 @@ runtime/src/main/java/dev/apksim/video/WebM.java
 runtime/src/main/java/dev/apksim/webview/BrowserProvider.java
 runtime/src/main/java/dev/apksim/webview/NativeBrowser.java
 runtime/src/main/java/dev/apksim/webview/PageScripts.java
+runtime/src/main/java/dev/apksim/webview/PageTexts.java

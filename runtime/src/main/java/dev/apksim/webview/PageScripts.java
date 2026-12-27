@@ -176,13 +176,14 @@ final class PageScripts {
         }
 
         function hit(t) {
-          const a = t.closest && t.closest('a[href]'), img = t.localName === 'img' && t.src;
+          const named = u => u.replace(/^apksim-file:/, 'file:');  // PageTexts
+          const a = t.closest && t.closest('a[href]'), img = t.localName === 'img' && named(t.src);
           if (a) {
-            const h = a.href;
+            const h = named(a.href);
             for (const [scheme, type] of [['tel:', 2], ['geo:0,0?q=', 3], ['mailto:', 4]]) if (h.startsWith(scheme)) return [type, decodeURIComponent(h.slice(scheme.length))];
-            return img ? [8, t.src] : [7, h];
+            return img ? [8, img] : [7, h];
           }
-          if (img) return [5, t.src];
+          if (img) return [5, img];
           return t.isContentEditable || t.localName === 'textarea' || (t.localName === 'input' && !/^(button|checkbox|file|hidden|image|radio|range|reset|submit)$/.test(t.type)) ? [9, null] : [0, null];
         }
 
@@ -797,7 +798,7 @@ final class PageScripts {
           const level = kind === 'heading' && (e.getAttribute('aria-level') || (/^h[1-6]$/.test(n) ? n[1] : '2'));
           const node = {i: id(e), r: kind, k: PLAIN.test(kind) && plain ? 'android.widget.TextView' : kind === 'dialog' ? 'android.app.Dialog' : /^menuItem/.test(kind) ? 'android.view.MenuItem'
             : CLASS[kind] ? 'android.widget.' + CLASS[kind] : 'android.view.View', b: shown, f};
-          if (kind === 'link') { if (t) node.d = t; node.u = String(e.href?.baseVal ?? e.href ?? ''); } else if (t || field) node.t = t;
+          if (kind === 'link') { if (t) node.d = t; node.u = String(e.href?.baseVal ?? e.href ?? '').replace(/^apksim-file:/, 'file:'); } else if (t || field) node.t = t;
           if (hint) node.h = hint;
           if (own) node.n = own;
           const said = e.getAttribute('aria-roledescription') || (level ? 'heading ' + level : kind === 'link' ? 'link' : '');
@@ -874,12 +875,12 @@ final class PageScripts {
    */
   static final String NO_READING = """
       (function () {
-        if (self.origin !== 'file://') return;
+        if (self.origin !== 'file://' && self.origin !== 'apksim-file://' && location.protocol !== 'apksim-file:') return;  // PageTexts
         var refused = 'file:///apksim-refused', X = XMLHttpRequest.prototype, open = X.open, send = X.send, ask = self.fetch;
         var waits = new WeakSet();  // whose send() returns with the answer: WebKit does not throw where there is none
         function to(url) {
           try {
-            return /^(file|content):$/.test(new URL(url, document.baseURI).protocol) ? refused : url;
+            return /^(file|content|apksim-file):$/.test(new URL(url, document.baseURI).protocol) ? refused : url;
           } catch (e) {
             return url;
           }
