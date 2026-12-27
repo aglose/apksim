@@ -3346,12 +3346,12 @@ final class Session {
       Path f = d.resolve(rid + ".apkrec");
       return Files.isRegularFile(f, nf) ? f : null;
     }
-    return copyOut(d, rid + ".apkrec") ? kept : null;
+    return copyOut(d, rid + ".apkrec", false) ? kept : null;
   }
 
   private final java.util.Set<String> failedCopies = java.util.concurrent.ConcurrentHashMap.newKeySet();
   private final java.util.Map<String, CompletableFuture<Boolean>> copying = new java.util.concurrent.ConcurrentHashMap<>();
-  private static final java.util.concurrent.atomic.AtomicInteger COPIERS = new java.util.concurrent.atomic.AtomicInteger();
+  private static final java.util.concurrent.Semaphore COPIERS = new java.util.concurrent.Semaphore(4);
 
   private static boolean awaitCopy(CompletableFuture<Boolean> existing) {
     try {
@@ -3365,7 +3365,7 @@ final class Session {
   }
 
   /** Copies one recording out of a beam instance's folder into the agent's own, never following a link. */
-  private boolean copyOut(Path dir, String name) {
+  private boolean copyOut(Path dir, String name, boolean waitForSlot) {
     java.nio.file.LinkOption nf = java.nio.file.LinkOption.NOFOLLOW_LINKS;
     Path kept = keptRecDir().resolve(name);
     if (Files.isRegularFile(kept, nf)) return true;
@@ -3384,8 +3384,18 @@ final class Session {
     CompletableFuture<Boolean> own = new CompletableFuture<>();
     existing = copying.putIfAbsent(name, own);
     if (existing != null) return awaitCopy(existing);
-    boolean slot = false;
-    for (int n = COPIERS.get(); n < 4 && !slot; n = COPIERS.get()) slot = COPIERS.compareAndSet(n, n + 1);
+    if (Files.isRegularFile(kept, nf)) {
+      copying.remove(name, own);
+      own.complete(true);
+      return true;
+    }
+    boolean slot;
+    try {
+      slot = waitForSlot ? COPIERS.tryAcquire(5, TimeUnit.SECONDS) : COPIERS.tryAcquire();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      slot = false;
+    }
     if (!slot) {
       copying.remove(name, own);
       own.complete(false);
@@ -3407,7 +3417,7 @@ final class Session {
           throw new java.io.UncheckedIOException(e);
         }
       }, r -> Thread.ofVirtual().start(r));
-      job.whenComplete((v, e) -> COPIERS.decrementAndGet());
+      job.whenComplete((v, e) -> COPIERS.release());
       try {
         job.get(30, TimeUnit.SECONDS);
       } catch (java.util.concurrent.TimeoutException e) {
@@ -3438,7 +3448,8 @@ final class Session {
         return false;
       } catch (Exception e) {
         Files.deleteIfExists(t);
-        return false;
+        ok = Files.isRegularFile(kept, nf);
+        return ok;
       }
       Files.move(t, kept, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
       ok = true;
@@ -3451,9 +3462,10 @@ final class Session {
           // left for the sweep
         }
       }
-      return false;
+      ok = Files.isRegularFile(kept, nf);
+      return ok;
     } finally {
-      if (job == null) COPIERS.decrementAndGet();
+      if (job == null) COPIERS.release();
       if (!deferredCleanup) copying.remove(name, own);
       own.complete(ok);
     }
@@ -3474,8 +3486,22 @@ final class Session {
   private void keepBeamRecordings() {
     Path d = serve.beam ? recDir() : null;
     java.nio.file.LinkOption nf = java.nio.file.LinkOption.NOFOLLOW_LINKS;
-    if (d != null && !Files.isSymbolicLink(d.getParent()) && !Files.isSymbolicLink(d) && Files.isDirectory(d, nf)) {
-      for (String rid : recordings) copyOut(d, rid + ".apkrec");
+    if (d == null || (d.getParent() != null && Files.isSymbolicLink(d.getParent())) || Files.isSymbolicLink(d) || !Files.isDirectory(d, nf)) {
+      return;
+    }
+    // A stopping or restarting thread may already be interrupted (e.g. endInstance after a tab closed): clear the flag
+    // across the copy loop so one interrupt does not abort every remaining recording, then restore it on return.
+    boolean wasInterrupted = Thread.interrupted();
+    try {
+      for (String rid : recordings) {
+        String name = rid + ".apkrec";
+        if (!copyOut(d, name, true) && Files.isRegularFile(d.resolve(name), nf)) {
+          logLine("[beam] could not keep recording " + rid + " before discarding the instance's folder");
+        }
+        if (Thread.interrupted()) wasInterrupted = true;
+      }
+    } finally {
+      if (wasInterrupted) Thread.currentThread().interrupt();
     }
   }
 

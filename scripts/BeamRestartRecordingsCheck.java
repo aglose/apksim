@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -401,6 +402,47 @@ public final class BeamRestartRecordingsCheck {
       } finally {
         instancePidField.setLong(s, savedPid);
         Files.deleteIfExists(beamOut(fakePid));
+      }
+
+      // Verify pre-interrupted thread calling keepBeamRecordings() still copies multiple recordings
+      // and restores the caller's interrupt flag on return.
+      long pid2 = pidOf(s);
+      String ridInt1 = "444444444441";
+      String ridInt2 = "444444444442";
+      Path rec2 = Files.createDirectories(beamOut(pid2).resolve("rec"));
+      Files.writeString(rec2.resolve(ridInt1 + ".apkrec"), "INT-REC-1");
+      Files.writeString(rec2.resolve(ridInt2 + ".apkrec"), "INT-REC-2");
+      recordingsOf(s).add(ridInt1);
+      recordingsOf(s).add(ridInt2);
+      Thread.currentThread().interrupt();
+      try {
+        keepBeamRecordingsMethod.invoke(s);
+        check(Thread.currentThread().isInterrupted(), "keepBeamRecordings must restore pre-existing interrupt flag");
+      } finally {
+        Thread.interrupted();  // clear before remaining assertions
+      }
+      check("INT-REC-1".equals(Files.readString(keptFile(sid, ridInt1))), "first recording copied despite pre-interrupted thread");
+      check("INT-REC-2".equals(Files.readString(keptFile(sid, ridInt2))), "second recording copied despite pre-interrupted thread");
+
+      // Verify saturated COPIERS slots: keepBeamRecordings waits briefly for a slot to free up.
+      Semaphore copiers = (Semaphore) field(Session.class, "COPIERS").get(null);
+      String ridSat = "555555555555";
+      Files.writeString(rec2.resolve(ridSat + ".apkrec"), "SATURATED-SLOT-REC");
+      recordingsOf(s).add(ridSat);
+      copiers.acquire(4);
+      Thread releaser = Thread.ofVirtual().start(() -> {
+        try {
+          Thread.sleep(150);
+        } catch (InterruptedException ignored) {}
+        copiers.release();
+      });
+      try {
+        keepBeamRecordingsMethod.invoke(s);
+        check("SATURATED-SLOT-REC".equals(Files.readString(keptFile(sid, ridSat))),
+            "keepBeamRecordings must wait for a busy COPIERS slot and copy the recording");
+      } finally {
+        releaser.join();
+        copiers.release(3);
       }
     } finally {
       s.stop("exit", "cleanup");
