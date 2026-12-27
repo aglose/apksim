@@ -186,6 +186,11 @@ new worktree, follow the separate runtime and cache instructions in AGENTS.md.
 | Site or docs | `scripts/docs-site.py --strict` with [website dependencies](website/requirements.txt) installed. Register new pages in the nav or the hidden list. Check repository-only links separately. |
 | Startup, memory or frame pacing | Follow the [measurement rules](docs/internals/launch.md) and [startup gate](docs/startup-gate.md). Include interleaved comparisons, machine load and what you measured. |
 
+**Language.** Keep code under `runtime/` in Java. It shares a class path with the app, so a bundled Kotlin
+standard library could conflict with the app's own copy. Java also avoids loading extra classes at startup
+and keeps the build to plain `javac`. Kotlin is welcome in test apps and in standalone tools that stay off
+the app's class path.
+
 These checks combine when a change spans areas. Run `git diff --check` and `git diff --cached --check`.
 Add a new image check to the part of `scripts/ci-smoke.sh` or `scripts/ci-tests.sh` whose leg has room (`scripts/ci-leg.sh`). Document behavior and limits in
 the user guide and matching internal notes. Keep AGENTS.md short.
