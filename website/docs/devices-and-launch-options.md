@@ -272,7 +272,9 @@ at all. The app runs and renders the same in each; click the Dock icon to bring 
 | `--broadcast 'ACTION;es:K=V;ez:K=true'` | One broadcast to the app's own package, after `Application.onCreate` and before the first activity. Repeatable |
 | `--sysfs /sys/PATH=VALUE` | A hardware state file under `/sys` that the app reads itself (a camera privacy cover's state, say) answers with `VALUE`; the `sysfs` command changes it while the app runs. Repeatable |
 
-**Permission walkthroughs.** Use `apksim --permissions screen app.apk` to show runtime requests inside the simulated
+### Permission walkthroughs
+
+Use `apksim --permissions screen app.apk` to show runtime requests inside the simulated
 screen. This works headless too. `nodes` and screenshots include the dialog. Tap **Allow** or **Don’t allow**, press
 Back to deny, or send `permission allow` or `permission deny`. One answer covers the request. The default `ask` keeps
 the Mac sheet and waits for a control command when headless.
@@ -295,6 +297,8 @@ startup. An already running secondary process keeps its earlier values.
 These pages simulate permission checks in a running instance. They don’t start an accessibility service, enforce
 overlay window access, draw across APKs, or provide general Android Settings or picture-in-picture controls.
 `--instrument` keeps its existing permission and intent handling.
+
+### Data slots, files and broadcasts
 
 **If you used `--data-slots instance`**, choose a new name for future runs. Older versions could share
 `instance-1` and higher slots with ordinary launches of the same app. The old folders stay in place, including

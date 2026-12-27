@@ -271,7 +271,9 @@ Swiping in from an edge reveals hidden system bars just as on a device — trans
 <div class="sim-card-label">Prompts & alerts</div>
 **Sheets & banners**
 
-Runtime permission requests and biometric prompts appear as native sheets, and posted notifications appear as banners.
+By default, permission requests and biometric prompts appear as Mac sheets. Notifications appear as banners.
+Starting with 0.108.0, apps can open Settings for overlay access and accessibility services, and you can use
+[`--permissions screen`](devices-and-launch-options.md) to capture runtime permission dialogs in screenshots and recordings.
 </div>
 </div>
 
