@@ -291,7 +291,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   place (none in MockK 1.14.11 or Mockito 5.11.0). Fixture: `testapks/translator-fixture/advice.dex` (`advice/`:
   `Checks` built with `javac -g` and D8 `--debug` as a library jar is, `Reuse` with D8 `--release`), in which
   `TranslatorCheck.adviceParameters` finds a writable parameter copied at entry (7 without any of this) and a store to
-  a read-only parameter's slot (4 with every parameter kept in place). Not done: D8 `--release` removes the exit advice's
+  a read-only parameter's slot (4 with every parameter kept in place). For `advice.dex`, `TranslatorCheck` also
+  requires the six named advice methods to keep their visible annotations and writable parameter-slot stores (including
+  void `Checks.exit` slot 0). Not done: D8 `--release` removes the exit advice's
   `returned = callable.call()` itself, as nothing reads the parameter after it, so with a test APK dexed that way an
   inline mock is made but its stubs answer null, whatever the translator does. `translate-all.java`: the test app and a
   large app (96,916 classes) identical; in test APKs

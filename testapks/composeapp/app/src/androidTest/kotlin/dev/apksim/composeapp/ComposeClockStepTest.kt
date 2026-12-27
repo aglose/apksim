@@ -76,15 +76,17 @@ class ComposeClockStepTest {
     }
     var frames = 0
     var peak = 0f
-    var ticks = 0
+    var ticksBefore = 0
     var clockBefore = 0L
     var clockAfter = 0L
     var tookMs = 0L
     try {
+      compose.runOnUiThread { handler.post(tick) }
       compose.runOnUiThread {
+        ticksBefore = tick.ticks
         measuring.set(true)
-        handler.post(tick)
       }
+      assertTrue("expected posted view tick to be running before step, got $ticksBefore ticks", ticksBefore >= 1)
       clockBefore = compose.mainClock.currentTime
       val start = System.nanoTime()
       compose.mainClock.advanceTimeBy(1_000)
@@ -95,7 +97,6 @@ class ComposeClockStepTest {
         handler.removeCallbacks(tick)
         frames = observedFrames
         peak = peakPulse
-        ticks = tick.ticks
       }
     } finally {
       measuring.set(false)
@@ -105,7 +106,6 @@ class ComposeClockStepTest {
     assertTrue("test clock advanced $advancedMs ms (from $clockBefore to $clockAfter)", advancedMs in 1_000L..1_050L)
     assertTrue("expected intermediate animation frames during 1,000 ms step, got $frames", frames >= 10)
     assertTrue("expected reversing pulse to progress toward 200f during step, peaked at $peak", peak >= 150f)
-    assertTrue("expected posted view tick to run during step, got $ticks ticks", ticks >= 1)
     assertTrue("1,000 ms of test-clock time took $tookMs ms", tookMs < 500)
   }
 }

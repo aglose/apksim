@@ -153,6 +153,11 @@ public final class TranslatorCheck {
     return true;
   }
 
+  private static final String ON_ENTER = "Lnet/bytebuddy/asm/Advice$OnMethodEnter;";
+  private static final String ON_EXIT = "Lnet/bytebuddy/asm/Advice$OnMethodExit;";
+
+  private record AdviceSeen(Set<String> annotations, boolean[] writable, Set<Integer> storedSlots) {}
+
   /**
    * Byte Buddy inlines an advice method's code and maps its parameter slots onto the advised method's, so a parameter
    * the advice writes (an exit advice's {@code returned = callable.call()}) must be stored in its own slot, never in a
@@ -160,16 +165,7 @@ public final class TranslatorCheck {
    * A read-only parameter's slot must never be stored to, whatever the DEX register is reused for: Byte Buddy throws
    * "Cannot write to constant value" for one bound to a constant.
    */
-  private static final String ON_ENTER = "Lnet/bytebuddy/asm/Advice$OnMethodEnter;";
-  private static final String ON_EXIT = "Lnet/bytebuddy/asm/Advice$OnMethodExit;";
-
-  private record AdviceSeen(Set<String> annotations, boolean[] writable, Set<Integer> storedSlots) {}
-
-  static String adviceParameters(byte[] translated) {
-    return adviceParameters(translated, null);
-  }
-
-  private static String adviceParameters(byte[] translated, Map<String, AdviceSeen> seen) {
+  static String adviceParameters(byte[] translated, Map<String, AdviceSeen> seen) {
     ClassNode c = new ClassNode();
     new ClassReader(translated).accept(c, ClassReader.SKIP_FRAMES);
     StringBuilder out = new StringBuilder();
