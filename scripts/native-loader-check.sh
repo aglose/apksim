@@ -37,6 +37,9 @@ echo "== path errors"
 clang -O2 "$ROOT/testapks/loader-fixture/patherrno.c" -o "$OUT/patherrno"
 mkdir "$OUT/patherrno-dir"
 "$OUT/patherrno" "$ROOT/work/runtime/libelfloader.dylib" "$OUT/patherrno-dir" || fail=1
+echo "== process-shared mutexes in a file two processes map"
+clang -O2 -Wall -Werror "$ROOT/testapks/loader-fixture/pshared.c" -o "$OUT/pshared"
+"$OUT/pshared" "$ROOT/work/runtime/libelfloader.dylib" "$OUT" 2> "$OUT/pshared.txt" || { cat "$OUT/pshared.txt"; fail=1; }
 echo "== stubs and the census"
 python3 "$ROOT/scripts/native-stubs-check.py" > "$OUT/stubs.txt" || { grep -v '^ok: ' "$OUT/stubs.txt" || true; fail=1; }
 run default "$LOADER,dev.apksim.composeapp.NativeBitmapTest,dev.apksim.composeapp.DexLoadingTest,dev.apksim.composeapp.ProcFilesTest,dev.apksim.composeapp.CaFolderTest,dev.apksim.composeapp.TimeZoneFileTest,dev.apksim.composeapp.InotifyTest,dev.apksim.composeapp.NativeLogTest"

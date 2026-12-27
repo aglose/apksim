@@ -794,6 +794,140 @@ static const char *check_sem(void) {
   return "ok";
 }
 
+// ---------------------------------------------------------------- process-shared attributes
+// libmdbx (Isar's database) and LMDB mark the mutexes of a database's lock file PTHREAD_PROCESS_SHARED and open
+// nothing when that fails: on a Mac pthread_mutexattr_setpshared had no shim and answered ENOSYS. A mutex attribute's
+// type, protocol and process-shared flag are set and read back in every combination and order (the Mac's shim keeps
+// the three in one long), with the values bionic refuses; then a mutex, a condition variable and a rwlock made from
+// shared attributes work as any other. The mutex is made over bytes that are not zeros, as in a lock file an earlier
+// process left behind. Every answer here is bionic's, and glibc's.
+static const char *check_pshared(void) {
+  static const int types[] = {PTHREAD_MUTEX_NORMAL, PTHREAD_MUTEX_RECURSIVE, PTHREAD_MUTEX_ERRORCHECK};
+  pthread_mutexattr_t a;
+  int type = -1, protocol = -1, shared = -1;
+  if (pthread_mutexattr_init(&a)) FAIL("pthread_mutexattr_init failed");
+  if (pthread_mutexattr_getpshared(&a, &shared) || shared != PTHREAD_PROCESS_PRIVATE) FAIL("a new mutex attribute's pshared is %d", shared);
+  for (int order = 0; order < 6; order++) {
+    for (int n = 0; n < 12; n++) {
+      int t = types[n % 3], p = n / 3 % 2 ? PTHREAD_PRIO_INHERIT : PTHREAD_PRIO_NONE;
+      int s = n / 6 ? PTHREAD_PROCESS_SHARED : PTHREAD_PROCESS_PRIVATE;
+      for (int step = 0; step < 3; step++) {
+        int which = (order + (order < 3 ? step : 3 - step)) % 3;  // the six orders of the three setters
+        int r = which == 0 ? pthread_mutexattr_settype(&a, t) : which == 1 ? pthread_mutexattr_setprotocol(&a, p) : pthread_mutexattr_setpshared(&a, s);
+        if (r) FAIL("mutex attribute setter %d returned %d (type %d, protocol %d, pshared %d)", which, r, t, p, s);
+      }
+      if (pthread_mutexattr_gettype(&a, &type) || pthread_mutexattr_getprotocol(&a, &protocol) || pthread_mutexattr_getpshared(&a, &shared)) {
+        FAIL("a mutex attribute getter failed");
+      }
+      if (type != t || protocol != p || shared != s) {
+        FAIL("mutex attribute: type %d, protocol %d, pshared %d after setting %d, %d, %d (order %d)", type, protocol, shared, t, p, s, order);
+      }
+    }
+  }
+  // The last of them: an error-checking, priority-inheriting, shared one. What is refused changes nothing.
+  int r = pthread_mutexattr_setpshared(&a, 2);
+  if (r != EINVAL) FAIL("pthread_mutexattr_setpshared(2) returned %d, not EINVAL", r);
+  if ((r = pthread_mutexattr_setpshared(&a, -1)) != EINVAL) FAIL("pthread_mutexattr_setpshared(-1) returned %d, not EINVAL", r);
+  if ((r = pthread_mutexattr_settype(&a, 4)) != EINVAL) FAIL("pthread_mutexattr_settype(4) returned %d, not EINVAL", r);
+  if ((r = pthread_mutexattr_settype(&a, -1)) != EINVAL) FAIL("pthread_mutexattr_settype(-1) returned %d, not EINVAL", r);
+  if ((r = pthread_mutexattr_setprotocol(&a, 3)) != EINVAL) FAIL("pthread_mutexattr_setprotocol(3) returned %d, not EINVAL", r);
+  if ((r = pthread_mutexattr_setprotocol(&a, -1)) != EINVAL) FAIL("pthread_mutexattr_setprotocol(-1) returned %d, not EINVAL", r);
+  pthread_mutexattr_gettype(&a, &type);
+  pthread_mutexattr_getprotocol(&a, &protocol);
+  pthread_mutexattr_getpshared(&a, &shared);
+  if (type != PTHREAD_MUTEX_ERRORCHECK || protocol != PTHREAD_PRIO_INHERIT || shared != PTHREAD_PROCESS_SHARED) {
+    FAIL("refused values changed a mutex attribute: type %d, protocol %d, pshared %d", type, protocol, shared);
+  }
+
+  // As libmdbx makes its two: shared and error-checking, here at 4 mod 8 and over what something else left there.
+  if (pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_NONE)) FAIL("pthread_mutexattr_setprotocol failed");
+  _Alignas(8) unsigned char buf[4 + sizeof(pthread_mutex_t)];
+  pthread_mutex_t *m = (pthread_mutex_t *)(buf + 4);
+  memset(buf, 0xa5, sizeof buf);
+  if ((r = pthread_mutex_init(m, &a))) FAIL("pthread_mutex_init of a shared mutex returned %d", r);
+  if ((r = pthread_mutex_lock(m))) FAIL("locking a shared mutex returned %d", r);
+  if ((r = pthread_mutex_lock(m)) != EDEADLK) FAIL("locking a shared error-checking mutex again returned %d, not EDEADLK", r);
+  void *busy;
+  pthread_t other;
+  if (pthread_create(&other, NULL, trylock_thread, m)) FAIL("pthread_create failed");
+  pthread_join(other, &busy);
+  if ((intptr_t)busy != EBUSY) FAIL("another thread's trylock of a held shared mutex returned %d, not EBUSY", (int)(intptr_t)busy);
+  if ((r = pthread_mutex_unlock(m))) FAIL("unlocking a shared mutex returned %d", r);
+  if ((r = pthread_mutex_unlock(m)) != EPERM) FAIL("unlocking a shared error-checking mutex nobody holds returned %d, not EPERM", r);
+  enum { N = 4 };
+  pthread_t t[N];
+  counter = 0;
+  if (start_threads(t, N, count_thread, m, 0)) FAIL("pthread_create failed");
+  for (int i = 0; i < N; i++) pthread_join(t[i], NULL);
+  if (counter != N * 50000L) FAIL("shared mutex: counter %ld, want %ld", counter, N * 50000L);
+  // Made again without a destroy, as by the next process to find itself alone with the file.
+  if (pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE)) FAIL("pthread_mutexattr_settype failed");
+  if ((r = pthread_mutex_init(m, &a))) FAIL("pthread_mutex_init over a shared mutex returned %d", r);
+  if (pthread_mutex_lock(m) || pthread_mutex_lock(m) || pthread_mutex_unlock(m)) FAIL("a shared recursive mutex could not be locked twice");
+
+  // A condition variable's flag beside its clock: a monotonic deadline is still one after the flag is set.
+  pthread_condattr_t ca;
+  clockid_t clk = -1;
+  if (pthread_condattr_init(&ca)) FAIL("pthread_condattr_init failed");
+  if (pthread_condattr_getpshared(&ca, &shared) || shared != PTHREAD_PROCESS_PRIVATE) FAIL("a new condition attribute's pshared is %d", shared);
+  if (pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) || pthread_condattr_setpshared(&ca, PTHREAD_PROCESS_SHARED)) {
+    FAIL("setting a condition attribute's clock and pshared failed");
+  }
+  if ((r = pthread_condattr_setpshared(&ca, 2)) != EINVAL) FAIL("pthread_condattr_setpshared(2) returned %d, not EINVAL", r);
+  if (pthread_condattr_getclock(&ca, &clk) || pthread_condattr_getpshared(&ca, &shared)) FAIL("a condition attribute getter failed");
+  if (clk != CLOCK_MONOTONIC || shared != PTHREAD_PROCESS_SHARED) FAIL("condition attribute: clock %d, pshared %d", (int)clk, shared);
+  if (pthread_condattr_setclock(&ca, CLOCK_REALTIME) || pthread_condattr_getpshared(&ca, &shared) || shared != PTHREAD_PROCESS_SHARED) {
+    FAIL("setting a condition attribute's clock changed its pshared to %d", shared);
+  }
+  if (pthread_condattr_setpshared(&ca, PTHREAD_PROCESS_PRIVATE) || pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) ||
+      pthread_condattr_setpshared(&ca, PTHREAD_PROCESS_SHARED) || pthread_condattr_getclock(&ca, &clk) || clk != CLOCK_MONOTONIC) {
+    FAIL("setting a condition attribute's pshared changed its clock to %d", (int)clk);
+  }
+  _Alignas(8) unsigned char cbuf[4 + sizeof(pthread_cond_t)];
+  pthread_cond_t *c = (pthread_cond_t *)(cbuf + 4);
+  if (pthread_cond_init(c, &ca)) FAIL("pthread_cond_init of a shared condition variable failed");
+  pthread_condattr_destroy(&ca);
+  struct timespec t0, deadline;
+  clock_gettime(CLOCK_MONOTONIC, &t0);
+  deadline = t0;
+  add_ms(&deadline, 100);
+  r = pthread_cond_timedwait(c, m, &deadline);
+  double waited = since(&t0);
+  if (r != ETIMEDOUT) FAIL("a shared condition variable's monotonic timed wait returned %d, not ETIMEDOUT", r);
+  if (waited < 0.08 || waited > 5) FAIL("a shared condition variable's monotonic timed wait took %.3f s for 0.1 s", waited);
+  // And a wall-clock one, of a shared condition variable on the default clock.
+  if (pthread_cond_destroy(c) || pthread_condattr_init(&ca) || pthread_condattr_setpshared(&ca, PTHREAD_PROCESS_SHARED) || pthread_cond_init(c, &ca)) {
+    FAIL("making a shared condition variable on the default clock failed");
+  }
+  pthread_condattr_destroy(&ca);
+  clock_gettime(CLOCK_MONOTONIC, &t0);
+  clock_gettime(CLOCK_REALTIME, &deadline);
+  add_ms(&deadline, 100);
+  r = pthread_cond_timedwait(c, m, &deadline);
+  waited = since(&t0);
+  if (r != ETIMEDOUT) FAIL("a shared condition variable's wall-clock timed wait returned %d, not ETIMEDOUT", r);
+  if (waited < 0.08 || waited > 5) FAIL("a shared condition variable's wall-clock timed wait took %.3f s for 0.1 s", waited);
+  if ((r = pthread_mutex_unlock(m))) FAIL("unlocking the shared mutex after the waits returned %d", r);
+  if (pthread_cond_destroy(c) || pthread_mutex_destroy(m) || pthread_mutexattr_destroy(&a)) FAIL("destroying the shared objects failed");
+
+  // A rwlock's attribute, which the Mac had no function for at all.
+  pthread_rwlockattr_t ra;
+  if (pthread_rwlockattr_init(&ra)) FAIL("pthread_rwlockattr_init failed");
+  if (pthread_rwlockattr_getpshared(&ra, &shared) || shared != PTHREAD_PROCESS_PRIVATE) FAIL("a new rwlock attribute's pshared is %d", shared);
+  if ((r = pthread_rwlockattr_setpshared(&ra, PTHREAD_PROCESS_SHARED))) FAIL("pthread_rwlockattr_setpshared returned %d", r);
+  if ((r = pthread_rwlockattr_setpshared(&ra, 2)) != EINVAL) FAIL("pthread_rwlockattr_setpshared(2) returned %d, not EINVAL", r);
+  if (pthread_rwlockattr_getpshared(&ra, &shared) || shared != PTHREAD_PROCESS_SHARED) FAIL("a rwlock attribute's pshared is %d after setting it", shared);
+  pthread_rwlock_t l;
+  if ((r = pthread_rwlock_init(&l, &ra))) FAIL("pthread_rwlock_init of a shared rwlock returned %d", r);
+  if (pthread_rwlockattr_destroy(&ra)) FAIL("pthread_rwlockattr_destroy failed");
+  if (pthread_rwlock_rdlock(&l) || pthread_rwlock_tryrdlock(&l)) FAIL("a shared rwlock could not be read-locked twice");
+  if ((r = pthread_rwlock_trywrlock(&l)) != EBUSY) FAIL("a write lock of a read-locked shared rwlock returned %d, not EBUSY", r);
+  if (pthread_rwlock_unlock(&l) || pthread_rwlock_unlock(&l)) FAIL("unlocking a shared rwlock failed");
+  if (pthread_rwlock_wrlock(&l)) FAIL("a shared rwlock could not be write-locked");
+  if (pthread_rwlock_unlock(&l) || pthread_rwlock_destroy(&l)) FAIL("releasing a shared rwlock failed");
+  return "ok";
+}
+
 // ---------------------------------------------------------------- setjmp / longjmp
 // Words right after the jmp_buf: a setjmp that writes past bionic's jmp_buf (glibc's saves the signal mask there)
 // would change them.
@@ -1966,6 +2100,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "threadAttr") ? check_thread_attr()
                   : !strcmp(name, "barrier")  ? check_barrier()
                   : !strcmp(name, "sem")      ? check_sem()
+                  : !strcmp(name, "pshared")  ? check_pshared()
                   : !strcmp(name, "setjmp")   ? check_setjmp()
                   : !strcmp(name, "zlib")     ? check_zlib()
                   : !strcmp(name, "timerfd")  ? check_timerfd()

@@ -290,6 +290,36 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (macOS's and glibc's would hand back a `sem_t` the calls above cannot take). Not done: process-shared semaphores
   across processes (`pshared` is ignored; there is one process). `loaderfixture.c` `sem` /
   `NativeLoaderTest.semaphoresBlockUntilPostedAtFourModEight`, which fails before the fix with `sem_init failed: errno 38`.
+- `pthread_mutexattr_setpshared`/`getpshared`, the same two of `pthread_condattr_` and `pthread_rwlockattr_`, and
+  `pthread_rwlockattr_init`/`destroy` (Mac; Linux has glibc's). The Mac had none of them (`host-differs`: macOS's
+  attributes are larger and its PTHREAD_PROCESS_PRIVATE is 2, not 0), so the call reached the stub for missing
+  functions and answered ENOSYS. ObjectBox opened no store (`Could not open database environment; ... (38: Function not
+  implemented)`). libmdbx marks the two mutexes of a database's lock file shared and opens nothing
+  when that fails: a Flutter app on Isar 3 said `IsarError: Cannot open Environment: MdbxError (38): Function not
+  implemented` and, awaiting the open before `runApp`, stayed blank. All three attributes are a long on Android; the
+  flag is in its third byte here (a mutex's type in the first, its protocol in the second, a condition variable's
+  clock in the first), and each setter keeps the other bytes: `pthread_mutexattr_setprotocol` kept only the type, and
+  `pthread_mutexattr_settype` now refuses what bionic does (EINVAL outside 0 to 2), so no value reaches a neighbour.
+  Processes share no lock here, and an Android mutex holds a pointer to the host's (`shell_of`), which only its
+  maker can follow. A lock file outlives the process, and with `--processes declared` an app's other process maps it
+  too, so a shared mutex is marked (`shared_mutex`: the slot's low bit, and in the next word a number drawn once per
+  process plus its pid, which a fork's child does not have). In any process but its maker every call on it answers
+  EINVAL, with one line in the log, and `pthread_mutex_destroy` leaves it alone; `pthread_mutex_init` makes it the
+  caller's. Checked with libmdbx 0.12.4 (Isar 3.1.0+1, a `flutter create` app that opens, writes, reads back, and
+  writes on from two isolates): it makes both mutexes again whenever it finds itself alone with the file, so after
+  `quit`, `restart` and SIGKILL in the middle of writing (the old pointers are in the file each time) the next
+  launch opened the same database and read every row back. With `--processes declared` the second process to open
+  the database gets `MdbxError (22): Invalid argument` and the first goes on; without the mark it died of a SIGBUS in
+  `pthread_mutex_lock`. `loaderfixture.c` `pshared` / `NativeLoaderTest.processSharedAttributesAreKeptAndTheirObjectsWork`
+  (every combination and order of type, protocol and flag, the refused values, a mutex made over bytes that are not
+  zeros, a condition variable on each clock, a rwlock; before: `a new mutex attribute's pshared is -1`), and
+  `pshared.c` in `native-loader-check.sh` for the other processes: one that runs while the maker holds the mutex, a
+  fork's child, and a maker killed holding it. Not done: a lock two processes really share (a database both open
+  works in the first only); the mark for condition variables, rwlocks, barriers and semaphores, whose flag is
+  remembered only and whose pointer another process would follow; Linux, where arm64 boxes a glibc mutex the same way
+  with no mark (x86_64 uses glibc's in place, which is shared); `pthread_rwlockattr_setkind_np`; `setmntent`,
+  `getmntent_r` and `endmntent`, which libmdbx asks for whether the database is on a network mount and does without
+  (four log lines an open).
 - `setpriority` answers 0 and changes nothing on the Mac: macOS refuses a Linux tid with ESRCH, and Flutter's engine logs a
   failure for each thread it sets a priority on. On Linux it is the kernel's, but a raise a container's process may not make (EACCES, EPERM), which
   Android lets an app do, is 0 and changes nothing too. `loaderfixture.c` `priority` / `NativeLoaderTest.setpriorityOnOwnThreadsSucceeds`.
