@@ -209,6 +209,10 @@ took 94 us each on CI's x86 Linux runner and 184 us on its arm64 one, both in Do
 prints the mean and fails over 1 ms; a device's binder takes tens of microseconds). The Mac's number is in the shell's
 check (`scripts/multiapp-check.sh`).
 
+A read at the end of a Parcel leaves the position there, even immediately after a write. As on Android,
+`readInt()` returns zero and `readString()` returns null. This also applies to calls within one app, including
+services queried at startup.
+
 A ParcelFileDescriptor crosses too, as an argument or a return value (an AIDL method that opens a file for its
 caller): the other app gets a working descriptor for the same file, in the same mode, at the same offset, and a
 descriptor returned with PARCELABLE_WRITE_RETURN_VALUE is closed in the app that returned it, as on a device.

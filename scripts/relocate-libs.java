@@ -521,6 +521,39 @@ public class RelocateLibs {
   }
 
   /**
+   * A read at the end of a Parcel returns the reader's default without advancing, even just after a write
+   * (OpenUDID reads an int there on service connection). Disable only Robolectric's missing-rewind assertion.
+   * Leave its checks on the type and extent of an item in the buffer alone.
+   */
+  static ClassVisitor patchParcelBuffer(ClassVisitor next) {
+    return new ClassVisitor(Opcodes.ASM9, next) {
+      private int patched;
+
+      @Override
+      public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
+        MethodVisitor out = super.visitMethod(access, name, desc, sig, ex);
+        if (!"readValue".equals(name)) return out;
+        return new MethodVisitor(Opcodes.ASM9, out) {
+          @Override public void visitFieldInsn(int op, String owner, String field, String type) {
+            if (op == Opcodes.GETFIELD && "failNextReadIfPastEnd".equals(field) && "Z".equals(type)) {
+              patched++;
+              super.visitInsn(Opcodes.POP); // receiver
+              super.visitInsn(Opcodes.ICONST_0);
+              return;
+            }
+            super.visitFieldInsn(op, owner, field, type);
+          }
+        };
+      }
+
+      @Override public void visitEnd() {
+        if (patched != 1) throw new IllegalStateException("Expected one end-of-Parcel check in ShadowParcel.ByteBuffer.readValue");
+        super.visitEnd();
+      }
+    };
+  }
+
+  /**
    * Patches {@code ShadowView.areRealDrawTraversalsEnabled} so SDK 37 does not force real draw traversals on (33 and
    * up can still opt in with {@code -Drobolectric.useRealDrawTraversals=true}). They give each window a surface that
    * ViewRootImpl draws on the main thread, beside the frame HwRenderer or a screenshot draws: scrolling fell from
@@ -753,6 +786,8 @@ public class RelocateLibs {
           } else if (n.equals("org/robolectric/res/android/Asset$_FileAsset.class")
               || n.equals("org/robolectric/res/android/Asset$_CompressedAsset.class")) {
             cv = patchAssetDropFinalize(cv);
+          } else if (n.equals("org/robolectric/shadows/ShadowParcel$ByteBuffer.class")) {
+            cv = patchParcelBuffer(cv);
           } else if (n.equals("org/robolectric/shadows/ShadowServiceManager.class")) {
             cv = patchShadowServiceManager(cv);
           } else if (n.equals("org/robolectric/shadows/ShadowServiceManager$BinderService.class")) {
