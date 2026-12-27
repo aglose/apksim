@@ -293,5 +293,5 @@ In the small container and in a tile's place its document is one Glance does not
 `testapks/wearapp/watchface` is a second app of the same build, for what a watch face and its complications need: androidx.wear.watchface and
 com.google.android.support:wearable, which `ButtonsActivity` uses, have classes of the same names. `CountComplication`, `ClockComplication` and
 `BrokenComplication` are its complications (wear-complications.md); `OldComplication`, of the older library, is in the first app.
-`PlainFace` is its watch face (wear-watch-faces.md): flat colours, one style setting and three complication slots.
+`PlainFace` is its watch face (wear-watch-faces.md): flat colours, two style settings and four complication slots, one of them off at first.
 `FormatFace` draws the face of another package, as Google's runtime does for the Watch Face Format, and `testapks/wearapp/formatface` is such a face, with no code.

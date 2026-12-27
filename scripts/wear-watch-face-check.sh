@@ -96,6 +96,32 @@ expect 'two taps' '-> ok' 'tap 227 60' 'wait 200' 'tap 227 60'
 until_it 'asked again' '.ClockComplication LONG_TEXT shown requests=2' watchface
 # The watch's own: one is the last slot's default.
 until_it 'its unread notifications' 'notifications SHORT_TEXT shown text="0"' watchface
+# A slot that the style has off has no source, and one that goes off is no longer asked for. What the user chooses for it is there when it is on.
+ends() {  # ends WHAT TEXT: `watchface` ends in TEXT, a pattern, asked again as until_it does
+  local got=
+  for _ in $(seq 1 60); do
+    got="$(drive watchface | tee -a "$out/control.log")"
+    if [[ "$got" == *$2 ]]; then return; fi
+    sleep 0.25
+  done
+  printf 'wear-watch-face-check: %s: no "%s" at the end of\n%s\n' "$1" "$2" "$got" >&2
+  exit 1
+}
+ends 'a slot that begins off' '; slot 103 off SHORT_TEXT'
+expect 'a style with other slots' '-> ok' 'watchface style slots=count'
+until_it 'one off and one on' '; slot 102 off SHORT_TEXT; slot 103 [' watchface
+ends 'the source of the one that is on' '; slot 103 *: dev.apksim.watchface/.CountComplication SHORT_TEXT shown requests=1 *'
+expect 'a type it has not, for a slot that is off' 'battery has no SMALL_IMAGE' 'watchface set 102 battery SMALL_IMAGE'
+expect 'a source for it' '-> ok' 'watchface set 102 battery'
+expect 'still off' '; slot 102 off SHORT_TEXT; slot 103 [' watchface
+expect 'the first style' '-> ok' 'watchface style slots=unread'
+ends 'off again' '; slot 103 off SHORT_TEXT'
+until_it 'what was chosen' 'battery SHORT_TEXT shown text="100"' watchface
+# Its source's title has what the watch told it: two slots a(ctivated), one d(eactivated), and that one a(ctivated) again.
+expect 'the other style again' '-> ok' 'watchface style slots=count'
+until_it 'what its source was told' 'title="aada"' watchface
+expect 'the first again' '-> ok' 'watchface style slots=unread'
+ends 'off for good' '; slot 103 off SHORT_TEXT'
 expect 'a type it has not' 'battery has no SMALL_IMAGE; it has RANGED_VALUE' 'watchface set 102 battery SMALL_IMAGE'
 expect 'the battery' '-> ok' 'watchface set 102 battery'
 until_it 'its level' 'battery SHORT_TEXT shown text="100"' watchface
@@ -135,8 +161,11 @@ expect 'home, with the battery in a slot' 'settle -> settled' 'watchface set 102
 expect 'the face' '-> ok' 'watchface show PlainFace'
 looks again 004000 0000FF left right bottom
 # A new screen, as after a change of language: the user's choices are still there. The bar is the face's own and is gone.
-expect 'made again' '-> ok' recreate
+expect 'made again, in a style of two settings' '-> ok' 'watchface style slots=count' recreate
+until_it 'the slots of that style' 'slot 102 off SHORT_TEXT; slot 103 [' watchface
 looks recreated 004000 004000 left right bottom
+expect 'the first style' '-> ok' 'watchface style slots=unread'
+until_it 'the battery again' 'slot 102 [182,395][272,440] SHORT_TEXT: battery SHORT_TEXT shown' watchface
 # A display that asks for something else of an ambient screen: the face draws the bar in white for it.
 expect 'burn-in' '-> ok' 'ambient on burnin'
 looks burnin 000000 FFFFFF left right bottom

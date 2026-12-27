@@ -44,11 +44,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 import org.robolectric.Shadows;
 import org.robolectric.shadows.ShadowPackageManager;
@@ -323,7 +325,10 @@ final class WearWatchFaces {
     private String error;
     /** What the user, or the face's own defaults, put in each slot. */
     private final Map<Integer, WearComplications.Filled> slots = new LinkedHashMap<>();
-    private boolean slotsFilled;
+    /** The slots that have been given a source, or none, since the style last switched them on. */
+    private final Set<Integer> filled = new HashSet<>();
+    /** How many settings of the style the user chose the face has yet to tell its slots after, or -1 before it was given them. */
+    private int styling = -1;
     /** What the face was told that the display asks of an ambient screen. */
     private boolean burnIn, lowBit;
     /** The touch that woke the watch, which the face does not hear of. */
@@ -606,35 +611,59 @@ final class WearWatchFaces {
       return true;
     }
 
-    /** The face is there, or has other slots than before. Once, it gets what the user chose, and in the other slots its default sources. */
+    /**
+     * The face is there, or its slots may have changed: a style moves them, and switches them on and off. As on a watch, only those that are on
+     * have a source: one that is switched off is deactivated and asked for nothing, and is activated when the slot is on again.
+     */
     private void slotsChanged() {
-      ready = true;
-      if (slotsFilled) return;
-      slotsFilled = true;
       Chosen chosen = CHOSEN.computeIfAbsent(name, f -> new Chosen(new LinkedHashMap<>(), new HashMap<>()));
-      chosen.style().forEach((setting, option) -> client("choose", setting, option));
-      for (int id : (int[]) client("slots")) {
-        String slot = "" + id;
-        if (chosen.slots().containsKey(slot)) {
-          Source source = chosen.slots().get(slot);
-          if (source != null) set(slot, source.name(), source.type());
-          continue;
-        }
-        List<?> sources = (List<?>) client("defaults", id);
-        int[] types = (int[]) client("defaultTypes", id);
-        for (int i = 0; i < sources.size(); i++) {
-          ComponentName source = (ComponentName) sources.get(i);
-          if (!source.getPackageName().equals(getPackageName())) continue;
-          String type = WearComplications.typeNames(new int[] {types[i]});
-          if (!type.isEmpty() && set(slot, source.getClassName(), type).equals("ok") || set(slot, source.getClassName(), null).equals("ok")) break;
-        }
-        if (slots.containsKey(id)) continue;
-        int[] system = (int[]) client("systemDefault", id);  // the watch's own, by its number, and its type
-        if (system == null) return;  // a tile host of before: the face says so
-        String source = WearSystemComplications.name(system[0]), type = WearComplications.typeNames(new int[] {system[1]});
-        if (source == null || system[1] == EMPTY) continue;
-        if (type.isEmpty() || !set(slot, source, type).equals("ok")) set(slot, source, null);
+      if (styling == -1) {
+        styling = 0;
+        for (Map.Entry<String, String> s : chosen.style().entrySet()) if (client("choose", s.getKey(), s.getValue()) == null) styling++;
+      } else if (styling > 0) {
+        styling--;
       }
+      if (styling > 0) return;  // called again for each, and only the last has the slots of the whole style
+      ready = true;
+      for (int id : (int[]) client("slots")) {
+        if (error != null) return;
+        if (off(id)) {
+          if (!filled.remove(id)) continue;
+          WearComplications.Filled old = slots.remove(id);
+          if (old != null) old.end();
+          give(id, null);
+        } else if (filled.add(id)) {
+          fill(id, chosen);
+        }
+      }
+    }
+
+    /** Whether the style has switched the slot off. */
+    private boolean off(int id) {
+      return client("bounds", id) == null;
+    }
+
+    /** Gives the slot what the user chose, or one of its default sources. */
+    private void fill(int id, Chosen chosen) {
+      String slot = "" + id;
+      if (chosen.slots().containsKey(slot)) {
+        Source source = chosen.slots().get(slot);
+        if (source != null) set(slot, source.name(), source.type());
+        return;
+      }
+      List<?> sources = (List<?>) client("defaults", id);
+      int[] types = (int[]) client("defaultTypes", id);
+      for (int i = 0; i < sources.size(); i++) {
+        ComponentName source = (ComponentName) sources.get(i);
+        if (!source.getPackageName().equals(getPackageName())) continue;
+        String type = WearComplications.typeNames(new int[] {types[i]});
+        if (!type.isEmpty() && set(slot, source.getClassName(), type).equals("ok") || set(slot, source.getClassName(), null).equals("ok")) return;
+      }
+      int[] system = (int[]) client("systemDefault", id);  // the watch's own, by its number, and its type
+      if (system == null) return;  // a tile host of before: the face says so
+      String source = WearSystemComplications.name(system[0]), type = WearComplications.typeNames(new int[] {system[1]});
+      if (source == null || system[1] == EMPTY) return;
+      if (type.isEmpty() || !set(slot, source, type).equals("ok")) set(slot, source, null);
     }
 
     /** What the user has `watchface set` do. */
@@ -650,6 +679,15 @@ final class WearWatchFaces {
       for (int s : (int[]) client("slots")) if (slot.equals("" + s)) id = s;
       if (id == -1) return Answers.failed("error: the watch face has no slot " + slot);
       WearComplications.Filled made = null;
+      if (off(id)) {
+        // Kept by `choose` for when the slot is on.
+        try {
+          if (source != null) WearComplications.typeForSlot(getApplication(), source, type, (int[]) client("types", id));
+          return "ok";
+        } catch (IllegalArgumentException e) {
+          return Answers.failed("error: " + e.getMessage());
+        }
+      }
       if (source != null) {
         WearComplications.Filled[] self = new WearComplications.Filled[1];
         int to = id;
@@ -733,7 +771,9 @@ final class WearWatchFaces {
       connection = null;
       engine = null;
       view = null;
-      surface = surfaceGiven = ready = slotsFilled = false;
+      surface = surfaceGiven = ready = false;
+      styling = -1;
+      filled.clear();
       error = null;
     }
 

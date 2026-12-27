@@ -97,14 +97,19 @@ final class WearSystemComplications {
     return b.toString();
   }
 
-  /** As {@link WearComplications#forSlot}, which has the parameters. */
-  static WearComplications.Filled fill(Application app, String word, String type, int[] accepted, Runnable changed) {
+  /** As {@link WearComplications#forSlot}, with the type that {@link #typeForSlot} has found. */
+  static WearComplications.Filled fill(Application app, String word, String type, Runnable changed) {
+    return new Shown(app, source(word), type, changed);
+  }
+
+  /** As {@link WearComplications#typeForSlot}, which has the parameters. */
+  static String typeForSlot(String word, String type, int[] accepted) {
     Source s = source(word);
     String asked = type == null ? null : type.toUpperCase(Locale.ROOT);
     if (asked != null && !s.types.contains(asked)) {
       throw new IllegalArgumentException(word + " has no " + asked + "; it has " + String.join(", ", s.types));
     }
-    return new Shown(app, s, WearComplications.fitting(word, s.types, asked, accepted), changed);
+    return WearComplications.fitting(word, s.types, asked, accepted);
   }
 
   /** The next look at what does not follow the clock, the user's 12 or 24 hours among it. `settle` does not wait for it, by the name of this class (Host.dueMessage). */

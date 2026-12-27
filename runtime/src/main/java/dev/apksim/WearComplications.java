@@ -206,14 +206,21 @@ final class WearComplications {
    * own order: with TYPE, or the first of them the source has. CHANGED runs when it has data. Throws IllegalArgumentException.
    */
   static Filled forSlot(Application app, String source, String type, int[] accepted, Runnable changed) {
-    if (WearSystemComplications.has(source)) return WearSystemComplications.fill(app, source, type, accepted, changed);
+    String fits = typeForSlot(app, source, type, accepted);
+    if (WearSystemComplications.has(source)) return WearSystemComplications.fill(app, source, fits, changed);
+    return activate(app, find(app, source), fits, changed);
+  }
+
+  /** The type that {@link #forSlot} would ask SOURCE for. Throws as it does, and asks for nothing. */
+  static String typeForSlot(Application app, String source, String type, int[] accepted) {
+    if (WearSystemComplications.has(source)) return WearSystemComplications.typeForSlot(source, type, accepted);
     ServiceInfo s;
     try {
       s = find(app, source);
     } catch (IllegalArgumentException e) {
       throw new IllegalArgumentException(e.getMessage() + "; the watch has " + WearSystemComplications.list());
     }
-    return activate(app, s, fitting(name(s).flattenToShortString(), types(s), type == null ? null : type(s, type), accepted), changed);
+    return fitting(name(s).flattenToShortString(), types(s), type == null ? null : type(s, type), accepted);
   }
 
   /** TYPE if a slot that takes ACCEPTED does, or without one the first of those that SOURCE, which has the types HAS, can give. */
