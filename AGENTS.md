@@ -132,7 +132,9 @@ owner asks.
 
 ## Rules for every session
 - Do not `pkill -f dev.apksim.Main`: the owner may have their own instance open (for example, logged in to their app),
-  and standbys match it too. Quit your instances with `drive.py PORT quit`, standbys with `./apksim --stop-standbys`.
+  and standbys match it too. Quit your instances with `python3 scripts/drive.py PORT quit` (even if an instance appears
+  hung), and standbys with `./apksim --stop-standbys`. If `quit` fails or times out, stop and report it—a port can be
+  reused, so never send a signal to a process based on a port lookup.
 - Do not type or paste the owner's real passwords; they sign in themselves (Cmd+V in the window pastes the
   clipboard; 1Password fills in only Chrome).
   Do not read, print or edit `work/autofill/<package>.properties`, the owner's saved sign-in: what a tool prints stays in
