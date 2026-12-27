@@ -367,8 +367,8 @@ class WebViewNavigationTest {
     quiet(500)
     heard.clear()
     val left = web(keep = false)
-    onMain { left.put(restless) }
-    waitFor("more questions") { heard.count { it.startsWith("asked") } > 20 }
+    onMain { left.put("<script>setInterval(() => location.href = 'myapp://left/' + Math.random(), 3)</script>") }
+    waitFor("more questions") { heard.count { it.startsWith("asked myapp://left/") } > 20 }
     onMain { assertTrue(left.settings.javaScriptEnabled) }
   }
 
