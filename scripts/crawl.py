@@ -62,8 +62,11 @@ PATIENCE_S = 1.5
 MAX_WARM_RESTARTS = 64
 WAYPOINT_SETTLE = "settle 800 60"
 WAYPOINT_SETTLE_FAST = "settle 800 40 1000 tree 50"
-SCROLL_SETTLE = "settle 450 60"
-SCROLL_SETTLE_FAST = "settle 450 40 1000 tree 40"
+# A real-time `drag` (when `fast-drag` is not used: --base, --sweep, or an older host) sends one move per loop turn
+# (~60 turns for a 300 ms drag plus its zero-fling hold), which can exceed 1.5 s on a busy software-rendered runner.
+# Give it SETTLE_LONG's budget so discover_screen and replays never read a mid-drag tree (missing the scrolled alias).
+SCROLL_SETTLE = "settle 6000 100"
+SCROLL_SETTLE_FAST = "settle 6000 40 1000 tree 40"
 FAST_SETTLES = {
     SETTLE: SETTLE_FAST,
     SETTLE_LONG: SETTLE_LONG_FAST,
@@ -1224,8 +1227,8 @@ class Instance(snapshot.Worker):
             elif want is not None and want in unsettled:
                 last_obs = self.wait_waypoint(want, prev_id=prev_wp)
                 self.last_settled = False
-            elif explore_fast and step.startswith("drag "):
-                if not getattr(self, "_has_fast_drag", True):
+            elif step.startswith("drag "):
+                if not (explore_fast and getattr(self, "_has_fast_drag", True)):
                     self.settle(SCROLL_SETTLE)
             elif want is not None and not is_last:
                 ok = self.settle(WAYPOINT_SETTLE)
@@ -3017,7 +3020,7 @@ class Explorer:
                 inst.uncover()
                 inst.expect_ok(sc)
                 if not (self.explore_fast and getattr(inst, "_has_fast_drag", True)):
-                    inst.settle(SCROLL_SETTLE if self.explore_fast else SETTLE)
+                    inst.settle(SCROLL_SETTLE)
                 _, scrolled = inst.read_ui()
             except ReplayFailed:
                 break
@@ -3284,7 +3287,7 @@ class Explorer:
                         for step in want_prefix[len(at_prefix):]:
                             inst.expect_ok(step)
                             if not (self.explore_fast and step.startswith("drag ") and getattr(inst, "_has_fast_drag", True)):
-                                inst.settle(SCROLL_SETTLE if self.explore_fast else SETTLE)
+                                inst.settle(SCROLL_SETTLE if step.startswith("drag ") else SETTLE)
                     else:
                         reused = False
                         if (try_restart and not lenient and state_at_s is not None and inst.from_launch_data()
@@ -3297,7 +3300,7 @@ class Explorer:
                                     for step in prep + a["prefix"]:
                                         inst.expect_ok(step)
                                         if not (self.explore_fast and step.startswith("drag ") and getattr(inst, "_has_fast_drag", True)):
-                                            inst.settle(SCROLL_SETTLE if (self.explore_fast and step.startswith("drag ")) else SETTLE)
+                                            inst.settle(SCROLL_SETTLE if step.startswith("drag ") else SETTLE)
                                     state_at_s = inst.data_state(use_cache=not prep and not a["prefix"])
                                     reused = True
                                 else:

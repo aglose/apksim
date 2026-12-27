@@ -512,6 +512,11 @@ def main():
         check("--serial" in ex.options and any(o.startswith("secure:android_id=") for o in ex.options),
               "every instance has the same serial and ANDROID_ID", str(ex.options))
         check("--no-autofill" in ex.options and "crawl" in ex.options, "launches have no autofill and a data-slot namespace of their own", str(ex.options))
+        scroll_ms = int(crawl_mod.SCROLL_SETTLE.split()[1])
+        scroll_fast_ms = int(crawl_mod.SCROLL_SETTLE_FAST.split()[1])
+        check(scroll_ms >= 6000 and scroll_fast_ms >= 6000,
+              "real-time drag settle budget covers a slow software-rendered scroll",
+              f"{crawl_mod.SCROLL_SETTLE!r}, {crawl_mod.SCROLL_SETTLE_FAST!r}")
         p = subprocess.run([sys.executable, CRAWL, args.apk, "--out", os.path.join(args.out, "unit-keep"), "--keep-data", "--base", args.apk],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         check(p.returncode == 2 and "--keep-data" in p.stdout, "--keep-data with --base is refused", p.stdout[-200:])
