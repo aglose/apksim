@@ -28,6 +28,8 @@ import android.widget.TextView;
 import com.google.wear.services.tiles.TileInstance;
 import com.google.wear.services.tiles.TileProvider;
 import com.google.wear.services.tiles.TilesManager;
+import dev.apksim.plugin.TileRenderer.Tile;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
@@ -79,6 +81,8 @@ final class WearTiles {
   private static final Map<ComponentName, Integer> ADDING = new ConcurrentHashMap<>();
   private static int nextId = 1;
   private static Binder updates;
+  /** The service of the last widget's renderer for what its app sends, or null, as nobody answers. The app binds from any thread. */
+  private static volatile IBinder widgetUpdates;
   /** The tile shown, or null. */
   private static Shown current;
   /** The tiles the user has taken away: the carousel leaves them out ({@link #carousel}). */
@@ -121,7 +125,7 @@ final class WearTiles {
       case "refresh" -> {
         if (current == null) return Answers.failed("error: no tile is shown (tile show COMPONENT)");
         if (current.error != null) return Answers.failed("error: " + current.error);
-        current.host("refresh");
+        current.run(Tile::refresh);
         return "ok";
       }
       case "remove" -> {
@@ -140,9 +144,11 @@ final class WearTiles {
 
   /** Why no tile can be drawn here, or null. */
   static String missing() {
-    Path host = hostApk();
-    return Files.isRegularFile(host) ? null
-        : "no tile host at " + host + ": tiles need a source checkout of apksim, where scripts/build-tile-host.sh builds it";
+    return Files.isRegularFile(hostApk()) || !TileRenderers.none() ? null : noHost();
+  }
+
+  private static String noHost() {
+    return "no tile host at " + hostApk() + ": tiles need a source checkout of apksim, where scripts/build-tile-host.sh builds it";
   }
 
   /** The tiles beside the watch face, in the order of `tile list`: all of the app's, its widgets last, but those the user has taken away. */
@@ -209,6 +215,22 @@ final class WearTiles {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
   }
 
+  /** Of the widget shown last; before one, the tile host's own. Null, as nobody answers, when that is not loaded. */
+  private static IBinder widgetUpdates() {
+    return widgetUpdates != null ? widgetUpdates : hostUpdates();
+  }
+
+  /** What is sent holds the widget's document. */
+  private static IBinder hostUpdates() {
+    try {
+      return hostLoader == null ? null
+          : (IBinder) hostLoader.loadClass("dev.apksim.tilehost.WidgetView").getMethod("updates").invoke(null);
+    } catch (ReflectiveOperationException | LinkageError e) {
+      System.err.println("[apksim] the tile host takes no widget updates: " + e);
+      return null;
+    }
+  }
+
   /**
    * The system UI's side of {@code TileService.getUpdater(context).requestUpdate(...)}: the app binds this service of the
    * watch's system UI and names the tile whose content changed. The one shown is asked for again; for any other there is
@@ -229,17 +251,6 @@ final class WearTiles {
     });
   }
 
-  /** The tile host's own: what is sent holds the widget's document. Null, as nobody answers, before the host is loaded. */
-  private static IBinder widgetUpdates() {
-    try {
-      return hostLoader == null ? null
-          : (IBinder) hostLoader.loadClass("dev.apksim.tilehost.WidgetView").getMethod("updates").invoke(null);
-    } catch (ReflectiveOperationException | LinkageError e) {
-      System.err.println("[apksim] the tile host takes no widget updates: " + e);
-      return null;
-    }
-  }
-
   /** androidx.wear.tiles.TileUpdateRequesterService, by its wire format: getApiVersion() and requestUpdate(tile, data). */
   private static final class UpdateRequester extends Binder {
     private static final String DESCRIPTOR = "androidx.wear.tiles.TileUpdateRequesterService";
@@ -256,7 +267,7 @@ final class WearTiles {
       // The data after the tile's name holds the id of one of several of that tile, and only one is shown here.
       ComponentName tile = data.readTypedObject(ComponentName.CREATOR);
       new Handler(Looper.getMainLooper()).post(() -> {
-        if (current != null && current.tile.equals(tile)) current.host("update");
+        if (current != null && current.tile.equals(tile)) current.run(Tile::update);
       });
       return true;
     }
@@ -281,24 +292,140 @@ final class WearTiles {
     return faceLoader.loadClass(name);
   }
 
-  private static View makeTile(Context activity, ComponentName tile, int id, int container) throws ReflectiveOperationException, IOException {
-    if (hostLoader == null) {
-      hostAssets = new AssetManager.Builder().addApkAssets(ApkAssets.loadFromPath(hostApk().toString())).build();
-      hostLoader = new dalvik.system.PathClassLoader(hostApk().toString(), SystemLoader.get());
+  /** By a plugin's renderer, if there is one that takes it, else by the tile host. */
+  private static Tile makeTile(Context activity, ComponentName tile, int id, int container) throws Exception {
+    boolean widget = isWidget(activity, tile);
+    Tile made = TileRenderers.open(activity, tile, id, widget, container);
+    if (made != null) {
+      if (widget) CONTAINERS.put(tile, made.container());
+    } else {
+      if (!Files.isRegularFile(hostApk())) throw new NoHost();
+      try {
+        made = new HostTile(activity, tile, id, widget, container);
+        if (widget) CONTAINERS.put(tile, made.container());
+      } catch (VirtualMachineError e) {
+        throw e;
+      } catch (Throwable e) {
+        throw new HostBroken(e);
+      }
     }
-    Resources app = activity.getResources();
-    Context renderer = new HostContext(activity, new Resources(hostAssets, app.getDisplayMetrics(), app.getConfiguration()));
-    Consumer<String> failed = why -> System.err.println("[apksim] tile " + tile.flattenToShortString() + ": " + why);
-    if (isWidget(activity, tile)) {
-      Class<?> type = hostLoader.loadClass("dev.apksim.tilehost.WidgetView");
-      Object widget = type.getConstructor(Context.class, Context.class, ComponentName.class, int.class, Consumer.class, int.class)
-          .newInstance(activity, renderer, tile, id, failed, container);
-      CONTAINERS.put(tile, (Integer) type.getMethod("container").invoke(widget));
-      return (View) widget;
+    return made;
+  }
+
+  /** The plugins' renderers left a tile to the tile host, which is not there. */
+  private static final class NoHost extends FileNotFoundException {
+    NoHost() {
+      super(noHost());
     }
-    return (View) hostLoader.loadClass("dev.apksim.tilehost.TileView")
-        .getConstructor(Context.class, Context.class, ComponentName.class, int.class, Consumer.class)
-        .newInstance(activity, renderer, tile, id, failed);
+  }
+
+  /** The tile host could not be loaded or made no view, as opposed to a plugin's renderer. */
+  private static final class HostBroken extends Exception {
+    HostBroken(Throwable why) {
+      super(why);
+    }
+  }
+
+  /** A tile drawn by the tile host, whose classes are called by name: they see nothing of the runtime. */
+  private static final class HostTile implements Tile {
+    private final View view;
+
+    HostTile(Context activity, ComponentName tile, int id, boolean widget, int container) throws Exception {
+      if (hostLoader == null) {
+        String apk = hostApk().toString();
+        hostAssets = new AssetManager.Builder().addApkAssets(ApkAssets.loadFromPath(apk)).build();
+        hostLoader = new dalvik.system.PathClassLoader(apk, SystemLoader.get());
+      }
+      Resources app = activity.getResources();
+      Context renderer = new HostContext(activity, new Resources(hostAssets, app.getDisplayMetrics(), app.getConfiguration()));
+      Consumer<String> failed = why -> System.err.println("[apksim] tile " + tile.flattenToShortString() + ": " + why);
+      Class<?> type = hostLoader.loadClass(widget ? "dev.apksim.tilehost.WidgetView" : "dev.apksim.tilehost.TileView");
+      try {
+        view = (View) (widget
+            ? type.getConstructor(Context.class, Context.class, ComponentName.class, int.class, Consumer.class, int.class)
+                .newInstance(activity, renderer, tile, id, failed, container)
+            : type.getConstructor(Context.class, Context.class, ComponentName.class, int.class, Consumer.class)
+                .newInstance(activity, renderer, tile, id, failed));
+      } catch (InvocationTargetException e) {
+        throw cause(e);
+      }
+    }
+
+    private Object call(String method) throws Exception {
+      return call(method, new Class<?>[0]);
+    }
+
+    private Object call(String method, Class<?>[] types, Object... args) throws Exception {
+      try {
+        return view.getClass().getMethod(method, types).invoke(view, args);
+      } catch (InvocationTargetException e) {
+        throw cause(e);
+      }
+    }
+
+    private static Exception cause(InvocationTargetException e) {
+      if (e.getCause() instanceof Error error) throw error;
+      return e.getCause() instanceof Exception why ? why : e;
+    }
+
+    @Override
+    public View view() {
+      return view;
+    }
+
+    @Override
+    public int container() {
+      try {
+        return (Integer) call("container");
+      } catch (Exception e) {
+        throw new IllegalStateException(e);
+      }
+    }
+
+    @Override
+    public void bind(BooleanSupplier added) throws Exception {
+      call("add", new Class<?>[] {BooleanSupplier.class}, added);
+    }
+
+    @Override
+    public void enter() throws Exception {
+      call("enter");
+    }
+
+    @Override
+    public void leave() throws Exception {
+      call("leave");
+    }
+
+    @Override
+    public void refresh() throws Exception {
+      call("refresh");
+    }
+
+    @Override
+    public void update() throws Exception {
+      call("update");
+    }
+
+    @Override
+    public IBinder widgetUpdates() {
+      return hostUpdates();
+    }
+
+    @Override
+    public void remove() throws Exception {
+      call("remove");
+    }
+
+    @Override
+    public void close() throws Exception {
+      call("close");
+    }
+
+    @Override
+    public String status() throws Exception {
+      return String.valueOf(call("status"));
+    }
   }
 
   /** The activity's context with the tile host's resources and classes, which protolayout's renderer looks up by id. */
@@ -351,8 +478,10 @@ final class WearTiles {
     private final Context context;
     private final Consumer<View> screen;
     private final Runnable taken;
-    private View view;
-    /** Why the tile host could not be used, or null. What goes wrong with a tile is the tile host's own to say. */
+    private Tile shown;
+    /** It was told that it is in front, and not yet that it is not. */
+    private boolean entered;
+    /** Why the renderer could not be used, or null. What goes wrong with a tile is the renderer's own to say. */
     private String error;
 
     /** {@code screen} puts a view on it, the tile or why there is none; {@code taken}: the user has taken the tile away. */
@@ -373,52 +502,66 @@ final class WearTiles {
         return;
       }
       Integer id = ADDED.get(tile);
-      boolean first = id == null;
-      if (first) id = ADDING.computeIfAbsent(tile, t -> nextId++);
+      if (id == null) id = ADDING.computeIfAbsent(tile, t -> nextId++);
       try {
-        view = makeTile(context, tile, id, asked.container);
-      } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError e) {
-        broken(e instanceof InvocationTargetException && e.getCause() != null ? e.getCause() : e);
+        shown = makeTile(context, tile, id, asked.container);
+        screen.accept(shown.view());
+      } catch (NoHost e) {
+        failed(e.getMessage());
+        return;
+      } catch (VirtualMachineError e) {
+        throw e;
+      } catch (Throwable e) {
+        broken(e);
         return;
       }
-      screen.accept(view);
-      if (first) host("add", new Class<?>[] {BooleanSupplier.class}, (BooleanSupplier) () -> added(tile));
-      else host("bind");
-      if (view == null) return;
+      if (WearTiles.isWidget(context, tile) && call(Tile::widgetUpdates) instanceof IBinder b) widgetUpdates = b;
+      run(t -> t.bind(() -> added(tile)));
+      if (shown == null) return;
       if (inFront) enter();
     }
 
     void enter() {
       current = this;  // also when its activity comes back after a tile was shown elsewhere
-      host("enter");
+      entered = shown != null;
+      run(Tile::enter);
     }
 
     void leave() {
-      host("leave");
+      entered = false;
+      run(Tile::leave);
     }
 
     /** It is not on the screen any more, though the user still has it. */
     void close() {
-      host("close");
-      view = null;
+      if (entered) leave();
+      run(Tile::close);
+      shown = null;
       if (current == this) current = null;
     }
 
     /**
-     * The tile host does not work: a file cut short, or one built for another version of apksim. The app has no part in it,
-     * so its run goes on and the reason is on the screen. The next `tile show` loads the file again.
+     * What draws does not work: a plugin's renderer that throws, or a tile host cut short or built for another version of apksim.
+     * The app has no part in it, so its run goes on and the reason is on the screen. The next `tile show` loads the tile host again.
      */
     private void broken(Throwable why) {
-      View old = view;
-      view = null;
-      hostLoader = null;
-      hostAssets = null;
-      failed(("the tile host does not work, build it again with scripts/build-tile-host.sh: " + why).replaceAll("\\R", " "));
+      Tile old = shown;
+      shown = null;
+      boolean host = why instanceof HostBroken || old instanceof HostTile;
+      if (why instanceof HostBroken) why = why.getCause();
+      if (host) {
+        hostLoader = null;
+        hostAssets = null;
+      }
+      failed(((host ? "the tile host does not work, build it again with scripts/build-tile-host.sh: " : "its renderer failed: ") + why)
+          .replaceAll("\\R", " "));
       why.printStackTrace();
       if (old == null) return;
       try {
-        old.getClass().getMethod("close").invoke(old);  // unbinds the service, if it can
-      } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+        old.close();  // unbinds the service, if it can
+      } catch (VirtualMachineError e) {
+        throw e;
+      } catch (Throwable e) {
         // It is the one that does not work.
       }
     }
@@ -438,14 +581,15 @@ final class WearTiles {
     }
 
     private String status() {
-      Object status = error == null ? host("status") : null;
+      Object status = error == null ? call(Tile::status) : null;
       return error != null ? "error: " + error : String.valueOf(status);
     }
 
     /** What the user does to a tile they no longer want: the app hears of it, and a later `tile show` adds a new one. */
     private void takeAway() {
-      host("remove");
-      view = null;
+      if (entered) leave();
+      run(Tile::remove);
+      shown = null;
       ADDED.remove(tile);
       ADDING.remove(tile);
       TAKEN.add(tile);
@@ -453,22 +597,33 @@ final class WearTiles {
       taken.run();
     }
 
-    /** Calls a method of the tile host's view, if there is one: null after it failed. */
-    private Object host(String method) {
-      return host(method, new Class<?>[0]);
+    /** Asks what draws it, if there is one: null after that failed. */
+    private Object call(Ask ask) {
+      if (shown == null) return null;
+      try {
+        return ask.of(shown);
+      } catch (VirtualMachineError e) {
+        throw e;
+      } catch (Throwable e) {
+        broken(e);
+        return null;
+      }
     }
 
-    private Object host(String method, Class<?>[] types, Object... args) {
-      if (view == null) return null;
-      try {
-        return view.getClass().getMethod(method, types).invoke(view, args);
-      } catch (InvocationTargetException e) {
-        broken(e.getCause());
-      } catch (ReflectiveOperationException | LinkageError e) {
-        broken(e);
-      }
-      return null;
+    private void run(Tell tell) {
+      call(t -> {
+        tell.to(t);
+        return null;
+      });
     }
+  }
+
+  private interface Ask {
+    Object of(Tile tile) throws Exception;
+  }
+
+  private interface Tell {
+    void to(Tile tile) throws Exception;
   }
 
   /** The screen a tile is on. Made by Host's stack from {@link #intent}. */

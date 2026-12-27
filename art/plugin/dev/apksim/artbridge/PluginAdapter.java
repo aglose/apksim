@@ -23,6 +23,7 @@ import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.BoundServiceHandler;
 import dev.apksim.plugin.PluginContext;
 import dev.apksim.plugin.PortablePlugin;
+import dev.apksim.plugin.TileRenderer;
 import dev.apksim.plugin.internal.EndpointBindings;
 import java.io.IOException;
 import java.net.URL;
@@ -260,6 +261,10 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
       check();
       if (portable == null) portable = new PortableArtRegistry(host, this);
       return portable;
+    }
+
+    @Override public void addTileRenderer(TileRenderer renderer) {
+      throw new UnsupportedOperationException("the standalone interpreter shows no tiles, so no plugin can draw them");
     }
   }
 

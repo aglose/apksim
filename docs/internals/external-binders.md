@@ -131,3 +131,22 @@ for the older Android-specific JARs only after dispatching ART. `scripts/portabl
 runs the offline clients on both engines. The Wearable pilot handles local messages and an empty
 peer list. The Measure pilot reports heart rate capability on watches only. No paired transport,
 cloud registration, exercise session or live measurement is supplied by those plugins.
+
+### A renderer for tiles and widgets
+`PluginContext.addTileRenderer(TileRenderer)` lets a plugin draw the app's tiles and Wear widgets in place of the tile host (wear-tiles.md): a
+tool with a renderer of its own, or a newer version of AndroidX's. Renderers are asked in the order they were added each time a tile or
+widget is put on the screen. The first that returns a `Tile` has it. Null leaves it to the next one, and in the end to the tile host, which is not
+needed when a renderer takes every tile. `TileRenderers` holds them; without a plugin nothing loads it but the `tile` command.
+- The renderer gets the screen's context, the service, the tile's id, whether it is a widget and the container asked for. It returns a view, and does
+  what the system UI does on a watch: binds the service, asks for the content, draws it and asks again when that is out of date. The hook is there, and
+  not at "draw this layout", because renderers such as AndroidX's `TileUiClient` do the asking themselves.
+- apksim keeps which tile is shown, the `tile` command, input, screenshots, whether the service has heard that it was added (`bind`'s `added`), and
+  the requests for an update, which it passes on. `WearTiles` talks to the tile host through the same interface.
+- `widgetUpdates` is the service a widget's app binds to send new content. The app keeps it when the widget is off the screen, so it outlives the `Tile`.
+  Without one the bind is refused, and Glance Wear (alpha25) throws in the app.
+- What a renderer throws when apksim calls it is in `tile`'s answer and in the tile's place on the screen, and the app goes on. What it throws in a
+  callback of its own ends the app, as anything on the main thread does.
+
+`scripts/renderer-plugin-check.sh` runs a small one, `scripts/renderer-plugin/Renderers.java`.
+Not done: a renderer in the app's other processes. A plugin's code shares the JDK's, Android's and the API's classes only, so it brings its own AndroidX.
+The standalone interpreter shows no tiles, and refuses `addTileRenderer` with an `UnsupportedOperationException`.

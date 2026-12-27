@@ -22,4 +22,10 @@ public interface PluginContext {
   default PortablePlugin.Registry portable() {
     return new PortableRegistry(this);
   }
+
+  /**
+   * Draws the app's tiles and Wear widgets in place of apksim's own renderer. Renderers are asked in the order they were added, those of
+   * all the launch's plugins.
+   */
+  void addTileRenderer(TileRenderer renderer);
 }

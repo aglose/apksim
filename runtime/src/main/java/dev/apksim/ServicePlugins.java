@@ -8,6 +8,7 @@ import android.content.pm.ResolveInfo;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.BoundServiceHandler;
 import dev.apksim.plugin.PluginContext;
+import dev.apksim.plugin.TileRenderer;
 import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -139,6 +140,7 @@ final class ServicePlugins {
   }
 
   static synchronized void closeAll() {
+    if (!active.isEmpty()) TileRenderers.clear();
     while (!active.isEmpty()) {
       try {
         active.removeLast().close();
@@ -213,6 +215,11 @@ final class ServicePlugins {
       checkInstall();
       if (portable == null) portable = new PortableRuntimeRegistry(app, this);
       return portable;
+    }
+
+    @Override public void addTileRenderer(TileRenderer renderer) {
+      checkInstall();
+      TileRenderers.add(renderer);
     }
   }
 }

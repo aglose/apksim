@@ -488,7 +488,7 @@ under `/sdcard` and change or delete Settings values. Neither is backed up or re
 
 | Option | Effect |
 |---|---|
-| `--plugin FILE.jar` | Load a [trusted local service plugin](https://github.com/aglose/apksim/tree/main/examples/service-plugin) in this process (experimental, repeatable, cold launch). Works with `--instrument`. Only on the local command line, outside saved configs, serve, Beam and MCP |
+| `--plugin FILE.jar` | Load a [trusted local service plugin](https://github.com/aglose/apksim/tree/main/examples/service-plugin) in this process (experimental, repeatable, cold launch). It can also draw the app's Wear tiles and widgets in place of apksim. Works with `--instrument`. Only on the local command line, outside saved configs, serve, Beam and MCP |
 | `--instrument TEST.apk` | Run a test APK against the app ([below](instrumented-tests.md)) |
 | `-e KEY VALUE` | An instrumentation argument (`class`, `package`, or any your tests read) |
 | `--realtime-clock` | In test runs, the clock follows real time instead of skipping idle time. Needed for an app that asks for frames without end from its start, such as one with a frame-rate monitor |

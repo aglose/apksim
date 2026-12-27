@@ -1644,6 +1644,8 @@ fixture's tiles and widget with it, after the complications; `wear-tile-pixels.p
 APK with the fixture and puts it in the same cache entry and `wearapp` artifact, as the image does not ship it, and
 `ci-smoke.sh` names it with `WEAR_TILE_HOST`. It has a `gradle.properties` of its own too: in CI, R8 ran out of Metaspace
 with Gradle's default, and the build hung until the job's time was up.
+`scripts/renderer-plugin-check.sh APK OUT [IMAGE]` (part `wear`, 7 s) has a plugin draw some of them (external-binders.md "A renderer for tiles and
+widgets"). It compiles `scripts/renderer-plugin/` first, so it needs a JDK, with the image too.
 
 ## Cross-engine checks
 

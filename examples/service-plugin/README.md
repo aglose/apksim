@@ -34,7 +34,9 @@ and runs both on a headless launch and in a four-test suite. Neither JAR include
    Installation runs after the app attaches its base context and before its providers
    and `Application.onCreate`. Match only intents meant for your service. Discovery
    calls the matcher. Binding also calls the handler, which can return null to refuse.
-4. Release listeners, threads and other resources in `close`. It can run after partial
+4. To draw the app's Wear tiles and widgets yourself, call `addTileRenderer` in `onInstall`.
+   [Renderers.java](../../scripts/renderer-plugin/Renderers.java) is a small one.
+5. Release listeners, threads and other resources in `close`. It can run after partial
    installation or off the main thread. Each instrumentation test gets a new instance and
    class loader, unless it is lasting (below). Process termination by force cannot guarantee cleanup.
 
