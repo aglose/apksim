@@ -1,63 +1,777 @@
 #!/bin/bash
-# Builds the native window. The app's own dylib must be arm64 like the JVM.
+# Builds the Mac native libraries and helpers into work/runtime, recompiling only stale targets.
+# The app's own dylibs must be arm64 like the JVM.
+# Usage: scripts/build-native.sh [--clean] [--verbose] [-j N]   (FORCE=1 forces a full rebuild)
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+unset CDPATH
+ROOT="$(cd -P "$(dirname "$0")/.." && pwd -P)"
 source "$ROOT/scripts/jdk.sh"   # JNI headers
 mkdir -p "$ROOT/work/runtime"
-# The compilers run side by side; a failure of any fails the build once all are done.
-pids=()
-cc() { "$@" & pids+=("$!"); }
-cc clang -O2 -fobjc-arc -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" \
-  -framework Cocoa -framework Accelerate -framework QuartzCore -framework Metal -framework SceneKit -framework IOSurface -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework UniformTypeIdentifiers -framework AuthenticationServices \
-  -o "$ROOT/work/runtime/libsimwindow.dylib.new" "$ROOT/native/simwindow.m" "$ROOT/native/canvas.m" "$ROOT/native/agentsession.m"
-cc clang -O2 -dynamiclib -Wno-deprecated-declarations -I"$JDK/include" -I"$JDK/include/darwin" \
-  -lresolv -framework AudioToolbox "$ROOT/native/aaudio.c" -o "$ROOT/work/runtime/libelfloader.dylib.new" "$ROOT/native/elfloader.c" "$ROOT/native/bionic.c" "$ROOT/native/bionic_common.c" "$ROOT/native/bionic_signals.c" "$ROOT/native/bionic_libc.c" "$ROOT/native/bionic_fts.c" "$ROOT/native/bionic_sys.c" "$ROOT/native/bionic_wchar.c" "$ROOT/native/bionic_net.c" "$ROOT/native/bionic_events.c" "$ROOT/native/bionic_inotify.c" "$ROOT/native/jnibridge.c" "$ROOT/native/jnigraphics.c" "$ROOT/native/nativegl.c" "$ROOT/native/msaaresolve.c" "$ROOT/native/externaltex.c" "$ROOT/native/hwbuffer.c" "$ROOT/native/assets.c" "$ROOT/native/alooper.c" "$ROOT/native/atrace.c" "$ROOT/native/sharedmem.c" "$ROOT/native/crashnotes.c" "$ROOT/native/rawsyscalls.c" "$ROOT/native/nativeactivity.c"
-cc clang -O2 -fobjc-arc -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -framework Metal -framework Foundation \
-  -o "$ROOT/work/runtime/libgpushader.dylib.new" "$ROOT/native/gpushader.m"
-# ANGLE's compiled shaders kept between launches: loaded with ANGLE (nativegl.c).
-cc clang -O2 -fobjc-arc -dynamiclib -Wall -lz -framework Metal -framework Foundation \
-  -o "$ROOT/work/runtime/libglcache.dylib.new" "$ROOT/native/glcache.m"
-cc clang -O2 -fobjc-arc -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" \
-  -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation -framework Accelerate \
-  -o "$ROOT/work/runtime/libvtdecoder.dylib.new" "$ROOT/native/videotoolbox.m"
-# apksim serve's H.264 stream (dev.apksim.video.H264Encoder).
-cc clang -O2 -fobjc-arc -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" \
-  -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation \
-  -o "$ROOT/work/runtime/libh264enc.dylib.new" "$ROOT/native/h264enc.m"
-cc clang -O2 -fobjc-arc -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" \
-  -framework AudioToolbox -framework CoreAudio -framework Foundation \
-  -o "$ROOT/work/runtime/libsimaudio.dylib.new" "$ROOT/native/audio.m"
-# apksim serve's sound as Opus (dev.apksim.video.OpusEncoder): AudioToolbox's own Opus encoder.
-cc clang -O2 -fobjc-arc -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -framework AudioToolbox \
-  -o "$ROOT/work/runtime/libaudioenc.dylib.new" "$ROOT/native/opusenc.m"
-# android.webkit.WebView's pages (dev.apksim.webview): loaded when an app first loads one.
-cc clang -O2 -fobjc-arc -Wall -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -framework Cocoa -framework Network -framework Security -framework WebKit -framework Carbon \
-  -o "$ROOT/work/runtime/libwebview.dylib.new" "$ROOT/native/webview.m"
-# Warm launches (Standby.java): the standby's socket hand-off and the launcher's client.
-cc clang -O2 -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -o "$ROOT/work/runtime/libstandby.dylib.new" "$ROOT/native/standby.c"
-cc clang -O2 -o "$ROOT/work/runtime/apksim-client.new" "$ROOT/native/apksim-client.c"
-# Unused heap pages given back while idle (HeapTrim.java).
-cc clang -O2 -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -o "$ROOT/work/runtime/libheaptrim.dylib.new" "$ROOT/native/heaptrim.c"
-# The screen as shared IOSurfaces for a host on the same Mac (SharedSurface.java, `surfacewatch`).
-cc clang -O2 -fobjc-arc -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -framework Foundation -framework IOSurface \
-  -o "$ROOT/work/runtime/libsharedsurface.dylib.new" "$ROOT/native/sharedsurface.m"
-# The scheduling class of the threads a launch waits for (ThreadQos.java).
-cc clang -O2 -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -o "$ROOT/work/runtime/libthreadqos.dylib.new" "$ROOT/native/threadqos.c"
-# Hardware layers and blurred shadows that did not change are not drawn again (HwuiPatch.java).
-cc clang -O2 -Wall -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -o "$ROOT/work/runtime/libhwuipatch.dylib.new" "$ROOT/native/hwuipatch.c"
-# --no-network: Java's IPv4 loopback connects over IPv4 sockets, which the sandbox allows (loopback.c).
-cc clang -O2 -dynamiclib -o "$ROOT/work/runtime/libloopback.dylib.new" "$ROOT/native/loopback.c"
-# External storage at /storage/emulated/0 (DevicePaths): file calls on it reach the data slot's sdcard folder.
-cc clang -O2 -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -o "$ROOT/work/runtime/libdevicepaths.dylib.new" "$ROOT/native/devicepaths.c"
-# android.util.Xml.parse with a SAX handler (NativeExpat.java): Android's ExpatParser over macOS's Expat.
-cc clang -O2 -Wall -dynamiclib -I"$JDK/include" -I"$JDK/include/darwin" -lexpat -o "$ROOT/work/runtime/libexpatparser.dylib.new" "$ROOT/native/expatparser.c"
-# The system shell (`apksim os`, docs/multi-app.md): several apps' screens in one window, from their shared surfaces.
-cc clang -O2 -fobjc-arc -Wall -framework Cocoa -framework QuartzCore -framework IOSurface -framework ImageIO \
-  -framework CoreText -framework CoreImage -framework UniformTypeIdentifiers -lbsm -o "$ROOT/work/runtime/apksim-shell.new" "$ROOT/native/shell.m" "$ROOT/native/surfaceclient.m"
-failed=""
-for p in "${pids[@]}"; do wait "$p" || failed=1; done
-[[ -z "$failed" ]] || { echo "build-native.sh: a library did not compile (above)" >&2; exit 1; }
-mv -f "$ROOT/work/runtime/apksim-client.new" "$ROOT/work/runtime/apksim-client"
-mv -f "$ROOT/work/runtime/apksim-shell.new" "$ROOT/work/runtime/apksim-shell"
-# Rename into place, so running instances keep the libraries they mapped.
-for l in libsimwindow libelfloader libgpushader libglcache libvtdecoder libh264enc libsimaudio libaudioenc libstandby libheaptrim libthreadqos libhwuipatch libloopback libdevicepaths libsharedsurface libexpatparser libwebview; do mv -f "$ROOT/work/runtime/$l.dylib.new" "$ROOT/work/runtime/$l.dylib"; done
+exec python3 -I - "$ROOT" "$JDK" "$@" <<'PY'
+from __future__ import annotations
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import platform
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+from dataclasses import dataclass
+
+STAMP_VERSION = 1
+TRACKED_ENV_VARS = (
+    "CC",
+    "SDKROOT",
+    "DEVELOPER_DIR",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH",
+    "LIBRARY_PATH",
+    "TOOLCHAINS",
+    "ZERO_AR_DATE",
+    "SOURCE_DATE_EPOCH",
+    "APKSIM_NATIVE_CFLAGS",
+    "APKSIM_NATIVE_LDFLAGS",
+)
+
+
+@dataclass(frozen=True)
+class Target:
+    output: str
+    sources: tuple[str, ...]
+    cflags: tuple[str, ...]
+    ldflags: tuple[str, ...] = ()
+    jni: bool = True
+    dylib: bool = True
+
+
+TARGETS = (
+    Target(
+        "libsimwindow.dylib",
+        ("simwindow.m", "canvas.m", "agentsession.m"),
+        ("-O2", "-fobjc-arc"),
+        (
+            "-framework", "Cocoa",
+            "-framework", "Accelerate",
+            "-framework", "QuartzCore",
+            "-framework", "Metal",
+            "-framework", "SceneKit",
+            "-framework", "IOSurface",
+            "-framework", "AVFoundation",
+            "-framework", "CoreMedia",
+            "-framework", "CoreVideo",
+            "-framework", "UniformTypeIdentifiers",
+            "-framework", "AuthenticationServices",
+        ),
+    ),
+    Target(
+        "libelfloader.dylib",
+        (
+            "aaudio.c", "elfloader.c", "bionic.c", "bionic_common.c", "bionic_signals.c",
+            "bionic_libc.c", "bionic_fts.c", "bionic_sys.c", "bionic_wchar.c", "bionic_net.c",
+            "bionic_events.c", "bionic_inotify.c", "jnibridge.c", "jnigraphics.c", "nativegl.c",
+            "msaaresolve.c", "externaltex.c", "hwbuffer.c", "assets.c", "alooper.c",
+            "atrace.c", "sharedmem.c", "crashnotes.c", "rawsyscalls.c", "nativeactivity.c",
+        ),
+        ("-O2", "-Wno-deprecated-declarations"),
+        ("-lresolv", "-framework", "AudioToolbox"),
+    ),
+    Target(
+        "libgpushader.dylib",
+        ("gpushader.m",),
+        ("-O2", "-fobjc-arc"),
+        ("-framework", "Metal", "-framework", "Foundation"),
+    ),
+    # ANGLE's compiled shaders kept between launches: loaded with ANGLE (nativegl.c).
+    Target(
+        "libglcache.dylib",
+        ("glcache.m",),
+        ("-O2", "-fobjc-arc", "-Wall"),
+        ("-lz", "-framework", "Metal", "-framework", "Foundation"),
+        jni=False,
+    ),
+    Target(
+        "libvtdecoder.dylib",
+        ("videotoolbox.m",),
+        ("-O2", "-fobjc-arc"),
+        (
+            "-framework", "VideoToolbox",
+            "-framework", "CoreMedia",
+            "-framework", "CoreVideo",
+            "-framework", "CoreFoundation",
+            "-framework", "Accelerate",
+        ),
+    ),
+    # apksim serve's H.264 stream (dev.apksim.video.H264Encoder).
+    Target(
+        "libh264enc.dylib",
+        ("h264enc.m",),
+        ("-O2", "-fobjc-arc"),
+        (
+            "-framework", "VideoToolbox",
+            "-framework", "CoreMedia",
+            "-framework", "CoreVideo",
+            "-framework", "CoreFoundation",
+        ),
+    ),
+    Target(
+        "libsimaudio.dylib",
+        ("audio.m",),
+        ("-O2", "-fobjc-arc"),
+        ("-framework", "AudioToolbox", "-framework", "CoreAudio", "-framework", "Foundation"),
+    ),
+    # apksim serve's sound as Opus (dev.apksim.video.OpusEncoder): AudioToolbox's own Opus encoder.
+    Target(
+        "libaudioenc.dylib",
+        ("opusenc.m",),
+        ("-O2", "-fobjc-arc"),
+        ("-framework", "AudioToolbox",),
+    ),
+    # android.webkit.WebView's pages (dev.apksim.webview): loaded when an app first loads one.
+    Target(
+        "libwebview.dylib",
+        ("webview.m",),
+        ("-O2", "-fobjc-arc", "-Wall"),
+        (
+            "-framework", "Cocoa",
+            "-framework", "Network",
+            "-framework", "Security",
+            "-framework", "WebKit",
+            "-framework", "Carbon",
+        ),
+    ),
+    # Warm launches (Standby.java): the standby's socket hand-off and the launcher's client.
+    Target("libstandby.dylib", ("standby.c",), ("-O2",)),
+    Target("apksim-client", ("apksim-client.c",), ("-O2",), jni=False, dylib=False),
+    # Unused heap pages given back while idle (HeapTrim.java).
+    Target("libheaptrim.dylib", ("heaptrim.c",), ("-O2",)),
+    # The screen as shared IOSurfaces for a host on the same Mac (SharedSurface.java, `surfacewatch`).
+    Target(
+        "libsharedsurface.dylib",
+        ("sharedsurface.m",),
+        ("-O2", "-fobjc-arc"),
+        ("-framework", "Foundation", "-framework", "IOSurface"),
+    ),
+    # The scheduling class of the threads a launch waits for (ThreadQos.java).
+    Target("libthreadqos.dylib", ("threadqos.c",), ("-O2",)),
+    # Hardware layers and blurred shadows that did not change are not drawn again (HwuiPatch.java).
+    Target("libhwuipatch.dylib", ("hwuipatch.c",), ("-O2", "-Wall")),
+    # --no-network: Java's IPv4 loopback connects over IPv4 sockets, which the sandbox allows (loopback.c).
+    Target("libloopback.dylib", ("loopback.c",), ("-O2",), jni=False),
+    # External storage at /storage/emulated/0 (DevicePaths): file calls on it reach the data slot's sdcard folder.
+    Target("libdevicepaths.dylib", ("devicepaths.c",), ("-O2",)),
+    # android.util.Xml.parse with a SAX handler (NativeExpat.java): Android's ExpatParser over macOS's Expat.
+    Target("libexpatparser.dylib", ("expatparser.c",), ("-O2", "-Wall"), ("-lexpat",)),
+    # The system shell (`apksim os`, docs/multi-app.md): several apps' screens in one window, from their shared surfaces.
+    Target(
+        "apksim-shell",
+        ("shell.m", "surfaceclient.m"),
+        ("-O2", "-fobjc-arc", "-Wall"),
+        (
+            "-framework", "Cocoa",
+            "-framework", "QuartzCore",
+            "-framework", "IOSurface",
+            "-framework", "ImageIO",
+            "-framework", "CoreText",
+            "-framework", "CoreImage",
+            "-framework", "UniformTypeIdentifiers",
+            "-lbsm",
+        ),
+        jni=False,
+        dylib=False,
+    ),
+)
+
+
+def fail(msg: str, code: int = 1) -> None:
+    print(f"build-native.sh: {msg}", file=sys.stderr)
+    raise SystemExit(code)
+
+
+def sha256_json(obj) -> str:
+    data = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def hash_file_direct(path: str) -> str | None:
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def parse_depfile(path: str, root: str) -> list[str]:
+    with open(path, "r", encoding="utf-8", errors="surrogateescape") as f:
+        raw = f.read()
+    raw = raw.replace("\\\r\n", " ").replace("\\\n", " ")
+    i = 0
+    n = len(raw)
+    colon = -1
+    while i < n:
+        c = raw[i]
+        if c == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if c == ":":
+            colon = i
+            break
+        i += 1
+    if colon < 0:
+        raise ValueError(f"malformed depfile (missing colon): {path}")
+    rest = raw[colon + 1:]
+    deps: list[str] = []
+    buf: list[str] = []
+    i = 0
+    m = len(rest)
+    while i < m:
+        c = rest[i]
+        if c in " \t\r\n":
+            if buf:
+                deps.append("".join(buf))
+                buf.clear()
+            i += 1
+        elif c == "\\" and i + 1 < m:
+            j = i
+            while j < m and rest[j] == "\\":
+                j += 1
+            count = j - i
+            if j < m and rest[j] in " \t:#":
+                buf.append("\\" * (count // 2))
+                buf.append(rest[j])
+                i = j + 1
+            else:
+                buf.append(rest[i:j])
+                i = j
+        elif c == "$" and i + 1 < m and rest[i + 1] == "$":
+            buf.append("$")
+            i += 2
+        else:
+            buf.append(c)
+            i += 1
+    if buf:
+        deps.append("".join(buf))
+    resolved: list[str] = []
+    seen: set[str] = set()
+    for d in deps:
+        p = os.path.normpath(d if os.path.isabs(d) else os.path.join(root, d))
+        if p not in seen:
+            seen.add(p)
+            resolved.append(p)
+    return resolved
+
+
+def run_probe(cmd: list[str]) -> str:
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    except OSError as e:
+        fail(f"failed to run {' '.join(cmd)}: {e}")
+    if r.returncode != 0:
+        out = r.stdout.strip()
+        fail(f"{' '.join(cmd)} failed (exit {r.returncode}){': ' + out if out else ''}")
+    return r.stdout.strip()
+
+
+def probe_toolchain(jdk: str) -> tuple[str, str, tuple[str, ...]]:
+    cc = os.environ.get("CC", "clang").strip() or "clang"
+    cc_path = shutil.which(cc)
+    if not cc_path:
+        fail(f"compiler not found: {cc}")
+    cc_real = os.path.realpath(cc_path)
+    try:
+        st = os.stat(cc_real)
+        cc_stat = [st.st_size, st.st_mtime_ns, st.st_ino]
+    except OSError as e:
+        fail(f"cannot stat compiler {cc_real}: {e}")
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        f_ver = ex.submit(run_probe, [cc_path, "--version"])
+        f_sdk_path = ex.submit(run_probe, ["xcrun", "--show-sdk-path"])
+        f_sdk_ver = ex.submit(run_probe, ["xcrun", "--show-sdk-version"])
+        cc_version = f_ver.result()
+        sdk_path = f_sdk_path.result()
+        sdk_version = f_sdk_ver.result()
+
+    if not sdk_path or not sdk_version:
+        fail("xcrun returned an empty macOS SDK path or version")
+
+    sdk_real = os.path.realpath(sdk_path)
+    skip_prefixes: list[str] = []
+    for p in (os.path.normpath(sdk_path), os.path.normpath(sdk_real)):
+        if p and p != "/":
+            pref = p.rstrip("/") + "/"
+            if pref not in skip_prefixes:
+                skip_prefixes.append(pref)
+
+    m = re.search(r"^InstalledDir:\s*(.+)$", cc_version, re.M)
+    if m:
+        inst_real = os.path.realpath(m.group(1).strip())
+        clang_inc = os.path.normpath(os.path.join(os.path.dirname(inst_real), "lib", "clang"))
+        if clang_inc and clang_inc != "/":
+            skip_prefixes.append(clang_inc.rstrip("/") + "/")
+
+    info = {
+        "stamp_version": STAMP_VERSION,
+        "cc": cc,
+        "cc_path": cc_path,
+        "cc_real": cc_real,
+        "cc_stat": cc_stat,
+        "cc_version": cc_version,
+        "sdk_path": sdk_path,
+        "sdk_real": sdk_real,
+        "sdk_version": sdk_version,
+        "jdk_real": os.path.realpath(jdk),
+        "platform": [platform.system(), platform.machine()],
+        "env": {k: os.environ.get(k) for k in TRACKED_ENV_VARS},
+    }
+    return cc_path, sha256_json(info), tuple(skip_prefixes)
+
+
+def read_stamp(path: str) -> dict | None:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get("version") == STAMP_VERSION:
+            return data
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def write_json_atomic(path: str, data: dict, pid: int) -> None:
+    parent = os.path.dirname(path)
+    os.makedirs(parent, exist_ok=True)
+    tmp = os.path.join(parent, f".{os.path.basename(path)}.tmp.{pid}")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, sort_keys=True, separators=(",", ":"))
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def main() -> int:
+    root = sys.argv[1]
+    jdk = sys.argv[2]
+    ap = argparse.ArgumentParser(prog="build-native.sh")
+    ap.add_argument("--clean", action="store_true", help="force a full rebuild of all native targets")
+    ap.add_argument("-v", "--verbose", action="store_true", help="log rebuilt and up-to-date targets")
+    ap.add_argument("-j", "--jobs", type=int, default=0, help="parallel compiler jobs (default: CPU count)")
+    args = ap.parse_args(sys.argv[3:])
+
+    force_env = os.environ.get("FORCE", "").strip().lower()
+    clean = args.clean or force_env not in ("", "0", "false", "no")
+    jobs = args.jobs if args.jobs > 0 else max(1, os.cpu_count() or 4)
+    verbose = args.verbose or os.environ.get("APKSIM_NATIVE_VERBOSE", "").strip() not in ("", "0")
+
+    extra_cflags = tuple(shlex.split(os.environ.get("APKSIM_NATIVE_CFLAGS", "")))
+    extra_ldflags = tuple(shlex.split(os.environ.get("APKSIM_NATIVE_LDFLAGS", "")))
+
+    native_dir = os.path.join(root, "native")
+    runtime_dir = os.path.join(root, "work", "runtime")
+    build_dir = os.path.join(root, "work", "native-build")
+    obj_dir = os.path.join(build_dir, "obj")
+    stamp_dir = os.path.join(build_dir, "stamps")
+    obj_stamp_dir = os.path.join(stamp_dir, "obj")
+    dep_dir = os.path.join(build_dir, "deps")
+    for d in (runtime_dir, obj_dir, stamp_dir, obj_stamp_dir, dep_dir):
+        os.makedirs(d, exist_ok=True)
+
+    cc_path, toolchain_hash, skip_prefixes = probe_toolchain(jdk)
+    jni_flags = (f"-I{jdk}/include", f"-I{jdk}/include/darwin")
+    pid = os.getpid()
+
+    hash_lock = threading.Lock()
+    hash_cache: dict[str, str | None] = {}
+
+    def sha256_file(path: str) -> str | None:
+        with hash_lock:
+            if path in hash_cache:
+                return hash_cache[path]
+        h = hash_file_direct(path)
+        with hash_lock:
+            hash_cache[path] = h
+        return h
+
+    def is_skipped_dep(path: str) -> bool:
+        for pref in skip_prefixes:
+            if path.startswith(pref):
+                return True
+        return False
+
+    def deps_fresh(stamp: dict, required_src: str) -> bool:
+        deps = stamp.get("deps")
+        if not isinstance(deps, dict) or required_src not in deps:
+            return False
+        for dep_path, expected_sha in deps.items():
+            if not isinstance(dep_path, str) or not isinstance(expected_sha, str):
+                return False
+            if sha256_file(dep_path) != expected_sha:
+                return False
+        return True
+
+    def build_dep_hashes(dep_file: str, required_src: str) -> dict[str, str]:
+        parsed = parse_depfile(dep_file, root)
+        if required_src not in parsed:
+            parsed.insert(0, required_src)
+        deps: dict[str, str] = {}
+        for p in parsed:
+            if p != required_src and is_skipped_dep(p):
+                continue
+            h = sha256_file(p)
+            if h is None:
+                raise RuntimeError(f"dependency listed by compiler cannot be read: {p}")
+            deps[p] = h
+        return deps
+
+    temp_lock = threading.Lock()
+    temp_files: set[str] = set()
+    print_lock = threading.Lock()
+
+    def register_temp(path: str) -> None:
+        with temp_lock:
+            temp_files.add(path)
+
+    def unregister_temp(path: str) -> None:
+        with temp_lock:
+            temp_files.discard(path)
+
+    def cleanup_temps() -> None:
+        with temp_lock:
+            paths = list(temp_files)
+            temp_files.clear()
+        for p in paths:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+    def on_signal(signum, _frame):
+        cleanup_temps()
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGINT, on_signal)
+    signal.signal(signal.SIGTERM, on_signal)
+
+    def run_compiler(cmd: list[str]) -> tuple[int, str]:
+        r = subprocess.run(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if r.stdout:
+            with print_lock:
+                sys.stderr.write(r.stdout)
+                sys.stderr.flush()
+        return r.returncode, r.stdout
+
+    # Plan all compile units (multi-file .o units and single-file targets)
+    stage1_tasks = []  # (sort_size_desc, kind, payload)
+    multi_targets = []  # (target, obj_infos, link_argv, link_recipe_hash, final_out, stamp_path)
+    single_targets_status: dict[str, bool] = {}  # output -> up_to_date
+
+    for t in TARGETS:
+        final_out = os.path.join(runtime_dir, t.output)
+        stamp_path = os.path.join(stamp_dir, f"{t.output}.json")
+        target_jni = jni_flags if t.jni else ()
+        if len(t.sources) == 1:
+            src = os.path.normpath(os.path.join(native_dir, t.sources[0]))
+            canonical_argv = [
+                cc_path,
+                *t.cflags,
+                *target_jni,
+                *extra_cflags,
+                *(("-dynamiclib", "-install_name", final_out) if t.dylib else ()),
+                *t.ldflags,
+                *extra_ldflags,
+                "-o",
+                final_out,
+                src,
+            ]
+            recipe_hash = sha256_json(canonical_argv)
+            up_to_date = False
+            if not clean and os.path.isfile(final_out):
+                st = read_stamp(stamp_path)
+                if (
+                    st is not None
+                    and st.get("toolchain") == toolchain_hash
+                    and st.get("recipe") == recipe_hash
+                    and sha256_file(final_out) == st.get("output_sha256")
+                    and deps_fresh(st, src)
+                ):
+                    up_to_date = True
+            single_targets_status[t.output] = up_to_date
+            if not up_to_date:
+                size = os.path.getsize(src) if os.path.isfile(src) else 0
+                stage1_tasks.append((
+                    -size,
+                    "single",
+                    (t, src, canonical_argv, recipe_hash, final_out, stamp_path),
+                ))
+        else:
+            obj_infos = []
+            obj_paths = []
+            for src_name in t.sources:
+                src = os.path.normpath(os.path.join(native_dir, src_name))
+                obj_key = f"{t.output}__{src_name}"
+                obj_path = os.path.join(obj_dir, f"{obj_key}.o")
+                obj_stamp = os.path.join(obj_stamp_dir, f"{obj_key}.json")
+                compile_argv = [
+                    cc_path,
+                    *t.cflags,
+                    *target_jni,
+                    *extra_cflags,
+                    "-c",
+                    src,
+                    "-o",
+                    obj_path,
+                ]
+                recipe_hash = sha256_json(compile_argv)
+                up_to_date = False
+                obj_sha = None
+                if not clean and os.path.isfile(obj_path):
+                    st = read_stamp(obj_stamp)
+                    if (
+                        st is not None
+                        and st.get("toolchain") == toolchain_hash
+                        and st.get("recipe") == recipe_hash
+                    ):
+                        obj_sha = sha256_file(obj_path)
+                        if obj_sha == st.get("output_sha256") and deps_fresh(st, src):
+                            up_to_date = True
+                obj_infos.append([obj_key, src, obj_path, obj_stamp, compile_argv, recipe_hash, up_to_date, obj_sha])
+                obj_paths.append(obj_path)
+                if not up_to_date:
+                    size = os.path.getsize(src) if os.path.isfile(src) else 0
+                    stage1_tasks.append((
+                        -size,
+                        "obj",
+                        (t.output, obj_infos[-1]),
+                    ))
+            link_argv = [
+                cc_path,
+                *t.cflags,
+                *(("-dynamiclib", "-install_name", final_out) if t.dylib else ()),
+                *t.ldflags,
+                *extra_ldflags,
+                "-o",
+                final_out,
+                *obj_paths,
+            ]
+            link_recipe_hash = sha256_json(link_argv)
+            multi_targets.append((t, obj_infos, link_argv, link_recipe_hash, final_out, stamp_path))
+
+    stage1_tasks.sort(key=lambda item: item[0])
+
+    # Staged final outputs to publish atomically once every target succeeds:
+    # list of (output_name, staged_out, final_out, stamp_path, stamp_data)
+    staged_finals = []
+    failed = False
+
+    def exec_stage1(task):
+        _, kind, payload = task
+        if kind == "single":
+            t, src, canonical_argv, recipe_hash, final_out, stamp_path = payload
+            staged_out = os.path.join(runtime_dir, f".{t.output}.tmp.{pid}")
+            dep_tmp = os.path.join(dep_dir, f"{t.output}.tmp.{pid}.d")
+            register_temp(staged_out)
+            register_temp(dep_tmp)
+            cmd = [
+                cc_path,
+                "-MD",
+                "-MF",
+                dep_tmp,
+                *canonical_argv[1:-2],
+                staged_out,
+                canonical_argv[-1],
+            ]
+            rc, _ = run_compiler(cmd)
+            if rc != 0:
+                return ("single", t.output, False, None)
+            if not os.path.isfile(staged_out):
+                with print_lock:
+                    print(f"build-native.sh: compiler exited 0 without producing {staged_out}", file=sys.stderr)
+                return ("single", t.output, False, None)
+            try:
+                deps = build_dep_hashes(dep_tmp, src)
+                out_sha = hash_file_direct(staged_out)
+                if out_sha is None:
+                    raise RuntimeError(f"cannot read built output {staged_out}")
+            except Exception as e:
+                with print_lock:
+                    print(f"build-native.sh: {t.output}: {e}", file=sys.stderr)
+                return ("single", t.output, False, None)
+            finally:
+                unregister_temp(dep_tmp)
+                try:
+                    os.unlink(dep_tmp)
+                except OSError:
+                    pass
+            stamp_data = {
+                "version": STAMP_VERSION,
+                "toolchain": toolchain_hash,
+                "recipe": recipe_hash,
+                "deps": deps,
+                "output_sha256": out_sha,
+            }
+            return ("single", t.output, True, (t.output, staged_out, final_out, stamp_path, stamp_data))
+        else:
+            target_out, info = payload
+            obj_key, src, obj_path, obj_stamp, compile_argv, recipe_hash, _, _ = info
+            obj_tmp = os.path.join(obj_dir, f".{obj_key}.o.tmp.{pid}")
+            dep_tmp = os.path.join(dep_dir, f"{obj_key}.tmp.{pid}.d")
+            register_temp(obj_tmp)
+            register_temp(dep_tmp)
+            cmd = [
+                cc_path,
+                "-MD",
+                "-MF",
+                dep_tmp,
+                *compile_argv[1:-1],
+                obj_tmp,
+            ]
+            rc, _ = run_compiler(cmd)
+            if rc != 0:
+                return ("obj", target_out, False, None)
+            if not os.path.isfile(obj_tmp):
+                with print_lock:
+                    print(f"build-native.sh: compiler exited 0 without producing {obj_tmp}", file=sys.stderr)
+                return ("obj", target_out, False, None)
+            try:
+                deps = build_dep_hashes(dep_tmp, src)
+                obj_sha = hash_file_direct(obj_tmp)
+                if obj_sha is None:
+                    raise RuntimeError(f"cannot read built object {obj_tmp}")
+                os.replace(obj_tmp, obj_path)
+                unregister_temp(obj_tmp)
+                stamp_data = {
+                    "version": STAMP_VERSION,
+                    "toolchain": toolchain_hash,
+                    "recipe": recipe_hash,
+                    "deps": deps,
+                    "output_sha256": obj_sha,
+                }
+                write_json_atomic(obj_stamp, stamp_data, pid)
+                info[6] = True
+                info[7] = obj_sha
+            except Exception as e:
+                with print_lock:
+                    print(f"build-native.sh: {obj_key}: {e}", file=sys.stderr)
+                return ("obj", target_out, False, None)
+            finally:
+                unregister_temp(dep_tmp)
+                try:
+                    os.unlink(dep_tmp)
+                except OSError:
+                    pass
+            return ("obj", target_out, True, obj_key)
+
+    def exec_link(item):
+        t, obj_hashes, link_argv, link_recipe_hash, final_out, stamp_path = item
+        staged_out = os.path.join(runtime_dir, f".{t.output}.tmp.{pid}")
+        register_temp(staged_out)
+        o_pos = len(link_argv) - len(obj_hashes) - 1
+        cmd = [*link_argv[:o_pos], staged_out, *link_argv[o_pos + 1:]]
+        rc, _ = run_compiler(cmd)
+        if rc != 0:
+            return (t.output, False, None)
+        if not os.path.isfile(staged_out):
+            with print_lock:
+                print(f"build-native.sh: linker exited 0 without producing {staged_out}", file=sys.stderr)
+            return (t.output, False, None)
+        out_sha = hash_file_direct(staged_out)
+        if out_sha is None:
+            return (t.output, False, None)
+        stamp_data = {
+            "version": STAMP_VERSION,
+            "toolchain": toolchain_hash,
+            "recipe": link_recipe_hash,
+            "objects": obj_hashes,
+            "output_sha256": out_sha,
+        }
+        return (t.output, True, (t.output, staged_out, final_out, stamp_path, stamp_data))
+
+    try:
+        failed_multi_targets: set[str] = set()
+        rebuilt_targets: set[str] = set()
+
+        if stage1_tasks:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(stage1_tasks))) as ex:
+                for kind, name, ok, res in ex.map(exec_stage1, stage1_tasks):
+                    if not ok:
+                        failed = True
+                        if kind == "obj":
+                            failed_multi_targets.add(name)
+                    elif kind == "single":
+                        staged_finals.append(res)
+                        rebuilt_targets.add(name)
+
+        # Stage 2: link multi-file targets whose objects are all present and valid.
+        link_tasks = []
+        for t, obj_infos, link_argv, link_recipe_hash, final_out, stamp_path in multi_targets:
+            if t.output in failed_multi_targets:
+                continue
+            obj_hashes = {info[2]: info[7] for info in obj_infos}
+            if any(h is None for h in obj_hashes.values()):
+                failed = True
+                continue
+            up_to_date = False
+            if not clean and os.path.isfile(final_out):
+                st = read_stamp(stamp_path)
+                if (
+                    st is not None
+                    and st.get("toolchain") == toolchain_hash
+                    and st.get("recipe") == link_recipe_hash
+                    and st.get("objects") == obj_hashes
+                    and sha256_file(final_out) == st.get("output_sha256")
+                ):
+                    up_to_date = True
+            if not up_to_date:
+                link_tasks.append((t, obj_hashes, link_argv, link_recipe_hash, final_out, stamp_path))
+
+        if link_tasks:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(link_tasks))) as ex:
+                for name, ok, res in ex.map(exec_link, link_tasks):
+                    if not ok:
+                        failed = True
+                    else:
+                        staged_finals.append(res)
+                        rebuilt_targets.add(name)
+
+        if failed:
+            cleanup_temps()
+            print("build-native.sh: a library did not compile (above)", file=sys.stderr)
+            return 1
+
+        # Stage 3: publish all newly built outputs atomically by rename, then record their stamps.
+        for output_name, staged_out, final_out, stamp_path, stamp_data in staged_finals:
+            os.replace(staged_out, final_out)
+            unregister_temp(staged_out)
+            write_json_atomic(stamp_path, stamp_data, pid)
+
+        if verbose:
+            for t in TARGETS:
+                state = "rebuilt" if t.output in rebuilt_targets else "up-to-date"
+                print(f"{state:10s} {t.output}")
+        return 0
+    finally:
+        cleanup_temps()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+PY

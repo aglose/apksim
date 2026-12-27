@@ -30,6 +30,7 @@ CHECKS = [
     ("Linux TUN VpnService check", ["scripts/check-linux-vpn.sh"]),
     ("h2 check", ["scripts/check-h2-tunnel.sh"]),
     ("Heap trim check", ["scripts/check-heap-trim.sh"]),
+    ("Incremental native build check", [sys.executable, "scripts/build-native-check.py"]),
     ("device inspector check", ["scripts/check-device-proxy.sh", f"{DEBUG_APK}=yes"]),
     ("device inspector check, overlapping runs", ["scripts/check-proxy-watchdogs.sh"]),
     ("adb sync SEND", ["scripts/check-adb-push.sh"]),
