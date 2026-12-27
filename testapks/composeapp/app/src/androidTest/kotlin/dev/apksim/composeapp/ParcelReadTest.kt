@@ -42,6 +42,7 @@ class ParcelReadTest {
     assertEquals(0.0, parcel.readDouble(), 0.0)
     assertNull(parcel.readString())
     assertNull(parcel.readStrongBinder())
+    assertEquals(0, parcel.createByteArray()!!.size)
     assertEquals(4, parcel.dataPosition())
     parcel.setDataPosition(0)
     assertEquals(73, parcel.readInt())
