@@ -215,6 +215,15 @@ final class WearTiles {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
   }
 
+  /** What an app holds of {@link #widgetUpdates()}, for one that stays connected while another renderer's widget is shown. */
+  private static final Binder WIDGET_UPDATES = new Binder() {
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+      IBinder now = widgetUpdates();
+      return now != null && now.transact(code, data, reply, flags);
+    }
+  };
+
   /** Of the widget shown last; before one, the tile host's own. Null, as nobody answers, when that is not loaded. */
   private static IBinder widgetUpdates() {
     return widgetUpdates != null ? widgetUpdates : hostUpdates();
@@ -243,7 +252,7 @@ final class WearTiles {
     ComponentName service = new ComponentName("com.google.android.wearable.app", "dev.apksim.TileUpdates");
     ExternalBinders.register(service,
         i -> UPDATE_ACTION.equals(i.getAction()) || WIDGET_UPDATE_ACTION.equals(i.getAction()) || service.equals(i.getComponent()),
-        i -> WIDGET_UPDATE_ACTION.equals(i.getAction()) ? widgetUpdates() : updates);
+        i -> !WIDGET_UPDATE_ACTION.equals(i.getAction()) ? updates : widgetUpdates() == null ? null : WIDGET_UPDATES);
     TilesManager.added(() -> {
       List<TileInstance> out = new ArrayList<>();
       ADDED.forEach((tile, id) -> out.add(new TileInstance(id, new TileProvider(tile, CONTAINERS.getOrDefault(tile, 0)))));
@@ -296,20 +305,15 @@ final class WearTiles {
   private static Tile makeTile(Context activity, ComponentName tile, int id, int container) throws Exception {
     boolean widget = isWidget(activity, tile);
     Tile made = TileRenderers.open(activity, tile, id, widget, container);
-    if (made != null) {
-      if (widget) CONTAINERS.put(tile, made.container());
-    } else {
-      if (!Files.isRegularFile(hostApk())) throw new NoHost();
-      try {
-        made = new HostTile(activity, tile, id, widget, container);
-        if (widget) CONTAINERS.put(tile, made.container());
-      } catch (VirtualMachineError e) {
-        throw e;
-      } catch (Throwable e) {
-        throw new HostBroken(e);
-      }
+    if (made != null) return made;
+    if (!Files.isRegularFile(hostApk())) throw new NoHost();
+    try {
+      return new HostTile(activity, tile, id, widget, container);
+    } catch (VirtualMachineError e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new HostBroken(e);
     }
-    return made;
   }
 
   /** The plugins' renderers left a tile to the tile host, which is not there. */
@@ -479,6 +483,8 @@ final class WearTiles {
     private final Consumer<View> screen;
     private final Runnable taken;
     private Tile shown;
+    /** For a widget: its renderer's side of the updates that the app sends. */
+    private IBinder answers;
     /** It was told that it is in front, and not yet that it is not. */
     private boolean entered;
     /** Why the renderer could not be used, or null. What goes wrong with a tile is the renderer's own to say. */
@@ -504,7 +510,8 @@ final class WearTiles {
       Integer id = ADDED.get(tile);
       if (id == null) id = ADDING.computeIfAbsent(tile, t -> nextId++);
       try {
-        shown = makeTile(context, tile, id, asked.container);
+        shown = makeTile(context, tile, id, asked.container);  // from here on, what throws has it closed
+        if (WearTiles.isWidget(context, tile)) CONTAINERS.put(tile, shown.container());
         screen.accept(shown.view());
       } catch (NoHost e) {
         failed(e.getMessage());
@@ -515,7 +522,7 @@ final class WearTiles {
         broken(e);
         return;
       }
-      if (WearTiles.isWidget(context, tile) && call(Tile::widgetUpdates) instanceof IBinder b) widgetUpdates = b;
+      if (WearTiles.isWidget(context, tile) && call(Tile::widgetUpdates) instanceof IBinder b) widgetUpdates = answers = b;
       run(t -> t.bind(() -> added(tile)));
       if (shown == null) return;
       if (inFront) enter();
@@ -524,6 +531,9 @@ final class WearTiles {
     void enter() {
       current = this;  // also when its activity comes back after a tile was shown elsewhere
       entered = shown != null;
+      // Another widget, or this one in another size, may have been shown since, when the user comes back to this one.
+      if (answers != null) widgetUpdates = answers;
+      if (WearTiles.isWidget(context, tile) && call(Tile::container) instanceof Integer c) CONTAINERS.put(tile, c);
       run(Tile::enter);
     }
 
@@ -557,12 +567,16 @@ final class WearTiles {
           .replaceAll("\\R", " "));
       why.printStackTrace();
       if (old == null) return;
-      try {
-        old.close();  // unbinds the service, if it can
-      } catch (VirtualMachineError e) {
-        throw e;
-      } catch (Throwable e) {
-        // It is the one that does not work.
+      boolean left = !entered;
+      entered = false;
+      for (Tell last : left ? List.<Tell>of(Tile::close) : List.<Tell>of(Tile::leave, Tile::close)) {  // unbinds the service, if it can
+        try {
+          last.to(old);
+        } catch (VirtualMachineError e) {
+          throw e;
+        } catch (Throwable e) {
+          // It is the one that does not work.
+        }
       }
     }
 

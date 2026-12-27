@@ -25,7 +25,7 @@ public final class Renderers implements ApksimPlugin {
 
   @Override public void onInstall(PluginContext context) {
     context.addTileRenderer(request -> switch (request.service().getShortClassName()) {
-      case ".ClockTile", ".CounterWidgetService", ".DeepTile" -> new Text(request);
+      case ".ClockTile", ".CounterWidgetService", ".DeepTile", ".LateWidgetService" -> new Text(request);
       case ".BrokenTile" -> throw new AssertionError("no such luck");
       default -> null;
     });
@@ -41,6 +41,7 @@ public final class Renderers implements ApksimPlugin {
     private final TextView view;
     private final StringBuilder calls = new StringBuilder();
     private BooleanSupplier added;
+    private boolean bound;
 
     Text(TileRenderer.Request request) {
       this.request = request;
@@ -57,10 +58,14 @@ public final class Renderers implements ApksimPlugin {
     }
 
     @Override public View view() { return view; }
-    @Override public int container() { return request.container() < 0 ? 1 : request.container(); }
+    @Override public int container() {
+      if (request.service().getShortClassName().equals(".LateWidgetService")) throw new IllegalStateException("no container");
+      return request.container() < 0 ? 1 : request.container();
+    }
 
     @Override public void bind(BooleanSupplier added) {
       this.added = added;
+      bound = true;
       request.context().bindService(new Intent(request.widget() ? WIDGET : TILE).setComponent(request.service()), this, Context.BIND_AUTO_CREATE);
     }
 
@@ -103,7 +108,7 @@ public final class Renderers implements ApksimPlugin {
 
     @Override public void close() {
       call("c");
-      request.context().unbindService(this);
+      if (bound) request.context().unbindService(this);
     }
 
     @Override public String status() { return "shown " + calls; }

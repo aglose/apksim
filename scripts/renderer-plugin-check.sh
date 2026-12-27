@@ -96,6 +96,11 @@ expect 'one that throws later' '-> ok' 'tile show DeepTile'
 shown 'Drawn by a plugin'
 expect 'its answer' 'IllegalStateException: not again' 'tile refresh' tile
 shown 'Tile error: its renderer failed'
+grep -Eq 'renderer: id=[0-9]+ container=-1 earlc$' <(grep -v 'id=1 ' "$out/runtime.log") || { echo 'renderer-plugin-check: the one that threw was not left and closed' >&2; exit 1; }
+expect 'one that throws before it is on the screen' '-> ok' 'tile show LateWidgetService small'
+shown 'Tile error: its renderer failed'
+expect 'why' 'IllegalStateException: no container' tile
+grep -Eq 'renderer: id=[0-9]+ container=2 c$' "$out/runtime.log" || { echo 'renderer-plugin-check: the one that threw early was not closed' >&2; exit 1; }
 expect 'a tile it leaves, with no tile host' '-> ok' 'tile show CounterTile'
 shown 'Tile error: no tile host at'
 grep -Fq 'second renderer: .CounterTile' "$out/runtime.log" || { echo 'renderer-plugin-check: the second renderer was not asked' >&2; exit 1; }
