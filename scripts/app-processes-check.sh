@@ -27,6 +27,7 @@ grep -qE "Processes: DONE ([0-9]+)/\1$" "$LOG" || { FAILED=1; echo "--- log"; ta
 PORT="$(sed -nE 's/^\[apksim\] control port ([0-9]+).*/\1/p' "$LOG" | head -1)"
 reaches() {  # NAME, COMMAND, what the fixture's line must have, which line (CAMERA in :remote)
   python3 "$HERE/drive.py" "$PORT" "$2" > /dev/null
+  local LAST=""
   for _ in $(seq 1 80); do
     LAST="$(grep "${4:-CAMERA in :remote}" "$LOG" | tail -1)"
     [[ "$LAST" == *"$3"* ]] && break
@@ -94,6 +95,25 @@ if [[ "$(grep -c "DEVICE at start" "$LOG")" -gt "$STARTS" && "$LAST" == *" netwo
 else FAILED=1; echo "FAIL no process starts after airplane mode was turned off: $LAST"; grep "unknown network profile" "$LOG" | tail -1; fi
 if [[ "$(grep -c "remote\] .*control .*network 3g$" "$LOG")" -ge 2 ]]; then echo "PASS the conditions from before airplane mode reach the other process"
 else FAILED=1; echo "FAIL conditions after airplane mode: $(grep "remote\] .*control .*network" "$LOG" | tail -5)"; fi
+IMPORTANCE="IMPORTANCE in :remote"
+reaches "going home" "home" "dev.apksim.processes=400, dev.apksim.processes:remote=300" "$IMPORTANCE"
+LINE="$(wc -l < "$LOG")"
+REMOTE_PID="$(sed -nE 's/^\[apksim\] process dev\.apksim\.processes:remote started, pid ([0-9]+),.*/\1/p' "$LOG" | tail -1)"
+kill -9 "$REMOTE_PID" 2>/dev/null || true
+REATTACHED=""
+for _ in $(seq 1 240); do
+  REATTACHED="$(tail -n +"$((LINE + 1))" "$LOG" | sed -n '/REATTACHED :remote/,$p' | grep "$IMPORTANCE" | tail -1)"
+  [[ "$REATTACHED" == *"dev.apksim.processes=400, dev.apksim.processes:remote=300"* ]] && break
+  sleep 0.25
+done
+if [[ "$REATTACHED" == *"dev.apksim.processes=400, dev.apksim.processes:remote=300"* ]]; then
+  echo "PASS a child attaching behind home sees cached importance"
+else
+  FAILED=1; echo "FAIL child attaching behind home: $REATTACHED"
+fi
+reaches "resuming from home" "resume" "dev.apksim.processes=100, dev.apksim.processes:remote=300" "$IMPORTANCE"
+reaches "locking the screen" "lock" "dev.apksim.processes=325, dev.apksim.processes:remote=300" "$IMPORTANCE"
+reaches "unlocking the screen" "unlock" "dev.apksim.processes=100, dev.apksim.processes:remote=300" "$IMPORTANCE"
 if grep -q "SHELL in dev.apksim.processes:remote sent" "$LOG"; then echo "PASS --broadcast reaches the other process"
 else FAILED=1; echo "FAIL --broadcast did not reach the other process"; fi
 OTHERS="$(sed -nE 's/^\[apksim\] process .* started, pid ([0-9]+),.*/\1/p' "$LOG")"

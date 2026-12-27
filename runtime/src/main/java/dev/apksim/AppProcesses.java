@@ -408,13 +408,28 @@ final class AppProcesses {
   /** ActivityManager.getRunningAppProcesses() in each process: the ones that run now. */
   private static void tellRunning() {
     synchronized (TELLING) {  // two at once would let the older list arrive last
-      tellRunningNow();
+      int state = Host.processState();
+      publishedState = state;
+      tellRunningNow(state);
+    }
+  }
+
+  /** The default process's activity-manager state may have changed (home, lock, resume, activity stack). */
+  static void processStateChanged() {
+    if (!on || other()) return;
+    synchronized (TELLING) {
+      int state = Host.processState();
+      if (state == publishedState) return;
+      publishedState = state;
+      if (running(null).isEmpty()) return;
+      tellRunningNow(state);
     }
   }
 
   private static final Object TELLING = new Object();
+  private static int publishedState = -1;
 
-  private static void tellRunningNow() {
+  private static void tellRunningNow(int defaultProcessState) {
     List<String> names = new ArrayList<>(List.of(self()));
     List<Integer> pids = new ArrayList<>(List.of(android.os.Process.myPid()));
     synchronized (OTHERS) {
@@ -425,12 +440,13 @@ final class AppProcesses {
       }
     }
     int[] ids = pids.stream().mapToInt(Integer::intValue).toArray();
-    setRunning(names, ids);
+    setRunning(names, ids, defaultProcessState);
     for (var e : running(null).entrySet()) {
       later(e.getKey(), () -> {
         Parcel data = request();
         data.writeStringList(names);
         data.writeIntArray(ids);
+        data.writeInt(defaultProcessState);
         call(e.getValue(), RUNNING, data).recycle();
       });
     }
@@ -438,7 +454,7 @@ final class AppProcesses {
 
   private static volatile Map<Integer, String> pids = Map.of();
 
-  private static void setRunning(List<String> names, int[] ids) {
+  private static void setRunning(List<String> names, int[] ids, int defaultProcessState) {
     Application app = app();
     Map<Integer, String> now = new HashMap<>();
     List<ActivityManager.RunningAppProcessInfo> l = new ArrayList<>();
@@ -446,8 +462,8 @@ final class AppProcesses {
       now.put(ids[i], names.get(i));
       var info = new ActivityManager.RunningAppProcessInfo(names.get(i), ids[i], new String[] {app.getPackageName()});
       info.uid = android.os.Process.myUid();
-      info.importance = i == 0 ? ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-          : ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE;
+      info.processState = i == 0 ? defaultProcessState : ActivityManager.PROCESS_STATE_SERVICE;
+      info.importance = ActivityManager.RunningAppProcessInfo.procStateToImportance(info.processState);
       l.add(info);
     }
     pids = now;
@@ -1392,7 +1408,7 @@ final class AppProcesses {
           reply.writeNoException();
         }
         case RUNNING -> {
-          setRunning(data.createStringArrayList(), data.createIntArray());
+          setRunning(data.createStringArrayList(), data.createIntArray(), data.readInt());
           reply.writeNoException();
         }
         case PERMISSIONS -> {

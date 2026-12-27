@@ -638,6 +638,7 @@ public class Host {
             Files.deleteIfExists(task);
           }
           Replay.restoreStack(app, stack, saved, new ArrayList<>());
+          if (!stack.isEmpty()) AppProcesses.processStateChanged();
           restoredTask = restore;
         } else if (!background) start(System.getProperty("apksim.startActivity"), startIntent());
       } else {
@@ -2335,7 +2336,9 @@ public class Host {
         top.pause();
       }
       ActivityController<? extends Activity> c = AppTasks.start(intent, () -> Robolectric.buildActivity(cls, started));
+      boolean wasEmpty = stack.isEmpty();
       stack.push(c);
+      if (wasEmpty) AppProcesses.processStateChanged();
       Restarts.beforeCreate(className, started);
       c.setup();
       // One that finished in onCreate (a redirect trampoline that started the real target and finished) never comes
@@ -3050,7 +3053,9 @@ public class Host {
 
   private void finishActivities(ArrayDeque<ActivityController<? extends Activity>> stack) {
     ActivityResults results = controls.results();
+    boolean popped = false;
     while (!stack.isEmpty() && stack.peek().get().isFinishing()) {
+      popped = true;
       if (desktop != null) desktop.changed = true;
       ActivityController<? extends Activity> done = stack.pop();
       lastFinished = done.get();
@@ -3084,6 +3089,7 @@ public class Host {
         if (below != null) arrange(new ArrayList<>(stack), controls.away());
       }
     }
+    if (popped && stack.isEmpty()) AppProcesses.processStateChanged();
     // An activity below the top that finished (startActivity(next) then finish(), the usual hand-off) is destroyed
     // too, as the system server would. It stayed stopped instead, its window up and its ViewModels alive.
     boolean removed = false;

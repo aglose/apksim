@@ -10,15 +10,32 @@ import android.os.Bundle;
 import android.os.Process;
 
 public class App extends Application {
+  static final String PROCESS_AT_CLINIT = getProcessName();
+  static final String MY_PROCESS_AT_CLINIT = android.os.Build.VERSION.SDK_INT >= 33 ? Process.myProcessName() : getProcessName();
+  static final String AT_CURRENT_AT_CLINIT = activityThreadCurrentProcessName();
+  static final String AT_GET_AT_CLINIT = activityThreadGetProcessName();
+  static volatile String processAtInit;
+  static volatile String myProcessAtInit;
+  static volatile String atCurrentAtInit;
+  static volatile String atGetAtInit;
+  static volatile String runningProcessAtAttach;
   static String notificationsAtStart, deviceAtStart;
   /** What each process has of its own: set by the default process's checks. */
   static volatile String mark = "unset";
   static volatile int created;
   static volatile String remoteAtStart = "not asked";
 
+  public App() {
+    processAtInit = getProcessName();
+    myProcessAtInit = android.os.Build.VERSION.SDK_INT >= 33 ? Process.myProcessName() : getProcessName();
+    atCurrentAtInit = activityThreadCurrentProcessName();
+    atGetAtInit = activityThreadGetProcessName();
+  }
+
   @Override
   protected void attachBaseContext(Context base) {
     super.attachBaseContext(base);
+    runningProcessAtAttach = selfRunningProcessName(base);
     if (getProcessName().equals(getPackageName())) {
       sendBroadcast(new android.content.Intent(this, RemoteReceiver.class).putExtra("text", "early"));
     }
@@ -93,6 +110,17 @@ public class App extends Application {
     switch (what) {
       case "process": return getProcessName();
       case "myProcessName": return android.os.Build.VERSION.SDK_INT >= 33 ? Process.myProcessName() : getProcessName();
+      case "processAtClinit": return PROCESS_AT_CLINIT;
+      case "myProcessAtClinit": return MY_PROCESS_AT_CLINIT;
+      case "atCurrentAtClinit": return AT_CURRENT_AT_CLINIT;
+      case "atGetAtClinit": return AT_GET_AT_CLINIT;
+      case "processAtInit": return processAtInit;
+      case "myProcessAtInit": return myProcessAtInit;
+      case "atCurrentAtInit": return atCurrentAtInit;
+      case "atGetAtInit": return atGetAtInit;
+      case "runningProcessAtAttach": return runningProcessAtAttach;
+      case "runningImportances": return runningImportances(c);
+      case "myMemoryState": return myMemoryState();
       case "pid": return String.valueOf(Process.myPid());
       case "uid": return String.valueOf(Process.myUid());
       case "mark": return mark;
@@ -100,6 +128,47 @@ public class App extends Application {
       case "created": return String.valueOf(created);
       default: return "?";
     }
+  }
+
+  private static String activityThreadCurrentProcessName() {
+    try {
+      return (String) Class.forName("android.app.ActivityThread").getMethod("currentProcessName").invoke(null);
+    } catch (Throwable t) {
+      return t.toString();
+    }
+  }
+
+  private static String activityThreadGetProcessName() {
+    try {
+      Class<?> cls = Class.forName("android.app.ActivityThread");
+      Object thread = cls.getMethod("currentActivityThread").invoke(null);
+      return thread == null ? null : (String) cls.getMethod("getProcessName").invoke(thread);
+    } catch (Throwable t) {
+      return t.toString();
+    }
+  }
+
+  private static String selfRunningProcessName(Context c) {
+    var list = c.getSystemService(android.app.ActivityManager.class).getRunningAppProcesses();
+    if (list == null) return null;
+    for (var p : list) {
+      if (p.pid == Process.myPid()) return p.processName;
+    }
+    return null;
+  }
+
+  static String runningImportances(Context c) {
+    var list = c.getSystemService(android.app.ActivityManager.class).getRunningAppProcesses();
+    if (list == null) return "null";
+    java.util.TreeMap<String, Integer> byName = new java.util.TreeMap<>();
+    for (var p : list) byName.put(p.processName, p.importance);
+    return byName.toString();
+  }
+
+  static String myMemoryState() {
+    var info = new android.app.ActivityManager.RunningAppProcessInfo();
+    android.app.ActivityManager.getMyMemoryState(info);
+    return info.processName + " " + info.importance;
   }
 
   /** Makes an AES key in the Android Keystore, or says whether it has one. */

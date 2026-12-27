@@ -15,7 +15,11 @@ there is one. Its output is printed with the process's name in front (`[:remote]
 **What differs in it.** `Storage.dataDir` answers the default process's slot without taking its lock, and `SlotDevice` reads
 the slot's settings but never writes them, the cookies or Health Connect's records. `SimKeyStore` reads the keys again
 when another process has saved some, and changes them under a file lock. The uid and the process name are set in `ShadowSimProcess.starting`, before any
-code of the app's. `AppInfo` lists only the manifest receivers of this process, and `InstallState.installProviders` makes only
+code of the app's, and `ShadowSimActivityThread` supplies that name before `mBoundApplication` exists and corrects
+`mBoundApplication.processName` before `AppComponentFactory` and `Application`'s constructor run (`ShadowSimActivityManager`
+does the same for the initial `getRunningAppProcesses` entry), so `Application.getProcessName()`,
+`ActivityThread.currentProcessName()`, `ActivityThread.getProcessName()`, `Process.myProcessName()` and
+`getRunningAppProcesses()` all report the process's name before `attachBaseContext`. `AppInfo` lists only the manifest receivers of this process, and `InstallState.installProviders` makes only
 its providers, after the others' are registered as remote: one's onCreate may ask for another process's. Once they are up, before `Application.onCreate`, it calls the default process (`ready`), as a device
 publishes providers then: a service asked for waits for the main thread, and so for onCreate. When the default process ends,
 so does it.
@@ -52,12 +56,17 @@ Processes then call each other directly.
 - A PendingIntent in a Parcel takes its intents, kind, code and flags along, and the process that reads it makes it again
   (`ShadowSimPendingIntent`). Robolectric writes only its number in a list of the writing process's.
 - What a process asked of the others before it ends itself goes out first (`sendPending`).
-- `Process.killProcess` of another of the app's processes, `getRunningAppProcesses`, and permissions granted or revoked
-  while it runs (`Permissions`).
+- `Process.killProcess` of another of the app's processes, `getRunningAppProcesses` (preserving each peer's reported
+  importance and process state: the default process's current `Host.processState()` — republished when the default
+  process hides, locks, resumes or empties/populates its activity stack — and `PROCESS_STATE_SERVICE` /
+  `IMPORTANCE_SERVICE` for declared child processes, matching `getMyMemoryState` in each), and permissions granted or
+  revoked while it runs (`Permissions`).
 
 **Checked.** `scripts/app-processes-check.sh` (ci-smoke's device leg) with `testapks/process-fixture`: what a device
-guarantees across processes, with a third process of a full name, a kill, the device changed while they run and before one
-starts, and no process left behind. Not covered there: the limit of four ends within
+guarantees across processes, with a third process of a full name, early process-name checks in `Application`'s static
+initializer, constructor and `attachBaseContext`, sibling importances in `getRunningAppProcesses` / `getMyMemoryState`
+(including `home`, child reattach while behind home, `resume`, `lock` and `unlock` transitions),
+a kill, the device changed while they run and before one starts, and no process left behind. Not covered there: the limit of four ends within
 a minute, cookies, Health Connect and `--network replay`. In the same leg, `scripts/vpn-live-check.sh` checks
 that `SHARED` carries `apksim.vpn=false` to the `vpn-fixture` app's `:vpn` service. Without it the child starts a real
 tunnel even when the launch disabled VPN support.

@@ -91,6 +91,13 @@ public class MainActivity extends Activity {
       String pkg = getPackageName(), pid = String.valueOf(Process.myPid()), uid = String.valueOf(Process.myUid());
       App.mark = "set in the default process";
       same("the default process has the package's name", pkg, App::getProcessName);
+      same("Application.getProcessName in static initializer", pkg, () -> App.PROCESS_AT_CLINIT);
+      same("ActivityThread.currentProcessName in static initializer", pkg, () -> App.AT_CURRENT_AT_CLINIT);
+      same("ActivityThread.getProcessName in static initializer", pkg, () -> App.AT_GET_AT_CLINIT);
+      same("Application.getProcessName in constructor", pkg, () -> App.processAtInit);
+      same("ActivityThread.currentProcessName in constructor", pkg, () -> App.atCurrentAtInit);
+      same("ActivityThread.getProcessName in constructor", pkg, () -> App.atGetAtInit);
+      same("getRunningAppProcesses in attachBaseContext", pkg, () -> App.runningProcessAtAttach);
       same(":remote's provider answered Application.onCreate", pkg + ":remote", () -> App.remoteAtStart);
       same("and a provider's onCreate here", pkg + ":remote", () -> LocalProvider.remoteAtCreate);
       same("a provider in :remote is not this process's", false, () -> pid.equals(App.ask(this, "remote", "pid")));
@@ -116,6 +123,15 @@ public class MainActivity extends Activity {
       same("the service and the provider share a process", remotePid, () -> App.ask(this, "remote", "pid"));
       same("the service's process name", pkg + ":remote", () -> remote.ask("process"));
       same("Process.myProcessName", pkg + ":remote", () -> remote.ask("myProcessName"));
+      same(":remote Application.getProcessName in static initializer", pkg + ":remote", () -> remote.ask("processAtClinit"));
+      same(":remote Process.myProcessName in static initializer", pkg + ":remote", () -> remote.ask("myProcessAtClinit"));
+      same(":remote ActivityThread.currentProcessName in static initializer", pkg + ":remote", () -> remote.ask("atCurrentAtClinit"));
+      same(":remote ActivityThread.getProcessName in static initializer", pkg + ":remote", () -> remote.ask("atGetAtClinit"));
+      same(":remote Application.getProcessName in constructor", pkg + ":remote", () -> remote.ask("processAtInit"));
+      same(":remote Process.myProcessName in constructor", pkg + ":remote", () -> remote.ask("myProcessAtInit"));
+      same(":remote ActivityThread.currentProcessName in constructor", pkg + ":remote", () -> remote.ask("atCurrentAtInit"));
+      same(":remote ActivityThread.getProcessName in constructor", pkg + ":remote", () -> remote.ask("atGetAtInit"));
+      same(":remote getRunningAppProcesses in attachBaseContext", pkg + ":remote", () -> remote.ask("runningProcessAtAttach"));
       same("the processes have the same splits", App.fact(this, "splits"), () -> remote.ask("splits"));
       same("the processes share a uid", uid, () -> remote.ask("uid"));
       same("Application.onCreate ran once there", "1", () -> remote.ask("created"));
@@ -233,12 +249,24 @@ public class MainActivity extends Activity {
       Thread.sleep(300);
       same("starts no process", false, () -> names().contains("dev.apksim.third"));
       Link third = new Link();
+      AtomicReference<IRemote> thirdRef = new AtomicReference<>();
       same("a process with a name of its own", "dev.apksim.third", () -> {
         bindService(new Intent(this, ThirdService.class), third, BIND_AUTO_CREATE);
-        return IRemote.Stub.asInterface((IBinder) third.next()).ask("process");
+        IRemote t = IRemote.Stub.asInterface((IBinder) third.next());
+        thirdRef.set(t);
+        return t.ask("process");
       });
+      same("third Application.getProcessName in static initializer", "dev.apksim.third", () -> thirdRef.get().ask("processAtClinit"));
+      same("third Application.getProcessName in constructor", "dev.apksim.third", () -> thirdRef.get().ask("processAtInit"));
       same("and connects the binding that waited", true, () -> waits.next() instanceof IBinder);
       becomes("the running processes", "[" + pkg + ", " + pkg + ":remote, dev.apksim.third]", () -> names().toString());
+      String expectedImportances = "{" + pkg + "=" + ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+          + ", " + pkg + ":remote=" + ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE
+          + ", dev.apksim.third=" + ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE + "}";
+      becomes("running process importances here", expectedImportances, () -> App.runningImportances(this));
+      becomes("running process importances in :remote", expectedImportances, () -> remote.ask("runningImportances"));
+      same("getMyMemoryState in :remote", pkg + ":remote " + ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE,
+          () -> remote.ask("myMemoryState"));
       bindService(new Intent(this, ThirdService.class), third, BIND_AUTO_CREATE);
       Thread.sleep(500);
       same("a second bind of a connection calls nothing back", "[]", third.events::toString);
@@ -308,24 +336,39 @@ public class MainActivity extends Activity {
     Link link = new Link();
     bindService(new Intent(this, RemoteService.class), link, BIND_AUTO_CREATE);
     try {
+      boolean first = true;
       while (true) {
-        IRemote remote = IRemote.Stub.asInterface((IBinder) link.next());
+        IRemote remote = nextRemote(link);
         try {
+          if (!first) Log.i(TAG, "REATTACHED :remote " + remote.ask("pid"));
+          first = false;
           remote.ask("schedule");
           Log.i(TAG, "DEVICE at start " + remote.ask("device at start"));
-          for (String camera = "", device = ""; ; Thread.sleep(50)) {
-            String now = "CAMERA in :remote " + remote.ask("camera"), there = "DEVICE in :remote " + remote.ask("device");
+          for (String camera = "", device = "", importance = ""; ; Thread.sleep(50)) {
+            String now = "CAMERA in :remote " + remote.ask("camera");
+            String there = "DEVICE in :remote " + remote.ask("device");
+            String imp = "IMPORTANCE in :remote " + remote.ask("runningImportances");
             if (!now.equals(camera)) Log.i(TAG, now);
             if (!there.equals(device)) Log.i(TAG, there);
+            if (!imp.equals(importance)) Log.i(TAG, imp);
             camera = now;
             device = there;
+            importance = imp;
           }
         } catch (android.os.DeadObjectException e) {
-          link.next();  // disconnected; it is connected again
+          // nextRemote() waits for the reconnected IBinder after disconnected
         }
       }
     } catch (android.os.RemoteException | InterruptedException e) {
       Log.i(TAG, "FAIL watching :remote", e);
+    }
+  }
+
+  private static IRemote nextRemote(Link link) throws InterruptedException {
+    for (; ; ) {
+      Object event = link.next();
+      if (event instanceof IBinder b) return IRemote.Stub.asInterface(b);
+      if (event == null) throw new IllegalStateException("timed out waiting for :remote");
     }
   }
 
