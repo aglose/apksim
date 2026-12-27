@@ -954,7 +954,7 @@ final class MethodTranslator implements Opcodes {
     int words = (regs + 64) >>> 6; // a wide use of the last register names one past it
     liveWords = words;
     liveIn = new long[blockCount * words];
-    if (blockCount <= 1 && tries.isEmpty()) return; // single block with no handlers: no block entry merges or live-out
+    if (blockCount == 0 || (blockCount == 1 && normalSucc[0].length == 0 && tries.isEmpty())) return; // single block with no outgoing edges or handlers: no block entry merges or live-out
     // Per block: reads before any write in it (gen), writes (kill), writes before its first instruction that can throw
     // to a handler (killPre), and those handlers. A handler's live registers join at a throwing instruction, after its
     // own write: so at block entry they are live less what earlier instructions write. Composed, in = gen + (out -
@@ -2322,6 +2322,13 @@ final class MethodTranslator implements Opcodes {
       }
       return c0 <= 1 && c1 <= 1;
     }
+    if (o == 0x26) {
+      if (a[i] != r && (!wide || a[i] != r + 1)) return true;
+      int p = b[i];
+      int width = unit(p + 1);
+      int size = unit(p + 2) | unit(p + 3) << 16;
+      return width > 0 && size <= fillArrayChunkElems(width);
+    }
     int ra = a[i], rb = b[i], rc = c[i];
     if (o == 0x2d || o == 0x2e || (o >= 0x44 && o <= 0x4a)) {
       return !((rb == r || (wide && rb == r + 1)) && (rc == r || (wide && rc == r + 1)));
@@ -2845,13 +2852,18 @@ final class MethodTranslator implements Opcodes {
     mv.visitInsn(POP);
   }
 
+  private static int fillArrayChunkElems(int width) {
+    return Math.max(1, 16000 / width);
+  }
+
   private void emitFillArrayData(int i, int[] s) {
     int p = b[i];
     int width = unit(p + 1);
     int size = unit(p + 2) | unit(p + 3) << 16;
     int bytes = size * width;
     int dataAt = insnsStart + (p + 4) * 2;
-    final int chunkElems = Math.max(1, 16000 / width);
+    final int chunkElems = fillArrayChunkElems(width);
+    if (storeElide != null && size > chunkElems) storeElide.flush();
     for (int at = 0; at < size; at += chunkElems) {
       int n = Math.min(chunkElems, size - at);
       char[] cs = new char[n * width];

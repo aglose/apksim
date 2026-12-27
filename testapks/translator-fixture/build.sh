@@ -353,3 +353,69 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$A
 java "$HERE/inner-public/StripPublic.java" "$OUT/innerpub/dex/classes.dex" \
   'Lfixture/other/Outer$InnerAnnot;' 'Lfixture/other/Outer$PublicNested;' 'Lfixture/other/Outer$ProtectedNested;'
 cp "$OUT/innerpub/dex/classes.dex" "$HERE/inner-public.dex"
+
+# Single-block self-loop: spin(int) has one DEX basic block ending in goto 0, so liveness must not skip block 0.
+mkdir -p "$OUT/selfloop/classes" "$OUT/selfloop/dex"
+javac --release 11 -nowarn -g:none -d "$OUT/selfloop/classes" "$HERE/self-loop/Checks.java"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/selfloop/dex" "$OUT/selfloop/classes"/fixture/*.class
+cp "$OUT/selfloop/dex/classes.dex" "$HERE/self-loop.dex"
+
+# Large fill-array-data (4000 vs 4001 ints, crossing the 4000-element chunk boundary) where the array register is
+# overwritten from a static field and dead after fill-array-data. Direct store elision must not drop the store when
+# multiple chunks load the register, or chunk 2 writes into the caller's original p0 array.
+mkdir -p "$OUT/fillarray/classes" "$OUT/fillarray/dex"
+{
+  echo 'package fixture;'
+  echo 'import java.util.Arrays;'
+  echo 'public final class Checks {'
+  echo '  static int[] target4000;'
+  echo '  static int[] target4001;'
+  for n in 4000 4001; do
+    echo "  static void fill$n(int[] p0) {"
+    printf '    target%d = new int[] {' "$n"
+    for ((i=1; i<=n; i++)); do
+      if ((i > 1)); then printf ','; fi
+      if ((i % 20 == 1)); then printf '\n      '; fi
+      printf '%d' "$i"
+    done
+    echo ' };'
+    echo '  }'
+  done
+  cat <<'JAVA'
+  private static String verify(String name, int[] input, int[] target, int n) {
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < n; i++) {
+      if (input[i] != -1) {
+        out.append(name).append(": input[").append(i).append("] corrupted to ").append(input[i]).append('\n');
+        break;
+      }
+    }
+    for (int i = 0; i < n; i++) {
+      if (target[i] != i + 1) {
+        out.append(name).append(": target[").append(i).append("] expected ").append(i + 1)
+            .append(", got ").append(target[i]).append('\n');
+        break;
+      }
+    }
+    return out.toString();
+  }
+  public static String run() {
+    int[] in4000 = new int[4000];
+    int[] in4001 = new int[4001];
+    Arrays.fill(in4000, -1);
+    Arrays.fill(in4001, -1);
+    target4000 = new int[4000];
+    target4001 = new int[4001];
+    fill4000(in4000);
+    fill4001(in4001);
+    return verify("fill4000", in4000, target4000, 4000) + verify("fill4001", in4001, target4001, 4001);
+  }
+}
+JAVA
+} > "$OUT/fillarray/Checks.java"
+javac --release 11 -nowarn -g:none -d "$OUT/fillarray/classes" "$OUT/fillarray/Checks.java"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/fillarray/dex" "$OUT/fillarray/classes"/fixture/*.class
+java "$HERE/fill-array-data/PatchFill.java" "$OUT/fillarray/dex/classes.dex"
+cp "$OUT/fillarray/dex/classes.dex" "$HERE/fill-array-data.dex"
