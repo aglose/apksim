@@ -32,9 +32,10 @@ verify both hashes before running.
 task=scripts/journeys/opencalculator/multiply.json
 : "${APK:?Set APK to the pinned APK}" "${APKSIM_ROOT:?Set APKSIM_ROOT to the unpacked release}"
 shasum -a 256 "$APK" "$task"
-out=$(mktemp -d)
-cp -n scripts/journey.py "$APKSIM_ROOT/scripts/"
-cmp scripts/journey.py "$APKSIM_ROOT/scripts/journey.py" || exit 1
+out=$(mktemp -d) || exit 1
+git show 65d7a178125c35f86f8cb6164b6058c4c1cd8b43:scripts/journey.py > "$out/journey.py" || exit 1
+cp -n "$out/journey.py" "$APKSIM_ROOT/scripts/"
+cmp "$out/journey.py" "$APKSIM_ROOT/scripts/journey.py" || exit 1
 export APKSIM_NO_TRAIN=1 APKSIM_NO_PIN=1 APKSIM_NO_DEFAULTS=1 APKSIM_STANDBY=0 APKSIM_APK_AOT=0
 for n in 1 2; do
   APKSIM_HOME="$out/state-$n" python3 "$APKSIM_ROOT/scripts/journey.py" "$task" \
