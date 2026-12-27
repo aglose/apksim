@@ -93,6 +93,10 @@ owner asks.
 - Work on a branch, push it, `gh pr create`, wait for the required checks, then make it one commit on `main`:
   `gh pr merge N --squash --author-email 7216340+aglose@users.noreply.github.com` (`--rebase` when a PR's commits are
   worth keeping apart).
+- Once review is complete and all four required checks have passed or CI has skipped them, merge without waiting
+  for unrelated advisory jobs. Check each name on the current commit because some jobs appear late. Respect explicit
+  holds and investigate relevant failures. If an advisory job is the only test of the change, wait for it or verify it
+  on `main` (docs/internals/scripts-docs-ci.md, "How long a pull request waits").
 - Keep branches current by rebasing on `origin/main` and `git push --force-with-lease` on your own branch, not by merging
   `main` in. A branch cut from another PR's branch is rebased once that PR lands: `git rebase --onto origin/main
   OLD_PARENT_TIP` (the parent's squash is a new commit, so a plain rebase would replay the parent's commits).
