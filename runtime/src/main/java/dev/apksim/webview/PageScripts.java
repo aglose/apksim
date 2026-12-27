@@ -370,6 +370,20 @@ final class PageScripts {
           };
           return said(e) || t !== 'editable' && e.form && said(e.form) || 'sentences';
         }
+        // Chromium's SupportsInputModeAttribute: an address or a number is what its type says, whatever the inputmode.
+        const mode = e => e.localName !== 'input' || /^(text|search|password)$/.test(e.type) ? e.inputMode || '' : '';
+        // What was a password once is one still, also where the page shows it as text before it has had the focus.
+        const types = new MutationObserver(changes => { if (were(changes)) later(); });
+        types.observe(document, {subtree: true, attributes: true, attributeFilter: ['type'], attributeOldValue: true});
+        function were(changes) {
+          const at = active();
+          let its = false;
+          for (const c of changes) {
+            if (c.target.localName === 'input' && (c.oldValue || '').toLowerCase() === 'password') passwords.add(c.target);
+            its ||= c.target === at;
+          }
+          return its;
+        }
         // The text field of the same form an input method's Next goes to (Chromium: NextFocusableElementForImeAndAutofill).
         function beside(e, step) {
           const all = e.form ? [...e.form.elements].filter(n => (kind(n) && n.tabIndex >= 0 && n.getClientRects().length) || n === e) : [];
@@ -378,6 +392,7 @@ final class PageScripts {
         function field() {
           const e = active(), t = kind(e);
           if (!t) return closed(e) ? {k: 'field', unknown: true} : {k: 'field'};
+          were(types.takeRecords());
           if (t === 'password') passwords.add(e);
           let text, start, end;
           if (t === 'editable') {
@@ -395,7 +410,7 @@ final class PageScripts {
             try { start = e.selectionStart; end = e.selectionEnd; } catch (x) {}
           }
           if (start == null) start = end = text.length;  // a number or an e-mail address does not say
-          return {k: 'field', i: id(e), t, m: e.inputMode || '', a: e.enterKeyHint || (e.getAttribute('enterkeyhint') || '').toLowerCase(), c: capitals(e, t),
+          return {k: 'field', i: id(e), t, m: mode(e), a: e.enterKeyHint || (e.getAttribute('enterkeyhint') || '').toLowerCase(), c: capitals(e, t),
             off: (e.getAttribute('autocomplete') || (e.form && e.form.getAttribute('autocomplete')) || '').toLowerCase() === 'off', raw: e.getAttribute('autocorrect') === 'off',
             was: passwords.has(e), next: !!beside(e, 1), text: text.slice(0, LIMIT), s: Math.min(start, LIMIT), e: Math.min(end, LIMIT)};
         }

@@ -902,6 +902,56 @@ class WebViewInputTest {
     }
   }
 
+  /** An inputmode counts for text and a password alone; an address or a number is what its type says. As a phone's WebView 159 answers for each. */
+  @Test fun aFieldIsWhatItsTypeSays() {
+    val modes = listOf("", "none", "text", "search", "email", "url", "numeric", "decimal", "tel")
+    val byMode = mapOf("email" to 0x40d1, "url" to 0x4011, "numeric" to 0x4002, "decimal" to 0x6002, "tel" to 0x4003)
+    val expected = LinkedHashMap<String, Int>()
+    for (m in modes) {
+      for ((type, is_) in mapOf("email" to 0xd1, "url" to 0x11, "tel" to 0x4003, "number" to 0x6002)) expected["<input type=$type inputmode='$m'>"] = is_
+      expected["<input type=password inputmode='$m'>"] = mapOf("email" to 0xd1, "url" to 0x11, "numeric" to 0x12)[m] ?: 0xe1
+      expected["<input inputmode='$m'>"] = byMode[m] ?: if (m.isEmpty()) 0xc0a1 else 0x2c0a1
+      expected["<input type=search inputmode='$m'>"] = byMode[m] ?: if (m.isEmpty()) 0x40a1 else 0x2c0a1
+      expected["<textarea inputmode='$m'></textarea>"] = byMode[m] ?: 0x2c0a1
+    }
+    val fields = expected.keys.toList()
+    page(fields.withIndex().joinToString("") { (i, f) -> "<section id=s$i>$f</section>" }) {
+      onMain { web.requestFocus() }
+      val got = fields.withIndex().associate { (i, f) ->
+        js("document.activeElement.blur()")
+        waitFor("no field") { connection() == null }
+        js("document.querySelector('#s$i input, #s$i textarea').focus()")
+        val info = EditorInfo()
+        waitFor("the field of $f") { connection(info) != null }
+        f to info.inputType
+      }
+      assertEquals(emptyMap<String, String>(), expected.filter { (f, type) -> got[f] != type }.mapValues { (f, type) -> "%x, not %x".format(got[f], type) })
+    }
+  }
+
+  /** A page's "show password" makes a text field of it: an input method is still not to learn it, whether that was before the first focus or since. */
+  @Test fun aPasswordThatIsShownIsOneStill() = page("<input id=p type=password class=box style='top:40px'><input id=q type=password class=box style='top:110px'><input id=n type=password inputmode=numeric>") {
+    val hidden = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+    val shown = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+    fun type() = EditorInfo().let { if (connection(it) == null) null else it.inputType }
+    onMain { web.requestFocus() }
+    js("p.type = 'text'; p.focus()")
+    waitFor("before its first focus") { type() == shown }
+    tap(60f, 140f)
+    waitFor("the other one") { type() == hidden && js("document.activeElement.id") == "q" }
+    waitFor("the keyboard") { keyboard() }
+    onMain { web.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(web.windowToken, 0) }
+    waitFor("no keyboard") { !keyboard() }
+    js("q.type = 'text'")
+    waitFor("as it is shown") { type() == shown }
+    js("q.type = 'password'")
+    waitFor("as it is hidden") { type() == hidden }
+    pace(100)
+    assertFalse("which is no reason for the keyboard", keyboard())
+    js("n.type = 'text'; n.focus()")
+    waitFor("a number") { type() == (InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) }
+  }
+
   @Test fun anInputMethodEditsTheField() = page(form, "compositionstart compositionend input keydown") {
     js("addEventListener('keydown', e => say(e.keyCode))")
     tap(60f, 70f)

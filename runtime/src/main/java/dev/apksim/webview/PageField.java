@@ -72,7 +72,8 @@ final class PageField {
     apart = m.optBoolean("apart") && !elsewhere;
     unknown = elsewhere || m.optBoolean("unknown");
     JSONObject was = field, now = m.has("t") ? m : null;
-    boolean other = was == null || now == null ? was != now : !same(was, now, "i", "t", "m", "a", "c");
+    boolean other = was == null || now == null ? was != now : !same(was, now, "i", "t", "m", "a", "c", "was");
+    boolean another = was == null || now == null ? was != now : !same(was, now, "i");  // not one that has changed: a password that is shown, another inputmode
     field = now;
     if (!view.hasFocus()) return;
     InputMethodManager imm = manager();
@@ -83,7 +84,7 @@ final class PageField {
     }
     if (now == null) return;
     // With any touch or key since the page came, not for a field it focuses by itself (Blink: Element::Focus).
-    if ((other || m.optBoolean("tap")) && m.optBoolean("user") && !now.optString("m").equals("none")) imm.showSoftInput(view, 0);
+    if ((another || m.optBoolean("tap")) && m.optBoolean("user") && !now.optString("m").equals("none")) imm.showSoftInput(view, 0);
     reported = now;
     if (settled) settled();
   }
@@ -166,7 +167,11 @@ final class PageField {
       case "sentences" -> InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
       default -> 0;
     };
-    if (was && !mode.equals("numeric") && type.equals("text")) input = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+    // Chromium's test, whose bit an e-mail address and a URL have too: with an inputmode of those a password is no password to an input method.
+    if (was && (input & InputType.TYPE_NUMBER_VARIATION_PASSWORD) == 0) {
+      if (type.equals("text")) input = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+      else if (type.equals("password")) input = password;
+    }
     out.inputType = input;
   }
 
