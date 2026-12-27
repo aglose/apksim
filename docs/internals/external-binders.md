@@ -61,13 +61,22 @@ in both live launches and `--instrument` runs.
 The [two client traces](external-service-trace-note.md) share package discovery and lazy service binding.
 `ServicePlugins` exposes those through `dev.apksim.plugin.PluginContext`. The two existing pilot flags
 still use their own implementations. Plugins use ordinary `ExternalBinders.register`, with no reconnection
-of unfinished binds across tests. A client keeping its service in a static across tests needs separate work.
+of unfinished binds across tests, unless they say `lasting=true` (below).
 
 `Main` checks the selected JARs' descriptors before app code. `TestActivities` installs them at the same
 point as the pilots, skipping the runner probe. Each JAR gets its own loader with the platform loader as
 parent. Android and API types come from the runtime. `SimRunner.resetState` clears bindings, then closes
-plugins and their loaders in reverse order. `Standby.onHalt` covers the process exit paths that skip JVM
+plugins and their loaders in reverse order, but for the loader of a `lasting=true` plugin. `Standby.onHalt` covers the process exit paths that skip JVM
 shutdown hooks. Trusted plugins must stop their own work and avoid putting state in shared classes.
+
+**`lasting=true` in the descriptor** is for a service whose client the app keeps in a static, as Play services' library does: the app's
+classes stay from one test of a run to the next, and so does the Binder in that client. With a loader per test, the client called into a
+closed one, and a class that nothing had needed before was not found (`NoClassDefFoundError`). Such a plugin has one loader until the process
+ends, and `registerLasting` for its services, so a bind the reset cut off is made again. A service it registers for one test and not for the
+next is refused there (`ExternalBinders.notLasting`).
+- Reset between tests as for any plugin: the instance, its registrations and packages, and `close`. Only its statics stay, and `close` has
+  to reset them. A Binder the app kept belongs to the earlier instance, so state both need goes in a static.
+- It is a choice of the plugin's, and not the rule for all, so that the others start every test with fresh statics whatever `close` does.
 
 `scripts/build.sh` writes the three API interfaces to `work/plugin-api.jar` for plugin authors. See the
 [example](../../examples/service-plugin/) for the format, build and `scripts/service-plugin-check.sh`.

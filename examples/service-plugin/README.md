@@ -36,7 +36,18 @@ and runs both on a headless launch and in a four-test suite. Neither JAR include
    calls the matcher. Binding also calls the handler, which can return null to refuse.
 4. Release listeners, threads and other resources in `close`. It can run after partial
    installation or off the main thread. Each instrumentation test gets a new instance and
-   class loader. Process termination by force cannot guarantee cleanup.
+   class loader, unless it is lasting (below). Process termination by force cannot guarantee cleanup.
+
+### Services that outlast a test
+
+An app may keep the client of a service in a static, as Google's libraries do. In a test run that client, and
+the Binder it got from your plugin, are still there in the next test. Add `lasting=true` to the descriptor for
+such a service. Your classes are then loaded once for the whole run, so the Binder goes on working, and a bind
+the end of a test cut off is made again in the next one. Each test still gets a new instance, and packages and
+services are registered anew. Statics stay, so reset them in `close`. Keep what the Binder answers with in a
+static, not in the instance, because the app may hold a Binder of an earlier instance. Set that up before
+`addBoundService`, which may make a waiting bind at once. A matcher may still be asked after `close`.
+[LastingService.java](../../scripts/service-plugin/LastingService.java) is a small one.
 
 Pass `--plugin FILE.jar` once per plugin in installation order. IDs and service components
 must be unique among the selected plugins. The first matching service wins. Bundle private

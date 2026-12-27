@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build outside the runtime class path, bind from a second plugin, repeat under instrumentation.
-set -euo pipefail
+set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 source scripts/jdk.sh
@@ -17,6 +17,12 @@ cp="work/plugin-api.jar:${ANDROID_JAR:-work/runtime/android-all-flat.jar:${sandb
 "$JDK/bin/jar" cf "$out/service.jar" -C "$out/service" . -C "$sample" META-INF
 "$JDK/bin/javac" --release 22 -cp "$cp" -d "$out/client" scripts/service-plugin/Probe.java
 mkdir "$out/client/META-INF"
+"$JDK/bin/javac" --release 22 -cp "$cp" -d "$out/lasting" scripts/service-plugin/Lasting*.java
+mkdir "$out/lasting/META-INF"
+lasting() {  # NAME ID CLASS VALUE
+  printf 'api=1\nid=%s\nclass=check.%s\nlasting=%s\n' "$2" "$3" "$4" > "$out/lasting/META-INF/apksim-plugin.properties"
+  "$JDK/bin/jar" cf "$out/$1.jar" -C "$out/lasting" .
+}
 probe() {
   printf 'api=%s\nid=probe\nclass=check.Probe\n' "$1" > "$out/client/META-INF/apksim-plugin.properties"
   "$JDK/bin/jar" cf "$out/probe.jar" -C "$out/client" .
@@ -45,6 +51,21 @@ run "${both[@]}" --instrument "$testapk"
 grep -q '^OK (4 tests)' "$out/run.log"
 [[ "$(grep -c 'probe received greeting' "$out/run.log")" == 4 ]]
 [[ "$(grep -c 'probe closed' "$out/run.log")" == 4 ]]
+# A service and a client that stay from test to test, and what must be reset all the same.
+lasting wrong lasting-service LastingService yes
+refuse 'lasting is true or false' --plugin "$out/wrong.jar"
+lasting lasting-service lasting-service LastingService true
+lasting lasting-client lasting-client LastingClient true
+run --plugin "$out/lasting-service.jar" --plugin "$out/lasting-client.jar" "${both[@]}" --instrument "$testapk"
+grep -q '^OK (4 tests)' "$out/run.log"
+[[ "$(grep -c 'probe received greeting' "$out/run.log")" == 4 ]]
+for test in 1 2 3 4; do grep -q "lasting client: test $test passed" "$out/run.log"; done
+[[ "$(grep -c 'lasting client: connected again' "$out/run.log")" == 3 ]]
+# An install that fails halfway fails its own test only, and leaves nothing.
+lasting lasting-broken lasting-broken LastingBroken true
+if run --plugin "$out/lasting-broken.jar" --instrument "$testapk"; then echo "expected a failed test" >&2; exit 1; fi
+grep -q '^Tests run: 4,  Failures: 1' "$out/run.log"
+[[ "$(grep -c 'lasting broken: refused' "$out/run.log")" == 3 ]]
 run --jvm '-Xlog:class+load=info' --exit-after-first-frame
 if grep -E 'class,load.*(dev.apksim.ServicePlugins|dev.apksim.plugin\.|example.Greeting|check.Probe)' "$out/run.log"; then
   echo "ordinary launch loaded plugin classes" >&2; exit 1

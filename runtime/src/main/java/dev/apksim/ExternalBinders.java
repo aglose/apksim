@@ -152,6 +152,16 @@ public final class ExternalBinders {
     }
   }
 
+  /** The lasting services of COMPONENTS are not registered for this test, so a bind no longer waits for them. */
+  static void notLasting(Set<ComponentName> components) {
+    synchronized (LOCK) {
+      if (away == null) return;
+      away.removeIf(e -> components.contains(e.component));
+      cutOff.removeIf(u -> components.contains(u.component));
+      if (away.isEmpty()) away = null;
+    }
+  }
+
   /** When no entry matched: keeps a bind of a lasting service that is not registered again yet. */
   private static int bindLater(Intent intent, Executor executor, ServiceConnection connection) {
     if (!lastingUsed) return NOT_HANDLED;

@@ -13,8 +13,10 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
@@ -24,9 +26,13 @@ import java.util.jar.JarFile;
 /** Explicit local service JARs. No class path changes, scanning or plugin code on an ordinary launch. */
 final class ServicePlugins {
   private static final String DESCRIPTOR = "META-INF/apksim-plugin.properties";
-  private record Spec(String id, String entry, URL jar) {}
+  private record Spec(String id, String entry, URL jar, boolean lasting) {}
   private static final List<Spec> specs = new ArrayList<>();
   private static final List<AutoCloseable> active = new ArrayList<>();
+  /** The loaders of the plugins with lasting=true, by id. Open until the process ends, as the app may call into them at any time. */
+  private static final Map<String, Loader> lasting = new HashMap<>();
+  /** The services each of those registered for the test before. */
+  private static final Map<String, Set<ComponentName>> lastingServices = new HashMap<>();
 
   private ServicePlugins() {}
 
@@ -51,13 +57,15 @@ final class ServicePlugins {
         }
         String id = p.getProperty("id", "");
         String entry = p.getProperty("class", "");
+        String lasts = p.getProperty("lasting", "false");
         if (!"1".equals(p.getProperty("api"))) throw new IOException("expected api=1");
+        if (!lasts.equals("true") && !lasts.equals("false")) throw new IOException("lasting is true or false");
         if (!id.matches("[a-z][a-z0-9.-]*")) throw new IOException("invalid plugin id: " + id);
         if (!ids.add(id)) throw new IOException("duplicate plugin id: " + id);
         if (entry.isEmpty() || jar.getJarEntry(entry.replace('.', '/') + ".class") == null) {
           throw new IOException("missing plugin class: " + entry);
         }
-        specs.add(new Spec(id, entry, path.toUri().toURL()));
+        specs.add(new Spec(id, entry, path.toUri().toURL(), lasts.equals("true")));
       } catch (IOException | IllegalArgumentException e) {
         throw new IOException("--plugin " + file + ": " + e.getMessage(), e);
       }
@@ -85,17 +93,29 @@ final class ServicePlugins {
     Set<ComponentName> components = new HashSet<>();
     for (Spec spec : specs) {
       try {
-        Loader loader = new Loader(spec.jar);
-        active.add(loader);
+        Loader loader;
+        if (spec.lasting) {
+          loader = lasting.computeIfAbsent(spec.id, id -> new Loader(spec.jar));
+        } else {
+          loader = new Loader(spec.jar);
+          active.add(loader);
+        }
         Class<?> type = loader.loadClass(spec.entry);
         if (type.getClassLoader() != loader) throw new IllegalArgumentException("reserved plugin class");
         ApksimPlugin plugin = type.asSubclass(ApksimPlugin.class).getConstructor().newInstance();
         active.add(plugin);
-        Context context = new Context(app, components);
+        Context context = new Context(app, components, spec.lasting);
         try {
           plugin.onInstall(context);
         } finally {
           context.installing = false;
+          if (spec.lasting) {  // after a failed install too: what it had registered must not wait for the next test
+            Set<ComponentName> before = lastingServices.put(spec.id, context.own);
+            if (before != null) {
+              before.removeAll(context.own);
+              ExternalBinders.notLasting(before);
+            }
+          }
         }
       } catch (Throwable e) {
         closeAll();
@@ -117,12 +137,15 @@ final class ServicePlugins {
   private static final class Context implements PluginContext {
     private final Application app;
     private final Set<ComponentName> components;
+    private final Set<ComponentName> own = new HashSet<>();
+    private final boolean lasting;
     private final Thread owner = Thread.currentThread();
     private boolean installing = true;
 
-    Context(Application app, Set<ComponentName> components) {
+    Context(Application app, Set<ComponentName> components, boolean lasting) {
       this.app = app;
       this.components = components;
+      this.lasting = lasting;
     }
 
     @Override public Application application() { return app; }
@@ -144,7 +167,12 @@ final class ServicePlugins {
       if (!components.add(Objects.requireNonNull(component))) {
         throw new IllegalArgumentException("duplicate plugin service " + component);
       }
-      ExternalBinders.register(component, matcher, handler::onBind);
+      if (lasting) {
+        own.add(component);
+        ExternalBinders.registerLasting(component, matcher, handler::onBind);
+      } else {
+        ExternalBinders.register(component, matcher, handler::onBind);
+      }
     }
   }
 }
