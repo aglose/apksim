@@ -465,6 +465,8 @@ jobs:
     runs-on: >-
       ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
+    permissions:
+      contents: read
     timeout-minutes: 30
     outputs:
       package: ${{ steps.diff.outputs.package }}

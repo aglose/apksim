@@ -1194,14 +1194,26 @@ gh variable delete LINUX_RUNNER                                       # back to 
 
 These jobs compile or check without the image, so little goes through the machine's own connection. `changes` stays on
 GitHub's: it reads a secret. A job sent there waits while the machine is off. Delete the variable first, then cancel the
-run and start it again: another attempt always uses GitHub's runners. The machine needs what the jobs take from
-`ubuntu-latest`: the Android SDK with `ANDROID_HOME`, JDK 17 as `JAVA_HOME_17_X64`, a C compiler, `python3`, `zstd` and
-`gh`, but no `sudo`. Give each job a fresh virtual machine with a just-in-time runner, throw it away after the job, and
-keep it off the machine and its network from outside the guest.
+run and start it again: another attempt always uses GitHub's runners. The four jobs read no repository secret, but each
+holds a job token: keep it read-only (`contents: read`).
+
+The machine needs what the jobs take from `ubuntu-latest`, but no `sudo`:
+
+- the Android SDK with `ANDROID_HOME`, its licences accepted (Gradle fetches a platform that is missing);
+- JDK 17 as `JAVA_HOME_17_X64`;
+- on the `PATH`: a C compiler, `git`, `curl`, `python3`, `node`, `unzip`, `zstd` and `gh`;
+- Chrome (or `APKSIM_CHROME`): without it `appmap-check.py` skips its page and still passes, so the required check says
+  less than on GitHub's runner;
+- memory for `minified`, whose R8 may take 6 GB.
+
+The list is from reading the jobs' scripts, so compare a first run there with GitHub's before trusting it. Give each job a
+fresh virtual machine with a just-in-time runner, throw it away after the job, and keep it off the machine and its network
+from outside the guest.
 
 As on the Mac, the condition in the workflow is only routing. What keeps forks off the machine is its job-started hook,
-`scripts/runner-job-started.sh`, which refuses every other job there. Install the hook before setting the variable, and
-copy it again whenever it changes.
+`scripts/runner-job-started.sh`, which refuses every other job there. Install the hook before setting the variable, check
+once on the real runner that it refuses (docs/startup-gate.md "Check the hook once", with this machine's labels), and copy
+it again whenever it changes.
 
 ## Agent review and PR workflow
 
