@@ -514,9 +514,41 @@ def main():
         check("--no-autofill" in ex.options and "crawl" in ex.options, "launches have no autofill and a data-slot namespace of their own", str(ex.options))
         scroll_ms = int(crawl_mod.SCROLL_SETTLE.split()[1])
         scroll_fast_ms = int(crawl_mod.SCROLL_SETTLE_FAST.split()[1])
-        check(scroll_ms >= 6000 and scroll_fast_ms >= 6000,
+        check(scroll_ms >= 6000 and scroll_fast_ms >= 6000 and "tree" in crawl_mod.SCROLL_SETTLE,
               "real-time drag settle budget covers a slow software-rendered scroll",
               f"{crawl_mod.SCROLL_SETTLE!r}, {crawl_mod.SCROLL_SETTLE_FAST!r}")
+        # Verify reach() settles every real-time drag (in steps and extra) with SCROLL_SETTLE, including fast-drag fallback.
+        class _FakeInst(crawl_mod.Instance):
+            def __init__(self, fast_drag_ok):
+                self.ctx = {"lock": crawl_mod.threading.Lock(), "unsettled": set(), "explore_fast": False}
+                self.calls = []
+                self.fresh_at_root = False
+                self.baseline = None
+                self.last_settled = True
+                self.moving = False
+                self.layered = False
+                self.fast_drag_ok = fast_drag_ok
+            def fresh_start(self, relaunch=True, start=None): return False
+            def configure(self, combo): pass
+            def say(self, cmd):
+                self.calls.append(cmd)
+                if cmd.startswith("fast-drag ") and not self.fast_drag_ok:
+                    return "unknown command"
+                return "ok"
+            def from_launch_data(self): return False
+            def uncover(self): pass
+            def look(self): return {"id": "A-00000000", "activity": "A", "recs": []}
+        fi = _FakeInst(fast_drag_ok=True)
+        fi.reach({"start": None, "steps": ["drag 1 2 3 4 300", "tap 5 6"]}, extra=["drag 7 8 9 10 300"], explore_fast=False)
+        drag_settles = [fi.calls[i + 1] for i, c in enumerate(fi.calls[:-1]) if c.startswith("drag ")]
+        fi2 = _FakeInst(fast_drag_ok=False)
+        fi2.ctx["explore_fast"] = True
+        fi2.reach({"start": None, "steps": []}, extra=["drag 7 8 9 10 300"], explore_fast=True)
+        fb_settles = [fi2.calls[i + 1] for i, c in enumerate(fi2.calls[:-1]) if c.startswith("drag ")]
+        check(drag_settles == [crawl_mod.SCROLL_SETTLE, crawl_mod.SCROLL_SETTLE]
+              and fb_settles == [crawl_mod.SCROLL_SETTLE_FAST],
+              "reach() settles real-time drags (and fast-drag fallback) with SCROLL_SETTLE",
+              f"base={drag_settles} fallback={fb_settles}")
         p = subprocess.run([sys.executable, CRAWL, args.apk, "--out", os.path.join(args.out, "unit-keep"), "--keep-data", "--base", args.apk],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         check(p.returncode == 2 and "--keep-data" in p.stdout, "--keep-data with --base is refused", p.stdout[-200:])

@@ -65,7 +65,7 @@ WAYPOINT_SETTLE_FAST = "settle 800 40 1000 tree 50"
 # A real-time `drag` (when `fast-drag` is not used: --base, --sweep, or an older host) sends one move per loop turn
 # (~60 turns for a 300 ms drag plus its zero-fling hold), which can exceed 1.5 s on a busy software-rendered runner.
 # Give it SETTLE_LONG's budget so discover_screen and replays never read a mid-drag tree (missing the scrolled alias).
-SCROLL_SETTLE = "settle 6000 100"
+SCROLL_SETTLE = "settle 6000 100 1000 tree 100"
 SCROLL_SETTLE_FAST = "settle 6000 40 1000 tree 40"
 FAST_SETTLES = {
     SETTLE: SETTLE_FAST,
@@ -1258,8 +1258,9 @@ class Instance(snapshot.Worker):
         if extra:
             self.uncover()
         for step in extra:
-            sc = (None if (explore_fast and getattr(self, "_has_fast_drag", True)) else SCROLL_SETTLE) if step.startswith("drag ") else SETTLE
-            self.step(step, settle_cmd=sc)
+            self.step(step, settle_cmd=None)
+            if not (explore_fast and step.startswith("drag ") and getattr(self, "_has_fast_drag", True)):
+                self.settle(SCROLL_SETTLE if step.startswith("drag ") else SETTLE)
             last_obs = None
         self.say("pick cancel")
         return last_obs
@@ -1393,8 +1394,9 @@ class Instance(snapshot.Worker):
         if extra:
             self.uncover()
         for step in extra:
-            sc = (None if (explore_fast and getattr(self, "_has_fast_drag", True)) else SCROLL_SETTLE) if step.startswith("drag ") else SETTLE
-            self.step(step, settle_cmd=sc)
+            self.step(step, settle_cmd=None)
+            if not (explore_fast and step.startswith("drag ") and getattr(self, "_has_fast_drag", True)):
+                self.settle(SCROLL_SETTLE if step.startswith("drag ") else SETTLE)
         return got
 
 
