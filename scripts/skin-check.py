@@ -102,7 +102,42 @@ def main():
     rc, out = skin("add", "--from", tmp / "store" / "test")
     check(rc == 1 and "exists" in out, "add --from DIR of an existing name refused without --force")
     rc, out = skin("add", "--from", tmp / "store" / "test", "--force")
+    check(rc == 0, "--force replaces in place")
+    v2 = tmp / "v2"
+    v2.mkdir()
+    (v2 / "frame.png").write_bytes((tmp / "store" / "test" / "frame.png").read_bytes())
+    v2j = json.loads((tmp / "store" / "test" / "skin.json").read_text())
+    v2j["title"] = "Test phone v2"
+    (v2 / "skin.json").write_text(json.dumps(v2j))
+    rc, out = skin("add", "--from", v2)
+    check(rc == 1 and "exists" in out, "add --from DIR v2 refused without --force")
+    rc, out = skin("show", "test", "--json")
+    check(rc == 0 and json.loads(out)["title"] == "Test phone", "refused add without --force keeps existing skin")
+    rc, out = skin("add", "--from", v2, "--force")
     check(rc == 0, "--force replaces")
+    rc, out = skin("show", "test", "--json")
+    check(rc == 0 and json.loads(out)["title"] == "Test phone v2", "--force updated skin to v2")
+    check(not any(p.name.startswith(".") for p in (tmp / "store").iterdir()), "no temporary or backup folders left after --force")
+    # invalid staged frame (non-PNG) and negative cover radius are refused before touching the existing skin
+    bad_gif = tmp / "bad-gif"
+    bad_gif.mkdir()
+    (bad_gif / "skin.json").write_text(json.dumps({**v2j, "title": "Bad GIF"}))
+    (bad_gif / "frame.png").write_bytes(b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;")
+    rc, out = skin("add", "--from", bad_gif, "--force")
+    check(rc == 1 and "not a PNG" in out, "--from DIR with non-PNG frame refused even with --force")
+    bad_cover = tmp / "bad-cover"
+    bad_cover.mkdir()
+    (bad_cover / "frame.png").write_bytes((tmp / "store" / "test" / "frame.png").read_bytes())
+    (bad_cover / "cover.png").write_bytes((tmp / "store" / "test" / "frame.png").read_bytes())
+    (bad_cover / "skin.json").write_text(json.dumps({
+        **v2j, "title": "Bad Cover",
+        "cover": {"frame": "cover.png", "screen": {"x": HX, "y": HY, "width": HW, "height": HH, "cornerRadius": -1}},
+    }))
+    rc, out = skin("add", "--from", bad_cover, "--force")
+    check(rc == 1 and "cover.screen.cornerRadius is negative" in out, "--from DIR with negative cover cornerRadius refused even with --force")
+    rc, out = skin("show", "test", "--json")
+    check(rc == 0 and json.loads(out)["title"] == "Test phone v2", "existing skin untouched after rejected --force replacements")
+    check(not any(p.name.startswith(".") for p in (tmp / "store").iterdir()), "no temporary or backup folders left after rejections")
     # a zip whose files sit in one folder
     z = tmp / "nested.zip"
     with zipfile.ZipFile(z, "w") as zf:

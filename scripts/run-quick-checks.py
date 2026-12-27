@@ -58,6 +58,7 @@ CHECKS = [
     ("Upload digest check", ["scripts/check-upload-digest.sh"]),
     ("Beam build retention", [sys.executable, "scripts/beam-retention-check.py"]),
     ("Media probe check", ["scripts/check-media-probe.sh"]),
+    ("Skin store check", ["scripts/check-skins.sh"]),
     ("Download credentials check", ["scripts/check-download-auth.sh"]),
     ("Credential fixture ownership", [sys.executable, "scripts/credentials-device-check.py"]),
     ("Ranged APK entry reuse check", ["scripts/check-range-reuse.sh"]),

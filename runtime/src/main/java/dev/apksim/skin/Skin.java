@@ -195,6 +195,7 @@ public final class Skin {
       }
     }
     if (cover != null) {
+      if (cover.cornerRadius < 0) p.add("cover.screen.cornerRadius is negative");
       BufferedImage cf = image(cover.frame, "cover frame", p);
       if (cf != null && (cover.width <= 0 || cover.height <= 0 || cover.x < 0 || cover.y < 0 || cover.x + cover.width > cf.getWidth()
           || cover.y + cover.height > cf.getHeight())) {
@@ -222,11 +223,30 @@ public final class Skin {
       return null;
     }
     try {
+      byte[] h = new byte[24];
+      int n;
+      try (java.io.InputStream in = Files.newInputStream(f)) {
+        n = in.readNBytes(h, 0, 24);
+      }
+      if (!hasPngHeader(h, n)) {
+        problems.add(what + " image " + file + " is not a PNG");
+        return null;
+      }
       BufferedImage img;
       try (java.io.InputStream in = Files.newInputStream(f)) {
         img = ImageIO.read(in);
       }
-      if (img == null) problems.add(what + " image " + file + " is not a PNG, JPEG or GIF");
+      if (img == null) {
+        problems.add(what + " image " + file + " is not a valid PNG");
+        return null;
+      }
+      java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(h);
+      int hw = b.getInt(16), hh = b.getInt(20);
+      if (img.getWidth() != hw || img.getHeight() != hh) {
+        problems.add(what + " image " + file + " header size (" + hw + "x" + hh + ") does not match decoded image ("
+            + img.getWidth() + "x" + img.getHeight() + ")");
+        return null;
+      }
       return img;
     } catch (IOException e) {
       problems.add(what + " image " + file + " cannot be read: " + e.getMessage());
@@ -294,11 +314,16 @@ public final class Skin {
     return b.toString();
   }
 
+  /** True when the first 24 bytes carry a PNG header (matching Skinning.pngSize). */
+  private static boolean hasPngHeader(byte[] h, int n) {
+    return n >= 24 && h[0] == (byte) 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G';
+  }
+
   /** An image's width and height from its PNG header (skins store PNG only). */
   public static int[] pngSize(Path f) throws IOException {
     byte[] h = new byte[24];
     try (java.io.InputStream in = Files.newInputStream(f)) {
-      if (in.readNBytes(h, 0, 24) < 24 || h[1] != 'P' || h[2] != 'N' || h[3] != 'G') throw new IOException(f.getFileName() + " is not a PNG");
+      if (!hasPngHeader(h, in.readNBytes(h, 0, 24))) throw new IOException(f.getFileName() + " is not a PNG");
     }
     java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(h);
     return new int[] {b.getInt(16), b.getInt(20)};

@@ -10,6 +10,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -43,7 +44,7 @@ public final class Skins {
   private static final long MAX_UNPACKED = 64L << 20;
 
   /** A reason to stop, printed as "apksim skin: MESSAGE" and the exit status. */
-  private static final class Fail extends Exception {
+  static final class Fail extends Exception {
     final int status;
 
     Fail(String message, int status) {
@@ -366,9 +367,23 @@ public final class Skins {
 
   // ---- add
 
+  @FunctionalInterface
+  interface Mover {
+    void move(Path from, Path to) throws IOException;
+  }
+
+  private static void atomicMove(Path from, Path to) throws IOException {
+    Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+  }
+
   private static void add(List<String> pos, Map<String, String> o) throws Fail, IOException {
-    Files.createDirectories(store());
-    Path tmp = Files.createTempDirectory(store(), ".add-");
+    add(pos, o, Skins::atomicMove);
+  }
+
+  static void add(List<String> pos, Map<String, String> o, Mover mover) throws Fail, IOException {
+    Path storeDir = store();
+    Files.createDirectories(storeDir);
+    Path tmp = Files.createTempDirectory(storeDir, ".add-");
     try {
       String name;
       if (o.containsKey("from")) {
@@ -390,15 +405,63 @@ public final class Skins {
         build(name, o, tmp);
       }
       if (!Skin.NAME.matcher(name).matches()) throw new Fail("\"" + name + "\" is not a skin name (letters a-z, digits and - only)");
-      Path dest = store().resolve(name);
-      if (Files.exists(dest)) {
-        if (!o.containsKey("force")) throw new Fail("skin " + name + " exists (" + dest + "); --force replaces it");
-        deleteTree(dest);
-      }
-      Files.move(tmp, dest, StandardCopyOption.ATOMIC_MOVE);
+      Path dest = storeDir.resolve(name);
+      install(tmp, dest, name, o.containsKey("force"), mover);
       System.out.println("added " + name + " to " + dest);
     } finally {
-      if (Files.exists(tmp)) deleteTree(tmp);
+      if (Files.exists(tmp, LinkOption.NOFOLLOW_LINKS)) deleteTree(tmp);
+    }
+  }
+
+  /**
+   * Moves a verified staged skin {@code tmp} into {@code dest}. When {@code dest} already exists, refuses without
+   * {@code force}; with {@code force}, parks {@code dest} in a unique sibling backup folder in the same store before
+   * moving {@code tmp} in, restores the backup if that move fails, and deletes the backup only after {@code dest} is in
+   * place. Package-private for fault-injection checks.
+   */
+  static void install(Path tmp, Path dest, String name, boolean force, Mover mover) throws Fail, IOException {
+    Path backupDir = null;
+    Path backup = null;
+    boolean movedDest = false;
+    boolean installed = false;
+    try {
+      if (Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
+        if (!force) throw new Fail("skin " + name + " exists (" + dest + "); --force replaces it");
+        backupDir = Files.createTempDirectory(dest.getParent(), ".replace-");
+        backup = backupDir.resolve(name);
+        mover.move(dest, backup);
+        movedDest = true;
+      }
+      mover.move(tmp, dest);
+      installed = true;
+    } catch (IOException | RuntimeException | Error e) {
+      if (movedDest && !installed) {
+        try {
+          mover.move(backup, dest);
+          movedDest = false;
+        } catch (IOException | RuntimeException | Error restoreErr) {
+          if (e instanceof IOException io) {
+            IOException wrapped = new IOException(
+                "failed to install " + name + " (" + io.getMessage() + ") and failed to restore previous skin from " + backup
+                    + " (" + restoreErr.getMessage() + ")",
+                io);
+            wrapped.addSuppressed(restoreErr);
+            throw wrapped;
+          }
+          e.addSuppressed(restoreErr);
+        }
+      }
+      throw e;
+    } finally {
+      if (backupDir != null && (installed || !movedDest)) {
+        try {
+          deleteTree(backupDir);
+        } catch (IOException cleanupErr) {
+          if (installed) {
+            System.err.println("apksim skin: warning: could not remove backup " + backupDir + ": " + cleanupErr.getMessage());
+          }
+        }
+      }
     }
   }
 
@@ -637,7 +700,7 @@ public final class Skins {
   }
 
   private static void deleteTree(Path p) throws IOException {
-    if (!Files.exists(p)) return;
+    if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) return;
     try (Stream<Path> st = Files.walk(p)) {
       for (Path f : st.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(f);
     }
