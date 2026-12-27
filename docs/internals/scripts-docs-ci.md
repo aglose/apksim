@@ -592,7 +592,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `index`, `tag`, `check-image`), `promote-release-check.py` (CI quick check: it on a fake registry that wants a
   token and redirects blob reads, made-up runs and a made-up tarball, and `INERT` against release.yml's `paths-ignore`
   on every file in the repository; no network, under a second) `ci-leg.sh`, `ci-tests.sh`, `ci-lanes.sh`,
-  `ci-changes.sh`, `ci-builder.sh`, `ci-class-apks.sh`, `ci-load-image.sh`, `ci-fetch-artifact.py`, `ci-flutter-apk.sh` and `ci-visual-diff.sh` (what `ci.yml`'s jobs
+  `ci-changes.sh`, `ci-builder.sh`, `ci-class-apks.sh`, `ci-load-image.sh` (and its offline quick check `ci-load-image-check.py`: `--testapp` overlap, early-exit/SIGTERM reaping, container cleanup, and `linux-minified` download ordering), `ci-fetch-artifact.py`, `ci-flutter-apk.sh` and `ci-visual-diff.sh` (what `ci.yml`'s jobs
   run, "How long a pull request waits"; `ci-changes.sh --files < LIST` says what a list of files starts;
   see "Releases" and "Releases from candidates"),
   `gen-device-skins.java` (every built-in skin, see `Fold`), `fold-frames.m` (the fold animation rendered

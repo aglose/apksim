@@ -63,6 +63,14 @@ echo "$line"
 """,
     )
     write_exec(
+        scripts / "ci-class-apks.sh",
+        """#!/bin/bash
+set -euo pipefail
+echo "class-apks:$1" >> "$MOCK_LOG"
+[[ "$CLASS_APKS_RC" == 0 ]] || exit "$CLASS_APKS_RC"
+""",
+    )
+    write_exec(
         bindir / "docker",
         """#!/bin/bash
 set -euo pipefail
@@ -82,6 +90,11 @@ case "$1" in
   commit) [[ "$2 $3" == "box apksim:ci" ]] ;;
   rm) ;;
   run)
+    if [[ "$*" == *"apksim:shipped"* ]]; then
+      [[ "$CLS_RC" == 0 ]] || exit "$CLS_RC"
+      echo "$CLS_PAYLOAD"
+      exit 0
+    fi
     [[ "$CLS_PAYLOAD" != packs0 ]] || exit 10
     echo "verified" >> "$log"
     if [[ "$RELEASE_ON_VERIFY" == 1 ]]; then
@@ -106,10 +119,12 @@ def pid_alive(pid):
 
 
 def run_case(name, args, *, testapp_mode="fast", testapp_rc=0, img_payload="image7", img_rc=0,
-             cls_payload="packs2", cls_rc=0, release_on_verify=False, send_term=False):
+             cls_payload="packs2", cls_rc=0, class_apks_rc=0, release_on_verify=False, send_term=False):
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         loader, bindir = make_sandbox(tmp)
+        imgtmp = tmp / "imgtmp"
+        imgtmp.mkdir()
         log = tmp / "events.log"
         pid_file = tmp / "testapp.pid"
         rd_r, rd_w = os.pipe()
@@ -118,6 +133,7 @@ def run_case(name, args, *, testapp_mode="fast", testapp_rc=0, img_payload="imag
         order = "serial" if "--testapp" not in args else testapp_mode
         env = {
             "PATH": f"{bindir}:/usr/bin:/bin",
+            "TMPDIR": str(imgtmp),
             "MOCK_LOG": str(log),
             "TESTAPP_PID_FILE": str(pid_file),
             "TESTAPP_MODE": testapp_mode,
@@ -126,6 +142,7 @@ def run_case(name, args, *, testapp_mode="fast", testapp_rc=0, img_payload="imag
             "IMG_RC": str(img_rc),
             "CLS_PAYLOAD": cls_payload,
             "CLS_RC": str(cls_rc),
+            "CLASS_APKS_RC": str(class_apks_rc),
             "RELEASE_ON_VERIFY": "1" if release_on_verify else "0",
             "ORDER": order,
             "RD_RD": str(rd_r),
@@ -156,6 +173,12 @@ def run_case(name, args, *, testapp_mode="fast", testapp_rc=0, img_payload="imag
             child_pid = int(pid_file.read_text().strip()) if pid_file.exists() else None
             if child_pid is not None:
                 assert not pid_alive(child_pid), f"{name}: background testapp worker {child_pid} survived loader exit"
+            leftover = list(imgtmp.iterdir())
+            assert not leftover, f"{name}: temp dirs leaked in TMPDIR: {leftover}"
+            for e in events:
+                if e.startswith("class-apks:"):
+                    apks_dir = Path(e.split(":", 1)[1])
+                    assert not apks_dir.exists(), f"{name}: --image temp dir leaked: {apks_dir}"
             return p.returncode, events, out, err
         finally:
             if p.poll() is None:
@@ -233,7 +256,25 @@ def main():
     assert rc == 143, (rc, ev, err)
     assert not any(e.startswith("testapp-done:") for e in ev), ev
 
-    # 9. Workflow step precedence in linux-minified
+    # 9. Missing arguments exit non-zero without spawning --testapp (including macOS bash 3.2)
+    for label, bad_args in [
+        ("missing-all", []),
+        ("missing-after-testapp", ["--testapp"]),
+        ("missing-artifact-name", ["--artifact"]),
+        ("missing-image-name", ["--image"]),
+    ]:
+        rc, ev, _, err = run_case(label, bad_args)
+        assert rc != 0 and not ev, (label, rc, ev, err)
+
+    # 10. --image mode cleans up its mktemp -d directory on both success and failure (including bash 3.2 pipeline)
+    rc, ev, _, err = run_case("image-mode-ok", ["--image", "fixture"])
+    assert rc == 0 and any(e.startswith("class-apks:") for e in ev) and "docker:rm box" in ev, (rc, ev, err)
+    rc, ev, _, err = run_case("image-mode-apks-fail", ["--image", "fixture"], class_apks_rc=11)
+    assert rc != 0 and "docker:rm -f box" in ev and "docker:commit box apksim:ci" not in ev, (rc, ev, err)
+    rc, ev, _, err = run_case("image-mode-docker-fail", ["--image", "fixture"], cls_rc=12)
+    assert rc != 0 and "docker:rm -f box" in ev and "docker:commit box apksim:ci" not in ev, (rc, ev, err)
+
+    # 11. Workflow step precedence in linux-minified
     check_workflow_order()
 
     print("ci-load-image-check.py: all checks passed")

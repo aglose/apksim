@@ -36,9 +36,6 @@ wait_testapp() {
   testapp=""
   return "$rc"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --shipped) SHIPPED_ONLY=1; shift ;;
@@ -51,6 +48,9 @@ case "${1:?$usage}" in
   --image) IMAGE="${2:?$usage}" ;;
   *) DIR="$1"; file() { cat "$DIR/$1"; } ;;
 esac
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [[ -n "$WANT_TESTAPP" ]]; then
   "$(dirname "$0")/ci-fetch-artifact.py" testapp --into "$(dirname "$0")/../testapks/composeapp" & testapp=$!
 fi
@@ -62,18 +62,19 @@ if [[ -z "$IMAGE" ]]; then
   classes() { file classes.tar.zst | zstd -dc; }
 else
   classes() {  # as the Dockerfile's `ci-classes`
-    local apks
+    local apks rc=0
     apks="$(mktemp -d)"
     # shellcheck disable=SC2064  # expand now: `apks` is local and unset by EXIT
     trap "rm -rf $(printf %q "$apks")" EXIT
-    "$(dirname "$0")/ci-class-apks.sh" "$apks"
+    "$(dirname "$0")/ci-class-apks.sh" "$apks" || { rc=$?; rm -rf "$apks"; return "$rc"; }
     docker run --rm -v "$apks:/apks:ro" --entrypoint bash apksim:shipped -c '
       for apk in /apks/*.apk; do
         case "$apk" in *-androidTest.apk) continue ;; esac
         test="${apk%.apk}-androidTest.apk"; [ -e "$test" ] || test=
         APKSIM_STANDBY=0 apksim --prepare "$apk" $test >&2 || exit 1
       done
-      tar -C /opt/apksim/work/cache -cf - classes'
+      tar -C /opt/apksim/work/cache -cf - classes' || { rc=$?; rm -rf "$apks"; return "$rc"; }
+    rm -rf "$apks"
   }
 fi
 docker tag "$IMAGE" apksim:shipped
