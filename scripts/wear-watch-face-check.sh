@@ -13,26 +13,43 @@ good="${WEAR_TILE_HOST:-$root/work/runtime/wear-tile-host.apk}"
 rm -f "$out/tile-host.apk" "$out/late"  # they come later
 args=(--headless --device watch --no-activity --permissions grant --control "$port")
 drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
+# start LOG ARG...: apksim with ARG... in the image or here, once it answers. stop: ends it.
+name=apksim-wear-watch-face-$$ pid= log=runtime.log
 if [[ -n "${4:-}" ]]; then
-  name=apksim-wear-watch-face-$$
-  platform="linux/$(docker image inspect -f '{{.Architecture}}' "$4")"
-  docker run -d --name "$name" --platform "$platform" -p "127.0.0.1:$port:$port" -v "$out:/work" "$4" \
-    "${args[@]}" --control-bind 0.0.0.0 --jvm -Dapksim.tileHost=/work/tile-host.apk --jvm -Dwatchface.late=/work/late wear.apk >/dev/null
-  trap 'docker logs "$name" >"$out/runtime.log" 2>&1 || true; docker rm -f "$name" >/dev/null || true' EXIT
-  shots=/work
+  image=$4 shots=/work platform="linux/$(docker image inspect -f '{{.Architecture}}' "$4")"
+  args+=(--control-bind 0.0.0.0 --jvm -Dapksim.tileHost=/work/tile-host.apk --jvm -Dwatchface.late=/work/late)
 else
-  "${APKSIM:-$root/apksim}" "${args[@]}" --jvm "-Dapksim.tileHost=$out/tile-host.apk" --jvm "-Dwatchface.late=$out/late" "$out/wear.apk" >"$out/runtime.log" 2>&1 &
-  pid=$!
-  trap 'if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; fi' EXIT
-  shots=$out
+  image= shots=$out
+  args+=(--jvm "-Dapksim.tileHost=$out/tile-host.apk" --jvm "-Dwatchface.late=$out/late")
 fi
-# Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
-answered=
-for _ in $(seq 1 480); do
-  if APKSIM_DRIVE_TRIES=1 python3 "$root/scripts/drive.py" "$port" ping 2>/dev/null | grep -q pong; then answered=1; break; fi
-  sleep 0.25
-done
-[[ -n "$answered" ]] || { echo "Wear app never answered on the control channel" >&2; exit 1; }
+stop() {
+  if [[ -n "$image" ]]; then
+    docker logs "$name" >"$out/$log" 2>&1 || true
+    docker rm -f "$name" >/dev/null || true
+  elif kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" || true
+    wait "$pid" 2>/dev/null || true
+  fi
+}
+start() {
+  log=$1
+  shift
+  if [[ -n "$image" ]]; then
+    docker run -d --name "$name" --platform "$platform" -p "127.0.0.1:$port:$port" -v "$out:/work" "$image" "$@" >/dev/null
+  else
+    "${APKSIM:-$root/apksim}" "$@" >"$out/$log" 2>&1 &
+    pid=$!
+  fi
+  trap stop EXIT
+  # Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
+  for _ in $(seq 1 480); do
+    if APKSIM_DRIVE_TRIES=1 python3 "$root/scripts/drive.py" "$port" ping 2>/dev/null | grep -q pong; then return; fi
+    sleep 0.25
+  done
+  echo "wear-watch-face-check: no answer on the control channel ($log)" >&2
+  exit 1
+}
+start runtime.log "${args[@]}" "$shots/wear.apk"
 
 # expect WHAT TEXT CMD...: the commands' answers, which must hold TEXT.
 expect() {
@@ -219,6 +236,11 @@ expect 'ambient' '-> ok' 'ambient on'
 looks format-ambient 000000 00FFFF
 expect 'active' '-> ok' 'ambient off' recreate
 looks format-again 000040 00FFFF
+# A recording that starts with this face, for a replay at the end.
+expect 'a checkpoint' 'checkpoint #' 'rec on input' 'rec checkpoint now' 'wait 1200'
+expect 'a recording' '-> saving' "rec save 1 $shots/face.apkrec"
+until_it 'the recording' ' KB in ' 'rec status'
+expect 'no more of it' '-> ' 'rec off'
 # Built again with another colour, and with the size and the time of the file before.
 python3 - "$out/format.apk" <<'PY'
 import os, struct, sys, zipfile, zlib
@@ -239,4 +261,10 @@ looks format-rebuilt 000040 FF8000
 expect 'the other face' '-> ok' 'watchface show .PlainFace'
 looks last 400000 400000 left bottom
 drive quit >/dev/null
-echo "The fixture's watch face drew, took a style, taps and complications, went ambient and came back; so did one without code"
+# The replay has a data slot of its own, and the copy of the APK in the recorded one is gone since it was built again.
+stop
+start replay.log replay --out "$shots/replay" "${args[@]}" "$shots/face.apkrec"
+until_it 'the face in a replay' 'watchface -> dev.apksim.formatface shown' watchface
+looks replayed 000040 00FFFF
+drive quit >/dev/null
+echo "The fixture's watch face drew, took a style, taps and complications, went ambient and came back; so did one without code, also in a replay"

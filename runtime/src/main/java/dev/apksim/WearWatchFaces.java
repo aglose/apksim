@@ -113,7 +113,7 @@ final class WearWatchFaces {
           if (a[2].endsWith(".apk")) {
             face = runtime(app);
             Path installed = copy(app, Storage.absolute(a[2]));
-            format = installed.toString();
+            format = installed.getFileName().toString();
             try {
               name = install(app, installed);
             } catch (IllegalArgumentException e) {
@@ -206,6 +206,11 @@ final class WearWatchFaces {
     return name(all.get(0));
   }
 
+  /** Where the copies are: in the data slot, so a recording's checkpoint has them, and its replay finds them in a slot of its own. */
+  private static Path copies() {
+    return SlotDevice.currentDir().resolve("watch-faces");
+  }
+
   /**
    * The face's APK as a device installs it, by a copy, which has the face's package and the hash of the contents in its name:
    * one that was built again is another file, whatever its size and time are, and so has its own resources.
@@ -213,7 +218,7 @@ final class WearWatchFaces {
   private static Path copy(Application app, Path apk) {
     Path part = null;
     try {
-      Path dir = Files.createDirectories(SlotDevice.currentDir().resolve("watch-faces"));
+      Path dir = Files.createDirectories(copies());
       // A name of its own each time, as the resources of an APK that was read are kept by its path. No package's starts with a hyphen.
       try (var left = Files.newDirectoryStream(dir, "-new*")) {
         for (Path p : left) Files.delete(p);  // of a process that was killed here
@@ -309,7 +314,7 @@ final class WearWatchFaces {
     private final IBinder token = new Binder();
     private WearableActivityController controller;
     private ComponentName face;
-    /** The APK and the package of a face in the Watch Face Format, or null. */
+    /** The file among {@link #copies} and the package of a face in the Watch Face Format, or null. */
     private String apk, format;
     /** The face's name in the answers. */
     private String name;
@@ -429,7 +434,7 @@ final class WearWatchFaces {
       setContentView(view);
       if (apk != null) {
         try {
-          name = format = install(getApplication(), Path.of(apk));
+          name = format = install(getApplication(), copies().resolve(apk));
         } catch (IllegalArgumentException e) {
           fail(e.getMessage());
           return;

@@ -54,6 +54,8 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
 - `watchface show FACE.apk` copies the APK into the data slot (`watch-faces/PACKAGE-SHA256.apk`), makes the package manager know it and has the runtime draw it, over the
   same two services as any face. Styles, taps, ambient mode and the slots are as above. An APK with other contents is shown as a new one, also with the size and
   the time of the one before, and the copy of the package's earlier build goes.
+  The screen's intent and state name the file only, not its folder: a recording's checkpoint has the copy, and the replay has it in a data slot of its own.
+  The copies stay in the slot, after `remove` too, so a recording holds every such face the slot has shown: erase the app's data (`--fresh`) before one to be shared.
 - `getResourcesForApplication` of another package has the resources of its own APK (`ShadowSimPackageManager`): Robolectric gives empty ones for any
   package but the app's.
 - Google's runtime asks for more of a watch than a face with code: the Wear SDK's `AppLaunchTransitionHelper` and the watch face side of `AmbientManager`, from which it has
@@ -73,10 +75,12 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
   `ComplicationDrawable` that only its XML names, or its own code fails).
 - By hand: `kill-restore` brings the face back, with its default style and sources.
 - The Watch Face Format, in the same check: `FormatFace`, a stand-in for Google's runtime, draws `testapks/wearapp/formatface`, which has no code, and a copy of it with another
-  colour and the same size and time. By hand, with Google's runtime (334500020), Google's samples SimpleDigital, SimpleAnalog (15 frames a second, its hands and ring in ambient), Flavors (its three settings),
+  colour and the same size and time. A recording that begins with the first is replayed. By hand, with Google's runtime (334500020), Google's samples SimpleDigital, SimpleAnalog (15 frames a second, its hands and ring in ambient), Flavors (its three settings),
   Weather (what `watch weather` sets, and a change to it while the face shows: wear-weather.md), PhotosMulti, and Complications with each of the watch's own sources, also after a change of the language.
 
 ## Not done
+- A replay begins with the face's default style and sources, as a restart does: a checkpoint has not what the user chose before it. And a `watchface show FACE.apk`
+  after the checkpoint needs the file where it was, as the recording has only its path.
 - Complications of other apps, and those of the watch that wear-complications.md lists as not done: their slots stay empty.
 - A photo of the user's for a face that takes one, the heart rate a face in the Watch Face Format can show (not tried), and installing one from an app (Watch Face Push).
 - The Wear SDK's classes that only Google's runtime uses have no automatic check.
