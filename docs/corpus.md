@@ -150,6 +150,9 @@ on pinned APKs. The results are advisory. A journey starts independently even if
 Each attempt gets a fresh headless Linux arm64 container, no network or autofill, a phone in `en-US`,
 and read-only mounts for its verified APK and JSON. No app data survives between attempts.
 
+[OpenCalc on macOS and Linux](../scripts/journeys/opencalculator/README.md) shows two attempts
+per host with matching APK and journey hashes, plus a deliberately failing assertion on the Mac.
+
 To contribute, copy [the calculator example](../scripts/journeys/opencalculator/multiply.json) to
 `scripts/journeys/APP/TASK.json`. Use the exact corpus name, a lowercase task slug and a short title.
 Use only synthetic data. Number steps from 1, up to 16. Tap a single exact `text`, `desc` or `id`,
