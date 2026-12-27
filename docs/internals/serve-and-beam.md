@@ -154,7 +154,11 @@ app's network calls and logs) a tab may send `rec on|off [CHANNEL...]`, `rec che
 never a file name: the server writes `STATE/serve/logs/rec-ID/RID.apkrec`, kept a week with the logs, and `GET
 /api/sessions/ID/recordings/RID` streams it. `apksim beam` has the same routes under `/beam/sessions/ID/...` with the
 page's `Origin` and a per-session `key`, recording always allowed; those were not run when this landed.
-`scripts/tabfiles-check.py URL --token FILE` checks the serve routes.
+`scripts/tabfiles-check.py URL --token FILE` checks the serve routes. On a beam app restart (`Session.restartLocked`),
+`keepBeamRecordings()` copies saved recordings out of the outgoing `beam/out/<pid>/rec` into `keptRecDir()` before
+`beamCaches()` moves and discards the old PID tree (refusing symlinked parent/rec directories and files, and waiting on
+any concurrent `copyOut` for the same recording via `Session.copying` so an in-flight GET finishes before the source is
+removed; clean restarts do not call `claimCrashBundle()`); `scripts/check-beam-restart-recordings.sh` checks it.
 
 The report's link opens `GET /trace?app=APP&session=ID&rec=RID`. On **Go live from here** the viewer
 passes the ids, network choice and checkpoint offset to the server page once in this tab's sessionStorage.

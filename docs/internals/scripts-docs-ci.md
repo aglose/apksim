@@ -50,6 +50,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   with a synthetic local APK and cached URL. It checks failed unpack, busy starts, retry, one-use restore and cleanup.
   `node scripts/handoff-retry-check.cjs` (CI quick check) runs the page's fallback handlers with simulated sockets
   and time. A busy refusal offers a retry until expiry. Admission, cancellation and a different app drop the offer.
+- `scripts/check-beam-restart-recordings.sh` (CI quick check, `BeamRestartRecordingsCheck`) drives a beam `Session`
+  against a fake instance process in temp directories to verify undownloaded recordings survive app restarts before
+  `beamCaches()` discards the old PID tree, symlinks are refused, and concurrent `copyOut` callers coordinate safely.
 - `scripts/check-window-times.sh` (CI, `run-quick-checks.py`) checks the times those touches get (`WindowTimes`) on a
   simulated clock, with random gestures and stalls.
 - `scripts/`: `setup.sh` (one-time; fetches Temurin 24 with `fetch-jdk.sh` and the released test app with

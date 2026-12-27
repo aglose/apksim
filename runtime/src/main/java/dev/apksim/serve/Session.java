@@ -2001,7 +2001,10 @@ final class Session {
           }
         });
       }
-      if (serve.beam) beamCaches();
+      if (serve.beam) {
+        keepBeamRecordings();
+        beamCaches();
+      }
       instancePid = -1;
       adbPort = 0;
       firstFrameMillis = -1;
@@ -3334,38 +3337,64 @@ final class Session {
    */
   Path recording(String rid) {
     if (!rid.matches("[0-9a-f]{12}") || !recordings.contains(rid)) return null;
+    java.nio.file.LinkOption nf = java.nio.file.LinkOption.NOFOLLOW_LINKS;
     Path kept = keptRecDir().resolve(rid + ".apkrec");
-    if (Files.isRegularFile(kept, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return kept;
+    if (Files.isRegularFile(kept, nf)) return kept;
     Path d = recDir();
-    if (d == null) return null;
+    if (d == null) return Files.isRegularFile(kept, nf) ? kept : null;
     if (!serve.beam) {
       Path f = d.resolve(rid + ".apkrec");
-      return Files.isRegularFile(f, java.nio.file.LinkOption.NOFOLLOW_LINKS) ? f : null;
+      return Files.isRegularFile(f, nf) ? f : null;
     }
     return copyOut(d, rid + ".apkrec") ? kept : null;
   }
 
   private final java.util.Set<String> failedCopies = java.util.concurrent.ConcurrentHashMap.newKeySet();
-  private final java.util.Set<String> copying = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  private final java.util.Map<String, CompletableFuture<Boolean>> copying = new java.util.concurrent.ConcurrentHashMap<>();
   private static final java.util.concurrent.atomic.AtomicInteger COPIERS = new java.util.concurrent.atomic.AtomicInteger();
+
+  private static boolean awaitCopy(CompletableFuture<Boolean> existing) {
+    try {
+      return Boolean.TRUE.equals(existing.get(30, TimeUnit.SECONDS));
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    } catch (Exception e) {
+      return false;
+    }
+  }
 
   /** Copies one recording out of a beam instance's folder into the agent's own, never following a link. */
   private boolean copyOut(Path dir, String name) {
     java.nio.file.LinkOption nf = java.nio.file.LinkOption.NOFOLLOW_LINKS;
+    Path kept = keptRecDir().resolve(name);
+    if (Files.isRegularFile(kept, nf)) return true;
+    if (failedCopies.contains(name)) return false;
+    CompletableFuture<Boolean> existing = copying.get(name);
+    if (existing != null) return awaitCopy(existing);
+    Path parent = dir.getParent();
     Path f = dir.resolve(name);
-    if (failedCopies.contains(name) || Files.isSymbolicLink(dir) || !Files.isRegularFile(f, nf)) return false;
+    if ((parent != null && Files.isSymbolicLink(parent)) || Files.isSymbolicLink(dir) || !Files.isRegularFile(f, nf)) {
+      return Files.isRegularFile(kept, nf);
+    }
     // Java cannot open without blocking, so a worker stuck on a pipe cannot be stopped. Each worker holds one of a few
     // slots until it has really finished (not until its caller gave up), one recording is copied by one worker at a
-    // time, and a recording whose copy timed out is not tried again.
-    if (!copying.add(name)) return false;
+    // time, and a recording whose copy timed out is not tried again. Callers racing an in-flight copy wait for it so a
+    // restart or shutdown never discards the source before the copy lands in keptRecDir().
+    CompletableFuture<Boolean> own = new CompletableFuture<>();
+    existing = copying.putIfAbsent(name, own);
+    if (existing != null) return awaitCopy(existing);
     boolean slot = false;
     for (int n = COPIERS.get(); n < 4 && !slot; n = COPIERS.get()) slot = COPIERS.compareAndSet(n, n + 1);
     if (!slot) {
-      copying.remove(name);
+      copying.remove(name, own);
+      own.complete(false);
       return false;
     }
     Path tmp = null;
     CompletableFuture<Void> job = null;
+    boolean ok = false;
+    boolean deferredCleanup = false;
     try {
       Files.createDirectories(keptRecDir());
       Path t = Files.createTempFile(keptRecDir(), ".copy", ".tmp");
@@ -3378,28 +3407,41 @@ final class Session {
           throw new java.io.UncheckedIOException(e);
         }
       }, r -> Thread.ofVirtual().start(r));
-      job.whenComplete((v, e) -> {
-        COPIERS.decrementAndGet();
-        copying.remove(name);
-        if (cancelled.get()) {
-          try {
-            Files.deleteIfExists(t);
-          } catch (IOException ex) {
-            // left for the sweep
-          }
-        }
-      });
+      job.whenComplete((v, e) -> COPIERS.decrementAndGet());
       try {
         job.get(30, TimeUnit.SECONDS);
       } catch (java.util.concurrent.TimeoutException e) {
         failedCopies.add(name);
         cancelled.set(true);
+        deferredCleanup = true;
+        job.whenComplete((v, ex) -> {
+          copying.remove(name, own);
+          try {
+            Files.deleteIfExists(t);
+          } catch (IOException ignored) {
+            // left for the sweep
+          }
+        });
+        return false;
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        cancelled.set(true);
+        deferredCleanup = true;
+        job.whenComplete((v, ex) -> {
+          copying.remove(name, own);
+          try {
+            Files.deleteIfExists(t);
+          } catch (IOException ignored) {
+            // left for the sweep
+          }
+        });
         return false;
       } catch (Exception e) {
         Files.deleteIfExists(t);
         return false;
       }
-      Files.move(t, keptRecDir().resolve(name), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      Files.move(t, kept, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      ok = true;
       return true;
     } catch (IOException e) {
       if (tmp != null) {
@@ -3411,24 +3453,29 @@ final class Session {
       }
       return false;
     } finally {
-      if (job == null) {
-        COPIERS.decrementAndGet();
-        copying.remove(name);
-      }
+      if (job == null) COPIERS.decrementAndGet();
+      if (!deferredCleanup) copying.remove(name, own);
+      own.complete(ok);
     }
   }
 
   /** After a beam instance exits: its recordings from the sandbox's out folder to the logs folder (copied, links refused). */
   private void keepRecordings() {
     claimCrashBundle();
-    Path d = serve.beam ? recDir() : null;
-    if (d != null && !Files.isSymbolicLink(d) && Files.isDirectory(d, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-      for (String rid : recordings) copyOut(d, rid + ".apkrec");
-    }
+    keepBeamRecordings();
     // A bundle the agent could not copy out is not offered: the folder it is in goes with the instance.
     if (serve.beam && crashRec != null && !Files.isRegularFile(keptRecDir().resolve(crashRec + ".apkrec"), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
       recordings.remove(crashRec);
       crashRec = null;
+    }
+  }
+
+  /** Copies every saved recording out of a beam instance's folder before it is moved and discarded. */
+  private void keepBeamRecordings() {
+    Path d = serve.beam ? recDir() : null;
+    java.nio.file.LinkOption nf = java.nio.file.LinkOption.NOFOLLOW_LINKS;
+    if (d != null && !Files.isSymbolicLink(d.getParent()) && !Files.isSymbolicLink(d) && Files.isDirectory(d, nf)) {
+      for (String rid : recordings) copyOut(d, rid + ".apkrec");
     }
   }
 
@@ -3441,6 +3488,7 @@ final class Session {
   private void claimCrashBundle() {
     Path d = recDir();
     if (d == null || !(serve.beam || serve.allowRec)) return;
+    if (serve.beam && (Files.isSymbolicLink(d.getParent()) || Files.isSymbolicLink(d))) return;
     Path f = d.resolve(crashRid + ".apkrec");
     if (!Files.isRegularFile(f, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return;
     recordings.add(crashRid);

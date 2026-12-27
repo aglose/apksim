@@ -73,6 +73,7 @@ CHECKS = [
     ("Launch selection check", ["scripts/launch-priority-check.sh"]),
     ("Handoff retry in the tab", ["node", "scripts/handoff-retry-check.cjs"]),
     ("Handoff restore check", ["scripts/check-handoff-restore.sh"]),
+    ("Beam restart recordings check", ["scripts/check-beam-restart-recordings.sh"]),
     ("serve pacing check", ["scripts/check-pacer.sh"]),
     ("App times of the window's touches", ["scripts/check-window-times.sh"]),
     ("AChoreographer on displays of other rates", ["scripts/choreographer-check.sh"]),
