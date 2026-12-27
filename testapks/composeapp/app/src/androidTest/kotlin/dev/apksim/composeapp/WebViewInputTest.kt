@@ -913,6 +913,7 @@ class WebViewInputTest {
       expected["<input inputmode='$m'>"] = byMode[m] ?: if (m.isEmpty()) 0xc0a1 else 0x2c0a1
       expected["<input type=search inputmode='$m'>"] = byMode[m] ?: if (m.isEmpty()) 0x40a1 else 0x2c0a1
       expected["<textarea inputmode='$m'></textarea>"] = byMode[m] ?: 0x2c0a1
+      expected["<div contenteditable inputmode='$m'>x</div>"] = byMode[m] ?: 0x2c0a1
     }
     val fields = expected.keys.toList()
     page(fields.withIndex().joinToString("") { (i, f) -> "<section id=s$i>$f</section>" }) {
@@ -920,7 +921,7 @@ class WebViewInputTest {
       val got = fields.withIndex().associate { (i, f) ->
         js("document.activeElement.blur()")
         waitFor("no field") { connection() == null }
-        js("document.querySelector('#s$i input, #s$i textarea').focus()")
+        js("document.querySelector('#s$i input, #s$i textarea, #s$i [contenteditable]').focus()")
         val info = EditorInfo()
         waitFor("the field of $f") { connection(info) != null }
         f to info.inputType
@@ -950,6 +951,44 @@ class WebViewInputTest {
     assertFalse("which is no reason for the keyboard", keyboard())
     js("n.type = 'text'; n.focus()")
     waitFor("a number") { type() == (InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) }
+  }
+
+  /** What a recording leaves out: of an address or a number an input method hears, not that it is a password. */
+  @Test fun aPasswordThatIsShownIsNotRecorded() {
+    assumeTrue("apksim's recorder", onApksim)
+    val modes = listOf("", "text", "email", "url", "numeric", "decimal", "tel")
+    page(modes.withIndex().joinToString("") { (i, m) -> "<input id=p$i type=password inputmode='$m'>" } + "<input id=t>") {
+      onMain { web.requestFocus() }
+      val focused = Class.forName("dev.apksim.webview.Mac", false, WebView::class.java.classLoader).declaredMethods.single { it.name == "passwordFocused" }.apply { isAccessible = true }
+      fun password(id: String): Any? {
+        js("$id.focus()")
+        waitFor("$id") { js("document.activeElement.id") == id }
+        settled()
+        return onMain { focused.invoke(null, web, false) }
+      }
+      for (i in modes.indices) {
+        assertEquals("hidden, ${modes[i]}", true, password("p$i"))
+        js("p$i.type = 'text'")
+        settled()
+        assertEquals("shown, ${modes[i]}", true, password("p$i"))
+      }
+      assertEquals("text", false, password("t"))
+    }
+  }
+
+  /** As on a phone: the focus asks for the keyboard, also where the field had it a moment ago, and a change of the field does not. */
+  @Test fun theKeyboardComesWithTheFocusNotWithAChange() = page("<input id=q inputmode=none class=box style='top:40px'><input id=e type=email inputmode=none class=box style='top:110px'>") {
+    tap(60f, 70f)
+    pace(100)
+    assertFalse("inputmode=none", keyboard())
+    js("q.inputMode = 'text'")
+    pace(100)
+    assertFalse("another inputmode", keyboard())
+    js("q.blur(); q.focus()")
+    waitFor("the keyboard, for the focus") { keyboard() }
+    tap(60f, 140f)
+    pace(100)
+    assertTrue("an address has a keyboard whatever its inputmode", keyboard())
   }
 
   @Test fun anInputMethodEditsTheField() = page(form, "compositionstart compositionend input keydown") {

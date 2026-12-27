@@ -134,7 +134,8 @@ is capital unless `autocapitalize` says otherwise, on the field or on the form o
 address or a password (`capitals` in `PageScripts`; compared with WebView 159 on a phone, `WebViewInputTest`).
 An `inputmode` counts for text, `search`, a password, a `textarea` and a `contenteditable`, not for an address or a number (`mode`, Chromium's
 `SupportsInputModeAttribute`). A field that was a password once is one still, also where the page showed it before its first focus (`types` in `PageScripts` watches
-that), but a script that makes and changes an element before it is in the page, or does so in a shadow root, is not seen. Of 101 kinds and changes compared with that phone the `inputType`
+that), but a script that makes and changes an element before it is in the page, or does so in a shadow root, is not seen. A recording leaves such a field out whatever
+its `inputmode` (`password`). The keyboard comes with the focus, also where the same field had it a moment ago (`again`), not with a change of the field. Of 101 kinds and changes compared with that phone the `inputType`
 is another for the six date, time and colour fields alone: no text fields there, and here they take text for want of a picker ("Date, time and colour" below). Not done: Next
 is offered within a form only, where a device also goes on between fields outside of any, to a `<select>`, and not past a submit button. Its text is
 a copy, changed at once by its own edits and by the page's when no input is on its way. A commit has `keydown` and `keyup` 229 around

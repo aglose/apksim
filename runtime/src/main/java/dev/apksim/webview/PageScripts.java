@@ -335,6 +335,7 @@ final class PageScripts {
       (function(KEY) {
         const post = m => webkit.messageHandlers.apksim.postMessage(JSON.stringify(m));
         const ids = new WeakMap(), passwords = new WeakSet(), LIMIT = 10000, frame = Math.random();
+        let left = false, again = false;  // the field that has the focus lost it and has it back, in the page and not with its window
         let count = 0, last = '', said = '', sent = 0, chosen = null;
         const id = e => { if (!ids.has(e)) ids.set(e, frame + ':' + ++count); return ids.get(e); };
         const TEXT = {text: 'text', search: 'search', password: 'password', url: 'url', email: 'email', tel: 'tel', number: 'number'};
@@ -428,14 +429,18 @@ final class PageScripts {
           if (!f) f = field();
           if (apart) f.apart = true;
           const now = JSON.stringify(f);
-          if (now === last && !((tapped || edited) && f.t)) return;
+          const back = again;
+          again = false;
+          if (now === last && !((tapped || edited || back) && f.t)) return;
           last = now;
-          post({...f, tap: !!tapped, user: navigator.userActivation.hasBeenActive});
+          post({...f, tap: !!tapped, focus: back, user: navigator.userActivation.hasBeenActive});
         }
         window.apksimReport = report;
         let waiting = false;
         const later = () => { if (!waiting) { waiting = true; setTimeout(() => { waiting = false; now(); }, 0); } };
         const now = () => { if (document.hasFocus()) report(false); else last = ''; };
+        addEventListener('focusout', () => { left = document.hasFocus(); }, true);
+        addEventListener('focusin', () => { again = left; left = false; }, true);
         for (const type of ['focusin', 'focusout', 'input', 'selectionchange', 'change', 'focus', 'blur']) addEventListener(type, later, true);
         // Before the answer to the key or tap that moved the focus here, which no report of this frame's comes with.
         // And as the focus leaves it: the frame that has it next may be one no script of ours runs in (sandbox="").

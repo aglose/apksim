@@ -42,11 +42,12 @@ final class PageField {
   }
 
   /**
-   * Whether what is typed goes to a password field of the page's, whatever the input method is told of it (inputmode).
+   * Whether what is typed goes to a password field of the page's, whatever the input method is told of it (inputmode),
+   * also while the page shows it as text.
    * `unsure`: the answer when the page has not said.
    */
   boolean password(boolean unsure) {
-    return unknown ? unsure : field != null && field.optString("t").equals("password");
+    return unknown ? unsure : field != null && (field.optString("t").equals("password") || field.optBoolean("was"));
   }
 
   void reset() {
@@ -73,7 +74,7 @@ final class PageField {
     unknown = elsewhere || m.optBoolean("unknown");
     JSONObject was = field, now = m.has("t") ? m : null;
     boolean other = was == null || now == null ? was != now : !same(was, now, "i", "t", "m", "a", "c", "was");
-    boolean another = was == null || now == null ? was != now : !same(was, now, "i");  // not one that has changed: a password that is shown, another inputmode
+    boolean another = was == null || now == null ? was != now : !same(was, now, "i") || m.optBoolean("focus");  // not one that has changed: a password that is shown, another inputmode
     field = now;
     if (!view.hasFocus()) return;
     InputMethodManager imm = manager();
