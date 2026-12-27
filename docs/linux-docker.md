@@ -93,7 +93,8 @@ another). It never fetches anything to launch an APK.
 - **System packages the image installs and a tarball cannot bring.** `libexpat1` (`android.util.Xml.parse` fails without it)
   and `tzdata`, with `tzdata-legacy` for old zone names such as `US/Pacific`: most hosts have the first two. Optional: Mesa for offscreen GLES (`libegl1
   libgles2 libegl-mesa0 libgl1-mesa-dri`), for `apksim serve` the encoders
-  (`libopenh264-7 libvpx9 libopus0`), and for WebView pages `libwebkit2gtk-4.1-0 xvfb libxtst6`. Without the last three a
+  (`libopenh264-7 libvpx9 libopus0`), `iproute2` for an app's `VpnService` in a
+  container (it also needs `--cap-add=NET_ADMIN --device /dev/net/tun`), and for WebView pages `libwebkit2gtk-4.1-0 xvfb libxtst6`. Without the last three a
   WebView stays blank, and the log says so. It never uses your own display.
 - **Locale.** With none set, or `C`, the launcher uses `C.UTF-8`, so paths that are not ASCII work. A locale that the host
   does not have (`LANG=en_US.UTF-8` over ssh, say) leaves Java without UTF-8 names: use one it has, or none.
