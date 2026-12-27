@@ -93,11 +93,17 @@ public final class ReplayMatchCheck {
         {"{\"a\":\"\\u0022hunter2\\u0022\"}", "{\"a\":\"\\u0022xxxxxxx\\u0022\"}"},
         {"a\\nhunter2", "a\\nxxxxxxx"}, {"a\\rhunter2", "a\\rxxxxxxx"}, {"a\\thunter2", "a\\txxxxxxx"},
         {"a\\bhunter2", "a\\bxxxxxxx"}, {"a\\fhunter2", "a\\fxxxxxxx"},
-        {"a\\\\\\nhunter2", "a\\\\\\nxxxxxxx"}}) {
+        {"{\"v\":\"{\\\"note\\\":\\\"a\\\\nhunter2\\\"}\"}", "{\"v\":\"{\\\"note\\\":\\\"a\\\\nxxxxxxx\\\"}\"}"},
+        {"{\"v\":\"{\\\"q\\\":\\\"p\\\\u003dhunter2\\\"}\"}", "{\"v\":\"{\\\"q\\\":\\\"p\\\\u003dxxxxxxx\\\"}\"}"},
+        {"{\"v\":\"{\\\"q\\\":\\\"\\\\u0022hunter2\\\\u0022\\\"}\"}", "{\"v\":\"{\\\"q\\\":\\\"\\\\u0022xxxxxxx\\\\u0022\\\"}\"}"},
+        {"{\"v\":\"{\\\"p\\\":\\\"a\\\\thunter2\\\"}\"}", "{\"v\":\"{\\\"p\\\":\\\"a\\\\txxxxxxx\\\"}\"}"}}) {
       check(c[1].equals(text(Recording.scrub(c[0].getBytes(StandardCharsets.UTF_8), "hunter2"))), "scrub: found right after an escape: " + c[0]);
     }
-    check(Recording.scrub("3Dhunter2 nhunter2 a\\\\nhunter2 a\\\\u0022hunter2".getBytes(StandardCharsets.UTF_8), "hunter2") == null,
-        "scrub: the same letters without % or an unescaped backslash are a longer word");
+    check(Recording.scrub("3Dhunter2 nhunter2".getBytes(StandardCharsets.UTF_8), "hunter2") == null,
+        "scrub: the same letters without % or a backslash are a longer word");
+    check("{\"v\":\"{\\\"p\\\":\\\"\\xxxxxxxx\\\"}\"}".equals(
+        text(Recording.scrub("{\"v\":\"{\\\"p\\\":\\\"\\\\u0026hunter2\\\"}\"}".getBytes(StandardCharsets.UTF_8), "&hunter2"))),
+        "scrub: nested JSON \\uXXXX escape at start of secret is still redacted");
     check("p=xxxx&u=1".equals(text(Recording.scrub("p=abc%25&u=1".getBytes(StandardCharsets.UTF_8), "abc%"))), "scrub: a last % that was encoded leaves nothing behind");
 
     // ---- scrub: secrets with internal control characters (JSON short escapes, u00xx, percent-encoding)

@@ -144,8 +144,8 @@ takes the same text out of the requests that carried it: while it leaves charact
 a save every request begun after they were typed whose body or URL holds them (each character as itself,
 percent-encoded or a JSON escape; 4 characters or more, not inside a longer word; the `input` channel must be on) is
 written with as many `x` in their place and marked `_apksimRedactedInput`. The
-recorded body is then the one the replay sends, and matches exactly; the bundle no longer holds the password in its
-HAR either. A marked entry also answers a request with its method and URL whose body differs (`matched:
+recorded body is then the one the replay sends, and matches exactly; the bundle no longer holds the password in the
+requests of its HAR either. A marked entry also answers a request with its method and URL whose body differs (`matched:
 ["redacted-input"]`): the body is the part the replay cannot type, for instance when Delete was used in a way the
 recorder's count missed. Why not match every sign-in on method and URL alone: `--network-match method,url` does that
 for every request of the replay, so two POSTs to one URL with different bodies get each other's answers; the mark

@@ -664,10 +664,10 @@ final class Recording {
   private static boolean afterEscape(byte[] d, int at) {
     if (at >= 3 && d[at - 3] == '%' && hex(d[at - 2]) >= 0 && hex(d[at - 1]) >= 0) return true;
     if (at >= 6 && d[at - 6] == '\\' && d[at - 5] == 'u' && hex(d[at - 4]) >= 0 && hex(d[at - 3]) >= 0 && hex(d[at - 2]) >= 0
-        && hex(d[at - 1]) >= 0 && oddBackslashes(d, at - 6)) {
+        && hex(d[at - 1]) >= 0) {
       return true;
     }
-    return at >= 2 && d[at - 2] == '\\' && "nrtbf".indexOf(d[at - 1]) >= 0 && oddBackslashes(d, at - 2);
+    return at >= 2 && d[at - 2] == '\\' && "nrtbf".indexOf(d[at - 1]) >= 0;
   }
 
   /** Whether an odd run of backslashes ends at `slash` (so `d[slash]` introduces an escape rather than completing `\\`). */
@@ -718,9 +718,9 @@ final class Recording {
     }
     if (percent) to[m++] = p;
     // A JSON escape: the two-character ones (\" \\ \/ \b \f \n \r \t), and a u escape for each UTF-16 unit.
-    if (at + 1 < d.length && d[at] == '\\' && !oddBackslashes(d, at - 1)) {
+    if (at + 1 < d.length && d[at] == '\\') {
       int esc = jsonEscape(cp);
-      if (esc >= 0 && d[at + 1] == esc) to[m++] = at + 2;
+      if (esc >= 0 && d[at + 1] == esc && (cp >= ' ' || !oddBackslashes(d, at - 1))) to[m++] = at + 2;
       p = at;
       boolean unicode = true;
       for (char u : Character.toChars(cp)) {
