@@ -19,7 +19,7 @@
 
 static JavaVM *vm;
 static jclass helper;
-static jmethodID m_read, m_files, m_fd, m_afd_start, m_afd_length, m_afd_fd, m_afd_close;
+static jmethodID m_read, m_files, m_fd, m_config, m_afd_start, m_afd_length, m_afd_fd, m_afd_close;
 static jfieldID f_fd;
 
 typedef struct Manager {
@@ -57,7 +57,8 @@ void assets_init(void *jenv) {
   m_files = !m_read ? NULL : (*env)->GetStaticMethodID(env, c, "files", "(Landroid/content/res/AssetManager;Ljava/lang/String;)[Ljava/lang/String;");
   m_fd = !m_files ? NULL : (*env)->GetStaticMethodID(env, c, "fd",
                                    "(Landroid/content/res/AssetManager;Ljava/lang/String;)Landroid/content/res/AssetFileDescriptor;");
-  m_afd_start = !m_fd ? NULL : (*env)->GetMethodID(env, afd, "getStartOffset", "()J");
+  m_config = !m_fd ? NULL : (*env)->GetStaticMethodID(env, c, "configuration", "(Landroid/content/res/AssetManager;)[I");
+  m_afd_start = !m_config ? NULL : (*env)->GetMethodID(env, afd, "getStartOffset", "()J");
   m_afd_length = !m_afd_start ? NULL : (*env)->GetMethodID(env, afd, "getLength", "()J");
   m_afd_fd = !m_afd_length ? NULL : (*env)->GetMethodID(env, afd, "getFileDescriptor", "()Ljava/io/FileDescriptor;");
   m_afd_close = m_afd_fd ? (*env)->GetMethodID(env, afd, "close", "()V") : NULL;
@@ -120,6 +121,25 @@ static Manager *am_from_java(JNIEnv *env, jobject am) {
 }
 
 void *assets_manager_from_java(void *jenv, void *jam) { return am_from_java((JNIEnv *)jenv, (jobject)jam); }
+
+int assets_read_configuration(void *am_ptr, int32_t out[ACONFIG_WIRE_INTS]) {
+  Manager *m = (Manager *)am_ptr;
+  if (!m || !out) return 0;
+  JNIEnv *env = env_for_call();
+  if (!env || !m_config) return 0;
+  int ok = 0;
+  jobject am = (*env)->NewLocalRef(env, m->java);
+  jvalue args[1] = {{.l = am}};
+  jintArray arr = am ? (*env)->CallStaticObjectMethodA(env, helper, m_config, args) : NULL;
+  if (arr && !threw(env, "AConfiguration_fromAssetManager") && (*env)->GetArrayLength(env, arr) >= ACONFIG_WIRE_INTS) {
+    (*env)->GetIntArrayRegion(env, arr, 0, ACONFIG_WIRE_INTS, out);
+    ok = !threw(env, "AConfiguration_fromAssetManager");
+  }
+  if (arr) (*env)->DeleteLocalRef(env, arr);
+  if (am) (*env)->DeleteLocalRef(env, am);
+  threw(env, "AConfiguration_fromAssetManager");
+  return ok;
+}
 
 static Asset *am_open(Manager *m, const char *name, int mode) {
   (void)mode;  // every asset is read whole (AASSET_MODE_BUFFER): the others only hint at how it will be read

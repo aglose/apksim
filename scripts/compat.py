@@ -502,8 +502,8 @@ def analyze(apk, abi, gles, timings):
                 "native-activity",
                 ("An enabled launcher activity" if launcher else "An enabled activity")
                 + " that is, or extends, android.app.NativeActivity has partial support: lifecycle, ANativeWindow "
-                "surface callbacks and ANativeActivity_* helpers work, while input-queue callbacks (AInputQueue), "
-                "AConfiguration_* and Vulkan are unsupported; library/import failures are reported separately.",
+                "surface callbacks and ANativeActivity_* helpers work, while input-queue callbacks (AInputQueue) "
+                "and Vulkan are unsupported; library/import failures are reported separately.",
             )
         if ignored:
             add(1, "manifest", f"apksim ignores what the manifest declares: {ignored}.")

@@ -1141,7 +1141,7 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   the live activity under a mutex, release the mutex before calling Java, and post finish, window format, window
   flags (add and remove as a mask) or show/hide IME to the main looper. Queued work checks NativeActivity's
   own mDestroyed field, even when the app's subclass declares a field of the same name.
-  `AInputQueue` callbacks remain no-ops (`KnownGaps.note`), and `AConfiguration_*` and Vulkan remain missing.
+  `AInputQueue` callbacks remain no-ops (`KnownGaps.note`), and Vulkan remains missing (`AConfiguration_*` works via `aconfig.c`).
   Fixture `testapks/nativeactivity-fixture` and `scripts/nativeactivity-check.py` check load, create, window callback
   order and thread, posted pixels across Home and rotation, Surface round trips, late posts and swaps, all five helpers,
   the main lifecycle, focus, content-rect, configuration, low-memory, saved state across a recreate, and the
@@ -1186,6 +1186,20 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   both to any subsequent crash. `codefixture.c` `mprotect_self_code` / `NativeLoaderTest.mprotectDoesNotStripExecuteFromActiveCodePages`
   and `CrashCheck` (`scripts/check-crash.sh`).
 - `jnigraphics.c` (Mac and Linux): libjnigraphics' `AndroidBitmap_*` for ELF code, through `NativeBitmaps` (see "Video").
+- `aconfig.c` (Mac and Linux): all 50 libandroid `<android/configuration.h>` (`AConfiguration_*`) symbols exported by
+  NDK `libandroid.so` (`new`, `delete`, `copy`, `fromAssetManager`, `diff`, `match`, `isBetterThan`, and all
+  getter/setter pairs including `getScreenRound` and API 34 `get`/`setGrammaticalGender`; `AConfiguration_setScreenRound`
+  is declared in the NDK header without an export in `libandroid.map.txt` and is absent from `libandroid.so` and the
+  census). `AConfiguration_fromAssetManager` reads the Java `AssetManager`'s active `ResTable_config` under the
+  `AssetManager`'s lock (including BCP-47 `localeScript`, `localeVariant`, `localeNumberingSystem`, and
+  `localeScriptWasComputed`, plus per-`AssetManager` grammatical gender stored on `CppAssetManager2` by apksim's
+  `ShadowArscAssetManager14`) via `assets.c` / `dev.apksim.NativeAssets` (including from native pthreads via daemon
+  attach), and resets to zeroed `ACONFIGURATION_*_ANY` defaults when `am` is NULL or detached. `AConfiguration_isBetterThan`
+  follows AOSP's `configuration.cpp` direction (`base->isBetterThan(*test, requested)`, answering whether `base` is better
+  than `test`). Locale matching and ranking in `match` / `isBetterThan` are an approximation that compares language,
+  explicit script, country, variant, and numbering system directly without AOSP's CLDR likely-script or region-distance
+  tables. Default engine only (the standalone ART loader builds without `aconfig.c` under `APKSIM_STANDALONE_ART`).
+  `aconfigfixture.c` / `NativeConfigurationTest`.
 - `atrace.c` (Mac and Linux): libandroid's `<android/trace.h>` (`ATrace_isEnabled`, `ATrace_beginSection`, `ATrace_endSection`, `ATrace_beginAsyncSection`, `ATrace_endAsyncSection`, `ATrace_setCounter`), through `NativeTrace` into `PerfettoTracer`; `ATrace_isEnabled` is a single atomic load when tracing is off.
 - `sharedmem.c` (Mac and Linux), "Shared memory" (issue 1173): the NDK's `ASharedMemory_create`, `getSize`, `setProt` and
   `dupFromJava`, all four missing imports before. A region is an unlinked file in the scratch folder (`Storage.scratch`, which

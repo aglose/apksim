@@ -289,6 +289,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`grantPermissions(String...)`, `grantPermissions(int, int, String...)`, `denyPermissions(String...)`,
   `denyPermissions(int, int, String...)`) also call `PermissionGuards.syncTelephony` when a telephony permission
   changes, so a Robolectric upgrade that recopies this class must keep those four hooks.
+- `org.robolectric.shadows.ShadowArscAssetManager14` (apksim's copy of Robolectric 4.18.1's): `nativeSetConfiguration`
+  stores the API 34+ `grammaticalGender` on the target `CppAssetManager2` (`SetGrammaticalGender`, read by
+  `dev.apksim.NativeAssets` for `AConfiguration_fromAssetManager` in `native/aconfig.c`) instead of dropping it before
+  forwarding to `ShadowArscAssetManager10`. Keep this hook at Robolectric upgrades (`NativeConfigurationTest`).
 - `ShadowSimTelephony` reads private fields of Robolectric's telephony shadows by reflection so per-getter permission
   rules never toggle Robolectric's shared static `readPhoneStatePermission` flag across threads: `ShadowTelephonyManager`
   (`line1Number`, `meid`, `slotIndexToMeid`, `dataEnabled`, `isDataConnectionAllowed`, `isDataRoamingEnabled`,

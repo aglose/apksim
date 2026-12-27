@@ -84,7 +84,7 @@ TARGETS = (
             "aaudio.c", "elfloader.c", "bionic.c", "bionic_common.c", "bionic_signals.c",
             "bionic_libc.c", "bionic_fts.c", "bionic_sys.c", "bionic_wchar.c", "bionic_net.c",
             "bionic_events.c", "bionic_inotify.c", "jnibridge.c", "jnigraphics.c", "nativegl.c",
-            "msaaresolve.c", "externaltex.c", "hwbuffer.c", "assets.c", "alooper.c",
+            "msaaresolve.c", "externaltex.c", "hwbuffer.c", "assets.c", "aconfig.c", "alooper.c",
             "atrace.c", "sharedmem.c", "crashnotes.c", "rawsyscalls.c", "nativeactivity.c",
         ),
         ("-O2", "-Wno-deprecated-declarations"),

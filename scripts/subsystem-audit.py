@@ -59,7 +59,7 @@ STATUS = {
     'native-gles': ('partial', '--gles', 'EGL, GLES and ANativeWindow called from native libraries work on an Apple Silicon Mac with ANGLE (the Android SDK emulator has it, or APKSIM_GLES_DIR) and in the Linux image (Mesa, on the CPU), stubs without either'),
     'native-audio': ('missing', '', 'OpenSL ES / AAudio missing by default (macOS APKSIM_AAUDIO=1 enables muted PCM callback output)'),
     'app-widgets': ('partial', '', 'the system\'s widget service, for an AppWidgetHost of the app\'s own; no home screen (docs/internals/app-widgets.md)'),
-    'native-activity': ('partial', '', 'NativeActivity lifecycle, ANativeWindow surface callbacks and ANativeActivity_* helpers work: AInputQueue, AConfiguration_* and Vulkan are missing'),
+    'native-activity': ('partial', '', 'NativeActivity lifecycle, ANativeWindow surface callbacks and ANativeActivity_* helpers work: AInputQueue and Vulkan are missing'),
     'car-apps': ('partial', 'car show', 'a host for Car App Library templates and maps; no microphone, car hardware, CarConnection or android.car.Car (docs/internals/car-apps.md)'),
     'xr-headset': ('partial', '--device xr, xr', 'Home and Full Space panels, planes, anchors and head pose of Jetpack XR; no 3D models, environments, hands or eyes (docs/internals/xr.md)'),
     'ai-glasses': ('partial', '--glasses, --device glasses, glasses', 'a second display, touchpad, battery and camera button for Jetpack Projected; no microphone, speakers or camera pictures (docs/internals/glasses.md)'),

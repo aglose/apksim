@@ -268,8 +268,12 @@ void *msaaresolve_function(const char *name);
 static inline void *msaaresolve_function(const char *name) { (void)name; return NULL; }
 #endif
 // assets.c: libandroid's AAssetManager_*, AAsset_*, AAssetDir_*, through dev.apksim.NativeAssets. Init takes a JNIEnv *.
+enum { ACONFIG_WIRE_INTS = 28 };
 void assets_init(void *env);
 void *assets_lookup(const char *name);
+int assets_read_configuration(void *am, int32_t out[ACONFIG_WIRE_INTS]);
+// aconfig.c: libandroid's <android/configuration.h> (AConfiguration_*).
+void *aconfig_lookup(const char *name);
 // nativegl.c: native code's own EGL on a GLES library (ANGLE on a Mac, Mesa on Linux), and libandroid's ANativeWindow_*,
 // through dev.apksim.NativeWindows. Init takes a JNIEnv *. lookup has the functions that are apksim's; every other gl* and egl*
 // name is the library's, through missing_stub.

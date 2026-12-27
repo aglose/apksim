@@ -1,7 +1,8 @@
 // android.app.NativeActivity's framework natives and libandroid's ANativeActivity_* functions (issue 1144): one
 // ANativeActivity and callback table per activity, the library's entry point called with the saved state, and the
 // lifecycle and window callbacks as Java's calls come. The library is loaded by ElfLoader through the existing ELF
-// loader; its Module handle is passed to create(). AInputQueue, AConfiguration_* and Vulkan stay out of scope here.
+// loader; its Module handle is passed to create(). AInputQueue and Vulkan stay out of scope here
+// (AConfiguration_* lives in aconfig.c).
 //
 // Every callback comes on the main thread, from the framework's own calls. The ANativeWindow is the window's Surface's
 // (nativegl.c), and a reference to it is held from onNativeWindowCreated until onNativeWindowDestroyed returned, as
