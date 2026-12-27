@@ -112,6 +112,7 @@ public final class TestActivities {
       Thread.sleep(millis);  // also its checks: a negative value throws, an interrupt throws
       return;
     }
+    if (UiaAdaptive.ON) millis = UiaAdaptive.pollInterval(millis);
     pumpFor(TimeUnit.MILLISECONDS.toNanos(millis));
   }
 

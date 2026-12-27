@@ -609,7 +609,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   launch-time budget: what it measures, why against a fixed anchor, moving the anchor), `test-cpu-gate.md` (the same for a test run's CPU: shapes, measured spread, budget), `conformance.md` (libraries'
   documented behaviour here against an emulator, `scripts/conformance.py`: the table per library, causes fixed and left),
   `api-levels.md` (a spike that ran the API 30 framework: how far it got, what broke, what `--api 30` would cost),
-  `uiautomator-engine.md` (`--uia engine`: UiAutomator's idle waits, gesture time and accessibility events decided
+  `uiautomator-engine.md` (`--uia engine` and `--uia adaptive`: UiAutomator's idle waits, gesture time and accessibility events decided
   in-process; a prototype), `corpus.md` (the offline app corpus: what it checks, how to add an app, the findings and
   which are real), `stub-census.tsv` and `stub-census-registered.txt` (generated: every framework native and what
   covers it; `scripts/stub-census.sh`).

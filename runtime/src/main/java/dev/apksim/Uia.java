@@ -81,10 +81,10 @@ public final class Uia {
 
   private static volatile Boolean on;
 
-  /** Whether the engine is asked for (-Dapksim.uia=engine). */
+  /** Whether the engine is asked for (--uia engine or --uia adaptive). */
   static boolean on() {
     Boolean b = on;
-    if (b == null) on = b = "engine".equals(System.getProperty("apksim.uia"));
+    if (b == null) on = b = UiaAdaptive.ON || "engine".equals(System.getProperty("apksim.uia"));
     return b;
   }
 
@@ -104,6 +104,7 @@ public final class Uia {
     connected = false;
     automation = null;
     collector = null;
+    if (UiaAdaptive.ON) UiaAdaptive.invalidate();
     UiaWorkers.reset();
   }
 
@@ -135,6 +136,7 @@ public final class Uia {
     if (!connected) return;
     AccessibilityEvent e = new AccessibilityEvent(event);  // the sender may reuse its own
     if (e.getEventTime() == 0) e.setEventTime(SystemClock.uptimeMillis());
+    if (UiaAdaptive.ON) UiaAdaptive.changed();
     Stats.events++;
     if (TRACE) System.err.println("[apksim] uia event: " + AccessibilityEvent.eventTypeToString(e.getEventType()) + " " + e.getClassName());
     List<AccessibilityEvent> c = collector;
@@ -340,6 +342,10 @@ public final class Uia {
     long fingerprint = 0;
     long readAt = 0;
     long sameSince = 0;
+    // Only ordinary query waits can reuse a stable screen. A filter must see every scheduled event.
+    boolean adaptive = UiaAdaptive.ON && stop == null && workMs < 0 && quietMs >= STEADY_MS;
+    long window = adaptive ? UiaAdaptive.window(STEADY_MS) : STEADY_MS;
+    boolean shorter = window < STEADY_MS;
     while (true) {
       if (stop != null && stop.getAsBoolean()) return Idle.STOPPED;
       long now = SystemClock.uptimeMillis();
@@ -349,8 +355,16 @@ public final class Uia {
       if (mask == 0) {
         done = Idle.QUIET;
       } else {
-        if (now - t0 >= FINGERPRINT_AFTER_MS && (!have || now - readAt >= FINGERPRINT_EVERY_MS)) {
+        // Compose posts a dispatcher task on each frame. Drain due tasks before sampling the resulting tree.
+        if ((!shorter || (mask & DUE) == 0) && now - t0 >= (shorter ? 1 : FINGERPRINT_AFTER_MS)
+            && (!have || now - readAt >= FINGERPRINT_EVERY_MS || shorter && now - sameSince >= window)) {
           long f = UiaTree.fingerprint();
+          if (shorter && !UiaAdaptive.matches(f)) {
+            UiaAdaptive.miss();
+            shorter = false;
+            have = false;
+            if (now - t0 < FINGERPRINT_AFTER_MS) continue;
+          }
           if (!have || f != fingerprint) {
             fingerprint = f;
             sameSince = now;
@@ -358,7 +372,14 @@ public final class Uia {
           }
           readAt = now;
         }
-        boolean steady = have && now - sameSince >= STEADY_MS;
+        boolean steady = have && now - sameSince >= (shorter ? window : STEADY_MS);
+        // Do not jump past a delayed callback or a barrier hiding app work to save a few frames.
+        if (steady && shorter && (mask & DUE) == 0
+            && (pending(Math.max(workBy, t0 + FINGERPRINT_AFTER_MS + STEADY_MS), now) & WORK) != 0) {
+          shorter = false;
+          have = false;  // restart the full observation window, including its initial delay
+          steady = false;
+        }
         // Work scheduled within the time allowed gets its turn first; past that, work that keeps coming (a ticker)
         // holds the wait no more than frames do.
         if (steady && (mask & DUE) == 0 && ((mask & WORK) == 0 || now >= workBy)) done = Idle.STEADY;
@@ -372,9 +393,16 @@ public final class Uia {
             continue;  // a worker's last act was a post to this thread, made since the queue was looked at
           }
         }
+        if (UiaAdaptive.ON) {
+          if (adaptive && done == Idle.STEADY && mask == FRAME) UiaAdaptive.steady(fingerprint, shorter);
+          else UiaAdaptive.invalidate();
+        }
         return done;
       }
-      if (main.isIdle() && main.getNextScheduledTaskTime().isZero()) return Idle.STUCK;
+      if (main.isIdle() && main.getNextScheduledTaskTime().isZero()) {
+        if (UiaAdaptive.ON) UiaAdaptive.invalidate();
+        return Idle.STUCK;
+      }
       main.runOneTask();  // what is due, else the clock moves to the next one
       Stats.tasks++;
     }
@@ -482,6 +510,12 @@ public final class Uia {
    */
   private static void pollSleep(long ms) {
     Stats.pollSleeps++;
+    if (UiaAdaptive.ON && connected && RealTimeClock.requested() && ms > 16 && TestActivities.canRunMainQueue()
+        && StackWalker.getInstance().walk(s -> s.skip(2).findFirst().map(f ->
+            f.getClassName().equals("androidx.test.uiautomator.WaitMixin")).orElse(false))) {
+      UiaAdaptive.poll(ms);
+      return;
+    }
     if (WORKERS) realTime(ms, UiaWorkers::busy);
     SystemClock.sleep(ms);
   }
@@ -542,6 +576,7 @@ public final class Uia {
   /** One line on stderr at the end of a run with the engine on: what it did and what it cost. */
   static void report() {
     if (!on()) return;
+    if (UiaAdaptive.ON) UiaAdaptive.report();
     StringBuilder idle = new StringBuilder();
     int total = 0;
     for (Idle i : Idle.values()) {

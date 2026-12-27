@@ -465,7 +465,7 @@ under `/sdcard` and change or delete Settings values. Neither is backed up or re
 | `-e KEY VALUE` | An instrumentation argument (`class`, `package`, or any your tests read) |
 | `--realtime-clock` | In test runs, the clock follows real time instead of skipping idle time. Needed for an app that asks for frames without end from its start, such as one with a frame-rate monitor |
 | `--precise-waits on\|off\|auto` | With `--realtime-clock`, spin the last part of short waits where the OS wakes sleeps late (VM CI runners); `auto` probes and does nothing on a desktop Mac |
-| `--uia engine\|classic` | In test runs, UiAutomator's idle waits, gesture time and accessibility events decided in-process (`engine`, experimental: docs/uiautomator-engine.md); `classic` is the default |
+| `--uia adaptive\|engine\|classic` | In test runs, `engine` handles UiAutomator waits and gestures in-process. `adaptive` also learns shorter waits for repeated queries. Both are experimental. `classic` is the default. See docs/uiautomator-engine.md |
 | `--start-activities` | In test runs, an activity the app starts comes up, as on a device, instead of only being recorded |
 | `--test-outputs DIR` | In test runs, the Test Storage service's files (what a report library such as Allure writes) go under DIR, laid out as a device's `/sdcard/googletest` |
 | `--mock-maker auto\|keep\|subclass\|inline\|NAME` | Mockito's mock maker for the tests; `auto` is the default |

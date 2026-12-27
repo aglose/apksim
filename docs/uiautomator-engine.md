@@ -10,6 +10,42 @@ tests"; `--uia engine` (`-Dapksim.uia=engine`, test runs only) is `dev.apksim.Ui
 scripts/instrument.py APP TEST -- --uia engine
 ```
 
+## Adaptive waits
+
+Pass `--uia adaptive` to opt into the engine plus shorter waits on repeated queries. The default is still `classic`.
+The test APK needs no changes.
+
+```bash
+./apksim --headless --uia adaptive --instrument TEST.apk APP.apk
+scripts/instrument.py APP.apk TEST.apk -- --uia adaptive --realtime-clock
+```
+
+- On a screen that keeps drawing, the first query uses the engine's full stability check. When the next
+  query sees the same tree, the engine checks it again after 96 ms of app time. Successful repeats reduce
+  that interval to 48, 24 and finally 12 ms. The wait still runs due work and checks for delayed messages.
+  Input, accessibility events and changes to the tree invalidate the shortcut. After eight shortcuts the
+  next query does a full check. A missing view still has to appear for a selector to match.
+- Each test can remember which intervals worked after each input. The app's APK cache holds a small file
+  per test, test APK, device qualifiers and clock. Only confidence levels are saved. A new run always
+  establishes stability again. Preserve the APK cache between CI runs to reuse the hints. A failed test
+  drops its loaded profile. Read errors and malformed files fall back to learning in memory.
+- With `--realtime-clock`, an accessibility event can wake an AndroidX `WaitMixin` poll after at least
+  16 ms. UiAutomator evaluates the actual condition again. When there is no event, the ordinary poll
+  interval still applies. Work on another thread and network responses can take real time.
+
+For a test harness with its own polling loop there is a separate opt-in. For example, if
+`example.Driver.awaitReady` checks a condition against a deadline and calls `Thread.sleep(10)` on each miss, add
+`--jvm '-Dapksim.uia.pollMethod=example.Driver#awaitReady'` with `--uia adaptive`. Direct one-argument
+`Thread.sleep(long)` calls of 2–100 ms in that method start at 1 ms and double every four retries up to the
+original interval. A gap longer than the interval plus 16 ms starts a new burst. Use a method dedicated to polling.
+All matching sleeps are eligible, including overloads. A loop with a fixed retry count would get less time,
+and a check with side effects could run more often. Leave this off for gesture pacing and intentional delays.
+
+The run reports loaded profiles, shorter waits, fallbacks and poll wakeups. For a named helper the reported
+milliseconds count reductions in requested sleep. Measure suite speed separately. Compare the same APKs and
+clock across repeated runs. Timers, slow transitions and workers can still change a screen after a check,
+and a faster query can miss a change the longer wait happened to catch. Use explicit conditions for readiness.
+
 ## Why
 
 On a device UiAutomator is another process. It cannot know when the app is idle, so it takes 500 ms without an

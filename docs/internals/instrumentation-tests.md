@@ -841,6 +841,18 @@ clock. `UiaEngineTest` (CI runs it and the other
 UiAutomator tests with `--uia engine -e uiaEngine true`, on both clocks) checks it, and passes on the API 36 emulator.
 `-Dapksim.uia.trace=true` prints each idle wait, sleep and event.
 
+**Adaptive queries** (`--uia adaptive`, test runs only) use the engine above. `Instrument.RawListener` starts
+and finishes `UiaAdaptive` for each JUnit test. The action index counts injected down events. After a full
+steady wait with only frames left, another query compares live fingerprints twice, draining due Compose
+dispatcher posts first. A changed tree drops confidence. Pending delayed work keeps the full wait and
+`executeAndWaitForEvent` never takes this shortcut. A 512-byte score file in the APK cache is keyed by the
+test APK's `ApkCache.key` and a hash of display name, qualifiers and clock. Concurrent writers replace it
+atomically, so a hint may be lost. No tree or UI text goes into the file. Real-time AndroidX WaitMixin polls
+can wake through `TestActivities.pumpUntil` on an accessibility event. Only an explicitly selected custom
+retry method (`-Dapksim.uia.pollMethod=package.Driver#method`, including Kotlin value-class mangling)
+can shorten its own main-thread sleeps. `UiaAdaptiveTest` checks repeated queries, a delayed change and
+unrelated events on both clocks. See docs/uiautomator-engine.md for limits.
+
 Not supported yet: `adb shell am instrument` of a test APK (only of a self-targeting instrumentation, see "adb device"), shell commands that need another process or the Host loop (input, screencap, `am instrument`), and
 test-services shell calls. A test that reaches a
 server compiled into the app reaches it from here when the Mac is on that network, where an emulator does not;

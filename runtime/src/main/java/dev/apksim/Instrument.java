@@ -563,6 +563,7 @@ final class Instrument {
       current++;
       code = OK;
       failure = null;
+      if (UiaAdaptive.ON) UiaAdaptive.begin(d.getDisplayName());
       dev.apksim.net.Net.testStarted();
       Bundles.testStarted(d);
       TestRecorder.testStarted(d);
@@ -618,6 +619,7 @@ final class Instrument {
         networkFailures.add(failure);
         Bundles.listenerFailure(d, failure.getException());
       }
+      if (UiaAdaptive.ON) UiaAdaptive.finish(code == OK);
       Bundles.testFinished(d, code == OK, code == FAILURE);
       TestRecorder.testFinished(d, code == FAILURE);
       String stream = code == FAILURE ? "\nError in " + d.getMethodName() + "(" + d.getClassName() + "):\n" + trace(failure) : ".";

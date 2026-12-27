@@ -179,6 +179,15 @@ modes_uiautomator() {
     --xml tests/junit-uia-engine-realtime.xml -e class "$classes" -e uiaEngine true -e realtimeClock true \
     -- --uia engine --realtime-clock
   python3 scripts/ci-no-skips.py tests/junit-uia-engine-realtime.xml 23
+  # Repeated queries must still run a pending change, on either clock.
+  local adaptive=dev.apksim.composeapp.UiaAdaptiveTest,dev.apksim.composeapp.UiaEngineTest
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-uia-adaptive.xml -e class "$adaptive" -e uiaEngine true -e uiaAdaptive true -- --uia adaptive
+  python3 scripts/ci-no-skips.py tests/junit-uia-adaptive.xml 8
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-uia-adaptive-realtime.xml -e class "$adaptive" -e uiaEngine true -e uiaAdaptive true -e realtimeClock true \
+    -- --uia adaptive --realtime-clock
+  python3 scripts/ci-no-skips.py tests/junit-uia-adaptive-realtime.xml 8
   # --start-activities
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-start.xml -e startActivities true \

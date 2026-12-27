@@ -658,6 +658,7 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   protected boolean injectInputEvent(android.view.InputEvent event, boolean sync) {
     // --uia engine: a test's first use of UiAutomation turns accessibility on, as on a device
     if (TestActivities.testRun() || Looper.myLooper() == Looper.getMainLooper()) Uia.connect(real);
+    if (UiaAdaptive.ON && Uia.active()) UiaAdaptive.input(event);
     return deliver(event, sync);
   }
 
