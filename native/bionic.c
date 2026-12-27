@@ -609,10 +609,38 @@ static inline Shell *shell_of(void *object) { return (Shell *)(((uintptr_t)objec
 
 static inline int is_static_init(void *p) { return (uintptr_t)p < 0x100000; }
 
+// A process-shared mutex (pthread_mutexattr_setpshared) can lie in memory another process maps too, or in a file that
+// outlives this process: libmdbx and LMDB keep theirs in a database's lock file. The pointer in it means something
+// only to the process that made it, so such a mutex has its slot's low bit set and, in the word after the slot (40
+// bytes leave room for both), a number that is its maker's: one drawn once per process, plus the pid, which tells a
+// fork's child from its parent. In any other process it is no mutex: every call on it answers EINVAL (macOS's, for
+// memory that holds none) and destroy leaves it alone. Before, it was whatever the pointer led to there: a SIGBUS
+// in pthread_mutex_lock, or EINVAL by luck and then an abort in free().
+typedef struct { _Atomic(void *) host; uint64_t maker; } SharedShell;
+static uint64_t this_process(void) {
+  static _Atomic uint64_t drawn;
+  uint64_t v = atomic_load(&drawn), mine;
+  if (!v) {
+    do arc4random_buf(&mine, sizeof mine); while (!mine);
+    if (atomic_compare_exchange_strong(&drawn, &v, mine)) v = mine;
+  }
+  return v + (uint64_t)getpid();
+}
+static pthread_mutex_t *shared_mutex(Shell *s, void *h) {
+  static pthread_mutex_t nobodys;  // all zeros: not a mutex to macOS
+  static _Atomic int said;
+  if (((SharedShell *)s)->maker == this_process()) return (pthread_mutex_t *)((uintptr_t)h & ~1UL);
+  if (!atomic_exchange(&said, 1)) {
+    dprintf(bionic_log_fd(), "[apksim] native code used a process-shared mutex that another process made (in a file both map?): "
+                             "no lock is shared between processes here, so the call fails with EINVAL\n");
+  }
+  return &nobodys;
+}
+
 static pthread_mutex_t *host_mutex(void *m) {
   Shell *s = shell_of(m);
   void *h = atomic_load(&s->host);
-  if (!is_static_init(h)) return h;
+  if (!is_static_init(h)) return (uintptr_t)h & 1 ? shared_mutex(s, h) : h;
   pthread_mutex_t *n = malloc(sizeof *n);
   pthread_mutexattr_t a;
   pthread_mutexattr_init(&a);
@@ -629,15 +657,31 @@ static pthread_mutex_t *host_mutex(void *m) {
 
 static int s_mutexattr_init(long *a) { *a = 0; return 0; }
 static int s_mutexattr_destroy(long *a) { return 0; }
-// The type in the low byte, as bionic's; the protocol (0 PTHREAD_PRIO_NONE, 1 INHERIT) is remembered only.
-static int s_mutexattr_settype(long *a, int t) { *a = (*a & ~0xffL) | t; return 0; }
-static int s_mutexattr_gettype(long *a, int *t) { *t = (int)(*a & 0xff); return 0; }
-static int s_mutexattr_setprotocol(long *a, int p) {
-  if (p < 0 || p > 1) return EINVAL;  // 22 on both
-  *a = (*a & 0xff) | (long)p << 8;
+// The type in the low byte, as bionic's; the protocol (0 PTHREAD_PRIO_NONE, 1 INHERIT) in the next, remembered only;
+// then whether it is process-shared (0 PTHREAD_PROCESS_PRIVATE, 1 SHARED: macOS's are 2 and 1). Values bionic refuses
+// are refused, so none reaches a neighbour's byte.
+static int s_mutexattr_settype(long *a, int t) {
+  if (t < 0 || t > 2) return EINVAL;  // 22 on both
+  *a = (*a & ~0xffL) | t;
   return 0;
 }
-static int s_mutexattr_getprotocol(long *a, int *p) { *p = (int)(*a >> 8); return 0; }
+static int s_mutexattr_gettype(long *a, int *t) { *t = (int)(*a & 0xff); return 0; }
+static int s_mutexattr_setprotocol(long *a, int p) {
+  if (p < 0 || p > 1) return EINVAL;
+  *a = (*a & ~0xff00L) | (long)p << 8;
+  return 0;
+}
+static int s_mutexattr_getprotocol(long *a, int *p) { *p = (int)(*a >> 8 & 0xff); return 0; }
+// pthread_{mutex,cond,rwlock}attr_setpshared: all three attributes are a long on Android, with the flag in the third
+// byte here. ObjectBox, libmdbx (Isar) and LMDB mark the mutexes of a database's lock file shared and open nothing when that
+// fails; with no shim the call reached the stub for missing functions (ENOSYS). Processes share no lock here: a mutex
+// knows its maker (shared_mutex), a condition variable and a rwlock only have the flag remembered, as a barrier.
+static int s_attr_setpshared(long *a, int p) {
+  if (p < 0 || p > 1) return EINVAL;
+  *a = (*a & ~0xff0000L) | (long)p << 16;
+  return 0;
+}
+static int s_attr_getpshared(const long *a, int *p) { *p = (int)(*a >> 16 & 0xff); return 0; }
 static int s_mutex_init(void *m, long *attr) {
   pthread_mutex_t *n = malloc(sizeof *n);
   pthread_mutexattr_t a;
@@ -646,11 +690,20 @@ static int s_mutex_init(void *m, long *attr) {
   pthread_mutexattr_settype(&a, t == 1 ? PTHREAD_MUTEX_RECURSIVE : t == 2 ? PTHREAD_MUTEX_ERRORCHECK : PTHREAD_MUTEX_NORMAL);
   int r = pthread_mutex_init(n, &a);
   pthread_mutexattr_destroy(&a);
-  atomic_store(&shell_of(m)->host, n);
+  Shell *s = shell_of(m);
+  if (attr && (*attr >> 16 & 0xff)) {
+    ((SharedShell *)s)->maker = this_process();
+    atomic_store(&s->host, (void *)((uintptr_t)n | 1));
+  } else {
+    atomic_store(&s->host, n);
+  }
   return r;
 }
 static int s_mutex_destroy(void *m) {
-  void *h = atomic_exchange(&shell_of(m)->host, NULL);
+  Shell *s = shell_of(m);
+  // Another process's: nothing of it is here to free, and its maker may still be using it.
+  if (((uintptr_t)atomic_load(&s->host) & 1) && ((SharedShell *)s)->maker != this_process()) return 0;
+  void *h = (void *)((uintptr_t)atomic_exchange(&s->host, NULL) & ~1UL);
   if (!is_static_init(h)) {
     pthread_mutex_destroy(h);
     free(h);
@@ -694,7 +747,7 @@ static int s_cond_init(void *c, void *a) {
   pthread_cond_t *n = malloc(sizeof *n);
   pthread_cond_init(n, NULL);
   // Android's pthread_condattr_t is a long; ours holds the clock pthread_condattr_setclock set (see s_condattr_init).
-  cond_shell(c)->clock = a ? (int)*(long *)a : 0;
+  cond_shell(c)->clock = a ? (int)(*(long *)a & 0xff) : 0;
   atomic_store(&shell_of(c)->host, n);
   return 0;
 }
@@ -737,10 +790,10 @@ static int s_condattr_init(void *a) { *(long *)a = 0; return 0; }
 static int s_condattr_noop(void *a) { return 0; }
 static int s_condattr_setclock(void *a, int clk) {
   if (clk != 0 && clk != 1) return 22;
-  *(long *)a = clk;
+  *(long *)a = (*(long *)a & ~0xffL) | clk;
   return 0;
 }
-static int s_condattr_getclock(const void *a, int *clk) { *clk = (int)*(const long *)a; return 0; }
+static int s_condattr_getclock(const void *a, int *clk) { *clk = (int)(*(const long *)a & 0xff); return 0; }
 
 // Barriers: macOS has none. Android's pthread_barrier_t is 32 bytes, 8-aligned; it holds a pointer to this.
 // `leaving` counts released threads that have not yet let go of the mutex: destroy waits for them, so a thread
@@ -915,6 +968,9 @@ static pthread_rwlock_t *host_rwlock(void *l) {
   free(n);
   return atomic_load(&s->host);
 }
+// Android's pthread_rwlockattr_t is a long (s_attr_setpshared). pthread_rwlock_init reads nothing from it.
+static int s_rwlockattr_init(long *a) { *a = 0; return 0; }
+static int s_rwlockattr_destroy(long *a) { return 0; }
 static int s_rwlock_init(void *l, void *a) { atomic_store(&shell_of(l)->host, NULL); return 0; }
 static int s_rwlock_destroy(void *l) {
   void *h = atomic_exchange(&shell_of(l)->host, NULL);
@@ -1926,6 +1982,7 @@ static const Entry table[] = {
     E("android_set_abort_message", s_set_abort_message), E("android_get_device_api_level", s_api_level),
     E("pthread_mutexattr_init", s_mutexattr_init), E("pthread_mutexattr_destroy", s_mutexattr_destroy),
     E("pthread_mutexattr_settype", s_mutexattr_settype), E("pthread_mutexattr_gettype", s_mutexattr_gettype),
+    E("pthread_mutexattr_setpshared", s_attr_setpshared), E("pthread_mutexattr_getpshared", s_attr_getpshared),
     E("pthread_mutexattr_setprotocol", s_mutexattr_setprotocol), E("pthread_mutexattr_getprotocol", s_mutexattr_getprotocol),
     E("pthread_mutex_init", s_mutex_init), E("pthread_mutex_destroy", s_mutex_destroy), E("pthread_mutex_lock", s_mutex_lock),
     E("pthread_mutex_trylock", s_mutex_trylock), E("pthread_mutex_unlock", s_mutex_unlock),
@@ -1933,10 +1990,13 @@ static const Entry table[] = {
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait),
     E("pthread_condattr_init", s_condattr_init), E("pthread_condattr_destroy", s_condattr_noop), E("pthread_condattr_setclock", s_condattr_setclock),
     E("pthread_condattr_getclock", s_condattr_getclock), E("pthread_cond_clockwait", s_cond_clockwait),
+    E("pthread_condattr_setpshared", s_attr_setpshared), E("pthread_condattr_getpshared", s_attr_getpshared),
     E("pthread_cond_timedwait_monotonic_np", s_cond_timedwait_monotonic), E("pthread_cond_timedwait_monotonic", s_cond_timedwait_monotonic),
     E("pthread_rwlock_init", s_rwlock_init), E("pthread_rwlock_destroy", s_rwlock_destroy), E("pthread_rwlock_rdlock", s_rwlock_rdlock),
     E("pthread_rwlock_wrlock", s_rwlock_wrlock), E("pthread_rwlock_tryrdlock", s_rwlock_tryrdlock), E("pthread_rwlock_trywrlock", s_rwlock_trywrlock),
-    E("pthread_rwlock_unlock", s_rwlock_unlock), E("pthread_once", s_once), E("pthread_key_create", s_key_create),
+    E("pthread_rwlock_unlock", s_rwlock_unlock), E("pthread_rwlockattr_init", s_rwlockattr_init),
+    E("pthread_rwlockattr_destroy", s_rwlockattr_destroy), E("pthread_rwlockattr_setpshared", s_attr_setpshared),
+    E("pthread_rwlockattr_getpshared", s_attr_getpshared), E("pthread_once", s_once), E("pthread_key_create", s_key_create),
     E("pthread_key_delete", s_key_delete), E("pthread_getspecific", s_getspecific), E("pthread_setspecific", s_setspecific),
     E("pthread_attr_init", s_attr_init), E("pthread_attr_destroy", s_attr_destroy), E("pthread_attr_setdetachstate", s_attr_setdetachstate),
     E("pthread_attr_getdetachstate", s_attr_getdetachstate), E("pthread_attr_setstacksize", s_attr_setstacksize), E("pthread_attr_getstacksize", s_attr_getstacksize),

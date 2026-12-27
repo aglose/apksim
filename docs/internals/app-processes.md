@@ -74,6 +74,8 @@ with the first are counted in both.
   `--network-unmatched fetch:` are refused, as each would write the file.
 - The data folder's path differs between the processes (each has a link to the slot in its own scratch folder). Either
   path opens the same files.
+- A lock in memory two processes map (`PTHREAD_PROCESS_SHARED`: the mutexes of libmdbx's and LMDB's lock files) is not
+  shared: on a Mac the second process to open such a database gets EINVAL from the mutex (native.md, "pshared").
 - `isolatedProcess` runs in the declared process, not isolated. Control commands and `logcat` over adb are the default
   process's.
 - A `--plugin`'s service is found from the default process only.

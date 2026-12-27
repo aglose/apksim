@@ -553,6 +553,11 @@ class NativeLoaderTest {
   // blocks until another thread posts, counts, trywait, timed waits on both clocks, and a semaphore as a mutex.
   @Test fun semaphoresBlockUntilPostedAtFourModEight() = assertEquals("ok", LoaderFixture.check("sem"))
 
+  // pthread_{mutex,cond,rwlock}attr_setpshared: the Mac had none, so ObjectBox and Isar opened no database (ENOSYS).
+  // A mutex attribute's type, protocol and flag in every combination and order, the values bionic refuses, and a
+  // mutex, a condition variable and a rwlock made from shared attributes.
+  @Test fun processSharedAttributesAreKeptAndTheirObjectsWork() = assertEquals("ok", LoaderFixture.check("pshared"))
+
   @Test fun setjmpStaysInsideItsBuffer() = assertEquals("ok", LoaderFixture.check("setjmp"))
 
   // The library imports zlib from libz.so: on Linux the JVM keeps its zlib private, so the loader must find the host's (issue 148).
