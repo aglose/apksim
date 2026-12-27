@@ -46,6 +46,9 @@ object OnLoadFixture {
   /** JNI NewObjectArray: [n] elements of [of], each [initial]. */
   @JvmStatic external fun newArray(of: Class<*>, n: Int, initial: Any?): Array<Any?>
 
+  /** Calls FindClass, NewObjectArray and ATrace_* through a forwarding JNI table; returns obj*100+void *A counts or < 0. */
+  @JvmStatic external fun forwardedJniCalls(initial: Any): Int
+
   /** Finds [LateMiddle], calls [betweenLookups], then finds [LateLeaf] and registers its natives. */
   @JvmStatic external fun registerLate()
 

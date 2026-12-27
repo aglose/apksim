@@ -57,7 +57,7 @@ void atrace_init(void *jenv) {
   }
   helper = (*env)->NewGlobalRef(env, c);
   if (m_ready) {
-    (*env)->CallStaticVoidMethod(env, helper, m_ready);
+    (*env)->CallStaticVoidMethodA(env, helper, m_ready, NULL);
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
   }
 }
@@ -87,7 +87,8 @@ static void s_atrace_begin_section(const char *section_name) {
   if (!env) return;
   jstring name = (*env)->NewStringUTF(env, section_name ? section_name : "");
   if (name) {
-    (*env)->CallStaticVoidMethod(env, helper, m_begin, name);
+    jvalue args[] = {{.l = name}};
+    (*env)->CallStaticVoidMethodA(env, helper, m_begin, args);
     (*env)->DeleteLocalRef(env, name);
   }
   if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
@@ -97,7 +98,7 @@ static void s_atrace_end_section(void) {
   if (!s_atrace_is_enabled()) return;
   JNIEnv *env = acquire_env();
   if (!env) return;
-  (*env)->CallStaticVoidMethod(env, helper, m_end);
+  (*env)->CallStaticVoidMethodA(env, helper, m_end, NULL);
   if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
 }
 
@@ -107,7 +108,8 @@ static void s_atrace_begin_async_section(const char *section_name, int32_t cooki
   if (!env) return;
   jstring name = (*env)->NewStringUTF(env, section_name ? section_name : "");
   if (name) {
-    (*env)->CallStaticVoidMethod(env, helper, m_async_begin, name, (jint)cookie);
+    jvalue args[] = {{.l = name}, {.i = (jint)cookie}};
+    (*env)->CallStaticVoidMethodA(env, helper, m_async_begin, args);
     (*env)->DeleteLocalRef(env, name);
   }
   if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
@@ -119,7 +121,8 @@ static void s_atrace_end_async_section(const char *section_name, int32_t cookie)
   if (!env) return;
   jstring name = (*env)->NewStringUTF(env, section_name ? section_name : "");
   if (name) {
-    (*env)->CallStaticVoidMethod(env, helper, m_async_end, name, (jint)cookie);
+    jvalue args[] = {{.l = name}, {.i = (jint)cookie}};
+    (*env)->CallStaticVoidMethodA(env, helper, m_async_end, args);
     (*env)->DeleteLocalRef(env, name);
   }
   if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
@@ -131,7 +134,8 @@ static void s_atrace_set_counter(const char *counter_name, int64_t counter_value
   if (!env) return;
   jstring name = (*env)->NewStringUTF(env, counter_name ? counter_name : "counter");
   if (name) {
-    (*env)->CallStaticVoidMethod(env, helper, m_counter, name, (jlong)counter_value);
+    jvalue args[] = {{.l = name}, {.j = (jlong)counter_value}};
+    (*env)->CallStaticVoidMethodA(env, helper, m_counter, args);
     (*env)->DeleteLocalRef(env, name);
   }
   if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);

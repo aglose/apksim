@@ -16,6 +16,7 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <pthread.h>
+#include <stdint.h>
 
 // Each forwarding definition counts how deep it is, so a lookup that loops fails the test instead of the stack.
 static __thread int chain_depth __attribute__((unused));
@@ -80,6 +81,106 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_composeapp_OnLoadFixture_findClassOnN
 // NewObjectArray of a class nothing has initialized, which must not initialize it either.
 JNIEXPORT jobjectArray JNICALL Java_dev_apksim_composeapp_OnLoadFixture_newArray(JNIEnv *env, jclass c, jclass of, jint n, jobject initial) {
   return (*env)->NewObjectArray(env, n, of, initial);
+}
+
+static __thread const struct JNINativeInterface *fwd_orig;
+static __thread struct JNINativeInterface *fwd_hooked;
+static __thread int fwd_variadic_calls;
+static __thread int fwd_object_array_calls;
+static __thread int fwd_void_array_calls;
+
+static jobject JNICALL fwd_call_static_object(JNIEnv *env, jclass cls, jmethodID mid, ...) {
+  fwd_variadic_calls++;
+  return NULL;
+}
+
+static jobject JNICALL fwd_call_static_object_v(JNIEnv *env, jclass cls, jmethodID mid, va_list args) {
+  fwd_variadic_calls++;
+  return NULL;
+}
+
+static jobject JNICALL fwd_call_static_object_a(JNIEnv *env, jclass cls, jmethodID mid, const jvalue *args) {
+  fwd_object_array_calls++;
+  const struct JNINativeInterface *orig = fwd_orig;
+  *env = orig;
+  jobject r = orig->CallStaticObjectMethodA(env, cls, mid, args);
+  *env = fwd_hooked;
+  return r;
+}
+
+static void JNICALL fwd_call_static_void(JNIEnv *env, jclass cls, jmethodID mid, ...) {
+  fwd_variadic_calls++;
+}
+
+static void JNICALL fwd_call_static_void_v(JNIEnv *env, jclass cls, jmethodID mid, va_list args) {
+  fwd_variadic_calls++;
+}
+
+static void JNICALL fwd_call_static_void_a(JNIEnv *env, jclass cls, jmethodID mid, const jvalue *args) {
+  fwd_void_array_calls++;
+  const struct JNINativeInterface *orig = fwd_orig;
+  *env = orig;
+  orig->CallStaticVoidMethodA(env, cls, mid, args);
+  *env = fwd_hooked;
+}
+
+// An ELF library wrapping JNIEnv->functions with an Android-compiled forwarding table: FindClass, NewObjectArray, and
+// ATrace_* must call CallStatic*MethodA rather than variadic CallStatic*Method (whose ABI differs on macOS arm64).
+JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_forwardedJniCalls(
+    JNIEnv *env, jclass c, jobject initial) {
+  void *android = dlopen("libandroid.so", RTLD_LAZY);
+  void *scope = android ? android : RTLD_DEFAULT;
+  void (*atrace_begin)(const char *) = (void (*)(const char *))dlsym(scope, "ATrace_beginSection");
+  void (*atrace_end)(void) = (void (*)(void))dlsym(scope, "ATrace_endSection");
+  void (*atrace_async_begin)(const char *, int32_t) =
+      (void (*)(const char *, int32_t))dlsym(scope, "ATrace_beginAsyncSection");
+  void (*atrace_async_end)(const char *, int32_t) =
+      (void (*)(const char *, int32_t))dlsym(scope, "ATrace_endAsyncSection");
+  void (*atrace_counter)(const char *, int64_t) =
+      (void (*)(const char *, int64_t))dlsym(scope, "ATrace_setCounter");
+  if (!atrace_begin || !atrace_end) {
+    if (android) dlclose(android);
+    return -6;
+  }
+
+  const struct JNINativeInterface *orig = *env;
+  struct JNINativeInterface hooked = *orig;
+  hooked.CallStaticObjectMethod = fwd_call_static_object;
+  hooked.CallStaticObjectMethodV = fwd_call_static_object_v;
+  hooked.CallStaticObjectMethodA = fwd_call_static_object_a;
+  hooked.CallStaticVoidMethod = fwd_call_static_void;
+  hooked.CallStaticVoidMethodV = fwd_call_static_void_v;
+  hooked.CallStaticVoidMethodA = fwd_call_static_void_a;
+  fwd_orig = orig;
+  fwd_hooked = &hooked;
+  fwd_variadic_calls = 0;
+  fwd_object_array_calls = 0;
+  fwd_void_array_calls = 0;
+  *env = &hooked;
+
+  jclass found = (*env)->FindClass(env, "dev/apksim/composeapp/OnLoadFixture");
+  jobjectArray arr = found ? (*env)->NewObjectArray(env, 2, found, initial) : NULL;
+  atrace_begin("fwd-section");
+  atrace_end();
+  if (atrace_async_begin) atrace_async_begin("fwd-async", 1);
+  if (atrace_async_end) atrace_async_end("fwd-async", 1);
+  if (atrace_counter) atrace_counter("fwd-counter", 42);
+
+  *env = orig;
+  fwd_orig = NULL;
+  fwd_hooked = NULL;
+  if (android) dlclose(android);
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    return -1;
+  }
+  if (fwd_variadic_calls != 0) return -2;
+  if (!found || !arr) return -3;
+  if ((*env)->GetArrayLength(env, arr) != 2) return -4;
+  jobject e0 = (*env)->GetObjectArrayElement(env, arr, 0);
+  jobject e1 = (*env)->GetObjectArrayElement(env, arr, 1);
+  if (!(*env)->IsSameObject(env, e0, initial) || !(*env)->IsSameObject(env, e1, initial)) return -5;
+  return fwd_object_array_calls * 100 + fwd_void_array_calls;
 }
 
 static jint late_value(JNIEnv *env, jobject o) { return 77; }

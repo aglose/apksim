@@ -1992,7 +1992,7 @@ static int made_ready(jmethodID method, pthread_mutex_t *once, volatile int *don
     if (!attached) env = NULL;
   }
   if (!*done && env && !(*env)->ExceptionCheck(env)) {
-    jstring made = (*env)->CallStaticObjectMethod(env, ca_class, method);
+    jstring made = (*env)->CallStaticObjectMethodA(env, ca_class, method, NULL);
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     const char *f = made ? (*env)->GetStringUTFChars(env, made, NULL) : NULL;
     if (f && !set_folder(f, dst, len, real, real_len)) *len = 0;
