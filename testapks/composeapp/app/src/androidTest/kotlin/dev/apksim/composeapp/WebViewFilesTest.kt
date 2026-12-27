@@ -57,11 +57,11 @@ class WebViewFilesTest {
       web.webViewClient = object : WebViewClient() {
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { heard += "started $url" }
         override fun onPageFinished(view: WebView, url: String) { heard += "finished $url" }
-        override fun onLoadResource(view: WebView, url: String) { heard += "resource $url" }
+        override fun onLoadResource(view: WebView, url: String) { if (!url.endsWith("/favicon.ico")) heard += "resource $url" }
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { heard += "visited $url${if (isReload) " again" else ""}" }
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false.also { heard += "asked ${request.url}" }
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-          heard += "error ${request.url} ${error.errorCode} ${error.description} ${if (request.isForMainFrame) "main" else "part"}"
+          if (request.url.path != "/favicon.ico") heard += "error ${request.url} ${error.errorCode} ${error.description} ${if (request.isForMainFrame) "main" else "part"}"
         }
       }
     }
@@ -95,8 +95,8 @@ class WebViewFilesTest {
     val gone = "file:///android_asset/web/sub/gone.png"
     waitFor("the error of the picture") { heard.contains("error $gone -1 net::ERR_FILE_NOT_FOUND part") }
     assertEquals("$heard", 1, heard.count { it.startsWith("error") })
-    for (part in listOf("index.html", "sub/page.css", "sub/dot.png", "sub/page.js", "sub/frame.html"))
-      assertEquals("$part in $heard", 1, heard.count { it == "resource $ASSETS/$part" })
+    // As on a phone, which opens the app's own files without a word and says onLoadResource only of one that is not there.
+    assertEquals("$heard", listOf("resource $ASSETS/sub/gone.png"), heard.filter { it.startsWith("resource") })
     assertEquals("$heard", 1, heard.count { it == "visited $ASSETS/index.html" })
     val latin = File(context.filesDir, "latin.html").apply { writeBytes("<meta charset=iso-8859-1><p id=text>déjà</p>".toByteArray(Charsets.ISO_8859_1)) }
     onMain { web.settings.allowFileAccess = true }
@@ -137,6 +137,7 @@ class WebViewFilesTest {
     for (url in listOf("$ASSETS/none.html", "file:///android_res/raw/none.html", "file:///android_res/none", "file:///android_asset/", "content://${context.packageName}.none/x")) {
       loads(web, url)
       assertEquals(listOf("started $url", "error $url -1 net::ERR_FILE_NOT_FOUND main", "finished $url", "visited $url"), heard.filter { !it.startsWith("resource") })
+      assertEquals("before the page", "resource $url", heard.first())
     }
   }
 

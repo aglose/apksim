@@ -80,7 +80,7 @@ class WebViewNetworkTest {
   private fun more(request: WebResourceRequest) = (if (request.isForMainFrame) "" else " part") + if (request.method == "GET") "" else " ${request.method}"
 
   private open inner class Client : WebViewClient() {
-    override fun onLoadResource(view: WebView, url: String) { heard += "resource $url" }
+    override fun onLoadResource(view: WebView, url: String) { if (!url.endsWith("/favicon.ico")) heard += "resource $url" }
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { heard += "started $url" }
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) { heard += "visited $url${if (isReload) " again" else ""}" }
     override fun onPageCommitVisible(view: WebView, url: String) { heard += "visible $url" }
@@ -89,9 +89,10 @@ class WebViewNetworkTest {
       if (view.progress != 100) wrong += "progress ${view.progress} in onPageFinished $url"
     }
     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-      heard += "error ${request.url} ${error.errorCode} ${error.description}${more(request)}"
+      if (request.url.path != "/favicon.ico") heard += "error ${request.url} ${error.errorCode} ${error.description}${more(request)}"
     }
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+      if (request.url.path == "/favicon.ico") return
       heard += "http ${request.url} ${response.statusCode} ${response.reasonPhrase} ${response.mimeType}${more(request)}"
       if (response.data != null || response.responseHeaders.none { it.key.equals("Content-Length", true) }) wrong += "${response.responseHeaders} ${response.data}"
     }
@@ -247,6 +248,42 @@ class WebViewNetworkTest {
     assertEquals(listOf("resource $WEB/login", "http $WEB/login 401 Unauthorized text/html") + arrives("$WEB/login", "login"), load(web, "$WEB/login"))
     assertEquals("who are you", text(web))
     assertEquals(emptyList<String>(), wrong)
+  }
+
+  /** A server's icon, also by way of a redirect; and one it does not have is asked for once, as a phone's WebView 159 does. */
+  @Test fun theIconOfAServersPage() {
+    val icons = CopyOnWriteArrayList<String>()
+    val web = web(object : Client() {
+      override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) { icons += "${response.statusCode} ${request.url}${more(request)}" }
+    })
+    onMain { web.webChromeClient = object : WebChromeClient() { override fun onReceivedIcon(view: WebView, icon: Bitmap) { icons += "${icon.width}x${icon.height}" } } }
+    fun page(icon: String) = "$WEB/page?html=" + java.net.URLEncoder.encode("<head><link rel=icon href='$icon'></head>x", "UTF-8")
+    load(web, page("/pixel"))
+    waitFor("the picture") { icons.toList() == listOf("1x1") }
+    load(web, page("/redirect?to=/pixel"))
+    waitFor("the other one") { icons.toList() == listOf("1x1", "1x1") }
+    icons.clear()
+    load(web, page("/gone"))
+    waitFor("the error") { icons.toList() == listOf("404 $WEB/gone part") }
+    load(web, page("/gone") + "&again")
+    quiet()
+    assertEquals(listOf("404 $WEB/gone part"), icons.toList())
+    heard.clear()
+    onMain { web.reload() }
+    waitFor("the reload") { heard.any { it.startsWith("finished") } }
+    quiet()
+    assertEquals("nor after a reload", listOf("404 $WEB/gone part"), icons.toList())
+  }
+
+  /** A server that does not answer for the icon holds nothing of a view that is gone. */
+  @Test fun anIconThatNeverComesHoldsNoView() {
+    val waits = { Thread.getAllStackTraces().values.count { s -> s.any { it.className == "dev.apksim.webview.PageIcons" && it.methodName == "fetch" } } }
+    val before = waits()
+    val web = web()
+    load(web, "$WEB/page?html=" + java.net.URLEncoder.encode("<head><link rel=icon href='/hang'></head>x", "UTF-8"))
+    waitFor("the request") { waits() == before + 1 }
+    onMain { web.destroy() }
+    waitFor("its end") { waits() == before }
   }
 
   /** Some servers say 999 to a client they take for a robot; WebResourceResponse's public constructor takes no such status. */
@@ -632,7 +669,7 @@ class WebViewNetworkTest {
     heard.clear()
     onMain { web.reload() }
     waitFor("it again") { heard.contains("finished $WEB/count") }
-    assertEquals(listOf("resource $WEB/count", "started $WEB/count", "visited $WEB/count again", "visible $WEB/count", "title count", "finished $WEB/count"), heard.toList())
+    assertEquals(listOf("resource $WEB/count", "started $WEB/count", "visited $WEB/count again", "visible $WEB/count", "finished $WEB/count"), heard.toList())
     assertEquals(before + 1, text(web).toInt())
     // A link home that ends at the page there is is none; the page's own address is one.
     val home = "$WEB/redirect?to=/count"
@@ -966,7 +1003,7 @@ class WebViewNetworkTest {
     goes(gone) { web.reload() }
     assertEquals("one text one [$errorTitle]", list(web))
     assertEquals(arrives(one, "one"), goes(one) { web.goBack() })
-    assertEquals(listOf("started $BASE", "visited about:blank", "visible $BASE", "title text", "finished $BASE"), goes(BASE) { web.goBack() })
+    assertEquals(listOf("started $BASE", "visited $BASE", "visible $BASE", "title text", "finished $BASE"), goes(BASE) { web.goBack() })
     assertEquals("one [text] one $errorTitle", list(web))
     assertEquals("t", text(web))
     goes(one) { web.goBack() }
@@ -1455,7 +1492,7 @@ class WebViewNetworkTest {
 
   private inner class Asking(val answer: (WebResourceRequest) -> WebResourceResponse? = { null }) : Client() {
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-      asked += "${request.method} ${request.url}"
+      if (request.url.path != "/favicon.ico") asked += "${request.method} ${request.url}"
       return answer(request)
     }
   }

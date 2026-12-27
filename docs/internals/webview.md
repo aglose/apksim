@@ -462,6 +462,13 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
   `onPageCommitVisible`, `onReceivedTitle`, `onPageFinished`, on the app's main thread, with `onProgressChanged` between. This is
   Chromium's order from its source: `onPageStarted` comes at the commit, not when the load starts (`EV_STARTED`, which only `settle` needs).
   The title comes before `onPageFinished`: WebKit's own property is late, so the document is asked. The progress is 100 by then.
+  The address in `doUpdateVisitedHistory` is the page's: for a text that is its base, also where `getUrl()` is its history address or `about:blank`.
+- A page without a title has one all the same, which `getTitle()` gives and `onReceivedTitle` says (`untitled`): its address without `http://` or `https://`, a file's name, or the whole of any other.
+  It is said only where it is not what the app heard last, as is any title after `reload()`.
+- A text whose base is a `javascript:` address is a page as any other. WebKit drops such a load, so it gets `about:blank` for a base, and the app hears the one it gave (`instead`). To the page `location.href` is `about:blank`, on a phone the base.
+- After `onPageFinished` a site is asked for the page's icon (`PageIcons`), as Chromium does: each `<link rel=icon>` that is a child of the head, the last first, or else `/favicon.ico`. The app hears of it as of any part: `shouldInterceptRequest`,
+  `onLoadResource`, an error; and `onReceivedIcon` with the picture, which `getFavicon()` and the next `onPageStarted` have until another comes. One that is a 404 is not asked for again by that view, after a reload neither. A `data:` address is the picture itself, and an `http:` one of an `https:` page is left out as `setMixedContentMode` says. What a server has not answered yet ends with the page (`left`). WebKit has none for a WKWebView, so it is fetched in Java (`net/PageFetch`).
+  Only where the pages' web is open already: an app that shows its own texts is not made to open it, so such a text's site is not asked, as a device does. Nothing is asked of a replayed recording that lacks it, as that would fail the run, but with `--network-unmatched fetch:FILE`, which fetches it into FILE.
 - A load that ends before its page is there (`stopLoading()`, a redirect the app takes): only `onPageFinished` with its address.
   `getUrl` is the load's until then and the page's again afterwards. So does a link that is left for another before its page is there: its
   `onPageFinished` comes before the other's `onPageStarted`.
@@ -479,7 +486,7 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - What a page's own requests come to is told by `_WKResourceLoadDelegate`, which is private; without it only what is said of the page itself is heard:
   `onLoadResource` for each, `onReceivedError` and `onReceivedHttpError` not for the main frame. A socket's failure is the page's alone.
 - `history.pushState` and `replaceState`: `doUpdateVisitedHistory`, and `getUrl` follows. A move to a `#place`: `onPageFinished` too. For
-  pages from the web and from files only; of a text's own moves nothing is heard. All of it is read from `_committedURL`: WKWebView's `URL` is that of a link on its way.
+  pages from the web and from files only; of a text's own moves nothing is heard. Where the page has no title its new address is said as one after that. All of it is read from `_committedURL`: WKWebView's `URL` is that of a link on its way.
 - After the `onPageFinished` of a load that failed the app hears of WebView's own error page, as on a phone (WebView 159): `doUpdateVisitedHistory`,
   `onReceivedTitle`, `onPageCommitVisible` (`errorPage`). `loadUrl()` of the address that has just failed is a reload to it too; after `reload()`, back and
   forward the title is said only where the app had last heard another one. Its title is Chromium's translation for the default locale
@@ -489,8 +496,7 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
   `pushState` entry in the document WebKit kept, `EV_PLACE` tells the app the entry's title again when it differs from the error title
   (`returningFromAnErrorRestoresTheTitleToTheApp`).
   Not done: the page itself is not drawn, `document.title` is the page before's, and `getTitle` is the address and not
-  the page before's title until the error page is there. A link to a scheme nobody knows leaves the page (below), where a phone has the error page; and a text
-  whose base is a `javascript:` address, which WebKit does not load, is a page at about:blank there.
+  the page before's title until the error page is there. A link to a scheme nobody knows leaves the page (below), where a phone has the error page.
 - After a failed load the page before is gone to the app, though WebKit still has it (`gone`): an address in it with a `#place` is loaded, not moved to.
 - `file:` and `content:`: as a web address ("Files" below). A redirect to `content:` is `net::ERR_UNSAFE_REDIRECT`, after `shouldOverrideUrlLoading`; one to `file:` WebKit refuses itself, `net::ERR_FAILED` of the address asked for.
 - Any other address: started, `onReceivedError`, finished (`ERROR_UNSUPPORTED_SCHEME`). The page stays; if it was still loading
@@ -649,7 +655,7 @@ Such a list is made again once the files on the app's path have changed: a dynam
   Where a part begins after 0, a stream with nothing from there is an error, so on a device an app that cuts the part itself mostly has none but the first. Not so for the Mac's media player (told by its `X-Playback-Session-Id`), which plays only a
   206 with `Content-Range`: there the length has to be known, so a stream that does not say it is read first, up to 64 MB (an app's own `Content-Range` says it too, and then a longer one plays as well). That player also asks for more parts than a device's (`bytes=0-1` first), so a stream already skipped, or cut, to the part its `Content-Range` names is taken as it is there. One of 64 MB or more that does not say its length cannot be told from the whole file, and is taken for that.
 - **Null:** the server's, and `onLoadResource` comes then. For what the app has answered it does not come, as in Chromium's source.
-- `file:` is asked about first, but not at all without `setAllowFileAccess(true)`; `file:///android_asset/`, `android_res` and `content:` only where there is nothing or it is denied.
+- `file:` is asked about first, but not at all without `setAllowFileAccess(true)`; `file:///android_asset/`, `android_res` and `content:` only where there is nothing, and `onLoadResource` too is said of these only then (`PageFiles.unasked`), as on a phone. Of `content:` that is denied nothing is said for a part, on a phone neither.
 - While requests are read a page has HTTP/1.1 and six connections a host.
 
 ### An app's own pages at localhost
@@ -678,7 +684,7 @@ Capacitor and Cordova have their pages at `https://localhost/` or `http://localh
 Only an answer without a content type needs a look at the first 16 bytes, which may come in several reads.
 It closes an app's stream once when it finishes. Cancelling a fetch closes a server connection straight away. An app's own blocked read has to return first, as on the device.
 
-`WebViewLocalhostTest` (18 tests) says the same on the API 36 emulator. `WebViewInterceptTest` was run on an API 36 emulator as well (WebView 133, 2026-12-23), and what it says there is what is written above. What differs: a device asks about `data:` too, wants a `/favicon.ico` for each site,
+`WebViewLocalhostTest` (18 tests) says the same on the API 36 emulator. `WebViewInterceptTest` was run on an API 36 emulator as well (WebView 133, 2026-12-23), and what it says there is what is written above. What differs: a device asks about `data:` too,
 gives a page the first of a stream only once it has some of it (1 byte was not enough, 4,096 were), cannot seek in a video that the app answers, and says no `onPageFinished` of a page whose answer had no stream.
 
 ## The tree
@@ -729,6 +735,9 @@ elements without knowing of pages. It was one empty view before.
 - `shouldInterceptRequest` for localhost with a port or without a network, this Mac's own addresses, IPv6 literals, https names with an underscore and HSTS-preloaded hosts: known gap `webview-network`, at the first such request of a client that has such a method. `X-Requested-With` is not sent.
 - `ServiceWorkerController`'s client is never asked (said once): a service worker's requests are asked of the page's view. Its settings change nothing.
 - Algorithmic darkening is kept and read back, but WebKit has nothing that darkens a page without a dark theme of its own. A page that has one gets it by the app's theme (`SimWebView.dark`).
+- `setBlockNetworkLoads(true)` of a view's settings holds back the page's icon and nothing else.
+- A page's icon: a page's content security policy is not looked at (a phone asks for none that `img-src` refuses), one a script puts in later is not asked for, nor one with a `file:` address, no cookies go with it, and `onReceivedTouchIconUrl` is never called.
+- `loadUrl("javascript:'text'")` does not put the text in the page's place, and `loadUrl("javascript:1")` on a new view goes nowhere, where a phone tries `http://javascript:1/`.
 - `setBlockNetworkLoads(false)` of a view's settings does not throw in an app without the `INTERNET` permission, as an API 37 emulator's does.
 - Back and forward: an answer to a form is never shown from a cache, and a page's own `history.back()` to one does nothing. A page's `history.back()` goes by
   WebKit's list, so it passes over texts and failed pages; `history.length` counts none of them either. Entries a page made without a touch are not

@@ -68,7 +68,7 @@ final class PageRequests {
     if (headers.entrySet().stream().anyMatch(h -> h.getKey().equalsIgnoreCase("Accept") && h.getValue().startsWith("text/html,application/xhtml+xml")))
       headers.putIfAbsent("Upgrade-Insecure-Requests", "1");
     boolean main = a.view() != null && a.view().endsWith(".1");
-    Future<WebResourceResponse> f = PageFiles.pool.submit(() -> v.intercept(a.url(), a.method(), headers, main, true));
+    Future<WebResourceResponse> f = PageFiles.pool.submit(() -> v.intercept(a.url(), a.method(), headers, main));
     WebResourceResponse r;
     try {
       r = f.get();

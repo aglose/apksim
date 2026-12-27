@@ -256,6 +256,19 @@ public final class Mac {
     else saver.execute(profile.cookies::flush);
   }
 
+  /** Once it is there, which takes a moment after `open`; null: it is not to be. Not on the main thread. */
+  static PageProxy proxy() {
+    for (int i = 0; i < 100 && proxy == null; i++) {
+      try {
+        Thread.sleep(100);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return null;
+      }
+    }
+    return proxy;
+  }
+
   /** Whether pages have the web by now, or will before what is asked of them next. */
   static synchronized boolean opened() {
     return opening;

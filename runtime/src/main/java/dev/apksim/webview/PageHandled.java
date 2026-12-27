@@ -122,7 +122,7 @@ final class PageHandled {
   }
 
   /** With what WebKit's network process adds to a request, which it has not seen. */
-  private static PageProxy.Ask asWebKit(PageProxy.Ask ask) {
+  static PageProxy.Ask asWebKit(PageProxy.Ask ask) {
     if (!value(ask.headers(), "Accept-Language").isEmpty()) return ask;
     Map<String, String> headers = new LinkedHashMap<>(ask.headers());
     headers.put("Accept-Language", languages());
@@ -147,7 +147,7 @@ final class PageHandled {
     return b.toString();
   }
 
-  private static String value(Map<String, String> headers, String name) {
+  static String value(Map<String, String> headers, String name) {
     for (Map.Entry<String, String> h : headers.entrySet()) if (h.getKey().equalsIgnoreCase(name)) return h.getValue();
     return "";
   }

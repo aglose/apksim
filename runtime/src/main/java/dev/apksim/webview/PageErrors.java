@@ -12,13 +12,16 @@ record PageErrors(int code, String text) {
   private static boolean saidTransport;
 
   static final PageErrors OFFLINE = new PageErrors(WebViewClient.ERROR_HOST_LOOKUP, "net::ERR_INTERNET_DISCONNECTED");
+  static final PageErrors DENIED = new PageErrors(WebViewClient.ERROR_UNKNOWN, "net::ERR_ACCESS_DENIED");
+  /** Of setBlockNetworkLoads(true), under which Chromium asks its cache alone. */
+  static final PageErrors BLOCKED = new PageErrors(WebViewClient.ERROR_UNKNOWN, "net::ERR_CACHE_MISS");
   static final PageErrors FAILED = new PageErrors(WebViewClient.ERROR_UNKNOWN, "net::ERR_FAILED");
 
   /** `since`: System.nanoTime() of when the load may have begun, so that the proxy's reason is not another's. */
   static PageErrors of(String domain, long code, String url, long since) {
     if (domain.equals("WebKitErrorDomain") && code == 104) return OFFLINE;  // by the rules (webview.m, useRules and barred)
     if (domain.equals(PageFiles.DOMAIN)) {
-      return code == PageFiles.DENIED ? of("net::ERR_ACCESS_DENIED", WebViewClient.ERROR_UNKNOWN)
+      return code == PageFiles.DENIED ? DENIED
           : code == PageFiles.NOT_FOUND ? of("net::ERR_FILE_NOT_FOUND", WebViewClient.ERROR_UNKNOWN) : FAILED;
     }
     if (!domain.equals("NSURLErrorDomain")) return FAILED;

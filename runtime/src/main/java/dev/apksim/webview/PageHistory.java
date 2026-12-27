@@ -209,7 +209,9 @@ final class PageHistory {
 
   /** A page without a title has its address for one, as on a device. */
   static String title(String title, String url) {
-    return title.isEmpty() ? url.replaceFirst("^https?://", "") : title;
+    if (!title.isEmpty()) return title;
+    String file = url.regionMatches(true, 0, "file:", 0, 5) ? android.net.Uri.parse(url).getLastPathSegment() : null;
+    return file != null ? file : url.replaceFirst("^https?://", "");
   }
 
   private static final class Copy extends WebBackForwardList {

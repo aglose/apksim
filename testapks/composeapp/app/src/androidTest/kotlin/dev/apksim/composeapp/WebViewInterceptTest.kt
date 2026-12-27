@@ -2,7 +2,9 @@ package dev.apksim.composeapp
 
 import android.graphics.Bitmap
 import android.os.Looper
+import android.util.Base64
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -16,6 +18,7 @@ import androidx.webkit.WebViewFeature
 import dev.apksim.plugin.part.Late
 import dev.apksim.plugin.part.Pong
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.util.concurrent.CopyOnWriteArrayList
@@ -25,6 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -80,6 +84,7 @@ class WebViewInterceptTest {
     }
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
       heard += "http ${request.url} ${response.statusCode} ${if (request.isForMainFrame) "main" else "part"}"
+      if (request.url.path == "/gone.png") heard += "${response.reasonPhrase}, headers ${response.responseHeaders != null}"
     }
   }
 
@@ -118,6 +123,60 @@ class WebViewInterceptTest {
   }
 
   private fun of(path: String) = requests.filter { it.url.path == path }
+
+  /** As a phone's WebView 159: after onPageFinished, the page's own icons, the last first, or else the site's /favicon.ico. */
+  @Test fun aSiteIsAskedForItsIcon() {
+    val png = ByteArrayOutputStream().also { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    val picture = "data:image/png;base64," + Base64.encodeToString(png, Base64.NO_WRAP)
+    val pages = mapOf(
+      "/none" to "", "/inside" to "<link rel=icon href='$picture'>", "/mixed" to "<link rel=icon href='http://plain.invalid/one.png'>", "/gone" to "<link rel=icon href=/gone.png>", "/links" to "<link rel=icon href=/one.png><link rel='shortcut icon' href=/two.png><link rel=icon href=/print.png media=print>",
+      "/data" to "<link rel=icon href='data:,'>", "/touch" to "<link rel=apple-touch-icon href=/touch.png><link rel=mask-icon href=/mask.svg>", "/body" to "<p>text</p><link rel=icon href=/late.png>")
+    val web = web(object : Client({ r ->
+      pages[r.url.path]?.let { text("<title>t</title>$it<p>x") } ?: when (r.url.path) {
+        "/one.png", "/two.png" -> WebResourceResponse("image/png", null, ByteArrayInputStream(png))
+        "/gone.png" -> WebResourceResponse("image/png", null, ByteArrayInputStream(png)).apply { setStatusCodeAndReasonPhrase(404, "Gone") }  // no headers given
+        else -> null
+      }
+    }) {
+      override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { heard += "started $url ${favicon?.width}" }
+    })
+    onMain { web.webChromeClient = object : WebChromeClient() { override fun onReceivedIcon(view: WebView, icon: Bitmap) { heard += "icon ${icon.width}" } } }
+    fun icons(path: String, vararg wanted: String) {
+      loads(web, "$HOST$path")
+      waitFor("the icons of $path") { requests.size >= 1 + wanted.size }
+      Thread.sleep(150)
+      assertEquals(path, listOf(path).plus(wanted).sorted(), requests.map { it.url.path!! }.sorted())
+      for (r in requests.drop(1)) assertEquals("$path: ${r.url}", "GET false false true", "${r.method} ${r.isForMainFrame} ${r.hasGesture()} ${r.requestHeaders["Accept"]?.startsWith("image/")}")
+    }
+    icons("/none", "/favicon.ico")
+    waitFor("its error") { heard.any { it.startsWith("error $HOST/favicon.ico") && it.endsWith("part") } }
+    assertEquals("after the page", listOf("started $HOST/none null", "finished $HOST/none", "resource $HOST/favicon.ico"), heard.filter { !it.startsWith("error") })
+    assertNull(onMain { web.favicon })
+    icons("/links", "/one.png", "/two.png")
+    waitFor("both") { heard.count { it == "icon 16" } == 2 }
+    assertEquals("nothing of what the app has answered", emptyList<String>(), heard.filter { it.startsWith("resource") || it.startsWith("error") })
+    assertEquals(16, onMain { web.favicon?.width })
+    icons("/data")
+    assertEquals("the last there was", "started $HOST/data 16", heard.first())
+    icons("/inside")
+    waitFor("the picture in the address") { heard.contains("icon 16") }
+    icons("/mixed")  // http of an https page, which the settings do not let through
+    icons("/gone", "/gone.png")
+    waitFor("the app's own 404") { heard.contains("http $HOST/gone.png 404 part") }
+    waitFor("its reason") { heard.contains("Gone, headers true") }
+    assertEquals("no picture", 0, heard.count { it.startsWith("icon") })
+    icons("/gone")  // not again
+    icons("/touch", "/favicon.ico")
+    icons("/body", "/favicon.ico")
+    loads(web, "$HOST/text") { it.loadDataWithBaseURL("$HOST/text", "text", "text/html", "utf-8", null) }
+    waitFor("a text's site") { of("/favicon.ico").size == 1 }
+    onMain { web.settings.blockNetworkLoads = true }
+    icons("/none", "/favicon.ico")
+    waitFor("the refusal") { heard.contains("error $HOST/favicon.ico -1 net::ERR_CACHE_MISS part") }
+    loads(web, "about:blank")
+    Thread.sleep(150)
+    assertEquals("no site", emptyList<String>(), requests.map { it.url.path }.filter { it != null && it.contains("icon") })
+  }
 
   @Test fun aPageAndItsPartsAreTheApps() {
     val web = web { request ->

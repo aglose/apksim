@@ -52,12 +52,14 @@ final class PageFiles {
         Uri uri = Uri.parse(url);
         // As a device: about a file first, unless the app may show none, and about the rest only where there is none.
         boolean first = "file".equalsIgnoreCase(uri.getScheme()) && !ofTheApk(uri.getPath());
-        if (v == null || first && v.getSettings().getAllowFileAccess() && theApps(v, key, url, range, main, true)) failed = v == null ? DENIED : 0;
+        if (v == null || first && v.getSettings().getAllowFileAccess() && theApps(v, key, url, range, main)) failed = v == null ? DENIED : 0;
         else {
           try {
             failed = answer(v, key, uri, range);
           } catch (FileNotFoundException | SecurityException e) {
-            if (first || !theApps(v, key, url, range, main, false)) throw e;
+            if (first) throw e;
+            if (!v.asks()) v.leaves(url);  // heard of only now that there is nothing, as on a device
+            if (!theApps(v, key, url, range, main)) throw e;
             failed = 0;
           }
         }
@@ -75,13 +77,19 @@ final class PageFiles {
     });
   }
 
+  /** What a device opens without a word to the app: it asks, and says onLoadResource, only where there is nothing. */
+  static boolean unasked(String url) {
+    Uri uri = Uri.parse(url);
+    return "content".equalsIgnoreCase(uri.getScheme()) || "file".equalsIgnoreCase(uri.getScheme()) && ofTheApk(uri.getPath());
+  }
+
   static boolean ofTheApk(String path) {
     return path != null && (path.startsWith("/android_asset/") || path.startsWith("/android_res/"));
   }
 
   /** Whether the app has answered this itself (shouldInterceptRequest). */
-  private static boolean theApps(SimWebView v, long key, String url, String range, boolean main, boolean say) throws IOException {
-    WebResourceResponse r = v.intercept(url, "GET", range.isEmpty() ? new java.util.HashMap<>() : new java.util.HashMap<>(java.util.Map.of("Range", range)), main, say);
+  private static boolean theApps(SimWebView v, long key, String url, String range, boolean main) throws IOException {
+    WebResourceResponse r = v.intercept(url, "GET", range.isEmpty() ? new java.util.HashMap<>() : new java.util.HashMap<>(java.util.Map.of("Range", range)), main);
     if (r == null) return false;
     PageProxy.Answer a = PageRequests.answer(r);
     java.util.List<String> headers = new java.util.ArrayList<>();

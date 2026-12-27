@@ -156,6 +156,16 @@ public final class PageFetch implements AutoCloseable {
     return to != null && PageReader.REDIRECTS.contains(a.status()) ? PageReader.resolved(ask.url(), to) : null;
   }
 
+  /** Not so for what a replayed recording lacks: asking for it would be the run's failure, unless `--network-unmatched fetch:FILE` has it fetched. */
+  public static boolean answerable(PageProxy.Ask ask) {
+    Recording r = Net.recording;
+    if (Net.mode != Net.Mode.REPLAY || r == null || Net.fetched != null) return true;
+    java.util.List<String[]> headers = new java.util.ArrayList<>();
+    ask.headers().forEach((name, value) -> headers.add(new String[] {name, value}));
+    if (ask.headers().keySet().stream().noneMatch("Accept-Encoding"::equalsIgnoreCase)) headers.add(new String[] {"Accept-Encoding", "gzip"});  // as `head` sends it
+    return r.has(ask.method(), ask.url(), headers);
+  }
+
   /** Whether an answer of the app's has a say in this header. */
   public static boolean theApps(String name) {
     return !PageReader.NOT_THE_APPS.contains(name.toLowerCase(Locale.ROOT));

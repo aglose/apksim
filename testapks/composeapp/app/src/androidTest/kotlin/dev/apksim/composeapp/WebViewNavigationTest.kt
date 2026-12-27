@@ -38,6 +38,7 @@ class WebViewNavigationTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val context = instrumentation.targetContext
   private val views = ArrayList<WebView>()
+  private val icons = CopyOnWriteArrayList<String>()
   private val heard = CopyOnWriteArrayList<String>()
 
   /** An address a page made is another each time. */
@@ -99,6 +100,7 @@ class WebViewNavigationTest {
         atEnd(view, url)
       }
       override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (request.url.path == "/favicon.ico") { icons += "${request.url} ${error.description}"; return }  // whenever it comes: [aSiteIsAskedForItsIcon]
         hear("error ${request.url} ${error.description} ${if (request.isForMainFrame) "main" else "part"}")
         within("error", view)
       }
@@ -163,7 +165,7 @@ class WebViewNavigationTest {
     val web = web()
     onMain { web.put("<title>One</title><p>x</p>") }
     waitFor("the end") { heard.contains("finished $BASE") }
-    assertEquals(listOf("started $BASE", "visited about:blank", "visible $BASE", "title One", "finished $BASE"), heard)
+    assertEquals(listOf("started $BASE", "visited $BASE", "visible $BASE", "title One", "finished $BASE"), heard)
     heard.clear()
     evaluate(web, go(TWO))
     waitFor("the end") { heard.contains("finished $TWO") }
@@ -314,15 +316,15 @@ class WebViewNavigationTest {
   @Test fun theAppLoadsFromWithinTheQuestion() {
     val web = web()
     val loads = listOf<Triple<String, (WebView) -> Unit, List<String>>>(
-      Triple("loadDataWithBaseURL", { it.put("<p>other</p>", OTHER) }, listOf("started $OTHER", "visited about:blank", "visible $OTHER", "finished $OTHER")),
+      Triple("loadDataWithBaseURL", { it.put("<p>other</p>", OTHER) }, listOf("started $OTHER", "visited $OTHER", "visible $OTHER", "title about:blank", "finished $OTHER")),
       Triple("loadUrl", { it.loadUrl(ONE) }, listOf("started $ONE", "visited $ONE", "visible $ONE", "title One", "finished $ONE")),
-      Triple("about:blank", { it.loadUrl("about:blank") }, listOf("started about:blank", "visited about:blank", "visible about:blank", "finished about:blank")),
-      Triple("two loads", { it.loadUrl(ONE); it.put("<p>other</p>", OTHER) }, listOf("started $OTHER", "visited about:blank", "visible $OTHER", "finished $OTHER")),
-      Triple("reload", { it.reload() }, listOf("started $BASE", "visited about:blank", "visible $BASE", "title There", "finished $BASE")),
+      Triple("about:blank", { it.loadUrl("about:blank") }, listOf("started about:blank", "visited about:blank", "visible about:blank", "title about:blank", "finished about:blank")),
+      Triple("two loads", { it.loadUrl(ONE); it.put("<p>other</p>", OTHER) }, listOf("started $OTHER", "visited $OTHER", "visible $OTHER", "title about:blank", "finished $OTHER")),
+      Triple("reload", { it.reload() }, listOf("started $BASE", "visited $BASE", "visible $BASE", "finished $BASE")),  // the title it has is not said again
       Triple("an address that cannot be", { it.loadUrl("myapp://no") }, failed("myapp://no", "net::ERR_UNKNOWN_URL_SCHEME")),
       Triple("stopLoading", { it.stopLoading() }, emptyList()),
       Triple("stopLoading and a script", { it.stopLoading(); it.loadUrl("javascript:kept = 6") }, emptyList()),
-      Triple("goBack", { it.goBack() }, listOf("started $BASE", "visited about:blank", "visible $BASE", "title Before", "finished $BASE")))
+      Triple("goBack", { it.goBack() }, listOf("started $BASE", "visited $BASE", "visible $BASE", "title Before", "finished $BASE")))
     for (to in listOf(TWO, "myapp://callback")) for (answer in listOf(true, false)) for ((what, load, hears) in loads) {
       load(web, "<title>Before</title>")
       load(web, start)
@@ -400,7 +402,7 @@ class WebViewNavigationTest {
   @Test fun aPageThatChangesItsMindSettles() = onScreen { web ->
     val first = AtomicReference<String?>()
     val two = listOf("started $TWO", "visited $TWO", "visible $TWO", "title Two", "finished $TWO")
-    val blank = listOf("started", "visited", "visible", "finished").map { "$it about:blank" }
+    val blank = listOf("started", "visited", "visible", "title", "finished").map { "$it about:blank" }
     val changes = listOf(
       "stops at once" to ("${go(TWO)}; window.stop(); 0" to null to listOf("asked $TWO") + two),
       "goes elsewhere at once" to ("${go(TWO)}; ${go("about:blank")}" to null to listOf("asked about:blank") + blank),
@@ -448,7 +450,7 @@ class WebViewNavigationTest {
       if (stops) onMain { web.stopLoading() }
       waitFor("the page's own end", 5) { settled() }
       quiet(50)
-      assertEquals(listOf("started $BASE", "visited about:blank", "visible $BASE", "asked $to") + failed(to, error).filter { !it.startsWith("title") }.take(if (stays || to.startsWith("myapp")) 3 else 5),
+      assertEquals(listOf("started $BASE", "visited $BASE", "visible $BASE", "asked $to") + failed(to, error).filter { !it.startsWith("title") }.take(if (stays || to.startsWith("myapp")) 3 else 5),
         heard.filter { !it.startsWith("title") && (it != "finished $BASE" || !network || to.startsWith("myapp")) })
     }
   }
@@ -469,7 +471,7 @@ class WebViewNavigationTest {
     }
     fun new(url: String, vararg title: String) = arrayOf("started $url", "visited $url", "visible $url", *title, "finished $url")
     val place = "$BASE#it's/a%20place"
-    for (n in 1..3) hears("text $n", "started $place", "visited about:blank", "visible $place", "title $n", "finished $place") {
+    for (n in 1..3) hears("text $n", "started $place", "visited $place", "visible $place", "title $n", "finished $place") {
       it.put("<title>$n</title><p>text $n</p><script>var at = location.hash</script>", place)
     }.also { assertEquals("[\"text $n\",\"#it's/a%20place\"]", evaluate(web, "[document.querySelector('p').textContent, at]")) }
     evaluate(web, go(TWO))
@@ -487,7 +489,7 @@ class WebViewNavigationTest {
 
     onMain { web.loadDataWithBaseURL(null, "text", "text/html", null, null) }
     waitFor("a text without an address") { heard.contains("finished about:blank") }
-    hears("an empty page after it", *new("about:blank#x")) { it.loadUrl("about:blank#x") }
+    hears("an empty page after it", *new("about:blank#x", "title about:blank#x")) { it.loadUrl("about:blank#x") }
     assertEquals("[\"\",\"#x\"]", evaluate(web, "[document.body.textContent, location.hash]"))
     assertEquals(emptyList<String>(), wrong)
   }
@@ -564,7 +566,7 @@ class WebViewNavigationTest {
     end("the same address again, which has a title anew", titled) { web.loadUrl("myapp://no") }
     assertEquals(listOf(false, true, true), reloads)
     assertEquals("one entry", 2, onMain { web.copyBackForwardList().size })
-    end("back", listOf("visited about:blank", "visible $BASE", "title There")) { web.goBack() }
+    end("back", listOf("visited $BASE", "visible $BASE", "title There")) { web.goBack() }
     assertEquals("There", onMain { web.title })
     assertEquals("the entry keeps it", errorTitle, onMain { web.copyBackForwardList().getItemAtIndex(1).title })
     end("forward, from a page of another title", titled) { web.goForward() }
@@ -577,7 +579,7 @@ class WebViewNavigationTest {
   @Test fun theAppsOwnErrorPageStays() {
     val to = "myapp://no"
     val all = failed(to, "net::ERR_UNKNOWN_URL_SCHEME")
-    val own = listOf("started $OTHER", "visited about:blank", "visible $OTHER", "title Own", "finished $OTHER")
+    val own = listOf("started $OTHER", "visited $OTHER", "visible $OTHER", "title Own", "finished $OTHER")
     // What is heard of the failed load by then; onPageFinished is its end in any case.
     for ((where, before) in listOf("error" to all.take(3), "visited" to all.take(4), "title" to all.take(5), "visible" to all)) {
       val web = web()
@@ -686,12 +688,17 @@ class WebViewNavigationTest {
     }
   }
 
-  /** One WebKit drops each time it is asked for it. (A phone's WebView 159 has the text there, at about:blank.) */
-  @Test fun aLoadThatNeverStartsIsAnError() = onScreen { web ->
+  /** No address to WebKit, which drops such a load; on a phone the text is there, at about:blank. */
+  @Test fun aTextAtAScriptsAddressIsAPage() = onScreen { web ->
     val base = "javascript:1"
-    onMain { web.put("text", base) }
-    waitFor("the end") { heard.contains("visible $base") }
-    assertEquals(listOf("started $base", "error $base net::ERR_FAILED main", "finished $base", "visited $base", "title $errorTitle", "visible $base"), heard)
+    for (html in listOf("<title>Kept</title>text", "text")) {
+      heard.clear()
+      onMain { web.put(html, base) }
+      waitFor("the end") { heard.containsAll(listOf("finished $base", "visible $base")) }
+      assertEquals(listOf("started $base", "visited $base", "title ${if (html == "text") "about:blank" else "Kept"}", "finished $base"), heard - "visible $base")
+      assertEquals("about:blank", onMain { web.url })
+      assertEquals("text", text(web))
+    }
     waitFor("nothing to be drawn", 3) { settled() }
     load(web, start)
   }
@@ -790,7 +797,7 @@ class WebViewNavigationTest {
     needsSlowPages()
     val endings = listOf<Triple<String, (WebView) -> Unit, List<String>>>(
       Triple("stopLoading", { it.stopLoading() }, listOf("finished $HANGS")),
-      Triple("loadDataWithBaseURL", { it.put("<p>other</p>", OTHER) }, listOf("started $OTHER", "visited about:blank", "visible $OTHER", "finished $OTHER")),
+      Triple("loadDataWithBaseURL", { it.put("<p>other</p>", OTHER) }, listOf("started $OTHER", "visited $OTHER", "visible $OTHER", "title about:blank", "finished $OTHER")),
       Triple("loadUrl", { it.loadUrl(ONE) }, listOf("started $ONE", "visited $ONE", "visible $ONE", "title One", "finished $ONE")),
       Triple("another slow page", { it.loadUrl("$TEST://page/slow?ms=30") }, listOf("$TEST://page/slow?ms=30").flatMap { listOf("started $it", "visited $it", "visible $it", "title /slow", "finished $it") }),
       Triple("an address that cannot be", { it.loadUrl("https://no.invalid/") }, failed("https://no.invalid/", unreached)))
@@ -830,7 +837,7 @@ class WebViewNavigationTest {
     onScreen { web ->
       val next = "$TEST://page/slow?ms=700"
       val there = "<title>There</title><body onload=\"location.href = '$next'; setTimeout(() => { for (const t = Date.now(); Date.now() < t + 100;); }, 0)\">there"
-      val first = listOf("started $BASE", "visited about:blank", "visible $BASE", "title There", "asked $next", "finished $BASE")
+      val first = listOf("started $BASE", "visited $BASE", "visible $BASE", "title There", "asked $next", "finished $BASE")
       for (stop in listOf("not", "after", "within")) for (i in 1..3) {
         load(web, start)
         waitFor("nothing to be drawn") { settled() }
@@ -944,7 +951,7 @@ class WebViewNavigationTest {
     onMain { web.loadUrl("$TEST://to?myapp://callback") }
     waitFor("the app's page") { heard.contains("finished $OTHER") }
     quiet(100)
-    assertEquals(listOf("asked myapp://callback redirect", "started $OTHER", "visited about:blank", "visible $OTHER", "finished $OTHER"), heard)
+    assertEquals(listOf("asked myapp://callback redirect", "started $OTHER", "visited $OTHER", "visible $OTHER", "title about:blank", "finished $OTHER"), heard)
     assertEquals(emptyList<String>(), wrong)
   }
 

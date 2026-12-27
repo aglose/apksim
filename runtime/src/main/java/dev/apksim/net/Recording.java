@@ -290,6 +290,12 @@ final class Recording {
     return null;
   }
 
+  /** Whether {@link #find} has an answer for a request without a body; nothing is served by it. */
+  synchronized boolean has(String method, String url, List<String[]> headers) {
+    return byKey.containsKey(key(method, url, headers, null))
+        || looseQuery && match.fields.contains("url") && loose(method, url, headers, null, new ArrayList<>()) != null;
+  }
+
   /** The replayable entry that differs from the request only in query values, in the fewest; `names`: which. */
   private Entry loose(String method, String url, List<String[]> headers, String bodySha, List<String> names) {
     String want = key(method, url, headers, bodySha, false, true);

@@ -295,6 +295,10 @@ public final class ReplayMatchCheck {
 
       String now = "https://api.example.test/v1/profile?device=zzz999&lang=en&t=77";
       check(r.find("GET", now, none, null) == null, "a query value made at run time does not match");
+      check(!r.has("GET", now, none) && !r.has("GET", "https://api.example.test/favicon.ico", none), "a page's icon the recording lacks is known without a miss");
+      Recording.Entry there = r.closest("GET", now, none, null).entry();
+      int served = there.served;
+      check(r.has("GET", there.url, there.reqHeaders) && there.served == served, "and one it has, without being served");
       c = r.closest("GET", now, none, null);
       check(c != null && List.of("device").equals(c.ignoreQuery()) && !c.bodyOnly() && c.entry().url.contains("lang=en"),
           "the closest entry differs only in device's value: " + (c == null ? null : c.text()));

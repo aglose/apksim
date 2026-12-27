@@ -105,8 +105,9 @@ class WebViewPageTest {
     web.webViewClient = object : WebViewClient() {
       override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = hear("started $url")
       override fun onPageFinished(view: WebView, url: String) = hear("finished $url")
-      override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) =
-        hear("error ${request.url} ${error.errorCode} ${error.description} ${if (request.isForMainFrame) "main" else "part"}")
+      override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (request.url.path != "/favicon.ico") hear("error ${request.url} ${error.errorCode} ${error.description} ${if (request.isForMainFrame) "main" else "part"}")  // the icon's: WebViewNavigationTest
+      }
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         hear("override ${request.url}")
         return override(request.url.toString())
