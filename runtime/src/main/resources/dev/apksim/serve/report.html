@@ -186,7 +186,7 @@ async function recording(mine, live) {
       }
       return b;
     }
-    if (r.status && r.status !== 404) return null;
+    if (r.status === 401 || r.status === 403 || r.status === 405) return null;
     await new Promise(r => setTimeout(r, 500));
     live();
   }

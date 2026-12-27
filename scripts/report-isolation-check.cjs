@@ -570,7 +570,7 @@ async function testRecordingDownloadRouting() {
     assert(!("recording.apkrec" in z2));
   }
 
-  // 4. Non-404 status stops polling immediately instead of looping 20 times.
+  // 4. Permanent refusals (401/403/405) stop polling immediately, while transient proxy errors (e.g. 503) retry.
   {
     const t = makeTab();
     t.api.start();
@@ -583,7 +583,23 @@ async function testRecordingDownloadRouting() {
     await new Promise(r => globalThis.setTimeout(r, 0));
     sock.message("r rec: saved 000011112222");
     await clickPromise;
-    assert.equal(t.fetchCalls.length, 1, "non-404 response stops retry loop");
+    assert.equal(t.fetchCalls.length, 1, "permanent 403 stops retry loop");
+
+    t.fetchCalls.length = 0;
+    let tries = 0;
+    const recBytes = new Uint8Array([0x50, 0x4b, 3, 4, 7, 7]);
+    t.setFetch(async () => {
+      tries++;
+      if (tries === 1) return { ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) };
+      return { ok: true, status: 200, arrayBuffer: async () => recBytes.buffer.slice(0) };
+    });
+    const clickRetry = t.$("reportBtn").click();
+    await new Promise(r => globalThis.setTimeout(r, 0));
+    sock.message("r rec: saved 000033334444");
+    await clickRetry;
+    assert.equal(t.fetchCalls.length, 2, "transient 503 retries and succeeds");
+    const z = await t.lastZip();
+    assert.deepEqual(Array.from(z["recording.apkrec"]), Array.from(recBytes));
   }
 }
 

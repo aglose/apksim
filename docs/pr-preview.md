@@ -101,10 +101,10 @@ the browser:
 
 | file | what |
 |---|---|
-| `note.txt` | what the reviewer typed |
+| `note.txt` | what the reviewer typed (cleared when the tab switches to a different session) |
 | `settings.json` | app, session id, device, appearance, locale, text size, last deep link, screen size, stream, time, the page's address (no token) |
-| `screenshot.png` | the screen as drawn |
-| `recording.apkrec` | `rec save 300`: the last five minutes of input and log and a checkpoint, which is **a copy of the app's data** (databases, preferences, files: sign-in state too) (docs/flight-recorder.md), served by `GET /api/sessions/ID/recordings/RID` as before. The card says so and has a box to leave it out |
+| `screenshot.png` | the screen as drawn by the current session (omitted until this session draws a frame) |
+| `recording.apkrec` | `rec save 300`: the last five minutes of input and log and a checkpoint, which is **a copy of the app's data** (databases, preferences, files: sign-in state too) (docs/flight-recorder.md), served by `GET /api/sessions/ID/recordings/RID` for hosted sessions or `GET /beam/sessions/ID/recordings/RID?key=KEY` on the local Beam agent. The card says so and has a box to leave it out |
 | `network.json` | the exchanges the inspector listed, when it is on |
 
 After the report downloads, **Open recording and take control** opens the hosted recording in the same tab
