@@ -91,30 +91,37 @@ docker run --rm --init -v "$PWD:/work" --entrypoint throughput.py "$image" \
   pressure. When one test dominates, inspect its waits. Keep real-time assertions intact.
 - For suites that use UiAutomator (especially with `--realtime-clock` or animating screens), check whether
   the pinned release's `apksim --help` lists `--uia classic|engine|adaptive` (added after `0.108.0`; `classic`
-  stays the default). Benchmark `classic`, `engine` and `adaptive` interleaved with `throughput.py --arm` on
-  the same APKs and clock (see [compose.md](https://github.com/aglose/apksim/blob/main/docs/recipes/compose.md#adaptive-uiautomator-waits)):
+  stays the default). Benchmark `classic`, `engine` and `adaptive` on the same APKs and clock (in ephemeral
+  Linux Docker, run each round in a fresh container and pool with `--table` so `adaptive` does not reuse
+  profiles across rounds; see [compose.md](https://github.com/aglose/apksim/blob/main/docs/recipes/compose.md#adaptive-uiautomator-waits)):
 
 ```bash
-# Mac
+# Mac (persistent cache; rounds 2-3 measure warm profiles for identical APKs)
 python3 "$scripts/throughput.py" app.apk test.apk \
   --arm 'classic=--workers auto -- --uia classic' \
   --arm 'engine=--workers auto -- --uia engine' \
   --arm 'adaptive=--workers auto -- --uia adaptive' \
   --rounds 3 --logs uia-rounds --json uia-times.json
-# Linux
-docker run --rm --init -v "$PWD:/work" --entrypoint throughput.py "$image" \
-  app.apk test.apk \
-  --arm 'classic=--workers auto -- --uia classic' \
-  --arm 'engine=--workers auto -- --uia engine' \
-  --arm 'adaptive=--workers auto -- --uia adaptive' \
-  --rounds 3 --logs uia-rounds --json uia-times.json
+# Linux (fresh container per round to match ephemeral CI, then pool with --table)
+for i in 1 2 3; do
+  docker run --rm --init -v "$PWD:/work" --entrypoint throughput.py "$image" \
+    app.apk test.apk \
+    --arm 'classic=--workers auto -- --uia classic' \
+    --arm 'engine=--workers auto -- --uia engine' \
+    --arm 'adaptive=--workers auto -- --uia adaptive' \
+    --rounds 1 --logs "uia-rounds-$i" --json "uia-r$i.json"
+done
+docker run --rm -v "$PWD:/work" --entrypoint throughput.py "$image" \
+  --table uia-r1.json uia-r2.json uia-r3.json --markdown uia-times.md
 ```
 
   If the test harness has its own dedicated deadline-based polling helper calling `Thread.sleep(long)` (2–100 ms),
   inspect that method before optionally testing `-- --uia adaptive --jvm -Dapksim.uia.pollMethod=pkg.Class#method`
-  (never target fixed-retry-count loops, gesture pacing, intentional delays or checks with side effects).
-  Adopt `--uia adaptive` only if it matches the reference XML across repeats and improves median wall time;
-  keep `classic` otherwise and document that dropping `--uia adaptive` reverts it.
+  (never target fixed-retry-count loops, gesture pacing, intentional delays or checks with side effects; confirm
+  the method matched via a direct `apksim --headless --uia adaptive --instrument` run, since `instrument.py` hides
+  child stderr on passing runs). Adopt `--uia adaptive` only if it matches the reference XML (using the same clock
+  and device flags) across repeats and improves median wall time; keep `classic` otherwise and document that
+  dropping `--uia adaptive` reverts it.
 
 ## Verify the CI schedule
 

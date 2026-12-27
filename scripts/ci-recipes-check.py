@@ -244,7 +244,7 @@ for tool, flags in {
         "--shard-label", "--coverage", "--mapping", "--source-prefix",
         "--record-deps", "--affected-by", "--changed", "--repo", "--record", "--record-dir",
     ],
-    "throughput.py": ["--arms", "--arm", "--rounds", "--logs", "--json", "--markdown", "--compare-xml", "--machine"],
+    "throughput.py": ["--arms", "--arm", "--rounds", "--logs", "--json", "--markdown", "--compare-xml", "--table", "--machine"],
     "snapshot.py": ["--apk", "--update", "--out", "--screens", "--goldens", "-j"],
     "journey.py": ["--start", "--apk", "--xml", "--timeout"],
     "compat.py": ["--json"],
