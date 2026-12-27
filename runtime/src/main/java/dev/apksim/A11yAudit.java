@@ -20,9 +20,8 @@ final class A11yAudit {
     TextTruncation.Cache cut = new TextTruncation.Cache();
     List<String> truncated = new ArrayList<>();
     Nodes.walk(roots, n -> {
-      if (!n.onScreen()) return;
-      Rect r = new Rect();
-      n.info.getBoundsInScreen(r);
+      Rect r = Nodes.boundsInScreen(n.info, new Rect());
+      if (!n.onScreen(r)) return;
       boolean actionable = n.info.isClickable() || n.info.isLongClickable() || n.info.isCheckable();
       boolean named = !n.text().isEmpty() || !n.description().isEmpty() || n.info.getLabeledBy() != null;
       all.add(new Seen(r, actionable, named, n));

@@ -255,21 +255,24 @@ final class Autofill {
     for (Nodes.Node f : all) {
       if (!f.info.isEditable()) continue;
       if (says(f, key)) return f;
-      f.info.getBoundsInScreen(fb);
+      Nodes.boundsInScreen(f.info, fb);
+      if (fb.isEmpty()) continue;
       for (Nodes.Node t : all) {
         if (t == f || t.info.isEditable() || !says(t, key)) continue;
-        t.info.getBoundsInScreen(tb);
-        if (fb.contains(tb)) return f;  // Placeholder inside the field.
+        Nodes.boundsInScreen(t.info, tb);
+        if (!tb.isEmpty() && fb.contains(tb)) return f;  // Placeholder inside the field.
       }
     }
     Nodes.Node best = null;
     int bestGap = Integer.MAX_VALUE;
     for (Nodes.Node label : all) {
       if (label.info.isEditable() || !says(label, key)) continue;
-      label.info.getBoundsInScreen(tb);
+      Nodes.boundsInScreen(label.info, tb);
+      if (tb.isEmpty()) continue;
       for (Nodes.Node f : all) {
         if (!f.info.isEditable()) continue;
-        f.info.getBoundsInScreen(fb);
+        Nodes.boundsInScreen(f.info, fb);
+        if (fb.isEmpty()) continue;
         int gap = fb.top - tb.bottom;
         boolean below = gap >= -4 && gap < 120 && fb.left < tb.right && fb.right > tb.left;
         if (below && gap < bestGap) {
@@ -288,11 +291,12 @@ final class Autofill {
     for (Nodes.Node c : all) {
       if (!c.info.isClickable() || c.info.isEditable()) continue;
       if (says(c, text)) return c;
-      c.info.getBoundsInScreen(cb);
+      Nodes.boundsInScreen(c.info, cb);
+      if (cb.isEmpty()) continue;
       for (Nodes.Node t : all) {
         if (t == c || !says(t, text)) continue;
-        t.info.getBoundsInScreen(tb);
-        if (cb.contains(tb)) return c;
+        Nodes.boundsInScreen(t.info, tb);
+        if (!tb.isEmpty() && cb.contains(tb)) return c;
       }
     }
     return null;

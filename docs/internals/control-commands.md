@@ -590,6 +590,15 @@ that list the keys they know, as `mcp.py` did, add these two). Resource-name loo
 non-zero type byte) so dynamic non-resource view ids (`View.generateViewId()`, React Native Fabric view tags, `0`, `-1`,
 small negative ints) do not reach `CppAssetManager2.FindEntry` and spam stderr with `Invalid ID 0x...`
 (`scripts/check-resource-ids.sh`, `ui-inspect-check.py`).
+Accessibility screen bounds (`Nodes`, `Selector`, `UiDump`, `A11yAudit`, `Journey`, `ScreenReader`, `ScreenReaderTree`,
+`Autofill`, `InspectCompose`) read through `Nodes.boundsInScreen` (`Nodes.normalizeBounds`), which collapses inverted
+rectangles (`left > right` or `top > bottom`, produced when `View.mapRectFromViewToWindowCoords` clamps a view scrolled
+completely past an ancestor's edge) to `[0,0,0,0]`. `Nodes.Node.onScreen` (`Nodes.isBoundsOnScreen`) also treats empty
+bounds, bounds wholly outside the display, and virtual nodes outside their clipped host view as offscreen (`offscreen`
+in `nodes` and `ui find`, omitted from `visible=true`, `nodes tree`'s `v` flag, `a11y`, `ScreenReader`, `Journey`, and
+`tap-text`), and `UiDump` / `ShadowSimUiAutomation.ShadowSimInteractionClient` collapse inverted clips and mark them
+invisible to match a device's `AccessibilityInteractionController` interactive-region rejection
+(`scripts/check-clipped-bounds.sh`, `apksim://inspect?scrollClip=1` in `ui-inspect-check.py` and `UiAutomatorTest`).
 `ui find SELECTOR [limit=N]` (`Selector`, issue 836): the accessibility nodes of the windows `nodes` reads that meet every
 `KEY=VALUE` word, as `{"count":N,"nodes":[...]}`, the first N (20) in `nodes` order, each with its `ui tree` id (as
 `nodes tree ids`), `bounds`, `text`/`desc`/`hint`/`resId`/`testTag` when set, `role`, `actions`, `clickable`, `enabled`,

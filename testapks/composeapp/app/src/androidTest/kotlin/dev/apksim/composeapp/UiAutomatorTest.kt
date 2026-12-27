@@ -1,6 +1,9 @@
 package dev.apksim.composeapp
 
+import android.content.Intent
+import android.net.Uri
 import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -9,6 +12,7 @@ import androidx.test.uiautomator.Until
 import java.util.regex.Pattern
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -97,6 +101,25 @@ class UiAutomatorTest {
       } finally {
         device.setOrientationNatural()
         device.unfreezeRotation()
+      }
+    }
+  }
+
+  @Test
+  fun clippedScrolledOutViewsAreInvisibleAndNeverInverted() {
+    val intent = Intent(ApplicationProvider.getApplicationContext(), InspectActivity::class.java)
+      .setData(Uri.parse("apksim://inspect?scrollClip=1"))
+    ActivityScenario.launch<InspectActivity>(intent).use {
+      val visibleRow = device.wait(Until.findObject(By.text("Visible row")), 5_000)
+      assertNotNull(visibleRow)
+      val vb = visibleRow.visibleBounds
+      assertTrue("visible row bounds should be positive: $vb", vb.left < vb.right && vb.top < vb.bottom)
+      val visibleCol = device.findObject(By.text("Visible col"))
+      assertNotNull(visibleCol)
+      val hb = visibleCol.visibleBounds
+      assertTrue("visible col bounds should be positive: $hb", hb.left < hb.right && hb.top < hb.bottom)
+      for (hidden in listOf("Top clipped row", "Bottom clipped row", "Left clipped col", "Right clipped col", "Offscreen compose row")) {
+        assertNull("clipped view '$hidden' should not be visible to UiAutomator", device.findObject(By.text(hidden)))
       }
     }
   }

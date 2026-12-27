@@ -52,7 +52,7 @@ final class Selector {
   }
 
   private static void node(JsonOut j, Nodes.Node n, Rect r) {
-    n.info.getBoundsInScreen(r);
+    Nodes.boundsInScreen(n.info, r);
     j.obj().kv("id", n.uiId()).ints("bounds", r.left, r.top, r.right, r.bottom);
     put(j, "text", text(n));
     put(j, "desc", n.description());
@@ -62,7 +62,7 @@ final class Selector {
     j.kv("role", n.role()).key("actions").arr();
     for (String a : n.actions()) j.str(a);
     j.endArr().kv("clickable", n.info.isClickable()).kv("enabled", n.info.isEnabled()).kv("field", n.info.isEditable());
-    if (!n.onScreen()) j.kv("offscreen", true);
+    if (!n.onScreen(r)) j.kv("offscreen", true);
     j.endObj();
   }
 

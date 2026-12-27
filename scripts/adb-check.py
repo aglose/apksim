@@ -489,6 +489,24 @@ def uiautomator_dump(serial):
     out = adb(serial, "shell", "uiautomator dump /sdcard/missing/dump.xml || echo fallback").strip()
     if not out.startswith("ERROR: could not write /sdcard/missing/dump.xml") or not out.endswith("fallback"):
         fail(f"uiautomator dump to a missing folder said {out!r}")
+    # Clipped scrolled-away views inside a clipChildren=false parent must not appear in uiautomator dump or emit inverted bounds.
+    adb(serial, "shell", "apksim", "open", "apksim://inspect?scrollClip=1")
+    adb(serial, "shell", "apksim", "settle")
+    clip_out = adb(serial, "exec-out", "uiautomator", "dump", "/dev/tty")
+    clip_xml, _, _ = clip_out.rpartition("UI hierchary dumped to: ")
+    clip_nodes = list(ET.fromstring(clip_xml).iter("node"))
+    clip_texts = {n.get("text") for n in clip_nodes}
+    if "Visible row" not in clip_texts or "Visible col" not in clip_texts:
+        fail(f"uiautomator dump on scrollClip missing visible items: {clip_texts}")
+    for hidden in ("Top clipped row", "Bottom clipped row", "Left clipped col", "Right clipped col", "Offscreen compose row"):
+        if hidden in clip_texts:
+            fail(f"uiautomator dump on scrollClip kept clipped-out node {hidden!r}")
+    for n in clip_nodes:
+        m = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", n.get("bounds") or "")
+        if not m or int(m.group(1)) > int(m.group(3)) or int(m.group(2)) > int(m.group(4)):
+            fail(f"uiautomator dump on scrollClip emitted invalid bounds {n.get('bounds')!r} on {n.attrib}")
+    adb(serial, "shell", "apksim", "restart")
+    adb(serial, "shell", "apksim", "settle")
 
 
 def covered_windows(serial, port):

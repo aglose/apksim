@@ -1105,8 +1105,25 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
       if (android.view.accessibility.AccessibilityInteractionClient.getCache(connectionId) == null) {
         prefetchFlags &= ~AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE;
       }
-      return org.robolectric.util.reflector.Reflector.reflector(ClientReflector.class, real)
+      AccessibilityNodeInfo info = org.robolectric.util.reflector.Reflector.reflector(ClientReflector.class, real)
           .findAccessibilityNodeInfoByAccessibilityId(connectionId, windowId, nodeId, bypassCache, prefetchFlags, arguments);
+      // DirectAccessibilityConnection passes a null interactiveRegion, so AccessibilityInteractionController never
+      // rejects nodes clipped past an ancestor's edge (whose boundsInScreen has left > right or top > bottom) and
+      // views inside a clipChildren=false ancestor stay isVisibleToUser() == true. Collapse inverted bounds to empty
+      // and mark them invisible, matching a device's interactive-region rejection.
+      if (info != null) {
+        android.graphics.Rect r = new android.graphics.Rect();
+        info.getBoundsInScreen(r);
+        if (r.left > r.right || r.top > r.bottom) {
+          boolean sealed = info.isSealed();
+          if (sealed) info.setSealed(false);
+          r.setEmpty();
+          info.setBoundsInScreen(r);
+          info.setVisibleToUser(false);
+          if (sealed) info.setSealed(true);
+        }
+      }
+      return info;
     }
 
     @Implementation(minSdk = 33)

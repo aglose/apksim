@@ -38,7 +38,7 @@ final class ScreenReaderTree {
       depths.add(depth);
       if (virtual(n) && n.info.isImportantForAccessibility()) marked.add(n.host);
     });
-    if (!all.isEmpty()) all.get(0).info.getBoundsInScreen(window);
+    if (!all.isEmpty()) Nodes.boundsInScreen(all.get(0).info, window);
     List<int[]> above = new ArrayList<>();  // {depth, index in nodes, or its parent's for one left out}
     for (int i = 0; i < all.size(); i++) {
       Nodes.Node n = all.get(i);
@@ -78,8 +78,7 @@ final class ScreenReaderTree {
 
   private boolean shouldFocusNode(int i) {
     if (!isFocusableOrClickable(i) && !children.get(i).isEmpty()) {
-      Rect r = new Rect();
-      info(i).getBoundsInScreen(r);
+      Rect r = Nodes.boundsInScreen(info(i), new Rect());
       if (r.equals(window)) return false;
     }
     if (isAccessibilityFocusable(i)) return children.get(i).isEmpty() || isSpeakingNode(i);

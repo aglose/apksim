@@ -816,7 +816,7 @@ final class InspectCompose {
     InspectTree.N n = new InspectTree.N();
     n.type = InspectTree.COMPOSE;
     n.id = id;
-    i.getBoundsInScreen(r);
+    Nodes.boundsInScreen(i, r);
     n.l = r.left;
     n.t = r.top;
     n.r = r.right;

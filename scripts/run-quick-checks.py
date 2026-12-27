@@ -72,6 +72,7 @@ CHECKS = [
     ("instrument runners check", ["scripts/check-instrument-runners.sh"]),
     ("picker types check", ["scripts/check-picker-types.sh"]),
     ("Resource id guard check", ["scripts/check-resource-ids.sh"]),
+    ("Clipped accessibility bounds check", ["scripts/check-clipped-bounds.sh"]),
     ("locale settle with no slot", ["scripts/check-launch-locale.sh", "--settle-missing-slot"]),
     ("Data slot namespaces", [sys.executable, "scripts/check-data-slots.py"]),
     ("Launch selection check", ["scripts/launch-priority-check.sh"]),

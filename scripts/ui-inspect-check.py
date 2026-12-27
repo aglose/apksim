@@ -364,6 +364,45 @@ def file_exports(remote, local):
               "concurrent exports all succeed and leave one complete tree")
 
 
+def clipped_scroll():
+    """Clipped scrolled-away views inside a clipChildren=false parent: never inverted bounds, marked offscreen."""
+    say("open apksim://inspect?scrollClip=1")
+    settle()
+    raw_nodes = say("nodes")
+    inverted_nodes = [m.group(0) for m in re.finditer(r"\[(-?\d+),(-?\d+),(-?\d+),(-?\d+)\][^;]*;", raw_nodes)
+                      if int(m.group(1)) > int(m.group(3)) or int(m.group(2)) > int(m.group(4))]
+    check(not inverted_nodes, f"`nodes` never outputs inverted bounds ({inverted_nodes[:3]})")
+    tree_rows = [r.split("\t") for r in say("nodes tree").split("\x1e") if r.strip()]
+    inverted_tree = [r for r in tree_rows if len(r) >= 5 and (lambda b: b[0] > b[2] or b[1] > b[3])([int(x) for x in r[4].split(",")])]
+    check(not inverted_tree, f"`nodes tree` never outputs inverted bounds ({inverted_tree[:3]})")
+
+    for label in ("Top clipped row", "Bottom clipped row", "Left clipped col", "Right clipped col"):
+        found = ask(f"ui find text={label}")
+        vis = ask(f"ui find text={label} visible=true")
+        row = [r for r in tree_rows if len(r) > 5 and r[5] == label]
+        check(found["count"] == 1 and found["nodes"][0]["bounds"] == [0, 0, 0, 0] and found["nodes"][0].get("offscreen") is True
+              and vis["count"] == 0 and len(row) == 1 and "v" not in row[0][3] and row[0][4] == "0,0,0,0",
+              f"clipped view {label!r} collapses to [0,0,0,0] offscreen (found={found}, vis={vis}, row={row})")
+
+    compose_off = ask("ui find text=Offscreen compose row")
+    compose_vis = ask("ui find text=Offscreen compose row visible=true")
+    check(compose_off["count"] == 1 and compose_off["nodes"][0].get("offscreen") is True and compose_vis["count"] == 0,
+          f"virtual Compose node inside clipped-out host is offscreen ({compose_off}, {compose_vis})")
+
+    for label in ("Visible row", "Visible col"):
+        vis = ask(f"ui find text={label} visible=true")
+        b = vis["nodes"][0]["bounds"] if vis["nodes"] else [0, 0, 0, 0]
+        check(vis["count"] == 1 and b[0] < b[2] and b[1] < b[3] and not vis["nodes"][0].get("offscreen"),
+              f"visible item {label!r} stays on screen with positive bounds ({vis})")
+
+    audit = say("a11y")
+    check("Top clipped row" not in audit and "Bottom clipped row" not in audit
+          and "Left clipped col" not in audit and "Right clipped col" not in audit
+          and "x-" not in audit, f"`a11y` skips clipped-out views and reports no negative touch target ({audit})")
+    check(say("tap-text Top clipped row").startswith("not found:"), "`tap-text` does not tap a clipped-out offscreen view")
+    check(say("tap-text Offscreen compose row").startswith("not found:"), "`tap-text` does not tap an offscreen Compose node")
+
+
 def main():
     say("restart apksim://inspect?cells=8&depth=40")
     settle()
@@ -542,6 +581,7 @@ def main():
     renamed_bar()
     live_regions()
     empty_beside()
+    clipped_scroll()
     check("accessibility=on" not in say("screenreader status"), "an app of views and Compose is not told that its tree is read")
     if args.late:
         late_chart()

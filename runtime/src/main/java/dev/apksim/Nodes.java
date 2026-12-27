@@ -31,6 +31,36 @@ public final class Nodes {
     return pkg != 0 && pkg != 0xff && (id & 0x00ff0000) != 0;
   }
 
+  /**
+   * Screen bounds of {@code info} with any inverted clip collapsed to the empty rect {@code [0,0,0,0]}.
+   * {@link View#mapRectFromViewToWindowCoords} clamps {@code left}/{@code top} up to 0 and
+   * {@code right}/{@code bottom} down to each ancestor's size independently, so a child scrolled or laid out past an
+   * ancestor's edge reports {@code left > right} or {@code top > bottom} (for example {@code [35,176,787,62]}).
+   * Non-inverted empty rects (such as a 0x0 view at x,y) keep their position.
+   */
+  public static Rect boundsInScreen(AccessibilityNodeInfo info, Rect out) {
+    info.getBoundsInScreen(out);
+    return normalizeBounds(out);
+  }
+
+  /** Collapses an inverted rectangle ({@code left > right} or {@code top > bottom}) to {@code [0,0,0,0]}. */
+  public static Rect normalizeBounds(Rect r) {
+    if (r.left > r.right || r.top > r.bottom) r.setEmpty();
+    return r;
+  }
+
+  /**
+   * Whether {@code bounds} (already normalized via {@link #normalizeBounds}) has positive area intersecting
+   * {@code [0, 0, displayW, displayH]} and, when {@code hostClip} is non-null (a virtual node's host view clipped to
+   * its ancestors), intersects {@code hostClip}.
+   */
+  public static boolean isBoundsOnScreen(Rect bounds, int displayW, int displayH, Rect hostClip) {
+    if (bounds.isEmpty()) return false;
+    if (bounds.right <= 0 || bounds.bottom <= 0 || bounds.left >= displayW || bounds.top >= displayH) return false;
+    if (hostClip != null && (hostClip.isEmpty() || !Rect.intersects(bounds, hostClip))) return false;
+    return true;
+  }
+
   private static final String TEST_TAG = "androidx.compose.ui.semantics.testTag";
 
   /** One node and how to act on it. */
@@ -45,9 +75,28 @@ public final class Nodes {
       this.info = info;
     }
 
-    /** A WebView keeps scrolled-away elements visible to accessibility and marks them offscreen separately. */
+    /**
+     * Whether the node has visible area on the screen. A WebView keeps scrolled-away elements visible to accessibility
+     * and marks them offscreen separately; a View inside a {@code clipChildren=false} parent can stay
+     * {@code isVisibleToUser} even after {@code mapRectFromViewToWindowCoords} clips its bounds empty/inverted, and a
+     * virtual node (such as Compose inside a scrolled Android ScrollView) can report unclipped bounds wholly outside
+     * the display or its clipped host. On a device AccessibilityInteractionController rejects such nodes against the
+     * interactive region.
+     */
     boolean onScreen() {
-      return info.isVisibleToUser() && !info.getExtras().getBoolean("AccessibilityNodeInfo.offscreen");
+      return onScreen(boundsInScreen(info, new Rect()));
+    }
+
+    /** Same as {@link #onScreen()}, reusing already-normalized screen bounds {@code r}. */
+    boolean onScreen(Rect r) {
+      if (!info.isVisibleToUser() || info.getExtras().getBoolean("AccessibilityNodeInfo.offscreen")) return false;
+      android.graphics.Point display = AccessibleWindows.displaySize(host);
+      Rect hostClip = null;
+      if (virtualId != AccessibilityNodeProvider.HOST_VIEW_ID && host.isAttachedToWindow()) {
+        hostClip = new Rect();
+        host.getBoundsOnScreen(hostClip, true);
+      }
+      return isBoundsOnScreen(r, display.x, display.y, hostClip);
     }
 
     String text() {
@@ -233,8 +282,8 @@ public final class Nodes {
           : hits[1] == null && (hasLine(n.text(), want) || hasLine(n.description(), want)) ? 1
           : hits[2] == null && named(n.hint()).equals(want) ? 2 : -1;
       if (rank < 0) return;
-      n.info.getBoundsInScreen(r);
-      if (r.width() > 0 && r.height() > 0) hits[rank] = new int[] {r.centerX(), r.centerY()};
+      boundsInScreen(n.info, r);
+      if (n.onScreen(r)) hits[rank] = new int[] {r.centerX(), r.centerY()};
     });
     return hits[0] != null ? hits[0] : hits[1] != null ? hits[1] : hits[2];
   }
@@ -267,11 +316,11 @@ public final class Nodes {
       boolean useful = !n.text().isEmpty() || !n.hint().isEmpty() || !n.description().isEmpty() || i.isEditable()
           || i.isClickable();
       if (!useful) continue;
-      i.getBoundsInScreen(r);
+      boundsInScreen(i, r);
       b.append('[').append(r.left).append(',').append(r.top).append(',').append(r.right).append(',').append(r.bottom).append("] ");
       if (i.isEditable()) b.append(i.isPassword() ? "password-field " : "field ");
       if (i.isClickable()) b.append("clickable ");
-      if (!n.onScreen()) b.append("offscreen ");  // in the tree, not on screen (a list item scrolled away)
+      if (!n.onScreen(r)) b.append("offscreen ");  // in the tree, not on screen (a list item scrolled away)
       if (!n.text().isEmpty()) b.append("text=\"").append(i.isPassword() ? "•••" : quote(n.text())).append("\" ");
       if (!n.hint().isEmpty()) b.append("hint=\"").append(quote(n.hint())).append("\" ");
       if (!n.description().isEmpty()) b.append("desc=\"").append(quote(n.description())).append("\" ");
@@ -308,8 +357,8 @@ public final class Nodes {
     TextTruncation.Cache cut = checkTruncation ? new TextTruncation.Cache() : null;
     walkDepth(roots, (n, depth) -> {
       AccessibilityNodeInfo i = n.info;
-      i.getBoundsInScreen(r);
-      StringBuilder f = flags(n);
+      boundsInScreen(i, r);
+      StringBuilder f = flags(n, r);
       if (cut != null && !n.text().isEmpty() && cut.cutOff(n)) f.append('t');
       b.append(depth).append('\t').append(flat(String.valueOf(i.getClassName()))).append('\t')
           .append(i.getViewIdResourceName() == null ? "" : flat(i.getViewIdResourceName())).append('\t').append(f).append('\t')
@@ -323,6 +372,10 @@ public final class Nodes {
   }
 
   private static StringBuilder flags(Node n) {
+    return flags(n, boundsInScreen(n.info, new Rect()));
+  }
+
+  private static StringBuilder flags(Node n, Rect r) {
     AccessibilityNodeInfo i = n.info;
     StringBuilder f = new StringBuilder();
     if (i.isClickable()) f.append('c');
@@ -336,7 +389,7 @@ public final class Nodes {
     if (i.isSelected()) f.append('S');
     if (i.isPassword()) f.append('p');
     if (!i.isEnabled()) f.append('d');
-    if (n.onScreen()) f.append('v');
+    if (n.onScreen(r)) f.append('v');
     return f;
   }
 
@@ -352,8 +405,7 @@ public final class Nodes {
     clips.push(new Clip(-1, new Rect(0, 0, w, h)));
     walkDepth(roots, (n, depth) -> {
       while (clips.peek().depth >= depth) clips.pop();
-      Rect r = new Rect();
-      n.info.getBoundsInScreen(r);
+      Rect r = boundsInScreen(n.info, new Rect());
       Rect clip = clips.peek().bounds;
       if (clip.isEmpty() || r.isEmpty() || !r.intersect(clip)) r.setEmpty();
       if (n.info.isScrollable()) clips.push(new Clip(depth, r));

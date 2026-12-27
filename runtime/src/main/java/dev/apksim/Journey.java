@@ -420,9 +420,9 @@ final class Journey {
     String kind = null;
     String value = null;
     for (Nodes.Node n : all) {
-      n.info.getBoundsInScreen(r);
+      Nodes.boundsInScreen(n.info, r);
       // Only a node the user could see there: an invisible one keeping its bounds must not give the tap its label.
-      if (r.width() <= 0 || r.height() <= 0 || !r.contains(Math.round(x), Math.round(y)) || !n.onScreen()) continue;
+      if (r.isEmpty() || !r.contains(Math.round(x), Math.round(y)) || !n.onScreen(r)) continue;
       String[] l = label(n);
       if (l != null) {  // walk order is depth first: a later match is deeper (or a later sibling on top)
         kind = l[0];
@@ -436,10 +436,10 @@ final class Journey {
     int index = 0;
     for (Nodes.Node n : all) {
       if (!listed(n) || !value.equals(attribute(n, kind))) continue;
-      n.info.getBoundsInScreen(r);
-      if (r.width() <= 0 || r.height() <= 0) continue;
+      Nodes.boundsInScreen(n.info, r);
+      if (r.isEmpty()) continue;
       // Every match counts (journey.py counts them all), but only a visible one under the point is the target.
-      if (r.contains(Math.round(x), Math.round(y)) && n.onScreen()) index = count;
+      if (r.contains(Math.round(x), Math.round(y)) && n.onScreen(r)) index = count;
       count++;
     }
     Map<String, Object> t = new LinkedHashMap<>();

@@ -100,7 +100,7 @@ final class AccessibleWindows {
     return (p.flags & (WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)) == 0;
   }
 
-  private static Point displaySize(View v) {
+  static Point displaySize(View v) {
     Point size = new Point();
     Display d = v.getDisplay();
     if (d != null) {

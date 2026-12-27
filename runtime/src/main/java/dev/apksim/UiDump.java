@@ -127,7 +127,7 @@ final class UiDump {
     for (int i = 0; i < kids.size(); i++) {
       AccessibilityNodeInfo c = kids.get(i);
       // The tool skips null children and those not visible to the user, keeping the others' indices.
-      if (c != null && c.isVisibleToUser()) node(c, s, i, size, compressed);
+      if (c != null && visible(c, size)) node(c, s, i, size, compressed);
     }
     s.endTag("", "node");
   }
@@ -192,11 +192,16 @@ final class UiDump {
     }
   }
 
-  /** The tool's: bounds in screen intersected with the display, empty when outside it. */
+  /** Whether {@code n} is visible to the user with non-empty bounds inside the display. */
+  private static boolean visible(AccessibilityNodeInfo n, Point size) {
+    return n.isVisibleToUser() && !n.getExtras().getBoolean("AccessibilityNodeInfo.offscreen")
+        && !visibleBounds(n, size).isEmpty();
+  }
+
+  /** The tool's: bounds in screen intersected with the display, empty when outside it or inverted by parent clipping. */
   private static Rect visibleBounds(AccessibilityNodeInfo n, Point size) {
-    Rect r = new Rect();
-    n.getBoundsInScreen(r);
-    if (!r.intersect(new Rect(0, 0, size.x, size.y))) r.setEmpty();
+    Rect r = Nodes.boundsInScreen(n, new Rect());
+    if (r.isEmpty() || !r.intersect(0, 0, size.x, size.y)) r.setEmpty();
     return r;
   }
 

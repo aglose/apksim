@@ -3,11 +3,15 @@ package dev.apksim.composeapp
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -64,7 +68,71 @@ class InspectActivity : ComponentActivity() {
     val tick = uri?.getQueryParameter("tick") == "1"
     val depth = uri?.getQueryParameter("depth")?.toIntOrNull() ?: 0
     val dynamicSpinner = uri?.getQueryParameter("dynamicSpinner") == "1"
+    if (uri?.getQueryParameter("scrollClip") == "1") {
+      setContentView(scrollClipLayout())
+      return
+    }
     setContent { InspectScreen(cells, spin, tick, depth, dynamicSpinner) }
+  }
+
+  /**
+   * A clipChildren=false container holding vertical and horizontal ScrollViews scrolled past their leading items,
+   * with trailing items and a ComposeView past the far edge while still inside the display: exercises inverted
+   * mapRectFromViewToWindowCoords bounds (top > bottom, left > right) where View.isVisibleToUser() stays true.
+   */
+  private fun scrollClipLayout(): View {
+    val root = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      clipChildren = false
+      clipToPadding = false
+    }
+    root.addView(TextView(this).apply { text = "Clip header" }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 200))
+
+    fun row(label: String, w: Int, h: Int) = TextView(this).apply {
+      text = label
+      isClickable = true
+      setOnClickListener {}
+      layoutParams = LinearLayout.LayoutParams(w, h)
+    }
+
+    val vContent = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      clipChildren = false
+      addView(row("Top clipped row", ViewGroup.LayoutParams.MATCH_PARENT, 160))
+      addView(View(this@InspectActivity), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 40))
+      addView(row("Visible row", ViewGroup.LayoutParams.MATCH_PARENT, 120))
+      addView(View(this@InspectActivity), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 200))
+      addView(row("Bottom clipped row", ViewGroup.LayoutParams.MATCH_PARENT, 160))
+      addView(ComposeView(this@InspectActivity).apply {
+        setContent { BasicText("Offscreen compose row", Modifier.clickable {}) }
+      }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 100))
+    }
+    val vScroll = ScrollView(this).apply {
+      clipChildren = false
+      addView(vContent)
+    }
+    root.addView(vScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 300))
+
+    val hContent = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      clipChildren = false
+      addView(row("Left clipped col", 160, 120))
+      addView(View(this@InspectActivity), LinearLayout.LayoutParams(40, 120))
+      addView(row("Visible col", 120, 120))
+      addView(View(this@InspectActivity), LinearLayout.LayoutParams(200, 120))
+      addView(row("Right clipped col", 160, 120))
+    }
+    val hScroll = HorizontalScrollView(this).apply {
+      clipChildren = false
+      addView(hContent)
+    }
+    root.addView(hScroll, LinearLayout.LayoutParams(300, 120).apply { leftMargin = 200; topMargin = 40 })
+
+    root.post {
+      vScroll.scrollTo(0, 180)
+      hScroll.scrollTo(180, 0)
+    }
+    return root
   }
 }
 
