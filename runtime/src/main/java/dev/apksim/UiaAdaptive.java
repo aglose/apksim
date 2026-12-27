@@ -123,6 +123,9 @@ final class UiaAdaptive {
   static void steady(long tree, boolean shortened) {
     if (action >= LIMIT) return;
     if (scores == null) load();
+    // An intervening event forced a full check. A different result without input is evidence
+    // against the last short window, even though the current check did not try a shortcut.
+    if (!shortened && repeats > 0 && tree != lastTree) miss();
     if (shortened) {
       shortcuts++;
       repeats++;
@@ -144,8 +147,13 @@ final class UiaAdaptive {
     long start = System.nanoTime();
     long budget = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(ms);
     // Coalesce animation events. Do not busy-loop re-evaluating selectors on every notification.
-    if (TestActivities.pumpUntil(() -> changes.get() != before && System.nanoTime() - start >= 16_000_000L, budget)) {
+    if (TestActivities.pumpUntil(() -> changes.get() != before && System.nanoTime() - start >= 16_000_000L
+        && Uia.quietForPoll(), budget)) {
       wakes++;
+    } else if (Thread.currentThread().isInterrupted()) {
+      // SystemClock.sleep finishes the interval and restores the interrupt, as in the ordinary engine.
+      long left = budget - (System.nanoTime() - start);
+      if (left > 0) android.os.SystemClock.sleep(Math.ceilDiv(left, 1_000_000L));
     }
   }
 

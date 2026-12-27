@@ -23,6 +23,7 @@ scripts/instrument.py APP.apk TEST.apk -- --uia adaptive --realtime-clock
 - On a screen that keeps drawing, the first query uses the engine's full stability check. When the next
   query sees the same tree, the engine checks it again after 96 ms of app time. Successful repeats reduce
   that interval to 48, 24 and finally 12 ms. The wait still runs due work and checks for delayed messages.
+  Scheduled frame callbacks and active framework animators keep the full window, including start delays.
   Input, accessibility events and changes to the tree invalidate the shortcut. After eight shortcuts the
   next query does a full check. A missing view still has to appear for a selector to match.
 - Each test can remember which intervals worked after each input. The app's APK cache holds a small file
@@ -30,8 +31,9 @@ scripts/instrument.py APP.apk TEST.apk -- --uia adaptive --realtime-clock
   establishes stability again. Preserve the APK cache between CI runs to reuse the hints. A failed test
   drops its loaded profile. Read errors and malformed files fall back to learning in memory.
 - With `--realtime-clock`, an accessibility event can wake an AndroidX `WaitMixin` poll after at least
-  16 ms. UiAutomator evaluates the actual condition again. When there is no event, the ordinary poll
-  interval still applies. Work on another thread and network responses can take real time.
+  16 ms if the main queue is quiet. UiAutomator evaluates the actual condition again. During continuous
+  animation the ordinary interval gives workers real time to finish. Rechecking on every event could
+  otherwise fast-forward through the timeout before a response arrives.
 
 For a test harness with its own polling loop there is a separate opt-in. For example, if
 `example.Driver.awaitReady` checks a condition against a deadline and calls `Thread.sleep(10)` on each miss, add

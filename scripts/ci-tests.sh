@@ -180,14 +180,24 @@ modes_uiautomator() {
     -- --uia engine --realtime-clock
   python3 scripts/ci-no-skips.py tests/junit-uia-engine-realtime.xml 23
   # Repeated queries must still run a pending change, on either clock.
-  local adaptive=dev.apksim.composeapp.UiaAdaptiveTest,dev.apksim.composeapp.UiaEngineTest
-  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
-    --xml tests/junit-uia-adaptive.xml -e class "$adaptive" -e uiaEngine true -e uiaAdaptive true -- --uia adaptive
-  python3 scripts/ci-no-skips.py tests/junit-uia-adaptive.xml 8
+  local probe=dev.apksim.composeapp.UiaAdaptiveTest
+  local adaptive=$probe,dev.apksim.composeapp.UiaEngineTest
+  # Share only these two processes' cache. The second must load the first one's profile.
+  local cache
+  cache=$(mktemp -d "$PWD/tests/uia-cache.XXXXXX")
+  local with_cache="docker run --rm -v $PWD/tests:/work -v $cache:/opt/apksim/work/cache $IMAGE"
+  python3 scripts/instrument.py --apksim "$with_cache" app.apk test.apk \
+    --xml tests/junit-uia-adaptive.xml -e class "$adaptive" -e uiaEngine true -e uiaAdaptive true -e uiaPollMethod true \
+    -- --uia adaptive --jvm "-Dapksim.uia.pollMethod=$probe#retry"
+  python3 scripts/ci-no-skips.py tests/junit-uia-adaptive.xml 9
+  python3 scripts/instrument.py --apksim "$with_cache" app.apk test.apk \
+    --xml tests/junit-uia-profile.xml -e class "$probe#repeatedQueriesStillRunDelayedWork" \
+    -e uiaAdaptive true -e uiaExpectProfile true -- --uia adaptive
+  python3 scripts/ci-no-skips.py tests/junit-uia-profile.xml 1
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-uia-adaptive-realtime.xml -e class "$adaptive" -e uiaEngine true -e uiaAdaptive true -e realtimeClock true \
     -- --uia adaptive --realtime-clock
-  python3 scripts/ci-no-skips.py tests/junit-uia-adaptive-realtime.xml 8
+  python3 scripts/ci-no-skips.py tests/junit-uia-adaptive-realtime.xml 9
   # --start-activities
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-start.xml -e startActivities true \

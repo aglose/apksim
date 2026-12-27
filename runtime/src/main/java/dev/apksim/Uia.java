@@ -270,6 +270,10 @@ public final class Uia {
 
   /** What the main queue holds that is due by {@code untilMs}: FRAME, WORK (DUE too if by {@code nowMs}) or neither. */
   private static int pending(long untilMs, long nowMs) {
+    return pending(untilMs, nowMs, false);
+  }
+
+  private static int pending(long untilMs, long nowMs, boolean guardShortcut) {
     MessageQueue q = Looper.getMainLooper().getQueue();
     int mask = 0;
     try {
@@ -281,7 +285,8 @@ public final class Uia {
           }
           if (m.getWhen() > untilMs) break;
           if (TestRecorder.isTask(m)) continue;
-          if (frameMessage(m)) mask |= FRAME;
+          // MSG_DO_SCHEDULE_CALLBACK is the delayed start of a callback, not an ordinary vsync.
+          if (frameMessage(m) && !(guardShortcut && m.what == 2)) mask |= FRAME;
           else mask |= m.getWhen() <= nowMs ? WORK | DUE : WORK;
         }
       }
@@ -289,6 +294,12 @@ public final class Uia {
       return WORK;
     }
     return mask;
+  }
+
+  /** An extra poll must not fast-forward through another idle wait at the expense of a worker's time. */
+  static boolean quietForPoll() {
+    long now = SystemClock.uptimeMillis();
+    return pending(now + SOON_MS, now) == 0;
   }
 
   /** UiAutomation.waitForIdle. */
@@ -373,9 +384,11 @@ public final class Uia {
           readAt = now;
         }
         boolean steady = have && now - sameSince >= (shorter ? window : STEADY_MS);
-        // Do not jump past a delayed callback or a barrier hiding app work to save a few frames.
+        // Delayed Choreographer callbacks have their own schedule message. A ValueAnimator with a
+        // start delay has only a frame callback, so keep the full window while the framework animates.
         if (steady && shorter && (mask & DUE) == 0
-            && (pending(Math.max(workBy, t0 + FINGERPRINT_AFTER_MS + STEADY_MS), now) & WORK) != 0) {
+            && ((pending(Math.max(workBy, t0 + FINGERPRINT_AFTER_MS + STEADY_MS), now, true) & WORK) != 0
+                || android.animation.AnimationHandler.getAnimationCount() != 0)) {
           shorter = false;
           have = false;  // restart the full observation window, including its initial delay
           steady = false;
@@ -511,6 +524,7 @@ public final class Uia {
   private static void pollSleep(long ms) {
     Stats.pollSleeps++;
     if (UiaAdaptive.ON && connected && RealTimeClock.requested() && ms > 16 && TestActivities.canRunMainQueue()
+        && !Thread.currentThread().isInterrupted()
         && StackWalker.getInstance().walk(s -> s.skip(2).findFirst().map(f ->
             f.getClassName().equals("androidx.test.uiautomator.WaitMixin")).orElse(false))) {
       UiaAdaptive.poll(ms);
