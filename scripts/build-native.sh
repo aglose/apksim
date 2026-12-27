@@ -11,6 +11,7 @@ exec python3 -I - "$ROOT" "$JDK" "$@" <<'PY'
 from __future__ import annotations
 import argparse
 import concurrent.futures
+import fcntl
 import hashlib
 import json
 import os
@@ -22,11 +23,12 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 
 STAMP_VERSION = 1
 TRACKED_ENV_VARS = (
-    "CC",
+    "APKSIM_NATIVE_CC",
     "SDKROOT",
     "DEVELOPER_DIR",
     "MACOSX_DEPLOYMENT_TARGET",
@@ -286,7 +288,7 @@ def run_probe(cmd: list[str]) -> str:
 
 
 def probe_toolchain(jdk: str) -> tuple[str, str, tuple[str, ...]]:
-    cc = os.environ.get("CC", "clang").strip() or "clang"
+    cc = os.environ.get("APKSIM_NATIVE_CC", "").strip() or "clang"
     cc_path = shutil.which(cc)
     if not cc_path:
         fail(f"compiler not found: {cc}")
@@ -395,55 +397,42 @@ def main() -> int:
     for d in (runtime_dir, obj_dir, stamp_dir, obj_stamp_dir, dep_dir):
         os.makedirs(d, exist_ok=True)
 
-    cc_path, toolchain_hash, skip_prefixes = probe_toolchain(jdk)
-    jni_flags = (f"-I{jdk}/include", f"-I{jdk}/include/darwin")
+    lock_path = os.path.join(build_dir, "lock")
+    lock_fd = open(lock_path, "a+")
+    fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
+
     pid = os.getpid()
+    known_outputs = {t.output for t in TARGETS}
+    runtime_tmp_re = re.compile(r"^\.(.+)\.tmp\.(\d+)$")
+    build_tmp_re = re.compile(r"\.tmp\.\d+(?:\.d)?$")
 
-    hash_lock = threading.Lock()
-    hash_cache: dict[str, str | None] = {}
-
-    def sha256_file(path: str) -> str | None:
-        with hash_lock:
-            if path in hash_cache:
-                return hash_cache[path]
-        h = hash_file_direct(path)
-        with hash_lock:
-            hash_cache[path] = h
-        return h
-
-    def is_skipped_dep(path: str) -> bool:
-        for pref in skip_prefixes:
-            if path.startswith(pref):
-                return True
-        return False
-
-    def deps_fresh(stamp: dict, required_src: str) -> bool:
-        deps = stamp.get("deps")
-        if not isinstance(deps, dict) or required_src not in deps:
-            return False
-        for dep_path, expected_sha in deps.items():
-            if not isinstance(dep_path, str) or not isinstance(expected_sha, str):
-                return False
-            if sha256_file(dep_path) != expected_sha:
-                return False
-        return True
-
-    def build_dep_hashes(dep_file: str, required_src: str) -> dict[str, str]:
-        parsed = parse_depfile(dep_file, root)
-        if required_src not in parsed:
-            parsed.insert(0, required_src)
-        deps: dict[str, str] = {}
-        for p in parsed:
-            if p != required_src and is_skipped_dep(p):
-                continue
-            h = sha256_file(p)
-            if h is None:
-                raise RuntimeError(f"dependency listed by compiler cannot be read: {p}")
-            deps[p] = h
-        return deps
+    def sweep_stale_temps() -> None:
+        try:
+            for name in os.listdir(runtime_dir):
+                m = runtime_tmp_re.match(name)
+                if m and m.group(1) in known_outputs:
+                    try:
+                        os.unlink(os.path.join(runtime_dir, name))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        for d in (obj_dir, stamp_dir, obj_stamp_dir, dep_dir):
+            try:
+                for name in os.listdir(d):
+                    if build_tmp_re.search(name):
+                        try:
+                            os.unlink(os.path.join(d, name))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
 
     temp_lock = threading.Lock()
     temp_files: set[str] = set()
+    proc_lock = threading.Lock()
+    active_procs: set[subprocess.Popen] = set()
+    interrupted = threading.Event()
     print_lock = threading.Lock()
 
     def register_temp(path: str) -> None:
@@ -453,6 +442,24 @@ def main() -> int:
     def unregister_temp(path: str) -> None:
         with temp_lock:
             temp_files.discard(path)
+
+    def terminate_active_procs() -> None:
+        with proc_lock:
+            procs = list(active_procs)
+        for p in procs:
+            try:
+                p.terminate()
+            except OSError:
+                pass
+        for p in procs:
+            try:
+                p.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    p.kill()
+                    p.wait(timeout=2)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
 
     def cleanup_temps() -> None:
         with temp_lock:
@@ -465,247 +472,385 @@ def main() -> int:
                 pass
 
     def on_signal(signum, _frame):
-        cleanup_temps()
+        interrupted.set()
+        with proc_lock:
+            procs = list(active_procs)
+        for p in procs:
+            try:
+                p.terminate()
+            except OSError:
+                pass
         raise SystemExit(128 + signum)
 
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
 
-    def run_compiler(cmd: list[str]) -> tuple[int, str]:
-        r = subprocess.run(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if r.stdout:
-            with print_lock:
-                sys.stderr.write(r.stdout)
-                sys.stderr.flush()
-        return r.returncode, r.stdout
+    try:
+        sweep_stale_temps()
+        cc_path, toolchain_hash, skip_prefixes = probe_toolchain(jdk)
+        jni_flags = (f"-I{jdk}/include", f"-I{jdk}/include/darwin")
 
-    # Plan all compile units (multi-file .o units and single-file targets)
-    stage1_tasks = []  # (sort_size_desc, kind, payload)
-    multi_targets = []  # (target, obj_infos, link_argv, link_recipe_hash, final_out, stamp_path)
-    single_targets_status: dict[str, bool] = {}  # output -> up_to_date
+        hash_lock = threading.Lock()
+        hash_cache: dict[str, str | None] = {}
 
-    for t in TARGETS:
-        final_out = os.path.join(runtime_dir, t.output)
-        stamp_path = os.path.join(stamp_dir, f"{t.output}.json")
-        target_jni = jni_flags if t.jni else ()
-        if len(t.sources) == 1:
-            src = os.path.normpath(os.path.join(native_dir, t.sources[0]))
-            canonical_argv = [
-                cc_path,
-                *t.cflags,
-                *target_jni,
-                *extra_cflags,
-                *(("-dynamiclib", "-install_name", final_out) if t.dylib else ()),
-                *t.ldflags,
-                *extra_ldflags,
-                "-o",
-                final_out,
-                src,
-            ]
-            recipe_hash = sha256_json(canonical_argv)
-            up_to_date = False
-            if not clean and os.path.isfile(final_out):
-                st = read_stamp(stamp_path)
-                if (
-                    st is not None
-                    and st.get("toolchain") == toolchain_hash
-                    and st.get("recipe") == recipe_hash
-                    and sha256_file(final_out) == st.get("output_sha256")
-                    and deps_fresh(st, src)
-                ):
-                    up_to_date = True
-            single_targets_status[t.output] = up_to_date
-            if not up_to_date:
-                size = os.path.getsize(src) if os.path.isfile(src) else 0
-                stage1_tasks.append((
-                    -size,
-                    "single",
-                    (t, src, canonical_argv, recipe_hash, final_out, stamp_path),
-                ))
-        else:
-            obj_infos = []
-            obj_paths = []
-            for src_name in t.sources:
-                src = os.path.normpath(os.path.join(native_dir, src_name))
-                obj_key = f"{t.output}__{src_name}"
-                obj_path = os.path.join(obj_dir, f"{obj_key}.o")
-                obj_stamp = os.path.join(obj_stamp_dir, f"{obj_key}.json")
-                compile_argv = [
+        def sha256_file(path: str) -> str | None:
+            with hash_lock:
+                if path in hash_cache:
+                    return hash_cache[path]
+            h = hash_file_direct(path)
+            with hash_lock:
+                hash_cache[path] = h
+            return h
+
+        def is_skipped_dep(path: str) -> bool:
+            for pref in skip_prefixes:
+                if path.startswith(pref):
+                    return True
+            return False
+
+        def deps_fresh(stamp: dict, required_src: str) -> bool:
+            deps = stamp.get("deps")
+            if not isinstance(deps, dict) or required_src not in deps:
+                return False
+            for dep_path, expected_sha in deps.items():
+                if not isinstance(dep_path, str) or not isinstance(expected_sha, str):
+                    return False
+                if sha256_file(dep_path) != expected_sha:
+                    return False
+            return True
+
+        def collect_dep_hashes(
+            dep_file: str,
+            required_src: str,
+            compile_start_ns: int,
+            pre_hashes: dict[str, str],
+        ) -> tuple[dict[str, str], bool]:
+            """Parse depfile and hash every non-SDK dependency directly.
+
+            Returns (deps, raced) where raced is True if any dependency's mtime/ctime is at or
+            after compile_start_ns, or if any previously known dependency's content changed
+            during compilation.
+            """
+            parsed = parse_depfile(dep_file, root)
+            if required_src not in parsed:
+                parsed.insert(0, required_src)
+            deps: dict[str, str] = {}
+            raced = False
+            for p in parsed:
+                if p != required_src and is_skipped_dep(p):
+                    continue
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    raise RuntimeError(f"dependency listed by compiler cannot be read: {p}")
+                if st.st_mtime_ns >= compile_start_ns or st.st_ctime_ns >= compile_start_ns:
+                    raced = True
+                h = hash_file_direct(p)
+                if h is None:
+                    raise RuntimeError(f"dependency listed by compiler cannot be read: {p}")
+                if p in pre_hashes and pre_hashes[p] != h:
+                    raced = True
+                deps[p] = h
+            return deps, raced
+
+        def run_compiler(cmd: list[str]) -> tuple[int, str]:
+            if interrupted.is_set():
+                return 1, ""
+            proc = subprocess.Popen(
+                cmd,
+                cwd=root,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            with proc_lock:
+                active_procs.add(proc)
+                if interrupted.is_set():
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+            try:
+                out, _ = proc.communicate()
+                rc = proc.returncode
+            finally:
+                with proc_lock:
+                    active_procs.discard(proc)
+            if out:
+                with print_lock:
+                    sys.stderr.write(out)
+                    sys.stderr.flush()
+            return rc, out
+
+        # Plan all compile units (multi-file .o units and single-file targets)
+        stage1_tasks = []  # (sort_size_desc, kind, payload)
+        multi_targets = []  # (target, obj_infos, link_argv, link_recipe_hash, final_out, stamp_path)
+        single_targets_status: dict[str, bool] = {}  # output -> up_to_date
+
+        for t in TARGETS:
+            final_out = os.path.join(runtime_dir, t.output)
+            stamp_path = os.path.join(stamp_dir, f"{t.output}.json")
+            target_jni = jni_flags if t.jni else ()
+            if len(t.sources) == 1:
+                src = os.path.normpath(os.path.join(native_dir, t.sources[0]))
+                canonical_argv = [
                     cc_path,
                     *t.cflags,
                     *target_jni,
                     *extra_cflags,
-                    "-c",
-                    src,
+                    *(("-dynamiclib", "-install_name", final_out) if t.dylib else ()),
+                    *t.ldflags,
+                    *extra_ldflags,
                     "-o",
-                    obj_path,
+                    final_out,
+                    src,
                 ]
-                recipe_hash = sha256_json(compile_argv)
+                recipe_hash = sha256_json(canonical_argv)
                 up_to_date = False
-                obj_sha = None
-                if not clean and os.path.isfile(obj_path):
-                    st = read_stamp(obj_stamp)
+                prev_stamp = read_stamp(stamp_path)
+                if not clean and os.path.isfile(final_out):
                     if (
-                        st is not None
-                        and st.get("toolchain") == toolchain_hash
-                        and st.get("recipe") == recipe_hash
+                        prev_stamp is not None
+                        and prev_stamp.get("toolchain") == toolchain_hash
+                        and prev_stamp.get("recipe") == recipe_hash
+                        and sha256_file(final_out) == prev_stamp.get("output_sha256")
+                        and deps_fresh(prev_stamp, src)
                     ):
-                        obj_sha = sha256_file(obj_path)
-                        if obj_sha == st.get("output_sha256") and deps_fresh(st, src):
-                            up_to_date = True
-                obj_infos.append([obj_key, src, obj_path, obj_stamp, compile_argv, recipe_hash, up_to_date, obj_sha])
-                obj_paths.append(obj_path)
+                        up_to_date = True
+                single_targets_status[t.output] = up_to_date
                 if not up_to_date:
+                    prev_dep_paths = [src]
+                    if prev_stamp is not None and isinstance(prev_stamp.get("deps"), dict):
+                        for dp in prev_stamp["deps"]:
+                            if isinstance(dp, str) and dp != src:
+                                prev_dep_paths.append(dp)
                     size = os.path.getsize(src) if os.path.isfile(src) else 0
                     stage1_tasks.append((
                         -size,
-                        "obj",
-                        (t.output, obj_infos[-1]),
+                        "single",
+                        (t, src, canonical_argv, recipe_hash, final_out, stamp_path, prev_dep_paths),
                     ))
-            link_argv = [
-                cc_path,
-                *t.cflags,
-                *(("-dynamiclib", "-install_name", final_out) if t.dylib else ()),
-                *t.ldflags,
-                *extra_ldflags,
-                "-o",
-                final_out,
-                *obj_paths,
-            ]
-            link_recipe_hash = sha256_json(link_argv)
-            multi_targets.append((t, obj_infos, link_argv, link_recipe_hash, final_out, stamp_path))
+            else:
+                obj_infos = []
+                obj_paths = []
+                for src_name in t.sources:
+                    src = os.path.normpath(os.path.join(native_dir, src_name))
+                    obj_key = f"{t.output}__{src_name}"
+                    obj_path = os.path.join(obj_dir, f"{obj_key}.o")
+                    obj_stamp = os.path.join(obj_stamp_dir, f"{obj_key}.json")
+                    compile_argv = [
+                        cc_path,
+                        *t.cflags,
+                        *target_jni,
+                        *extra_cflags,
+                        "-c",
+                        src,
+                        "-o",
+                        obj_path,
+                    ]
+                    recipe_hash = sha256_json(compile_argv)
+                    up_to_date = False
+                    obj_sha = None
+                    prev_stamp = read_stamp(obj_stamp)
+                    if not clean and os.path.isfile(obj_path):
+                        if (
+                            prev_stamp is not None
+                            and prev_stamp.get("toolchain") == toolchain_hash
+                            and prev_stamp.get("recipe") == recipe_hash
+                        ):
+                            obj_sha = sha256_file(obj_path)
+                            if obj_sha == prev_stamp.get("output_sha256") and deps_fresh(prev_stamp, src):
+                                up_to_date = True
+                    prev_dep_paths = [src]
+                    if prev_stamp is not None and isinstance(prev_stamp.get("deps"), dict):
+                        for dp in prev_stamp["deps"]:
+                            if isinstance(dp, str) and dp != src:
+                                prev_dep_paths.append(dp)
+                    obj_infos.append([
+                        obj_key, src, obj_path, obj_stamp, compile_argv,
+                        recipe_hash, up_to_date, obj_sha, False, prev_dep_paths,
+                    ])
+                    obj_paths.append(obj_path)
+                    if not up_to_date:
+                        size = os.path.getsize(src) if os.path.isfile(src) else 0
+                        stage1_tasks.append((
+                            -size,
+                            "obj",
+                            (t.output, obj_infos[-1]),
+                        ))
+                link_argv = [
+                    cc_path,
+                    *t.cflags,
+                    *extra_cflags,
+                    *(("-dynamiclib", "-install_name", final_out) if t.dylib else ()),
+                    *t.ldflags,
+                    *extra_ldflags,
+                    "-o",
+                    final_out,
+                    *obj_paths,
+                ]
+                link_recipe_hash = sha256_json(link_argv)
+                multi_targets.append((t, obj_infos, link_argv, link_recipe_hash, final_out, stamp_path))
 
-    stage1_tasks.sort(key=lambda item: item[0])
+        stage1_tasks.sort(key=lambda item: item[0])
 
-    # Staged final outputs to publish atomically once every target succeeds:
-    # list of (output_name, staged_out, final_out, stamp_path, stamp_data)
-    staged_finals = []
-    failed = False
+        # Staged final outputs to publish atomically once every target succeeds:
+        # list of (output_name, staged_out, final_out, stamp_path, stamp_data_or_None)
+        staged_finals = []
+        failed = False
 
-    def exec_stage1(task):
-        _, kind, payload = task
-        if kind == "single":
-            t, src, canonical_argv, recipe_hash, final_out, stamp_path = payload
-            staged_out = os.path.join(runtime_dir, f".{t.output}.tmp.{pid}")
-            dep_tmp = os.path.join(dep_dir, f"{t.output}.tmp.{pid}.d")
-            register_temp(staged_out)
-            register_temp(dep_tmp)
-            cmd = [
-                cc_path,
-                "-MD",
-                "-MF",
-                dep_tmp,
-                *canonical_argv[1:-2],
-                staged_out,
-                canonical_argv[-1],
-            ]
-            rc, _ = run_compiler(cmd)
-            if rc != 0:
-                return ("single", t.output, False, None)
-            if not os.path.isfile(staged_out):
-                with print_lock:
-                    print(f"build-native.sh: compiler exited 0 without producing {staged_out}", file=sys.stderr)
-                return ("single", t.output, False, None)
+        def snapshot_pre_hashes(paths: list[str]) -> dict[str, str]:
+            out: dict[str, str] = {}
+            for p in paths:
+                h = hash_file_direct(p)
+                if h is not None:
+                    out[p] = h
+            return out
+
+        def mark_compile_start(dep_tmp: str) -> int:
+            now_ns = time.time_ns()
             try:
-                deps = build_dep_hashes(dep_tmp, src)
-                out_sha = hash_file_direct(staged_out)
-                if out_sha is None:
-                    raise RuntimeError(f"cannot read built output {staged_out}")
-            except Exception as e:
-                with print_lock:
-                    print(f"build-native.sh: {t.output}: {e}", file=sys.stderr)
-                return ("single", t.output, False, None)
-            finally:
-                unregister_temp(dep_tmp)
-                try:
-                    os.unlink(dep_tmp)
-                except OSError:
+                with open(dep_tmp, "wb"):
                     pass
-            stamp_data = {
-                "version": STAMP_VERSION,
-                "toolchain": toolchain_hash,
-                "recipe": recipe_hash,
-                "deps": deps,
-                "output_sha256": out_sha,
-            }
-            return ("single", t.output, True, (t.output, staged_out, final_out, stamp_path, stamp_data))
-        else:
-            target_out, info = payload
-            obj_key, src, obj_path, obj_stamp, compile_argv, recipe_hash, _, _ = info
-            obj_tmp = os.path.join(obj_dir, f".{obj_key}.o.tmp.{pid}")
-            dep_tmp = os.path.join(dep_dir, f"{obj_key}.tmp.{pid}.d")
-            register_temp(obj_tmp)
-            register_temp(dep_tmp)
-            cmd = [
-                cc_path,
-                "-MD",
-                "-MF",
-                dep_tmp,
-                *compile_argv[1:-1],
-                obj_tmp,
-            ]
-            rc, _ = run_compiler(cmd)
-            if rc != 0:
-                return ("obj", target_out, False, None)
-            if not os.path.isfile(obj_tmp):
-                with print_lock:
-                    print(f"build-native.sh: compiler exited 0 without producing {obj_tmp}", file=sys.stderr)
-                return ("obj", target_out, False, None)
-            try:
-                deps = build_dep_hashes(dep_tmp, src)
-                obj_sha = hash_file_direct(obj_tmp)
-                if obj_sha is None:
-                    raise RuntimeError(f"cannot read built object {obj_tmp}")
-                os.replace(obj_tmp, obj_path)
-                unregister_temp(obj_tmp)
-                stamp_data = {
+                fs_ns = os.stat(dep_tmp).st_mtime_ns
+                return min(now_ns, fs_ns)
+            except OSError:
+                return now_ns
+
+        def exec_stage1(task):
+            _, kind, payload = task
+            if kind == "single":
+                t, src, canonical_argv, recipe_hash, final_out, stamp_path, prev_dep_paths = payload
+                staged_out = os.path.join(runtime_dir, f".{t.output}.tmp.{pid}")
+                dep_tmp = os.path.join(dep_dir, f"{t.output}.tmp.{pid}.d")
+                register_temp(staged_out)
+                register_temp(dep_tmp)
+                pre_hashes = snapshot_pre_hashes(prev_dep_paths)
+                compile_start_ns = mark_compile_start(dep_tmp)
+                cmd = [
+                    cc_path,
+                    "-MD",
+                    "-MF",
+                    dep_tmp,
+                    *canonical_argv[1:-2],
+                    staged_out,
+                    canonical_argv[-1],
+                ]
+                rc, _ = run_compiler(cmd)
+                if rc != 0:
+                    return ("single", t.output, False, None)
+                if not os.path.isfile(staged_out):
+                    with print_lock:
+                        print(f"build-native.sh: compiler exited 0 without producing {staged_out}", file=sys.stderr)
+                    return ("single", t.output, False, None)
+                try:
+                    deps, raced = collect_dep_hashes(dep_tmp, src, compile_start_ns, pre_hashes)
+                    out_sha = hash_file_direct(staged_out)
+                    if out_sha is None:
+                        raise RuntimeError(f"cannot read built output {staged_out}")
+                except Exception as e:
+                    with print_lock:
+                        print(f"build-native.sh: {t.output}: {e}", file=sys.stderr)
+                    return ("single", t.output, False, None)
+                finally:
+                    unregister_temp(dep_tmp)
+                    try:
+                        os.unlink(dep_tmp)
+                    except OSError:
+                        pass
+                stamp_data = None if raced else {
                     "version": STAMP_VERSION,
                     "toolchain": toolchain_hash,
                     "recipe": recipe_hash,
                     "deps": deps,
-                    "output_sha256": obj_sha,
+                    "output_sha256": out_sha,
                 }
-                write_json_atomic(obj_stamp, stamp_data, pid)
-                info[6] = True
-                info[7] = obj_sha
-            except Exception as e:
-                with print_lock:
-                    print(f"build-native.sh: {obj_key}: {e}", file=sys.stderr)
-                return ("obj", target_out, False, None)
-            finally:
-                unregister_temp(dep_tmp)
+                return ("single", t.output, True, (t.output, staged_out, final_out, stamp_path, stamp_data))
+            else:
+                target_out, info = payload
+                obj_key, src, obj_path, obj_stamp, compile_argv, recipe_hash, _, _, _, prev_dep_paths = info
+                obj_tmp = os.path.join(obj_dir, f".{obj_key}.o.tmp.{pid}")
+                dep_tmp = os.path.join(dep_dir, f"{obj_key}.tmp.{pid}.d")
+                register_temp(obj_tmp)
+                register_temp(dep_tmp)
+                pre_hashes = snapshot_pre_hashes(prev_dep_paths)
+                compile_start_ns = mark_compile_start(dep_tmp)
+                cmd = [
+                    cc_path,
+                    "-MD",
+                    "-MF",
+                    dep_tmp,
+                    *compile_argv[1:-1],
+                    obj_tmp,
+                ]
+                rc, _ = run_compiler(cmd)
+                if rc != 0:
+                    return ("obj", target_out, False, None)
+                if not os.path.isfile(obj_tmp):
+                    with print_lock:
+                        print(f"build-native.sh: compiler exited 0 without producing {obj_tmp}", file=sys.stderr)
+                    return ("obj", target_out, False, None)
                 try:
-                    os.unlink(dep_tmp)
-                except OSError:
-                    pass
-            return ("obj", target_out, True, obj_key)
+                    deps, raced = collect_dep_hashes(dep_tmp, src, compile_start_ns, pre_hashes)
+                    obj_sha = hash_file_direct(obj_tmp)
+                    if obj_sha is None:
+                        raise RuntimeError(f"cannot read built object {obj_tmp}")
+                    os.replace(obj_tmp, obj_path)
+                    unregister_temp(obj_tmp)
+                    if raced:
+                        try:
+                            os.unlink(obj_stamp)
+                        except OSError:
+                            pass
+                    else:
+                        stamp_data = {
+                            "version": STAMP_VERSION,
+                            "toolchain": toolchain_hash,
+                            "recipe": recipe_hash,
+                            "deps": deps,
+                            "output_sha256": obj_sha,
+                        }
+                        write_json_atomic(obj_stamp, stamp_data, pid)
+                    info[6] = True
+                    info[7] = obj_sha
+                    info[8] = raced
+                except Exception as e:
+                    with print_lock:
+                        print(f"build-native.sh: {obj_key}: {e}", file=sys.stderr)
+                    return ("obj", target_out, False, None)
+                finally:
+                    unregister_temp(dep_tmp)
+                    try:
+                        os.unlink(dep_tmp)
+                    except OSError:
+                        pass
+                return ("obj", target_out, True, obj_key)
 
-    def exec_link(item):
-        t, obj_hashes, link_argv, link_recipe_hash, final_out, stamp_path = item
-        staged_out = os.path.join(runtime_dir, f".{t.output}.tmp.{pid}")
-        register_temp(staged_out)
-        o_pos = len(link_argv) - len(obj_hashes) - 1
-        cmd = [*link_argv[:o_pos], staged_out, *link_argv[o_pos + 1:]]
-        rc, _ = run_compiler(cmd)
-        if rc != 0:
-            return (t.output, False, None)
-        if not os.path.isfile(staged_out):
-            with print_lock:
-                print(f"build-native.sh: linker exited 0 without producing {staged_out}", file=sys.stderr)
-            return (t.output, False, None)
-        out_sha = hash_file_direct(staged_out)
-        if out_sha is None:
-            return (t.output, False, None)
-        stamp_data = {
-            "version": STAMP_VERSION,
-            "toolchain": toolchain_hash,
-            "recipe": link_recipe_hash,
-            "objects": obj_hashes,
-            "output_sha256": out_sha,
-        }
-        return (t.output, True, (t.output, staged_out, final_out, stamp_path, stamp_data))
+        def exec_link(item):
+            t, obj_hashes, link_argv, link_recipe_hash, final_out, stamp_path, target_raced = item
+            staged_out = os.path.join(runtime_dir, f".{t.output}.tmp.{pid}")
+            register_temp(staged_out)
+            o_pos = len(link_argv) - len(obj_hashes) - 1
+            cmd = [*link_argv[:o_pos], staged_out, *link_argv[o_pos + 1:]]
+            rc, _ = run_compiler(cmd)
+            if rc != 0:
+                return (t.output, False, None)
+            if not os.path.isfile(staged_out):
+                with print_lock:
+                    print(f"build-native.sh: linker exited 0 without producing {staged_out}", file=sys.stderr)
+                return (t.output, False, None)
+            out_sha = hash_file_direct(staged_out)
+            if out_sha is None:
+                return (t.output, False, None)
+            stamp_data = None if target_raced else {
+                "version": STAMP_VERSION,
+                "toolchain": toolchain_hash,
+                "recipe": link_recipe_hash,
+                "objects": obj_hashes,
+                "output_sha256": out_sha,
+            }
+            return (t.output, True, (t.output, staged_out, final_out, stamp_path, stamp_data))
 
-    try:
         failed_multi_targets: set[str] = set()
         rebuilt_targets: set[str] = set()
 
@@ -729,8 +874,9 @@ def main() -> int:
             if any(h is None for h in obj_hashes.values()):
                 failed = True
                 continue
+            target_raced = any(info[8] for info in obj_infos)
             up_to_date = False
-            if not clean and os.path.isfile(final_out):
+            if not clean and not target_raced and os.path.isfile(final_out):
                 st = read_stamp(stamp_path)
                 if (
                     st is not None
@@ -741,7 +887,7 @@ def main() -> int:
                 ):
                     up_to_date = True
             if not up_to_date:
-                link_tasks.append((t, obj_hashes, link_argv, link_recipe_hash, final_out, stamp_path))
+                link_tasks.append((t, obj_hashes, link_argv, link_recipe_hash, final_out, stamp_path, target_raced))
 
         if link_tasks:
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(jobs, len(link_tasks))) as ex:
@@ -761,7 +907,13 @@ def main() -> int:
         for output_name, staged_out, final_out, stamp_path, stamp_data in staged_finals:
             os.replace(staged_out, final_out)
             unregister_temp(staged_out)
-            write_json_atomic(stamp_path, stamp_data, pid)
+            if stamp_data is None:
+                try:
+                    os.unlink(stamp_path)
+                except OSError:
+                    pass
+            else:
+                write_json_atomic(stamp_path, stamp_data, pid)
 
         if verbose:
             for t in TARGETS:
@@ -769,7 +921,12 @@ def main() -> int:
                 print(f"{state:10s} {t.output}")
         return 0
     finally:
+        terminate_active_procs()
         cleanup_temps()
+        try:
+            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+        finally:
+            lock_fd.close()
 
 
 if __name__ == "__main__":

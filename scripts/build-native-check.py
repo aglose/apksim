@@ -20,6 +20,7 @@ Usage: python3 scripts/build-native-check.py [--no-real]
 """
 from __future__ import annotations
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -30,6 +31,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -143,7 +145,12 @@ while i < len(args):
 log_path = os.environ.get("FAKE_CC_LOG")
 mode = "compile" if compile_only else ("link" if inputs and all(p.endswith(".o") for p in inputs) else "single")
 if log_path:
-    rec = {"mode": mode, "inputs": [os.path.basename(p) for p in inputs], "out": os.path.basename(out_path or "")}
+    rec = {
+        "mode": mode,
+        "inputs": [os.path.basename(p) for p in inputs],
+        "out": os.path.basename(out_path or ""),
+        "flags": flags,
+    }
     with open(log_path, "a", encoding="utf-8") as lf:
         lf.write(json.dumps(rec) + "\\n")
 
@@ -210,6 +217,14 @@ for d in deps:
 with open(out_path, "wb") as f:
     f.write(f"FAKEBIN:{mode}:{h.hexdigest()}\\n".encode())
 os.chmod(out_path, 0o755)
+
+# Optional mid-compile edit hook: mutate a dependency AFTER reading it to simulate an editor save mid-compile.
+race_targets = {x for x in os.environ.get("FAKE_EDIT_AFTER_READ", "").split(",") if x}
+if race_targets:
+    for d in deps:
+        if os.path.basename(d) in race_targets:
+            with open(d, "a", encoding="utf-8") as rf:
+                rf.write("// mid-compile edit\\n")
 """
 
 
@@ -407,9 +422,16 @@ def run_suite_a() -> None:
         check(r.returncode == 0 and changed_targets == expected_jni,
               f"JDK transitive header edit rebuilds all JNI targets and skips non-JNI (diff={changed_targets ^ expected_jni})")
 
-        # 7. Flag / SDK / compiler / recipe changes
+        # 7. Flag / SDK / compiler / recipe changes (plus generic CC ignored vs APKSIM_NATIVE_CC honored)
+        r, calls = run_build(extra_env={"CC": "nonexistent-cc-must-be-ignored"})
+        check(r.returncode == 0 and len(calls) == 0,
+              f"generic CC env var is ignored and does not invalidate cache (rc={r.returncode}, calls={len(calls)})")
+
         r, calls = run_build(extra_env={"APKSIM_NATIVE_CFLAGS": "-DEXTRA_FLAG=1"})
+        link_calls = [c for c in calls if c["mode"] == "link"]
         check(r.returncode == 0 and len(calls) == 49, f"APKSIM_NATIVE_CFLAGS change rebuilds all (got {len(calls)})")
+        check(bool(link_calls) and all("-DEXTRA_FLAG=1" in c["flags"] for c in link_calls),
+              "APKSIM_NATIVE_CFLAGS is also passed to multi-file link steps")
         r, calls = run_build(extra_env={"APKSIM_NATIVE_CFLAGS": "-DEXTRA_FLAG=1"})
         check(r.returncode == 0 and len(calls) == 0, f"repeated build with same flag does 0 work (got {len(calls)})")
 
@@ -419,6 +441,11 @@ def run_suite_a() -> None:
         check(r.returncode == 0 and len(calls) == 49, f"SDK path change rebuilds all (got {len(calls)})")
         r, calls = run_build(extra_env={"FAKE_CC_VERSION": "Fake clang version 18.0.0\nInstalledDir: /fake/toolchain/usr/bin"})
         check(r.returncode == 0 and len(calls) == 49, f"compiler version change rebuilds all (got {len(calls)})")
+
+        alt_cc = os.path.join(fake_bin, "alt-clang")
+        shutil.copy2(os.path.join(fake_bin, "clang"), alt_cc)
+        r, calls = run_build(extra_env={"APKSIM_NATIVE_CC": alt_cc})
+        check(r.returncode == 0 and len(calls) == 49, f"APKSIM_NATIVE_CC override rebuilds all (got {len(calls)})")
 
         # Return to base env and test in-script recipe change for one target
         r, _ = run_build()
@@ -508,7 +535,59 @@ def run_suite_a() -> None:
         check(r.returncode == 0 and os.stat(os.path.join(runtime_dir, "libelfloader.dylib")).st_ino != elf_ino_pre,
               "retry after multi-file failure rebuilds and publishes libelfloader.dylib")
 
-        # 11. Incremental vs clean output equivalence
+        # 11. Edit-during-compile race: input edited after compiler reads it must NOT be stamped fresh
+        with open(os.path.join(nat, "threadqos.c"), "a", encoding="utf-8") as f:
+            f.write("// pre-race edit\n")
+        r, calls = run_build(extra_env={"FAKE_EDIT_AFTER_READ": "threadqos.c"})
+        check(r.returncode == 0 and len(calls) == 1, f"mid-compile edit (single-file) still succeeds (rc={r.returncode}, calls={len(calls)})")
+        r, calls = run_build()
+        check(r.returncode == 0 and len(calls) == 1 and calls[0]["inputs"] == ["threadqos.c"],
+              f"next build recompiles single-file target after mid-compile edit (got {calls})")
+        r, calls = run_build()
+        check(r.returncode == 0 and len(calls) == 0, f"subsequent build after race recovery does 0 work (got {len(calls)})")
+
+        with open(os.path.join(nat, "bionic_net.c"), "a", encoding="utf-8") as f:
+            f.write("// pre-race multi-file edit\n")
+        r, calls = run_build(extra_env={"FAKE_EDIT_AFTER_READ": "bionic_net.c"})
+        check(r.returncode == 0 and sorted(c["mode"] for c in calls) == ["compile", "link"],
+              f"mid-compile edit (multi-file) succeeds (rc={r.returncode}, calls={len(calls)})")
+        r, calls = run_build()
+        check(r.returncode == 0 and sorted(c["mode"] for c in calls) == ["compile", "link"]
+              and [c for c in calls if c["mode"] == "compile"][0]["inputs"] == ["bionic_net.c"],
+              f"next build recompiles and relinks multi-file target after mid-compile edit (got {calls})")
+
+        # 12. Stale temp file sweep & build lock serialization
+        stale_rt_tmp = os.path.join(runtime_dir, ".libstandby.dylib.tmp.999999")
+        unrelated_dot = os.path.join(runtime_dir, ".keep")
+        stale_obj_tmp = os.path.join(repo, "work", "native-build", "obj", ".libelfloader.dylib__bionic.c.o.tmp.999999")
+        for p in (stale_rt_tmp, unrelated_dot, stale_obj_tmp):
+            with open(p, "wb") as f:
+                f.write(b"stale")
+        r, calls = run_build()
+        check(r.returncode == 0 and not os.path.exists(stale_rt_tmp) and not os.path.exists(stale_obj_tmp)
+              and os.path.exists(unrelated_dot),
+              "build sweeps stale .tmp.PID files while leaving unrelated dotfiles intact")
+        os.unlink(unrelated_dot)
+
+        lock_path = os.path.join(repo, "work", "native-build", "lock")
+        with open(lock_path, "a+") as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            proc = subprocess.Popen(
+                [os.path.join(repo, "scripts", "build-native.sh")],
+                cwd=repo,
+                env=base_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            time.sleep(0.25)
+            still_waiting = proc.poll() is None
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+        _, lock_err = proc.communicate(timeout=15)
+        check(still_waiting and proc.returncode == 0,
+              f"concurrent build waits on work/native-build/lock then succeeds (waited={still_waiting}, rc={proc.returncode}, err={lock_err.strip()})")
+
+        # 13. Incremental vs clean output equivalence
         inc_hashes = snapshot_hashes(runtime_dir)
         shutil.rmtree(os.path.join(repo, "work"))
         r, _ = run_build(extra_args=("--clean",))
@@ -527,7 +606,7 @@ def run_suite_b_macos() -> None:
         return
     # Verify JDK is available via scripts/jdk.sh before running real clang build.
     probe = subprocess.run(
-        ["bash", "-c", 'source "$1/scripts/jdk.sh" && printf "%s" "$JDK"', "_", ROOT],
+        ["bash", "-c", 'ROOT="$1"; source "$ROOT/scripts/jdk.sh" && printf "%s" "$JDK"', "_", ROOT],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
