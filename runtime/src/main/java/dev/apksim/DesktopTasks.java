@@ -86,7 +86,10 @@ final class DesktopTasks {
   private final BiConsumer<Map<Integer, Activity>, Integer> update;
   private final IntSupplier focus;
   private final Runnable reset;
-  private final Map<Intent, WeakReference<Context>> callers = new WeakHashMap<>();
+  /** Who asked for a queued start. The package outlives a short-lived Context. */
+  record Asker(String pkg, WeakReference<Context> context) {}
+
+  private final Map<Intent, ArrayDeque<Asker>> callers = new WeakHashMap<>();
   private int nextSlotId;
   private String lastTasksLine;
   boolean changed;
@@ -144,12 +147,17 @@ final class DesktopTasks {
   // The process-wide start queue records the request code but not the requesting activity.
   // A timer in an unfocused pane can start an activity, even while another pane takes input.
   synchronized void requested(Intent intent, Context who) {
-    callers.put(intent, new WeakReference<>(who));
+    // One per start: an app may send the same Intent object twice before either is handled.
+    callers.computeIfAbsent(intent, k -> new ArrayDeque<>())
+        .add(new Asker(who == null ? null : who.getPackageName(), new WeakReference<>(who)));
   }
 
-  synchronized Context caller(Intent intent) {
-    WeakReference<Context> ref = callers.remove(intent);
-    return ref == null ? null : ref.get();
+  synchronized Asker caller(Intent intent) {
+    ArrayDeque<Asker> askers = callers.get(intent);
+    if (askers == null) return null;
+    Asker first = askers.poll();
+    if (askers.isEmpty()) callers.remove(intent);
+    return first;
   }
 
   static Activity activityOf(Context c) {
@@ -476,7 +484,7 @@ final class DesktopTasks {
     staticByPkg.clear();
     lastOrder = List.of();
     lastTasksLine = null;
-    DesktopIpc.unregisterAll();
+    // The guests' Applications live on, as the primary's does: so do the receivers, jobs and services they own.
     reset.run();
   }
 }

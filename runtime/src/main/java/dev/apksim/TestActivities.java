@@ -1389,7 +1389,7 @@ public final class TestActivities {
     @Implementation
     @Override
     protected boolean bindService(Intent intent, android.content.ServiceConnection connection, int flags) {
-      if (DesktopIpc.active) return DesktopServices.bindService(self, intent, connection, flags, null);
+      if (DesktopServices.handles(intent)) return DesktopServices.bindService(self, intent, connection, flags, null);
       return super.bindService(intent, connection, flags);
     }
 
@@ -1397,7 +1397,7 @@ public final class TestActivities {
     @Override
     protected boolean bindService(Intent intent, int flags, java.util.concurrent.Executor executor,
         android.content.ServiceConnection connection) {
-      if (DesktopIpc.active) return DesktopServices.bindService(self, intent, connection, flags, executor);
+      if (DesktopServices.handles(intent)) return DesktopServices.bindService(self, intent, connection, flags, executor);
       return super.bindService(intent, flags, executor, connection);
     }
 
@@ -1405,17 +1405,14 @@ public final class TestActivities {
     @Override
     protected boolean bindServiceAsUser(Intent intent, android.content.ServiceConnection connection, int flags,
         android.os.UserHandle user) {
-      if (DesktopIpc.active) return DesktopServices.bindService(self, intent, connection, flags, null);
+      if (DesktopServices.handles(intent)) return DesktopServices.bindService(self, intent, connection, flags, null);
       return super.bindServiceAsUser(intent, connection, flags, user);
     }
 
     @Implementation
     @Override
     protected void unbindService(android.content.ServiceConnection connection) {
-      if (DesktopIpc.active) {
-        DesktopServices.unbindService(connection);
-        return;
-      }
+      if (DesktopIpc.active && DesktopServices.unbindService(connection)) return;
       super.unbindService(connection);
     }
 

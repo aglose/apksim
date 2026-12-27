@@ -127,6 +127,14 @@ public final class DesktopProviders {
    * descending) before {@code Application.onCreate()}, registering them in both {@link ShadowContentResolver} and
    * {@link DesktopProviders}.
    */
+  /** After `restart`: a guest's providers again, if a crash took them away. */
+  static void reinstallGuestProviders(String pkg) {
+    for (ProviderRecord r : PROVIDERS.values()) {
+      if (r.ownerPkg.equals(pkg)) return;
+    }
+    installGuestProviders(pkg);
+  }
+
   public static void installGuestProviders(String pkg) {
     DesktopIpc.AppEntry entry = DesktopIpc.entry(pkg);
     if (entry == null || entry.parsed == null || entry.parsed.providers == null || entry.app == null) return;

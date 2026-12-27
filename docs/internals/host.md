@@ -54,7 +54,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Stop the group only for Home or lock, never on a primary pause. An empty primary does not end
   a live desktop, and empty static slots stay empty until a cross-slot launch revives them or
   `restart` runs. `DesktopTasks.destroyGuests()` destroys dynamic and guest static slots under
-  `DesktopIpc.withPackage` and calls `DesktopIpc.unregisterAll()`.
+  `DesktopIpc.withPackage`. The guests' Applications live on through `restart`, with the
+  receivers, jobs and services they own. The plugin only puts back providers a crash removed.
+- `Host.relaunchDesktop` recreates a guest's activity (`Activity.recreate()`, and `appearance`, `locale` and
+  the like for every window and each guest's Application). Robolectric's `configurationChange` attaches the
+  new instance to the JVM's one Application, so the plugin makes it, as at a start, and
+  `ActivityResults.rebuilt` and `Permissions.rebuilt` move what it owes and is owed to the new record.
+  `DesktopTasks.callers` keeps one asker per queued start: with one per Intent, an app that sent
+  the same Intent object twice had no caller the second time and passed the `exported` check.
 - Shared-JVM IPC, virtual UIDs, guest jobs and crash containment:
   - `DesktopIpc` (public registry, `active` flag, `withPackage` scoping active package and
     thread context `ClassLoader`) assigns each package a distinct virtual UID in
@@ -84,7 +91,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `DesktopBroadcasts` (with `ShadowSimBroadcastReceiver.isFor` checking
     `component.getPackageName()`) unifies dynamic (`RECEIVER_EXPORTED`/`RECEIVER_NOT_EXPORTED`/
     API 34) and manifest `<receiver>` delivery across primary and guests with Parcel-copied
-    intents, explicit URI grants, ordered chaining and `teardown(pkg)` cleanup.
+    intents, explicit URI grants, ordered chaining and `teardown(pkg)` cleanup. An ordered
+    broadcast waits for a `goAsync()` receiver's `finish()`, at most 10 s, and goes on past one
+    that throws. An `android.*` action sent through the primary Application is the device's own
+    (TimeTick, connectivity) and reaches receivers that are not exported. Binds to a package
+    outside the desktop fall through to the usual path (`DesktopServices.handles`).
   - `ShadowSimJobScheduler` scopes `JOBS` by `JobScope(pkg, namespace)` with per-package caps
     and `cancelForPackage(pkg)`. `BackgroundWork` keys jobs by `JobKey(pkg, namespace, id)`,
     instantiates guest `JobService`s via `DesktopServices.createService` under `withPackage`,
@@ -98,7 +109,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     Throwable)` resolves by active `DesktopIpc.currentPackage()` (Tier 1), isolated
     `ClassLoader` check first on background threads, stack/cause/suppressed walk via
     `DesktopIpc.packageOfClass` (Tier 2), and main-thread isolated loader fallback (Tier 3),
-    returning `null` for unattributed host bugs. `Crashes.KillApplication` (honoring
+    returning `null` for unattributed host bugs. A class
+    that several apps bring (androidx, Kotlin) names none of them, and the walk goes on. `Crashes.KillApplication` (honoring
     `-Dapksim.crashes=log`) and `Host.run()` hand attributed crashes to
     `Host.crashDesktopPackage` / `containDesktopCrash`: logs via `Crashes.logForPackage`,
     cancels cross-app `ActivityResults` (`cancelCallee`/`cancelRequester`) and pending

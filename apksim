@@ -225,7 +225,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle S] [--apps DIR|FILE]...
        apksim beam [--port N] [--max N]    run browser sessions' apps on this Mac; beam saved|run ID: kept ones (docs/beam.md)
        apksim --instrument TEST.apk [-e KEY VALUE]... APP.apk
-       apksim os --shared-jvm TRUSTED_DIR   experimental Mac desktop from scripts/shared_jvm.py (one sandbox)
+       apksim os --shared-jvm TRUSTED_DIR   experimental Mac desktop from scripts/shared_jvm.py (source checkout only, one sandbox)
        apksim os --headless APP.apk PEER.apk [THIRD.apk]   start peers on demand, one control port per app
        apksim os [--window front|background] [--control PORT|auto] APP.apk [APP.apk...]   several apps in one window: home, recents, switching
        apksim skin add|list|show|preview|remove|export   device skins (docs/skins.md)

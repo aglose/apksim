@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.shadow.api.Shadow;
@@ -57,15 +58,36 @@ final class DesktopBroadcasts {
       this.data = data;
       this.extras = extras;
     }
+
+    void take(BroadcastReceiver.PendingResult pr) {
+      code = pr.getResultCode();
+      data = pr.getResultData();
+      extras = pr.getResultExtras(false);
+      aborted = pr.getAbortBroadcast();
+    }
   }
 
   private DesktopBroadcasts() {}
 
+  /** The sender of the device's own broadcasts, which every receiver may get, exported or not. */
+  private static final String SYSTEM = "android";
+
+  /**
+   * apksim sends the device's broadcasts (the time, connectivity, battery) through the primary Application. A device
+   * refuses such actions to an app, so one from there is the system's.
+   */
+  private static boolean fromSystem(Context caller, Intent intent) {
+    String action = intent.getAction();
+    Application app = RuntimeEnvironment.getApplication();
+    return action != null && (caller == app || caller == app.getBaseContext())  // where the wrapper forwards to
+        && (action.startsWith("android.") || action.startsWith("com.google.wear."));
+  }
+
   static void send(Context caller, Intent intent, String receiverPermission) {
     if (intent == null) return;
-    String senderPkg = DesktopIpc.callerPackage(caller);
+    String senderPkg = fromSystem(caller, intent) ? SYSTEM : DesktopIpc.callerPackage(caller);
     int rawUid = DesktopIpc.uidOf(senderPkg);
-    int senderUid = rawUid >= 0 ? rawUid : Process.myUid();
+    int senderUid = senderPkg.equals(SYSTEM) ? Process.SYSTEM_UID : rawUid >= 0 ? rawUid : Process.myUid();
     boolean explicit = intent.getComponent() != null || intent.getPackage() != null;
     List<Target> targets = collectTargets(senderPkg, intent, receiverPermission);
     for (Target t : targets) {
@@ -78,9 +100,9 @@ final class DesktopBroadcasts {
   static void sendOrdered(Context caller, Intent intent, String receiverPermission, BroadcastReceiver resultReceiver,
       Handler scheduler, int initialCode, String initialData, Bundle initialExtras) {
     if (intent == null) return;
-    String senderPkg = DesktopIpc.callerPackage(caller);
+    String senderPkg = fromSystem(caller, intent) ? SYSTEM : DesktopIpc.callerPackage(caller);
     int rawUid = DesktopIpc.uidOf(senderPkg);
-    int senderUid = rawUid >= 0 ? rawUid : Process.myUid();
+    int senderUid = senderPkg.equals(SYSTEM) ? Process.SYSTEM_UID : rawUid >= 0 ? rawUid : Process.myUid();
     boolean explicit = intent.getComponent() != null || intent.getPackage() != null;
     List<Target> targets = collectTargets(senderPkg, intent, receiverPermission);
     OrderedState state = new OrderedState(initialCode, initialData, initialExtras);
@@ -98,7 +120,7 @@ final class DesktopBroadcasts {
         h.post(() -> DesktopIpc.withPackage(senderPkg, () -> {
           BroadcastReceiver.PendingResult pr = new BroadcastReceiver.PendingResult(state.code, state.data, state.extras,
               TYPE_UNREGISTERED, true, false, false, null, 0, 0, senderUid, senderPkg);
-          resultReceiver.setPendingResult(pr);
+          give(resultReceiver, pr);
           Context ctx = caller != null ? caller : DesktopIpc.appOf(senderPkg);
           resultReceiver.onReceive(ctx, copy);
         }));
@@ -108,13 +130,34 @@ final class DesktopBroadcasts {
     Target t = targets.get(index);
     Intent copy = prepareIntent(senderPkg, t.receiverPkg, intent, explicit);
     Handler h = t.scheduler != null ? t.scheduler : MAIN;
+    AtomicBoolean gone = new AtomicBoolean();
+    Runnable next = () -> {
+      if (gone.compareAndSet(false, true)) {
+        deliverOrdered(index + 1, targets, caller, senderPkg, senderUid, intent, explicit, resultReceiver, resultScheduler, state);
+      }
+    };
     h.post(() -> {
-      deliverOne(t, copy, senderUid, senderPkg, true, state);
-      deliverOrdered(index + 1, targets, caller, senderPkg, senderUid, intent, explicit, resultReceiver, resultScheduler, state);
+      BroadcastReceiver.PendingResult held = null;
+      try {
+        held = deliverOne(t, copy, senderUid, senderPkg, true, state);
+      } finally {
+        if (held == null) next.run();  // also after a crash: the others still get it
+      }
+      if (held == null) return;
+      // goAsync(): the next one waits for finish(), as long as a device would (BROADCAST_FG_TIMEOUT).
+      BroadcastReceiver.PendingResult async = held;
+      Shadows.shadowOf(async).getFuture().addListener(() -> MAIN.post(() -> {
+        if (!gone.get()) state.take(async);
+        next.run();
+      }), Runnable::run);
+      MAIN.postDelayed(next, 10_000);
     });
   }
 
-  private static void deliverOne(Target t, Intent copy, int senderUid, String senderPkg, boolean ordered, OrderedState state) {
+  /** Runs the receiver. Returns its result if it keeps that (goAsync), else null. */
+  private static BroadcastReceiver.PendingResult deliverOne(Target t, Intent copy, int senderUid, String senderPkg,
+      boolean ordered, OrderedState state) {
+    BroadcastReceiver.PendingResult[] held = {null};
     DesktopIpc.withPackage(t.receiverPkg, () -> {
       BroadcastReceiver receiver;
       int type;
@@ -126,20 +169,23 @@ final class DesktopBroadcasts {
         if (receiver == null) return;
         type = TYPE_COMPONENT;
       }
-      int code = ordered && state != null ? state.code : 0;
-      String data = ordered && state != null ? state.data : null;
-      Bundle extras = ordered && state != null ? state.extras : null;
+      int code = ordered ? state.code : 0;
+      String data = ordered ? state.data : null;
+      Bundle extras = ordered ? state.extras : null;
       BroadcastReceiver.PendingResult pr = new BroadcastReceiver.PendingResult(code, data, extras, type, ordered, false,
           false, null, 0, 0, senderUid, senderPkg);
-      receiver.setPendingResult(pr);
+      give(receiver, pr);
       receiver.onReceive(t.receiverContext, copy);
-      if (ordered && state != null) {
-        state.code = pr.getResultCode();
-        state.data = pr.getResultData();
-        state.extras = pr.getResultExtras(false);
-        state.aborted = pr.getAbortBroadcast();
-      }
+      if (!ordered) return;
+      if (receiver.getPendingResult() == pr) state.take(pr);
+      else held[0] = pr;
     });
+    return held[0];
+  }
+
+  /** Not setPendingResult: its shadow queues an ordered result for Robolectric's own delivery, which never comes here. */
+  private static void give(BroadcastReceiver receiver, BroadcastReceiver.PendingResult result) {
+    ReflectionHelpers.setField(BroadcastReceiver.class, receiver, "mPendingResult", result);
   }
 
   private static BroadcastReceiver instantiateManifestReceiver(DesktopIpc.AppEntry entry, ActivityInfo info, Intent intent) {
@@ -176,6 +222,7 @@ final class DesktopBroadcasts {
     ComponentName comp = intent.getComponent();
     String targetPkg = comp != null ? comp.getPackageName() : intent.getPackage();
     boolean explicit = targetPkg != null;
+    boolean system = SYSTEM.equals(senderPkg);
 
     // 1. Dynamic receivers registered across primary and guests.
     if (primaryApp != null) {
@@ -194,7 +241,7 @@ final class DesktopBroadcasts {
         if (targetPkg != null && !targetPkg.equals(receiverPkg)) continue;
         if (comp != null && !comp.getClassName().equals(cls)) continue;
 
-        boolean sameApp = senderPkg != null && senderPkg.equals(receiverPkg);
+        boolean sameApp = system || receiverPkg.equals(senderPkg);
         DesktopIpc.AppEntry receiverEntry = DesktopIpc.entry(receiverPkg);
         if (!sameApp) {
           int targetSdk = receiverEntry != null ? receiverEntry.targetSdkVersion() : 34;
@@ -203,7 +250,7 @@ final class DesktopBroadcasts {
           if (!exported) continue;
         }
         if (receiverPermission != null && !DesktopIpc.holdsPermission(receiverPkg, receiverPermission)) continue;
-        if (w.broadcastPermission != null && !DesktopIpc.holdsPermission(senderPkg, w.broadcastPermission)) continue;
+        if (!system && w.broadcastPermission != null && !DesktopIpc.holdsPermission(senderPkg, w.broadcastPermission)) continue;
 
         int priority = 0;
         if (comp == null) {
@@ -225,7 +272,7 @@ final class DesktopBroadcasts {
       String receiverPkg = entry.pkg;
       if (targetPkg != null && !targetPkg.equals(receiverPkg)) continue;
       if (receiverPermission != null && !DesktopIpc.holdsPermission(receiverPkg, receiverPermission)) continue;
-      boolean sameApp = senderPkg != null && senderPkg.equals(receiverPkg);
+      boolean sameApp = !system && receiverPkg.equals(senderPkg);
       int targetSdk = entry.targetSdkVersion();
       for (PackageParser.Activity recv : entry.parsed.receivers) {
         ActivityInfo info = recv.info;
@@ -233,10 +280,10 @@ final class DesktopBroadcasts {
         int priority = 0;
         if (comp != null) {
           if (!comp.getClassName().equals(info.name)) continue;
-          if (!sameApp && !info.exported) continue;
+          if (!sameApp && !system && !info.exported) continue;
         } else {
           if (!sameApp) {
-            if (!info.exported) continue;
+            if (!system && !info.exported) continue;
             if (!explicit && targetSdk >= 26) continue;
           }
           boolean matched = false;
@@ -250,7 +297,7 @@ final class DesktopBroadcasts {
           if (!matched) continue;
           priority = bestPriority;
         }
-        if (info.permission != null && !DesktopIpc.holdsPermission(senderPkg, info.permission)) continue;
+        if (!system && info.permission != null && !DesktopIpc.holdsPermission(senderPkg, info.permission)) continue;
         out.add(new Target(receiverPkg, entry.app, null, entry, info, null, priority));
       }
     }

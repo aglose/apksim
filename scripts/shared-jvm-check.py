@@ -1205,7 +1205,8 @@ def isolation_check(folder):
         subprocess.run([aapt, "link", "-I", android, "--manifest", manifest, "-o", apk],
                        check=True, timeout=10)
         subprocess.run([f"{jdk}/bin/javac", "-J-Xmx96m", "-J-XX:ActiveProcessorCount=2", "-J-XX:+UseSerialGC",
-                        "-J-XX:TieredStopAtLevel=1", "--release", "11", "-cp", android, "-d", out, java_file],
+                        "-J-XX:TieredStopAtLevel=1", "--release", "11", "-cp", android, "-d", out, java_file,
+                        ROOT / "scripts/shared-jvm/isolation/shared/Shared.java"],
                        check=True, timeout=30)
         subprocess.run([f"{jdk}/bin/java", "-Xmx150m", "-XX:ActiveProcessorCount=2", "-XX:+UseSerialGC",
                         "-XX:TieredStopAtLevel=1", "-cp", aapt.parent / "lib/d8.jar", "com.android.tools.r8.D8",
@@ -1263,6 +1264,50 @@ def isolation_check(folder):
             assert m, (short, nodes)
             uids[short] = int(m[1])
         assert len(set(uids.values())) == 3 and all(10000 <= u <= 19999 for u in uids.values()), uids
+
+        # A guest recreates itself: a new instance with the saved state, still under its own Application.
+        # Then dark mode reaches every window, and each app hears of it in its own resources.
+        assert "gen=0 own=" in nodes, nodes
+        tap("beta Recreate")
+        wait_for(port, "sc=false gen=1 own=true night=false", "alpha ready", "gamma ready")
+        assert ctl(port, "windows").count("DecorView@") == 3, ctl(port, "windows")
+        assert ctl(port, "appearance dark").startswith("ok"), "appearance dark"
+
+        def status(short, *parts):
+            deadline = time.monotonic() + 5
+            while True:
+                text = ctl(port, "nodes")
+                line = re.search(rf'"{short} ready [^"]*"', text)
+                if line and all(p in line[0] for p in parts):
+                    return
+                assert time.monotonic() < deadline, (short, parts, text)
+                time.sleep(.02)
+
+        for short, gen in (("alpha", 1), ("beta", 2), ("gamma", 1)):
+            status(short, f"gen={gen} ", "night=true")
+        assert ctl(port, "windows").count("DecorView@") == 3, ctl(port, "windows")
+
+        # The device's own broadcast reaches receivers that are not exported; they outlive `restart`.
+        for count, (network, restart) in enumerate((("airplane", True), ("online", False)), 1):
+            ctl(port, f"network {network}")
+            for short in ("alpha", "beta", "gamma"):
+                tap(f"{short} CheckUid")
+                status(short, f"air={count} ")
+            if restart:
+                assert ctl(port, "restart").startswith("ok"), "restart"
+                wait_for(port, "alpha ready", "beta ready", "gamma ready")
+
+        # Each goAsync() receiver adds to the result before the next one runs, and the sender sees all of them.
+        tap("alpha Ordered")
+        status("alpha", "ord=start+", "+alpha", "+beta", "+gamma")
+
+        # One Intent object sent twice: the second start has a caller too, so neither reaches a private activity.
+        log_off = log.stat().st_size
+        tap("alpha SecretTwice")
+        wait_log(log_off, "refusing desktop activity")
+        ctl(port, "settle")
+        refused = log.read_bytes()[log_off:].decode(errors="replace").count("refusing desktop activity")
+        assert refused == 2 and "secret screen" not in ctl(port, "nodes"), refused
 
         # 2. Cross-UID checkCallingPermission + Crash Scenario 1 (Beta main-thread RuntimeException).
         tap("alpha BindBeta")
@@ -1323,6 +1368,17 @@ def isolation_check(folder):
         tap("alpha Ping")
         wait_for(port, "alpha ping=3")
         assert int(ctl(shell, "shown 0")) > frames_before
+
+        # 6. The top frame is a class all three bring: the crash is the one app's that the stack names alone.
+        tap("alpha ReviveBeta")
+        wait_for(port, f"beta ready uid={uids['beta']}")
+        log_off = log.stat().st_size
+        tap("beta CrashShared")
+        wait_log(log_off, "FATAL EXCEPTION", "dev.apksim.isobeta", "beta shared boom")
+        assert wait_for(port, "none", cmd="stack dev.apksim.isobeta") == "none"
+        tap("alpha Ping")
+        wait_for(port, "alpha ping=4")
+        assert stats(port)["pid"] == pid
 
         time.sleep(2)
         idle = private_mb(pid)

@@ -3043,6 +3043,11 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
 
 // Recents' "Screenshot": the app's last frame as a PNG in the folder instances save theirs to.
 - (void)screenshot:(ShellApp *)a {
+  [self screenshot:a crop:CGRectNull];
+}
+
+// crop: the part to save, in the device's pixels (one shared-JVM task's window), or CGRectNull for the whole screen.
+- (void)screenshot:(ShellApp *)a crop:(CGRect)crop {
   IOSurfaceRef surf = a.last;
   if (!surf) return;
   CardSnapshot *card = a.snapshot;
@@ -3066,6 +3071,13 @@ static void fade(CALayer *l, float from, float to, double delay, double secs) {
                                         data, NULL, false, kCGRenderingIntentDefault) : NULL;
   CGColorSpaceRelease(rgb);
   if (data) CGDataProviderRelease(data);
+  if (img && !CGRectIsNull(crop) && devW > 0 && devH > 0) {
+    CGFloat sx = w / (CGFloat)devW, sy = h / (CGFloat)devH;
+    CGImageRef part = CGImageCreateWithImageInRect(img, CGRectMake(crop.origin.x * sx, crop.origin.y * sy,
+                                                                   crop.size.width * sx, crop.size.height * sy));
+    CGImageRelease(img);
+    img = part;
+  }
   if (!img) {
     if (!card) IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
     return;
@@ -3972,7 +3984,8 @@ static void backSend(NSString *cmd) {
       }
       [self goHome:YES];
     } else if ([l.name isEqualToString:@"#screenshot"]) {
-      [self screenshot:[self centeredRecent]];
+      SharedTask *task = [self useSharedTaskRecents] ? [self centeredSharedTask] : nil;
+      [self screenshot:[self centeredRecent] crop:task ? task.bounds : CGRectNull];
     } else {
       int taskId = taskIdFromCardName(l.name);
       if (taskId > 0) {

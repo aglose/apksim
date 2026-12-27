@@ -233,8 +233,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `org.robolectric.shadows.ShadowBinder` (`runtime/src/main/java/org/robolectric/shadows/ShadowBinder.java`,
   apksim's copy of Robolectric 4.18.1's, ahead of it on the class path): implements
   `Binder.clearCallingIdentity()` and `Binder.restoreCallingIdentity(long)` (unshadowed native
-  no-ops in Robolectric) with a per-thread saved-identity stack updating `callingIdsByThread` to
-  the current package's own UID/PID and restoring on exit, and adds a desktop virtual-UID
+  no-ops in Robolectric): a caller in `callingIdsByThread` is replaced by the current package's own
+  UID/PID, and the token says who to go back to (0: the thread was in no call, and nothing is set).
+  Keep nothing per call: `Looper.loop()` clears after every message and never restores, so a saved
+  stack leaked on every HandlerThread, in all modes. It also adds a desktop virtual-UID
   fallback in `getCallingUid()` (`DesktopIpc.uidOf(DesktopIpc.currentPackage())` when
   `DesktopIpc.active` and no cross-UID calling identity is set on the current thread). Kept as
   an override of `ShadowBinder` rather than a replacement shadow so Robolectric's five

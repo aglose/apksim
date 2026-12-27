@@ -164,7 +164,9 @@ public final class TiledDesktop implements ApksimPlugin, Application.ActivityLif
       } else {
         for (GuestPackage pkg : packages.values()) {
           pkg.registerPackageInfo(app);
-          pkg.registerIpcAndProviders();
+          // Still registered: only the activities restarted. A guest that crashed lost its providers.
+          method(runtime("dev.apksim.DesktopProviders"), "reinstallGuestProviders", String.class)
+              .invoke(null, pkg.app.getPackageName());
         }
       }
       List<Object> guests = new ArrayList<>();

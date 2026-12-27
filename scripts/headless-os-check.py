@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the headless shell through the public launcher and each app's controls, without forwarding IPC here.
 Usage: python3 scripts/headless-os-check.py APP_DEBUG.apk PEER_DEBUG.apk [RESULT_FIXTURE.apk]
+APKSIM names another launcher (the Linux image's, scripts/ci-smoke.sh).
 """
 import os
 from pathlib import Path
@@ -146,7 +147,10 @@ def run(proc, three):
         memory("nested request")
         child = stats(third)
         print(f"third {child}")
-        parent = subprocess.check_output(["ps", "-o", "ppid=", "-p", str(child["pid"])])
+        if sys.platform == "linux":  # the image has no ps
+            parent = Path(f"/proc/{child['pid']}/stat").read_text().rsplit(")", 1)[1].split()[1]
+        else:
+            parent = subprocess.check_output(["ps", "-o", "ppid=", "-p", str(child["pid"])])
         if child["pid"] <= 1 or int(parent) != proc.pid:
             raise RuntimeError("third app is not our child")
         os.kill(child["pid"], signal.SIGKILL)
@@ -183,7 +187,7 @@ def run(proc, three):
 if __name__ == "__main__":
     if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
-    command = [ROOT / "apksim", "os", "--headless", *sys.argv[1:]]
+    command = [os.environ.get("APKSIM", ROOT / "apksim"), "os", "--headless", *sys.argv[1:]]
     with TemporaryFile() as log, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log,
                                                   bufsize=0, stdin=subprocess.DEVNULL) as proc:
         try:

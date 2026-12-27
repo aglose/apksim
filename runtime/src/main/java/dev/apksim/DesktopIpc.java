@@ -193,22 +193,29 @@ public final class DesktopIpc {
     return BY_UID.get(uid);
   }
 
+  /** The one package with this class, or null: none, or a library (androidx, Kotlin) that several bring says nothing. */
   public static String packageOfClass(String internalName) {
     if (internalName == null) return null;
-    String primary = primaryPackage();
+    String only = null;
     for (AppEntry e : APPS.values()) {
-      if (e.pkg.equals(primary)) continue;
-      if (e.classes != null && e.classes.hasClass(internalName)) return e.pkg;
+      if (!hasClass(e, internalName)) continue;
+      if (only != null) return null;
+      only = e.pkg;
     }
-    if (primary != null) {
-      AppEntry primaryEntry = APPS.get(primary);
-      if (primaryEntry != null && primaryEntry.classes != null && primaryEntry.classes.hasClass(internalName)) {
-        return primary;
-      }
-      AppClasses activeApp = AppClasses.active();
-      if (activeApp != null && activeApp.hasClass(internalName)) return primary;
-    }
-    return null;
+    return only;
+  }
+
+  /** Whether {@code c} is {@code pkg}'s own copy of a class: by its loader for a guest, by its DEX for the primary. */
+  static boolean owns(String pkg, Class<?> c) {
+    String byLoader = packageOfLoader(c.getClassLoader());
+    if (byLoader != null) return byLoader.equals(pkg);
+    AppEntry e = entry(pkg);
+    return e != null && pkg.equals(primaryPackage()) && hasClass(e, c.getName().replace('.', '/'));
+  }
+
+  private static boolean hasClass(AppEntry e, String internalName) {
+    AppClasses classes = e.classes != null ? e.classes : e.pkg.equals(primaryPackage()) ? AppClasses.active() : null;
+    return classes != null && classes.hasClass(internalName);
   }
 
   public static String packageOfLoader(ClassLoader cl) {

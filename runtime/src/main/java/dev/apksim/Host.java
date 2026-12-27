@@ -9,6 +9,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -182,7 +183,7 @@ public class Host {
   }
 
   static String packageOfView(View v) {
-    if (v == null) return null;
+    if (v == null || !DesktopIpc.active) return null;  // asked for each frame and input event
     Activity a = TestActivities.activityOf(v);
     if (a != null) return a.getPackageName();
     Context c = v.getContext();
@@ -351,6 +352,92 @@ public class Host {
     } finally {
       crashingPackages.remove(pkg);
     }
+  }
+
+  /**
+   * A desktop activity relaunched for {@code changed} (Activity.recreate(): every bit), or told of it when its manifest
+   * says it handles that. Robolectric's configurationChange attaches the new instance to the JVM's one Application, so a
+   * guest's is made by the plugin, as at a start, with the state and the retained instances of the old one.
+   */
+  private void relaunchDesktop(DesktopTasks.TaskSlot slot, ActivityController<? extends Activity> c, Configuration config,
+      android.util.DisplayMetrics metrics, int changed) {
+    Activity old = c.get();
+    String pkg = old.getPackageName();
+    if (pkg.equals(app.getPackageName())) {
+      withPkg(pkg, () -> c.configurationChange(config, metrics, changed));
+      TestActivities.ShadowSimActivity.replaced(old, c.get());
+      return;
+    }
+    ActivityInfo info = ReflectionHelpers.getField(old, "mActivityInfo");
+    withPkg(pkg, () -> {
+      if (changed != RELAUNCH && (info.getRealConfigChanged() & changed) == changed) {
+        old.getResources().updateConfiguration(config, metrics);
+        ReflectionHelpers.<Configuration>getField(old, "mCurrentConfig").setTo(config);
+        old.onConfigurationChanged(config);
+        View decor = old.getWindow().peekDecorView();
+        if (decor != null && decor.getViewRootImpl() != null) {
+          decor.getViewRootImpl().updateConfiguration(android.view.Display.INVALID_DISPLAY);
+        }
+        return;
+      }
+      ReflectionHelpers.setField(Activity.class, old, "mChangingConfigurations", true);
+      ReflectionHelpers.setField(Activity.class, old, "mConfigChangeFlags", changed);
+      moveTo(c, 0);
+      android.os.Bundle state = new android.os.Bundle();
+      c.saveInstanceState(state);
+      Object retained = ReflectionHelpers.callInstanceMethod(Activity.class, old, "retainNonConfigurationInstances");
+      ActivityController<? extends Activity> made = AppTasks.startInTask(slot.taskId,
+          () -> desktop.create.apply(info, old.getIntent()));
+      for (String kept : new String[] {"mReferrer", "mLastNonConfigurationInstances"}) {
+        ReflectionHelpers.setField(Activity.class, made.get(), kept,
+            kept.equals("mReferrer") ? ReflectionHelpers.getField(old, kept) : retained);
+      }
+      shadowOf((Activity) made.get()).setCallingActivity(old.getCallingActivity());
+      controls.permissions().rebuilt(c, made);
+      controls.results().rebuilt(c, made);
+      List<ActivityController<? extends Activity>> records = new ArrayList<>(slot.stack);
+      records.replaceAll(r -> r == c ? made : r);
+      slot.stack.clear();
+      slot.stack.addAll(records);
+      destroyActivity(c);
+      TestActivities.ShadowSimActivity.replaced(old, made.get());
+      made.create(state).start().restoreInstanceState(state).postCreate(state).resume().visible();
+    });
+  }
+
+  /** Activity.recreate()'s "changed": no bit an activity can say it handles. */
+  static final int RELAUNCH = 0x80000000;
+
+  static boolean recreateDesktop(ActivityController<?> c) {
+    Host h = current;
+    DesktopTasks.Caller at = h.desktop.findActivity(c.get());
+    if (at == null) return false;
+    Activity a = c.get();
+    h.relaunchDesktop(at.slot(), at.record(), new Configuration(a.getResources().getConfiguration()),
+        a.getResources().getDisplayMetrics(), RELAUNCH);
+    h.desktop.arrange(h.controls.away());
+    return true;
+  }
+
+  /** A configuration change for every app and window on the desktop. Returns how many activities it reached. */
+  static int changeDesktopConfiguration(Configuration config, android.util.DisplayMetrics metrics, int changed) {
+    Host h = current;
+    int n = 0;
+    for (DesktopIpc.AppEntry e : DesktopIpc.entries()) {
+      if (e.app == null || e.app == h.app) continue;  // the primary's was updated with the device's
+      h.withPkg(e.pkg, () -> {
+        e.app.getResources().updateConfiguration(config, metrics);
+        e.app.onConfigurationChanged(config);
+      });
+    }
+    for (DesktopTasks.TaskSlot slot : new ArrayList<>(h.desktop.slots.values())) {
+      for (ActivityController<? extends Activity> c : new ArrayList<>(slot.stack)) {
+        h.relaunchDesktop(slot, c, config, metrics, changed);
+        n++;
+      }
+    }
+    h.desktop.arrange(h.controls.away());
+    return n;
   }
 
   private ArrayDeque<ActivityController<? extends Activity>> focusedStack() {
@@ -2524,7 +2611,7 @@ public class Host {
     boolean onTop = true;
     for (ActivityController<? extends Activity> c : stack) {  // top first
       if (c.get().isFinishing()) continue;
-      if (c.get().getPackageName().equals(info.packageName) && c.get().getClass().getName().equals(className)) {
+      if ((slot == null || c.get().getPackageName().equals(info.packageName)) && c.get().getClass().getName().equals(className)) {
         target = c;
         break;
       }
@@ -2643,6 +2730,7 @@ public class Host {
     boolean forwards = AppProcesses.other();  // whose activities the app's default process starts
     if (forwards) AppProcesses.forwardActivities();
     while (!forwards && (start = nextStart()) != null) {
+      controls.startedByApp();
       if (desktop != null) {
         startDesktop(start);
         continue;
@@ -2748,7 +2836,8 @@ public class Host {
   private void startDesktop(ShadowActivity.IntentForResult start) throws Exception {
     Intent next = start.intent;
     ComponentName c = next.getComponent();
-    Context caller = desktop.caller(next);
+    DesktopTasks.Asker asker = desktop.caller(next);
+    Context caller = asker == null ? null : asker.context().get();
     Activity callerActivity = DesktopTasks.activityOf(caller);
     DesktopTasks.Caller found = callerActivity == null ? null : desktop.findActivity(callerActivity);
     DesktopTasks.TaskSlot sourceSlot;
@@ -2759,14 +2848,14 @@ public class Host {
       source = found.stack();
       asking = found.record();
     } else {
-      String pkg = caller != null ? caller.getPackageName()
+      String pkg = asker != null && asker.pkg() != null ? asker.pkg()
           : c != null ? c.getPackageName() : next.getPackage();
       sourceSlot = desktop.staticByPkg.getOrDefault(pkg, desktop.focusedSlot());
       source = sourceSlot.stack;
       asking = source.peek();
     }
-    String callerPkg = caller != null ? caller.getPackageName()
-        : (asking != null ? asking.get().getPackageName() : app.getPackageName());
+    // An unknown caller is no app's: it reaches exported activities only.
+    String callerPkg = asker != null && asker.pkg() != null ? asker.pkg() : "";
     ActivityResults results = controls.results();
     boolean forward = (next.getFlags() & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0;
     ActivityResults.Request request = found != null && start.requestCode >= 0

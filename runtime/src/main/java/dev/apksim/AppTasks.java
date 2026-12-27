@@ -82,7 +82,6 @@ final class AppTasks {
    * relinquishTaskIdentity, which is not simulated. Guarded by AppTasks.class.
    */
   private static Intent base;
-  private static String basePackage;
   private static String baseClass;
 
   /** Set while activities are rebuilt in the task they had (the process-death command): no new task for them. Main thread. */
@@ -163,7 +162,6 @@ final class AppTasks {
         // The field, as an app's getIntent may be an override that needs its onCreate, which has not run.
         Intent own = ReflectionHelpers.getField(a, "mIntent");
         base = own == null ? null : new Intent(own);
-        basePackage = a.getPackageName();
         baseClass = a.getClass().getName();
       }
       started = true;
@@ -208,8 +206,7 @@ final class AppTasks {
         | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT;
     if ((intent.getFlags() & (Intent.FLAG_ACTIVITY_NEW_TASK | other)) != Intent.FLAG_ACTIVITY_NEW_TASK) return false;
     Integer task = REQUESTED.get(intent);
-    if (task == null || task != current || base == null
-        || !info.packageName.equals(basePackage) || !className.equals(baseClass)) return false;
+    if (task == null || task != current || base == null || !className.equals(baseClass)) return false;
     Intent same = new Intent(intent).setComponent(base.getComponent());
     if (same.getSelector() == null) same.setPackage(base.getPackage());
     return same.filterEquals(base);
@@ -240,7 +237,6 @@ final class AppTasks {
     current = FIRST;
     started = false;
     base = null;
-    basePackage = null;
     baseClass = null;
     BY_RECORD.clear();
     REQUESTED.clear();

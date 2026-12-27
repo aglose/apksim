@@ -167,12 +167,22 @@ final class DesktopServices {
     return true;
   }
 
-  static void unbindService(ServiceConnection conn) {
-    if (conn == null) return;
+  /** Whether the intent names one of the desktop's apps. Others (Play services, a scripted binder) are answered as in any launch. */
+  static boolean handles(Intent intent) {
+    if (!DesktopIpc.active) return false;
+    if (intent == null) return true;  // refused here
+    ComponentName c = intent.getComponent();
+    String pkg = c != null ? c.getPackageName() : intent.getPackage();
+    return pkg == null || DesktopIpc.hasPackage(pkg);
+  }
+
+  /** False when the connection has no binding to one of the desktop's apps. */
+  static boolean unbindService(ServiceConnection conn) {
+    if (conn == null) return false;
     List<Conn> cs;
     synchronized (CONNECTIONS) {
       Dispatcher d = CONNECTIONS.remove(conn);
-      if (d == null) return;
+      if (d == null) return false;
       d.forgotten = true;
       cs = new ArrayList<>(d.conns);
     }
@@ -183,6 +193,7 @@ final class DesktopServices {
         settle(c.record);
       }
     });
+    return true;
   }
 
   /**

@@ -360,6 +360,11 @@ final class DeviceControls {
     return true;
   }
 
+  /** The app asked for an activity; one a tapped notification's broadcast or service starts brings the app forward. */
+  void startedByApp() {
+    if (notifications != null) notifications.started();
+  }
+
   ActivityResults results() {
     return results;
   }
@@ -1845,10 +1850,11 @@ final class DeviceControls {
    * and non-configuration instances kept, the window attached and the stack arranged again. Main thread.
    */
   boolean recreate(ActivityController<?> c) {
+    if (desktop != null) return Host.recreateDesktop(c);
     if (!stack.contains(c)) return false;
     Activity a = c.get();
     c.configurationChange(new Configuration(a.getResources().getConfiguration()),
-        a.getResources().getDisplayMetrics(), 0x80000000);
+        a.getResources().getDisplayMetrics(), Host.RELAUNCH);
     TestActivities.ShadowSimActivity.replaced(a, c.get());
     Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);
     return true;
@@ -1861,6 +1867,10 @@ final class DeviceControls {
   private int changeConfiguration(Configuration config, int changed) {
     int[] n = {0};
     Crashes.app(() -> {
+      if (desktop != null) {
+        n[0] = Host.changeDesktopConfiguration(config, app.getResources().getDisplayMetrics(), changed);
+        return;
+      }
       for (ActivityController<? extends Activity> c : stack) {
         Activity old = c.get();
         c.configurationChange(config, app.getResources().getDisplayMetrics(), changed);

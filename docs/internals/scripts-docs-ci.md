@@ -124,7 +124,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   crash containment scenarios in one surviving JVM (Beta main-thread crash with `DeathRecipient`
   + `onServiceDisconnected` + cross-app `startActivityForResult` cancellation + pending job
   teardown, `NEW_TASK` revival, `View.onDraw` Trap A/B sync-barrier recovery, and Gamma
-  background-thread crash).
+  background-thread crash), a crash whose top frame is a class all three bring, a guest's `recreate()`, dark mode in every window, a device
+  broadcast to receivers that are not exported (also after `restart`), an ordered broadcast through
+  `goAsync()` receivers, and one Intent object started twice at a private activity.
 - `python3 scripts/shared_jvm.py NEW_DIR COMPOSE_APK [CLOCK_APK]` prepares the Mac shell's explicit
   `--shared-jvm` directory from trusted local inputs. It checks the package names of the copied APKs
   with aapt2 before publishing the directory. Without Clock, the local Stopwatch activity ticks

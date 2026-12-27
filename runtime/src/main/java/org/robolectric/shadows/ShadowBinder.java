@@ -2,7 +2,7 @@ package org.robolectric.shadows;
 
 // apksim's copy of Robolectric 4.18.1's ShadowBinder, ahead of it on the class path. Two changes:
 // (1) implements Binder.clearCallingIdentity() and Binder.restoreCallingIdentity(long) (unshadowed native no-ops in
-// Robolectric), updating callingIdsByThread to the current package's own UID/PID and restoring on exit;
+// Robolectric), replacing a caller in callingIdsByThread by the current package's own UID/PID, and back; nothing is kept per call;
 // (2) getCallingUid() falls back to DesktopIpc.uidOf(DesktopIpc.currentPackage()) when DesktopIpc.active is true and
 // no cross-UID calling identity is set on the current thread. Here because five Robolectric shadows
 // (ShadowCameraManager$ShadowCameraManagerGlobal, ShadowSecureElementService, ShadowUwbAdapterStateListener,
@@ -17,7 +17,6 @@ import android.os.RemoteException;
 import android.os.UserHandle;
 import dev.apksim.DesktopIpc;
 import java.lang.ref.WeakReference;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
@@ -41,9 +40,11 @@ public class ShadowBinder {
   private static final Map<Thread, CallingIdentity> callingIdsByThread =
       Collections.synchronizedMap(new WeakHashMap<>());
 
-  private record SavedIdentity(long token, CallingIdentity prev) {}
-
-  private static final ThreadLocal<ArrayDeque<SavedIdentity>> clearedIdentities = new ThreadLocal<>();
+  /**
+   * clearCallingIdentity()'s token on a thread that is in no call. Looper.loop() clears after every message and never
+   * restores, so the token alone has to say what to go back to: nothing may be kept per call. (No caller is uid 0, pid 0.)
+   */
+  private static final long NO_CALLER = 0;
 
   private final List<WeakReference<IBinder.DeathRecipient>> deathRecipients = new ArrayList<>();
 
@@ -151,43 +152,20 @@ public class ShadowBinder {
 
   @Implementation
   protected static long clearCallingIdentity() {
-    int uid = getCallingUid();
-    int pid = getCallingPid();
-    long token = (((long) uid) << 32) | (pid & 0xffffffffL);
+    CallingIdentity caller = callingIdsByThread.get(Thread.currentThread());
+    if (caller == null && callingUid == null && callingPid == null) return NO_CALLER;
     int selfUid = ownUid();
-    int selfPid = Process.myPid();
-    CallingIdentity selfId = CallingIdentity.newBuilder()
-        .setUid(selfUid)
-        .setPid(selfPid)
-        .setUserHandle(UserHandle.getUserHandleForUid(selfUid))
-        .build();
-    CallingIdentity prev = setCallingIdentityForCurrentThread(selfId);
-    ArrayDeque<SavedIdentity> stack = clearedIdentities.get();
-    if (stack == null) {
-      stack = new ArrayDeque<>();
-      clearedIdentities.set(stack);
-    }
-    stack.push(new SavedIdentity(token, prev));
-    return token;
+    setCallingIdentityForCurrentThread(identity(selfUid, Process.myPid()));
+    return caller == null ? NO_CALLER : ((long) caller.uid << 32) | (caller.pid & 0xffffffffL);
   }
 
   @Implementation
   protected static void restoreCallingIdentity(long token) {
-    ArrayDeque<SavedIdentity> stack = clearedIdentities.get();
-    if (stack != null && !stack.isEmpty() && stack.peek().token() == token) {
-      SavedIdentity saved = stack.pop();
-      if (stack.isEmpty()) clearedIdentities.remove();
-      setCallingIdentityForCurrentThread(saved.prev());
-      return;
-    }
-    int uid = (int) (token >>> 32);
-    int pid = (int) token;
-    CallingIdentity restored = CallingIdentity.newBuilder()
-        .setUid(uid)
-        .setPid(pid)
-        .setUserHandle(UserHandle.getUserHandleForUid(uid))
-        .build();
-    setCallingIdentityForCurrentThread(restored);
+    setCallingIdentityForCurrentThread(token == NO_CALLER ? null : identity((int) (token >>> 32), (int) token));
+  }
+
+  private static CallingIdentity identity(int uid, int pid) {
+    return CallingIdentity.newBuilder().setUid(uid).setPid(pid).setUserHandle(UserHandle.getUserHandleForUid(uid)).build();
   }
 
   public List<IBinder.DeathRecipient> getDeathRecipients() {
@@ -220,7 +198,6 @@ public class ShadowBinder {
     ShadowBinder.callingUid = null;
     ShadowBinder.callingUserHandle = null;
     callingIdsByThread.clear();
-    clearedIdentities.remove();
   }
 
   public static final class CallingIdentity {

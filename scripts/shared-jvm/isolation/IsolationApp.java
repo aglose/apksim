@@ -7,11 +7,14 @@ import android.app.job.JobInfo;
 import android.app.job.JobParameters;
 import android.app.job.JobScheduler;
 import android.app.job.JobService;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.os.Binder;
 import android.os.Bundle;
@@ -24,6 +27,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import dev.apksim.isoshared.Shared;
 import java.util.Arrays;
 
 /**
@@ -44,6 +48,12 @@ public class IsolationApp extends Activity {
   private String bindInfo = "none";
   private String actRes = "none";
   private ServiceConnection betaConn;
+  private int generation;
+  private String ordered = "none";
+
+  /** Registered with the Application, not the activity: it has to outlive a restart of the activities. */
+  private static int airplane;
+  private static boolean listening;
 
   private static String shortName(String pkg) {
     if (ALPHA.equals(pkg)) return "alpha";
@@ -90,12 +100,33 @@ public class IsolationApp extends Activity {
     boolean selfCall = checkCallingPermission(Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED;
     uidStatus.setText(me + " ready uid=" + uid + " op=" + getOpPackageName()
         + " name=" + name + " pkgs=" + Arrays.toString(pkgs)
-        + " net=" + net + " vib=" + vib + " cam=" + cam + " sc=" + selfCall);
+        + " net=" + net + " vib=" + vib + " cam=" + cam + " sc=" + selfCall
+        + " gen=" + generation + " own=" + (getApplication().getClassLoader() == getClass().getClassLoader())
+        + " night=" + ((getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES) + " air=" + airplane + " ord=" + ordered);
   }
 
   @Override protected void onCreate(Bundle saved) {
     super.onCreate(saved);
     me = shortName(getPackageName());
+    if (saved != null) generation = saved.getInt("gen") + 1;
+    if (!listening) {
+      listening = true;
+      getApplicationContext().registerReceiver(new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+          airplane++;
+        }
+      }, new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED), Context.RECEIVER_NOT_EXPORTED);
+      getApplicationContext().registerReceiver(new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+          PendingResult result = goAsync();
+          MAIN.postDelayed(() -> {
+            result.setResultData(result.getResultData() + "+" + shortName(c.getPackageName()));
+            result.finish();
+          }, 50);
+        }
+      }, new IntentFilter("dev.apksim.iso.ORDERED"), Context.RECEIVER_EXPORTED);
+    }
 
     LinearLayout layout = new LinearLayout(this);
     layout.setOrientation(LinearLayout.VERTICAL);
@@ -149,9 +180,30 @@ public class IsolationApp extends Activity {
           throw new RuntimeException(me + " bg boom");
         }, me + "-bg-crash").start());
 
-    addRow(this, layout, me + " CheckUid", v -> updateUidStatus(), null, null);
+    addRow(this, layout, me + " CheckUid", v -> updateUidStatus(), me + " Recreate", v -> recreate());
+
+    // From a plain message, so nothing says whose it is but the stack, whose top frame is a class every app has.
+    addRow(this, layout, me + " CrashShared", v -> MAIN.post(() -> Shared.fail(me + " shared boom")),
+        me + " SecretTwice", v -> {
+          Intent secret = new Intent().setComponent(new ComponentName(BETA, BETA + ".IsolationApp$SecretScreen"));
+          startActivity(secret);
+          startActivity(secret);
+        });
+
+    addRow(this, layout, me + " Ordered", v -> sendOrderedBroadcast(new Intent("dev.apksim.iso.ORDERED"), null,
+        new BroadcastReceiver() {
+          @Override public void onReceive(Context c, Intent i) {
+            ordered = getResultData();
+            updateUidStatus();
+          }
+        }, null, RESULT_OK, "start", null), null, null);
 
     setContentView(layout);
+  }
+
+  @Override protected void onSaveInstanceState(Bundle out) {
+    super.onSaveInstanceState(out);
+    out.putInt("gen", generation);
   }
 
   private void doBindBeta() {
@@ -220,6 +272,15 @@ public class IsolationApp extends Activity {
       layout.addView(tv);
       layout.addView(compactButton(this, me + " GuestClose", v -> finish()));
       setContentView(layout);
+    }
+  }
+
+  public static final class SecretScreen extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      TextView tv = new TextView(this);
+      tv.setText("secret screen");
+      setContentView(tv);
     }
   }
 

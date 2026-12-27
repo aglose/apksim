@@ -336,8 +336,6 @@ final class DesktopCrash {
     if (obj == null) return false;
     Class<?> c = obj.getClass();
     if (isolatedLoader && c.getClassLoader() == loader) return true;
-    String name = c.getName();
-    if (isJdkClass(name)) return false;
-    return pkg.equals(DesktopIpc.packageOfClass(name.replace('.', '/')));
+    return !isJdkClass(c.getName()) && DesktopIpc.owns(pkg, c);
   }
 }

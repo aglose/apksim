@@ -94,6 +94,10 @@ the primary package's `sharedjvm` data slot; guest data is temporary. Ordinary
   blocks its siblings.
 - Fatal JVM or native crashes (`SIGSEGV`, `OutOfMemoryError`, and non-`StackOverflowError`
   `VirtualMachineError`) cannot be contained to one package and bring down the whole JVM.
+- A call to another app's service waits without a limit. If the main thread makes it and the service
+  posts to the main thread and waits, both wait forever: on a device those are two main threads.
+- The Settings pages for drawing over other apps and for accessibility services do not open here.
+- A Recents card is a crop of the desktop, so a covered window's card shows what was on top of it.
 
 The helper checks for DEX and a MAIN/LAUNCHER activity or alias and rejects declared split
 dependencies. These checks establish neither trust nor runtime compatibility. Apps that need

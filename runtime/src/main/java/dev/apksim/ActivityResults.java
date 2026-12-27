@@ -119,6 +119,21 @@ final class ActivityResults {
     }
   }
 
+  /** {@code was} was relaunched as another record: it still owes, and is owed, the same results. */
+  void rebuilt(ActivityController<? extends Activity> was, ActivityController<? extends Activity> now) {
+    Request owed = inApp.remove(was);
+    if (owed != null) inApp.put(now, owed);
+    Integer token = forOther.remove(was);
+    if (token != null) forOther.put(now, token);
+    inApp.replaceAll((c, r) -> rebuilt(r, was, now));
+    elsewhere.replaceAll((id, r) -> rebuilt(r, was, now));
+    if (picking != null) picking = rebuilt(picking, was, now);
+  }
+
+  private static Request rebuilt(Request r, ActivityController<?> was, ActivityController<? extends Activity> now) {
+    return r.record() != was ? r : new Request(now, r.intent(), r.code(), r.target());
+  }
+
   /** A for-result intent the system starts in another app: the id its result comes back under. */
   int elsewhere(Request request) {
     int id = nextId++;

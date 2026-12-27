@@ -76,8 +76,10 @@ def plugin(folder, tiled=False, stopwatch=False, *, demo=True):
         if stopwatch:
             fixture_apk(folder, jdk, "stopwatch")
     jar = folder / "pair.jar"
+    entry = "TiledDesktop" if tiled else "FixturePair"
+    if not (folder / f"check/{entry}.class").is_file():
+        raise RuntimeError(f"javac left no {entry} in {folder}")
     with ZipFile(jar, "w") as out:
-        entry = "TiledDesktop" if tiled else "FixturePair"
         out.writestr("META-INF/apksim-plugin.properties", f"api=1\nid=pair\nclass=check.{entry}\n")
         for file in (folder / "check").glob("*.class"):
             out.write(file, file.relative_to(folder))
@@ -111,6 +113,7 @@ def package_name(apk):
 
 def prepare_apps(destination, sources):
     pressure()
+    destination = destination.absolute()  # javac runs in the checkout
     if not 2 <= len(sources) <= 6:
         raise ValueError("choose 2 through 6 trusted APKs")
     if destination.exists() or destination.is_symlink():
@@ -140,6 +143,7 @@ def prepare_apps(destination, sources):
 def prepare(destination, compose, clock=None):
     """Publish a new folder only after every package check and compilation succeeds."""
     pressure()
+    destination = destination.absolute()
     if destination.exists():
         raise ValueError(f"choose a new directory: {destination}")
     aapt, _ = android_sdk()
