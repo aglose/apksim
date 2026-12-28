@@ -308,7 +308,7 @@ final class GuestFiles {
       String path = entry.getKey();
       Node n = entry.getValue();
       if (!writable(path) || n.fixed) continue;
-      if (n.host != null && vm.processes != null) vm.framework.database.flush(n.host, vm.processes != null);
+      if (n.host != null) Database.recoverForSave(n.host);
       long length = n.folder() ? -1 : n.host == null ? n.size : n.spill.size();
       if (length > LIMIT || (total += Math.max(0, length)) > LIMIT) throw new IOException("ART data slot exceeds guest quota");
       out.writeUTF(path);

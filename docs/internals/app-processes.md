@@ -138,7 +138,8 @@ dump and listening ports for both cases.
 - **Files.** The default process keeps the guest file tree. Other processes use `ProcessFiles` to open handles there.
   Writes are visible immediately and open files survive deletion. The default process closes the handles when their
   process exits, including a process that died before publishing its providers. SQLite opens the host file in each JVM.
-  Its WAL is written back before the slot is saved.
+  Before saving a slot, SQLite recovers hot rollback journals and completes WAL checkpoints, including databases
+  opened only by a killed child. A recovery or checkpoint failure leaves the previous slot image intact.
 - **Components.** The same process rules as above apply to services, providers, broadcasts, jobs, notifications,
   permissions and Keystore keys. Provider clients keep the authority with the remote binder for `call` and `applyBatch`.
   Service callbacks use a fresh registration number on the process binder after each bind. Unbind and death remove

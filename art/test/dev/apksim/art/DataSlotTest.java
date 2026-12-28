@@ -84,6 +84,83 @@ public final class DataSlotTest {
     }
   }
 
+  /** Only this child opens the database. Exit without letting SQLite clean up the transaction. */
+  private static void spill(Path host, String mode) throws IOException {
+    Vm vm = guest();
+    var db = vm.framework.database.new Db(vm, "data.db", host, 0, null);
+    db.use(false, c -> {
+      expect(c.one("PRAGMA journal_mode=" + mode, new Object[0], true), mode);
+      c.execute("PRAGMA wal_autocheckpoint=0");
+      c.execute("PRAGMA cache_size=8");
+      c.execute("PRAGMA cache_spill=8");
+      c.execute("CREATE TABLE sample(value INTEGER, padding BLOB)");
+      c.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<512) "
+          + "INSERT INTO sample SELECT 23, zeroblob(3000) FROM n");
+      return null;
+    });
+    // A large journal alone does not mean SQLite evicted any dirty pages.
+    Path changed = mode.equals("wal") ? Path.of(host + "-wal") : host;
+    byte[] committed = Files.readAllBytes(changed);
+    db.use(false, c -> {
+      c.execute("BEGIN IMMEDIATE");
+      c.execute("UPDATE sample SET value=99");
+      return null;
+    });
+    if (java.util.Arrays.equals(committed, Files.readAllBytes(changed)))
+      throw new AssertionError("no dirty pages spilled in " + mode);
+    Runtime.getRuntime().halt(0);
+  }
+
+  private static void killedWriter(String mode) throws Exception {
+    Vm vm = guest();
+    try (var db = vm.framework.database; var slot = DataSlot.open(vm, mode, false); var threads = vm.threads) {
+      vm.processes = ArtProcesses.createHub(vm, Path.of("unused"), List.of());
+      vm.storage.directory(ROOT + "databases");
+      Path host = vm.storage.database(ROOT + "databases/data.db", true);
+      Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+          "@art/jvm.options", "-Djava.awt.headless=true", "-cp", System.getProperty("java.class.path"),
+          DataSlotTest.class.getName(), host.toString(), mode).inheritIO().start();
+      try {
+        expect(child.waitFor(30, java.util.concurrent.TimeUnit.SECONDS), true);
+        expect(child.exitValue(), 0);
+      } finally { child.destroyForcibly(); }
+      expect(Files.size(Path.of(host + (mode.equals("wal") ? "-wal" : "-journal"))) > 1 << 20, true);
+    }
+    Vm next = guest();
+    try (var db = next.framework.database; var slot = DataSlot.open(next, mode, false); var threads = next.threads) {
+      Object statement = next.call(database(next), "compileStatement", "(Ljava/lang/String;)Landroid/database/sqlite/SQLiteStatement;",
+          "SELECT count(*) FROM sample WHERE value=23");
+      expect(next.call(statement, "simpleQueryForLong", "()J"), 512L);
+      next.call(statement, "close", "()V");
+    }
+  }
+
+  /** An independent writer blocks recovery in DELETE mode and the checkpoint in WAL mode. */
+  private static void blockedSave(Path folder, String mode) throws Exception {
+    Path image = folder.resolve(mode + "-0.bin");
+    byte[] previous = Files.readAllBytes(image);
+    Vm vm = guest(), writer = guest();
+    try (var db = vm.framework.database; var other = writer.framework.database;
+         var slot = DataSlot.open(vm, mode, false)) {
+      vm.processes = ArtProcesses.createHub(vm, Path.of("unused"), List.of());
+      DataSlot.seed(vm, List.of("files/change=text:must not persist"), List.of());
+      Path host = vm.storage.database(ROOT + "databases/data.db", false);
+      other.new Db(writer, "data.db", host, 0, null).use(false, c -> {
+        c.execute("PRAGMA journal_mode=" + mode);
+        c.execute("BEGIN EXCLUSIVE");
+        c.execute("UPDATE sample SET value=99");
+        return null;
+      });
+      try {
+        slot.close();
+        throw new AssertionError("saved with a blocked " + mode + " database");
+      } catch (IOException e) {
+        if (!e.getMessage().contains(mode.equals("wal") ? "checkpoint" : "recover")) throw e;
+      }
+    }
+    expect(Files.readAllBytes(image), previous);
+  }
+
   private static void reject(Vm vm, String slots) throws IOException {
     try (var slot = DataSlot.open(vm, slots, false)) { throw new AssertionError("accepted " + slots); }
     catch (IOException | IllegalArgumentException expected) {}
@@ -146,12 +223,18 @@ public final class DataSlotTest {
   }
 
   public static void main(String[] args) throws Exception {
+    if (args.length == 2) { spill(Path.of(args[0]), args[1]); return; }
     Path tmp = Files.createTempDirectory("art-slot-test");
     String old = System.setProperty("apksim.state", tmp.toString());
     try {
       boolean sql = DataSlotTest.class.getResource("Sqlite.class") != null;
       write(sql);
       read(sql);
+      Path folder = tmp.resolve("cache/art-data/pkg-check.client");
+      if (sql) for (String mode : List.of("delete", "wal")) {
+        killedWriter(mode);
+        blockedSave(folder, mode);
+      }
       shutdown(false);
       shutdown(true);
       Vm vm = guest();
@@ -162,7 +245,6 @@ public final class DataSlotTest {
       }
       reject(guest(), "instance");
       reject(guest(), "../bad");
-      Path folder = tmp.resolve("cache/art-data/pkg-check.client");
       Files.write(folder.resolve("test-0.bin"), new byte[]{1, 2});
       reject(guest(), "test");
       if (!System.getProperty("os.name").startsWith("Windows")) {
