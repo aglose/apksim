@@ -99,6 +99,7 @@ final class Tones {
   static int argb(Obj color) { return ((Value) color.data).argb(); }
   static int argb(long color) { return (color & 63) == 0 ? (int) (color >>> 32) : value(color).argb(); }
 
+  static float luminance(int argb) { return luminance(value(argb)); }
   private static float luminance(Value v) {
     float[] c = srgb(v.c, v.space);
     return (float) Math.min(1, Math.max(0, .2126 * decode(c[0]) + .7152 * decode(c[1]) + .0722 * decode(c[2])));

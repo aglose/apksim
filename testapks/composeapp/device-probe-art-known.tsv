@@ -57,16 +57,8 @@ obj.location.network.hasBearingSupport	app,activity	true	(b) provider properties
 obj.location.network.hasNetworkRequirement	app,activity	false	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
 obj.location.network.hasSpeedSupport	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
 obj.packageInstaller.getDeveloperVerificationServiceProvider	app,activity	null	(b) a device as it comes out of the box, with no such service set up
-obj.sensor.accelerometer.getId	app,activity	>0	(b) simulated sensors have distinct positive IDs
 obj.sensor.accelerometer.isAdditionalInfoSupported	app,activity	false	(b) the simulated sensors provide readings without additional information frames
-obj.sensor.gravity.getId	app,activity	>0	(b) simulated sensors have distinct positive IDs
-obj.sensor.gyroscope.getId	app,activity	>0	(b) simulated sensors have distinct positive IDs
 obj.sensor.gyroscope.isAdditionalInfoSupported	app,activity	false	(b) the simulated sensors provide readings without additional information frames
-obj.sensor.light.getId	app,activity	>0	(b) simulated sensors have distinct positive IDs
-obj.sensor.magneticField.getId	app,activity	>0	(b) simulated sensors have distinct positive IDs
-obj.sensor.pressure.getId	app,activity	>0	(b) simulated sensors have distinct positive IDs
-obj.sensor.proximity.getId	app,activity	>0	(b) simulated sensors have distinct positive IDs
-obj.sensor.rotationVector.getId	app,activity	>0	(b) simulated sensors have distinct positive IDs
 obj.sensor.stepCounter	app,activity	non-null	(b) the simulator includes a step counter
 obj.serviceState.getChannelNumber	app,activity	<0	(b) no SIM or serving cell on the simulated phone
 obj.serviceState.getOperatorAlphaLong	app,activity	null	(b) no SIM or serving cell on the simulated phone
@@ -127,7 +119,6 @@ svc.camera.getConcurrentCameraIds	app,activity	empty	(b) no camera
 svc.captioning.isCallCaptioningEnabled	app,activity	false	(b) a phone without this service, or with nothing installed for it
 svc.carrier_config.getConfig	app,activity	null	(b) no telephone
 svc.chooser	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.connectivity.getNetworkPreference	app,activity	>0	(b) deprecated: the engine names its only network
 svc.contact_keys	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.custom_audience_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.device_lock	app,activity	null	(b) a phone without this service, or with nothing installed for it
@@ -202,7 +193,6 @@ svc.ranging	app,activity	null	(b) a phone without this service, or with nothing 
 svc.sdk_sandbox	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.security_state.getGlobalSecurityState	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.sensor	app,activity	android.hardware.SensorManager	(b) the class's own name: the engine has no subclass behind the public type
-svc.sensor.getSensors	app,activity	0	(b) no legacy SensorListener bitmask
 svc.serial	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.shortcut.isRequestPinShortcutSupported	app,activity	false	(b) a device as it comes out of the box, with no such service set up
 svc.sms.getCarrierConfigValues	app,activity	null	(b) no telephone

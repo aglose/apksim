@@ -175,6 +175,7 @@ public final class SensorControlsTest {
       expect(null, sensor(vm, 8));
       vm.framework.device("tv");
       SensorControls.deviceChanged(vm);
+      expect(0, vm.call(manager, "getSensors", "()I"));
       expect(0, feature(vm, "heartrate"));
       expect(0, feature(vm, "accelerometer"));
       expect("sensors: 0, listeners: 0, events: 11", SensorControls.command(vm, ""));

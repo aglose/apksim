@@ -177,7 +177,8 @@ final class PhoneWindow implements Hosts.Attached {
     if (a.b(A.windowTranslucentNavigation, false)) params.flags |= 0x08000000;
     if (params.softInputMode == 0) params.softInputMode = a.i(A.windowSoftInputMode, 0);
     if (a.b(A.windowEnableSplitTouch, true)) params.flags |= 0x00800000;
-    if (floating) params.flags &= ~0x10100; else params.privateFlags |= 0x40; // PRIVATE_FLAG_NO_MOVE_ANIMATION
+    if (floating) params.flags &= ~0x10100;
+    else params.setCanPlayMoveAnimation(false);
     if (!floating && a.b(A.windowDrawsSystemBarBackgrounds, false)) params.flags |= 0x80000000;
     if (floating) {
       if (!sized) { params.width = params.height = Lp.WRAP; }
@@ -280,17 +281,12 @@ final class PhoneWindow implements Hosts.Attached {
   /** Behind see-through bars, a light background asks for dark buttons, unless the app chose a color for the bar. */
   private void barsOver(Obj background) {
     if (enforced() && !navigationSet && theme().color(A.navigationBarColor, 0x00808080) == 0x00808080 && background.data instanceof ImageDrawables.Plain plain)
-      forceLight(luminance(plain.color()) > 0.5f);
+      forceLight(Tones.luminance(plain.color()) > 0.5f);
   }
   private void forceLight(boolean on) { // APPEARANCE_FORCE_LIGHT_NAVIGATION_BARS
     if (win != null) win.appearance = win.appearance & ~512 | (on ? 512 : 0);
     else pendingAppearance = pendingAppearance & ~512 | (on ? 512 : 0);
   }
-  private static float luminance(int argb) {
-    return (float) (0.2126 * linear((argb >> 16 & 0xff) / 255.0) + 0.7152 * linear((argb >> 8 & 0xff) / 255.0)
-        + 0.0722 * linear((argb & 0xff) / 255.0));
-  }
-  private static double linear(double c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
 
   /** Show the decor on the screen. */
   void show() {
@@ -317,7 +313,7 @@ final class PhoneWindow implements Hosts.Attached {
   }
   void focusChanged(boolean on) {
     if (callback != null) vm.call(callback, "onWindowFocusChanged", "(Z)V", on ? 1 : 0);
-    if (on && pendingKeyboard) { pendingKeyboard = false; fw.keyboard(true); }
+    if (on && pendingKeyboard && win != null && win.focused) { pendingKeyboard = false; fw.keyboard(true); }
   }
   void drawn() { if (bar != null) bar.firstMenu(); }
   Obj actionMode(Obj callback, int type) { return ActionModes.start(decor, callback, type); }

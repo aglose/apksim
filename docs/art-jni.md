@@ -69,6 +69,9 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
 - **Sockets** between threads of the app stay inside the VM, also with `--no-network`, and so does a Java `Socket` to a
   loopback port on which native code listens. Other connections need the network.
 - **libandroid**: loopers, assets, `ANativeWindow_lock` on surfaces, bitmaps, hardware buffers in memory, and the Choreographer.
+  Software producers can request fixed-size RGBA_8888 or RGBX_8888 buffers with
+  `ANativeWindow_setBuffersGeometry`. Posting scales the image to the surface. Setting both dimensions
+  to zero restores the surface size.
 
 The limit is 384 MiB of guest memory per VM.
 

@@ -17,6 +17,12 @@ instructions. A translated bundled SQLite driver executed opens, prepares and st
 These paths have no external networking or accelerated EGL display. Host JNI remains incompatible
 with `--no-network`. An explicit `--translate-arm64` prevents host fallback. Worker shutdown frees the thread's stack and TLS.
 
+`ArmWindow` keeps a native producer's requested buffer size separate from the consumer's. A zero pair
+restores the surface dimensions. The lock reports the chosen format and stride. On post, `GuestSurface`
+scales a fixed buffer to the current size and treats RGBX as opaque. A producer following the surface
+still loses a frame if it resized during drawing. `ArmLibcTest` checks sizes, format reset, pixels,
+invalid requests, lock exclusion and guest memory after release. Native EGL still has no display.
+
 During idle trim, `ArmMemory` releases full pages read from immutable files. Writable subpages keep
 the entire page resident, even after protection changes back to read-only. To let workers finish an
 in-flight read, the page table gets a new entry with the same backing and protection while existing

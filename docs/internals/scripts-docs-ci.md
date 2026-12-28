@@ -180,6 +180,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `scripts/art-processes-check.py [quick]` checks `--processes declared` on ART (app-processes.md); `art-check.py` runs it but on Windows.
   `art-check.py` also runs `testapks/manifest-fixture` and `result-fixture` against what a device logs.
   `cjk-signs-font.py` rebuilds ART's `NotoSansCJK-Signs.ttf` (card suits, sun, telephone and others that a phone takes from its Chinese font) with fontTools.
+  With the sample's ARM64 EGL fixture and SQLite, `art-check.py` also checks the four quadrants of
+  NativeSurfaceActivity's software TextureView. The separate native EGL producer still has no display.
   When the probe app is built (`./gradlew :probe:assembleDebug` in testapks/composeapp), `art-check.py` compares its answers with
   `device-probe-api37.tsv`, but for the lines of `device-probe-art-known.tsv`; without it the step says SKIPPED.
   The quick checks run both scripts. `--compare N` adds N pairs of alternating cold headless launches per APK,

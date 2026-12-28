@@ -47,14 +47,20 @@ final class Resources {
   private Table app() {
     if (app != null || apk == null || noTable) return app;
     try (ZipFile zip = new ZipFile(apk.toFile())) {
-      var entry = zip.getEntry("resources.arsc");
-      if (entry == null) { noTable = true; return null; }
-      if (entry.getSize() < 12 || entry.getSize() > 256L << 20) throw new IOException("invalid resources.arsc size");
-      try (var in = zip.getInputStream(entry)) {
-        return app = new Table(Apk.readEntry(in, (int) entry.getSize(), entry.getSize()).order(ByteOrder.LITTLE_ENDIAN), false, this::wanted);
-      }
+      app = readTable(zip, this::wanted);
+      noTable = app == null;
+      return app;
     } catch (IOException e) {
       throw new IllegalArgumentException(e.getMessage(), e);
+    }
+  }
+
+  static Table readTable(ZipFile zip, java.util.function.Supplier<ResConfig> wanted) throws IOException {
+    var entry = zip.getEntry("resources.arsc");
+    if (entry == null) return null;
+    if (entry.getSize() < 12 || entry.getSize() > 256L << 20) throw new IOException("invalid resources.arsc size");
+    try (var in = zip.getInputStream(entry)) {
+      return new Table(Apk.readEntry(in, (int) entry.getSize(), entry.getSize()).order(ByteOrder.LITTLE_ENDIAN), false, wanted);
     }
   }
 

@@ -12,7 +12,10 @@ final class ArmWindow {
   private static final class Window {
     final GuestSurface surface;
     int references = 1;
-    int width, height;
+    int requestedWidth, requestedHeight, format = 1;
+    int width, height; // dimensions of the allocated buffer
+    int width() { return requestedWidth == 0 ? surface.width() : requestedWidth; }
+    int height() { return requestedHeight == 0 ? surface.height() : requestedHeight; }
     long bits;
     byte[] pixels;
     boolean locked;
@@ -25,7 +28,7 @@ final class ArmWindow {
     if (window.locked) return -16;
     GuestSurface surface = window.surface;
     if (!surface.valid()) return -19;
-    int width = surface.width(), height = surface.height();
+    int width = window.width(), height = window.height();
     if (width <= 0 || height <= 0) return -12;
     if (window.pixels == null || window.width != width || window.height != height) {
       release(window);
@@ -39,7 +42,7 @@ final class ArmWindow {
     mem.write(buffer, 4, width);
     mem.write(buffer + 4, 4, height);
     mem.write(buffer + 8, 4, width);
-    mem.write(buffer + 12, 4, 1);
+    mem.write(buffer + 12, 4, window.format);
     if (dirty != 0) {
       // The buffer keeps the last frame, but a producer that asks is told to repaint all of it.
       mem.write(dirty, 8, 0);
@@ -62,7 +65,7 @@ final class ArmWindow {
     window.locked = false;
     if (!window.surface.valid()) return -19;
     mem.get(window.bits, window.pixels, 0, window.pixels.length);
-    window.surface.post(window.pixels, window.width, window.height);
+    window.surface.post(window.pixels, window.width, window.height, window.requestedWidth != 0, window.format == 2);
     return 0;
   }
 
@@ -91,14 +94,18 @@ final class ArmWindow {
           mem.free(handle);
         }
         return 0;
-      case "ANativeWindow_getWidth": return window.surface.width();
-      case "ANativeWindow_getHeight": return window.surface.height();
-      case "ANativeWindow_getFormat": return 1;
+      case "ANativeWindow_getWidth": return window.width();
+      case "ANativeWindow_getHeight": return window.height();
+      case "ANativeWindow_getFormat": return window.format;
       case "ANativeWindow_setBuffersGeometry":
-        // The buffer follows the surface, and is RGBA_8888 whether or not the app looks at its alpha.
-        if ((int) x[1] < 0 || (int) x[2] < 0 || (int) x[3] > 2) return -22;
-        if ((int) x[1] != 0 && ((int) x[1] != window.surface.width() || (int) x[2] != window.surface.height()))
-          throw new UnsupportedOperationException("ARM64 window scaled from " + (int) x[1] + "x" + (int) x[2]);
+        // A producer can request a different resolution. Two zeroes mean follow the consumer again.
+        int w = (int) x[1], h = (int) x[2], format = (int) x[3];
+        if (w < 0 || h < 0 || (w == 0) != (h == 0) || format < 0 || format > 2) return -22;
+        if (window.locked) return -16;
+        if ((long) w * h > 16_777_216) return -12; // the same bound as GuestSurface.size
+        window.requestedWidth = w;
+        window.requestedHeight = h;
+        window.format = format == 0 ? 1 : format; // default RGBA_8888, or RGBX_8888
         return 0;
       case "ANativeWindow_lock": return lock(window, x[1], x[2]);
       case "ANativeWindow_unlockAndPost": return post(window);

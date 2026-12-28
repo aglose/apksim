@@ -23,13 +23,17 @@ public final class DeviceStateTest {
     Object mine = token(window), decor = vm.call(window, "getDecorView", "()" + VIEW);
     if (mine == null) throw new AssertionError("a shown window has no token");
     // The activity's token is not that of its window.
-    if (mine == vm.call(decor, "getWindowToken", "()Landroid/os/IBinder;")) throw new AssertionError("the activity shares the token of its window");
+    Object viewToken = vm.call(decor, "getWindowToken", "()Landroid/os/IBinder;");
+    if (viewToken == null || mine == viewToken) throw new AssertionError("missing or shared window token");
 
     // Only the system moves a window that is not floating, unless its app asks.
     Obj attributes = attributes(window);
     expect(0, vm.call(attributes, "canPlayMoveAnimation", "()Z"));
     vm.call(attributes, "setCanPlayMoveAnimation", "(Z)V", 1);
     expect(1, vm.call(attributes, "canPlayMoveAnimation", "()Z"));
+    expect(0, ((Lp.Window) attributes.data).privateFlags & 0x40);
+    vm.call(attributes, "setCanPlayMoveAnimation", "(Z)V", 0);
+    expect(0x40, ((Lp.Window) attributes.data).privateFlags & 0x40);
 
     // New attributes do not take a window from its activity.
     vm.call(window, "setAttributes", "(" + LAYOUT + ")V", vm.construct(LAYOUT));
@@ -82,6 +86,9 @@ public final class DeviceStateTest {
     expect("en-US", vm.call(layout, "getLanguageTag", "()" + TEXT));
     expect("keyboard", vm.call(layout, "getMode", "()" + TEXT));
     expect(1, vm.call(keyboard, "getSubtypeCount", "()I"));
+    expect(1, vm.call(layout, "isAsciiCapable", "()Z"));
+    expect(null, vm.call(imm, "getLastInputMethodSubtype", "()" + SUBTYPE));
+    expect(0, ((List<?>) vm.call(imm, "getEnabledInputMethodSubtypeList", "(" + INFO + "Z)Ljava/util/List;", keyboard, 0)).size());
     expect(1, vm.call(layout, "equals", "(Ljava/lang/Object;)Z", vm.call(keyboard, "getSubtypeAt", "(I)" + SUBTYPE, 0)));
     expect(1, ((List<?>) vm.call(imm, "getEnabledInputMethodSubtypeList", "(" + INFO + "Z)Ljava/util/List;", null, 1)).size());
   }
@@ -133,6 +140,10 @@ public final class DeviceStateTest {
       vm.call(animator, "start", "()V");
       vm.call(animator, "end", "()V");
       expect(0, vm.call(animator, "isRunning", "()Z"));
+      vm.call(animator, "setPropertyName", "(" + TEXT + ")V", "translationX");
+      vm.call(animator, "start", "()V");
+      vm.call(animator, "end", "()V");
+      expect(1f, Float.intBitsToFloat((int) vm.call(view, "getTranslationX", "()F")));
     }
     Object known = vm.callStatic("Landroid/animation/ObjectAnimator;", "ofFloat", "(Ljava/lang/Object;" + TEXT + "[F)Landroid/animation/ObjectAnimator;", view, "alpha", new float[] {0, .5f});
     vm.call(known, "start", "()V");
@@ -151,18 +162,26 @@ public final class DeviceStateTest {
   }
 
   private static void network() {
-    Object wifi = vm.call(service("connectivity"), "getNetworkInfo", "(I)Landroid/net/NetworkInfo;", 1);
+    Object manager = service("connectivity");
+    vm.call(manager, "setNetworkPreference", "(I)V", 1);
+    expect(-1, vm.call(manager, "getNetworkPreference", "()I"));
+    Object mobile = vm.call(manager, "getNetworkInfo", "(I)Landroid/net/NetworkInfo;", 0);
+    expect(13, vm.call(mobile, "getSubtype", "()I"));
+    Object wifi = vm.call(manager, "getNetworkInfo", "(I)Landroid/net/NetworkInfo;", 1);
     expect(1, vm.call(wifi, "getType", "()I"));
     expect(-1, vm.call(wifi, "getSubtype", "()I")); // TYPE_NONE, as NetworkAgentConfig has it for all but cellular networks
     Object overlay = vm.call(vm.call(activity, "getDisplay", "()Landroid/view/Display;"), "getOverlaySupport", "()Landroid/hardware/OverlayProperties;");
     expect(0, vm.call(overlay, "isMixedColorSpacesSupported", "()Z"));
+    expect(0, vm.call(overlay, "isCombinationSupported", "(II)Z", 1, 0));
+    expect(0, ((Object[]) vm.call(overlay, "getLutProperties", "()[Landroid/hardware/LutProperties;")).length);
   }
 
-  /** Without it an app's own Bouncy Castle tests every RSA key of the trust store for being prime. */
-  private static void bouncyCastle() {
-    String get = "(" + TEXT + ")" + TEXT, name = "org.bouncycastle.rsa.max_mr_tests", hosts = System.getProperty(name);
-    expect("0", vm.callStatic("Ljava/lang/System;", "getProperty", get, name));
-    expect(hosts, System.getProperty(name));
+  /** A guest's system properties do not change those of the host. */
+  private static void properties() {
+    String name = "test.guest.property", host = System.getProperty(name);
+    expect(null, vm.callStatic("Ljava/lang/System;", "setProperty", "(" + TEXT + TEXT + ")" + TEXT, name, "guest"));
+    expect("guest", vm.callStatic("Ljava/lang/System;", "getProperty", "(" + TEXT + ")" + TEXT, name));
+    expect(host, System.getProperty(name));
   }
 
   public static void main(String[] args) {
@@ -175,7 +194,7 @@ public final class DeviceStateTest {
     activity = vm.framework.stack.element().activity;
     Object window = vm.call(activity, "getWindow", "()Landroid/view/Window;");
     for (Runnable part : new Runnable[] {() -> windows(window), () -> bars(window), DeviceStateTest::keyboard, DeviceStateTest::dialogKeyboard, DeviceStateTest::overlay, DeviceStateTest::missingProperty,
-        DeviceStateTest::battery, DeviceStateTest::network, DeviceStateTest::bouncyCastle}) {
+        DeviceStateTest::battery, DeviceStateTest::network, DeviceStateTest::properties}) {
       try { part.run(); }
       catch (Throwable e) { failed++; e.printStackTrace(); }
     }

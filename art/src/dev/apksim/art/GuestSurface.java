@@ -70,15 +70,23 @@ final class GuestSurface {
     posted();
   }
 
-  /** A frame of premultiplied RGBA bytes. The caller keeps the array. */
-  synchronized void post(byte[] rgba, int w, int h) {
-    if (!valid || width != w || height != h) return;
-    if (image == null) image = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
-    int[] out = ((java.awt.image.DataBufferInt) image.getRaster().getDataBuffer()).getData();
+  void post(byte[] rgba, int w, int h) { post(rgba, w, h, false, false); }
+
+  /** A native producer may choose its own buffer size. Keep the surface at the consumer's resolution
+   * so the next canvas can pick up these pixels. Drop a stale frame from a producer following a resize. */
+  synchronized void post(byte[] rgba, int w, int h, boolean fixed, boolean rgbx) {
+    boolean scale = width != w || height != h;
+    if (!valid || scale && !fixed) return;
+    if (image == null) image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB_PRE);
+    int[] out = pixels(image);
     var from = java.nio.ByteBuffer.wrap(rgba).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer();
-    for (int i = 0; i < out.length; i++) {
-      int p = from.get(i); // ABGR to ARGB
-      out[i] = p & 0xff00ff00 | (p & 255) << 16 | p >>> 16 & 255;
+    int opaque = rgbx ? 0xff000000 : 0;
+    for (int y = 0, i = 0; y < height; y++) {
+      int row = scale ? (int) ((long) y * h / height) * w : i;
+      for (int x = 0; x < width; x++) {
+        int p = from.get(scale ? row + (int) ((long) x * w / width) : i); // ABGR to ARGB
+        out[i++] = opaque | p & 0xff00ff00 | (p & 255) << 16 | p >>> 16 & 255;
+      }
     }
     posted();
   }

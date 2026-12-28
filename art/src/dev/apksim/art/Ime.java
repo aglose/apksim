@@ -99,7 +99,10 @@ final class Ime {
 
   Object call(String method, Object[] a) {
     switch (method) {
-      case "isActive(" + VIEW + ")Z" -> { return a[0] != null && a[0] == focused() ? 1 : 0; }
+      case "isActive(" + VIEW + ")Z" -> {
+        Win w = fw.windows.active;
+        return w != null && a[0] == (w.focus == null ? w.root : w.focus).peer ? 1 : 0;
+      }
       case "isActive()Z" -> { return fw.windows.active != null ? 1 : 0; } // the window itself is served while no field has the focus
       case "isAcceptingText()Z" -> { return connection != null || wanted() ? 1 : 0; }
       case "restartInput(" + VIEW + ")V", "invalidateInput(" + VIEW + ")V" -> {
@@ -129,7 +132,7 @@ final class Ime {
       case "getCurrentInputMethodInfo()" + Keyboards.INFO -> { return Keyboards.current(vm); }
       case "getEnabledInputMethodSubtypeList(" + Keyboards.INFO + "Z)Ljava/util/List;" -> {
         var list = new java.util.ArrayList<Object>();
-        if (a[0] == null || Keyboards.isBuiltIn(a[0])) list.add(Keyboards.defaultSubtype(vm));
+        if ((int) a[1] != 0 && (a[0] == null || Keyboards.isBuiltIn(a[0]))) list.add(Keyboards.defaultSubtype(vm)); // implicit from the locale
         return list;
       }
       case "getShortcutInputMethodsAndSubtypes()Ljava/util/Map;" -> { return new java.util.HashMap<>(); } // no voice keyboard

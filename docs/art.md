@@ -88,7 +88,8 @@ GPX files, Play services and pending-intent subscriptions are outside this imple
 Run `sensor list` to see the simulated hardware and current values. Try `sensor tilt -45 0`,
 `sensor light 300`, `sensor proximity near` or `sensor reset`. Set initial values with
 `--sensor light=300 --sensor tilt=-45:0`. The guest sees sensors for its device profile and
-permissions. SensorEventListener callbacks run on their handler. There is no direct channel,
+permissions. The legacy `getSensors()` mask follows the active catalog. The simulated sensors have
+no persistent per-app ID. SensorEventListener callbacks run on their handler. There is no direct channel,
 dynamic sensor or legacy SensorListener support. A hinge sensor reports a flat display.
 
 The simulated phone has no SIM. With phone state permission the app sees an out-of-service
@@ -172,7 +173,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   use the same scroll position as the text. Icons tinted from a color selector use its themed default color
   when the app requests a single color.
 - The [device probe](conformance.md) checks 4,105 answers from the app and activity against
-  an API 37 emulator. In the Mac run, 3,557 matched and 548 differed. The reasons are in
+  an API 37 emulator. On the Mac, 3,542 matched exactly, up from 3,505. Differences fell from
+  548 to 511. Both runs also had 52 missing and 36 extra child getters because the parent object
+  was unavailable on one side. These count toward neither matches nor differences. The reasons are in
   `testapks/composeapp/device-probe-art-known.tsv`. This is a separate comparison from
   `scripts/art-parity.py`, which compares ART directly with the default engine. Run the comparison
   again with `--network-profile offline` to see which differences depend on the reported network.
@@ -192,7 +195,11 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Menus, dialogs, bottom sheets, date pickers and `AndroidView` work in the apps tried. Taps, flings and animations take real
   time, so wait for a change before checking for it. Compose costs time and memory here: see [Measuring it](#measuring-it).
 - `android.os.FileObserver` reports changes the app makes to its own files. Windows added through `WindowManager` must belong
-  to an activity. Overlays above other apps are refused, as without the permission on a phone.
+  to an activity. Its dialogs share its activity token. A panel needs a parent window token.
+  Overlays above other apps are refused, as without the permission on a phone.
+- The built-in keyboard offers one layout for the device locale. A focused window can have an active
+  input method without a text editor. Dialogs can request the soft keyboard before they open.
+  The battery broadcast and BatteryManager report a full battery on mains power.
 - Like the default engine, ART treats a requested permission from another app as granted at install time
   when its protection level is unknown. The other app and its data remain unavailable. Unknown Android
   permissions stay denied.
@@ -554,9 +561,10 @@ The early finishes are the Kotlin reflection and locale fixtures and an activity
 The launch-priority fixture contains a manifest and resources without executable code.
 Three exceptions come from native libraries disabled in this check, one from an activity
 that needs extras from its caller, and one from a library fixture that checks a setting
-supplied only by the default runtime. NativeActivityTest exercises the native-only fixture
-separately with ARM64 interpretation enabled. See the JSON report for the first
-failure of each target.
+supplied only by the default runtime. The resource-only fixture now selects `.High` in the manifest check.
+In a separate offline run with `--allow-native --translate-arm64`, all three native targets drew a first
+frame. NativeSurfaceActivity's 32×24 software buffer filled the TextureView with the expected red and green
+quadrants. The native EGL half still has no display.
 
 ## Recent issue reproductions
 

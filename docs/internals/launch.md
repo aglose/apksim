@@ -123,8 +123,11 @@ own ("The ART sandbox" below). PowerShell dispatches before Docker.
 The JAR is built separately with the existing binary manifest reader and DEX reader. No interpreter classes
 are on the default engine's path. Rebuild with `scripts/build-art.sh` or `scripts/build-art.ps1` after edits.
 
-- `ArtManifest` selects an enabled activity or alias by name or MAIN/LAUNCHER filter, using literal priorities.
-  Resource-valued priorities have no resolver yet. `Apk` reads small DEX entries directly and streams larger
+- `ArtManifest` selects an enabled activity or alias by name or MAIN/LAUNCHER filter. Within the APK it ranks
+  declared priorities, then CATEGORY_DEFAULT, then manifest order, as `AppInfo` does. The filter exposed to other
+  apps still caps positive priorities at zero. `Apk.manifest` opens the resource table only for a referenced
+  integer or boolean. `ResourcesTest` reads the launch-priority manifest without launching the code-free APK.
+  `Apk` reads small DEX entries directly and streams larger
   ones to temporary delete-on-close mappings. `Vm` resolves guest classes on demand, owns static initialization
   state and dispatches methods across DEX files. `Interpreter` executes code units in register frames with
   reference slots and raw numeric bits. `Arithmetic` and `Dynamic` implement arithmetic and a subset of method

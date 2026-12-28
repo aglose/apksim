@@ -381,7 +381,10 @@ def device_probe(cmd):
     stale = [key for key in known if key not in differs and not probe["follows"](got, *key)]
     check(not new, ("device-probe differs from the device", new))
     check(not stale, ("device-probe-art-known.tsv lists what no longer differs", stale))
-    print("device-probe", len(want) - len(differs), "of", len(want), "answers as the device's,", len(differs), "known differences")
+    # A missing parent suppresses comparisons of its children. They are not matches either.
+    matches = sum(got.get(key) == value for key, value in want.items())
+    print("device-probe", matches, "of", len(want), "exact matches,", len(differs), "known differences,",
+          len(want.keys() - got.keys()), "missing,", len(got.keys() - want.keys()), "extra")
 
 
 def platform_http(cmd, apk):
@@ -619,6 +622,20 @@ def main():
                                  "--exit-after-first-frame", arm], capture_output=True, timeout=60)
         check(result.returncode == 0 and b"interpreting ARM64" in result.stderr and b"first-frame" in result.stderr,
               result.stderr)
+        if sqlite and COMPOSE.exists():
+            with zipfile.ZipFile(COMPOSE) as apk:
+                if "lib/arm64-v8a/libeglfixture.so" in apk.namelist():
+                    from png_pixels import read_png
+                    # Native EGL has no display. The independent software producer draws a 32x24
+                    # buffer into the TextureView in the lower half of the screen.
+                    shot = tmp / "native surface.png"
+                    result = subprocess.run([*cmd, "--headless", "--allow-native", "--translate-arm64", "--no-network",
+                                             "--activity", ".NativeSurfaceActivity", "--exit-after-first-frame", "--shot", shot, COMPOSE],
+                                            capture_output=True, timeout=90)
+                    check(result.returncode == 0 and b"first-frame" in result.stderr, result.stderr[-1500:])
+                    w, h, pixel = read_png(shot)
+                    colors = [pixel(x * w // 4, y * h // 8) for y in (5, 7) for x in (1, 3)]
+                    check(colors == [(255, 0, 0, 255)] + [(0, 255, 0, 255)] * 3, ("native TextureView", colors))
         shot = tmp / "focus screen.png"
         subprocess.run([*cmd, "--headless", "--network-profile", "offline", "--ez", "one", "TRUE", "--ez", "two", "fAlSe",
                         "--exit-after-first-frame", "--shot", shot, FOCUS], check=True, timeout=60)

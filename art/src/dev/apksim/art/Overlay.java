@@ -28,6 +28,7 @@ final class Overlay implements Hosts.Peer {
   @Hosts.Sig("(Landroid/graphics/drawable/Drawable;)") void remove(Obj d) { if (drawables.remove(d)) host.invalidate(); }
   @Hosts.Sig("(Landroid/view/View;)") void add(View v) {
     Widget w = (Widget) v;
+    if (views != null && w.parent == views) return;
     if (w.parent instanceof Group old) {
       int[] here = new int[2], there = new int[2];
       host.getLocationInWindow(here);

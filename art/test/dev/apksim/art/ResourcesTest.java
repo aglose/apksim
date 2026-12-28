@@ -7,6 +7,11 @@ import java.util.zip.*;
 
 public final class ResourcesTest {
   public static void main(String[] args) throws IOException {
+    // The manifest-only fixture has no DEX to launch. Its higher sw600dp priority and disabled activity must lose.
+    try (var zip = new ZipFile("testapks/launch-priority/launch-priority.apk")) {
+      String launcher = Apk.manifest(zip).activityName(null);
+      if (!"dev.apksim.launchpriority.High".equals(launcher)) throw new AssertionError("launcher " + launcher);
+    }
     Path apk = Files.createTempFile("art-assets-", ".apk");
     try {
       try (var z = new ZipOutputStream(Files.newOutputStream(apk))) {

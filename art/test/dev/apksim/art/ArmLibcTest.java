@@ -84,6 +84,31 @@ final class ArmLibcTest {
     finally { g.dispose(); }
     check(0xffff0000, image.getRGB(0, 0));
     check(0xff0000ff, image.getRGB(1, 0));
+    // A producer with fixed geometry fills the view. RGBX ignores the otherwise transparent high byte.
+    String geometry = "ANativeWindow_setBuffersGeometry";
+    check(0, call(geometry, window, 1, 1, 2));
+    check(-22, call(geometry, window, 0, 1, 1));
+    check(-22, call(geometry, window, 1, 0, 1));
+    check(-12, call(geometry, window, Integer.MAX_VALUE, Integer.MAX_VALUE, 1));
+    check(1, call("ANativeWindow_getWidth", window));
+    check(1, call("ANativeWindow_getHeight", window));
+    check(2, call("ANativeWindow_getFormat", window));
+    check(0, call("ANativeWindow_lock", window, out, 0));
+    check(-16, call(geometry, window, 0, 0, 0));
+    check(1, mem.read(out, 4));
+    check(1, mem.read(out + 4, 4));
+    check(1, mem.read(out + 8, 4));
+    check(2, mem.read(out + 12, 4));
+    mem.write(mem.read(out + 16, 8), 4, 0x0000ff00);
+    check(0, call("ANativeWindow_unlockAndPost", window));
+    g = image.createGraphics();
+    try { surface.draw(g, v.width, v.height); }
+    finally { g.dispose(); }
+    check(0xff00ff00, image.getRGB(0, 0));
+    check(0xff00ff00, image.getRGB(1, 0));
+    check(0, call(geometry, window, 0, 0, 0));
+    check(2, call("ANativeWindow_getWidth", window));
+    check(1, call("ANativeWindow_getFormat", window));
     call("ANativeWindow_release", window);
     check(before, mem.used());
   }
