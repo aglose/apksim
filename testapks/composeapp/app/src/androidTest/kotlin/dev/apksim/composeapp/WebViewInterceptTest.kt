@@ -191,6 +191,45 @@ class WebViewInterceptTest {
     assertEquals("no site", emptyList<String>(), requests.map { it.url.path }.filter { it != null && it.contains("icon") })
   }
 
+  @Test fun aPublicIconLastsOnlyInItsViewAndWhileFresh() {
+    assumeTrue(runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader) }.isSuccess)
+    val png = ByteArrayOutputStream().also { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    val policy = AtomicReference(mapOf("Cache-Control" to "public, max-age=60"))
+    fun site() = web { r ->
+      if (r.url.path == "/picture.png") WebResourceResponse("image/png", null, 200, "OK", policy.get(), ByteArrayInputStream(png))
+      else text("<title>site</title><link rel=icon href=/picture.png><p>page")
+    }.also { w ->
+      onMain { w.webChromeClient = object : WebChromeClient() {
+        override fun onReceivedIcon(view: WebView, icon: Bitmap) { heard += "icon " + icon.width }
+      } }
+    }
+    var page = 0
+    fun visit(w: WebView, fetched: Boolean) {
+      loads(w, "$HOST/page${++page}")
+      waitFor("icon on page $page") { heard.contains("icon 16") }
+      assertEquals("page $page", if (fetched) 1 else 0, of("/picture.png").size)
+    }
+    val first = site()
+    visit(first, true)
+    visit(first, false)
+    visit(site(), true)
+    onMain { first.clearCache(false) }
+    visit(first, true)
+    onMain { first.clearCache(true) }
+    for (rule in listOf("public, max-age=60, no-store", "private, max-age=60", "public, no-cache, max-age=60", "public", "public, max-age=0")) {
+      policy.set(mapOf("Cache-Control" to rule))
+      visit(first, true)
+    }
+    for (header in listOf("Age" to "60", "Vary" to "Cookie", "Set-Cookie" to "test=1")) {
+      policy.set(mapOf("cache-control" to "public, max-age=60", header))
+      visit(first, true)
+    }
+    policy.set(mapOf("Cache-Control" to "public, max-age=1"))
+    visit(first, true)
+    Thread.sleep(1100)
+    visit(first, true)
+  }
+
   @Test fun aPageAndItsPartsAreTheApps() {
     val web = web { request ->
       when (request.url.path) {

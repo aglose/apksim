@@ -468,6 +468,10 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - A text whose base is a `javascript:` address is a page as any other. WebKit drops such a load, so it gets `about:blank` for a base, and the app hears the one it gave (`instead`). To the page `location.href` is `about:blank`, on a phone the base.
 - After `onPageFinished` a site is asked for the page's icon (`PageIcons`), as Chromium does: each `<link rel=icon>` that is a child of the head, the last first, or else `/favicon.ico`. The app hears of it as of any part: `shouldInterceptRequest`,
   `onLoadResource`, an error; and `onReceivedIcon` with the picture, which `getFavicon()` and the next `onPageStarted` have until another comes. One that is a 404 is not asked for again by that view, after a reload neither. A `data:` address is the picture itself, and an `http:` one of an `https:` page is left out as `setMixedContentMode` says. What a server has not answered yet ends with the page (`left`). WebKit has none for a WKWebView, so it is fetched in Java (`net/PageFetch`).
+  A view remembers up to 16 decoded icons of at most 256 KiB each, by address and user agent. Only a direct 200 with
+  explicit `public, max-age=...` is reused, for at most five minutes, accounting for Date and Age. Vary, Set-Cookie,
+  Pragma or extra cache directives rule it out. A hit delivers the icon again without another request to the app or site.
+  Changing the client, clearing the cache or destroying the view drops these entries. Checked in WebViewInterceptTest.
   At most 16 distinct addresses per page, last first. Read at most 4 MiB plus one byte to detect overflow and check the dimensions
   before decoding (at most 1,048,576 pixels). A test starts with the web closed even when the previous test started the proxy.
   Only where the pages' web is open already: an app that shows its own texts is not made to open it, so such a text's site is not asked, as a device does. Nothing is asked of a replayed recording that lacks it, as that would fail the run, but with `--network-unmatched fetch:FILE`, which fetches it into FILE.

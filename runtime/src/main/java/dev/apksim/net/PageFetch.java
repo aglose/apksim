@@ -34,6 +34,13 @@ public final class PageFetch implements AutoCloseable {
   private final PageProxy.Conn c = new PageProxy.Conn(null);
   private volatile InputStream upstream;
 
+  private boolean setsCookie;
+
+  /** An icon must not be reused if the response set a cookie. The value stays out of the answer. */
+  public boolean setsCookie() {
+    return setsCookie;
+  }
+
   public PageFetch(PageProxy proxy) {
     this.proxy = proxy;
     c.here = true;
@@ -106,6 +113,7 @@ public final class PageFetch implements AutoCloseable {
       int colon = l.indexOf(':');
       if (colon <= 0) continue;
       String name = l.substring(0, colon).strip(), lower = name.toLowerCase(Locale.ROOT);
+      if (lower.equals("set-cookie")) setsCookie = true;
       if (NOT_THE_ANSWERS.contains(lower) || gzip && (lower.equals("content-encoding") || lower.equals("content-length"))) continue;
       headers.merge(name, l.substring(colon + 1).strip(), (one, other) -> lower.equals("content-length") ? one : one + ", " + other);
     }

@@ -400,6 +400,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   }
 
   public void destroy() {
+    icons.clear();
     end();
     destroyed = true;
     // Pixels are native memory, which the collector does not count.
@@ -1879,6 +1880,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   }
 
   public void setWebViewClient(WebViewClient client) {
+    if (this.client != client) icons.clear();
     this.client = client;
     if (page != null && asks()) openWeb();  // for the page there is, too
     // One set right after loadUrl is asked as well: nothing of that load has been said yet.
@@ -2048,6 +2050,10 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
       open(to.url);
     }
     next = null;
+  }
+
+  public void clearCache(boolean includeDiskFiles) {
+    icons.clear();
   }
 
   /** The current page alone stays, but while the app is on its way to another of the list. */

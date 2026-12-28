@@ -10,6 +10,9 @@ import dev.apksim.net.PageProxy;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -46,6 +49,62 @@ final class PageIcons {
   private final Set<PageFetch> open = ConcurrentHashMap.newKeySet();
   private volatile int page;
 
+  // Only on the main thread. A clear while a request is out also invalidates its right to fill the cache.
+  private record Key(String url, String agent, int generation) {}
+  private record Saved(Bitmap icon, long until) {}
+  private final LinkedHashMap<Key, Saved> saved = new LinkedHashMap<>(16, .75f, true);
+  private int generation;
+
+  void clear() {
+    generation++;
+    saved.clear();
+    missing.clear();
+  }
+
+  private boolean reuse(Key key) {
+    Saved hit = saved.get(key);
+    if (hit == null) return false;
+    if (System.nanoTime() - hit.until < 0 && !hit.icon.isRecycled()) {
+      view.icon(hit.icon);
+      return true;
+    }
+    saved.remove(key);
+    return false;
+  }
+
+  /** Only an explicit public lifetime on a direct 200. Decline directives we do not implement. */
+  private static long lifetime(Map<String, String> headers) {
+    if (headers == null) return 0;
+    Set<String> seen = new HashSet<>();
+    for (String name : headers.keySet()) {
+      if (name == null || headers.get(name) == null || !seen.add(name.toLowerCase(Locale.ROOT))) return 0;
+      if ("Vary".equalsIgnoreCase(name) || "Set-Cookie".equalsIgnoreCase(name) || "Pragma".equalsIgnoreCase(name)) return 0;
+    }
+    boolean shared = false;
+    long seconds = -1;
+    try {
+      for (String part : PageHandled.value(headers, "Cache-Control").split(",")) {
+        String rule = part.strip().toLowerCase(Locale.ROOT);
+        if (rule.equals("public")) shared = true;
+        else if (rule.startsWith("max-age=") && seconds == -1 && rule.substring(8).matches("[0-9]+")) seconds = Long.parseLong(rule.substring(8));
+        else return 0;
+      }
+      if (!shared || seconds <= 0) return 0;
+      String age = PageHandled.value(headers, "Age"), date = PageHandled.value(headers, "Date");
+      long used = age.isEmpty() ? 0 : Long.parseLong(age);
+      if (used < 0 || used >= seconds) return 0;
+      long left = Math.min(300, seconds - used) * 1000;
+      if (!date.isEmpty()) {
+        long sent = ZonedDateTime.parse(date, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli();
+        long elapsed = Math.max(0, System.currentTimeMillis() - sent);
+        left = Math.min(left, Math.multiplyExact(seconds, 1000) - elapsed);
+      }
+      return Math.max(0, left) * 1_000_000;
+    } catch (NumberFormatException | DateTimeParseException | ArithmeticException e) {
+      return 0;
+    }
+  }
+
   PageIcons(SimWebView view) {
     this.view = view;
   }
@@ -75,15 +134,23 @@ final class PageIcons {
         if (!url.matches("(?i)https?://.*") || missing.contains(url)) continue;
         boolean secure = all[0].equals("https:") && !mixed;
         if (secure && plain(url)) continue;
+        Key key = new Key(url, userAgent, generation);
+        boolean cache = !blocked && settings.getCacheMode() != WebSettings.LOAD_NO_CACHE
+            && url.length() <= 4096 && userAgent != null && userAgent.length() <= 4096 && Uri.parse(url).getUserInfo() == null;
+        if (cache && reuse(key)) {
+          if (of != page) return;  // the icon callback can navigate
+          continue;
+        }
+        if (!cache) saved.remove(key);
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
         headers.put("User-Agent", userAgent);
-        PageFiles.pool.execute(() -> fetch(of, url, headers, blocked, secure));
+        PageFiles.pool.execute(() -> fetch(of, url, headers, blocked, secure, cache ? key : null));
       }
     });
   }
 
-  private void fetch(int of, String url, Map<String, String> headers, boolean blocked, boolean secure) {
+  private void fetch(int of, String url, Map<String, String> headers, boolean blocked, boolean secure, Key key) {
     long since = System.nanoTime();
     if (of != page) return;
     try {
@@ -92,7 +159,7 @@ final class PageIcons {
         if (r != null) {
           if (r.getData() != null) try (InputStream in = r.getData()) {
             if (r.getStatusCode() >= 400) refused(of, url, r.getStatusCode(), r.getReasonPhrase(), r.getMimeType(), r.getResponseHeaders() == null ? new LinkedHashMap<>() : r.getResponseHeaders());
-            else show(of, in);
+            else show(of, in, key, r.getStatusCode() == 200 ? r.getResponseHeaders() : null);
           }
           return;
         }
@@ -120,7 +187,7 @@ final class PageIcons {
             continue;
           }
           if (a.status() < 400) {
-            show(of, a.body());
+            show(of, a.body(), key, led == 0 && a.status() == 200 && !fetch.setsCookie() ? a.headers() : null);
             return;
           }
           refused(of, url, a.status(), SimWebView.reason(a.status()), PageHandled.value(a.headers(), "Content-Type").split(";", 2)[0].strip(), a.headers());
@@ -154,13 +221,15 @@ final class PageIcons {
     int comma = url.indexOf(',');
     if (comma < 0 || !url.substring(0, comma).toLowerCase(Locale.ROOT).endsWith(";base64")) return;
     try {
-      show(of, new ByteArrayInputStream(Base64.getMimeDecoder().decode(Uri.decode(url.substring(comma + 1)))));
+      show(of, new ByteArrayInputStream(Base64.getMimeDecoder().decode(Uri.decode(url.substring(comma + 1)))), null, null);
     } catch (IOException | IllegalArgumentException e) {
       // no picture, as one of a server's that is none
     }
   }
 
-  private void show(int of, InputStream in) throws IOException {
+  private void show(int of, InputStream in, Key key, Map<String, String> headers) throws IOException {
+    long ttl = key == null ? 0 : lifetime(headers);
+    long until = System.nanoTime() + ttl;
     byte[] all = in.readNBytes(MOST + 1);
     if (of != page || all.length > MOST) return;
     BitmapFactory.Options bounds = new BitmapFactory.Options();
@@ -168,7 +237,14 @@ final class PageIcons {
     BitmapFactory.decodeByteArray(all, 0, all.length, bounds);
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || (long) bounds.outWidth * bounds.outHeight > 1024 * 1024) return;
     Bitmap icon = BitmapFactory.decodeByteArray(all, 0, all.length);
-    if (icon != null) then(of, () -> view.icon(icon));
+    if (icon != null) then(of, () -> {
+      // At most 16 x 256 KiB. The app may retain the bitmap after eviction.
+      if (ttl > 0 && key.generation == generation && icon.getAllocationByteCount() <= 256 * 1024) {
+        saved.put(key, new Saved(icon, until));
+        if (saved.size() > 16) saved.pollFirstEntry();
+      }
+      view.icon(icon);
+    });
   }
 
   private void then(int of, Runnable r) {
