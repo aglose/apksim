@@ -60,14 +60,13 @@ final class TestCoverage {
 
   /**
    * A method whose lines are counted. The interpreter has no check for coverage: such a method's code has a mark at
-   * each line's first instruction, and at a mark the interpreter goes on with the copy where only that line is
-   * unmarked. Its limit stays below any count, so it is never compiled and each invocation ends in {@link #left}.
+   * each line's first instruction. Each frame restores its current instruction and re-arms the previous mark.
+   * Its limit stays below any count, so it is never compiled and each invocation ends in {@link #left}.
    * A line that loops to itself counts once until another line runs.
    */
   static final class Covered extends DexMethod {
     private final MethodTrack track;
     private char[] code;
-    private char[][] copies;
 
     Covered(DexClass owner, MethodKey key, int access, int code, MethodTrack track) {
       super(owner, key, access, code);
@@ -78,25 +77,25 @@ final class TestCoverage {
     @Override synchronized char[] insns() {
       if (insns != null) return insns;
       code = read();
-      copies = new char[track.lines.length + 1][];
-      return insns = marked(0);
+      if (track.lines.length == 0) return insns = code;
+      char[] marked = code.clone();
+      for (int pc = 0; pc < track.pcToSlot.length; pc++) if (track.pcToSlot[pc] > 0) marked[pc] = MARK;
+      return insns = marked;
     }
 
     void left() { track.hits.incrementAndGet(0); }
 
-    synchronized char[] line(int pc) {
+    char[] line(char[] frame, int previous, int pc) {
       int slot = track.pcToSlot[pc];
+      if (slot < 1) throw new IllegalArgumentException("unexpected coverage marker at " + pc);
       track.hits.incrementAndGet(slot);
-      if (copies[slot] == null) copies[slot] = marked(slot);
-      return copies[slot];
-    }
-
-    private char[] marked(int except) {
-      if (track.lines.length == 0) return code;
-      char[] out = code.clone();
-      for (int pc = 0; pc < track.pcToSlot.length; pc++)
-        if (track.pcToSlot[pc] > 0 && track.pcToSlot[pc] != except) out[pc] = MARK;
-      return out;
+      if (track.lines.length == 1) return code;
+      // One private array per active frame, even in a recursive or concurrent invocation. Keeping
+      // a complete copy per source line instead can exhaust the heap on large generated methods.
+      if (previous < 0) frame = frame.clone();
+      else frame[previous] = MARK;
+      frame[pc] = code[pc];
+      return frame;
     }
   }
 

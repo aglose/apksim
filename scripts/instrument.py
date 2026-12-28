@@ -1159,6 +1159,25 @@ def bundle_folder(c, m):
     return os.path.join(c, f"{safe}-{h}")
 
 
+def bundle_path(root, c, m):
+    """An ART runner can supply its own class name, including in the last status before a crash.
+    Apply the same boundary as TestBundles before recovery, indexing or retry cleanup."""
+    if ENGINE == "art":
+        if not c or not c.strip() or c.endswith((".", " ")) or any(ch in c for ch in "/\\:\0"):
+            return None
+        parent = os.path.join(root, c)
+        if os.path.islink(root) or os.path.islink(parent):
+            return None
+    path = os.path.join(root, bundle_folder(c, m))
+    if ENGINE == "art" and os.path.lexists(path):
+        if os.path.islink(path) or not os.path.isdir(path):
+            return None
+        with os.scandir(path) as entries:
+            if any(not entry.is_file(follow_symlinks=False) or entry.stat().st_nlink != 1 for entry in entries):
+                return None
+    return path
+
+
 def died(st):
     """A failure this script reported, not the test: the process ended without the test's result (see one_process)."""
     return st.startswith(("apksim ", "not run:", "timed out "))
@@ -1368,7 +1387,9 @@ def collect_bundles(local, results, redact=()):
     for c, m, s, st, _ in results:
         if c in ("(run)", "(listing)"):
             continue
-        path = os.path.join(local, bundle_folder(c, m))
+        path = bundle_path(local, c, m)
+        if path is None:
+            continue
         if s == "failed" and died(st or ""):
             os.makedirs(path, exist_ok=True)
             with open(os.path.join(path, "process.txt"), "w") as f:
@@ -1969,7 +1990,7 @@ def options(**more):
     p.add_argument("--xml")
     p.add_argument("--apksim")
     p.add_argument("--engine", choices=("apksim", "art"), default="apksim",
-                   help="ART runs guest JUnit tests without the JVM cache or prewarmed workers")
+                   help="ART runs guest JUnit tests without the JVM class cache")
     p.add_argument("-e", nargs=2, action="append", default=[], metavar=("KEY", "VALUE"))
     p.add_argument("--bundles")
     p.add_argument("--bundles-local")
@@ -2378,10 +2399,13 @@ def run(stack):
                     res = (t[0], t[1]) + tuple(res[2:])
                 if res[2] != "failed":  # the failed attempt's bundle and movie go only now: a retry that fails keeps
                     for d in out_dirs:  # them until apksim writes its own over them (a retry that dies writes none)
-                        shutil.rmtree(os.path.join(d, bundle_folder(*t)), ignore_errors=True)
+                        path = bundle_path(d, *t)
+                        if path is None:
+                            continue
+                        shutil.rmtree(path, ignore_errors=True)
                         for ext in (".avi", ".mp4", ".json"):
                             try:
-                                os.remove(os.path.join(d, bundle_folder(*t) + ext))
+                                os.remove(path + ext)
                             except OSError:
                                 pass
                 RETRIED[t] = (attempts, first[0] if first else "")

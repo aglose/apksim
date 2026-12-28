@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks --coverage (docs/coverage.md) with the test app.
 
-Usage: coverage-check.py APP.apk TEST.apk [OUT] [--apksim CMD --local DIR]
+Usage: coverage-check.py APP.apk TEST.apk [OUT] [--engine apksim|art] [--apksim CMD --local DIR]
 
 Runs a few of the test app's classes through instrument.py --coverage and checks that
   - a named test hits the named methods and lines of the class it exercises (NullBindingTest -> NullBindingService),

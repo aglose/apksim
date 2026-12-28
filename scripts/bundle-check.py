@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks failure bundles (apksim --bundles, docs/plan.md phase 5) with the test app's FailureBundle*Test classes.
 
-Usage: bundle-check.py APP.apk TEST.apk [OUT] [--apksim CMD]
+Usage: bundle-check.py APP.apk TEST.apk [OUT] [--engine apksim|art] [--apksim CMD]
 
 Runs the tests that fail on purpose (-e failOnPurpose true) through instrument.py --bundles, then the one whose
 timeout the watchdog ends (-e failOnPurpose watchdog), and checks every bundle: the files its capture point writes,

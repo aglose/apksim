@@ -145,6 +145,7 @@ final class GuestThreads implements AutoCloseable {
       try { TimeUnit.NANOSECONDS.timedJoin(thread, left); }
       catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
     }
+    if (vm.instrumentation != null) Descriptors.of(vm).closeTestFiles();
     vm.natives.detach();
     ((State) main.data).locals = null;
     synchronized (attached) { attached.clear(); }

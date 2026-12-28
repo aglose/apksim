@@ -21,6 +21,7 @@ final class TestListeners {
   record Test(String owner, String name, String method) {}
 
   private final Vm vm;
+  private Object result, suite;
   private final List<Object> active = new CopyOnWriteArrayList<>();
   /** Listeners that could not be made or threw. */
   int failures;
@@ -42,6 +43,14 @@ final class TestListeners {
       } catch (RuntimeException | ReflectiveOperationException | AssertionError e) {
         all.fail("listener " + name, e);
       }
+    }
+    // Let this APK's JUnit count failures, assumptions, ignored tests and elapsed time.
+    // It must see testRunFinished before the report listeners read the Result.
+    if (!all.active.isEmpty()) try {
+      all.result = vm.construct(RESULT);
+      all.active.add(0, vm.call(all.result, "createListener", "()" + LISTENER));
+    } catch (RuntimeException | AssertionError e) {
+      all.fail("JUnit Result", e);
     }
     System.err.println("[apksim] listeners: " + names);
     return all;
@@ -92,15 +101,25 @@ final class TestListeners {
     }
   }
 
-  void runStarted(String runner, Test first) {
+  void runStarted(String runner, List<Test> tests) {
     each("testRunStarted", DESC, () -> {
-      Object suite = vm.callStatic(DESC, "createSuiteDescription", "(" + S + ANNOTATIONS + ")" + DESC, runner, Interpreter.newArray(vm, ANNOTATIONS, 0));
-      vm.call(suite, "addChild", "(" + DESC + ")V", describe(first));
+      suite = vm.callStatic(DESC, "createSuiteDescription", "(" + S + ANNOTATIONS + ")" + DESC, runner, Interpreter.newArray(vm, ANNOTATIONS, 0));
+      for (Test test : tests) vm.call(suite, "addChild", "(" + DESC + ")V", describe(test));
       return suite;
     });
+    suiteEvent("testSuiteStarted");
   }
 
-  void runFinished() { each("testRunFinished", RESULT, () -> vm.construct(RESULT)); }
+  private void suiteEvent(String method) {
+    // JUnit before 4.13 does not have suite callbacks.
+    if (suite != null && !active.isEmpty() && vm.hasMethod(active.get(0), method, "(" + DESC + ")V"))
+      each(method, DESC, () -> suite);
+  }
+
+  void runFinished() {
+    suiteEvent("testSuiteFinished");
+    each("testRunFinished", RESULT, () -> result);
+  }
   void started(Test test) { each("testStarted", DESC, () -> describe(test)); }
   void ignored(Test test) { each("testIgnored", DESC, () -> describe(test)); }
   void finished(Test test) { each("testFinished", DESC, () -> describe(test)); }

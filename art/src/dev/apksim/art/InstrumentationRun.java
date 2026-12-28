@@ -378,7 +378,6 @@ final class InstrumentationRun {
   static int run(Path apk, Path testApk, Map<String, String> args, String locale, String device, String permissions,
       Connectivity.Profile profile, boolean allowNative, boolean translateArm, List<Path> plugins, Main.Environment environment,
       Options options) throws Exception {
-    long start = System.nanoTime();
     Apk archive = Apk.read(apk), tests = Apk.read(testApk);
     ArtManifest manifest = archive.manifest();
     String runner = tests.manifest().instrumentation();
@@ -431,6 +430,9 @@ final class InstrumentationRun {
       } finally {
         if (coverage != null) coverage.write();
       }
+      // UNIT ends each request. EOF retires the process, which workers.py checks separately.
+      out.println("INSTRUMENTATION_CODE: -1");
+      out.flush();
       return totalFailures == 0 ? 0 : 1;
     }
 
@@ -511,7 +513,7 @@ final class InstrumentationRun {
         TestListeners.Test described = method.described(suite);
         boolean started = false;
         if (bundles != null) {
-          bundles.testStarted(method.reported(suite), method.name, suite.type, baseName(method.name), expectedOf(method));
+          bundles.testStarted(method.reported(suite), method.name, method.owner, baseName(method.name), expectedOf(method));
         }
         try {
           if (suite.error != null) throw new UnsupportedOperationException(suite.error);
@@ -540,7 +542,7 @@ final class InstrumentationRun {
             if (listeners != null) {
               TestListeners told = listeners;
               InstrumentationApi.test(guest, () -> {
-                told.runStarted(runner, described);
+                told.runStarted(runner, suite.shared() ? suite.methods.stream().map(m -> m.described(suite)).toList() : List.of(described));
                 unheard.forEach(told::ignored);
               });
               unheard.clear();
@@ -629,13 +631,14 @@ final class InstrumentationRun {
               listeners = null;
             }
           }
+          String missed = HarReplay.takeUnmatched(guest);
+          if (missed != null) {
+            if (code == -3) report.executed++;
+            if (bundles != null && code != -2) bundles.listenerFailure(guest, new AssertionError(missed));
+            code = -2;
+            trace = (trace == null ? "" : trace + "\n") + missed;
+          }
           if (bundles != null) bundles.testFinished(guest, code == 0, code == -2);
-        }
-        String missed = HarReplay.takeUnmatched(guest);
-        if (missed != null) {
-          if (code == -3) report.executed++;
-          code = -2;
-          trace = (trace == null ? "" : trace + "\n") + missed;
         }
         if (code == -2) report.failures++;
         report.status(suite, method, code, trace);

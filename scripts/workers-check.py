@@ -88,6 +88,19 @@ def budgeted(a, out_local, out_seen, only, one):
     return problems
 
 
+def retirement(a, out_local, out_seen):
+    """A failure elsewhere in a process can mask its missing instrumentation footer. Recycle two clean workers."""
+    cls = PKG + "RunnerListenersTest"
+    tests = {(cls, "theRunnersListenerHearsTheTest"), (cls, "testStorageKeepsAnOutputFile")}
+    options = ["-e", "class", ",".join("#".join(t) for t in sorted(tests)),
+               "--workers", "1", "--group-size", "1", "--recycle-tests", "1", "--prewarm", "off"]
+    code, got, _, problems = run(a, "retire", out_local, out_seen, options)
+    places = {r[1][:2] for r in got.values() if r[1]}
+    if code or set(got) != tests or any(r[0] != "passed" for r in got.values()) or len(places) != 2:
+        problems.append(f"clean worker retirement: exit {code}, tests {sorted(got)}, processes {sorted(places)}")
+    return problems
+
+
 def main():
     p = argparse.ArgumentParser(usage=__doc__)
     p.add_argument("app")
@@ -134,6 +147,10 @@ def main():
         # The tests that ran, by the listener's own files, and each guest's run ended unless its test ended the process.
         # Tests that share a guest share its run, so there are at most as many runs as tests.
         tests = {os.path.basename(f) for f in glob.glob(os.path.join(out_local, "workers-outputs", "**", "listener-started", "*.txt"), recursive=True)}
+        ended = {os.path.basename(f) for f in glob.glob(os.path.join(out_local, "workers-outputs", "**", "listener", "*.txt"), recursive=True)}
+        if ended != tests - {f"{c}#{m}.txt" for c, m in CRASHES}:
+            problems.append("listener test finishes did not match starts apart from the two crashes")
+        problems += retirement(a, out_local, out_seen)
         whole = sum(lines == ["started", "finished", ""] for lines in heard)
         if not 0 < len(heard) <= len(tests) or started != len(heard) or whole != len(heard) - len(CRASHES):
             problems.append(f"the run listener heard {started} runs start and {whole} finish in {len(heard)} guests; {len(tests)} tests "

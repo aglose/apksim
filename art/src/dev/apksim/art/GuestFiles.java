@@ -1036,9 +1036,12 @@ final class GuestFiles {
   private Object descriptor(Obj self, String key) throws IOException {
     switch (key) {
       case "<init>()V": self.data = ""; return null;
-      case "valid()Z": return self.data instanceof Cursor c ? bit(c.open()) : self.data instanceof Descriptors.End e ? bit(e.open()) : bit(!self.data.equals(""));
+      case "valid()Z":
+        if (self.data instanceof Descriptors.Fd fd) return bit(!fd.closed);
+        return self.data instanceof Cursor c ? bit(c.open()) : self.data instanceof Descriptors.End e ? bit(e.open()) : bit(!self.data.equals(""));
       // Contents are in this process already, so there is no later write to wait for.
       case "sync()V":
+        if (self.data instanceof Descriptors.Fd fd && !fd.closed) { fd.host.force(true); return null; }
         if (self.data instanceof Cursor c && c.open()) return null;
         throw new SyncFailedException("sync failed");
       default: throw new UnsupportedOperationException(DESCRIPTOR + "." + key);
@@ -1094,7 +1097,10 @@ final class GuestFiles {
     Object in = null, out = null;
     if (params[0].equals(DESCRIPTOR)) {
       Object fd = ((Obj) Objects.requireNonNull(args[0])).data;
-      if (fd instanceof Cursor c) { in = c.input; out = c.output; }
+      if (fd instanceof Descriptors.Fd host) {
+        if (write) out = Descriptors.hostStream(vm, host, true);
+        else in = Descriptors.hostStream(vm, host, false);
+      } else if (fd instanceof Cursor c) { in = c.input; out = c.output; }
       else if (fd instanceof InputStream end) in = end; // a pipe's
       else if (fd instanceof OutputStream end) out = end;
       else if (fd.equals("out")) out = vm.system.out;

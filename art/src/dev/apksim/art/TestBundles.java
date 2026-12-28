@@ -8,7 +8,8 @@ import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static java.nio.file.StandardOpenOption.*;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -45,7 +46,8 @@ final class TestBundles {
   private volatile Path written;
   private boolean writtenFull, writtenPassed;
   private Object writtenFor, writtenAlias;
-  private boolean nodesPending, nodesStarted;
+  private volatile boolean nodesPending;
+  private boolean nodesStarted;
   private final List<Win> pendingWins = new ArrayList<>();
   private int fullCount;
   private int testsBefore = -1;
@@ -181,7 +183,7 @@ final class TestBundles {
         if (writtenFull) fullCount--;
         writtenFull = false;
         try {
-          delete(w, true);
+          delete(directory(false), true);
         } catch (IOException e) {
           System.err.println("[apksim] could not remove the failure bundle of " + currentClass + "#" + currentMethod + ": " + e);
         }
@@ -269,16 +271,23 @@ final class TestBundles {
     }
   }
 
+  private Path directory(boolean create) throws IOException {
+    // A custom runner supplies the reported class. It must be a single directory name.
+    if (currentClass.isBlank() || currentClass.equals(".") || currentClass.equals("..")
+        || currentClass.indexOf('/') >= 0 || currentClass.indexOf('\\') >= 0 || currentClass.indexOf(':') >= 0)
+      throw new IOException("invalid bundle class name");
+    return TestFiles.directory(config.dir, Path.of(currentClass, folder(currentClass, currentMethod)), create);
+  }
+
   private void capture(Vm vm, String point, Throwable t, boolean screen, boolean fresh, boolean tree) {
     if (currentClass == null) return;
     long t0 = System.nanoTime();
     StringBuilder parts = new StringBuilder();
     try {
-      Path dir = config.dir.resolve(currentClass).resolve(folder(currentClass, currentMethod));
+      Path dir = directory(fresh);
       boolean whole;
       if (fresh) {
-        if (Files.isDirectory(dir)) delete(dir, false);
-        Files.createDirectories(dir);
+        delete(dir, false);
         written = dir;
         writtenPassed = false;
         whole = fullCount < config.max;
@@ -302,7 +311,7 @@ final class TestBundles {
             if (!shown.isEmpty()) {
               part(parts, "screen.png", () -> captureScreen(vm, dir.resolve("screen.png")));
             }
-            part(parts, "windows.txt", () -> write(dir.resolve("windows.txt"), captureWindows(vm)));
+            part(parts, "windows.txt", () -> write(dir.resolve("windows.txt"), redact(captureWindows(vm))));
             if (tree) {
               nodesPending = false;
               pendingWins.clear();
@@ -317,11 +326,11 @@ final class TestBundles {
               part(parts, "nodes.txt", () -> write(dir.resolve("nodes.txt"), "not read yet: " + later + "\n"));
               parts.append("  (nodes.txt is a placeholder, ").append(later).append(")\n");
             }
-            part(parts, "looper.txt", () -> write(dir.resolve("looper.txt"), captureLooper(vm)));
+            part(parts, "looper.txt", () -> write(dir.resolve("looper.txt"), redact(captureLooper(vm))));
           }
         }
         part(parts, "logcat.txt", () -> write(dir.resolve("logcat.txt"), redact(captureLogcat())));
-        part(parts, "threads.txt", () -> write(dir.resolve("threads.txt"), captureThreads(vm)));
+        part(parts, "threads.txt", () -> write(dir.resolve("threads.txt"), redact(captureThreads(vm))));
         part(parts, "repro.sh", () -> writeRepro(dir.resolve("repro.sh"), currentClass, currentMethod));
       }
       parts.append("  total ").append((System.nanoTime() - t0) / 1_000_000).append(" ms\n");
@@ -335,8 +344,8 @@ final class TestBundles {
     if (!nodesPending) return;
     lock.lock();
     try {
-      Path dir = written;
-      if (!nodesPending || dir == null) return;
+      if (!nodesPending || written == null) return;
+      Path dir = directory(false);
       List<Win> currentlyReported = finishing == null ? safeReported(vm) : List.of();
       Set<Win> shownSet = Collections.newSetFromMap(new IdentityHashMap<>());
       shownSet.addAll(currentlyReported);
@@ -354,7 +363,7 @@ final class TestBundles {
       nodesStarted = true;
       if (toRead.isEmpty()) {
         String note = "not read: none of the " + (append ? "other " : "") + "captured windows was left " + when + "\n";
-        if (append) Files.writeString(file, "\n" + note, StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+        if (append) Files.writeString(file, "\n" + note, StandardCharsets.UTF_8, APPEND, NOFOLLOW_LINKS);
         else write(file, note);
         return;
       }
@@ -362,11 +371,11 @@ final class TestBundles {
       part(parts, "nodes.txt", () -> {
         String text = redact("read " + when + ", after the capture (Espresso's failure handler), from " + what + "\n"
             + captureNodes(vm, toRead));
-        if (append) Files.writeString(file, "\n" + text, StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+        if (append) Files.writeString(file, "\n" + text, StandardCharsets.UTF_8, APPEND, NOFOLLOW_LINKS);
         else write(file, text);
       });
       Files.writeString(dir.resolve("failure.txt"), redact("  (read " + when + ")\n" + parts),
-          StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+          StandardCharsets.UTF_8, APPEND, NOFOLLOW_LINKS);
     } catch (Throwable e) {
       System.err.println("[apksim] failure bundle: nodes.txt not written: " + e);
     } finally {
@@ -405,7 +414,7 @@ final class TestBundles {
   private static void captureScreen(Vm vm, Path file) throws Exception {
     BufferedImage image = (BufferedImage) InstrumentationApi.main(vm, () -> vm.framework.render());
     try {
-      try (var out = Files.newOutputStream(file);
+      try (var out = Files.newOutputStream(file, CREATE, WRITE, TRUNCATE_EXISTING, NOFOLLOW_LINKS);
            var ios = new javax.imageio.stream.MemoryCacheImageOutputStream(out)) {
         if (!javax.imageio.ImageIO.write(image, "png", ios)) throw new IOException("No PNG writer");
       }
@@ -532,10 +541,11 @@ final class TestBundles {
       String s = raw.get(i);
       if (s.equals("--pooled") || s.equals("--test-worker") || s.equals("--prepare")) {
         continue;
-      } else if (s.startsWith("--bundles") || List.of("--record", "--record-dir", "--record-size", "--record-fps", "--record-format").contains(s)) {
+      } else if (s.startsWith("--bundles") || List.of("--coverage", "--record", "--record-dir", "--record-size", "--record-fps", "--record-format").contains(s)) {
         i++;
-      } else if (s.equals("-e") && i + 2 < raw.size()
-          && List.of("class", "notClass", "package", "notPackage", "numShards", "shardIndex", "log").contains(raw.get(i + 1))) {
+      } else if (s.equals("-e") && i + 2 < raw.size()) {
+        if (!List.of("class", "notClass", "package", "notPackage", "numShards", "shardIndex", "log").contains(raw.get(i + 1)))
+          args.addAll(raw.subList(i, i + 3));
         i += 2;
       } else {
         args.add(s);
@@ -554,8 +564,13 @@ final class TestBundles {
     b.append("cd ").append(quote(cwd)).append(" || exit 1\nexec ").append(quote(launcher));
     for (String s : args) b.append(' ').append(quote(s));
     b.append('\n');
-    write(file, b.toString());
-    file.toFile().setExecutable(true);
+    String script = b.toString();
+    String filtered = redact(script);
+    // A regex can remove shell quoting. Never execute a partially redacted command.
+    if (filtered.equals(script) && args.stream().allMatch(arg -> redact(arg).equals(arg))) {
+      write(file, script);
+      file.toFile().setExecutable(true);
+    } else write(file, "#!/bin/sh\n# [redacted] The command matched --bundles-redact.\nexit 1\n");
   }
 
   private static String launcherScript() {
@@ -590,8 +605,10 @@ final class TestBundles {
   private static boolean sameFailure(Vm vm, Object a, Object b) {
     if (a == null || b == null) return a == b;
     if (a == b) return true;
-    for (Object x = a; x != null; x = causeOf(vm, x)) if (x == b) return true;
-    for (Object x = b; x != null; x = causeOf(vm, x)) if (x == a) return true;
+    Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Object x = a; x != null && seen.add(x); x = causeOf(vm, x)) if (x == b) return true;
+    seen.clear();
+    for (Object x = b; x != null && seen.add(x); x = causeOf(vm, x)) if (x == a) return true;
     return false;
   }
 
@@ -619,14 +636,21 @@ final class TestBundles {
   }
 
   private static void write(Path p, String s) throws IOException {
-    Files.writeString(p, s, StandardCharsets.UTF_8);
+    Files.writeString(p, s, StandardCharsets.UTF_8, CREATE, WRITE, TRUNCATE_EXISTING, NOFOLLOW_LINKS);
   }
 
+  private static final Set<String> PARTS = Set.of("failure.txt", "screen.png", "windows.txt", "nodes.txt",
+      "looper.txt", "logcat.txt", "threads.txt", "repro.sh", "process.txt", "worker.txt");
+
   private static void delete(Path dir, boolean self) throws IOException {
-    try (var files = Files.walk(dir)) {
-      for (Path f : files.sorted(java.util.Comparator.reverseOrder()).toList()) {
-        if (self || !f.equals(dir)) Files.delete(f);
-      }
+    // Never recursively remove a directory chosen by a guest runner.
+    try (var files = Files.list(dir)) {
+      List<Path> parts = files.toList();
+      for (Path f : parts)
+        if (!PARTS.contains(f.getFileName().toString()) || !Files.isRegularFile(f, NOFOLLOW_LINKS))
+          throw new IOException("unexpected bundle entry " + f);
+      for (Path f : parts) Files.delete(f);
     }
+    if (self) Files.delete(dir);
   }
 }

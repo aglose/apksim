@@ -204,8 +204,30 @@ sys.exit(int(failed))
     check(refused(*coverage) and tmp.read_text() == "partial", "a temporary alone never proves ownership")
 
 
+def art_paths(root):
+    """A guest runner may supply the name in the last status before its process dies."""
+    local = root / "bundles"
+    local.mkdir()
+    (local / "linked").symlink_to(root)
+    case = local / ins.bundle_folder("p.C", "sample")
+    case.mkdir(parents=True)
+    target = root / "keep"
+    target.write_text("original")
+    (case / "process.txt").symlink_to(target)
+    saved = ins.ENGINE
+    try:
+        ins.ENGINE = "art"
+        names = ("../other", str(root / "absolute"), "..", "nested/child", "linked", "p.C")
+        found = ins.collect_bundles(local, [(name, "sample", "failed", "apksim died", 0) for name in names])
+        check(not found and target.read_text() == "original" and not list(root.rglob("failure.txt")),
+              "ART crash recovery ignores unsafe class names and links in bundle paths")
+    finally:
+        ins.ENGINE = saved
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
+        art_paths(Path(d))
         output_checks(d)
     root = tempfile.mkdtemp(prefix="bundle-index-")
     # shard 0: an assertion failure with the full bundle, a retried one, and a test that passed

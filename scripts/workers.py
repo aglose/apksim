@@ -724,10 +724,13 @@ def forget_failure(core, a, t):
     for d in (a.bundles_local or a.bundles, a.record_local or a.record_dir):
         if not d:
             continue
-        shutil.rmtree(os.path.join(d, core.bundle_folder(*t)), ignore_errors=True)
+        path = core.bundle_path(d, *t)
+        if path is None:
+            continue
+        shutil.rmtree(path, ignore_errors=True)
         for ext in (".avi", ".mp4", ".json"):
             try:
-                os.remove(os.path.join(d, core.bundle_folder(*t) + ext))
+                os.remove(path + ext)
             except OSError:
                 pass
 

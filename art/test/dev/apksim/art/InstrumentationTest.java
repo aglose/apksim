@@ -2,6 +2,7 @@ package dev.apksim.art;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 
@@ -104,7 +105,7 @@ public final class InstrumentationTest {
   private static void observed(Map<String, String> only) throws Exception {
     Path dir = java.nio.file.Files.createTempDirectory("art-observed"), bundles = dir.resolve("bundles"), coverage = dir.resolve("coverage");
     try {
-      var options = new InstrumentationRun.Options(new TestBundles.Config(bundles, false, 50, List.of(java.util.regex.Pattern.compile("AssertionError")), List.of("APP.apk")),
+      var options = new InstrumentationRun.Options(new TestBundles.Config(bundles, false, 50, List.of(java.util.regex.Pattern.compile("AssertionError")), List.of("-e", "marker", "AssertionError", "APP.apk")),
           coverage, null, false, false, null);
       String output = run(1, apk("manifest", "-process"), TEST, only, options);
       results(output, -2, 1);
@@ -116,6 +117,8 @@ public final class InstrumentationTest {
       }
       String failure = java.nio.file.Files.readString(bundle.resolve("failure.txt"));
       if (!failure.contains("test: " + CLASS + "#" + METHOD) || !failure.contains("[redacted]") || failure.contains("AssertionError")) throw new AssertionError(failure);
+      String repro = Files.readString(bundle.resolve("repro.sh"));
+      if (repro.contains("AssertionError") || !repro.contains("[redacted]") || repro.contains("exec ")) throw new AssertionError(repro);
       String hits = null, universe = null;
       try (var files = java.nio.file.Files.list(coverage)) {
         for (Path f : files.toList()) {
@@ -133,6 +136,68 @@ public final class InstrumentationTest {
     } finally {
       try (var files = java.nio.file.Files.walk(dir)) {
         for (Path f : files.sorted(Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(f);
+      }
+    }
+  }
+
+  private static Descriptors.Fd open(Vm vm, String name, String mode) {
+    String authority = "androidx.test.services.storage.outputfiles";
+    Vm.Obj provider = TestStorageProvider.provider(vm, authority);
+    Vm.Obj uri = GuestUri.parse("content://" + authority + "/" + name);
+    Vm.Obj parcel = (Vm.Obj) ((Dynamic.Target) provider.data).call(vm, "openFile(", new Object[] {provider, uri, mode});
+    return (Descriptors.Fd) parcel.data;
+  }
+
+  private static void denied(Vm vm, String name) {
+    for (String mode : List.of("r", "w")) {
+      try { open(vm, name, mode); }
+      catch (Vm.Thrown e) {
+        if (e.value instanceof FileNotFoundException) continue;
+        throw e;
+      }
+      throw new AssertionError("unexpected " + mode + " access to " + name);
+    }
+  }
+
+  private static void storage() throws Exception {
+    Path dir = Files.createTempDirectory("art-storage");
+    Path outputs = dir.resolve("outputs"), files = outputs.resolve("googletest/test_outputfiles");
+    Vm vm = new Vm(List.of(), "fixture");
+    Descriptors.Fd leaked;
+    try {
+      try {
+        vm.instrumentation = new InstrumentationApi(vm, TEST, "en-US", Apk.read(TEST).manifest(), Map.of(), outputs);
+        denied(vm, "%2e%2e/escape");
+        denied(vm, "nested/%2e%2e/escape");
+        denied(vm, "nested%5cescape");
+        try (OutputStream stream = (OutputStream) Descriptors.hostStream(vm, open(vm, "nested/out", "w"), true)) {
+          stream.write(65);
+        }
+        try (OutputStream stream = (OutputStream) Descriptors.hostStream(vm, open(vm, "nested/out", "wa"), true)) {
+          stream.write(66);
+        }
+        leaked = open(vm, "nested/out", "r");
+        if (!Arrays.equals(((InputStream) Descriptors.hostStream(vm, leaked, false)).readAllBytes(), new byte[] {65, 66}))
+          throw new AssertionError("test storage append");
+        Path outside = Files.writeString(dir.resolve("outside"), "original");
+        try {
+          Files.createSymbolicLink(files.resolve("link"), dir);
+          Files.createSymbolicLink(files.resolve("leaf"), outside);
+        } catch (java.nio.file.FileSystemException | UnsupportedOperationException e) {
+          if (!System.getProperty("os.name").startsWith("Windows")) throw e;
+        }
+        if (Files.isSymbolicLink(files.resolve("leaf"))) {
+          denied(vm, "link/outside");
+          denied(vm, "leaf");
+          if (!Files.readString(outside).equals("original")) throw new AssertionError("overwrote link target");
+        }
+      } finally {
+        vm.threads.close();
+      }
+      if (leaked.host.isOpen()) throw new AssertionError("descriptor survived its guest");
+    } finally {
+      try (var all = Files.walk(dir)) {
+        for (Path file : all.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
       }
     }
   }
@@ -190,6 +255,7 @@ public final class InstrumentationTest {
     if (!results(failed, -2, 1).equals(List.of(METHOD)) || !failed.contains("stack=java.lang.AssertionError")
         || !failed.contains(CLASS + "." + METHOD)) throw new AssertionError(failed);
     observed(only);
+    storage();
     // The process variant fails if a listing ever executes the test.
     String listed = run(0, apk("manifest", "-process"), TEST, Map.of("log", "true", "class", CLASS + "#" + METHOD));
     if (!results(listed, 0, 1).equals(List.of(METHOD))) throw new AssertionError(listed);

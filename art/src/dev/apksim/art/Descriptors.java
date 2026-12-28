@@ -5,11 +5,17 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import java.nio.file.StandardOpenOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
-/** ParcelFileDescriptor, AssetFileDescriptor and pipes. The numbers and files are the guest's own, never the host's. */
+/** ParcelFileDescriptor, AssetFileDescriptor and pipes. Descriptor numbers are private to the guest. */
 final class Descriptors {
   static final String PFD = "Landroid/os/ParcelFileDescriptor;", ASSET = "Landroid/content/res/AssetFileDescriptor;";
   private static final String S = "Ljava/lang/String;", FD = "Ljava/io/FileDescriptor;", FILE = "Ljava/io/File;";
@@ -22,13 +28,13 @@ final class Descriptors {
     final Obj file;
     final String path;
     final End input;
-    final java.io.RandomAccessFile host;
+    final FileChannel host;
     int mode;
     boolean closed;
     Object listener;
     int[] uses = {1}; // shared by duplicates, the last one closes the file
     Fd(int number, Obj file, String path, End end) { this(number, file, path, end, null); }
-    Fd(int number, Obj file, String path, End end, java.io.RandomAccessFile host) {
+    Fd(int number, Obj file, String path, End end, FileChannel host) {
       this.number = number; this.file = file; this.path = path; this.input = end; this.host = host;
     }
   }
@@ -48,11 +54,19 @@ final class Descriptors {
 
   synchronized Fd get(int number) { return open.get(number); }
 
+  /** A test that leaks a descriptor cannot keep a host file open in the worker's next guest. */
+  synchronized void closeTestFiles() {
+    for (Fd fd : open.values()) if (fd.host != null) {
+      fd.closed = true;
+      try { fd.host.close(); } catch (IOException ignored) {}
+    }
+  }
+
   private synchronized Fd add(Obj file, String path, End end) {
     return add(file, path, end, null);
   }
 
-  private synchronized Fd add(Obj file, String path, End end, java.io.RandomAccessFile host) {
+  private synchronized Fd add(Obj file, String path, End end, FileChannel host) {
     if (open.size() >= 1024) throw new Vm.Thrown(new FileNotFoundException("open failed: EMFILE (Too many open files)"));
     Fd fd = new Fd(numbers.take(), file, path, end, host);
     open.put(fd.number, fd);
@@ -60,21 +74,38 @@ final class Descriptors {
   }
 
   /** Host-backed file descriptor, used solely for Test Storage outputs under --test-outputs. */
-  static Obj openHostFile(Vm vm, java.nio.file.Path file, int mode) {
-    boolean write = (mode & WRITE) != 0;
-    if (!write && (mode & READ) == 0)
-      throw new Vm.Thrown(new IllegalArgumentException("Must specify MODE_READ_ONLY, MODE_WRITE_ONLY, or MODE_READ_WRITE"));
-    if ((!write || (mode & CREATE) == 0) && !java.nio.file.Files.exists(file))
-      throw new Vm.Thrown(new FileNotFoundException(file.getFileName() + ": open failed: ENOENT (No such file or directory)"));
+  static Obj openHostFile(Vm vm, Path file, int mode) {
+    var options = new java.util.HashSet<java.nio.file.OpenOption>();
+    options.add(NOFOLLOW_LINKS);
+    if ((mode & READ) != 0) options.add(StandardOpenOption.READ);
+    if ((mode & WRITE) != 0) options.add(StandardOpenOption.WRITE);
+    if ((mode & CREATE) != 0) options.add(StandardOpenOption.CREATE);
+    if ((mode & TRUNCATE) != 0) options.add(StandardOpenOption.TRUNCATE_EXISTING);
+    if ((mode & APPEND) != 0) options.add(StandardOpenOption.APPEND);
     try {
-      if (write && file.getParent() != null) java.nio.file.Files.createDirectories(file.getParent());
-      java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file.toFile(), write ? "rw" : "r");
-      if ((mode & TRUNCATE) != 0) raf.setLength(0);
-      if ((mode & APPEND) != 0) raf.seek(raf.length());
-      return peer(of(vm).add(null, file.getFileName().toString(), null, raf));
+      if (Files.exists(file, NOFOLLOW_LINKS) && !Files.isRegularFile(file, NOFOLLOW_LINKS))
+        throw new IOException("not a regular test file");
+      FileChannel channel = FileChannel.open(file, options);
+      try {
+        return peer(of(vm).add(null, file.getFileName().toString(), null, channel));
+      } catch (RuntimeException failure) {
+        channel.close();
+        throw failure;
+      }
     } catch (IOException e) {
-      throw new Vm.Thrown(e);
+      throw new Vm.Thrown(new FileNotFoundException(file.getFileName() + ": " + e.getMessage()));
     }
+  }
+
+  static Object hostStream(Vm vm, Fd fd, boolean write) {
+    return stream(vm, peer(fd), write).data;
+  }
+
+  private static Obj duplicateHost(Vm vm, Fd from) {
+    Fd copy = of(vm).add(null, from.path, null, from.host);
+    copy.uses = from.uses;
+    from.uses[0]++;
+    return peer(copy);
   }
 
   private static Obj peer(Fd fd) {
@@ -199,41 +230,16 @@ final class Descriptors {
       stream.data = fd.input;
       return;
     }
+    Object host;
     if (fd.host != null) {
-      Runnable close = () -> close(vm, (Obj) parcel);
       try {
-        if (start > 0) fd.host.seek(start);
-      } catch (IOException e) {
-        throw new Vm.Thrown(e);
-      }
-      stream.data = write ? new OutputStream() {
-        @Override public void write(int b) throws IOException { fd.host.write(b); }
-        @Override public void write(byte[] b, int off, int len) throws IOException { fd.host.write(b, off, len); }
-        @Override public void close() { close.run(); }
-      } : new InputStream() {
-        long left = length < 0 ? Long.MAX_VALUE : length;
-        @Override public int read() throws IOException {
-          if (left <= 0) return -1;
-          int v = fd.host.read();
-          if (v >= 0) left--;
-          return v;
-        }
-        @Override public int read(byte[] b, int off, int len) throws IOException {
-          if (left <= 0) return len == 0 ? 0 : -1;
-          int n = fd.host.read(b, off, (int) Math.min(len, left));
-          if (n > 0) left -= n;
-          return n;
-        }
-        @Override public int available() throws IOException {
-          long rem = Math.max(0, fd.host.length() - fd.host.getFilePointer());
-          return (int) Math.min(Integer.MAX_VALUE, Math.min(left, rem));
-        }
-        @Override public void close() { close.run(); }
-      };
-      return;
+        if (start > 0) fd.host.position(start);
+      } catch (IOException e) { throw new Vm.Thrown(e); }
+      host = write ? Channels.newOutputStream(fd.host) : Channels.newInputStream(fd.host);
+    } else {
+      if (start > 0) vm.call(fd.file, "seek", "(J)V", start);
+      host = vm.storage.stream(fd.file, write);
     }
-    if (start > 0) vm.call(fd.file, "seek", "(J)V", start);
-    Object host = vm.storage.stream(fd.file, write);
     Runnable close = () -> close(vm, (Obj) parcel);
     stream.data = write ? new java.io.FilterOutputStream((OutputStream) host) {
       @Override public void write(byte[] b, int at, int n) throws IOException { out.write(b, at, n); }
@@ -338,6 +344,7 @@ final class Descriptors {
       case "dup(" + FD + ")" + PFD -> {
         Object from = ((Obj) Objects.requireNonNull(a[0])).data;
         try {
+          if (from instanceof Fd f && f.host != null && !f.closed) return duplicateHost(vm, f);
           if (from instanceof End end && end.open()) return peer(of(vm).add(null, "pipe:", end.copy()));
           if (from instanceof GuestFiles.Cursor c && c.open()) {
             Obj access = vm.allocate("Ljava/io/RandomAccessFile;");
@@ -360,26 +367,21 @@ final class Descriptors {
       case "getStatSize()J" -> {
         Fd f = fd(self);
         if (f.host != null) {
-          try { return f.host.length(); } catch (IOException e) { return -1L; }
+          try { return f.host.size(); } catch (IOException e) { return -1L; }
         }
         return f.file == null ? -1L : vm.call(f.file, "length", "()J");
       }
       case "getFileDescriptor()" + FD -> {
         if (fd(self).file == null) {
           Obj out = new Obj(FD);
-          out.data = fd(self).input;
+          out.data = fd(self).host == null ? fd(self).input : fd(self);
           return out;
         }
         return vm.call(fd(self).file, "getFD", "()" + FD);
       }
       case "dup()" + PFD -> {
         Fd from = fd(self);
-        if (from.host != null) {
-          Fd copy = of(vm).add(null, from.path, null, from.host);
-          copy.uses = from.uses;
-          from.uses[0]++;
-          return peer(copy);
-        }
+        if (from.host != null) return duplicateHost(vm, from);
         if (from.file == null) return peer(of(vm).add(null, from.path, from.input.copy()));
         Fd copy = of(vm).add(from.file, from.path, null);
         copy.mode = from.mode;
@@ -445,6 +447,7 @@ final class Descriptors {
   static int number(Vm vm, Obj descriptor) {
     Object data = descriptor.data;
     if (data == null || data.equals("")) return -1;
+    if (data instanceof Fd fd) return fd.closed ? -1 : fd.number;
     if (data instanceof String standard) return java.util.List.of("in", "out", "err").indexOf(standard);
     Descriptors all = of(vm);
     synchronized (all) {

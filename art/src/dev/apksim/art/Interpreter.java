@@ -56,7 +56,7 @@ final class Interpreter {
     DexClass caller = m == null ? null : m.owner;
     Held held = null;
     CallCode osr = null;
-    int pc = 0, count = 0, poll = POLL, at; // A call also counts the move-result it completes.
+    int pc = 0, count = 0, poll = POLL, at, previousMark = -1; // A call also counts the move-result it completes.
     try {
       while (osr == null) {
         try {
@@ -259,7 +259,8 @@ final class Interpreter {
                   r[a] = null;
                   pc += 2;
                 } else if (op == TestCoverage.MARK && m instanceof TestCoverage.Covered covered) {
-                  c = covered.line(pc); // the same code, with this instruction in place
+                  c = covered.line(c, previousMark, pc);
+                  previousMark = pc;
                   count--;
                 } else pc = rare(vm, links, c, pc, p, r);
                 continue;

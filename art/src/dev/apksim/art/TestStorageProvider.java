@@ -2,6 +2,8 @@ package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
 import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -29,9 +31,9 @@ final class TestStorageProvider {
 
   static Path root(Vm vm) {
     Path dir = vm.instrumentation != null ? vm.instrumentation.testOutputs : null;
-    if (dir != null) return dir.resolve("googletest");
+    if (dir != null) return dir;
     String state = System.getProperty("apksim.state", System.getProperty("java.io.tmpdir"));
-    return Path.of(state, "cache", "test-outputs", "googletest");
+    return Path.of(state, "cache", "test-outputs");
   }
 
   static Obj provider(Vm vm, String authority) {
@@ -67,13 +69,18 @@ final class TestStorageProvider {
     GuestUri uri = GuestUri.of(uriPeer);
     String folder = FOLDERS.get(uri.authority());
     if (folder == null) throw new Vm.Thrown(new FileNotFoundException(uri.text()));
-    Path base = root(vm).resolve(folder).toAbsolutePath().normalize();
     String raw = uri.path();
     String rel = raw == null ? "" : raw.replaceFirst("^/+", "");
-    Path file = base.resolve(rel).normalize();
-    if (!file.startsWith(base)) throw new Vm.Thrown(new FileNotFoundException(uri.text() + ": outside the test storage"));
     int parsed = Descriptors.parse(mode);
-    return Descriptors.openHostFile(vm, file, parsed);
+    try {
+      if (rel.isBlank() || rel.contains("\\") || rel.contains(":") || rel.endsWith("/") || rel.endsWith(".") || rel.endsWith(" "))
+        throw new IOException("invalid test storage name");
+      Path path = Path.of("googletest", folder).resolve(rel);
+      Path parent = TestFiles.directory(root(vm), path.getParent(), !mode.equals("r"));
+      return Descriptors.openHostFile(vm, parent.resolve(path.getFileName()), parsed);
+    } catch (IOException | InvalidPathException e) {
+      throw new Vm.Thrown(new FileNotFoundException(uri.text() + ": " + e.getMessage()));
+    }
   }
 
   private static Obj query(Vm vm, Obj uriPeer) {

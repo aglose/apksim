@@ -102,7 +102,10 @@ public final class Main {
             case "all" -> true;
             default -> throw new IllegalArgumentException("--bundles-on takes failed or all");
           };
-          case "--bundles-max" -> bundlesMax = number(value, 1_000_000);
+          case "--bundles-max" -> {
+            bundlesMax = Integer.parseInt(value);
+            if (bundlesMax < 0) throw new IllegalArgumentException("--bundles-max needs a nonnegative count");
+          }
           case "--bundles-redact" -> {
             try { bundlesRedact.add(java.util.regex.Pattern.compile(value)); }
             catch (java.util.regex.PatternSyntaxException e) { throw new IllegalArgumentException("--bundles-redact: " + e.getMessage()); }
@@ -266,10 +269,11 @@ public final class Main {
         try { TimeUnit.SECONDS.sleep(timeout); }
         catch (InterruptedException e) { return; }
         System.err.println("[apksim] art: --timeout " + timeout);
-        if (running[0] != null) {
-          if (running[0].bundles != null) running[0].bundles.watchdog(running[0], "timed out after " + timeout + " s");
-          running[0].threads.dump(System.err);
-          if (running[0].processes != null) try { running[0].processes.close(); } catch (Throwable ignored) {}
+        Vm current = running[0];
+        if (current != null) {
+          if (current.bundles != null) current.bundles.watchdog(current, "timed out after " + timeout + " s");
+          current.threads.dump(System.err);
+          if (current.processes != null) try { current.processes.close(); } catch (Throwable ignored) {}
         }
         System.exit(124);
       }, "apksim-art-timeout");

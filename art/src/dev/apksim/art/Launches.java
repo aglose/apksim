@@ -90,7 +90,7 @@ final class Launches {
   }
 
   static boolean ofTest(Framework fw, String name) {
-    return fw.vm.instrumentation != null && fw.manifest.component(Kind.ACTIVITY, name) == null
+    return fw.vm.instrumentation != null && fw.manifest != null && fw.manifest.component(Kind.ACTIVITY, name) == null
         && fw.vm.instrumentation.manifest.component(Kind.ACTIVITY, name) != null;
   }
 
