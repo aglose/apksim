@@ -80,7 +80,7 @@ static jint JNICALL e_throw(JNIEnv *e, jthrowable t) { return strcpy(thrown, "le
 static jint JNICALL e_throw_new(JNIEnv *e, jclass c, const char *text) { return snprintf(thrown, sizeof thrown, "%s: %s", (char *)c, text), JNI_OK; }
 static jclass JNICALL e_find(JNIEnv *e, const char *name) { return (jclass)name; }
 static jmethodID JNICALL e_method(JNIEnv *e, jclass c, const char *name, const char *sig) { return (jmethodID)name; }
-static jobject JNICALL e_call(JNIEnv *e, jclass c, jmethodID m, ...) {
+static jobject JNICALL e_call(JNIEnv *e, jclass c, jmethodID m, const jvalue *args) {
   return fails() ? strcpy(thrown, "java/lang/OutOfMemoryError"), NULL : (jobject)"two(JI)J\n";
 }
 static const char *JNICALL e_chars(JNIEnv *e, jstring s, jboolean *copied) { return (const char *)s; }
@@ -99,7 +99,7 @@ static jint plain(JNIEnv *e, jclass c) { return 1; }
 static void registering(void) {
   static const struct JNINativeInterface_ table = {
       .ExceptionOccurred = e_occurred, .ExceptionCheck = e_check, .ExceptionClear = e_clear, .Throw = e_throw, .ThrowNew = e_throw_new,
-      .FindClass = e_find, .GetStaticMethodID = e_method, .CallStaticObjectMethod = e_call, .GetStringUTFChars = e_chars,
+      .FindClass = e_find, .GetStaticMethodID = e_method, .CallStaticObjectMethodA = e_call, .GetStringUTFChars = e_chars,
       .ReleaseStringUTFChars = e_release, .DeleteLocalRef = e_delete};
   JNIEnv env = &table;
   jni_classes.elf_loader = (jclass) "ElfLoader";

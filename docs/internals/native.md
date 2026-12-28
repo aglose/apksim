@@ -63,9 +63,6 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (nearly all of the JDK's natives, whose libraries share the JNI table) get HotSpot's `FindClass`. So does a name
   `findFromNative` does not find, which leaves HotSpot's NoClassDefFoundError where ART leaves the loader's
   ClassNotFoundException; should HotSpot find it after all, it initializes it. `NewObjectArray` is `Array.newInstance`.
-  Both (along with `hwbuffer.c`, `atrace.c`, and `devicepaths.c`, which can also run on a thread whose `JNIEnv` was
-  swapped by an ELF library) use the `jvalue[]` (`*A`) JNI calls rather than variadic `Call*Method`, so an ELF library
-  that wraps `JNIEnv->functions` with an Android-compiled forwarding table never receives host-ABI varargs.
   Why (issue 1131): React Native's merged library registers each part's natives in a native method
   (`OpenSourceMergedSoMapping`), called in `NativeArray`'s or `NativeMap`'s initializer under `staticInit`'s lock. Two
   threads in the two initializers waited for each other; or the lookup of `ReadableNativeMap` initialized it inside
@@ -74,6 +71,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Cost, in a loop in a native method on an M-series Mac (JDK 24, C1 only as apps run, medians of 21 interleaved rounds):
   `FindClass` of a loaded class 0.12 -> 1.1 us, on an attached thread 0.11 -> 2.0, a missing one 4.1 -> 8.8, about 6
   before the JIT has compiled it; `NewObjectArray` of four 0.07 -> 0.18.
+  Both (along with `criticalnative.h`, which `RegisterNatives` calls, `hwbuffer.c`, `atrace.c` and `devicepaths.c`, which can also run on a thread whose `JNIEnv` was
+  swapped by an ELF library) use the `jvalue[]` (`*A`) JNI calls rather than variadic `Call*Method`, so an ELF library
+  that wraps `JNIEnv->functions` with an Android-compiled forwarding table never receives host-ABI varargs. Not done:
+  `expatparser.c`, whose calls are variadic still: a library that leaves its table on a thread which then parses with SAX.
   Not done: HotSpot's `FromReflectedMethod` and `FromReflectedField` initialize the class too, and ART's do not; the IDs
   would have to be looked for by name and signature in what JVMTI lists for the class. Checked by `NativeLoaderTest.findClassFromANativeMethodDoesNotInitialize`,
   `aNativeMethodsArrayDoesNotInitializeItsClass`, `forwardedJniTableAvoidsVariadicCalls`,

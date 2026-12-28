@@ -216,7 +216,7 @@ class NativeLoaderTest {
   }
 
   // An ELF library that wraps JNIEnv->functions with an Android-compiled forwarding table must receive
-  // CallStatic*MethodA (jvalue[]) from FindClass, NewObjectArray, and ATrace_*, not host-ABI variadic calls.
+  // CallStatic*MethodA (jvalue[]) from FindClass, NewObjectArray, RegisterNatives and ATrace_*, not host-ABI variadic calls.
   @Test fun forwardedJniTableAvoidsVariadicCalls() {
     OnLoadFixture.loadParentThenChild()
     if (android.os.Build.FINGERPRINT == "robolectric") {
@@ -227,7 +227,7 @@ class NativeLoaderTest {
       val wasEnabled = tracer.getField("enabled").getBoolean(null)
       if (!wasEnabled) setEnabled.invoke(null, true)
       try {
-        assertEquals(205, OnLoadFixture.forwardedJniCalls(OnLoadFixture))
+        assertEquals(305, OnLoadFixture.forwardedJniCalls(OnLoadFixture))
       } finally {
         if (!wasEnabled) setEnabled.invoke(null, false)
       }

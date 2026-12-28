@@ -38,7 +38,9 @@ static int critical_list(JNIEnv *env, jclass c, const JNINativeMethod *methods, 
   jthrowable left = (*env)->ExceptionOccurred(env);
   if (left) (*env)->ExceptionClear(env);
   if (!ask) ask = (*env)->GetStaticMethodID(env, jni_classes.elf_loader, "criticalNatives", "(Ljava/lang/Class;)Ljava/lang/String;");
-  jstring s = ask ? (*env)->CallStaticObjectMethod(env, jni_classes.elf_loader, ask, c) : NULL;
+  // Not the variadic call: env may be a table of the library's own, compiled for Android (native.md, FindClass).
+  jvalue args[] = {{.l = c}};
+  jstring s = ask ? (*env)->CallStaticObjectMethodA(env, jni_classes.elf_loader, ask, args) : NULL;
   if (s) {
     const char *chars = (*env)->GetStringUTFChars(env, s, NULL);
     if (chars) *list = strdup(chars), (*env)->ReleaseStringUTFChars(env, s, chars);

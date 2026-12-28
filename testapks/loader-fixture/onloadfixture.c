@@ -124,8 +124,8 @@ static void JNICALL fwd_call_static_void_a(JNIEnv *env, jclass cls, jmethodID mi
   *env = fwd_hooked;
 }
 
-// An ELF library wrapping JNIEnv->functions with an Android-compiled forwarding table: FindClass, NewObjectArray, and
-// ATrace_* must call CallStatic*MethodA rather than variadic CallStatic*Method (whose ABI differs on macOS arm64).
+// An ELF library wrapping JNIEnv->functions with an Android-compiled forwarding table: FindClass, NewObjectArray,
+// RegisterNatives (which asks Java for the class's @CriticalNative methods) and ATrace_* must call CallStatic*MethodA rather than variadic CallStatic*Method (whose ABI differs on macOS arm64).
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_forwardedJniCalls(
     JNIEnv *env, jclass c, jobject initial) {
   void *android = dlopen("libandroid.so", RTLD_LAZY);
@@ -160,6 +160,8 @@ JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_forwardedJniCall
 
   jclass found = (*env)->FindClass(env, "dev/apksim/composeapp/OnLoadFixture");
   jobjectArray arr = found ? (*env)->NewObjectArray(env, 2, found, initial) : NULL;
+  JNINativeMethod again = {"childValue", "()I", (void *)child_value};
+  jint registered = found ? (*env)->RegisterNatives(env, found, &again, 1) : JNI_ERR;
   atrace_begin("fwd-section");
   atrace_end();
   if (atrace_async_begin) atrace_async_begin("fwd-async", 1);
@@ -176,6 +178,7 @@ JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_forwardedJniCall
   }
   if (fwd_variadic_calls != 0) return -2;
   if (!found || !arr) return -3;
+  if (registered != JNI_OK) return -7;
   if ((*env)->GetArrayLength(env, arr) != 2) return -4;
   jobject e0 = (*env)->GetObjectArrayElement(env, arr, 0);
   jobject e1 = (*env)->GetObjectArrayElement(env, arr, 1);
