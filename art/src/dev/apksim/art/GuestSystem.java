@@ -157,7 +157,7 @@ final class GuestSystem {
     t.on(SYSTEM, "mapLibraryName(Ljava/lang/String;)Ljava/lang/String;",
         (vm, self, a) -> "lib" + Objects.requireNonNull((String) a[0]) + ".so");
     t.on(SYSTEM, "nanoTime()J", (vm, self, a) -> System.nanoTime());
-    t.on(SYSTEM, "currentTimeMillis()J", (vm, self, a) -> System.currentTimeMillis());
+    t.on(SYSTEM, "currentTimeMillis()J", (vm, self, a) -> vm.currentTimeMillis());
     t.on(SYSTEM, "identityHashCode(Ljava/lang/Object;)I", (vm, self, a) -> System.identityHashCode(Interpreter.identity(a[0])));
     t.on(SYSTEM, "arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V", (vm, self, a) -> {
       Interpreter.arrayCopy(vm, a[0], (int) a[1], a[2], (int) a[3], (int) a[4]);

@@ -1,0 +1,428 @@
+package dev.apksim;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.ArrayDeque;
+import java.util.Collections;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * The connections under the binder calls between two JVMs, which {@link RemoteBinders} (the default engine) and the ART
+ * engine's ArtBinders share: an endpoint on loopback, its key, who is at the other end, and calls and their answers in
+ * frames. It knows nothing of Android: B is an engine's binder object, and a call's Parcel is bytes here.
+ *
+ * <p>An endpoint is open to anything on loopback, so a connection first sends the endpoint's key (64 random bits); one
+ * without it is closed before anything else is read from it. Nothing here starts a thread or a socket before the first
+ * use of an endpoint.
+ */
+public abstract class BinderLink<B> implements AutoCloseable {
+  private static final int TX = 1, REPLY = 2;
+  /** How a call went, in an {@link Answer}. */
+  public static final int OK = 0, FAILED = 1, NO_HANDLE = 2, EXCEPTION = 3;
+  /** The largest frame read: past it the connection is closed (a stray client's bytes, not a transaction). */
+  public static final int MAX_FRAME = 16 << 20;
+  /** IBinder.FLAG_ONEWAY. */
+  public static final int ONEWAY = 1;
+  /** In place of a uid as a connection opens: it carries a stream's bytes, not calls. */
+  private static final int STREAM = -1;
+
+  /** One side of a connection: its uid, pid and package. */
+  public record Caller(int uid, int pid, String pkg) {
+    void write(DataOutputStream o) throws IOException {
+      o.writeInt(uid);
+      o.writeInt(pid);
+      o.writeUTF(pkg);
+    }
+  }
+
+  public record Answer(int status, byte[] data) {}
+
+  private static final Answer GONE = new Answer(NO_HANDLE, null);
+
+  private final long key = new SecureRandom().nextLong();
+  private final boolean nested;
+  private ServerSocket server;
+  private volatile boolean closed;
+  private final Map<Integer, B> exported = new ConcurrentHashMap<>();
+  private final Map<B, Integer> handles = new IdentityHashMap<>();
+  private final AtomicInteger nextHandle = new AtomicInteger(1);
+  /** Connections by the endpoint port they reach (made here to call out). */
+  private final Map<Integer, Conn> out = new ConcurrentHashMap<>();
+  private final Set<Conn> accepted = Collections.newSetFromMap(new ConcurrentHashMap<>());
+  /** Runs the calls that arrive, as a device's binder threads do. */
+  public final ExecutorService pool = Executors.newCachedThreadPool(r -> daemon(r, "apksim-binder"));
+
+  /**
+   * NESTED: a call that comes back to a process while a thread of it waits for the call it belongs to runs on that
+   * thread, as the binder driver has it, so a monitor that thread holds is no deadlock. Both ends must agree.
+   */
+  protected BinderLink(boolean nested) { this.nested = nested; }
+
+  /** This process, as the other end of a connection is told. */
+  protected abstract Caller self();
+  /** Someone at the other end of a connection said who it is. */
+  protected void met(Caller c) {}
+  /** Runs a call on one of this process's binders. DATA in the answer is not sent for a one-way call. */
+  protected abstract Answer serve(B binder, int handle, int code, int flags, byte[] payload, Caller who);
+  /** The endpoint at PORT is gone. */
+  protected abstract void died(int port);
+  /** A connection for the stream TOKEN, which the implementation closes. */
+  protected void stream(long token, Socket s, DataInputStream in) throws IOException {
+    throw new IOException("no streams here");
+  }
+
+  private static Thread daemon(Runnable r, String name) {
+    Thread t = new Thread(r, name);
+    t.setDaemon(true);
+    return t;
+  }
+
+  /** This process's endpoint port, starting it if needed. */
+  public final synchronized int port() throws IOException {
+    if (closed) throw new IOException("closed");
+    if (server == null) {
+      ServerSocket s = server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+      daemon(() -> {
+        while (true) {
+          try {
+            Socket c = s.accept();
+            pool.execute(() -> admit(c));
+          } catch (IOException | RejectedExecutionException e) {
+            return;
+          }
+        }
+      }, "apksim-binder-accept").start();
+    }
+    return server.getLocalPort();
+  }
+
+  public final long key() { return key; }
+
+  /** This process's endpoint as others reach it: "PORT:KEY". */
+  public final String endpoint() throws IOException { return port() + ":" + Long.toHexString(key); }
+
+  /** A connection from another process, once it has sent this endpoint's key; any other is closed. */
+  private void admit(Socket c) {
+    try {
+      c.setSoTimeout(5000);
+      DataInputStream in = new DataInputStream(c.getInputStream());
+      if (!MessageDigest.isEqual(longBytes(in.readLong()), longBytes(key))) throw new IOException("wrong key");
+      int uid = in.readInt();
+      if (uid == STREAM) {
+        long token = in.readLong();
+        c.setSoTimeout(0);
+        stream(token, c, in);
+        return;
+      }
+      Caller who = new Caller(uid, in.readInt(), in.readUTF());
+      met(who);
+      c.setSoTimeout(0);
+      Conn conn = new Conn(c, -1, 0);
+      conn.peer = who;
+      accepted.add(conn);
+      if (closed) conn.close();
+      else conn.start();
+    } catch (IOException | RuntimeException e) {
+      try {
+        c.close();
+      } catch (IOException ignored) {
+        // Closed.
+      }
+    }
+  }
+
+  private static byte[] longBytes(long v) { return ByteBuffer.allocate(8).putLong(v).array(); }
+
+  /** The handle another process reaches a binder of this one by. */
+  public final int export(B b) throws IOException {
+    port();
+    synchronized (handles) {
+      Integer h = handles.get(b);
+      if (h != null) return h;
+      int n = nextHandle.getAndIncrement();
+      handles.put(b, n);
+      exported.put(n, b);
+      return n;
+    }
+  }
+
+  /** The binder of this process that a reference names, or null for another process's. */
+  public final B own(int port, long key, int handle) throws IOException {
+    return key == this.key && port == port() ? exported.get(handle) : null;
+  }
+
+  /** Connects to an endpoint, if this process has not yet: from then on {@link #died} tells its end. */
+  public final void connect(int port, long key) throws IOException { reach(port, key); }
+
+  /** Calls a binder of another process. An IOException: that process is gone. */
+  public final Answer call(int port, long key, int handle, int code, int flags, byte[] payload)
+      throws IOException, InterruptedException {
+    return reach(port, key).call(handle, code, flags, payload);
+  }
+
+  /** A connection of its own for the bytes of the stream that PORT's process knows as TOKEN. */
+  public static Socket openStream(int port, long key, long token) throws IOException {
+    Socket s = new Socket(InetAddress.getLoopbackAddress(), port);
+    s.setTcpNoDelay(true);
+    s.getOutputStream().write(ByteBuffer.allocate(20).putLong(key).putInt(STREAM).putLong(token).array());
+    return s;
+  }
+
+  private Conn reach(int port, long key) throws IOException {
+    Conn c = out.get(port);
+    if (c != null && !c.closed) return c;
+    synchronized (out) {
+      c = out.get(port);
+      if (c != null && !c.closed) return c;
+      if (closed) throw new IOException("closed");
+      Socket s = new Socket(InetAddress.getLoopbackAddress(), port);
+      c = new Conn(s, port, key);
+      out.put(port, c);
+      c.start();
+      return c;
+    }
+  }
+
+  /** Ends every connection. The default engine's link lives as long as its JVM. */
+  @Override public void close() {
+    synchronized (this) {
+      closed = true;
+      if (server != null) {
+        try {
+          server.close();
+        } catch (IOException ignored) {
+          // Closed.
+        }
+      }
+    }
+    for (Conn c : List.copyOf(out.values())) c.close();
+    for (Conn c : List.copyOf(accepted)) c.close();
+    pool.shutdown();
+  }
+
+  // ---------------------------------------------------------------- calls that come back
+
+  /** A thread that waits for an answer. It gets that, or first the calls the other side makes to answer. */
+  private static final class Waiter {
+    final LinkedBlockingQueue<Object> inbox = new LinkedBlockingQueue<>();
+    final long chain;
+    Waiter(long chain) { this.chain = chain; }
+  }
+
+  /** The call the current thread runs or makes on behalf of, across processes. */
+  private final ThreadLocal<Long> chain = new ThreadLocal<>();
+  private final Map<Long, Deque<Waiter>> chains = new HashMap<>();
+  private final SecureRandom random = new SecureRandom();
+
+  /** Gives TASK to the thread that waits within CHAIN, if one does. */
+  private boolean handBack(long id, Runnable task) {
+    if (id == 0) return false;
+    synchronized (chains) {
+      Deque<Waiter> waiting = chains.get(id);
+      return waiting != null && waiting.peek().inbox.add(task);
+    }
+  }
+
+  private Waiter enter() {
+    if (!nested) return new Waiter(0);
+    Long id = chain.get();
+    Waiter w = new Waiter(id != null ? id : random.nextLong() | 1);
+    synchronized (chains) { chains.computeIfAbsent(w.chain, k -> new ArrayDeque<>()).push(w); }
+    return w;
+  }
+
+  private void leave(Waiter w) {
+    if (!nested) return;
+    synchronized (chains) {
+      Deque<Waiter> waiting = chains.get(w.chain);
+      waiting.remove(w);
+      if (waiting.isEmpty()) chains.remove(w.chain);
+    }
+    // The process it called ended, and with it the answer, while another still calls back.
+    for (Object left; (left = w.inbox.poll()) != null; ) if (left instanceof Runnable task) pool.execute(task);
+  }
+
+  private void within(long id, Runnable task) {
+    Long before = chain.get();
+    if (id != 0) chain.set(id);
+    else chain.remove();
+    try {
+      task.run();
+    } finally {
+      if (before != null) chain.set(before);
+      else chain.remove();
+    }
+  }
+
+  // ---------------------------------------------------------------- a connection
+
+  /** One connection: calls and replies in both directions, framed; one reader thread. */
+  private final class Conn {
+    final Socket socket;
+    final int port;  // the endpoint it reaches, or -1 for one accepted here
+    final DataOutputStream os;
+    final DataInputStream is;
+    final Map<Integer, Waiter> waiting = new ConcurrentHashMap<>();
+    final AtomicInteger nextTx = new AtomicInteger(1);
+    /** One-way calls run one at a time, in the order they came, as a device runs them per binder node. */
+    final ExecutorService oneway = Executors.newSingleThreadExecutor(r -> daemon(r, "apksim-binder-oneway"));
+    volatile boolean closed;
+    /** Who is at the other end: their calls run with this identity. */
+    volatile Caller peer;
+
+    /** KEY: the endpoint's key, sent first on a connection made here (0 for one accepted here, already admitted). */
+    Conn(Socket s, int port, long key) throws IOException {
+      this.socket = s;
+      this.port = port;
+      s.setTcpNoDelay(true);
+      os = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 1 << 16));
+      is = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 16));
+      // A connection made here opens with the key and who this is; one accepted here answers with who this is (the
+      // other side reads it before anything else, in read).
+      if (port >= 0) os.writeLong(key);
+      self().write(os);
+      os.flush();
+    }
+
+    void start() { daemon(this::read, "apksim-binder-reader").start(); }
+
+    void send(int type, int tx, int a, int b, int c, long chain, byte[] payload) throws IOException {
+      synchronized (os) {
+        os.writeByte(type);
+        os.writeInt(tx);
+        os.writeInt(a);
+        os.writeInt(b);
+        os.writeInt(c);
+        if (nested) os.writeLong(chain);
+        os.writeInt(payload.length);
+        os.write(payload);
+        os.flush();
+      }
+    }
+
+    private void read() {
+      try {
+        if (peer == null) {
+          Caller c = new Caller(is.readInt(), is.readInt(), is.readUTF());
+          met(c);
+          peer = c;
+        }
+        while (true) {
+          int type = is.readByte();
+          int tx = is.readInt(), a = is.readInt(), b = is.readInt(), c = is.readInt();
+          long id = nested ? is.readLong() : 0;
+          int length = is.readInt();
+          if (length < 0 || length > MAX_FRAME) throw new IOException("a frame of " + length + " bytes");
+          byte[] payload = new byte[length];
+          is.readFully(payload);
+          if (type == REPLY) {
+            Waiter w = waiting.remove(tx);
+            if (w != null) w.inbox.add(new Answer(a, payload));
+          } else {
+            Runnable call = () -> within(id, () -> answer(tx, a, b, c, payload));
+            if ((c & ONEWAY) != 0) oneway.execute(call);
+            else if (!handBack(id, call)) pool.execute(call);
+          }
+        }
+      } catch (IOException | RuntimeException | OutOfMemoryError e) {
+        close();  // (a waiting call is then told its other side is gone, not left waiting)
+      }
+    }
+
+    private void answer(int tx, int handle, int code, int flags, byte[] payload) {
+      B b = exported.get(handle);
+      Answer answer = b == null ? GONE : serve(b, handle, code, flags, payload, peer);
+      if ((flags & ONEWAY) != 0) return;
+      try {
+        send(REPLY, tx, answer.status, 0, 0, 0, answer.data == null ? new byte[0] : answer.data);
+      } catch (IOException e) {
+        close();
+      }
+    }
+
+    /** A call out: its reply, or a dead connection. */
+    Answer call(int handle, int code, int flags, byte[] payload) throws IOException, InterruptedException {
+      int tx = nextTx.getAndIncrement();
+      if ((flags & ONEWAY) != 0) {
+        transmit(tx, handle, code, flags, 0, payload);
+        return new Answer(OK, null);
+      }
+      Waiter w = enter();
+      boolean interrupted = false;
+      try {
+        waiting.put(tx, w);
+        transmit(tx, handle, code, flags, w.chain, payload);
+        while (true) {
+          Object next;
+          try {
+            next = w.inbox.take();
+          } catch (InterruptedException e) {
+            if (!nested) throw e;
+            interrupted = true;  // the binder driver waits on, and so does the thread's interrupt
+            continue;
+          }
+          if (next instanceof Runnable task) task.run();
+          else if (((Answer) next).data == null) throw new EOFException();
+          else return (Answer) next;
+        }
+      } finally {
+        waiting.remove(tx);
+        leave(w);
+        if (interrupted) Thread.currentThread().interrupt();
+      }
+    }
+
+    private void transmit(int tx, int handle, int code, int flags, long chain, byte[] payload) throws IOException {
+      try {
+        if (closed) throw new IOException("closed");
+        send(TX, tx, handle, code, flags, chain, payload);
+      } catch (IOException e) {
+        close();
+        throw e;
+      }
+    }
+
+    void close() {
+      synchronized (this) {
+        if (closed) return;
+        closed = true;
+      }
+      try {
+        socket.close();
+      } catch (IOException ignored) {
+        // Already closed.
+      }
+      oneway.shutdown();
+      accepted.remove(this);
+      for (Integer tx : waiting.keySet()) {
+        Waiter w = waiting.remove(tx);
+        if (w != null) w.inbox.add(GONE);
+      }
+      if (port >= 0) {
+        out.remove(port, this);
+        died(port);
+      }
+    }
+  }
+}

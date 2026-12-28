@@ -85,7 +85,7 @@ public final class ArtManifest implements Axml.Visitor {
     }
     public String process() {
       String own = attribute("process");
-      if (own == null) return kind == Kind.APPLICATION || appInfo == null ? pkg : appInfo.process();
+      if (own == null || own.isEmpty()) return kind == Kind.APPLICATION || appInfo == null ? pkg : appInfo.process();
       return own.startsWith(":") ? pkg + own : own;
     }
     public int launchMode() { return number("launchMode", 0); }
@@ -304,6 +304,17 @@ public final class ArtManifest implements Axml.Visitor {
   }
   public String launcherName() { return launcher; }
   public String application() { return application == null ? null : descriptor(application); }
+
+  /** Whether any declared component targets a process other than the application's default process. */
+  public boolean hasSecondaryProcesses() {
+    String def = appInfo == null ? pkg : appInfo.process();
+    for (Kind k : new Kind[]{Kind.SERVICE, Kind.PROVIDER, Kind.RECEIVER, Kind.ACTIVITY}) {
+      for (Info info : components(k)) {
+        if (!info.process().equals(def)) return true;
+      }
+    }
+    return false;
+  }
 
   /** The enabled component a launch option names, by full name, .Name or a suffix that only one of them has. */
   public String activityName(String requested) {

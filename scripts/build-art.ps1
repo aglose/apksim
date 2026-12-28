@@ -23,7 +23,7 @@ $out = Join-Path $work 'art.jar'
 $new = Join-Path $scratch 'art.jar'
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'art/src') -Recurse -Filter '*.java' -File |
              Select-Object -ExpandProperty FullName)
-foreach ($name in 'Axml', 'DeviceProfile', 'NodeSelector', 'JsonOut', 'net/Json', 'net/Conditions', 'video/Mp4', 'video/Mp4Writer', 'video/WebM', 'video/OggOpus', 'video/MediaProbe', 'webview/PageScripts', 'DataSeeds', 'SdcardSeeds') {
+foreach ($name in 'Axml', 'BinderLink', 'DeviceProfile', 'NodeSelector', 'JsonOut', 'net/Json', 'net/Conditions', 'video/Mp4', 'video/Mp4Writer', 'video/WebM', 'video/OggOpus', 'video/MediaProbe', 'webview/PageScripts', 'DataSeeds', 'SdcardSeeds') {
   $sources += Join-Path $root "runtime/src/main/java/dev/apksim/$name.java"
 }
 $sources += Join-Path $root 'runtime/src/main/java/dev/apksim/dex/DexFile.java'

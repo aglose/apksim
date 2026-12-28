@@ -436,7 +436,7 @@ final class AndroidContext {
         if ((int) a[0] < 30) throw new Vm.Thrown(new IllegalArgumentException("Invalid extension ID"));
         return 0; // No Mainline extension modules installed.
       }
-      case "Landroid/animation/ValueAnimator;.getDurationScale()F" -> { return Float.floatToIntBits(1f); }
+      case "Landroid/animation/ValueAnimator;.getDurationScale()F" -> { return Float.floatToIntBits(vm.framework.animScale); }
       case ACCESSIBILITY + ".interrupt()V", ACCESSIBILITY + ".sendAccessibilityEvent(Landroid/view/accessibility/AccessibilityEvent;)V" -> {
         if (!LateTrees.of(vm).on()) throw new Vm.Thrown(new IllegalStateException("Accessibility off. Did you forget to check that?"));
         return null; // no service listens: commands read the tree instead

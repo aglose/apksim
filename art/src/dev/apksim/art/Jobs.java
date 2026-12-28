@@ -264,6 +264,7 @@ final class Jobs {
       Beans.set(params, "expired", number(job.info, "periodic") == 0 && vm.framework.now() >= job.latest && !met(job.info) ? 1 : 0);
       job.uris.clear();
     }
+    if (vm.processes != null && vm.processes.runJob(job.info, job.key.namespace, ok -> finished(params, !ok))) return;
     service = Services.of(vm).hold(service(job.info));
     synchronized (this) { job.service = service; }
     boolean own = vm.assignable(service.type, SERVICE);
@@ -273,9 +274,53 @@ final class Jobs {
     if ((int) vm.call(runner, own ? "onStartJob" : "start", "(" + PARAMS + ")Z", params) == 0) finished(params, false);
   }
 
+  /** Runs a job scheduled in another process on this process's JobService; catches startup exceptions to trigger backoff. */
+  void runForAnother(Obj jobInfo, String namespace, java.util.function.Consumer<Boolean> done) {
+    Key key = new Key(namespace, number(jobInfo, "id"));
+    Job job = new Job(key, jobInfo);
+    Obj params = job.params = vm.allocate(PARAMS);
+    params.data = job;
+    Beans.set(params, "remoteDone", done);
+    Obj service;
+    try {
+      service = Services.of(vm).hold(service(jobInfo));
+      job.service = service;
+      boolean own = vm.assignable(service.type, SERVICE);
+      Obj runner = own ? service : (Obj) vm.call(service, "onBind", "(" + Intents.TYPE + ")Landroid/os/IBinder;", vm.construct(Intents.TYPE));
+      if (runner == null || !own && !vm.assignable(runner.type, LOCAL)) {
+        Services.of(vm).release(service);
+        done.accept(true);
+        return;
+      }
+      job.runner = runner;
+      int keep = (int) vm.call(runner, own ? "onStartJob" : "start", "(" + PARAMS + ")Z", params);
+      if (keep == 0) finished(params, false);
+    } catch (Throwable t) {
+      System.err.println("[apksim] remote job " + key.id + " threw on start: " + t);
+      if (job.service != null) {
+        Services.of(vm).release(job.service);
+        job.service = null;
+      }
+      done.accept(false);
+    }
+  }
+
   /** The job says it is done, from any thread. */
+  @SuppressWarnings("unchecked")
   void finished(Obj params, boolean again) {
     Job job = (Job) params.data;
+    Object remote = get(params, "remoteDone", null);
+    if (remote != null) {
+      Obj service;
+      synchronized (this) {
+        if (job.params != params) return;
+        service = job.service;
+        job.params = job.service = null;
+      }
+      if (service != null) Services.of(vm).release(service);
+      ((java.util.function.Consumer<Boolean>) remote).accept(!again);
+      return;
+    }
     Obj service;
     synchronized (this) {
       if (job.params != params) return;
@@ -289,6 +334,43 @@ final class Jobs {
       }
     }
     if (service != null) Services.of(vm).release(service);
+  }
+
+  synchronized String describe() {
+    if (pending.isEmpty()) return "";
+    String pkg = vm.framework.context.pkg;
+    StringBuilder sb = new StringBuilder();
+    for (Job j : pending.values()) {
+      if (sb.length() > 0) sb.append('\n');
+      String svc = service(j.info);
+      if (svc.startsWith(pkg + ".")) svc = svc.substring(pkg.length());
+      sb.append(j.key.id).append(": ").append(svc);
+      if (j.key.namespace != null) sb.append(" [").append(j.key.namespace).append(']');
+      if (j.params != null) sb.append(" running");
+    }
+    return sb.toString();
+  }
+
+  String runNow(int id) {
+    Job found = null;
+    synchronized (this) {
+      for (Job j : pending.values()) if (j.key.id == id) { found = j; break; }
+    }
+    if (found == null) return null;
+    Job target = found;
+    vm.framework.loopers.postMain(() -> run(target));
+    return "ran job " + id;
+  }
+
+  synchronized String dumpsys() {
+    StringBuilder sb = new StringBuilder();
+    for (Job j : pending.values()) {
+      sb.append("  JOB #").append(j.key.id).append('\n');
+      if (j.key.namespace != null) sb.append("    Namespace: ").append(j.key.namespace).append('\n');
+      sb.append("    Service: ").append(vm.framework.context.pkg).append('/').append(service(j.info)).append('\n');
+      if (j.params != null) sb.append("    Tracking: RUNNING\n");
+    }
+    return sb.toString();
   }
 
   private void retry(Job job) {

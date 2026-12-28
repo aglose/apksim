@@ -73,6 +73,13 @@ final class PendingIntents {
 
   static Token of(Object pending) { return (Token) ((Obj) pending).data; }
 
+  /** Reconstructs a PendingIntent received from another process of the same app. */
+  Obj fromRemote(String kind, int code, Obj[] intents, int flags) {
+    int f = (flags & (IMMUTABLE | MUTABLE | ONE_SHOT)) | UPDATE;
+    if ((f & (IMMUTABLE | MUTABLE)) == 0) f |= IMMUTABLE;
+    return token(kind, code, intents, f, null);
+  }
+
   /** Run what the token stands for. Null fill leaves the intent as it was made. */
   void send(Obj peer, int code, Obj fill, Object finished, Object handler, boolean exception) {
     Token token = (Token) peer.data;

@@ -84,13 +84,9 @@ final class GuestContent {
         case "notifyChange(" + Extras.URI_TYPE + OBSERVER + ")V", "notifyChange(" + Extras.URI_TYPE + OBSERVER + "Z)V",
              "notifyChange(" + Extras.URI_TYPE + OBSERVER + "I)V" -> {
           Obj uri = (Obj) a[0];
-          Jobs.of(vm).changed(uri);
-          for (Registration r : observers) {
-            if (!r.matches((GuestUri) uri.data)) continue;
-            boolean same = r.observer == a[1];
-            if (!same || (int) vm.call(r.observer, "deliverSelfNotifications", "()Z") != 0)
-              dispatch(vm, r.observer, same ? 1 : 0, only(uri), a.length > 2 && method.endsWith("I)V") ? (int) a[2] : 0);
-          }
+          int flags = a.length > 2 && method.endsWith("I)V") ? (int) a[2] : 0;
+          notifyLocal(vm, uri, a[1], flags);
+          if (vm.processes != null) vm.processes.tellObservers(uri, flags);
         }
         default -> throw new UnsupportedOperationException(owner + "." + method);
       }
@@ -98,5 +94,19 @@ final class GuestContent {
       return collection(owner, (String) a[0]);
     } else throw new UnsupportedOperationException(owner + "." + method);
     return null;
+  }
+
+  void notifyFromRemote(Vm vm, Obj uri, int flags) {
+    notifyLocal(vm, uri, null, flags);
+  }
+
+  private void notifyLocal(Vm vm, Obj uri, Object origin, int flags) {
+    Jobs.of(vm).changed(uri);
+    for (Registration r : observers) {
+      if (!r.matches((GuestUri) uri.data)) continue;
+      boolean same = r.observer == origin;
+      if (!same || (int) vm.call(r.observer, "deliverSelfNotifications", "()Z") != 0)
+        dispatch(vm, r.observer, same ? 1 : 0, only(uri), flags);
+    }
   }
 }

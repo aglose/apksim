@@ -11,15 +11,16 @@ public final class Main {
   private int bundlesMax = 50;
   private final java.util.List<java.util.regex.Pattern> bundlesRedact = new java.util.ArrayList<>();
   private java.util.List<String> rawArgs = java.util.List.of();
-  private String slots, location;
+  private String slots, location, clockSpec, timezone;
   private Path recording;
-  private boolean bluetooth = true;
+  private boolean bluetooth = true, declaredProcesses, noActivity, child;
   private final java.util.List<String> peripherals = new java.util.ArrayList<>();
   private final java.util.List<String> sensors = new java.util.ArrayList<>();
+  private final java.util.List<String> broadcasts = new java.util.ArrayList<>();
   private boolean fresh, soft, offlineWebView;
   private Connectivity.Profile profile = Connectivity.Profile.ONLINE;
   private int nightMode = 1;
-  private float fontScale = 1;
+  private float fontScale = 1, animScale = 1;
   private final java.util.List<String> dataFiles = new java.util.ArrayList<>(), sdcardFiles = new java.util.ArrayList<>();
   private int adbPort = -1;
   private final java.util.List<Path> plugins = new java.util.ArrayList<>();
@@ -51,7 +52,10 @@ public final class Main {
       else if (arg.equals("--fresh")) fresh = true;
       else if (arg.equals("--test-worker")) testWorker = true;
       else if (arg.equals("--pooled")) pooled = true;
-      else if (arg.equals("--no-autofill")) {
+      else if (arg.equals("--no-activity")) noActivity = true;
+      else if (arg.equals("--no-defaults") || arg.equals("--no-relaunch-on-exit")) {
+        // Handled by launcher or no-op in standalone ART.
+      } else if (arg.equals("--no-autofill")) {
         // ART has no host autofill.
       } else if (arg.equals("--no-sandbox")) {
         // The Mac launcher's to act on.
@@ -135,6 +139,21 @@ public final class Main {
             sensors.add(value.replace('=', ' ').replace(':', ' '));
           }
           case "--locale" -> locale = value;
+          case "--timezone" -> timezone = value;
+          case "--clock" -> clockSpec = value;
+          case "--anim-scale" -> animScale = Float.parseFloat(value);
+          case "--broadcast" -> broadcasts.add(value);
+          case "--processes" -> {
+            if (!value.equals("one") && !value.equals("declared"))
+              throw new IllegalArgumentException("--processes takes one or declared");
+            declaredProcesses = value.equals("declared");
+          }
+          case "--process" -> {
+            if (!value.equals("-")) throw new IllegalArgumentException("ART child processes read their settings from stdin");
+            child = true;
+            noActivity = true;
+            headless = true;
+          }
           case "--device" -> device = value;
           case "--control" -> port = value.equals("auto") ? 0 : number(value, 65535);
           case "--control-token-file" -> token = Path.of(value).toAbsolutePath();
@@ -160,6 +179,8 @@ public final class Main {
       throw new IllegalArgumentException("--webview offline is unavailable in ART instrumentation");
     if (testApk != null && slots != null)
       throw new IllegalArgumentException("ART test instances use isolated data, without persistent slots");
+    if (testApk != null && (declaredProcesses || child))
+      throw new IllegalArgumentException("--processes declared cannot be combined with --instrument");
     if (testApk != null && (!Files.isRegularFile(testApk) || port >= 0 || adbPort >= 0 || shot != null ||
         activity != null || once || !launchFlags.isEmpty()))
       throw new IllegalArgumentException("--instrument needs a local test APK and cannot be combined with interactive or first-frame options");
@@ -187,10 +208,10 @@ public final class Main {
     }
 
     void apply(Vm vm) throws IOException {
-      if (location != null && (!location.contains(",") || !Locations.command(vm, location).equals("ok")))
+      if (location != null && (!location.contains(",") || !Commands.device(vm, "location", location).equals("ok")))
         throw new IllegalArgumentException("--location takes LAT,LNG");
       for (String sensor : sensors) {
-        String reply = SensorControls.command(vm, sensor);
+        String reply = Commands.device(vm, "sensor", sensor);
         if (reply.startsWith("error:")) throw new IllegalArgumentException("--sensor " + reply);
       }
       vm.framework.soft = soft;
@@ -214,6 +235,9 @@ public final class Main {
 
   /** Says why the app or the engine ended, and exits. */
   private static void die(Vm vm, Throwable t) {
+    if (vm != null && vm.processes != null) {
+      try { vm.processes.close(); } catch (Throwable ignored) {}
+    }
     if (t instanceof Vm.Thrown e) {
       System.err.println("[apksim] art: app exception: " + e.getMessage());
       if (vm != null) try { vm.stack.print(vm, e.value, new PrintWriter(System.err)); }
@@ -243,6 +267,7 @@ public final class Main {
         if (running[0] != null) {
           if (running[0].bundles != null) running[0].bundles.watchdog(running[0], "timed out after " + timeout + " s");
           running[0].threads.dump(System.err);
+          if (running[0].processes != null) try { running[0].processes.close(); } catch (Throwable ignored) {}
         }
         System.exit(124);
       }, "apksim-art-timeout");
@@ -261,9 +286,28 @@ public final class Main {
     }
     Apk archive = Apk.read(apk);
     var manifest = archive.manifest();
-    String target = "L" + manifest.activityName(activity).replace('.', '/') + ";";
+    String target = noActivity ? null : "L" + manifest.activityName(activity).replace('.', '/') + ";";
     Vm vm = new Vm(archive.files(), manifest.packageName());
+    vm.framework.manifest = manifest;
     running[0] = vm;
+    if (child) {
+      vm.processes = ArtProcesses.createChild(vm, apk);
+      ArtProcesses.Told t = vm.processes.told();
+      locale = t.locale();
+      nightMode = t.nightMode();
+      fontScale = t.fontScale();
+      animScale = t.animScale();
+      if (!noNetwork && t.networkProfile() != null && !t.networkProfile().isEmpty()) {
+        try { profile = Connectivity.Profile.parse(t.networkProfile()); }
+        catch (IllegalArgumentException ignored) {}
+      }
+      environment = new Environment(soft, nightMode, fontScale, location, sensors, java.util.List.of(), java.util.List.of(),
+          bluetooth, peripherals, recording == null ? null : HarReplay.load(recording));
+    } else {
+      if (clockSpec != null) vm.clockOffset = java.time.Instant.parse(clockSpec).toEpochMilli() - System.currentTimeMillis();
+      if (timezone != null) java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(timezone));
+      if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
+    }
     if (offlineWebView) {
       dev.apksim.webview.Mac.require();
       vm.offlineWebView = true;
@@ -281,8 +325,9 @@ public final class Main {
     // Threads the library starts for the app (Timer, executors) report like the app's own.
     Thread.setDefaultUncaughtExceptionHandler(threads(vm));
     Framework app = vm.framework;
-    app.manifest = manifest;
-    app.prompts.policy(permissions);
+    app.noActivity = noActivity;
+    app.animScale = animScale;
+    if (!child) app.prompts.policy(permissions);
     app.prompts.hasControl = port >= 0 || adbPort >= 0;
     app.prompts.showDialogs = !headless || !app.prompts.hasControl || permissions.equals("screen");
     manifest.resources = id -> {
@@ -291,9 +336,10 @@ public final class Main {
     };
     app.device(device);
     try (Database databases = app.database;
-         DataSlot data = slots == null ? null : DataSlot.open(vm, slots, fresh);
+         DataSlot data = slots == null || child ? null : DataSlot.open(vm, slots, fresh);
          GuestThreads threads = vm.threads; Control control = new Control(port, token);
-         ServicePlugins installed = plugins.isEmpty() ? null : ServicePlugins.open(vm, plugins)) {
+         ServicePlugins installed = plugins.isEmpty() ? null : ServicePlugins.open(vm, plugins);
+         ArtProcesses others = vm.processes) { // they end before the data slot is saved
       // Share the control wait with guest loopers. A full queue already guarantees a wakeup.
       Control.Request wake = new Control.Request(null);
       vm.wakeup = () -> { if (!control.requests.contains(wake)) control.requests.offer(wake); };
@@ -305,7 +351,28 @@ public final class Main {
       }
       environment.apply(vm);
       app.application(manifest.application());
+      if (noActivity) {
+        for (String b : broadcasts) Broadcasts.sendShell(vm, b);
+        if (port >= 0) control.listen(apk, device);
+        while (!quit && !app.finished()) {
+          threads.checkFailure();
+          app.turn();
+          long wait = Math.min(app.nextDelay(), 50);
+          Control.Request r = control.requests.poll(wait, TimeUnit.MILLISECONDS);
+          if (r == null || r == wake) continue;
+          String line = r.line();
+          boolean checked = line.startsWith("checked ");
+          if (checked) line = line.substring(8);
+          String result;
+          try { result = answer(vm, line); }
+          catch (IOException | InvalidPathException e) { result = "error: " + e.getMessage(); }
+          r.answer().complete((checked ? (result.startsWith("error:") ? "failed " : "ok ") : "") + result);
+          if (quit || app.finished()) r.sent().await(1, TimeUnit.SECONDS);
+        }
+        return;
+      }
       app.launch(target, launchFlags);
+      for (String b : broadcasts) Broadcasts.sendShell(vm, b);
       threads.checkFailure();
       if (app.finished()) return;
       control.listen(apk, device);
@@ -408,5 +475,16 @@ public final class Main {
     if (line.equals("screencap -p")) return AdbShell.capture(vm.framework);
     if (line.startsWith("am start -n ")) return AdbShell.start(vm.framework, line.substring(12));
     return vm.framework.command(line);
+  }
+
+  private java.util.List<String> childBaseFlags() {
+    java.util.List<String> flags = new java.util.ArrayList<>();
+    if (noNetwork) flags.add("--no-network");
+    if (allowNative) flags.add("--allow-native");
+    if (translateArm) flags.add("--translate-arm64");
+    if (!bluetooth) { flags.add("--bluetooth"); flags.add("off"); }
+    for (String p : peripherals) { flags.add("--ble"); flags.add(p); }
+    if (recording != null) { flags.add("--network"); flags.add("replay"); flags.add(recording.toAbsolutePath().toString()); }
+    return flags;
   }
 }

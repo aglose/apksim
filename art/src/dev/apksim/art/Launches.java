@@ -41,6 +41,10 @@ final class Launches {
       throw Platform.error(vm, "Landroid/util/AndroidRuntimeException;", "Calling startActivity() from outside of an Activity context requires the "
           + "FLAG_ACTIVITY_NEW_TASK flag. Is this really what you want?");
     if (i.component == null) i.component = new Component(vm.framework.context.pkg, found.get(0).info().name());
+    if (vm.processes != null && vm.processes.isOther()) {
+      vm.processes.startActivityInHub(intent);
+      return;
+    }
     vm.framework.pending.add(new Framework.Start(intent, found.get(0).info(), request, from));
     vm.wakeMain();
   }

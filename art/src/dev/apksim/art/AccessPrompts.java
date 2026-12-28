@@ -91,11 +91,14 @@ final class AccessPrompts {
     String[] args = arg.strip().split("\\s+");
     if (args[0].equals("grant") || args[0].equals("revoke") || args[0].equals("reset")) {
       String result = fw.context.permissions.change(args[0], args);
-      if (result.equals("ok") && question != null) {
-        question = null;
-        if (prompt != null) { vm.call(prompt, "dismiss", "()V"); prompt = null; }
-        requests.element().groups = null;
-        ask();
+      if (result.equals("ok")) {
+        if (vm.processes != null) vm.processes.permissionsChanged();
+        if (question != null) {
+          question = null;
+          if (prompt != null) { vm.call(prompt, "dismiss", "()V"); prompt = null; }
+          requests.element().groups = null;
+          ask();
+        }
       }
       return result;
     }
@@ -113,6 +116,7 @@ final class AccessPrompts {
       prompt = null;
     }
     fw.context.permissions.answer(requests.element().groups.remove().getValue(), allow);
+    if (vm.processes != null) vm.processes.permissionsChanged();
     ask();
   }
 

@@ -29,6 +29,49 @@ final class Parcels {
   private int position, size;
   private final TreeMap<Integer, Object> objects = new TreeMap<>();
 
+  /** A descriptor for another process. As Android's, the Parcel has a duplicate of its own, and each reader gets one. */
+  record Held(Obj descriptor) {}
+
+  /** Closes the duplicates this Parcel holds. */
+  void release(Vm vm) {
+    for (Object o : objects.values()) if (o instanceof Held h) Descriptors.release(vm, h.descriptor);
+    objects.values().removeIf(o -> o instanceof Held);
+  }
+
+  int rawSize() { return Math.max(size, position); }
+  byte[] rawBytes() { return Arrays.copyOf(data.array(), rawSize()); }
+  TreeMap<Integer, Object> sideObjects() { return objects; }
+  int position() { return position; }
+  void setPosition(int pos) { position = pos; }
+
+  void restoreRaw(byte[] raw, Map<Integer, Object> restored) {
+    data = ByteBuffer.wrap(raw.length == 0 ? new byte[64] : raw.clone()).order(ByteOrder.LITTLE_ENDIAN);
+    size = raw.length;
+    position = 0;
+    objects.clear();
+    objects.putAll(restored);
+  }
+
+  void writeBinder(Object binder) { writeObject(binder); }
+  Obj readBinder(Vm vm) { return (Obj) readObject(vm); }
+  void writeRawBytes(byte[] bytes) { writeBytes(bytes, 0, bytes == null ? 0 : bytes.length); }
+  byte[] readRawBytes() { return readBytes(); }
+  void writeStrings(String[] values) { writeArray(values, 4); }
+  String[] readStrings(Vm vm) { return (String[]) create(vm, "[Ljava/lang/String;"); }
+  void writeInts(int[] values) { writeArray(values, 4); }
+  int[] readInts(Vm vm) { return (int[]) create(vm, "[I"); }
+  Object readPlatform(Vm vm, String type) { return read(vm, type); }
+  void writeBundleObj(Vm vm, Obj bundle) { writeBundle(vm, bundle); }
+  Obj readBundleObj(Vm vm, String type) { return readBundle(vm, type, null); }
+  void writeExceptionObj(Vm vm, Object thrown) { writeException(vm, thrown); }
+  void readExceptionCheck(Vm vm) {
+    int code = readInt();
+    if (code == 0) return;
+    String message = readString();
+    readInt();
+    readException(vm, code, message);
+  }
+
   /** What stands behind the CREATOR of a platform type. */
   private record Maker(String type) {}
   private static final class Makers {
@@ -111,14 +154,16 @@ final class Parcels {
     int at = position;
     if (readInt() != OBJECT) return null;
     Object value = objects.get(at);
+    if (value instanceof Held h) return Descriptors.duplicate(vm, h.descriptor);
     if (value instanceof Frozen f) objects.put(at, value = thaw(vm, f));
     return value;
   }
 
-  private void append(Parcels from, int offset, int count) {
+  private void append(Vm vm, Parcels from, int offset, int count) {
     if (offset < 0 || count < 0 || offset > from.size - count) throw new Vm.Thrown(new IllegalArgumentException("invalid Parcel range"));
     byte[] bytes = Arrays.copyOfRange(from.data.array(), offset, offset + count);
     Map<Integer, Object> moved = new TreeMap<>(from.objects.subMap(offset, offset + count));
+    moved.replaceAll((at, value) -> value instanceof Held h ? new Held(Descriptors.duplicate(vm, h.descriptor)) : value);
     reserve(count);
     System.arraycopy(bytes, 0, data.array(), position, count);
     moved.forEach((at, value) -> objects.put(at - offset + position, value));
@@ -139,7 +184,10 @@ final class Parcels {
   private static final String STYLE = "Landroid/text/style/";
   private static String[] span(String type) { return type.startsWith(STYLE) ? MADE.get(type.substring(STYLE.length(), type.length() - 1)) : null; }
 
-  private record Frozen(int kind, byte[] bytes) {}
+  record Frozen(int kind, byte[] bytes) {}
+
+  static Frozen freezeObject(Vm vm, Object value) { return freeze(vm, value); }
+  static Object thawObject(Vm vm, Frozen f) { return thaw(vm, f); }
 
   private byte[] marshall(Vm vm) {
     byte[] own = Arrays.copyOf(data.array(), size);
@@ -160,6 +208,7 @@ final class Parcels {
   }
   private static Frozen freeze(Vm vm, Object value) {
     if (value instanceof Frozen f) return f;
+    if (value instanceof Held h) value = h.descriptor;
     String type = vm.type(value);
     if (vm.assignable(type, Binders.IBINDER)) throw new Vm.Thrown(new RuntimeException("Tried to marshall a Parcel that contained Binder objects."));
     if (type.equals(Descriptors.PFD)) throw new Vm.Thrown(new RuntimeException("Tried to marshall a Parcel that contained file descriptors."));
@@ -379,12 +428,175 @@ final class Parcels {
         p.writeLong(id.getMostSignificantBits());
         p.writeLong(id.getLeastSignificantBits());
       }
+      case Processes.USER -> p.writeInt(self.data instanceof Integer id ? id : 0);
+      case Descriptors.PFD, Descriptors.ASSET -> {
+        if (vm.processes == null) { p.writeObject(self); break; }
+        p.writeObject(new Held(Descriptors.duplicate(vm, self)));
+        if ((flags & 1) != 0) Descriptors.release(vm, self); // PARCELABLE_WRITE_RETURN_VALUE
+      }
+      case Intents.TYPE -> writeIntent(vm, self, p);
+      case Loopers.MESSAGE -> writeMessage(vm, self, p);
+      case Jobs.INFO -> writeJobInfo(vm, self, p);
+      case GuestValues.TYPE -> {
+        GuestValues gv = GuestValues.of(self);
+        Map<String, Object> vals = gv == null ? null : gv.map();
+        p.writeInt(vals == null ? -1 : vals.size());
+        if (vals != null) vals.forEach((k, v) -> { p.writeString(k); p.writeValue(vm, Interpreter.boxed(v), 0); });
+      }
+      case "Landroid/media/AudioAttributes;" -> {
+        p.writeInt((int) Beans.value(self, "usage", "I"));
+        p.writeInt((int) Beans.value(self, "contentType", "I"));
+        p.writeInt((int) Beans.value(self, "flags", "I"));
+      }
+      case "Landroid/graphics/Rect;" -> {
+        p.writeInt(Geometry.get(self, "left"));
+        p.writeInt(Geometry.get(self, "top"));
+        p.writeInt(Geometry.get(self, "right"));
+        p.writeInt(Geometry.get(self, "bottom"));
+      }
       case Framework.ABS_STATE, Framework.BASE_STATE -> p.writeParcelable(vm, self.data, flags);
       default -> {
         Object copy = Extras.copy(self);
         p.writeObject(copy == self && !Binders.shared(owner) ? own(vm, owner, self) : copy);
       }
     }
+  }
+
+  private static void writeIntent(Vm vm, Obj self, Parcels p) {
+    Intents i = Intents.of(self);
+    p.writeString(i.action);
+    p.writeString(i.data == null ? null : i.data.text());
+    p.writeString(i.mimeType);
+    p.writeString(i.identifier);
+    p.writeInt(i.flags);
+    p.writeString(i.packageName);
+    p.writeInt(i.component == null ? 0 : 1);
+    if (i.component != null) {
+      p.writeString(i.component.pkg());
+      p.writeString(i.component.name());
+    }
+    if (i.categories == null) {
+      p.writeInt(-1);
+    } else {
+      p.writeInt(i.categories.size());
+      for (String c : i.categories) p.writeString(c);
+    }
+    p.writeInt(i.extras == null ? 0 : 1);
+    if (i.extras != null) p.writeBundle(vm, Extras.peer(i.extras));
+    p.writeInt(i.selector == null ? 0 : 1);
+    if (i.selector != null) writeIntent(vm, i.selector, p);
+    p.writeInt(i.bounds == null ? 0 : 1);
+    if (i.bounds != null) write(vm, "Landroid/graphics/Rect;", i.bounds, p, 0);
+  }
+
+  private Obj readIntent(Vm vm) {
+    Intents i = new Intents();
+    i.action = readString();
+    String dat = readString();
+    if (dat != null) i.data = new GuestUri(dat);
+    i.mimeType = readString();
+    i.identifier = readString();
+    i.flags = readInt();
+    i.packageName = readString();
+    if (readInt() != 0) i.component = new Component(readString(), readString());
+    int cats = readInt();
+    if (cats >= 0) {
+      i.categories = new java.util.LinkedHashSet<>();
+      for (int k = 0; k < cats; k++) i.categories.add(readString());
+    }
+    if (readInt() != 0) {
+      Obj b = readBundle(vm, Extras.BUNDLE, null);
+      if (b != null) i.extras = Extras.of(b);
+    }
+    if (readInt() != 0) i.selector = readIntent(vm);
+    if (readInt() != 0) i.bounds = (Obj) read(vm, "Landroid/graphics/Rect;");
+    return Intents.peer(i);
+  }
+
+  private static void writeMessage(Vm vm, Obj self, Parcels p) {
+    Map<String, Object> f = self.fields;
+    p.writeInt(f == null ? 0 : (int) f.getOrDefault("what", 0));
+    p.writeInt(f == null ? 0 : (int) f.getOrDefault("arg1", 0));
+    p.writeInt(f == null ? 0 : (int) f.getOrDefault("arg2", 0));
+    Object obj = f == null ? null : f.get("obj");
+    p.writeInt(obj != null && vm.isInstance(obj, PARCELABLE) ? 1 : 0);
+    if (obj != null && vm.isInstance(obj, PARCELABLE)) p.writeParcelable(vm, obj, 0);
+    Obj replyTo = f == null ? null : (Obj) f.get("replyTo");
+    p.writeObject(replyTo);
+    Obj dataBundle = f == null ? null : (Obj) f.get("data");
+    p.writeBundle(vm, dataBundle);
+    p.writeInt(f == null ? -1 : (int) f.getOrDefault("sendingUid", -1));
+  }
+
+  private Obj readMessage(Vm vm) {
+    Obj msg = (Obj) vm.callStatic(Loopers.MESSAGE, "obtain", "()" + Loopers.MESSAGE);
+    msg.fields.put("what", readInt());
+    msg.fields.put("arg1", readInt());
+    msg.fields.put("arg2", readInt());
+    if (readInt() != 0) msg.fields.put("obj", readParcelable(vm, null, null));
+    Object replyTo = readObject(vm);
+    if (replyTo != null) msg.fields.put("replyTo", replyTo);
+    Obj dataBundle = readBundle(vm, Extras.BUNDLE, null);
+    if (dataBundle != null) msg.fields.put("data", dataBundle);
+    msg.fields.put("sendingUid", readInt());
+    return msg;
+  }
+
+  private static void writeJobInfo(Vm vm, Obj self, Parcels p) {
+    Map<String, Object> f = self.fields == null ? Map.of() : self.fields;
+    p.writeInt((int) f.getOrDefault("id", 0));
+    Obj svc = (Obj) f.get("service");
+    p.writeInt(svc == null ? 0 : 1);
+    if (svc != null) write(vm, Component.TYPE, svc, p, 0);
+    p.writeBundle(vm, (Obj) f.get("Extras"));
+    p.writeBundle(vm, (Obj) f.get("TransientExtras"));
+    p.writeInt((int) f.getOrDefault("periodic", 0));
+    p.writeLong((long) f.getOrDefault("interval", 0L));
+    p.writeLong((long) f.getOrDefault("flex", 0L));
+    p.writeLong((long) f.getOrDefault("MinimumLatency", 0L));
+    p.writeLong((long) f.getOrDefault("OverrideDeadline", 0L));
+    p.writeLong((long) f.getOrDefault("backoff", 30_000L));
+    p.writeInt((int) f.getOrDefault("backoffPolicy", 1));
+    p.writeInt((int) f.getOrDefault("RequiredNetworkType", 0));
+    p.writeInt((int) f.getOrDefault("RequiresCharging", 0));
+    p.writeInt((int) f.getOrDefault("RequiresBatteryNotLow", 0));
+    p.writeInt((int) f.getOrDefault("RequiresDeviceIdle", 0));
+    p.writeInt((int) f.getOrDefault("RequiresStorageNotLow", 0));
+    p.writeInt((int) f.getOrDefault("Persisted", 0));
+    p.writeInt((int) f.getOrDefault("Expedited", 0));
+    p.writeInt((int) f.getOrDefault("UserInitiated", 0));
+    p.writeInt((int) f.getOrDefault("Prefetch", 0));
+    p.writeInt((int) f.getOrDefault("ImportantWhileForeground", 0));
+    p.writeInt((int) f.getOrDefault("Priority", 300));
+  }
+
+  private Obj readJobInfo(Vm vm) {
+    Obj info = vm.allocate(Jobs.INFO);
+    Beans.set(info, "id", readInt());
+    if (readInt() != 0) Beans.set(info, "service", read(vm, Component.TYPE));
+    Obj extras = readBundle(vm, Extras.PERSISTABLE, null);
+    if (extras != null) Beans.set(info, "Extras", extras);
+    Obj trans = readBundle(vm, Extras.BUNDLE, null);
+    if (trans != null) Beans.set(info, "TransientExtras", trans);
+    Beans.set(info, "periodic", readInt());
+    Beans.set(info, "interval", readLong());
+    Beans.set(info, "flex", readLong());
+    Beans.set(info, "MinimumLatency", readLong());
+    Beans.set(info, "OverrideDeadline", readLong());
+    Beans.set(info, "backoff", readLong());
+    Beans.set(info, "backoffPolicy", readInt());
+    Beans.set(info, "RequiredNetworkType", readInt());
+    Beans.set(info, "RequiresCharging", readInt());
+    Beans.set(info, "RequiresBatteryNotLow", readInt());
+    Beans.set(info, "RequiresDeviceIdle", readInt());
+    Beans.set(info, "RequiresStorageNotLow", readInt());
+    Beans.set(info, "Persisted", readInt());
+    Beans.set(info, "Expedited", readInt());
+    Beans.set(info, "UserInitiated", readInt());
+    Beans.set(info, "Prefetch", readInt());
+    Beans.set(info, "ImportantWhileForeground", readInt());
+    Beans.set(info, "Priority", readInt());
+    return info;
   }
 
   /** The platform half of an object, without what an app's subclass adds. */
@@ -406,6 +618,20 @@ final class Parcels {
         id.data = new java.util.UUID(readLong(), readLong());
         yield id;
       }
+      case Processes.USER -> vm.callStatic(Processes.USER, "getUserHandleForUid", "(I)" + Processes.USER, readInt() * 100000);
+      case Intents.TYPE -> readIntent(vm);
+      case Loopers.MESSAGE -> readMessage(vm);
+      case Jobs.INFO -> readJobInfo(vm);
+      case GuestValues.TYPE -> {
+        int count = readInt();
+        if (count < 0) yield null;
+        Map<String, Object> vals = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < count; i++) vals.put(readString(), Interpreter.identity(readValue(vm, null)));
+        yield GuestValues.make(vm, vals);
+      }
+      case "Landroid/media/AudioAttributes;" ->
+          Beans.make(vm, type, "usage", readInt(), "contentType", readInt(), "flags", readInt());
+      case "Landroid/graphics/Rect;" -> Geometry.rect(vm, readInt(), readInt(), readInt(), readInt());
       case Framework.ABS_STATE, Framework.BASE_STATE -> state(vm, vm.allocate(type));
       default -> readObject(vm);
     };
@@ -679,7 +905,10 @@ final class Parcels {
       return null;
     }
     switch (name) {
-      case "recycle" -> self.data = null;
+      case "recycle" -> {
+        self.data = null;
+        if (vm.processes != null) p.release(vm);
+      }
       case "dataPosition" -> { return p.position; }
       case "dataSize" -> { return Math.max(p.size, p.position); }
       case "dataAvail" -> { return p.available(); }
@@ -697,7 +926,7 @@ final class Parcels {
         p.objects.tailMap(p.size, true).clear();
       }
       case "setDataCapacity", "setPropagateAllowBlocking" -> {} // hints
-      case "appendFrom" -> p.append(of(first), (int) a[1], (int) a[2]);
+      case "appendFrom" -> p.append(vm, of(first), (int) a[1], (int) a[2]);
       case "marshall" -> { if (!args.isEmpty()) return Platform.MISSING; return p.marshall(vm); }
       case "unmarshall" -> {
         if (!args.equals("[BII")) return Platform.MISSING;
@@ -706,7 +935,7 @@ final class Parcels {
       }
       case "hasFileDescriptors" -> {
         Map<Integer, Object> in = args.isEmpty() ? p.objects : p.objects.subMap((int) first, (int) first + (int) a[1]);
-        return in.values().stream().anyMatch(v -> !(v instanceof Frozen) && vm.type(v).equals(Descriptors.PFD)) ? 1 : 0;
+        return in.values().stream().anyMatch(v -> v instanceof Held || !(v instanceof Frozen) && vm.type(v).equals(Descriptors.PFD)) ? 1 : 0;
       }
       case "enforceNoDataAvail" -> {
         if (p.available() > 0) throw Platform.error(vm, BAD, "Parcel data not fully consumed, unread size: " + p.available());
@@ -808,7 +1037,7 @@ final class Parcels {
       case "readArray" -> { return readItems(vm, first); }
       case "readSparseArray" -> { return readSparse(vm, first); }
       case "readSparseBooleanArray", "readSize", "readSizeF", "readSerializable", "readStrongBinder" -> { return Interpreter.boxed(readObject(vm)); }
-      case "readFileDescriptor" -> { return vm.call(readObject(vm), "dup", "()" + Descriptors.PFD); }
+      case "readFileDescriptor" -> { return objects.get(position) instanceof Held ? readObject(vm) : vm.call(readObject(vm), "dup", "()" + Descriptors.PFD); }
       case "createBinderArray", "createBinderArrayList" -> {
         int count = readInt();
         if (count < 0) return null;

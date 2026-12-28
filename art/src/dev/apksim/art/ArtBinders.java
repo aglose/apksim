@@ -1,0 +1,505 @@
+package dev.apksim.art;
+
+import dev.apksim.BinderLink;
+import dev.apksim.art.Vm.Obj;
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.net.Socket;
+import java.security.SecureRandom;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import javax.imageio.ImageIO;
+
+/**
+ * Binders of other processes ({@link ArtProcesses}): a proxy for each, and what a Parcel holds as bytes. The connections
+ * are {@link BinderLink}'s, as the default engine's, with calls that come back run on the thread that waits for them.
+ */
+final class ArtBinders implements AutoCloseable {
+  // What a Parcel holds by reference, on the wire.
+  private static final int TAG_BINDER = 1, TAG_MESSENGER = 2, TAG_PFD_FILE = 3, TAG_PFD_PIPE = 4,
+      TAG_PENDING_INTENT = 5, TAG_BITMAP = 6, TAG_MEDIA_TOKEN = 7, TAG_FROZEN = 8,
+      TAG_ASSET_FD = 9, TAG_CHAR_SEQ_ARRAY = 10, TAG_APP = 11;
+  private static final String APP = "Landroid/content/pm/ApplicationInfo;";
+  private static final int INTERFACE = '_' << 24 | 'N' << 16 | 'T' << 8 | 'F';
+
+  private final Vm vm;
+  private final BinderLink<Obj> link = new BinderLink<>(true) {
+    @Override protected Caller self() { return new Caller(Processes.uid(vm), Processes.pid(), vm.framework.context.pkg); }
+    @Override protected Answer serve(Obj b, int handle, int code, int flags, byte[] payload, Caller who) {
+      return ArtBinders.this.serve(b, handle, code, flags, payload, who);
+    }
+    @Override protected void died(int port) { ArtBinders.this.died(port); }
+    @Override protected void stream(long token, Socket s, DataInputStream in) throws IOException {
+      Descriptors.End end = pipes.remove(token);
+      if (end == null) throw new IOException("no such pipe");
+      pump(s, end);
+    }
+  };
+  private volatile boolean closed;
+  private final Map<Long, Obj> proxies = new HashMap<>();
+  /** Ends of this process's pipes on their way to another, by the number it asks for them with. */
+  private final Map<Long, Descriptors.End> pipes = new ConcurrentHashMap<>();
+  private final SecureRandom random = new SecureRandom();
+
+  ArtBinders(Vm vm) { this.vm = vm; }
+
+  /** What stands behind an IBinder of another process. */
+  final class Proxy {
+    final Obj peer;
+    final int port;
+    final long remoteKey;
+    final int handle;
+    private volatile boolean dead;
+    private final List<Object> recipients = new ArrayList<>();
+    private final List<Runnable> hostRecipients = new ArrayList<>();
+
+    Proxy(Obj peer, int port, long remoteKey, int handle) {
+      this.peer = peer;
+      this.port = port;
+      this.remoteKey = remoteKey;
+      this.handle = handle;
+    }
+
+    boolean isAlive() { return !dead; }
+
+    /** Whether the process can be reached. From then on its end is told. */
+    boolean ping() {
+      if (dead) return false;
+      try {
+        link.connect(port, remoteKey);
+        return !dead;
+      } catch (IOException e) {
+        die();
+        return false;
+      }
+    }
+
+    String descriptor() {
+      Parcels reply = new Parcels();
+      if (!transact(INTERFACE, new Parcels(), reply, 0)) return null;
+      reply.setPosition(0);
+      return reply.readString();
+    }
+
+    boolean transact(int code, Parcels data, Parcels reply, int flags) {
+      if (!ping()) throw deadError();
+      byte[] payload;
+      try { payload = encode(data); }
+      catch (IOException e) { throw Platform.error(vm, "Landroid/os/RemoteException;", e.getMessage()); }
+      if (payload.length > BinderLink.MAX_FRAME)
+        throw Platform.error(vm, "Landroid/os/TransactionTooLargeException;", "data parcel size " + payload.length + " bytes");
+      BinderLink.Answer r;
+      try { r = link.call(port, remoteKey, handle, code, flags, payload); }
+      catch (IOException e) { throw deadError(); }
+      catch (InterruptedException e) { throw new AssertionError(e); } // a nested link waits on
+      if ((flags & BinderLink.ONEWAY) != 0) return true;
+      if (r.status() == BinderLink.NO_HANDLE) throw deadError();
+      if (r.status() == BinderLink.EXCEPTION)
+        throw Platform.error(vm, "Landroid/os/RemoteException;", "the call " + code + " failed in the other process");
+      if (reply != null && r.data().length > 0) {
+        try { decode(r.data(), reply); }
+        catch (IOException e) { throw Platform.error(vm, "Landroid/os/RemoteException;", e.getMessage()); }
+      }
+      return r.status() == BinderLink.OK;
+    }
+
+    void linkToDeath(Object recipient) {
+      Objects.requireNonNull(recipient);
+      boolean gone = !ping();
+      if (!gone) synchronized (this) { if (!(gone = dead)) recipients.add(recipient); }
+      if (gone) throw deadError();
+    }
+
+    boolean unlinkToDeath(Object recipient) {
+      synchronized (this) { if (recipients.remove(recipient)) return true; }
+      if (dead) return false;
+      throw new Vm.Thrown(new NoSuchElementException("Death link does not exist"));
+    }
+
+    /** As linkToDeath, for the engine. Runs at once when the process is gone already. */
+    void linkHostDeath(Runnable onDeath) {
+      boolean gone = !ping();
+      if (!gone) synchronized (this) { if (!(gone = dead)) hostRecipients.add(onDeath); }
+      if (gone) run(onDeath);
+    }
+
+    void unlinkHostDeath(Runnable onDeath) {
+      synchronized (this) { hostRecipients.remove(onDeath); }
+    }
+
+    private void die() {
+      List<Object> guest;
+      List<Runnable> host;
+      synchronized (this) {
+        if (dead) return;
+        dead = true;
+        guest = new ArrayList<>(recipients);
+        recipients.clear();
+        host = new ArrayList<>(hostRecipients);
+        hostRecipients.clear();
+      }
+      for (Runnable r : host) run(r);
+      for (Object r : guest) run(() -> {
+        String signature = "(" + Binders.IBINDER + ")V";
+        if (vm.hasMethod(r, "binderDied", signature)) vm.call(r, "binderDied", signature, peer);
+        else vm.call(r, "binderDied", "()V");
+      });
+    }
+
+    private void run(Runnable told) {
+      Thread t = new Thread(() -> {
+        try { told.run(); }
+        catch (Throwable e) { if (!closed) System.err.println("[apksim] a death recipient threw: " + e); }
+      }, "apksim-binder-died"); // not the pool: at the end of a run it takes nothing more
+      t.setDaemon(true);
+      t.start();
+    }
+
+    private Vm.Thrown deadError() {
+      return Platform.error(vm, "Landroid/os/DeadObjectException;", "the process at binder port " + port + " is gone");
+    }
+  }
+
+  private void died(int port) {
+    List<Obj> dead = new ArrayList<>();
+    synchronized (proxies) {
+      for (Obj o : proxies.values()) if (((Proxy) o.data).port == port) dead.add(o);
+      proxies.values().removeAll(dead);
+    }
+    for (Obj o : dead) ((Proxy) o.data).die();
+  }
+
+  private BinderLink.Answer serve(Obj binder, int handle, int code, int flags, byte[] payload, BinderLink.Caller who) {
+    boolean oneWay = (flags & BinderLink.ONEWAY) != 0;
+    Parcels data = new Parcels(), reply = oneWay ? null : new Parcels();
+    Binders.CallingIdentity before = Binders.setCallingIdentity(who.uid(), who.pid());
+    try {
+      decode(payload, data);
+      boolean ok;
+      try {
+        ok = (int) vm.call(binder, "transact", "(I" + Parcels.TYPE + Parcels.TYPE + "I)Z", code, Parcels.peer(vm, data),
+            reply == null ? null : Parcels.peer(vm, reply), flags) != 0;
+      } catch (Throwable e) {
+        // As Binder.execTransact: the caller gets the kinds of exception that a Parcel can hold.
+        Throwable t = e instanceof Vm.Thrown || e instanceof UnsupportedOperationException u && Bridge.engine(u) ? e : vm.bridge.toGuest(e);
+        if (reply == null || !(t instanceof Vm.Thrown thrown) || !vm.isInstance(thrown.value, "Ljava/lang/RuntimeException;")) throw t;
+        reply.release(vm);
+        reply = new Parcels();
+        reply.writeExceptionObj(vm, thrown.value);
+        ok = true;
+      }
+      byte[] answer = reply == null ? null : encode(reply);
+      if (answer != null && answer.length > BinderLink.MAX_FRAME) throw new IOException("a reply of " + answer.length + " bytes");
+      return new BinderLink.Answer(ok ? BinderLink.OK : BinderLink.FAILED, answer);
+    } catch (Throwable e) {
+      if (!closed) System.err.println("[apksim] binder call " + code + " to handle " + handle + " threw: " + e);
+      return new BinderLink.Answer(BinderLink.EXCEPTION, null);
+    } finally {
+      data.release(vm);
+      if (reply != null) reply.release(vm);
+      Binders.restoreCallingIdentity(before);
+    }
+  }
+
+  String endpoint() throws IOException { return link.endpoint(); }
+  int export(Obj binder) throws IOException { return link.export(binder); }
+
+  Obj get(String endpoint, int handle) throws IOException {
+    int colon = endpoint.indexOf(':');
+    return get(Integer.parseInt(endpoint.substring(0, colon)), Long.parseUnsignedLong(endpoint.substring(colon + 1), 16), handle);
+  }
+
+  private Obj get(int port, long key, int handle) throws IOException {
+    Obj own = link.own(port, key, handle);
+    if (own != null) return own;
+    synchronized (proxies) {
+      return proxies.computeIfAbsent((long) port << 32 | handle & 0xffffffffL, k -> {
+        Obj made = vm.allocate(Binders.BINDER);
+        made.data = new Proxy(made, port, key, handle);
+        return made;
+      });
+    }
+  }
+
+  @Override public void close() {
+    closed = true;
+    link.close();
+  }
+
+  // ---------------------------------------------------------------- pipes
+
+  /** Carries a pipe's bytes between its end here and the socket to the process that has the other, until one closes. */
+  private static void pump(Socket s, Descriptors.End end) {
+    try (s; end) {
+      InputStream from = end instanceof InputStream in ? in : s.getInputStream();
+      OutputStream to = end instanceof OutputStream out ? out : s.getOutputStream();
+      from.transferTo(to);
+    } catch (IOException ignored) {
+      // Nobody reads any more: the end closes, and who writes to it is told.
+    }
+  }
+
+  /** This process's descriptor for the end of a pipe that is in another. */
+  private Obj openPipe(int port, long key, long token, boolean reads) throws IOException {
+    Socket s = BinderLink.openStream(port, key, token);
+    Descriptors.End[] ends = Descriptors.pipe();
+    link.pool.execute(() -> pump(s, ends[reads ? 1 : 0]));
+    return Descriptors.wrapEnd(vm, ends[reads ? 0 : 1]);
+  }
+
+  // ---------------------------------------------------------------- Parcel wire encoding
+
+  byte[] encode(Parcels p) throws IOException {
+    ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.max(64, p.rawSize() + 16));
+    DataOutputStream dos = new DataOutputStream(baos);
+    byte[] raw = p.rawBytes();
+    dos.writeInt(raw.length);
+    dos.write(raw);
+    TreeMap<Integer, Object> objs = p.sideObjects();
+    dos.writeInt(objs.size());
+    for (var entry : objs.entrySet()) {
+      dos.writeInt(entry.getKey());
+      encodeSideObject(dos, entry.getValue());
+    }
+    dos.flush();
+    return baos.toByteArray();
+  }
+
+  private void encodeSideObject(DataOutputStream dos, Object value) throws IOException {
+    if (value instanceof Parcels.Held h) value = h.descriptor();
+    if (value instanceof Obj obj) {
+      if (obj.type.equals(PendingIntents.TYPE)) {
+        PendingIntents.Token t = PendingIntents.of(obj);
+        dos.writeByte(TAG_PENDING_INTENT);
+        dos.writeUTF(t.key.kind());
+        dos.writeInt(t.key.code());
+        dos.writeInt(t.key.flags());
+        dos.writeInt(t.intents.length);
+        for (Obj intent : t.intents) {
+          Parcels ip = new Parcels();
+          Parcels.write(vm, Intents.TYPE, intent, ip, 0);
+          byte[] ib = encode(ip);
+          dos.writeInt(ib.length);
+          dos.write(ib);
+        }
+        return;
+      }
+      if (obj.type.equals(Binders.MESSENGER)) {
+        dos.writeByte(TAG_MESSENGER);
+        encodeBinderRef(dos, (Obj) obj.data);
+        return;
+      }
+      if (vm.isInstance(obj, Binders.IBINDER)) {
+        dos.writeByte(TAG_BINDER);
+        encodeBinderRef(dos, obj);
+        return;
+      }
+      if (obj.type.equals(Descriptors.PFD)) {
+        encodePfd(dos, obj);
+        return;
+      }
+      if (obj.type.equals(Descriptors.ASSET)) {
+        dos.writeByte(TAG_ASSET_FD);
+        Obj innerPfd = (Obj) vm.call(obj, "getParcelFileDescriptor", "()" + Descriptors.PFD);
+        encodePfd(dos, innerPfd);
+        dos.writeLong((long) vm.call(obj, "getStartOffset", "()J"));
+        dos.writeLong((long) vm.call(obj, "getDeclaredLength", "()J"));
+        return;
+      }
+      if (obj.type.equals(Bitmaps.TYPE) && obj.data instanceof BufferedImage img) {
+        dos.writeByte(TAG_BITMAP);
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", png);
+        byte[] bytes = png.toByteArray();
+        dos.writeInt(bytes.length);
+        dos.write(bytes);
+        return;
+      }
+      if (obj.type.equals(APP) && vm.framework.context.pkg.equals(Beans.value(obj, "packageName", "Ljava/lang/String;"))) {
+        dos.writeByte(TAG_APP); // the same in each of the app's processes (a notification's extras hold it)
+        return;
+      }
+      if (obj.type.equals(MediaSessions.TOKEN)) {
+        dos.writeByte(TAG_MEDIA_TOKEN);
+        dos.writeUTF(MediaSessions.tokenTag(obj));
+        return;
+      }
+    }
+    if (value instanceof Object[] arr && vm.type(value).equals("[Ljava/lang/CharSequence;")) {
+      dos.writeByte(TAG_CHAR_SEQ_ARRAY);
+      dos.writeInt(arr.length);
+      for (Object item : arr) {
+        if (item == null) {
+          dos.writeBoolean(false);
+        } else {
+          dos.writeBoolean(true);
+          Parcels.Frozen f = Parcels.freezeObject(vm, item);
+          dos.writeInt(f.kind());
+          dos.writeInt(f.bytes().length);
+          dos.write(f.bytes());
+        }
+      }
+      return;
+    }
+    Parcels.Frozen f = Parcels.freezeObject(vm, value);
+    dos.writeByte(TAG_FROZEN);
+    dos.writeInt(f.kind());
+    dos.writeInt(f.bytes().length);
+    dos.write(f.bytes());
+  }
+
+  private void encodeBinderRef(DataOutputStream dos, Obj binder) throws IOException {
+    if (binder == null) {
+      dos.writeInt(0);
+      dos.writeLong(0);
+      dos.writeInt(0);
+      return;
+    }
+    if (binder.data instanceof Proxy p) {
+      dos.writeInt(p.port);
+      dos.writeLong(p.remoteKey);
+      dos.writeInt(p.handle);
+    } else {
+      int h = export(binder);
+      dos.writeInt(link.port());
+      dos.writeLong(link.key());
+      dos.writeInt(h);
+    }
+  }
+
+  private void encodePfd(DataOutputStream dos, Obj pfdObj) throws IOException {
+    if (!(pfdObj.data instanceof Descriptors.Fd fd) || fd.closed)
+      throw new IOException("closed ParcelFileDescriptor");
+    if (fd.input != null) {
+      boolean readEnd = fd.input instanceof Descriptors.Source;
+      long token = random.nextLong();
+      pipes.put(token, fd.input.copy());
+      dos.writeByte(TAG_PFD_PIPE);
+      dos.writeInt(link.port());
+      dos.writeLong(link.key());
+      dos.writeLong(token);
+      dos.writeBoolean(readEnd);
+    } else {
+      long offset = (long) vm.call(fd.file, "getFilePointer", "()J");
+      int mode = fd.mode != 0 ? fd.mode : 0x10000000;
+      dos.writeByte(TAG_PFD_FILE);
+      dos.writeUTF(fd.path == null ? "" : fd.path);
+      dos.writeInt(mode);
+      dos.writeLong(offset);
+    }
+  }
+
+  void decode(byte[] bytes, Parcels target) throws IOException {
+    DataInputStream dis = new DataInputStream(new ByteArrayInputStream(bytes));
+    int rawLen = dis.readInt();
+    if (rawLen < 0 || rawLen > BinderLink.MAX_FRAME) throw new IOException("invalid parcel length: " + rawLen);
+    byte[] raw = new byte[rawLen];
+    dis.readFully(raw);
+    int count = dis.readInt();
+    if (count < 0 || count > 65536) throw new IOException("invalid side object count: " + count);
+    Map<Integer, Object> objs = new TreeMap<>();
+    for (int i = 0; i < count; i++) {
+      int pos = dis.readInt();
+      Object value = decodeSideObject(dis);
+      boolean descriptor = value instanceof Obj o && (o.type.equals(Descriptors.PFD) || o.type.equals(Descriptors.ASSET));
+      objs.put(pos, descriptor ? new Parcels.Held((Obj) value) : value);
+    }
+    target.restoreRaw(raw, objs);
+  }
+
+  private Object decodeSideObject(DataInputStream dis) throws IOException {
+    int tag = dis.readByte();
+    return switch (tag) {
+      case TAG_BINDER -> decodeBinderRef(dis);
+      case TAG_MESSENGER -> {
+        Obj binder = decodeBinderRef(dis);
+        if (binder == null) yield null;
+        Obj m = vm.allocate(Binders.MESSENGER);
+        m.data = binder;
+        yield m;
+      }
+      case TAG_PENDING_INTENT -> {
+        String kind = dis.readUTF();
+        int code = dis.readInt(), flags = dis.readInt(), n = dis.readInt();
+        if (n < 0 || n > 64) throw new IOException("invalid PendingIntent count");
+        Obj[] intents = new Obj[n];
+        for (int i = 0; i < n; i++) {
+          int len = dis.readInt();
+          byte[] ib = new byte[len];
+          dis.readFully(ib);
+          Parcels ip = new Parcels();
+          decode(ib, ip);
+          intents[i] = (Obj) ip.readPlatform(vm, Intents.TYPE);
+        }
+        yield PendingIntents.of(vm).fromRemote(kind, code, intents, flags);
+      }
+      case TAG_PFD_FILE -> {
+        String path = dis.readUTF();
+        int mode = dis.readInt();
+        long offset = dis.readLong();
+        Obj file = vm.storage.file(path);
+        // Open without truncating or re-seeking to end on existing file hand-off.
+        int openMode = mode & ~(0x04000000 | 0x02000000);
+        if ((openMode & (0x10000000 | 0x20000000)) == 0) openMode |= 0x10000000;
+        Obj pfd = Descriptors.open(vm, file, openMode);
+        if (offset > 0) vm.call(((Descriptors.Fd) pfd.data).file, "seek", "(J)V", offset);
+        yield pfd;
+      }
+      case TAG_PFD_PIPE -> {
+        int remotePort = dis.readInt();
+        long remoteKey = dis.readLong(), token = dis.readLong();
+        boolean readEnd = dis.readBoolean();
+        yield openPipe(remotePort, remoteKey, token, readEnd);
+      }
+      case TAG_ASSET_FD -> {
+        Obj pfd = (Obj) decodeSideObject(dis);
+        long start = dis.readLong(), length = dis.readLong();
+        yield Descriptors.asset(pfd, start, length);
+      }
+      case TAG_BITMAP -> {
+        int len = dis.readInt();
+        if (len < 0 || len > BinderLink.MAX_FRAME) throw new IOException("invalid bitmap size");
+        byte[] png = new byte[len];
+        dis.readFully(png);
+        BufferedImage img = ImageIO.read(new ByteArrayInputStream(png));
+        if (img == null) throw new IOException("corrupt bitmap in parcel");
+        Bitmaps.Pixels pixels = new Bitmaps.Pixels(img.getWidth(), img.getHeight());
+        var g = pixels.createGraphics();
+        g.drawImage(img, 0, 0, null);
+        g.dispose();
+        yield Bitmaps.peer(vm, pixels);
+      }
+      case TAG_APP -> Packages.application(vm, 0x80);
+      case TAG_MEDIA_TOKEN -> MediaSessions.remoteToken(vm, dis.readUTF());
+      case TAG_CHAR_SEQ_ARRAY -> {
+        int n = dis.readInt();
+        Object arr = Interpreter.newArray(vm, "[Ljava/lang/CharSequence;", n);
+        for (int i = 0; i < n; i++) {
+          if (dis.readBoolean()) {
+            int fk = dis.readInt(), fl = dis.readInt();
+            byte[] fb = new byte[fl];
+            dis.readFully(fb);
+            Interpreter.arrayPut(vm, arr, i, Parcels.thawObject(vm, new Parcels.Frozen(fk, fb)));
+          }
+        }
+        yield arr;
+      }
+      case TAG_FROZEN -> {
+        int fk = dis.readInt(), fl = dis.readInt();
+        if (fl < 0 || fl > BinderLink.MAX_FRAME) throw new IOException("invalid frozen object size");
+        byte[] fb = new byte[fl];
+        dis.readFully(fb);
+        yield new Parcels.Frozen(fk, fb);
+      }
+      default -> throw new IOException("unknown parcel side object tag: " + tag);
+    };
+  }
+
+  private Obj decodeBinderRef(DataInputStream dis) throws IOException {
+    int remotePort = dis.readInt();
+    long remoteKey = dis.readLong();
+    int handle = dis.readInt();
+    if (remotePort == 0 || handle == 0) return null;
+    return get(remotePort, remoteKey, handle);
+  }
+}

@@ -116,6 +116,12 @@ final class Permissions {
     LEVELS.keySet().stream().filter(this::runtime).sorted().forEach(granted::add);
   }
 
+  synchronized void setGranted(List<String> names) {
+    granted.clear();
+    if (names != null) for (String name : names) if (!name.isEmpty()) granted.add(name);
+    refusals.clear();
+  }
+
   /** Only mutate declared runtime permissions. A misspelled name must not leave a partial grant. */
   synchronized String change(String operation, String[] args) {
     if (operation.equals("reset")) {

@@ -204,7 +204,36 @@ final class HostHooks {
       Locale.setDefault((Locale.Category) vm.bridge.toHost(a[0], Locale.Category.class), (Locale) vm.bridge.toHost(a[1], Locale.class));
       return null;
     });
-    t.on("Ljava/util/Calendar;", "getInstance()Ljava/util/Calendar;", (vm, self, a) -> Calendar.getInstance(vm.system.locale()));
+    t.on("Ljava/util/Calendar;", "getInstance()Ljava/util/Calendar;", (vm, self, a) -> {
+      Calendar cal = Calendar.getInstance(vm.system.locale());
+      if (vm.clockOffset != 0) cal.setTimeInMillis(vm.currentTimeMillis());
+      return cal;
+    });
+    t.on("Ljava/time/Clock;", "systemUTC()Ljava/time/Clock;", (vm, self, a) ->
+        vm.clockOffset == 0 ? java.time.Clock.systemUTC()
+            : java.time.Clock.offset(java.time.Clock.systemUTC(), java.time.Duration.ofMillis(vm.clockOffset)));
+    t.on("Ljava/time/Clock;", "systemDefaultZone()Ljava/time/Clock;", (vm, self, a) ->
+        vm.clockOffset == 0 ? java.time.Clock.systemDefaultZone()
+            : java.time.Clock.offset(java.time.Clock.systemDefaultZone(), java.time.Duration.ofMillis(vm.clockOffset)));
+    t.on("Ljava/time/Clock;", "system(Ljava/time/ZoneId;)Ljava/time/Clock;", (vm, self, a) -> {
+      java.time.ZoneId z = (java.time.ZoneId) vm.bridge.toHost(Objects.requireNonNull(a[0]), java.time.ZoneId.class);
+      return vm.clockOffset == 0 ? java.time.Clock.system(z)
+          : java.time.Clock.offset(java.time.Clock.system(z), java.time.Duration.ofMillis(vm.clockOffset));
+    });
+    t.on("Ljava/time/Instant;", "now()Ljava/time/Instant;", (vm, self, a) ->
+        vm.clockOffset == 0 ? java.time.Instant.now() : java.time.Instant.ofEpochMilli(vm.currentTimeMillis()));
+    t.on("Ljava/time/Year;", "now()Ljava/time/Year;", (vm, self, a) ->
+        vm.clockOffset == 0 ? java.time.Year.now()
+            : java.time.Year.now(java.time.Clock.offset(java.time.Clock.systemDefaultZone(), java.time.Duration.ofMillis(vm.clockOffset))));
+    t.on("Ljava/time/LocalDate;", "now()Ljava/time/LocalDate;", (vm, self, a) ->
+        vm.clockOffset == 0 ? java.time.LocalDate.now()
+            : java.time.LocalDate.now(java.time.Clock.offset(java.time.Clock.systemDefaultZone(), java.time.Duration.ofMillis(vm.clockOffset))));
+    t.on("Ljava/time/LocalDateTime;", "now()Ljava/time/LocalDateTime;", (vm, self, a) ->
+        vm.clockOffset == 0 ? java.time.LocalDateTime.now()
+            : java.time.LocalDateTime.now(java.time.Clock.offset(java.time.Clock.systemDefaultZone(), java.time.Duration.ofMillis(vm.clockOffset))));
+    t.on("Ljava/time/ZonedDateTime;", "now()Ljava/time/ZonedDateTime;", (vm, self, a) ->
+        vm.clockOffset == 0 ? java.time.ZonedDateTime.now()
+            : java.time.ZonedDateTime.now(java.time.Clock.offset(java.time.Clock.systemDefaultZone(), java.time.Duration.ofMillis(vm.clockOffset))));
     t.on("Ljava/nio/charset/Charset;", "defaultCharset()Ljava/nio/charset/Charset;", (vm, self, a) -> StandardCharsets.UTF_8);
     String logger = "Ljava/util/logging/Logger;";
     t.on(logger, "getLogger(Ljava/lang/String;)Ljava/util/logging/Logger;", (vm, self, a) ->

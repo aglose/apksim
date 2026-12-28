@@ -94,9 +94,14 @@ public class NotificationManager {
     StatusBarNotification posted = new StatusBarNotification(context.getPackageName(), context.getPackageName(), id, tag, Process.myUid(), Process.myPid(), 0, n,
         Process.myUserHandle(), System.currentTimeMillis());
     synchronized (POSTED) { POSTED.put(key(tag, id), posted); }
+    sync(1, key(tag, id), posted, null, null);
     if (n.getTimeoutAfter() > 0) {
       synchronized (NotificationManager.class) { if (timeouts == null) timeouts = new Handler(Looper.getMainLooper()); }
-      timeouts.postDelayed(() -> { synchronized (POSTED) { POSTED.remove(key(tag, id), posted); } }, n.getTimeoutAfter());
+      timeouts.postDelayed(() -> {
+        boolean removed;
+        synchronized (POSTED) { removed = POSTED.remove(key(tag, id), posted); }
+        if (removed) sync(2, key(tag, id), null, null, null);
+      }, n.getTimeoutAfter());
     }
   }
   public void notifyAsPackage(String pkg, String tag, int id, Notification n) {
@@ -106,27 +111,41 @@ public class NotificationManager {
 
   /** A foreground service's notification (Services). Null takes it down, unless the service leaves it there. */
   void foreground(int id, Notification n) {
-    if (n == null) synchronized (POSTED) { POSTED.remove(key(null, id)); return; }
+    if (n == null) {
+      boolean removed;
+      synchronized (POSTED) { removed = POSTED.remove(key(null, id)) != null; }
+      if (removed) sync(2, key(null, id), null, null, null);
+      return;
+    }
     n.flag(Notification.FLAG_FOREGROUND_SERVICE | Notification.FLAG_NO_CLEAR, true);
     if (areNotificationsEnabled()) post(null, id, n.clone());
   }
   void detach(int id) {
+    StatusBarNotification updated = null;
     synchronized (POSTED) {
       StatusBarNotification n = POSTED.get(key(null, id));
-      if (n != null) n.getNotification().flag(Notification.FLAG_FOREGROUND_SERVICE | Notification.FLAG_NO_CLEAR, false);
+      if (n != null) {
+        n.getNotification().flag(Notification.FLAG_FOREGROUND_SERVICE | Notification.FLAG_NO_CLEAR, false);
+        updated = n.clone();
+      }
     }
+    if (updated != null) sync(1, key(null, id), updated, null, null);
   }
 
   public void cancel(int id) { cancel(null, id); }
   public void cancel(String tag, int id) {
+    boolean allowed;
     synchronized (POSTED) {
       StatusBarNotification n = POSTED.get(key(tag, id));
-      if (n != null && (n.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0) POSTED.remove(key(tag, id));
+      allowed = n == null || (n.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0;
+      if (n != null && allowed) POSTED.remove(key(tag, id));
     }
+    if (allowed) sync(2, key(tag, id), null, null, null);
   }
   public void cancelAsPackage(String pkg, String tag, int id) { if (canNotifyAsPackage(pkg)) cancel(tag, id); }
   public void cancelAll() {
     synchronized (POSTED) { POSTED.values().removeIf(n -> (n.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0); }
+    sync(3, "", null, null, null);
   }
   public StatusBarNotification[] getActiveNotifications() {
     synchronized (POSTED) {
@@ -145,6 +164,7 @@ public class NotificationManager {
     createNotificationChannels(one);
   }
   public void createNotificationChannels(List<NotificationChannel> all) {
+    List<NotificationChannel> changed = new ArrayList<>();
     synchronized (POSTED) {
       for (NotificationChannel c : all) {
         Objects.requireNonNull(c, "channel in list is null");
@@ -156,14 +176,17 @@ public class NotificationManager {
         if (old != null) {
           old.again(c);
           if (known == null) CHANNELS.put(c.getId(), old); // a deleted channel comes back with the settings it had
+          changed.add(old.copy());
           continue;
         }
         if (NotificationChannel.DEFAULT_CHANNEL_ID.equals(c.getId())) throw new IllegalArgumentException("Reserved id");
         NotificationChannel made = c.copy();
         made.noDnd();
         CHANNELS.put(c.getId(), made);
+        changed.add(made.copy());
       }
     }
+    for (NotificationChannel c : changed) sync(4, c.getId(), null, c, null);
   }
   public NotificationChannel getNotificationChannel(String id) {
     synchronized (POSTED) { return CHANNELS.containsKey(id) ? CHANNELS.get(id).copy() : null; }
@@ -189,20 +212,26 @@ public class NotificationManager {
         throw new SecurityException("Not allowed to delete channel " + id + " with a foreground service");
   }
   public void deleteNotificationChannel(String id) {
+    boolean removed;
     synchronized (POSTED) {
       checkDeletion(id);
       NotificationChannel gone = CHANNELS.remove(id);
       if (gone == null) return;
       DELETED.put(id, gone);
       POSTED.values().removeIf(n -> id.equals(n.getNotification().getChannelId()));
+      removed = true;
     }
+    if (removed) sync(5, id, null, null, null);
   }
   public void createNotificationChannelGroup(NotificationChannelGroup group) {
+    NotificationChannelGroup copy;
     synchronized (POSTED) {
       Objects.requireNonNull(group.getId(), "group id");
       if (group.getName() == null || group.getName().length() == 0) throw new IllegalArgumentException("group.getName() can't be empty");
-      GROUPS.put(group.getId(), group.clone());
+      copy = group.clone();
+      GROUPS.put(group.getId(), copy);
     }
+    sync(6, copy.getId(), null, null, copy);
   }
   public void createNotificationChannelGroups(List<NotificationChannelGroup> groups) { for (NotificationChannelGroup g : groups) createNotificationChannelGroup(g); }
   public NotificationChannelGroup getNotificationChannelGroup(String id) {
@@ -224,16 +253,64 @@ public class NotificationManager {
     }
   }
   public void deleteNotificationChannelGroup(String id) {
+    List<String> members = new ArrayList<>();
     synchronized (POSTED) {
       if (!GROUPS.containsKey(id)) return;
       // A foreground service blocks deletion of the whole group. Check before removing any members.
-      List<String> members = new ArrayList<>();
       for (NotificationChannel c : CHANNELS.values()) if (id.equals(c.getGroup())) {
         checkDeletion(c.getId());
         members.add(c.getId());
       }
       GROUPS.remove(id);
-      for (String channel : members) deleteNotificationChannel(channel);
+      for (String channel : members) {
+        NotificationChannel gone = CHANNELS.remove(channel);
+        if (gone != null) {
+          DELETED.put(channel, gone);
+          POSTED.values().removeIf(n -> channel.equals(n.getNotification().getChannelId()));
+        }
+      }
+    }
+    sync(7, id, null, null, null);
+    for (String channel : members) sync(5, channel, null, null, null);
+  }
+
+  /** Multi-process synchronization hook (no-op in single-process runs). */
+  private static native void sync(int kind, String key, StatusBarNotification sbn, NotificationChannel channel, NotificationChannelGroup group);
+
+  static void remoteApply(int kind, String key, StatusBarNotification sbn, NotificationChannel channel, NotificationChannelGroup group) {
+    synchronized (POSTED) {
+      switch (kind) {
+        case 1:
+          if (sbn != null) POSTED.put(key, sbn);
+          break;
+        case 2:
+          POSTED.remove(key);
+          break;
+        case 3:
+          POSTED.values().removeIf(n -> (n.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0);
+          break;
+        case 4:
+          if (channel != null) {
+            DELETED.remove(channel.getId());
+            CHANNELS.put(channel.getId(), channel.copy());
+          }
+          break;
+        case 5:
+          if (key != null) {
+            NotificationChannel gone = CHANNELS.remove(key);
+            if (gone != null) DELETED.put(key, gone);
+            POSTED.values().removeIf(n -> key.equals(n.getNotification().getChannelId()));
+          }
+          break;
+        case 6:
+          if (group != null) GROUPS.put(group.getId(), group.clone());
+          break;
+        case 7:
+          if (key != null) GROUPS.remove(key);
+          break;
+        default:
+          break;
+      }
     }
   }
 

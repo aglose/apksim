@@ -23,6 +23,7 @@ final class Descriptors {
     final String path;
     final End input;
     final java.io.RandomAccessFile host;
+    int mode;
     boolean closed;
     Object listener;
     int[] uses = {1}; // shared by duplicates, the last one closes the file
@@ -92,7 +93,9 @@ final class Descriptors {
     vm.call(access, "<init>", "(" + FILE + S + ")V", file, write ? "rw" : "r");
     if ((mode & TRUNCATE) != 0) vm.call(access, "setLength", "(J)V", 0L);
     if ((mode & APPEND) != 0) vm.call(access, "seek", "(J)V", vm.call(access, "length", "()J"));
-    return peer(of(vm).add(access, path, null));
+    Fd fd = of(vm).add(access, path, null);
+    fd.mode = mode;
+    return peer(fd);
   }
 
   private static int mode(String mode) {
@@ -291,6 +294,10 @@ final class Descriptors {
     return new End[]{new Source(pipe), new Sink(pipe)};
   }
 
+  static Obj wrapEnd(Vm vm, End end) {
+    return peer(of(vm).add(null, "pipe:", end));
+  }
+
   private static Object pipe(Vm vm) {
     Pipe pipe = new Pipe();
     Object ends = Interpreter.newArray(vm, "[" + PFD, 2);
@@ -375,6 +382,7 @@ final class Descriptors {
         }
         if (from.file == null) return peer(of(vm).add(null, from.path, from.input.copy()));
         Fd copy = of(vm).add(from.file, from.path, null);
+        copy.mode = from.mode;
         copy.uses = from.uses;
         from.uses[0]++;
         return peer(copy);
@@ -384,6 +392,16 @@ final class Descriptors {
     }
     return Platform.MISSING;
   }
+
+  /** A ParcelFileDescriptor or an AssetFileDescriptor with a descriptor of its own. */
+  static Obj duplicate(Vm vm, Obj of) {
+    if (!(of.data instanceof Asset a)) return (Obj) vm.call(of, "dup", "()" + PFD);
+    Obj out = new Obj(ASSET);
+    out.data = new Asset(duplicate(vm, a.parcel), a.start, a.length, a.extras);
+    return out;
+  }
+
+  static void release(Vm vm, Obj of) { close(vm, of.data instanceof Asset a ? a.parcel : of); }
 
   static Obj asset(Obj parcel, long start, long length) {
     if (parcel == null) return null;

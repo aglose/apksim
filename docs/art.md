@@ -215,7 +215,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   use Linux thread IDs when available and distinct guest IDs elsewhere.
 - `Parcel` carries every type a phone's does, Parcelable classes, bundles, binders and descriptors among them, up to
   16 MiB each. `Binder`, `Messenger`, bound and started services, broadcasts, content providers and pending intents
-  work inside the app. There are no other apps to call.
+  work inside the app. There are no other apps to call. With `--processes declared`, components with `android:process` run
+  in a process of their own ([how](internals/app-processes.md)); activities always run in the app's first process.
 - Activities go through their manifest: aliases, launch modes, results, stacks, saved state, configuration changes and
   `recreate`. The `recreate` command rebuilds the whole stack, including stopped activities. A call to
   `Activity.recreate()` from the app rebuilds only that activity.
@@ -322,12 +323,13 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   access to the host, on a Mac less what the sandbox denies.
   The control client can write a screenshot to a path on the host. Use a token on a shared machine.
 - Supported launch options include `--activity NAME`, `--ez KEY true|false`, `--device NAME`, `--appearance light|dark`, `--font-scale FACTOR`, `--soft-keyboard`, `--permissions ask|screen|grant|deny`, `--headless`, `--shot FILE`,
+  `--processes one|declared`, `--timezone ZONE`, `--clock TIME`, `--anim-scale N`, `--no-activity`, `--broadcast INTENT`,
   `--exit-after-first-frame`, `--control PORT|auto`, `--control-token-file FILE`, `--no-sandbox` and `--timeout SEC`.
   There is no host autofill. For an offline run, leave native code disabled or explicitly select
   `--allow-native --translate-arm64 --no-network`. This combination forces the Java interpreter for guest
   ARM64 libraries and excludes host JNI. There is no standby, translation cache or dependency on the normal runtime's jars.
 - Control listens on IPv4 loopback. Try `ping`, `ui tree`, `ui find text=Save`, `settle`, `config`, `display`, `device tablet`, `rotate`, `appearance dark`, `fontscale 1.3`, `network offline`, `frames`, `fps`, `activity`, `stack`, `nodes`, `viewtree`, `insets`, `tap X Y`, `tap-text LABEL`,
-  `drag X Y X2 Y2`, `hover X Y` (the mouse with no button down), `pinch CX CY FROM TO`, `key NAME [COUNT] [ctrl|shift|alt|meta]`, `type TEXT`, `keyboard status`, `back`, `backgesture start X Y left|right`, `backgesture progress X Y P`, `backgesture cancel|commit`, `recreate`, `home`, `resume`, `process-death`, `logcat on|off`, `shot FILE`, `redraw`, `stats` and `quit`.
+  `drag X Y X2 Y2`, `hover X Y` (the mouse with no button down), `pinch CX CY FROM TO`, `key NAME [COUNT] [ctrl|shift|alt|meta]`, `type TEXT`, `keyboard status`, `back`, `backgesture start X Y left|right`, `backgesture progress X Y P`, `backgesture cancel|commit`, `recreate`, `home`, `resume`, `process-death`, `lock`, `unlock`, `timezone ZONE`, `clock TIME`, `animscale N`, `jobs [run ID]`, `services`, `logcat on|off`, `shot FILE`, `redraw`, `stats` and `quit`.
   `backgesture` is a back swipe: an app that opted in to platform back gets its progress, and `start` answers where Back
   would go (`target=app|activity|home`).
   `redraw` draws the current screen and answers with a checksum of its pixels, without writing a file.

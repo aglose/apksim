@@ -9,9 +9,16 @@ import java.util.Set;
 final class Behind {
   private final Framework fw;
   private final List<Screen> visible = new ArrayList<>(); // what was started when the app left, top first
-  boolean away;
+  boolean away, locked;
 
   Behind(Framework fw) { this.fw = fw; }
+
+  /** The screen goes off behind the lock screen: the app stops as it does behind the home screen. */
+  void lock() {
+    locked = true;
+    if (!away) leave(false);
+    else if (fw.vm.processes != null) fw.vm.processes.processStateChanged();
+  }
 
   /** The user goes home, or the app moves its own task to the back. */
   void leave(boolean user) {
@@ -25,12 +32,13 @@ final class Behind {
     fw.pause(top);
     for (Screen s : visible) fw.stop(s);
     for (Object to : fw.trimmed()) if (fw.vm.hasMethod(to, "onTrimMemory", "(I)V")) fw.vm.call(to, "onTrimMemory", "(I)V", 20); // TRIM_MEMORY_UI_HIDDEN
+    if (fw.vm.processes != null) fw.vm.processes.processStateChanged();
   }
 
   /** The app comes back to the front as it was. */
   void back() {
     if (!away) return;
-    away = false;
+    away = locked = false;
     for (int i = visible.size() - 1; i >= 0; i--) if (fw.stack.contains(visible.get(i)) && !visible.get(i).recreate) fw.restart(visible.get(i));
     Screen top = fw.stack.peek();
     if (top != null && !top.recreate) { // otherwise a new one is made on the next turn
@@ -38,6 +46,7 @@ final class Behind {
       fw.resume(top);
     }
     fw.dirty = true;
+    if (fw.vm.processes != null) fw.vm.processes.processStateChanged();
   }
 
   /** Back leaves the first screen of an app that the launcher opened alive, and shows the launcher (Android 12 and later). */
@@ -51,6 +60,9 @@ final class Behind {
   }
 
   /** Commands that say or change something while the app is not on the screen. */
-  private static final Set<String> ANYTIME = Set.of("config", "display", "frames", "fps", "resume", "home", "activity", "stack", "open", "logcat", "stats", "permission", "process-death", "shot", "nodes");
+  private static final Set<String> ANYTIME = Set.of("config", "display", "frames", "fps", "resume", "home", "lock", "unlock",
+      "activity", "stack", "open", "logcat", "stats", "permission", "process-death", "shot", "nodes", "ping",
+      "jobs", "services", "network", "sensor", "appearance", "locale", "fontscale", "timezone",
+      "animscale", "clock", "system", "tabshell", "settings");
   boolean refuses(String verb) { return away && !ANYTIME.contains(verb); }
 }

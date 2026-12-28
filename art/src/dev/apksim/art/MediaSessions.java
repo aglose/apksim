@@ -29,6 +29,14 @@ final class MediaSessions {
 
   private MediaSessions() {}
 
+  static String tokenTag(Obj token) {
+    return token.data instanceof Session s ? s.tag : "";
+  }
+
+  static Obj remoteToken(Vm vm, String tag) {
+    return token(vm, new Session(tag == null ? "" : tag));
+  }
+
   private static Obj token(Vm vm, Session s) {
     if (s.token == null) { s.token = vm.allocate(TOKEN); s.token.data = s; }
     return s.token;

@@ -503,7 +503,7 @@ interval reuses the feed. Later opens attach a fresh one. Home and Recents keep 
 How it works: the bind goes through the shell (`[apksim] system: bind ID INTENT APK`; `system bind TOKEN INTENT` to
 the service's app, which binds its own service as any bind and answers `[apksim] system: bound TOKEN ENDPOINT HANDLE`;
 `system bound ID ENDPOINT HANDLE` to the client; `unbind` and `unbound` the same way), and the calls do not: each app
-that hands a binder out serves it from a loopback socket of its own (`RemoteBinders`), and the other app holds a proxy
+that hands a binder out serves it from a loopback socket of its own (`RemoteBinders`, over `BinderLink`), and the other app holds a proxy
 that sends each transaction's Parcel there and waits for the reply, as a BinderProxy does through the kernel. An
 endpoint takes only connections that open with its random key (ENDPOINT is "PORT:KEY", which only the system hands
 on). The instance log and command-line clients hide the endpoint on `system bound`. The endpoint caps frame sizes and

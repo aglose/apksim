@@ -204,14 +204,74 @@ final class Broadcasts {
       }
     }
     // Since API 26 the manifest's receivers only hear broadcasts that name the app.
+    String currentProcess = vm.processes != null ? Processes.name(vm) : null;
     if (intent.component != null || intent.packageName != null || vm.framework.manifest != null && vm.framework.manifest.targetSdk() < 26)
-      for (var found : Packages.resolve(vm, peer, Kind.RECEIVER, 0))
+      for (var found : Packages.resolve(vm, peer, Kind.RECEIVER, 0)) {
+        if (currentProcess != null && !found.info().process().equals(currentProcess)) continue;
         targets.add(new Target(vm.framework.app instanceof Obj app ? app : null, null, found.info(), null, found.filter() == null ? 0 : found.filter().priority));
+      }
     if (ordered) targets.sort(Comparator.comparingInt(t -> -t.priority));
     if (ordered) {
       if (last != null) targets.add(new Target(vm.framework.app instanceof Obj app ? app : null, last, null, scheduler, 0));
       chain(targets, 0, peer, result);
     } else for (Target t : targets) Tasks.post(vm, t.handler, () -> run(t, Intents.copy(peer), new Pending(false, false)));
+    if (vm.processes != null) vm.processes.broadcast(peer, permission, false);
+  }
+
+  /** Delivers a broadcast originating from another process or shell/peer to this process's receivers. */
+  void receiveRemote(Obj sent, String permission, boolean shell, int senderUid, String senderPkg, boolean manifestOnly) {
+    if (permission != null && vm.framework.context.permission(permission) != 0) return;
+    Obj peer = Intents.copy(sent);
+    Intents intent = Intents.of(peer);
+    List<Target> targets = new ArrayList<>();
+    String pkg = vm.framework.context.pkg;
+    if (!manifestOnly && intent.component == null && (intent.packageName == null || intent.packageName.equals(pkg))) {
+      Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+      synchronized (this) {
+        for (Registration r : receivers) {
+          if (r.permission != null && vm.framework.context.permission(r.permission) != 0) continue;
+          if (matches(vm, r.filter, intent) && (r.receiver == null || seen.add(r.receiver)))
+            targets.add(new Target(r.context, r.receiver, null, r.handler, r.filter.priority));
+        }
+      }
+    }
+    String currentProcess = Processes.name(vm);
+    boolean explicit = intent.component != null || intent.packageName != null;
+    if (explicit || shell || vm.framework.targetSdk() < 26) {
+      for (var found : Packages.resolve(vm, peer, Kind.RECEIVER, 0)) {
+        if (!found.info().process().equals(currentProcess)) continue;
+        String reqPerm = found.info().attribute("permission");
+        if (reqPerm != null && !manifestOnly && vm.framework.context.permission(reqPerm) != 0) continue;
+        targets.add(new Target(vm.framework.app instanceof Obj app ? app : null, null, found.info(), null, found.filter() == null ? 0 : found.filter().priority));
+      }
+    }
+    for (Target t : targets) Tasks.post(vm, t.handler, () -> run(t, Intents.copy(peer), new Pending(false, false)));
+  }
+
+  /** Sends a launch {@code --broadcast ACTION[;es|ez|ei|el|ef:KEY=VALUE]...} across all processes as shell. */
+  static void sendShell(Vm vm, String spec) {
+    String[] parts = spec.split(";");
+    Intents intent = new Intents();
+    intent.action = parts[0];
+    for (int i = 1; i < parts.length; i++) {
+      int colon = parts[i].indexOf(':');
+      int eq = parts[i].indexOf('=', colon + 1);
+      if (colon < 0 || eq < 0) continue;
+      String kind = parts[i].substring(0, colon);
+      String key = parts[i].substring(colon + 1, eq);
+      String val = parts[i].substring(eq + 1);
+      switch (kind) {
+        case "es" -> intent.extras().values.put(key, val);
+        case "ez" -> intent.extras().values.put(key, Boolean.valueOf(val));
+        case "ei" -> intent.extras().values.put(key, Integer.valueOf(val));
+        case "el" -> intent.extras().values.put(key, Long.valueOf(val));
+        case "ef" -> intent.extras().values.put(key, Float.valueOf(val));
+      }
+    }
+    Obj peer = Intents.peer(intent);
+    Broadcasts all = of(vm);
+    all.receiveRemote(peer, null, true, Processes.uid(vm), vm.framework.context.pkg, false);
+    if (vm.processes != null) vm.processes.broadcast(peer, null, true);
   }
 
   private void run(Target target, Obj intent, Pending pending) {

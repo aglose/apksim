@@ -40,15 +40,15 @@ final class AdbShell {
       if (line.startsWith("am start -n ")) return start(app, line.substring(12));
       if (line.equals("ping")) return "pong";
       if (line.equals("package")) return pkg;
-      if (line.equals("bluetooth") || line.startsWith("bluetooth ")) return Bluetooth.command(app.vm, line.substring(9).trim());
+      if (line.equals("bluetooth") || line.startsWith("bluetooth ")) return Commands.device(app.vm, "bluetooth", line.substring(9).trim());
       if (line.equals("ble") || line.startsWith("ble ")) return Bluetooth.ble(app.vm, line.substring(3).trim());
-      if (line.equals("sensor") || line.startsWith("sensor ")) return SensorControls.command(app.vm, line.substring(6).trim());
-      if (line.equals("location") || line.startsWith("location ")) return Locations.command(app.vm, line.substring(8).trim());
+      if (line.equals("sensor") || line.startsWith("sensor ")) return Commands.device(app.vm, "sensor", line.substring(6).trim());
+      if (line.equals("location") || line.startsWith("location ")) return Commands.device(app.vm, "location", line.substring(8).trim());
       if (line.equals("network") || line.startsWith("network ")) {
         // A shell round trip lets registration and radio callbacks run on the guest main looper.
         // The test is waiting off-thread. Drain only work due now, without waiting on the control socket.
         InstrumentationApi.idle(app.vm);
-        String reply = Connectivity.command(app.vm, line.substring(7).trim());
+        String reply = Commands.device(app.vm, "network", line.substring(7).trim());
         InstrumentationApi.idle(app.vm);
         return reply;
       }
@@ -179,6 +179,10 @@ final class AdbShell {
         return out.toString();
       }
       case "svc", "cmd" -> {
+        if (a.get(0).equals("cmd") && verb.equals("connectivity") && (args.equals("airplane-mode enable") || args.equals("airplane-mode disable"))) {
+          command(args.endsWith("enable") ? "network offline" : "network airplane-off");
+          return "";
+        }
         String expected = a.get(0).equals("svc") ? "bluetooth" : "bluetooth_manager";
         if (n != 3 || !verb.equals(expected) || !(args.equals("enable") || args.equals("disable"))) break;
         command(args.equals("enable") ? "bluetooth on" : "bluetooth off");
@@ -241,6 +245,8 @@ final class AdbShell {
         }
       }
       case "dumpsys" -> {
+        // The default process's only, as on the default engine; `apksim jobs` lists every process's.
+        if (verb.equals("jobscheduler") && n == 2) return Jobs.of(app.vm).dumpsys();
         if (verb.equals("bluetooth_manager") && n == 2) return command("bluetooth") + "\n";
         if (verb.equals("activity") && (n == 2 || args.equals("activities") || args.equals("top")))
           return "mResumedActivity: ActivityRecord{u0 " + pkg + "/" + command("activity") + "}\n";

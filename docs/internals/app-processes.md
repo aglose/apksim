@@ -24,7 +24,7 @@ its providers, after the others' are registered as remote: one's onCreate may as
 publishes providers then: a service asked for waits for the main thread, and so for onCreate. When the default process ends,
 so does it.
 
-**Calls.** Each process hands out one binder (`Node`, over `RemoteBinders`): bind, start and stop a service, a provider's
+**Calls.** Each process hands out one binder (`Node`, over `RemoteBinders`, whose sockets, key and frames are `BinderLink`, plain Java that the ART engine uses too): bind, start and stop a service, a provider's
 binder, a broadcast. Each refuses a caller whose uid is not the app's: another app (`--peer`) shares the connection. The default process also keeps the list of processes, routes broadcasts and starts activities.
 Processes then call each other directly.
 
@@ -84,6 +84,9 @@ from a standby; 1 s and 190 MB resident in a 4-core x86-64 Linux container witho
 with the first are counted in both.
 
 **Not done.**
+- A call that comes back while its caller waits runs on another thread, not on the waiting one as the kernel's driver has it:
+  a monitor the caller holds is then a deadlock (`DeepBinder` in the fixture, which only the ART engine passes). A pipe
+  cannot be sent.
 - An activity declared in another process runs in the default one, and so does any that a service there starts. Its screen
   would have to come from that process, as `apksim os` shows an app's.
 - Alarms and jobs belong to the process that makes them: they end with it, another process's JobScheduler does not list or
@@ -110,3 +113,37 @@ with the first are counted in both.
 - Another app's broadcast to a receiver that another process registered while it runs, and the URI grants of one: they stay in the
   default process. The others know no other app, so such a receiver cannot answer it.
 - Test runs (`--instrument`), beamed instances, `apksim os` (it starts its apps with `--processes one`) and `--record*` options.
+
+## The ART engine (`dev.apksim.art.ArtProcesses`)
+
+`--engine art --processes declared` does the same, off by default too, and passes the same script. `ArtProcesses` is null
+without the option and for an app whose manifest names no other process: then no class of this is loaded, and there is no
+thread, port or process (`scripts/art-processes-check.py` reads the JVM's class log, a thread dump and `lsof`).
+
+- **Processes.** The default process (the hub) runs its own `java` command again with `--process FILE`, a 0600 file with the
+  name, the hub's endpoint and key and the device as it is. The child reads and deletes it. A process halts when its
+  connection to the hub ends, and the hub ends its children when it closes and in a shutdown hook, before the data slot is saved.
+- **Calls.** `ArtBinders` keeps a guest binder's handles and proxies over `BinderLink`, with `nested` on: each call carries the
+  chain it belongs to, and one that comes back runs on the thread that waits for its answer. linkToDeath connects first,
+  so a process that was never called is watched too. A Parcel holds a duplicate of each descriptor written to it, as
+  Android's does, and closes it when it is recycled. A pipe's bytes go over a connection of their own.
+- **Files.** The hub has the guest's file tree. Another process asks it for each operation (`ProcessFiles`), and an open file is a
+  handle there: both see every write at once, an append is atomic, and a deleted file stays open. The hub closes a process's
+  handles when it ends. SQLite opens the host file in each process; its WAL is written back before the slot is saved.
+- **Services, providers, broadcasts, jobs, notifications, permissions, Keystore keys** go as on the default engine.
+  `deviceChanged` is `ProcessDevice`: the last change of each kind, for the others and for one that starts later.
+
+**Checked.** `scripts/art-processes-check.py`, part of `art-check.py` except on Windows: `app-processes-check.sh` on ART; `Deep`
+(files open in both, descriptors, SQLite, exceptions, a Messenger, the death of a process never called), which passes on
+the default engine too; `DeepBinder` (nested calls that need a monitor held, also from the main thread, and pipes);
+no process left after `quit`, SIGTERM, `kill -9`, a crash, `--timeout`, and `kill -9` as another process starts; an endpoint
+on the loopback address that closes on whoever does not send the key. Another process starts in 110 to 130 ms on an M4 Pro.
+
+**Not done on ART**, besides what is not done above for both (the first item there is done here):
+- Its device has no fingerprint reader, so there is no `biometrics` command: it answers `error`, which the script expects.
+- `--instrument` with `--processes declared` is refused.
+- `FileChannel.lock` does not hold between processes, and a FileObserver hears only its own process's changes.
+- A descriptor's offset is its own after it was sent, and one of a file that was deleted cannot be sent.
+- A Keystore key made in another process loses what its `KeyInfo` says of how it was made. Files another process shares to `/sdcard`
+  are there, but its MediaStore does not list the hub's.
+- Not run on Windows or Linux.

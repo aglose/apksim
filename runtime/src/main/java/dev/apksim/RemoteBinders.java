@@ -4,13 +4,11 @@ import android.os.IBinder;
 import android.os.IInterface;
 import android.os.Parcel;
 import android.os.RemoteException;
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
+import dev.apksim.BinderLink.Caller;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
-import java.io.EOFException;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.ObjectInputStream;
@@ -20,20 +18,11 @@ import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Binder calls between instances (docs/multi-app.md phase 4): what the kernel's binder driver does between two
@@ -51,7 +40,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>An endpoint is open to anything on loopback, so a connection first sends the endpoint's key (64 random bits, made
  * at start and handed to other apps only through the system, with the port: "PORT:KEY"); a connection without it is
  * closed before anything is read from it. Frames are capped (binder's own limit is 1 MB a transaction), and a
- * Serializable value is read with a filter that admits only JDK value classes.
+ * Serializable value is read with a filter that admits only JDK value classes. The connections themselves are
+ * {@link BinderLink}'s, which the ART engine uses too.
  *
  * <p>Each side of a connection says who it is first (its uid, pid and package), so a call served here runs with the
  * caller's identity, as a device's binder driver gives it: {@code Binder.getCallingUid()} and {@code getCallingPid()}
@@ -67,92 +57,30 @@ import java.util.concurrent.atomic.AtomicInteger;
  * nothing in its process and reads null (ShadowSimParcel; docs/multi-app.md "Not done yet").
  */
 final class RemoteBinders {
-  private static final int TX = 1, REPLY = 2;
-  private static final int OK = 0, FAILED = 1, NO_HANDLE = 2, EXCEPTION = 3;
-  /** The largest frame read: past it the connection is closed (a stray client's bytes, not a transaction). */
-  private static final int MAX_FRAME = 16 << 20;
-  private static final long KEY = new java.security.SecureRandom().nextLong();
   private static final java.io.ObjectInputFilter VALUES = java.io.ObjectInputFilter.Config.createFilter(
-      "maxdepth=20;maxrefs=100000;maxbytes=" + MAX_FRAME + ";java.lang.*;java.util.*;java.math.*;java.time.*;!*");
+      "maxdepth=20;maxrefs=100000;maxbytes=" + BinderLink.MAX_FRAME + ";java.lang.*;java.util.*;java.math.*;java.time.*;!*");
 
-  private static ServerSocket server;
-  private static final Map<Integer, IBinder> exported = new ConcurrentHashMap<>();
-  private static final Map<IBinder, Integer> handles = new IdentityHashMap<>();
-  private static final AtomicInteger nextHandle = new AtomicInteger(1);
-  /** Connections by the endpoint port they reach (made here to call out). */
-  private static final Map<Integer, Conn> out = new ConcurrentHashMap<>();
+  private static final BinderLink<IBinder> link = new BinderLink<>(false) {
+    @Override protected Caller self() { return Self.CALLER; }
+    @Override protected void met(Caller c) { known(c); }
+    @Override protected void died(int port) { RemoteBinders.died(port); }
+    @Override protected Answer serve(IBinder b, int handle, int code, int flags, byte[] payload, Caller who) {
+      return RemoteBinders.serve(b, handle, code, flags, payload, who);
+    }
+  };
   /** Proxies by endpoint and handle: the same remote binder is the same proxy, as with BinderProxy. */
   private static final Map<Long, Proxy> proxies = new HashMap<>();
-  private static final ExecutorService pool = Executors.newCachedThreadPool(r -> {
-    Thread t = new Thread(r, "apksim-binder");
-    t.setDaemon(true);
-    return t;
-  });
 
   private RemoteBinders() {}
 
-  /** This instance's endpoint port, starting it if needed. */
-  static synchronized int port() throws IOException {
-    if (server == null) {
-      server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
-      ServerSocket s = server;
-      Thread t = new Thread(() -> {
-        while (true) {
-          try {
-            Socket c = s.accept();
-            pool.execute(() -> admit(c));
-          } catch (IOException e) {
-            return;
-          }
-        }
-      }, "apksim-binder-accept");
-      t.setDaemon(true);
-      t.start();
-    }
-    return server.getLocalPort();
-  }
-
   /** This instance's endpoint as other instances reach it: "PORT:KEY". */
   static String endpoint() throws IOException {
-    return port() + ":" + Long.toHexString(KEY);
-  }
-
-  /** A connection from another instance, once it has sent this endpoint's key; any other is closed. */
-  private static void admit(Socket c) {
-    try {
-      c.setSoTimeout(5000);
-      DataInputStream in = new DataInputStream(c.getInputStream());
-      long key = in.readLong();
-      if (!java.security.MessageDigest.isEqual(longBytes(key), longBytes(KEY))) throw new IOException("wrong key");
-      Caller who = Caller.read(in);
-      c.setSoTimeout(0);
-      Conn conn = new Conn(c, -1, 0);
-      conn.peer = who;
-      conn.start();
-    } catch (IOException e) {
-      try {
-        c.close();
-      } catch (IOException ignored) {
-        // Closed.
-      }
-    }
-  }
-
-  private static byte[] longBytes(long v) {
-    return java.nio.ByteBuffer.allocate(8).putLong(v).array();
+    return link.endpoint();
   }
 
   /** The handle another instance reaches a local binder by. */
   static int export(IBinder b) throws IOException {
-    port();
-    synchronized (handles) {
-      Integer h = handles.get(b);
-      if (h != null) return h;
-      int n = nextHandle.getAndIncrement();
-      handles.put(b, n);
-      exported.put(n, b);
-      return n;
-    }
+    return link.export(b);
   }
 
   /** The binder another instance exported as HANDLE from its ENDPOINT ("PORT:KEY", from {@link #endpoint}). */
@@ -163,195 +91,59 @@ final class RemoteBinders {
   }
 
   private static IBinder get(int port, long key, int handle) throws IOException {
-    if (port == port() && key == KEY) {
-      IBinder b = exported.get(handle);
-      if (b != null) return b;
-    }
+    IBinder own = link.own(port, key, handle);
+    if (own != null) return own;
     synchronized (proxies) {
       return proxies.computeIfAbsent(((long) port << 32) | (handle & 0xffffffffL), k -> new Proxy(port, key, handle));
     }
   }
 
-  private static Conn connect(int port, long key) throws IOException {
-    Conn c = out.get(port);
-    if (c != null && !c.closed) return c;
-    synchronized (out) {
-      c = out.get(port);
-      if (c != null && !c.closed) return c;
-      Socket s = new Socket(InetAddress.getLoopbackAddress(), port);
-      c = new Conn(s, port, key);
-      out.put(port, c);
-      c.start();
-      return c;
+  // ---------------------------------------------------------------- calls
+
+  private static BinderLink.Answer serve(IBinder b, int handle, int code, int flags, byte[] payload, Caller who) {
+    Parcel data = Parcel.obtain(), reply = (flags & IBinder.FLAG_ONEWAY) != 0 ? null : Parcel.obtain();
+    try {
+      decode(payload, data);
+      int status;
+      // The caller's identity for the call, as the binder driver sets it (Binder.getCallingUid/Pid).
+      org.robolectric.shadows.ShadowBinder.CallingIdentity before = who == null ? null
+          : org.robolectric.shadows.ShadowBinder.setCallingIdentityForCurrentThread(identity(who));
+      try {
+        status = b.transact(code, data, reply, flags) ? BinderLink.OK : BinderLink.FAILED;
+      } finally {
+        if (who != null) org.robolectric.shadows.ShadowBinder.setCallingIdentityForCurrentThread(before);
+      }
+      return new BinderLink.Answer(status, reply == null ? null : encode(reply));
+    } catch (Throwable e) {
+      // ShadowBinder already writes an app's exception into the reply, as a device does. What escapes is a
+      // RemoteException of the service's own (a dead callback) or a Parcel this cannot carry: logged here, and the
+      // caller gets a RemoteException rather than an empty reply read as zeros.
+      System.err.println("[apksim] binder call " + code + " to handle " + handle + " threw: " + e);
+      return new BinderLink.Answer(BinderLink.EXCEPTION, null);
+    } finally {
+      data.recycle();
+      if (reply != null) reply.recycle();
     }
   }
 
-  // ---------------------------------------------------------------- a connection
-
-  /** One connection: calls and replies in both directions, framed; one reader thread. */
-  private static final class Conn {
-    final Socket socket;
-    final int port;  // the endpoint it reaches, or -1 for one accepted here
-    final DataOutputStream os;
-    final DataInputStream is;
-    final Map<Integer, CompletableFuture<Object[]>> waiting = new ConcurrentHashMap<>();
-    final AtomicInteger nextTx = new AtomicInteger(1);
-    /** One-way calls run one at a time, in the order they came, as a device runs them per binder node. */
-    final ExecutorService oneway = Executors.newSingleThreadExecutor(r -> {
-      Thread t = new Thread(r, "apksim-binder-oneway");
-      t.setDaemon(true);
-      return t;
-    });
-    volatile boolean closed;
-    /** Who is at the other end: their calls run with this identity. */
-    volatile Caller peer;
-
-    /** KEY: the endpoint's key, sent first on a connection made here (0 for one accepted here, already admitted). */
-    Conn(Socket s, int port, long key) throws IOException {
-      this.socket = s;
-      this.port = port;
-      s.setTcpNoDelay(true);
-      os = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 1 << 16));
-      is = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 16));
-      // A connection made here opens with the key and who this is; one accepted here answers with who this is (the
-      // other side reads it before anything else, in read).
-      if (port >= 0) os.writeLong(key);
-      Caller.SELF.write(os);
-      os.flush();
+  /** A call out: its reply, or a dead connection. */
+  private static boolean call(Proxy to, int code, Parcel data, Parcel reply, int flags) throws RemoteException, IOException {
+    link.connect(to.port, to.key);  // (an endpoint that cannot be reached is the caller's IOException)
+    byte[] payload = encode(data);
+    BinderLink.Answer r;
+    try {
+      r = link.call(to.port, to.key, to.handle, code, flags, payload);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new android.os.DeadObjectException("interrupted waiting for a binder reply");
+    } catch (IOException e) {
+      throw new android.os.DeadObjectException("the app at binder port " + to.port + " is gone");
     }
-
-    void start() {
-      Thread t = new Thread(this::read, "apksim-binder-reader");
-      t.setDaemon(true);
-      t.start();
-    }
-
-    void send(int type, int tx, int a, int b, int c, byte[] payload) throws IOException {
-      synchronized (os) {
-        os.writeByte(type);
-        os.writeInt(tx);
-        os.writeInt(a);
-        os.writeInt(b);
-        os.writeInt(c);
-        os.writeInt(payload.length);
-        os.write(payload);
-        os.flush();
-      }
-    }
-
-    private void read() {
-      try {
-        if (peer == null) peer = Caller.read(is);
-        while (true) {
-          int type = is.readByte();
-          int tx = is.readInt(), a = is.readInt(), b = is.readInt(), c = is.readInt();
-          int length = is.readInt();
-          if (length < 0 || length > MAX_FRAME) throw new IOException("a frame of " + length + " bytes");
-          byte[] payload = new byte[length];
-          is.readFully(payload);
-          if (type == REPLY) {
-            CompletableFuture<Object[]> f = waiting.remove(tx);
-            if (f != null) f.complete(new Object[] {a, payload});
-          } else {
-            int handle = a, code = b, flags = c;
-            Runnable call = () -> serve(tx, handle, code, flags, payload);
-            if ((flags & IBinder.FLAG_ONEWAY) != 0) oneway.execute(call);
-            else pool.execute(call);
-          }
-        }
-      } catch (IOException | RuntimeException | OutOfMemoryError e) {
-        close();  // (a waiting call is then told its other side is gone, not left waiting)
-      }
-    }
-
-    private void serve(int tx, int handle, int code, int flags, byte[] payload) {
-      boolean oneWay = (flags & IBinder.FLAG_ONEWAY) != 0;
-      IBinder b = exported.get(handle);
-      int status;
-      byte[] answer = new byte[0];
-      if (b == null) {
-        status = NO_HANDLE;
-      } else {
-        Parcel data = Parcel.obtain(), reply = oneWay ? null : Parcel.obtain();
-        try {
-          decode(payload, data);
-          // The caller's identity for the call, as the binder driver sets it (Binder.getCallingUid/Pid).
-          Caller who = peer;
-          org.robolectric.shadows.ShadowBinder.CallingIdentity before = who == null ? null
-              : org.robolectric.shadows.ShadowBinder.setCallingIdentityForCurrentThread(who.identity());
-          try {
-            status = b.transact(code, data, reply, flags) ? OK : FAILED;
-          } finally {
-            if (who != null) org.robolectric.shadows.ShadowBinder.setCallingIdentityForCurrentThread(before);
-          }
-          if (reply != null) answer = encode(reply);
-        } catch (Throwable e) {
-          // ShadowBinder already writes an app's exception into the reply, as a device does. What escapes is a
-          // RemoteException of the service's own (a dead callback) or a Parcel this cannot carry: logged here, and the
-          // caller gets a RemoteException rather than an empty reply read as zeros.
-          System.err.println("[apksim] binder call " + code + " to handle " + handle + " threw: " + e);
-          status = EXCEPTION;
-        } finally {
-          data.recycle();
-          if (reply != null) reply.recycle();
-        }
-      }
-      if (oneWay) return;
-      try {
-        send(REPLY, tx, status, 0, 0, answer);
-      } catch (IOException e) {
-        close();
-      }
-    }
-
-    /** A call out: its reply, or a dead connection. */
-    boolean call(int handle, int code, Parcel data, Parcel reply, int flags) throws RemoteException {
-      byte[] payload = encode(data);
-      boolean oneWay = (flags & IBinder.FLAG_ONEWAY) != 0;
-      int tx = nextTx.getAndIncrement();
-      CompletableFuture<Object[]> f = oneWay ? null : new CompletableFuture<>();
-      if (f != null) waiting.put(tx, f);
-      try {
-        if (closed) throw new IOException("closed");
-        send(TX, tx, handle, code, flags, payload);
-      } catch (IOException e) {
-        waiting.remove(tx);
-        close();
-        throw new android.os.DeadObjectException("the app at binder port " + port + " is gone");
-      }
-      if (f == null) return true;
-      Object[] r;
-      try {
-        r = f.get();
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new android.os.DeadObjectException("interrupted waiting for a binder reply");
-      } catch (ExecutionException e) {
-        throw new android.os.DeadObjectException("the app at binder port " + port + " is gone");
-      }
-      int status = (Integer) r[0];
-      if (status == NO_HANDLE) throw new android.os.DeadObjectException("binder handle " + handle + " is gone");
-      if (status == EXCEPTION) throw new RemoteException("the call " + code + " failed in the app at binder port " + port);
-      if (reply != null && ((byte[]) r[1]).length > 0) decode((byte[]) r[1], reply);
-      return status == OK;
-    }
-
-    void close() {
-      if (closed) return;
-      closed = true;
-      try {
-        socket.close();
-      } catch (IOException ignored) {
-        // Already closed.
-      }
-      oneway.shutdown();
-      for (CompletableFuture<Object[]> f : waiting.values()) f.completeExceptionally(new EOFException());
-      waiting.clear();
-      if (port >= 0) {
-        out.remove(port, this);
-        died(port);
-      }
-    }
+    if ((flags & IBinder.FLAG_ONEWAY) != 0) return true;
+    if (r.status() == BinderLink.NO_HANDLE) throw new android.os.DeadObjectException("binder handle " + to.handle + " is gone");
+    if (r.status() == BinderLink.EXCEPTION) throw new RemoteException("the call " + code + " failed in the app at binder port " + to.port);
+    if (reply != null && r.data().length > 0) decode(r.data(), reply);
+    return r.status() == BinderLink.OK;
   }
 
   /** Every proxy to the endpoint at PORT is dead: their death recipients are told, on a binder thread. */
@@ -366,9 +158,9 @@ final class RemoteBinders {
 
   // ---------------------------------------------------------------- who is calling
 
-  /** One side of a connection: its uid, pid and package. */
-  record Caller(int uid, int pid, String pkg) {
-    static final Caller SELF = new Caller(android.os.Process.myUid(), android.os.Process.myPid(), ownPackage());
+  /** This app, made as the first connection is. */
+  private static final class Self {
+    static final Caller CALLER = new Caller(android.os.Process.myUid(), android.os.Process.myPid(), ownPackage());
 
     private static String ownPackage() {
       try {
@@ -378,23 +170,11 @@ final class RemoteBinders {
         return p == null ? "" : p;
       }
     }
+  }
 
-    void write(DataOutputStream o) throws IOException {
-      o.writeInt(uid);
-      o.writeInt(pid);
-      o.writeUTF(pkg);
-    }
-
-    static Caller read(DataInputStream in) throws IOException {
-      Caller c = new Caller(in.readInt(), in.readInt(), in.readUTF());
-      known(c);
-      return c;
-    }
-
-    org.robolectric.shadows.ShadowBinder.CallingIdentity identity() {
-      return org.robolectric.shadows.ShadowBinder.CallingIdentity.newBuilder().setUid(uid).setPid(pid)
-          .setUserHandle(android.os.UserHandle.getUserHandleForUid(uid)).build();
-    }
+  private static org.robolectric.shadows.ShadowBinder.CallingIdentity identity(Caller c) {
+    return org.robolectric.shadows.ShadowBinder.CallingIdentity.newBuilder().setUid(c.uid()).setPid(c.pid())
+        .setUserHandle(android.os.UserHandle.getUserHandleForUid(c.uid())).build();
   }
 
   /** Callers met so far, by uid: whose package a calling uid is (RemoteProviders' grants, PackageManager). */
@@ -437,7 +217,7 @@ final class RemoteBinders {
     public boolean transact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
       if (dead) throw new android.os.DeadObjectException();
       try {
-        return connect(port, key).call(handle, code, data, reply, flags);
+        return call(this, code, data, reply, flags);
       } catch (IOException e) {
         die();
         throw new android.os.DeadObjectException("the app at binder port " + port + " is gone");
@@ -460,7 +240,7 @@ final class RemoteBinders {
     public boolean pingBinder() {
       if (dead) return false;
       try {
-        connect(port, key);
+        link.connect(port, key);
         return true;
       } catch (IOException e) {
         return false;
@@ -491,7 +271,7 @@ final class RemoteBinders {
     public void linkToDeath(DeathRecipient recipient, int flags) throws RemoteException {
       if (dead) throw new android.os.DeadObjectException();
       try {
-        connect(port, key);  // a connection to watch
+        link.connect(port, key);  // a connection to watch
       } catch (IOException e) {
         throw new android.os.DeadObjectException();
       }
@@ -522,7 +302,7 @@ final class RemoteBinders {
         recipients.clear();
       }
       for (DeathRecipient r : told) {
-        pool.execute(() -> {
+        link.pool.execute(() -> {
           try {
             r.binderDied(this);
           } catch (Throwable e) {
@@ -682,8 +462,8 @@ final class RemoteBinders {
         o.writeLong(p.key);
         o.writeInt(p.handle);
       } else {
-        o.writeInt(port());
-        o.writeLong(KEY);
+        o.writeInt(link.port());
+        o.writeLong(link.key());
         o.writeInt(export(b));
       }
     } else if (v instanceof FileDescriptor) {

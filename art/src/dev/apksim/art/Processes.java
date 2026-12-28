@@ -28,13 +28,23 @@ final class Processes {
 
   static Processes of(Vm vm) { return vm.state(Processes.class, key -> new Processes()); }
 
-  /** The application's android:process, or its package. */
+  /** The current process's name: secondary process name if spawned by ArtProcesses, else app's default process. */
   static String name(Vm vm) {
+    if (vm.processes != null) return vm.processes.processName();
     ArtManifest manifest = vm.framework.manifest;
     return manifest == null || manifest.appInfo() == null ? vm.framework.context.pkg : manifest.appInfo().process();
   }
 
+  static int uid(Vm vm) { return vm.processes != null ? vm.processes.uid() : UID; }
+
   static int pid() { return (int) ProcessHandle.current().pid(); }
+
+  static int localImportance(Vm vm) {
+    if (vm.processes != null && vm.processes.isOther()) return 300; // IMPORTANCE_SERVICE
+    if (vm.framework.behind.locked) return 325; // IMPORTANCE_TOP_SLEEPING
+    if (vm.framework.behind.away || vm.framework.stack.isEmpty()) return 400; // IMPORTANCE_CACHED
+    return 100; // IMPORTANCE_FOREGROUND
+  }
 
   private static final class Lock {
     int count;
@@ -72,15 +82,17 @@ final class Processes {
         return Beans.make(vm, "Landroid/content/pm/ConfigurationInfo;", "reqTouchScreen", vm.framework.tv ? 1 : 3, "reqKeyboardType", 1,
             "reqNavigation", vm.framework.tv ? 2 : 1, "reqGlEsVersion", SoftwareEgl.ES_MAJOR << 16);
       }
-      case "getRunningAppProcesses()" + LIST -> { // one foreground process
-        return new ArrayList<>(List.of(Beans.make(vm, INFO, "pid", pid(), "uid", UID, "processName", name(vm),
-            "pkgList", new String[]{context.pkg}, "importance", 100)));
+      case "getRunningAppProcesses()" + LIST -> {
+        if (vm.processes != null) return vm.processes.runningProcesses();
+        return new ArrayList<>(List.of(Beans.make(vm, INFO, "pid", pid(), "uid", uid(vm), "processName", name(vm),
+            "pkgList", new String[]{context.pkg}, "importance", localImportance(vm))));
       }
       case "getMyMemoryState(" + INFO + ")V" -> {
         Obj info = (Obj) a[0];
-        Beans.set(info, "importance", 100);
+        Beans.set(info, "importance", localImportance(vm));
+        Beans.set(info, "processName", name(vm));
         Beans.set(info, "pid", pid());
-        Beans.set(info, "uid", UID);
+        Beans.set(info, "uid", uid(vm));
         return null;
       }
       case "getMemoryInfo(" + MEMORY + ")V" -> {
@@ -145,7 +157,7 @@ final class Processes {
       case "isApplicationUid(I)Z" -> { return (int) a[0] % 100000 >= 10000 && (int) a[0] % 100000 <= 19999 ? 1 : 0; }
       case "myPid()I" -> { return pid(); }
       case "myTid()I" -> { return vm.threads.tid(); }
-      case "myUid()I" -> { return UID; }
+      case "myUid()I" -> { return uid(vm); }
       case "myUserHandle()" + USER -> { return vm.framework.context.instance(USER); }
       case "myProcessName()" + S -> { return name(vm); }
       case "getUidForName(" + S + ")I", "getGidForName(" + S + ")I" -> {
@@ -162,9 +174,16 @@ final class Processes {
       }
       case "killProcess(I)V", "sendSignal(II)V" -> {
         int signal = a.length == 1 ? 9 : (int) a[1];
-        // An app may only signal its own processes, and this is the only one.
-        if ((int) a[0] != pid() || signal == 0) return null;
+        int targetPid = (int) a[0];
+        if (signal == 0) return null;
+        if (targetPid != pid()) {
+          if (vm.processes != null && (signal == 9 || signal == 15)) {
+            vm.processes.kill(targetPid);
+          }
+          return null;
+        }
         if (signal != 9 && signal != 15) return Platform.MISSING;
+        if (vm.processes != null) vm.processes.sendPending();
         return vm.call(vm.runtime, "halt", "(I)V", 128 + signal);
       }
     }
@@ -311,6 +330,15 @@ final class Processes {
             Obj other = vm.allocate(USER);
             other.data = user;
             return other;
+          }
+          case "writeToParcel(" + USER + Parcels.TYPE + ")V" -> {
+            Parcels p = Parcels.of(a[1]);
+            p.writeInt(a[0] == null ? -10000 : ((Obj) a[0]).data instanceof Integer id ? id : 0);
+            return null;
+          }
+          case "readFromParcel(" + Parcels.TYPE + ")" + USER -> {
+            int u = Parcels.of(a[0]).readInt();
+            return u == -10000 ? null : vm.callStatic(USER, "getUserHandleForUid", "(I)" + USER, u * 100000);
           }
           case "hashCode()I" -> { return self.data instanceof Integer id ? id : 0; }
           case "equals(Ljava/lang/Object;)Z" -> {

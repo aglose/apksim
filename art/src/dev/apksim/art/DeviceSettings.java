@@ -13,6 +13,16 @@ final class DeviceSettings {
   private String androidId;
   private final java.util.Map<String, String> overrides = new java.util.HashMap<>();
 
+  static java.util.Map<String, String> snapshot(Vm vm) {
+    DeviceSettings state = vm.state(DeviceSettings.class, v -> new DeviceSettings());
+    synchronized (state) { return new java.util.LinkedHashMap<>(state.overrides); }
+  }
+
+  static void putAll(Vm vm, java.util.Map<String, String> values) {
+    DeviceSettings state = vm.state(DeviceSettings.class, v -> new DeviceSettings());
+    synchronized (state) { state.overrides.putAll(values); }
+  }
+
   /** Settings changed through the simulated shell, separate from an app's own write permissions. */
   static String shell(Vm vm, java.util.List<String> words) throws java.io.IOException {
     if (words.size() < 4 || !java.util.Set.of("system", "secure", "global").contains(words.get(2))
@@ -23,7 +33,7 @@ final class DeviceSettings {
     if (key.equals("global.bluetooth_on") && !op.equals("get")) {
       if (!op.equals("put") || words.size() != 5 || !words.get(4).matches("[01]"))
         throw new java.io.IOException("usage: settings put global bluetooth_on 0|1");
-      Bluetooth.command(vm, words.get(4));
+      Commands.device(vm, "bluetooth", words.get(4));
       return "";
     }
     synchronized (state) {
@@ -31,6 +41,7 @@ final class DeviceSettings {
       else if (op.equals("delete") && words.size() == 4) state.overrides.remove(key);
       else throw new java.io.IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
     }
+    if (vm.processes != null) vm.processes.settingChanged(words);
     changed(vm, table, name);
     return "";
   }
@@ -82,7 +93,7 @@ final class DeviceSettings {
            "global.stay_on_while_plugged_in", "global.debug_view_attributes", "global.zen_mode", "global.low_power", "global.http_proxy_on" -> "0";
       case "global.auto_time", "global.auto_time_zone", "global.device_provisioned", "global.boot_count", "global.usb_mass_storage_enabled", "global.install_non_market_apps" -> "1";
       case "global.mode_ringer" -> "2";
-      case "global.animator_duration_scale", "global.transition_animation_scale", "global.window_animation_scale" -> "1.0";
+      case "global.animator_duration_scale", "global.transition_animation_scale", "global.window_animation_scale" -> Float.toString(vm.framework.animScale);
       case "global.device_name" -> String.valueOf(vm.callField("Landroid/os/Build;", "MODEL", S));
       default -> null;
     };

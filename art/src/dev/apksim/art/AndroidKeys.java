@@ -40,6 +40,23 @@ final class AndroidKeys {
     return null;
   }
 
+  private static boolean remote(Vm vm) { return vm.processes != null && vm.processes.isOther(); }
+
+  private static Entry remoteGet(Vm vm, String alias) {
+    Parcels reply = vm.processes.ksRpc(ArtProcesses.KS_GET, p -> p.writeString(alias));
+    if (reply.readInt() == 0) return null;
+    try { return ArtProcesses.readKeyEntry(reply); }
+    catch (Exception e) { return null; }
+  }
+
+  private static void remotePut(Vm vm, String alias, Entry entry) {
+    vm.processes.ksRpc(ArtProcesses.KS_PUT, p -> {
+      p.writeString(alias);
+      try { ArtProcesses.writeKeyEntry(entry, p); }
+      catch (Exception e) { throw new RuntimeException(e); }
+    });
+  }
+
   static final class Store extends KeyStoreSpi {
     private final Vm vm;
     private final Map<String, Entry> entries;
@@ -47,40 +64,66 @@ final class AndroidKeys {
     Store(Vm vm, Map<String, Entry> entries, boolean fixed) { this.vm = vm; this.entries = entries; this.fixed = fixed; }
 
     private void change() throws KeyStoreException { if (fixed) throw new KeyStoreException("Not supported on a read-only store"); }
-    @Override public Key engineGetKey(String alias, char[] password) { Entry e = entries.get(alias); return e == null ? null : e.key; }
-    @Override public Certificate[] engineGetCertificateChain(String alias) { Entry e = entries.get(alias); return e == null || e.chain == null ? null : e.chain.clone(); }
+    private boolean isRemote() { return !fixed && remote(vm); }
+    private Entry lookup(String alias) { return isRemote() ? remoteGet(vm, alias) : entries.get(alias); }
+
+    @Override public Key engineGetKey(String alias, char[] password) { Entry e = lookup(alias); return e == null ? null : e.key; }
+    @Override public Certificate[] engineGetCertificateChain(String alias) { Entry e = lookup(alias); return e == null || e.chain == null ? null : e.chain.clone(); }
     @Override public Certificate engineGetCertificate(String alias) {
-      Entry e = entries.get(alias);
+      Entry e = lookup(alias);
       return e == null ? null : e.trusted != null ? e.trusted : e.chain == null || e.chain.length == 0 ? null : e.chain[0];
     }
-    @Override public Date engineGetCreationDate(String alias) { Entry e = entries.get(alias); return e == null ? null : e.created; }
+    @Override public Date engineGetCreationDate(String alias) { Entry e = lookup(alias); return e == null ? null : e.created; }
     @Override public void engineSetKeyEntry(String alias, Key key, char[] password, Certificate[] chain) throws KeyStoreException {
       if (password != null && password.length > 0) throw new KeyStoreException("entries cannot be protected with passwords");
       put(alias, key, chain, null);
     }
     private void put(String alias, Key key, Certificate[] chain, Obj spec) throws KeyStoreException {
       change();
-      entries.put(alias, new Entry(own(key), chain, null, new Date(), spec, IMPORTED));
+      Entry made = new Entry(own(key), chain, null, new Date(), spec, IMPORTED);
+      if (isRemote()) remotePut(vm, alias, made);
+      else entries.put(alias, made);
     }
     @Override public void engineSetKeyEntry(String alias, byte[] key, Certificate[] chain) throws KeyStoreException { throw new KeyStoreException("Operation not supported because key encoding is unknown"); }
     @Override public void engineSetCertificateEntry(String alias, Certificate c) throws KeyStoreException {
       change();
-      Entry old = entries.get(alias);
+      Entry old = lookup(alias);
       if (old != null && old.key != null) throw new KeyStoreException("Entry exists and is not a trusted certificate");
-      entries.put(alias, new Entry(null, null, c, new Date(), null, 0));
+      Entry made = new Entry(null, null, c, new Date(), null, 0);
+      if (isRemote()) remotePut(vm, alias, made);
+      else entries.put(alias, made);
     }
-    @Override public void engineDeleteEntry(String alias) throws KeyStoreException { change(); entries.remove(alias); }
-    @Override public Enumeration<String> engineAliases() { return Collections.enumeration(new TreeSet<>(entries.keySet())); }
-    @Override public boolean engineContainsAlias(String alias) { return entries.containsKey(alias); }
-    @Override public int engineSize() { return entries.size(); }
-    @Override public boolean engineIsKeyEntry(String alias) { Entry e = entries.get(alias); return e != null && e.key != null; }
-    @Override public boolean engineIsCertificateEntry(String alias) { Entry e = entries.get(alias); return e != null && e.trusted != null; }
+    @Override public void engineDeleteEntry(String alias) throws KeyStoreException {
+      change();
+      if (isRemote()) vm.processes.ksRpc(ArtProcesses.KS_DELETE, p -> p.writeString(alias));
+      else entries.remove(alias);
+    }
+    @Override public Enumeration<String> engineAliases() {
+      if (isRemote()) {
+        String[] aliases = vm.processes.ksRpc(ArtProcesses.KS_ALIASES, p -> {}).readStrings(vm);
+        return Collections.enumeration(aliases == null ? List.of() : Arrays.asList(aliases));
+      }
+      return Collections.enumeration(new TreeSet<>(entries.keySet()));
+    }
+    @Override public boolean engineContainsAlias(String alias) {
+      if (isRemote()) return vm.processes.ksRpc(ArtProcesses.KS_CONTAINS, p -> p.writeString(alias)).readInt() != 0;
+      return entries.containsKey(alias);
+    }
+    @Override public int engineSize() {
+      if (isRemote()) return vm.processes.ksRpc(ArtProcesses.KS_SIZE, p -> {}).readInt();
+      return entries.size();
+    }
+    @Override public boolean engineIsKeyEntry(String alias) { Entry e = lookup(alias); return e != null && e.key != null; }
+    @Override public boolean engineIsCertificateEntry(String alias) { Entry e = lookup(alias); return e != null && e.trusted != null; }
     @Override public String engineGetCertificateAlias(Certificate c) {
-      for (String alias : entries.keySet()) if (c.equals(engineGetCertificate(alias))) return alias;
+      for (Enumeration<String> it = engineAliases(); it.hasMoreElements(); ) {
+        String alias = it.nextElement();
+        if (c.equals(engineGetCertificate(alias))) return alias;
+      }
       return null;
     }
     @Override public KeyStore.Entry engineGetEntry(String alias, KeyStore.ProtectionParameter ignored) {
-      Entry e = entries.get(alias);
+      Entry e = lookup(alias);
       return e == null ? null : e.trusted != null ? new KeyStore.TrustedCertificateEntry(e.trusted)
           : e.key instanceof SecretKey k ? new KeyStore.SecretKeyEntry(k) : new KeyStore.PrivateKeyEntry((PrivateKey) e.key, e.chain);
     }
@@ -162,7 +205,10 @@ final class AndroidKeys {
     @Override protected SecretKey engineGenerateKey() {
       if (spec == null) throw new IllegalStateException("Not initialized");
       SecretKey key = new SecretKeySpec(real.generateKey().getEncoded(), algorithm);
-      of(vm).entries.put((String) read(vm, spec, "getKeystoreAlias", STRING), new Entry(key, null, null, new Date(), spec, GENERATED));
+      String alias = (String) read(vm, spec, "getKeystoreAlias", STRING);
+      Entry entry = new Entry(key, null, null, new Date(), spec, GENERATED);
+      if (remote(vm)) remotePut(vm, alias, entry);
+      else of(vm).entries.put(alias, entry);
       return key;
     }
   }
@@ -199,7 +245,10 @@ final class AndroidKeys {
       try {
         Certificate own = certificate(pair, host("getCertificateSubject", X500Principal.class),
             host("getCertificateSerialNumber", BigInteger.class), host("getCertificateNotBefore", Date.class), host("getCertificateNotAfter", Date.class));
-        of(vm).entries.put((String) read(vm, spec, "getKeystoreAlias", STRING), new Entry(pair.getPrivate(), new Certificate[]{own}, null, new Date(), spec, GENERATED));
+        String alias = (String) read(vm, spec, "getKeystoreAlias", STRING);
+        Entry entry = new Entry(pair.getPrivate(), new Certificate[]{own}, null, new Date(), spec, GENERATED);
+        if (remote(vm)) remotePut(vm, alias, entry);
+        else of(vm).entries.put(alias, entry);
       } catch (GeneralSecurityException e) { throw new ProviderException("Failed to generate self-signed certificate", e); }
       return pair;
     }

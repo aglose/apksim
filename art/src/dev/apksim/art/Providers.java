@@ -34,13 +34,14 @@ final class Providers {
 
   static Providers of(Vm vm) { return vm.state(Providers.class, v -> new Providers()); }
 
-  /** Before Application.onCreate: every enabled provider of the main process, highest initOrder first. */
+  /** Before Application.onCreate: every enabled provider of this process, highest initOrder first. */
   static void start(Vm vm) {
     var manifest = vm.framework.manifest;
     if (manifest == null) return;
+    String current = Processes.name(vm);
     List<Info> own = new ArrayList<>();
     for (Info info : manifest.components(Kind.PROVIDER))
-      if (Packages.of(vm).enabled(info) && info.process().equals(manifest.appInfo().process())) own.add(info);
+      if (Packages.of(vm).enabled(info) && info.process().equals(current)) own.add(info);
     own.sort(Comparator.comparingInt(i -> -i.number("initOrder", 0)));
     for (Info info : own) create(vm, info);
   }
@@ -53,8 +54,8 @@ final class Providers {
     return provider;
   }
 
-  /** The live provider for an authority, or null when this device has none. */
-  private static Obj find(Vm vm, String authority) {
+  /** The live local provider for an authority, or null when this device has none. */
+  static Obj findLocal(Vm vm, String authority) {
     if (TestStorageProvider.handles(vm, authority)) return TestStorageProvider.provider(vm, authority);
     Info info = Packages.provider(vm, authority);
     if (info == null || !Packages.of(vm).enabled(info)) return null;
@@ -66,7 +67,22 @@ final class Providers {
     return create(vm, info);
   }
 
+  /** Remote provider binder if this authority runs in another process, else null. */
+  private static Obj remote(Vm vm, String authority) {
+    if (vm.processes == null) return null;
+    String target = vm.processes.awayProviderProcess(authority);
+    return target == null ? null : vm.processes.remoteProvider(target, authority);
+  }
+
+  /** The live local provider for an authority (when not routed to another process), or null. */
+  private static Obj find(Vm vm, String authority) {
+    if (vm.processes != null && vm.processes.awayProviderProcess(authority) != null) return null;
+    return findLocal(vm, authority);
+  }
+
   static String type(Vm vm, GuestUri uri) {
+    Obj remote = remote(vm, uri.authority());
+    if (remote != null) return (String) vm.processes.invokeRemoteProvider(remote, "getType", new Object[]{GuestUri.peer(uri)});
     Obj provider = find(vm, uri.authority());
     if (provider != null) return (String) vm.call(provider, "getType", "(" + U + ")" + S, GuestUri.peer(uri));
     return "media".equals(uri.authority()) ? GuestMedia.type(vm, uri) : null;
@@ -192,8 +208,16 @@ final class Providers {
     };
   }
 
+  private record RemoteClient(String authority, Obj binder) {}
+
   private static Obj client(Vm vm, Object[] a) {
     String authority = a[0] instanceof String s ? s : GuestUri.of(a[0]).authority();
+    Obj remote = remote(vm, authority);
+    if (remote != null) {
+      Obj out = new Obj(CLIENT);
+      out.data = new RemoteClient(authority, remote);
+      return out;
+    }
     Obj provider = find(vm, authority);
     if (provider == null) return null;
     Obj out = new Obj(CLIENT);
@@ -202,14 +226,22 @@ final class Providers {
   }
 
   private static Object client(Vm vm, String method, Obj self, Object[] a) {
+    boolean isRemote = vm.processes != null && self.data instanceof RemoteClient;
     switch (method) {
       case "close()Z", "release()Z" -> { boolean open = self.data != null; self.data = null; return open ? 1 : 0; }
       case "close()V" -> { self.data = null; return null; }
-      case "getLocalContentProvider()" + PROVIDER -> { return self.data; }
+      case "getLocalContentProvider()" + PROVIDER -> { return isRemote ? null : self.data; }
     }
     if (self.data == null) throw new Vm.Thrown(new IllegalStateException("client is closed"));
     int open = method.indexOf('(');
     String name = method.substring(0, open);
+    if (isRemote) {
+      RemoteClient c = (RemoteClient) self.data;
+      // ContentProviderClient already knows the authority that ContentResolver takes as an argument.
+      if (name.equals("call") && a.length == 3) a = new Object[]{c.authority, a[0], a[1], a[2]};
+      if (name.equals("applyBatch") && a.length == 1) a = new Object[]{c.authority, a[0]};
+      return vm.processes.invokeRemoteProvider(c.binder, name, a);
+    }
     return switch (name) {
       case "query", "insert", "update", "delete", "bulkInsert", "getType", "getStreamTypes", "canonicalize", "uncanonicalize", "refresh",
           "openFile", "openAssetFile", "call", "applyBatch" -> vm.call(self.data, name, method.substring(open), a);
@@ -231,6 +263,9 @@ final class Providers {
     switch (scheme) {
       case "file" -> { return Descriptors.asset(Descriptors.open(vm, vm.storage.file(uri.path()), Descriptors.parse(mode)), 0, -1); }
       case "content" -> {
+        Obj remote = remote(vm, uri.authority());
+        if (remote != null)
+          return (Obj) vm.processes.invokeRemoteProvider(remote, "openAssetFile", new Object[]{peer, mode});
         Obj provider = find(vm, uri.authority());
         if (provider != null)
           return (Obj) vm.call(provider, "openAssetFile", "(" + U + S + SIGNAL + ")" + ASSET, peer, mode, null);
@@ -266,6 +301,8 @@ final class Providers {
     GuestUri uri = a.length > 0 && signature.startsWith("(" + U) ? GuestUri.of(Objects.requireNonNull(a[0], "uri")) : null;
     switch (name) {
       case "query" -> {
+        Obj remote = remote(vm, uri.authority());
+        if (remote != null) return vm.processes.invokeRemoteProvider(remote, "query", a);
         Obj provider = find(vm, uri.authority());
         if (provider != null) {
           if (signature.equals(QUERY)) return vm.call(provider, name, "(" + U + "[" + S + S + "[" + S + S + SIGNAL + ")" + CURSOR, a[0], a[1], a[2], a[3], a[4], null);
@@ -282,6 +319,8 @@ final class Providers {
         return vm.construct("Landroid/database/MatrixCursor;", "([" + S + ")V", (Object) names);
       }
       case "insert", "delete", "update", "bulkInsert" -> {
+        Obj remote = remote(vm, uri.authority());
+        if (remote != null) return vm.processes.invokeRemoteProvider(remote, name, a);
         Obj provider = find(vm, uri.authority());
         if (provider != null) return vm.call(provider, name, signature, a);
         if ("media".equals(uri.authority())) return Platform.MISSING;
@@ -289,21 +328,29 @@ final class Providers {
       }
       case "getType" -> { return "android.resource".equals(uri.scheme()) || !"content".equals(uri.scheme()) ? null : type(vm, uri); }
       case "getStreamTypes" -> {
+        Obj remote = remote(vm, uri.authority());
+        if (remote != null) return vm.processes.invokeRemoteProvider(remote, name, a);
         Obj provider = find(vm, uri.authority());
         return provider == null ? null : vm.call(provider, name, signature, a);
       }
       case "canonicalize", "uncanonicalize", "refresh" -> {
+        Obj remote = remote(vm, uri.authority());
+        if (remote != null) return vm.processes.invokeRemoteProvider(remote, name, a);
         Obj provider = find(vm, uri.authority());
         return provider == null ? name.equals("refresh") ? (Object) 0 : null : vm.call(provider, name, signature, a);
       }
       case "call" -> {
         boolean byUri = uri != null;
         String authority = byUri ? uri.authority() : (String) a[0];
+        Obj remote = remote(vm, authority);
+        if (remote != null) return vm.processes.invokeRemoteProvider(remote, "call", a);
         Obj provider = find(vm, authority);
         if (provider == null) throw new Vm.Thrown(new IllegalArgumentException("Unknown authority " + authority));
         return vm.call(provider, "call", "(" + S + S + S + B + ")" + B, authority, a[1], a[2], a[3]);
       }
       case "applyBatch" -> {
+        Obj remote = remote(vm, (String) a[0]);
+        if (remote != null) return vm.processes.invokeRemoteProvider(remote, "applyBatch", a);
         Obj provider = find(vm, (String) a[0]);
         if (provider == null) throw new Vm.Thrown(new IllegalArgumentException("Unknown authority " + a[0]));
         return vm.call(provider, "applyBatch", "(" + S + "Ljava/util/ArrayList;)[Landroid/content/ContentProviderResult;", a[1]);
@@ -323,6 +370,8 @@ final class Providers {
       case "openFileDescriptor", "openFile" -> { return open(vm, a[0], (String) a[1]); }
       case "openAssetFileDescriptor", "openAssetFile" -> { return asset(vm, a[0], (String) a[1]); }
       case "openTypedAssetFileDescriptor", "openTypedAssetFile" -> {
+        Obj remote = remote(vm, uri.authority());
+        if (remote != null) return vm.processes.invokeRemoteProvider(remote, "openTypedAssetFile", a);
         Obj provider = find(vm, uri.authority());
         if (provider == null) return asset(vm, a[0], "r");
         return vm.call(provider, "openTypedAssetFile", "(" + U + S + B + SIGNAL + ")" + ASSET, a[0], a[1], a[2], null);

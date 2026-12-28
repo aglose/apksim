@@ -1,0 +1,2060 @@
+package dev.apksim.art;
+
+import dev.apksim.ArtManifest.Info;
+import dev.apksim.ArtManifest.Kind;
+import dev.apksim.art.Vm.Obj;
+import java.io.*;
+import java.lang.management.ManagementFactory;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.*;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * Multi-process coordinator for {@code --engine art --processes declared}.
+ * Inactive ({@code vm.processes == null}) by default so single-process launches pay zero overhead.
+ */
+final class ArtProcesses implements AutoCloseable {
+  private static final String DESCRIPTOR = "dev.apksim.IArtProcess";
+  private static final String TRANSACT = "transact(I" + Parcels.TYPE + Parcels.TYPE + "I)Z";
+  private static final long START_MS = 60_000;
+  private static final long RESTART_MS = 1_000;
+  private static final int LOOP = 4;
+  private static final long LOOP_MS = 60_000;
+  private static final int MAX_NOTIFICATION = 8 << 20;
+
+  // Node transaction codes.
+  private static final int BIND = 1, UNBIND = 2, START = 3, STOP = 4, PROVIDER = 5, BROADCAST = 6,
+      RUNNING = 7, PERMISSIONS = 8, NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11, JOB = 12, WORK = 13;
+  // Hub-only transaction codes.
+  private static final int ATTACH = 20, PROCESS = 21, ROUTE = 22, ACTIVITY = 23, KILL = 24,
+      FS_OP = 25, KS_OP = 26;
+  // Bound callback codes.
+  private static final int CONNECTED = Services.CONNECTED, DISCONNECTED = Services.DISCONNECTED, DIED = Services.DIED;
+  // JobEnds callback code.
+  private static final int ENDED = 50;
+  // ProviderStub codes.
+  private static final int P_CALL = 60, P_QUERY = 61, P_INSERT = 62, P_BULK_INSERT = 63, P_UPDATE = 64,
+      P_DELETE = 65, P_GET_TYPE = 66, P_STREAM_TYPES = 67, P_CANON = 68, P_UNCANON = 69, P_REFRESH = 70,
+      P_OPEN_FILE = 71, P_OPEN_ASSET = 72, P_OPEN_TYPED = 73, P_APPLY_BATCH = 74;
+
+  // KeyStore RPC sub-operations.
+  static final int KS_ALIASES = 1, KS_GET = 2, KS_PUT = 3, KS_DELETE = 4, KS_CONTAINS = 5, KS_SIZE = 6;
+
+  /** What a child process receives through its private stdin pipe. */
+  record Told(String name, int uid, String endpoint, int handle, long clockOffset,
+              List<String> permissions, String timezone, float animScale,
+              Map<String, String> settings, String networkProfile, String locale,
+              int nightMode, float fontScale) {}
+
+  /** Spawned child process tracked by the hub. */
+  private static final class Other {
+    final String name;
+    final CompletableFuture<Obj> node = new CompletableFuture<>();
+    volatile int pid;
+    volatile Process jvm;
+    final List<NotifChange> acks = new ArrayList<>();
+    Other(String name) { this.name = name; }
+  }
+
+  /** Away component destination. */
+  record Away(String className, String process) {}
+
+  private final Vm vm;
+  final ArtBinders binders;
+  final ProcessFiles files;
+  private final Told told; // null in default (hub) process
+  private final Path apkPath;
+  private final List<String> childBaseFlags;
+  private final CompletableFuture<Void> providersReady = new CompletableFuture<>();
+  private volatile Obj hubBinder;
+  private volatile Obj nodeBinder;
+  private volatile Obj jobEndsBinder;
+  private volatile boolean closed;
+
+  // Hub state: child processes and running process info.
+  private final Map<String, Other> others = new LinkedHashMap<>();
+  private final Object tellingLock = new Object();
+  private int publishedState = -1;
+  private volatile List<ProcessEntry> runningList;
+  private volatile Map<Integer, String> knownPids = Map.of();
+
+  private record ProcessEntry(String name, int pid, int importance) {}
+
+  // Per-process ordered async call executors.
+  private final Map<String, ExecutorService> callQueues = new HashMap<>();
+  private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "apksim-processes"));
+  private final ExecutorService asking = Executors.newCachedThreadPool(r -> daemon(r, "apksim-asks-processes"));
+
+  // Service bindings (client side & server side).
+  private final List<Bound> bounds = new ArrayList<>();
+  private final Map<Obj, Services.Listener> served = new IdentityHashMap<>(); // by the client's binder
+
+  // Remote provider binder cache: authority -> (process, binder).
+  private final Map<String, Obj> remoteProviders = new ConcurrentHashMap<>();
+  private final Map<String, Obj> exportedProviders = new ConcurrentHashMap<>();
+
+  // Jobs running in remote processes.
+  private final Map<Integer, JobRun> jobRuns = new ConcurrentHashMap<>();
+  private final AtomicInteger nextJobRun = new AtomicInteger();
+
+  // Notification ordering & state.
+  private final Object notifLock = new Object();
+  private final AtomicLong localNotifSeq = new AtomicLong();
+  private final Map<String, Long> pendingLocalNotif = new HashMap<>(); // "kind|key" -> seq
+  private final Map<String, NotifChange> hubNotifs = new LinkedHashMap<>(); // "1|key" -> post
+  private final Map<String, String> hubNotifOwners = new HashMap<>(); // key -> owner process
+  private final Set<String> hubForegroundKeys = new HashSet<>(); // foreground notification keys
+  private final Map<String, NotifChange> hubChannels = new LinkedHashMap<>(); // id -> channel
+  private final Map<String, NotifChange> hubGroups = new LinkedHashMap<>(); // id -> group
+  private final ThreadLocal<Boolean> applyingRemoteNotif = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+  // ContentObserver cycle guard.
+  private final ThreadLocal<String> toldObserverUri = new ThreadLocal<>();
+
+  // Device state history (hub only).
+  private final Object deviceLock = new Object();
+  private final Map<String, String[]> deviceState = new LinkedHashMap<>(); // the last change of each kind, under deviceLock
+
+  private ArtProcesses(Vm vm, Told told, Path apkPath, List<String> childBaseFlags) {
+    this.vm = vm;
+    this.told = told;
+    this.apkPath = apkPath;
+    this.childBaseFlags = childBaseFlags;
+    this.binders = new ArtBinders(vm);
+    this.files = new ProcessFiles(vm, this);
+    String self = processName();
+    this.runningList = List.of(new ProcessEntry(self, Processes.pid(), told != null ? 300 : 100));
+    this.knownPids = Map.of(Processes.pid(), self);
+    vm.framework.context.preferenceFiles = true;
+    if (told != null) {
+      vm.clockOffset = told.clockOffset;
+      if (told.timezone != null && !told.timezone.isEmpty()) TimeZone.setDefault(TimeZone.getTimeZone(told.timezone));
+      vm.framework.animScale = told.animScale;
+      if (!told.settings.isEmpty()) DeviceSettings.putAll(vm, told.settings);
+      vm.framework.context.permissions.setGranted(told.permissions);
+    } else {
+      Runtime.getRuntime().addShutdownHook(new Thread(this::close, "apksim-processes-end")); // --timeout, a crash, a signal
+    }
+  }
+
+  /** For the app's default process. Not made for an app whose manifest names no other. */
+  static ArtProcesses createHub(Vm vm, Path apkPath, List<String> childBaseFlags) {
+    return new ArtProcesses(vm, null, apkPath, childBaseFlags);
+  }
+
+  /** The launcher's private pipe closes even if it dies during startup. No endpoint key goes on disk or in argv. */
+  static ArtProcesses createChild(Vm vm, Path apkPath) throws IOException {
+    Properties p = new Properties();
+    try (var in = new BufferedInputStream(System.in)) { p.load(in); }
+    if (ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(-1L) != Long.parseLong(p.getProperty("parent")))
+      throw new IOException("the app's default process has ended");
+    String perms = p.getProperty("permissions", "");
+    List<String> permList = perms.isEmpty() ? List.of() : Arrays.asList(perms.split(","));
+    Map<String, String> settings = new LinkedHashMap<>();
+    for (String k : p.stringPropertyNames()) {
+      if (k.startsWith("setting.")) settings.put(k.substring(8), p.getProperty(k));
+    }
+    Told told = new Told(
+        p.getProperty("name"),
+        Integer.parseInt(p.getProperty("uid", "10000")),
+        p.getProperty("endpoint"),
+        Integer.parseInt(p.getProperty("handle")),
+        Long.parseLong(p.getProperty("clockOffset", "0")),
+        permList,
+        p.getProperty("timezone", ""),
+        Float.parseFloat(p.getProperty("animScale", "1.0")),
+        settings,
+        p.getProperty("networkProfile", "online"),
+        p.getProperty("locale", "en-US"),
+        Integer.parseInt(p.getProperty("nightMode", "1")),
+        Float.parseFloat(p.getProperty("fontScale", "1.0")));
+    ArtProcesses ap = new ArtProcesses(vm, told, apkPath, List.of());
+    // Connect to hub immediately so early provider/attachBaseContext calls work and hub death halts us.
+    ap.hub();
+    return ap;
+  }
+
+  boolean isOther() { return told != null; }
+  Told told() { return told; }
+
+  String defaultName() {
+    var m = vm.framework.manifest;
+    return m == null || m.appInfo() == null ? vm.framework.context.pkg : m.appInfo().process();
+  }
+
+  String processName() { return told != null ? told.name : defaultName(); }
+  int uid() { return told != null ? told.uid : Processes.UID; }
+
+  private String shortName(String name) {
+    String pkg = vm.framework.context.pkg;
+    return name.startsWith(pkg + ":") ? name.substring(pkg.length()) : name;
+  }
+
+  /** Called right after Providers.start() and before Application.onCreate(). */
+  void ready() {
+    providersReady.complete(null);
+    if (told == null) return;
+    try {
+      attachToHub();
+    } catch (Throwable e) {
+      System.err.println("[apksim] art process " + told.name + " could not attach to hub: " + e);
+      Runtime.getRuntime().halt(1);
+    }
+  }
+
+  private void attachToHub() {
+    Parcels data = request();
+    data.writeString(told.name);
+    data.writeInt(Processes.pid());
+    data.writeBinder(node());
+    Parcels reply = call(hub(), ATTACH, data);
+    // 1. Running processes snapshot.
+    String[] names = reply.readStrings(vm);
+    int[] pids = reply.readInts(vm);
+    int[] importances = reply.readInts(vm);
+    if (names != null && pids != null && importances != null) {
+      updateRunningList(names, pids, importances);
+    }
+    // 2. Notification & channel acks + snapshot.
+    synchronized (notifLock) {
+      int n = reply.readInt();
+      for (int i = 0; i < n; i++) {
+        NotifChange c = NotifChange.read(vm, reply);
+        applyNotifLocal(c, defaultName());
+      }
+    }
+    // 3. What was done to the device since the launch.
+    int devCount = reply.readInt();
+    List<String[]> replay = new ArrayList<>();
+    for (int i = 0; i < devCount; i++) {
+      String[] parts = reply.readStrings(vm);
+      if (parts != null) replay.add(parts);
+    }
+    for (String[] cmd : replay) applyDeviceCommand(cmd);
+  }
+
+  private synchronized Obj hub() {
+    if (hubBinder != null) return hubBinder;
+    try {
+      Obj b = binders.get(told.endpoint, told.handle);
+      if (b.data instanceof ArtBinders.Proxy proxy) {
+        proxy.linkHostDeath(() -> Runtime.getRuntime().halt(0));
+      }
+      return hubBinder = b;
+    } catch (IOException e) {
+      throw Platform.error(vm, "Landroid/os/DeadObjectException;", e.toString());
+    }
+  }
+
+  private synchronized Obj node() {
+    if (nodeBinder != null) return nodeBinder;
+    return nodeBinder = binder(this::onNodeTransact);
+  }
+
+  private interface Served { void call(int code, Parcels data, Parcels reply); }
+
+  /** A binder of this process that ENGINE answers for. Only a process of the app may call it. */
+  private Obj binder(Served engine) {
+    Obj b = vm.allocate(Binders.BINDER);
+    b.data = new Dynamic.Target() {
+      @Override public boolean matches(String key) { return key.equals(TRANSACT); }
+      @Override public Object call(Vm vm, String key, Object[] words) {
+        Parcels data = Parcels.of(words[2]), reply = words[3] == null ? new Parcels() : Parcels.of(words[3]);
+        data.setPosition(0);
+        enforceOwn(data);
+        engine.call((int) words[1], data, reply);
+        reply.setPosition(0);
+        return 1;
+      }
+    };
+    return b;
+  }
+
+  private static Thread daemon(Runnable r, String name) {
+    Thread t = new Thread(r, name);
+    t.setDaemon(true);
+    return t;
+  }
+
+  private ExecutorService queue(String process) {
+    synchronized (callQueues) {
+      return callQueues.computeIfAbsent(process, n -> Executors.newSingleThreadExecutor(r -> daemon(r, "apksim-to-" + n)));
+    }
+  }
+
+  private void later(String process, Runnable task) {
+    if (closed) return;
+    try {
+      queue(process).execute(() -> {
+        try { task.run(); }
+        catch (Throwable t) {
+          if (!closed) System.err.println("[apksim] art call to process " + process + " failed: " + t);
+        }
+      });
+    } catch (RejectedExecutionException ignored) {}
+  }
+
+  void sendPending() {
+    if (told == null) return;
+    List<ExecutorService> all;
+    synchronized (callQueues) { all = new ArrayList<>(callQueues.values()); }
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+    for (ExecutorService e : all) {
+      try { e.submit(() -> {}).get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS); }
+      catch (Exception ignored) {}
+    }
+  }
+
+  /** Ends the other processes and every connection. */
+  @Override public void close() {
+    if (closed) return;
+    closed = true;
+    timer.shutdownNow();
+    asking.shutdownNow();
+    synchronized (callQueues) {
+      for (ExecutorService e : callQueues.values()) e.shutdownNow();
+      callQueues.clear();
+    }
+    killChildren();
+    binders.close();
+  }
+
+  private void killChildren() {
+    List<Process> ending = new ArrayList<>();
+    synchronized (others) { for (Other o : others.values()) if (o.jvm != null) ending.add(o.jvm.destroyForcibly()); }
+    for (Process p : ending) {
+      try { p.waitFor(2, TimeUnit.SECONDS); } // it may still write to a database
+      catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+  }
+
+  // ---------------------------------------------------------------- Parcel helpers
+
+  private static Parcels request() {
+    Parcels p = new Parcels();
+    p.writeInt(0); p.writeInt(-1); p.writeInt(0x53595354);
+    p.writeString(DESCRIPTOR);
+    return p;
+  }
+
+  private void enforceOwn(Parcels data) {
+    data.readInt(); data.readInt(); data.readInt();
+    if (!DESCRIPTOR.equals(data.readString())) throw new Vm.Thrown(new SecurityException("bad interface"));
+    int callerUid = (int) Binders.call(vm, Binders.BINDER, "getCallingUid()I", null, new Object[0]);
+    if (callerUid != uid()) throw new Vm.Thrown(new SecurityException("uid " + callerUid + " is not one of the app's processes"));
+  }
+
+  private Parcels call(Obj target, int code, Parcels data) {
+    Parcels reply = new Parcels();
+    if (target.data instanceof ArtBinders.Proxy proxy) {
+      proxy.transact(code, data, reply, 0);
+    } else {
+      vm.call(target, "transact", "(I" + Parcels.TYPE + Parcels.TYPE + "I)Z",
+          code, Parcels.peer(vm, data), Parcels.peer(vm, reply), 0);
+    }
+    reply.setPosition(0);
+    reply.readExceptionCheck(vm);
+    return reply;
+  }
+
+  // ---------------------------------------------------------------- spawning child processes
+
+  private Obj started(String name, boolean start) {
+    if (closed) return null;
+    Other o;
+    boolean mine = false;
+    synchronized (others) {
+      o = others.get(name);
+      if (o == null) {
+        if (!start) return null;
+        others.put(name, o = new Other(name));
+        mine = true;
+      }
+    }
+    Other other = o;
+    if (mine) {
+      try {
+        spawn(other);
+      } catch (Throwable e) {
+        other.node.completeExceptionally(e);
+      }
+    } else if (!start && !other.node.isDone()) {
+      return null;
+    }
+    try {
+      return other.node.get(START_MS, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return null;
+    } catch (Exception e) {
+      if (mine && !closed) System.err.println("[apksim] process " + name + " did not start: " + (e.getCause() != null ? e.getCause() : e));
+      gone(other);
+      return null;
+    }
+  }
+
+  private void spawn(Other o) throws IOException {
+    long t0 = System.nanoTime();
+    Properties p = new Properties();
+    p.setProperty("name", o.name);
+    p.setProperty("uid", String.valueOf(uid()));
+    p.setProperty("endpoint", binders.endpoint());
+    p.setProperty("handle", String.valueOf(binders.export(node())));
+    p.setProperty("clockOffset", String.valueOf(vm.clockOffset));
+    p.setProperty("permissions", String.join(",", vm.framework.context.permissions.granted()));
+    p.setProperty("timezone", TimeZone.getDefault().getID());
+    p.setProperty("animScale", Float.toString(vm.framework.animScale));
+    p.setProperty("locale", Configs.of(vm).locale().toLanguageTag());
+    p.setProperty("nightMode", Integer.toString(vm.framework.context.nightMode));
+    p.setProperty("fontScale", Float.toString(vm.framework.fontScale));
+    p.setProperty("networkProfile", currentNetworkProfile());
+    for (var e : DeviceSettings.snapshot(vm).entrySet()) {
+      p.setProperty("setting." + e.getKey(), e.getValue());
+    }
+    p.setProperty("parent", Long.toString(ProcessHandle.current().pid()));
+    List<String> cmd = new ArrayList<>();
+    String javaBin = ProcessHandle.current().info().command().orElseGet(() -> {
+      boolean win = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+      return Path.of(System.getProperty("java.home"), "bin", win ? "java.exe" : "java").toString();
+    });
+    cmd.add(javaBin);
+    for (String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+      if (arg.startsWith("-agentlib:") || arg.startsWith("-Xrunjdwp") || arg.startsWith("-Dapksim.art.exitStats")
+          || arg.startsWith("-Dapksim.process")) continue;
+      cmd.add(arg);
+    }
+    String cp = System.getProperty("java.class.path");
+    cmd.add("-cp");
+    cmd.add(cp);
+    cmd.add("dev.apksim.art.Main");
+    cmd.add("--engine");
+    cmd.add("art");
+    cmd.add("--headless");
+    cmd.add("--no-activity");
+    cmd.add("--device");
+    cmd.add(vm.framework.profile.name());
+    cmd.add("--locale");
+    cmd.add(Configs.of(vm).locale().toLanguageTag());
+    cmd.add("--appearance");
+    cmd.add(vm.framework.context.nightMode == 2 ? "dark" : "light");
+    cmd.add("--font-scale");
+    cmd.add(Float.toString(vm.framework.fontScale));
+    cmd.add("--process");
+    cmd.add("-");
+    cmd.addAll(childBaseFlags);
+    cmd.add(apkPath.toAbsolutePath().toString());
+    ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
+    Process jvm;
+    synchronized (others) {
+      if (closed || others.get(o.name) != o) throw new IOException("process launch cancelled");
+      jvm = o.jvm = pb.start();
+    }
+    String mark = "[" + shortName(o.name) + "] ";
+    Thread reader = daemon(() -> {
+      try (BufferedReader r = new BufferedReader(new InputStreamReader(jvm.getInputStream(), StandardCharsets.UTF_8))) {
+        for (String line; (line = r.readLine()) != null; ) System.err.println(mark + line);
+      } catch (IOException ignored) {}
+    }, "apksim-process-output");
+    reader.start();
+    jvm.onExit().thenRun(() -> {
+      o.node.completeExceptionally(new IOException("process " + o.name + " exited with " + jvm.exitValue()));
+      gone(o);
+    });
+    o.node.thenRun(() -> System.err.println("[apksim] process " + o.name + " started, pid " + o.pid + ", "
+        + (System.nanoTime() - t0) / 1_000_000 + " ms"));
+    try (var out = new BufferedOutputStream(jvm.getOutputStream())) { p.store(out, null); }
+  }
+
+  private String currentNetworkProfile() {
+    if (!vm.networkAllowed) return "offline";
+    if (!Connectivity.online(vm)) return "offline";
+    return Connectivity.profile(vm).spec();
+  }
+
+  private void gone(Other o) {
+    synchronized (others) {
+      if (!others.remove(o.name, o)) return;
+    }
+    if (o.jvm != null) o.jvm.destroyForcibly();
+    if (o.jvm != null) files.gone((int) o.jvm.pid()); // it can open files before it attaches
+    if (o.pid == 0 || closed) return;
+    System.err.println("[apksim] process " + o.name + " ended, pid " + o.pid);
+    // Clean up foreground notifications owned by this process.
+    List<NotifChange> removed = new ArrayList<>();
+    synchronized (notifLock) {
+      for (Iterator<String> it = hubForegroundKeys.iterator(); it.hasNext(); ) {
+        String key = it.next();
+        if (o.name.equals(hubNotifOwners.get(key))) {
+          it.remove();
+          hubNotifs.remove(key);
+          hubNotifOwners.remove(key);
+          removed.add(new NotifChange(2, key, 0, null, null, null));
+        }
+      }
+      for (NotifChange c : removed) {
+        applyNotifLocal(c, o.name);
+        passOnNotif(c, o.name);
+      }
+    }
+    tellRunning();
+  }
+
+  private Map<String, Obj> runningOthers(String except) {
+    Map<String, Obj> map = new LinkedHashMap<>();
+    synchronized (others) {
+      for (Other o : others.values()) {
+        if (!o.name.equals(except) && o.node.isDone() && !o.node.isCompletedExceptionally()) {
+          map.put(o.name, o.node.join());
+        }
+      }
+    }
+    return map;
+  }
+
+  private Obj nodeOf(String name, boolean start) {
+    if (name.equals(processName())) return node();
+    if (told == null) return started(name, start);
+    if (name.equals(defaultName())) return hub();
+    Parcels data = request();
+    data.writeString(name);
+    data.writeInt(start ? 1 : 0);
+    Parcels reply = call(hub(), PROCESS, data);
+    return reply.readBinder(vm);
+  }
+
+  // ---------------------------------------------------------------- running processes & importance
+
+  void processStateChanged() {
+    if (told != null || closed) return;
+    synchronized (tellingLock) {
+      int state = Processes.localImportance(vm);
+      if (state == publishedState) return;
+      publishedState = state;
+      if (runningOthers(null).isEmpty()) {
+        updateRunningList(new String[]{defaultName()}, new int[]{Processes.pid()}, new int[]{state});
+        return;
+      }
+      tellRunningLocked(state);
+    }
+  }
+
+  private void tellRunning() {
+    synchronized (tellingLock) {
+      int state = Processes.localImportance(vm);
+      publishedState = state;
+      tellRunningLocked(state);
+    }
+  }
+
+  private void tellRunningLocked(int defaultImportance) {
+    List<String> names = new ArrayList<>();
+    List<Integer> pids = new ArrayList<>();
+    List<Integer> imps = new ArrayList<>();
+    names.add(defaultName());
+    pids.add(Processes.pid());
+    imps.add(defaultImportance);
+    synchronized (others) {
+      for (Other o : others.values()) {
+        if (o.pid == 0) continue;
+        names.add(o.name);
+        pids.add(o.pid);
+        imps.add(300); // IMPORTANCE_SERVICE
+      }
+    }
+    String[] nameArr = names.toArray(String[]::new);
+    int[] pidArr = pids.stream().mapToInt(Integer::intValue).toArray();
+    int[] impArr = imps.stream().mapToInt(Integer::intValue).toArray();
+    updateRunningList(nameArr, pidArr, impArr);
+    for (var e : runningOthers(null).entrySet()) {
+      later(e.getKey(), () -> {
+        Parcels data = request();
+        data.writeStrings(nameArr);
+        data.writeInts(pidArr);
+        data.writeInts(impArr);
+        call(e.getValue(), RUNNING, data);
+      });
+    }
+  }
+
+  private void updateRunningList(String[] names, int[] pids, int[] imps) {
+    List<ProcessEntry> list = new ArrayList<>(names.length);
+    Map<Integer, String> map = new HashMap<>();
+    Set<String> present = new HashSet<>();
+    for (int i = 0; i < names.length; i++) {
+      list.add(new ProcessEntry(names[i], pids[i], imps[i]));
+      map.put(pids[i], names[i]);
+      present.add(names[i]);
+    }
+    runningList = list;
+    knownPids = map;
+    List<Bound> waiting;
+    synchronized (bounds) { waiting = new ArrayList<>(bounds); }
+    for (Bound b : waiting) if (present.contains(b.to.process)) b.bindIfWaiting();
+  }
+
+  ArrayList<Object> runningProcesses() {
+    String pkg = vm.framework.context.pkg;
+    ArrayList<Object> out = new ArrayList<>();
+    for (ProcessEntry e : runningList) {
+      out.add(Beans.make(vm, "Landroid/app/ActivityManager$RunningAppProcessInfo;",
+          "pid", e.pid, "uid", uid(), "processName", e.name,
+          "pkgList", new String[]{pkg}, "importance", e.importance));
+    }
+    return out;
+  }
+
+  void kill(int pid) {
+    if (!knownPids.containsKey(pid) || pid == Processes.pid()) return;
+    if (told != null) {
+      try {
+        Parcels data = request();
+        data.writeInt(pid);
+        call(hub(), KILL, data);
+      } catch (Throwable ignored) {}
+      return;
+    }
+    killLocal(pid);
+  }
+
+  private void killLocal(int pid) {
+    if (pid == Processes.pid()) {
+      Runtime.getRuntime().halt(137);
+      return;
+    }
+    synchronized (others) {
+      for (Other o : others.values()) {
+        if (o.pid == pid) {
+          if (o.jvm != null) o.jvm.destroyForcibly();
+          return;
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- permissions
+
+  void permissionsChanged() {
+    if (told != null || closed) return;
+    String[] granted = vm.framework.context.permissions.granted().toArray(String[]::new);
+    for (var e : runningOthers(null).entrySet()) {
+      later(e.getKey(), () -> {
+        Parcels data = request();
+        data.writeStrings(granted);
+        call(e.getValue(), PERMISSIONS, data);
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- services
+
+  Away awayService(Obj intent) {
+    Intents i = Intents.of(intent);
+    if (i.component == null && i.packageName == null) return null;
+    var found = Packages.resolve(vm, intent, Kind.SERVICE, 0);
+    if (found.isEmpty()) return null;
+    Info info = found.get(0).info();
+    String target = info.process();
+    if (target.equals(processName())) return null;
+    return new Away(info.name(), target);
+  }
+
+  Obj startService(Obj intent, boolean foreground) {
+    Away a = awayService(intent);
+    if (a == null) return null;
+    Obj copy = Intents.copy(intent);
+    Intents.of(copy).component = new Component(vm.framework.context.pkg, a.className);
+    later(a.process, () -> {
+      Obj n = nodeOf(a.process, true);
+      if (n == null) return;
+      Parcels data = request();
+      Parcels.write(vm, Intents.TYPE, copy, data, 0);
+      data.writeInt(foreground ? 1 : 0);
+      call(n, START, data);
+    });
+    return Component.peer(new Component(vm.framework.context.pkg, a.className));
+  }
+
+  Boolean stopService(Obj intent) {
+    Away a = awayService(intent);
+    if (a == null) return null;
+    Obj copy = Intents.copy(intent);
+    Intents.of(copy).component = new Component(vm.framework.context.pkg, a.className);
+    try {
+      Future<Boolean> f = queue(a.process).submit(() -> {
+        Obj n = nodeOf(a.process, false);
+        if (n == null) return false;
+        Parcels data = request();
+        Parcels.write(vm, Intents.TYPE, copy, data, 0);
+        Parcels reply = call(n, STOP, data);
+        return reply.readInt() != 0;
+      });
+      return f.get(START_MS, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  boolean bindService(Obj intent, Object connection, long flags, Object executor) {
+    Away a = awayService(intent);
+    if (a == null) return false;
+    Obj copy = Intents.copy(intent);
+    Intents.of(copy).component = new Component(vm.framework.context.pkg, a.className);
+    Bound b = new Bound(connection, executor, copy, (int) flags, a);
+    synchronized (bounds) {
+      for (Bound other : bounds) if (other.connection == connection) b.active = other.active;
+      bounds.add(b);
+    }
+    b.bind();
+    return true;
+  }
+
+  boolean unbindService(Object connection) {
+    List<Bound> gone = new ArrayList<>();
+    synchronized (bounds) {
+      bounds.removeIf(b -> {
+        if (b.connection == connection) { gone.add(b); return true; }
+        return false;
+      });
+    }
+    for (Bound b : gone) b.unbind();
+    return !gone.isEmpty();
+  }
+
+  private final class Bound {
+    final Object connection, executor;
+    final Obj intent;
+    final int flags;
+    final Away to;
+    final Obj callbackBinder;
+    Map<String, Obj> active = new HashMap<>();
+    private Obj service;
+    private Obj node;
+    private boolean forgotten, dead;
+    private final List<Long> ended = new ArrayList<>();
+
+    Bound(Object connection, Object executor, Obj intent, int flags, Away to) {
+      this.connection = connection;
+      this.executor = executor;
+      this.intent = intent;
+      this.flags = flags;
+      this.to = to;
+      this.callbackBinder = binder(this::onCallback);
+    }
+
+    void bind() {
+      later(to.process, () -> {
+        synchronized (this) {
+          if (forgotten || dead || node != null) return;
+        }
+        Obj n = nodeOf(to.process, (flags & 1) != 0); // BIND_AUTO_CREATE = 1
+        if (n == null) return;
+        synchronized (this) {
+          if (forgotten || dead) return;
+          node = n;
+        }
+        if (n.data instanceof ArtBinders.Proxy proxy) {
+          proxy.linkHostDeath(() -> died(n));
+        }
+        try {
+          Parcels data = request();
+          Parcels.write(vm, Intents.TYPE, intent, data, 0);
+          data.writeInt(flags);
+          data.writeBinder(callbackBinder);
+          call(n, BIND, data);
+        } catch (Throwable e) {
+          died(n);
+        }
+      });
+    }
+
+    synchronized void bindIfWaiting() {
+      if (!forgotten && !dead && node == null) bind();
+    }
+
+    private void onCallback(int code, Parcels data, Parcels reply) {
+      Obj b = code == CONNECTED ? data.readBinder(vm) : null;
+      Obj name = Component.peer(new Component(vm.framework.context.pkg, to.className));
+      String one = "(" + Component.TYPE + ")V";
+      synchronized (this) {
+        if (forgotten) {
+          reply.writeInt(0);
+          return;
+        }
+        if (b != null) {
+          service = b;
+          tell(() -> {
+            Obj old;
+            synchronized (active) { old = active.put(to.className, b); }
+            if (old == b) return;
+            if (old != null) vm.call(connection, "onServiceDisconnected", one, name);
+            vm.call(connection, "onServiceConnected", "(" + Component.TYPE + Binders.IBINDER + ")V", name, b);
+          }, b);
+        } else if (code == Services.NULL) {
+          tell(() -> {
+            if (vm.hasMethod(connection, "onNullBinding", one)) vm.call(connection, "onNullBinding", one, name);
+          }, null);
+        } else {
+          disconnected();
+          if (code == DIED) {
+            dead = true;
+            tell(() -> {
+              if (vm.hasMethod(connection, "onBindingDied", one)) vm.call(connection, "onBindingDied", one, name);
+            }, null);
+          }
+        }
+      }
+      reply.writeInt(0);
+    }
+
+    private synchronized void disconnected() {
+      Obj lost = service;
+      if (lost == null) return;
+      service = null;
+      Obj name = Component.peer(new Component(vm.framework.context.pkg, to.className));
+      tell(() -> {
+        synchronized (active) {
+          if (active.get(to.className) != lost) return;
+          active.remove(to.className);
+        }
+        vm.call(connection, "onServiceDisconnected", "(" + Component.TYPE + ")V", name);
+      }, null);
+    }
+
+    private synchronized void died(Obj which) {
+      if (which != node || forgotten) return;
+      node = null;
+      disconnected();
+      if (dead || (flags & 1) == 0 || closed) return;
+      long now = System.nanoTime();
+      ended.removeIf(t -> now - t > LOOP_MS * 1_000_000L);
+      ended.add(now);
+      if (ended.size() >= LOOP) {
+        System.err.println("[apksim] process " + to.process + " ended " + LOOP + " times in " + LOOP_MS / 1000
+            + " s: " + to.className + " is not bound again");
+        return;
+      }
+      try { timer.schedule(this::bind, RESTART_MS, TimeUnit.MILLISECONDS); }
+      catch (RejectedExecutionException ignored) {}
+    }
+
+    private void tell(Runnable r, Obj b) {
+      Runnable once = () -> {
+        synchronized (this) {
+          if (forgotten || (b != null && b != service)) return;
+        }
+        r.run();
+      };
+      Tasks.execute(vm, executor, once);
+    }
+
+    void unbind() {
+      synchronized (this) { forgotten = true; }
+      later(to.process, () -> {
+        Obj n;
+        synchronized (this) { n = node; }
+        if (n == null || (n.data instanceof ArtBinders.Proxy p && !p.isAlive())) return;
+        Parcels data = request();
+        data.writeBinder(callbackBinder);
+        call(n, UNBIND, data);
+      });
+    }
+  }
+
+  private void serveBind(Obj intent, int flags, Obj clientBinder) {
+    Services.Listener conn = (heard, binder) -> later("clients", () -> {
+      Parcels data = request();
+      if (heard == Services.CONNECTED) data.writeBinder((Obj) binder);
+      call(clientBinder, heard, data);
+    });
+    synchronized (served) { served.put(clientBinder, conn); }
+    if (clientBinder.data instanceof ArtBinders.Proxy proxy) {
+      proxy.linkHostDeath(() -> unserveBind(clientBinder));
+    }
+    Services.of(vm).bindLocal(intent, conn, flags, null);
+  }
+
+  private void unserveBind(Obj clientBinder) {
+    Services.Listener conn;
+    synchronized (served) { conn = served.remove(clientBinder); }
+    if (conn != null) {
+      try { Services.of(vm).unbindLocal(conn); }
+      catch (Throwable ignored) {}
+    }
+  }
+
+  // ---------------------------------------------------------------- providers
+
+  /** Returns target process name if authority belongs to another process (and is not multiprocess), else null. */
+  String awayProviderProcess(String authority) {
+    Info info = Packages.provider(vm, authority);
+    if (info == null || !Packages.of(vm).enabled(info)) return null;
+    if (info.flag("multiprocess", false)) return null;
+    String target = info.process();
+    return target.equals(processName()) ? null : target;
+  }
+
+  /** Gets (and caches while alive) the remote provider binder for AUTHORITY in PROCESS. */
+  Obj remoteProvider(String process, String authority) {
+    Obj cached = remoteProviders.get(authority);
+    if (cached != null && (!(cached.data instanceof ArtBinders.Proxy p) || p.isAlive())) return cached;
+    Obj n = nodeOf(process, true);
+    if (n == null) return null;
+    Parcels data = request();
+    data.writeString(authority);
+    Parcels reply = call(n, PROVIDER, data);
+    Obj stub = reply.readBinder(vm);
+    if (stub != null) remoteProviders.put(authority, stub);
+    return stub;
+  }
+
+  private Obj ownProviderStub(String authority) {
+    // Wait for local providers to finish starting if we're still initializing (unless called reentrantly on main).
+    if (!vm.threads.isMain()) {
+      try { providersReady.get(START_MS / 3, TimeUnit.MILLISECONDS); }
+      catch (Exception e) { return null; }
+    }
+    return exportedProviders.computeIfAbsent(authority, auth -> {
+      Obj provider = Providers.findLocal(vm, auth);
+      if (provider == null) return null;
+      return binder((code, data, reply) -> serveProvider(provider, code, data, reply));
+    });
+  }
+
+  private void serveProvider(Obj provider, int code, Parcels data, Parcels reply) {
+    String S = "Ljava/lang/String;", U = GuestUri.TYPE, B = Extras.BUNDLE;
+    try {
+      switch (code) {
+        case P_CALL -> {
+          String auth = data.readString(), method = data.readString(), arg = data.readString();
+          Obj extras = data.readBundleObj(vm, B);
+          Obj res = (Obj) vm.call(provider, "call", "(" + S + S + S + B + ")" + B, auth, method, arg, extras);
+          reply.writeInt(0);
+          reply.writeBundleObj(vm, res);
+        }
+        case P_QUERY -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          String[] proj = data.readStrings(vm);
+          boolean hasBundle = data.readInt() != 0;
+          Object cursor;
+          if (hasBundle) {
+            Obj queryArgs = data.readBundleObj(vm, B);
+            cursor = vm.call(provider, "query", "(" + U + "[" + S + B + "Landroid/os/CancellationSignal;)Landroid/database/Cursor;", uri, proj, queryArgs, null);
+          } else {
+            String sel = data.readString();
+            String[] selArgs = data.readStrings(vm);
+            String sort = data.readString();
+            cursor = vm.call(provider, "query", "(" + U + "[" + S + S + "[" + S + S + "Landroid/os/CancellationSignal;)Landroid/database/Cursor;", uri, proj, sel, selArgs, sort, null);
+          }
+          reply.writeInt(0);
+          writeCursor(cursor, reply);
+        }
+        case P_INSERT -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          Obj values = (Obj) data.readPlatform(vm, GuestValues.TYPE);
+          Obj res = (Obj) vm.call(provider, "insert", "(" + U + GuestValues.TYPE + B + ")" + U, uri, values, data.readBundleObj(vm, B));
+          reply.writeInt(0);
+          reply.writeInt(res == null ? 0 : 1);
+          if (res != null) Parcels.write(vm, U, res, reply, 0);
+        }
+        case P_BULK_INSERT -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          int n = data.readInt();
+          Object arr = Interpreter.newArray(vm, "[" + GuestValues.TYPE, n);
+          for (int i = 0; i < n; i++) Interpreter.arrayPut(vm, arr, i, data.readPlatform(vm, GuestValues.TYPE));
+          int count = (int) vm.call(provider, "bulkInsert", "(" + U + "[" + GuestValues.TYPE + ")I", uri, arr);
+          reply.writeInt(0);
+          reply.writeInt(count);
+        }
+        case P_UPDATE -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          Obj values = (Obj) data.readPlatform(vm, GuestValues.TYPE);
+          int count = data.readInt() != 0
+              ? (int) vm.call(provider, "update", "(" + U + GuestValues.TYPE + B + ")I", uri, values, data.readBundleObj(vm, B))
+              : (int) vm.call(provider, "update", "(" + U + GuestValues.TYPE + S + "[" + S + ")I", uri, values, data.readString(), data.readStrings(vm));
+          reply.writeInt(0);
+          reply.writeInt(count);
+        }
+        case P_DELETE -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          int count = data.readInt() != 0
+              ? (int) vm.call(provider, "delete", "(" + U + B + ")I", uri, data.readBundleObj(vm, B))
+              : (int) vm.call(provider, "delete", "(" + U + S + "[" + S + ")I", uri, data.readString(), data.readStrings(vm));
+          reply.writeInt(0);
+          reply.writeInt(count);
+        }
+        case P_GET_TYPE -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          String type = (String) vm.call(provider, "getType", "(" + U + ")" + S, uri);
+          reply.writeInt(0);
+          reply.writeString(type);
+        }
+        case P_STREAM_TYPES -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          String filter = data.readString();
+          String[] types = (String[]) vm.call(provider, "getStreamTypes", "(" + U + S + ")[" + S, uri, filter);
+          reply.writeInt(0);
+          reply.writeStrings(types);
+        }
+        case P_CANON, P_UNCANON -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          Obj res = (Obj) vm.call(provider, code == P_CANON ? "canonicalize" : "uncanonicalize", "(" + U + ")" + U, uri);
+          reply.writeInt(0);
+          reply.writeInt(res == null ? 0 : 1);
+          if (res != null) Parcels.write(vm, U, res, reply, 0);
+        }
+        case P_REFRESH -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          Obj extras = data.readBundleObj(vm, B);
+          int ok = (int) vm.call(provider, "refresh", "(" + U + B + "Landroid/os/CancellationSignal;)Z", uri, extras, null);
+          reply.writeInt(0);
+          reply.writeInt(ok);
+        }
+        case P_OPEN_FILE -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          String mode = data.readString();
+          Obj pfd = (Obj) vm.call(provider, "openFile", "(" + U + S + ")" + Descriptors.PFD, uri, mode);
+          reply.writeInt(0);
+          reply.writeInt(pfd == null ? 0 : 1);
+          if (pfd != null) Parcels.write(vm, Descriptors.PFD, pfd, reply, 1);
+        }
+        case P_OPEN_ASSET -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          String mode = data.readString();
+          Obj afd = (Obj) vm.call(provider, "openAssetFile", "(" + U + S + ")" + Descriptors.ASSET, uri, mode);
+          reply.writeInt(0);
+          reply.writeInt(afd == null ? 0 : 1);
+          if (afd != null) Parcels.write(vm, Descriptors.ASSET, afd, reply, 1);
+        }
+        case P_OPEN_TYPED -> {
+          Obj uri = (Obj) data.readPlatform(vm, U);
+          String mime = data.readString();
+          Obj opts = data.readBundleObj(vm, B);
+          Obj afd = (Obj) vm.call(provider, "openTypedAssetFile", "(" + U + S + B + ")" + Descriptors.ASSET, uri, mime, opts);
+          reply.writeInt(0);
+          reply.writeInt(afd == null ? 0 : 1);
+          if (afd != null) Parcels.write(vm, Descriptors.ASSET, afd, reply, 1);
+        }
+        case P_APPLY_BATCH -> {
+          String auth = data.readString();
+          int n = data.readInt();
+          ArrayList<Object> ops = new ArrayList<>(n);
+          for (int i = 0; i < n; i++) ops.add(data.readParcelable(vm, null, null));
+          Object[] results = (Object[]) vm.call(provider, "applyBatch", "(" + S + "Ljava/util/ArrayList;)[Landroid/content/ContentProviderResult;", auth, ops);
+          reply.writeInt(0);
+          reply.writeInt(results == null ? -1 : results.length);
+          if (results != null) for (Object r : results) reply.writeParcelable(vm, r, 0);
+        }
+        default -> throw new IllegalArgumentException("unknown provider code " + code);
+      }
+    } catch (Vm.Thrown t) {
+      reply.setPosition(0);
+      if (t.value instanceof FileNotFoundException fnf) {
+        reply.writeInt(-100);
+        reply.writeString(fnf.getMessage());
+      } else {
+        try { reply.writeExceptionObj(vm, t.value); }
+        catch (Vm.Thrown unencodable) {
+          reply.setPosition(0);
+          reply.writeInt(-5); // IllegalStateException
+          reply.writeString(t.getMessage());
+          reply.writeInt(0);
+        }
+      }
+    }
+  }
+
+  private void writeCursor(Object cursor, Parcels reply) {
+    if (cursor == null) { reply.writeInt(0); return; }
+    try {
+      reply.writeInt(1);
+      Object rawNames = vm.call(cursor, "getColumnNames", "()[Ljava/lang/String;");
+      String[] names = rawNames instanceof String[] s ? s : Arrays.copyOf((Object[]) rawNames, ((Object[]) rawNames).length, String[].class);
+      reply.writeStrings(names);
+      int count = (int) vm.call(cursor, "getCount", "()I");
+      reply.writeInt(count);
+      for (int r = 0; r < count; r++) {
+        vm.call(cursor, "moveToPosition", "(I)Z", r);
+        for (int c = 0; c < names.length; c++) {
+          int type = (int) vm.call(cursor, "getType", "(I)I", c);
+          reply.writeInt(type);
+          switch (type) {
+            case 0 -> {}
+            case 1 -> reply.writeLong((long) vm.call(cursor, "getLong", "(I)J", c));
+            case 2 -> reply.writeLong((long) vm.call(cursor, "getDouble", "(I)D", c));
+            case 3 -> reply.writeString((String) vm.call(cursor, "getString", "(I)Ljava/lang/String;", c));
+            case 4 -> reply.writeRawBytes((byte[]) vm.call(cursor, "getBlob", "(I)[B", c));
+          }
+        }
+      }
+      Obj extras = (Obj) vm.call(cursor, "getExtras", "()" + Extras.BUNDLE);
+      reply.writeBundleObj(vm, extras);
+    } finally {
+      try { vm.call(cursor, "close", "()V"); } catch (Throwable ignored) {}
+    }
+  }
+
+  private Obj readCursor(Parcels reply) {
+    if (reply.readInt() == 0) return null;
+    String[] names = reply.readStrings(vm);
+    int count = reply.readInt();
+    List<Object[]> rows = new ArrayList<>(count);
+    for (int r = 0; r < count; r++) {
+      Object[] row = new Object[names.length];
+      for (int c = 0; c < names.length; c++) {
+        int type = reply.readInt();
+        row[c] = switch (type) {
+          case 1 -> reply.readLong();
+          case 2 -> Double.longBitsToDouble(reply.readLong());
+          case 3 -> reply.readString();
+          case 4 -> reply.readRawBytes();
+          default -> null;
+        };
+      }
+      rows.add(row);
+    }
+    Obj cursor = Cursors.of(names, rows);
+    Obj extras = reply.readBundleObj(vm, Extras.BUNDLE);
+    if (extras != null) vm.call(cursor, "setExtras", "(" + Extras.BUNDLE + ")V", extras);
+    return cursor;
+  }
+
+  private Parcels callProvider(Obj stub, int code, Parcels data) {
+    Parcels reply = new Parcels();
+    ((ArtBinders.Proxy) stub.data).transact(code, data, reply, 0);
+    reply.setPosition(0);
+    int exc = reply.readInt();
+    if (exc == -100) throw new Vm.Thrown(new FileNotFoundException(reply.readString()));
+    if (exc != 0) {
+      reply.setPosition(0);
+      reply.readExceptionCheck(vm);
+    }
+    return reply;
+  }
+
+  private void writeSelection(Parcels data, Object[] args, int at) {
+    if (args.length == at + 1) {
+      data.writeInt(1);
+      data.writeBundleObj(vm, (Obj) args[at]);
+    } else {
+      data.writeInt(0);
+      data.writeString((String) args[at]);
+      Object[] values = (Object[]) args[at + 1];
+      data.writeStrings(values == null ? null : Arrays.copyOf(values, values.length, String[].class));
+    }
+  }
+
+  /** Executes a ContentResolver/ContentProviderClient operation against a remote provider binder. */
+  Object invokeRemoteProvider(Obj stub, String name, Object[] a) {
+    String U = GuestUri.TYPE, B = Extras.BUNDLE;
+    Parcels data = request();
+    switch (name) {
+      case "call" -> {
+        String authority = a[0] instanceof String s ? s : GuestUri.of(a[0]).authority();
+        data.writeString(authority);
+        data.writeString((String) a[1]);
+        data.writeString((String) a[2]);
+        data.writeBundleObj(vm, (Obj) a[3]);
+        return callProvider(stub, P_CALL, data).readBundleObj(vm, B);
+      }
+      case "query" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        data.writeStrings(a[1] == null ? null : Arrays.copyOf((Object[]) a[1], ((Object[]) a[1]).length, String[].class));
+        if (a.length == 4) {
+          data.writeInt(1);
+          data.writeBundleObj(vm, (Obj) a[2]);
+        } else {
+          data.writeInt(0);
+          data.writeString((String) a[2]);
+          data.writeStrings(a[3] == null ? null : Arrays.copyOf((Object[]) a[3], ((Object[]) a[3]).length, String[].class));
+          data.writeString((String) a[4]);
+        }
+        return readCursor(callProvider(stub, P_QUERY, data));
+      }
+      case "insert" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        Parcels.write(vm, GuestValues.TYPE, (Obj) a[1], data, 0);
+        data.writeBundleObj(vm, a.length == 3 ? (Obj) a[2] : null);
+        Parcels reply = callProvider(stub, P_INSERT, data);
+        return reply.readInt() == 0 ? null : reply.readPlatform(vm, U);
+      }
+      case "bulkInsert" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        Object[] rows = (Object[]) a[1];
+        data.writeInt(rows.length);
+        for (Object row : rows) Parcels.write(vm, GuestValues.TYPE, (Obj) row, data, 0);
+        return callProvider(stub, P_BULK_INSERT, data).readInt();
+      }
+      case "update" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        Parcels.write(vm, GuestValues.TYPE, (Obj) a[1], data, 0);
+        writeSelection(data, a, 2);
+        return callProvider(stub, P_UPDATE, data).readInt();
+      }
+      case "delete" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        writeSelection(data, a, 1);
+        return callProvider(stub, P_DELETE, data).readInt();
+      }
+      case "getType" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        return callProvider(stub, P_GET_TYPE, data).readString();
+      }
+      case "getStreamTypes" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        data.writeString((String) a[1]);
+        return callProvider(stub, P_STREAM_TYPES, data).readStrings(vm);
+      }
+      case "canonicalize", "uncanonicalize" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        Parcels reply = callProvider(stub, name.equals("canonicalize") ? P_CANON : P_UNCANON, data);
+        return reply.readInt() == 0 ? null : reply.readPlatform(vm, U);
+      }
+      case "refresh" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        data.writeBundleObj(vm, (Obj) a[1]);
+        return callProvider(stub, P_REFRESH, data).readInt();
+      }
+      case "openFile" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        data.writeString((String) a[1]);
+        Parcels reply = callProvider(stub, P_OPEN_FILE, data);
+        try { return reply.readInt() == 0 ? null : reply.readPlatform(vm, Descriptors.PFD); }
+        finally { reply.release(vm); }
+      }
+      case "openAssetFile" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        data.writeString((String) a[1]);
+        Parcels reply = callProvider(stub, P_OPEN_ASSET, data);
+        try { return reply.readInt() == 0 ? null : reply.readPlatform(vm, Descriptors.ASSET); }
+        finally { reply.release(vm); }
+      }
+      case "openTypedAssetFile", "openTypedAssetFileDescriptor" -> {
+        Parcels.write(vm, U, (Obj) a[0], data, 0);
+        data.writeString((String) a[1]);
+        data.writeBundleObj(vm, (Obj) a[2]);
+        Parcels reply = callProvider(stub, P_OPEN_TYPED, data);
+        try { return reply.readInt() == 0 ? null : reply.readPlatform(vm, Descriptors.ASSET); }
+        finally { reply.release(vm); }
+      }
+      case "applyBatch" -> {
+        String auth = (String) a[0];
+        List<?> ops = Beans.list(vm, a[1]);
+        data.writeString(auth);
+        data.writeInt(ops.size());
+        for (Object op : ops) data.writeParcelable(vm, op, 0);
+        Parcels reply = callProvider(stub, P_APPLY_BATCH, data);
+        int count = reply.readInt();
+        if (count < 0) return null;
+        Object out = Interpreter.newArray(vm, "[Landroid/content/ContentProviderResult;", count);
+        for (int i = 0; i < count; i++) Interpreter.arrayPut(vm, out, i, reply.readParcelable(vm, null, null));
+        return out;
+      }
+      default -> { return Platform.MISSING; }
+    }
+  }
+
+  // ---------------------------------------------------------------- broadcasts
+
+  void broadcast(Obj intent, String permission, boolean shell) {
+    Intents i = Intents.of(intent);
+    boolean explicit = i.component != null || i.packageName != null;
+    if (!shell && !explicit && i.action != null && i.action.startsWith("android.")) return;
+    String toPkg = i.component != null ? i.component.pkg() : i.packageName;
+    if (toPkg != null && !toPkg.equals(vm.framework.context.pkg)) return;
+    Obj copy = Intents.copy(intent);
+    if (told == null) {
+      routeBroadcast(copy, permission, processName(), shell);
+      return;
+    }
+    later(defaultName(), () -> {
+      Parcels data = request();
+      Parcels.write(vm, Intents.TYPE, copy, data, 0);
+      data.writeString(permission);
+      data.writeString(processName());
+      data.writeInt(shell ? 1 : 0);
+      call(hub(), ROUTE, data);
+    });
+  }
+
+  private void routeBroadcast(Obj intent, String permission, String from, boolean shell) {
+    if (!from.equals(processName())) {
+      vm.framework.loopers.postMain(() -> Broadcasts.of(vm).receiveRemote(intent, permission, shell, uid(), vm.framework.context.pkg, false));
+    }
+    Set<String> targets = new LinkedHashSet<>(runningOthers(from).keySet());
+    Intents i = Intents.of(intent);
+    boolean explicit = i.component != null || i.packageName != null;
+    if (explicit || shell || vm.framework.targetSdk() < 26) {
+      for (var found : Packages.resolve(vm, intent, Kind.RECEIVER, 0)) {
+        String p = found.info().process();
+        if (!p.equals(processName()) && !p.equals(from)) targets.add(p);
+      }
+    }
+    for (String proc : targets) handBroadcast(proc, intent, permission, shell, -1, null, false);
+  }
+
+  private void handBroadcast(String process, Obj intent, String permission, boolean shell, int senderUid, String senderPkg, boolean manifestOnly) {
+    Obj copy = Intents.copy(intent);
+    later(process, () -> {
+      Obj n = started(process, true);
+      if (n == null) return;
+      Parcels data = request();
+      Parcels.write(vm, Intents.TYPE, copy, data, 0);
+      data.writeString(permission);
+      data.writeInt(shell ? 1 : 0);
+      data.writeInt(senderUid);
+      data.writeString(senderPkg);
+      data.writeInt(manifestOnly ? 1 : 0);
+      call(n, BROADCAST, data);
+    });
+  }
+
+  /** Handles {@code system broadcast BASE64} from a peer app (matching Robolectric's SystemLink/AppProcesses.fromPeer). */
+  int peerBroadcast(byte[] parcelBytes) {
+    if (told != null) return 0;
+    Parcels p = new Parcels();
+    p.restoreRaw(parcelBytes, Map.of());
+    Obj intent = (Obj) p.readPlatform(vm, Intents.TYPE);
+    Intents i = Intents.of(intent);
+    String senderPkg = i.extras == null ? null : (String) i.extras.values.remove("dev.apksim.system.senderPackage");
+    Object uidObj = i.extras == null ? null : i.extras.values.remove("dev.apksim.system.senderUid");
+    int senderUid = uidObj instanceof Integer u ? u : -1;
+    boolean explicit = i.component != null || i.packageName != null;
+    if (!explicit && vm.framework.targetSdk() >= 26) return 0;
+    int count = 0;
+    for (var found : Packages.resolve(vm, intent, Kind.RECEIVER, 0)) {
+      Info info = found.info();
+      if (!info.exported()) continue;
+      String reqPerm = info.attribute("permission");
+      if (reqPerm != null) continue; // peer does not hold guarded permission
+      Obj targeted = Intents.copy(intent);
+      Intents.of(targeted).component = new Component(vm.framework.context.pkg, info.name());
+      if (info.process().equals(processName())) {
+        vm.framework.loopers.postMain(() -> Broadcasts.of(vm).receiveRemote(targeted, null, false, senderUid, senderPkg, true));
+      } else {
+        handBroadcast(info.process(), targeted, null, false, senderUid, senderPkg, true);
+      }
+      count++;
+    }
+    return count;
+  }
+
+  // ---------------------------------------------------------------- activities
+
+  void startActivityInHub(Obj intent) {
+    Obj copy = Intents.copy(intent);
+    Intents.of(copy).flags |= 0x10000000; // FLAG_ACTIVITY_NEW_TASK
+    later(defaultName(), () -> {
+      Parcels data = request();
+      Parcels.write(vm, Intents.TYPE, copy, data, 0);
+      call(hub(), ACTIVITY, data);
+    });
+  }
+
+  // ---------------------------------------------------------------- notifications
+
+  private record NotifChange(int kind, String key, long ackSeq, Obj sbn, Obj channel, Obj group) {
+    String slotKey() {
+      return switch (kind) {
+        case 1, 2 -> "n|" + key;
+        case 3 -> "all|";
+        case 4, 5 -> "c|" + key;
+        case 6, 7 -> "g|" + key;
+        default -> kind + "|" + key;
+      };
+    }
+
+    void write(Vm vm, Parcels p) {
+      p.writeInt(kind);
+      p.writeString(key);
+      p.writeLong(ackSeq);
+      p.writeInt(sbn == null ? 0 : 1);
+      if (sbn != null) vm.call(sbn, "writeToParcel", "(" + Parcels.TYPE + "I)V", Parcels.peer(vm, p), 0);
+      p.writeInt(channel == null ? 0 : 1);
+      if (channel != null) vm.call(channel, "writeToParcel", "(" + Parcels.TYPE + "I)V", Parcels.peer(vm, p), 0);
+      p.writeInt(group == null ? 0 : 1);
+      if (group != null) vm.call(group, "writeToParcel", "(" + Parcels.TYPE + "I)V", Parcels.peer(vm, p), 0);
+    }
+
+    static NotifChange read(Vm vm, Parcels p) {
+      int kind = p.readInt();
+      String key = p.readString();
+      long ackSeq = p.readLong();
+      Obj sbn = p.readInt() == 0 ? null : readKitParcelable(vm, "Landroid/service/notification/StatusBarNotification;", p);
+      Obj ch = p.readInt() == 0 ? null : readKitParcelable(vm, "Landroid/app/NotificationChannel;", p);
+      Obj grp = p.readInt() == 0 ? null : readKitParcelable(vm, "Landroid/app/NotificationChannelGroup;", p);
+      return new NotifChange(kind, key, ackSeq, sbn, ch, grp);
+    }
+
+    private static Obj readKitParcelable(Vm vm, String type, Parcels p) {
+      Obj creator = (Obj) vm.definition(type).staticValue("CREATOR");
+      return (Obj) vm.call(creator, "createFromParcel", "(" + Parcels.TYPE + ")Ljava/lang/Object;", Parcels.peer(vm, p));
+    }
+  }
+
+  /** Called from KitNatives when NotificationManager mutates state locally. */
+  void onLocalNotification(int kind, String key, Obj sbn, Obj channel, Obj group) {
+    if (Boolean.TRUE.equals(applyingRemoteNotif.get()) || closed) return;
+    if (told == null) {
+      NotifChange c = new NotifChange(kind, key, 0, sbn, channel, group);
+      synchronized (notifLock) {
+        recordHubNotif(c, processName());
+        passOnNotif(c, processName());
+      }
+      return;
+    }
+    long seq = localNotifSeq.incrementAndGet();
+    NotifChange c = new NotifChange(kind, key, seq, sbn, channel, group);
+    synchronized (notifLock) { pendingLocalNotif.put(c.slotKey(), seq); }
+    Parcels data = notifParcel(c, processName());
+    if (data == null) return;
+    later(defaultName(), () -> call(hub(), NOTIFICATIONS, data));
+  }
+
+  private void recordHubNotif(NotifChange change, String from) {
+    // Without its number, which would make it an answer to the process that starts later and is given it.
+    NotifChange c = new NotifChange(change.kind, change.key, 0, change.sbn, change.channel, change.group);
+    switch (c.kind) {
+      case 1 -> {
+        hubNotifs.put(c.key, c);
+        hubNotifOwners.put(c.key, from);
+        if (c.sbn != null) {
+          Obj notif = (Obj) vm.call(c.sbn, "getNotification", "()Landroid/app/Notification;");
+          int flags = (int) vm.get(dev.apksim.dex.DexFile.fieldRef("Landroid/app/Notification;", "I", "flags"), notif);
+          if ((flags & 0x40) != 0) hubForegroundKeys.add(c.key);
+          else hubForegroundKeys.remove(c.key);
+        }
+      }
+      case 2 -> {
+        hubNotifs.remove(c.key);
+        hubNotifOwners.remove(c.key);
+        hubForegroundKeys.remove(c.key);
+      }
+      case 3 -> {
+        for (Iterator<String> it = hubNotifs.keySet().iterator(); it.hasNext(); ) {
+          String k = it.next();
+          if (!hubForegroundKeys.contains(k)) {
+            it.remove();
+            hubNotifOwners.remove(k);
+          }
+        }
+      }
+      case 4 -> hubChannels.put(c.key, c);
+      case 5 -> hubChannels.remove(c.key);
+      case 6 -> hubGroups.put(c.key, c);
+      case 7 -> hubGroups.remove(c.key);
+    }
+  }
+
+  private void passOnNotif(NotifChange c, String from) {
+    NotifChange wire = new NotifChange(c.kind, c.key, 0, c.sbn, c.channel, c.group);
+    for (var e : runningOthers(from).entrySet()) {
+      Parcels data = notifParcel(wire, from);
+      if (data != null) later(e.getKey(), () -> call(e.getValue(), NOTIFICATIONS, data));
+    }
+  }
+
+  private void ackNotif(NotifChange c, String from) {
+    if (c.ackSeq == 0 || from.equals(defaultName())) return;
+    NotifChange ack = new NotifChange(c.kind, c.key, c.ackSeq, null, null, null);
+    Obj target = runningOthers(null).get(from);
+    if (target != null) {
+      Parcels data = notifParcel(ack, defaultName());
+      if (data != null) later(from, () -> call(target, NOTIFICATIONS, data));
+      return;
+    }
+    synchronized (others) {
+      Other o = others.get(from);
+      if (o != null) o.acks.add(ack);
+    }
+  }
+
+  private Parcels notifParcel(NotifChange c, String from) {
+    Parcels data = request();
+    data.writeString(from);
+    c.write(vm, data);
+    if (data.rawSize() > MAX_NOTIFICATION) {
+      System.err.println("[apksim] notification " + c.key + " is too large for other processes: " + data.rawSize() + " bytes");
+      return null;
+    }
+    return data;
+  }
+
+  private void applyNotifLocal(NotifChange c, String from) {
+    // In a child process: an ACK clears pendingLocalNotif if seq matches; remote updates wait while pending.
+    if (told != null) {
+      if (c.ackSeq > 0) {
+        Long pending = pendingLocalNotif.get(c.slotKey());
+        if (pending != null && pending == c.ackSeq) pendingLocalNotif.remove(c.slotKey());
+        return;
+      }
+      if (pendingLocalNotif.containsKey(c.slotKey())) return;
+    }
+    applyingRemoteNotif.set(Boolean.TRUE);
+    try {
+      vm.callStatic("Landroid/app/NotificationManager;", "remoteApply",
+          "(ILjava/lang/String;Landroid/service/notification/StatusBarNotification;Landroid/app/NotificationChannel;Landroid/app/NotificationChannelGroup;)V",
+          c.kind, c.key, c.sbn, c.channel, c.group);
+    } finally {
+      applyingRemoteNotif.set(Boolean.FALSE);
+    }
+  }
+
+  // ---------------------------------------------------------------- ContentObserver sync
+
+  void tellObservers(Obj uriObj, int flags) {
+    if (uriObj == null || closed) return;
+    GuestUri uri = GuestUri.of(uriObj);
+    if (uri == null || "settings".equals(uri.authority())) return;
+    String text = uri.text();
+    if (text.equals(toldObserverUri.get())) return;
+    if (told == null) {
+      forwardObservers(text, flags, processName());
+      return;
+    }
+    later(defaultName(), () -> {
+      Parcels data = request();
+      data.writeString(processName());
+      data.writeString(text);
+      data.writeInt(flags);
+      call(hub(), OBSERVERS, data);
+    });
+  }
+
+  private void forwardObservers(String uriText, int flags, String from) {
+    for (var e : runningOthers(from).entrySet()) {
+      later(e.getKey(), () -> {
+        Parcels data = request();
+        data.writeString(from);
+        data.writeString(uriText);
+        data.writeInt(flags);
+        call(e.getValue(), OBSERVERS, data);
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- jobs across processes
+
+  private synchronized Obj jobEnds() {
+    if (jobEndsBinder != null) return jobEndsBinder;
+    return jobEndsBinder = binder((code, data, reply) -> {
+      int runId = data.readInt();
+      boolean ok = data.readInt() != 0;
+      JobRun run = jobRuns.get(runId);
+      if (run != null) run.end(ok);
+      reply.writeInt(0);
+    });
+  }
+
+  private final class JobRun {
+    final int id;
+    private final Consumer<Boolean> done;
+    private ArtBinders.Proxy watched;
+    private final Runnable onDeath = () -> end(false);
+
+    JobRun(int id, Consumer<Boolean> done) { this.id = id; this.done = done; }
+
+    void watch(Obj node) {
+      if (node.data instanceof ArtBinders.Proxy proxy) {
+        synchronized (this) { watched = proxy; }
+        proxy.linkHostDeath(onDeath);
+      }
+    }
+
+    void end(boolean finished) {
+      ArtBinders.Proxy p;
+      synchronized (this) {
+        if (jobRuns.remove(id) == null) return;
+        p = watched;
+        watched = null;
+      }
+      if (p != null) p.unlinkHostDeath(onDeath);
+      vm.framework.loopers.postMain(() -> done.accept(finished));
+    }
+  }
+
+  boolean runJob(Obj jobInfo, String namespace, Consumer<Boolean> done) {
+    Obj svcComp = (Obj) Beans.value(jobInfo, "service", Component.TYPE);
+    if (svcComp == null) return false;
+    Component comp = Component.of(svcComp);
+    Info info = vm.framework.manifest == null ? null : vm.framework.manifest.component(Kind.SERVICE, comp.name());
+    if (info == null || info.process().equals(processName())) return false;
+    String target = info.process();
+    JobRun run = new JobRun(nextJobRun.incrementAndGet(), done);
+    jobRuns.put(run.id, run);
+    Obj ends = jobEnds();
+    later(target, () -> {
+      try {
+        Obj n = nodeOf(target, true);
+        if (n == null) throw new IOException("process " + target + " did not start");
+        run.watch(n);
+        Parcels data = request();
+        Parcels.write(vm, Jobs.INFO, jobInfo, data, 0);
+        data.writeString(namespace);
+        data.writeBinder(ends);
+        data.writeInt(run.id);
+        call(n, JOB, data);
+      } catch (Throwable e) {
+        System.err.println("[apksim] job did not run in " + target + ": " + e);
+        run.end(false);
+      }
+    });
+    return true;
+  }
+
+  /** Runs a control command like {@code jobs} or {@code jobs run ID} in the other processes. */
+  Map<String, String> queryWork(String[] args) {
+    Map<String, String> out = new LinkedHashMap<>();
+    if (told != null || closed) return out;
+    Map<String, Future<String>> asked = new LinkedHashMap<>();
+    for (var e : runningOthers(null).entrySet()) {
+      asked.put(e.getKey(), asking.submit(() -> {
+        Parcels data = request();
+        data.writeStrings(args);
+        Parcels reply = call(e.getValue(), WORK, data);
+        return reply.readString();
+      }));
+    }
+    for (var e : asked.entrySet()) {
+      try { out.put(shortName(e.getKey()), e.getValue().get(4, TimeUnit.SECONDS)); }
+      catch (Exception ignored) {}
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- device state sync
+
+  /** The default process ran a control command that changes the device: the others do too, and those that start later. */
+  void deviceChanged(String verb, String arg, String reply) {
+    if (told != null || closed) return;
+    String[] c = forOthers(verb, arg.trim().split("\\s+"), reply);
+    if (c != null) deviceChanged(c);
+  }
+
+  /** WORDS as {@link DeviceSettings#shell} took them. */
+  void settingChanged(List<String> words) { if (told == null && !closed) deviceChanged(words.toArray(String[]::new)); }
+
+  private void deviceChanged(String[] c) {
+    synchronized (deviceLock) {
+      String kind = switch (c[0]) {
+        case "network" -> c[1].equals("reconnect") ? null : c[1].matches("wifi|cellular") ? "network " + c[1] + c.length : "network";
+        case "sensor" -> c[1].equals("shake") ? null : "sensor " + c[1] + (c.length == 3 && c[2].matches("on|off") ? " there" : "");
+        case "settings" -> "settings " + c[2] + " " + c[3];
+        default -> c[0];
+      };
+      if (kind != null) {
+        deviceState.remove(kind);
+        deviceState.put(kind, c);
+      }
+      for (var e : runningOthers(null).entrySet()) {
+        later(e.getKey(), () -> {
+          Parcels data = request();
+          data.writeStrings(c);
+          call(e.getValue(), DEVICE, data);
+        });
+      }
+    }
+  }
+
+  /** What the others are told: nothing in it depends on the state before it, as `toggle` does. Null for a question. */
+  private String[] forOthers(String verb, String[] a, String reply) {
+    switch (verb) {
+      case "appearance" -> { return new String[]{verb, vm.framework.context.nightMode == 2 ? "dark" : "light"}; }
+      case "locale" -> { return new String[]{verb, Configs.of(vm).locale().toLanguageTag()}; }
+      case "fontscale" -> { return new String[]{verb, Float.toString(vm.framework.fontScale)}; }
+      case "timezone" -> { return new String[]{verb, TimeZone.getDefault().getID()}; }
+      case "animscale" -> { return new String[]{verb, Float.toString(vm.framework.animScale)}; }
+      case "clock" -> { return new String[]{verb, Long.toString(vm.clockOffset)}; } // an instant would be a little later there
+    }
+    if (a[0].isEmpty() || a[0].equals("status")) return null;
+    if (verb.equals("bluetooth")) return new String[]{verb, reply.contains("(on)") ? "on" : "off"};
+    if (verb.equals("network")) {
+      var radios = Connectivity.radios(vm);
+      switch (a[0]) {
+        case "unmatched" -> { return null; }
+        case "airplane-off" -> { return new String[]{verb, Connectivity.profile(vm).spec()}; } // the conditions it restored
+        case "wifi", "cellular", "mobile", "data" -> {
+          if (a.length < 2) return null;
+          boolean wifi = a[0].equals("wifi");
+          return wifi && a[1].equals("signal") ? new String[]{verb, "wifi", "signal", Integer.toString(radios.signal())}
+              : new String[]{verb, wifi ? "wifi" : "cellular", (wifi ? radios.wifi() : radios.mobile()) ? "on" : "off"};
+        }
+      }
+    }
+    if (verb.equals("sensor") && (a[0].equals("list") || a.length < 2 && !a[0].matches("shake|reset"))) return null;
+    if (verb.equals("sensor") && a[0].equals("steps")) return ("sensor " + reply).split(" "); // steps +N answers "steps TOTAL"
+    String[] all = new String[a.length + 1];
+    all[0] = verb;
+    System.arraycopy(a, 0, all, 1, a.length);
+    return all;
+  }
+
+  private void applyDeviceCommand(String[] c) {
+    if (c == null || c.length < 2) return;
+    String arg = String.join(" ", Arrays.asList(c).subList(1, c.length));
+    System.err.println("[apksim] control " + c[0] + " " + arg);
+    vm.framework.loopers.postMain(() -> {
+      try {
+        String reply = "";
+        switch (c[0]) {
+          case "clock" -> vm.clockOffset = Long.parseLong(arg);
+          case "timezone" -> TimeZone.setDefault(TimeZone.getTimeZone(arg));
+          case "animscale" -> vm.framework.animScale = Float.parseFloat(arg);
+          case "settings" -> DeviceSettings.shell(vm, Arrays.asList(c));
+          default -> reply = Commands.device(vm, c[0], arg);
+        }
+        if (reply.startsWith("error:")) System.err.println("[apksim] control " + c[0] + " failed: " + reply);
+      } catch (IOException | RuntimeException e) {
+        System.err.println("[apksim] control " + c[0] + " failed: " + e);
+      }
+    });
+  }
+
+  /** Asks the default process for one of {@link ProcessFiles}' operations. */
+  Parcels askFiles(Consumer<Parcels> writer) {
+    Parcels data = request();
+    writer.accept(data);
+    return call(hub(), FS_OP, data);
+  }
+
+  // ---------------------------------------------------------------- shared AndroidKeyStore RPC
+
+  Parcels ksRpc(int op, Consumer<Parcels> writer) {
+    Parcels data = request();
+    data.writeInt(op);
+    writer.accept(data);
+    return call(hub(), KS_OP, data);
+  }
+
+  private void serveKeyStore(Parcels data, Parcels reply) {
+    int op = data.readInt();
+    AndroidKeys keys = AndroidKeys.of(vm);
+    try {
+      switch (op) {
+        case KS_ALIASES -> {
+          String[] aliases = new TreeSet<>(keys.entries.keySet()).toArray(String[]::new);
+          reply.writeInt(0);
+          reply.writeStrings(aliases);
+        }
+        case KS_CONTAINS -> {
+          boolean has = keys.entries.containsKey(data.readString());
+          reply.writeInt(0);
+          reply.writeInt(has ? 1 : 0);
+        }
+        case KS_SIZE -> {
+          reply.writeInt(0);
+          reply.writeInt(keys.entries.size());
+        }
+        case KS_DELETE -> {
+          keys.entries.remove(data.readString());
+          reply.writeInt(0);
+        }
+        case KS_GET -> {
+          AndroidKeys.Entry e = keys.entries.get(data.readString());
+          reply.writeInt(0);
+          if (e == null) { reply.writeInt(0); return; }
+          reply.writeInt(1);
+          writeKeyEntry(e, reply);
+        }
+        case KS_PUT -> {
+          String alias = data.readString();
+          AndroidKeys.Entry e = readKeyEntry(data);
+          keys.entries.put(alias, e);
+          reply.writeInt(0);
+        }
+        default -> throw new IllegalArgumentException("unknown keystore op " + op);
+      }
+    } catch (Exception e) {
+      reply.setPosition(0);
+      reply.writeInt(-5);
+      reply.writeString(e.getMessage());
+      reply.writeInt(0);
+    }
+  }
+
+  static void writeKeyEntry(AndroidKeys.Entry e, Parcels p) throws Exception {
+    p.writeLong(e.created() == null ? System.currentTimeMillis() : e.created().getTime());
+    p.writeInt(e.origin());
+    if (e.key() == null) {
+      p.writeInt(0);
+    } else {
+      p.writeInt(e.key() instanceof SecretKey ? 1 : 2);
+      p.writeString(e.key().getAlgorithm());
+      p.writeRawBytes(e.key().getEncoded());
+    }
+    if (e.chain() == null) {
+      p.writeInt(-1);
+    } else {
+      p.writeInt(e.chain().length);
+      for (Certificate c : e.chain()) p.writeRawBytes(c.getEncoded());
+    }
+    if (e.trusted() == null) {
+      p.writeInt(0);
+    } else {
+      p.writeInt(1);
+      p.writeRawBytes(e.trusted().getEncoded());
+    }
+  }
+
+  static AndroidKeys.Entry readKeyEntry(Parcels p) throws Exception {
+    Date created = new Date(p.readLong());
+    int origin = p.readInt();
+    int keyKind = p.readInt();
+    Key key = null;
+    if (keyKind != 0) {
+      String alg = p.readString();
+      byte[] enc = p.readRawBytes();
+      key = keyKind == 1 ? new SecretKeySpec(enc, alg)
+          : KeyFactory.getInstance(alg).generatePrivate(new PKCS8EncodedKeySpec(enc));
+    }
+    int chainLen = p.readInt();
+    Certificate[] chain = null;
+    CertificateFactory cf = CertificateFactory.getInstance("X.509");
+    if (chainLen >= 0) {
+      chain = new Certificate[chainLen];
+      for (int i = 0; i < chainLen; i++) chain[i] = cf.generateCertificate(new ByteArrayInputStream(p.readRawBytes()));
+    }
+    Certificate trusted = p.readInt() == 0 ? null : cf.generateCertificate(new ByteArrayInputStream(p.readRawBytes()));
+    return new AndroidKeys.Entry(key, chain, trusted, created, null, origin);
+  }
+
+  // ---------------------------------------------------------------- Node transaction handler
+
+  private void onNodeTransact(int code, Parcels data, Parcels reply) {
+    if (code >= ATTACH && told != null) throw new Vm.Thrown(new IllegalArgumentException("only the default process does that"));
+    switch (code) {
+      case BIND -> {
+        Obj intent = (Obj) data.readPlatform(vm, Intents.TYPE);
+        int bindFlags = data.readInt();
+        Obj clientBinder = data.readBinder(vm);
+        serveBind(intent, bindFlags, clientBinder);
+        reply.writeInt(0);
+      }
+      case UNBIND -> {
+        unserveBind(data.readBinder(vm));
+        reply.writeInt(0);
+      }
+      case START -> {
+        Obj intent = (Obj) data.readPlatform(vm, Intents.TYPE);
+        boolean fg = data.readInt() != 0;
+        Services.of(vm).startFromRemote(intent, fg);
+        reply.writeInt(0);
+      }
+      case STOP -> {
+        Obj intent = (Obj) data.readPlatform(vm, Intents.TYPE);
+        boolean ran = Services.of(vm).stopLocal(intent);
+        reply.writeInt(0);
+        reply.writeInt(ran ? 1 : 0);
+      }
+      case PROVIDER -> {
+        Obj stub = ownProviderStub(data.readString());
+        reply.writeInt(0);
+        reply.writeBinder(stub);
+      }
+      case BROADCAST -> {
+        Obj intent = (Obj) data.readPlatform(vm, Intents.TYPE);
+        String permission = data.readString();
+        boolean shell = data.readInt() != 0;
+        int senderUid = data.readInt();
+        String senderPkg = data.readString();
+        boolean manifestOnly = data.readInt() != 0;
+        int u = senderPkg == null ? uid() : senderUid;
+        String pkg = senderPkg == null ? vm.framework.context.pkg : senderPkg;
+        vm.framework.loopers.postMain(() -> Broadcasts.of(vm).receiveRemote(intent, permission, shell, u, pkg, manifestOnly));
+        reply.writeInt(0);
+      }
+      case RUNNING -> {
+        String[] names = data.readStrings(vm);
+        int[] pids = data.readInts(vm);
+        int[] imps = data.readInts(vm);
+        if (names != null && pids != null && imps != null) updateRunningList(names, pids, imps);
+        reply.writeInt(0);
+      }
+      case PERMISSIONS -> {
+        String[] granted = data.readStrings(vm);
+        vm.framework.context.permissions.setGranted(granted == null ? List.of() : Arrays.asList(granted));
+        reply.writeInt(0);
+      }
+      case NOTIFICATIONS -> {
+        String from = data.readString();
+        NotifChange c = NotifChange.read(vm, data);
+        vm.framework.loopers.postMain(() -> {
+          synchronized (notifLock) {
+            if (told == null) {
+              recordHubNotif(c, from);
+              applyNotifLocal(c, from);
+              passOnNotif(c, from);
+              ackNotif(c, from);
+            } else {
+              applyNotifLocal(c, from);
+            }
+          }
+        });
+        reply.writeInt(0);
+      }
+      case DEVICE -> {
+        String[] cmd = data.readStrings(vm);
+        applyDeviceCommand(cmd);
+        reply.writeInt(0);
+      }
+      case OBSERVERS -> {
+        String from = data.readString();
+        String uriText = data.readString();
+        int notifyFlags = data.readInt();
+        reply.writeInt(0);
+        vm.framework.loopers.postMain(() -> {
+          toldObserverUri.set(uriText);
+          try {
+            vm.framework.context.content.notifyFromRemote(vm, GuestUri.parse(uriText), notifyFlags);
+          } finally {
+            toldObserverUri.remove();
+          }
+          if (told == null) forwardObservers(uriText, notifyFlags, from);
+        });
+      }
+      case JOB -> {
+        Obj jobInfo = (Obj) data.readPlatform(vm, Jobs.INFO);
+        String namespace = data.readString();
+        Obj ends = data.readBinder(vm);
+        int runId = data.readInt();
+        vm.framework.loopers.postMain(() -> Jobs.of(vm).runForAnother(jobInfo, namespace, finished ->
+            later(defaultName(), () -> {
+              Parcels done = request();
+              done.writeInt(runId);
+              done.writeInt(finished ? 1 : 0);
+              call(ends, ENDED, done);
+            })));
+        reply.writeInt(0);
+      }
+      case WORK -> {
+        String[] args = data.readStrings(vm);
+        CompletableFuture<String> ans = new CompletableFuture<>();
+        vm.framework.loopers.postMain(() -> {
+          try { ans.complete(runWorkLocal(args)); }
+          catch (Throwable t) { ans.complete("error: " + t.getMessage()); }
+        });
+        String text = ans.completeOnTimeout("busy", 2, TimeUnit.SECONDS).join();
+        reply.writeInt(0);
+        reply.writeString(text);
+      }
+      case ATTACH -> {
+        String name = data.readString();
+        int childPid = data.readInt();
+        Obj theirs = data.readBinder(vm);
+        handleAttach(name, childPid, theirs, reply);
+      }
+      case PROCESS -> {
+        Obj b = started(data.readString(), data.readInt() != 0);
+        reply.writeInt(0);
+        reply.writeBinder(b);
+      }
+      case ROUTE -> {
+        Obj intent = (Obj) data.readPlatform(vm, Intents.TYPE);
+        String perm = data.readString(), from = data.readString();
+        boolean shell = data.readInt() != 0;
+        vm.framework.loopers.postMain(() -> routeBroadcast(intent, perm, from, shell));
+        reply.writeInt(0);
+      }
+      case ACTIVITY -> {
+        Obj intent = (Obj) data.readPlatform(vm, Intents.TYPE);
+        vm.framework.loopers.postMain(() -> Launches.start(vm, null, intent, -1));
+        reply.writeInt(0);
+      }
+      case KILL -> {
+        killLocal(data.readInt());
+        reply.writeInt(0);
+      }
+      case FS_OP -> {
+        reply.writeInt(0);
+        files.serve(data, reply, (int) Binders.call(vm, Binders.BINDER, "getCallingPid()I", null, new Object[0]));
+      }
+      case KS_OP -> serveKeyStore(data, reply);
+      default -> throw new Vm.Thrown(new IllegalArgumentException("call " + code));
+    }
+  }
+
+  private void handleAttach(String name, int childPid, Obj theirs, Parcels reply) {
+    Other o;
+    synchronized (others) { o = others.get(name); }
+    if (o == null || o.jvm == null || o.jvm.pid() != childPid)
+      throw new Vm.Thrown(new IllegalStateException("no matching process " + name + " was started"));
+    o.pid = childPid;
+    if (theirs.data instanceof ArtBinders.Proxy proxy) {
+      proxy.linkHostDeath(() -> gone(o));
+    }
+    List<NotifChange> snap = new ArrayList<>();
+    List<String[]> replay = new ArrayList<>();
+    synchronized (notifLock) {
+      snap.addAll(o.acks);
+      o.acks.clear();
+      snap.addAll(hubGroups.values());
+      snap.addAll(hubChannels.values());
+      snap.addAll(hubNotifs.values());
+      synchronized (deviceLock) {
+        replay.addAll(deviceState.values());
+        o.node.complete(theirs); // a later change is sent to it
+      }
+    }
+    // Prepare running list snapshot (including this newly attached child).
+    String[] nameArr;
+    int[] pidArr, impArr;
+    synchronized (tellingLock) {
+      int defImp = Processes.localImportance(vm);
+      publishedState = defImp;
+      List<String> names = new ArrayList<>();
+      List<Integer> pids = new ArrayList<>();
+      List<Integer> imps = new ArrayList<>();
+      names.add(defaultName());
+      pids.add(Processes.pid());
+      imps.add(defImp);
+      synchronized (others) {
+        for (Other each : others.values()) {
+          if (each.pid == 0) continue;
+          names.add(each.name);
+          pids.add(each.pid);
+          imps.add(300);
+        }
+      }
+      nameArr = names.toArray(String[]::new);
+      pidArr = pids.stream().mapToInt(Integer::intValue).toArray();
+      impArr = imps.stream().mapToInt(Integer::intValue).toArray();
+      updateRunningList(nameArr, pidArr, impArr);
+    }
+    // Broadcast updated running list & permissions to all peers asynchronously.
+    tellRunning();
+    permissionsChanged();
+    reply.writeInt(0);
+    reply.writeStrings(nameArr);
+    reply.writeInts(pidArr);
+    reply.writeInts(impArr);
+    reply.writeInt(snap.size());
+    for (NotifChange c : snap) c.write(vm, reply);
+    reply.writeInt(replay.size());
+    for (String[] cmd : replay) reply.writeStrings(cmd);
+  }
+
+  private String runWorkLocal(String[] args) {
+    if (args == null || args.length == 0) return "";
+    return switch (args[0]) {
+      case "jobs" -> {
+        if (args.length >= 3 && args[1].equals("run")) yield Jobs.of(vm).runNow(Integer.parseInt(args[2]));
+        yield Jobs.of(vm).describe();
+      }
+      case "services" -> Services.of(vm).describe();
+      default -> "";
+    };
+  }
+}

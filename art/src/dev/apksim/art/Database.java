@@ -135,7 +135,7 @@ final class Database implements AutoCloseable {
   }
 
   /** The bytes of an open database, with what its write-ahead log still holds. */
-  void flush(Path host) {
+  void flush(Path host, boolean shared) {
     List<Db> users;
     synchronized (open) { users = open.stream().filter(db -> host.equals(db.host)).toList(); }
     for (Db db : users) {
@@ -146,6 +146,9 @@ final class Database implements AutoCloseable {
       }
       return;
     }
+    if (!shared || !Files.exists(Path.of(host + "-wal"))) return;
+    // Another process of the app has it open, or had it when it was killed.
+    try (Connection log = connect(host.toString(), 2)) { log.execute("PRAGMA wal_checkpoint(PASSIVE)"); } catch (Error ignored) {}
   }
 
   private static final class Transaction {
@@ -212,7 +215,8 @@ final class Database implements AutoCloseable {
     }
 
     private void journal(boolean log) {
-      primary.execute("PRAGMA journal_mode=" + (log ? "WAL" : "TRUNCATE"));
+      try { primary.execute("PRAGMA journal_mode=" + (log ? "WAL" : "TRUNCATE")); }
+      catch (Error e) { if (vm.processes == null || (e.code & 255) != 5) throw e; } // another process has it open: as it is
       wal = log;
     }
 
