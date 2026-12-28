@@ -106,7 +106,8 @@ branch's candidate (the tarball, test app and images step 3 built as 0.0.0-ci.SH
 version: docs/internals/releases-and-linux.md "Releases from candidates") and checks the released images. `draft` waits
 for the promoted package, signs it, waits for Apple, checks it as a quarantined install, makes the **draft** release with
 the tarball, `SHA256SUMS` and the test app, and has `release-images.yml` tag the images. It waits for the tag's checks before drafting.
-The tag's `startup-gate` goes to the self-hosted Mac: if that is off, cancel the run and `gh run rerun` it, which uses GitHub's.
+The tag's `startup-gate` goes to the self-hosted Mac, and `minified`, `instrument-checks` and `quick-checks` to the Linux
+machine: if one is off, cancel the run and `gh run rerun` it, which uses GitHub's.
 Run it as a background command and write the release notes (step 6.1) meanwhile. **Do not hand
 back before the draft is published**: steps 5-7 (publish, tap and `:latest` checks, worktree removal, report) belong to
 the same piece of work as the merges.

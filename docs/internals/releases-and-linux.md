@@ -223,7 +223,8 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   `release-gate.py` takes a tag on `main` or on its version's branch, so the branch stays until the release is
   published and in the tap. The branch has no required checks: what guards the release is the tag's own full run.
   - `package` goes to the self-hosted Mac (`PACKAGE_RUNNER`) and `apks` to the Linux machine (`LINUX_RUNNER`), and the
-    tag's `startup-gate` to the Mac (`STARTUP_GATE_RUNNER`). Another attempt of each uses GitHub's.
+    tag's `startup-gate` to the Mac (`STARTUP_GATE_RUNNER`) and its `minified`, `instrument-checks` and `quick-checks` to
+    the Linux machine. Another attempt of each uses GitHub's.
   - Still on GitHub: the images (they need a token that writes packages, and one an arm64 Linux machine), the legs, the
     tag's other CI, and `mac-native`, which needs a hosted Mac: the self-hosted Mac's virtual machine refuses
     VideoToolbox's Constrained Baseline profile.

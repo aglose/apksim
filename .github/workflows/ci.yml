@@ -181,11 +181,12 @@ jobs:
   # half a minute). Only `linux-minified` waits for it. As `build`, it starts at once and reads for itself whether there is
   # code to build.
   minified:
-    # LINUX_RUNNER sends it to a self-hosted Linux machine, for this repository's own branches
+    # LINUX_RUNNER sends it to a self-hosted Linux machine, for this repository's own branches and a release's tag
     # (docs/internals/scripts-docs-ci.md "A self-hosted Linux runner"). A run started again uses GitHub's.
     runs-on: >-
-      ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
+      ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -247,8 +248,9 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code != 'false' }}
     runs-on: >-
-      ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
+      ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -262,8 +264,9 @@ jobs:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.code != 'false' }}
     runs-on: >-
-      ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
+      ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

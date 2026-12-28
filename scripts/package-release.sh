@@ -76,7 +76,7 @@ done
 # Whatever Mac built them, the libraries must load on macOS 15 (build-native.sh sets it).
 MACHO=0
 while IFS= read -r f; do
-  MIN="$(/usr/bin/otool -l "$f" 2>/dev/null | awk '$1 == "minos" { print $2; exit }')"
+  MIN="$(/usr/bin/otool -l "$f" 2>/dev/null | awk '$1 == "minos" && !m { m = $2 } END { print m }')"
   [[ -n "$MIN" ]] || continue
   MACHO=$((MACHO + 1))
   [[ "${MIN%%.*}" -le 15 && "$MIN" != 15.[1-9]* ]] || fail "work/runtime/${f#"$D/work/runtime/"} needs macOS $MIN: rebuild it with scripts/build-native.sh --clean"

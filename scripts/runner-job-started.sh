@@ -8,7 +8,7 @@
 # - release.yml's package, for such a pull request or a manual run on a branch release/X.Y.Z (a release's candidate, which
 #   only somebody who can write to the repository starts). People download what that run packages, so a Mac that takes it
 #   must give each job a new virtual machine: one that keeps what other branches' jobs left has no place in a release.
-# On Linux: ci.yml's minified, instrument-checks and quick-checks for such a pull request, and release.yml's apks for that
+# On Linux: ci.yml's minified, instrument-checks and quick-checks for such a pull request or a pushed tag vX.Y.Z, and release.yml's apks for that
 # or such a manual run. A release's test app comes from it, so that machine too must be new for each job.
 #
 # Exiting non-zero is not enough: the runner runs the hook as a step of the job, and a failed step only fails the job,
@@ -45,7 +45,8 @@ case "$(uname -s):${GITHUB_JOB:-}:${GITHUB_WORKFLOW_REF:-}" in
   "Darwin:package:$workflows/release.yml@"* | "Linux:apks:$workflows/release.yml@"* | \
   "Linux:minified:$workflows/ci.yml@"* | "Linux:instrument-checks:$workflows/ci.yml@"* | "Linux:quick-checks:$workflows/ci.yml@"*)
     case "${GITHUB_EVENT_NAME:-}:$GITHUB_JOB" in
-      pull_request:* | workflow_dispatch:package | workflow_dispatch:apks) ;;
+      pull_request:* | workflow_dispatch:package | workflow_dispatch:apks | \
+      push:minified | push:instrument-checks | push:quick-checks) ;;
       *) refuse "$GITHUB_JOB does not run here for '${GITHUB_EVENT_NAME:-}'" ;;
     esac ;;
   *) refuse "job '${GITHUB_JOB:-}' of '${GITHUB_WORKFLOW_REF:-}' is not one of this machine's" ;;
@@ -64,6 +65,9 @@ if payload.get("repository", {}).get("full_name") != repo:
 if job in ("package", "apks") and event == "workflow_dispatch" and not re.fullmatch(
         r"refs/heads/release/[0-9]+\.[0-9]+\.[0-9]+", payload.get("ref") or ""):
     refuse(f"{job} by hand is for a branch release/X.Y.Z, not {payload.get('ref')}")
+if job in ("minified", "instrument-checks", "quick-checks") and event == "push" and not re.fullmatch(
+        r"refs/tags/v[0-9]+\.[0-9]+\.[0-9]+", payload.get("ref") or ""):
+    refuse(f"{job} of a push is for a tag vX.Y.Z, not {payload.get('ref')}")
 if event in ("push", "workflow_dispatch"):
     sys.exit(0)
 if event == "pull_request":

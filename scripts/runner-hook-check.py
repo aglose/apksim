@@ -42,6 +42,10 @@ def by_hand(branch):
     return {"repository": {"full_name": REPO}, "ref": f"refs/heads/{branch}"}
 
 
+def pushed(name):
+    return {"repository": {"full_name": REPO}, "ref": f"refs/{name}"}
+
+
 def event(head=REPO, repo=REPO):
     return {"repository": {"full_name": repo}, "pull_request": {"head": {"repo": head and {"full_name": head}}}}
 
@@ -87,7 +91,15 @@ LINUX = [
     (True, "apks of an own branch", "apks", RELEASE, "pull_request", event()),
     (False, "minified of a fork", "minified", CI, "pull_request", event(FORK)),
     (False, "apks of a deleted fork", "apks", RELEASE, "pull_request", event(None)),
-    (False, "minified of a push", "minified", CI, "push", event()),
+    (True, "minified of a tag", "minified", CI, "push", pushed("tags/v1.2.3")),
+    (True, "instrument-checks of a tag", "instrument-checks", CI, "push", pushed("tags/v1.2.3")),
+    (True, "quick-checks of a tag", "quick-checks", CI, "push", pushed("tags/v1.2.3")),
+    (False, "minified of a push to main", "minified", CI, "push", pushed("heads/main")),
+    (False, "minified of another tag", "minified", CI, "push", pushed("tags/v1.2.3-x")),
+    (False, "minified of a branch named like a tag", "minified", CI, "push", pushed("heads/v1.2.3")),
+    (False, "minified of a push with no ref", "minified", CI, "push", event()),
+    (False, "build of a tag", "build", CI, "push", pushed("tags/v1.2.3")),
+    (False, "apks of a tag", "apks", RELEASE, "push", pushed("tags/v1.2.3")),
     (True, "apks of a release branch by hand", "apks", RELEASE, "workflow_dispatch", by_hand("release/1.2.3")),
     (False, "apks of main by hand", "apks", RELEASE, "workflow_dispatch", by_hand("main")),
     (False, "minified of a release branch by hand", "minified", CI, "workflow_dispatch", by_hand("release/1.2.3")),

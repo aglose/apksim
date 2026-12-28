@@ -1333,7 +1333,8 @@ with no limit it would be under 7, which is `changes`, `build` and one leg.
 
 The repository variable `LINUX_RUNNER` (JSON, as `STARTUP_GATE_RUNNER`: docs/startup-gate.md "A self-hosted Mac") sends
 `ci.yml`'s `minified`, `instrument-checks` and `quick-checks` and `release.yml`'s `apks` to a self-hosted x86_64 Linux
-machine, for the first attempt of pull requests from this repository's own branches (`apks` of a release branch's candidate too):
+machine, for the first attempt of pull requests from this repository's own branches (`apks` of a release branch's candidate too, and
+`ci.yml`'s three of a release's tag):
 
 ```bash
 gh variable set LINUX_RUNNER --body '["self-hosted","Linux","X64"]'   # use the machine
