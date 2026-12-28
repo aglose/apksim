@@ -554,6 +554,8 @@ waiting on the permission prompt (Chrome draws it, a script cannot see it).
 
 ## The beam sandbox (2026-11-08)
 
+A beamed app cannot open a picture or PDF in a viewer on the host Mac. Its hidden window still runs inside Beam.
+
 A beamed APK is a web site's code on the visitor's Mac. apksim's ordinary sandbox (the launcher's `sandbox-exec`
 profile) keeps an app out of credentials and lets it write only the state folder, which was not enough here: that
 folder holds the agent's `trust.json` (an app allowed once could allow its site for good), other apps' data slots and

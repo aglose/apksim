@@ -290,7 +290,7 @@ The Android clipboard stays in sync with your Mac's pasteboard in both direction
 <div class="sim-card-label">Outbound links</div>
 **Browser & Mail**
 
-`http(s)` and `mailto` intents open directly in your Mac's default browser and mail app. A picture or PDF the app asks another app to show opens in your Mac's viewer.
+`http(s)` and `mailto` intents open directly in your Mac's default browser and mail app. A picture or PDF the app asks another app to show opens in your Mac's viewer. Beam and headless sessions (including apps in `apksim os`) do not launch the viewer.
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">System panels</div>

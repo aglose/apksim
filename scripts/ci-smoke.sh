@@ -954,6 +954,10 @@ shared="$(shares 'trip report words') $(shares 'from a thread') $(shares plain)"
 documents 'text="View picture"' "a picture to view" 'tap-text View picture' 'wait 1000'
 docker logs "$NAME" 2>&1 | grep -qE '\[apksim\] viewed: image/png .*/photo\.command\.png$' \
   || { echo "documents: the picture the app asked to view was not opened" >&2; exit 1; }
+for picture in shared.png png.png; do
+  docker logs "$NAME" 2>&1 | grep -F "[apksim] viewed: image/png " | grep -F "/$picture" >/dev/null \
+    || { echo "documents: missing $picture" >&2; exit 1; }
+done
 documents 'text="folder: none"' "the screen restarted with a chooser open" \
   'tap-text Pick a folder' 'wait 500' 'restart apksim://documents' 'wait until textContains=saved: none present 10000'
 documents 'text="folder: #1 primary:My Trips has [Made here/, new/, note (1).txt 2, note (2).txt 2, note.txt 2], note hi"' "the next request" \

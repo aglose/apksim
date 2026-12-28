@@ -31,7 +31,7 @@ class SharedProvider : ContentProvider() {
     if (uri.lastPathSegment == "photo.jpg") {  // where apksim://camera?capture=file has the camera app write
       return ParcelFileDescriptor.open(File(context!!.cacheDir, "photo.jpg"), ParcelFileDescriptor.parseMode(mode))
     }
-    if (uri.lastPathSegment == "photo.command") {  // what apksim://documents asks another app to view
+    if (uri.lastPathSegment in listOf("photo.command", "..", ".png")) {  // what apksim://documents asks another app to view
       val picture = File(context!!.cacheDir, "shared-picture.png")
       val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
       picture.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -44,7 +44,7 @@ class SharedProvider : ContentProvider() {
   override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?) = null
   override fun getType(uri: Uri) = when (uri.lastPathSegment) {
     "clip.mp4" -> "video/mp4"
-    "photo.command" -> "image/png"
+    "photo.command", "..", ".png" -> "image/png"
     "no-type" -> throw UnsupportedOperationException("as the template's getType")
     else -> "text/plain"
   }

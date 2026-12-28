@@ -627,9 +627,12 @@ final class DeviceControls {
     String path = ext == null ? null : copyOut(uri, ext);
     if (path == null) return false;
     System.err.println("[apksim] viewed: " + type + " " + path);
-    if (HostOs.MAC && !SimWindow.isHeadless()) {
+    if (HostOs.MAC && !SimWindow.isHeadless() && !BeamSandbox.ON) {
       try {
-        new ProcessBuilder("/usr/bin/open", path).start();
+        ProcessBuilder viewer = new ProcessBuilder("/usr/bin/open");
+        if (SimWindow.mode(System.getProperty("apksim.window", "canvas")) > 0) viewer.command().add("-g");
+        viewer.command().add(path);
+        viewer.start();
       } catch (java.io.IOException e) {
         return false;
       }
@@ -641,6 +644,9 @@ final class DeviceControls {
   private static String copyOut(Uri uri, String ext) {
     try (java.io.InputStream in = RuntimeEnvironment.getApplication().getContentResolver().openInputStream(uri)) {
       String name = uri.getLastPathSegment() == null ? "shared" : uri.getLastPathSegment().replace('/', '_');
+      // A leading dot alone does not give a file an extension on the Mac.
+      name = name.replaceFirst("^\\.+", "");
+      if (name.isEmpty()) name = "shared";
       if (!name.toLowerCase(Locale.ROOT).endsWith(ext)) name += ext;
       Path out = Path.of(System.getProperty("java.io.tmpdir"), "shared", name);
       Files.createDirectories(out.getParent());
