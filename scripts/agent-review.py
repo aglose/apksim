@@ -39,10 +39,11 @@ CONTEXT = "agent-review"
 RECEIPT = re.compile(r"\A<!-- apksim-review:v1 (\{[^\n]*\}) -->")    # only at the start: a quoted receipt is not one
 # Its summary starts so. Anywhere else in a comment of Codex's, the line may be what somebody asked it to write.
 CODEX = re.compile(r"\A<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 (\{[^\n]*\}) -->")
+CODEX_TIME = re.compile(r"\*\*Code Review\*\* \|[^|\n]*<relative-time datetime=\"([0-9T:.Z-]+)\"")
 SHA = re.compile(r"[0-9a-f]{40}")
 MOST_FILES = 3000    # GitHub lists no more of a pull request's files
 
-COMMENTS = "pageInfo{hasPreviousPage startCursor} nodes{body createdAt lastEditedAt author{__typename login} editor{login}}"
+COMMENTS = "pageInfo{hasPreviousPage startCursor} nodes{body createdAt author{__typename login} editor{login}}"
 QUERY = """query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
 pullRequests(states:OPEN,first:25,after:$after){pageInfo{hasNextPage endCursor} nodes{
 number baseRefName headRefOid author{login}
@@ -83,19 +84,21 @@ def reviews_of(comments, codex_app, rebased_at=""):
             if not isinstance(code, dict) or code.get("status") != "completed":
                 continue
             commit = code.get("commit_sha")
-            parts = [code]
+            clean = code.get("has_unresolved_findings") is False
             security = state.get("security_review")
             if isinstance(security, dict) and security.get("status"):    # null when none was asked for
-                if security["status"] != "completed":
-                    continue
-                parts.append(security)
-            verdict = "ready" if all(p.get("has_unresolved_findings") is False for p in parts) else "fix-first"
+                if clean and security["status"] != "completed":
+                    continue    # open findings of the code review count whatever becomes of this one
+                clean = clean and security.get("has_unresolved_findings") is False
+            verdict = "ready" if clean else "fix-first"
         else:
             receipt = parsed(RECEIPT, c["body"]) or {}
             commit, verdict = receipt.get("commit"), receipt.get("verdict")
         if isinstance(commit, str) and SHA.fullmatch(commit) and verdict in ("ready", "fix-first"):
             codex = author["__typename"] == "Bot"
-            at = (codex and c.get("lastEditedAt")) or c.get("createdAt") or ""    # Codex rewrites its one comment
+            # Codex rewrites its one comment, for other reasons too: the table in it says when the code review ended.
+            ended = CODEX_TIME.search(c["body"]) if codex else None
+            at = ended.group(1) if ended else c.get("createdAt") or ""
             out.append({"by": login, "codex": codex, "commit": commit, "verdict": verdict, "stale": at < rebased_at})
     return out
 
@@ -164,8 +167,9 @@ def files_in(diff):
     return files
 
 
-def same_diff(one, other):
-    """Do two diffs make the same change, but for what main changed in the same files meanwhile?"""
+def same_diff(one, other, newer_base):
+    """Do two diffs make the same change, but for what main changed in the same files meanwhile? `newer_base()`: does the
+    second start from a later main than the first, not from one its author went back to."""
     def blob(a, b):
         return a.startswith(b) or b.startswith(a) if a and b else a == b    # abbreviated, maybe not to one length
 
@@ -177,7 +181,7 @@ def same_diff(one, other):
             return False
         # From the same file the same change gives the same file: else it moved to another place that looks alike.
         # From another file only the text can be compared, and a binary file has none.
-        if not blob(new1, new2) and (binary1 or blob(old1, old2)):
+        if not blob(new1, new2) and (binary1 or blob(old1, old2) or not newer_base()):
             return False
     return True
 
@@ -195,7 +199,18 @@ def same_change(repo, base, head, reviewed):
                 return False
             raise Unknown(error)
         diffs.append(p.stdout.decode("utf-8", "surrogateescape"))
-    return same_diff(*diffs)
+
+    def ask(path, field):
+        p = approval.gh(f"repos/{repo}/compare/{path}?per_page=1", "--jq", field)
+        if p.returncode:
+            raise Unknown(p.stderr.strip())
+        return p.stdout.strip()
+
+    def newer_base():
+        before, after = (ask(f"{base}...{sha}", ".merge_base_commit.sha") for sha in (reviewed, head))
+        return ask(f"{before}...{after}", ".status") in ("ahead", "identical")
+
+    return same_diff(*diffs, newer_base)
 
 
 def files_of(repo, number):
@@ -324,6 +339,7 @@ def self_test():
     quoted["body"] = "> " + quoted["body"]
     garbled = {**by("owner"), "body": "<!-- apksim-review:v1 {nonsense} -->"}
     listed = {**by("owner"), "body": '<!-- apksim-review:v1 {"commit": [], "verdict": []} -->'}
+    ended = '\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime="{}T00:00:00.5Z">x</relative-time> | `aaaaaaa` |'
     deep = {**by("owner"), "body": '<!-- apksim-review:v1 {"a":' + "[" * 60000 + "]" * 60000 + "} -->"}
     cases = [
         # name, author, comments, files, wanted
@@ -351,9 +367,14 @@ def self_test():
         ("Codex, asked to write the line", "guest", [codex(start="Sure:\n")], ["a"], "pending"),
         ("Codex, open security findings", "guest", [codex(security=("completed", True))], ["a"], "pending"),
         ("Codex, security review running", "guest", [codex(security=("running", None))], ["a"], "pending"),
+        ("Codex, open findings, security review failed", "trusted",
+         [by("trusted"), codex(unresolved=True, security=("failed", None))], ["a"], "pending"),
         ("Codex, both clean", "guest", [codex(security=("completed", False))], ["a"], "success"),
         ("Codex, before the base changed", "guest", [{**codex(), "createdAt": "2026-01-01"}], ["a"], "pending"),
-        ("Codex, again after it", "guest", [{**codex(), "createdAt": "2026-01-01", "lastEditedAt": "2026-03-01"}], ["a"], "success"),
+        ("Codex, again after it", "guest", [{**codex(), "createdAt": "2026-01-01",
+         "body": codex()["body"] + ended.format("2026-03-01")}], ["a"], "success"),
+        ("Codex, before it, comment edited later", "guest", [{**codex(), "createdAt": "2026-03-01",
+         "body": codex()["body"] + ended.format("2026-01-01")}], ["a"], "pending"),
         ("an owner's, before the base changed", "guest", [by("owner", createdAt="2026-01-01")], ["a"], "pending"),
         ("an owner's fixes, before the base changed", "trusted",
          [by("owner", "fix-first", createdAt="2026-01-01"), by("trusted", createdAt="2026-03-01")], ["a"], "pending"),
@@ -383,7 +404,8 @@ def self_test():
             ("moved within the same file", diff, lines.replace("222", "444"), False),
             ("one more file", diff, rebased + binary, False), ("nothing", "", "", False),
             ("a binary file left alone", binary, binary, True), ("another binary file", binary, binary.replace("222", "444"), False)]:
-        results.append((f"diff: {name}", same_diff(one, other), same_diff(one, other) == same))
+        results.append((f"diff: {name}", same_diff(one, other, lambda: True), same_diff(one, other, lambda: True) == same))
+    results.append(("diff: the file of an older main", "", not same_diff(diff, rebased, lambda: False)))
     wait = ("pending", "Needs " + "x" * 200)
     results.append(("only reported", shown(wait, False)[0], shown(wait, False)[0] == "success" and len(shown(wait, False)[1]) == 140))
     results.append(("enforced", shown(wait, True)[0], shown(wait, True)[0] == "pending"))

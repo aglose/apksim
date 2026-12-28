@@ -29,6 +29,20 @@
     "scripts/issue-claims*",
     "scripts/runner-*",
     "scripts/package-*",
-    "scripts/check-fork-routing.py"
+    "scripts/check-fork-routing.py",
+    "packaging/*",
+    "scripts/docs-site.py",
+    "scripts/setup.sh",
+    "scripts/relocate-libs.java",
+    "scripts/compat-check.py",
+    "scripts/compatibility*",
+    "scripts/playground-*",
+    "scripts/visual-budget.json",
+    "scripts/build*.sh",
+    "scripts/docker-build.sh",
+    "scripts/fetch-jdk.sh",
+    "scripts/pr-*",
+    "install.sh",
+    "website/root/contribute/tasks.mjs"
   ]
 }

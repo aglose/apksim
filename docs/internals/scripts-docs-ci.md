@@ -1175,9 +1175,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   summary comment. Files under `owner_only` (CI, releases, the sandbox, agent instructions, these rules) take an owner's receipt. A receipt holds for
   the change, not the commit: after a rebase the two diffs are compared without line numbers, and a file main left
   alone must come out the same. A diff too large for GitHub to serve, a binary file main changed too, or another base
-  branch needs a new review. A pull request GitHub gave no answer about keeps its status, and the run fails. With `enforce` false the status always
+  branch needs a new review, and so does going back to an older main. A pull request GitHub gave no answer about keeps its status, and the run fails. With `enforce` false the status always
   passes and its text says "Not required yet" and what is missing. To require it: set `enforce` to true, and once every
   open pull request has the status, add it to the ruleset.
+  A script that a workflow starts to run with a secret or a write token belongs in `owner_only`; nothing checks that.
   Not covered: a receipt proves who posted it and for which commit, not that the review was good or which model ran it,
   so no model is recorded. A pull request's author can resolve Codex's threads, and that may be all Codex goes by;
   anybody may also be able to ask Codex for a narrow review. In a file main changed as well, a change moved between two places that look
