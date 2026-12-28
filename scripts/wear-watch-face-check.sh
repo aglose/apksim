@@ -140,6 +140,12 @@ if [[ -n "${WEAR_HOME:-}" ]]; then
   looks behind 004000 0000FF left bottom
   expect 'the lock screen' '-> ok' 'lock' 'unlock' 'wait 500' home
   looks unlocked 004000 0000FF left bottom
+  # Behind the lock screen it is shown in an activity too. That one's end takes nothing from the watch's own.
+  expect 'the face in an activity' 'FaceActivity' lock 'watchface show PlainFace' unlock 'wait 1000' stack
+  expect 'taking that away' 'watchface -> dev.apksim.watchface/.PlainFace shown' 'watchface remove' 'wait 1000' home 'wait 500' watchface
+  expect 'a source for the one that stays' '-> ok' 'watchface set 101 battery'
+  until_it 'its level' 'battery LONG_TEXT shown' watchface
+  expect 'none again' '-> ok' 'watchface set 101'
   expect 'the app again' 'launcher -> app' 'launcher apps' 'wait 500' 'tap-text Front' 'wait 1000' launcher
   expect 'a restart' 'watchface -> dev.apksim.watchface/.PlainFace not loaded' restart 'wait 1000' watchface
   expect 'home again' '-> ok' home

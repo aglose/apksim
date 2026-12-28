@@ -92,7 +92,10 @@ final class WearWatchFaces {
     }
 
     static Face of(Bundle b) {
-      return new Face(b.getParcelable(FACE, ComponentName.class), b.getString(FORMAT), b.getString(NAME));
+      ComponentName service = b.getParcelable(FACE, ComponentName.class);
+      String apk = b.getString(FORMAT);
+      // A recording made before the name was kept has none.
+      return new Face(service, apk, b.getString(NAME, apk != null ? apk : service.flattenToShortString()));
     }
 
     static Face of(ComponentName service) {
@@ -172,8 +175,10 @@ final class WearWatchFaces {
           case "set" -> a.length < 3 || a.length > 5 ? usage() : current.choose(a[2], a.length > 3 ? a[3] : null, a.length > 4 ? a[4] : null);
           case "style" -> a.length > 3 ? usage() : current.style(a.length > 2 ? a[2] : null);
           default -> {
-            CHOSEN.remove(current.name);
             Shown gone = current;
+            // One in an activity, over the lock screen, may be of the watch's own face, which stays with what was chosen for it.
+            Face own = gone == WearHome.live() ? null : WearHome.picked();
+            if (own == null || !own.name().equals(gone.name)) CHOSEN.remove(gone.name);
             current = null;  // now, not as it is destroyed: a command until then has no choices to change
             gone.taken.run();
             yield "ok";
@@ -672,7 +677,7 @@ final class WearWatchFaces {
      * have a source: one that is switched off is deactivated and asked for nothing, and is activated when the slot is on again.
      */
     private void slotsChanged() {
-      Chosen chosen = CHOSEN.computeIfAbsent(name, f -> new Chosen(new LinkedHashMap<>(), new HashMap<>()));
+      Chosen chosen = chosen();
       if (styling == -1) {
         styling = 0;
         for (Map.Entry<String, String> s : chosen.style().entrySet()) if (client("choose", s.getKey(), s.getValue()) == null) styling++;
@@ -692,6 +697,11 @@ final class WearWatchFaces {
           fill(id, chosen);
         }
       }
+    }
+
+    /** What the user chose for this face: nothing yet if `remove` took another one of it away. */
+    private Chosen chosen() {
+      return CHOSEN.computeIfAbsent(name, f -> new Chosen(new LinkedHashMap<>(), new HashMap<>()));
     }
 
     /** Whether the style has switched the slot off. */
@@ -725,7 +735,7 @@ final class WearWatchFaces {
     /** What the user has `watchface set` do. */
     String choose(String slot, String source, String type) {
       String answer = set(slot, source, type);
-      if (answer.equals("ok")) CHOSEN.get(name).slots().put(slot, source == null ? null : new Source(source, type));
+      if (answer.equals("ok")) chosen().slots().put(slot, source == null ? null : new Source(source, type));
       return answer;
     }
 
@@ -784,7 +794,7 @@ final class WearWatchFaces {
       if (equals < 1) return usage();
       String setting = choice.substring(0, equals), option = choice.substring(equals + 1);
       Object wrong = client("choose", setting, option);
-      if (wrong == null) CHOSEN.get(name).style().put(setting, option);
+      if (wrong == null) chosen().style().put(setting, option);
       return wrong == null ? "ok" : Answers.failed("error: " + wrong);
     }
 
