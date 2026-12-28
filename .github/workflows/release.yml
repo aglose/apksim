@@ -34,10 +34,13 @@
 #   promoting them in a registry of the job's own. `release-checks`
 #   passes when every job that ran passed, so it can be a required check; a path filter on pull requests would leave it
 #   pending for ever on the ones it skips.
-# - A manual run builds and checks everything as a tag would, without releasing; with `promote`, it promotes main's
+# - A manual run on a branch release/X.Y.Z builds a candidate as a push to main does, which merges into main cannot cancel:
+#   the tag vX.Y.Z, on that branch, promotes it. Its `package` and `apks` go to the machines that PACKAGE_RUNNER and
+#   LINUX_RUNNER name; started again, to GitHub's (docs/internals/releases-and-linux.md "Release branches").
+# - Any other manual run builds and checks everything as a tag would, without releasing; with `promote`, it promotes main's
 #   candidate for its commit as 0.0.0-dryrun.SHA7 by digest only (no tag, no release) and runs the legs on that.
-# - A new push to a pull request or to main cancels its older run (only main's newest candidate is released); tag and
-#   release runs always finish.
+# - A new push to a pull request or to main cancels its older run (only main's newest candidate is released), and a new
+#   candidate of a release branch its older one; tag and release runs always finish.
 name: release
 on:
   push:
@@ -61,7 +64,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/') }}
 
 jobs:
   # Wait for the candidate (up to 40 min). Only candidate promotion failures trigger
@@ -69,7 +72,7 @@ jobs:
   # A tag that has a release already, draft or published, fails here and builds nothing: a re-run must not move a
   # made release's image tags. Delete the release (and push the tag again) to make it again.
   promote:
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.promote)
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.promote && !startsWith(github.ref, 'refs/heads/release/'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -292,15 +295,17 @@ jobs:
     needs: [apks, route-package]
     if: ${{ !cancelled() && needs.apks.result == 'success' && needs.apks.outputs.package != 'false' }}
     # Apple Silicon. The repository variable PACKAGE_RUNNER (as STARTUP_GATE_RUNNER in startup-gate.yml) sends it to a
-    # self-hosted Mac, for pull requests from this repository's own branches only: what main and a tag package is what
-    # people download, so that is always made on GitHub's machine, where no other job ran before. Routing again: the
-    # Mac's own job-started hook is what refuses the rest (docs/startup-gate.md, "A self-hosted Mac").
+    # self-hosted Mac, for pull requests from this repository's own branches and for a release branch's candidate, which
+    # is what people download: the owner chose that over waiting hours for GitHub's Macs, and the Mac gives each job a
+    # new virtual machine. Started again, a candidate uses GitHub's. What main and a tag package is made there too. Routing again:
+    # the Mac's own job-started hook is what refuses the rest (docs/startup-gate.md, "A self-hosted Mac").
     # A separate, disposable runner can take one reserved job of a reviewed fork PR.
     runs-on: >-
       ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork &&
           needs.route-package.outputs.attempt == github.run_attempt && needs.route-package.outputs.runner ||
-          fromJSON((vars.PACKAGE_RUNNER && github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository) && vars.PACKAGE_RUNNER || '"macos-15"') }}
+          fromJSON((vars.PACKAGE_RUNNER && (github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository || github.run_attempt == '1' &&
+          github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/'))) && vars.PACKAGE_RUNNER || '"macos-15"') }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -450,7 +455,7 @@ jobs:
             dist/apksim-testapp-${{ env.VERSION }}.apk
             dist/SHA256SUMS
           compression-level: 0
-          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 2 }}
+          retention-days: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/')) && 7 || 2 }}
 
   # What a pull request changed (main, tags and manual runs run everything), and for that the test app's APKs, once, for
   # the Mac package, both images (each trains its startup cache on the app) and the checks (after a promotion, from the
@@ -460,11 +465,12 @@ jobs:
   apks:
     needs: promote
     if: ${{ !cancelled() && github.event_name != 'release' && needs.promote.result != 'failure' && needs.promote.outputs.promoted != 'true' }}
-    # LINUX_RUNNER sends it to a self-hosted Linux machine, for this repository's own branches
+    # LINUX_RUNNER sends it to a self-hosted Linux machine, for this repository's own branches and a release branch's candidate
     # (docs/internals/scripts-docs-ci.md "A self-hosted Linux runner"). A run started again uses GitHub's.
     runs-on: >-
-      ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
+      ${{ fromJSON(vars.LINUX_RUNNER && github.run_attempt == '1' && (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository ||
+      github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/')) && vars.LINUX_RUNNER || '"ubuntu-latest"') }}
     permissions:
       contents: read
     timeout-minutes: 30
@@ -503,7 +509,7 @@ jobs:
             testapks/composeapp/peer/build/outputs/apk
             testapks/composeapp/probe/build/outputs/apk
             testapks/composeapp/webrtc/build/outputs/apk
-          retention-days: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 7 || 2 }}
+          retention-days: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/')) && 7 || 2 }}
 
   # Each image, built on its own architecture. On main it is pushed as the candidate (ghcr.io/aglose/apksim-candidate:ARCH,
   # a tag each push moves, in a package of its own so that the released image's has releases only) and its digest goes
@@ -523,7 +529,9 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository }}
       ARCH: ${{ matrix.arch }}
       CACHE_REF: ghcr.io/${{ github.repository }}-candidate:buildcache-${{ matrix.arch }}
-      CANDIDATE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      CANDIDATE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/') }}
+      # A tag of its own for a release branch's, so that a push from main cannot move it before its digest is read.
+      CANDIDATE_TAG: ${{ matrix.arch }}${{ github.event_name == 'workflow_dispatch' && '-release' || '' }}
       GH_TOKEN: ${{ github.token }}  # scripts/ci-builder.sh
     steps:
       - uses: actions/checkout@v4
@@ -567,16 +575,16 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
           echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$REGISTRY_USER" --password-stdin
-          docker tag "$IMAGE:$VERSION-$ARCH" "$IMAGE-candidate:$ARCH"
+          docker tag "$IMAGE:$VERSION-$ARCH" "$IMAGE-candidate:$CANDIDATE_TAG"
           for i in 1 2 3; do
-            docker push "$IMAGE-candidate:$ARCH" && break
+            docker push "$IMAGE-candidate:$CANDIDATE_TAG" && break
             [ "$i" -lt 3 ] || exit 1
             echo "docker push failed (attempt $i); retrying in $((i * 10))s..." >&2
             sleep $((i * 10))
           done
           # What the tag moved to, checked to be this run's (the label says its version), by digest.
           mkdir -p candidate
-          python3 scripts/promote-release.py check-image "$IMAGE-candidate:$ARCH" "$VERSION" --platform "linux/$ARCH" \
+          python3 scripts/promote-release.py check-image "$IMAGE-candidate:$CANDIDATE_TAG" "$VERSION" --platform "linux/$ARCH" \
             --digest-file candidate/digest
       - uses: actions/upload-artifact@v4
         if: env.CANDIDATE == 'true'
@@ -596,7 +604,7 @@ jobs:
   # -j 2, run as another repository's CI would run it: one container, the image's own instrument.py). After a promotion
   # they check the released images themselves, pulled by digest, with the candidate's test app; not on main (candidates).
   check:
-    if: ${{ !cancelled() && github.event_name != 'release' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') && (needs.image.result == 'success' || needs.promote.outputs.promoted == 'true') }}
+    if: ${{ !cancelled() && github.event_name != 'release' && !(github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/')) && (needs.image.result == 'success' || needs.promote.outputs.promoted == 'true') }}
     needs: [promote, apks, image]  # (after a promotion there is no `apks`, and its output is empty: every leg)
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 30

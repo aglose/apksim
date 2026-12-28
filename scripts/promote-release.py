@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes a release out of a release candidate, without rebuilding it (release.yml's `promote` job).
 
-A candidate is what release.yml built and checked for a commit on main, with the version 0.0.0-ci.SHA7: the Mac
+A candidate is what release.yml built and checked for a commit on main or on a release branch, with the version 0.0.0-ci.SHA7: the Mac
 package (scripts/package-release.sh, checked as an installed copy) and an image per architecture (docker/Dockerfile,
 pushed as ghcr.io/aglose/apksim-candidate:ARCH, a package of their own: the newest push is what the released image's
 page on GitHub offers to pull). A release gives them its version, and nothing else changes:
@@ -12,9 +12,9 @@ page on GitHub offers to pull). A release gives them its version, and nothing el
       on the index. Writes candidate-run, digest-amd64, digest-arm64 and index to $GITHUB_OUTPUT: release.yml tags
       them (`tag`) once the draft release exists. Promoting the same candidate as the same version again pushes the
       same digests.
-  promote-release.py candidate [--commit SHA]
-      Which run on main has the candidate for SHA (default $GITHUB_SHA): the newest one for SHA or a commit before it,
-      if the commits between change only paths no release is built from (INERT below; README.md is swapped in).
+  promote-release.py candidate [--commit SHA] [--version VERSION]
+      Which run has the candidate for SHA (default $GITHUB_SHA), on VERSION's branch release/VERSION (a manual run) or
+      else on main: the newest one for SHA or a commit before it, if the commits between change only paths no release is built from (INERT below; README.md is swapped in).
   promote-release.py mac FROM_DIR VERSION OUT_DIR [--readme FILE]
       FROM_DIR holds the candidate's apksim-OLD-macos-arm64.tar.gz, apksim-testapp-OLD.apk and SHA256SUMS. OUT_DIR gets
       them for VERSION: the tarball's top folder renamed and work/release (what `apksim --version` prints, and what
@@ -604,24 +604,29 @@ def gh_api(path):
     return json.loads(gh("api", path))
 
 
-def find_candidate(repo, workflow, commit):
-    """(run, changed paths): main's newest run of workflow for commit, or for a commit before it that differs from it
-    only in INERT paths. Fails when there is none: the release is then built from the tag."""
-    runs = gh_api(f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&event=push&per_page=30")["workflow_runs"]
+def find_candidate(repo, workflow, commit, version=None):
+    """(run, changed paths): the newest run of workflow for commit, or for a commit before it that differs from it
+    only in INERT paths: a manual one on version's release branch (release/VERSION), else main's. Fails when there is
+    none: the release is then built from the tag."""
+    path = f"repos/{repo}/actions/workflows/{workflow}/runs"
+    runs = []
+    if version:
+        runs = gh_api(f"{path}?branch=release/{version}&event=workflow_dispatch&per_page=30")["workflow_runs"]
+    runs = runs + gh_api(f"{path}?branch=main&event=push&per_page=30")["workflow_runs"]
     for run in runs:
         c = gh_api(f"repos/{repo}/compare/{run['head_sha']}...{commit}")
         if c["status"] not in ("identical", "ahead"):
             continue  # a later commit, or one off the tag's history
         files = c.get("files") or []
         if len(files) >= CANDIDATE_FILES:
-            fail(f"{commit[:7]} changes {len(files)}+ files since {run['head_sha'][:7]}, main's newest candidate before it")
+            fail(f"{commit[:7]} changes {len(files)}+ files since {run['head_sha'][:7]}, the newest candidate before it")
         changed = sorted({n for f in files for n in (f["filename"], f.get("previous_filename")) if n})
         other = [n for n in changed if not INERT.match(n)]
         if other:
-            fail(f"main's newest candidate before {commit[:7]} is {run['head_sha'][:7]} (run {run['id']}), and "
+            fail(f"the newest candidate before {commit[:7]} is {run['head_sha'][:7]} (run {run['id']}), and "
                  f"{commit[:7]} also changes {', '.join(other[:3])}{' ...' if len(other) > 3 else ''}")
         return run, changed
-    fail(f"no {workflow} run on main for {commit[:7]} or a commit before it, among the newest {len(runs)}")
+    fail(f"no {workflow} run on main or a release branch for {commit[:7]} or a commit before it, among the newest {len(runs)}")
 
 
 def wait_artifact(repo, run, name, deadline):
@@ -674,7 +679,7 @@ def resolve_commit(repo, commit):
 
 def cmd_candidate(a):
     commit = resolve_commit(a.repo, a.commit or os.environ.get("GITHUB_SHA") or fail("--commit: which commit"))
-    run, changed = find_candidate(a.repo, a.workflow, commit)
+    run, changed = find_candidate(a.repo, a.workflow, commit, a.version)
     have = {x["name"] for x in gh_api(f"repos/{a.repo}/actions/runs/{run['id']}/artifacts?per_page=100")["artifacts"]
             if not x["expired"]}
     missing = [n for n in CANDIDATE_ARTIFACTS if n not in have]
@@ -690,7 +695,7 @@ def cmd_promote(a):
     if not RELEASE_VERSION.match(a.version):
         fail(f"{a.version!r} is not a version (X.Y.Z)")
     commit = resolve_commit(a.repo, a.commit or os.environ.get("GITHUB_SHA") or fail("--commit: which commit"))
-    run, changed = find_candidate(a.repo, a.workflow, commit)
+    run, changed = find_candidate(a.repo, a.workflow, commit, a.version)
     old = f"0.0.0-ci.{run['head_sha'][:7]}"
     print(f"candidate {old} from run {run['id']} ({run['html_url']})"
           + (f"; since then: {', '.join(changed)}" if changed else ""), flush=True)
@@ -742,6 +747,8 @@ def main():
             p.add_argument("--out", required=True, help="where the Mac files and SHA256SUMS go")
             p.add_argument("--readme", help="the README.md to ship in place of the candidate's")
             p.add_argument("--timeout", type=int, default=2400, help="seconds to wait for the candidate (2400)")
+        else:
+            p.add_argument("--version", help="look on this version's release branch (release/VERSION) first")
         p.add_argument("--commit", help="the commit to release (default $GITHUB_SHA)")
         p.add_argument("--repo", default=repo, help=f"OWNER/NAME on GitHub ({repo})")
         p.add_argument("--workflow", default="release.yml", help="the workflow that builds candidates")

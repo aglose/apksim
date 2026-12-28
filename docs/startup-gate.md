@@ -261,8 +261,8 @@ GitHub has no fallback: with the variable set and the Mac asleep, off or its run
 cancel the waiting run too (`gh run cancel RUN`): the runs of later pushes wait for it to end, a new push does not cancel it.
 
 `PACKAGE_RUNNER` (the same kind of value) does so for `release.yml`'s `package`, the other Mac job a pull request must
-pass, on pull requests from this repository's own branches only. What `main` and a tag package is what people download, so
-that is always built on GitHub's machine.
+pass, on pull requests from this repository's own branches, and for the first attempt of a release branch's candidate
+(internals/releases-and-linux.md "Release branches"). What `main` and a tag package is still built on GitHub's machine.
 
 ```bash
 gh variable set PACKAGE_RUNNER --body '["self-hosted","macOS","ARM64"]'   # after the Mac has the current hook (below)
@@ -286,7 +286,8 @@ anything a pull request can change: `scripts/runner-job-started.sh`, installed a
 every job before its first step unless it is this repository's `startup-gate` (`startup-gate.yml`'s, or `ci.yml`'s, where
 the job was before) for a push, a manual run, or
 a pull request whose head branch is in this repository (read from GitHub's event payload, which a fork cannot change), or
-`release.yml`'s `package` for such a pull request. `scripts/runner-hook-check.py`, a quick check of CI's, holds that list.
+`release.yml`'s `package` for such a pull request or a manual run on a branch `release/X.Y.Z`. The last makes what people
+download, so a Mac that takes it must give each job a new virtual machine. `scripts/runner-hook-check.py`, a quick check of CI's, holds that list.
 The runner runs the hook as a step of the job, and a failed step only fails the job: a later step with `if: always()`
 or `failure()` would still run. So the hook does not just exit non-zero: it kills the job's `Runner.Worker`, and the
 runner reports the job failed before any of its steps have run. Keep "Require approval for all external

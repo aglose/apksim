@@ -128,6 +128,23 @@ check(run["head_sha"] == "c2" and names == ["README.md", "docs/a.md"],
 run, names = candidate_with(runs, {"c3": {"status": "diverged"}, "c2": {"status": "behind"},
                                    "c1": {"status": "identical", "files": []}})
 check(run["head_sha"] == "c1" and names == [], "find_candidate: past later and diverged commits, the tag's own commit")
+asked = []
+def by_branch(path):
+    if "/actions/workflows/" in path:
+        asked.append(path)
+        return {"workflow_runs": [{"id": 9, "head_sha": "c9"}] if "branch=release/1.2.3&event=workflow_dispatch" in path else runs}
+    return {"status": "ahead" if "/c9..." in path else "identical", "files": [changed("docs/a.md")]}
+pr.gh_api = by_branch
+try:
+    run, names = pr.find_candidate("o/r", "release.yml", "tag" + "0" * 37, "1.2.3")
+    check(run["head_sha"] == "c9" and names == ["docs/a.md"], "find_candidate: the version's release branch before main")
+    run, _ = pr.find_candidate("o/r", "release.yml", "tag" + "0" * 37, "1.2.4")
+    check(run["head_sha"] == "c3", "find_candidate: main's for a version without a branch, never another version's")
+    asked.clear()
+    pr.find_candidate("o/r", "release.yml", "tag" + "0" * 37)
+    check(len(asked) == 1 and "branch=main&event=push" in asked[0], "find_candidate: only main without a version")
+finally:
+    pr.gh_api = real_gh_api
 refuses("a code change since the candidate", lambda: candidate_with(
     runs, {"c3": {"status": "ahead", "files": [changed("docs/a.md"), changed("scripts/x.py")]}}), "scripts/x.py")
 refuses("a file renamed into docs/", lambda: candidate_with(
@@ -601,7 +618,7 @@ with tempfile.TemporaryDirectory() as tmp:
             f.write(ref + "\n")
     saved = pr.find_candidate, pr.wait_artifact, pr.download, pr.parse_ref
     waited = []
-    pr.find_candidate = lambda repo, wf, commit: ({"id": 42, "head_sha": "abc1234" + "0" * 33, "html_url": "run"},
+    pr.find_candidate = lambda repo, wf, commit, version=None: ({"id": 42, "head_sha": "abc1234" + "0" * 33, "html_url": "run"},
                                                   ["README.md"])
     pr.wait_artifact = lambda repo, run, name, deadline: (waited.append(name), 0.0)[1]
     pr.download = lambda repo, run, name, dest: shutil.copytree(

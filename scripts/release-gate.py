@@ -61,8 +61,12 @@ def verify(api, tag, sha, current=None, release=None, retry_grace=False):
         return False
     if not current and not passed("release", IMAGE_LEGS | {"verified-release", "release-checks"}, release):
         return False
-    if api(f"commits/refs/tags/{tag}")["sha"] != sha or api(f"compare/{sha}...main?per_page=1")["status"] not in ("ahead", "identical"):
-        sys.exit(f"{tag} must still point to {sha} on main")
+    def holds(branch):
+        return api(f"compare/{sha}...{branch}?per_page=1")["status"] in ("ahead", "identical")
+
+    # On main, or on the version's own release branch (keep it: publishing and the tap ask again).
+    if api(f"commits/refs/tags/{tag}")["sha"] != sha or not (holds("main") or holds(f"release/{tag[1:]}")):
+        sys.exit(f"{tag} must still point to {sha} on main or release/{tag[1:]}")
     return True
 
 

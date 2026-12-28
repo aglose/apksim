@@ -100,6 +100,8 @@ owner asks.
 - Keep branches current by rebasing on `origin/main` and `git push --force-with-lease` on your own branch, not by merging
   `main` in. A branch cut from another PR's branch is rebased once that PR lands: `git rebase --onto origin/main
   OLD_PARENT_TIP` (the parent's squash is a new commit, so a plain rebase would replay the parent's commits).
+- Releases are made from a branch `release/X.Y.Z` (the `release` skill), so `main` takes merges meanwhile. Do not delete one
+  before its release is published and in the tap.
 - CI does not cover the Mac-only parts (window, Metal, VideoToolbox, AOT timings): say in the PR what was checked locally.
 - **Several sessions share this folder.** Commit only your own files, and do not switch branches, reset, stash, rebase
   or rewrite history here while another session may have uncommitted edits: a `git filter-repo` run here once threw

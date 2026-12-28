@@ -15,6 +15,7 @@ class Proof(unittest.TestCase):
         self.states = {}
         self.commit = SHA
         self.relation = "ahead"
+        self.branch = "diverged"
 
     def api(self, path):
         if path.startswith("actions/workflows/"):
@@ -29,6 +30,8 @@ class Proof(unittest.TestCase):
             return {"jobs": jobs, "total_count": len(jobs)}
         if path == "commits/refs/tags/" + TAG:
             return {"sha": self.commit}
+        if path == f"compare/{SHA}...release/1.2.3?per_page=1":
+            return {"status": self.branch}
         self.assertEqual(path, f"compare/{SHA}...main?per_page=1")
         return {"status": self.relation}
 
@@ -80,7 +83,9 @@ class Proof(unittest.TestCase):
         self.commit = "b"*40
         with self.assertRaises(SystemExit):
             self.proof()
-        self.commit, self.relation = SHA, "diverged"
+        self.commit, self.relation, self.branch = SHA, "diverged", "identical"
+        self.assertTrue(self.proof())  # a tag on its release branch
+        self.branch = "behind"
         with self.assertRaises(SystemExit):
             self.proof()
 

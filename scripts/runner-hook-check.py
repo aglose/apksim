@@ -38,6 +38,10 @@ def ref(name, repo=REPO):
     return f"{repo}/.github/workflows/{name}@refs/pull/1/merge"
 
 
+def by_hand(branch):
+    return {"repository": {"full_name": REPO}, "ref": f"refs/heads/{branch}"}
+
+
 def event(head=REPO, repo=REPO):
     return {"repository": {"full_name": repo}, "pull_request": {"head": {"repo": head and {"full_name": head}}}}
 
@@ -56,7 +60,11 @@ MAC = [  # allowed, what, job, workflow, event name, payload
     (False, "package of a fork", "package", RELEASE, "pull_request", event(FORK)),
     (False, "package of a deleted fork", "package", RELEASE, "pull_request", event(None)),
     (False, "package of a push (main, a tag)", "package", RELEASE, "push", event()),
-    (False, "package by hand", "package", RELEASE, "workflow_dispatch", event()),
+    (True, "package of a release branch by hand", "package", RELEASE, "workflow_dispatch", by_hand("release/1.2.3")),
+    (False, "package of main by hand", "package", RELEASE, "workflow_dispatch", by_hand("main")),
+    (False, "package of a branch named like a release's", "package", RELEASE, "workflow_dispatch", by_hand("release/1.2.3-x")),
+    (False, "package by hand with no ref", "package", RELEASE, "workflow_dispatch", event()),
+    (False, "package of a push to a release branch", "package", RELEASE, "push", by_hand("release/1.2.3")),
     (False, "package of pull_request_target", "package", RELEASE, "pull_request_target", event()),
     (False, "package of no event", "package", RELEASE, "", event()),
     (False, "package in ci.yml", "package", CI, "pull_request", event()),
@@ -80,6 +88,9 @@ LINUX = [
     (False, "minified of a fork", "minified", CI, "pull_request", event(FORK)),
     (False, "apks of a deleted fork", "apks", RELEASE, "pull_request", event(None)),
     (False, "minified of a push", "minified", CI, "push", event()),
+    (True, "apks of a release branch by hand", "apks", RELEASE, "workflow_dispatch", by_hand("release/1.2.3")),
+    (False, "apks of main by hand", "apks", RELEASE, "workflow_dispatch", by_hand("main")),
+    (False, "minified of a release branch by hand", "minified", CI, "workflow_dispatch", by_hand("release/1.2.3")),
     (False, "apks of a push (main, a tag)", "apks", RELEASE, "push", event()),
     (False, "minified of pull_request_target", "minified", CI, "pull_request_target", event()),
     (False, "minified in a workflow of its own", "minified", ref("other.yml"), "pull_request", event()),

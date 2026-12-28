@@ -415,7 +415,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `gles.sh` (`apksim gles`: ANGLE from Google, native.md "Native EGL"), `gles-pin.py URL` (by hand: the lines it pins an emulator package with), `gles-check.py` (quick checks: the installer against a server of its own, the licence question in a terminal, damaged and refused
   downloads, the search compared with `Gl.libraryDir`; `--launch FLUTTER.apk DIR` by hand on a Mac: what a Flutter app and a native crash (`gaps-fixture`) say without a library, and that Flutter draws with an installed one cold, warm and beamed. The warm case needs normal memory pressure, as standbys quit above it: before it looked for the launcher's `cold launch:` line, it passed without one),
   `check-launch-config.sh` (the launcher's saved-options loader and `launch-config.sh`; `finder.sh` is Mac-only),
-  `runner-hook-check.py` (CI quick check: the self-hosted runners' job-started hook, `runner-job-started.sh`, on 41 made-up events, forks, `main` and
+  `runner-hook-check.py` (CI quick check: the self-hosted runners' job-started hook, `runner-job-started.sh`, on 48 made-up events, forks, `main` and
   other jobs among them; a refusal must kill the process that stands for the runner's worker; about 5 s),
   `check-gnu-tools.sh` (CI quick check, issue 1113: GNU's tools ahead of macOS's in PATH, as with Homebrew coreutils'
   `gnubin`. Fails on a BSD-only call through PATH in any script, workflow or runtime class (`stat -f`, `cp -c`, `date -r`,
@@ -1333,7 +1333,7 @@ with no limit it would be under 7, which is `changes`, `build` and one leg.
 
 The repository variable `LINUX_RUNNER` (JSON, as `STARTUP_GATE_RUNNER`: docs/startup-gate.md "A self-hosted Mac") sends
 `ci.yml`'s `minified`, `instrument-checks` and `quick-checks` and `release.yml`'s `apks` to a self-hosted x86_64 Linux
-machine, for the first attempt of pull requests from this repository's own branches:
+machine, for the first attempt of pull requests from this repository's own branches (`apks` of a release branch's candidate too):
 
 ```bash
 gh variable set LINUX_RUNNER --body '["self-hosted","Linux","X64"]'   # use the machine
