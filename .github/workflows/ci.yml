@@ -290,7 +290,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false  # every leg's failures from one run
-      max-parallel: ${{ github.event_name == 'push' && 3 || 20 }}  # nobody waits for main's: runners for those who do
+      max-parallel: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 3 || 20 }}  # nobody waits for main's: runners for those who do (a release waits for its tag's)
       matrix:
         leg: ${{ fromJSON(needs.build.outputs.legs) }}
     steps:

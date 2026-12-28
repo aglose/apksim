@@ -1297,7 +1297,7 @@ What was changed, and what keeps it short:
 - **`main`'s run is finished, with three legs at a time.** Each push to `main` cancelled the run before: 105 of the 137 runs
   of 20 to 22 December did not finish and 26 passed, so the runners they took checked nothing. Now the newest push waits
   for the run that is going, and `ci-changes.sh` compares it with the last commit whose run of that workflow passed, not
-  with the push before, so what was left out or failed is checked then. Nobody waits for `main`'s legs: `max-parallel` 3.
+  with the push before, so what was left out or failed is checked then. Nobody waits for `main`'s legs: `max-parallel` 3 (a release's tag runs them all at once).
   What must be read for each push, the commits' messages and addresses, is `main-commits.yml`, which has no queue. The test
   app's cache, which pull requests read, is filled by `release.yml`'s `apks` too, with the same key, as that starts at once.
 - **`startup-gate` is a workflow of its own.** GitHub re-runs a failed job only when its whole run has ended. A Mac that
