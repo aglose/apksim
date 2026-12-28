@@ -59,7 +59,6 @@ obj.location.gps.hasNetworkRequirement	all	true	(b) the provider's properties ar
 obj.location.network.hasBearingSupport	all	true	(b) the provider's properties are apksim's own, not this emulator's
 obj.location.network.hasNetworkRequirement	all	false	(b) the provider's properties are apksim's own, not this emulator's
 obj.location.network.hasSpeedSupport	all	true	(b) the provider's properties are apksim's own, not this emulator's
-obj.packageInfo.gids	all	non-empty	(b) PackageInfo parsed from the APK keeps or leaves out a field a device fills the other way
 obj.packageInfo.reqFeatures	app,activity	non-empty	(b) PackageInfo parsed from the APK keeps or leaves out a field a device fills the other way
 obj.packageInfo.splitNames	all	null	(b) PackageInfo parsed from the APK keeps or leaves out a field a device fills the other way
 obj.packageInfo.splitRevisionCodes	all	null	(b) PackageInfo parsed from the APK keeps or leaves out a field a device fills the other way

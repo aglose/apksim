@@ -51,6 +51,11 @@ public final class ClassHash {
 
   private ClassHash() {}
 
+  /** The length of an instruction in 16-bit units, 0 for one this walk does not know. */
+  static int units(int opcode) {
+    return LEN[opcode];
+  }
+
   /** Thrown inside the walk for anything it cannot read; {@link #of} turns it into null. */
   private static final class Unknown extends RuntimeException {
     Unknown(String why) {

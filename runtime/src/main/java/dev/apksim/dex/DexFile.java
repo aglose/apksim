@@ -31,6 +31,7 @@ public final class DexFile {
   private final Shared shared;
 
   private static final class Shared {
+    volatile Boolean namesArtMembers;
     volatile String[] strings;
     volatile MethodRef[] methods;
     volatile FieldRef[] fields;
@@ -339,6 +340,13 @@ public final class DexFile {
       if (c < 0) lo = mid + 1; else if (c > 0) hi = mid - 1; else return true;
     }
     return false;
+  }
+
+  /** Whether the file may hold the library {@link HiddenApis} answers for: asked once for all views of the file. */
+  boolean namesArtMembers() {
+    Boolean b = shared.namesArtMembers;
+    if (b == null) shared.namesArtMembers = b = hasStringStarting(HiddenApis.MARK);
+    return b;
   }
 
   /** Compares the start of string {@code idx} with {@code prefix} by UTF-16 values: 0 if the string starts with it. */

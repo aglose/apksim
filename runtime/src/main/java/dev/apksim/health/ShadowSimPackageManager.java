@@ -59,6 +59,35 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     syncPackageInfo(packageName);
     PackageInfo pi = super.getPackageInfo(packageName, flags);
     applySignatures(packageName, Integer.toUnsignedLong(flags), pi);
+    return withoutGids(pi, flags);
+  }
+
+  @Implementation
+  @Override
+  public java.util.List<PackageInfo> getInstalledPackages(int flags) {
+    java.util.List<PackageInfo> all = super.getInstalledPackages(flags);
+    for (PackageInfo pi : all) withoutGids(pi, flags);
+    return all;
+  }
+
+  @Implementation(minSdk = 33)
+  @Override
+  protected java.util.List<PackageInfo> getInstalledPackages(
+      @org.robolectric.annotation.ClassName("android.content.pm.PackageManager$PackageInfoFlags") Object flags) {
+    java.util.List<PackageInfo> all = super.getInstalledPackages(flags);
+    for (PackageInfo pi : all) withoutGids(pi, ((PackageManager.PackageInfoFlags) flags).getValue());
+    return all;
+  }
+
+  private static final int MATCH_FACTORY_ONLY = 0x200000; // hidden in PackageManager
+
+  /**
+   * PackageInfo.gids is null unless GET_GIDS asks for it; Robolectric parses packages with every flag and answers with
+   * them always. Obtainium's list of apps fails on one that is not null. Each answer is a copy, but for MATCH_FACTORY_ONLY,
+   * which has the stored object: left as it is.
+   */
+  private static PackageInfo withoutGids(PackageInfo pi, long flags) {
+    if (pi != null && (flags & (PackageManager.GET_GIDS | MATCH_FACTORY_ONLY)) == 0) pi.gids = null;
     return pi;
   }
 
@@ -88,7 +117,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     PackageInfo pi = super.getPackageInfo(packageName, flags);
     long flagBits = flags instanceof PackageManager.PackageInfoFlags pif ? pif.getValue() : 0L;
     applySignatures(packageName, flagBits, pi);
-    return pi;
+    return withoutGids(pi, flagBits);
   }
 
   /**
@@ -258,6 +287,18 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
       System.err.println("[apksim] APK signing certificates: " + e);
       return null;
     }
+  }
+
+  /**
+   * Every package that is installed, those apksim makes itself too, is on the internal volume: ApplicationInfo.storageUuid
+   * is never null on a device, and Obtainium reads it of each one in the list.
+   */
+  @Override
+  public void addPackage(PackageInfo info, android.content.pm.PackageStats stats) {
+    if (info != null && info.applicationInfo != null && info.applicationInfo.storageUuid == null) {
+      info.applicationInfo.storageUuid = android.os.storage.StorageManager.UUID_DEFAULT;
+    }
+    super.addPackage(info, stats);
   }
 
   /**

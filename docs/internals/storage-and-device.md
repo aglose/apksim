@@ -319,6 +319,11 @@ Values every device has and Robolectric leaves at zero, null or an exception, fo
 Each is a lazy shadow (`SimRunner.BASE_SHADOWS`) that works the answer out in the call, so a launch pays nothing for one nobody asks; what a test sets
 through Robolectric's shadow, or the app through the framework, wins. In test runs and running instances alike. `DeviceStateTest` and `AppTaskTest` state
 it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped there).
+- `ShadowSimPackageManager`, for a list of the installed apps (not a lazy shadow: each package as it is added, each answer as it is given):
+  every `ApplicationInfo.storageUuid` is the internal volume's, where Robolectric left null for the packages it did not parse from an APK, and
+  `PackageInfo.gids` is null unless `GET_GIDS` asks for it. Obtainium's list failed on both. `InstalledPackagesTest`. Not done: the other fields that
+  Robolectric fills in without their flag (`requestedPermissions`, `permissions`, `reqFeatures`), and `gids` from `getPackagesHoldingPermissions`,
+  from the hidden `getPackageInfoAsUser` with `PackageInfoFlags` and with the hidden `MATCH_FACTORY_ONLY`.
 - `ShadowSimStatFs`: the host's disk, with the JDK's own calls, so a full Mac is a full device. A path of a device that the host lacks (`/data`,
   `/system`...) has the figures of the app's data folder; another that does not exist throws IllegalArgumentException, as `statvfs` failing does on a
   device (Robolectric: zeros). `getBlockCount()` and the other int getters stop at `Integer.MAX_VALUE` (8 TB). A beamed app sees a 128 GB device, half of
