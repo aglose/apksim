@@ -722,17 +722,18 @@ final class SimWindow {
     if (!headless) nativeDismissPick();
   }
 
-  /** The Mac's share menu, with text and/or a file. */
+  /** The Mac's share menu, with text and/or a file. Not for a beamed instance (BeamSandbox). */
   static void share(String text, String path) {
-    if (!headless) nativeShare(text, path);
+    if (!headless && !BeamSandbox.ON) nativeShare(text, path);
   }
 
   /**
    * Opens a sign-in page in the system browser's authentication session, which ends at a redirect to `scheme://...`
    * (host null) or to https://host/path. An https redirect is never used (it needs an Associated Domains entitlement for its host: issue 436); DeviceControls does not ask.
+   * Never for a beamed instance (BeamSandbox): its tab shows the link.
    */
   static boolean webAuth(String url, String scheme, String host, String path) {
-    return !headless && nativeWebAuth(url, scheme, host, path);
+    return !headless && !BeamSandbox.ON && nativeWebAuth(url, scheme, host, path);
   }
 
   /** The URL a finished sign-in session was redirected to, "" if it was cancelled or failed, null while none is done. */

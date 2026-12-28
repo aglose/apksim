@@ -214,7 +214,12 @@ def sandbox_checks(apksim, apk):
     for f in made:
         os.makedirs(os.path.dirname(f), exist_ok=True)
         open(f, "w").write("secret\n")
+    # The tools the probes below are made of, which the profile lets run for this check alone (an app starts none of them:
+    # program_checks): 126 is a tool that could not be started, whose "denied" would say nothing.
+    tools = "bash cat ls mkdir mv rmdir ln sleep touch head nc nslookup pbpaste dscacheutil grep"
     probes = [
+        ("allowed", f"(this check) start the tools of its probes ({tools})",
+         f"for t in {tools}; do $t --no-such-option </dev/null; [ $? != 126 ] || exit 1; done"),
         ("allowed", "write its own scratch", "touch $S/tmp/$$/probe"),
         ("denied", "read sign-ins saved in the apksim folder's work/ (the state folder elsewhere)", "cat $R/work/autofill/beam-check-probe.properties"),
         ("denied", "read app data in the apksim folder's work/", "cat $R/work/cache/data/dev.example.beamcheck/default/x"),
@@ -298,6 +303,106 @@ def sandbox_checks(apksim, apk):
     agent_like.close()
     os.unlink(other_sock)
     victim.kill()
+
+
+def program_checks(apksim, apk):
+    """Issue 1640: what a beamed app can start on the Mac, tried by scripts/beam-exec-probe.java from a JVM in exactly the
+    profile an app gets (the shell probes above need a few more programs). True when it can start or ask for nothing
+    that opens a browser: link_checks, whose app opens web links, runs only then."""
+    env = dict(ENV, APKSIM_BEAM_SANDBOX="1", APKSIM_SANDBOX_TEST=os.path.join(os.path.realpath(HERE), "beam-exec-probe.java"))
+    r = subprocess.run([apksim, apk], capture_output=True, text=True, timeout=120, env=env)
+    got = {}
+    for line in r.stdout.split("\n"):
+        name, _, rest = line.partition(" ")
+        if rest.split(" ")[0] in ("allowed", "denied"):
+            got[name] = rest
+    # cp clones its APK cache entry; java and env start its JVM, also for a restart in place; launchservicesd keeps the
+    # list of running apps (it starts none), which a detached session's window needs to be in front and in the Dock.
+    may = ("cp", "java", "java-through-env", "service:com.apple.coreservices.launchservicesd")
+    may_not = ("open", "open-through-env", "open-through-a-link", "copy-of-open", "copy-made-by-cp", "own-script",
+               "open-by-posix_spawn", "copy-by-posix_spawn", "sh", "bash", "zsh", "osascript", "perl", "launchctl", "true",
+               "service:com.apple.lsd.open", "service:com.apple.lsd.openurl", "service:com.apple.lsd.mapdb",
+               "service:com.apple.lsd.modifydb", "service:com.apple.coreservices.quarantine-resolver",
+               "service:com.apple.SafariLaunchAgent", "service:com.apple.AuthenticationServicesCore.AuthenticationServicesAgent",
+               "operation:lsopen", "operation:appleevent-send", "operation:job-creation")
+    for want, names in (("allowed", may), ("denied", may_not)):
+        for name in names:
+            check(got.get(name, "").startswith(want + " "),
+                  f"programs: a beamed app may{'' if want == 'allowed' else ' not'} use {name} ({got.get(name, r.stderr[-200:])[:120]})")
+    return all(got.get(name, "").startswith("denied ") for name in may_not)
+
+
+def link_checks(apksim, apk):
+    """Issue 1640: a link a beamed app opens outside itself goes to its tab, a sign-in with its way back, and nothing is
+    opened on the Mac: its window is hidden, not absent, so it once took the ordinary instance's way (/usr/bin/open, or
+    the system's sign-in session). A mail link, and the Finder (`reveal`), are nothing here. A state folder and agent of
+    its own. Not to be run unless program_checks passed: a runtime that opened links would do it for real."""
+    state = tempfile.mkdtemp(prefix="beam-check-links-")
+    env = dict(os.environ, APKSIM_HOME=state, APKSIM_BEAM_CONSENT="allow", APKSIM_BEAM_WINDOW="background")
+    gp, origin = free_port(), "http://links.beam-check.test"
+    with open(apk, "rb") as f:
+        body = f.read()
+    start = {"sha256": hashlib.sha256(body).hexdigest(), "name": "beam-check.apk", "size": len(body), "options": []}
+    subprocess.run([apksim, "beam", "trust", "allow", origin], capture_output=True, text=True, env=env, timeout=60)
+    log = open(os.path.join(state, "agent.log"), "w")
+    g = subprocess.Popen([apksim, "beam", "--port", str(gp)], stdout=subprocess.DEVNULL, stderr=log, env=env)
+
+    def tell(pid, line):
+        port = int(open(os.path.join(state, "tmp", str(pid), "control.port")).read().strip())
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as c:
+            c.sendall((line + "\n").encode())
+            return c.makefile("r", encoding="utf-8").readline().strip()
+
+    def links(s):
+        return [json.loads(t[2:]) for t in s.texts if t.startswith('d {"link"')]
+
+    def sign_in(s, pid, query, seconds, wait=True):
+        """The test app's sign-in screen, afresh, opens its page (?authorize=URL): the links the tab was told of."""
+        s.texts.clear()
+        tell(pid, "restart apksim://signin" + query)
+        tell(pid, "wait until textContains=signin: not started present 15000")
+        tapped = tell(pid, "tap-text Sign in")
+        s.pump(seconds, until=lambda: wait and links(s))
+        return links(s), tapped
+
+    try:
+        check(wait_up(gp, "/beam/hello"), "links: an agent")
+        grant, _ = begin(gp, origin, start, body)
+        s = open_session(gp, grant, origin)
+        pid, sid = s.stats.get("pid", 0), session_info(s).get("id", "")
+        check(len(s.frames) > 0 and pid > 0, f"links: a session streams (pid {pid})")
+        # No redirect_uri of the app's own comes first: a plain link.
+        page = "?authorize=" + urllib.parse.quote("https://plain.example.invalid/page?redirect_uri=http%3A%2F%2Fnot.the.app", safe="")
+        got, tapped = sign_in(s, pid, page, 10)
+        check(len(got) == 1 and got[0]["link"].startswith("https://plain.example.invalid/page?") and got[0]["redirect"] is None,
+              f"links: a web link goes to the tab ({got}, {tapped})")
+        page = "?authorize=" + urllib.parse.quote("https://signin.example.invalid/authorize", safe="")
+        got, tapped = sign_in(s, pid, page, 10)
+        check(len(got) == 1 and got[0]["link"].startswith("https://signin.example.invalid/authorize?")
+              and got[0]["redirect"] == "apksim://signin-callback", f"links: a sign-in goes to the tab, with its way back ({got}, {tapped})")
+        s.ws.send("open apksim://signin-callback?code=beam42")  # as the page sends the address its user pasted
+        back = tell(pid, "wait until textContains=beam42 present 10000")
+        check(back.startswith("ok"), f"links: the address the tab sends back finishes the sign-in ({back[:120]})")
+        got, tapped = sign_in(s, pid, "?authorize=mailto:nobody@example.invalid", 2, wait=False)
+        waiting = tell(pid, "wait until textContains=signin: waiting present 5000")
+        check(got == [] and waiting.startswith("ok"), f"links: a mail link goes nowhere, and the app goes on ({got}, {waiting[:80]})")
+        r = tell(pid, "reveal")
+        check(r.startswith("error: reveal"), f"links: a beamed instance does not open the Finder ({r[:100]})")
+        text = open(os.path.join(state, "beam", "logs", sid + ".log")).read()
+        check(text.count("[apksim] link handed to the watching tab: ") == 2 and "opened on the Mac" not in text
+              and "sign-in in the Mac's browser" not in text, "links: the session's log says so, and of nothing opened on the Mac")
+        check(close_session(s), "links: the session ends with its tab")
+    finally:
+        stop(g)
+        subprocess.run([apksim, "--stop-standbys"], env=env, capture_output=True)
+        shutil.rmtree(state, ignore_errors=True)
+
+
+def program_and_link_checks(apksim, apk):
+    if program_checks(apksim, apk):
+        link_checks(apksim, apk)
+    else:
+        check(False, "links: not tried, as the sandbox lets an app open a browser")
 
 
 def sh_quote(s):
@@ -1952,7 +2057,7 @@ def main():
     ap.add_argument("--apksim", default=os.path.join(os.path.dirname(HERE), "apksim"))
     ap.add_argument("--server-port", type=int, default=47480)
     ap.add_argument("--agent-port", type=int, default=47481)
-    ap.add_argument("--only", choices=["adb", "forward", "loopback", "allow", "crash", "rejoin", "attach", "env"], help="run only this part")
+    ap.add_argument("--only", choices=["sandbox", "adb", "forward", "loopback", "allow", "crash", "rejoin", "attach", "env"], help="run only this part")
     a = ap.parse_args()
     sp, gp, apksim = a.server_port, a.agent_port, a.apksim
     if a.only == "allow":
@@ -1961,6 +2066,15 @@ def main():
             print(f"{len(sc.FAILED)} check(s) failed")
             sys.exit(1)
         print("beam check passed (allow)")
+        return
+    if a.only == "sandbox":
+        sandbox_checks(apksim, a.apk)
+        program_and_link_checks(apksim, a.apk)
+        shutil.rmtree(STATE, ignore_errors=True)
+        if sc.FAILED:
+            print(f"{len(sc.FAILED)} check(s) failed")
+            sys.exit(1)
+        print("beam check passed (sandbox)")
         return
     if a.only == "loopback":
         loopback_checks(apksim, a.apk)
@@ -2023,6 +2137,7 @@ def main():
     check(r.returncode == 2, "apksim beam refuses --bind (loopback only)")
 
     sandbox_checks(apksim, a.apk)
+    program_and_link_checks(apksim, a.apk)
     download_checks(apksim, a.apk, sha, size)
     source_checks(apksim, a.apk, sha, size)
     warm_checks(apksim, a.apk, sha, size)

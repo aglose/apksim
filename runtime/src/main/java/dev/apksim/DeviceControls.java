@@ -439,10 +439,11 @@ final class DeviceControls {
     String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
     boolean web = scheme.equals("http") || scheme.equals("https");
     if (!web && !scheme.equals("mailto")) return false;
-    boolean window = HostOs.MAC && !SimWindow.isHeadless();
+    boolean window = HostOs.MAC && !SimWindow.isHeadless() && !BeamSandbox.ON;
     Uri redirect = web ? signInRedirect(uri) : null;
     if (redirect != null && window && signIn(uri, redirect)) return true;
-    // No window to open a browser from (apksim serve), or a sign-in this Mac cannot wait for: the tab watching this
+    // No window to open a browser from (apksim serve), a web site's app, which opens nothing on the Mac by itself
+    // (BeamSandbox; its window is hidden, not absent), or a sign-in this Mac cannot wait for: the tab watching this
     // instance shows the link, and its user pastes the final address back as `open URL` (HostLinks).
     if (web && (!window || redirect != null) && HostLinks.offer(uri.toString(), redirect == null ? null : redirect.toString())) {
       System.err.println("[apksim] link handed to the watching tab: " + uri.getScheme() + "://" + uri.getAuthority()
@@ -1038,6 +1039,7 @@ final class DeviceControls {
       }
       case "reveal" -> {
         // reveal: shows the screenshots and recordings folder in the Finder.
+        if (BeamSandbox.ON) return Answers.failed("error: reveal opens the Finder, which a beamed app may not");
         try {
           new ProcessBuilder("/usr/bin/open", mediaDir().toString()).start();
           return "ok";

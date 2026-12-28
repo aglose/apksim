@@ -451,7 +451,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `beam-forget-check.py` (CI quick check, synthetic saves and builds in a temporary home, no agent or app:
   filtered `forget --all --builds`, open saves, the agent lock and `beam sweep`),
   `beam-check.py` (`apksim beam` and
-  `serve --allow-beam` started and driven as a page would, docs/beam.md), `beam-parity.py` (the app in its window
+  `serve --allow-beam` started and driven as a page would, docs/beam.md; `beam-exec-probe.java` is its probe of what a
+  beamed app can start on the Mac, run by the launcher in the app's own sandbox profile), `beam-parity.py` (the app in its window
   against the same app beamed into Chrome, same input: new frames per display refresh, fps, CPU, latency),
   `beam-retention-check.py` (CI quick check, synthetic saves, builds and caches in a temporary home, no agent or
   app. Checks incomplete scans, expiry and cleanup after repair),

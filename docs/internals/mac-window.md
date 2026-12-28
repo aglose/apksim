@@ -177,8 +177,9 @@ app opens outside itself go to the Mac's browser/mail app. The app's PackageMana
 it see one, as on a device; starting the page needs no `<queries>`. A browser sign-in comes back (issue 336,
 `DeviceControls.openOnHost`): a web link with a `redirect_uri`/`redirect_url` that one of the app's own VIEW/BROWSABLE
 filters takes (a custom scheme; an https App Link never: `ASWebAuthenticationSession` needs an Associated Domains entitlement for its host, so it goes the way below, issue 436) runs in `ASWebAuthenticationSession`
-(`SimWindow.webAuth`), in the Mac window and in a beamed instance (its window is hidden, not absent), and the callback
-URL is delivered as `open URL` does; cancelled delivers nothing. Without a window (`apksim serve`), or when this Mac
+(`SimWindow.webAuth`), in the Mac window, and the callback
+URL is delivered as `open URL` does; cancelled delivers nothing. Without a window (`apksim serve`), in a beamed instance (its window is
+hidden, not absent, but it opens nothing on the Mac: `BeamSandbox.ON`, issue 1640), or when this Mac
 cannot wait for the redirect, the link goes to the session's tab: the instance's `hostwatch` control connection
 (`HostLinks`: `o URL [REDIRECT]`), `Session.watchLinks`, `d {"link","redirect"}`, and the page's card with the link and,
 for a sign-in, a box whose address is sent back as `open URL` (`scripts/serve-link-check.py`, CI). With neither, the link
@@ -187,8 +188,7 @@ activity because Host honours launch modes for a running activity (`Host.deliver
 singleTop on top, CLEAR_TOP with SINGLE_TOP: those above finish and it gets onNewIntent; before, every start stacked a
 copy, which test runs alone did not). The test app's `apksim://signin` (`SignInActivity`, singleTask, and
 `SignInRedirectActivity`) does it as Auth0 and AppAuth do: "signin: code=abc (instances 1, new intents 1)". Not checked:
-a session finished by hand against a real provider (it starts; the consent dialog needs a person), and the session
-inside the beam sandbox. The keyboard sends Control shortcuts, Shift selection,
+a session finished by hand against a real provider (it starts; the consent dialog needs a person). The keyboard sends Control shortcuts, Shift selection,
 Option+arrow (as Ctrl+arrow: by word), Home/End/Page/Forward Delete as Android key events.
 The drawn keyboard spans the display. Its keys stop above the navigation bar, with a dark background under it
 (`buildKeyboard`, `keyboardHit`, issue 1269). A change of the bar's height lays out the keys again. The gesture

@@ -1791,8 +1791,24 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     # Signals only to itself: not even its own sandbox, which every warm beamed instance shares (each spawns the next
     # standby inside its own), so one site's app could otherwise end another's session. No pasteboard (the Mac's clipboard, even through
     # native code or reflection past SimWindow's own check).
+    # Programs (issue 1640): only what an instance runs, by real path: /usr/bin/env, which starts the JVM below; java, also
+    # for its restart in place (Standby.nativeExec); jspawnhelper, which the JDK starts every child through; and cp, which
+    # clones its APK cache entry (BeamSandbox.seedApkCache). So no /usr/bin/open, shell or interpreter, under any name:
+    # a link is resolved first, and a copy lies where nothing may be run from.
+    # Nor may another process start one for it. LaunchServices has two ways in, com.apple.lsd.* and CoreServicesUIAgent's
+    # quarantine-resolver, and uses the other when one is closed. lsopen is checked in the calling process on the first,
+    # which native code can go around, so both lookups are denied as well. launchservicesd stays: it only keeps the list of
+    # running apps, and a detached session's window needs it for its Dock icon and to come to the front. Also closed: Apple
+    # events (another app asked to open something) and the agents behind a sign-in session, which open a browser.
     RS="$(cd "$STATE" && pwd -P)"; RR="$(cd "$ROOT" && pwd -P)"; RL="$(cd "$LIBDIR" && pwd -P)"
-    RJ="$(cd "$(dirname "$JAVA")/.." && pwd -P)"; RH="$(cd "$HOME" && pwd -P)"
+    # java's own path, of a link to it (JAVA may be a name on the PATH: APKSIM_JAVA).
+    RJAVA="$(command -v "$JAVA" || printf '%s' "$JAVA")"
+    while [[ -L "$RJAVA" ]]; do
+      P="$(readlink "$RJAVA")"
+      if [[ "$P" == /* ]]; then RJAVA="$P"; else RJAVA="$(dirname "$RJAVA")/$P"; fi
+    done
+    RJ="$(cd "$(dirname "$RJAVA")" && pwd -P)"; RJAVA="$RJ/${RJAVA##*/}"; RJ="${RJ%/*}"
+    RH="$(cd "$HOME" && pwd -P)"
     # The checkout's own work/ too, which is the state folder unless APKSIM_HOME moves it (beam-check.py does): its
     # sign-ins, app data, scratch and serve's and the agent's files were readable through the apksim folder's rule.
     RW="$RR/work"; [[ -d "$ROOT/work" ]] && RW="$(cd "$ROOT/work" && pwd -P)"
@@ -1835,7 +1851,23 @@ ${BEAM_LB_RULES}(deny network-outbound (remote unix-socket))
 (allow signal (target self))
 (deny file-read* (regex #\"/dev[.]apksim[.]canvas[.]2$\"))
 (deny mach-lookup (global-name-regex #\"^dev[.]apksim[.]canvas[.]\"))
-(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"
+(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))
+(deny process-exec*)
+(allow process-exec* (literal \"/usr/bin/env\") (literal \"/bin/cp\") (literal \"$RJAVA\") (literal \"$RJ/lib/jspawnhelper\"))
+(deny lsopen)
+(deny appleevent-send)
+(deny mach-lookup (global-name-prefix \"com.apple.lsd.\") (global-name \"com.apple.coreservices.quarantine-resolver\")
+  (global-name-prefix \"com.apple.SafariLaunchAgent\") (global-name-prefix \"com.apple.AuthenticationServices\"))"
+    # The profile's own check (beam-check.py) runs a shell script in it, in place of an app, whose tools may run. A .java
+    # file it names runs in the JVM instead, in exactly the profile an app gets.
+    if [[ -n "${APKSIM_SANDBOX_TEST:-}" && "$APKSIM_SANDBOX_TEST" != *.java ]]; then
+      PROFILE="$PROFILE
+(allow process-exec*"
+      for P in /bin/{sh,bash,dash,zsh,cat,ln,ls,mkdir,mv,rmdir,sleep} /usr/bin/{dscacheutil,grep,head,nc,nslookup,pbpaste,touch}; do
+        PROFILE="$PROFILE (literal \"$P\")"
+      done
+      PROFILE="$PROFILE)"
+    fi
     EXTRA+=("-Djava.net.preferIPv4Stack=true")
     # Its crash report where it may write (its scratch), for the agent to summarise (Session.beamHsErr).
     EXTRA+=("-XX:ErrorFile=$RS/tmp/$$/hs_err_pid%p.log")
@@ -1894,6 +1926,9 @@ if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && -n "${APKSIM_BEAM_ENV:-}" ]]; then
 fi
 if [[ "$OS" != Darwin && -n "${NO_NET:-}" ]]; then
   echo "[apksim] --no-network is macOS-only; in a container use docker run --network none" >&2
+fi
+if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && "${APKSIM_SANDBOX_TEST:-}" == *.java ]]; then
+  exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" --enable-native-access=ALL-UNNAMED "$APKSIM_SANDBOX_TEST"
 fi
 if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
 # Cold launches, standbys and test runs stop at C1: after B2 framework flattening, C1 keeps the same 120 fps on flings

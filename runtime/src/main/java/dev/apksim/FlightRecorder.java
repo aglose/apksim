@@ -1257,7 +1257,8 @@ final class FlightRecorder {
     }
     try {
       Files.createDirectories(to.getParent());
-      Process p = new ProcessBuilder("cp", "-pR", from.toString(), to.toString()).redirectErrorStream(true)
+      // macOS's by its path: the beam sandbox runs that one only, not a GNU one first in PATH.
+      Process p = new ProcessBuilder(HostOs.MAC ? "/bin/cp" : "cp", "-pR", from.toString(), to.toString()).redirectErrorStream(true)
           .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
       if (p.waitFor() == 0) return;
     } catch (IOException e) {
