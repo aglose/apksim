@@ -68,7 +68,9 @@ public final class ClippedBoundsCheck {
       failed += expect("isBoundsOnScreen(outside " + fmt(c) + ")", Nodes.isBoundsOnScreen(r, 822, 1782, null), false);
     }
 
-    // Virtual nodes against their clipped host view: rejected when host is clipped empty/inverted or disjoint.
+    // Virtual nodes against their clipping-ancestor host rect: null hostClip (e.g. clipChildren=false wrapper) stays on screen.
+    failed += expect("virtual with no clipping ancestor (null hostClip)",
+        Nodes.isBoundsOnScreen(new Rect(35, 200, 787, 260), 822, 1782, null), true);
     failed += expect("virtual inside visible host",
         Nodes.isBoundsOnScreen(new Rect(35, 200, 787, 260), 822, 1782, new Rect(0, 176, 822, 1782)), true);
     failed += expect("virtual straddling partially clipped host",

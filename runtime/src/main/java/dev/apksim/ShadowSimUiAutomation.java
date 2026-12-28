@@ -1107,23 +1107,66 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
       }
       AccessibilityNodeInfo info = org.robolectric.util.reflector.Reflector.reflector(ClientReflector.class, real)
           .findAccessibilityNodeInfoByAccessibilityId(connectionId, windowId, nodeId, bypassCache, prefetchFlags, arguments);
-      // DirectAccessibilityConnection passes a null interactiveRegion, so AccessibilityInteractionController never
-      // rejects nodes clipped past an ancestor's edge (whose boundsInScreen has left > right or top > bottom) and
-      // views inside a clipChildren=false ancestor stay isVisibleToUser() == true. Collapse inverted bounds to empty
-      // and mark them invisible, matching a device's interactive-region rejection.
-      if (info != null) {
-        android.graphics.Rect r = new android.graphics.Rect();
-        info.getBoundsInScreen(r);
-        if (r.left > r.right || r.top > r.bottom) {
-          boolean sealed = info.isSealed();
-          if (sealed) info.setSealed(false);
-          r.setEmpty();
-          info.setBoundsInScreen(r);
-          info.setVisibleToUser(false);
-          if (sealed) info.setSealed(true);
-        }
+      return normalize(info);
+    }
+
+    @Implementation(minSdk = 33)
+    protected List<AccessibilityNodeInfo> findAccessibilityNodeInfosByText(int connectionId, int windowId,
+        long nodeId, String text) {
+      return normalizeAll(org.robolectric.util.reflector.Reflector.reflector(ClientReflector.class, real)
+          .findAccessibilityNodeInfosByText(connectionId, windowId, nodeId, text));
+    }
+
+    @Implementation(minSdk = 33)
+    protected List<AccessibilityNodeInfo> findAccessibilityNodeInfosByViewId(int connectionId, int windowId,
+        long nodeId, String viewId) {
+      return normalizeAll(org.robolectric.util.reflector.Reflector.reflector(ClientReflector.class, real)
+          .findAccessibilityNodeInfosByViewId(connectionId, windowId, nodeId, viewId));
+    }
+
+    @Implementation(minSdk = 33)
+    protected AccessibilityNodeInfo findFocus(int connectionId, int windowId, long nodeId, int focusType) {
+      return normalize(org.robolectric.util.reflector.Reflector.reflector(ClientReflector.class, real)
+          .findFocus(connectionId, windowId, nodeId, focusType));
+    }
+
+    @Implementation(minSdk = 33)
+    protected AccessibilityNodeInfo focusSearch(int connectionId, int windowId, long nodeId, int direction) {
+      return normalize(org.robolectric.util.reflector.Reflector.reflector(ClientReflector.class, real)
+          .focusSearch(connectionId, windowId, nodeId, direction));
+    }
+
+    /**
+     * DirectAccessibilityConnection passes a null interactiveRegion, so AccessibilityInteractionController never
+     * rejects nodes clipped to empty/inverted bounds or placed wholly outside the display (and views inside a
+     * clipChildren=false ancestor stay isVisibleToUser() == true). Collapse inverted bounds to [0,0,0,0] and mark
+     * empty or off-display nodes invisible to match a device's interactive-region rejection, except for WebView
+     * nodes carrying the AccessibilityNodeInfo.offscreen extra (kept visible so UiAutomation can scroll them in).
+     */
+    private static AccessibilityNodeInfo normalize(AccessibilityNodeInfo info) {
+      if (info == null) return null;
+      android.graphics.Rect r = new android.graphics.Rect();
+      info.getBoundsInScreen(r);
+      boolean inverted = r.left > r.right || r.top > r.bottom;
+      if (inverted) r.setEmpty();
+      android.graphics.Point display = AccessibleWindows.displaySize();
+      boolean keepOffscreen = info.getExtras().getBoolean("AccessibilityNodeInfo.offscreen");
+      boolean hide = !keepOffscreen && !Nodes.isBoundsOnScreen(r, display.x, display.y, null);
+      if (inverted || (hide && info.isVisibleToUser())) {
+        boolean sealed = info.isSealed();
+        if (sealed) info.setSealed(false);
+        if (inverted) info.setBoundsInScreen(r);
+        if (hide) info.setVisibleToUser(false);
+        if (sealed) info.setSealed(true);
       }
       return info;
+    }
+
+    private static List<AccessibilityNodeInfo> normalizeAll(List<AccessibilityNodeInfo> infos) {
+      if (infos != null) {
+        for (AccessibilityNodeInfo info : infos) normalize(info);
+      }
+      return infos;
     }
 
     @Implementation(minSdk = 33)
@@ -1139,6 +1182,20 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     @org.robolectric.util.reflector.Direct
     AccessibilityNodeInfo findAccessibilityNodeInfoByAccessibilityId(int connectionId, int windowId, long nodeId,
         boolean bypassCache, int prefetchFlags, android.os.Bundle arguments);
+
+    @org.robolectric.util.reflector.Direct
+    List<AccessibilityNodeInfo> findAccessibilityNodeInfosByText(int connectionId, int windowId, long nodeId,
+        String text);
+
+    @org.robolectric.util.reflector.Direct
+    List<AccessibilityNodeInfo> findAccessibilityNodeInfosByViewId(int connectionId, int windowId, long nodeId,
+        String viewId);
+
+    @org.robolectric.util.reflector.Direct
+    AccessibilityNodeInfo findFocus(int connectionId, int windowId, long nodeId, int focusType);
+
+    @org.robolectric.util.reflector.Direct
+    AccessibilityNodeInfo focusSearch(int connectionId, int windowId, long nodeId, int direction);
 
     @org.robolectric.util.reflector.Direct
     AccessibilityWindowInfo getWindow(int connectionId, int windowId, boolean bypassCache);

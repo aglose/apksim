@@ -46,7 +46,7 @@ last call, then what reached the screen per display vsync, GPU fallbacks by reas
 `audio [on|mute]` (sound or silence now, open AudioTracks included; off is launch only) and `video [on|blank]` (next codec),
 `maxfps [N]` (frame rate cap, 1-120; see media.md "Per-instance costs"), `animscale N` (animation speed, any time),
 `vsync [PERIOD_US SHIFT_US|off]` (pace to a viewer's display: see `Host`).
-`tap-text TEXT` (a tap at the centre of the first element showing or described by TEXT, whatever the letters' case: `tapped X,Y` or `not found: TEXT`; the whole text or
+`tap-text TEXT` (a tap at the centre of the first on-screen element showing or described by TEXT, skipping offscreen/clipped-out nodes, whatever the letters' case: `tapped X,Y` or `not found: TEXT`; the whole text or
 description first, wherever it is on the screen, then a whole line of one (a Flutter bottom tab is "Send", line break, "Tab 2 of 3"), then a field's hint, which
 is all an empty Flutter field has; never a part of a line: `Nodes.centreOf`, `ui-inspect-check.py` on `apksim://labels`) and
 `autofill [on|off|fill FIELDS]` (`Autofill`: the saved sign-in's state, or a sign-in handed over as URL-encoded
@@ -593,12 +593,18 @@ small negative ints) do not reach `CppAssetManager2.FindEntry` and spam stderr w
 Accessibility screen bounds (`Nodes`, `Selector`, `UiDump`, `A11yAudit`, `Journey`, `ScreenReader`, `ScreenReaderTree`,
 `Autofill`, `InspectCompose`) read through `Nodes.boundsInScreen` (`Nodes.normalizeBounds`), which collapses inverted
 rectangles (`left > right` or `top > bottom`, produced when `View.mapRectFromViewToWindowCoords` clamps a view scrolled
-completely past an ancestor's edge) to `[0,0,0,0]`. `Nodes.Node.onScreen` (`Nodes.isBoundsOnScreen`) also treats empty
-bounds, bounds wholly outside the display, and virtual nodes outside their clipped host view as offscreen (`offscreen`
-in `nodes` and `ui find`, omitted from `visible=true`, `nodes tree`'s `v` flag, `a11y`, `ScreenReader`, `Journey`, and
-`tap-text`), and `UiDump` / `ShadowSimUiAutomation.ShadowSimInteractionClient` collapse inverted clips and mark them
-invisible to match a device's `AccessibilityInteractionController` interactive-region rejection
-(`scripts/check-clipped-bounds.sh`, `apksim://inspect?scrollClip=1` in `ui-inspect-check.py` and `UiAutomatorTest`).
+completely past an ancestor's edge) to `[0,0,0,0]`. `Nodes.Node.onScreen` (`Nodes.isBoundsOnScreen`, `Nodes.hostClip`)
+treats empty bounds, bounds wholly outside the display, and virtual nodes outside their clipping ancestors (respecting
+`clipChildren=false` wrappers and explicit `clipBounds`) as offscreen (`offscreen` in `nodes` and `ui find`, omitted
+from `visible=true`, `nodes tree`'s `v` flag, `a11y`, `ScreenReader`, `Journey`, and `tap-text`). `UiDump` and
+`ShadowSimUiAutomation.ShadowSimInteractionClient` (across `findAccessibilityNodeInfoByAccessibilityId`,
+`findAccessibilityNodeInfosByText`, `findAccessibilityNodeInfosByViewId`, `findFocus`, and `focusSearch`) apply the
+inverted-bound collapse and empty/off-display visibility check without `Nodes`'s virtual-host ancestor clip: `UiDump`
+omits invisible, WebView `AccessibilityNodeInfo.offscreen`, empty, and off-display children, while
+`ShadowSimInteractionClient` marks empty or off-display nodes invisible except for WebView nodes carrying
+`AccessibilityNodeInfo.offscreen` (kept visible so UiAutomation can scroll them into view, webview.md)
+(`scripts/check-clipped-bounds.sh`, `apksim://inspect?scrollClip=1` in `ui-inspect-check.py`, `adb-check.py`, and
+`UiAutomatorTest`).
 `ui find SELECTOR [limit=N]` (`Selector`, issue 836): the accessibility nodes of the windows `nodes` reads that meet every
 `KEY=VALUE` word, as `{"count":N,"nodes":[...]}`, the first N (20) in `nodes` order, each with its `ui tree` id (as
 `nodes tree ids`), `bounds`, `text`/`desc`/`hint`/`resId`/`testTag` when set, `role`, `actions`, `clickable`, `enabled`,

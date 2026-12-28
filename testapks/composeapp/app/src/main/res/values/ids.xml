@@ -7,4 +7,7 @@
     <!-- ContainersActivity's views. -->
     <item name="containers_layout" type="id" />
     <item name="containers_label" type="id" />
+    <!-- InspectActivity scrollClip=1 views. -->
+    <item name="scroll_clip_top" type="id" />
+    <item name="scroll_clip_exact_edge" type="id" />
 </resources>

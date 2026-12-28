@@ -384,10 +384,28 @@ def clipped_scroll():
               and vis["count"] == 0 and len(row) == 1 and "v" not in row[0][3] and row[0][4] == "0,0,0,0",
               f"clipped view {label!r} collapses to [0,0,0,0] offscreen (found={found}, vis={vis}, row={row})")
 
+    exact_edge = ask("ui find text=Exact edge clipped row")
+    exact_edge_vis = ask("ui find text=Exact edge clipped row visible=true")
+    edge_b = exact_edge["nodes"][0]["bounds"] if exact_edge["nodes"] else [0, 0, 0, 1]
+    check(exact_edge["count"] == 1 and edge_b[0] <= edge_b[2] and edge_b[1] == edge_b[3]
+          and exact_edge["nodes"][0].get("offscreen") is True and exact_edge_vis["count"] == 0,
+          f"exact-edge clipped view keeps non-inverted empty bounds and is offscreen ({exact_edge}, {exact_edge_vis})")
+
+    off_display = ask("ui find text=Off display node")
+    off_display_vis = ask("ui find text=Off display node visible=true")
+    check(off_display["count"] == 1 and off_display["nodes"][0].get("offscreen") is True and off_display_vis["count"] == 0,
+          f"virtual node wholly outside the display is offscreen ({off_display}, {off_display_vis})")
+
     compose_off = ask("ui find text=Offscreen compose row")
     compose_vis = ask("ui find text=Offscreen compose row visible=true")
     check(compose_off["count"] == 1 and compose_off["nodes"][0].get("offscreen") is True and compose_vis["count"] == 0,
           f"virtual Compose node inside clipped-out host is offscreen ({compose_off}, {compose_vis})")
+
+    overflow_vis = ask("ui find text=Overflowing compose row visible=true")
+    overflow_b = overflow_vis["nodes"][0]["bounds"] if overflow_vis["nodes"] else [0, 0, 0, 0]
+    check(overflow_vis["count"] == 1 and overflow_b[0] < overflow_b[2] and overflow_b[1] < overflow_b[3]
+          and not overflow_vis["nodes"][0].get("offscreen"),
+          f"Compose content drawn outside a clipChildren=false zero-height wrapper stays on screen ({overflow_vis})")
 
     for label in ("Visible row", "Visible col"):
         vis = ask(f"ui find text={label} visible=true")
@@ -396,11 +414,15 @@ def clipped_scroll():
               f"visible item {label!r} stays on screen with positive bounds ({vis})")
 
     audit = say("a11y")
-    check("Top clipped row" not in audit and "Bottom clipped row" not in audit
-          and "Left clipped col" not in audit and "Right clipped col" not in audit
+    check("Top clipped row" not in audit and "Exact edge clipped row" not in audit
+          and "Bottom clipped row" not in audit and "Left clipped col" not in audit
+          and "Right clipped col" not in audit and "Off display node" not in audit
           and "x-" not in audit, f"`a11y` skips clipped-out views and reports no negative touch target ({audit})")
     check(say("tap-text Top clipped row").startswith("not found:"), "`tap-text` does not tap a clipped-out offscreen view")
+    check(say("tap-text Exact edge clipped row").startswith("not found:"), "`tap-text` does not tap an exact-edge empty view")
     check(say("tap-text Offscreen compose row").startswith("not found:"), "`tap-text` does not tap an offscreen Compose node")
+    check(say("tap-text Off display node").startswith("not found:"), "`tap-text` does not tap a node outside the display")
+    check(say("tap-text Overflowing compose row").startswith("tapped "), "`tap-text` taps Compose content overflowing a clipChildren=false zero-height wrapper")
 
 
 def main():

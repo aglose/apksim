@@ -61,6 +61,48 @@ public final class Nodes {
     return true;
   }
 
+  /**
+   * Screen-space clip rectangle imposed on a virtual node's {@code host} view by clipping ancestors (any ancestor
+   * {@link android.view.ViewGroup} with {@link android.view.ViewGroup#getClipChildren()} true, or any view in the
+   * chain with explicit {@link View#getClipBounds()}). Returns {@code null} when nothing in the chain clips, so
+   * virtual content (such as Compose) drawn outside a {@code clipChildren=false} zero-height wrapper stays on screen.
+   */
+  static Rect hostClip(View host) {
+    Rect clip = clipBoundsOnScreen(host);
+    android.view.ViewParent parent = host.getParent();
+    while (parent instanceof View v) {
+      boolean clips = !(v instanceof android.view.ViewGroup g) || g.getClipChildren();
+      Rect r = null;
+      if (clips) {
+        r = new Rect();
+        v.getBoundsOnScreen(r, false);
+      }
+      Rect cb = clipBoundsOnScreen(v);
+      if (cb != null) {
+        if (r == null) r = cb;
+        else if (!r.intersect(cb)) r.setEmpty();
+      }
+      if (r != null) {
+        if (clip == null) clip = r;
+        else if (!clip.intersect(r)) {
+          clip.setEmpty();
+          return clip;
+        }
+        if (clip.isEmpty()) return clip;
+      }
+      parent = v.getParent();
+    }
+    return clip;
+  }
+
+  private static Rect clipBoundsOnScreen(View v) {
+    Rect cb = v.getClipBounds();
+    if (cb == null) return null;
+    int[] at = new int[2];
+    v.getLocationOnScreen(at);
+    return new Rect(at[0] + cb.left, at[1] + cb.top, at[0] + cb.right, at[1] + cb.bottom);
+  }
+
   private static final String TEST_TAG = "androidx.compose.ui.semantics.testTag";
 
   /** One node and how to act on it. */
@@ -80,8 +122,8 @@ public final class Nodes {
      * and marks them offscreen separately; a View inside a {@code clipChildren=false} parent can stay
      * {@code isVisibleToUser} even after {@code mapRectFromViewToWindowCoords} clips its bounds empty/inverted, and a
      * virtual node (such as Compose inside a scrolled Android ScrollView) can report unclipped bounds wholly outside
-     * the display or its clipped host. On a device AccessibilityInteractionController rejects such nodes against the
-     * interactive region.
+     * the display or its clipping ancestors. On a device AccessibilityInteractionController rejects empty/off-display
+     * nodes against the interactive region.
      */
     boolean onScreen() {
       return onScreen(boundsInScreen(info, new Rect()));
@@ -91,12 +133,9 @@ public final class Nodes {
     boolean onScreen(Rect r) {
       if (!info.isVisibleToUser() || info.getExtras().getBoolean("AccessibilityNodeInfo.offscreen")) return false;
       android.graphics.Point display = AccessibleWindows.displaySize(host);
-      Rect hostClip = null;
-      if (virtualId != AccessibilityNodeProvider.HOST_VIEW_ID && host.isAttachedToWindow()) {
-        hostClip = new Rect();
-        host.getBoundsOnScreen(hostClip, true);
-      }
-      return isBoundsOnScreen(r, display.x, display.y, hostClip);
+      Rect clip = virtualId != AccessibilityNodeProvider.HOST_VIEW_ID && host.isAttachedToWindow()
+          ? hostClip(host) : null;
+      return isBoundsOnScreen(r, display.x, display.y, clip);
     }
 
     String text() {

@@ -1,9 +1,13 @@
 package dev.apksim.composeapp
 
+import android.graphics.Rect
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -76,9 +80,10 @@ class InspectActivity : ComponentActivity() {
   }
 
   /**
-   * A clipChildren=false container holding vertical and horizontal ScrollViews scrolled past their leading items,
-   * with trailing items and a ComposeView past the far edge while still inside the display: exercises inverted
-   * mapRectFromViewToWindowCoords bounds (top > bottom, left > right) where View.isVisibleToUser() stays true.
+   * A clipChildren=false container holding vertical and horizontal ScrollViews scrolled past their leading items
+   * (including one item stopping at the exact clip edge where top == bottom), trailing items and a ComposeView past
+   * the far edge, a zero-height clipChildren=false wrapper with overflowing Compose content, and a visible host with
+   * a virtual node wholly outside the display.
    */
   private fun scrollClipLayout(): View {
     val root = LinearLayout(this).apply {
@@ -88,7 +93,8 @@ class InspectActivity : ComponentActivity() {
     }
     root.addView(TextView(this).apply { text = "Clip header" }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 200))
 
-    fun row(label: String, w: Int, h: Int) = TextView(this).apply {
+    fun row(label: String, w: Int, h: Int, viewId: Int = View.NO_ID) = TextView(this).apply {
+      if (viewId != View.NO_ID) id = viewId
       text = label
       isClickable = true
       setOnClickListener {}
@@ -98,8 +104,10 @@ class InspectActivity : ComponentActivity() {
     val vContent = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       clipChildren = false
-      addView(row("Top clipped row", ViewGroup.LayoutParams.MATCH_PARENT, 160))
-      addView(View(this@InspectActivity), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 40))
+      addView(row("Top clipped row", ViewGroup.LayoutParams.MATCH_PARENT, 160, R.id.scroll_clip_top))
+      // Stops flush against scrollY=180 so mapRectFromViewToWindowCoords produces top == bottom (empty, not inverted).
+      addView(row("Exact edge clipped row", ViewGroup.LayoutParams.MATCH_PARENT, 20, R.id.scroll_clip_exact_edge))
+      addView(View(this@InspectActivity), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 20))
       addView(row("Visible row", ViewGroup.LayoutParams.MATCH_PARENT, 120))
       addView(View(this@InspectActivity), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 200))
       addView(row("Bottom clipped row", ViewGroup.LayoutParams.MATCH_PARENT, 160))
@@ -108,7 +116,6 @@ class InspectActivity : ComponentActivity() {
       }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 100))
     }
     val vScroll = ScrollView(this).apply {
-      clipChildren = false
       addView(vContent)
     }
     root.addView(vScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 300))
@@ -123,10 +130,61 @@ class InspectActivity : ComponentActivity() {
       addView(row("Right clipped col", 160, 120))
     }
     val hScroll = HorizontalScrollView(this).apply {
-      clipChildren = false
       addView(hContent)
     }
     root.addView(hScroll, LinearLayout.LayoutParams(300, 120).apply { leftMargin = 200; topMargin = 40 })
+
+    // Zero-height clipChildren=false wrapper whose Compose child overflows visibly into the display: `nodes` and
+    // `tap-text` must keep it on screen rather than clipping to the wrapper's 0 height.
+    val zeroWrapper = FrameLayout(this).apply {
+      clipChildren = false
+      clipToPadding = false
+      addView(ComposeView(this@InspectActivity).apply {
+        clipChildren = false
+        setContent {
+          Box(Modifier.size(240.dp, 48.dp).clickable {}) {
+            BasicText("Overflowing compose row")
+          }
+        }
+      }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120))
+    }
+    root.addView(zeroWrapper, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0).apply { topMargin = 20 })
+
+    // A visible host publishing a virtual node whose non-inverted bounds lie wholly below the display.
+    val offDisplayHost = object : View(this) {
+      private val hostView: View = this
+      private val provider = object : AccessibilityNodeProvider() {
+        override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+          if (virtualViewId == HOST_VIEW_ID) {
+            return AccessibilityNodeInfo.obtain(hostView).also {
+              hostView.onInitializeAccessibilityNodeInfo(it)
+              it.addChild(hostView, 1)
+            }
+          }
+          if (virtualViewId != 1) return null
+          return AccessibilityNodeInfo.obtain(hostView, 1).apply {
+            packageName = context.packageName
+            className = TextView::class.java.name
+            text = "Off display node"
+            isClickable = true
+            isEnabled = true
+            isVisibleToUser = true
+            setParent(hostView)
+            setBoundsInScreen(Rect(40, 4000, 300, 4080))
+          }
+        }
+
+        override fun findAccessibilityNodeInfosByText(text: String?, virtualViewId: Int): MutableList<AccessibilityNodeInfo> {
+          if (text != null && "Off display node".contains(text, ignoreCase = true)) {
+            createAccessibilityNodeInfo(1)?.let { return mutableListOf(it) }
+          }
+          return mutableListOf()
+        }
+      }
+
+      override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = provider
+    }
+    root.addView(offDisplayHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 40).apply { topMargin = 140 })
 
     root.post {
       vScroll.scrollTo(0, 180)

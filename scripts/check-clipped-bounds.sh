@@ -8,16 +8,25 @@ source "$ROOT/scripts/jdk.sh"
 CP="$ROOT/work/apksim.jar:$ROOT/work/runtime/android-all-flat.jar:$(ls "$ROOT"/work/runtime/lib/*.jar | tr "\n" ":")"
 "$JDK/bin/java" -cp "$CP" dev.apksim.ClippedBoundsCheck
 
-# Nodes.java itself calls info.getBoundsInScreen inside boundsInScreen; UiaTree.java hashes raw bounds for change
-# detection; ShadowSimUiAutomation.java normalizes AccessibilityInteractionClient's own results (and reads window
-# bounds); UiDump.java reads AccessibilityWindowInfo.getBoundsInScreen for the window element.
+# Scan every Java source under runtime/src/main/java/dev/apksim/ so any new accessibility reader must go through
+# Nodes.boundsInScreen. Explicit exceptions:
+# - Nodes.java: implements boundsInScreen.
+# - ShadowSimUiAutomation.java: normalizes AccessibilityInteractionClient results (and reads AccessibilityWindowInfo bounds).
+# - UiDump.java: reads AccessibilityWindowInfo.getBoundsInScreen for the <window> element (checked separately below).
+# - UiaTree.java: hashes raw bounds for change detection only.
 bad=0
-for f in A11yAudit.java Autofill.java InspectCompose.java Journey.java ScreenReader.java ScreenReaderTree.java Selector.java; do
-  if grep -q "getBoundsInScreen(" "$ROOT/runtime/src/main/java/dev/apksim/$f"; then
-    echo "FAIL runtime/src/main/java/dev/apksim/$f: calls getBoundsInScreen directly instead of Nodes.boundsInScreen" >&2
-    bad=1
-  fi
-done
+while IFS= read -r file; do
+  rel="${file#"$ROOT/"}"
+  case "$rel" in
+    runtime/src/main/java/dev/apksim/Nodes.java|\
+    runtime/src/main/java/dev/apksim/ShadowSimUiAutomation.java|\
+    runtime/src/main/java/dev/apksim/UiDump.java|\
+    runtime/src/main/java/dev/apksim/UiaTree.java)
+      continue ;;
+  esac
+  echo "FAIL $rel: calls getBoundsInScreen directly instead of Nodes.boundsInScreen" >&2
+  bad=1
+done < <(grep -rl "getBoundsInScreen(" "$ROOT/runtime/src/main/java/dev/apksim")
 if grep -qE "(^|[^A-Za-z0-9_])n\.getBoundsInScreen\(" "$ROOT/runtime/src/main/java/dev/apksim/UiDump.java"; then
   echo "FAIL runtime/src/main/java/dev/apksim/UiDump.java: calls n.getBoundsInScreen directly instead of Nodes.boundsInScreen" >&2
   bad=1

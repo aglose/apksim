@@ -100,6 +100,20 @@ final class AccessibleWindows {
     return (p.flags & (WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)) == 0;
   }
 
+  static Point displaySize() {
+    Point size = new Point();
+    android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+    WindowManager wm = app != null ? app.getSystemService(WindowManager.class) : null;
+    Display d = wm != null ? wm.getDefaultDisplay() : null;
+    if (d != null) {
+      d.getRealSize(size);
+    } else {
+      android.util.DisplayMetrics m = android.content.res.Resources.getSystem().getDisplayMetrics();
+      size.set(m.widthPixels, m.heightPixels);
+    }
+    return size;
+  }
+
   static Point displaySize(View v) {
     Point size = new Point();
     Display d = v.getDisplay();

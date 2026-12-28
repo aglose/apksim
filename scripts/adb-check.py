@@ -498,7 +498,8 @@ def uiautomator_dump(serial):
     clip_texts = {n.get("text") for n in clip_nodes}
     if "Visible row" not in clip_texts or "Visible col" not in clip_texts:
         fail(f"uiautomator dump on scrollClip missing visible items: {clip_texts}")
-    for hidden in ("Top clipped row", "Bottom clipped row", "Left clipped col", "Right clipped col", "Offscreen compose row"):
+    for hidden in ("Top clipped row", "Exact edge clipped row", "Bottom clipped row", "Left clipped col",
+                   "Right clipped col", "Offscreen compose row", "Off display node"):
         if hidden in clip_texts:
             fail(f"uiautomator dump on scrollClip kept clipped-out node {hidden!r}")
     for n in clip_nodes:

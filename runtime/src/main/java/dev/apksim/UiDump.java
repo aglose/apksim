@@ -19,10 +19,13 @@ import org.xmlpull.v1.XmlSerializer;
  * `uiautomator dump`'s XML, as the stock tool writes it (AOSP's cmds/uiautomator DumpCommand and
  * AccessibilityNodeInfoDumper): the active window's accessibility tree read through the same linked nodes UiAutomator
  * gets here ({@link ShadowSimUiAutomation#windowInfos}), so Compose semantics and testTagsAsResourceId ids show. The
- * attributes, their order, the NAF mark, visible-only children, bounds clipped to the display and the serializer
- * (Android's, so escaping and the XML declaration match) are the tool's. `--compressed` leaves out views not important
- * for accessibility, their children taking their place, as the system does when a service does not ask for them;
- * `--windows` dumps every window under `<displays>`, as the tool's option of that name does. Main thread only.
+ * attributes, their order, the NAF mark, visible-only children, bounds clipped to the display (with inverted
+ * parent-clipped rects collapsed to empty via {@link Nodes#boundsInScreen}, omitting invisible, WebView
+ * {@code AccessibilityNodeInfo.offscreen}, empty and off-display children without {@link Nodes}'s virtual-host
+ * ancestor clip) and the serializer (Android's, so escaping and the XML declaration match) are the tool's.
+ * `--compressed` leaves out views not important for accessibility, their children taking their place, as the system
+ * does when a service does not ask for them; `--windows` dumps every window under `<displays>`, as the tool's option
+ * of that name does. Main thread only.
  */
 final class UiDump {
   private UiDump() {}

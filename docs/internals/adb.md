@@ -20,7 +20,9 @@ after its duration, as on a device (they returned at once, and a 1.5 s hold lift
 `adb shell uiautomator dump [--compressed] [--windows] [FILE]` (`UiDump`: the stock tool's XML and its "UI hierchary
 dumped to: FILE" line, AOSP's AccessibilityNodeInfoDumper attribute for attribute, NAF included, from the active
 window's tree as UiAutomation reads it here (`--windows`: every window it reports, so none a dialog covers), so
-Compose nodes and testTagsAsResourceId ids show; default
+Compose nodes and testTagsAsResourceId ids show; inverted parent-clipped bounds collapse to `[0,0,0,0]` and invisible,
+WebView `AccessibilityNodeInfo.offscreen`, empty, and off-display children are omitted, matching UiAutomator except for
+the WebView `offscreen` extra and without `Nodes`'s virtual-host ancestor clip; default
 /sdcard/window_dump.xml, `/dev/tty` prints it, so `adb exec-out uiautomator dump /dev/tty`; `--compressed` drops views
 not important for accessibility, lifting their children; it waits up to 1 s for the main thread to go idle first; behind
 the home or lock screen it is a window of the launcher's or the system's package that says so, `ShadowSimUiAutomation.awayWindow`),
