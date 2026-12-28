@@ -811,7 +811,7 @@ sizes and a round watch display is rectangular in the interpreter.
 launcher execs `sandbox-exec -p PROFILE java ...`, which keeps the PID. User page: docs/art.md "The Mac sandbox".
 It is not the default engine's profile, whose rules forbid a list of places: this one denies all writes and the private
 places' reads, then allows what a launch needs. It reads the `-D` properties that the launcher's option loop made, so there
-is no second parser of the options.
+is no second parser of the options. The launcher marks raw `--jvm` arguments by index so they never grant access.
 
 - **Paths.** The sandbox matches real paths in the disk's letter case. One `/bin/realpath` process resolves them all, links
   and `/var` included. Every path is one quoted string of the profile, so quotes, backslashes and line breaks are refused

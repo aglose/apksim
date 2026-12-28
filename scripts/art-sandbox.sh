@@ -39,7 +39,10 @@ art_sandbox() {
   local processes="" binder="" storage="" instrument="" bundles="" coverage=""
   shift
   [[ -z "$apk" || "$apk" == /* ]] || apk="$PWD/$apk"
+  i=0
   for e in "$@"; do
+    i=$((i + 1))
+    [[ -z "${ART_JVM_ARG[i-1]:-}" ]] || continue
     case "$e" in
       -Dapksim.screenshot=*) shot="${e#*=}" ;;
       -Dapksim.dataSlots=*) slots="${e#*=}" ;;
@@ -93,7 +96,7 @@ art_sandbox() {
       [[ -n "$e" ]] || continue
       art_real "$e"
       e="${ART_REAL[0]}"
-      if [[ "$e" == / || "$home/" == "$e/"* || "$state/" == "$e/"* || "$root/" == "$e/"* ||
+      if [[ "$e" == / || "$e" == /private/tmp || "$e" == /private/var/tmp || "$home/" == "$e/"* || "$state/" == "$e/"* || "$root/" == "$e/"* ||
             "$work/" == "$e/"* || "$jdk/" == "$e/"* || "$e" == "$jdk/"* ||
             "$e/" == "$root/"* && ( "$e/" != "$work/"* || -f "$root/work/release" ) ||
             "$e/" == "$work/runtime/"* || "$e/" == "$work/lib/"* || "$e/" == "$state/cache/"* ||
@@ -102,6 +105,9 @@ art_sandbox() {
       fi
     done
     storage="${storage:-$state/cache/test-outputs}/googletest"
+    if [[ "$storage" == "$state/cache/test-outputs/googletest" && ( -L "$state/cache" || -L "$state/cache/test-outputs" ) ]]; then
+      art_sandbox_die "test storage must not be a link: $storage"
+    fi
     mkdir -p "$storage" || art_sandbox_die "cannot create $storage"
     art_real "$storage"
     [[ "${ART_REAL[0]}" == "$storage" ]] || art_sandbox_die "test storage must not be a link: $storage"

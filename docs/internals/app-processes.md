@@ -24,8 +24,9 @@ its providers, after the others' are registered as remote: one's onCreate may as
 publishes providers then: a service asked for waits for the main thread, and so for onCreate. When the default process ends,
 so does it.
 
-**Calls.** Each process hands out one binder (`Node`, over `RemoteBinders`, whose sockets, key and frames are `BinderLink`, plain Java that the ART engine uses too): bind, start and stop a service, a provider's
-binder, a broadcast. Each refuses a caller whose uid is not the app's: another app (`--peer`) shares the connection. The default process also keeps the list of processes, routes broadcasts and starts activities.
+**Calls.** Each process hands out one binder (`Node`, over `RemoteBinders`) for binding, starting and stopping services,
+getting a provider's binder and sending broadcasts. Both engines use the same Java class, `BinderLink`, for sockets,
+keys and frames. Each refuses a caller whose uid is not the app's: another app (`--peer`) shares the connection. The default process also keeps the list of processes, routes broadcasts and starts activities.
 Processes then call each other directly.
 
 - Services: `away` finds the ones another process runs, in `ShadowSimContextImpl`'s start, stop, bind and unbind. The
@@ -130,6 +131,8 @@ dump and listening ports for both cases.
   synchronous call chain runs on the waiting thread, so it can take a monitor that thread holds. `linkToDeath` connects
   even for a proxy that has never been called. The recipient gets the dead proxy if it implements `binderDied(IBinder)`.
   A Parcel duplicates a descriptor and closes its copy when recycled. A separate connection carries a pipe's bytes.
+  The Mac sandbox blocks outbound TCP in offline and replay runs. Each JVM then binds a Unix socket in a private
+  directory for the launch. The endpoint ID replaces the TCP port in the message and the key check stays the same.
 - **Files.** The default process keeps the guest file tree. Other processes use `ProcessFiles` to open handles there.
   Writes are visible immediately and open files survive deletion. The default process closes the handles when their
   process exits, including a process that died before publishing its providers. SQLite opens the host file in each JVM.
@@ -145,10 +148,10 @@ dump and listening ports for both cases.
 **Checked on macOS.** `scripts/art-check.py` runs `scripts/art-processes-check.py` on Unix with SQLite (JDK 22+).
 It runs `app-processes-check.sh` on ART and checks adb and control with an empty activity stack. The process fixture's
 `Deep` and `DeepBinder` activities check shared files and SQLite, provider clients and extras, Binder exceptions,
-a Messenger, death recipients, nested calls from worker and main threads, and pipes. The script checks for children
-left after quit, SIGTERM, SIGKILL during and
-after launch, a crash and a timeout. It also checks that both endpoints listen only on loopback and reject connections
-without the key.
+a Messenger, death recipients, nested calls from worker and main threads, and pipes. The script checks that no children
+survive quit, SIGTERM, SIGKILL during or after launch, a crash or a timeout. It also checks that TCP endpoints listen only
+on loopback and reject connections without the key. On macOS the offline and replay cases exercise nested calls
+and pipes with no TCP listeners.
 
 **Limits specific to ART.** The shared limits above apply except that ART supports nested Binder calls and pipes.
 - Its device has no fingerprint reader. The shared check expects an error for `biometrics`.

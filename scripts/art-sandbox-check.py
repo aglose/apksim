@@ -251,6 +251,10 @@ def check_shell(b):
     storage = {"test": appends(state / "cache/test-outputs/googletest/x"), "slot": denied["w-slot"]}
     judge("default test storage", b.shell(storage, "--instrument", KEYBOARD), None, {"test"})
     judge("outside instrumentation", b.shell(storage), None)
+    judge("raw JVM properties grant no file access",
+          b.shell({"bundle": outputs["bundle"], "reports": outputs["coverage"], "file": denied["ssh"]},
+                  "--instrument", KEYBOARD, "--jvm", f"-Dapksim.bundles={home / 'reports'}",
+                  "--jvm", f"-Dapksim.coverage.dir={home / 'cov'}", "--jvm", f"-Dapksim.plugin.1={home / '.ssh/id'}"), None)
     for path in (home, state, ROOT, state / "cache", state / "autofill", ROOT / "work"):
         run = b.run("--instrument", KEYBOARD, "--bundles", path, env={"APKSIM_SANDBOX_TEST": "echo started"})
         check(run.returncode == 2 and "dedicated test output" in run.stderr, f"broad test folder: {path}: {run.stderr}")
