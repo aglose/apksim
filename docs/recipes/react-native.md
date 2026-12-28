@@ -252,7 +252,7 @@ permissions:
   contents: read
 
 env:
-  APKSIM_VERSION: '0.108.0'
+  APKSIM_VERSION: '0.109.0'
 
 jobs:
   e2e-linux:

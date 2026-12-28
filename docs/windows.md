@@ -53,7 +53,7 @@ tests, and `apksim serve` gives an interactive session in your browser. There is
   `%LOCALAPPDATA%\apksim\serve-token` and opens the page with it. Treat it as a password.
 - Translated classes and app data persist in the Docker volume `apksim-cache`
   (`APKSIM_CACHE_VOLUME` to change, `docker volume rm apksim-cache` to reset).
-- `APKSIM_IMAGE` pins an image, e.g. `ghcr.io/aglose/apksim:0.108.0`. Pin one in CI: a release can change how apps
+- `APKSIM_IMAGE` pins an image, e.g. `ghcr.io/aglose/apksim:0.109.0`. Pin one in CI: a release can change how apps
   translate. `APKSIM_DOCKER` names another client than `docker`.
 
 ## What was run

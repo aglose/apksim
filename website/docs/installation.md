@@ -5,7 +5,7 @@ title: "Install apksim on an Apple Silicon Mac"
 
 # Install apksim on an Apple Silicon Mac
 
-**Requirements:** an Apple Silicon Mac. For CI, a Linux host with Docker, x86_64 or arm64 (see [Linux and Docker](linux-and-docker.md)).
+**Requirements:** an Apple Silicon Mac. For CI, a Linux host with Docker, x86_64 or arm64 (see [Linux and Docker](linux-and-docker.md)), or [a tarball](linux-docker.md#without-docker) where there is no Docker.
 
 ## Homebrew
 

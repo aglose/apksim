@@ -90,7 +90,7 @@ docker run --rm --init -v "$PWD:/work" --entrypoint throughput.py "$image" \
 - Read the runner's `limit` line. Try more workers if cores sit idle with queued work, fewer under memory or CPU
   pressure. When one test dominates, inspect its waits. Keep real-time assertions intact.
 - For suites that use UiAutomator (especially with `--realtime-clock` or animating screens), check whether
-  the pinned release's `apksim --help` lists `--uia classic|engine|adaptive` (added after `0.108.0`; `classic`
+  the pinned release's `apksim --help` lists `--uia classic|engine|adaptive` (added in `0.109.0`; `classic`
   stays the default). Benchmark `classic`, `engine` and `adaptive` on the same APKs and clock (in ephemeral
   Linux Docker, run each round in a fresh container and pool with `--table` so `adaptive` does not reuse
   profiles across rounds; see [compose.md](https://github.com/aglose/apksim/blob/main/docs/recipes/compose.md#adaptive-uiautomator-waits)):

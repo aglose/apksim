@@ -169,14 +169,14 @@ Publish **only** `results/all.xml` to your CI JUnit reader (individual per-suite
 | JaCoCo / LCOV / HTML coverage without rebuilding | `--coverage results/cov --source-prefix app/src/main/java/` (add `--mapping mapping.txt` for R8 builds) |
 | Highest PR throughput: run only tests affected by changed files | On `main`: `--record-deps deps.json.gz --xml timings.xml`. On PRs: generate `git diff --name-only origin/main...HEAD > changed.txt` on the host, mount the repo root at `/work`, and pass `--affected-by apks/deps.json.gz --changed @changed.txt --repo /work --ignore '*.md' --ignore '*/src/test/*' --timings apks/timings.xml --workers auto` (on macOS with `git` installed, `--diff origin/main...HEAD` works directly) |
 | Record video of failing tests | `--record failed --record-dir results/bundles` |
-| Opt-in adaptive UiAutomator waits (experimental, releases after `0.108.0`) | `-- --uia adaptive` (add `--realtime-clock` if the suite uses wall-clock waits; see [Adaptive UiAutomator waits](#adaptive-uiautomator-waits)) |
+| Opt-in adaptive UiAutomator waits (experimental, `0.109.0` and later) | `-- --uia adaptive` (add `--realtime-clock` if the suite uses wall-clock waits; see [Adaptive UiAutomator waits](#adaptive-uiautomator-waits)) |
 
 ### Adaptive UiAutomator waits
 
 `--uia classic` remains the default. For suites that use **UiAutomator** (`androidx.test.uiautomator`) —
 especially with `--realtime-clock` or on continuously animating screens — or suites with a dedicated custom
-polling helper, you can benchmark and opt into `--uia adaptive` (experimental, available in releases after
-`0.108.0`; see [docs/uiautomator-engine.md](../uiautomator-engine.md#adaptive-waits)).
+polling helper, you can benchmark and opt into `--uia adaptive` (experimental, available from
+`0.109.0`; see [docs/uiautomator-engine.md](../uiautomator-engine.md#adaptive-waits)).
 
 1. **Confirm your pinned release supports `--uia adaptive`** (never assume an older pinned tag has it):
 
@@ -339,7 +339,7 @@ permissions:
   contents: read
 
 env:
-  APKSIM_VERSION: '0.108.0'
+  APKSIM_VERSION: '0.109.0'
 
 jobs:
   android-tests:

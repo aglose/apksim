@@ -32,7 +32,7 @@ A library module's device-test APK (KMP `androidDeviceTest`) instruments itself:
 ## 2. Run the tests in a container
 
 ```bash
-docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.108.0 \
+docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.109.0 \
   app-debug.apk app-debug-androidTest.apk --shards 4 --xml junit.xml --bundles bundles
 ```
 
@@ -61,7 +61,7 @@ Two steps for a job on `ubuntu-24.04`, after the Gradle build of the APKs:
       - name: Device tests on apksim
         run: |
           mkdir -p out && cp app/build/outputs/apk/debug/*.apk app/build/outputs/apk/androidTest/debug/*.apk out/
-          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.108.0 \
+          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.109.0 \
             app-debug.apk app-debug-androidTest.apk --shards 4 --xml junit.xml --bundles bundles
       - uses: actions/upload-artifact@v4
         if: always()
@@ -143,6 +143,8 @@ for:
 [Limitations](limitations.md) lists what is real and what is simulated.
 
 ## Build and configure the image
+
+On a host without Docker, [unpack the tarball](linux-docker.md#without-docker) that each release from 0.109.0 on has for x64 and arm64.
 
 [The Linux image reference](linux-docker.md) covers building the image yourself, running it on a Mac, the control
 channel, the cache volume's rules, video and audio decoders, warm launches, memory, measurements, and

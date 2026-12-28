@@ -80,7 +80,7 @@ suite's last times. A fresh runner with no timing history still runs the full su
 - **Read the last lines of the test log.** When CPU or memory is tight, try fewer processes. When one long
   test determines the finish time, investigate its waits before paying for more machines.
   See [measuring a machine](parallel.md#measuring-a-machine) for custom comparisons.
-- **UiAutomator and polling-heavy suites.** Releases after `0.108.0` offer opt-in `-- --uia adaptive`
+- **UiAutomator and polling-heavy suites.** Releases from `0.109.0` on offer opt-in `-- --uia adaptive`
   (`classic` remains the default) to shorten repeated UiAutomator stability checks and, with
   `--realtime-clock`, wake quiet polls; see [the Compose CI recipe](recipes/compose.md#adaptive-uiautomator-waits)
   and [the UiAutomator engine notes](uiautomator-engine.md#adaptive-waits) for benchmarking and XML verification
