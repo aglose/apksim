@@ -162,7 +162,8 @@ against the AVD (`scripts/avd-check.py`).
 Use `apksim maestro` for flows that stop the app, launch it cold or clear its data. Put `adb` and the Maestro CLI
 on PATH. This integration was tested on macOS and in the Linux image (arm64) with Maestro 2.2.0. It depends on that
 version's Android driver. Its typing (`inputText`, `eraseText`, `pressKey`), `stopApp`, `openLink` and `clearState` were also
-run with Maestro 2.13.0 on macOS; other versions have not been tried. Install grpcio in a virtual environment, then
+run with Maestro 2.13.0 and 2.14.0 on macOS; other versions have not been tried, and one whose driver starts its server
+in another way is refused with "Unsupported Maestro driver". Install grpcio in a virtual environment, then
 run the flow with the APK it targets. In a container, use [an image built on
 apksim's](linux-docker.md#maestro-in-docker).
 

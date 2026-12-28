@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.util.Set;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
@@ -19,6 +20,9 @@ import org.objectweb.asm.tree.MethodInsnNode;
 public final class MaestroDriver {
   private static final String BUILDER = "io/grpc/netty/shaded/io/grpc/netty/NettyServerBuilder";
   private static final String BRIDGE = "dev/apksim/MaestroDriver";
+  private static final String FOR_PORT = "(I)L" + BUILDER + ";";
+  private static final String FOR_ADDRESS = "(Ljava/net/SocketAddress;)L" + BUILDER + ";";
+  private static final Set<String> BINDS = Set.of("forPort", "forAddress", "addListenAddress");
   private static int devicePort;
   private static int hostPort;
   private static Object server;
@@ -38,7 +42,8 @@ public final class MaestroDriver {
     return hostPort;
   }
 
-  public static SocketAddress address(int ignored) {
+  /** Where every driver binds, whatever address or port it asked for: loopback, on a free port. */
+  public static SocketAddress address() {
     return new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
   }
 
@@ -69,32 +74,44 @@ public final class MaestroDriver {
     return true;
   }
 
-  /** Only the isolated driver's grpcServer method. Keep gRPC types out of the host class path. */
+  /**
+   * Only the isolated driver's grpcServer method. Keep gRPC types out of the host class path. The driver names its port
+   * with forPort(port) up to Maestro 2.13 and with forAddress(127.0.0.1:port) from 2.14. A driver that binds in any other
+   * way is refused: it would listen where the bridge did not choose.
+   */
   static byte[] adapt(byte[] bytes) {
     ClassNode cls = new ClassNode();
     new ClassReader(bytes).accept(cls, 0);
-    boolean bound = false;
-    boolean started = false;
+    int bound = 0;
+    int started = 0;
     for (var method : cls.methods) {
       if (!method.name.equals("grpcServer")) continue;
       var code = method.instructions;
       for (var insn : code.toArray()) {
         if (!(insn instanceof MethodInsnNode call)) continue;
-        if (call.owner.equals(BUILDER) && call.name.equals("forPort") && call.desc.equals("(I)L" + BUILDER + ";")) {
-          code.insertBefore(call, new MethodInsnNode(Opcodes.INVOKESTATIC, BRIDGE, "address", "(I)Ljava/net/SocketAddress;", false));
+        if (call.owner.equals(BUILDER) && BINDS.contains(call.name)) {
+          String asked = call.name + call.desc;
+          if (!asked.equals("forPort" + FOR_PORT) && !asked.equals("forAddress" + FOR_ADDRESS)) throw unsupported("it calls " + asked);
+          // Drop what it asked for: a port and an address each take one stack slot.
+          code.insertBefore(call, new InsnNode(Opcodes.POP));
+          code.insertBefore(call, new MethodInsnNode(Opcodes.INVOKESTATIC, BRIDGE, "address", "()Ljava/net/SocketAddress;", false));
           call.name = "forAddress";
-          call.desc = "(Ljava/net/SocketAddress;)L" + BUILDER + ";";
-          bound = true;
+          call.desc = FOR_ADDRESS;
+          bound++;
         } else if (call.owner.equals("io/grpc/Server") && call.name.equals("start") && call.desc.equals("()Lio/grpc/Server;")) {
           code.insert(call, new MethodInsnNode(Opcodes.INVOKESTATIC, BRIDGE, "started", "(Ljava/lang/Object;)V", false));
           code.insert(call, new InsnNode(Opcodes.DUP));
-          started = true;
+          started++;
         }
       }
     }
-    if (!bound || !started) throw new IllegalStateException("Unsupported Maestro driver");
+    if (bound != 1 || started != 1) throw unsupported(bound + " forPort or forAddress calls and " + started + " Server.start calls, not one of each");
     ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
     cls.accept(writer);
     return writer.toByteArray();
+  }
+
+  private static IllegalStateException unsupported(String why) {
+    return new IllegalStateException("Unsupported Maestro driver, apksim knows those of 2.2.0, 2.13.0 and 2.14.0: " + why);
   }
 }

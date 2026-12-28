@@ -121,6 +121,7 @@ CHECKS = [
     ("maestro.py with the app stopped", [sys.executable, "scripts/maestro-link-check.py"]),
     ("maestro.py translated classes", [sys.executable, "scripts/maestro-classes-check.py"]),
     ("apksim maestro passes the startup cache", [sys.executable, "scripts/maestro-launcher-check.py"]),
+    ("Maestro driver versions", ["scripts/check-maestro-driver.sh"]),
     ("crawl-check.py local slot preparation", [sys.executable, "scripts/crawl-driver-check.py"]),
     ("crawl.py replay check", [sys.executable, "scripts/crawl-replay-check.py"]),
     ("crawl-select.py and --diff-seed check", [sys.executable, "scripts/crawl-select-check.py"]),

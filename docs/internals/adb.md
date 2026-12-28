@@ -407,7 +407,11 @@ runner. ShadowSimPackageManager supplies the instrumentation info AndroidJUnitRu
 The CLI forwards the same TCP port on host and device. Both live on the Mac, so a direct forward would connect
 back to the CLI in a loop. MaestroDriver adapts the translated grpcServer method in the tool's loader to bind
 Netty on an ephemeral loopback port and records the started server. AdbServer routes the requested device port
-there. Uninstall shuts down gRPC and interrupts the waiting test thread so a later run can start a new driver.
+there. The driver calls `NettyServerBuilder.forPort(port)` in 2.2.0 and 2.13.0 and, since it listens on loopback only,
+`forAddress(127.0.0.1:port)` in 2.14.0 (issue 1628): either argument is dropped for `MaestroDriver.address()`. A driver that
+binds in another way (credentials, a second address or server) is refused with what it calls, as part of it would
+listen where the bridge did not choose. `scripts/check-maestro-driver.sh` (CI quick check, no Maestro) runs both shapes
+and the refusals against stand-ins for gRPC. Uninstall shuts down gRPC and interrupts the waiting test thread so a later run can start a new driver.
 Check with `maestro --device localhost:PORT test scripts/maestro-check.yaml` against the headless Compose app.
 The flow goes Home → Trips → Home and checks Trip note appears and disappears. No process reset or pm clear on a plain --adb connection.
 
@@ -495,7 +499,8 @@ still owed. A test run keeps Robolectric's. Check with `python3 scripts/maestro-
 
 A grant made through an in-app dialog is not recorded by this path. The temporary listeners are loopback-only
 and unauthenticated, like the worker's adb port. This local check needs Maestro 2.2.0. `maestro-text.yaml` and `maestro-lifecycle.yaml` also passed with
-2.13.0 on a Mac, as did typing into a React Native `TextInput` (an open-source app) with both; no other version was run. The proxy handles the services this client uses, not arbitrary adb clients.
+2.13.0 on a Mac, as did typing into a React Native `TextInput` (an open-source app) with both. With 2.14.0 on a Mac
+`maestro-check.yaml`, `maestro-lifecycle.yaml`, `maestro-text.yaml`, `maestro-link.yaml` and `maestro-launch.yaml` passed; no other version was run. The proxy handles the services this client uses, not arbitrary adb clients.
 
 The temporary APKSIM_HOME has no startup cache, so the launcher passes its own state folder (`--startup-cache`, only
 when the cache there fits this install) and the script links `app.aot` and its two stamps. With no cache that fits, the
