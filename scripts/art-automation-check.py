@@ -24,7 +24,7 @@ def suite(engine, folder, *options, app=APP, test=TEST, count=5, launch=("--no-n
     env = os.environ.copy()
     if engine == "art":
         # A default for ordinary interactive launches must not break automation on the optional engine.
-        (folder / "defaults.conf").write_text("--anim-scale 0.5\n")
+        (folder / "defaults.conf").write_text("--max-fps 30\n")
         env["APKSIM_CONFIG_DIR"] = str(folder)
         env.pop("APKSIM_NO_DEFAULTS", None)
     subprocess.run(cmd, check=True, timeout=120, env=env)

@@ -159,7 +159,7 @@ must already be available to the host. Windows x64 and macOS can also interpret 
   passed to a native call. The same restrictions on parameter and return types apply in both directions.
   Looking up the class alone leaves the DEX initializer untouched.
 - The loader looks up a library by name inside this APK. A guest cannot request an arbitrary host file
-  through `System.load`. Native code itself is unrestricted.
+  through `System.load`. Host JNI runs with the permissions of the simulator process.
 - The JVM classes the library sees contain native declarations and forwarding methods. Guest fields,
   class inheritance, object construction by JNI, callbacks from native-created threads, Android framework
   JNI and hardware graphics are unsupported.

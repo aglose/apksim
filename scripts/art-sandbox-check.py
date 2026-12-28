@@ -20,7 +20,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import zipfile
 
 import art_jdk
@@ -114,11 +113,9 @@ class Bench:
                      "cache/art-data/pkg-other.app/alpha-0.bin", SLOTS + "/beta-0.bin", "tmp/1/control.port", "app.aot"):
             self.file(self.state / path)
         self.file(self.home / "app.apk", KEYBOARD.read_bytes())
-        self.env = dict(os.environ, HOME=str(self.home), APKSIM_HOME=str(self.state), APKSIM_NO_DEFAULTS="1",
-                        PATH="/usr/bin:/bin:/usr/sbin:/sbin")  # nothing from the caller's home, which the sandbox denies
-        self.env.pop("APKSIM_JAVA", None)
-        # The launcher would look for a JDK in this HOME's folders, or in a JAVA_HOME of the caller's.
-        self.env["APKSIM_JDK"] = str(art_jdk.home())
+        # Give even the unsandboxed probes a clean environment and a disposable home.
+        self.env = dict(HOME=str(self.home), APKSIM_HOME=str(self.state), APKSIM_NO_DEFAULTS="1",
+                        APKSIM_JDK=str(art_jdk.home()), LANG="en_US.UTF-8", PATH="/usr/bin:/bin:/usr/sbin:/sbin")
         self.tcp = socket.create_server(("127.0.0.1", 0))
         self.unix = socket.socket(socket.AF_UNIX)
         self.link = Path(tempfile.mkdtemp(dir="/tmp")).resolve()  # a socket's path has at most 104 characters
@@ -241,6 +238,23 @@ def check_shell(b):
     b.file(har, b'{"log":{"entries":[]}}')
     judge("--network replay", b.shell({**tcp, "har": reads(har)}, "--network", "replay", har), None, {"har"})
 
+    # A process launch may connect to its own Binder sockets only, never a different local service.
+    for flags in (("--no-network",), ("--network", "replay", har)):
+        judge("offline child processes", b.shell({**tcp, "unix-other": f"nc -z -w 2 -U {q(b.link / 's')}"},
+                                                 "--processes", "declared", *flags), None)
+
+    outputs = {"bundle": appends(home / "reports/b"), "coverage": appends(home / "cov/c"),
+               "test": appends(home / "results/googletest/x"), "sibling": appends(home / "results/sibling"),
+               "home": denied["w-home"], "state": denied["w-state"]}
+    opts = ("--instrument", KEYBOARD, "--bundles", "reports", "--coverage", "cov", "--test-outputs", "results")
+    judge("instrumentation outputs", b.shell(outputs, *opts), None, {"bundle", "coverage", "test"})
+    storage = {"test": appends(state / "cache/test-outputs/googletest/x"), "slot": denied["w-slot"]}
+    judge("default test storage", b.shell(storage, "--instrument", KEYBOARD), None, {"test"})
+    judge("outside instrumentation", b.shell(storage), None)
+    for path in (home, state, ROOT, state / "cache", state / "autofill", ROOT / "work"):
+        run = b.run("--instrument", KEYBOARD, "--bundles", path, env={"APKSIM_SANDBOX_TEST": "echo started"})
+        check(run.returncode == 2 and "dedicated test output" in run.stderr, f"broad test folder: {path}: {run.stderr}")
+
     # An open descriptor needs no permission.
     with (home / ".ssh/id").open() as secret:
         act = {"descriptor": f"cat <&{secret.fileno()} | grep -q ."}
@@ -267,6 +281,13 @@ def check_shell(b):
     moved.rename(slot)
     print("ok   a linked slot folder is refused")
 
+    oversized = home / "oversized.apk"
+    with zipfile.ZipFile(oversized, "w", zipfile.ZIP_DEFLATED) as apk:
+        apk.writestr("AndroidManifest.xml", bytes((8 << 20) + 1))
+    run = b.run("--data-slots", "alpha", apk=oversized, env={"APKSIM_SANDBOX_TEST": "echo started"})
+    check(run.returncode == 2 and "oversized manifest" in run.stderr and "started" not in run.stdout, run.stderr)
+    print("ok   the slot lookup enforces the manifest size limit")
+
 
 def check_outputs(b):
     out = b.home / "out"
@@ -280,13 +301,16 @@ def check_outputs(b):
     judge("--control", b.shell(acts, "--control", "7510"), b.shell(acts, "--no-sandbox"), {"png", "tmp"})
     link = out / "link.png"
     link.symlink_to(ROOT / "art/jvm.options")
+    other = out / "other.png"
+    other.symlink_to(b.home / "private.txt")
     # What a path could add to the profile's text, and outputs that are apksim's own.
     hostile = b.home / 'x") (allow file-read* (subpath "'
     hostile.mkdir()
     shutil.copy(KEYBOARD, hostile / "a.apk")
     leads = b.home / "leads.apk"
     leads.symlink_to(hostile / "a.apk")
-    for options, apk in ((("--shot", link), KEYBOARD), (("--shot", b.state / "cache/cds/art.jsa"), KEYBOARD),
+    for options, apk in ((("--shot", link), KEYBOARD), (("--shot", other), KEYBOARD),
+                         (("--shot", b.state / "cache/cds/art.jsa"), KEYBOARD),
                          (("--shot", ROOT / "README.md"), KEYBOARD), (("--shot", out), KEYBOARD),
                          (("--shot", b.home / 'a") (x.png'), KEYBOARD), (("--shot", b.home / "a\nb.png"), KEYBOARD),
                          ((), hostile / "a.apk"), ((), leads)):
@@ -394,8 +418,9 @@ class Instance:
                                          *options, apk], env={**b.env, **(env or {})}, cwd=cwd or b.home, stdout=self.file, stderr=self.file)
 
     def read(self):
-        self.file.seek(0)
-        self.log = self.file.read()
+        # Reading must not move the child's write offset.
+        fd = self.file.fileno()
+        self.log = os.pread(fd, os.fstat(fd).st_size, 0).decode(errors="replace")
         return self.log
 
     def __enter__(self):
@@ -458,24 +483,25 @@ def check_features(b, compose):
         check((b.state / "tmp" / str(app.process.pid) / "control.port").is_file(), "no control.port")
     print("ok   control, stats and shot")
 
-    if (ROOT / "work/runtime/libwebview.dylib").is_file():
+    if not (ROOT / "work/runtime/libwebview.dylib").is_file():
+        print("skip offline WebView: no work/runtime/libwebview.dylib (scripts/build-native.sh)")
+    elif not compose.is_file():
+        print(f"skip offline WebView: no {compose}")
+    else:
+        # Keep the WebView attached while WebKit starts. The gaps fixture drops its only
+        # reference right after loadData, so GC can clean up the page before its callback.
         try:
-            with Instance(b, "--webview", "offline", "--no-network", apk=GAPS) as app:
-                app.ok("open gapsfixture://web-data")
-                for _ in range(100):
-                    if "onPageFinished" in app.read():
-                        break
-                    time.sleep(0.1)
-                time.sleep(0.5)
-                app.ok("settle 10000")
-            check("onPageFinished" in app.log and "offline WebView" not in app.log, app.log[-1500:])
-            print("ok   the offline WebView, with its content rules")
+            with Instance(b, "--webview", "offline", "--no-network", "--activity",
+                          "dev.apksim.composeapp.WebViewActivity", apk=compose) as app:
+                app.ok("settle 30000")
+                nodes = app.ok("nodes")
+                check("page: started finished" in nodes and "title: apksim WebView, progress 100" in nodes
+                      and "evaluate: [" in nodes, (nodes, app.read()[-1500:]))
+            print("ok   offline WebView loaded the page and ran JavaScript")
         except AssertionError as failure:
             if "logged-in macOS session" not in str(failure):
                 raise
             print("skip offline WebView: no logged-in session")
-    else:
-        print("skip offline WebView: no work/runtime/libwebview.dylib (scripts/build-native.sh)")
 
     if compose.is_file():
         with Instance(b, "--no-network", apk=compose) as app:
@@ -517,6 +543,9 @@ def check_release(b):
                 "stamp": appends(b.state / "cache/cds/art.jsa.root")}
         more = {"launcher": release / "apksim"}
         judge("an installed release", b.shell(acts, **more), b.shell(acts, "--no-sandbox", **more))
+        judge("control cannot write into an install under a temporary folder",
+              b.shell({"png": appends(release / "x.png")}, "--control", "auto", **more),
+              b.shell({"png": appends(release / "x.png")}, "--control", "auto", "--no-sandbox", **more))
         run = b.run("--shot", release / "x.png", env={"APKSIM_SANDBOX_TEST": "echo started"}, **more)
         check(run.returncode == 2 and "own files" in run.stderr, run.stderr)
         print("ok   the class archive made on the first launch of a read-only install and used by both")

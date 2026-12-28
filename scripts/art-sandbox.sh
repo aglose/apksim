@@ -9,7 +9,7 @@ art_sandbox_die() { echo "apksim: $1" >&2; exit 2; }
 
 # Bash 3 needs eval for numbered redirections. Only descriptor numbers go into its text.
 art_exec() {
-  # A descriptor that the caller left open would pass every rule above. Closed by the exec: one of them is this script.
+  # Open descriptors bypass path checks. Close them on exec, including the descriptor for this script.
   local e close=""
   for e in /dev/fd/*; do
     e="${e##*/}"
@@ -36,12 +36,18 @@ art_real() {
 art_sandbox() {
   local apk="$1" e shot="" shot_name="" slots="" adb="" control="" replay="" java="$JAVA" ro="" rw="" i sdk pkg
   local -a files=()
+  local processes="" binder="" storage="" instrument="" bundles="" coverage=""
   shift
   [[ -z "$apk" || "$apk" == /* ]] || apk="$PWD/$apk"
   for e in "$@"; do
     case "$e" in
       -Dapksim.screenshot=*) shot="${e#*=}" ;;
       -Dapksim.dataSlots=*) slots="${e#*=}" ;;
+      -Dapksim.processes=*) processes="${e#*=}" ;;
+      -Dapksim.instrument=*) instrument=1 ;;
+      -Dapksim.bundles=*) bundles="${e#*=}" ;;
+      -Dapksim.coverage.dir=*) coverage="${e#*=}" ;;
+      -Dapksim.testOutputs=*) storage="${e#*=}" ;;
       -Dapksim.adb=*) adb=1 ;;
       -Dapksim.control=*) control=1 ;;
       -Dapksim.network=replay:*) replay=1; files+=("${e#*=replay:}") ;;
@@ -59,7 +65,7 @@ art_sandbox() {
   trap 'rmdir "$STATE/tmp/$$" 2>/dev/null || true' EXIT
   if [[ -n "$shot" ]]; then
     [[ "$shot" == /* ]] || shot="$PWD/$shot"
-    [[ ! -d "$shot" && ( ! -L "$shot" || -e "$shot" ) ]] || art_sandbox_die "--shot: cannot write $shot"
+    [[ ! -L "$shot" && ( ! -e "$shot" || -f "$shot" ) ]] || art_sandbox_die "--shot: cannot write $shot"
     shot_name="${shot##*/}"
     if [[ -e "$shot" ]]; then shot_name=""; else shot="${shot%/*}/"; mkdir -p "$shot" || art_sandbox_die "--shot: no folder $shot"; fi
   fi
@@ -80,6 +86,32 @@ art_sandbox() {
     rw="(allow file-write* (require-all (literal \"$shot\") (vnode-type REGULAR-FILE)))"
   fi
   for ((; n < ${#ART_REAL[@]}; n++)); do ro="$ro (literal \"${ART_REAL[n]}\")"; done
+  # Only the test invocation gets these grants. Resolve before cd /, and never grant a whole install,
+  # state folder, checkout, home or filesystem because the output path names (or links to) one.
+  if [[ -n "$instrument" ]]; then
+    for e in "$bundles" "$coverage" "$storage"; do
+      [[ -n "$e" ]] || continue
+      art_real "$e"
+      e="${ART_REAL[0]}"
+      if [[ "$e" == / || "$home/" == "$e/"* || "$state/" == "$e/"* || "$root/" == "$e/"* ||
+            "$work/" == "$e/"* || "$jdk/" == "$e/"* || "$e" == "$jdk/"* ||
+            "$e/" == "$root/"* && ( "$e/" != "$work/"* || -f "$root/work/release" ) ||
+            "$e/" == "$work/runtime/"* || "$e/" == "$work/lib/"* || "$e/" == "$state/cache/"* ||
+            "$e/" == "$state/autofill/"* ]]; then
+        art_sandbox_die "use a dedicated test output folder outside apksim's own files: $e"
+      fi
+    done
+    storage="${storage:-$state/cache/test-outputs}/googletest"
+    mkdir -p "$storage" || art_sandbox_die "cannot create $storage"
+    art_real "$storage"
+    [[ "${ART_REAL[0]}" == "$storage" ]] || art_sandbox_die "test storage must not be a link: $storage"
+    for e in "$bundles" "$coverage" "$storage"; do
+      [[ -n "$e" ]] || continue
+      art_real "$e"
+      rw="$rw
+(allow file-read* file-write* (subpath \"${ART_REAL[0]}\"))"
+    done
+  fi
   if [[ -n "$adb" ]]; then  # apksigner.jar, for adb install
     for sdk in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}"; do
       [[ "$sdk" == /* && -d "$sdk/build-tools" ]] || continue
@@ -106,6 +138,15 @@ art_sandbox() {
     # nsurlsessiond makes connections for other processes. WebKit fails without it, and has a network process of its own.
     [[ -n "$ART_WEBVIEW" ]] || net="$net
 (deny mach-lookup (global-name-prefix \"com.apple.nsurlsession\"))"
+  fi
+  # Binder normally uses loopback. Offline, permit only Unix domain sockets in this launch's private
+  # folder. Keep names short even in deep checkouts (macOS sockaddr_un holds 104 bytes).
+  if [[ "$processes" == declared && -n "${NO_NET:-}$replay" ]]; then
+    binder="$(mktemp -d /private/tmp/apksim-binder.XXXXXXXX)" || art_sandbox_die "cannot create Binder directory"
+    rw="$rw
+(allow file-read* file-write* (subpath \"$binder\"))"
+    net="$net
+(allow network-outbound (remote unix-socket (path-prefix \"$binder/\")))"
   fi
   local profile="(version 1)(allow default)
 (deny file-write*)
@@ -137,6 +178,7 @@ $net"
 (deny network*)" "$JAVA" "@$ROOT/art/jvm.options" ${ART_ARCHIVE[@]+"${ART_ARCHIVE[@]}"} "-Djava.io.tmpdir=$state/tmp/$$" "-Duser.dir=$cwd" \
       -cp "$ROOT/work/art.jar" dev.apksim.art.Apk "$apk")" || art_sandbox_die "--data-slots: cannot read the package of $apk"
     [[ "$pkg" =~ ^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)*$ ]] || art_sandbox_die "--data-slots: bad package name"
+    [[ ! -L "$state/cache" && ! -L "$state/cache/art-data" ]] || art_sandbox_die "--data-slots: linked cache folder"
     mkdir -p "$state/cache/art-data/pkg-$pkg"
     art_real "$state/cache/art-data/pkg-$pkg"
     [[ "${ART_REAL[0]}" == "$state/cache/art-data/pkg-$pkg" ]] || art_sandbox_die "--data-slots: ${ART_REAL[0]} is not $pkg's own folder"
@@ -147,4 +189,5 @@ $net"
   unset APKSIM_SECRETS_KEY_FILE
   ART_SANDBOX=(/usr/bin/sandbox-exec -p "$profile")
   ART_PROPS=("-Djava.io.tmpdir=$TMPDIR" "-Duser.dir=$cwd" -Dapksim.sandbox=true "-XX:ErrorFile=$TMPDIR/hs_err_pid%p.log")
+  if [[ -n "$binder" ]]; then ART_PROPS+=("-Dapksim.art.binderDir=$binder"); fi
 }

@@ -96,7 +96,7 @@ public final class Main {
             if (testApk != null) throw new IllegalArgumentException("expected just one --instrument TEST.apk");
             testApk = Path.of(value).toAbsolutePath();
           }
-          case "--bundles" -> bundlesDir = Path.of(value);
+          case "--bundles" -> bundlesDir = Path.of(value).toAbsolutePath();
           case "--bundles-on" -> bundlesAll = switch (value) {
             case "failed" -> false;
             case "all" -> true;
@@ -107,8 +107,8 @@ public final class Main {
             try { bundlesRedact.add(java.util.regex.Pattern.compile(value)); }
             catch (java.util.regex.PatternSyntaxException e) { throw new IllegalArgumentException("--bundles-redact: " + e.getMessage()); }
           }
-          case "--coverage" -> coverageDir = Path.of(value);
-          case "--test-outputs" -> testOutputs = Path.of(value);
+          case "--coverage" -> coverageDir = Path.of(value).toAbsolutePath();
+          case "--test-outputs" -> testOutputs = Path.of(value).toAbsolutePath();
           case "-e" -> {
             if (value.isBlank() || ++i == args.length) throw new IllegalArgumentException("expected -e KEY VALUE");
             arguments.put(value, args[i]);
@@ -228,6 +228,8 @@ public final class Main {
       // Registered first, so removed after everything in it.
       if (Boolean.getBoolean("apksim.sandbox")) new File(System.getProperty("java.io.tmpdir")).deleteOnExit();
       main.parse(args);
+      String binderDir = System.getProperty("apksim.art.binderDir");
+      if (binderDir != null && !main.child) new File(binderDir).deleteOnExit();
       if (main.headless || main.testApk != null) System.setProperty("java.awt.headless", "true");
       main.run();
     } catch (Throwable t) { die(running[0], t); }

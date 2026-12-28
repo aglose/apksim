@@ -1,10 +1,11 @@
 package dev.apksim.art;
 
 import dev.apksim.BinderLink;
+import dev.apksim.BinderLink.Wire;
 import dev.apksim.art.Vm.Obj;
 import java.awt.image.BufferedImage;
 import java.io.*;
-import java.net.Socket;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -22,14 +23,19 @@ final class ArtBinders implements AutoCloseable {
   private static final String APP = "Landroid/content/pm/ApplicationInfo;";
   private static final int INTERFACE = '_' << 24 | 'N' << 16 | 'T' << 8 | 'F';
 
+  private static Path binderDirectory() {
+    String dir = System.getProperty("apksim.art.binderDir");
+    return dir == null ? null : Path.of(dir);
+  }
+
   private final Vm vm;
-  private final BinderLink<Obj> link = new BinderLink<>(true) {
+  private final BinderLink<Obj> link = new BinderLink<>(true, binderDirectory()) {
     @Override protected Caller self() { return new Caller(Processes.uid(vm), Processes.pid(), vm.framework.context.pkg); }
     @Override protected Answer serve(Obj b, int handle, int code, int flags, byte[] payload, Caller who) {
       return ArtBinders.this.serve(b, handle, code, flags, payload, who);
     }
     @Override protected void died(int port) { ArtBinders.this.died(port); }
-    @Override protected void stream(long token, Socket s, DataInputStream in) throws IOException {
+    @Override protected void stream(long token, Wire s, DataInputStream in) throws IOException {
       Descriptors.End end = pipes.remove(token);
       if (end == null) throw new IOException("no such pipe");
       pump(s, end);
@@ -224,12 +230,24 @@ final class ArtBinders implements AutoCloseable {
   @Override public void close() {
     closed = true;
     link.close();
+    // A child can die without closing its listener. The hub closes last, after stopping its children.
+    Path dir = binderDirectory();
+    if (dir != null && vm.processes != null && !vm.processes.isOther()) {
+      try (var files = java.nio.file.Files.newDirectoryStream(dir, "[0-9]*")) {
+        for (Path file : files) {
+          if (java.nio.file.Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class,
+              java.nio.file.LinkOption.NOFOLLOW_LINKS).isOther()) java.nio.file.Files.deleteIfExists(file);
+        }
+      } catch (IOException ignored) {
+        // Another process may already have removed its socket.
+      }
+    }
   }
 
   // ---------------------------------------------------------------- pipes
 
   /** Carries a pipe's bytes between its end here and the socket to the process that has the other, until one closes. */
-  private static void pump(Socket s, Descriptors.End end) {
+  private static void pump(Wire s, Descriptors.End end) {
     try (s; end) {
       InputStream from = end instanceof InputStream in ? in : s.getInputStream();
       OutputStream to = end instanceof OutputStream out ? out : s.getOutputStream();
@@ -241,7 +259,7 @@ final class ArtBinders implements AutoCloseable {
 
   /** This process's descriptor for the end of a pipe that is in another. */
   private Obj openPipe(int port, long key, long token, boolean reads) throws IOException {
-    Socket s = BinderLink.openStream(port, key, token);
+    Wire s = link.openStream(port, key, token);
     Descriptors.End[] ends = Descriptors.pipe();
     link.pool.execute(() -> pump(s, ends[reads ? 1 : 0]));
     return Descriptors.wrapEnd(vm, ends[reads ? 0 : 1]);

@@ -6,7 +6,17 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.Closeable;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.Channels;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
@@ -20,7 +30,10 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -62,7 +75,10 @@ public abstract class BinderLink<B> implements AutoCloseable {
 
   private final long key = new SecureRandom().nextLong();
   private final boolean nested;
-  private ServerSocket server;
+  private Closeable server;
+  private int endpointId;
+  private final Path localDir;
+  private Path socketFile;
   private volatile boolean closed;
   private final Map<Integer, B> exported = new ConcurrentHashMap<>();
   private final Map<B, Integer> handles = new IdentityHashMap<>();
@@ -77,7 +93,60 @@ public abstract class BinderLink<B> implements AutoCloseable {
    * NESTED: a call that comes back to a process while a thread of it waits for the call it belongs to runs on that
    * thread, as the binder driver has it, so a monitor that thread holds is no deadlock. Both ends must agree.
    */
-  protected BinderLink(boolean nested) { this.nested = nested; }
+  protected BinderLink(boolean nested) { this(nested, null); }
+
+  /** For a sandbox that forbids even loopback. All of this launch's JVMs inherit the same private directory. */
+  protected BinderLink(boolean nested, Path localDir) {
+    this.nested = nested;
+    this.localDir = localDir;
+  }
+
+  /** One duplex connection. Use independent read and write locks even on JDKs where Channels shares a blocking lock. */
+  public static final class Wire implements Closeable {
+    private final Socket tcp;
+    private final SocketChannel unix;
+
+    private Wire(Socket tcp) throws IOException {
+      this.tcp = tcp;
+      unix = null;
+      try {
+        tcp.setTcpNoDelay(true);
+      } catch (IOException e) {
+        tcp.close();
+        throw e;
+      }
+    }
+
+    private Wire(SocketChannel unix) {
+      this.unix = unix;
+      tcp = null;
+    }
+
+    public InputStream getInputStream() throws IOException {
+      return tcp != null ? tcp.getInputStream() : Channels.newInputStream(unix);
+    }
+
+    public OutputStream getOutputStream() throws IOException {
+      if (tcp != null) return tcp.getOutputStream();
+      return new OutputStream() {
+        @Override public void write(int b) throws IOException { write(new byte[] {(byte) b}); }
+        @Override public void write(byte[] bytes, int start, int length) throws IOException {
+          ByteBuffer buffer = ByteBuffer.wrap(bytes, start, length);
+          while (buffer.hasRemaining()) unix.write(buffer);
+        }
+      };
+    }
+
+    @Override public void close() throws IOException {
+      if (tcp != null) tcp.close();
+      else unix.close();
+    }
+  }
+
+  private Wire dial(int id) throws IOException {
+    if (localDir == null) return new Wire(new Socket(InetAddress.getLoopbackAddress(), id));
+    return new Wire(SocketChannel.open(UnixDomainSocketAddress.of(localDir.resolve(Integer.toString(id)))));
+  }
 
   /** This process, as the other end of a connection is told. */
   protected abstract Caller self();
@@ -88,7 +157,7 @@ public abstract class BinderLink<B> implements AutoCloseable {
   /** The endpoint at PORT is gone. */
   protected abstract void died(int port);
   /** A connection for the stream TOKEN, which the implementation closes. */
-  protected void stream(long token, Socket s, DataInputStream in) throws IOException {
+  protected void stream(long token, Wire s, DataInputStream in) throws IOException {
     throw new IOException("no streams here");
   }
 
@@ -102,19 +171,43 @@ public abstract class BinderLink<B> implements AutoCloseable {
   public final synchronized int port() throws IOException {
     if (closed) throw new IOException("closed");
     if (server == null) {
-      ServerSocket s = server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+      ServerSocket tcp = localDir == null ? new ServerSocket(0, 50, InetAddress.getLoopbackAddress()) : null;
+      ServerSocketChannel unix = null;
+      if (tcp != null) {
+        server = tcp;
+        endpointId = tcp.getLocalPort();
+      } else {
+        // A dead child can leave a socket behind. Never reuse or unlink an existing endpoint.
+        endpointId = new SecureRandom().nextInt(Integer.MAX_VALUE - 1) + 1;
+        Path file = localDir.resolve(Integer.toString(endpointId));
+        unix = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
+        try {
+          unix.bind(UnixDomainSocketAddress.of(file), 50);
+        } catch (IOException | RuntimeException e) {
+          unix.close();
+          throw e;
+        }
+        socketFile = file;
+        server = unix;
+      }
+      ServerSocketChannel listener = unix;
       daemon(() -> {
         while (true) {
           try {
-            Socket c = s.accept();
-            pool.execute(() -> admit(c));
-          } catch (IOException | RejectedExecutionException e) {
+            Wire c = tcp != null ? new Wire(tcp.accept()) : new Wire(listener.accept());
+            try {
+              pool.execute(() -> admit(c));
+            } catch (RejectedExecutionException e) {
+              c.close();
+              return;
+            }
+          } catch (IOException e) {
             return;
           }
         }
       }, "apksim-binder-accept").start();
     }
-    return server.getLocalPort();
+    return endpointId;
   }
 
   public final long key() { return key; }
@@ -123,21 +216,28 @@ public abstract class BinderLink<B> implements AutoCloseable {
   public final String endpoint() throws IOException { return port() + ":" + Long.toHexString(key); }
 
   /** A connection from another process, once it has sent this endpoint's key; any other is closed. */
-  private void admit(Socket c) {
+  private void admit(Wire c) {
+    // Unix channels lack SO_TIMEOUT. Only abort a connection still waiting for the handshake.
+    AtomicBoolean pending = new AtomicBoolean(c.tcp == null);
     try {
-      c.setSoTimeout(5000);
+      if (c.tcp != null) c.tcp.setSoTimeout(5000);
+      else CompletableFuture.delayedExecutor(5, TimeUnit.SECONDS).execute(() -> {
+        if (pending.getAndSet(false)) try { c.close(); } catch (IOException ignored) {}
+      });
       DataInputStream in = new DataInputStream(c.getInputStream());
       if (!MessageDigest.isEqual(longBytes(in.readLong()), longBytes(key))) throw new IOException("wrong key");
       int uid = in.readInt();
       if (uid == STREAM) {
         long token = in.readLong();
-        c.setSoTimeout(0);
+        pending.set(false);
+        if (c.tcp != null) c.tcp.setSoTimeout(0);
         stream(token, c, in);
         return;
       }
       Caller who = new Caller(uid, in.readInt(), in.readUTF());
+      pending.set(false);
       met(who);
-      c.setSoTimeout(0);
+      if (c.tcp != null) c.tcp.setSoTimeout(0);
       Conn conn = new Conn(c, -1, 0);
       conn.peer = who;
       accepted.add(conn);
@@ -182,11 +282,15 @@ public abstract class BinderLink<B> implements AutoCloseable {
   }
 
   /** A connection of its own for the bytes of the stream that PORT's process knows as TOKEN. */
-  public static Socket openStream(int port, long key, long token) throws IOException {
-    Socket s = new Socket(InetAddress.getLoopbackAddress(), port);
-    s.setTcpNoDelay(true);
-    s.getOutputStream().write(ByteBuffer.allocate(20).putLong(key).putInt(STREAM).putLong(token).array());
-    return s;
+  public final Wire openStream(int port, long key, long token) throws IOException {
+    Wire s = dial(port);
+    try {
+      s.getOutputStream().write(ByteBuffer.allocate(20).putLong(key).putInt(STREAM).putLong(token).array());
+      return s;
+    } catch (IOException e) {
+      s.close();
+      throw e;
+    }
   }
 
   private Conn reach(int port, long key) throws IOException {
@@ -196,8 +300,13 @@ public abstract class BinderLink<B> implements AutoCloseable {
       c = out.get(port);
       if (c != null && !c.closed) return c;
       if (closed) throw new IOException("closed");
-      Socket s = new Socket(InetAddress.getLoopbackAddress(), port);
-      c = new Conn(s, port, key);
+      Wire s = dial(port);
+      try {
+        c = new Conn(s, port, key);
+      } catch (IOException e) {
+        s.close();
+        throw e;
+      }
       out.put(port, c);
       c.start();
       return c;
@@ -211,6 +320,7 @@ public abstract class BinderLink<B> implements AutoCloseable {
       if (server != null) {
         try {
           server.close();
+          if (socketFile != null) Files.deleteIfExists(socketFile);
         } catch (IOException ignored) {
           // Closed.
         }
@@ -279,7 +389,7 @@ public abstract class BinderLink<B> implements AutoCloseable {
 
   /** One connection: calls and replies in both directions, framed; one reader thread. */
   private final class Conn {
-    final Socket socket;
+    final Wire socket;
     final int port;  // the endpoint it reaches, or -1 for one accepted here
     final DataOutputStream os;
     final DataInputStream is;
@@ -292,10 +402,9 @@ public abstract class BinderLink<B> implements AutoCloseable {
     volatile Caller peer;
 
     /** KEY: the endpoint's key, sent first on a connection made here (0 for one accepted here, already admitted). */
-    Conn(Socket s, int port, long key) throws IOException {
+    Conn(Wire s, int port, long key) throws IOException {
       this.socket = s;
       this.port = port;
-      s.setTcpNoDelay(true);
       os = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 1 << 16));
       is = new DataInputStream(new BufferedInputStream(s.getInputStream(), 1 << 16));
       // A connection made here opens with the key and who this is; one accepted here answers with who this is (the

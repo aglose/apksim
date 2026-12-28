@@ -19,8 +19,6 @@ import sys
 import tempfile
 import time
 
-from art_jdk import tool
-
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "testapks/process-fixture/process-fixture.apk"
 PLAIN = ROOT / "testapks/focus-fixture/focus-fixture.apk"
@@ -147,11 +145,26 @@ def ends(tmp):
     report("no launch files left after killing the parent", not secrets, secrets)
 
 
+def offline(tmp):
+    har = tmp / "empty.har"
+    har.write_text('{"log":{"entries":[]}}')
+    for options in (["--no-network"], ["--network", "replay", har]):
+        app = App(tmp, "--processes", "declared", *options, "--activity", ".DeepBinder")
+        app.says("Processes: DONE", 120)
+        done = re.search(r"Processes: DONE (\d+)/(\d+)", app.log())
+        report(f"{options[0]}: nested Binder calls and pipes", done and done[1] == done[2] and int(done[1]), app.log()[-1500:])
+        if sys.platform == "darwin" and shutil.which("lsof"):
+            ports = [port for pid in [app.jvm(), *app.others()] if alive(pid) for port in listening(pid)]
+            report("no TCP listeners for offline Binder", not ports, ports)
+        app.end()
+
+
 def endpoint(tmp):
     if not shutil.which("lsof"):
         print("NOT RUN the endpoint's checks: no lsof")
         return
-    app = App(tmp, "--processes", "declared", "--no-network", "--activity", ".Deep")
+    # Exercise the ordinary TCP endpoint too. The offline Mac sandbox uses no TCP endpoint.
+    app = App(tmp, "--processes", "declared", "--activity", ".Deep")
     app.says("Processes: DONE", 200)
     ports = listening(app.jvm())
     for pid in app.others():
@@ -181,13 +194,15 @@ def endpoint(tmp):
 def costs_nothing(tmp):
     """An app that declares no other process, and one that does when nobody asked for them."""
     for name, apk, options in ("an app without android:process", PLAIN, ["--processes", "declared"]), ("a launch without the option", FIXTURE, []):
-        loaded = tmp / "loaded.txt"
-        app = App(tmp, "--no-network", *options, apk=apk, env={"JAVA_TOOL_OPTIONS": f"-Xlog:class+load:file={loaded}"})
+        app = App(tmp, "--no-network", *options, apk=apk, env={"JAVA_TOOL_OPTIONS": "-Xlog:class+load"})
         app.says("first-frame")
         time.sleep(1)
-        classes = re.findall(r"dev\.apksim\.(?:art\.)?(?:BinderLink|ArtBinders|ArtProcesses|ProcessFiles)\S*", loaded.read_text())
-        report(f"{name} loads no class for them", loaded.stat().st_size > 1000 and not classes, sorted(set(classes)))
-        jstack = subprocess.run([tool("jstack"), str(app.jvm())], capture_output=True, text=True).stdout
+        classes = re.findall(r"dev\.apksim\.(?:art\.)?(?:BinderLink|ArtBinders|ArtProcesses|ProcessFiles)\S*", app.log())
+        report(f"{name} loads no class for them", "[class,load]" in app.log() and not classes, sorted(set(classes)))
+        # The sandbox denies attaching a debugger and writing a log outside the scratch folder.
+        app.process.send_signal(signal.SIGQUIT)
+        app.says("JNI global refs", 8)
+        jstack = app.log()
         threads = re.findall(r'^"([^"]+)"', jstack, re.M)
         report("has no thread", len(threads) > 5 and not [t for t in threads if re.match("apksim-(binder|to-|process|calls)", t)], threads)
         report("and no port", not shutil.which("lsof") or not listening(app.jvm()), listening(app.jvm()))
@@ -207,6 +222,7 @@ if __name__ == "__main__":
             report("app-processes-check.sh", same.returncode == 0, "see above")
         screens(tmp)
         ends(tmp)
+        offline(tmp)
         endpoint(tmp)
         costs_nothing(tmp)
     print("art-processes-check: " + ("FAILED" if failures else "ALL PASSED"))

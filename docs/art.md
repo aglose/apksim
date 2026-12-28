@@ -339,35 +339,44 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 
 ## The Mac sandbox
 
-On macOS the launcher runs this engine under `sandbox-exec`, with stricter rules than the default engine's. No option is
-needed, and an app needs no change. The process and whatever it starts can
+The macOS launcher runs ART and its child processes under `sandbox-exec` by default. The same restrictions
+apply to host JNI libraries and plugins.
 
-- **read** the apksim folder, the JDK, the macOS system, and the files that the command names: the APK, `--instrument`,
-  `--plugin`, `--network replay`, `--control-token-file` and `APKSIM_ART_FFMPEG`. With `--adb` also the Android SDK's build tools.
-  Nothing else in your home folder, in `/Users`, on other volumes, in temporary folders or in apksim's state folder,
-  which holds other apps' data.
-- **write** a temporary folder of its own, removed when it ends, the `--shot` file, and with `--data-slots NAME` that app's
-  slots of that name. With `--control` also `.png` files under `/tmp` and the state folder's `screenshots`
-  (`work/screenshots` in a checkout), in folders that exist. A `shot` elsewhere answers with an error that says so.
-  Never apksim's own files, its options or the class archive.
-- **connect** where it likes, or nowhere with `--no-network` or `--network replay`: these now also hold for plugins and for
-  the engine itself. No local (Unix) sockets of other programs, such as an SSH agent or a container engine.
+- **Reads.** ART can read the JDK, macOS system files, engine options, runtime files and class archive.
+  It can read the APK and files you supply with `--instrument`, `--plugin`, `--network replay`,
+  `--control-token-file` and `APKSIM_ART_FFMPEG`. With `--adb` it can read the Android SDK build tools.
+  The rest of the checkout, home folders, mounted volumes and temporary folders are private.
+- **Writes.** Each launch gets its own temporary folder, normally removed on exit. `--data-slots NAME` lets the
+  app read and write that package's slots with that name. The launcher protects its options and class archive.
+- **Test artifacts.** During instrumentation, ART can read and write the folders you name with
+  `--bundles` and `--coverage`, and the `googletest` folder under `--test-outputs` (by default under
+  `cache/test-outputs` in the state folder). Use dedicated directories, for example `work/reports` in a checkout.
+- **Screenshots.** `--shot FILE` grants write access to that file. Choose a regular file or a new name.
+  Symlinks are refused. With `--control`, save `.png` files in existing folders under `/tmp` or in the state
+  folder's `screenshots` directory (`work/screenshots` in a checkout).
+- **Network.** `--no-network` and `--network replay` block outbound connections, including loopback.
+  With `--processes declared`, offline processes exchange Binder calls and pipes over Unix sockets private to the launch.
+  Online launches can reach servers on your Mac and network, including other simulators' control ports.
+  The sandbox blocks Unix sockets such as those of SSH agents and container engines.
 
-It cannot open other applications, send them Apple events, read the clipboard, signal other processes, change
-preferences or type into the terminal it was started from.
+The sandbox also restricts opening applications, sending Apple events, accessing the clipboard, signaling
+other processes, changing preferences and typing into the terminal that started the launch.
 
-`--no-sandbox` on the command line turns all of this off. A saved one is ignored. Inside another program's sandbox macOS may
-refuse to start a second one, and the launch fails. The launcher refuses paths
-with a quote, a backslash or a line break. The sandbox narrows what a mistake or a hostile app can reach. It does not make an untrusted APK safe:
+Only an explicit `--no-sandbox` flag on the command line turns this off. A saved flag is ignored.
+If macOS refuses to start a sandbox inside an existing one, the launch fails. Paths containing quotes,
+backslashes or line breaks are unsupported.
 
-- An online app can reach servers on your Mac and network, among them other simulators' control ports.
-- Other macOS services stay reachable to native code and plugins, and the names and sizes of files stay visible to
-  code that guesses their paths. Accepting connections is not limited by `--no-network`.
-- With `--webview offline`, WebKit's own processes are outside this sandbox, in Apple's. The page is kept offline by its content rules.
-- An APK that claims another app's package name gets that app's data slots.
-- Tools that start the engine's JAR with `java` themselves, such as `scripts/art-ready.py`, run without it.
+**Use trusted APKs and plugins only.** These limits still apply.
 
-`python3 scripts/art-sandbox-check.py` tries each of these from a shell, an app's native method and a plugin, with and without the sandbox.
+- Host JNI and plugins can read inherited environment variables and standard streams. Keep credentials out of them.
+- Other macOS services remain reachable. File metadata may be visible to code that guesses a path.
+  The network restrictions leave incoming connections available for control and adb.
+- With `--webview offline`, WebKit processes run under Apple's sandbox. Content rules keep the page offline.
+- An APK claiming another app's package name can access its named slots.
+- Tools that start the JAR directly with `java`, such as `scripts/art-ready.py`, run outside the launcher sandbox.
+
+`python3 scripts/art-sandbox-check.py` checks file and network access from a shell, an app's native method
+and a plugin, with and without the sandbox.
 
 ## Measuring it
 
