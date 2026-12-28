@@ -33,6 +33,7 @@ import javax.microedition.khronos.egl.EGLConfig as EGLConfig10
 import javax.microedition.khronos.egl.EGLContext as EGLContext10
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -434,6 +435,61 @@ class GlesTest {
         EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, 0x3142 /* EGL_RECORDABLE_ANDROID */, 1, EGL14.EGL_NONE)
       assertTrue(EGL14.eglChooseConfig(dpy, plain, 0, configs, 0, 1, count, 0))
       assertEquals("configs", 1, count[0])
+    } finally {
+      EGL14.eglTerminate(dpy)
+    }
+  }
+
+  /**
+   * A chooser that asks for no alpha size gets configs with and without one to pick from, as on a device: libGDX's looks
+   * for exactly 8, 8, 8 and 0. ANGLE's all have alpha, so a game's GLSurfaceView found none and ended the app.
+   */
+  @Test
+  fun configsWithAndWithoutAlphaAreOffered() {
+    val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    assertTrue(EGL14.eglInitialize(dpy, version, 0, version, 1))
+    try {
+      val attributes = intArrayOf(EGL14.EGL_RED_SIZE, 4, EGL14.EGL_GREEN_SIZE, 4, EGL14.EGL_BLUE_SIZE, 4,
+        EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_NONE)
+      val all = IntArray(1)
+      assertTrue(EGL14.eglChooseConfig(dpy, attributes, 0, null, 0, 0, all, 0))
+      val configs = arrayOfNulls<EGLConfig>(all[0])
+      val count = IntArray(1)
+      assertTrue(EGL14.eglChooseConfig(dpy, attributes, 0, configs, 0, configs.size, count, 0))
+      assertEquals("as many as were counted", all[0], count[0])
+      fun size(config: EGLConfig?, attribute: Int) = IntArray(1).also { assertTrue(EGL14.eglGetConfigAttrib(dpy, config, attribute, it, 0)) }[0]
+      val rgb8 = configs.filter { c -> listOf(EGL14.EGL_RED_SIZE, EGL14.EGL_GREEN_SIZE, EGL14.EGL_BLUE_SIZE).all { size(c, it) == 8 } }
+      assertTrue("RGBA 8888", rgb8.any { size(it, EGL14.EGL_ALPHA_SIZE) == 8 })
+      val opaque = rgb8.firstOrNull { size(it, EGL14.EGL_ALPHA_SIZE) == 0 && size(it, EGL14.EGL_DEPTH_SIZE) >= 16 }
+      assertNotNull("RGBX 8888 with depth", opaque)
+      assertEquals("buffer size", 24, size(opaque, EGL14.EGL_BUFFER_SIZE))
+      val surface = EGL14.eglCreatePbufferSurface(dpy, opaque, intArrayOf(EGL14.EGL_WIDTH, 8, EGL14.EGL_HEIGHT, 8, EGL14.EGL_NONE), 0)
+      val context = EGL14.eglCreateContext(dpy, opaque, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+      assertTrue(EGL14.eglMakeCurrent(dpy, surface, surface, context))
+      GLES20.glClearColor(0f, 1f, 0f, 1f)
+      GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+      val pixels = ByteBuffer.allocateDirect(4)
+      GLES20.glReadPixels(4, 4, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels)
+      assertEquals("green", 0xff, pixels.get(1).toInt() and 0xff)
+      // A window, as a game has. Its surface keeps the config, to be made again when the window's size changes (EglWindow).
+      val texture = SurfaceTexture(false)
+      texture.setDefaultBufferSize(16, 12)
+      val producer = Surface(texture)
+      val window = EGL14.eglCreateWindowSurface(dpy, opaque, producer, intArrayOf(EGL14.EGL_NONE), 0)
+      assertNotEquals(EGL14.EGL_NO_SURFACE, window)
+      assertTrue(EGL14.eglMakeCurrent(dpy, window, window, context))
+      assertEquals(16 to 12, querySize(dpy, window))
+      GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+      texture.setDefaultBufferSize(32, 24)
+      assertTrue(EGL14.eglSwapBuffers(dpy, window))
+      assertEquals("the window's new size", 32 to 24, querySize(dpy, window))
+      EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+      EGL14.eglDestroySurface(dpy, window)
+      producer.release()
+      texture.release()
+      EGL14.eglDestroySurface(dpy, surface)
+      EGL14.eglDestroyContext(dpy, context)
     } finally {
       EGL14.eglTerminate(dpy)
     }

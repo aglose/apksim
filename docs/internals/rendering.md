@@ -266,6 +266,18 @@ the view stays blank. With real GL, ANGLE or Mesa draws and the view shows it (n
   client version is made (GLSurfaceView's defaults for both failed: "No config chosen", then a NullPointerException).
 - A config chosen for an alpha size of exactly 0 says it has none. ANGLE's all have alpha, and GLSurfaceView's default
   chooser takes only one without.
+- Asked for no alpha size, `eglChooseConfig` lists configs with and without alpha, as a device does: where all of the
+  library's that match have it (ANGLE's), each comes once more after them, said to have none. Its handle is the library's
+  with a bit set (`OPAQUE`), taken off again before the library sees it. libGDX's chooser asks for 4 bits a colour, then
+  looks for exactly 8, 8, 8 and 0, so libGDX games with the default configuration ended on a Mac with "mEglConfig not
+  initialized" (Antimine). `GlesTest.configsWithAndWithoutAlphaAreOffered`, which fails without this on a Mac only
+  (`native-loader-check.sh`), as Mesa has configs without alpha itself.
+  - The added configs come last, so whoever takes the first gets the library's as before; EGL sorts a smaller buffer first.
+  - Not done: the surface keeps its alpha, so `glReadPixels` and destination-alpha blending see what was written (a window
+    shows opaque); native EGL (`nativegl.c`), where a game engine gets the library's list alone; RGB 565 configs, which
+    ANGLE on Metal does not list; a number of its own for the added config (`EGL_CONFIG_ID` is that of the one with alpha);
+    an app that passes such a config's `getNativeHandle()` to native code; and the stand-in without a GLES library, where
+    these games still end the same way.
 - Test runs keep Robolectric's SurfaceHolder, so there no surface comes up and the renderer is not called.
 - Not done: OpenGL ES 1's own functions, so a renderer that draws with the matrix stack and vertex arrays runs but shows only what it clears.
 `scripts/replaced-class-check.sh`.

@@ -148,20 +148,74 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
     }
     try (Arena a = Arena.ofConfined()) {
       Gl.Copy attribs = Gl.array(a, pbufferConfig(attribList, attribOffset), 0);
-      MemorySegment out = a.allocate(ValueLayout.ADDRESS, Math.max(1, configSize));
+      MemorySegment out = a.allocate(ValueLayout.ADDRESS, CONFIGS);
       MemorySegment n = a.allocate(ValueLayout.JAVA_INT);
-      boolean r = ok(Gl.call("eglChooseConfig", "IPPPIP", ptr(dpy), attribs.seg(),
-          configs == null ? MemorySegment.NULL : out, configSize, n));
-      int count = n.get(ValueLayout.JAVA_INT, 0);
-      if (numConfig != null) numConfig[numConfigOffset] = count;
+      boolean r = ok(Gl.call("eglChooseConfig", "IPPPIP", ptr(dpy), attribs.seg(), out, CONFIGS, n));
+      int count = r ? n.get(ValueLayout.JAVA_INT, 0) : 0;
+      int all = leavesAlphaOpen(attribList, attribOffset) && allHaveAlpha(a, dpy, out, count) ? 2 * count : count;
       if (configs != null) {
-        for (int i = 0; i < Math.min(count, configSize); i++) {
-          configs[configsOffset + i] = handle(EGLConfig.class, out.getAtIndex(ValueLayout.ADDRESS, i).address());
+        all = Math.max(0, Math.min(all, configSize));
+        for (int i = 0; i < all; i++) {
+          long config = out.getAtIndex(ValueLayout.ADDRESS, i % count).address();
+          configs[configsOffset + i] = handle(EGLConfig.class, i < count ? config : config | OPAQUE);
         }
-        NO_ALPHA.set(asksNoAlpha(attribList, attribOffset) ? alphaOnly(dpy, configs, configsOffset, Math.min(count, configSize)) : null);
+        NO_ALPHA.set(asksNoAlpha(attribList, attribOffset) ? alphaOnly(dpy, configs, configsOffset, all) : null);
       }
+      if (numConfig != null) numConfig[numConfigOffset] = all;
       return r;
     }
+  }
+
+  /** Room for all of the library's configs (Mesa has the most), as in nativegl.c. */
+  private static final int CONFIGS = 512;
+
+  /**
+   * Set in the handle of a config that is another one said to have no alpha. A device offers RGBX configs beside its RGBA
+   * ones, and code that asks for no alpha size and then looks through the list for a config without one (libGDX's chooser,
+   * whose "mEglConfig not initialized" ended Antimine) finds none in ANGLE's. So where all that match have alpha, each is
+   * there once more without, after them: whoever takes the first gets the library's as before. An address or an index never
+   * has this bit.
+   */
+  private static final long OPAQUE = 1L << 62;
+
+  private static boolean opaque(EGLConfig config) {
+    return config != null && (config.getNativeHandle() & OPAQUE) != 0;
+  }
+
+  /** The library's own config. */
+  private static MemorySegment real(EGLConfig config) {
+    return opaque(config) ? MemorySegment.ofAddress(config.getNativeHandle() & ~OPAQUE) : ptr(config);
+  }
+
+  /** Whether a config without alpha would do too: neither its size, its number nor something that needs alpha was asked for. */
+  private static boolean leavesAlphaOpen(int[] attribList, int offset) {
+    int buffer = 0;
+    for (int i = offset; attribList != null && i + 1 < attribList.length && attribList[i] != EGL14.EGL_NONE; i += 2) {
+      int value = attribList[i + 1];
+      switch (attribList[i]) {  // by number: the runtime's EGL14 has no compile-time constants
+        case 0x3028 /* EGL_CONFIG_ID */ -> {
+          return false;
+        }
+        case 0x3021 /* EGL_ALPHA_SIZE */ -> {
+          if (value != -1 /* EGL_DONT_CARE */) return false;
+        }
+        case 0x303A /* EGL_BIND_TO_TEXTURE_RGBA */ -> {
+          if (value == 1) return false;
+        }
+        case 0x3020 /* EGL_BUFFER_SIZE */ -> buffer = value;
+        default -> { }
+      }
+    }
+    return buffer <= 24;
+  }
+
+  private static boolean allHaveAlpha(Arena a, EGLDisplay dpy, MemorySegment configs, int count) {
+    MemorySegment alpha = a.allocate(ValueLayout.JAVA_INT);
+    for (int i = 0; i < count; i++) {
+      if (!ok(Gl.call("eglGetConfigAttrib", "IPPIP", ptr(dpy), configs.getAtIndex(ValueLayout.ADDRESS, i), EGL14.EGL_ALPHA_SIZE, alpha))
+          || alpha.get(ValueLayout.JAVA_INT, 0) == 0) return false;
+    }
+    return true;
   }
 
   /**
@@ -276,11 +330,19 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
     }
     try (Arena a = Arena.ofConfined()) {
       MemorySegment v = a.allocate(ValueLayout.JAVA_INT);
-      boolean r = ok(Gl.call("eglGetConfigAttrib", "IPPIP", ptr(dpy), ptr(config), attribute, v));
+      boolean r = ok(Gl.call("eglGetConfigAttrib", "IPPIP", ptr(dpy), real(config), attribute, v));
       value[offset] = v.get(ValueLayout.JAVA_INT, 0);
       if (attribute == EGL14.EGL_ALPHA_SIZE && config != null) {
         java.util.Set<Long> noAlpha = NO_ALPHA.get();
         if (noAlpha != null && noAlpha.contains(config.getNativeHandle())) value[offset] = 0;
+      }
+      if (r && opaque(config)) {
+        if (attribute == EGL14.EGL_ALPHA_SIZE) {
+          value[offset] = 0;
+        } else if (attribute == EGL14.EGL_BUFFER_SIZE) {
+          ok(Gl.call("eglGetConfigAttrib", "IPPIP", ptr(dpy), real(config), EGL14.EGL_ALPHA_SIZE, v));
+          value[offset] -= v.get(ValueLayout.JAVA_INT, 0);
+        }
       }
       // A window surface here is a pbuffer, so what draws into these draws into windows (Mesa's surfaceless have no such bit).
       if (r && attribute == EGL_SURFACE_TYPE && (value[offset] & EGL_PBUFFER_BIT) != 0) value[offset] |= EGL_WINDOW_BIT;
@@ -301,7 +363,7 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
     }
     try (Arena a = Arena.ofConfined()) {
       Gl.Copy attribs = Gl.array(a, attribList, offset);
-      return handle(EGLContext.class, addr(Gl.call("eglCreateContext", "PPPPP", ptr(dpy), ptr(config), ptr(share), attribs.seg())));
+      return handle(EGLContext.class, addr(Gl.call("eglCreateContext", "PPPPP", ptr(dpy), real(config), ptr(share), attribs.seg())));
     }
   }
 
@@ -327,7 +389,7 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
     if (!on()) return ShadowEGL14.eglCreatePbufferSurface(dpy, config, attribList, offset);
     try (Arena a = Arena.ofConfined()) {
       Gl.Copy attribs = Gl.array(a, attribList, offset);
-      return handle(EGLSurface.class, addr(Gl.call("eglCreatePbufferSurface", "PPPP", ptr(dpy), ptr(config), attribs.seg())));
+      return handle(EGLSurface.class, addr(Gl.call("eglCreatePbufferSurface", "PPPP", ptr(dpy), real(config), attribs.seg())));
     }
   }
 
@@ -388,7 +450,7 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
       int[] alpha = {1};
       eglGetConfigAttrib(dpy, config, EGL14.EGL_ALPHA_SIZE, alpha, 0);
       Gl.watchWindows();
-      EglWindow.open(target, dpy.getNativeHandle(), config.getNativeHandle(), alpha[0] == 0, s.getNativeHandle(), size);
+      EglWindow.open(target, dpy.getNativeHandle(), real(config).address(), alpha[0] == 0, s.getNativeHandle(), size);
     }
     return s;
   }

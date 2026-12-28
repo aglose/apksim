@@ -3,7 +3,7 @@
 # NativeBitmapTest as they are, with DexLoadingTest (libraries of a class loader the app made), ProcFilesTest (/proc,
 # which on a Mac is all native/devicepaths.c's), CaFolderTest (the system's certificates as files), TimeZoneFileTest (its time zones), InotifyTest and
 # NativeLogTest (liblog's lines in logcat), the loader tests again with --move-shared-data, --skip-library and
-# -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, three in beam's sandbox, NativeEglTest and one of GlesTest (which
+# -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, three in beam's sandbox, NativeEglTest and some of GlesTest (which
 # need a GLES library on this Mac), the cache of ANGLE's shaders (gl-cache-check.sh), and native code that overflows its stack
 # (native-overflow-check.sh); first the stubs (native-stubs-check.py). Between the runs every test must have run: one
 # that is skipped in all of them fails the check, but for NativeEglTest's with no GLES library. The Linux image runs
@@ -73,9 +73,10 @@ run os "$OS.OsFilesTest,$OS.OsMemoryTest,$OS.OsDescriptorsTest"
 APKSIM_DEVICE_PATHS=0 run fstat "$OS.OsFilesTest#fstatTellsOfTheOpenFile"  # without devicepaths.c's /proc
 run statvfs "$OS.OsFilesTest#statvfsTellsOfTheFileSystem" -- --jvm -Dapksim.beamSandbox=true  # as StatFs hides the disk
 # Native EGL and windows, on ANGLE (dev.apksim.gl.Gl.libraryDir's folders).
-# With GlesTest's case for what msaaresolve.c works around in Java's calls: Linux's run of that class has another library.
+# With some GlesTest cases, two of which say nothing on Linux, whose run of that class has another library: what
+# msaaresolve.c works around in Java's calls, and configs without alpha.
 GLES="$("$ROOT/scripts/gles.sh" "$ROOT" dir || true)"
-GLES_TESTS="dev.apksim.composeapp.GlesTest#aMultisampledFramebufferKeepsWhatIsDrawn,dev.apksim.composeapp.GlesTest#javaEglDrawsIntoAnImageReader,dev.apksim.composeapp.GlesTest#javaEglDrawsIntoAStandaloneSurfaceTexture,dev.apksim.composeapp.GlesTest#egl10RendersIntoAWindowSurfaceOfASurfaceTexture"
+GLES_TESTS="dev.apksim.composeapp.GlesTest#aMultisampledFramebufferKeepsWhatIsDrawn,dev.apksim.composeapp.GlesTest#javaEglDrawsIntoAnImageReader,dev.apksim.composeapp.GlesTest#javaEglDrawsIntoAStandaloneSurfaceTexture,dev.apksim.composeapp.GlesTest#egl10RendersIntoAWindowSurfaceOfASurfaceTexture,dev.apksim.composeapp.GlesTest#configsWithAndWithoutAlphaAreOffered"
 run egl "dev.apksim.composeapp.NativeEglTest${GLES:+,$GLES_TESTS}"
 echo "native EGL: ${GLES:-no GLES library on this Mac, so NativeEglTest was skipped}"
 if [[ -n "$GLES" ]]; then  # msaaresolve.c does its work for one build only, whose hash it has
