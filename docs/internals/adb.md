@@ -408,9 +408,10 @@ The CLI forwards the same TCP port on host and device. Both live on the Mac, so 
 back to the CLI in a loop. MaestroDriver adapts the translated grpcServer method in the tool's loader to bind
 Netty on an ephemeral loopback port and records the started server. AdbServer routes the requested device port
 there. The driver calls `NettyServerBuilder.forPort(port)` in 2.2.0 and 2.13.0 and, since it listens on loopback only,
-`forAddress(127.0.0.1:port)` in 2.14.0 (issue 1628): either argument is dropped for `MaestroDriver.address()`. A driver that
-binds in another way (credentials, a second address or server) is refused with what it calls, as part of it would
-listen where the bridge did not choose. `scripts/check-maestro-driver.sh` (CI quick check, no Maestro) runs both shapes
+`forAddress(127.0.0.1:port)` in 2.14.0 (issue 1628): either argument is dropped for `MaestroDriver.address()`. A gRPC
+server that `grpcServer` sets up in another way (credentials, a second address or server) is refused with what it calls,
+as part of it would listen where the bridge did not choose. Only that method is checked: a listener opened elsewhere in the
+driver, or a plain socket, would go unnoticed. `scripts/check-maestro-driver.sh` (CI quick check, no Maestro) runs both shapes
 and the refusals against stand-ins for gRPC. Uninstall shuts down gRPC and interrupts the waiting test thread so a later run can start a new driver.
 Check with `maestro --device localhost:PORT test scripts/maestro-check.yaml` against the headless Compose app.
 The flow goes Home → Trips → Home and checks Trip note appears and disappears. No process reset or pm clear on a plain --adb connection.

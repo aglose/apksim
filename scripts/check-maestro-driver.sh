@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks MaestroDriver.adapt on a plain JVM without Maestro (issue 1628): stand-ins for gRPC and for the driver's
 # grpcServer, as Maestro 2.13.0 (forPort) and 2.14.0 (forAddress) have it, must bind on the bridge's own loopback port
-# and be forwarded to; drivers that bind in any other way must be refused. Needs work/apksim.jar (scripts/build.sh).
+# and be forwarded to; a grpcServer that sets its server up in any other way must be refused. Needs work/apksim.jar (scripts/build.sh).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"

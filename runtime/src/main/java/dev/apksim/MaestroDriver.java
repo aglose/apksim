@@ -76,8 +76,9 @@ public final class MaestroDriver {
 
   /**
    * Only the isolated driver's grpcServer method. Keep gRPC types out of the host class path. The driver names its port
-   * with forPort(port) up to Maestro 2.13 and with forAddress(127.0.0.1:port) from 2.14. A driver that binds in any other
-   * way is refused: it would listen where the bridge did not choose.
+   * with forPort(port) up to Maestro 2.13 and with forAddress(127.0.0.1:port) from 2.14. A gRPC server that grpcServer
+   * sets up in any other way is refused: it would listen where the bridge did not choose. Only that method is checked,
+   * so a listener the driver opened elsewhere, or a plain socket, would go unnoticed.
    */
   static byte[] adapt(byte[] bytes) {
     ClassNode cls = new ClassNode();
