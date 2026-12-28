@@ -52,7 +52,8 @@ class JobsActivity : ComponentActivity() {
       androidx.core.app.JobIntentService.enqueueWork(this, WorkIntentService::class.java, 71, Intent(name))
     }
     val job = JobInfo.Builder(72, ComponentName(this, WorkJobService::class.java)).setOverrideDeadline(0).build()
-    for (name in listOf("d", "e")) getSystemService(JobScheduler::class.java).enqueue(job, JobWorkItem(Intent(name)))
+    val twice = JobWorkItem(Intent("d"))
+    for (item in listOf(twice, twice, JobWorkItem(Intent("e")))) getSystemService(JobScheduler::class.java).enqueue(job, item)
   }
 }
 
@@ -101,6 +102,7 @@ class InterruptedJobService : JobService() {
 @Suppress("DEPRECATION")
 class WorkIntentService : androidx.core.app.JobIntentService() {
   override fun onHandleWork(intent: Intent) {
+    android.util.Log.i("WorkIntentService", "handled " + intent.action)
     byIntentService += "${intent.action}#1"  // (it keeps the JobWorkItem, and its delivery count, to itself)
   }
 }

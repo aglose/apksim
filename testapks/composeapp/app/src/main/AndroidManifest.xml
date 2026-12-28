@@ -517,7 +517,7 @@
                 <data android:scheme="apksim" android:host="jobs" />
             </intent-filter>
         </activity>
-        <service android:name=".WorkIntentService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
+        <service android:name=".WorkIntentService" android:process=":other" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
         <service android:name=".InterruptedJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
         <service android:name=".WorkJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
         <!-- apksim://mediaplayer?src=NAME: the framework MediaPlayer over an asset's descriptor, as an app plays a sound effect (issue 488). -->

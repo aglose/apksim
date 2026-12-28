@@ -959,7 +959,7 @@ drive restart 'wait 2000' >/dev/null
 # its work itself (JobRun, ShadowSimJobScheduler). Each item arrives once and in order, and the job ends without jobFinished.
 documents 'text="intent service: a#1 b#1 c#1"' "work enqueued for a JobIntentService" \
   'open apksim://jobs' 'wait until text=Enqueue present 10000' 'tap-text Enqueue'
-documents 'text="job service: d#1 e#1"' "work enqueued for a JobService"
+documents 'text="job service: d#1 d#1 e#1"' "work enqueued for a JobService"
 documents 'jobs -> none' "jobs that ran out of work" 'wait 1000' jobs
 documents 'text="intent service: a#1 b#1 c#1 a#1 b#1 c#1"' "the same jobs enqueued again" 'tap-text Enqueue'
 # A job that ends with work left, one cancelled and one replaced during its run: the first two lose their work, not what is
