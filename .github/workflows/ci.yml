@@ -944,6 +944,8 @@ jobs:
           art/kit/build.sh --check
           scripts/build-art.sh
           python3 scripts/art-check.py
+      - name: ART's sandbox, what it refuses and what works inside it
+        run: python3 scripts/art-sandbox-check.py
       - name: Plugins, APK tests and automation on both runtimes
         run: |
           python3 scripts/art_plugin_check.py

@@ -4,6 +4,7 @@ The [standalone interpreter](art.md) leaves APK native code disabled by default.
 `UnsatisfiedLinkError` and use its Java implementation. To run native code, pass **both** `--engine art`
 and `--allow-native` for a trusted APK. Host JNI code can read or change host files, use the network, start
 processes and crash the whole simulator. The in-memory guest filesystem does not constrain host JNI.
+On a Mac it stays inside [the sandbox](art.md#the-mac-sandbox), which denies your home folder and apksim's files.
 The launcher refuses `--allow-native` with `--no-network` unless you also specify `--translate-arm64`.
 That flag keeps all APK libraries in the interpreter, even when a host build is present.
 

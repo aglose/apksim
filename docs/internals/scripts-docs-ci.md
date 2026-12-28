@@ -1625,6 +1625,12 @@ third changes the installation path and keeps the state folder. Both paths conta
 JDK catches accidental use of JAVA_HOME. The check also verifies the SQLite, service plugin, WebView and
 Maestro files in the package.
 
+scripts/art-sandbox-check.py (Mac, in `mac-native`) tries what ART's sandbox forbids from a shell with the launch's exact
+profile, from an app's JNI method and from a plugin, and each again with `--no-sandbox`, where it must succeed. It then
+checks outputs, slots, a read-only release with its class archive, the offline WebView, Compose and SQLite inside
+the sandbox. Without a logged-in session it skips the WebView. On a Mac scripts/art-adb-install.py goes through the
+launcher and so the sandbox too, unless `--jar` names a jar.
+
 On the Mac job, build both engines before running scripts/art_plugin_check.py. It compiles
 two service examples once and checks the same JARs on both runtimes, including a failed install
 and a client reconnecting between tests. scripts/art-automation-check.py compares JUnit XML

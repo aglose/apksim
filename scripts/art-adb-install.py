@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -35,7 +36,7 @@ def fixtures(folder, signer):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--jar", type=Path, default=Path("work/art.jar"))
+    parser.add_argument("--jar", type=Path, help="run this jar without the launcher and its Mac sandbox")
     args = parser.parse_args()
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
     if not sdk or not Path(sdk).is_absolute():
@@ -52,7 +53,10 @@ def main():
             port = reserved.getsockname()[1]
         os.environ["ADB_MDNS"] = "0"
         server = (adb, "-P", str(port))
-        command = [art_jdk.tool("java"), "@art/jvm.options", "-jar", args.jar, "--headless", "--no-network",
+        # On a Mac through the launcher: the installed package, the verifier and the test JVM must work in its sandbox.
+        launcher = (["./apksim", "--no-defaults", "--engine", "art"] if sys.platform == "darwin" and not args.jar else
+                    [art_jdk.tool("java"), "@art/jvm.options", "-jar", args.jar or "work/art.jar"])
+        command = [*launcher, "--headless", "--no-network",
                    "--adb", "auto", "--timeout", "110", "--activity", ".LowLauncher", app]
         with log.open("wb") as stream:
             sim = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT)

@@ -6,6 +6,7 @@ import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.FileSystemException;
 import java.nio.file.Path;
 import java.util.*;
 
@@ -210,6 +211,10 @@ final class Commands {
       try (var file = Files.newOutputStream(path); var out = new javax.imageio.stream.MemoryCacheImageOutputStream(file)) {
         if (!javax.imageio.ImageIO.write(image, "png", out)) throw new IOException("No PNG writer");
       }
+    } catch (FileSystemException refused) {
+      if (!Boolean.getBoolean("apksim.sandbox")) throw refused;
+      throw new IOException("cannot write " + path.toAbsolutePath() + ". The sandbox takes a .png in an existing folder under /tmp or in "
+          + System.getProperty("apksim.state") + "/screenshots", refused);
     } finally { Scratch.done(image); }
   }
 

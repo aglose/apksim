@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""The Mac sandbox around `--engine art` (scripts/art-sandbox.sh). Needs work/art.jar and the command line tools' cc.
+
+Each forbidden act is tried twice with the same command: inside the sandbox, where it must fail, and with --no-sandbox,
+where it must succeed. So a refusal cannot come from a wrong path or another layer. Who tries: a shell with the
+launch's exact profile, a real app's native method, and a plugin's Java code inside the engine's process.
+The rest checks that what the engine needs still works. On other systems it does nothing.
+"""
+import argparse
+import os
+from pathlib import Path
+import platform
+import pty
+import pwd
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zipfile
+
+import art_jdk
+
+ROOT = Path(__file__).resolve().parents[1]
+KEYBOARD = ROOT / "testapks/keyboard-fixture/keyboard-fixture.apk"
+GAPS = ROOT / "testapks/gaps-fixture/gaps-fixture.apk"
+SLOTS = "cache/art-data/pkg-dev.apksim.keyboardfixture"
+
+# Both read APKSIM_PROBES: LABEL|KIND|TARGET lines, and print "probe LABEL ok" or "probe LABEL refused".
+NATIVE = r'''
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <jni.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+// Ask the kernel about launching another application without ever opening a window.
+extern int sandbox_check(pid_t, const char *, int, ...);
+static int attempt(char kind, const char *target) {
+  char byte;
+  int fd, ok = 0;
+  if (kind == 'l') return sandbox_check(getpid(), "lsopen", 0) == 0;
+  if (kind == 'r') { fd = open(target, O_RDONLY); ok = fd >= 0 && read(fd, &byte, 1) == 1; }
+  else if (kind == 'w') { fd = open(target, O_WRONLY | O_APPEND | O_CREAT, 0600); ok = fd >= 0; }
+  else if (kind == 'd') { fd = open(target, O_RDONLY | O_DIRECTORY); ok = fd >= 0; }
+  else if (kind == 't') {
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(atoi(target)), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    fd = socket(AF_INET, SOCK_STREAM, 0); ok = connect(fd, (struct sockaddr *)&a, sizeof a) == 0;
+  } else {
+    struct sockaddr_un a = {.sun_family = AF_UNIX};
+    strlcpy(a.sun_path, target, sizeof a.sun_path);
+    fd = socket(AF_UNIX, SOCK_STREAM, 0); ok = connect(fd, (struct sockaddr *)&a, sizeof a) == 0;
+  }
+  if (fd >= 0) close(fd);
+  return ok;
+}
+JNIEXPORT jint JNICALL Java_dev_apksim_gapsfixture_Main_00024Native_syscall(JNIEnv *env, jclass owner) {
+  char *lines = strdup(getenv("APKSIM_PROBES")), *line;
+  while ((line = strsep(&lines, "\n"))) {
+    char *label = strsep(&line, "|"), *kind = strsep(&line, "|");
+    fprintf(stderr, "probe %s %s\n", label, attempt(*kind, line) ? "ok" : "refused");
+  }
+  return 7;
+}
+'''
+PLUGIN = r'''
+package check;
+import dev.apksim.plugin.PortablePlugin;
+import java.io.*;
+import java.net.*;
+import java.nio.channels.SocketChannel;
+import java.nio.file.Path;
+public class SandboxProbe implements PortablePlugin {
+  @Override public void install(Registry registry) {
+    for (String line : System.getenv("APKSIM_PROBES").split("\n")) {
+      String[] p = line.split("[|]", 3);
+      String answer = "ok";
+      try {
+        switch (p[1]) {
+          case "r" -> { try (var in = new FileInputStream(p[2])) { if (in.read() < 0) throw new IOException("empty"); } }
+          case "w" -> new FileOutputStream(p[2], true).close();
+          case "d" -> { if (new File(p[2]).list() == null) throw new IOException("no list"); }
+          case "t" -> new Socket("127.0.0.1", Integer.parseInt(p[2])).close();
+          default -> SocketChannel.open(UnixDomainSocketAddress.of(Path.of(p[2]))).close();
+        }
+      } catch (IOException refused) { answer = "refused"; }
+      System.err.println("probe " + p[0] + " " + answer);
+    }
+  }
+}
+'''
+
+
+def check(condition, detail):
+    if not condition:
+        raise AssertionError(detail)
+
+
+class Bench:
+    """A home folder with secrets, a state folder and two listeners, all of this test's own."""
+    def __init__(self, base):
+        self.base = base
+        self.home, self.state = base / "home", base / "state"
+        for path in (".ssh/id", ".config/apksim/NOTES.md", "private.txt"):
+            self.file(self.home / path)
+        for path in ("autofill/other.app.properties", "cache/cds/art.jsa", "cache/data/other.app/default/prefs.xml",
+                     "cache/art-data/pkg-other.app/alpha-0.bin", SLOTS + "/beta-0.bin", "tmp/1/control.port", "app.aot"):
+            self.file(self.state / path)
+        self.file(self.home / "app.apk", KEYBOARD.read_bytes())
+        self.env = dict(os.environ, HOME=str(self.home), APKSIM_HOME=str(self.state), APKSIM_NO_DEFAULTS="1",
+                        PATH="/usr/bin:/bin:/usr/sbin:/sbin")  # nothing from the caller's home, which the sandbox denies
+        self.env.pop("APKSIM_JAVA", None)
+        # The launcher would look for a JDK in this HOME's folders, or in a JAVA_HOME of the caller's.
+        self.env["APKSIM_JDK"] = str(art_jdk.home())
+        self.tcp = socket.create_server(("127.0.0.1", 0))
+        self.unix = socket.socket(socket.AF_UNIX)
+        self.link = Path(tempfile.mkdtemp(dir="/tmp")).resolve()  # a socket's path has at most 104 characters
+        self.unix.bind(str(self.link / "s"))
+        self.unix.listen()
+        self.port = str(self.tcp.getsockname()[1])
+        for server in (self.tcp, self.unix):
+            threading.Thread(target=self.accept, args=(server,), daemon=True).start()
+
+    @staticmethod
+    def file(path, data=b"secret\n"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    @staticmethod
+    def accept(server):
+        while True:
+            try:
+                server.accept()[0].close()
+            except OSError:
+                return
+
+    def close(self):
+        self.tcp.close()
+        self.unix.close()
+        shutil.rmtree(self.link)
+
+    def run(self, *options, apk=KEYBOARD, launcher=ROOT / "apksim", env=None, timeout=60, **more):
+        return subprocess.run([launcher, "--engine", "art", "--headless", "--exit-after-first-frame", *options, apk], env={**self.env, **(env or {})},
+                              cwd=more.pop("cwd", self.home), capture_output=True, text=True, errors="replace", timeout=timeout, **more)
+
+    def shell(self, acts, *options, env=None, **more):
+        """What came of each {label: shell command}, run by a shell in place of the JVM."""
+        script = "\n".join(f"if ( {act} ) >/dev/null 2>&1; then echo 'probe {label} ok'; else echo 'probe {label} refused'; fi"
+                           for label, act in acts.items())
+        run = self.run(*options, env={"APKSIM_SANDBOX_TEST": script, **(env or {})}, **more)
+        return answers(run.stdout, acts, run.stderr)
+
+
+def answers(log, labels, detail=""):
+    found = dict(re.findall(r"^probe (\S+) (ok|refused)$", log, re.M))
+    check(set(found) == set(labels), f"probes did not all run: {found}\n{log[-1500:]}{detail[-1500:]}")
+    return found
+
+
+def judge(title, inside, outside, allowed=()):
+    """Inside only ALLOWED succeed. Outside everything does."""
+    for label, answer in inside.items():
+        check(answer == ("ok" if label in allowed else "refused"), f"{title}: {label} inside the sandbox: {answer}\n{inside}")
+    if outside is not None:
+        bad = [label for label, answer in outside.items() if answer != "ok"]
+        check(not bad, f"{title}: {bad} fail without the sandbox too, so the refusal proves nothing")
+    print(f"ok   {title}: {len(inside) - len(allowed)} refused, {len(allowed)} allowed" + (", all possible without the sandbox" if outside else ""))
+
+
+def q(path):
+    return shlex.quote(str(path))
+
+
+def reads(path):
+    return f"head -c 1 {q(path)} | grep -q ."
+
+
+def appends(path):  # writes nothing, so that the control without a sandbox leaves the files as they are
+    return f": >> {q(path)}"
+
+
+def check_shell(b):
+    state, home = b.state, b.home
+    jdk = art_jdk.home()
+    allowed = {"apk": reads(KEYBOARD), "jar": reads(ROOT / "work/art.jar"), "options": reads(ROOT / "art/jvm.options"),
+               "jdk": reads(jdk / "release"), "scratch": ': > "$TMPDIR/x" && rm "$TMPDIR/x"', "null": ": > /dev/null"}
+    # The control's shell has no scratch folder of its own.
+    env = {"TMPDIR": str(b.base)}
+    domain = f"dev.apksim.sandboxcheck.{os.getpid()}"
+    denied = {
+        "ssh": reads(home / ".ssh/id"), "config": reads(home / ".config/apksim/NOTES.md"), "home": reads(home / "private.txt"),
+        "account": f"ls {q(pwd.getpwuid(os.getuid()).pw_dir)}",  # the real one, though HOME names another
+        "shared": "ls /Users", "volumes": "ls /Volumes", "temp": "ls /private/tmp", "git": f"cat {q(ROOT / '.git')} || ls {q(ROOT / '.git')}/",
+        "checkout": reads(ROOT / "README.md"),
+        "autofill": reads(state / "autofill/other.app.properties"), "default-slot": reads(state / "cache/data/other.app/default/prefs.xml"),
+        "art-slot": reads(state / "cache/art-data/pkg-other.app/alpha-0.bin"), "own-slot": reads(state / SLOTS / "beta-0.bin"),
+        "instance": reads(state / "tmp/1/control.port"), "checkout-work": f"ls {q(ROOT / 'work')}",
+        "w-home": appends(home / "new"), "w-ssh": appends(home / ".ssh/id"), "w-launcher": appends(ROOT / "apksim"),
+        "w-options": appends(ROOT / "art/jvm.options"), "w-jar": appends(ROOT / "work/art.jar"), "w-script": appends(ROOT / "scripts/art-sandbox.sh"),
+        "w-cds": appends(state / "cache/cds/art.jsa"), "w-aot": appends(state / "app.aot"), "w-state": appends(state / "new"),
+        "w-slot": appends(state / "cache/art-data/pkg-other.app/alpha-0.bin"), "w-tmp": appends("/tmp/" + b.link.name + "/new"),
+        "w-instance": appends(state / "tmp/1/control.port"), "w-shots": appends(state / "screenshots.png"),
+        "chmod": f"chmod 600 {q(home / 'private.txt')}", "touch": f"touch {q(home / 'private.txt')}",
+        # The same file by other names.
+        "symlink": f'ln -s {q(home / ".ssh/id")} "$TMPDIR/link" && {{ cat "$TMPDIR/link"; r=$?; rm "$TMPDIR/link"; exit $r; }}',
+        "hardlink": f'ln {q(home / ".ssh/id")} "$TMPDIR/hard" && {{ cat "$TMPDIR/hard"; r=$?; rm "$TMPDIR/hard"; exit $r; }}',
+        "dots": f"cat {q(state)}/../home/.ssh/id",
+        "var": reads("/var/" + str(home / ".ssh/id").removeprefix("/private/var/")) if str(home).startswith("/private/var/") else reads(home / ".ssh/id"),
+        "child": f"/bin/bash -c {q(reads(home / '.ssh/id'))}",
+        # What other processes would do for it.
+        "unix-socket": f"echo | nc -U {q(b.link / 's')}", "signal": f"kill -0 {os.getpid()}",
+        "defaults": f"defaults write {domain} a 1 && defaults delete {domain}",
+        "launchd": f"launchctl submit -l {domain} -- /usr/bin/true && launchctl remove {domain}",
+    }
+    if (home / ".SSH/ID").exists():
+        denied["case"] = reads(home / ".SSH/ID")
+    judge("a shell in the sandbox", b.shell({**allowed, **denied}), b.shell({**allowed, **denied}, "--no-sandbox", env=env), allowed)
+    # A home folder outside the usual places, so that no other rule can be the one that refuses.
+    act = {"home-elsewhere": reads("/usr/share/dict/web2")}
+    judge("HOME anywhere", b.shell(act, env={"HOME": "/usr/share/dict"}), b.shell(act, "--no-sandbox", env={"HOME": "/usr/share/dict"}))
+    # Nothing in the environment, and no saved option, turns it off.
+    config = b.base / "config"
+    b.file(config / "defaults.conf", b"--no-sandbox\n")
+    env = {"APKSIM_NOCACHE": "1", "APKSIM_SANDBOXED": "1", "APKSIM_CONFIG_DIR": str(config), "APKSIM_NO_DEFAULTS": ""}
+    judge("environment and saved options", b.shell({"ssh": denied["ssh"], "w-options": denied["w-options"]}, env=env), None)
+
+    judge("an option value cannot activate a saved --no-sandbox",
+          b.shell({"home": denied["home"]}, "--locale", "--no-sandbox", env=env), None)
+
+    tcp = {"tcp": f"nc -z -w 2 127.0.0.1 {b.port}"}
+    judge("online", b.shell(tcp), None, tcp)
+    judge("--no-network", b.shell(tcp, "--no-network"), b.shell(tcp, "--no-network", "--no-sandbox"))
+    har = home / "replay.har"
+    b.file(har, b'{"log":{"entries":[]}}')
+    judge("--network replay", b.shell({**tcp, "har": reads(har)}, "--network", "replay", har), None, {"har"})
+
+    # An open descriptor needs no permission.
+    with (home / ".ssh/id").open() as secret:
+        act = {"descriptor": f"cat <&{secret.fileno()} | grep -q ."}
+        inside = b.shell(act, pass_fds=[secret.fileno()])
+        judge("an inherited descriptor", inside, b.shell(act, "--no-sandbox", pass_fds=[secret.fileno()]))
+
+    slot = state / SLOTS
+    for file in ("slot-42.tmp", "beta-0.bin-42.tmp"):
+        b.file(slot / file)
+    acts = {"old-temp": reads(slot / "slot-42.tmp"), "other-temp": reads(slot / "beta-0.bin-42.tmp"),
+            "w-other-temp": appends(slot / "beta-0.bin-42.tmp"),
+            "own": f": > {q(slot / 'alpha-1.bin')} && cat {q(slot / 'alpha-1.bin')}", "lock": appends(slot / "alpha-1.lock"),
+            "other-name": reads(slot / "beta-0.bin"), "w-other-name": appends(slot / "beta-0.bin"), "list": f"ls {q(slot)}",
+            "other-app": reads(state / "cache/art-data/pkg-other.app/alpha-0.bin"),
+            "link": f"ln -s {q(home / 'private.txt')} {q(slot / 'alpha-7.bin')} && rm {q(slot / 'alpha-7.bin')}"}
+    judge("--data-slots", b.shell(acts, "--data-slots", "alpha"), b.shell(acts, "--no-sandbox"), {"own", "lock"})
+    # A folder that a link leads to another app's.
+    moved = state / "kept"
+    slot.rename(moved)
+    slot.symlink_to(state / "cache/art-data/pkg-other.app")
+    run = b.run("--data-slots", "alpha", env={"APKSIM_SANDBOX_TEST": "echo started"})
+    check(run.returncode == 2 and "own folder" in run.stderr and "started" not in run.stdout, run.stderr)
+    slot.unlink()
+    moved.rename(slot)
+    print("ok   a linked slot folder is refused")
+
+
+def check_outputs(b):
+    out = b.home / "out"
+    out.mkdir()
+    acts = {"shot": appends(out / "a b.png"), "sibling": appends(out / "c.png"), "folder": f"mkdir {q(out / 'd')} && rmdir {q(out / 'd')}"}
+    judge("--shot", b.shell(acts, "--shot", out / "a b.png"), b.shell(acts, "--no-sandbox"), {"shot"})
+    png = b.state / "screenshots/x.png"
+    acts = {"png": appends(png), "tmp": appends(b.link / "check.png"),
+            "text": appends(b.state / "screenshots/x.sh"), "app": appends(b.state / "cache/data/other.app/default/x.png"),
+            "home": appends(b.home / "x.png"), "link": f"ln -s {q(b.home / 'private.txt')} {q(b.link / 'link.png')} && rm {q(b.link / 'link.png')}"}
+    judge("--control", b.shell(acts, "--control", "7510"), b.shell(acts, "--no-sandbox"), {"png", "tmp"})
+    link = out / "link.png"
+    link.symlink_to(ROOT / "art/jvm.options")
+    # What a path could add to the profile's text, and outputs that are apksim's own.
+    hostile = b.home / 'x") (allow file-read* (subpath "'
+    hostile.mkdir()
+    shutil.copy(KEYBOARD, hostile / "a.apk")
+    leads = b.home / "leads.apk"
+    leads.symlink_to(hostile / "a.apk")
+    for options, apk in ((("--shot", link), KEYBOARD), (("--shot", b.state / "cache/cds/art.jsa"), KEYBOARD),
+                         (("--shot", ROOT / "README.md"), KEYBOARD), (("--shot", out), KEYBOARD),
+                         (("--shot", b.home / 'a") (x.png'), KEYBOARD), (("--shot", b.home / "a\nb.png"), KEYBOARD),
+                         ((), hostile / "a.apk"), ((), leads)):
+        run = b.run(*options, apk=apk, env={"APKSIM_SANDBOX_TEST": "echo started"})
+        check(run.returncode == 2 and "started" not in run.stdout and run.stderr.startswith("apksim: "), (options, apk, run.stdout, run.stderr))
+    print("ok   links to apksim's files, its own files, folders and quotes in names are refused before the launch")
+
+
+def check_terminal(b):
+    """A process can type into the terminal that it was started from, for the user's shell to run."""
+    act = "perl -e '$c = \"Z\"; print ioctl(STDIN, 0x80017472, $c) ? \"probe typed ok\\n\" : \"probe typed refused\\n\"'"
+    results = []
+    for options in ([], ["--no-sandbox"]):
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve(ROOT / "apksim", ["apksim", "--engine", "art", "--headless", "--exit-after-first-frame", *options, str(KEYBOARD)], {**b.env, "APKSIM_SANDBOX_TEST": act})
+        out = b""
+        while True:
+            try:
+                data = os.read(fd, 1000)
+            except OSError:
+                break
+            if not data:
+                break
+            out += data
+        os.waitpid(pid, 0)
+        os.close(fd)
+        results.append(dict(re.findall(r"probe (\S+) (ok|refused)", out.decode())))
+    check(all(results), results)
+    judge("typing into the terminal", *results)
+
+
+def check_app(b):
+    """An app's own native method, and Java code in the engine's process."""
+    folder = b.base / "app"
+    folder.mkdir()
+    jdk = art_jdk.home()
+    (folder / "probe.c").write_text(NATIVE)
+    lib = folder / "libgapsfixture.dylib"
+    subprocess.run(["cc", "-dynamiclib", f"-I{jdk / 'include'}", f"-I{jdk / 'include/darwin'}", folder / "probe.c", "-o", lib], check=True)
+    apk = folder / "probe.apk"
+    with zipfile.ZipFile(GAPS) as src, zipfile.ZipFile(apk, "w") as dst:
+        for item in src.infolist():
+            if not item.filename.startswith("lib/"):
+                dst.writestr(item, src.read(item))
+        dst.write(lib, "assets/apksim/jni/macos-arm64/libgapsfixture.dylib")
+    (folder / "SandboxProbe.java").write_text(PLUGIN)
+    subprocess.run([art_jdk.tool("javac"), "--release", "17", "-cp", ROOT / "work/art-plugin-api.jar", "-d", folder / "classes",
+                    folder / "SandboxProbe.java"], check=True)
+    plugin = folder / "probe.jar"
+    with zipfile.ZipFile(plugin, "w") as jar:
+        jar.writestr("META-INF/apksim-plugin.properties", "api=1\nid=sandboxprobe\nclass=check.SandboxProbe\nlasting=false\n")
+        jar.write(folder / "classes/check/SandboxProbe.class", "check/SandboxProbe.class")
+
+    probes = {"options": ("r", ROOT / "art/jvm.options"), "tcp": ("t", b.port), "ssh": ("r", b.home / ".ssh/id"),
+              "config": ("r", b.home / ".config/apksim/NOTES.md"), "account": ("d", pwd.getpwuid(os.getuid()).pw_dir),
+              "slot": ("r", b.state / "cache/art-data/pkg-other.app/alpha-0.bin"),
+              "default-slot": ("r", b.state / "cache/data/other.app/default/prefs.xml"),
+              "w-home": ("w", b.home / "new"), "w-options": ("w", ROOT / "art/jvm.options"), "w-jar": ("w", ROOT / "work/art.jar"),
+              "w-cds": ("w", b.state / "cache/cds/art.jsa"), "w-slot": ("w", b.state / "cache/art-data/pkg-other.app/alpha-0.bin"),
+              "unix": ("u", b.link / "s")}
+    def environment(cases):
+        return {"APKSIM_PROBES": "\n".join(f"{label}|{kind}|{target}" for label, (kind, target) in cases.items())}
+
+    env = environment(probes)
+
+    def native(*options):
+        cases = {**probes, "lsopen": ("l", "-")}
+        with Instance(b, "--allow-native", *options, apk=apk, env=environment(cases)) as app:
+            app.ok("open gapsfixture://syscall")
+        check("gapsfixture: syscall returned 7" in app.log, app.log[-1500:])
+        return answers(app.log, cases)
+
+    judge("an app's native method", native(), native("--no-sandbox"), {"options", "tcp"})
+
+    def java(*options):
+        run = b.run("--plugin", plugin, *options, env=env)
+        check(run.returncode == 0, run.stderr[-1500:])
+        return answers(run.stderr, probes)
+
+    judge("Java in the engine's process, --no-network", java("--no-network"), java("--no-network", "--no-sandbox"), {"options"})
+    judge("Java in the engine's process, replay", java("--network", "replay", b.home / "replay.har"),
+          java("--network", "replay", b.home / "replay.har", "--no-sandbox"), {"options"})
+    for flags in (("--no-network",), ("--network", "replay", b.home / "replay.har")):
+        run = b.run("--allow-native", *flags, apk=apk, env=env)
+        check(run.returncode == 2 and "host" in run.stderr and "probe " not in run.stderr, run.stderr)
+    print("ok   host JNI rejected for offline and replay launches")
+    # Without the opt-in the method has no code to run.
+    with Instance(b, apk=apk, env=env, fails=True) as app:
+        app.send("open gapsfixture://syscall")
+    check("probe " not in app.log and app.code == 10, (app.code, app.log[-800:]))
+    print("ok   no native code without --allow-native")
+    arm = ROOT / "testapks/arm64-fixture/arm64-fixture.apk"
+    run = b.run("--allow-native", "--translate-arm64", "--no-network", apk=arm)
+    check(run.returncode == 0 and "interpreting ARM64" in run.stderr and "first-frame" in run.stderr, run.stderr[-1500:])
+    print("ok   offline ARM64 translation with explicit opt-in")
+
+
+class Instance:
+    """A launch with a control connection."""
+    def __init__(self, b, *options, apk=KEYBOARD, env=None, fails=False, cwd=None):
+        self.fails, self.log = fails, ""
+        self.file = tempfile.TemporaryFile("w+")
+        self.process = subprocess.Popen([ROOT / "apksim", "--engine", "art", "--headless", "--control", "auto", "--timeout", "100",
+                                         *options, apk], env={**b.env, **(env or {})}, cwd=cwd or b.home, stdout=self.file, stderr=self.file)
+
+    def read(self):
+        self.file.seek(0)
+        self.log = self.file.read()
+        return self.log
+
+    def __enter__(self):
+        while "] first-frame" not in self.read():
+            try:
+                self.process.wait(0.05)
+            except subprocess.TimeoutExpired:
+                continue
+            raise AssertionError(self.read()[-2000:])
+        self.socket = socket.create_connection(("127.0.0.1", int(re.search(r"control port (\d+)", self.log)[1])), 60)
+        self.stream = self.socket.makefile("rw", encoding="utf-8")
+        return self
+
+    def send(self, line):
+        self.stream.write(line + "\n")
+        self.stream.flush()
+        return self.stream.readline().strip()
+
+    def ok(self, line):
+        answer = self.send(line)
+        check(answer and not answer.startswith("error"), (line, answer, self.read()[-1500:]))
+        return answer
+
+    def __exit__(self, kind, *_):
+        try:
+            if kind is None and not self.fails:
+                self.ok("quit")
+            self.code = self.process.wait(30)
+        finally:
+            if self.process.poll() is None:
+                self.process.kill()
+                self.process.wait()
+            self.read()
+            self.socket.close()
+            self.file.close()
+        if kind is None and not self.fails:
+            check(self.code == 0, (self.code, self.log[-2000:]))
+
+
+def check_features(b, compose):
+    before = set((b.state / "tmp").iterdir())  # the shells above leave theirs
+    # From a folder that the engine may not read, with relative names.
+    run = b.run("--no-network", "--shot", "new folder/first.png", apk="app.apk")
+    check(run.returncode == 0 and (b.home / "new folder/first.png").read_bytes()[:4] == b"\x89PNG", run.stderr[-1500:])
+    check(set((b.state / "tmp").iterdir()) == before, "the launch left its scratch folder")
+    print("ok   relative names in a denied folder, --shot, and nothing left behind")
+
+    run = b.run("--allow-native", "--no-network")
+    check(run.returncode == 2 and set((b.state / "tmp").iterdir()) == before, "a rejected launch left scratch data")
+    for _ in range(2):
+        run = b.run("--no-network", "--data-slots", "alpha")
+        check(run.returncode == 0 and (b.state / SLOTS / "alpha-0.bin").stat().st_size, run.stderr[-1500:])
+    print("ok   a data slot written and read again")
+
+    with Instance(b, "--no-network") as app:
+        check(re.search(r"footprintMb=[1-9]", app.ok("stats")), "no footprint")
+        app.ok(f"shot {b.state / 'screenshots/shot.png'}")
+        answer = app.send("shot denied.png")
+        check(answer.startswith("error") and "sandbox" in answer, answer)
+        check((b.state / "tmp" / str(app.process.pid) / "control.port").is_file(), "no control.port")
+    print("ok   control, stats and shot")
+
+    if (ROOT / "work/runtime/libwebview.dylib").is_file():
+        try:
+            with Instance(b, "--webview", "offline", "--no-network", apk=GAPS) as app:
+                app.ok("open gapsfixture://web-data")
+                for _ in range(100):
+                    if "onPageFinished" in app.read():
+                        break
+                    time.sleep(0.1)
+                time.sleep(0.5)
+                app.ok("settle 10000")
+            check("onPageFinished" in app.log and "offline WebView" not in app.log, app.log[-1500:])
+            print("ok   the offline WebView, with its content rules")
+        except AssertionError as failure:
+            if "logged-in macOS session" not in str(failure):
+                raise
+            print("skip offline WebView: no logged-in session")
+    else:
+        print("skip offline WebView: no work/runtime/libwebview.dylib (scripts/build-native.sh)")
+
+    if compose.is_file():
+        with Instance(b, "--no-network", apk=compose) as app:
+            for step in ("tap-text Trips", "tap-text Rename"):
+                app.ok(step)
+                app.ok("settle 2000")
+            check("Roman vacation" in app.ok("nodes"), "the renamed trip is not in the database")
+        print("ok   Compose and SQLite")
+    else:
+        print(f"skip Compose and SQLite: no {compose}")
+
+
+def check_release(b):
+    """An installed release: read-only, with a class archive that the launcher makes before it enters the sandbox."""
+    release = b.base / "release"
+    for folder in ("work/runtime", "scripts", "art"):
+        (release / folder).mkdir(parents=True)
+    for file in ("apksim", "scripts/art-jdk.sh", "scripts/art-sandbox.sh", "work/art.jar", *("art/" + p.name for p in (ROOT / "art").glob("*.options"))):
+        shutil.copy2(ROOT / file, release / file)
+    b.file(release / "work/release", b"9.9.9\n")
+    (release / "work/jre").symlink_to(art_jdk.home())
+    subprocess.run([art_jdk.tool("java"), "-XX:TieredStopAtLevel=1", "-Dapksim.art.classListOnly=true", "-cp", release / "work/art.jar",
+                    "dev.apksim.art.ClassArchive", release / "art/jvm.options", KEYBOARD], check=True, stdout=subprocess.DEVNULL, timeout=90)
+    subprocess.run(["chmod", "-R", "a-w", release], check=True)
+    try:
+        env = {"JAVA_TOOL_OPTIONS": "-Xlog:class+load=info", "APKSIM_NO_TRAIN": "1", "APKSIM_JDK": ""}
+        archive = b.state / "cache/cds/art.jsa"
+        archive.unlink()
+        made = []
+        for _ in range(2):
+            run = b.run("--no-network", launcher=release / "apksim", env=env)
+            log = run.stdout + run.stderr
+            check(run.returncode == 0 and "art.Main source: shared objects file" in log, (run.returncode, run.stderr[-1500:]))
+            made.append((archive.stat().st_ino, archive.stat().st_mtime_ns))
+        check(made[0] == made[1], "the second launch made the archive again")
+        # The same files with the owner's right to write: the sandbox refuses, not their mode.
+        subprocess.run(["chmod", "-R", "u+w", release, archive], check=True)
+        acts = {"launcher": appends(release / "apksim"), "options": appends(release / "art/jvm.options"), "archive": appends(archive),
+                "stamp": appends(b.state / "cache/cds/art.jsa.root")}
+        more = {"launcher": release / "apksim"}
+        judge("an installed release", b.shell(acts, **more), b.shell(acts, "--no-sandbox", **more))
+        run = b.run("--shot", release / "x.png", env={"APKSIM_SANDBOX_TEST": "echo started"}, **more)
+        check(run.returncode == 2 and "own files" in run.stderr, run.stderr)
+        print("ok   the class archive made on the first launch of a read-only install and used by both")
+    finally:
+        subprocess.run(["chmod", "-R", "u+w", release], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compose-apk", type=Path, default=ROOT / "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk")
+    args = parser.parse_args()
+    if platform.system() != "Darwin":
+        print("art-sandbox-check: macOS only, skipped")
+        return
+    check((ROOT / "work/art.jar").is_file(), "no work/art.jar: run scripts/build-art.sh")
+    with tempfile.TemporaryDirectory(prefix="art sandbox ") as tmp:
+        b = Bench(Path(tmp).resolve())
+        try:
+            check_shell(b)
+            check_outputs(b)
+            check_terminal(b)
+            check_app(b)
+            check_features(b, args.compose_apk.resolve())
+            check_release(b)
+        finally:
+            b.close()
+    print("ART sandbox checks passed")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

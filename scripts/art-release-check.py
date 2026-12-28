@@ -47,7 +47,7 @@ def main():
     parser.add_argument("install", type=Path)
     release = parser.parse_args().install.resolve()
     for file in ("apksim", "work/release", "work/jre/bin/java", "work/jre/bin/javac", "scripts/ArtMaestro.java",
-                 "scripts/maestro.py", "work/art.classlist", "scripts/art-jdk.sh", "art/jvm.options",
+                 "scripts/maestro.py", "work/art.classlist", "scripts/art-jdk.sh", "scripts/art-sandbox.sh", "art/jvm.options",
                  "art/jvm-c2.options", "art/jvm-native.options", "work/runtime/libwebview.dylib"):
         if not (release / file).is_file() or not (release / file).stat().st_size:
             raise SystemExit(f"Missing from macOS release: {file}")

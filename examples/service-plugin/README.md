@@ -55,7 +55,8 @@ dependencies in each JAR. Manifest `Class-Path` entries are rejected. The loader
 the JDK, Android and plugin API types. It does not add plugin classes to the APK class path.
 
 Only use trusted local JARs. They execute inside the simulator process with its access
-to the app and host resources. Separate class loaders do not sandbox code. Keep the
+to the app and host resources. Separate class loaders do not sandbox code. On a Mac they run in the launcher's
+sandbox, which with `--engine art` denies your home folder, and the network under `--no-network`. Keep the
 files unchanged for the duration of a run. A plugin launch starts cold. Omit the flag
 to return to ordinary launches. No registry, downloads or saved plugin settings are involved.
 

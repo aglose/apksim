@@ -280,7 +280,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --engine apksim|art|droidsim  art: experimental standalone DEX interpreter (docs/art.md)
                                 droidsim: run the app with your own Android CLI's preview simulator instead, for an app
                                 apksim cannot run; Google's tool, not part of apksim (docs/droidsim-engine.md)
-  --allow-native                art only: allow trusted APK JNI code unrestricted host access
+  --allow-native                art only: run trusted APK native code (inside the Mac sandbox by default)
   --ez KEY true|false           art only: boolean extra for the launch intent (repeatable)
   --translate-arm64             with --allow-native, force ARM64 interpretation for a multi-ABI APK
   --control PORT|auto           command channel (scripts/drive.py, scripts/ctl.py)
@@ -753,6 +753,7 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -gt 1 ]]; then
     set -- --device-profile "$DEFAULT_PROFILE" "$@"
   fi
 fi
+ART_BARE=""
 ART_WEBVIEW=""
 ART_NATIVE=""
 ART_TRANSLATE=""
@@ -1164,7 +1165,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # the download cache by then.)
     --header-file) [[ -f "$2" || -n "${APKSIM_RESTART:-}" ]] || { echo "--header-file: no file $2" >&2; exit 2; }; [[ -f "$2" ]] && HEADERS_FILE="$2"; shift 2 ;;
     --netrc) EXTRA+=("-Dapksim.downloadNetrc=true"); shift ;;
-    --no-sandbox) NO_SANDBOX=1; shift ;;
+    --no-sandbox) NO_SANDBOX=1; if (($# <= TYPED_ARGS)); then ART_BARE=1; fi; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -1213,6 +1214,7 @@ if [[ -n "${ENGINE:-}" ]]; then
           [[ -n "$ART_MAGIC" && "$ART_MAGIC" != c61fbc03 ]] && ART_C2=1 ;;
       esac
     fi
+    [[ "$STATE" == /* ]] || STATE="$PWD/$STATE"  # the sandbox moves to /
     ART_ARCHIVE=()
     if [[ ! -f "$ROOT/work/release" && -r "$ROOT/work/art.options" ]]; then
       ART_ARCHIVE=("@$ROOT/work/art.options")
@@ -1220,7 +1222,19 @@ if [[ -n "${ENGINE:-}" ]]; then
             -f "$ROOT/work/release" && -r "$ROOT/work/art.classlist" ]] && art_package_archive "$ROOT" "$STATE"; then
       ART_ARCHIVE=(-XX:ArchiveRelocationMode=0 "-XX:SharedArchiveFile=$STATE/cache/cds/art.jsa")
     fi
-    exec "$JAVA" "@$ROOT/art/jvm.options" ${ART_ARCHIVE[@]+"${ART_ARCHIVE[@]}"} ${ART_NATIVE:+"@$ROOT/art/jvm-native.options"} \
+    # Nothing but a --no-sandbox on this command line turns the sandbox off: not a saved one, APKSIM_NOCACHE or APKSIM_SANDBOXED.
+    ART_SANDBOX=() ART_PROPS=() ART_EXEC=exec
+    if [[ "$OS" == Darwin && -z "$ART_BARE" ]]; then
+      [[ -z "${NO_SANDBOX:-}" ]] || echo "[apksim] art: a saved --no-sandbox is ignored, type it to launch without the sandbox" >&2
+      has_script art art-sandbox.sh
+      source "$ROOT/scripts/art-sandbox.sh"
+      ART_APK=""; [[ ${#REST[@]} -eq 0 ]] || ART_APK="${REST[${#REST[@]}-1]}"
+      art_sandbox "$ART_APK" ${EXTRA[@]+"${EXTRA[@]}"}
+      ART_EXEC=art_exec
+    fi
+    if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then "$ART_EXEC" ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
+    "$ART_EXEC" ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} "$JAVA" "@$ROOT/art/jvm.options" ${ART_ARCHIVE[@]+"${ART_ARCHIVE[@]}"} \
+      ${ART_PROPS[@]+"${ART_PROPS[@]}"} ${ART_NATIVE:+"@$ROOT/art/jvm-native.options"} \
       ${ART_C2:+"@$ROOT/art/jvm-c2.options"} "-Dapksim.state=$STATE" -jar "$ROOT/work/art.jar" \
       ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
   fi

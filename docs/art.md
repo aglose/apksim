@@ -34,7 +34,7 @@ On [Windows](windows.md) run locally in PowerShell without Docker or WSL.
 In another terminal, use Python 3 to drive the same activity on either platform.
 
 ```bash
-python3 scripts/drive.py 7400 'type Hello' 'keyboard soft on' 'keyboard show' 'tap-text Check keyboard' nodes stats 'shot screen.png' quit
+python3 scripts/drive.py 7400 'type Hello' 'keyboard soft on' 'keyboard show' 'tap-text Check keyboard' nodes stats 'shot /tmp/screen.png' quit
 ```
 
 On Windows the Python command may be `python`. The APK's click listener reads the keyboard insets and updates
@@ -88,7 +88,8 @@ A trusted local [service plugin](../examples/service-plugin/README.md) can regis
 bound services before the application starts. Repeat `--plugin FILE.jar` for several. The portable
 API uses a shared descriptor and primitive Binder requests on both engines. The optional ART
 adapter supports a small subset of Android APIs used by existing plugins. A plugin runs as host
-code and can access host files and the network even when the guest runs offline.
+code. On a Mac [the sandbox](#the-mac-sandbox) limits it as it does the engine, so it is offline when the launch is.
+Elsewhere it can access host files and the network even when the guest runs offline.
 
 For an interactive instance add `--adb auto` to a launch. Connect adb to the printed loopback port.
 Try `adb shell input tap 100 200`, `adb exec-out screencap -p`, `adb shell uiautomator dump` or
@@ -127,7 +128,7 @@ with the Android SDK if the debug APK is missing. Then run
 In another shell, tap the floating button, save a place, rename the first trip in SQLite and capture a screenshot.
 
 ```bash
-python3 scripts/drive.py 7400 'tap-text Add' 'tap-text Save Item 1' 'tap-text Trips' 'tap-text Rename' nodes 'shot trips.png' stats quit
+python3 scripts/drive.py 7400 'tap-text Add' 'tap-text Save Item 1' 'tap-text Trips' 'tap-text Rename' nodes 'shot /tmp/trips.png' stats quit
 ```
 
 The app's Kotlin code runs from the APK, including event handlers, filters, database operations and state
@@ -301,14 +302,15 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   integers, booleans and colors with default, language, region and SDK qualifiers. Asset reads are capped
   at 8 MiB per file. Try `--locale pt-BR testapks/locale-fixture/locale-fixture.apk` to see the application
   log its localized greeting and finish.
-- **Use trusted APKs only.** The interpreter lacks Android's verifier and process isolation. It bypasses the
-  default engine's sandbox. Guest files, SQLite databases and preferences live for one launch unless
+- **Use trusted APKs only.** The interpreter lacks Android's verifier and process isolation. On a Mac the launcher runs it
+  in [a sandbox](#the-mac-sandbox). On Linux run it in a container. On Windows nothing confines it. Guest files, SQLite databases and preferences live for one launch unless
   you choose `--data-slots NAME`. ART keeps its own files separate from the default runtime.
   Use `--fresh` to start that slot empty and `--data-file` or `--sdcard-file` for initial files.
-  The app's files may take 1 GiB in 100,000 entries. Large ones are kept in temporary files. Host JNI has unrestricted host access.
+  The app's files may take 1 GiB in 100,000 entries. Large ones are kept in temporary files. Host JNI has your account's
+  access to the host, on a Mac less what the sandbox denies.
   The control client can write a screenshot to a path on the host. Use a token on a shared machine.
 - Supported launch options include `--activity NAME`, `--ez KEY true|false`, `--device NAME`, `--appearance light|dark`, `--font-scale FACTOR`, `--soft-keyboard`, `--permissions ask|screen|grant|deny`, `--headless`, `--shot FILE`,
-  `--exit-after-first-frame`, `--control PORT|auto`, `--control-token-file FILE` and `--timeout SEC`.
+  `--exit-after-first-frame`, `--control PORT|auto`, `--control-token-file FILE`, `--no-sandbox` and `--timeout SEC`.
   There is no host autofill. For an offline run, leave native code disabled or explicitly select
   `--allow-native --translate-arm64 --no-network`. This combination forces the Java interpreter for guest
   ARM64 libraries and excludes host JNI. There is no standby, translation cache or dependency on the normal runtime's jars.
@@ -320,6 +322,38 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `open URI` can deliver a matching scheme to the current exported singleTop activity. It does not
   open a host browser. Prefix a command with `checked` to get an explicit `ok` or `failed`. Exit status is 0 for completion,
   2 for invalid options, input or unsupported APIs, 10 for an uncaught guest exception and 124 for a timeout.
+
+## The Mac sandbox
+
+On macOS the launcher runs this engine under `sandbox-exec`, with stricter rules than the default engine's. No option is
+needed, and an app needs no change. The process and whatever it starts can
+
+- **read** the apksim folder, the JDK, the macOS system, and the files that the command names: the APK, `--instrument`,
+  `--plugin`, `--network replay`, `--control-token-file` and `APKSIM_ART_FFMPEG`. With `--adb` also the Android SDK's build tools.
+  Nothing else in your home folder, in `/Users`, on other volumes, in temporary folders or in apksim's state folder,
+  which holds other apps' data.
+- **write** a temporary folder of its own, removed when it ends, the `--shot` file, and with `--data-slots NAME` that app's
+  slots of that name. With `--control` also `.png` files under `/tmp` and the state folder's `screenshots`
+  (`work/screenshots` in a checkout), in folders that exist. A `shot` elsewhere answers with an error that says so.
+  Never apksim's own files, its options or the class archive.
+- **connect** where it likes, or nowhere with `--no-network` or `--network replay`: these now also hold for plugins and for
+  the engine itself. No local (Unix) sockets of other programs, such as an SSH agent or a container engine.
+
+It cannot open other applications, send them Apple events, read the clipboard, signal other processes, change
+preferences or type into the terminal it was started from.
+
+`--no-sandbox` on the command line turns all of this off. A saved one is ignored. Inside another program's sandbox macOS may
+refuse to start a second one, and the launch fails. The launcher refuses paths
+with a quote, a backslash or a line break. The sandbox narrows what a mistake or a hostile app can reach. It does not make an untrusted APK safe:
+
+- An online app can reach servers on your Mac and network, among them other simulators' control ports.
+- Other macOS services stay reachable to native code and plugins, and the names and sizes of files stay visible to
+  code that guesses their paths. Accepting connections is not limited by `--no-network`.
+- With `--webview offline`, WebKit's own processes are outside this sandbox, in Apple's. The page is kept offline by its content rules.
+- An APK that claims another app's package name gets that app's data slots.
+- Tools that start the engine's JAR with `java` themselves, such as `scripts/art-ready.py`, run without it.
+
+`python3 scripts/art-sandbox-check.py` tries each of these from a shell, an app's native method and a plugin, with and without the sandbox.
 
 ## Measuring it
 

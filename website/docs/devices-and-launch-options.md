@@ -431,7 +431,7 @@ rate. It is the biggest saving for many headless instances: the test app's Shade
 | Option | Effect |
 |---|---|
 | `--no-network` | Only localhost (127.0.0.1 and ::1) is reachable. macOS only, enforced by the sandbox (not with `--no-sandbox`); in a Linux container use `docker run --network none` |
-| `--no-sandbox` | Run without the `sandbox-exec` profile (macOS) |
+| `--no-sandbox` | Run without the `sandbox-exec` profile (macOS). With `--engine art` only when typed, not from saved options |
 | `--network record\|replay FILE` | Record the app's HTTP(S) into a HAR file, or answer from one with no backend ([below](network-overview.md)) |
 | `--network-profile NAME` | Start with `offline`, `3g`, `lossy`, `latency:MS` or `bandwidth:KBPS` |
 | `--network-host H=ADDR[:PORT]` | Send connections for host H to a fixture server instead (`--network-trust CERT` for its certificate) |

@@ -46,9 +46,11 @@ public final class Main {
       else if (arg.equals("--fresh")) fresh = true;
       else if (arg.equals("--no-autofill")) {
         // ART has no host autofill.
+      } else if (arg.equals("--no-sandbox")) {
+        // The Mac launcher's to act on.
       } else if (!arg.startsWith("-")) {
         if (i != args.length - 1) throw new IllegalArgumentException("put options before the single APK");
-        apk = Path.of(arg);
+        apk = Path.of(arg).toAbsolutePath(); // java.io ignores user.dir, which the Mac sandbox needs
       } else {
         if (++i == args.length) throw new IllegalArgumentException("missing value for " + arg);
         String value = args[i];
@@ -73,11 +75,11 @@ public final class Main {
             if (!value.equals("offline")) throw new IllegalArgumentException("--webview takes offline");
             offlineWebView = true;
           }
-          case "--plugin" -> plugins.add(Path.of(value));
+          case "--plugin" -> plugins.add(Path.of(value).toAbsolutePath());
           case "--adb" -> adbPort = value.equals("auto") ? 0 : number(value, 65535);
           case "--instrument" -> {
             if (testApk != null) throw new IllegalArgumentException("expected just one --instrument TEST.apk");
-            testApk = Path.of(value);
+            testApk = Path.of(value).toAbsolutePath();
           }
           case "-e" -> {
             if (value.isBlank() || ++i == args.length) throw new IllegalArgumentException("expected -e KEY VALUE");
@@ -101,7 +103,7 @@ public final class Main {
           case "--network" -> {
             if (!value.equals("replay") || ++i == args.length || recording != null)
               throw new IllegalArgumentException("ART supports one --network replay FILE");
-            recording = Path.of(args[i]);
+            recording = Path.of(args[i]).toAbsolutePath();
           }
           case "--network-profile" -> profile = Connectivity.Profile.parse(value);
           case "--sensor" -> {
@@ -111,9 +113,9 @@ public final class Main {
           case "--locale" -> locale = value;
           case "--device" -> device = value;
           case "--control" -> port = value.equals("auto") ? 0 : number(value, 65535);
-          case "--control-token-file" -> token = Path.of(value);
+          case "--control-token-file" -> token = Path.of(value).toAbsolutePath();
           case "--timeout" -> timeout = number(value, 2592000);
-          case "--shot" -> shot = Path.of(value);
+          case "--shot" -> shot = Path.of(value).toAbsolutePath();
           default -> throw new IllegalArgumentException(arg + ": not supported by the art engine");
         }
       }
@@ -175,6 +177,8 @@ public final class Main {
     Main main = new Main();
     Vm[] running = main.running;
     try {
+      // Registered first, so removed after everything in it.
+      if (Boolean.getBoolean("apksim.sandbox")) new File(System.getProperty("java.io.tmpdir")).deleteOnExit();
       main.parse(args);
       if (main.headless || main.testApk != null) System.setProperty("java.awt.headless", "true");
       main.run();
@@ -263,7 +267,8 @@ public final class Main {
       if (allowNative) {
         vm.natives.enable(apk, translateArm);
         if (!vm.natives.translates())
-          System.err.println("[apksim] --allow-native: APK native code has unrestricted access to this host");
+          System.err.println("[apksim] --allow-native: APK native code has " +
+              (Boolean.getBoolean("apksim.sandbox") ? "this account's access to the host, inside the sandbox" : "unrestricted access to this host"));
       }
       environment.apply(vm);
       app.application(manifest.application());

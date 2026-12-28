@@ -539,7 +539,9 @@ class Server:
         self.outdir = Dir(self.out)
         # The app is sandboxed and may write under the state folder only: an output folder elsewhere is filled by copies
         # from a scratch folder there.
-        inside = (self.out == STATE or self.out.startswith(STATE + os.sep)) and not re.search(r"\s", self.out)
+        # ART's sandbox allows the MCP server to save pictures in mcp-out and mcp-tmp.
+        writable = os.path.join(STATE, "mcp-out") if getattr(args, "engine", "apksim") == "art" else STATE
+        inside = (self.out == writable or self.out.startswith(writable + os.sep)) and not re.search(r"\s", self.out)
         self.scratch = self.out if inside else os.path.join(STATE, "mcp-tmp", str(os.getpid()))
         self.scratchdir = self.outdir if self.scratch == self.out else Dir(self.scratch)
         self.shotdir = None  # where the flight recorder saves by default, opened when first needed
