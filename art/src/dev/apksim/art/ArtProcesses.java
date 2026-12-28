@@ -35,7 +35,7 @@ final class ArtProcesses implements AutoCloseable {
 
   // Node transaction codes.
   private static final int BIND = 1, UNBIND = 2, START = 3, STOP = 4, PROVIDER = 5, BROADCAST = 6,
-      RUNNING = 7, PERMISSIONS = 8, NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11, JOB = 12, WORK = 13;
+      RUNNING = 7, PERMISSIONS = 8, NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11, JOB = 12, WORK = 13, CALLBACK = 14;
   // Hub-only transaction codes.
   private static final int ATTACH = 20, PROCESS = 21, ROUTE = 22, ACTIVITY = 23, KILL = 24,
       FS_OP = 25, KS_OP = 26;
@@ -84,6 +84,9 @@ final class ArtProcesses implements AutoCloseable {
 
   // Hub state: child processes and running process info.
   private final Map<String, Other> others = new LinkedHashMap<>();
+  // A lost Binder connection removes a process from 'others' before the OS has necessarily reaped it.
+  private final Set<Process> children = ConcurrentHashMap.newKeySet();
+  private final Object shutdown = new Object();
   private final Object tellingLock = new Object();
   private int publishedState = -1;
   private volatile List<ProcessEntry> runningList;
@@ -98,7 +101,12 @@ final class ArtProcesses implements AutoCloseable {
 
   // Service bindings (client side & server side).
   private final List<Bound> bounds = new ArrayList<>();
-  private final Map<Obj, Services.Listener> served = new IdentityHashMap<>(); // by the client's binder
+  // Each new binding uses a fresh number on the process binder. Exporting a binder per bind would retain the
+  // ServiceConnection (and often its Activity) forever, even after unbind.
+  private final AtomicInteger nextBinding = new AtomicInteger();
+  private final Map<Integer, Bound> callbacks = new ConcurrentHashMap<>();
+  private record Client(Obj node, int id) {}
+  private final Map<Client, ServedBinding> served = new ConcurrentHashMap<>();
 
   // Remote provider binder cache: authority -> (process, binder).
   private final Map<String, Obj> remoteProviders = new ConcurrentHashMap<>();
@@ -316,27 +324,42 @@ final class ArtProcesses implements AutoCloseable {
     }
   }
 
-  /** Ends the other processes and every connection. */
+  /** The shutdown hook, watchdog and main thread can all get here at once. Wait for the first to finish. */
   @Override public void close() {
-    if (closed) return;
-    closed = true;
-    timer.shutdownNow();
-    asking.shutdownNow();
-    synchronized (callQueues) {
-      for (ExecutorService e : callQueues.values()) e.shutdownNow();
-      callQueues.clear();
+    synchronized (shutdown) {
+      if (closed) return;
+      closed = true;
+      timer.shutdownNow();
+      asking.shutdownNow();
+      synchronized (callQueues) {
+        for (ExecutorService e : callQueues.values()) e.shutdownNow();
+        callQueues.clear();
+      }
+      List<Process> ending;
+      synchronized (others) { ending = List.copyOf(children); } // paired with the closed check in spawn
+      for (Process p : ending) p.destroyForcibly();
+      binders.close(); // loss of the parent connection also halts the child
+      boolean interrupted = false;
+      for (Process p : ending) {
+        for (int attempt = 0; p.isAlive() && attempt < 2; attempt++) {
+          p.destroyForcibly();
+          long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+          while (p.isAlive() && System.nanoTime() < until) {
+            try { p.waitFor(Math.max(1, until - System.nanoTime()), TimeUnit.NANOSECONDS); }
+            catch (InterruptedException e) { interrupted = true; }
+          }
+        }
+        if (p.isAlive()) System.err.println("[apksim] child process " + p.pid() + " did not exit");
+      }
+      if (interrupted) Thread.currentThread().interrupt();
     }
-    killChildren();
-    binders.close();
   }
 
-  private void killChildren() {
-    List<Process> ending = new ArrayList<>();
-    synchronized (others) { for (Other o : others.values()) if (o.jvm != null) ending.add(o.jvm.destroyForcibly()); }
-    for (Process p : ending) {
-      try { p.waitFor(2, TimeUnit.SECONDS); } // it may still write to a database
-      catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-    }
+  /** Never replace the saved slot while another JVM can still be writing its databases. */
+  void beforeSave() throws IOException {
+    close();
+    for (Process p : children) if (p.isAlive())
+      throw new IOException("cannot save ART slot while child process " + p.pid() + " is running");
   }
 
   // ---------------------------------------------------------------- Parcel helpers
@@ -459,6 +482,7 @@ final class ArtProcesses implements AutoCloseable {
     synchronized (others) {
       if (closed || others.get(o.name) != o) throw new IOException("process launch cancelled");
       jvm = o.jvm = pb.start();
+      children.add(jvm);
     }
     String mark = "[" + shortName(o.name) + "] ";
     Thread reader = daemon(() -> {
@@ -468,6 +492,7 @@ final class ArtProcesses implements AutoCloseable {
     }, "apksim-process-output");
     reader.start();
     jvm.onExit().thenRun(() -> {
+      children.remove(jvm);
       o.node.completeExceptionally(new IOException("process " + o.name + " exited with " + jvm.exitValue()));
       gone(o);
     });
@@ -739,7 +764,8 @@ final class ArtProcesses implements AutoCloseable {
     final Obj intent;
     final int flags;
     final Away to;
-    final Obj callbackBinder;
+    private int registration;
+    private Runnable onDeath;
     Map<String, Obj> active = new HashMap<>();
     private Obj service;
     private Obj node;
@@ -752,7 +778,6 @@ final class ArtProcesses implements AutoCloseable {
       this.intent = intent;
       this.flags = flags;
       this.to = to;
-      this.callbackBinder = binder(this::onCallback);
     }
 
     void bind() {
@@ -762,18 +787,22 @@ final class ArtProcesses implements AutoCloseable {
         }
         Obj n = nodeOf(to.process, (flags & 1) != 0); // BIND_AUTO_CREATE = 1
         if (n == null) return;
+        int id = nextBinding.incrementAndGet();
+        Runnable watch = () -> died(n);
         synchronized (this) {
           if (forgotten || dead) return;
           node = n;
-        }
-        if (n.data instanceof ArtBinders.Proxy proxy) {
-          proxy.linkHostDeath(() -> died(n));
+          registration = id;
+          callbacks.put(id, this);
+          onDeath = watch;
+          if (n.data instanceof ArtBinders.Proxy proxy) proxy.linkHostDeath(watch);
         }
         try {
           Parcels data = request();
           Parcels.write(vm, Intents.TYPE, intent, data, 0);
           data.writeInt(flags);
-          data.writeBinder(callbackBinder);
+          data.writeBinder(node());
+          data.writeInt(id);
           call(n, BIND, data);
         } catch (Throwable e) {
           died(n);
@@ -785,15 +814,12 @@ final class ArtProcesses implements AutoCloseable {
       if (!forgotten && !dead && node == null) bind();
     }
 
-    private void onCallback(int code, Parcels data, Parcels reply) {
+    private void onCallback(int id, int code, Parcels data) {
       Obj b = code == CONNECTED ? data.readBinder(vm) : null;
       Obj name = Component.peer(new Component(vm.framework.context.pkg, to.className));
       String one = "(" + Component.TYPE + ")V";
       synchronized (this) {
-        if (forgotten) {
-          reply.writeInt(0);
-          return;
-        }
+        if (forgotten || node == null || registration != id) return;
         if (b != null) {
           service = b;
           tell(() -> {
@@ -817,7 +843,6 @@ final class ArtProcesses implements AutoCloseable {
           }
         }
       }
-      reply.writeInt(0);
     }
 
     private synchronized void disconnected() {
@@ -836,6 +861,8 @@ final class ArtProcesses implements AutoCloseable {
 
     private synchronized void died(Obj which) {
       if (which != node || forgotten) return;
+      callbacks.remove(registration);
+      if (node.data instanceof ArtBinders.Proxy proxy) proxy.unlinkHostDeath(onDeath);
       node = null;
       disconnected();
       if (dead || (flags & 1) == 0 || closed) return;
@@ -861,39 +888,50 @@ final class ArtProcesses implements AutoCloseable {
       Tasks.execute(vm, executor, once);
     }
 
-    void unbind() {
-      synchronized (this) { forgotten = true; }
+    synchronized void unbind() {
+      forgotten = true;
+      Obj n = node;
+      if (n == null) return;
+      int id = registration;
+      callbacks.remove(id);
+      if (n.data instanceof ArtBinders.Proxy proxy) proxy.unlinkHostDeath(onDeath);
       later(to.process, () -> {
-        Obj n;
-        synchronized (this) { n = node; }
-        if (n == null || (n.data instanceof ArtBinders.Proxy p && !p.isAlive())) return;
+        if (n.data instanceof ArtBinders.Proxy p && !p.isAlive()) return;
         Parcels data = request();
-        data.writeBinder(callbackBinder);
+        data.writeBinder(node());
+        data.writeInt(id);
         call(n, UNBIND, data);
       });
     }
   }
 
-  private void serveBind(Obj intent, int flags, Obj clientBinder) {
-    Services.Listener conn = (heard, binder) -> later("clients", () -> {
-      Parcels data = request();
-      if (heard == Services.CONNECTED) data.writeBinder((Obj) binder);
-      call(clientBinder, heard, data);
-    });
-    synchronized (served) { served.put(clientBinder, conn); }
-    if (clientBinder.data instanceof ArtBinders.Proxy proxy) {
-      proxy.linkHostDeath(() -> unserveBind(clientBinder));
+  private final class ServedBinding implements Services.Listener, Runnable {
+    final Client client;
+    ServedBinding(Client client) { this.client = client; }
+
+    @Override public void heard(int event, Object binder) {
+      later("clients", () -> {
+        if (served.get(client) != this) return;
+        Parcels data = request();
+        data.writeInt(client.id);
+        data.writeInt(event);
+        if (event == CONNECTED) data.writeBinder((Obj) binder);
+        call(client.node, CALLBACK, data);
+      });
     }
-    Services.of(vm).bindLocal(intent, conn, flags, null);
+
+    @Override public void run() {
+      if (!served.remove(client, this)) return;
+      if (client.node.data instanceof ArtBinders.Proxy proxy) proxy.unlinkHostDeath(this);
+      Services.of(vm).unbindLocal(this);
+    }
   }
 
-  private void unserveBind(Obj clientBinder) {
-    Services.Listener conn;
-    synchronized (served) { conn = served.remove(clientBinder); }
-    if (conn != null) {
-      try { Services.of(vm).unbindLocal(conn); }
-      catch (Throwable ignored) {}
-    }
+  private void serveBind(Obj intent, int flags, Client client) {
+    ServedBinding conn = new ServedBinding(client);
+    served.put(client, conn);
+    Services.of(vm).bindLocal(intent, conn, flags, null);
+    if (client.node.data instanceof ArtBinders.Proxy proxy) proxy.linkHostDeath(conn);
   }
 
   // ---------------------------------------------------------------- providers
@@ -1839,12 +1877,18 @@ final class ArtProcesses implements AutoCloseable {
       case BIND -> {
         Obj intent = (Obj) data.readPlatform(vm, Intents.TYPE);
         int bindFlags = data.readInt();
-        Obj clientBinder = data.readBinder(vm);
-        serveBind(intent, bindFlags, clientBinder);
+        serveBind(intent, bindFlags, new Client(data.readBinder(vm), data.readInt()));
         reply.writeInt(0);
       }
       case UNBIND -> {
-        unserveBind(data.readBinder(vm));
+        ServedBinding conn = served.get(new Client(data.readBinder(vm), data.readInt()));
+        if (conn != null) conn.run();
+        reply.writeInt(0);
+      }
+      case CALLBACK -> {
+        int id = data.readInt();
+        Bound bound = callbacks.get(id);
+        if (bound != null) bound.onCallback(id, data.readInt(), data);
         reply.writeInt(0);
       }
       case START -> {

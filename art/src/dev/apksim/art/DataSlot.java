@@ -123,6 +123,7 @@ final class DataSlot implements AutoCloseable {
     if (closed) return;
     closed = true;
     try {
+      if (vm.processes != null) vm.processes.beforeSave();
       vm.framework.database.closeConnections();
       save();
     } finally {

@@ -89,6 +89,62 @@ public final class DataSlotTest {
     catch (IOException | IllegalArgumentException expected) {}
   }
 
+  /** Simulate a child that is still writing after Binder disconnects, including one that never exits. */
+  private static final class Child extends Process {
+    final java.util.concurrent.CountDownLatch stopping = new java.util.concurrent.CountDownLatch(1);
+    final java.util.concurrent.CountDownLatch exited = new java.util.concurrent.CountDownLatch(1);
+
+    @Override public long pid() { return 7; }
+    @Override public void destroy() { stopping.countDown(); }
+    @Override public boolean isAlive() { return exited.getCount() != 0; }
+    @Override public int waitFor() throws InterruptedException { exited.await(); return 0; }
+    @Override public boolean waitFor(long n, java.util.concurrent.TimeUnit unit) throws InterruptedException {
+      return exited.await(n, unit);
+    }
+    @Override public int exitValue() { if (isAlive()) throw new IllegalThreadStateException(); return 0; }
+    @Override public java.io.InputStream getInputStream() { throw new AssertionError(); }
+    @Override public java.io.InputStream getErrorStream() { throw new AssertionError(); }
+    @Override public java.io.OutputStream getOutputStream() { throw new AssertionError(); }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static void shutdown(boolean survives) throws Exception {
+    Vm vm = guest();
+    Child child = new Child();
+    var slot = DataSlot.open(vm, "shutdown", false);
+    vm.processes = ArtProcesses.createHub(vm, Path.of("unused"), List.of());
+    var children = ArtProcesses.class.getDeclaredField("children");
+    children.setAccessible(true);
+    ((java.util.Set<Process>) children.get(vm.processes)).add(child);
+    DataSlot.seed(vm, List.of("files/new=text:" + (survives ? "unsafe" : "safe")), List.of());
+    Thread closing = new Thread(vm.processes::close, "apksim-test-shutdown");
+    closing.start();
+    try {
+      expect(child.stopping.await(5, java.util.concurrent.TimeUnit.SECONDS), true);
+      var saving = new java.util.concurrent.FutureTask<Void>(() -> { slot.close(); return null; });
+      new Thread(saving, "apksim-test-save").start();
+      try {
+        saving.get(200, java.util.concurrent.TimeUnit.MILLISECONDS);
+        throw new AssertionError("saved before close finished");
+      } catch (java.util.concurrent.TimeoutException expected) {}
+      if (!survives) child.exited.countDown();
+      try {
+        saving.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        if (survives) throw new AssertionError("saved with a live child");
+      } catch (java.util.concurrent.ExecutionException e) {
+        if (!survives || !(e.getCause() instanceof IOException) || !e.getCause().getMessage().contains("child process")) throw e;
+      }
+    } finally {
+      child.exited.countDown();
+      closing.join(5000);
+      slot.close();
+    }
+    Vm next = guest();
+    try (var restored = DataSlot.open(next, "shutdown", false)) {
+      expect(new String(next.storage.read(ROOT + "files/new")), "safe");
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     Path tmp = Files.createTempDirectory("art-slot-test");
     String old = System.setProperty("apksim.state", tmp.toString());
@@ -96,6 +152,8 @@ public final class DataSlotTest {
       boolean sql = DataSlotTest.class.getResource("Sqlite.class") != null;
       write(sql);
       read(sql);
+      shutdown(false);
+      shutdown(true);
       Vm vm = guest();
       try (var slot = DataSlot.open(vm, "test", true)) {
         expect(vm.storage.present(ROOT + "files/blob"), false);

@@ -116,34 +116,45 @@ with the first are counted in both.
 
 ## The ART engine (`dev.apksim.art.ArtProcesses`)
 
-`--engine art --processes declared` does the same, off by default too, and passes the same script. `ArtProcesses` is null
-without the option and for an app whose manifest names no other process: then no class of this is loaded, and there is no
-thread, port or process (`scripts/art-processes-check.py` reads the JVM's class log, a thread dump and `lsof`).
+With `--engine art --processes declared`, each process has its own JVM and interpreter. Without the option, or if the
+manifest names only one process, `vm.processes` stays null. `scripts/art-processes-check.py` checks the class log, thread
+dump and listening ports for both cases.
 
-- **Processes.** The default process (the hub) runs its own `java` command again with `--process FILE`, a 0600 file with the
-  name, the hub's endpoint and key and the device as it is. The child reads and deletes it. A process halts when its
-  connection to the hub ends, and the hub ends its children when it closes and in a shutdown hook, before the data slot is saved.
-- **Calls.** `ArtBinders` keeps a guest binder's handles and proxies over `BinderLink`, with `nested` on: each call carries the
-  chain it belongs to, and one that comes back runs on the thread that waits for its answer. linkToDeath connects first,
-  so a process that was never called is watched too. A Parcel holds a duplicate of each descriptor written to it, as
-  Android's does, and closes it when it is recycled. A pipe's bytes go over a connection of their own.
-- **Files.** The hub has the guest's file tree. Another process asks it for each operation (`ProcessFiles`), and an open file is a
-  handle there: both see every write at once, an append is atomic, and a deleted file stays open. The hub closes a process's
-  handles when it ends. SQLite opens the host file in each process; its WAL is written back before the slot is saved.
-- **Services, providers, broadcasts, jobs, notifications, permissions, Keystore keys** go as on the default engine.
-  `deviceChanged` is `ProcessDevice`: the last change of each kind, for the others and for one that starts later.
+- **Launch and exit.** The default process runs the same Java executable with `--headless --no-activity --process -`.
+  A private pipe supplies the process name, device state and Binder endpoint. Its key never goes on disk or on the
+  command line. The child checks its parent PID on startup and halts when its connection to the parent closes. The parent
+  checks the PID against the process it started. The main thread, watchdog and shutdown hook serialize on the shutdown
+  lock. The parent tracks children until OS exit, even after Binder disconnects. If a child survives both waits,
+  `DataSlot` refuses to overwrite the previous slot. `DataSlotTest` covers the race and the surviving child.
+- **Calls.** `ArtBinders` keeps guest handles and proxies over `BinderLink`. With nested calls enabled, a callback in a
+  synchronous call chain runs on the waiting thread, so it can take a monitor that thread holds. `linkToDeath` connects
+  even for a proxy that has never been called. The recipient gets the dead proxy if it implements `binderDied(IBinder)`.
+  A Parcel duplicates a descriptor and closes its copy when recycled. A separate connection carries a pipe's bytes.
+- **Files.** The default process keeps the guest file tree. Other processes use `ProcessFiles` to open handles there.
+  Writes are visible immediately and open files survive deletion. The default process closes the handles when their
+  process exits, including a process that died before publishing its providers. SQLite opens the host file in each JVM.
+  Its WAL is written back before the slot is saved.
+- **Components.** The same process rules as above apply to services, providers, broadcasts, jobs, notifications,
+  permissions and Keystore keys. Provider clients keep the authority with the remote binder for `call` and `applyBatch`.
+  Service callbacks use a fresh registration number on the process binder after each bind. Unbind and death remove
+  that registration and its death listener, so a delayed callback cannot reach the next binding.
+  A remote `jobFinished` queues its reply before returning, so `sendPending` can flush it if the caller immediately
+  kills its process. Releasing the service still runs on the main looper.
+  `deviceChanged` forwards the last change of each kind to running processes and to one that starts later.
 
-**Checked.** `scripts/art-processes-check.py`, part of `art-check.py` except on Windows: `app-processes-check.sh` on ART; `Deep`
-(files open in both, descriptors, SQLite, exceptions, a Messenger, the death of a process never called), which passes on
-the default engine too; `DeepBinder` (nested calls that need a monitor held, also from the main thread, and pipes);
-no process left after `quit`, SIGTERM, `kill -9`, a crash, `--timeout`, and `kill -9` as another process starts; an endpoint
-on the loopback address that closes on whoever does not send the key. Another process starts in 110 to 130 ms on an M4 Pro.
+**Checked on macOS.** `scripts/art-check.py` runs `scripts/art-processes-check.py` on Unix with SQLite (JDK 22+).
+It runs `app-processes-check.sh` on ART and checks adb and control with an empty activity stack. The process fixture's
+`Deep` and `DeepBinder` activities check shared files and SQLite, provider clients and extras, Binder exceptions,
+a Messenger, death recipients, nested calls from worker and main threads, and pipes. The script checks for children
+left after quit, SIGTERM, SIGKILL during and
+after launch, a crash and a timeout. It also checks that both endpoints listen only on loopback and reject connections
+without the key.
 
-**Not done on ART**, besides what is not done above for both (the first item there is done here):
-- Its device has no fingerprint reader, so there is no `biometrics` command: it answers `error`, which the script expects.
+**Limits specific to ART.** The shared limits above apply except that ART supports nested Binder calls and pipes.
+- Its device has no fingerprint reader. The shared check expects an error for `biometrics`.
 - `--instrument` with `--processes declared` is refused.
 - `FileChannel.lock` does not hold between processes, and a FileObserver hears only its own process's changes.
-- A descriptor's offset is its own after it was sent, and one of a file that was deleted cannot be sent.
-- A Keystore key made in another process loses what its `KeyInfo` says of how it was made. Files another process shares to `/sdcard`
-  are there, but its MediaStore does not list the hub's.
+- A descriptor has an independent offset after transfer. A descriptor for a deleted file cannot be sent.
+- A Keystore key made in another process loses its creation details in `KeyInfo`. Files shared to `/sdcard` are visible
+  across processes, but MediaStore listings are local to each process.
 - Not run on Windows or Linux.

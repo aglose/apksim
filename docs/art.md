@@ -222,8 +222,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   use Linux thread IDs when available and distinct guest IDs elsewhere.
 - `Parcel` carries every type a phone's does, Parcelable classes, bundles, binders and descriptors among them, up to
   16 MiB each. `Binder`, `Messenger`, bound and started services, broadcasts, content providers and pending intents
-  work inside the app. There are no other apps to call. With `--processes declared`, components with `android:process` run
-  in a process of their own ([how](internals/app-processes.md)); activities always run in the app's first process.
+  work inside the app. With `--processes declared`, services, providers and receivers run in the processes named by
+  `android:process`. Each starts on demand in a headless JVM and exits with the app. Activities stay in the default
+  process. The default is `--processes one`. Instrumentation requires that mode.
+  See the [process implementation and limits](internals/app-processes.md#the-art-engine-devapksimartartprocesses).
 - Activities go through their manifest: aliases, launch modes, results, stacks, saved state, configuration changes and
   `recreate`. The `recreate` command rebuilds the whole stack, including stopped activities. A call to
   `Activity.recreate()` from the app rebuilds only that activity.
@@ -332,6 +334,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 - Supported launch options include `--activity NAME`, `--ez KEY true|false`, `--device NAME`, `--appearance light|dark`, `--font-scale FACTOR`, `--soft-keyboard`, `--permissions ask|screen|grant|deny`, `--headless`, `--shot FILE`,
   `--processes one|declared`, `--timezone ZONE`, `--clock TIME`, `--anim-scale N`, `--no-activity`, `--broadcast INTENT`,
   `--exit-after-first-frame`, `--control PORT|auto`, `--control-token-file FILE`, `--no-sandbox` and `--timeout SEC`.
+  `--no-activity` starts the application headlessly, with adb and control available on request. Commands such as `back`
+  return an error until an activity opens. Omit `--activity`, `--ez`, `--shot`, `--exit-after-first-frame` and
+  `--instrument` in this mode.
   There is no host autofill. For an offline run, leave native code disabled or explicitly select
   `--allow-native --translate-arm64 --no-network`. This combination forces the Java interpreter for guest
   ARM64 libraries and excludes host JNI. There is no standby, translation cache or dependency on the normal runtime's jars.

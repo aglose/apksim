@@ -652,7 +652,7 @@ def main():
         result = subprocess.run([*cmd, "--headless", "--no-network", "--exit-after-first-frame", process],
                                 capture_output=True, timeout=60)
         check(result.returncode == 0 and b"first-frame" in result.stderr, result.stderr)
-        if not args.windows:  # its bash part and signals
+        if not args.windows and sqlite:  # bash, Unix signals and a shared SQLite database
             subprocess.run([sys.executable, ROOT / "scripts/art-processes-check.py"], check=True, timeout=900)
         facts(cmd)
         platform_facts(cmd)

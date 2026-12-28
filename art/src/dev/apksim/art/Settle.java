@@ -33,7 +33,7 @@ final class Settle {
     boolean drew = frames != app.frames();
     frames = app.frames();
     boolean loading = app.vm.offlineWebView && dev.apksim.webview.Mac.loading();
-    boolean busy = loading || app.dirty || app.held || app.nextDelay() <= horizon;
+    boolean busy = loading || (!app.stack.isEmpty() && (app.dirty || app.held)) || app.nextDelay() <= horizon;
     if (busy) since = -1;
     else if (since < 0 || drew) since = elapsed;
     String result;

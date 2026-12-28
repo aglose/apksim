@@ -178,6 +178,9 @@ public final class Main {
     if ((bundlesDir != null || coverageDir != null || testOutputs != null || testWorker || pooled) && testApk == null)
       throw new IllegalArgumentException("--bundles, --coverage, --test-outputs, --test-worker and --pooled need --instrument TEST.apk");
     if (testWorker && pooled) throw new IllegalArgumentException("--test-worker and --pooled cannot be combined");
+    if (noActivity && (activity != null || !launchFlags.isEmpty() || shot != null || once || testApk != null))
+      throw new IllegalArgumentException("--no-activity cannot be combined with --activity, --ez, --shot, --exit-after-first-frame or --instrument");
+    if (noActivity) headless = true;
     if (testApk != null && offlineWebView)
       throw new IllegalArgumentException("--webview offline is unavailable in ART instrumentation");
     if (testApk != null && slots != null)
@@ -357,27 +360,7 @@ public final class Main {
       }
       environment.apply(vm);
       app.application(manifest.application());
-      if (noActivity) {
-        for (String b : broadcasts) Broadcasts.sendShell(vm, b);
-        if (port >= 0) control.listen(apk, device);
-        while (!quit && !app.finished()) {
-          threads.checkFailure();
-          app.turn();
-          long wait = Math.min(app.nextDelay(), 50);
-          Control.Request r = control.requests.poll(wait, TimeUnit.MILLISECONDS);
-          if (r == null || r == wake) continue;
-          String line = r.line();
-          boolean checked = line.startsWith("checked ");
-          if (checked) line = line.substring(8);
-          String result;
-          try { result = answer(vm, line); }
-          catch (IOException | InvalidPathException e) { result = "error: " + e.getMessage(); }
-          r.answer().complete((checked ? (result.startsWith("error:") ? "failed " : "ok ") : "") + result);
-          if (quit || app.finished()) r.sent().await(1, TimeUnit.SECONDS);
-        }
-        return;
-      }
-      app.launch(target, launchFlags);
+      if (!noActivity) app.launch(target, launchFlags);
       for (String b : broadcasts) Broadcasts.sendShell(vm, b);
       threads.checkFailure();
       if (app.finished()) return;
@@ -385,29 +368,31 @@ public final class Main {
       try (AdbServer adb = AdbServer.listen(adbPort, vm, control);
            Display window = headless || java.awt.GraphicsEnvironment.isHeadless() ? null :
           new Display(manifest.packageName(), control.requests)) {
-        // The app can hold its first frame back until it has something to show.
-        long hold = System.currentTimeMillis() + 15_000;
-        while (app.held && !app.finished() && System.currentTimeMillis() < hold) {
+        if (!noActivity) {
+          // The app can hold its first frame back until it has something to show.
+          long hold = System.currentTimeMillis() + 15_000;
+          while (app.held && !app.finished() && System.currentTimeMillis() < hold) {
+            threads.checkFailure();
+            app.turn();
+            Thread.sleep(Math.min(app.nextDelay(), 4));
+          }
+          if (app.finished()) return;
+          if (app.held) System.err.println("[apksim] art: a pre-draw listener still holds the first frame after 15 s");
+          if (window == null && shot == null) Scratch.done(app.render()); // time an actual rasterized first frame
+          if (window != null) {
+            window.show(app.render());
+            System.err.println("[apksim] window-open " + (System.currentTimeMillis() - start) + " ms");
+          }
+          if (shot != null) {
+            String answer = app.command("shot " + shot.toAbsolutePath());
+            if (answer.startsWith("error:")) throw new IOException(answer);
+          }
+          // Surface callbacks can fail on a guest worker while the UI thread draws.
+          // An exit-after-first-frame launch never enters the normal failure check below.
           threads.checkFailure();
-          app.turn();
-          Thread.sleep(Math.min(app.nextDelay(), 4));
+          System.err.println("[apksim] first-frame " + (System.currentTimeMillis() - start) + " ms");
+          if (once) return;
         }
-        if (app.finished()) return;
-        if (app.held) System.err.println("[apksim] art: a pre-draw listener still holds the first frame after 15 s");
-        if (window == null && shot == null) Scratch.done(app.render()); // time an actual rasterized first frame
-        if (window != null) {
-          window.show(app.render());
-          System.err.println("[apksim] window-open " + (System.currentTimeMillis() - start) + " ms");
-        }
-        if (shot != null) {
-          String answer = app.command("shot " + shot.toAbsolutePath());
-          if (answer.startsWith("error:")) throw new IOException(answer);
-        }
-        // Surface callbacks can fail on a guest worker while the UI thread draws.
-        // An exit-after-first-frame launch never enters the normal failure check below.
-        threads.checkFailure();
-        System.err.println("[apksim] first-frame " + (System.currentTimeMillis() - start) + " ms");
-        if (once) return;
         int shown = app.frames();
         IdleTrim trim = new IdleTrim(new IdleTrim.Heap() {
           @Override public long used() { return Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory(); }

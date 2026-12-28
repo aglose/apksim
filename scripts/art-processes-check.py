@@ -4,7 +4,7 @@
 Runs scripts/app-processes-check.sh, which the default engine must pass too, on ART. Then the fixture's Deep and
 DeepBinder screens, that no process is left however the app ends, that the endpoint answers nobody without its key, and
 that an app without android:process gets none of it.
-Usage: art-processes-check.py [quick]     (quick: without app-processes-check.sh, about a minute less)
+Usage (JDK 22+): art-processes-check.py [quick]     (quick: without app-processes-check.sh, about a minute less)
 """
 
 from contextlib import ExitStack
@@ -14,6 +14,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -51,7 +52,7 @@ def until(condition, seconds):
 class App:
     def __init__(self, tmp, *options, apk=FIXTURE, env=None):
         self.path = tmp / f"{time.monotonic_ns()}.log"
-        # Keep the launch files of killed processes separate from every other run's.
+        # Check for stray launch files only in this test's scratch folder.
         env = dict(os.environ, APKSIM_LOGCAT="1", **(env or {}))
         env["JAVA_TOOL_OPTIONS"] = env.get("JAVA_TOOL_OPTIONS", "") + f' "-Djava.io.tmpdir={tmp}"'
         with self.path.open("wb") as out:
@@ -98,6 +99,51 @@ def listening(pid):
     """The TCP ports PID listens on, with their addresses."""
     out = subprocess.run(["lsof", "-nP", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN"], capture_output=True, text=True).stdout
     return re.findall(r"TCP (\S+):(\d+) \(LISTEN\)", out)
+
+
+def adb_shell(port, command):
+    """A single shell command without an SDK or a shared adb server."""
+    with socket.create_connection(("127.0.0.1", port), timeout=30) as sock, sock.makefile("rb") as f:
+        def send(tag, a, b, data):
+            header = struct.pack("<4s5I", tag, a, b, len(data), sum(data), int.from_bytes(tag, "little") ^ 0xffffffff)
+            sock.sendall(header + data)
+        send(b"CNXN", 0x01000001, 65536, b"host::\0")
+        send(b"OPEN", 1, 0, f"shell:{command}\0".encode())
+        result = b""
+        while True:
+            tag, remote, _, size, _, _ = struct.unpack("<4s5I", f.read(24))
+            data = f.read(size)
+            if tag == b"CLSE":
+                return result.decode().strip()
+            if tag == b"WRTE":
+                result += data
+                send(b"OKAY", 1, remote, b"")
+
+
+def no_activity(tmp):
+    for args in (["--activity", ".Deep"], ["--ez", "key", "true"], ["--shot", tmp / "no.png"],
+                 ["--exit-after-first-frame"], ["--instrument", FIXTURE]):
+        run = subprocess.run([*CMD, "--no-activity", *args, FIXTURE], capture_output=True, timeout=30)
+        report(f"--no-activity rejects {args[0]}", run.returncode == 2 and b"--no-activity" in run.stderr, run.stderr[-500:])
+    app = App(tmp, "--no-activity", "--processes", "declared", "--control", "auto", "--adb", "auto", "--no-network")
+    ready = app.says("adb device on localhost:")
+    report("adb and control start without an activity", ready and bool(app.others()), app.log()[-1000:])
+    if not ready:
+        app.end()
+        return
+    port = int(re.search(r"adb device on localhost:(\d+)", app.log())[1])
+    for command, expected in (("activity", "none"), ("back", "error: no activity"), ("key BACK", "error: no activity"),
+                              ("tap 5 5", "error: no activity"), ("ping", "pong")):
+        got = adb_shell(port, "apksim " + command)
+        report("adb without an activity: " + command, got == expected, got)
+    port = int(re.search(r"control port (\d+)", app.log())[1])
+    with socket.create_connection(("127.0.0.1", port), timeout=30) as sock, sock.makefile("rb") as f:
+        for command, expected in (("back", "error: no activity"), ("ping", "pong")):
+            sock.sendall((command + "\n").encode())
+            got = f.readline().decode().strip()
+            report("control without an activity: " + command, got == expected, got)
+    app.quit()
+    report("no child left after quitting without an activity", until(lambda: not any(map(alive, app.others())), 10))
 
 
 def screens(tmp):
@@ -164,14 +210,14 @@ def endpoint(tmp):
         print("NOT RUN the endpoint's checks: no lsof")
         return
     # Exercise the ordinary TCP endpoint too. The offline Mac sandbox uses no TCP endpoint.
-    app = App(tmp, "--processes", "declared", "--activity", ".Deep")
+    app = App(tmp, "--processes", "declared", "--activity", ".DeepBinder")
     app.says("Processes: DONE", 200)
     ports = listening(app.jvm())
     for pid in app.others():
         if alive(pid):
             ports += listening(pid)
     report("the endpoints listen on the loopback address only",
-           ports and all(address in ("127.0.0.1", "[::1]", "[::ffff:127.0.0.1]") for address, _ in ports), ports)
+           len(ports) >= 2 and all(address in ("127.0.0.1", "[::1]", "[::ffff:127.0.0.1]") for address, _ in ports), ports)
     refused = True
     for _, port in ports:
         for sent in b"", bytes(8) + b"\0\0\0\1" * 16, b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n" * 4:
@@ -195,7 +241,7 @@ def costs_nothing(tmp):
     """An app that declares no other process, and one that does when nobody asked for them."""
     for name, apk, options in ("an app without android:process", PLAIN, ["--processes", "declared"]), ("a launch without the option", FIXTURE, []):
         app = App(tmp, "--no-network", *options, apk=apk, env={"JAVA_TOOL_OPTIONS": "-Xlog:class+load"})
-        app.says("first-frame")
+        report(f"{name} starts", app.says("first-frame"), app.log()[-1500:])
         time.sleep(1)
         classes = re.findall(r"dev\.apksim\.(?:art\.)?(?:BinderLink|ArtBinders|ArtProcesses|ProcessFiles)\S*", app.log())
         report(f"{name} loads no class for them", "[class,load]" in app.log() and not classes, sorted(set(classes)))
@@ -211,6 +257,7 @@ def costs_nothing(tmp):
 
 
 if __name__ == "__main__":
+    os.environ["APKSIM_NO_PIN"] = "1"
     (ROOT / "work/tmp").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "work/tmp", prefix="art-processes-") as folder, ExitStack() as cleanup:
         tmp = Path(folder)
@@ -220,6 +267,7 @@ if __name__ == "__main__":
             launcher.chmod(0o755)
             same = subprocess.run([ROOT / "scripts/app-processes-check.sh"], env=dict(os.environ, APKSIM=str(launcher)))
             report("app-processes-check.sh", same.returncode == 0, "see above")
+        no_activity(tmp)
         screens(tmp)
         ends(tmp)
         offline(tmp)

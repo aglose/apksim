@@ -34,7 +34,8 @@ final class Commands {
       fw.keyboard(false);
       return;
     }
-    Screen s = fw.stack.element();
+    Screen s = fw.stack.peek();
+    if (s == null) return;
     Win top = fw.windows.top();
     if (top != null && top.focus instanceof Widget) {
       boolean used = top.root.dispatchKeyEventPreIme(Keys.make(vm, 0, 4, 0));
@@ -235,6 +236,11 @@ final class Commands {
     int space = line.indexOf(' ');
     String verb = space < 0 ? line : line.substring(0, space);
     String arg = space < 0 ? "" : line.substring(space + 1);
+    if (s == null) switch (verb) {
+      case "back", "backgesture", "key", "tap", "tap-text", "touch", "hover", "wheel", "swipe", "drag", "pinch",
+           "type", "type64", "keyboard", "ui", "nodes", "insets", "viewtree", "shot", "redraw", "recreate",
+           "home", "resume", "lock", "unlock", "process-death" -> { return "error: no activity"; }
+    }
     if (fw.behind.refuses(verb)) return "error: the app is behind the home screen (resume brings it back)";
     switch (verb) {
       case "home" -> fw.behind.leave(true);

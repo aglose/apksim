@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * JobScheduler for the app's own jobs while it runs. The simulated phone is charging, awake and has free storage, and
@@ -25,11 +26,13 @@ final class Jobs {
   private static final class Job {
     final Key key;
     final Obj info;
+    final Consumer<Boolean> remoteDone;
     long earliest, latest;
     int failures;
     Obj alarm, params, service, runner; // runner: the service itself, or the binder of its JobServiceEngine
     final List<Obj> uris = new ArrayList<>(), work = new ArrayList<>(), dispatched = new ArrayList<>();
-    Job(Key key, Obj info) { this.key = key; this.info = info; }
+    Job(Key key, Obj info) { this(key, info, null); }
+    Job(Key key, Obj info, Consumer<Boolean> done) { this.key = key; this.info = info; remoteDone = done; }
   }
 
   private final Vm vm;
@@ -275,12 +278,11 @@ final class Jobs {
   }
 
   /** Runs a job scheduled in another process on this process's JobService; catches startup exceptions to trigger backoff. */
-  void runForAnother(Obj jobInfo, String namespace, java.util.function.Consumer<Boolean> done) {
+  void runForAnother(Obj jobInfo, String namespace, Consumer<Boolean> done) {
     Key key = new Key(namespace, number(jobInfo, "id"));
-    Job job = new Job(key, jobInfo);
+    Job job = new Job(key, jobInfo, done);
     Obj params = job.params = vm.allocate(PARAMS);
     params.data = job;
-    Beans.set(params, "remoteDone", done);
     Obj service;
     try {
       service = Services.of(vm).hold(service(jobInfo));
@@ -288,8 +290,7 @@ final class Jobs {
       boolean own = vm.assignable(service.type, SERVICE);
       Obj runner = own ? service : (Obj) vm.call(service, "onBind", "(" + Intents.TYPE + ")Landroid/os/IBinder;", vm.construct(Intents.TYPE));
       if (runner == null || !own && !vm.assignable(runner.type, LOCAL)) {
-        Services.of(vm).release(service);
-        done.accept(true);
+        finished(params, false);
         return;
       }
       job.runner = runner;
@@ -297,28 +298,24 @@ final class Jobs {
       if (keep == 0) finished(params, false);
     } catch (Throwable t) {
       System.err.println("[apksim] remote job " + key.id + " threw on start: " + t);
-      if (job.service != null) {
-        Services.of(vm).release(job.service);
-        job.service = null;
-      }
-      done.accept(false);
+      finished(params, true);
     }
   }
 
   /** The job says it is done, from any thread. */
-  @SuppressWarnings("unchecked")
   void finished(Obj params, boolean again) {
     Job job = (Job) params.data;
-    Object remote = get(params, "remoteDone", null);
-    if (remote != null) {
+    if (job.remoteDone != null) {
       Obj service;
       synchronized (this) {
         if (job.params != params) return;
         service = job.service;
         job.params = job.service = null;
       }
-      if (service != null) Services.of(vm).release(service);
-      ((java.util.function.Consumer<Boolean>) remote).accept(!again);
+      // Publish the completion before jobFinished returns. The app may immediately kill its own process,
+      // which flushes outgoing calls but cannot wait for another turn of the main looper.
+      job.remoteDone.accept(!again);
+      if (service != null) vm.framework.loopers.postMain(() -> Services.of(vm).release(service));
       return;
     }
     Obj service;
@@ -541,7 +538,9 @@ final class Jobs {
       case "<init>()V", "onNetworkChanged(" + PARAMS + ")V" -> { return null; }
       case "jobFinished(" + PARAMS + "Z)V" -> {
         Obj params = (Obj) Objects.requireNonNull(a[0]);
-        vm.framework.loopers.postMain(() -> finished(params, (int) a[1] != 0));
+        boolean again = (int) a[1] != 0;
+        if (params.data instanceof Job job && job.remoteDone != null) finished(params, again);
+        else vm.framework.loopers.postMain(() -> finished(params, again));
         return null;
       }
     }

@@ -292,6 +292,7 @@ final class AdbShell {
 
   static String capture(Framework app) throws IOException {
     app.tick();
+    if (app.stack.isEmpty()) throw new IOException("no activity");
     var image = app.render();
     var bytes = new ByteArrayOutputStream();
     try (var out = new javax.imageio.stream.MemoryCacheImageOutputStream(bytes)) {
