@@ -31,8 +31,13 @@ final class PageIcons {
   /** The page's scheme, then in the page's order, the first to ask for first. `media` as Chromium has it; a page's content security policy is not looked at. */
   private static final String LINKS = """
       (() => {
-        const l = [...(document.head ? document.head.children : [])].filter(e => e.localName === 'link' && /(^|\\s)icon(\\s|$)/i.test(e.rel) && e.getAttribute('href')
-          && (!e.media || matchMedia(e.media).matches)).map(e => e.href).reverse();
+        const links = document.head?.children, seen = new Set();
+        for (let i = (links?.length || 0) - 1; i >= 0 && seen.size < 16; i--) {
+          const e = links[i];
+          if (e.localName === 'link' && /(^|\\s)icon(\\s|$)/i.test(e.rel) && e.getAttribute('href')
+              && (!e.media || matchMedia(e.media).matches)) seen.add(e.href);
+        }
+        const l = [...seen];
         return [location.protocol].concat(l.length || !/^https?:$/.test(location.protocol) ? l : [new URL('/favicon.ico', location.href).href]).join('\\n');
       })()""";
 
@@ -64,7 +69,7 @@ final class PageIcons {
         return;
       }
       String[] all = links.split("\n");
-      for (int i = 1; i < all.length; i++) {
+      for (int i = 1; i < all.length && i <= 16; i++) {
         String url = all[i];
         if (url.regionMatches(true, 0, "data:", 0, 5)) PageFiles.pool.execute(() -> inside(of, url));
         if (!url.matches("(?i)https?://.*") || missing.contains(url)) continue;
@@ -145,6 +150,7 @@ final class PageIcons {
 
   /** The picture of a data: address, which nobody is asked for. */
   private void inside(int of, String url) {
+    if (of != page || url.length() > MOST * 2) return;
     int comma = url.indexOf(',');
     if (comma < 0 || !url.substring(0, comma).toLowerCase(Locale.ROOT).endsWith(";base64")) return;
     try {
@@ -155,7 +161,12 @@ final class PageIcons {
   }
 
   private void show(int of, InputStream in) throws IOException {
-    byte[] all = in.readNBytes(MOST);
+    byte[] all = in.readNBytes(MOST + 1);
+    if (of != page || all.length > MOST) return;
+    BitmapFactory.Options bounds = new BitmapFactory.Options();
+    bounds.inJustDecodeBounds = true;
+    BitmapFactory.decodeByteArray(all, 0, all.length, bounds);
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || (long) bounds.outWidth * bounds.outHeight > 1024 * 1024) return;
     Bitmap icon = BitmapFactory.decodeByteArray(all, 0, all.length);
     if (icon != null) then(of, () -> view.icon(icon));
   }

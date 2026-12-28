@@ -64,7 +64,8 @@ public final class Mac {
 
   /** Pages' way to the web, once one of them has needed it ({@link #open}). */
   static volatile PageProxy proxy;
-  private static boolean opening;
+  private static boolean opening;  // the proxy lives across tests
+  private static boolean openedSinceReset;
 
   private static Boolean available;
   private static BrowserProvider provider;
@@ -125,6 +126,7 @@ public final class Mac {
    * gets here has neither the proxy's threads nor its keys. What is asked of pages after this waits until they have it.
    */
   static synchronized void open(boolean internet) {
+    openedSinceReset = true;
     if (opening) return;
     opening = true;
     nativeOpening();
@@ -271,7 +273,7 @@ public final class Mac {
 
   /** Whether pages have the web by now, or will before what is asked of them next. */
   static synchronized boolean opened() {
-    return opening;
+    return openedSinceReset;
   }
 
   private static Thread daemon(Runnable r, String name) {
@@ -404,7 +406,7 @@ public final class Mac {
     savedPosts.clear();
     PageProxy.clearPosts();
     synchronized (Mac.class) {
-      asking = false;
+      asking = openedSinceReset = false;
       if (proxy != null) proxy.ask(null);
     }
     if (proxy != null) proxy.closeConnections();

@@ -129,10 +129,17 @@ class WebViewInterceptTest {
     val png = ByteArrayOutputStream().also { Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     val picture = "data:image/png;base64," + Base64.encodeToString(png, Base64.NO_WRAP)
     val pages = mapOf(
+      "/many" to (0..16).joinToString("") { "<link rel=icon href=/i$it>".repeat(2) },
+      "/large" to "<link rel=icon href=/large.png>",
       "/none" to "", "/inside" to "<link rel=icon href='$picture'>", "/mixed" to "<link rel=icon href='http://plain.invalid/one.png'>", "/gone" to "<link rel=icon href=/gone.png>", "/links" to "<link rel=icon href=/one.png><link rel='shortcut icon' href=/two.png><link rel=icon href=/print.png media=print>",
       "/data" to "<link rel=icon href='data:,'>", "/touch" to "<link rel=apple-touch-icon href=/touch.png><link rel=mask-icon href=/mask.svg>", "/body" to "<p>text</p><link rel=icon href=/late.png>")
     val web = web(object : Client({ r ->
       pages[r.url.path]?.let { text("<title>t</title>$it<p>x") } ?: when (r.url.path) {
+        "/large.png" -> {
+          val bytes = ByteArrayOutputStream()
+          Bitmap.createBitmap(1025, 1024, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, bytes)
+          WebResourceResponse("image/png", null, ByteArrayInputStream(bytes.toByteArray()))
+        }
         "/one.png", "/two.png" -> WebResourceResponse("image/png", null, ByteArrayInputStream(png))
         "/gone.png" -> WebResourceResponse("image/png", null, ByteArrayInputStream(png)).apply { setStatusCodeAndReasonPhrase(404, "Gone") }  // no headers given
         else -> null
@@ -166,6 +173,12 @@ class WebViewInterceptTest {
     waitFor("its reason") { heard.contains("Gone, headers true") }
     assertEquals("no picture", 0, heard.count { it.startsWith("icon") })
     icons("/gone")  // not again
+    if (runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader) }.isSuccess) {
+      icons("/many", *(1..16).map { "/i$it" }.toTypedArray())
+      icons("/large", "/large.png")
+      loads(web, "$HOST/data")
+      assertEquals("the oversized icon was ignored", 16, onMain { web.favicon?.width })
+    }
     icons("/touch", "/favicon.ico")
     icons("/body", "/favicon.ico")
     loads(web, "$HOST/text") { it.loadDataWithBaseURL("$HOST/text", "text", "text/html", "utf-8", null) }
