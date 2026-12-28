@@ -173,6 +173,7 @@ public class Checks {
         + same("getDeclaredMethod", opened(twice).invoke(null, 5), 10)
         + same("getDeclaredConstructor", ((Target) opened(Library.getDeclaredConstructor(Target.class, int.class)).newInstance(6)).n, 6)
         + same("getDeclaredMethods", Library.getDeclaredMethods(Target.class).size() >= 4, true)
+        + same("getDeclaredMethods, as they are", Library.getDeclaredMethods(Target.class).stream().anyMatch(m -> ((AccessibleObject) m).isAccessible()), false)
         + same("getInstanceFields", opened(Library.getInstanceFields(Target.class).get(0)).get(t), 4)
         + same("getStaticFields", opened(Library.getStaticFields(Target.class).get(0)).get(null), "static")
         + same("the library's own code", Library.remembers("L"), true)

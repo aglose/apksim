@@ -445,7 +445,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   search.
   - **Not covered:** `getDeclaredMethods`, `getInstanceFields` and `getStaticFields` once R8 has renamed them, as all three
     have the same types; any method whose types R8 changed or that it inlined, as it does where an app always passes the
-    same class (the call then fails with a NullPointerException); the library's other class, LSPass, which works another
+    same class (the call then fails with a NullPointerException, and 6.2's two field lists are empty); the library's other class, LSPass, which works another
     way.
   - **Checks:** `testapks/translator-fixture/hidden-apis.dex` (`scripts/check-translator.sh`, fails before the fix): code in
     the library's shape, not the library. Versions 6.1 and 6.2 themselves, from the published AARs, by hand: a small caller
