@@ -342,10 +342,13 @@ public final class DexFile {
     return false;
   }
 
-  /** Whether the file may hold the library {@link HiddenApis} answers for: asked once for all views of the file. */
+  /** A private field of ART's MethodHandle. Here and not in HiddenApis, because art.jar has this class without that one. */
+  static final String ART_MEMBER = "artFieldOrMethod";
+
+  /** Whether the file may hold the library that {@code HiddenApis} answers for: asked once for all views of the file. */
   boolean namesArtMembers() {
     Boolean b = shared.namesArtMembers;
-    if (b == null) shared.namesArtMembers = b = hasStringStarting(HiddenApis.MARK);
+    if (b == null) shared.namesArtMembers = b = hasStringStarting(ART_MEMBER);
     return b;
   }
 
