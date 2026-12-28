@@ -156,7 +156,8 @@ Three ways to walk what a signed-in user sees, from least to most set-up:
    each scroll is an alias), unless the drag closed a window over it, such as a dropdown: what shows then is the screen
    under it, and is not scrolled further. The walk waits for the drag to end before it reads, also on a slow machine: a list
    seen half way is cut at other rows, and so has another id than where it stops. A drag that has not ended after 60 s is given
-   up (a `flaky` finding says that not every control below the fold was listed).
+   up: a `flaky` finding and a line in `incomplete` say that not every control below the fold was listed, and the screen is
+   in `partly_explored`. Screens behind those controls may be missing from that walk, so `--base` can call them new or gone.
 4. A path is a start and a list of control commands (`tap-text Trips`, `tap 158 1110`, `drag ...`), what `drive.py`
    takes: `crawl.json` has it as `path`, the report prints it on the card. It is the shortest the walk found (breadth
    first), not the shortest possible.
@@ -502,7 +503,7 @@ captures follow it), and a screen whose captures were all taken during the walk 
 A walk cut short says what it left. `crawl.json` has, in every walk:
 
 - `unexplored`: the ids of the screens found and never explored, and of those explored only in part (the time ran out
-  while their controls were tried; those are also in `partly_explored`), in discovery order. Carried screens count as
+  while their controls were tried, or a scroll to more of them failed; those are also in `partly_explored`), in discovery order. Carried screens count as
   the seed left them (the seed's own `unexplored`), and the `--only` ones until they are walked again.
 - `cut_by`: what cut the walk short, any of `max-seconds`, `max-screens`, `max-depth` and `stopped`; `[]` for a walk
   that finished.

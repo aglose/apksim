@@ -2108,7 +2108,7 @@ class Explorer:
         self.budget = Budget(args)
         self.t_explore = self.t_capture = 0.0
         self.explored = set()   # ids whose controls were tried in this run
-        self.partial = set()    # ids whose controls were tried only in part (the time ran out on them)
+        self.partial = set()    # ids whose controls were tried only in part (the time ran out on them, or a scroll failed)
         self.seed_unexplored = set()  # a seeded walk: the seed's own unexplored screens (carried as they were)
         self.cut_by = set()     # what left screens unexplored: max-seconds, max-screens, max-depth, stopped
         self.captured_now = set()  # a seeded walk: carried screens captured in this run (the seed, stopped, had none)
@@ -2420,8 +2420,11 @@ class Explorer:
                 # Explored only now: a stop that comes in the middle of this merge lists the screen as unexplored, and a
                 # continuation walks it again (its edges merged so far are dropped then, as for any --only screen).
                 self.explored.add(screen["id"])
-                if res.get("truncated"):
+                if res.get("truncated") or res.get("unlisted"):
                     self.partial.add(screen["id"])
+                if res.get("unlisted"):
+                    self.incomplete.append(f"{screen['id']}: controls below the fold were not all listed, so screens behind "
+                                           "them may be missing from this walk")
                 self.screen_event(screen)
             level = nxt
         for sid, info in list(self.inline_shots.items()):
@@ -3041,7 +3044,7 @@ class Explorer:
                 _, scrolled = inst.read_ui()
             except ReplayFailed as e:
                 # The list may still be moving under the finger: what shows is no place to try a control or to read an id.
-                left = True
+                left = entry["unlisted"] = True
                 entry["findings"].append({"kind": "flaky", "path": screen["path"], "build": self.name,
                                           "detail": f"{screen['id']}: controls below the fold were not all listed ({e})"})
                 break
@@ -3156,7 +3159,7 @@ class Explorer:
                     "aliases": set(), "scrolled": set(), "deps": None, "flaky": None, "unstable": None, "lenient": False, "failed": False,
                     "todo": [], "next_pos": 0, "edges_by_idx": {}, "findings": [], "truncated": False,
                     "back_failed": False, "failed_returns": set(), "relaunch_needed": False, "restart_misses": 0, "arrive_misses": 0,
-                    "clean_missed": False} for s in level]
+                    "clean_missed": False, "unlisted": False} for s in level]
         cond = threading.Condition()
         undiscovered = list(entries)
         discovered = []
@@ -3575,7 +3578,7 @@ class Explorer:
             expected = len(acts[:self.args.max_actions])
             truncated = (not entry["failed"]) and (len(edges) < expected)
             results.append({"actions": [{k: a[k] for k in ("label", "cmd", "kind", "box", "skipped", "scrolls")} for a in acts],
-                            "edges": edges, "findings": entry["findings"], "truncated": truncated,
+                            "edges": edges, "findings": entry["findings"], "truncated": truncated, "unlisted": entry["unlisted"],
                             "flaky": entry["flaky"], "deps": entry["deps"], "unstable": entry["unstable"]})
         return results
 
@@ -3678,7 +3681,7 @@ class Explorer:
         d = {"build": self.name, "apk": os.path.basename(self.apk), "screens": [self.screens[i] for i in self.order],
              "edges": self.edges, "findings": self.findings, "incomplete": self.incomplete,
              "seconds": {"explore": round(self.t_explore, 1), "capture": round(self.t_capture, 1)}}
-        # Screens found and never explored (or explored in part: the time ran out on them), in discovery order, and what
+        # Screens found and never explored (or explored in part: self.partial), in discovery order, and what
         # cut the walk short: `--seed RUN --only-file` with these ids goes on from where it stopped.
         d["unexplored"] = self.unexplored()
         if self.partial:

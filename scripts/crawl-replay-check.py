@@ -809,6 +809,11 @@ def slow_drags():
           and any("below the fold were not all listed" in f["detail"] for f in stuck.findings),
           "a drag that never ends is given up with a finding, and no structure is taken from it",
           f"{list(stuck.screens)} {stuck.findings}"[:400])
+    home = stuck.order[0]
+    unlisted = [[x for x in ex.incomplete if "below the fold" in x] for ex in (stuck, quick)]
+    check(stuck.partial == {home} and len(unlisted[0]) == 1 and home in unlisted[0][0] and not quick.partial
+          and not unlisted[1], "and that walk says it is incomplete there, where one with every drag done does not",
+          f"{stuck.partial} {stuck.incomplete} {quick.partial} {quick.incomplete}")
 
 
 def deterministic():
