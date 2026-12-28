@@ -234,7 +234,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   16 MiB each. `Binder`, `Messenger`, bound and started services, broadcasts, content providers and pending intents
   work inside the app. With `--processes declared`, services, providers and receivers run in the processes named by
   `android:process`. Each starts on demand in a headless JVM and exits with the app. Activities stay in the default
-  process. The default is `--processes one`. Instrumentation requires that mode.
+  process. A remote `JobService` can pick up work enqueued while it runs. On retry, unfinished items come
+  before new work. Deleting a notification channel clears its posts for processes that start later too.
+  The default is `--processes one`. Instrumentation requires that mode.
   See the [process implementation and limits](internals/app-processes.md#the-art-engine-devapksimartartprocesses).
 - Activities go through their manifest: aliases, launch modes, results, stacks, saved state, configuration changes and
   `recreate`. At startup, `--activity` checks the default resource value when an activity or alias uses

@@ -144,8 +144,15 @@ dump and listening ports for both cases.
   permissions and Keystore keys. Provider clients keep the authority with the remote binder for `call` and `applyBatch`.
   Service callbacks use a fresh registration number on the process binder after each bind. Unbind and death remove
   that registration and its death listener, so a delayed callback cannot reach the next binding.
+  The scheduling process keeps the work queue. A remote `JobService` calls back on each `dequeueWork` and
+  `completeWork`, so a running service sees later enqueues. Each delivery gets a new number. On retry the
+  scheduler puts uncompleted deliveries ahead of waiting work in their original order and increments their
+  delivery counts when it hands them out again. An empty queue ends the run only after all deliveries are complete.
   A remote `jobFinished` queues its reply before returning, so `sendPending` can flush it if the caller immediately
   kills its process. Releasing the service still runs on the main looper.
+  Deleting a channel removes its posts and their owners from the hub's startup snapshot, including when a
+  channel group is deleted. The fixture's `DeepWork` screen checks the snapshot in a new process and exercises
+  late enqueues, retry, stale and duplicate completions, and a successful run with the same job ID.
   `deviceChanged` forwards the last change of each kind to running processes and to one that starts later.
 
 **Checked on macOS.** `scripts/art-check.py` runs `scripts/art-processes-check.py` on Unix with SQLite (JDK 22+).

@@ -106,6 +106,8 @@ public class RemoteService extends Service {
           case "channel": return App.channel(RemoteService.this);
           case "heard": return heard;
           case "job": return RemoteJob.ran;
+          case "deliveries": return RemoteJob.deliveries;
+          case "added": RemoteJob.added.countDown(); return "ok";
           case "schedule":
             // Far off, for scripts/app-processes-check.sh to see.
             getSystemService(android.app.job.JobScheduler.class).schedule(new android.app.job.JobInfo.Builder(77,

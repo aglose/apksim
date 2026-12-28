@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """An app's other processes on the ART engine (docs/internals/app-processes.md, "The ART engine").
 
-Runs scripts/app-processes-check.sh, which the default engine must pass too, on ART. Then the fixture's Deep and
-DeepBinder screens, that no process is left however the app ends, that the endpoint answers nobody without its key, and
+Runs scripts/app-processes-check.sh, which the default engine must pass too, on ART. Then the fixture's Deep,
+DeepBinder and DeepWork screens, that no process is left however the app ends, that the endpoint answers nobody without its key, and
 that an app without android:process gets none of it.
 Usage (JDK 22+): art-processes-check.py [quick]     (quick: without app-processes-check.sh, about a minute less)
 """
@@ -147,9 +147,11 @@ def no_activity(tmp):
 
 
 def screens(tmp):
-    for screen, launches in ("Deep", 2), ("DeepBinder", 1):
+    for screen, launches in ("Deep", 2), ("DeepBinder", 1), ("DeepWork", 1):
         for launch in range(launches):
-            app = App(tmp, "--processes", "declared", "--control", "auto", "--data-slots", SLOT, *(["--fresh"] if launch == 0 else []), "--activity", "." + screen)
+            permissions = ["--permissions", "grant"] if screen == "DeepWork" else []
+            app = App(tmp, "--processes", "declared", "--control", "auto", "--data-slots", SLOT, *permissions,
+                      *(["--fresh"] if launch == 0 else []), "--activity", "." + screen)
             app.says("Processes: DONE", 200)
             log = app.log()
             done = re.search(r"Processes: DONE (\d+)/(\d+)", log)

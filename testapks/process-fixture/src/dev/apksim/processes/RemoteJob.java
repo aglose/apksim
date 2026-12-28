@@ -2,6 +2,7 @@ package dev.apksim.processes;
 
 import android.app.job.JobParameters;
 import android.app.job.JobService;
+import android.app.job.JobWorkItem;
 import android.os.Process;
 
 /** A job of the default process's that runs in {@code :remote}: it says where, and ends a little later. */
@@ -13,6 +14,10 @@ public class RemoteJob extends JobService {
   public boolean onStartJob(JobParameters p) {
     String text = p.getExtras().getString("text");
     ran = App.getProcessName() + " " + text + " " + runs.incrementAndGet();
+    if ("work".equals(text)) {
+      new Thread(() -> drain(p)).start();
+      return true;
+    }
     if ("fails once".equals(text) && !getFileStreamPath("failed").exists()) {
       try {
         getFileStreamPath("failed").createNewFile();
@@ -37,6 +42,47 @@ public class RemoteJob extends JobService {
       if ("ends after".equals(text)) Process.killProcess(Process.myPid());
     }).start();
     return true;
+  }
+
+  static final java.util.concurrent.CountDownLatch added = new java.util.concurrent.CountDownLatch(1);
+  static volatile String deliveries = "";
+  private static JobWorkItem previous;
+
+  private void drain(JobParameters p) {
+    try {
+      deliveries += " start";
+      JobWorkItem item;
+      while ((item = p.dequeueWork()) != null) {
+        String action = item.getIntent().getAction();
+        deliveries += " " + action + item.getIntent().getIntExtra("value", -1) + "/" + item.getDeliveryCount();
+        if ("retry".equals(action) && item.getDeliveryCount() == 1) {
+          previous = item;
+          if (p.dequeueWork() != null) throw new AssertionError("unexpected work");
+          deliveries += " waiting";
+          if (!added.await(15, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("no more work");
+          continue;
+        }
+        if ("retry".equals(action) && previous != null) {
+          try {
+            p.completeWork(previous);
+            throw new AssertionError("completed a previous delivery");
+          } catch (IllegalArgumentException expected) { }
+          previous = null;
+        }
+        p.completeWork(item);
+        try {
+          p.completeWork(item);
+          throw new AssertionError("completed twice");
+        } catch (IllegalArgumentException expected) { }
+        if ("late".equals(action)) {
+          jobFinished(p, true); // retry the unfinished first item before work still in the queue
+          return;
+        }
+      }
+    } catch (Throwable t) {
+      deliveries += " failed " + t;
+      jobFinished(p, false);
+    }
   }
 
   @Override public boolean onStopJob(JobParameters p) { return false; }

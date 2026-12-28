@@ -41,8 +41,8 @@ final class ArtProcesses implements AutoCloseable {
       FS_OP = 25, KS_OP = 26;
   // Bound callback codes.
   private static final int CONNECTED = Services.CONNECTED, DISCONNECTED = Services.DISCONNECTED, DIED = Services.DIED;
-  // JobEnds callback code.
-  private static final int ENDED = 50;
+  // Job callbacks to the scheduling process.
+  private static final int ENDED = 50, DEQUEUE = 51, COMPLETE = 52;
   // ProviderStub codes.
   private static final int P_CALL = 60, P_QUERY = 61, P_INSERT = 62, P_BULK_INSERT = 63, P_UPDATE = 64,
       P_DELETE = 65, P_GET_TYPE = 66, P_STREAM_TYPES = 67, P_CANON = 68, P_UNCANON = 69, P_REFRESH = 70,
@@ -79,7 +79,7 @@ final class ArtProcesses implements AutoCloseable {
   private final CompletableFuture<Void> providersReady = new CompletableFuture<>();
   private volatile Obj hubBinder;
   private volatile Obj nodeBinder;
-  private volatile Obj jobEndsBinder;
+  private volatile Obj jobCallbackBinder;
   private volatile boolean closed;
 
   // Hub state: child processes and running process info.
@@ -1500,7 +1500,19 @@ final class ArtProcesses implements AutoCloseable {
         }
       }
       case 4 -> hubChannels.put(c.key, c);
-      case 5 -> hubChannels.remove(c.key);
+      case 5 -> {
+        hubChannels.remove(c.key);
+        // Match NotificationManager.remoteApply so the next process gets the same posts as running ones.
+        for (Iterator<NotifChange> it = hubNotifs.values().iterator(); it.hasNext(); ) {
+          NotifChange post = it.next();
+          Obj notif = (Obj) vm.call(post.sbn, "getNotification", "()Landroid/app/Notification;");
+          if (c.key.equals(vm.call(notif, "getChannelId", "()Ljava/lang/String;"))) {
+            it.remove();
+            hubNotifOwners.remove(post.key);
+            hubForegroundKeys.remove(post.key);
+          }
+        }
+      }
       case 6 -> hubGroups.put(c.key, c);
       case 7 -> hubGroups.remove(c.key);
     }
@@ -1595,24 +1607,30 @@ final class ArtProcesses implements AutoCloseable {
 
   // ---------------------------------------------------------------- jobs across processes
 
-  private synchronized Obj jobEnds() {
-    if (jobEndsBinder != null) return jobEndsBinder;
-    return jobEndsBinder = binder((code, data, reply) -> {
-      int runId = data.readInt();
-      boolean ok = data.readInt() != 0;
-      JobRun run = jobRuns.get(runId);
-      if (run != null) run.end(ok);
+  private synchronized Obj jobCallback() {
+    if (jobCallbackBinder != null) return jobCallbackBinder;
+    return jobCallbackBinder = binder((code, data, reply) -> {
+      JobRun run = jobRuns.get(data.readInt());
       reply.writeInt(0);
+      switch (code) {
+        case ENDED -> { if (run != null) run.end(data.readInt() != 0); }
+        case DEQUEUE -> {
+          Jobs.Dequeued next = run == null ? new Jobs.Dequeued(null, true) : Jobs.of(vm).dequeue(run.params);
+          next.write(vm, reply);
+        }
+        case COMPLETE -> reply.writeInt(run != null && Jobs.of(vm).complete(run.params, data.readInt()) ? 1 : 0);
+        default -> throw new IllegalArgumentException("unknown job callback " + code);
+      }
     });
   }
 
   private final class JobRun {
     final int id;
-    private final Consumer<Boolean> done;
+    final Obj params;
     private ArtBinders.Proxy watched;
     private final Runnable onDeath = () -> end(false);
 
-    JobRun(int id, Consumer<Boolean> done) { this.id = id; this.done = done; }
+    JobRun(int id, Obj params) { this.id = id; this.params = params; }
 
     void watch(Obj node) {
       if (node.data instanceof ArtBinders.Proxy proxy) {
@@ -1629,20 +1647,20 @@ final class ArtProcesses implements AutoCloseable {
         watched = null;
       }
       if (p != null) p.unlinkHostDeath(onDeath);
-      vm.framework.loopers.postMain(() -> done.accept(finished));
+      vm.framework.loopers.postMain(() -> Jobs.of(vm).finished(params, !finished));
     }
   }
 
-  boolean runJob(Obj jobInfo, String namespace, Consumer<Boolean> done) {
+  boolean runJob(Obj jobInfo, String namespace, Obj params) {
     Obj svcComp = (Obj) Beans.value(jobInfo, "service", Component.TYPE);
     if (svcComp == null) return false;
     Component comp = Component.of(svcComp);
     Info info = vm.framework.manifest == null ? null : vm.framework.manifest.component(Kind.SERVICE, comp.name());
     if (info == null || info.process().equals(processName())) return false;
     String target = info.process();
-    JobRun run = new JobRun(nextJobRun.incrementAndGet(), done);
+    JobRun run = new JobRun(nextJobRun.incrementAndGet(), params);
     jobRuns.put(run.id, run);
-    Obj ends = jobEnds();
+    Obj callback = jobCallback();
     later(target, () -> {
       try {
         Obj n = nodeOf(target, true);
@@ -1651,7 +1669,7 @@ final class ArtProcesses implements AutoCloseable {
         Parcels data = request();
         Parcels.write(vm, Jobs.INFO, jobInfo, data, 0);
         data.writeString(namespace);
-        data.writeBinder(ends);
+        data.writeBinder(callback);
         data.writeInt(run.id);
         call(n, JOB, data);
       } catch (Throwable e) {
@@ -1981,15 +1999,34 @@ final class ArtProcesses implements AutoCloseable {
       case JOB -> {
         Obj jobInfo = (Obj) data.readPlatform(vm, Jobs.INFO);
         String namespace = data.readString();
-        Obj ends = data.readBinder(vm);
+        Obj callback = data.readBinder(vm);
         int runId = data.readInt();
-        vm.framework.loopers.postMain(() -> Jobs.of(vm).runForAnother(jobInfo, namespace, finished ->
+        Jobs.Remote remote = new Jobs.Remote() {
+          private Parcels requestRun() {
+            Parcels p = request();
+            p.writeInt(runId);
+            return p;
+          }
+
+          @Override public Jobs.Dequeued dequeue() {
+            return Jobs.Dequeued.read(vm, call(callback, DEQUEUE, requestRun()));
+          }
+
+          @Override public boolean complete(int delivery) {
+            Parcels p = requestRun();
+            p.writeInt(delivery);
+            return call(callback, COMPLETE, p).readInt() != 0;
+          }
+
+          @Override public void end(boolean success) {
             later(defaultName(), () -> {
-              Parcels done = request();
-              done.writeInt(runId);
-              done.writeInt(finished ? 1 : 0);
-              call(ends, ENDED, done);
-            })));
+              Parcels p = requestRun();
+              p.writeInt(success ? 1 : 0);
+              call(callback, ENDED, p);
+            });
+          }
+        };
+        vm.framework.loopers.postMain(() -> Jobs.of(vm).runForAnother(jobInfo, namespace, remote));
         reply.writeInt(0);
       }
       case WORK -> {

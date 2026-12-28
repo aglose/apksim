@@ -5,10 +5,10 @@ import dev.apksim.ArtManifest.Kind;
 import dev.apksim.art.Vm.Obj;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Consumer;
 
 /**
  * JobScheduler for the app's own jobs while it runs. The simulated phone is charging, awake and has free storage, and
@@ -22,20 +22,51 @@ final class Jobs {
   private static final long MIN_PERIOD = 900_000, MIN_FLEX = 300_000, MAX_BACKOFF = 18_000_000;
   private static final int CANCELLED = 1; // JobParameters.STOP_REASON_CANCELLED_BY_APP
 
+  interface Remote {
+    Dequeued dequeue();
+    boolean complete(int delivery);
+    void end(boolean success);
+  }
+
+  // An empty queue ends the run only when no previously delivered item is still outstanding.
+  record Dequeued(Obj item, boolean drained) {
+    void write(Vm vm, Parcels p) {
+      p.writeInt(drained ? 1 : 0);
+      p.writeInt(item == null ? 0 : number(item, "delivery"));
+      if (item == null) return;
+      p.writeInt(number(item, "deliveries"));
+      p.writeBundleObj(vm, (Obj) get(item, "Extras", null));
+      p.writeInt(item.data == null ? 0 : 1);
+      if (item.data != null) Parcels.write(vm, Intents.TYPE, (Obj) item.data, p, 0);
+    }
+
+    static Dequeued read(Vm vm, Parcels p) {
+      boolean drained = p.readInt() != 0;
+      int delivery = p.readInt();
+      if (delivery == 0) return new Dequeued(null, drained);
+      Obj item = Beans.make(vm, ITEM, "delivery", delivery, "deliveries", p.readInt(),
+          "Extras", p.readBundleObj(vm, Extras.PERSISTABLE));
+      if (p.readInt() != 0) item.data = p.readPlatform(vm, Intents.TYPE);
+      return new Dequeued(item, false);
+    }
+  }
+
   private record Key(String namespace, int id) {}
   private static final class Job {
     final Key key;
     final Obj info;
-    final Consumer<Boolean> remoteDone;
+    final Remote remote;
     long earliest, latest;
     int failures;
     Obj alarm, params, service, runner; // runner: the service itself, or the binder of its JobServiceEngine
-    final List<Obj> uris = new ArrayList<>(), work = new ArrayList<>(), dispatched = new ArrayList<>();
+    final List<Obj> uris = new ArrayList<>(), work = new ArrayList<>();
+    final Map<Integer, Obj> dispatched = new LinkedHashMap<>();
     Job(Key key, Obj info) { this(key, info, null); }
-    Job(Key key, Obj info, Consumer<Boolean> done) { this.key = key; this.info = info; remoteDone = done; }
+    Job(Key key, Obj info, Remote remote) { this.key = key; this.info = info; this.remote = remote; }
   }
 
   private final Vm vm;
+  private int nextDelivery;
   private final Map<Key, Job> pending = new HashMap<>();
 
   private Jobs(Vm vm) { this.vm = vm; }
@@ -267,7 +298,7 @@ final class Jobs {
       Beans.set(params, "expired", number(job.info, "periodic") == 0 && vm.framework.now() >= job.latest && !met(job.info) ? 1 : 0);
       job.uris.clear();
     }
-    if (vm.processes != null && vm.processes.runJob(job.info, job.key.namespace, ok -> finished(params, !ok))) return;
+    if (vm.processes != null && vm.processes.runJob(job.info, job.key.namespace, params)) return;
     service = Services.of(vm).hold(service(job.info));
     synchronized (this) { job.service = service; }
     boolean own = vm.assignable(service.type, SERVICE);
@@ -278,9 +309,9 @@ final class Jobs {
   }
 
   /** Runs a job scheduled in another process on this process's JobService; catches startup exceptions to trigger backoff. */
-  void runForAnother(Obj jobInfo, String namespace, Consumer<Boolean> done) {
+  void runForAnother(Obj jobInfo, String namespace, Remote remote) {
     Key key = new Key(namespace, number(jobInfo, "id"));
-    Job job = new Job(key, jobInfo, done);
+    Job job = new Job(key, jobInfo, remote);
     Obj params = job.params = vm.allocate(PARAMS);
     params.data = job;
     Obj service;
@@ -305,7 +336,7 @@ final class Jobs {
   /** The job says it is done, from any thread. */
   void finished(Obj params, boolean again) {
     Job job = (Job) params.data;
-    if (job.remoteDone != null) {
+    if (job.remote != null) {
       Obj service;
       synchronized (this) {
         if (job.params != params) return;
@@ -314,7 +345,7 @@ final class Jobs {
       }
       // Publish the completion before jobFinished returns. The app may immediately kill its own process,
       // which flushes outgoing calls but cannot wait for another turn of the main looper.
-      job.remoteDone.accept(!again);
+      job.remote.end(!again);
       if (service != null) vm.framework.loopers.postMain(() -> Services.of(vm).release(service));
       return;
     }
@@ -324,6 +355,9 @@ final class Jobs {
       service = job.service;
       job.params = job.service = null;
       if (pending.get(job.key) == job) {
+        // Only unacknowledged deliveries return to the front, including after the service process dies.
+        if (again) job.work.addAll(0, job.dispatched.values());
+        job.dispatched.clear();
         if (again) retry(job);
         else if (number(job.info, "periodic") != 0) { job.failures = 0; window(job, Math.max(job.latest, vm.framework.now())); consider(job); }
         else if (!job.work.isEmpty()) { job.earliest = 0; consider(job); }
@@ -489,6 +523,24 @@ final class Jobs {
     return Platform.MISSING;
   }
 
+  // The scheduling process owns both queues. A callback from a replaced or cancelled run cannot touch either.
+  synchronized Dequeued dequeue(Obj params) {
+    Job job = (Job) params.data;
+    if (job.params != params || pending.get(job.key) != job) return new Dequeued(null, true);
+    if (job.work.isEmpty()) return new Dequeued(null, job.dispatched.isEmpty());
+    // A caller can enqueue the same object twice. Each delivery needs its own identity and count.
+    Obj item = Beans.copy(vm, job.work.remove(0), ITEM);
+    Beans.set(item, "deliveries", number(item, "deliveries") + 1);
+    Beans.set(item, "delivery", ++nextDelivery);
+    job.dispatched.put(nextDelivery, item);
+    return new Dequeued(item, false);
+  }
+
+  synchronized boolean complete(Obj params, int delivery) {
+    Job job = (Job) params.data;
+    return job.params == params && pending.get(job.key) == job && job.dispatched.remove(delivery) != null;
+  }
+
   private Object params(String method, Obj self, Object[] a) {
     Job job = (Job) self.data;
     List<?> uris = (List<?>) get(self, "uris", List.of());
@@ -514,19 +566,14 @@ final class Jobs {
         return result;
       }
       case "dequeueWork" -> {
-        synchronized (this) {
-          if (job.work.isEmpty()) {
-            if (job.dispatched.isEmpty()) vm.framework.loopers.postMain(() -> finished(self, false));
-            return null;
-          }
-          Obj item = job.work.remove(0);
-          Beans.set(item, "deliveries", number(item, "deliveries") + 1);
-          job.dispatched.add(item);
-          return item;
-        }
+        Dequeued next = job.remote == null ? dequeue(self) : job.remote.dequeue();
+        if (next.drained) vm.framework.loopers.postMain(() -> finished(self, false));
+        return next.item;
       }
       case "completeWork" -> {
-        synchronized (this) { if (!job.dispatched.remove((Obj) a[0])) throw illegal("Given work is not active: " + a[0]); }
+        int delivery = number((Obj) Objects.requireNonNull(a[0]), "delivery");
+        boolean active = job.remote == null ? complete(self, delivery) : job.remote.complete(delivery);
+        if (!active) throw illegal("Given work is not active: " + a[0]);
         return null;
       }
     }
@@ -539,7 +586,7 @@ final class Jobs {
       case "jobFinished(" + PARAMS + "Z)V" -> {
         Obj params = (Obj) Objects.requireNonNull(a[0]);
         boolean again = (int) a[1] != 0;
-        if (params.data instanceof Job job && job.remoteDone != null) finished(params, again);
+        if (params.data instanceof Job job && job.remote != null) finished(params, again);
         else vm.framework.loopers.postMain(() -> finished(params, again));
         return null;
       }
