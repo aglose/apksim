@@ -1375,6 +1375,10 @@ echo "Capped at $cap fps: $capped"
 cp "$ROOT/testapks/media-fixture/clip.h264" "$ROOT/testapks/media-fixture/clip.h265" "$OUT/"
 python3 "$ROOT/scripts/video-check.py" "$PORT" --clips /work ${VIDEO_CHECK_ARGS:-} | tee "$OUT/video-check.log"
 drive 'tap 130 1690' 'wait 500' >/dev/null
+# A listener of `audiowatch` hears a long AudioTrack write as it plays, not once the call has returned.
+heard="$(drive 'selftest long-write')"
+echo "$heard"
+[[ "$heard" == *" ok"* ]] || { echo "a long AudioTrack write did not reach the listener as it played" >&2; exit 1; }
 # Touch moves and wheel events that queue up are merged at dispatch; downs, ups and typed text are not (issue 450).
 python3 "$ROOT/scripts/input-merge-check.py" "$PORT"
 # Back, keys and text sent before and after an `open` reach the screen they were sent to (issue 1178).

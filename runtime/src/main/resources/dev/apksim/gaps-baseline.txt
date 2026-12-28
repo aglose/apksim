@@ -28,6 +28,9 @@ android.hardware.SystemSensorManager.nativeGetDefaultDeviceSensorAtIndex(JLandro
 android.hardware.SystemSensorManager.nativeRegisterClientListener(JLandroid/os/IBinder;)V
 android.hardware.camera2.impl.CameraMetadataNative.nativeClose(J)V
 android.hardware.camera2.impl.CameraMetadataNative.nativeSwap(JJ)V
+android.media.AudioTrack.native_disableDeviceCallback()V
+android.media.AudioTrack.native_enableDeviceCallback()V
+android.media.AudioTrack.native_setPlayerIId(I)V
 android.media.MediaCodec.native_finalize()V
 android.media.MediaCodec.native_init()V
 android.media.MediaCodec.native_setup(Ljava/lang/String;ZZII)V

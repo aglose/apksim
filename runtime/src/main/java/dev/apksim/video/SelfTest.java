@@ -273,6 +273,87 @@ public final class SelfTest {
         ok ? " ok" : " WRONG");
   }
 
+  /**
+   * Writes 1.2 s of 48 kHz mono in one blocking call to a track whose buffer holds 0.1 s, while a listener of
+   * `audiowatch` is there: it must get the samples as they play, all of them and in order, not once the call returned.
+   */
+  public static String longWrite() throws Exception {
+    if (!ShadowSimAudioTrack.virtualOutput() && !SimAudio.available()) return "long write: no audio output here";
+    int rate = 48000, frames = rate * 6 / 5;
+    android.media.AudioTrack track = new android.media.AudioTrack.Builder()
+        .setAudioFormat(new android.media.AudioFormat.Builder().setSampleRate(rate)
+            .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+        .setBufferSizeInBytes(rate / 10 * 2)
+        .build();
+    ShadowSimAudioTrack shadow = org.robolectric.shadow.api.Shadow.extract(track);
+    String id = "" + shadow.trackId;  // the app may be playing too
+    short[] ramp = new short[frames];  // quiet, and nowhere falling, at any volume: out of order shows
+    for (int i = 0; i < frames; i++) ramp[i] = (short) (i / 50);
+    long[] first = {0};
+    int[] heard = {0}, last = {0};
+    boolean[] ordered = {true};
+    java.util.concurrent.atomic.AtomicBoolean listening = new java.util.concurrent.atomic.AtomicBoolean();
+    java.io.Writer lines = new java.io.Writer() {
+      private final StringBuilder line = new StringBuilder();
+
+      @Override public void write(char[] chars, int off, int len) {
+        for (int i = off; i < off + len; i++) {
+          if (chars[i] == '\n') {
+            line(line.toString());
+            line.setLength(0);
+          } else line.append(chars[i]);
+        }
+      }
+
+      private void line(String text) {
+        String[] words = text.trim().split(" ");
+        if (words[0].equals("ok")) listening.set(true);
+        if (!words[0].equals("u") || !words[2].equals(id)) return;
+        synchronized (heard) {
+          if (first[0] == 0) first[0] = System.nanoTime();
+          ByteBuffer pcm = ByteBuffer.wrap(java.util.Base64.getDecoder().decode(words[5])).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+          for (; pcm.remaining() >= 2; heard[0]++) {
+            int sample = pcm.getShort();
+            ordered[0] &= sample >= last[0];
+            last[0] = sample;
+          }
+        }
+      }
+
+      @Override public void flush() {}
+
+      @Override public void close() {}
+    };
+    java.io.PipedWriter hangUp = new java.io.PipedWriter();
+    java.io.BufferedReader asks = new java.io.BufferedReader(new java.io.PipedReader(hangUp));
+    Thread listener = new Thread(() -> AudioTap.serve(new String[] {"audiowatch"}, asks, new java.io.PrintWriter(lines, true)), "apksim-selftest-audiowatch");
+    listener.start();
+    try {
+      for (int i = 0; i < 200 && !(listening.get() && AudioTap.wanted()); i++) Thread.sleep(5);
+      track.play();
+      long t0 = System.nanoTime();
+      int wrote = track.write(ramp, 0, frames, android.media.AudioTrack.WRITE_BLOCKING);
+      double took = (System.nanoTime() - t0) / 1e6;
+      for (int i = 0; i < 100; i++) {  // the listener has a thread of its own
+        synchronized (heard) {
+          if (heard[0] >= frames) break;
+        }
+        Thread.sleep(5);
+      }
+      synchronized (heard) {
+        double after = first[0] == 0 ? -1 : (first[0] - t0) / 1e6;
+        boolean ok = wrote == frames && took > 500 && after >= 0 && after < took / 2 && heard[0] == frames && ordered[0];
+        return String.format("long write: %d of %d samples in %.0f ms, the listener's first after %.0f ms, %d in all, %s%s",
+            wrote, frames, took, after, heard[0], ordered[0] ? "in order" : "out of order", ok ? " ok" : " WRONG");
+      }
+    } finally {
+      track.release();
+      hangUp.close();
+      listener.join(2000);
+    }
+  }
+
   /** The live-video path's colour conversion: a solid red I420 picture must be red in a Bitmap. */
   public static String colour() {
     if (!VideoToolbox.available()) return "colour: no I420 converter on this host";

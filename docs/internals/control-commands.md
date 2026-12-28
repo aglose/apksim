@@ -46,6 +46,7 @@ drag landed up to ~50 px apart before. On a screen slower than 120 fps the moves
 position and size, and only what differs from a plain view: invisible/gone, alpha, translate, z, scale, rotation,
 click/longclick listeners, focus; `[compose]` marks an AndroidComposeView and `[AndroidView]` the holders of its
 AndroidViews; the reply joins lines with `; `, FILE gets them as lines, `adb shell apksim viewtree` prints lines),
+`selftest long-write` (a blocking AudioTrack write of 1.2 s reaches an `audiowatch` listener as it plays, whole and in order; media.md),
 `selftest gpu` (checks the fallback decisions on an isolated recording and a View, also in CPU-only mode),
 `selftest external-binders` (checks `ExternalBinders` lazy allocation, synthetic package merging, `PackageManager` service discovery, multi-service and rebind tokens, null-binder refusal, and `clear()`; `scripts/external-binders-check.sh`),
 `insets` (system bar insets the app sees), `slop` (gesture thresholds), `frames` (frame-interval percentiles since the

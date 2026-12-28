@@ -32,10 +32,11 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
   private int using;
   private ByteBuffer scratch;
   private int frameBytes;
+  private int bufferFrames;  // what the output holds at least: at 100 ms or more both of them do (VirtualOut, audio.m)
   private float volume = 1f;  // guarded by lock
   private int encoding;
   private int stream;  // the volume stream its attributes put it on (StreamGains)
-  private final int trackId = NEXT_ID.incrementAndGet();
+  final int trackId = NEXT_ID.incrementAndGet();
   static final java.util.concurrent.atomic.AtomicInteger NEXT_ID = new java.util.concurrent.atomic.AtomicInteger();
   private ByteBuffer tapScratch;
   /** Set for a track with no sound device (the Linux image): its head is a clock, {@link VirtualOut}. [out] is then 1. */
@@ -78,6 +79,7 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
       return 0;
     }
     frameBytes = bytesPerFrame;
+    bufferFrames = Math.max(bufferBytes / bytesPerFrame, real.getSampleRate() / 10);
     // Registered before the mute state is read, all under [lock]: a concurrent `audio mute` either finds this track
     // (and waits for the lock) or ran before the read below, which then sees it.
     SimAudio.track(this, true);
@@ -136,6 +138,20 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
   /** Writes bytes already in a direct buffer to stream [o] (taken with use()); returns the bytes taken. */
   private int write(long o, ByteBuffer direct, int offset, int bytes, boolean blocking) {
     boolean tap = AudioTap.wanted();  // muted or not: a tab hears what the Mac would play
+    // A listener gets a write's samples once it returns, which for a long one that waits for room is when they have
+    // played. So such a write goes in pieces of 20 ms if someone listens when it starts.
+    int piece = Math.max(1, real.getSampleRate() / 50) * frameBytes;
+    if (!tap || !blocking || bytes <= piece || oPending(o) + bytes / frameBytes <= bufferFrames) return write(o, direct, offset, bytes, blocking, tap);
+    int done = 0;
+    while (done < bytes) {
+      int n = Math.min(piece, bytes - done), taken = write(o, direct, offset + done, n, true, true);
+      done += taken;
+      if (taken < n) break;  // paused or released meanwhile
+    }
+    return done;
+  }
+
+  private int write(long o, ByteBuffer direct, int offset, int bytes, boolean blocking, boolean tap) {
     long queued = tap ? oPending(o) : 0;  // before the write: what plays ahead of it
     long at = tap ? System.currentTimeMillis() * 1000L : 0;  // before a write that may block for room
     int n = oWrite(o, direct, offset, bytes - bytes % frameBytes, blocking);
