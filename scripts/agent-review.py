@@ -17,12 +17,12 @@ It reads only GitHub's API, never a pull request's code. Run by .github/workflow
   agent-review.py post NUMBER --commit SHA --verdict ready|fix-first --found N --left N --notes FILE [--repo OWNER/REPO] [--dry-run]
       --commit: the full SHA of the current head, which the verdict is about, with the fixes made after the review
       --left:   findings not fixed; the notes say why for each. `ready` means that none of them is serious
+      Run main's copy, not the one in the pull request's own worktree: it runs with your GitHub sign-in.
       --notes:  Markdown (- for stdin): what was reviewed, what was found, and whether it fits the project's scope
   agent-review.py --self-test
 """
 import argparse
 import fnmatch
-import hashlib
 import importlib.util
 import json
 import os
@@ -37,29 +37,39 @@ _spec.loader.exec_module(approval)
 
 CONTEXT = "agent-review"
 RECEIPT = re.compile(r"\A<!-- apksim-review:v1 (\{[^\n]*\}) -->")    # only at the start: a quoted receipt is not one
-CODEX = re.compile(r"^<!-- codex-review-state:v1 (\{[^\n]*\}) -->$", re.M)
+# Its summary starts so. Anywhere else in a comment of Codex's, the line may be what somebody asked it to write.
+CODEX = re.compile(r"\A<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 (\{[^\n]*\}) -->")
 SHA = re.compile(r"[0-9a-f]{40}")
 MOST_FILES = 3000    # GitHub lists no more of a pull request's files
 
-# The newest 100 comments of each: a review that has scrolled out of them has to be posted again.
+COMMENTS = "pageInfo{hasPreviousPage startCursor} nodes{body createdAt lastEditedAt author{__typename login} editor{login}}"
 QUERY = """query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
 pullRequests(states:OPEN,first:25,after:$after){pageInfo{hasNextPage endCursor} nodes{
 number baseRefName headRefOid author{login}
 commits(last:1){nodes{commit{status{context(name:"agent-review"){state description}}}}}
-comments(last:100){nodes{body author{__typename login} editor{login}}}}}}}"""
+timelineItems(last:1,itemTypes:[BASE_REF_CHANGED_EVENT,AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]){nodes{
+... on BaseRefChangedEvent{createdAt} ... on AutomaticBaseChangeSucceededEvent{createdAt}}}
+comments(last:100){""" + COMMENTS + """}}}}}"""
+OLDER = """query($owner:String!,$name:String!,$number:Int!,$before:String!){repository(owner:$owner,name:$name){
+pullRequest(number:$number){comments(last:100,before:$before){""" + COMMENTS + """}}}}"""
+
+
+class Unknown(Exception):
+    """GitHub did not answer: nothing can be said of this pull request now."""
 
 
 def parsed(pattern, body):
     m = pattern.search(body.replace("\r\n", "\n"))
     try:
         found = json.loads(m.group(1)) if m else None
-    except ValueError:
+    except (ValueError, RecursionError):    # anybody can comment: deep nesting raises the second
         return None
     return found if isinstance(found, dict) else None
 
 
-def reviews_of(comments, codex_app):
-    """The reviews among a pull request's comments, oldest first: {by, codex, commit, verdict}."""
+def reviews_of(comments, codex_app, rebased_at=""):
+    """The reviews among a pull request's comments, oldest first: {by, codex, commit, verdict, stale}. `rebased_at`: when
+    its base branch was last changed; the same head is another change then, so what was reviewed before is stale."""
     out = []
     for c in comments:
         author, editor = c.get("author") or {}, c.get("editor") or {}
@@ -73,12 +83,20 @@ def reviews_of(comments, codex_app):
             if not isinstance(code, dict) or code.get("status") != "completed":
                 continue
             commit = code.get("commit_sha")
-            verdict = "ready" if code.get("has_unresolved_findings") is False else "fix-first"
+            parts = [code]
+            security = state.get("security_review")
+            if isinstance(security, dict) and security.get("status"):    # null when none was asked for
+                if security["status"] != "completed":
+                    continue
+                parts.append(security)
+            verdict = "ready" if all(p.get("has_unresolved_findings") is False for p in parts) else "fix-first"
         else:
             receipt = parsed(RECEIPT, c["body"]) or {}
             commit, verdict = receipt.get("commit"), receipt.get("verdict")
         if isinstance(commit, str) and SHA.fullmatch(commit) and verdict in ("ready", "fix-first"):
-            out.append({"by": login, "codex": author["__typename"] == "Bot", "commit": commit, "verdict": verdict})
+            codex = author["__typename"] == "Bot"
+            at = (codex and c.get("lastEditedAt")) or c.get("createdAt") or ""    # Codex rewrites its one comment
+            out.append({"by": login, "codex": codex, "commit": commit, "verdict": verdict, "stale": at < rebased_at})
     return out
 
 
@@ -93,11 +111,11 @@ def decide(author, reviews, policy, same_change, files):
     if held:
         return "pending", f"{held[0]['by']}'s review asks for fixes first"
     for r in owners:
-        if same_change(r["commit"]):
+        if not r["stale"] and same_change(r["commit"]):
             return "success", f"Reviewed for {r['by']} at {r['commit'][:8]}"
     others = latest(lambda r: r["codex"] or (r["by"] == author and author in policy["own_reviews"]))
     waiting = "New changes since the review: needs another" if owners or others else "Needs an agent's review"
-    current = [r for r in others if same_change(r["commit"])]
+    current = [r for r in others if not r["stale"] and same_change(r["commit"])]
     if not current:
         return "pending", waiting
     unfixed = [r for r in current if r["verdict"] == "fix-first"]
@@ -120,31 +138,64 @@ def shown(result, enforce):
     return state, description[:140]    # GitHub refuses a longer one
 
 
-def fingerprint(diff):
-    """A diff without what a rebase changes: line numbers, the text after them, and blob names. None when that would hide something."""
-    kept = []
+def files_in(diff):
+    """{header: (old blob, new blob, what changed without line numbers, binary)} of a diff."""
+    files, header, blobs, body, binary, hunks = {}, None, ("", ""), [], False, False
+
+    def end():
+        if header is not None:
+            files[header] = (*blobs, "\n".join(body), binary)
+
     for line in diff.split("\n"):    # not splitlines: a changed line can hold other separators
-        if line.startswith("Binary files ") or line.startswith("GIT binary patch"):
-            return None    # the diff does not say what changed
-        if line.startswith("@@ "):
-            line = "@@"
-        elif line.startswith("index "):
-            line = "index " + line.partition(" ")[2].partition(" ")[2]    # the mode
-        kept.append(line)
-    return hashlib.sha256("\n".join(kept).encode()).hexdigest()
+        if line.startswith("diff --git "):
+            end()
+            header, blobs, body, binary, hunks = line, ("", ""), [], False, False
+        elif line.startswith("@@ "):
+            hunks = True
+            body.append("@@")
+        elif not hunks and line.startswith("index "):
+            names, _, mode = line[6:].partition(" ")
+            blobs = tuple(names.split(".."))
+            body.append("index " + mode)
+        else:
+            binary = binary or (not hunks and line.startswith(("Binary files ", "GIT binary patch")))
+            body.append(line)
+    end()
+    return files
+
+
+def same_diff(one, other):
+    """Do two diffs make the same change, but for what main changed in the same files meanwhile?"""
+    def blob(a, b):
+        return a.startswith(b) or b.startswith(a) if a and b else a == b    # abbreviated, maybe not to one length
+
+    a, b = files_in(one), files_in(other)
+    if not a or list(a) != list(b):
+        return False
+    for (old1, new1, body1, binary1), (old2, new2, body2, binary2) in zip(a.values(), b.values()):
+        if body1 != body2 or binary1 != binary2:
+            return False
+        # From the same file the same change gives the same file: else it moved to another place that looks alike.
+        # From another file only the text can be compared, and a binary file has none.
+        if not blob(new1, new2) and (binary1 or blob(old1, old2)):
+            return False
+    return True
 
 
 def same_change(repo, base, head, reviewed):
     if head == reviewed:
         return True
-    prints = []
+    diffs = []
     for sha in (reviewed, head):
         p = subprocess.run(["gh", "api", f"repos/{repo}/compare/{base}...{sha}", "-H", "Accept: application/vnd.github.diff"],
                            capture_output=True)
-        # No such commit, or a diff too large to serve. An empty one says nothing either.
-        prints.append(fingerprint(p.stdout.decode("utf-8", "surrogateescape").encode("utf-8", "backslashreplace").decode())
-                      if not p.returncode and p.stdout.strip() else None)
-    return prints[0] is not None and prints[0] == prints[1]
+        if p.returncode:
+            error = p.stderr.decode(errors="replace").strip()
+            if re.search(r"HTTP (404|406|422)\b", error):    # no such commit, or a diff too large to serve
+                return False
+            raise Unknown(error)
+        diffs.append(p.stdout.decode("utf-8", "surrogateescape"))
+    return same_diff(*diffs)
 
 
 def files_of(repo, number):
@@ -154,35 +205,65 @@ def files_of(repo, number):
     return {e[k] for e in entries for k in ("filename", "previous_filename") if e.get(k)}
 
 
+def query(text, **values):
+    args = ["graphql", "-f", f"query={text}"]
+    for k, v in values.items():
+        args += ["-F" if isinstance(v, int) else "-f", f"{k}={v}"]
+    p = approval.gh(*args)
+    if p.returncode:
+        raise Unknown(p.stderr.strip())
+    return json.loads(p.stdout)["data"]["repository"]
+
+
+def comments_of(repo, pr):
+    """All of them: an owner's `fix-first` must not scroll away."""
+    owner, name = repo.split("/")
+    page = pr["comments"]
+    nodes = page["nodes"]
+    while page["pageInfo"]["hasPreviousPage"]:
+        page = query(OLDER, owner=owner, name=name, number=pr["number"], before=page["pageInfo"]["startCursor"])["pullRequest"]["comments"]
+        nodes = page["nodes"] + nodes
+    return nodes
+
+
 def open_pulls(repo):
     owner, name = repo.split("/")
-    after = None
+    after = {}
     while True:
-        args = ["graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={name}"]
-        p = approval.gh(*args, *(["-f", f"after={after}"] if after else []))
-        if p.returncode:
-            sys.exit(f"open pull requests: {p.stderr.strip()}")
-        page = json.loads(p.stdout)["data"]["repository"]["pullRequests"]
+        page = query(QUERY, owner=owner, name=name, **after)["pullRequests"]
         yield from page["nodes"]
         if not page["pageInfo"]["hasNextPage"]:
             return
-        after = page["pageInfo"]["endCursor"]
+        after = {"after": page["pageInfo"]["endCursor"]}
+
+
+def evaluate(repo, pr, policy):
+    moved = pr["timelineItems"]["nodes"]
+    return decide((pr["author"] or {}).get("login"),
+                  reviews_of(comments_of(repo, pr), policy["codex_app"], moved[0]["createdAt"] if moved else ""), policy,
+                  lambda sha: same_change(repo, pr["baseRefName"], pr["headRefOid"], sha), lambda: files_of(repo, pr["number"]))
 
 
 def check(repo, dry_run):
     with open(os.path.join(ROOT, ".github", "review-policy.json")) as f:
         policy = json.load(f)
-    heads, old = {}, {}
+    heads, old, unknown, failed = {}, {}, set(), False
     for pr in open_pulls(repo):
-        head, author = pr["headRefOid"], (pr["author"] or {}).get("login")
-        result = decide(author, reviews_of(pr["comments"]["nodes"], policy["codex_app"]), policy,
-                        lambda sha: same_change(repo, pr["baseRefName"], head, sha), lambda: files_of(repo, pr["number"]))
-        print(f"#{pr['number']} {head[:8]} by {author}: {result[0]}: {result[1]}", flush=True)
+        head = pr["headRefOid"]
+        try:
+            result = evaluate(repo, pr, policy)
+        except (Exception, SystemExit) as e:    # one pull request must not keep the others from their status
+            print(f"#{pr['number']} {head[:8]}: left as it is: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            unknown.add(head)
+            failed = True
+            continue
+        print(f"#{pr['number']} {head[:8]}: {result[0]}: {result[1]}", flush=True)
         heads.setdefault(head, []).append(result)
         nodes = pr["commits"]["nodes"]
         old[head] = ((nodes[0]["commit"]["status"] if nodes else None) or {}).get("context") or {}
-    failed = False
     for head, results in heads.items():
+        if head in unknown:    # of another pull request with this commit
+            continue
         state, description = shown(approval.combine(results), policy["enforce"])
         if dry_run or (old[head].get("state", "").lower(), old[head].get("description")) == (state, description):
             continue
@@ -233,15 +314,17 @@ def self_test():
     def by(login, verdict="ready", commit=new, **more):
         return {"author": {"__typename": "User", "login": login}, "body": receipt(commit, verdict, 2, 1, "notes"), **more}
 
-    def codex(commit=new, unresolved=False, status="completed", login="codex", kind="Bot"):
-        state = {"code_review": {"commit_sha": commit, "has_unresolved_findings": unresolved, "status": status}}
+    def codex(commit=new, unresolved=False, status="completed", login="codex", kind="Bot", start="", security=(None, None)):
+        state = {"code_review": {"commit_sha": commit, "has_unresolved_findings": unresolved, "status": status},
+                 "security_review": {"commit_sha": None, "status": security[0], "has_unresolved_findings": security[1]}}
         return {"author": {"__typename": kind, "login": login},
-                "body": f"<!-- summary -->\n<!-- codex-review-state:v1 {json.dumps(state)} -->\n\ntext"}
+                "body": f"{start}<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {json.dumps(state)} -->\n\ntext"}
 
     quoted = by("owner")
     quoted["body"] = "> " + quoted["body"]
     garbled = {**by("owner"), "body": "<!-- apksim-review:v1 {nonsense} -->"}
     listed = {**by("owner"), "body": '<!-- apksim-review:v1 {"commit": [], "verdict": []} -->'}
+    deep = {**by("owner"), "body": '<!-- apksim-review:v1 {"a":' + "[" * 60000 + "]" * 60000 + "} -->"}
     cases = [
         # name, author, comments, files, wanted
         ("no review", "guest", [], ["a"], "pending"),
@@ -265,6 +348,15 @@ def self_test():
         ("Codex, still running", "guest", [codex(status="running")], ["a"], "pending"),
         ("Codex, an older version", "guest", [codex(old)], ["a"], "pending"),
         ("Codex finds what the author's agent did not", "trusted", [by("trusted"), codex(unresolved=True)], ["a"], "pending"),
+        ("Codex, asked to write the line", "guest", [codex(start="Sure:\n")], ["a"], "pending"),
+        ("Codex, open security findings", "guest", [codex(security=("completed", True))], ["a"], "pending"),
+        ("Codex, security review running", "guest", [codex(security=("running", None))], ["a"], "pending"),
+        ("Codex, both clean", "guest", [codex(security=("completed", False))], ["a"], "success"),
+        ("Codex, before the base changed", "guest", [{**codex(), "createdAt": "2026-01-01"}], ["a"], "pending"),
+        ("Codex, again after it", "guest", [{**codex(), "createdAt": "2026-01-01", "lastEditedAt": "2026-03-01"}], ["a"], "success"),
+        ("an owner's, before the base changed", "guest", [by("owner", createdAt="2026-01-01")], ["a"], "pending"),
+        ("an owner's fixes, before the base changed", "trusted",
+         [by("owner", "fix-first", createdAt="2026-01-01"), by("trusted", createdAt="2026-03-01")], ["a"], "pending"),
         ("a person who writes as Codex", "guest", [codex(login="guest", kind="User")], ["a"], "pending"),
         ("a person named as Codex", "guest", [codex(kind="User")], ["a"], "pending"),
         ("another app", "guest", [codex(login="other")], ["a"], "pending"),
@@ -272,19 +364,26 @@ def self_test():
         ("a receipt its author edited", "guest", [by("owner", editor={"login": "owner"})], ["a"], "success"),
         ("a quoted receipt", "guest", [quoted], ["a"], "pending"),
         ("a garbled receipt", "guest", [garbled, listed], ["a"], "pending"),
+        ("a deeply nested receipt", "guest", [deep], ["a"], "pending"),
         ("a deleted account's", None, [{**by("owner"), "author": None}], ["a"], "pending"),
     ]
-    results = [(name, got := decide(author, reviews_of(comments, "codex"), policy, lambda s: s in (new, moved), lambda: files), got[0] == want)
+    results = [(name, got := decide(author, reviews_of([{"createdAt": "2026-03-01", **c} for c in comments], "codex", "2026-02-01"), policy,
+                                  lambda s: s in (new, moved), lambda: files), got[0] == want)
                for name, author, comments, files, want in cases]
 
     diff = "diff --git a/f b/f\nindex 111..222 100644\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@ here\n one\n-two\n+index 3\n"
-    rebased = diff.replace("111..222", "333..444").replace("-1,2 +1,2 @@ here", "-9,2 +9,2 @@ there")
-    base = fingerprint(diff)
-    for name, other, same in [("a rebase", rebased, True), ("a changed line", diff.replace("index 3", "index 4"), False),
-                              ("only indentation", diff.replace("+index 3", "+  index 3"), False),
-                              ("a file's mode", diff.replace("100644", "100755"), False)]:
-        results.append((f"fingerprint: {name}", other != diff, (fingerprint(other) == base) == same))
-    results.append(("fingerprint: a binary file", "", fingerprint("Binary files a/x and b/x differ\n") is None))
+    lines = diff.replace("-1,2 +1,2 @@ here", "-9,2 +9,2 @@ there")
+    rebased = lines.replace("111..222", "333..444")
+    binary = "diff --git a/x b/x\nindex 111..222 100644\nBinary files a/x and b/x differ\n"
+    for name, one, other, same in [
+            ("a rebase", diff, rebased, True), ("longer blob names", diff, diff.replace("111..222", "1115..2225"), True),
+            ("a changed line", diff, rebased.replace("index 3", "index 4"), False),
+            ("only indentation", diff, rebased.replace("+index 3", "+  index 3"), False),
+            ("a file's mode", diff, rebased.replace("100644", "100755"), False),
+            ("moved within the same file", diff, lines.replace("222", "444"), False),
+            ("one more file", diff, rebased + binary, False), ("nothing", "", "", False),
+            ("a binary file left alone", binary, binary, True), ("another binary file", binary, binary.replace("222", "444"), False)]:
+        results.append((f"diff: {name}", same_diff(one, other), same_diff(one, other) == same))
     wait = ("pending", "Needs " + "x" * 200)
     results.append(("only reported", shown(wait, False)[0], shown(wait, False)[0] == "success" and len(shown(wait, False)[1]) == 140))
     results.append(("enforced", shown(wait, True)[0], shown(wait, True)[0] == "pending"))
@@ -292,7 +391,8 @@ def self_test():
         real = json.load(f)
     kinds = {"enforce": bool, "owners": list, "own_reviews": list, "codex_app": str, "owner_only": list}
     results.append(("the policy file", sorted(real), {k: type(v) for k, v in real.items()} == kinds))
-    missing = [p for p in real["owner_only"] if not os.path.exists(os.path.join(ROOT, p.removesuffix("/*")))]
+    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
+    missing = [p for p in real["owner_only"] if not p.startswith((".codex/", ".agents/")) and not fnmatch.filter(tracked, p)]
     results.append(("its files exist", missing, not missing))
     for name, got, ok in results:
         print(f"{'ok' if ok else 'FAIL'}: {name}: {got}")

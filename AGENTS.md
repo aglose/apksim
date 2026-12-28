@@ -123,8 +123,9 @@ owner asks.
   `sonnet` alias can mean an older one), fix the findings that hold up on the branch and push, and report what it found
   and what was fixed or left. One round is enough unless a fix was large; a second looks only at what changed since. It
   is read-only and posts nothing to GitHub: the session that ran it posts the receipt, once the fixes are pushed, with
-  `scripts/agent-review.py post` (its header has the options), which the `agent-review` status looks for. Post only a
-  review that ran, for the commit it covers; for somebody else's PR, only when the owner asked for the review. Agents without the agent file: the same checklist, on Sonnet 5.6 where you
+  main's copy of `scripts/agent-review.py post` (its header has the options), which the `agent-review` status looks for. Post only a
+  review that ran, for the commit it covers; for somebody else's PR, only when the owner asked for the review. An
+  outside PR whose `agent-review` says "Reviewed" needs no second review, only a look at its scope and fit. Agents without the agent file: the same checklist, on Sonnet 5.6 where you
   can choose.
 - **A fix for a user's report fixes the class, not the call that was reported:** the PR's "Siblings" section gives the
   command that lists the others of the same kind and says what became of each (fixed, or an issue number).

@@ -219,7 +219,7 @@ with those reports. Never fill gaps with guessed results or copy a Mac launch in
   by Codex's GitHub app counts, and so does one a maintainer runs. Contributors with a record of reliable pull requests
   can be listed in the [review policy](.github/review-policy.json): their own agent's review then counts for their own
   pull requests. It follows the [reviewer's checklist](.claude/agents/pr-reviewer.md) and is posted with
-  `scripts/agent-review.py post`. Changes to CI, the sandbox or the review rules always need a maintainer's.
+  `scripts/agent-review.py post`. Changes to CI, releases, the sandbox, agent instructions or the review rules always need a maintainer's.
 
 Interested in longer-term testing? See the [compatibility dashboard guide](docs/compatibility-plan.md)
 for how reviewed journeys reach the public results.

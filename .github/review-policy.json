@@ -1,18 +1,34 @@
 {
   "enforce": false,
-  "owners": ["aglose"],
-  "own_reviews": ["yschimke"],
+  "owners": [
+    "aglose"
+  ],
+  "own_reviews": [
+    "yschimke"
+  ],
   "codex_app": "chatgpt-codex-connector",
   "owner_only": [
     ".github/*",
     ".claude/*",
-    "AGENTS.md",
-    "CLAUDE.md",
+    ".codex/*",
+    ".agents/*",
+    "*AGENTS*.md",
+    "*CLAUDE*.md",
+    "CONTRIBUTING.md",
     "apksim",
     "scripts/hooks/*",
     "scripts/agent-review.py",
     "scripts/outside-approval.py",
     "scripts/check-sandbox-writes.sh",
-    "scripts/run-quick-checks.py"
+    "scripts/run-quick-checks.py",
+    "scripts/ci-*",
+    "scripts/*-gate*",
+    "scripts/*release*",
+    "scripts/sign-*",
+    "scripts/main-triage*",
+    "scripts/issue-claims*",
+    "scripts/runner-*",
+    "scripts/package-*",
+    "scripts/check-fork-routing.py"
   ]
 }

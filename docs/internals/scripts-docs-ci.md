@@ -1172,14 +1172,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   approves it can look at its scope and fit alone. `scripts/agent-review.py post` writes the receipt, a comment with the
   commit, the verdict and the findings' counts and notes. `.github/review-policy.json` says whose count: an owner's for
   every pull request, a listed contributor's for their own, and Codex's app for all, from the state it keeps in its
-  summary comment. Files under `owner_only` (CI, the sandbox, these rules) take an owner's receipt. A receipt holds for
-  the change, not the commit: after a rebase the two diffs are compared without line numbers and blob names. With a
-  binary file, or a diff too large for GitHub to serve, a push needs a new one. With `enforce` false the status always
+  summary comment. Files under `owner_only` (CI, releases, the sandbox, agent instructions, these rules) take an owner's receipt. A receipt holds for
+  the change, not the commit: after a rebase the two diffs are compared without line numbers, and a file main left
+  alone must come out the same. A diff too large for GitHub to serve, a binary file main changed too, or another base
+  branch needs a new review. A pull request GitHub gave no answer about keeps its status, and the run fails. With `enforce` false the status always
   passes and its text says "Not required yet" and what is missing. To require it: set `enforce` to true, and once every
   open pull request has the status, add it to the ruleset.
   Not covered: a receipt proves who posted it and for which commit, not that the review was good or which model ran it,
-  so no model is recorded. A pull request's author can resolve Codex's threads, and that may be all Codex goes by. Only
-  the newest 100 comments of a pull request are read. If Codex changes its summary's format, its reviews stop counting.
+  so no model is recorded. A pull request's author can resolve Codex's threads, and that may be all Codex goes by;
+  anybody may also be able to ask Codex for a narrow review. In a file main changed as well, a change moved between two places that look
+  alike is not noticed. Two open pull requests with the same head commit share one status, which waits while either
+  does. A changed base branch is noticed at the next run, within half an hour. If Codex changes its summary's format, its reviews stop counting.
   `.github/workflows/visual-diff.yml` (`goldens`) holds only the guard for committed goldens, which labelling a pull
   request runs again; the screens are drawn by `ci.yml`'s `visual-diff` (docs/visual-diff.md, `scripts/ci-visual-diff.sh`).
   `.github/actions/linux-build` keeps two things in Actions' cache, whole, under a hash of what they are made of: the

@@ -26,7 +26,8 @@ jobs:
   evaluate:
     if: >-
       github.event_name != 'issue_comment' || (github.event.issue.pull_request &&
-      (contains(github.event.comment.body, 'apksim-review:v1') || contains(github.event.comment.body, 'codex-review-state:v1')))
+      (contains(github.event.comment.body, 'apksim-review:v1') || contains(github.event.comment.body, 'codex-review-state:v1') ||
+      contains(github.event.changes.body.from, 'apksim-review:v1')))
     # One at a time; a waiting run may be replaced by a newer one, since each looks at every open pull request. On the
     # job, not the workflow: a comment that is no review must not replace a run that waits.
     concurrency:
