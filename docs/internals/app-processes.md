@@ -131,7 +131,8 @@ dump and listening ports for both cases.
   synchronous call chain runs on the waiting thread, so it can take a monitor that thread holds. `linkToDeath` connects
   even for a proxy that has never been called. The recipient gets the dead proxy if it implements `binderDied(IBinder)`.
   A Parcel duplicates a descriptor and closes its copy when recycled. A separate connection carries a pipe's bytes.
-  Provider calls release their temporary request and reply descriptors even on failure. Replacing or truncating
+  Provider calls release their temporary request and reply descriptors even on failure. A remote job closes the
+  dequeue reply once the delivered intent has its own copies. Replacing or truncating
   parcel data closes the discarded descriptors and leaves the reader's copy open (`ParcelDescriptorTest`).
   The Mac sandbox blocks outbound TCP in offline and replay runs. Each JVM then binds a Unix socket in a private
   directory for the launch. The endpoint ID replaces the TCP port in the message and the key check stays the same.

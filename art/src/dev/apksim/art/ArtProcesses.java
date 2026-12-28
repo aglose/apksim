@@ -380,15 +380,20 @@ final class ArtProcesses implements AutoCloseable {
 
   private Parcels call(Obj target, int code, Parcels data) {
     Parcels reply = new Parcels();
-    if (target.data instanceof ArtBinders.Proxy proxy) {
-      proxy.transact(code, data, reply, 0);
-    } else {
-      vm.call(target, "transact", "(I" + Parcels.TYPE + Parcels.TYPE + "I)Z",
-          code, Parcels.peer(vm, data), Parcels.peer(vm, reply), 0);
+    try {
+      if (target.data instanceof ArtBinders.Proxy proxy) {
+        proxy.transact(code, data, reply, 0);
+      } else {
+        vm.call(target, "transact", "(I" + Parcels.TYPE + Parcels.TYPE + "I)Z",
+            code, Parcels.peer(vm, data), Parcels.peer(vm, reply), 0);
+      }
+      reply.setPosition(0);
+      reply.readExceptionCheck(vm);
+      return reply;
+    } catch (RuntimeException | Error failure) {
+      reply.close();
+      throw failure;
     }
-    reply.setPosition(0);
-    reply.readExceptionCheck(vm);
-    return reply;
   }
 
   // ---------------------------------------------------------------- spawning child processes
@@ -2009,7 +2014,7 @@ final class ArtProcesses implements AutoCloseable {
           }
 
           @Override public Jobs.Dequeued dequeue() {
-            return Jobs.Dequeued.read(vm, call(callback, DEQUEUE, requestRun()));
+            return Jobs.Dequeued.takeReply(vm, call(callback, DEQUEUE, requestRun()));
           }
 
           @Override public boolean complete(int delivery) {

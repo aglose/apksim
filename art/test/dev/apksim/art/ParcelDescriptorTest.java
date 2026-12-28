@@ -112,6 +112,24 @@ public final class ParcelDescriptorTest {
       if (Descriptors.of(vm).get(fd) != null) throw new AssertionError("leaked descriptor " + fd);
   }
 
+  private static void workReplies(Vm vm, Obj original) {
+    Obj item = Beans.make(vm, Jobs.ITEM, "delivery", 1, "deliveries", 1);
+    Intents intent = new Intents();
+    intent.extras().values.put("file", original);
+    item.data = Intents.peer(intent);
+    for (int i = 0; i < 1025; ++i) {
+      Parcels reply = new Parcels();
+      new Jobs.Dequeued(item, false).write(vm, reply);
+      reply.setPosition(0);
+      Obj delivered = Jobs.Dequeued.takeReply(vm, reply).item();
+      Intents copy = (Intents) ((Obj) delivered.data).data;
+      Obj file = (Obj) copy.extras().values.get("file");
+      checkOpen(vm, file);
+      vm.call(file, "close", "()V");
+    }
+    checkOpen(vm, original);
+  }
+
   public static void main(String[] args) throws Exception {
     Vm client = new Vm(List.of(), "check.client"), server = new Vm(List.of(), "check.client");
     try (ArtProcesses local = ArtProcesses.createHub(client, Path.of("unused"), List.of());
@@ -123,6 +141,7 @@ public final class ParcelDescriptorTest {
       calls(client, server, original);
       truncate(client, original);
       reuse(client, original);
+      workReplies(client, original);
       client.call(original, "close", "()V");
       checkEmpty(client);
       checkEmpty(server);

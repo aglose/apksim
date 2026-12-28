@@ -40,7 +40,12 @@ final class Jobs {
       if (item.data != null) Parcels.write(vm, Intents.TYPE, (Obj) item.data, p, 0);
     }
 
-    static Dequeued read(Vm vm, Parcels p) {
+    /** The delivered Intent owns a duplicate of each descriptor. Retire the reply's copies now. */
+    static Dequeued takeReply(Vm vm, Parcels reply) {
+      try (reply) { return read(vm, reply); }
+    }
+
+    private static Dequeued read(Vm vm, Parcels p) {
       boolean drained = p.readInt() != 0;
       int delivery = p.readInt();
       if (delivery == 0) return new Dequeued(null, drained);
