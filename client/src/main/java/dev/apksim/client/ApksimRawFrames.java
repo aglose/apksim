@@ -104,7 +104,7 @@ public final class ApksimRawFrames implements AutoCloseable {
         if (w[0].equals("s")) {
           width = Integer.parseInt(w[2]);
           height = Integer.parseInt(w[3]);
-          buffers = map(Path.of(file + "." + w[1]), width, height, Integer.parseInt(w[4]));
+          buffers = map(Path.of(file + "." + Integer.parseInt(w[1])), width, height, Integer.parseInt(w[4]));
         } else if (w[0].equals("f")) {
           ApksimRawFrame frame = new ApksimRawFrame(view(buffers[Integer.parseInt(w[2])]), width, height,
               Instant.EPOCH.plus(Long.parseLong(w[3]), ChronoUnit.MICROS), Long.parseLong(w[1]));

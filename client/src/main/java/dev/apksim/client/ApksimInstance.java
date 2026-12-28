@@ -448,6 +448,14 @@ public final class ApksimInstance implements AutoCloseable {
   }
 
   private static void delete(Path folder) {
+    if (Files.isSymbolicLink(folder)) {  // what the app put in its place: the link alone, not the files it leads to
+      try {
+        Files.deleteIfExists(folder);
+      } catch (IOException e) {
+        // As below.
+      }
+      return;
+    }
     try (DirectoryStream<Path> files = Files.newDirectoryStream(folder)) {
       for (Path file : files) Files.deleteIfExists(file);
       Files.deleteIfExists(folder);

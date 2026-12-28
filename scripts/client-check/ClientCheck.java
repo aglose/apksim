@@ -107,6 +107,11 @@ public class ClientCheck {
     Files.writeString(broken, "#!/bin/bash\nexec sleep 60\n");
     String silent = failure(() -> ApksimLaunch.of(broken, apk).readyTimeout(Duration.ofMillis(500)).start());
     check("a launcher that never answers is stopped", silent.startsWith("not ready after 500 ms"), silent);
+    Path kept = Files.writeString(Files.createTempDirectory("client-check").resolve("kept"), "");
+    Files.writeString(broken, "#!/bin/bash\nwhile [[ $1 != --control-token-file ]]; do shift; done\nd=\"$(dirname \"$2\")\"\n"
+        + "rm -r \"$d\" && ln -s '" + kept.getParent() + "' \"$d\" && echo linked\nexit 3\n");
+    String linked = failure(() -> ApksimLaunch.of(broken, apk).start());
+    check("a folder replaced by a link: the link goes, not the files behind it", linked.contains("linked") && Files.exists(kept), linked);
   }
 
   /** A launcher whose app is this program with {@code --fake MODE}. */
@@ -404,6 +409,8 @@ public class ClientCheck {
     try (var c = java.nio.channels.FileChannel.open(Path.of(made[5]))) {
       all = c.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, 4L * size);
     }
+    var mode = java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(Path.of(made[5])));
+    check("the file of frames is its user's alone", mode.equals("rw-------"), mode);
     Files.delete(Path.of(made[5]));
     line.invoke(channel); // the first frame
     for (int i = 0; i < 3; i++) {
