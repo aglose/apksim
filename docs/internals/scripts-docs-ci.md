@@ -1397,11 +1397,13 @@ gh variable delete LINUX_IMAGE_RUNNER                          # back to ubuntu-
 ```
 
 - **Labels of its own.** GitHub gives a job to any runner that has all the job's labels: a runner with
-  `self-hosted, Linux, X64, docker` would take `LINUX_RUNNER`'s jobs too.
+  `self-hosted, Linux, X64, docker` would take `LINUX_RUNNER`'s jobs too, and its hook would kill them. Register it without
+  the default labels (`config.sh --no-default-labels --labels apksim-image`, or a just-in-time configuration with only that label).
 - **A machine of its own.** Docker makes a job root, so nothing inside the guest protects anything: a new virtual machine for
   each job, kept off its host and the network from outside it. An empty file `image-jobs` beside the installed hook makes
   `scripts/runner-job-started.sh` let through these jobs and no others; without it, it refuses them.
-- **It needs** Docker, `zstd`, `gh`, `python3` and the Android SDK's `adb` with `ANDROID_HOME`, 8 GB of memory for `suites`
+- **It needs** Docker, `zstd`, `curl`, `python3`, a JDK 17 or later as `JAVA_HOME` (`app` compiles the JVM client outside the image)
+  and the Android SDK's `adb` with `ANDROID_HOME`, 8 GB of memory for `suites`
   (a peak of 7.3 GB was measured; 4.1 for `app`, 1.1 for `linux-minified`), and a connection that fetches 830 MB for each job in about a minute.
 - **Why these.** They are among the longest legs. On a 20-thread desktop their checks took 4.5 minutes (`app`, GitHub's 6.8), 4.5 (`suites`, 5.9)
   and 5.0 (`linux-minified`, 5.2), and loading the image 1 rather than 0.6. What is saved is mostly the wait for a runner.
