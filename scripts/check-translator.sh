@@ -2,7 +2,8 @@
 # Translates the .dex files in testapks/translator-fixture (R8- and D8-built code in shapes the DEX translator once
 # miscompiled) and runs them on a plain JVM: exits 1 if any check fails. Needs work/apksim.jar (scripts/build.sh).
 #   scripts/check-translator.sh [FILE.dex|FOLDER...]   (a folder of classes.dex, classes2.dex... is one app)
-# Without arguments it also runs the split methods with locks again with line numbers translated, as --debug does, and
+# Without arguments it also runs TimerClockCacheCheck.java (a React Native timer's cached class follows its clock's DEX
+# file), the split methods with locks again with line numbers translated, as --debug does, and
 # D8's debug build with line counters, as --coverage does, with a GC inside a counted method.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,6 +16,7 @@ JAVA=("$JDK/bin/java" --add-opens java.base/java.lang=ALL-UNNAMED --add-opens ja
 FIXTURES="$ROOT/testapks/translator-fixture"
 [[ $# -eq 0 ]] || exec "${JAVA[@]}" dev.apksim.dex.TranslatorCheck "$@"
 "$JDK/bin/java" -cp "$CP" "$ROOT/scripts/EnumLookupCheck.java" "$FIXTURES/enum-name-r8.dex"
+"$JDK/bin/java" -cp "$CP" "$ROOT/scripts/TimerClockCacheCheck.java" "$FIXTURES/multidex"
 status=0
 "${JAVA[@]}" dev.apksim.dex.TranslatorCheck "$FIXTURES"/*.dex "$FIXTURES"/multidex || status=1
 echo "with line numbers (-Dapksim.debugInfo=true):" # Fixed when the JVM starts, so a second one.

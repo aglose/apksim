@@ -8,10 +8,18 @@ package dev.apksim.dex;
 @FunctionalInterface
 public interface Hierarchy {
   /**
-   * A class's superclass (null for none), its listed interfaces, and the access flags of the method
-   * {@code name + descriptor} if it declares that itself, else -1.
+   * A class's superclass (null for none), its listed interfaces, the access flags of the method
+   * {@code name + descriptor} if it declares that itself, else -1, and whether that method is a plain wrapper of
+   * {@code System.nanoTime()} ({@link DexFile#wrapsNanoTime}).
    */
-  record Shape(String superclass, String[] interfaces, int access) {
+  record Shape(String superclass, String[] interfaces, int access, boolean wrapsNanoTime) {
+    /** Class definition {@code def} of {@code dex}. */
+    public static Shape of(DexFile dex, int def, String methodName, String descriptor) {
+      DexFile.Declaration method = dex.declared(def, methodName, descriptor);
+      return new Shape(dex.superclassOf(def), dex.interfacesOf(def), method == null ? -1 : method.access(),
+          method != null && dex.wrapsNanoTime(method, descriptor));
+    }
+
     public boolean declares() {
       return access >= 0;
     }
@@ -23,8 +31,7 @@ public interface Hierarchy {
   static Hierarchy of(DexFile dex) {
     return (cls, name, desc) -> {
       int def = dex.classDefIndex(cls);
-      if (def < 0) return null;
-      return new Shape(dex.superclassOf(def), dex.interfacesOf(def), dex.methodAccess(def, name, desc));
+      return def < 0 ? null : Shape.of(dex, def, name, desc);
     };
   }
 }

@@ -316,8 +316,7 @@ public class LinkCheck {
     Hierarchy full = (cls, name, desc) -> {
       int[] at = where.get(cls);
       if (at == null) return null;
-      DexFile d = dexes.get(at[0]);
-      return new Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.methodAccess(at[1], name, desc));
+      return Hierarchy.Shape.of(dexes.get(at[0]), at[1], name, desc);
     };
     // Self-test switch: -Dlinkcheck.hierarchy=single (each class sees only its own DEX file: before issue 522) or none
     // (no super-call retargeting: before issues 275 and 299). The check must then fail on the committed fixtures.

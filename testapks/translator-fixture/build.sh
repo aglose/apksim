@@ -10,12 +10,15 @@ ANDROID_JAR="$(ls -d "$SDK"/platforms/android-* | sort -V | tail -1)/android.jar
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 javac --release 11 -nowarn -d "$OUT/classes" $(find "$HERE/src" -name "*.java")
-javac --release 11 -nowarn -d "$OUT/multiclasses" $(find "$HERE/src-multi" -name "*.java")
+javac --release 11 -nowarn -d "$OUT/multiclasses" $(find "$HERE/src-multi" -name "*.java") "$HERE/src/android/os/SystemClock.java"
 java -cp "$HERE/../../work/lib/*" "$HERE/RetargetSuper.java" "$OUT/classes"
 java -cp "$HERE/../../work/lib/*" "$HERE/RetargetSuper.java" "$OUT/multiclasses"
 (cd "$OUT/classes" && jar cf "$OUT/in.jar" .)
 # The multi-DEX fixture: the superclass and its interface in classes2.dex, the class calling through them in classes.dex.
-(cd "$OUT/multiclasses" && jar cf "$OUT/lib.jar" fixture/MultiLib*.class && jar cf "$OUT/multi.jar" fixture/MultiImpl*.class)
+# So are React Native's renamed clock and its caller (scripts/TimerClockCacheCheck.java uses them too); fixture.Gone,
+# another clock it calls, is in neither.
+(cd "$OUT/multiclasses" && jar cf "$OUT/lib.jar" fixture/MultiLib*.class fixture/MultiClock.class android \
+  && jar cf "$OUT/multi.jar" fixture/MultiImpl*.class fixture/MultiTimers.class com)
 mkdir -p "$OUT/m1" "$OUT/m2"
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$ANDROID_JAR" --classpath "$OUT/lib.jar" --output "$OUT/m1" "$OUT/multi.jar"
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$ANDROID_JAR" --output "$OUT/m2" "$OUT/lib.jar"

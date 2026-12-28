@@ -10,4 +10,9 @@ public final class SystemClock {
     reads++;
     return 123_000_000L;
   }
+
+  /** What app code reads itself: not counted. */
+  public static long uptimeMillis() {
+    return 456L;
+  }
 }

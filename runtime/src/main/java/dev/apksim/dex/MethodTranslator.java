@@ -3810,14 +3810,11 @@ final class MethodTranslator implements Opcodes {
     String d = m.descriptor();
     if (opcode == INVOKESTATIC) {
       // React Native compares timer deadlines to Choreographer frame times, which use simulated uptime.
-      // R8 can inline the static clock wrapper. Keep other nanoTime reads on host time: a polling loop
-      // on the main thread cannot advance the simulated clock.
-      // Apps can ship multiple React Native copies. Match the wrapper in the caller's own namespace.
-      if ("nanoTime".equals(name) && "()J".equals(d) && "createTimer".equals(methodName)
-          && owner.endsWith("/react/modules/core/JavaTimerManager")
-          && ("java/lang/System".equals(ownerName)
-              || ownerName.equals(owner.substring(0, owner.length() - "/modules/core/JavaTimerManager".length())
-                  + "/common/SystemClock"))) {
+      // R8 can inline the static clock wrapper, or rename it (issue 1603). Keep other nanoTime reads on host time:
+      // a polling loop on the main thread cannot advance the simulated clock.
+      // Apps can ship multiple React Native copies, each with a JavaTimerManager in its own namespace.
+      if ("()J".equals(d) && "createTimer".equals(methodName) && owner.endsWith("/react/modules/core/JavaTimerManager")
+          && readsNanoTime(ownerName, m)) {
         mv.visitMethodInsn(INVOKESTATIC, "android/os/SystemClock", "uptimeNanos", d, false);
         mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/FrameTimerClock", "startNanos", "(J)J", false);
         return true;
@@ -3848,6 +3845,24 @@ final class MethodTranslator implements Opcodes {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Whether a static ()J call in React Native's createTimer reads System.nanoTime(): itself, through the SystemClock of
+   * the caller's own namespace, or through a renamed method that does nothing else (the hierarchy sees every
+   * DEX file of the app; the class cache records the question). A method no class of the app declares is left alone.
+   */
+  private boolean readsNanoTime(String ownerName, DexFile.MethodRef m) {
+    if ("nanoTime".equals(m.name())) {
+      if ("java/lang/System".equals(ownerName)) return true;
+      // A named React Native clock still belongs to its own copy, even if another copy calls it.
+      if (ownerName.endsWith("/react/common/SystemClock")) {
+        return ownerName.equals(owner.substring(0, owner.length() - "/modules/core/JavaTimerManager".length()) + "/common/SystemClock");
+      }
+    }
+    if (ownerName.startsWith("java/") || ownerName.startsWith("android/")) return false; // the platform's own runs, not an APK's stub
+    Hierarchy.Shape s = shape(ownerName, m);
+    return s != null && s.wrapsNanoTime();
   }
 
   private static final String SIM_CLOCK = "dev/apksim/SimClock";

@@ -105,7 +105,7 @@ public final class TranslatorCheck {
 
   /**
    * A folder of classes.dex, classes2.dex...: one app over several DEX files, as R8 writes it, each class translated
-   * with the whole app's hierarchy (as AppClasses does) and fixture.MultiImpl.run() the check.
+   * with the whole app's hierarchy (as AppClasses does); fixture.MultiImpl.run() and fixture.MultiTimers.run() check.
    */
   private static boolean checkMulti(Path dir) throws Exception {
     java.util.List<Path> files;
@@ -122,11 +122,9 @@ public final class TranslatorCheck {
     ClassLoader parent = TranslatorCheck.class.getClassLoader();
     Hierarchy all = (cls, name, desc) -> {
       int[] at = index.get(cls);
-      if (at == null) return null;
-      DexFile d = dexes.get(at[0]);
-      return new Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.methodAccess(at[1], name, desc));
+      return at == null ? null : Hierarchy.Shape.of(dexes.get(at[0]), at[1], name, desc);
     };
-    ClassLoader loader = new ClassLoader(parent) {
+    var loader = new ClassLoader(parent) {
       @Override
       protected Class<?> findClass(String name) throws ClassNotFoundException {
         int[] at = index.get(name.replace('.', '/'));
@@ -144,7 +142,11 @@ public final class TranslatorCheck {
         return defineClass(name, b, 0, b.length);
       }
     };
+    // The fixture's own clock, before the parent's framework jar can answer for it, as in check().
+    if (index.containsKey("android/os/SystemClock")) loader.findClass("android.os.SystemClock");
     String failures = (String) loader.loadClass("fixture.MultiImpl").getMethod("run").invoke(null);
+    // On its own: the timer reads the fixture's clock only once translated (art-check.py interprets MultiImpl as it is).
+    if (index.containsKey("fixture/MultiTimers")) failures += loader.loadClass("fixture.MultiTimers").getMethod("run").invoke(null);
     if (!failures.isEmpty()) {
       System.err.print("translator check failed: " + dir.getFileName() + "\n" + failures);
       return false;

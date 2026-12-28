@@ -15,6 +15,10 @@ public final class Checks {
     return System.nanoTime();
   }
 
+  private static long createTimer(int id) {
+    return RenamedClock.b();
+  }
+
   public static String run() {
     StringBuilder out = new StringBuilder();
     try {
@@ -23,13 +27,25 @@ public final class Checks {
       expect(out, "timer with inlined clock", 123_000_000L, JavaTimerManager.createTimer(true));
       expect(out, "relocated timer wrapper", 123_000_000L, fixture.react.modules.core.JavaTimerManager.createTimer(false));
       expect(out, "relocated inlined timer", 123_000_000L, fixture.react.modules.core.JavaTimerManager.createTimer(true));
-      expect(out, "timer uptime reads", 4, SystemClock.reads);
+      JavaTimerManager.createTimer(1, 500L, false);
+      expect(out, "timer via a renamed clock", 623L, JavaTimerManager.deadline());
+      expect(out, "timer uptime reads", 5, SystemClock.reads);
       SystemClock.reads = 0;
       JavaTimerManager.poll();
       fixture.react.modules.core.JavaTimerManager.poll();
       fixture.react.modules.core.JavaTimerManager.createTimer();  // another namespace's clock
       createTimer();
+      JavaTimerManager.pollRenamed();
+      createTimer(1);
       expect(out, "other methods and other owners keep host time", 0, SystemClock.reads);
+      expect(out, "a renamed uptimeMillis in createTimer", 456L, JavaTimerManager.createTimer("c"));
+      expect(out, "a constant in createTimer", 42L, JavaTimerManager.createTimer("constant"));
+      long wall = JavaTimerManager.createTimer("a") - System.currentTimeMillis();
+      expect(out, "a renamed currentTimeMillis in createTimer", true, Math.abs(wall) < 60_000L);
+      RenamedClock.calls = 0;
+      for (String clock : new String[] {"offset", "millis", "counted", "locked", "caught", "delegated"}) JavaTimerManager.createTimer(clock);
+      expect(out, "a method that does more than read nanoTime runs", 1, RenamedClock.calls);
+      expect(out, "methods that are not plain nanoTime wrappers keep host time", 0, SystemClock.reads);
     } catch (RuntimeException | LinkageError e) {
       out.append("timer clock threw ").append(e).append('\n');
     }

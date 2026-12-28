@@ -16,11 +16,16 @@ Pair this guide with your CI platform recipe:
   (`assembleRelease`, signed with a debug/CI key on PRs) or bundle JS into the debug APK by setting
   `react { debuggableVariants = [] }` in `android/app/build.gradle` so the APK boots standalone and offline.
 - **Timers and animations:** apksim aligns React Native's `setTimeout` and `requestAnimationFrame` deadlines
-  with Android frame time when it can identify `JavaTimerManager.createTimer`. In R8-minified release builds,
-  add a keep rule if timers drift:
+  with Android frame time where `JavaTimerManager.createTimer` reads the clock. It finds that method by its class
+  and method name, which a minified build usually keeps, but not always. The clock it calls (`SystemClock.nanoTime()`) may be
+  inlined, or renamed by R8 full mode; apksim 0.109.0 and earlier miss a renamed one, and `setTimeout` callbacks
+  then never run. If timers never fire in a minified build, keep both names (any React Native version's signature):
   ```proguard
-  -keepclassmembers class * {
-      void createTimer(int, int, double, boolean);
+  -keep class com.facebook.react.modules.core.JavaTimerManager {
+      void createTimer(...);
+  }
+  -keep class com.facebook.react.common.SystemClock {
+      static long nanoTime();
   }
   ```
 - **`react-native-webview`:** works on Apple Silicon Macs (WKWebView) and in the Linux image (WebKitGTK); stays

@@ -49,8 +49,7 @@ public class ClassHashCheck {
     Hierarchy all = (cls, name, desc) -> {
       int[] at = where.get(cls);
       if (at == null) return null;
-      DexFile d = dexes.get(at[0]);
-      return new Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.methodAccess(at[1], name, desc));
+      return Hierarchy.Shape.of(dexes.get(at[0]), at[1], name, desc);
     };
     Map<String, Result> out = new HashMap<>();
     MessageDigest md = MessageDigest.getInstance("SHA-1");
