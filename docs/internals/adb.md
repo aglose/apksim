@@ -457,23 +457,21 @@ so a `launchApp` with `stopApp: false` then makes a new activity in it, with the
 `input keyevent` 3 (Home) is answered as done; `AdbShell.key` failed with "no activity", which 2.2.0 ignores. While the
 app is on screen, `Host.deliverToRunning` only brings its task to the front (`AppTasks.bringsToFront`, host.md), and the
 arguments are lost, as on a device. Two cases need maestro.py. The run's first process has no activity until the flow's first
-command that needs a screen (`Device.lazy`; `deviceInfo`, `isWindowUpdating` and `addMedia`, whose file stays on /sdcard,
-do not need one): `launchApp` starts it with its arguments, the flow's own `am start` (an `openLink`) and a stop
-(`am force-stop`, `am kill`) are the start or the end, and any other command, a gesture (`input`) or a broadcast included, first starts the
+command that needs a screen (`Device.lazy`; `deviceInfo`, `isWindowUpdating`, `addMedia`, whose file stays on /sdcard,
+a location and another app's stop do not need one): `launchApp` starts it with its arguments, the flow's own `am start` (an `openLink`) and a stop
+(`am force-stop`, `am kill`) are the start or the end, and any other call of the driver's, a gesture (`input`) or a broadcast first starts the
 launcher activity (`Device.launch`: `monkey`, and an activity with the home category where the app has no launcher one;
-what neither starts is said on stderr), as a launcher would. No activity is drawn before the flow, so an app that calls its
-backend from its first activity does so once, and a spinner on the first screen does not keep the driver from starting
-(issue 1272). What still runs twice: `launchApp` stops the app first by default (`am force-stop`, or `pm clear` with `clearState`), which
+what neither starts is said on stdout), as a launcher would, and waits up to 3 s for it to settle, so that a first gesture finds a screen. No activity is drawn before the flow, so an app that calls its
+backend from its first activity does so once. What still runs twice: `launchApp` stops the app first by default (`am force-stop`, or `pm clear` with `clearState`), which
 ends this process and starts another, so `Application.onCreate` and the content providers run twice there (with
-`stopApp: false` the first process is used); and a cold `openLink` starts its activity before the driver, so that case of the issue is open. And a start by the driver leaves the app behind the home screen when it makes a new
+`stopApp: false` the first process is used). And a start by the driver leaves the app behind the home screen when it makes a new
 activity, or a `singleTask` one or a `singleTop` one on top takes it, so maestro.py sends `apksim resume` first (`am start` does the same). Checks:
 `maestro-link-check.py`, `maestro-lazy-launch-check.py`, `adb-check.py` (`activity_flags`), `crossapp-check.py` (Home and Back with no activity), and by
 hand `scripts/maestro-launch.yaml`, run with 2.2.0 on a Mac. Run one flow at a time: the CLI uses port 7001 of the Mac,
 and two started in the same second share a log folder, which the first to end deletes. An offline entry in `adb devices`
 (an instance that ended while connected) makes 2.2.0 say "Device localhost:PORT was requested, but it is not connected":
 `adb disconnect` it. The device's side is read from AOSP 16's source, not run on an emulator. Not done: on a plain
-`--adb` device `launchApp` after Home stays behind the home screen in those cases; the first `openLink` of a flow
-with no stop before it opens over the launcher activity; `setLocation` fails (2.2.0 grants the driver's package its
+`--adb` device `launchApp` after Home stays behind the home screen in those cases; `setLocation` fails (2.2.0 grants the driver's package its
 location permission with `pm grant`, which knows only the app).
 **Typing** (issue 1129): `inputText` and `eraseText` inject a key press per character through UiAutomation, 2.2.0 by
 `UiDevice.pressKeyCode`, 2.13.0 by reflection on the three-argument `injectInputEvent`, whose answer it ignores. Upper

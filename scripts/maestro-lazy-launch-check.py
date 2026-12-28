@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """`apksim maestro` starts the app's process when the flow first needs it: a flow that begins with launchApp has one start
 (no launcher activity drawn before it, which would use up what an app asks its backend for as it starts), and a flow with no
-launchApp still sees the app (also when it begins with a gesture), and a first screen with a running spinner no longer keeps the driver from starting. Needs grpcio, adb and Maestro as `apksim maestro` does; by hand, on a Mac.
+launchApp still sees the app (also when it begins with a gesture). Also a first screen with a running spinner, which
+an adb instrumentation starts under since issue 1272 was fixed there. Needs grpcio, adb and Maestro as `apksim maestro` does; by hand, on a Mac.
 Usage: python3 scripts/maestro-lazy-launch-check.py APK"""
 import os, subprocess, sys
 from pathlib import Path
@@ -35,7 +36,7 @@ rc, out = run("maestro-lazy-launch-gesture.yaml")
 check(rc == 0, "a flow with no launchApp that begins with a gesture finds the app")
 rc, out = run("maestro-lazy-launch-link.yaml")
 check(rc == 0 and out.count("[apksim] first-frame") == 1, "a flow that begins with openLink opens the link on one start")
-# An indeterminate ProgressBar keeps the main thread drawing; the driver's start waits for the thread to be idle.
+# An indeterminate ProgressBar keeps the main thread drawing: the driver has to start all the same (LiveInstrumentation).
 rc, out = run("maestro-lazy-launch.yaml", {"JAVA_TOOL_OPTIONS": "-Ddev.apksim.testapp.spinner=true"})
 check(rc == 0, "a flow passes while the first screen has a spinner")
 sys.exit(1 if bad else 0)

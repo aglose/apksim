@@ -214,7 +214,7 @@ takes the network offline, and disable ends airplane mode and gives back the con
 - `hideKeyboard` closes the on-screen keyboard: the runner starts the app with a soft keyboard, so Back closes it and does not leave the screen.
 - A file picker that a flow opens shows the matching photos and files from the device's Pictures, DCIM or Download folders, newest first. A flow taps one to pick it, or presses Back to cancel.
 - An app's own locale (set through LocaleManager) is cleared with the rest of its data by `clearState`.
-- The runner supports one app. It starts the app once to set up the driver. A restart also starts a new copy of
+- The runner supports one app. It starts the app's process once to set up the driver, with nothing on screen until the flow needs it: `launchApp` or `openLink` then opens the first screen, and a flow that begins with a command that looks at or touches the screen gets the app's launcher screen. A restart also starts a new copy of
   the driver, which can take several seconds. `setLocation` does not work. Run one `apksim maestro` at a time: Maestro
   uses a fixed port. If Maestro says that the device "is not connected", look for an `offline` entry in `adb devices`
   and `adb disconnect` it. Cross-app flows and parallel shards are outside this mode.

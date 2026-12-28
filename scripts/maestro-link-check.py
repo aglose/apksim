@@ -77,6 +77,7 @@ class Channel:
 class Device(maestro.Device):
     ran = ()
     nolauncher = nohome = False  # the stand-in's start of the launcher activity, or of a home one, fails
+    restarts_at = "never"  # the shell line at which the app restarts its own process, once
     calls = ()  # the driver's, each with the process it reached
 
     async def instrument(self):
@@ -88,7 +89,11 @@ class Device(maestro.Device):
         if ("monkey " in service and self.nolauncher) or ("category.HOME" in service and self.nohome):
             out, status = b"** No activities found to run, monkey aborted.\n", 1
         reader = asyncio.StreamReader()
-        if "crash:" not in service:
+        restart = self.restarts_at in service
+        if restart:
+            self.restarts_at = "never"
+            self.proc.send_signal(signal.SIGALRM)
+        if "crash:" not in service and not restart:
             reader.feed_data(struct.pack("<BI", 1, len(out)) + out + struct.pack("<BIB", 3, 1, status))
         reader.feed_eof()
         return reader, types.SimpleNamespace(close=lambda: None)
@@ -347,6 +352,29 @@ async def run(tmp):
             ran = len(device.ran)
             await call("viewHierarchy")
             check(LAUNCHER not in device.ran[ran:] and not device.lazy, "and the next call starts nothing more")
+            await device.stop()
+        await device.start()
+        device.lazy = True
+        ran = len(device.ran)
+        await shell(port, "am force-stop com.other.app")
+        for method in ("enableMockLocationProviders", "setLocation"):
+            await call(method)
+        check(device.lazy and LAUNCHER not in device.ran[ran:], f"another app's stop, or a location, needs no screen: {device.ran[ran:]}")
+        await call("viewHierarchy")
+        check(device.ran[-2:] == (LAUNCHER, "shell,v2,raw:apksim settle 3000"),
+              f"the app starts for what does, after them, and its first screen is waited for: {device.ran[ran:]}")
+        await device.stop()
+        for first in ("a gesture", "a read"):  # and the app restarts itself as its first screen comes up
+            device.restarts, device.restarts_at = [], "apksim settle"
+            await device.start()
+            device.lazy = True
+            pid, count = device.proc.pid, len(launches())
+            if first == "a read":
+                done = await call("viewHierarchy") == b"viewHierarchy"
+            else:
+                done = (await shell(port, "input swipe 10 10 20 20"))[1] == 0 and device.ran[-1].endswith("input swipe 10 10 20 20")
+            check(done and device.proc and device.proc.pid != pid and len(launches()) == count + 1 and "--no-activity" not in launches()[-1],
+                  f"{first} first in the flow, whose app restarts itself as it comes up, is for the new process: {launches()[count:]}")
             await device.stop()
         for nolauncher, nohome, how in ((True, False, "a home activity when there is no launcher one"),
                                         (True, True, "nothing, and says so, when there is neither")):
