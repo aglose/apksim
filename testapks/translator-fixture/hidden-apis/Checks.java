@@ -1,6 +1,7 @@
 package fixture;
 
 import android.util.Log;
+import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -83,6 +84,31 @@ public class Checks {
     }
   }
 
+  /** Version 6.2: the initializer calls the method that names ART's field. */
+  static class Library62 {
+    private static final long offset;
+
+    static {
+      try {
+        Class<?> unsafe = Class.forName("sun.misc.Unsafe");
+        Object u = unsafe.getDeclaredMethod("getUnsafe").invoke(null);
+        offset = readOffsetData(unsafe, u);
+      } catch (ReflectiveOperationException e) {
+        Log.e("HiddenApis", "Initialize error", e);
+        throw new ExceptionInInitializerError(e);
+      }
+    }
+
+    private static long readOffsetData(Class<?> unsafe, Object u) throws ReflectiveOperationException {
+      Field f = Class.forName("java.lang.invoke.MethodHandle").getDeclaredField("artFieldOrMethod");
+      return (Long) unsafe.getMethod("objectFieldOffset", Field.class).invoke(u, f);
+    }
+
+    static Object invoke(Class<?> c, Object receiver, String name, Object... args) throws ReflectiveOperationException {
+      throw new NoSuchMethodException("memory at " + offset);
+    }
+  }
+
   /** Names ART's field and is not the library: its initializer keeps its error. */
   static class Other {
     static final String FIELD = String.valueOf("artFieldOrMethod");
@@ -117,6 +143,13 @@ public class Checks {
     return want.equals(got) ? "" : what + ": " + got + ", not " + want + "\n";
   }
 
+  /** What the library hands out is not accessible until the app makes it so. */
+  private static <T extends AccessibleObject> T opened(T member) {
+    if (member.isAccessible()) throw new IllegalStateException(member + " is accessible already");
+    member.setAccessible(true);
+    return member;
+  }
+
   private interface Call {
     Object run() throws Exception;
   }
@@ -135,12 +168,13 @@ public class Checks {
     return same("instance method", Library.invoke(Target.class, t, "text", 3, null), "7:null")
         + same("static method", Library.invoke(Target.class, null, "twice", 21), 42)
         + same("renamed", Renamed.a(Target.class, null, "twice", new Object[] {8}), 16)
+        + same("version 6.2", Library62.invoke(Target.class, null, "twice", 9), 18)
         + same("forName, of a class in this DEX file alone", Library.invoke(Class.class, null, "forName", "fixture.Checks$Target"), Target.class)
-        + same("getDeclaredMethod", twice.invoke(null, 5), 10)
-        + same("getDeclaredConstructor", ((Target) Library.getDeclaredConstructor(Target.class, int.class).newInstance(6)).n, 6)
+        + same("getDeclaredMethod", opened(twice).invoke(null, 5), 10)
+        + same("getDeclaredConstructor", ((Target) opened(Library.getDeclaredConstructor(Target.class, int.class)).newInstance(6)).n, 6)
         + same("getDeclaredMethods", Library.getDeclaredMethods(Target.class).size() >= 4, true)
-        + same("getInstanceFields", Library.getInstanceFields(Target.class).get(0).get(t), 4)
-        + same("getStaticFields", Library.getStaticFields(Target.class).get(0).get(null), "static")
+        + same("getInstanceFields", opened(Library.getInstanceFields(Target.class).get(0)).get(t), 4)
+        + same("getStaticFields", opened(Library.getStaticFields(Target.class).get(0)).get(null), "static")
         + same("the library's own code", Library.remembers("L"), true)
         + thrown("a long for an int", () -> Library.invoke(Target.class, null, "twice", 21L), "NoSuchMethodException")
         + thrown("null for an int", () -> Library.newInstance(Target.class, (Object) null), "NoSuchMethodException")

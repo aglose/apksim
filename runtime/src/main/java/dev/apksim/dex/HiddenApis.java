@@ -19,7 +19,7 @@ import org.objectweb.asm.Type;
  * catches exceptions does not catch (Obtainium: every Flutter plugin after the one that uses it was left unregistered).
  * Nothing is hidden here either, so what the library is asked for is plain reflection.
  *
- * <p>{@link ClassTranslator} finds the class by the ART field names in its static initializer, as R8 renames it, and
+ * <p>{@link ClassTranslator} finds the class by the names of ART's fields in its code, as R8 renames it, and
  * its methods by their types. An app without those names has one search of each DEX file's sorted strings.
  */
 public final class HiddenApis {
@@ -32,25 +32,41 @@ public final class HiddenApis {
   private static final String OBJECT = "Ljava/lang/Object;";
   private static final String STRING = "Ljava/lang/String;";
 
-  /** Whether the class whose static initializer's code is at {@code code} is the library's. */
-  static boolean initializes(DexFile dex, int code) {
+  /**
+   * Whether the class whose {@code n} direct methods are at {@code directMethods} is the library's: its static initializer
+   * asks for {@code getUnsafe} and a direct method names ART's field (the initializer up to version 6.1, readOffsetData in
+   * 6.2). Not asked for: a method that is answered here. R8 can leave none, as it inlines them and takes constant arguments
+   * out, and then an initializer that returns still turns the app's error into an exception, which more of them catch.
+   */
+  static boolean isLibrary(DexFile dex, int directMethods, int n) {
     boolean mark = false;
     boolean unsafe = false;
+    DexFile.Cursor cur = dex.new Cursor(directMethods);
+    int idx = 0;
+    for (int i = 0; i < n; i++) {
+      idx += cur.uleb();
+      cur.uleb();
+      int code = cur.uleb();
+      if (code == 0) continue;
+      mark |= names(dex, code, MARK);
+      unsafe |= dex.method(idx).name().equals("<clinit>") && names(dex, code, "getUnsafe");
+    }
+    return mark && unsafe;
+  }
+
+  /** Whether the code at {@code code} loads the string {@code what}. */
+  private static boolean names(DexFile dex, int code, String what) {
     int p = code + 16;
     int end = p + dex.i32(code + 12) * 2;
     while (p < end) {
       int unit = dex.u16(p);
       int op = unit & 0xff;
       int length = ClassHash.units(op);
-      if (length == 0 || (op == 0 && unit != 0)) break; // the switch and array tables, after the code
-      if (op == 0x1a || op == 0x1b) {
-        String s = dex.string(op == 0x1a ? dex.u16(p + 2) : dex.i32(p + 2));
-        mark |= s.equals(MARK);
-        unsafe |= s.equals("getUnsafe");
-      }
+      if (length == 0 || (op == 0 && unit != 0)) return false; // the switch and array tables, after the code
+      if ((op == 0x1a || op == 0x1b) && dex.string(op == 0x1a ? dex.u16(p + 2) : dex.i32(p + 2)).equals(what)) return true;
       p += length * 2;
     }
-    return mark && unsafe;
+    return false;
   }
 
   /** The method here that answers for one of the library's, or null for one that runs as it is. */
@@ -139,19 +155,19 @@ public final class HiddenApis {
   }
 
   public static Method getDeclaredMethod(Class<?> c, String name, Class<?>[] types) throws NoSuchMethodException {
-    return open(c.getDeclaredMethod(name, types));
+    return c.getDeclaredMethod(name, types);
   }
 
   public static Constructor<?> getDeclaredConstructor(Class<?> c, Class<?>[] types) throws NoSuchMethodException {
-    return open(c.getDeclaredConstructor(types));
+    return c.getDeclaredConstructor(types);
   }
 
   /** The constructors too, as ART keeps both in one table. */
   public static List<Executable> getDeclaredMethods(Class<?> c) {
     List<Executable> all = new ArrayList<>();
     if (c.isPrimitive() || c.isArray()) return all;
-    for (Constructor<?> k : c.getDeclaredConstructors()) all.add(open(k));
-    for (Method m : c.getDeclaredMethods()) all.add(open(m));
+    for (Constructor<?> k : c.getDeclaredConstructors()) all.add(k);
+    for (Method m : c.getDeclaredMethods()) all.add(m);
     return all;
   }
 
@@ -166,12 +182,15 @@ public final class HiddenApis {
   private static List<Field> fields(Class<?> c, boolean isStatic) {
     List<Field> some = new ArrayList<>();
     for (Field f : ArtAccess.getDeclaredFields(c)) {
-      if (Modifier.isStatic(f.getModifiers()) == isStatic) some.add(open(f));
+      if (Modifier.isStatic(f.getModifiers()) == isStatic) some.add(f);
     }
     return some;
   }
 
-  /** The library hands out and calls members already accessible. One the JDK will not open stays closed. */
+  /**
+   * The library calls a member whatever its access, and hands one out as it is: an app has to make that accessible itself,
+   * here as on a device. One the JDK will not open stays closed.
+   */
   private static <T extends AccessibleObject> T open(T member) {
     member.trySetAccessible();
     return member;

@@ -228,7 +228,7 @@ public final class ClassTranslator implements Opcodes {
       Object[] statics = readStaticValues(staticValues);
       readFields(cur, sf, statics);
       readFields(cur, inf, null);
-      hiddenApis = dex.namesArtMembers() && initializesHiddenApis(cur.p, dm);
+      hiddenApis = dex.namesArtMembers() && HiddenApis.isLibrary(dex, cur.p, dm);
       readMethods(cur, dm);
       readMethods(cur, vm);
     }
@@ -239,18 +239,6 @@ public final class ClassTranslator implements Opcodes {
 
   /** Whether this class is HiddenApiBypass ({@link HiddenApis}). */
   private boolean hiddenApis;
-
-  private boolean initializesHiddenApis(int directMethods, int n) {
-    DexFile.Cursor cur = dex.new Cursor(directMethods);
-    int idx = 0;
-    for (int i = 0; i < n; i++) {
-      idx += cur.uleb();
-      cur.uleb();
-      int code = cur.uleb();
-      if (code != 0 && dex.method(idx).name().equals("<clinit>")) return HiddenApis.initializes(dex, code);
-    }
-    return false;
-  }
 
   private static String internal(String d) {
     return d.charAt(0) == 'L' ? d.substring(1, d.length() - 1) : d;

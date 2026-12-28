@@ -438,13 +438,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   window stayed white. Nothing is hidden here, so `ClassTranslator` gives the library's methods bodies that call
   `HiddenApis`, which is reflection with the library's own argument rules, and makes its initializer return where it would
   throw. `invoke` and `newInstance` get the member there and call it in the library's own class, so `Class.forName`
-  through the library finds the classes of its loader (a plugin's `DexClassLoader`). The class is known by
-  `artFieldOrMethod` and `getUnsafe` among its initializer's strings, as R8 renames it, and the methods by their types. A
-  DEX file without the first string costs one binary search.
+  through the library finds the classes of its loader (a plugin's `DexClassLoader`). What `getDeclaredMethod` and its like
+  hand out is not made accessible, as the library's is not. The class is known by two strings, as R8 renames it:
+  `getUnsafe` in its static initializer, and `artFieldOrMethod` in any direct method (the initializer up to version 6.1,
+  `readOffsetData` in 6.2). Its methods are known by their types. A DEX file without the second string costs one binary
+  search.
   - **Not covered:** `getDeclaredMethods`, `getInstanceFields` and `getStaticFields` once R8 has renamed them, as all three
-    have the same types; the library's other class, LSPass, which works another way.
+    have the same types; any method whose types R8 changed or that it inlined, as it does where an app always passes the
+    same class (the call then fails with a NullPointerException); the library's other class, LSPass, which works another
+    way.
   - **Checks:** `testapks/translator-fixture/hidden-apis.dex` (`scripts/check-translator.sh`, fails before the fix): code in
-    the library's shape, not the library. Obtainium 1.7.4 for the library itself, renamed by R8.
+    the library's shape, not the library. Versions 6.1 and 6.2 themselves, from the published AARs, by hand: a small caller
+    through D8 and through R8. Obtainium 1.7.4 has the library renamed by R8.
 
 - **`ThreadPoolExecutor.setCorePoolSize` above the pool's maximum** (`dev.apksim.ThreadPools`, issue 1194): the JDK throws
   IllegalArgumentException, Android took that check out for a library that sets the core size before the maximum
