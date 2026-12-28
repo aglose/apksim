@@ -15,7 +15,7 @@ final class CommandLog {
 
   /** Where the text of `notifications reply N|KEY|last TEXT` starts: right after `reply` when the notification was forgotten. drive.py and ctl.py have the same. */
   static int replyText(String[] a) {
-    return a.length > 3 && a[2].matches("last|\\d+|b64:.*|.*\\|.*") ? 3 : 2;
+    return a.length > 3 && a[2].matches("last|\\+?\\d+|b64:.*|.*\\|.*") ? 3 : 2;
   }
 
   static String shown(String[] a) {

@@ -33,6 +33,7 @@ CASES = [
     (f"checked system bound 7 12345:{SECRET} 2", "checked system bound 7 (endpoint hidden)"),
     (f"clipboard set {SECRET}", f"clipboard set ({N} characters)"),
     (f"notifications reply 1 {SECRET}", f"notifications reply 1 ({N} characters)"),
+    (f"notifications reply +1 {SECRET}", f"notifications reply +1 ({N} characters)"),
     (f"notifications reply {SECRET}", f"notifications reply ({N} characters)"),
     (f"notifications reply {SECRET} {SECRET}", f"notifications reply ({2 * N + 1} characters)"),
     (f"auth {SECRET}", f"auth ({N} characters)"),

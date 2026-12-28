@@ -53,6 +53,7 @@ final class ControlCheck {
         && logged("autofill fill a=b").equals("autofill fill (3 characters)") && logged("devpush p.k abc").equals("devpush p.k (3 characters)")
         && logged("system deliver p.k a=b").equals("system deliver p.k (3 characters)")
         && logged("notifications reply 1 a b").equals("notifications reply 1 (3 characters)")
+        && logged("notifications reply +1 a b").equals("notifications reply +1 (3 characters)")
         && logged("notifications reply hunter2").equals("notifications reply (7 characters)")
         && logged("notifications reply hunter2 at 8").equals("notifications reply (12 characters)")
         && logged("notifications reply 0|p.k|1|null|10001 a b").equals("notifications reply 0|p.k|1|null|10001 (3 characters)"));
@@ -60,6 +61,7 @@ final class ControlCheck {
         logged("checked system bound 7 12345:abcdef 2").equals("checked system bound 7 (endpoint hidden)"));
     expect("recording: a reply's text and the clipboard's are a length, and a replay gives as many x",
         List.of("notifications", "reply", "1", "<3 characters>").equals(FlightRecorder.withoutText("notifications reply 1 a b".split(" ")))
+        && List.of("notifications", "reply", "+1", "<3 characters>").equals(FlightRecorder.withoutText("notifications reply +1 a b".split(" ")))
         && List.of("notifications", "reply", "<7 characters>").equals(FlightRecorder.withoutText("notifications reply hunter2".split(" ")))
         && List.of("notifications", "reply", "<12 characters>").equals(FlightRecorder.withoutText("notifications reply hunter2 at 8".split(" ")))
         && FlightRecorder.withoutText("notifications reply".split(" ")) == null

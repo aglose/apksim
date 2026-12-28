@@ -8,11 +8,13 @@ port="${WEAR_PORT:-7551}"
 cp "$1" "$out/wear.apk"
 name=apksim-notify-$$
 pid=
-trap 'if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; fi; [[ -z "${3:-}" ]] || docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+# The recording is saved here first: on a Mac the app's sandbox keeps it from writing to an output folder under the home folder.
+tmp="$(mktemp -d /tmp/apksim-notify.XXXXXX)"
+trap 'rm -rf "$tmp"; if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; fi; [[ -z "${3:-}" ]] || docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 drive() { APKSIM_DRIVE_TRIES=900 python3 "$root/scripts/drive.py" "$port" "$@"; }
 
 for device in watch phone; do
-  if [[ -n "${3:-}" ]]; then rec=/work/$device.apkrec; else rec=$out/$device.apkrec; fi
+  if [[ -n "${3:-}" ]]; then rec=/work/$device.apkrec; else rec=$tmp/$device.apkrec; fi
   rm -f "$out/$device.apkrec"
   args=(--headless --device "$device" --permissions grant --activity .NotifyActivity --rec input --rec-checkpoint 0 --control "$port")
   if [[ -n "${3:-}" ]]; then
@@ -47,6 +49,7 @@ for device in watch phone; do
   else
     wait "$pid" || true
     pid=
+    if [[ -f "$rec" ]]; then cp "$rec" "$out/"; fi
   fi
   [[ "$device" == watch ]] && action='Run again' || action='Open on phone'
   for want in 'actions 1 -> 1: Reply (takes a text: On my way, Later) ; 2: Mark read' "actions 2 -> 1: $action" \
