@@ -672,3 +672,35 @@ Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:
   before and 816 after, warm 298 and 317, 88 MB both).
 - Each tap, key or drag: `settle` answers in 0.2 to 0.4 s, after a fling in up to 2 s. A page with the focus in a field and one without
   cost about 1% of a core at rest.
+
+## androidx.javascriptengine
+`JavaScriptSandbox.isSupported()` looks only at the WebView package's version, which `InstallState.standInWebView` gives, and then binds
+`org.chromium.android_webview.js_sandbox.service.JsSandboxService0` in it. On a Mac `JsSandbox` is that service (issue 1378): scripts, no pages.
+On Linux there is no engine: the bind is refused, with one line that says so, and `isSupported()` stays true, as other apps read the same version.
+
+- **An isolate is a process**, `apksim-jsengine` (`native/jsengine.c`), which runs JavaScriptCore and talks to its worker thread
+  (`apksim-js-isolate-N`) over its standard input and output. A device's service is a process too. In apksim's own process a script could not
+  always be stopped: JavaScriptCore's execution time limit (a private call) never fired in a chain of promise jobs or in a WebAssembly loop
+  (macOS 26.1), and a script that fills the memory would end the app. No JNI: nothing of an isolate lives in the JVM but its pipes and thread.
+- **Stopping** (`isolate.close()`, `sandbox.close()`, an unbind, the end of the app however it comes): the pipe closes, and the engine, which looks
+  every 20 ms while a script runs, ends itself. `destroyForcibly` is only quicker: a beamed app's sandbox denies signals to other processes.
+  The library answers its waiting evaluations itself then, so the service calls nobody back, as a device's does.
+- **Memory:** past 1 GB of its own footprint the engine ends with status 9, and what waited in that isolate gets
+  `MEMORY_LIMIT_EXCEEDED`, on which the library ends the sandbox. A crash of the engine is `onServiceDisconnected`: the library fails
+  every evaluation in every isolate with `SandboxDeadException`. The service is not started again by itself, as Android would for a bind that stays.
+- **Features offered:** `ISOLATE_TERMINATION`, `EVALUATE_WITHOUT_TRANSACTION_LIMIT` and `EVALUATE_FROM_FD`. Not done:
+  `WASM_FROM_ARRAY_BUFFER` (one flag for awaited promises, named data and WebAssembly from it), `ISOLATE_MAX_HEAP_SIZE_LIMIT`, `ISOLATE_CLIENT`,
+  `CONSOLE_MESSAGING` and `MESSAGE_PORTS`. The library leaves them out, so a heap limit an app sets is not kept and a promise gives an empty string.
+- **What a script can reach:** the language. There is no `fetch`, timer, file or module loader in the context. The engine inherits the app's
+  own sandbox (`--no-network`, beam), and starts with only `TZ` in its environment. Each isolate takes the device's zone
+  when it starts. JavaScriptCore accepts region names and whole-hour offsets after stripping the trailing `:00`.
+  A fractional offset like `GMT+05:30` falls back to the Mac's zone. Use a region such as `Asia/Kolkata` instead.
+  Script locale defaults come from the Mac, independently of `--locale`.
+- **An ordinary launch** pays one string comparison, and only for a bind that names a component nobody else took (`TestActivities.bindHere`).
+  It is no `ExternalBinders` entry, so `hasEntries()` stays false; the class is loaded, and a process started, only for an app that binds it.
+- **Signing:** JavaScriptCore compiles nothing in a program without `allow-jit` (a loop of ten million turns took 2.6 s instead of 0.12 s, macOS 26.1), so `build-native.sh` signs the engine with it
+  and `sign-macos.py` keeps it.
+- Error texts begin as V8's do (`Uncaught Error: boom`), then have JavaScriptCore's stack. The wording after `Uncaught SyntaxError: ` is JavaScriptCore's.
+
+`scripts/jsengine-check.py` (a Mac; in CI's `mac-native`): the engine alone, a launch that loads none of this, and `JavaScriptSandboxTest` with the
+library itself in the ordinary sandbox, with `--no-network` and as beamed.

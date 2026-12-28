@@ -65,7 +65,8 @@ command or issue number, `grep -rn NAME docs/internals docs`.
 - `rendering.md`: `HwRenderer`, AGSL on Metal, `GpuBitmaps`, "GLES". `hwui-gpu-spike.md`: the HWUI-on-GPU go/no-go.
 - `media.md`: "Video", audio, "Camera", "Per-instance costs", `Autofill`.
 - `app-widgets.md`: home screen widgets: the widget service.
-- `webview.md`: WebView pages on the Mac's WKWebView (`webview/`, `webview.m`): how they stay off the network, what is not done.
+- `webview.md`: WebView pages on the Mac's WKWebView (`webview/`, `webview.m`): how they stay off the network, what is not done;
+  "androidx.javascriptengine" (`JsSandbox`, `jsengine.c`).
 - `network.md`: "Network": the tap, record, replay, conditions, connectivity.
 - `storage-and-device.md`: data slots, /sdcard, Settings, `DevicePaths`, `SysFiles`.
 - `adb.md`: "adb device". `serve-and-beam.md`: "apksim serve", `apksim beam`, "MCP server".

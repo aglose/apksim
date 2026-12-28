@@ -183,6 +183,8 @@ dependencies {
   androidTestUtil(libs.androidx.test.services)
   androidTestImplementation(libs.androidx.test.espresso.core)
   androidTestImplementation(libs.androidx.test.uiautomator)
+  // JavaScriptSandboxTest: scripts in the WebView package's sandbox service (issue 1378).
+  androidTestImplementation(libs.androidx.javascriptengine)
   androidTestImplementation(libs.mockito.android)
   // MockK: inline, object, static and constructor mocks, which on the JVM need Byte Buddy's agent (MockkTest).
   androidTestImplementation(libs.mockk.android)

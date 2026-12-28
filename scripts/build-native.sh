@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import platform
+import plistlib
 import re
 import shlex
 import shutil
@@ -55,6 +56,7 @@ class Target:
     ldflags: tuple[str, ...] = ()
     jni: bool = True
     dylib: bool = True
+    entitlements: tuple[str, ...] = ()  # of a program (single-source targets): signed by nobody, with these
 
 
 TARGETS = (
@@ -151,6 +153,17 @@ TARGETS = (
             "-framework", "WebKit",
             "-framework", "Carbon",
         ),
+    ),
+    # androidx.javascriptengine's isolates (dev.apksim.webview.JsSandbox): a process each, started when an app makes one.
+    Target(
+        "apksim-jsengine",
+        ("jsengine.c",),
+        ("-O2", "-Wall"),
+        # JavaScriptCore compiles nothing in a program without the entitlement, which makes scripts several times slower.
+        ("-framework", "JavaScriptCore", "-Wl,-no_adhoc_codesign"),
+        jni=False,
+        dylib=False,
+        entitlements=("com.apple.security.cs.allow-jit",),
     ),
     # Warm launches (Standby.java): the standby's socket hand-off and the launcher's client.
     Target("libstandby.dylib", ("standby.c",), ("-O2",)),
@@ -609,7 +622,7 @@ def main() -> int:
                     final_out,
                     src,
                 ]
-                recipe_hash = sha256_json(canonical_argv)
+                recipe_hash = sha256_json([*canonical_argv, *t.entitlements])
                 up_to_date = False
                 prev_stamp = read_stamp(stamp_path)
                 if not clean and os.path.isfile(final_out):
@@ -747,6 +760,16 @@ def main() -> int:
                     with print_lock:
                         print(f"build-native.sh: compiler exited 0 without producing {staged_out}", file=sys.stderr)
                     return ("single", t.output, False, None)
+                if t.entitlements:
+                    plist = os.path.join(dep_dir, f".{t.output}.plist.tmp.{pid}")
+                    register_temp(plist)
+                    with open(plist, "wb") as f:
+                        plistlib.dump(dict.fromkeys(t.entitlements, True), f)
+                    rc, _ = run_compiler(["codesign", "--sign", "-", "--identifier", t.output, "--entitlements", plist, staged_out])
+                    os.unlink(plist)
+                    unregister_temp(plist)
+                    if rc != 0:
+                        return ("single", t.output, False, None)
                 try:
                     deps, raced = collect_dep_hashes(dep_tmp, src, compile_start_ns, pre_hashes)
                     out_sha = hash_file_direct(staged_out)

@@ -72,6 +72,10 @@ def check_dex():
         compat["dex_refs"](d, compat["framework_stubs"](), surfaces, defaults)
         assert surfaces == {"play-services", "cronet", "ktor-cio", "bundled-sqlite"}, surfaces
         assert defaults == ({"android.graphics.Movie.duration()I"} if result else set()), defaults
+    js_surfaces, js_defaults = set(), set()
+    compat["dex_refs"](synthetic_dex([("Landroidx/javascriptengine/JavaScriptSandbox;", None)]),
+                       compat["framework_stubs"](), js_surfaces, js_defaults)
+    assert js_surfaces == {"javascriptengine"} and not js_defaults, (js_surfaces, js_defaults)
 
 
 def synthetic_dex(classes):

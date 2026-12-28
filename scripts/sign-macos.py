@@ -12,7 +12,7 @@ from pathlib import Path
 
 # What java, and the JDK's tools beside it (jcmd, jfr, keytool...: each starts a JVM of its own), may do under the hardened
 # runtime. Signing replaces the list they came with (Temurin's), so whatever they need has to be here; no other file gets
-# any of it.
+# any of it but JSENGINE.
 JAVA_ENTITLEMENTS = {
     # The launcher preloads device paths and loopback.
     "com.apple.security.cs.allow-dyld-environment-variables": True,
@@ -23,6 +23,10 @@ JAVA_ENTITLEMENTS = {
     # and `--jvm -agentpath:...`. Without it dyld loads only this signature's team's and Apple's.
     "com.apple.security.cs.disable-library-validation": True,
 }
+
+# Runs an app's scripts with JavaScriptCore (native/jsengine.c), which compiles nothing without the entitlement.
+JSENGINE = "work/runtime/apksim-jsengine"
+JSENGINE_ENTITLEMENTS = {"com.apple.security.cs.allow-jit": True}
 
 # What signing takes away on purpose, each with the reason. It stops at a program that would lose anything else.
 NOT_KEPT = {
@@ -100,9 +104,9 @@ def is_program(path):
     return header[:4] != bytes.fromhex("cffaedfe") or int.from_bytes(header[12:16], "little") == 2
 
 
-def write_entitlements(tmp):
-    path = tmp / "java.plist"
-    path.write_bytes(plistlib.dumps(JAVA_ENTITLEMENTS))
+def write_entitlements(tmp, name="java", entitlements=JAVA_ENTITLEMENTS):
+    path = tmp / f"{name}.plist"
+    path.write_bytes(plistlib.dumps(entitlements))
     return path
 
 
@@ -131,7 +135,7 @@ def check_dropped(root, binaries):
     lost = []
     for path in filter(is_program, binaries):
         name = path.relative_to(root).as_posix()
-        kept = JAVA_ENTITLEMENTS.keys() if path in tools else set()
+        kept = JAVA_ENTITLEMENTS.keys() if path in tools else JSENGINE_ENTITLEMENTS.keys() if name == JSENGINE else set()
         dropped = set() if name in NEEDS_NONE else entitlements_of(path).keys() - kept - NOT_KEPT.keys()
         if dropped:
             lost.append(f"{name}: {', '.join(sorted(dropped))}")
@@ -164,6 +168,9 @@ def check_tools(root):
         entitlements = entitlements_of(path)
         if entitlements != JAVA_ENTITLEMENTS:
             raise SystemExit(f"{path} is signed with the entitlements {sorted(entitlements)}, not {sorted(JAVA_ENTITLEMENTS)}")
+    entitlements = entitlements_of(root / JSENGINE)
+    if entitlements != JSENGINE_ENTITLEMENTS:
+        raise SystemExit(f"{JSENGINE} is signed with the entitlements {sorted(entitlements)}, not {sorted(JSENGINE_ENTITLEMENTS)}")
     if subprocess.run([root / "work/jre/bin/jcmd", "-h"], stdout=subprocess.DEVNULL).returncode:
         raise SystemExit("the signed jcmd does not start")
     print("the JDK's tools start")
@@ -184,6 +191,7 @@ def check_java(java, tmp):
 
 def prepare_tree(root, identity, tmp, keychain=None):
     entitlements = write_entitlements(tmp)
+    jsengine = write_entitlements(tmp, "jsengine", JSENGINE_ENTITLEMENTS)
     java = root / "work/jre/bin/java"
     ad_hoc = identity == AD_HOC
     shipped = [path for path in sorted(root.rglob("*")) if not path.is_symlink() and path.is_file() and has_macho(path)]
@@ -199,7 +207,7 @@ def prepare_tree(root, identity, tmp, keychain=None):
         if identity:
             # Apple's time server stamps no signature that has no certificate.
             sign(path, identity, *([] if ad_hoc else ["--timestamp"]), *(["--keychain", keychain] if keychain else []),
-                 entitlements=entitlements if path in tools else None)
+                 entitlements=entitlements if path in tools else jsengine if path == root / JSENGINE else None)
         run("codesign", "--verify", "--strict", "--all-architectures", path)
         if not ad_hoc:
             run("codesign", "-v", "-R=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists", path)

@@ -76,7 +76,7 @@ class SigningChecks(unittest.TestCase):
             with zipfile.ZipFile(lib / name, "w") as jar:
                 jar.writestr(entry, b"")
         for path, kind in ((java, 2), (java.with_name("keytool"), 2), (root / "work/runtime/libhost.dylib", 6),
-                           (root / "work/runtime/helper", 2)):
+                           (root / "work/runtime/apksim-jsengine", 2), (root / "work/runtime/helper", 2)):
             path.write_bytes(bytes.fromhex("cffaedfe0c00000100000000") + kind.to_bytes(4, "little"))
         return native
 
@@ -119,31 +119,34 @@ class SigningChecks(unittest.TestCase):
             sign["prepare_tree"](Path(directory), sign["AD_HOC"], Path(tmp))
         commands = [c.args[0] for c in run.call_args_list]
         signed = {c[-1].name: c for c in commands if c[:2] == ("codesign", "--force")}
-        self.assertEqual(len(signed), 5)
+        self.assertEqual(len(signed), 6)
         for name, command in signed.items():
             self.assertEqual(command[command.index("--sign") + 1], "-")
             self.assertEqual(command[command.index("--options") + 1], "runtime")
             self.assertNotIn("--timestamp", command)
-            self.assertEqual("--entitlements" in command, name in ("java", "keytool"))
+            self.assertEqual("--entitlements" in command, name in ("java", "keytool", "apksim-jsengine"))
         self.assertFalse([c for c in commands if any(str(x).startswith("-R=") for x in c)])
 
     @patch("subprocess.run")
-    def test_only_the_jdk_s_programs_are_signed_with_entitlements(self, run):
+    def test_only_programs_that_need_entitlements_get_them(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as tmp:
             root, tmp = Path(directory), Path(tmp)
             native = self.small_tree(root)
             sign["prepare_tree"](root, "IDENTITY", tmp, "KEYCHAIN")
             signed = {c.args[0][-1].name: c.args[0] for c in run.call_args_list if c.args[0][:2] == ("codesign", "--force")}
-            self.assertEqual(set(signed), {"java", "keytool", "helper", "libhost.dylib", Path(native).name})
+            self.assertEqual(set(signed), {"java", "keytool", "helper", "apksim-jsengine", "libhost.dylib", Path(native).name})
             for name, command in signed.items():
                 self.assertIn("IDENTITY", command)
                 self.assertIn("--timestamp", command)
                 self.assertEqual(command[command.index("--keychain") + 1], "KEYCHAIN")
-                self.assertEqual("--entitlements" in command, name in ("java", "keytool"))
+                self.assertEqual("--entitlements" in command, name in ("java", "keytool", "apksim-jsengine"))
             command = signed["java"]
             plist = plistlib.loads(command[command.index("--entitlements") + 1].read_bytes())
             self.assertEqual(plist, sign["JAVA_ENTITLEMENTS"])
+            command = signed["apksim-jsengine"]
+            self.assertEqual(plistlib.loads(command[command.index("--entitlements") + 1].read_bytes()),
+                             {"com.apple.security.cs.allow-jit": True})
 
 
 if __name__ == "__main__":

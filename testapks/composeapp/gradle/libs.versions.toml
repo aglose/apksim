@@ -22,6 +22,7 @@ material3Adaptive = "1.2.0"
 material3 = "1.5.0"
 okhttp = "5.3.2"
 webkit = "1.16.0"
+javascriptengine = "1.1.1"
 grpc = "1.85.1"
 jodaTime = "2.10.14"
 drawerLayout = "1.2.0"
@@ -94,6 +95,7 @@ grpc-netty-shaded = { module = "io.grpc:grpc-netty-shaded", version.ref = "grpc"
 joda-time = { module = "joda-time:joda-time", version.ref = "jodaTime" }
 androidx-health-connect-client = { module = "androidx.health.connect:connect-client", version.ref = "healthConnect" }
 androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
+androidx-javascriptengine = { module = "androidx.javascriptengine:javascriptengine", version.ref = "javascriptengine" }
 androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
 androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }

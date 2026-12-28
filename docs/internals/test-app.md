@@ -93,6 +93,9 @@ folder and a one-byte `b2.bin` in another folder intact. The test cleans up by i
 `scripts/webview-check.py` gives them (CI's Linux WebView run in `scripts/ci-tests.sh` gives them for all but `WebViewNetworkTest` and four video and part tests): they need a Mac's WebKit or the Linux image's WebKitGTK, and the last the servers of `scripts/webview-fixture.py`. `noNetworkForAnyAddress` and `noNetworkWhereTheAppMayAnswer` need an app
 without the INTERNET permission; the check makes one of the test app by changing that name in its binary manifest.
 
+`JavaScriptSandboxTest` (androidx.javascriptengine, no page) runs one test everywhere: it connects, or on Linux is refused at once. The others need `-e jsengine true`,
+which `scripts/jsengine-check.py` gives.
+
 ## The Android upgrade suite
 `src/androidTest/kotlin/dev/apksim/composeapp/upgrade/` (and its `upg_*` resources) is for moving the runtime to
 another Android version: what an app sees of windows, popups, resources, themes, views, input, lifecycle, system

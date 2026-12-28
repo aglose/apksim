@@ -15,7 +15,7 @@ fail() { echo "package-release.sh: $*" >&2; exit 1; }
 source "$ROOT/scripts/jdk.sh"
 [[ "$(jdk_major "$JDK")" == 24 ]] || fail "$JDK is not a JDK 24 (the startup cache needs 24)"
 for f in work/apksim.jar work/runtime/apksim-client work/runtime/libsimwindow.dylib work/runtime/libandroid_runtime.dylib \
-         work/runtime/libwebview.dylib work/runtime/icu/icudt.dat; do
+         work/runtime/libwebview.dylib work/runtime/apksim-jsengine work/runtime/icu/icudt.dat; do
   [[ -e "$ROOT/$f" ]] || fail "$f is missing: run scripts/setup.sh first"
 done
 TESTAPK="$ROOT/testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk"
