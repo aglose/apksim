@@ -1257,8 +1257,8 @@ final class FlightRecorder {
     }
     try {
       Files.createDirectories(to.getParent());
-      // macOS's by its path: the beam sandbox runs that one only, not a GNU one first in PATH.
-      Process p = new ProcessBuilder(HostOs.MAC ? "/bin/cp" : "cp", "-pR", from.toString(), to.toString()).redirectErrorStream(true)
+      // Beam allows only the system copy, even if another cp comes first on PATH.
+      Process p = new ProcessBuilder(BeamSandbox.ON ? "/bin/cp" : "cp", "-pR", from.toString(), to.toString()).redirectErrorStream(true)
           .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
       if (p.waitFor() == 0) return;
     } catch (IOException e) {

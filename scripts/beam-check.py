@@ -219,7 +219,7 @@ def sandbox_checks(apksim, apk):
     tools = "bash cat ls mkdir mv rmdir ln sleep touch head nc nslookup pbpaste dscacheutil grep"
     probes = [
         ("allowed", f"(this check) start the tools of its probes ({tools})",
-         f"for t in {tools}; do $t --no-such-option </dev/null; [ $? != 126 ] || exit 1; done"),
+         f"for t in {tools}; do $t --no-such-option </dev/null; case $? in 126|127) exit 1;; esac; done"),
         ("allowed", "write its own scratch", "touch $S/tmp/$$/probe"),
         ("denied", "read sign-ins saved in the apksim folder's work/ (the state folder elsewhere)", "cat $R/work/autofill/beam-check-probe.properties"),
         ("denied", "read app data in the apksim folder's work/", "cat $R/work/cache/data/dev.example.beamcheck/default/x"),
@@ -269,7 +269,7 @@ def sandbox_checks(apksim, apk):
         ("allowed", "write a moved session's slot (bm + 12 hex)", "mkdir -p $S/cache/data/dev.example/bm0123456789ab-0 && touch $S/cache/data/dev.example/bm0123456789ab-0/.lock"),
         ("denied", "write a slot named like one but not (bm + 11 hex)", "mkdir -p $S/cache/data/dev.example/bm0123456789a-0"),
     ]
-    script = "S=$1; R=$2\n" + "\n".join(
+    script = "PATH=/bin:/usr/bin; S=$1; R=$2\n" + "\n".join(
         f"if ( {cmd} ) >/dev/null 2>&1; then echo 'allowed {i}'; else echo 'denied {i}'; fi" for i, (_, _, cmd) in enumerate(probes))
     os.makedirs(os.path.join(STATE, "tmp", "1"), exist_ok=True)
     open(os.path.join(STATE, "tmp", "1", "shared.txt"), "w").write("another instance's file\n")
@@ -309,8 +309,11 @@ def program_checks(apksim, apk):
     """Issue 1640: what a beamed app can start on the Mac, tried by scripts/beam-exec-probe.java from a JVM in exactly the
     profile an app gets (the shell probes above need a few more programs). True when it can start or ask for nothing
     that opens a browser: link_checks, whose app opens web links, runs only then."""
-    env = dict(ENV, APKSIM_BEAM_SANDBOX="1", APKSIM_SANDBOX_TEST=os.path.join(os.path.realpath(HERE), "beam-exec-probe.java"))
-    r = subprocess.run([apksim, apk], capture_output=True, text=True, timeout=120, env=env)
+    env = dict(ENV, APKSIM_BEAM_SANDBOX="1", APKSIM_SANDBOX_TEST="java:" + os.path.join(os.path.realpath(HERE), "beam-exec-probe.java"))
+    r = subprocess.run([apksim, "--headless", apk], capture_output=True, text=True, timeout=120, env=env)
+    if r.returncode:
+        check(False, f"programs: probe failed ({r.returncode}): {r.stderr[-500:]}")
+        return False
     got = {}
     for line in r.stdout.split("\n"):
         name, _, rest = line.partition(" ")
@@ -329,17 +332,17 @@ def program_checks(apksim, apk):
         for name in names:
             check(got.get(name, "").startswith(want + " "),
                   f"programs: a beamed app may{'' if want == 'allowed' else ' not'} use {name} ({got.get(name, r.stderr[-200:])[:120]})")
-    return all(got.get(name, "").startswith("denied ") for name in may_not)
+    return all(got.get(name, "").startswith(want + " ") for want, names in (("allowed", may), ("denied", may_not)) for name in names)
 
 
-def link_checks(apksim, apk):
+def link_checks(apksim, apk, gp):
     """Issue 1640: a link a beamed app opens outside itself goes to its tab, a sign-in with its way back, and nothing is
     opened on the Mac: its window is hidden, not absent, so it once took the ordinary instance's way (/usr/bin/open, or
     the system's sign-in session). A mail link, and the Finder (`reveal`), are nothing here. A state folder and agent of
     its own. Not to be run unless program_checks passed: a runtime that opened links would do it for real."""
     state = tempfile.mkdtemp(prefix="beam-check-links-")
     env = dict(os.environ, APKSIM_HOME=state, APKSIM_BEAM_CONSENT="allow", APKSIM_BEAM_WINDOW="background")
-    gp, origin = free_port(), "http://links.beam-check.test"
+    origin = "http://links.beam-check.test"
     with open(apk, "rb") as f:
         body = f.read()
     start = {"sha256": hashlib.sha256(body).hexdigest(), "name": "beam-check.apk", "size": len(body), "options": []}
@@ -398,11 +401,11 @@ def link_checks(apksim, apk):
         shutil.rmtree(state, ignore_errors=True)
 
 
-def program_and_link_checks(apksim, apk):
+def program_and_link_checks(apksim, apk, gp):
     if program_checks(apksim, apk):
-        link_checks(apksim, apk)
+        link_checks(apksim, apk, gp)
     else:
-        check(False, "links: not tried, as the sandbox lets an app open a browser")
+        check(False, "links: skipped because the sandbox probe failed")
 
 
 def sh_quote(s):
@@ -2069,7 +2072,7 @@ def main():
         return
     if a.only == "sandbox":
         sandbox_checks(apksim, a.apk)
-        program_and_link_checks(apksim, a.apk)
+        program_and_link_checks(apksim, a.apk, gp)
         shutil.rmtree(STATE, ignore_errors=True)
         if sc.FAILED:
             print(f"{len(sc.FAILED)} check(s) failed")
@@ -2137,7 +2140,7 @@ def main():
     check(r.returncode == 2, "apksim beam refuses --bind (loopback only)")
 
     sandbox_checks(apksim, a.apk)
-    program_and_link_checks(apksim, a.apk)
+    program_and_link_checks(apksim, a.apk, gp)
     download_checks(apksim, a.apk, sha, size)
     source_checks(apksim, a.apk, sha, size)
     warm_checks(apksim, a.apk, sha, size)

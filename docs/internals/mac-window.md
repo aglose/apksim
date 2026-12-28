@@ -171,19 +171,18 @@ each only while the device has it and the app has not hidden it (`wshot` shows t
 slot and the Wi-Fi/battery `W-60` to `W-16` point slot at the current zoom (`deviceScale`), shifting the clock
 8 points right or the right icons 8 points left of an overlapping camera (clamped clear of the clock). Streamed
 bars use the device density instead, with the same distances in dp.
-The Mac and app clipboards stay in sync both ways. http(s)/mailto links the
+In an ordinary Mac window the Mac and app clipboards stay in sync both ways. http(s)/mailto links the
 app opens outside itself go to the Mac's browser/mail app. The app's PackageManager finds a browser for any http(s) VIEW
 (`InstallState.standInBrowser`: Chrome's package, behind the app's own filters and other apps'), when its `<queries>` let
 it see one, as on a device; starting the page needs no `<queries>`. A browser sign-in comes back (issue 336,
 `DeviceControls.openOnHost`): a web link with a `redirect_uri`/`redirect_url` that one of the app's own VIEW/BROWSABLE
 filters takes (a custom scheme; an https App Link never: `ASWebAuthenticationSession` needs an Associated Domains entitlement for its host, so it goes the way below, issue 436) runs in `ASWebAuthenticationSession`
-(`SimWindow.webAuth`), in the Mac window, and the callback
-URL is delivered as `open URL` does; cancelled delivers nothing. Without a window (`apksim serve`), in a beamed instance (its window is
-hidden, not absent, but it opens nothing on the Mac: `BeamSandbox.ON`, issue 1640), or when this Mac
+(`SimWindow.webAuth`) in an ordinary Mac window. A callback delivers the URL like `open URL`. Cancellation delivers nothing.
+In `apksim serve`, in Beam (even with a window, `BeamSandbox.ON`, issue 1640), or when this Mac
 cannot wait for the redirect, the link goes to the session's tab: the instance's `hostwatch` control connection
 (`HostLinks`: `o URL [REDIRECT]`), `Session.watchLinks`, `d {"link","redirect"}`, and the page's card with the link and,
-for a sign-in, a box whose address is sent back as `open URL` (`scripts/serve-link-check.py`, CI). With neither, the link
-opens as any other and a stderr line says to paste the final address into Open URL.... The redirect reaches the waiting
+for a sign-in, a box whose address is sent back as `open URL` (`scripts/serve-link-check.py`, CI). Only an ordinary Mac window can
+fall back to the browser when no tab watches. In that case stderr asks for the final address in Open URL.... The redirect reaches the waiting
 activity because Host honours launch modes for a running activity (`Host.deliverToRunning`: singleTask/singleInstance,
 singleTop on top, CLEAR_TOP with SINGLE_TOP: those above finish and it gets onNewIntent; before, every start stacked a
 copy, which test runs alone did not). The test app's `apksim://signin` (`SignInActivity`, singleTask, and

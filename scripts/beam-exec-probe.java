@@ -12,14 +12,13 @@ import java.util.List;
 
 /**
  * What a beamed app can start on the Mac (issue 1640), tried from a JVM in exactly the profile an app gets:
- * {@code APKSIM_BEAM_SANDBOX=1 APKSIM_SANDBOX_TEST=.../beam-exec-probe.java apksim APP.apk}, which scripts/beam-check.py
+ * {@code APKSIM_BEAM_SANDBOX=1 APKSIM_SANDBOX_TEST=java:/path/to/beam-exec-probe.java apksim APP.apk}, which scripts/beam-check.py
  * runs. One line a probe, {@code NAME allowed|denied DETAIL}. Every target is harmless should the profile let it through:
- * programs that do nothing, an app that does not exist, and services that are looked up but never sent anything.
+ * programs that do nothing, open with just its help flag, and service lookups without any requests.
  */
 class BeamExecProbe {
   static final Linker LINKER = Linker.nativeLinker();
   static final SymbolLookup LIBC = LINKER.defaultLookup();
-  static final String NO_APP = "/nonexistent/apksim-beam-probe.app";
 
   static MethodHandle fn(SymbolLookup in, String name, FunctionDescriptor d) {
     return LINKER.downcallHandle(in.find(name).orElseThrow(() -> new IllegalStateException("no " + name)), d);
@@ -30,14 +29,17 @@ class BeamExecProbe {
   }
 
   /** Through the JDK, so jspawnhelper: denied is "Operation not permitted", from it or (126) from env. */
-  static void run(String name, String... cmd) {
+  static void run(String name, String... cmd) throws Exception {
     try {
       Process p = new ProcessBuilder(cmd).redirectErrorStream(true).redirectInput(new java.io.File("/dev/null")).start();
       String out = new String(p.getInputStream().readAllBytes()).strip();
       int status = p.waitFor();
-      say(name, !(status == 126 && out.contains("Operation not permitted")), "status " + status + " " + out);
-    } catch (Exception e) {
-      say(name, !String.valueOf(e.getMessage()).contains("Operation not permitted"), e.getMessage());
+      if (status == 0) say(name, true, "status 0");
+      else if (status == 126 && out.contains("Operation not permitted")) say(name, false, "status 126");
+      else System.out.println(name + " unexpected status " + status);
+    } catch (java.io.IOException e) {
+      if (!e.getMessage().contains("error=1,")) throw e;
+      say(name, false, "EPERM");
     }
   }
 
@@ -60,7 +62,8 @@ class BeamExecProbe {
       int bootstrap = LIBC.find("bootstrap_port").orElseThrow().reinterpret(4).get(ValueLayout.JAVA_INT, 0);
       int r = (int) fn(LIBC, "bootstrap_look_up", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
           ValueLayout.ADDRESS)).invokeExact(bootstrap, a.allocateFrom(name), a.allocate(ValueLayout.JAVA_INT));
-      say("service:" + name, r != 1100, "status " + r);  // BOOTSTRAP_NOT_PRIVILEGED: the sandbox's
+      if (r == 0 || r == 1100) say("service:" + name, r == 0, "status " + r); // BOOTSTRAP_NOT_PRIVILEGED
+      else System.out.println("service:" + name + " unexpected status " + r);
     }
   }
 
@@ -69,6 +72,7 @@ class BeamExecProbe {
     try (Arena a = Arena.ofConfined()) {
       int r = (int) fn(LIBC, "sandbox_check", FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
           ValueLayout.JAVA_INT)).invokeExact((int) ProcessHandle.current().pid(), a.allocateFrom(operation), 0);
+      if (r < 0) throw new IllegalStateException("sandbox_check failed for " + operation);
       say("operation:" + operation, r == 0, "sandbox_check " + r);
     }
   }
@@ -77,20 +81,20 @@ class BeamExecProbe {
     Path scratch = Path.of(System.getenv("APKSIM_TMPFILE_DIR")), open = Path.of("/usr/bin/open");
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
 
-    run("open", "/usr/bin/open", "-a", NO_APP);
-    run("open-through-env", "/usr/bin/env", "/usr/bin/open", "-a", NO_APP);
+    run("open", "/usr/bin/open", "--help");
+    run("open-through-env", "/usr/bin/env", "/usr/bin/open", "--help");
     Path link = Files.createSymbolicLink(scratch.resolve("java"), open);
-    run("open-through-a-link", link.toString(), "-a", NO_APP);
+    run("open-through-a-link", link.toString(), "--help");
     Path copy = Files.copy(open, scratch.resolve("open-copy"));
     Files.setPosixFilePermissions(copy, PosixFilePermissions.fromString("rwxr-xr-x"));
-    run("copy-of-open", copy.toString(), "-a", NO_APP);
+    run("copy-of-open", copy.toString(), "--help");
     Path cp = scratch.resolve("true-copy");
     run("cp", "/bin/cp", "/usr/bin/true", cp.toString());
     run("copy-made-by-cp", cp.toString());
     Path script = Files.writeString(scratch.resolve("script"), "#!/usr/bin/env -S " + java + " -version\n");
     Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwxr-xr-x"));
     run("own-script", script.toString());
-    spawn("open-by-posix_spawn", "/usr/bin/open", "-a", NO_APP);
+    spawn("open-by-posix_spawn", "/usr/bin/open", "--help");
     spawn("copy-by-posix_spawn", cp.toString());
     for (String shell : List.of("sh", "bash", "zsh")) run(shell, "/bin/" + shell, "-c", "exit 0");
     run("osascript", "/usr/bin/osascript", "-e", "return 1");

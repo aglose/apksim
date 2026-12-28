@@ -9,7 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /**
  * Web links the app opens outside itself, told to whoever watches this instance (issue 336): `apksim serve` and
  * `apksim beam` attach a `hostwatch` control connection, and get a line `o URL [REDIRECT]` for each link the instance
- * has no browser of its own for (headless: there is no Mac window to open one from). REDIRECT is the link's
+ * opens nowhere itself (headless: there is no Mac window to open one from; or beamed, whatever its window: BeamSandbox). REDIRECT is the link's
  * `redirect_uri` when one of the app's own filters takes it: a sign-in, whose final address the watcher's user can
  * hand back with `open URL`. The watcher's tab shows the link; nothing is opened here.
  */
