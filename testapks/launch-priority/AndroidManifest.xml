@@ -23,5 +23,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Explicit launches only. No launcher filter reads these booleans while ranking activities. -->
+        <activity android:name=".Explicit" android:enabled="@bool/on" />
+        <activity android:name=".Off" android:enabled="@bool/off" />
+        <activity-alias android:name=".Alias" android:targetActivity=".Explicit" android:enabled="@bool/on" />
+        <activity-alias android:name=".OffAlias" android:targetActivity=".Explicit" android:enabled="@bool/off" />
     </application>
 </manifest>

@@ -126,7 +126,10 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
 - `ArtManifest` selects an enabled activity or alias by name or MAIN/LAUNCHER filter. Within the APK it ranks
   declared priorities, then CATEGORY_DEFAULT, then manifest order, as `AppInfo` does. The filter exposed to other
   apps still caps positive priorities at zero. `Apk.manifest` opens the resource table only for a referenced
-  integer or boolean. `ResourcesTest` reads the launch-priority manifest without launching the code-free APK.
+  integer or boolean. For `--activity`, keep the default values of `android:enabled` references on activities and
+  aliases, even those without filters. `Main` selects the component after closing the APK and before installing the
+  device resolver. `ResourcesTest` checks both launch paths and the switch to device resources on the code-free
+  launch-priority fixture.
   `Apk` reads small DEX entries directly and streams larger
   ones to temporary delete-on-close mappings. `Vm` resolves guest classes on demand, owns static initialization
   state and dispatches methods across DEX files. `Interpreter` executes code units in register frames with

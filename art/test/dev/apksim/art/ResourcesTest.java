@@ -1,5 +1,6 @@
 package dev.apksim.art;
 
+import dev.apksim.ArtManifest;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -7,11 +8,7 @@ import java.util.zip.*;
 
 public final class ResourcesTest {
   public static void main(String[] args) throws IOException {
-    // The manifest-only fixture has no DEX to launch. Its higher sw600dp priority and disabled activity must lose.
-    try (var zip = new ZipFile("testapks/launch-priority/launch-priority.apk")) {
-      String launcher = Apk.manifest(zip).activityName(null);
-      if (!"dev.apksim.launchpriority.High".equals(launcher)) throw new AssertionError("launcher " + launcher);
-    }
+    launchSelection();
     Path apk = Files.createTempFile("art-assets-", ".apk");
     try {
       try (var z = new ZipOutputStream(Files.newOutputStream(apk))) {
@@ -63,6 +60,34 @@ public final class ResourcesTest {
     }
     index();
     System.out.println("Asset checks passed");
+  }
+
+  private static void launchSelection() throws IOException {
+    ArtManifest manifest;
+    try (var zip = new ZipFile("testapks/launch-priority/launch-priority.apk")) {
+      manifest = Apk.manifest(zip);
+    }
+    // Main selects a component after closing the APK and before installing the device's resource resolver.
+    String pkg = "dev.apksim.launchpriority";
+    String launcher = manifest.activityName(null);
+    if (!(pkg + ".High").equals(launcher)) throw new AssertionError("launcher " + launcher);
+    for (String name : List.of(".Explicit", ".Alias")) {
+      if (!(pkg + name).equals(manifest.activityName(name))) throw new AssertionError("enabled " + name);
+    }
+    for (String name : List.of(".Off", ".OffAlias")) {
+      try {
+        manifest.activityName(name);
+        throw new AssertionError("accepted disabled " + name);
+      } catch (IllegalArgumentException expected) {
+        if (!expected.getMessage().equals("no enabled activity " + name)) throw expected;
+      }
+    }
+    manifest.resources = id -> 1;
+    if (!manifest.activities().containsAll(List.of(pkg + ".Off", pkg + ".OffAlias")))
+      throw new AssertionError("missing resource-disabled components");
+    manifest.resources = id -> 0;
+    if (manifest.activities().contains(pkg + ".Explicit") || manifest.activities().contains(pkg + ".Alias"))
+      throw new AssertionError("device configuration did not replace launch defaults");
   }
 
   /** The APK stays open, for any thread, without keeping a build from replacing or deleting it. */

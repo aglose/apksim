@@ -237,7 +237,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   process. The default is `--processes one`. Instrumentation requires that mode.
   See the [process implementation and limits](internals/app-processes.md#the-art-engine-devapksimartartprocesses).
 - Activities go through their manifest: aliases, launch modes, results, stacks, saved state, configuration changes and
-  `recreate`. The `recreate` command rebuilds the whole stack, including stopped activities. A call to
+  `recreate`. At startup, `--activity` checks the default resource value when an activity or alias uses
+  `android:enabled="@bool/..."`. The `recreate` command rebuilds the whole stack, including stopped activities. A call to
   `Activity.recreate()` from the app rebuilds only that activity.
   The control command `home` puts the app behind the home screen, stopped with its state saved, `resume`
   brings it back, and `process-death` makes the activity again as after Android ended the process. While the app is

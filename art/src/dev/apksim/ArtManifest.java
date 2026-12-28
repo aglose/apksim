@@ -105,7 +105,14 @@ public final class ArtManifest implements Axml.Visitor {
     resources = defaults;
     for (Kind kind : Kind.values()) components.put(kind, new LinkedHashMap<>());
     Axml.parse(bytes, Integer.MAX_VALUE, false, this);
-    resources = id -> 0; // release the parse-time resource table until the app supplies its own configuration
+    // Explicit launches can name activities and aliases with no launcher filter. Keep their enabled
+    // defaults until the device is configured, without holding the parser's resource table or ZipFile.
+    Map<Integer, Integer> enabled = new HashMap<>();
+    for (Info activity : components(Kind.ACTIVITY)) {
+      int id = activity.reference("enabled");
+      if (id != 0) enabled.computeIfAbsent(id, defaults::applyAsInt);
+    }
+    resources = id -> enabled.getOrDefault(id, 0);
     if (pkg == null || pkg.isBlank()) throw new IllegalArgumentException("missing manifest package");
   }
 
