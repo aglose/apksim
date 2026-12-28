@@ -1165,3 +1165,7 @@ resolved target pointer via `esync_skip_ptr`, so aliases such as `sigaction64`, 
 and `llroundl`, as well as `backtrace*`, stay unwrapped), hot zlib compression, and hot string/allocator symbols are
 not wrapped. Checked by `cachederrno.c` in `scripts/native-loader-check.sh` and `libcfixture.c` `check_socket_errno`
 (both Mac and Linux).
+In a wrapped shim `__builtin_return_address(0)` is `_esync_ret`, not the library's code: one that asks who called it, as
+`s_mmap` and `s_mprotect` do for the refusal of issue 1289, goes through `behind_esync`
+(`NativeLoaderTest.mprotectDoesNotStripExecuteFromActiveCodePages`). Not done: a crash inside a wrapped libc function has
+`_esync_ret` in its native frames where the library's function was, so the crash summary may not name that library.

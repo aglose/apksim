@@ -1373,6 +1373,9 @@ typedef struct {
 static pthread_mutex_t g_dual_mu = PTHREAD_MUTEX_INITIALIZER;
 static DualMap g_dual[64];
 
+// The return address ra of a shim as library code sees it: behind the errno trampoline (esync_*) ra is esync_ret.
+static const void *behind_esync(const void *ra);
+
 static uintptr_t strip_pac(uintptr_t a) { return a & 0x0000ffffffffffffULL; }
 
 // Nearest active ELF code address on this thread (handles direct calls, syscall(), and raw svc #0).
@@ -1493,13 +1496,13 @@ static void *map_file(void *addr, size_t len, int prot, int flags, int fd, off_t
 static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
   int all = PROT_READ | PROT_WRITE | PROT_EXEC, may = flags & 0x20 || fd < 0 ? all : sharedmem_limit(fd, len, prot);
   if (may < 0) { set_errno(-may); return MAP_FAILED; }
-  void *p = map_file(addr, len, prot, flags, fd, off, __builtin_return_address(0));
+  void *p = map_file(addr, len, prot, flags, fd, off, behind_esync(__builtin_return_address(0)));
   // Nor may mprotect give the map what the region has lost: EACCES, as on a device.
   if (p != MAP_FAILED && may != all) mach_vm_protect(mach_task_self(), (mach_vm_address_t)p, len, TRUE, may);
   return p;
 }
 static int s_mprotect(void *addr, size_t len, int prot) {
-  const void *caller = __builtin_return_address(0);
+  const void *caller = behind_esync(__builtin_return_address(0));
   size_t page = 16384;
   uintptr_t start = (uintptr_t)addr, end = 0;
   int aligned = len > 0 && !(start & (page - 1)) && start + len >= start;
@@ -2254,6 +2257,12 @@ __asm__(
   ".endr\n"
 );
 
+static const void *behind_esync(const void *ra) {
+  // A tail call from one wrapped function to another has esync_ret for its own caller too.
+  for (int d = t_esync_depth; d > 0 && ra == (const void *)esync_ret; d--) ra = (const void *)t_esync_frames[d - 1].lr;
+  return ra;
+}
+
 // Only wrap addresses inside a Mach-O instruction section: on macOS __TEXT,__const (such as in6addr_loopback) sits in
 // an executable __TEXT segment and would be misclassified by VM_PROT_EXECUTE alone. Exclude libsystem_m as well: math
 // functions on macOS never set errno, so keep them off the trampoline in hot math loops.
@@ -2401,6 +2410,8 @@ static void *esync_wrap(const char *name, void *p) {
   pthread_mutex_unlock(&esync_mu);
   return p;
 }
+#else
+static const void *behind_esync(const void *ra) { return ra; }
 #endif
 
 static void *bionic_libc_lookup(const char *name) {
