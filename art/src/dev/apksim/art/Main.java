@@ -39,9 +39,13 @@ public final class Main {
   }
 
   private void parse(String[] args) {
-    rawArgs = java.util.List.of(args);
+    // The launcher has expanded defaults. Replaying them a second time could change the test or turn an
+    // ignored, saved --no-sandbox into an explicit opt-out. Keep option values verbatim, even lookalikes.
+    var replayArgs = new java.util.ArrayList<String>();
+    replayArgs.add("--no-defaults");
     String engine = "art";
     for (int i = 0; i < args.length; i++) {
+      int first = i;
       String arg = args[i];
       if (arg.equals("--headless")) headless = true;
       else if (arg.equals("--exit-after-first-frame")) once = true;
@@ -58,7 +62,7 @@ public final class Main {
       } else if (arg.equals("--no-autofill")) {
         // ART has no host autofill.
       } else if (arg.equals("--no-sandbox")) {
-        // The Mac launcher's to act on.
+        if (Boolean.getBoolean("apksim.sandbox")) continue;
       } else if (!arg.startsWith("-")) {
         if (i != args.length - 1) throw new IllegalArgumentException("put options before the single APK");
         apk = Path.of(arg).toAbsolutePath(); // java.io ignores user.dir, which the Mac sandbox needs
@@ -165,7 +169,9 @@ public final class Main {
           default -> throw new IllegalArgumentException(arg + ": not supported by the art engine");
         }
       }
+      for (int j = first; j <= i; j++) replayArgs.add(args[j]);
     }
+    rawArgs = java.util.List.copyOf(replayArgs);
     if (!engine.equals("art")) throw new IllegalArgumentException("expected --engine art");
     if (translateArm && !allowNative) throw new IllegalArgumentException("--translate-arm64 requires --allow-native");
     if (noNetwork) profile = Connectivity.Profile.BLOCKED;
@@ -197,13 +203,16 @@ public final class Main {
   /** The same initial display and private files for a launch or for each fresh instrumentation VM. */
   record Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                      java.util.List<String> data, java.util.List<String> sdcard, boolean bluetooth,
-                     java.util.List<String> peripherals, HarReplay replay) {
+                     java.util.List<String> peripherals, HarReplay replay, String clock, String timezone,
+                     float animScale, java.util.List<String> broadcasts) {
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                 java.util.List<String> data, java.util.List<String> sdcard) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), null);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), null, null, null, 1, java.util.List.of());
     }
 
     void initialize(Vm vm, Connectivity.Profile profile) {
+      if (clock != null) vm.clockOffset = java.time.Instant.parse(clock).toEpochMilli() - System.currentTimeMillis();
+      if (timezone != null) java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(timezone));
       profile.initialize(vm);
       HarReplay.install(vm, replay);
       Bluetooth.initial(vm, bluetooth);
@@ -220,6 +229,7 @@ public final class Main {
         String reply = Commands.device(vm, "sensor", sensor);
         if (reply.startsWith("error:")) throw new IllegalArgumentException("--sensor " + reply);
       }
+      vm.framework.animScale = animScale;
       vm.framework.soft = soft;
       vm.framework.context.nightMode = nightMode;
       vm.framework.fontScale = fontScale;
@@ -285,7 +295,7 @@ public final class Main {
     }
     System.err.println("[apksim] experimental art engine: local DEX interpreter, trusted APKs only");
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
-        bluetooth, peripherals, recording == null ? null : HarReplay.load(recording));
+        bluetooth, peripherals, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts);
     if (testApk != null) {
       TestBundles.Config bundleConfig = bundlesDir == null ? null
           : new TestBundles.Config(bundlesDir, bundlesAll, bundlesMax, java.util.List.copyOf(bundlesRedact), rawArgs);
@@ -311,10 +321,8 @@ public final class Main {
         catch (IllegalArgumentException ignored) {}
       }
       environment = new Environment(soft, nightMode, fontScale, location, sensors, java.util.List.of(), java.util.List.of(),
-          bluetooth, peripherals, recording == null ? null : HarReplay.load(recording));
+          bluetooth, peripherals, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts);
     } else {
-      if (clockSpec != null) vm.clockOffset = java.time.Instant.parse(clockSpec).toEpochMilli() - System.currentTimeMillis();
-      if (timezone != null) java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(timezone));
       if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
     }
     if (offlineWebView) {
@@ -335,7 +343,6 @@ public final class Main {
     Thread.setDefaultUncaughtExceptionHandler(threads(vm));
     Framework app = vm.framework;
     app.noActivity = noActivity;
-    app.animScale = animScale;
     if (!child) app.prompts.policy(permissions);
     app.prompts.hasControl = port >= 0 || adbPort >= 0;
     app.prompts.showDialogs = !headless || !app.prompts.hasControl || permissions.equals("screen");

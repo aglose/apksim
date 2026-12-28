@@ -63,6 +63,10 @@ the main looper. UiAutomation can capture the display and returns null if a secu
 Gaps remain in AndroidX test APIs and accessibility events. Instrumentation takes seed files but
 does not write to a persistent slot.
 
+Each fresh test guest inherits `--timezone`, `--clock` and `--anim-scale`. Launch broadcasts run after application
+startup. A bundle's `repro.sh` uses the recorded options and skips new defaults. On macOS an ignored saved
+`--no-sandbox` stays ignored during replay.
+
 ART instrumentation supports the following reporting and scheduling options.
 
 - `--bundles DIR` with `--bundles-on`, `--bundles-max` and `--bundles-redact` ([CI bundles](ci-bundles.md))

@@ -535,6 +535,7 @@ final class InstrumentationRun {
             if (manager != null) manager.attach(vm);
             if (allowNative) vm.natives.enable(apk, translateArm);
             vm.instrumentation.start(vm, runner, manifest.application());
+            for (String b : environment.broadcasts()) Broadcasts.sendShell(vm, b);
             InstrumentationApi.idle(vm);
             TestListeners[] made = new TestListeners[1];
             InstrumentationApi.test(guest, () -> made[0] = TestListeners.create(guest));

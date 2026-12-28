@@ -464,6 +464,29 @@ class Instance:
             check(self.code == 0, (self.code, self.log[-2000:]))
 
 
+def check_repro(b):
+    # A saved opt-out was ignored. It must never become a typed opt-out in the generated command.
+    config = b.base / "saved"
+    b.file(config / "defaults.conf", b"--no-sandbox\n")
+    env = {**b.env, "APKSIM_CONFIG_DIR": str(config), "APKSIM_NO_DEFAULTS": ""}
+    app = ROOT / "testapks/manifest-fixture/manifest-fixture.apk"
+    out = b.home / "test bundles"
+    run = subprocess.run([ROOT / "apksim", "--headless", "--engine", "art", "--no-network", "--instrument",
+                          app.with_name("manifest-fixture-test.apk"), "--bundles", out, "-e", "fixture", "wrong",
+                          "-e", "class", "dev.apksim.manifestfixture.ClassRuleArgumentsTest", app],
+                         cwd=b.home, env=env, capture_output=True, text=True, timeout=60)
+    scripts = list(out.glob("*/*/repro.sh"))
+    check(run.returncode == 1 and scripts and "a saved --no-sandbox is ignored" in run.stderr,
+          f"saved opt-out test: {run.stdout[-400:]} {run.stderr[-400:]}")
+    b.file(config / "defaults.conf", b"--not-a-real-option\n")
+    for script in scripts:
+        probe = f"if {appends(b.home / 'forbidden')}; then exit 1; fi; echo protected"
+        replay = subprocess.run([script], env={**env, "APKSIM_SANDBOX_TEST": probe},
+                                capture_output=True, text=True, timeout=30)
+        check(replay.returncode == 0 and "protected" in replay.stdout, f"unsafe replay: {replay.stderr}")
+    print("ok   replay ignores changed defaults and keeps its original sandbox")
+
+
 def check_features(b, compose):
     before = set((b.state / "tmp").iterdir())  # the shells above leave theirs
     # From a folder that the engine may not read, with relative names.
@@ -572,6 +595,7 @@ def main():
             check_outputs(b)
             check_terminal(b)
             check_app(b)
+            check_repro(b)
             check_features(b, args.compose_apk.resolve())
             check_release(b)
         finally:
