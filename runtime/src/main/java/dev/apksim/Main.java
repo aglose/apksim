@@ -105,6 +105,10 @@ public final class Main {
       Standby.halt(2);
       return;
     }
+    if (!SysProps.launch()) {  // --prop: before the app's attachBaseContext (SysProps.publish)
+      Standby.halt(2);
+      return;
+    }
     dev.apksim.net.TabRelay.load();
     dev.apksim.net.ForwardLink.load();
     dev.apksim.net.Net.configure();  // --network options: before any app code makes a connection

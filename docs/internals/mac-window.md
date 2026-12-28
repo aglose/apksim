@@ -228,7 +228,9 @@ command re-applies them for the new kind. `pm list features` and getSystemAvaila
 NAME[=false]` (repeatable, after the defaults: `=false` takes one away, a default too) and
 `--build FIELD=VALUE` (repeatable: any public static Build or Build.VERSION field, `MODEL=Pixel 9`,
 `VERSION.SECURITY_PATCH=...`, typed by the field; not VERSION.SDK_INT, and leave FINGERPRINT alone in test runs,
-see "Instrumentation tests"; Robolectric resets them between tests, and they are set again for each). `Build.TIME` is
+see "Instrumentation tests"; Robolectric resets them between tests, and they are set again for each). `--prop NAME=VALUE`
+(repeatable) sets a system property before the app starts, and with it the Build field Android reads from that property, unless `--build`
+(or `--serial` for `ro.serialno`) names the field too: adb.md "System properties". `Build.TIME` is
 the API 37 image's (Robolectric's was before 1970) unless `--build TIME=` says otherwise, and the
 configuration's `fontWeightAdjustment` is 0 from the start (no bold text; it was undefined, `Integer.MAX_VALUE`). `DeviceIdentityTest`
 checks them (CI runs it with the options). `--setting global|secure|system:KEY=VALUE` (repeatable) puts a Settings value

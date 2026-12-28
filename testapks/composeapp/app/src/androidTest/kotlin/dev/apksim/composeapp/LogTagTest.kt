@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.AfterClass
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -76,6 +77,17 @@ class LogTagTest {
     assertEquals(7L, getLong.invoke(null, numProp, 99L))
     shell("setprop $prop ''")
     assertEquals("fallback", get.invoke(null, prop, "fallback"))
+  }
+
+  @Test
+  fun setpropReachesNativeCode() {
+    assertEquals("kept", PropertyFixture.read(BEFORE_CLASS_PROP)?.get(0))
+    shell("setprop $prop 'a b'")
+    assertArrayEquals(arrayOf("a b", "3", "$prop=a b"), PropertyFixture.read(prop))
+    shell("setprop $prop longer-than-before")
+    assertArrayEquals(arrayOf("longer-than-before", "18", "$prop=longer-than-before"), PropertyFixture.read(prop))
+    shell("setprop $prop ''")
+    assertArrayEquals(arrayOf("", "0", "$prop="), PropertyFixture.read(prop))  // there, and empty
   }
 
   @Test

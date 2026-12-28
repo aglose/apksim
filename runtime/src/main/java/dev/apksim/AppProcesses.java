@@ -350,6 +350,10 @@ final class AppProcesses {
         cmd.add("-D" + k + "=" + System.getProperty(k));
       }
     }
+    for (Map.Entry<String, String> e : SysProps.all().entrySet()) {  // as they are now, setprop's too
+      cmd.add("--prop");
+      cmd.add(e.getKey() + "=" + e.getValue());
+    }
     cmd.add(System.getProperty("apksim.apk"));
     ProcessBuilder b = new ProcessBuilder(cmd).redirectErrorStream(true)
         .redirectInput(ProcessBuilder.Redirect.from(new java.io.File("/dev/null")));

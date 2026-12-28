@@ -851,30 +851,81 @@ static int s_pthread_gettid_np(pthread_t t) {
 #endif
 }
 
-// System properties. Native code has two here. The API level, which android_get_device_api_level also gives: a library
-// that finds none may refuse to load (MapLibre's JNI_OnLoad then registers no methods). And a release's codename: without
-// it the NDK's __builtin_available takes the device for a preview, which has every version. Any other name is
-// absent: "" from __system_property_get, NULL from __system_property_find. The readers also take that NULL, which a
-// caller should not pass them.
-typedef struct { const char *name, *value; } Property;
-static const Property properties[] = {{"ro.build.version.sdk", "37"}, {"ro.build.version.codename", "REL"}};
-static const Property *s_system_property_find(const char *name) {
-  for (size_t i = 0; name && i < sizeof properties / sizeof properties[0]; i++) {
-    if (!strcmp(properties[i].name, name)) return &properties[i];
+// System properties. Native code has two here from the start. The API level, which android_get_device_api_level also gives:
+// a library that finds none may refuse to load (MapLibre's JNI_OnLoad then registers no methods). And a release's codename:
+// without it the NDK's __builtin_available takes the device for a preview, which has every version. The others are those
+// --prop and setprop set (SysProps.java). Any other name is absent: "" from __system_property_get, NULL from
+// __system_property_find. The readers also take that NULL, which a caller should not pass them. A caller may keep what find
+// gave it for as long as it runs, so a property that was cleared stays, empty, as bionic's do.
+enum { PROP_NAME_SIZE = 32, PROP_VALUE_SIZE = 92 };  // PROP_NAME_MAX and PROP_VALUE_MAX: the size of a caller's buffers
+typedef struct Property {
+  struct Property *next;
+  const char *name;
+  char *value;  // under properties_lock, and on the heap once `serial` says it was changed
+  uint32_t serial;
+} Property;
+static pthread_mutex_t properties_lock = PTHREAD_MUTEX_INITIALIZER;
+static Property codename_property = {NULL, "ro.build.version.codename", "REL", 0};
+static Property sdk_property = {&codename_property, "ro.build.version.sdk", "37", 0};
+static Property *properties = &sdk_property;
+
+static Property *property_locked(const char *name) {
+  for (Property *p = properties; p; p = p->next) {
+    if (!strcmp(p->name, name)) return p;
   }
   return NULL;
 }
+static const Property *s_system_property_find(const char *name) {
+  if (!name) return NULL;
+  pthread_mutex_lock(&properties_lock);
+  const Property *p = property_locked(name);
+  pthread_mutex_unlock(&properties_lock);
+  return p;
+}
 static int s_system_property_read(const Property *p, char *name, char *value) {
+  if (name) snprintf(name, PROP_NAME_SIZE, "%s", p ? p->name : "");
+  pthread_mutex_lock(&properties_lock);
   const char *text = p ? p->value : "";
-  if (name) strcpy(name, p ? p->name : "");  // the caller's PROP_NAME_MAX (32) and PROP_VALUE_MAX (92) bytes
-  if (value) strcpy(value, text);
-  return (int)strlen(text);
+  // Only a ro. property's is this long, and only the callback gives it whole: bionic says so in its place.
+  if (strlen(text) >= PROP_VALUE_SIZE) text = "Must use __system_property_read_callback() to read";
+  int length = (int)strlen(text);
+  if (value) memcpy(value, text, (size_t)length + 1);
+  pthread_mutex_unlock(&properties_lock);
+  return length;
 }
 static int s_system_property_get(const char *name, char *value) {
   return s_system_property_read(s_system_property_find(name), NULL, value);
 }
 static void s_system_property_read_callback(const Property *p, void (*callback)(void *, const char *, const char *, uint32_t), void *cookie) {
-  if (p && callback) callback(cookie, p->name, p->value, 0);
+  if (!p || !callback) return;
+  pthread_mutex_lock(&properties_lock);
+  char *value = strdup(p->value);  // the callback may read or wait for another one
+  uint32_t serial = p->serial;
+  pthread_mutex_unlock(&properties_lock);
+  if (value) callback(cookie, p->name, value, serial);
+  free(value);
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetProperty(JNIEnv *env, jclass c, jbyteArray jname, jbyteArray jvalue) {
+  (void)c;
+  char *name = bytes_to_cstr(env, jname), *value = bytes_to_cstr(env, jvalue);
+  if (name && value) {
+    pthread_mutex_lock(&properties_lock);
+    Property *p = property_locked(name);
+    if (p) {
+      if (p->serial) free(p->value);
+      p->value = value;
+      p->serial += 2;  // odd is bionic's mark of one being written
+      value = NULL;
+    } else if (*value && (p = malloc(sizeof *p))) {
+      *p = (Property){properties, name, value, 2};
+      properties = p;
+      name = value = NULL;
+    }
+    pthread_mutex_unlock(&properties_lock);
+  }
+  free(name);
+  free(value);
 }
 
 typedef struct { const char *name; void *fn; } Entry;

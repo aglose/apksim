@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * Checks `--network-host` and `--network-trust` as serve and beam launch options (issue 429, scripts/check-host-allow.sh,
  * CI): refused with no allow list, allowed only to a listed address (a name as written, a port when the entry has one),
- * a certificate only inline and only when it parses, and the counts. Exits 1 if any check fails.
+ * a certificate only inline and only when it parses, and the counts; and `--prop` (issue 1627). Exits 1 if any check fails.
  */
 public final class HostAllowCheck {
   private static int failures;
@@ -132,7 +132,13 @@ public final class HostAllowCheck {
     check(why("--network-host", "a.host=localhost:18003").contains("allow-loopback 18003"), "agent: localhost needs its port open too");
     Catalog.checkLoopback = false;
     check(accepted("--network-host", "a.host=localhost:18003"), "to-device: no sandbox check");
+    // Issue 1627: a system property is for a server's list and the Mac's owner, not for a page.
+    check(why("--prop", "debug.x=1").contains("not allowed from a page"), "agent: --prop is refused, and says who sets it");
+    check(!Catalog.optionsJson().contains("--prop"), "agent: --prop is not among the options a page is told");
     Catalog.agent = false;
+    check(accepted("--prop", "debug.x=http://10.0.2.2:8080/?a=1,b") && Catalog.optionsJson().contains("--prop"), "serve: --prop is allowed");
+    check(!accepted("--prop", "debug x=1") && !accepted("--prop", "debug.x") && !accepted("--prop", "ro.build.version.sdk=30"),
+        "serve: --prop with a name Android refuses, no value, or the API level is refused");
     Catalog.loopbackAllowance = List::of;
     Catalog.hostAllowance = () -> new HostAllow(List.of("127.0.0.1:18003"));
     check(accepted("--network-host", "some.host=127.0.0.1:18003"), "serve: loopback is the operator's own, no second list");

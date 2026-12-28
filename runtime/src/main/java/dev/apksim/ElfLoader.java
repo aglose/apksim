@@ -246,6 +246,7 @@ final class ElfLoader {
     Path dir = libraryDir();
     System.load(HostOs.runtimeLib("libelfloader").toString());
     OsEnv.attachNative();
+    SysProps.attachNative();
     nativeSetScratch(Storage.scratch().toString());
     Path sys = syslibDir();
     if (sys != null) nativeSetSyslibDir(sys.toString());
@@ -727,6 +728,8 @@ final class ElfLoader {
   static native int nativeUnsetenv(byte[] name);
 
   static native byte[] nativeEnviron();
+  /** An Android system property for the app's native code (SysProps); an empty value clears it. */
+  static native void nativeSetProperty(byte[] name, byte[] value);
 
   private static native void nativeSetScratch(String folder);
 

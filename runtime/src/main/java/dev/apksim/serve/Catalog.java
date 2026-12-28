@@ -46,10 +46,17 @@ final class Catalog {
    * Other surfaces' lists differ (the MCP server's, the beam agent's own additions): scripts/launch-options.tsv, checked
    * by scripts/check-launch-options.py, records each option for each surface.
    */
-  static final Set<String> LAUNCH_OPTIONS = Set.of("--activity", "--build", "--setting", "--feature", "--timezone",
+  static final Set<String> LAUNCH_OPTIONS = Set.of("--activity", "--build", "--setting", "--prop", "--feature", "--timezone",
       "--clock", "--anim-scale", "--serial", "--bluetooth", "--status-bar", "--nav-bar", "--max-fps", "--video",
       "--audio", "--biometrics", "--camera", "--network-profile", "--wifi", "--cellular", "--wifi-signal", "--device", "--rec", "--sdcard-file", "--data-file", "--broadcast", "--skin",
       "--device-kind", "--fold", "--sysfs", "--network-host", "--network-trust");
+  /**
+   * Those of {@link #LAUNCH_OPTIONS} that a server's own list and the people it serves may use, and a page may not ask of
+   * the agent. A system property is a device owner's word: debug builds take the address of their backend from one
+   * (issue 1627), which a page may only change with a target the Mac's owner allowed (`--network-host`), and a page has
+   * no setprop either, without the whole `adb shell`, which that owner allows too ({@code TabShell}).
+   */
+  static final Set<String> SERVE_ONLY = Set.of("--prop");
   /**
    * The addresses a `--network-host` may point at (issue 429): the server's `--network-host-allow` list, or on the agent
    * the Mac's owner's (`apksim beam config allow-host`, read at every check). None by default.
@@ -77,6 +84,7 @@ final class Catalog {
   static String optionsJson() {
     java.util.TreeSet<String> all = new java.util.TreeSet<>(LAUNCH_OPTIONS);
     all.addAll(LAUNCH_FLAGS);
+    if (agent) all.removeAll(SERVE_ONLY);
     StringBuilder b = new StringBuilder("[");
     for (String o : all) b.append(b.length() > 1 ? "," : "").append(Http.q(o));
     return b.append(']').toString();
@@ -205,6 +213,9 @@ final class Catalog {
         throw new IOException("launch option " + o + " is not allowed (allowed: "
             + String.join(" ", new java.util.TreeSet<>(LAUNCH_OPTIONS)) + " " + String.join(" ", LAUNCH_FLAGS) + ")");
       }
+      if (agent && SERVE_ONLY.contains(o)) {
+        throw new IOException("launch option " + o + " is not allowed from a page: only this Mac's owner sets it (apksim beam run ID " + o + " ...)");
+      }
       String v = i + 1 < given.size() ? given.get(++i) : null;
       if (o.equals("--sdcard-file") || o.equals("--data-file")) {
         // Inline contents (text: or base64) for a path under /sdcard or in the app's data: never a host file. Longer than
@@ -277,6 +288,13 @@ final class Catalog {
         }
         if (++broadcasts > dev.apksim.BroadcastSpec.COUNT_MAX) {
           throw new IOException("--broadcast: at most " + dev.apksim.BroadcastSpec.COUNT_MAX);
+        }
+      }
+      if (o.equals("--prop")) {
+        try {
+          dev.apksim.PropSpec.parse(v);
+        } catch (IllegalArgumentException e) {
+          throw new IOException(e.getMessage());
         }
       }
       if (o.equals("--sysfs")) {

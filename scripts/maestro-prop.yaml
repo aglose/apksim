@@ -1,0 +1,9 @@
+# For maestro-prop-check.py: two launches of the test app, each with a wait in which the check reads (and once sets) a
+# system property over adb.
+appId: dev.apksim.composeapp
+---
+- launchApp
+- extendedWaitUntil: {visible: "never shown", timeout: 8000, optional: true}
+- stopApp
+- launchApp
+- extendedWaitUntil: {visible: "never shown", timeout: 8000, optional: true}

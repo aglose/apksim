@@ -2,7 +2,7 @@
 """Launch-option list check: every option the launcher parses is decided for every surface.
 
 The lists live apart: the launcher `apksim` (its option parsing), serve's `Catalog.LAUNCH_OPTIONS`/`LAUNCH_FLAGS` (the beam
-agent takes the same list, adding a few options itself), and `scripts/mcp.py`'s allow-list. Four past issues (161, 393,
+agent takes the same list but for its `SERVE_ONLY`, adding a few options itself), and `scripts/mcp.py`'s allow-list. Four past issues (161, 393,
 422, 429) were an option the command line took and a surface could not pass, found when someone needed it.
 `scripts/launch-options.tsv` has one row per launcher option and a cell per surface:
   yes          the surface accepts it from a user (serve and beam: a catalog line, URL add or start, or a session option
@@ -69,8 +69,9 @@ def java_set(text, name):
 
 
 def serve_sets():
+    """(what serve takes, those of them the beam agent refuses a page)."""
     text = read(CATALOG)
-    return java_set(text, "LAUNCH_OPTIONS") | java_set(text, "LAUNCH_FLAGS")
+    return java_set(text, "LAUNCH_OPTIONS") | java_set(text, "LAUNCH_FLAGS"), java_set(text, "SERVE_ONLY")
 
 
 def added_literals(text, launcher, marker=False):
@@ -134,12 +135,12 @@ def load_table():
 
 def main():
     launcher = launcher_options()
-    serve = serve_sets()
+    serve, not_beam = serve_sets()
     server_added = session_literals(launcher)
     mcp_allowed, mcp_added = mcp_sets(launcher)
     if "--list" in sys.argv:
         print("launcher:", " ".join(sorted(launcher)))
-        print("serve/beam list:", " ".join(sorted(serve)))
+        print("serve/beam list:", " ".join(sorted(serve)), "| not beam:", " ".join(sorted(not_beam)))
         print("serve adds:", " ".join(sorted(server_added)))
         print("mcp list:", " ".join(sorted(mcp_allowed)), "| mcp adds:", " ".join(sorted(mcp_added)))
         return 0
@@ -169,13 +170,13 @@ def main():
         if r["value"] != launcher[o]:
             problems.append("%s:%d: %s takes %s in the launcher, the table says %s" % (t, r["line"], o, launcher[o], r["value"]))
         # What each surface's code does with the option.
-        def server_side(other_only):
-            if o in serve or o in SESSION_OPTIONS:
+        def server_side(other_only, refused=()):
+            if o in serve and o not in refused or o in SESSION_OPTIONS:
                 return "yes"
             return "server-only" if o in server_added and o not in other_only else "no"
         actual = {
             "serve": server_side(ONLY_BEAM),
-            "beam": server_side(ONLY_SERVE),  # the agent takes Catalog's list and Session's additions
+            "beam": server_side(ONLY_SERVE, not_beam),  # Catalog's list but for its SERVE_ONLY, and Session's additions
             "mcp": ("yes" if o in mcp_allowed else "server-only" if o in mcp_added else "no"),
         }
         files = {"serve": rel(CATALOG) + " (LAUNCH_OPTIONS) or " + rel(SESSION) + "/" + rel(SERVE), "beam": rel(CATALOG) + " or " + rel(SESSION) + "/" + rel(SERVE),

@@ -9,6 +9,7 @@ import signal
 import subprocess
 from pathlib import Path
 import re
+import shlex
 import shutil
 import struct
 import sys
@@ -67,13 +68,21 @@ class Answer(bytes):
     status = 0
 
 
+# init's rules, as PropSpec.java has them for a running app's setprop.
+PROP_NAME = re.compile(r"(?!\.)(?!.*\.\.)[A-Za-z0-9_.@:-]+(?<!\.)")
+PROP_VALUE_MAX = 91
+
+
 class Device(grpc.GenericRpcHandler if grpc else object):
     """The CLI keeps one gRPC channel and one adb transport for the entire flow.
     Only their upstreams change when Android would replace the app process."""
 
-    def __init__(self, apk, home, classes=None):
+    def __init__(self, apk, home, classes=None, props=()):
         self.apk, self.home = apk, home
         self.classes = classes  # (writable, seed) from classes_for, or None: the run translates its classes itself
+        # System properties are the device's: `props` (--prop NAME=VALUE) are the launch options of the run's first process,
+        # which writes this file, as each setprop after it does; every later process starts from it (SysProps.java).
+        self.props, self.props_file = props, home / "system-properties"
         self.lock = asyncio.Lock()
         self.proc = self.serial = self.channel = self.driver = None
         self.package = None
@@ -180,6 +189,8 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             self.proc = await asyncio.create_subprocess_exec(
                 ROOT / "apksim", "--headless", "--adb", "auto", "--no-relaunch-on-exit",
                 *([] if activity else ["--no-activity"]),
+                *(arg for prop in self.props for arg in ("--prop", prop)),
+                "--jvm", f"-Dapksim.propsFile={self.props_file}",
                 "--jvm", "-Dapksim.maestroPermissions=" + permissions,
                 "--jvm", "-Dapksim.picker=screen",
                 # hideKeyboard presses Back: with a soft keyboard that closes it, without one Back reaches the app.
@@ -369,6 +380,43 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             raise RuntimeError("Refusing to clear linked app data")
         locales.unlink(missing_ok=True)
 
+    def read_props(self):
+        """The device's properties by name. The app can write the file: a link it put there is not followed."""
+        with os.fdopen(os.open(self.props_file, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8", newline="") as f:
+            return dict(prop.split("=", 1) for prop in f.read().split("\0") if prop)
+
+    def stopped_prop(self, line):
+        """The Answer to a plain `setprop NAME VALUE`, or `getprop NAME` of one that was set, while no process runs: on a
+        device neither needs the app. None for any other line, which does."""
+        words = shlex.shlex(line, posix=True, punctuation_chars=True)
+        words.whitespace_split, words.commenters = True, ""
+        try:
+            words = list(words)
+            props = self.read_props()
+        except (ValueError, OSError):  # an open quote, or no process has run yet
+            return None
+        if len(words) == 2 and words[0] == "getprop" and words[1] in props:
+            return Answer(props[words[1]].encode() + b"\n")
+        if len(words) != 3 or words[0] != "setprop":
+            return None
+        name, value = words[1:]
+        why = (f"'{name}' is not a property name" if not PROP_NAME.fullmatch(name)
+               else "a ro. property is set at the launch (--prop) or while the app runs" if name.startswith("ro.")
+               else f"the value is longer than {PROP_VALUE_MAX} bytes" if len(value.encode()) > PROP_VALUE_MAX else None)
+        if why:
+            answer = Answer(f"Failed to set property '{name}' to '{value}': {why}\n".encode())
+            answer.status = 1
+            return answer
+        props.pop(name, None)
+        if value:
+            props[name] = value
+        new = self.props_file.with_name("system-properties.new")
+        new.unlink(missing_ok=True)
+        with open(new, "x", encoding="utf-8", newline="") as f:
+            f.write("".join(f"{k}={v}\0" for k, v in props.items()))
+        new.replace(self.props_file)
+        return Answer()
+
     async def open(self, service):
         # Keep lifecycle commands outside the app. Never delete files underneath a live SQLite connection.
         cmd = service.partition(":")[2].strip() if service.startswith("shell") else ""
@@ -400,6 +448,8 @@ class Device(grpc.GenericRpcHandler if grpc else object):
                 if not self.proc:
                     return b""
             if not self.proc:
+                if cmd.startswith(("setprop ", "getprop ")) and (answer := self.stopped_prop(cmd)) is not None:
+                    return answer
                 # Maestro reads the manifest before force-stop. Package queries and pulling
                 # the original APK must not run Application.onCreate on a stopped app.
                 if cmd == f"pm list packages --user 0 {self.package}":
@@ -651,7 +701,7 @@ async def run(args):
                 if (args.startup_cache / name).exists():
                     (home / name).symlink_to((args.startup_cache / name).resolve())
         state = args.state_folder or args.startup_cache  # the launcher's, kept whether or not its AOT cache fits
-        device = Device(args.apk.resolve(), home, classes_for(args.apk, state) if state else None)
+        device = Device(args.apk.resolve(), home, classes_for(args.apk, state) if state else None, args.prop)
         rpc = grpc.aio.server(options=[("grpc.max_receive_message_length", 64 << 20)])
         rpc.add_generic_rpc_handlers((device,))
         device.grpc_port = rpc.add_insecure_port(LOCAL + ":0")
@@ -738,6 +788,8 @@ if __name__ == "__main__":
     parser.add_argument("--engine", choices=("apksim", "art"), default="apksim")
     parser.add_argument("--client", type=Path, help="maestro-client.jar (default: the one of the maestro on PATH, else "
                                                     "~/.maestro/lib/maestro-client.jar)")
+    parser.add_argument("--prop", action="append", default=[], metavar="NAME=VALUE",
+                        help="an Android system property, set before the app starts (repeatable); setprop changes it for the rest of the run")
     parser.add_argument("--startup-cache", type=Path, help=argparse.SUPPRESS)  # the launcher's state folder, with its AOT cache
     parser.add_argument("--state-folder", type=Path, help=argparse.SUPPRESS)  # the launcher's state folder
     parser.add_argument("apk", type=Path)

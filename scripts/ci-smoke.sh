@@ -1468,7 +1468,13 @@ device_show_taps() {
   docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
     /checks/show-taps-check.py app.apk --apksim apksim
 }
-device_notices_then_taps() { device_notices; device_show_taps; }
+device_props() {
+  # System properties (issue 1627): `--prop` before Application.onCreate at a cold and a warm launch, in Java and native
+  # code, setprop's rules, and what the processes of an `apksim maestro` run hand on.
+  docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
+    /checks/prop-check.py app.apk --apksim apksim
+}
+device_notices_then_taps() { device_notices; device_show_taps; device_props; }
 device_standby_and_pressure() {
   # A pool of standbys: several apps launched together all launch warm, each in a JVM of its own (APKSIM_STANDBYS).
   # --init: a JVM a standby became is not the script's child, and only PID 1 can reap it.

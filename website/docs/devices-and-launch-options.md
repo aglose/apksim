@@ -276,6 +276,7 @@ at all. The app runs and renders the same in each; click the Dock icon to bring 
 | `--fresh` | Erase the app's data first, with the data slot's `/sdcard` and Settings values: a new device with the app just installed |
 | `--data-slots NAME` | Use the first free slot in a separate group (`NAME-0`, `NAME-1`, …). Use 1 to 16 lowercase ASCII letters or digits, starting with a letter. The name `instance` is reserved. |
 | `--setting NS:KEY=VALUE` | A `Settings.Global`, `Secure` or `System` value (`global:my_flag=1`) set before `Application.onCreate`, as `adb shell settings put` before a first launch would. Repeatable |
+| `--prop NAME=VALUE` | An Android system property (`debug.myapp.api=http://127.0.0.1:8080/`) set before the app starts, as `adb shell setprop` before a first launch would. Repeatable |
 | `--sdcard-file PATH=VALUE` | A file written to `/sdcard/PATH` in the data slot before the app starts. Repeatable |
 | `--data-file PATH=VALUE` | A file written into the app's own data folder (`files/`, `cache/`, `shared_prefs/`, `databases/`) before the app starts. Repeatable |
 | `--broadcast 'ACTION;es:K=V;ez:K=true'` | One broadcast to the app's own package, after `Application.onCreate` and before the first activity. Repeatable |
@@ -401,6 +402,19 @@ its input. Your Mac's microphone is never used.
 **`--build`** takes fields such as `VERSION.SECURITY_PATCH=2026-10-05`, but not `VERSION.SDK_INT`: the framework
 is API 37. In test runs leave `FINGERPRINT` alone: with a device's, Compose's test rule waits for draw passes that
 never come.
+
+**`--prop`** is read by `android.os.SystemProperties`, `getprop` and the app's native code from before
+`Application.onCreate`, on every kind of launch.
+
+- **Names and values** follow Android's rules: letters, digits and `_ - . @ :` in a name, and at most 91 bytes in a
+    value unless the name starts with `ro.`. A value may hold spaces, quotes, commas and `=`; quote it for your shell.
+- **Several for one name:** the last one wins. `--prop NAME=` takes away one that a saved configuration sets.
+- **`Build` fields** follow their property: `--prop "ro.product.model=Pixel 9"` changes `Build.MODEL` too. If `--build` (or
+    `--serial`, for `ro.serialno`) sets the same field, it wins for the field.
+- **Limits:** `ro.build.version.sdk` cannot be changed. `persist.sys.timezone` and `persist.sys.locale` change only the
+    property: use `--timezone` and `--locale` for the device's.
+- **While the app runs**, `adb shell setprop` changes a property, except a `ro.` one that has a value. See
+    [adb device](adb-device.md).
 
 ### Per-instance costs
 

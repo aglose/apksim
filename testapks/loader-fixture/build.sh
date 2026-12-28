@@ -87,6 +87,10 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
     -o "$OUT/$abi/libenvfixture.so" "$HERE/envfixture.c"
   "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libenvfixture.so"
+  # System properties as native code reads them (propfixture.c).
+  "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
+    -o "$OUT/$abi/libpropfixture.so" "$HERE/propfixture.c"
+  "$BIN/llvm-strip" --strip-unneeded "$OUT/$abi/libpropfixture.so"
   # Native EGL, GLES and ANativeWindow, as an engine uses them (eglfixture.c).
   "$BIN/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
     -o "$OUT/$abi/libeglfixture.so" "$HERE/eglfixture.c" -lEGL -lGLESv3 -landroid
@@ -203,4 +207,4 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
     shares_page "$OUT/$abi/libpagefixture$name.so" || { echo "libpagefixture$name.so ($abi): no 16 KB page with code and data" >&2; exit 1; }
   done
 done
-echo "wrote libloaderfixture.so, libmissingfixture.so, librawfixture.so, libgofixture.so, libunwind{runtime,fixture}.so, libeglfixture.so, libcodefixture.so, libenvfixture.so, libinotifyfixture.so, libfortifyfixture.so, libfposfixture.so, libfdfieldfixture.so, libonload{grand,child,later1,later2,parent}.so, libonloaddep{near,deep,mid,root,own}.so, libonloadresult{err,version,throws,pending}.so, libcriticalfixture.so, libdepjava{grand,child,parent,other,reg,reguser}.so, libsoname{dep,dep_dup,user,dep2,user2,dep3,clash_v2,clash}.so and libpagefixture{4k,norelro,far,cxx}.so (and the :plugin module's libpluginfixture.so, libonloadgrand.so) for arm64-v8a and x86_64 with NDK $(basename "$NDK")"
+echo "wrote libloaderfixture.so, libmissingfixture.so, librawfixture.so, libgofixture.so, libunwind{runtime,fixture}.so, libeglfixture.so, libcodefixture.so, libenvfixture.so, libpropfixture.so, libinotifyfixture.so, libfortifyfixture.so, libfposfixture.so, libfdfieldfixture.so, libonload{grand,child,later1,later2,parent}.so, libonloaddep{near,deep,mid,root,own}.so, libonloadresult{err,version,throws,pending}.so, libcriticalfixture.so, libdepjava{grand,child,parent,other,reg,reguser}.so, libsoname{dep,dep_dup,user,dep2,user2,dep3,clash_v2,clash}.so and libpagefixture{4k,norelro,far,cxx}.so (and the :plugin module's libpluginfixture.so, libonloadgrand.so) for arm64-v8a and x86_64 with NDK $(basename "$NDK")"

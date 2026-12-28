@@ -260,7 +260,7 @@ final class AppCallbacks {
      * Application.onCreate.
      */
     private static void prepareBeforeAttach(Context context) {
-      AdbShell.applySetProps();
+      SysProps.publish();
       if (TestActivities.testRun() || System.getProperty("apksim.package") == null) return;
       if (Boolean.getBoolean("apksim.logcat")) AdbLog.showOn(System.err);
       try {

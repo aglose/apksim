@@ -301,16 +301,19 @@ modes_device() {
     --xml tests/junit-identity.xml -e class dev.apksim.composeapp.DeviceIdentityTest,dev.apksim.composeapp.SlotStateTest \
     -e serial R5CT20ABCDE -e feature android.hardware.camera.any -e model SimPhone9 \
     -e absentFeature android.hardware.fingerprint -e bluetooth off -e settingSeed seeded \
-    -e animSeed 0.5 -e fontSeed 1.3 \
+    -e animSeed 0.5 -e fontSeed 1.3 -e prop "http://127.0.0.1:8080/?a=1,b" \
     -- --serial R5CT20ABCDE --feature android.hardware.camera.any --build MODEL=SimPhone9 \
     --feature android.hardware.fingerprint=false --bluetooth off \
     --setting global:apksim_slot_seed=seeded --setting global:animator_duration_scale=0.5 \
-    --setting system:font_scale=1.15 --setting system:font_scale=1.3
+    --setting system:font_scale=1.15 --setting system:font_scale=1.3 \
+    --prop debug.apksim.launch=first --prop "debug.apksim.launch=http://127.0.0.1:8080/?a=1,b" \
+    --prop "ro.apksim.long=$(printf 'x%.0s' {1..200})" --prop ro.product.brand=PropBrand --prop ro.product.model=PropModel \
+    --prop debug.apksim.cleared=gone --prop debug.apksim.cleared=
   python3 - tests/junit-identity.xml <<'EOF'
 import sys, xml.etree.ElementTree as ET
 cases = list(ET.parse(sys.argv[1]).iter("testcase"))
 skipped = [c.get("name") for c in cases if c.find("skipped") is not None]
-assert len(cases) == 11 and not skipped, f"tests: {[c.get('name') for c in cases]}, skipped {skipped}"
+assert len(cases) == 12 and not skipped, f"tests: {[c.get('name') for c in cases]}, skipped {skipped}"
 print(f"{len(cases)} device identity and setting tests")
 EOF
   # Radios at launch

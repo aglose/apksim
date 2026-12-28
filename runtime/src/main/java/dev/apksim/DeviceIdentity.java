@@ -28,7 +28,8 @@ import org.robolectric.util.ReflectionHelpers;
  *       Bluetooth adapter, which follows android.hardware.bluetooth (Bluetooth).</li>
  *   <li>any Build or Build.VERSION field ({@code --build FIELD=VALUE}, repeatable, -Dapksim.build.FIELD=VALUE):
  *       MODEL, MANUFACTURER, BRAND, DEVICE, PRODUCT, VERSION.RELEASE, VERSION.SECURITY_PATCH..., typed by the field
- *       (String, int, long, boolean, String[] from a comma list).</li>
+ *       (String, int, long, boolean, String[] from a comma list). A {@code --prop} of the property Android reads a field
+ *       from sets the field too, unless --build names it.</li>
  * </ul>
  * Robolectric's ShadowBuild and package manager reset all of it between tests (Build's static initializer runs again),
  * and this runs again before the next test's Application.onCreate.
@@ -86,10 +87,12 @@ final class DeviceIdentity {
     }
   }
 
-  /** The serial: --serial, else one derived from the data slot this instance holds. */
+  /** The serial: --serial, else --prop ro.serialno, else one derived from the data slot this instance holds. */
   static String serial() {
     String s = System.getProperty("apksim.serial");
     if (s != null && !s.isEmpty()) return s;
+    s = SysProps.get("ro.serialno");  // --prop: where Android's comes from
+    if (s != null) return s;
     // Storage, not Host: a standby's warm-up comes here too, and Host's statics must wait for the launch's properties.
     return defaultSerial(TestActivities.testRun() ? null : Storage.heldSlot());
   }
@@ -114,15 +117,16 @@ final class DeviceIdentity {
     return new String(out);
   }
 
-  /** Build.MODEL as the app will see it: --build MODEL=..., else the framework's. For what is set before the fields are. */
+  /** Build.MODEL as the app will see it: --build MODEL=... or --prop ro.product.model, else the framework's. For what is set before the fields are. */
   static String model() {
     String m = buildOptions().get("MODEL");
     return m != null ? m : Build.MODEL;
   }
 
-  /** The -Dapksim.build.FIELD=VALUE properties, by field name (upper case). */
+  /** The Build fields to set, by name (upper case): those of a --prop (SysProps), then -Dapksim.build.FIELD=VALUE, which wins. */
   static Map<String, String> buildOptions() {
     Map<String, String> out = new TreeMap<>();
+    SysProps.buildFields(out);
     for (String k : System.getProperties().stringPropertyNames()) {
       if (k.startsWith("apksim.build.")) out.put(k.substring("apksim.build.".length()).toUpperCase(Locale.ROOT), System.getProperty(k));
     }

@@ -7,8 +7,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -17,7 +19,7 @@ import org.junit.runner.RunWith
 
 /**
  * The device's serial, system features and Build fields, set before Application.onCreate (apksim's --serial,
- * --feature, --build). Without them the serial is a device-like default; with them (CI runs this class with
+ * --feature, --build, --prop). Without them the serial is a device-like default; with them (CI runs this class with
  * `-e serial S -e feature F -e model M` and the same launch options) the app sees exactly what was given. apksim
  * only: a device or emulator refuses Build.getSerial() to an app without privileged access.
  */
@@ -77,5 +79,28 @@ class DeviceIdentityTest {
     assumeTrue("run with -e model M and --build MODEL=M", model != null)
     assertEquals(model, Build.MODEL)
     assertEquals(model, ComposeApp.modelAtCreate)
+  }
+
+  /**
+   * `--prop debug.apksim.launch=P`, after one that said something else; `--prop ro.apksim.long=` of 200 x's (only a ro.
+   * property may be so long, and only the callback gives native code all of it); a Build field from its property, but for
+   * MODEL, which --build names too; and one a later option took back.
+   */
+  @Test
+  fun aSystemPropertyGivenAtLaunchIsThereBeforeTheApplicationStarts() {
+    val prop = args.getString("prop")
+    assumeTrue("run with -e prop P and the --prop options above", prop != null)
+    assertEquals(prop, ComposeApp.propAtCreate)
+    assertEquals(prop, systemProperty("debug.apksim.launch"))
+    assertArrayEquals(arrayOf(prop!!, "${prop.toByteArray().size}", "debug.apksim.launch=$prop"), PropertyFixture.read("debug.apksim.launch"))
+    val long = "x".repeat(200)
+    assertEquals(long, systemProperty("ro.apksim.long"))
+    val refused = "Must use __system_property_read_callback() to read"
+    assertArrayEquals(arrayOf(refused, "${refused.length}", "ro.apksim.long=$long"), PropertyFixture.read("ro.apksim.long"))
+    assertEquals("PropBrand", Build.BRAND)
+    assertEquals("PropModel", systemProperty("ro.product.model"))
+    assertEquals(args.getString("model"), Build.MODEL)
+    assertEquals("", systemProperty("debug.apksim.cleared"))
+    assertNull(PropertyFixture.read("debug.apksim.cleared"))
   }
 }

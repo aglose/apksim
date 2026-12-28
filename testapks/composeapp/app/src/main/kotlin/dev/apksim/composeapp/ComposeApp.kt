@@ -85,6 +85,11 @@ open class ComposeApp : Application() {
     animScaleAtCreate = android.animation.ValueAnimator.getDurationScale()
     Log.i("ComposeApp", "identity: serial=$serialAtCreate SERIAL=${Build.SERIAL} camera.any=$cameraAnyAtCreate " +
         "model=$modelAtCreate release=${Build.VERSION.RELEASE} bluetooth=$bluetoothOnAtCreate")
+    // apksim's `--prop debug.apksim.launch=VALUE` (scripts/prop-check.py reads the line); native code sees the same.
+    propAtCreate = systemProperty("debug.apksim.launch")
+    if (propAtCreate != "") {
+      Log.i("ComposeApp", "property: java=[$propAtCreate] native=[${PropertyFixture.read("debug.apksim.launch")?.get(0)}] brand=${Build.BRAND}")
+    }
     uiAtCreate = describeUi(this)
     Log.i("ComposeApp", "ui: $uiAtCreate")
     slotAtCreate = SlotStateActivity.describe(this)
@@ -254,6 +259,8 @@ open class ComposeApp : Application() {
     @Volatile var serialAtCreate: String? = null
     @Volatile var cameraAnyAtCreate: Boolean? = null
     @Volatile var modelAtCreate: String? = null
+    /** The system property debug.apksim.launch in onCreate, "" without one (apksim's --prop; DeviceIdentityTest). */
+    @Volatile var propAtCreate = ""
     /** "available" once the callback listenForTheNetwork registered heard of a network. */
     val startupNetwork = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** What a default callback and a connectivity/Wi-Fi receiver registered in onCreate heard, in order. */

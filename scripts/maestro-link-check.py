@@ -390,6 +390,46 @@ async def run(tmp):
                   f"a first gesture starts {how}: {ran} {out.getvalue()!r}")
             await device.stop()
         device.nolauncher = device.nohome = False
+        # The device's system properties (issue 1627): a file that each process of the run is given. The first one writes the
+        # --prop values there and each setprop rewrites it (SysProps.java, checked by prop-check.py); here the test does.
+        file = tmp / "system-properties"
+        check("App stopped" in (await shell(port, "setprop debug.early 1"))[0],
+              "setprop needs the run's first process, whose launch options it must not hide")
+        device.props = ["debug.first=a b", "debug.url=http://127.0.0.1:8080/?a=1&b=2"]
+        await device.start()
+        wanted = f"--prop debug.first=a b --prop debug.url=http://127.0.0.1:8080/?a=1&b=2 --jvm -Dapksim.propsFile={file} "
+        check(wanted in launches()[-1], f"the first process gets the --prop options and the file: {launches()[-1]!r}")
+        file.write_text("debug.first=a b\0debug.live=x=y\nz\0ro.once=1\0")
+        ran = len(device.ran)
+        await shell(port, "setprop debug.live 'it runs'")
+        check(device.ran[ran:] == ("shell,v2,raw:setprop debug.live 'it runs'",), "a running app's setprop is its adb shell's, unchanged")
+        await shell(port, "am force-stop " + PKG)
+        check(await shell(port, "getprop debug.live") == ("x=y\nz\n", 0), "getprop after stopApp reads what the app's process left")
+        check((await shell(port, "getprop debug.unknown"))[1] == 1, "one that nobody set still needs the app")
+        check(await shell(port, "setprop debug.stopped \"it's \\\"1\\\" & 2\"") == ("", 0) and await shell(port, "getprop debug.stopped") == ("it's \"1\" & 2\n", 0),
+              "setprop after stopApp sets one, read as a shell reads the line")
+        check(await shell(port, "setprop debug.first ''") == ("", 0) and "debug.first" not in file.read_text(), "and an empty value clears one")
+        before = file.read_text()
+        for bad, why in (("debug..x 1", "not a property name"), (".x 1", "not a property name"), ("a/b 1", "not a property name"), ("debug.x " + "é" * 46, "longer than 91 bytes"),
+                         ("ro.x 1", "ro. property")):
+            out, status = await shell(port, "setprop " + bad)
+            check(status == 1 and why in out, f"setprop {bad[:20]} is refused: {out!r}")
+        for other in ("setprop debug.x 1; id", "setprop debug.x 1 2", "setprop debug.x", "setprop debug.x 'open", "setprop debug.x 1 > /sdcard/x"):
+            check("App stopped" in (await shell(port, other))[0], f"{other!r} needs a shell, so the app")
+        check(file.read_text() == before, "none of which changes the file")
+        await shell(port, "pm clear " + PKG)
+        check(file.read_text() == before, "nor does pm clear: the properties are the device's")
+        await call("launchApp")
+        check(wanted in launches()[-1] and file.read_text() == before == "debug.live=x=y\nz\0ro.once=1\0debug.stopped=it's \"1\" & 2\0",
+              f"the next process starts from the file: {launches()[-1]!r} {file.read_text()!r}")
+        await device.stop()
+        file.unlink()
+        file.symlink_to(tmp / "secret")
+        (tmp / "secret").write_text("debug.secret=1\0")
+        check("App stopped" in (await shell(port, "getprop debug.secret"))[0] and "App stopped" in (await shell(port, "setprop debug.secret 2"))[0]
+              and (tmp / "secret").read_text() == "debug.secret=1\0", "a link the app put in its place is not followed")
+        file.unlink()
+        device.props = []
         passed = log.getvalue()
         check(passed.count(b"a line of the app's log\n") == 20000 and b"\n[apksim] exit 0: the last activity, a.Main, finished\n" in passed,
               f"the app's own log is passed on, whole ({len(passed)} bytes)")

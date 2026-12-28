@@ -35,7 +35,7 @@ public final class LogTags {
   /** The level the properties give a tag, or -1 when none does. */
   static int levelFor(String tag) {
     for (String name : new String[] {"log.tag." + tag, "persist.log.tag." + tag, "log.tag", "persist.log.tag"}) {
-      int l = level(AdbShell.setProp(name));
+      int l = level(SysProps.get(name));
       if (l >= 0) return l;
     }
     return -1;

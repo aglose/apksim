@@ -84,6 +84,7 @@ option	value	cli	serve	beam	mcp	note
 --pooled	flag	yes	no: test runs only	no: test runs only	no: test runs only	
 --prepare	flag	yes	no: fills the caches, runs nothing	no: fills the caches, runs nothing	no: fills the caches, runs nothing	with --instrument, the pair's
 --precise-waits	value	yes	no: test runs only	no: test runs only	no: test runs only	
+--prop	value	yes	yes	no: a debug build may take its backend's address from one, and a page is not to change that	yes	repeatable, default engine only
 --realtime-clock	flag	yes	no: test runs only	no: test runs only	no: test runs only	
 --rec	value	yes	yes	yes	server-only	
 --rec-checkpoint	value	yes	no: undecided	no: undecided	no: undecided	
