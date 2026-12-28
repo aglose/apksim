@@ -437,8 +437,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   stopped at the plugin that uses it, every later plugin (sqflite, workmanager) had no implementation, and the
   window stayed white. Nothing is hidden here, so `ClassTranslator` gives the library's methods bodies that call
   `HiddenApis`, which is reflection with the library's own argument rules, and makes its initializer return where it would
-  throw. The class is known by `artFieldOrMethod` and `getUnsafe` among its initializer's strings, as R8 renames it, and
-  the methods by their types. A DEX file without the first string costs one binary search.
+  throw. `invoke` and `newInstance` get the member there and call it in the library's own class, so `Class.forName`
+  through the library finds the classes of its loader (a plugin's `DexClassLoader`). The class is known by
+  `artFieldOrMethod` and `getUnsafe` among its initializer's strings, as R8 renames it, and the methods by their types. A
+  DEX file without the first string costs one binary search.
   - **Not covered:** `getDeclaredMethods`, `getInstanceFields` and `getStaticFields` once R8 has renamed them, as all three
     have the same types; the library's other class, LSPass, which works another way.
   - **Checks:** `testapks/translator-fixture/hidden-apis.dex` (`scripts/check-translator.sh`, fails before the fix): code in

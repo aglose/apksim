@@ -4,7 +4,6 @@ import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -71,12 +70,24 @@ public final class HiddenApis {
     };
   }
 
-  /** The body {@code return HiddenApis.answer(arguments)}. */
+  /**
+   * The body {@code return HiddenApis.answer(arguments)}. For {@code invoke} and {@code newInstance} the answer is the
+   * member, and the call is here, in the app's class: a caller-sensitive target (Class.forName) then looks in the loader
+   * the library came from, as on a device, and not in this class's.
+   */
   static void body(MethodVisitor mv, DexFile.MethodRef m, String answer) {
     mv.visitCode();
     int n = m.params().length; // objects all
+    boolean method = answer.equals("invoke");
+    String calls = method ? "java/lang/reflect/Method" : answer.equals("newInstance") ? "java/lang/reflect/Constructor" : null;
     for (int i = 0; i < n; i++) mv.visitVarInsn(Opcodes.ALOAD, i);
-    mv.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/apksim/dex/HiddenApis", answer, m.descriptor(), false);
+    mv.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/apksim/dex/HiddenApis", answer,
+        calls == null ? m.descriptor() : m.descriptor().substring(0, m.descriptor().indexOf(')') + 1) + "L" + calls + ";", false);
+    if (method) mv.visitVarInsn(Opcodes.ALOAD, 1);
+    if (calls != null) {
+      mv.visitVarInsn(Opcodes.ALOAD, n - 1);
+      mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, calls, answer, method ? "(" + OBJECT + "[" + OBJECT + ")" + OBJECT : "([" + OBJECT + ")" + OBJECT, false);
+    }
     mv.visitInsn(Type.getType(m.ret()).getOpcode(Opcodes.IRETURN));
     mv.visitMaxs(n, n);
     mv.visitEnd();
@@ -108,21 +119,21 @@ public final class HiddenApis {
     };
   }
 
-  public static Object invoke(Class<?> c, Object receiver, String name, Object[] args)
-      throws NoSuchMethodException, IllegalAccessException, InvocationTargetException {
+  /** The method that the library's {@code invoke} calls. */
+  public static Method invoke(Class<?> c, Object receiver, String name, Object[] args) throws NoSuchMethodException {
     if (receiver != null && !c.isInstance(receiver)) {
       throw new IllegalArgumentException("this object is not an instance of the given class");
     }
     for (Method m : c.getDeclaredMethods()) {
-      if (m.getName().equals(name) && takes(m, args)) return open(m).invoke(receiver, args);
+      if (m.getName().equals(name) && takes(m, args)) return open(m);
     }
     throw new NoSuchMethodException("Cannot find matching method");
   }
 
-  public static Object newInstance(Class<?> c, Object[] args)
-      throws NoSuchMethodException, IllegalAccessException, InvocationTargetException, InstantiationException {
+  /** The constructor that the library's {@code newInstance} calls. */
+  public static Constructor<?> newInstance(Class<?> c, Object[] args) throws NoSuchMethodException {
     for (Constructor<?> k : c.getDeclaredConstructors()) {
-      if (takes(k, args)) return open(k).newInstance(args);
+      if (takes(k, args)) return open(k);
     }
     throw new NoSuchMethodException("Cannot find matching constructor");
   }
