@@ -433,7 +433,9 @@ grants and other instrumentation flags are unsupported. Guest UiAutomation canno
 
 The test runner starts a separate headless interpreter from the same engine JAR. It passes through device, locale
 and permission policy, with fresh data, no network, no plugins or native app code and a 90 second timeout. Status
-records stream to adb. The original activity keeps running. This does not attach to that activity's live process.
+records stream to adb. A broken runner or listener reports a shortMsg, ends with instrumentation code 0 and
+fails the shell command. An assertion failure still produces the regular -1 completion record.
+The original activity keeps running. This does not attach to that activity's live process.
 A disconnect stops the child. Test packages last only until this instance closes. Use trusted APKs and a private
 host because the transport has no authentication.
 

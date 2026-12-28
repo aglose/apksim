@@ -78,6 +78,8 @@ ART instrumentation supports the following reporting and scheduling options.
   in the state folder. Use a dedicated directory without symbolic links.
 - JUnit run listeners named by `-e listener` or added by the runner's `onCreate`. Each guest is a run of its own,
   so a listener usually hears a run start and finish around every test, as under Android Test Orchestrator.
+  A missing or throwing listener cancels the run with `INSTRUMENTATION_CODE: 0` and a diagnostic.
+  Tests keep their individual results.
 
 `bundle-check.py`, `coverage-check.py`, `workers-check.py` and `observer-gate.py` take `--engine art`. Test movies,
 `--record-deps`, exit marks, early reaping and `--rec` need the default engine, and an ART run with one of them stops

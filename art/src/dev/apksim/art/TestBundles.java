@@ -342,7 +342,11 @@ final class TestBundles {
 
   private void pendingNodes(Vm vm, String when, Screen finishing) {
     if (!nodesPending) return;
-    lock.lock();
+    // Activity.finish runs on main. The Espresso failure thread may hold this lock while
+    // waiting for main to capture a window. Leave the read pending for the body or teardown.
+    if (finishing != null) {
+      if (!lock.tryLock()) return;
+    } else lock.lock();
     try {
       if (!nodesPending || written == null) return;
       Path dir = directory(false);

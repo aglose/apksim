@@ -22,6 +22,11 @@ public final class InstrumentationTest {
   }
 
   private static String run(int expected, Path app, Path tests, Map<String, String> args, InstrumentationRun.Options options) throws Exception {
+    return run(expected, app, tests, args, options, -1);
+  }
+
+  private static String run(int expected, Path app, Path tests, Map<String, String> args, InstrumentationRun.Options options,
+      int instrumentationCode) throws Exception {
     PrintStream original = System.out;
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     int code;
@@ -33,7 +38,7 @@ public final class InstrumentationTest {
       System.setOut(original);
     }
     String output = bytes.toString(StandardCharsets.UTF_8);
-    if (code != expected || !output.contains("INSTRUMENTATION_CODE: -1")) throw new AssertionError(code + "\n" + output);
+    if (code != expected || !output.stripTrailing().endsWith("INSTRUMENTATION_CODE: " + instrumentationCode)) throw new AssertionError(code + "\n" + output);
     return output;
   }
 
@@ -244,6 +249,53 @@ public final class InstrumentationTest {
     }
   }
 
+  /** Main must be free to service the capture waiting for it on the instrumentation thread. */
+  private static void finishDuringCapture() throws Exception {
+    Vm vm = new Vm(List.of(), "fixture");
+    try (GuestThreads threads = vm.threads) {
+      TestBundles bundles = vm.bundles = new TestBundles(null);
+      Screen screen = new Screen(vm.framework, new Vm.Obj("Landroid/app/Activity;"), null);
+      var pending = TestBundles.class.getDeclaredField("nodesPending");
+      pending.setAccessible(true);
+      pending.setBoolean(bundles, true);
+      var field = TestBundles.class.getDeclaredField("lock");
+      field.setAccessible(true);
+      var lock = (java.util.concurrent.locks.ReentrantLock) field.get(bundles);
+      lock.lock();
+      try {
+        var finish = new java.util.concurrent.FutureTask<Void>(screen::finish, null);
+        Thread main = new Thread(finish, "apksim-test-finishing");
+        main.setDaemon(true);
+        main.start();
+        finish.get(2, java.util.concurrent.TimeUnit.SECONDS);
+        if (!screen.finishing || !pending.getBoolean(bundles)) throw new AssertionError("lost pending tree");
+      } finally {
+        lock.unlock();
+      }
+    }
+  }
+
+  private static String unit(int n, String extra) {
+    String body = "class\0" + CLASS + "#" + METHOD + "\0" + extra;
+    return "UNIT fixture " + n + " " + body.length() + "\n" + body;
+  }
+
+  /** A later successful unit must not hide the earlier listener failure at worker retirement. */
+  private static void workerListenerFailure() throws Exception {
+    InputStream original = System.in;
+    try {
+      String input = unit(1, "listener\0no.such.Listener\0") + unit(2, "");
+      System.setIn(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)));
+      var worker = new InstrumentationRun.Options(null, null, null, true, false, null);
+      String output = run(1, APP, TEST, Map.of(), worker, 0);
+      results(output, 0, 2);
+      if (!output.contains("APKSIM_UNIT: fixture 2 ") || !output.contains("INSTRUMENTATION_RESULT: shortMsg=1 runner or listener failure"))
+        throw new AssertionError(output);
+    } finally {
+      System.setIn(original);
+    }
+  }
+
   /** The runner's listeners and Test Storage, and what the listeners hear of tests that never start. */
   private static void listeners(Path app, Path tests) throws Exception {
     String pkg = "dev.apksim.composeapp.";
@@ -272,11 +324,13 @@ public final class InstrumentationTest {
     String missing;
     try (PrintStream out = new PrintStream(said, true, StandardCharsets.UTF_8)) {
       System.setErr(out);
-      missing = run(1, app, tests, Map.of("class", pkg + "RunnerListenersTest#theRunnersListenerHearsTheTest", "listener", "no.such.Listener"));
+      missing = run(1, app, tests, Map.of("class", pkg + "RunnerListenersTest#theRunnersListenerHearsTheTest", "listener", "no.such.Listener"), InstrumentationRun.Options.NONE, 0);
     } finally {
       System.setErr(err);
     }
     results(missing, 0, 1);
+    if (missing.contains("OK (") || !missing.contains("INSTRUMENTATION_RESULT: shortMsg=1 runner or listener failure"))
+      throw new AssertionError(missing);
     if (!said.toString(StandardCharsets.UTF_8).contains("1 runner or listener failure(s): the run fails")) throw new AssertionError(said);
   }
 
@@ -298,6 +352,8 @@ public final class InstrumentationTest {
         || !failed.contains(CLASS + "." + METHOD)) throw new AssertionError(failed);
     observed(only);
     storage();
+    finishDuringCapture();
+    workerListenerFailure();
     // The process variant fails if a listing ever executes the test.
     String listed = run(0, apk("manifest", "-process"), TEST, Map.of("log", "true", "class", CLASS + "#" + METHOD));
     if (!results(listed, 0, 1).equals(List.of(METHOD))) throw new AssertionError(listed);

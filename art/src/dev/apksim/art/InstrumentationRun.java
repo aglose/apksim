@@ -409,7 +409,7 @@ final class InstrumentationRun {
       TestCoverage coverage = options.coverage == null ? null
           : new TestCoverage(options.coverage, manifest.packageName(), apk, testApk, archive.files(), tests.files());
       TestBundles bundles = options.bundles == null ? null : new TestBundles(options.bundles);
-      int totalFailures = 0;
+      int totalFailures = 0, brokenListeners = 0;
       try (ServicePlugins manager = plugins.isEmpty() ? null : ServicePlugins.open(null, plugins)) {
         long fromCpu = cpuMillis();
         WorkerUnit unit;
@@ -417,9 +417,11 @@ final class InstrumentationRun {
           Map<String, String> unitArgs = new LinkedHashMap<>(args);
           unitArgs.putAll(unit.args);
           boolean list = Boolean.parseBoolean(unitArgs.get("log"));
-          totalFailures += runOnce(apk, testApk, archive, tests, manifest, runner, files, unitArgs, locale, device,
+          Outcome result = runOnce(apk, testApk, archive, tests, manifest, runner, files, unitArgs, locale, device,
               permissions, profile, allowNative, translateArm, manager, environment, options,
               list ? null : bundles, list ? null : coverage, out, false);
+          totalFailures += result.failures;
+          brokenListeners += result.brokenListeners;
           long toCpu = cpuMillis();
           synchronized (out) {
             out.print("\nAPKSIM_UNIT: " + unit.nonce + " " + unit.number + " " + fromCpu + " " + toCpu + "\n");
@@ -431,26 +433,35 @@ final class InstrumentationRun {
         if (coverage != null) coverage.write();
       }
       // UNIT ends each request. EOF retires the process, which workers.py checks separately.
-      out.println("INSTRUMENTATION_CODE: -1");
-      out.flush();
-      return totalFailures == 0 ? 0 : 1;
+      finish(out, brokenListeners);
+      return totalFailures == 0 && brokenListeners == 0 ? 0 : 1;
     }
 
     boolean list = Boolean.parseBoolean(args.get("log"));
     TestCoverage coverage = options.coverage == null || list ? null
         : new TestCoverage(options.coverage, manifest.packageName(), apk, testApk, archive.files(), tests.files());
     TestBundles bundles = options.bundles == null || list ? null : new TestBundles(options.bundles);
-    int failures;
+    Outcome result;
     try (ServicePlugins manager = plugins.isEmpty() || list ? null : ServicePlugins.open(null, plugins)) {
-      failures = runOnce(apk, testApk, archive, tests, manifest, runner, files, args, locale, device, permissions,
+      result = runOnce(apk, testApk, archive, tests, manifest, runner, files, args, locale, device, permissions,
           profile, allowNative, translateArm, manager, environment, options, bundles, coverage, out, true);
     } finally {
       if (coverage != null) coverage.write();
     }
-    return failures == 0 ? 0 : 1;
+    return result.failures == 0 && result.brokenListeners == 0 ? 0 : 1;
   }
 
-  private static int runOnce(Path apk, Path testApk, Apk archive, Apk tests, ArtManifest manifest, String runner,
+  private record Outcome(int failures, int brokenListeners) {}
+
+  /** Assertion failures still complete an instrumentation. A broken runner cancels it,
+   * including when the caller sees only stdout (am instrument) or the worker's last frame. */
+  private static void finish(PrintStream out, int broken) {
+    if (broken != 0) out.println("INSTRUMENTATION_RESULT: shortMsg=" + broken + " runner or listener failure(s)");
+    out.println("INSTRUMENTATION_CODE: " + (broken == 0 ? -1 : 0));
+    out.flush();
+  }
+
+  private static Outcome runOnce(Path apk, Path testApk, Apk archive, Apk tests, ArtManifest manifest, String runner,
       List<DexFile> files, Map<String, String> args, String locale, String device, String permissions,
       Connectivity.Profile profile, boolean allowNative, boolean translateArm, ServicePlugins manager,
       Main.Environment environment, Options options, TestBundles bundles, TestCoverage coverage,
@@ -648,12 +659,13 @@ final class InstrumentationRun {
     if (emitFooter) {
       synchronized (out) {
         out.println("INSTRUMENTATION_RESULT: stream=\n\nTime: " + (System.nanoTime() - start) / 1_000_000_000.0);
-        if (report.failures == 0) out.println("\nOK (" + report.executed + (report.executed == 1 ? " test)" : " tests)"));
-        else out.println("\nFAILURES!!!\nTests run: " + report.executed + ",  Failures: " + report.failures);
-        out.println("INSTRUMENTATION_CODE: -1");
+        if (report.failures == 0 && brokenListeners == 0) out.println("\nOK (" + report.executed + (report.executed == 1 ? " test)" : " tests)"));
+        else out.println("\nFAILURES!!!\nTests run: " + report.executed + ",  Failures: " + report.failures
+            + (brokenListeners == 0 ? "" : ",  Runner or listener failures: " + brokenListeners));
+        finish(out, brokenListeners);
       }
     }
     if (brokenListeners > 0) System.err.println("[apksim] " + brokenListeners + " runner or listener failure(s): the run fails");
-    return report.failures + brokenListeners;
+    return new Outcome(report.failures, brokenListeners);
   }
 }

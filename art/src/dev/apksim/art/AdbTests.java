@@ -178,6 +178,8 @@ final class AdbTests {
         }
       }
       int status = child.waitFor();
+      if (status == 1 && tail.stripTrailing().endsWith("INSTRUMENTATION_CODE: 0"))
+        throw new IOException("instrumentation failed: runner or listener failure");
       if ((status != 0 && status != 1) || !tail.stripTrailing().endsWith("INSTRUMENTATION_CODE: -1"))
         throw new IOException("instrumentation incomplete, exit " + status);
       return "";

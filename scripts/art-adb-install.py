@@ -96,6 +96,11 @@ def main():
             output = run(*shell, "am", "instrument", "-w", "-r", "-e", "class", method, component)
             if "OK (1 test)" not in output or "INSTRUMENTATION_CODE: -1" not in output or "INSTRUMENTATION_STATUS_CODE: 0" not in output:
                 raise AssertionError(output[-1200:])
+            broken = run(*shell, "am", "instrument", "-w", "-r", "-e", "class", method,
+                         "-e", "listener", "no.such.Listener", component, ok=False)
+            if ("OK (" in broken or "INSTRUMENTATION_CODE: -1" in broken or "INSTRUMENTATION_CODE: 0" not in broken
+                    or "runner or listener failure" not in broken or "error:" not in broken):
+                raise AssertionError(broken[-1200:])
             if "LowLauncher" not in run(*shell, "apksim", "activity"):
                 raise AssertionError("live app changed")
             run(*shell, "pm", "uninstall", component.split("/")[0])
