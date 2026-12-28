@@ -64,9 +64,10 @@ WAYPOINT_SETTLE = "settle 800 60"
 WAYPOINT_SETTLE_FAST = "settle 800 40 1000 tree 50"
 # A real-time `drag` (when `fast-drag` is not used: --base, --sweep, or an older host) sends one move per loop turn
 # (~60 turns for a 300 ms drag plus its zero-fling hold), which can exceed 1.5 s on a busy software-rendered runner.
-# Give it SETTLE_LONG's budget so discover_screen and replays never read a mid-drag tree (missing the scrolled alias).
+# Give it SETTLE_LONG's budget; a drag slower than that is waited for all the same (Instance.settle_drag).
 SCROLL_SETTLE = "settle 6000 100 1000 tree 100"
 SCROLL_SETTLE_FAST = "settle 6000 40 1000 tree 40"
+DRAG_MAX_S = 60  # a drag still under way after this long is given up
 FAST_SETTLES = {
     SETTLE: SETTLE_FAST,
     SETTLE_LONG: SETTLE_LONG_FAST,
@@ -706,13 +707,31 @@ class Instance(snapshot.Worker):
         drawn any more, where a fast walk is content with a tree that stopped changing."""
         if self.ctx.get("explore_fast") and not full:
             cmd = FAST_SETTLES.get(cmd, cmd)
-        reply = self.say(cmd)
+        reply = self.settle_reply = self.say(cmd)
         ok = not reply.startswith("error")
         self.last_settled = ok
         self.moving = not ok
         if full:
             self.layered = False
         return ok
+
+    def settle_drag(self):
+        """Waits for a real-time `drag` to end and the screen to be still. A settle that gives up while the finger is still
+        down ("input queued") says nothing about where the list stops, and what shows then is a structure of its own
+        (rows cut elsewhere). Taken for this screen scrolled, the place where every later replay of the same drag ends
+        is a structure nobody knows: a new screen in one walk and none in the other (#1593)."""
+        deadline = time.monotonic() + DRAG_MAX_S
+        while not self.settle(SCROLL_SETTLE) and "input queued" in self.settle_reply:
+            if time.monotonic() >= deadline:
+                raise ReplayFailed(f"a drag had not ended after {DRAG_MAX_S} s")
+        return self.last_settled
+
+    def settle_step(self, step, explore_fast):
+        """The wait after a scroll or a fill on the way to a control. `fast-drag` is answered once it is done."""
+        if not step.startswith("drag "):
+            self.settle(SETTLE)
+        elif not (explore_fast and getattr(self, "_has_fast_drag", True)):
+            self.settle_drag()
 
     def uncover(self):
         """Waits until nothing is drawn any more when the screen was reached from another of its activity (layered): the tab
@@ -1228,8 +1247,7 @@ class Instance(snapshot.Worker):
                 last_obs = self.wait_waypoint(want, prev_id=prev_wp)
                 self.last_settled = False
             elif step.startswith("drag "):
-                if not (explore_fast and getattr(self, "_has_fast_drag", True)):
-                    self.settle(SCROLL_SETTLE)
+                self.settle_step(step, explore_fast)
             elif want is not None and not is_last:
                 ok = self.settle(WAYPOINT_SETTLE)
                 if not ok:
@@ -1259,8 +1277,7 @@ class Instance(snapshot.Worker):
             self.uncover()
         for step in extra:
             self.step(step, settle_cmd=None)
-            if not (explore_fast and step.startswith("drag ") and getattr(self, "_has_fast_drag", True)):
-                self.settle(SCROLL_SETTLE if step.startswith("drag ") else SETTLE)
+            self.settle_step(step, explore_fast)
             last_obs = None
         self.say("pick cancel")
         return last_obs
@@ -1395,8 +1412,7 @@ class Instance(snapshot.Worker):
             self.uncover()
         for step in extra:
             self.step(step, settle_cmd=None)
-            if not (explore_fast and step.startswith("drag ") and getattr(self, "_has_fast_drag", True)):
-                self.settle(SCROLL_SETTLE if step.startswith("drag ") else SETTLE)
+            self.settle_step(step, explore_fast)
         return got
 
 
@@ -3021,10 +3037,13 @@ class Explorer:
             try:
                 inst.uncover()
                 inst.expect_ok(sc)
-                if not (self.explore_fast and getattr(inst, "_has_fast_drag", True)):
-                    inst.settle(SCROLL_SETTLE)
+                inst.settle_step(sc, self.explore_fast)
                 _, scrolled = inst.read_ui()
-            except ReplayFailed:
+            except ReplayFailed as e:
+                # The list may still be moving under the finger: what shows is no place to try a control or to read an id.
+                left = True
+                entry["findings"].append({"kind": "flaky", "path": screen["path"], "build": self.name,
+                                          "detail": f"{screen['id']}: controls below the fold were not all listed ({e})"})
                 break
             except Gone as e:
                 entry["findings"].append(self.crash_finding(e.crash, self.full_path(screen, prep + scrolls + [sc])))
@@ -3288,8 +3307,7 @@ class Explorer:
                         # Already on [screen] at [at_prefix]: apply any remaining scroll steps in place.
                         for step in want_prefix[len(at_prefix):]:
                             inst.expect_ok(step)
-                            if not (self.explore_fast and step.startswith("drag ") and getattr(inst, "_has_fast_drag", True)):
-                                inst.settle(SCROLL_SETTLE if step.startswith("drag ") else SETTLE)
+                            inst.settle_step(step, self.explore_fast)
                     else:
                         reused = False
                         if (try_restart and not lenient and state_at_s is not None and inst.from_launch_data()
@@ -3301,8 +3319,7 @@ class Explorer:
                                         inst.uncover()
                                     for step in prep + a["prefix"]:
                                         inst.expect_ok(step)
-                                        if not (self.explore_fast and step.startswith("drag ") and getattr(inst, "_has_fast_drag", True)):
-                                            inst.settle(SCROLL_SETTLE if step.startswith("drag ") else SETTLE)
+                                        inst.settle_step(step, self.explore_fast)
                                     state_at_s = inst.data_state(use_cache=not prep and not a["prefix"])
                                     reused = True
                                 else:

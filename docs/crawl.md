@@ -154,7 +154,9 @@ Three ways to walk what a signed-in user sees, from least to most set-up:
 3. Controls below the fold: it drags up on the biggest scrollable node (`drag`: no fling), reads again, up to `--max-scrolls` times while
    new controls show; those are tried after the same swipes. The screen scrolled is the same screen (its id after
    each scroll is an alias), unless the drag closed a window over it, such as a dropdown: what shows then is the screen
-   under it, and is not scrolled further.
+   under it, and is not scrolled further. The walk waits for the drag to end before it reads, also on a slow machine: a list
+   seen half way is cut at other rows, and so has another id than where it stops. A drag that has not ended after 60 s is given
+   up (a `flaky` finding says that not every control below the fold was listed).
 4. A path is a start and a list of control commands (`tap-text Trips`, `tap 158 1110`, `drag ...`), what `drive.py`
    takes: `crawl.json` has it as `path`, the report prints it on the card. It is the shortest the walk found (breadth
    first), not the shortest possible.

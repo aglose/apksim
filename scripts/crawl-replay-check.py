@@ -18,6 +18,9 @@ Shop twice (found, then listed) and to Alerts after, with eight controls. The wa
   marked not tried, not a launch each;
 - capture the flaky Weather where its path leads now.
 
+`slow_drags` compares two walks of a scrolled list (`--base`) whose real-time drags take longer than a settle: the same
+screens on both sides, and a screen only one build has still told (#1593).
+
 Exit status 1 on any failed expectation.
 """
 import os, sys, tempfile, threading
@@ -688,10 +691,124 @@ def main():
     check(len(caps) == 1 and os.path.exists(os.path.join(out, next(iter(caps.values())))),
           "the flaky Weather is captured where its path leads now", str(caps))
     deterministic()
+    slow_drags()
     if failures:
         print(f"{len(failures)} check(s) failed")
         sys.exit(1)
     print("all checks passed")
+
+
+class SlowDrag(Small):
+    """A list longer than its screen, on a machine so slow that a real-time drag outlives the walk's settles: [late]
+    is how many of them give up while the finger is down, per drag (the last value for the ones after). A row cut at an
+    edge has fewer controls, so the list seen half way is another structure than where the drag ends."""
+    late = (0,)
+    more = ()       # rows of this build that lead to a screen of their own
+    ROWS = 18
+    DRAG, HALF, END = 700, 230, 1400  # what a drag scrolls, how far it is while under way, and the end of the list
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.at, self.to, self.down, self.drags, self.left, self.midway = 0, 0, False, 0, 0, 0
+
+    def rows(self):
+        """(top, bottom, label, target) of what shows of each row, and of the two controls in it."""
+        for k in range(self.ROWS):
+            top = 200 + 150 * k - self.at
+            if top + 150 <= 200 or top >= 1500:
+                continue
+            yield max(200, top), min(1500, top + 150), f"Row {k}", "Home"
+            for y, name in ((top + 10, "Save"), (top + 90, "Open")):
+                if y >= 200 and y + 50 <= 1500:
+                    target = "Home" if name == "Save" else f"Extra{k}" if k in self.more else "Detail"
+                    yield y, y + 50, f"{name} {k}", target
+
+    def tree(self):
+        if self.screen != "Home":
+            return super().tree()
+        out = ["0\tFrameLayout\t\tv\t0,0,800,1600\t\t\t", "1\tScrollView\tlist\tvs\t0,200,800,1500\t\t\t"]
+        for top, bottom, label, _ in self.rows():
+            row = label.startswith("Row")
+            out.append(f"{2 if row else 3}\t{'View' if row else 'Button'}\t\tvc\t{0 if row else 600},{top},800,{bottom}\t{label}\t\t")
+        return "\x1e".join(out)
+
+    def say(self, cmd):
+        if self.down:
+            if cmd.startswith("settle") and self.left:
+                self.left -= 1
+                return "error: not settled after 6000 ms: input queued"
+            if cmd.startswith(("ui-tree", "nodes")):
+                self.midway += 1
+            else:  # this settle saw the finger lift; other input waits for it
+                self.down, self.at = False, self.to
+        if cmd.startswith("drag "):
+            self.left = self.late[min(self.drags, len(self.late) - 1)]
+            self.drags += 1
+            self.down, self.to = True, min(self.at + self.DRAG, self.END)
+            self.at = min(self.at + self.HALF, self.END)
+            return "ok"
+        if cmd.startswith("restart"):
+            self.at = 0
+        elif cmd.startswith("tap") and self.screen == "Home":
+            hit = [t for t in self.rows() if t[2] == cmd[len("tap-text "):]] if cmd.startswith("tap-text ") else \
+                [t for t in self.rows() if t[0] <= int(cmd.split()[2]) < t[1] and (int(cmd.split()[1]) >= 600 or t[2][0] == "R")]
+            if hit:
+                self.go(min(hit, key=lambda t: t[1] - t[0])[3])
+            return "ok"
+        return super().say(cmd)
+
+
+def slow_drags():
+    """Two builds walked as `--base` does (real-time drags), the machine slow at different moments: #1593."""
+    def compare(late_new, late_base, more_new=(), more_base=()):
+        with tempfile.TemporaryDirectory(prefix="crawl-replay-check-base-") as out:
+            args = crawl.parse(["stand-in.apk", "--out", out, "--base-option=--dark", "-j", "2", "--max-depth", "1", "--stable-ms", "0"])
+            walks = []
+            for name, late, more in (("new", late_new, more_new), ("base", late_base, more_base)):
+                ex = crawl.Explorer(name, "stand-in.apk", args, out, [])
+                ex.ctx.update(patience_s=0, stable_ms=0)
+                app = type("App", (SlowDrag,), {"late": late, "more": more})
+                ex.instances = [app(ex.ctx), app(ex.ctx)]
+                ex.explore()
+                walks.append(ex)
+            pairs = crawl.pair_builds(*walks, args)
+            for ex in walks:
+                ex.close()
+                for inst in ex.instances:
+                    os.rmdir(inst.stage)
+            return walks, [(p["status"], (walks[0].screens.get(p["id"]) or walks[1].screens.get(p["base"]))["title"])
+                           for p in pairs if p["status"] != "same"]
+
+    def scrolled(ex):
+        return sorted((e["action"], ex.screens[e["to"]]["title"] if e["to"] in ex.screens else e["to"])
+                      for e in ex.edges if any(s.startswith("drag") for s in e["steps"]))
+
+    (quick, _), differ = compare((0,), (0,))
+    want = scrolled(quick)
+    check(not differ and ("Open 12", "Detail") in want and len(quick.screens) == 2,
+          "a scrolled list compared with itself: the same two screens, controls below the fold tried", f"{differ} {want}")
+    for late_new, late_base, when in (((1, 0), (0,), "of the new build"), ((0,), (3, 0), "of the base"),
+                                      ((2,), (1, 0, 4, 0), "of both, and of replays")):
+        walks, differ = compare(late_new, late_base)
+        check(not differ and all(len(ex.screens) == 2 for ex in walks),
+              f"drags that outlive their settle in the walk {when} make no new or gone screen", str(differ))
+        check(all(scrolled(ex) == want for ex in walks), "and the same controls below the fold are tried, leading where they did",
+              str([scrolled(ex) for ex in walks])[:400])
+        check(not any(i.midway for ex in walks for i in ex.instances), "and nothing is read with the finger down")
+    _, differ = compare((1, 0), (0,), more_new=(12,))
+    check(differ == [("new", "Extra12")], "a screen only the new build has, behind a row below the fold, is new", str(differ))
+    _, differ = compare((0,), (1, 0), more_base=(12,))
+    check(differ == [("gone", "Extra12")], "one only the base has is gone", str(differ))
+
+    keep, crawl.DRAG_MAX_S = crawl.DRAG_MAX_S, 0
+    try:
+        (stuck, _), _ = compare((99,), (0,))
+    finally:
+        crawl.DRAG_MAX_S = keep
+    check(len(stuck.screens) == 2 and not scrolled(stuck)
+          and any("below the fold were not all listed" in f["detail"] for f in stuck.findings),
+          "a drag that never ends is given up with a finding, and no structure is taken from it",
+          f"{list(stuck.screens)} {stuck.findings}"[:400])
 
 
 def deterministic():
