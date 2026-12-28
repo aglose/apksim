@@ -133,7 +133,9 @@ dump and listening ports for both cases.
   A Parcel duplicates a descriptor and closes its copy when recycled. A separate connection carries a pipe's bytes.
   Provider calls release their temporary request and reply descriptors even on failure. A remote job closes the
   dequeue reply once the delivered intent has its own copies. If a job or provider reply fails partway
-  through decoding, the reader releases the copies it already made. Replacing or truncating parcel data
+  through decoding, the reader releases the copies it already made. A pending intent keeps its copies only
+  once every intent in the token has decoded. If a pipe writer cannot get a descriptor, its copy closes
+  immediately so the last writer can still signal EOF. Replacing or truncating parcel data
   closes the discarded descriptors and leaves the reader's copy open (`ParcelDescriptorTest`).
   The Mac sandbox blocks outbound TCP in offline and replay runs. Each JVM then binds a Unix socket in a private
   directory for the launch. The endpoint ID replaces the TCP port in the message and the key check stays the same.

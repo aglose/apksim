@@ -156,6 +156,44 @@ public final class ParcelDescriptorTest {
     checkOpen(vm, original);
   }
 
+  private static void pendingReply(Vm vm, Obj original) throws Exception {
+    Intents intent = new Intents();
+    intent.extras().values.put("one", original);
+    intent.extras().values.put("two", original);
+    Intents first = new Intents();
+    first.extras().values.put("first", original);
+    for (Obj[] intents : List.of(new Obj[]{Intents.peer(intent)}, new Obj[]{Intents.peer(first), Intents.peer(intent)})) {
+      Obj pending = PendingIntents.of(vm).fromRemote("activity", 1, intents, 0);
+      try (Parcels p = new Parcels()) {
+        p.writeBinder(pending);
+        byte[] bytes = vm.processes.binders.encode(p);
+        // A completed first intent owns one reader duplicate until the whole token succeeds.
+        expectLimit(vm, original, 1021 - intents.length, () -> {
+          try {
+            vm.processes.binders.decode(bytes, p);
+          } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+          }
+        });
+      }
+    }
+    checkOpen(vm, original);
+  }
+
+  private static void pipeLimit(Vm vm, Obj original) {
+    expectLimit(vm, original, 1022, () -> vm.callStatic(Descriptors.PFD, "createPipe", "()[" + Descriptors.PFD));
+    Descriptors.End[] ends = Descriptors.pipe();
+    try (Descriptors.Source source = (Descriptors.Source) ends[0]) {
+      Obj writer = Descriptors.wrapEnd(vm, ends[1]);
+      try {
+        expectLimit(vm, original, 1022, () -> Descriptors.duplicate(vm, writer));
+      } finally {
+        Descriptors.release(vm, writer);
+      }
+      if (!source.ended()) throw new AssertionError("failed duplicate kept a pipe writer open");
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     Vm client = new Vm(List.of(), "check.client"), server = new Vm(List.of(), "check.client");
     try (ArtProcesses local = ArtProcesses.createHub(client, Path.of("unused"), List.of());
@@ -168,6 +206,8 @@ public final class ParcelDescriptorTest {
       truncate(client, original);
       reuse(client, original);
       workReplies(client, original);
+      pipeLimit(client, original);
+      pendingReply(client, original);
       client.call(original, "close", "()V");
       checkEmpty(client);
       checkEmpty(server);

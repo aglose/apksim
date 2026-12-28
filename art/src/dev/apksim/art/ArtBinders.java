@@ -262,8 +262,16 @@ final class ArtBinders implements AutoCloseable {
   private Obj openPipe(int port, long key, long token, boolean reads) throws IOException {
     Wire s = link.openStream(port, key, token);
     Descriptors.End[] ends = Descriptors.pipe();
-    link.pool.execute(() -> pump(s, ends[reads ? 1 : 0]));
-    return Descriptors.wrapEnd(vm, ends[reads ? 0 : 1]);
+    Descriptors.End relay = ends[reads ? 1 : 0];
+    Obj local = null;
+    try {
+      local = Descriptors.wrapEnd(vm, ends[reads ? 0 : 1]);
+      link.pool.execute(() -> pump(s, relay));
+      return local;
+    } catch (RuntimeException | Error failure) {
+      if (local != null) Descriptors.release(vm, local);
+      try (s; relay) { throw failure; }
+    }
   }
 
   // ---------------------------------------------------------------- Parcel wire encoding
@@ -449,17 +457,22 @@ final class ArtBinders implements AutoCloseable {
         String kind = dis.readUTF();
         int code = dis.readInt(), flags = dis.readInt(), n = dis.readInt();
         if (n < 0 || n > 64) throw new IOException("invalid PendingIntent count");
-        Obj[] intents = new Obj[n];
-        for (int i = 0; i < n; i++) {
-          int len = dis.readInt();
-          byte[] ib = new byte[len];
-          dis.readFully(ib);
-          try (Parcels ip = new Parcels()) {
-            decode(ib, ip);
-            intents[i] = (Obj) ip.readPlatform(vm, Intents.TYPE);
-          }
+        // Delivery finishes when the whole token is created. A later intent can still fail.
+        try (Parcels ip = new Parcels()) {
+          yield ip.readReply(() -> {
+            Obj[] intents = new Obj[n];
+            for (int i = 0; i < n; i++) {
+              int len = dis.readInt();
+              if (len < 0 || len > dis.available()) throw new IOException("invalid PendingIntent length");
+              byte[] ib = new byte[len];
+              dis.readFully(ib);
+              decode(ib, ip);
+              intents[i] = (Obj) ip.readPlatform(vm, Intents.TYPE);
+              ip.close(); // drop this intent's side table before decoding the next
+            }
+            return PendingIntents.of(vm).fromRemote(kind, code, intents, flags);
+          });
         }
-        yield PendingIntents.of(vm).fromRemote(kind, code, intents, flags);
       }
       case TAG_PFD_FILE -> {
         String path = dis.readUTF();

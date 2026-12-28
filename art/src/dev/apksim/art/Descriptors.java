@@ -322,7 +322,7 @@ final class Descriptors {
     Pipe pipe = new Pipe(Math.max(1, bytes.length));
     Source source = new Source(pipe);
     try (Sink sink = new Sink(pipe)) { sink.write(bytes); }
-    return peer(of(vm).add(null, "pipe:", source));
+    return wrapEnd(vm, source);
   }
 
   static End[] pipe() {
@@ -331,14 +331,26 @@ final class Descriptors {
   }
 
   static Obj wrapEnd(Vm vm, End end) {
-    return peer(of(vm).add(null, "pipe:", end));
+    try {
+      return peer(of(vm).add(null, "pipe:", end));
+    } catch (RuntimeException | Error failure) {
+      // copy() already counts the endpoint. An unregistered writer would prevent EOF.
+      try { end.close(); } catch (IOException e) { failure.addSuppressed(e); }
+      throw failure;
+    }
   }
 
   private static Object pipe(Vm vm) {
     Pipe pipe = new Pipe();
     Object ends = Interpreter.newArray(vm, "[" + PFD, 2);
-    Interpreter.arrayPut(vm, ends, 0, peer(of(vm).add(null, "pipe:", new Source(pipe))));
-    Interpreter.arrayPut(vm, ends, 1, peer(of(vm).add(null, "pipe:", new Sink(pipe))));
+    Obj reader = wrapEnd(vm, new Source(pipe));
+    try {
+      Interpreter.arrayPut(vm, ends, 0, reader);
+      Interpreter.arrayPut(vm, ends, 1, wrapEnd(vm, new Sink(pipe)));
+    } catch (RuntimeException | Error failure) {
+      release(vm, reader);
+      throw failure;
+    }
     return ends;
   }
 
@@ -375,7 +387,7 @@ final class Descriptors {
         Object from = ((Obj) Objects.requireNonNull(a[0])).data;
         try {
           if (from instanceof Fd f && f.host != null && !f.closed) return duplicateHost(vm, f);
-          if (from instanceof End end && end.open()) return peer(of(vm).add(null, "pipe:", end.copy()));
+          if (from instanceof End end && end.open()) return wrapEnd(vm, end.copy());
           if (from instanceof GuestFiles.Cursor c && c.open()) {
             Obj access = vm.allocate("Ljava/io/RandomAccessFile;");
             access.data = vm.storage.cursor(c);
@@ -412,7 +424,7 @@ final class Descriptors {
       case "dup()" + PFD -> {
         Fd from = fd(self);
         if (from.host != null) return duplicateHost(vm, from);
-        if (from.file == null) return peer(of(vm).add(null, from.path, from.input.copy()));
+        if (from.file == null) return wrapEnd(vm, from.input.copy());
         Fd copy = of(vm).add(from.file, from.path, null);
         copy.mode = from.mode;
         copy.uses = from.uses;

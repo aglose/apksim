@@ -33,12 +33,14 @@ final class Parcels implements AutoCloseable {
   // hand each descriptor straight to the caller, even if another read later fails.
   private List<Held> pendingReaders;
 
-  <T> T readReply(java.util.function.Supplier<T> decode) {
+  interface Decoder<T, E extends Exception> { T read() throws E; }
+
+  <T, E extends Exception> T readReply(Decoder<T, E> decode) throws E {
     if (pendingReaders != null) throw new IllegalStateException("nested reply delivery");
     pendingReaders = new ArrayList<>();
     try {
-      return decode.get();
-    } catch (RuntimeException | Error failure) {
+      return decode.read();
+    } catch (Throwable failure) {
       for (Held copy : pendingReaders) copy.release();
       throw failure;
     } finally {
