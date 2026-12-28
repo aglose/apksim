@@ -15,7 +15,7 @@ import java.util.TreeMap;
  * length and a terminator. What has no bytes of its own on a phone either (binders, file descriptors) sits in a side table,
  * and so do platform objects this engine keeps in its own form. marshall() turns what it can into bytes and refuses the rest, by name.
  */
-final class Parcels {
+final class Parcels implements AutoCloseable {
   static final String TYPE = "Landroid/os/Parcel;", CREATOR = "Landroid/os/Parcelable$Creator;", PARCELABLE = "Landroid/os/Parcelable;";
   private static final String LOADED = "Landroid/os/Parcelable$ClassLoaderCreator;";
   private static final String BAD = "Landroid/os/BadParcelableException;";
@@ -30,13 +30,16 @@ final class Parcels {
   private final TreeMap<Integer, Object> objects = new TreeMap<>();
 
   /** A descriptor for another process. As Android's, the Parcel has a duplicate of its own, and each reader gets one. */
-  record Held(Obj descriptor) {}
-
-  /** Closes the duplicates this Parcel holds. */
-  void release(Vm vm) {
-    for (Object o : objects.values()) if (o instanceof Held h) Descriptors.release(vm, h.descriptor);
-    objects.values().removeIf(o -> o instanceof Held);
+  record Held(Vm vm, Obj descriptor) {
+    void release() { Descriptors.release(vm, descriptor); }
   }
+
+  static void discard(Map<Integer, Object> entries) {
+    for (Object o : entries.values()) if (o instanceof Held h) h.release();
+    entries.clear();
+  }
+
+  @Override public void close() { discard(objects); }
 
   int rawSize() { return Math.max(size, position); }
   byte[] rawBytes() { return Arrays.copyOf(data.array(), rawSize()); }
@@ -48,7 +51,7 @@ final class Parcels {
     data = ByteBuffer.wrap(raw.length == 0 ? new byte[64] : raw.clone()).order(ByteOrder.LITTLE_ENDIAN);
     size = raw.length;
     position = 0;
-    objects.clear();
+    discard(objects);
     objects.putAll(restored);
   }
 
@@ -84,9 +87,15 @@ final class Parcels {
   private void reserve(int count) {
     if (count < 0 || position > LIMIT - count) throw new Vm.Thrown(new IllegalArgumentException("Parcel exceeds 64 MiB"));
     int end = position + count;
+    ensureCapacity(end);
+    // Each side object occupies a four-byte marker. Even a partial overwrite invalidates it.
+    if (position < size && count > 0 && !objects.isEmpty()) discard(objects.subMap(position - 3, end));
+    size = Math.max(size, end);
+  }
+
+  private void ensureCapacity(int end) {
     if (end > data.capacity())
       data = ByteBuffer.wrap(Arrays.copyOf(data.array(), Math.min(LIMIT, Math.max(end, data.capacity() * 2)))).order(ByteOrder.LITTLE_ENDIAN);
-    size = Math.max(size, end);
   }
 
   private static int pad(int count) { return count + 3 & ~3; }
@@ -162,11 +171,18 @@ final class Parcels {
   private void append(Vm vm, Parcels from, int offset, int count) {
     if (offset < 0 || count < 0 || offset > from.size - count) throw new Vm.Thrown(new IllegalArgumentException("invalid Parcel range"));
     byte[] bytes = Arrays.copyOfRange(from.data.array(), offset, offset + count);
-    Map<Integer, Object> moved = new TreeMap<>(from.objects.subMap(offset, offset + count));
-    moved.replaceAll((at, value) -> value instanceof Held h ? new Held(Descriptors.duplicate(vm, h.descriptor)) : value);
-    reserve(count);
+    // Duplicate before reserve: a parcel can append from an overlapping range of itself.
+    Map<Integer, Object> moved = new TreeMap<>();
+    try {
+      if (count >= 4) from.objects.subMap(offset, offset + count - 3).forEach((at, value) ->
+          moved.put(at - offset + position, value instanceof Held h ? new Held(vm, Descriptors.duplicate(vm, h.descriptor)) : value));
+      reserve(count);
+    } catch (Throwable t) {
+      discard(moved);
+      throw t;
+    }
     System.arraycopy(bytes, 0, data.array(), position, count);
-    moved.forEach((at, value) -> objects.put(at - offset + position, value));
+    objects.putAll(moved);
     position += count;
   }
 
@@ -251,7 +267,7 @@ final class Parcels {
   private Frozen frozen(Vm vm, int kind) { return new Frozen(kind, marshall(vm)); }
 
   private void unmarshall(byte[] from, int offset, int count) {
-    objects.clear();
+    discard(objects);
     position = size = 0;
     reserve(count);
     System.arraycopy(from, offset, data.array(), 0, count);
@@ -431,7 +447,9 @@ final class Parcels {
       case Processes.USER -> p.writeInt(self.data instanceof Integer id ? id : 0);
       case Descriptors.PFD, Descriptors.ASSET -> {
         if (vm.processes == null) { p.writeObject(self); break; }
-        p.writeObject(new Held(Descriptors.duplicate(vm, self)));
+        Held copy = new Held(vm, Descriptors.duplicate(vm, self));
+        try { p.writeObject(copy); }
+        catch (Throwable t) { copy.release(); throw t; }
         if ((flags & 1) != 0) Descriptors.release(vm, self); // PARCELABLE_WRITE_RETURN_VALUE
       }
       case Intents.TYPE -> writeIntent(vm, self, p);
@@ -907,7 +925,7 @@ final class Parcels {
     switch (name) {
       case "recycle" -> {
         self.data = null;
-        if (vm.processes != null) p.release(vm);
+        if (vm.processes != null) p.close();
       }
       case "dataPosition" -> { return p.position; }
       case "dataSize" -> { return Math.max(p.size, p.position); }
@@ -918,12 +936,12 @@ final class Parcels {
         p.position = (int) first;
       }
       case "setDataSize" -> {
-        int at = p.position;
-        p.position = 0;
-        p.reserve((int) first);
-        p.size = (int) first;
-        p.position = Math.min(at, p.size);
-        p.objects.tailMap(p.size, true).clear();
+        int size = (int) first;
+        if (size < 0 || size > LIMIT) throw new Vm.Thrown(new IllegalArgumentException("Parcel exceeds 64 MiB"));
+        p.ensureCapacity(size);
+        if (size < p.size) discard(p.objects.tailMap(size - 3));
+        p.size = size;
+        p.position = Math.min(p.position, size);
       }
       case "setDataCapacity", "setPropagateAllowBlocking" -> {} // hints
       case "appendFrom" -> p.append(vm, of(first), (int) a[1], (int) a[2]);

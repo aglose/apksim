@@ -1,0 +1,132 @@
+package dev.apksim.art;
+
+import dev.apksim.art.Vm.Obj;
+import java.io.EOFException;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+/** A Parcel owns one descriptor per entry. Neither the sender's nor a reader's copy belongs to it. */
+public final class ParcelDescriptorTest {
+  private static Obj file(Vm vm) {
+    return Descriptors.open(vm, vm.storage.file(vm.storage.tempDir() + "/descriptor"), 0x38000000);
+  }
+
+  private static void checkOpen(Vm vm, Obj file) {
+    int fd = (int) vm.call(file, "getFd", "()I");
+    if (Descriptors.of(vm).get(fd) != file.data) throw new AssertionError("lost descriptor " + fd);
+  }
+
+  private static void checkClosed(Obj file) {
+    if (!((Descriptors.Fd) file.data).closed) throw new AssertionError("parcel retained a descriptor");
+  }
+
+  private static void truncate(Vm vm, Obj original) {
+    Parcels p = new Parcels();
+    Obj peer = Parcels.peer(vm, p);
+    Parcels.write(vm, Descriptors.PFD, original, p, 0);
+    Parcels.write(vm, Descriptors.PFD, original, p, 0);
+    Obj first = ((Parcels.Held) p.sideObjects().get(0)).descriptor();
+    Obj second = ((Parcels.Held) p.sideObjects().get(4)).descriptor();
+    vm.call(peer, "setDataSize", "(I)V", 4);
+    checkClosed(second);
+    checkOpen(vm, first);
+    p.setPosition(0);
+    Obj read = (Obj) p.readPlatform(vm, Descriptors.PFD);
+    vm.call(peer, "setDataSize", "(I)V", 0);
+    checkClosed(first);
+    vm.call(peer, "recycle", "()V");
+    checkOpen(vm, read);
+    vm.call(read, "close", "()V");
+    checkOpen(vm, original);
+  }
+
+  private static void reuse(Vm vm, Obj original) throws Exception {
+    Parcels p = new Parcels();
+    Obj peer = Parcels.peer(vm, p);
+    Parcels.write(vm, Descriptors.PFD, original, p, 0);
+    Obj first = ((Parcels.Held) p.sideObjects().get(0)).descriptor();
+    p.setPosition(0);
+    vm.call(peer, "appendFrom", "(" + Parcels.TYPE + "II)V", peer, 0, 4);
+    checkClosed(first);
+    Obj second = ((Parcels.Held) p.sideObjects().get(0)).descriptor();
+    checkOpen(vm, second);
+    p.setPosition(0);
+    p.writeInt(0);
+    checkClosed(second);
+    Parcels.write(vm, Descriptors.PFD, original, p, 0);
+    Obj third = ((Parcels.Held) p.sideObjects().get(4)).descriptor();
+    Parcels.write(vm, Descriptors.ASSET, Descriptors.asset(original, 0, -1), p, 0);
+    byte[] bytes = vm.processes.binders.encode(p);
+    vm.call(peer, "unmarshall", "([BII)V", new byte[0], 0, 0);
+    checkClosed(third);
+    // A failed decode must also close the first descriptor and the asset's partially read descriptor.
+    try {
+      vm.processes.binders.decode(Arrays.copyOf(bytes, bytes.length - 1), p);
+      throw new AssertionError("accepted truncated asset");
+    } catch (EOFException expected) {}
+    vm.call(peer, "recycle", "()V");
+    checkOpen(vm, original);
+  }
+
+  private static void calls(Vm client, Vm server, Obj original) throws Exception {
+    Obj provider = server.allocate(Binders.BINDER);
+    provider.data = new Dynamic.Target() {
+      @Override public boolean matches(String key) { return key.startsWith("transact("); }
+      @Override public Object call(Vm vm, String key, Object[] words) {
+        Parcels data = Parcels.of(words[2]), reply = Parcels.of(words[3]);
+        // Echo the bundle without taking a reader's copy of its contents.
+        data.readInt(); data.readInt(); data.readInt(); data.readString(); // interface token
+        data.readString();
+        String method = data.readString();
+        data.readString();
+        if ("fail".equals(method)) reply.writeExceptionObj(vm, new IllegalStateException("expected"));
+        else reply.writeInt(0);
+        int start = data.position();
+        vm.call(words[3], "appendFrom", "(" + Parcels.TYPE + "II)V", words[2], start, data.rawSize() - start);
+        return 1;
+      }
+    };
+    ArtBinders remote = server.processes.binders;
+    Obj stub = client.processes.binders.get(remote.endpoint(), remote.export(provider));
+    Obj bundle = Extras.metadata(Map.of("file", original));
+    // More calls than the guest's open descriptor limit, with both request and reply carrying a file.
+    for (int i = 0; i < 1025; i++) {
+      Obj result = (Obj) client.processes.invokeRemoteProvider(stub, "call", new Object[]{"test", "echo", null, bundle});
+      Obj returned = (Obj) Extras.values(result).get("file");
+      checkOpen(client, returned);
+      client.call(returned, "close", "()V");
+    }
+    try {
+      client.processes.invokeRemoteProvider(stub, "call", new Object[]{"test", "fail", null, bundle});
+      throw new AssertionError("missing remote exception");
+    } catch (Vm.Thrown t) {
+      if (!(t.value instanceof IllegalStateException)) throw t;
+    }
+    checkOpen(client, original);
+  }
+
+  private static void checkEmpty(Vm vm) {
+    for (int fd = 3; fd < FdNumbers.LIMIT; fd++)
+      if (Descriptors.of(vm).get(fd) != null) throw new AssertionError("leaked descriptor " + fd);
+  }
+
+  public static void main(String[] args) throws Exception {
+    Vm client = new Vm(List.of(), "check.client"), server = new Vm(List.of(), "check.client");
+    try (ArtProcesses local = ArtProcesses.createHub(client, Path.of("unused"), List.of());
+         ArtProcesses remote = ArtProcesses.createHub(server, Path.of("unused"), List.of())) {
+      client.processes = local;
+      server.processes = remote;
+      Obj original = file(client);
+      server.call(file(server), "close", "()V");
+      calls(client, server, original);
+      truncate(client, original);
+      reuse(client, original);
+      client.call(original, "close", "()V");
+      checkEmpty(client);
+      checkEmpty(server);
+    }
+    System.out.println("ParcelDescriptorTest passed");
+  }
+}

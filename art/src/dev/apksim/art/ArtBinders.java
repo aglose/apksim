@@ -81,10 +81,11 @@ final class ArtBinders implements AutoCloseable {
     }
 
     String descriptor() {
-      Parcels reply = new Parcels();
-      if (!transact(INTERFACE, new Parcels(), reply, 0)) return null;
-      reply.setPosition(0);
-      return reply.readString();
+      try (Parcels reply = new Parcels()) {
+        if (!transact(INTERFACE, new Parcels(), reply, 0)) return null;
+        reply.setPosition(0);
+        return reply.readString();
+      }
     }
 
     boolean transact(int code, Parcels data, Parcels reply, int flags) {
@@ -189,7 +190,7 @@ final class ArtBinders implements AutoCloseable {
         // As Binder.execTransact: the caller gets the kinds of exception that a Parcel can hold.
         Throwable t = e instanceof Vm.Thrown || e instanceof UnsupportedOperationException u && Bridge.engine(u) ? e : vm.bridge.toGuest(e);
         if (reply == null || !(t instanceof Vm.Thrown thrown) || !vm.isInstance(thrown.value, "Ljava/lang/RuntimeException;")) throw t;
-        reply.release(vm);
+        reply.close();
         reply = new Parcels();
         reply.writeExceptionObj(vm, thrown.value);
         ok = true;
@@ -201,8 +202,8 @@ final class ArtBinders implements AutoCloseable {
       if (!closed) System.err.println("[apksim] binder call " + code + " to handle " + handle + " threw: " + e);
       return new BinderLink.Answer(BinderLink.EXCEPTION, null);
     } finally {
-      data.release(vm);
-      if (reply != null) reply.release(vm);
+      data.close();
+      if (reply != null) reply.close();
       Binders.restoreCallingIdentity(before);
     }
   }
@@ -294,11 +295,12 @@ final class ArtBinders implements AutoCloseable {
         dos.writeInt(t.key.flags());
         dos.writeInt(t.intents.length);
         for (Obj intent : t.intents) {
-          Parcels ip = new Parcels();
-          Parcels.write(vm, Intents.TYPE, intent, ip, 0);
-          byte[] ib = encode(ip);
-          dos.writeInt(ib.length);
-          dos.write(ib);
+          try (Parcels ip = new Parcels()) {
+            Parcels.write(vm, Intents.TYPE, intent, ip, 0);
+            byte[] ib = encode(ip);
+            dos.writeInt(ib.length);
+            dos.write(ib);
+          }
         }
         return;
       }
@@ -416,13 +418,20 @@ final class ArtBinders implements AutoCloseable {
     int count = dis.readInt();
     if (count < 0 || count > 65536) throw new IOException("invalid side object count: " + count);
     Map<Integer, Object> objs = new TreeMap<>();
-    for (int i = 0; i < count; i++) {
-      int pos = dis.readInt();
-      Object value = decodeSideObject(dis);
-      boolean descriptor = value instanceof Obj o && (o.type.equals(Descriptors.PFD) || o.type.equals(Descriptors.ASSET));
-      objs.put(pos, descriptor ? new Parcels.Held((Obj) value) : value);
+    // Until the whole reply decodes, the temporary table owns any descriptors opened here.
+    try {
+      for (int i = 0; i < count; i++) {
+        int pos = dis.readInt();
+        Object value = decodeSideObject(dis);
+        boolean descriptor = value instanceof Obj o && (o.type.equals(Descriptors.PFD) || o.type.equals(Descriptors.ASSET));
+        Object previous = objs.put(pos, descriptor ? new Parcels.Held(vm, (Obj) value) : value);
+        if (previous instanceof Parcels.Held h) h.release();
+      }
+      target.restoreRaw(raw, objs);
+    } catch (Throwable t) {
+      Parcels.discard(objs);
+      throw t;
     }
-    target.restoreRaw(raw, objs);
   }
 
   private Object decodeSideObject(DataInputStream dis) throws IOException {
@@ -445,9 +454,10 @@ final class ArtBinders implements AutoCloseable {
           int len = dis.readInt();
           byte[] ib = new byte[len];
           dis.readFully(ib);
-          Parcels ip = new Parcels();
-          decode(ib, ip);
-          intents[i] = (Obj) ip.readPlatform(vm, Intents.TYPE);
+          try (Parcels ip = new Parcels()) {
+            decode(ib, ip);
+            intents[i] = (Obj) ip.readPlatform(vm, Intents.TYPE);
+          }
         }
         yield PendingIntents.of(vm).fromRemote(kind, code, intents, flags);
       }
@@ -460,8 +470,13 @@ final class ArtBinders implements AutoCloseable {
         int openMode = mode & ~(0x04000000 | 0x02000000);
         if ((openMode & (0x10000000 | 0x20000000)) == 0) openMode |= 0x10000000;
         Obj pfd = Descriptors.open(vm, file, openMode);
-        if (offset > 0) vm.call(((Descriptors.Fd) pfd.data).file, "seek", "(J)V", offset);
-        yield pfd;
+        try {
+          if (offset > 0) vm.call(((Descriptors.Fd) pfd.data).file, "seek", "(J)V", offset);
+          yield pfd;
+        } catch (Throwable t) {
+          Descriptors.release(vm, pfd);
+          throw t;
+        }
       }
       case TAG_PFD_PIPE -> {
         int remotePort = dis.readInt();
@@ -471,8 +486,12 @@ final class ArtBinders implements AutoCloseable {
       }
       case TAG_ASSET_FD -> {
         Obj pfd = (Obj) decodeSideObject(dis);
-        long start = dis.readLong(), length = dis.readLong();
-        yield Descriptors.asset(pfd, start, length);
+        try {
+          yield Descriptors.asset(pfd, dis.readLong(), dis.readLong());
+        } catch (Throwable t) {
+          if (pfd != null) Descriptors.release(vm, pfd);
+          throw t;
+        }
       }
       case TAG_BITMAP -> {
         int len = dis.readInt();

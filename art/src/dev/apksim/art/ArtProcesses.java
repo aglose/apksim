@@ -1170,8 +1170,7 @@ final class ArtProcesses implements AutoCloseable {
     return cursor;
   }
 
-  private Parcels callProvider(Obj stub, int code, Parcels data) {
-    Parcels reply = new Parcels();
+  private void callProvider(Obj stub, int code, Parcels data, Parcels reply) {
     ((ArtBinders.Proxy) stub.data).transact(code, data, reply, 0);
     reply.setPosition(0);
     int exc = reply.readInt();
@@ -1180,7 +1179,6 @@ final class ArtProcesses implements AutoCloseable {
       reply.setPosition(0);
       reply.readExceptionCheck(vm);
     }
-    return reply;
   }
 
   private void writeSelection(Parcels data, Object[] args, int at) {
@@ -1197,8 +1195,14 @@ final class ArtProcesses implements AutoCloseable {
 
   /** Executes a ContentResolver/ContentProviderClient operation against a remote provider binder. */
   Object invokeRemoteProvider(Obj stub, String name, Object[] a) {
+    // Reading a descriptor gives the guest a separate copy. Both temporary Parcels still own theirs.
+    try (Parcels data = request(); Parcels reply = new Parcels()) {
+      return invokeRemoteProvider(stub, name, a, data, reply);
+    }
+  }
+
+  private Object invokeRemoteProvider(Obj stub, String name, Object[] a, Parcels data, Parcels reply) {
     String U = GuestUri.TYPE, B = Extras.BUNDLE;
-    Parcels data = request();
     switch (name) {
       case "call" -> {
         String authority = a[0] instanceof String s ? s : GuestUri.of(a[0]).authority();
@@ -1206,7 +1210,8 @@ final class ArtProcesses implements AutoCloseable {
         data.writeString((String) a[1]);
         data.writeString((String) a[2]);
         data.writeBundleObj(vm, (Obj) a[3]);
-        return callProvider(stub, P_CALL, data).readBundleObj(vm, B);
+        callProvider(stub, P_CALL, data, reply);
+        return reply.readBundleObj(vm, B);
       }
       case "query" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
@@ -1220,13 +1225,14 @@ final class ArtProcesses implements AutoCloseable {
           data.writeStrings(a[3] == null ? null : Arrays.copyOf((Object[]) a[3], ((Object[]) a[3]).length, String[].class));
           data.writeString((String) a[4]);
         }
-        return readCursor(callProvider(stub, P_QUERY, data));
+        callProvider(stub, P_QUERY, data, reply);
+        return readCursor(reply);
       }
       case "insert" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
         Parcels.write(vm, GuestValues.TYPE, (Obj) a[1], data, 0);
         data.writeBundleObj(vm, a.length == 3 ? (Obj) a[2] : null);
-        Parcels reply = callProvider(stub, P_INSERT, data);
+        callProvider(stub, P_INSERT, data, reply);
         return reply.readInt() == 0 ? null : reply.readPlatform(vm, U);
       }
       case "bulkInsert" -> {
@@ -1234,59 +1240,62 @@ final class ArtProcesses implements AutoCloseable {
         Object[] rows = (Object[]) a[1];
         data.writeInt(rows.length);
         for (Object row : rows) Parcels.write(vm, GuestValues.TYPE, (Obj) row, data, 0);
-        return callProvider(stub, P_BULK_INSERT, data).readInt();
+        callProvider(stub, P_BULK_INSERT, data, reply);
+        return reply.readInt();
       }
       case "update" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
         Parcels.write(vm, GuestValues.TYPE, (Obj) a[1], data, 0);
         writeSelection(data, a, 2);
-        return callProvider(stub, P_UPDATE, data).readInt();
+        callProvider(stub, P_UPDATE, data, reply);
+        return reply.readInt();
       }
       case "delete" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
         writeSelection(data, a, 1);
-        return callProvider(stub, P_DELETE, data).readInt();
+        callProvider(stub, P_DELETE, data, reply);
+        return reply.readInt();
       }
       case "getType" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
-        return callProvider(stub, P_GET_TYPE, data).readString();
+        callProvider(stub, P_GET_TYPE, data, reply);
+        return reply.readString();
       }
       case "getStreamTypes" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
         data.writeString((String) a[1]);
-        return callProvider(stub, P_STREAM_TYPES, data).readStrings(vm);
+        callProvider(stub, P_STREAM_TYPES, data, reply);
+        return reply.readStrings(vm);
       }
       case "canonicalize", "uncanonicalize" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
-        Parcels reply = callProvider(stub, name.equals("canonicalize") ? P_CANON : P_UNCANON, data);
+        callProvider(stub, name.equals("canonicalize") ? P_CANON : P_UNCANON, data, reply);
         return reply.readInt() == 0 ? null : reply.readPlatform(vm, U);
       }
       case "refresh" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
         data.writeBundleObj(vm, (Obj) a[1]);
-        return callProvider(stub, P_REFRESH, data).readInt();
+        callProvider(stub, P_REFRESH, data, reply);
+        return reply.readInt();
       }
       case "openFile" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
         data.writeString((String) a[1]);
-        Parcels reply = callProvider(stub, P_OPEN_FILE, data);
-        try { return reply.readInt() == 0 ? null : reply.readPlatform(vm, Descriptors.PFD); }
-        finally { reply.release(vm); }
+        callProvider(stub, P_OPEN_FILE, data, reply);
+        return reply.readInt() == 0 ? null : reply.readPlatform(vm, Descriptors.PFD);
       }
       case "openAssetFile" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
         data.writeString((String) a[1]);
-        Parcels reply = callProvider(stub, P_OPEN_ASSET, data);
-        try { return reply.readInt() == 0 ? null : reply.readPlatform(vm, Descriptors.ASSET); }
-        finally { reply.release(vm); }
+        callProvider(stub, P_OPEN_ASSET, data, reply);
+        return reply.readInt() == 0 ? null : reply.readPlatform(vm, Descriptors.ASSET);
       }
       case "openTypedAssetFile", "openTypedAssetFileDescriptor" -> {
         Parcels.write(vm, U, (Obj) a[0], data, 0);
         data.writeString((String) a[1]);
         data.writeBundleObj(vm, (Obj) a[2]);
-        Parcels reply = callProvider(stub, P_OPEN_TYPED, data);
-        try { return reply.readInt() == 0 ? null : reply.readPlatform(vm, Descriptors.ASSET); }
-        finally { reply.release(vm); }
+        callProvider(stub, P_OPEN_TYPED, data, reply);
+        return reply.readInt() == 0 ? null : reply.readPlatform(vm, Descriptors.ASSET);
       }
       case "applyBatch" -> {
         String auth = (String) a[0];
@@ -1294,7 +1303,7 @@ final class ArtProcesses implements AutoCloseable {
         data.writeString(auth);
         data.writeInt(ops.size());
         for (Object op : ops) data.writeParcelable(vm, op, 0);
-        Parcels reply = callProvider(stub, P_APPLY_BATCH, data);
+        callProvider(stub, P_APPLY_BATCH, data, reply);
         int count = reply.readInt();
         if (count < 0) return null;
         Object out = Interpreter.newArray(vm, "[Landroid/content/ContentProviderResult;", count);
