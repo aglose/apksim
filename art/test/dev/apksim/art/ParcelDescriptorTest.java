@@ -104,7 +104,26 @@ public final class ParcelDescriptorTest {
     } catch (Vm.Thrown t) {
       if (!(t.value instanceof IllegalStateException)) throw t;
     }
+    // The two request descriptors also stay open while the echoed reply is being read.
+    Obj pair = Extras.metadata(Map.of("one", original, "two", original));
+    expectLimit(client, original, 1018, () -> client.processes.invokeRemoteProvider(stub, "call",
+        new Object[]{"test", "echo", null, pair}));
     checkOpen(client, original);
+  }
+
+  private static void expectLimit(Vm vm, Obj original, int count, Runnable deliver) {
+    Obj[] busy = new Obj[count];
+    try {
+      for (int i = 0; i < busy.length; i++) busy[i] = Descriptors.duplicate(vm, original);
+      try {
+        deliver.run();
+        throw new AssertionError("delivered despite descriptor limit");
+      } catch (Vm.Thrown t) {
+        if (!(t.value instanceof java.io.FileNotFoundException e) || !e.getMessage().contains("EMFILE")) throw t;
+      }
+    } finally {
+      for (Obj file : busy) if (file != null) Descriptors.release(vm, file);
+    }
   }
 
   private static void checkEmpty(Vm vm) {
@@ -126,6 +145,13 @@ public final class ParcelDescriptorTest {
       Obj file = (Obj) copy.extras().values.get("file");
       checkOpen(vm, file);
       vm.call(file, "close", "()V");
+    }
+    // One free slot after writing the reply. Only the first reader duplicate fits.
+    intent.extras().values.put("another", original);
+    try (Parcels reply = new Parcels()) {
+      new Jobs.Dequeued(item, false).write(vm, reply);
+      reply.setPosition(0);
+      expectLimit(vm, original, 1020, () -> Jobs.Dequeued.takeReply(vm, reply));
     }
     checkOpen(vm, original);
   }

@@ -1202,7 +1202,7 @@ final class ArtProcesses implements AutoCloseable {
   Object invokeRemoteProvider(Obj stub, String name, Object[] a) {
     // Reading a descriptor gives the guest a separate copy. Both temporary Parcels still own theirs.
     try (Parcels data = request(); Parcels reply = new Parcels()) {
-      return invokeRemoteProvider(stub, name, a, data, reply);
+      return reply.readReply(() -> invokeRemoteProvider(stub, name, a, data, reply));
     }
   }
 

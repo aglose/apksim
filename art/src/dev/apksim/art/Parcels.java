@@ -29,6 +29,23 @@ final class Parcels implements AutoCloseable {
   private int position, size;
   private final TreeMap<Integer, Object> objects = new TreeMap<>();
 
+  // Only a private, synchronous reply has a single delivery boundary. Ordinary guest Parcel reads
+  // hand each descriptor straight to the caller, even if another read later fails.
+  private List<Held> pendingReaders;
+
+  <T> T readReply(java.util.function.Supplier<T> decode) {
+    if (pendingReaders != null) throw new IllegalStateException("nested reply delivery");
+    pendingReaders = new ArrayList<>();
+    try {
+      return decode.get();
+    } catch (RuntimeException | Error failure) {
+      for (Held copy : pendingReaders) copy.release();
+      throw failure;
+    } finally {
+      pendingReaders = null;
+    }
+  }
+
   /** A descriptor for another process. As Android's, the Parcel has a duplicate of its own, and each reader gets one. */
   record Held(Vm vm, Obj descriptor) {
     void release() { Descriptors.release(vm, descriptor); }
@@ -163,7 +180,11 @@ final class Parcels implements AutoCloseable {
     int at = position;
     if (readInt() != OBJECT) return null;
     Object value = objects.get(at);
-    if (value instanceof Held h) return Descriptors.duplicate(vm, h.descriptor);
+    if (value instanceof Held h) {
+      Obj copy = Descriptors.duplicate(vm, h.descriptor);
+      if (pendingReaders != null) pendingReaders.add(new Held(vm, copy));
+      return copy;
+    }
     if (value instanceof Frozen f) objects.put(at, value = thaw(vm, f));
     return value;
   }

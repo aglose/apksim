@@ -42,7 +42,7 @@ final class Jobs {
 
     /** The delivered Intent owns a duplicate of each descriptor. Retire the reply's copies now. */
     static Dequeued takeReply(Vm vm, Parcels reply) {
-      try (reply) { return read(vm, reply); }
+      try (reply) { return reply.readReply(() -> read(vm, reply)); }
     }
 
     private static Dequeued read(Vm vm, Parcels p) {
