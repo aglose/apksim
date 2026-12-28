@@ -337,7 +337,11 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
   `onReceivedTitle`, `onPageCommitVisible` (`errorPage`). `loadUrl()` of the address that has just failed is a reload to it too; after `reload()`, back and
   forward the title is said only where the app had last heard another one. Its title is Chromium's translation for the default locale
   (`ErrorPage`, `webview-error-titles.tsv`, 82 languages of the version in `Mac.CHROMIUM`, the same words on Chromium's main in December 2026); a device reads its own once, when it starts the app. An app that loads something else from within
-  these hears of that instead. Not done: the page itself is not drawn, `document.title` is the page before's, and `getTitle` is the address and not
+  these hears of that instead. Even if the next address fails at once, only the last load gets the error page: `fail` keeps the load number
+  from before it posted the callbacks (`WebViewNavigationTest.aFallbackThatAlsoFailsHasItsOwnErrorPage`). Back from an error to a
+  `pushState` entry in the document WebKit kept, `EV_PLACE` tells the app the entry's title again when it differs from the error title
+  (`returningFromAnErrorRestoresTheTitleToTheApp`).
+  Not done: the page itself is not drawn, `document.title` is the page before's, and `getTitle` is the address and not
   the page before's title until the error page is there. A link to a scheme nobody knows leaves the page (below), where a phone has the error page; and a text
   whose base is a `javascript:` address, which WebKit does not load, is a page at about:blank there.
 - After a failed load the page before is gone to the app, though WebKit still has it (`gone`): an address in it with a `#place` is loaded, not moved to.

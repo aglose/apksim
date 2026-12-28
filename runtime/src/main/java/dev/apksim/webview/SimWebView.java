@@ -956,11 +956,13 @@ final class SimWebView {
 
   private void fail(String to, int code, String text, boolean main, String method, boolean redirect, boolean gesture) {
     Request r = new Request(Uri.parse(to), main, method, redirect, gesture);
+    // A second refusal can replace the pending error before this runs, or from one of the callbacks below.
+    int load = main && errorOf == loads ? loads : -1;
     Mac.onMain(() -> {
       if (client != null && main) client.onPageStarted(webView, to, null);
       if (client != null) client.onReceivedError(webView, r, new Failure(code, text));
       if (main) finished(to);
-      if (main && errorOf == loads && !destroyed) errorPage(to);  // not once the app has loaded something else from within these
+      if (load != -1 && load == loads && errorOf == load && !destroyed) errorPage(to);
     });
   }
 
@@ -1098,6 +1100,7 @@ final class SimWebView {
         started = committed = true;
         // Back over a pushState() ends without onPageFinished, over a #place with it. An error page had this one's place: it comes again.
         boolean anew = gone != null, ends = anew || n[3] == 0 || !s[0].equals(pageUrl) && withoutPlace(s[0]).equals(withoutPlace(pageUrl));
+        String previousTitle = title;
         moved(true, n[4], s[0]);
         gone = null;
         pageAgain = again;
@@ -1105,6 +1108,10 @@ final class SimWebView {
         dataUrl = pageDataUrl = null;
         if (anew && client != null) client.onPageStarted(webView, s[0], null);
         if (client != null) client.doUpdateVisitedHistory(webView, s[0], false);
+        // WebKit kept this document behind the error page and will not announce its title again.
+        if (anew && n[2] == loads && !destroyed && chrome != null && !title.equals(previousTitle)) {
+          chrome.onReceivedTitle(webView, getTitle());
+        }
         if (ends) finished(s[0]);
         else if (!unfinished) progress(100);
         busy();

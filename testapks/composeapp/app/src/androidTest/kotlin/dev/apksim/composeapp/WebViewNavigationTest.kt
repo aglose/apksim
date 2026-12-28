@@ -589,6 +589,47 @@ class WebViewNavigationTest {
     }
   }
 
+  @Test fun aFallbackThatAlsoFailsHasItsOwnErrorPage() {
+    val first = "myapp://a"
+    val second = "myapp://b"
+    val expected = failed(first, "net::ERR_UNKNOWN_URL_SCHEME").take(3) + failed(second, "net::ERR_UNKNOWN_URL_SCHEME")
+    for (fromError in listOf(true, false)) {
+      val web = web()
+      heard.clear()
+      if (fromError) within = { event, view ->
+        if (event == "error") {
+          within = { _, _ -> }
+          view.loadUrl(second)
+        }
+      }
+      onMain {
+        web.loadUrl(first)
+        if (!fromError) web.loadUrl(second)
+      }
+      waitFor("both failures") { heard.contains("finished $second") }
+      quiet()
+      assertEquals("from onReceivedError: $fromError", expected, heard)
+      assertEquals(listOf(second, errorTitle), onMain { listOf(web.url, web.title) })
+    }
+  }
+
+  @Test fun returningFromAnErrorRestoresTheTitleToTheApp() {
+    val web = web()
+    val page = "file:///android_asset/web/next.html"
+    onMain { web.loadUrl(page) }
+    waitFor("the page") { heard.contains("finished $page") && heard.contains("title Next") }
+    evaluate(web, "history.pushState(null, '', '#pushed'); 0")
+    waitFor("the second entry") { heard.contains("visited $page#pushed") }
+    onMain { web.loadUrl("myapp://no") }
+    waitFor("the error page") { heard.contains("visible myapp://no") }
+    heard.clear()
+    onMain { web.goBackOrForward(-2) }
+    waitFor("back to the page") { heard.contains("finished $page") }
+    quiet()
+    assertEquals("Next", onMain { web.title })
+    assertEquals(listOf("title Next"), heard.filter { it.startsWith("title ") })
+  }
+
   @Test fun aViewDestroyedInAFailedLoadIsSilent() {
     val to = "myapp://no"
     val all = failed(to, "net::ERR_UNKNOWN_URL_SCHEME")
