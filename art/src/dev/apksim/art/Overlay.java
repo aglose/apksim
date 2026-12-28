@@ -9,7 +9,7 @@ final class Overlay implements Hosts.Peer {
   private final Vm vm;
   private Widget host;
   private final List<Obj> drawables = new ArrayList<>();
-  private final List<Widget> views = new ArrayList<>();
+  private Group views; // the parent of the views in here, on the host's place
   Overlay(Vm vm, Obj peer) { this.vm = vm; }
 
   static Obj make(Vm vm, Widget host) {
@@ -36,15 +36,24 @@ final class Overlay implements Hosts.Peer {
       w.offsetLeftAndRight(there[0] - here[0]);
       w.offsetTopAndBottom(there[1] - here[1]);
     }
-    if (!views.contains(w)) views.add(w);
+    if (views == null) {
+      views = Views.make(vm, "Landroid/view/ViewGroup;", host.getContext(), Group.class);
+      views.parent = host;
+      views.attach(host.attached);
+    }
+    views.addViewInLayout(w, -1, w.lp != null ? w.lp : views.defaultParams());
     host.invalidate();
   }
-  @Hosts.Sig("(Landroid/view/View;)") void remove(View v) { if (views.remove(v)) host.invalidate(); }
-  void clear() { drawables.clear(); views.clear(); host.invalidate(); }
+  @Hosts.Sig("(Landroid/view/View;)") void remove(View v) { if (views != null && views.remove(v)) host.invalidate(); }
+  void clear() { drawables.clear(); if (views != null) views.removeAllViewsInLayout(); host.invalidate(); }
+  /** The views come to the window and go with their host. */
+  void attach(boolean on) { if (views != null) views.attach(on); }
 
   void draw(Obj canvas) {
     GuestCanvas c = (GuestCanvas) canvas.data;
     for (Obj d : List.copyOf(drawables)) Drawing.draw(vm, d, c);
-    for (Widget w : List.copyOf(views)) Drawing.child(w, c);
+    if (views == null) return;
+    views.drawDirty = views.childDirty = false;
+    for (View w : List.copyOf(views.children)) Drawing.child((Widget) w, c);
   }
 }

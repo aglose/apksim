@@ -37,6 +37,7 @@ public class ConnectivityManager {
   public static final int RESTRICT_BACKGROUND_STATUS_DISABLED = 1;
   public static final int RESTRICT_BACKGROUND_STATUS_ENABLED = 3;
   public static final int RESTRICT_BACKGROUND_STATUS_WHITELISTED = 2;
+  private static final int TYPE_NONE = -1;
   public static final int TYPE_BLUETOOTH = 7;
   public static final int TYPE_DUMMY = 8;
   public static final int TYPE_ETHERNET = 9;
@@ -127,7 +128,7 @@ public class ConnectivityManager {
 
   private static NetworkInfo info(int type, boolean connected) {
     String[] names = {"MOBILE", "WIFI", "MOBILE_MMS", "MOBILE_SUPL", "MOBILE_DUN", "MOBILE_HIPRI", "WIMAX", "BLUETOOTH", "DUMMY", "ETHERNET"};
-    NetworkInfo n = new NetworkInfo(type, type == TYPE_MOBILE ? 13 : 0,
+    NetworkInfo n = new NetworkInfo(type, type == TYPE_MOBILE ? 13 : TYPE_NONE,
         type == TYPE_VPN ? "VPN" : type < names.length ? names[type] : "", type == TYPE_MOBILE ? "LTE" : "");
     n.setDetailedState(connected ? NetworkInfo.DetailedState.CONNECTED : NetworkInfo.DetailedState.DISCONNECTED, null, "");
     n.setIsAvailable(connected);
@@ -157,7 +158,7 @@ public class ConnectivityManager {
   public int getRestrictBackgroundStatus() { return RESTRICT_BACKGROUND_STATUS_DISABLED; }
   @Deprecated public boolean getBackgroundDataSetting() { return true; }
   public int getMultipathPreference(Network network) { return MULTIPATH_PREFERENCE_HANDOVER | MULTIPATH_PREFERENCE_RELIABILITY | MULTIPATH_PREFERENCE_PERFORMANCE; }
-  @Deprecated public int getNetworkPreference() { return DEFAULT_NETWORK_PREFERENCE; }
+  @Deprecated public int getNetworkPreference() { return TYPE_NONE; }
   @Deprecated public void setNetworkPreference(int preference) {} // ignored since Android 9
   public ProxyInfo getDefaultProxy() { return null; }
   public boolean requestBandwidthUpdate(Network network) { return connected(network); }

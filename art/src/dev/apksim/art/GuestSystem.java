@@ -77,7 +77,9 @@ final class GuestSystem {
         "os.name", "Linux", "os.version", "6.6.0-android", "os.arch", vm.natives.abi().equals("arm64-v8a") ? "aarch64" : "x86_64",
         "user.dir", "/", "user.home", "", "user.name", "", "user.language", vm.resources.locale().getLanguage(),
         "user.region", vm.resources.locale().getCountry(), "http.agent",
-        "Dalvik/2.1.0 (Linux; U; Android " + release + "; " + model + ")"};
+        "Dalvik/2.1.0 (Linux; U; Android " + release + "; " + model + ")",
+        // Skip Bouncy Castle's RSA modulus primality tests when an app bundles its own provider (matches SimRunner).
+        "org.bouncycastle.rsa.max_mr_tests", "0"};
     for (int i = 0; i < values.length; i += 2) p.setProperty(values[i], values[i + 1]);
     return properties = p;
   }

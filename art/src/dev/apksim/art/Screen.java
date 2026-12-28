@@ -45,6 +45,13 @@ final class Screen {
   boolean forgotten; // made again as after the end of the process
   boolean finishing, started, resumed, recreate;
 
+  private Obj token;
+  /** What the window manager knows the activity by. */
+  Obj token() {
+    if (token == null) { token = vm.allocate("Landroid/os/Binder;"); token.data = this; }
+    return token;
+  }
+
   /** Whether one of the activity's windows may take input. */
   void windowFocus(boolean value) {
     wantsFocus = value;

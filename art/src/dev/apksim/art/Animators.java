@@ -645,7 +645,28 @@ final class Animators {
           vm.call(property, "setValue", "(Ljava/lang/Object;F)V", target, Float.floatToRawIntBits(f));
         else if (value instanceof Integer i && vm.isInstance(property, "Landroid/util/IntProperty;")) vm.call(property, "setValue", "(Ljava/lang/Object;I)V", target, i);
         else vm.call(property, "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", target, v);
-      } else if (name != null && !name.isEmpty()) setter(vm, target, name, value instanceof Float || value instanceof Integer ? value : v);
+      } else if (name != null && !name.isEmpty() && !(value instanceof Number && absent(target, "set", value instanceof Float ? FLOATS : INTS))) setter(vm, target, name, value instanceof Float || value instanceof Integer ? value : v);
+    }
+    private static final String[] FLOATS = {"(F)V", "(Ljava/lang/Float;)V", "(D)V", "(I)V"}, INTS = {"(I)V", "(Ljava/lang/Integer;)V", "(J)V", "(F)V", "(D)V"};
+    private Object asked;
+    private String askedFor;
+    private boolean none;
+    /** Whether the target has no such property. A phone says so once in the log and leaves the target as it is. */
+    private boolean absent(Object target, String get, String... descriptors) {
+      if (asked == target && get.equals(askedFor)) return none;
+      asked = target;
+      askedFor = get;
+      String method = get + cap(name);
+      for (String d : descriptors) if (vm.hasMethod(target, method, d)) return none = false;
+      String type = vm.type(target);
+      for (String t = type; t != null; t = vm.superType(t)) {
+        if (!t.startsWith("Landroid/")) continue;
+        for (Members.Member m : Members.of(t)) if (m.name().equals(method) && List.of(descriptors).contains(m.type())) return none = false;
+      }
+      String kind = descriptors[0].contains("F") ? "float" : "int";
+      vm.callStatic("Landroid/util/Log;", "w", "(Ljava/lang/String;Ljava/lang/String;)I", "PropertyValuesHolder",
+          "Method " + method + "() with type " + (get.equals("get") ? "null" : kind) + " not found on target class class " + type.substring(1, type.length() - 1).replace('/', '.'));
+      return none = true;
     }
     /** Call the setter that takes this value, as ObjectAnimator finds it by reflection. */
     static void setter(Vm vm, Object target, String name, Object value) {
@@ -678,6 +699,7 @@ final class Animators {
         return kind == 'F' ? (Object) Guest.number(v).floatValue() : kind == 'I' ? (Object) Guest.number(v).intValue() : v;
       }
       String method = "get" + cap(name);
+      if ((kind == 'F' || kind == 'I') && absent(target, "get", kind == 'F' ? "()F" : "()I")) return kind == 'F' ? (Object) 0f : (Object) 0;
       if (kind == 'F') return Float.intBitsToFloat((int) vm.call(target, method, "()F"));
       if (kind == 'I') return (int) vm.call(target, method, "()I");
       Object known = frames.stream().map(f -> f.value).filter(java.util.Objects::nonNull).findFirst().orElse(null);

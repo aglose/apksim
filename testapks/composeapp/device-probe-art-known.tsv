@@ -20,15 +20,14 @@ feature.software.device_admin	app,activity	false	(b) not listed: no WebView, pri
 feature.software.picture_in_picture	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.print	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.webview	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
-ime.isActive	app,activity	false	(b) the engine's own keyboard has no subtypes, and no field has the focus on this screen
 obj.audioInput.getAudioProfiles	app,activity	empty	(b) the engine's own sound devices, one speaker and one microphone kind
 obj.audioInput.getSpeakerLayoutChannelMask	app,activity	0	(b) the engine's own sound devices, one speaker and one microphone kind
 obj.audioOutput.getChannelCounts	app,activity	non-empty	(b) the engine's own sound devices, one speaker and one microphone kind
 obj.audioOutput.getChannelMasks	app,activity	non-empty	(b) the engine's own sound devices, one speaker and one microphone kind
 obj.audioOutput.getEncodings	app,activity	non-empty	(b) the engine's own sound devices, one speaker and one microphone kind
 obj.audioOutput.getSampleRates	app,activity	non-empty	(b) the engine's own sound devices, one speaker and one microphone kind
-obj.battery.currentAverage	app,activity	0	(b) a phone with a full battery, not on a charger, and nothing measures its current
-obj.battery.currentNow	app,activity	0	(b) a phone with a full battery, not on a charger, and nothing measures its current
+obj.battery.currentAverage	app,activity	0	(b) a full battery on mains: no current flows, and nothing measures it
+obj.battery.currentNow	app,activity	0	(b) a full battery on mains: no current flows, and nothing measures it
 obj.bluetoothAdapter.getDiscoverableTimeout	app,activity	null	(b) the simulated controller is not discoverable, matching the default runtime
 obj.bluetoothAdapter.getLeMaximumAdvertisingDataLength	app,activity	0	(b) the controller lacks extended advertising, legacy payloads use the 31 byte limit
 obj.bluetoothAdapter.getMaxConnectedAudioDevices	app,activity	<0	(b) the simulated controller has no audio profiles, matching the default runtime
@@ -48,18 +47,15 @@ obj.dhcpInfo.dns1	app,activity	0	(b) the computer's name servers stay private, a
 obj.dhcpInfo.dns2	app,activity	0	(b) the computer's name servers stay private, and lookups through the system work
 obj.display.deviceProductInfo	app,activity	null	(b) one plain screen without HDR
 obj.display.getDeviceProductInfo	app,activity	null	(b) one plain screen without HDR
-obj.display.getOverlaySupport	app,activity	null	(b) one plain screen without HDR
 obj.display.hdrCapabilities.getDesiredMaxAverageLuminance	app,activity	<0	(b) one plain screen without HDR
 obj.display.hdrCapabilities.getDesiredMaxLuminance	app,activity	<0	(b) one plain screen without HDR
 obj.display.hdrCapabilities.getDesiredMinLuminance	app,activity	<0	(b) one plain screen without HDR
-obj.inputMethod.getSettingsActivity	app,activity	null	(b) the engine's own keyboard has no subtypes and no settings screen
-obj.inputMethod.getSubtypeCount	app,activity	0	(b) the engine's own keyboard has no subtypes and no settings screen
+obj.inputMethod.getSettingsActivity	app,activity	null	(b) the engine's own keyboard has no settings screen
 obj.linkProperties.getDnsServers	app,activity	empty	(b) the computer's name servers stay private, and lookups through the system work
 obj.location.gps.hasNetworkRequirement	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
 obj.location.network.hasBearingSupport	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
 obj.location.network.hasNetworkRequirement	app,activity	false	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
 obj.location.network.hasSpeedSupport	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
-obj.networkInfo.getSubtype	app,activity	0	(b) one Wi-Fi network, described as to an app without the location permission
 obj.packageInstaller.getDeveloperVerificationServiceProvider	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 obj.sensor.accelerometer.getId	app,activity	>0	(b) simulated sensors have distinct positive IDs
 obj.sensor.accelerometer.isAdditionalInfoSupported	app,activity	false	(b) the simulated sensors provide readings without additional information frames
@@ -82,12 +78,9 @@ obj.signalStrength.getLevel	app,activity	0	(b) no SIM or serving cell on the sim
 obj.wifiInfo.getCurrentSecurityType	app,activity	>0	(b) one Wi-Fi network, described as to an app without the location permission
 obj.wifiInfo.getInformationElements	app,activity	empty	(b) one Wi-Fi network, described as to an app without the location permission
 obj.wifiInfo.getNetworkId	app,activity	<0	(b) one Wi-Fi network, described as to an app without the location permission
-obj.window.attributes.canPlayMoveAnimation	activity	true	(b) there is no window server, so no token, surface control or privacy dot
-obj.window.attributes.token	activity	null	(b) there is no window server, so no token, surface control or privacy dot
-obj.window.getRootSurfaceControl	activity	null	(b) there is no window server, so no token, surface control or privacy dot
-obj.window.insetsController.getSystemBarsAppearance	activity	0	(b) the light bars follow the theme only once the window has drawn them
-obj.window.rootInsets.getPrivacyIndicatorBounds	activity	null	(b) there is no window server, so no token, surface control or privacy dot
-obj.windowMetrics.insets.getPrivacyIndicatorBounds	app,activity	null	(b) there is no window server, so no token, surface control or privacy dot
+obj.window.getRootSurfaceControl	activity	null	(b) there is no window server, so no surface control or privacy dot
+obj.window.rootInsets.getPrivacyIndicatorBounds	activity	null	(b) there is no window server, so no surface control or privacy dot
+obj.windowMetrics.insets.getPrivacyIndicatorBounds	app,activity	null	(b) there is no window server, so no surface control or privacy dot
 settings.global.animator_duration_scale	app,activity	non-null	(b) the setting has its default written down and may be read
 settings.global.data_roaming	app,activity	non-null	(b) the setting has its default written down and may be read
 static.ActivityManager.isLowMemoryKillReportSupported	app,activity	false	(b) no low-memory kill reports
@@ -112,8 +105,7 @@ static.TrafficStats.getTotalTxBytes	app,activity	<0	(b) traffic is not counted (
 static.TrafficStats.getTotalTxPackets	app,activity	<0	(b) traffic is not counted (UNSUPPORTED)
 static.UserManager.supportsMultipleUsers	app,activity	false	(b) a property of the device's build
 static.WebView.getCurrentWebViewPackage	app,activity	null	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
-sticky.battery.extra.android.os.extra.CHARGING_STATUS	app,activity	>0	(b) a phone with a full battery, not on a charger, and nothing measures its current
-sticky.battery.extra.plugged	app,activity	0	(b) a phone with a full battery, not on a charger, and nothing measures its current
+sticky.battery.extra.android.os.extra.CHARGING_STATUS	app,activity	>0	(b) the battery charges normally (1); the emulator reports no charging state
 svc.accessibility.getAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.accessibility.getInstalledAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.account.getAuthenticatorTypes	app,activity	empty	(b) a phone without this service, or with nothing installed for it
@@ -145,9 +137,7 @@ svc.display_hash.getSupportedHashAlgorithms	app,activity	empty	(b) one plain scr
 svc.file	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.file_integrity.isApkVeritySupported	app,activity	false	(b) a phone without this service, or with nothing installed for it
 svc.healthconnect	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.input_method.getCurrentInputMethodSubtype	app,activity	null	(b) the engine's own keyboard has no subtypes, and no field has the focus on this screen
-svc.input_method.getShortcutInputMethodsAndSubtypes	app,activity	empty	(b) the engine's own keyboard has no subtypes, and no field has the focus on this screen
-svc.input_method.isActive	app,activity	false	(b) the engine's own keyboard has no subtypes, and no field has the focus on this screen
+svc.input_method.getShortcutInputMethodsAndSubtypes	app,activity	empty	(b) the engine's own keyboard is the only one: there is no voice input to switch to
 svc.ipsec	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.jobscheduler	app,activity	android.app.job.JobScheduler	(b) the class's own name: the engine has no subclass behind the public type
 svc.keystore	app,activity	null	(b) a phone without this service, or with nothing installed for it

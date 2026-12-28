@@ -45,8 +45,10 @@ final class AddedWindows {
     if (p.type >= 2000) throw new Vm.Thrown(Popups.badToken(vm, "permission denied for window type " + p.type)); // no overlay grant here
     Screen owner;
     if (p.token instanceof Obj token) {
-      if (!(token.data instanceof Win parent) || parent.removed) throw new Vm.Thrown(Popups.badToken(vm));
-      owner = parent.owner;
+      boolean sub = p.type >= 1000 && p.type < 2000;
+      if (token.data instanceof Win parent && !parent.removed) owner = parent.owner;
+      else if (token.data instanceof Screen screen && !sub && !fw.windows.of(screen).isEmpty()) owner = screen; // a sub-window needs a window
+      else throw new Vm.Thrown(Popups.badToken(vm));
     } else {
       // An application window without a token takes that of the activity whose manager adds it. A sub-window has no parent then.
       if (p.type >= 1000 && p.type < 2000 || fw.stack.isEmpty()) throw new Vm.Thrown(Popups.badToken(vm));

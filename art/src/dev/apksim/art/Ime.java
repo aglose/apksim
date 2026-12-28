@@ -100,7 +100,7 @@ final class Ime {
   Object call(String method, Object[] a) {
     switch (method) {
       case "isActive(" + VIEW + ")Z" -> { return a[0] != null && a[0] == focused() ? 1 : 0; }
-      case "isActive()Z" -> { return connection != null || wanted() ? 1 : 0; }
+      case "isActive()Z" -> { return fw.windows.active != null ? 1 : 0; } // the window itself is served while no field has the focus
       case "isAcceptingText()Z" -> { return connection != null || wanted() ? 1 : 0; }
       case "restartInput(" + VIEW + ")V", "invalidateInput(" + VIEW + ")V" -> {
         if (a[0] != null && a[0] == focused()) start((Obj) a[0]);
@@ -127,10 +127,14 @@ final class Ime {
       case "getEnabledInputMethodList()Ljava/util/List;" -> { return Keyboards.enabled(vm); }
       case "getInputMethodList()Ljava/util/List;" -> { return Keyboards.all(vm); }
       case "getCurrentInputMethodInfo()" + Keyboards.INFO -> { return Keyboards.current(vm); }
-      case "getEnabledInputMethodSubtypeList(" + Keyboards.INFO + "Z)Ljava/util/List;", "getShortcutInputMethodsAndSubtypes()Ljava/util/Map;" -> {
-        return method.endsWith("Map;") ? new java.util.HashMap<>() : new java.util.ArrayList<>(); // the keyboard has a single layout
+      case "getEnabledInputMethodSubtypeList(" + Keyboards.INFO + "Z)Ljava/util/List;" -> {
+        var list = new java.util.ArrayList<Object>();
+        if (a[0] == null || Keyboards.isBuiltIn(a[0])) list.add(Keyboards.defaultSubtype(vm));
+        return list;
       }
-      case "getCurrentInputMethodSubtype()Landroid/view/inputmethod/InputMethodSubtype;", "getLastInputMethodSubtype()Landroid/view/inputmethod/InputMethodSubtype;" -> { return null; }
+      case "getShortcutInputMethodsAndSubtypes()Ljava/util/Map;" -> { return new java.util.HashMap<>(); } // no voice keyboard
+      case "getCurrentInputMethodSubtype()Landroid/view/inputmethod/InputMethodSubtype;" -> { return Keyboards.defaultSubtype(vm); }
+      case "getLastInputMethodSubtype()Landroid/view/inputmethod/InputMethodSubtype;" -> { return null; }
       case "isFullscreenMode()Z", "isStylusHandwritingAvailable()Z", "isConnectionlessStylusHandwritingAvailable()Z",
            "isInputMethodSuppressingSpellChecker()Z", "isWatchingCursor(" + VIEW + ")Z" -> { return 0; }
       default -> { return Platform.MISSING; }

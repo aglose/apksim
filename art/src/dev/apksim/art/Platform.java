@@ -129,6 +129,7 @@ final class Platform {
       case Locations.MANAGER -> Locations.call(vm, method, self, args);
       case AsyncTasks.TYPE -> AsyncTasks.call(vm, method, self, args);
       case Keyboards.INFO -> Keyboards.invoke(vm, self, method, args);
+      case Keyboards.SUBTYPE -> Keyboards.subtype(vm, self, method, args);
       case FileWatch.TYPE -> FileWatch.invoke(vm, self, method, args);
       case MediaSessions.SESSION, MediaSessions.CALLBACK, MediaSessions.TOKEN, MediaSessions.CONTROLLER, MediaSessions.CONTROLS, MediaSessions.WATCHER,
           MediaSessions.PLAYBACK, MediaSessions.STATES, MediaSessions.MANAGER, MediaSessions.METADATA, MediaSessions.METADATA_BUILDER ->

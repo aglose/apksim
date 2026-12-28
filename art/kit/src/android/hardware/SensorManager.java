@@ -195,7 +195,16 @@ public class SensorManager {
   }
 
   public List<Sensor> getDynamicSensorList(int type) { return new ArrayList<>(); }
-  public int getSensors() { return 0; }
+  /** The original bit mask covers only motion, magnetic field and the two orientation modes. */
+  @Deprecated public int getSensors() {
+    int mask = 0;
+    for (Sensor s : specs()) {
+      if (s.type == Sensor.TYPE_ACCELEROMETER) mask |= SENSOR_ACCELEROMETER;
+      if (s.type == Sensor.TYPE_MAGNETIC_FIELD) mask |= SENSOR_MAGNETIC_FIELD;
+      if (s.type == Sensor.TYPE_ORIENTATION) mask |= SENSOR_ORIENTATION | SENSOR_ORIENTATION_RAW;
+    }
+    return mask;
+  }
   public boolean isDynamicSensorDiscoverySupported() { return false; }
   public boolean registerListener(SensorListener listener, int sensors) { return false; }
   public boolean registerListener(SensorListener listener, int sensors, int rate) { return false; }

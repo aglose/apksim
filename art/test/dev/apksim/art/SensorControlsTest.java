@@ -72,6 +72,10 @@ public final class SensorControlsTest {
       expect(1, feature(vm, "stepcounter"));
       expect(null, sensor(vm, 19)); // present, permission withheld
       Object accel = sensor(vm, 1);
+      expect(0, vm.call(accel, "getId", "()I"));
+      expect(0, vm.call(sensor(vm, 2), "getId", "()I"));
+      expect(false, vm.call(accel, "getHandle", "()I").equals(vm.call(sensor(vm, 2), "getHandle", "()I")));
+      expect(1 | 2 | 8 | 128, vm.call(manager, "getSensors", "()I"));
       expect(10_000, vm.call(accel, "getMinDelay", "()I"));
       expect("android.sensor.accelerometer", vm.call(accel, "getStringType", "()Ljava/lang/String;"));
       expect(null, vm.call(manager, "getDefaultSensor", "(IZ)" + SENSOR, 1, 1));
@@ -109,6 +113,7 @@ public final class SensorControlsTest {
       SensorControls.command(vm, "accel off");
       expect(0, feature(vm, "accelerometer"));
       expect(null, sensor(vm, 1));
+      expect(1 | 8 | 128, vm.call(manager, "getSensors", "()I"));
       now += 40;
       drain(vm);
       expect(2, motion.values.size());

@@ -373,8 +373,8 @@ final class Configs {
       case "getAppVsyncOffsetNanos()J" -> 1_000_000L;
       case "getPresentationDeadlineNanos()J" -> 11_600_000L;
       case "getCutout()Landroid/view/DisplayCutout;", "getRoundedCorner(I)Landroid/view/RoundedCorner;",
-           "getPreferredWideGamutColorSpace()Landroid/graphics/ColorSpace;", "getDeviceProductInfo()Landroid/hardware/display/DeviceProductInfo;",
-           "getOverlaySupport()Landroid/hardware/OverlayProperties;" -> null;
+           "getPreferredWideGamutColorSpace()Landroid/graphics/ColorSpace;", "getDeviceProductInfo()Landroid/hardware/display/DeviceProductInfo;" -> null;
+      case "getOverlaySupport()Landroid/hardware/OverlayProperties;" -> vm.framework.context.instance("Landroid/hardware/OverlayProperties;");
       case "toString()" + S -> "Display id 0: DisplayInfo{\"Built-in Screen\", displayId 0, real " + width + " x " + height + ", rotation " + vm.framework.rotation + ", density " + vm.framework.dpi + "}";
       default -> Platform.MISSING;
     };

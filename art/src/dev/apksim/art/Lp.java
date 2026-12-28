@@ -271,12 +271,12 @@ class Lp implements Hosts.Attached {
     void setColorMode(int v) { colorMode = v; }
     int getColorMode() { return colorMode; }
     // Wishes of the app about the panel and the compositor, which a headless screen has none of.
-    private boolean touchWallpaper = true, moveAnimation = true, keyboardCapture, hdr = true, boost = true, balanced = true;
+    private boolean touchWallpaper = true, keyboardCapture, hdr = true, boost = true, balanced = true;
     private float headroom;
     boolean areWallpaperTouchEventsEnabled() { return touchWallpaper; }
     void setWallpaperTouchEventsEnabled(boolean v) { touchWallpaper = v; }
-    boolean canPlayMoveAnimation() { return moveAnimation; }
-    void setCanPlayMoveAnimation(boolean v) { moveAnimation = v; }
+    boolean canPlayMoveAnimation() { return (privateFlags & 0x40) == 0; }
+    void setCanPlayMoveAnimation(boolean v) { if (v) privateFlags &= ~0x40; else privateFlags |= 0x40; }
     boolean hasKeyboardCapture() { return keyboardCapture; }
     void setKeyboardCaptureEnabled(boolean v) { keyboardCapture = v; }
     boolean isHdrConversionEnabled() { return hdr; }
@@ -304,9 +304,11 @@ class Lp implements Hosts.Attached {
       return changed;
     }
     @Hosts.Internal void copy(Window o) {
+      Object mine = token;
       for (var f : Window.class.getFields()) try {
         if (!java.lang.reflect.Modifier.isStatic(f.getModifiers())) f.set(this, f.get(o));
       } catch (IllegalAccessException e) { throw new AssertionError(e); }
+      if (mine != null) token = mine; // a window stays with its activity
       title = o.title;
       fitTypes = o.fitTypes;
       fitSides = o.fitSides;

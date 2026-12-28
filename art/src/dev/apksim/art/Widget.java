@@ -616,7 +616,9 @@ class Widget extends Traits implements Hosts.Peer {
       vVisibility(this, visibility);
       vRefresh();
       for (View c : List.copyOf(children)) ((Widget) c).attach(true);
+      if (overlay != null) ((Overlay) overlay.data).attach(true);
     } else {
+      if (overlay != null) ((Overlay) overlay.data).attach(false);
       for (View c : List.copyOf(children)) ((Widget) c).attach(false);
       if (focused) { Win win = attachedWin(); if (win != null) win.unfocus(this); }
       windowVisibility(8);

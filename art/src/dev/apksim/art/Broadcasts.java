@@ -15,7 +15,7 @@ import java.util.Set;
 
 /**
  * Broadcasts inside the one app: receivers registered in code and in the manifest, ordered and sticky ones. Nothing
- * reaches another app, and the only system broadcast is the state of a battery that is full and not charging.
+ * reaches another app, and the only system broadcast is the state of a full battery on mains, as BatteryManager and Jobs have it.
  */
 final class Broadcasts {
   static final String TYPE = "Landroid/content/BroadcastReceiver;", RESULT = "Landroid/content/BroadcastReceiver$PendingResult;";
@@ -44,7 +44,7 @@ final class Broadcasts {
     battery.action = "android.intent.action.BATTERY_CHANGED";
     battery.flags = 0x60000000;
     Map<String, Object> extras = battery.extras().values;
-    extras.putAll(Map.of("status", 3, "health", 2, "present", true, "level", 100, "scale", 100, "plugged", 0,
+    extras.putAll(Map.of("status", 5, "health", 2, "present", true, "level", 100, "scale", 100, "plugged", 1,
         "voltage", 4300, "temperature", 250, "technology", "Li-ion", "battery_low", false));
     extras.putAll(Map.of("icon-small", 0x0108058a, "android.os.extra.CYCLE_COUNT", 1, "android.os.extra.CHARGING_STATUS", 1));
     sticky.put(battery.action, Intents.peer(battery));

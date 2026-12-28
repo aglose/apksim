@@ -110,7 +110,7 @@ public final class Sensor {
   public String getStringType() { return stringType; }
   public int getType() { return type; }
   public int getVersion() { return version; }
-  public int getId() { return handle; }
+  public int getId() { return 0; } // no persistent per-app ID; the handle only indexes the current catalog
   public int getHandle() { return handle; }
   public float getMaximumRange() { return range; }
   public float getResolution() { return resolution; }

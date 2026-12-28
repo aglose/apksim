@@ -1,0 +1,185 @@
+package dev.apksim.art;
+
+import dev.apksim.art.Vm.Obj;
+import java.util.List;
+import java.util.Objects;
+
+/** State a phone's own framework keeps for an app: whose window it is, the bars, the keyboard, the battery and the network. */
+public final class DeviceStateTest {
+  private static final String VIEW = "Landroid/view/View;", LAYOUT = "Landroid/view/WindowManager$LayoutParams;", SUBTYPE = "Landroid/view/inputmethod/InputMethodSubtype;",
+      INFO = "Landroid/view/inputmethod/InputMethodInfo;", TEXT = "Ljava/lang/String;";
+  private static Vm vm;
+  private static Obj activity;
+
+  private static void expect(Object expected, Object actual) {
+    if (!Objects.equals(expected, actual)) throw new AssertionError("expected " + expected + ", got " + actual);
+  }
+  private static Object service(String name) { return vm.call(activity, "getSystemService", "(" + TEXT + ")Ljava/lang/Object;", name); }
+  private static Obj attributes(Object window) { return (Obj) vm.call(window, "getAttributes", "()" + LAYOUT); }
+  private static Object token(Object window) { return ((Lp.Window) attributes(window).data).token; }
+  private static void frame() { vm.framework.invalidate(); vm.framework.tick(); }
+
+  private static void windows(Object window) {
+    Object mine = token(window), decor = vm.call(window, "getDecorView", "()" + VIEW);
+    if (mine == null) throw new AssertionError("a shown window has no token");
+    // The activity's token is not that of its window.
+    if (mine == vm.call(decor, "getWindowToken", "()Landroid/os/IBinder;")) throw new AssertionError("the activity shares the token of its window");
+
+    // Only the system moves a window that is not floating, unless its app asks.
+    Obj attributes = attributes(window);
+    expect(0, vm.call(attributes, "canPlayMoveAnimation", "()Z"));
+    vm.call(attributes, "setCanPlayMoveAnimation", "(Z)V", 1);
+    expect(1, vm.call(attributes, "canPlayMoveAnimation", "()Z"));
+
+    // New attributes do not take a window from its activity.
+    vm.call(window, "setAttributes", "(" + LAYOUT + ")V", vm.construct(LAYOUT));
+    expect(mine, token(window));
+
+    Obj dialog = vm.construct("Landroid/app/Dialog;", "(Landroid/content/Context;)V", activity);
+    vm.call(dialog, "show", "()V");
+    expect(mine, token(vm.call(dialog, "getWindow", "()Landroid/view/Window;")));
+    vm.call(dialog, "dismiss", "()V");
+
+    // A window can be added for the activity with it, and a panel, which needs a window under it, cannot.
+    Object manager = service("window");
+    String add = "(" + VIEW + "Landroid/view/ViewGroup$LayoutParams;)V";
+    Obj floating = vm.construct(VIEW, "(Landroid/content/Context;)V", activity), at = vm.construct(LAYOUT, "(IIIII)V", 100, 100, 2, 8, -3);
+    ((Lp.Window) at.data).token = mine;
+    vm.call(manager, "addView", add, floating, at);
+    frame();
+    expect(1, vm.call(floating, "isAttachedToWindow", "()Z"));
+    vm.call(manager, "removeViewImmediate", "(" + VIEW + ")V", floating);
+    ((Lp.Window) at.data).type = 1000;
+    try {
+      vm.call(manager, "addView", add, floating, at);
+      throw new AssertionError("a panel was added on an activity's token");
+    } catch (Vm.Thrown e) {
+      if (!(e.value instanceof Obj o && o.type.endsWith("BadTokenException;"))) throw e;
+    }
+  }
+
+  /** What makes the navigation bar's buttons dark on a light background, unless the app says something about the bar. */
+  private static void bars(Object window) {
+    Object bars = vm.call(window, "getInsetsController", "()Landroid/view/WindowInsetsController;");
+    int[][] steps = {{0xff000000, 0}, {0xffffffff, 512}, {0xff202020, 0}, {0xfff0f0f0, 512}};
+    for (int[] step : steps) {
+      vm.call(window, "setBackgroundDrawable", "(Landroid/graphics/drawable/Drawable;)V", Drawables.vmColor(vm, step[0]));
+      expect(step[1], vm.call(bars, "getSystemBarsAppearance", "()I"));
+    }
+    vm.call(window, "setNavigationBarColor", "(I)V", 0xff00ff00);
+    expect(0, vm.call(bars, "getSystemBarsAppearance", "()I"));
+    vm.call(window, "setBackgroundDrawable", "(Landroid/graphics/drawable/Drawable;)V", Drawables.vmColor(vm, 0xffffffff));
+    expect(0, vm.call(bars, "getSystemBarsAppearance", "()I"));
+  }
+
+  private static void keyboard() {
+    Object imm = service("input_method");
+    // The window itself is served while none of its fields has the focus, and nothing takes text then.
+    expect(1, vm.call(imm, "isActive", "()Z"));
+    expect(0, vm.call(imm, "isAcceptingText", "()Z"));
+    Object keyboard = vm.call(imm, "getCurrentInputMethodInfo", "()" + INFO), layout = vm.call(imm, "getCurrentInputMethodSubtype", "()" + SUBTYPE);
+    expect("en_US", vm.call(layout, "getLocale", "()" + TEXT));
+    expect("en-US", vm.call(layout, "getLanguageTag", "()" + TEXT));
+    expect("keyboard", vm.call(layout, "getMode", "()" + TEXT));
+    expect(1, vm.call(keyboard, "getSubtypeCount", "()I"));
+    expect(1, vm.call(layout, "equals", "(Ljava/lang/Object;)Z", vm.call(keyboard, "getSubtypeAt", "(I)" + SUBTYPE, 0)));
+    expect(1, ((List<?>) vm.call(imm, "getEnabledInputMethodSubtypeList", "(" + INFO + "Z)Ljava/util/List;", null, 1)).size());
+  }
+
+  /** androidx's text preferences ask for the keyboard while they build their dialog. It comes up with the dialog. */
+  private static void dialogKeyboard() {
+    Obj dialog = vm.construct("Landroid/app/Dialog;", "(Landroid/content/Context;)V", activity), field = vm.construct("Landroid/widget/EditText;", "(Landroid/content/Context;)V", activity);
+    vm.call(dialog, "setContentView", "(" + VIEW + ")V", field);
+    vm.call(field, "requestFocus", "()Z");
+    Object decor = vm.call(vm.call(dialog, "getWindow", "()Landroid/view/Window;"), "getDecorView", "()" + VIEW);
+    vm.call(vm.call(decor, "getWindowInsetsController", "()Landroid/view/WindowInsetsController;"), "show", "(I)V", 8);
+    expect(false, vm.framework.ime);
+    vm.framework.soft = true; // the screen has a keyboard of its own
+    vm.call(dialog, "show", "()V");
+    frame();
+    expect(true, vm.framework.ime);
+    vm.call(dialog, "dismiss", "()V");
+    frame();
+    expect(false, vm.framework.ime);
+    vm.framework.soft = false;
+  }
+
+  /** A view in an overlay has a parent, and comes and goes with the view under it: androidx's transitions tag that parent. */
+  private static void overlay() {
+    String make = "(Landroid/content/Context;)V", parent = "()Landroid/view/ViewParent;", one = "(" + VIEW + ")V";
+    Obj host = vm.construct("Landroid/widget/FrameLayout;", make, activity), view = vm.construct(VIEW, make, activity);
+    vm.call(activity, "setContentView", one, host);
+    vm.call(host, "addView", one, view);
+    frame();
+    Object overlay = vm.call(host, "getOverlay", "()Landroid/view/ViewGroupOverlay;");
+    vm.call(overlay, "add", one, view);
+    Object holder = vm.call(view, "getParent", parent);
+    if (holder == null || holder == host) throw new AssertionError("the parent in an overlay is " + holder);
+    expect(1, vm.isInstance(holder, "Landroid/view/ViewGroup;") ? 1 : 0);
+    expect(0, vm.call(host, "getChildCount", "()I"));
+    expect(1, vm.call(view, "isAttachedToWindow", "()Z"));
+    frame();
+    vm.call(activity, "setContentView", one, vm.construct(VIEW, make, activity));
+    expect(0, vm.call(view, "isAttachedToWindow", "()Z"));
+    vm.call(overlay, "remove", one, view);
+    expect(null, vm.call(view, "getParent", parent));
+  }
+
+  /** An animation of a property its target lacks is noted in the log, and runs to its end without it. */
+  private static void missingProperty() {
+    Obj view = vm.construct(VIEW, "(Landroid/content/Context;)V", activity);
+    for (float[] values : new float[][] {{0, 1}, {1}}) { // from a start, and from what the property is now
+      Object animator = vm.callStatic("Landroid/animation/ObjectAnimator;", "ofFloat", "(Ljava/lang/Object;" + TEXT + "[F)Landroid/animation/ObjectAnimator;", view, "slideFraction", values);
+      vm.call(animator, "start", "()V");
+      vm.call(animator, "end", "()V");
+      expect(0, vm.call(animator, "isRunning", "()Z"));
+    }
+    Object known = vm.callStatic("Landroid/animation/ObjectAnimator;", "ofFloat", "(Ljava/lang/Object;" + TEXT + "[F)Landroid/animation/ObjectAnimator;", view, "alpha", new float[] {0, .5f});
+    vm.call(known, "start", "()V");
+    vm.call(known, "end", "()V");
+    expect(.5f, Float.intBitsToFloat((int) vm.call(view, "getAlpha", "()F")));
+  }
+
+  /** The broadcast, the manager and the job scheduler describe one battery. */
+  private static void battery() {
+    Object filter = vm.construct("Landroid/content/IntentFilter;", "(" + TEXT + ")V", "android.intent.action.BATTERY_CHANGED");
+    Object sticky = vm.call(activity, "registerReceiver", "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;", null, filter);
+    int status = (int) vm.call(sticky, "getIntExtra", "(" + TEXT + "I)I", "status", -1), plugged = (int) vm.call(sticky, "getIntExtra", "(" + TEXT + "I)I", "plugged", -1);
+    Object manager = service("batterymanager");
+    expect(vm.call(manager, "getIntProperty", "(I)I", 6), status);
+    expect(vm.call(manager, "isCharging", "()Z"), (status == 2 || status == 5) && plugged > 0 ? 1 : 0);
+  }
+
+  private static void network() {
+    Object wifi = vm.call(service("connectivity"), "getNetworkInfo", "(I)Landroid/net/NetworkInfo;", 1);
+    expect(1, vm.call(wifi, "getType", "()I"));
+    expect(-1, vm.call(wifi, "getSubtype", "()I")); // TYPE_NONE, as NetworkAgentConfig has it for all but cellular networks
+    Object overlay = vm.call(vm.call(activity, "getDisplay", "()Landroid/view/Display;"), "getOverlaySupport", "()Landroid/hardware/OverlayProperties;");
+    expect(0, vm.call(overlay, "isMixedColorSpacesSupported", "()Z"));
+  }
+
+  /** Without it an app's own Bouncy Castle tests every RSA key of the trust store for being prime. */
+  private static void bouncyCastle() {
+    String get = "(" + TEXT + ")" + TEXT, name = "org.bouncycastle.rsa.max_mr_tests", hosts = System.getProperty(name);
+    expect("0", vm.callStatic("Ljava/lang/System;", "getProperty", get, name));
+    expect(hosts, System.getProperty(name));
+  }
+
+  public static void main(String[] args) {
+    // Each part runs whatever became of the others, so one run names every gap.
+    int failed = 0;
+    vm = new Vm(List.of(), "fixture");
+    expect(0, vm.call(vm.framework.context.instance(Ime.MANAGER), "isActive", "()Z")); // no window yet
+    vm.framework.launch("Landroid/app/Activity;");
+    frame();
+    activity = vm.framework.stack.element().activity;
+    Object window = vm.call(activity, "getWindow", "()Landroid/view/Window;");
+    for (Runnable part : new Runnable[] {() -> windows(window), () -> bars(window), DeviceStateTest::keyboard, DeviceStateTest::dialogKeyboard, DeviceStateTest::overlay, DeviceStateTest::missingProperty,
+        DeviceStateTest::battery, DeviceStateTest::network, DeviceStateTest::bouncyCastle}) {
+      try { part.run(); }
+      catch (Throwable e) { failed++; e.printStackTrace(); }
+    }
+    if (failed > 0) throw new AssertionError(failed + " parts failed");
+    System.out.println("device state checks passed");
+  }
+}
