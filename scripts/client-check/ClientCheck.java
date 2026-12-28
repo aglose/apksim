@@ -653,7 +653,10 @@ public class ClientCheck {
           && l.tag().equals("AndroidRuntime") && l.message().startsWith("FATAL EXCEPTION")), last);
     }
 
-    // A listener that stops for a while: more is logged than the connection (a long tag fills it) and the log hold.
+    // A listener that stops for a while: more is logged than can wait for it. That is up to 40,000 lines on a slow machine, all
+    // the log keeps (20,000) and as many again already taken from it to be sent; the long tag fills the connection.
+    // Other lines of the app's may be among the missed ones, so a few more than were written here are right too.
+    int written = 80_000;
     CountDownLatch go = new CountDownLatch(1);
     String tag = "Flood" + "d".repeat(2000);
     AtomicInteger flood = new AtomicInteger();
@@ -668,14 +671,14 @@ public class ClientCheck {
         Thread.currentThread().interrupt();
       }
     }).start()) {
-      for (int i = 0; i < 8; i++) busy.shell("log", "-t", tag, "x\n".repeat(4999) + "x");
+      for (int i = 0; i < written / 5000; i++) busy.shell("log", "-t", tag, "x\n".repeat(4999) + "x");
       go.countDown();
       int all = 0;
-      for (int i = 0; i < 100 && all != 40_000; i++) {
+      for (int i = 0; i < 200 && all < written; i++) {
         Thread.sleep(100);
         all = flood.get() + missed.stream().filter(m -> m.contains(" lines of the app's log missed")).mapToInt(m -> Integer.parseInt(m.split(" ")[0])).sum();
       }
-      check("a slow listener is told how many lines it missed", all == 40_000 && !missed.isEmpty(), flood + " read, " + missed);
+      check("a slow listener is told how many lines it missed", all >= written && all <= written + 100 && !missed.isEmpty(), flood + " read, " + missed);
     }
 
     Path notAnApk = Files.writeString(Files.createTempFile("client-check", ".apk"), "not an APK");
