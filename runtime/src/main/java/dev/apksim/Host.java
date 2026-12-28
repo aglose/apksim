@@ -4909,6 +4909,10 @@ public class Host {
           pendingScript.add(new SimWindow.Event(SimWindow.CHAR, 0, 0, ch));
         }
       }
+      case "clear-text" -> {
+        Nodes.Node editor = Nodes.focusedEditor(AccessibleWindows.reported(rootViews()), a.length > 1 ? a[1] : null);
+        if (editor == null || !editor.setText("")) return Answers.failed("error: cannot clear the focused editor");
+      }
       case "type64" -> {
         // type64 BASE64: UTF-8 text typed as it is, spaces included (a command line splits on whitespace).
         String text = new String(java.util.Base64.getDecoder().decode(a.length > 1 ? a[1] : ""), java.nio.charset.StandardCharsets.UTF_8);
@@ -5102,6 +5106,14 @@ public class Host {
         // Combined activity + `nodes tree` in one control round-trip (scripts/crawl.py).
         // `ui-tree fast` skips TextTruncation reflection (only needed by font-scale/locale sweeps).
         Activity top = focusedActivity();
+        if (a.length > 1 && a[1].equals("mcp")) {
+          try {
+            Selector selector = a.length > 2 ? Selector.parse(a, 2) : null;
+            return Nodes.mcp(AccessibleWindows.reported(rootViews()), top == null ? "none" : top.getClass().getName(), w, h, selector);
+          } catch (IllegalArgumentException e) {
+            return Answers.failed(e.getMessage());
+          }
+        }
         if (top == null) return "none";
         String act = top.getClass().getName();
         boolean checkTruncation = !(a.length > 1 && a[1].equals("fast"));

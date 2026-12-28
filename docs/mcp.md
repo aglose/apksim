@@ -178,6 +178,16 @@ On the test app's Trips tab, enter two lines in the note field with one call.
 In a single-line field Enter can submit the form or move focus before the next line. Tabs, carriage returns
 and other ASCII control characters below space are refused before tapping. The call waits once after typing.
 
+With the default runtime, an already focused editor keeps its cursor and selection. To replace its
+contents, use `clear`. Omit the target to use the focused editor. Use empty text to clear it without typing.
+
+```json
+{"tool":"type","arguments":{"selector":"field=true","clear":true,"text":"Updated note"}}
+```
+
+The call fails before typing if the target is not editable, focus landed on a different editor,
+or the editor refused the accessibility set-text action. The optional ART engine omits `clear`.
+
 ### Waiting for a change
 
 On `tap`, `type`, `key`, `swipe` and `back`, give `until` a selector to wait for a matching visible node
@@ -206,12 +216,17 @@ tap 734,1486 ok | MainActivity
 ~ e1 "FAB clicks: 0" -> "FAB clicks: 1"
 ```
 
-By default the server waits for `settle`, reads `nodes`, and lists `+` added, `-` removed and `~` changed
+By default the server waits for `settle`, reads the screen, and lists `+` added, `-` removed and `~` changed
 nodes against the last answer. A reference (`e1`) stays with a node of the same kind and id while it is on screen
-(the same text, or the same place with other text). A text-less clickable box holding one text node is folded into it, so a
-nav item or list row is one line; the answer lists changed, then added, then removed nodes, and more than 30 end with a pointer to `nodes` (so on a
-new screen it is what went that is cut, not what came). A node line is
+(the same text, or the same place with other text). The answer lists changed, then added, then removed nodes. After 30 changes it points to `nodes` for the full list. A node line is
 `ref "label" click|field`.
+
+On the default runtime, bounds and tap centres stay inside the display and enclosing scroll areas.
+Strips at most four pixels wide or high are omitted. A row with a single label and decorative
+children gets one ref. Short captions belonging to a clickable list row can share that row's line.
+You can still tap the row by the exact text of any caption.
+A nested switch, checkbox or editor keeps its own ref, even if it repeats
+the row's label. An unlabelled control can show its resource name or test tag as `#name`.
 
 Before acting on a ref, MCP checks the live screen again. A tap follows a matching label that moved
 and reports the old and new coordinates. If a label changed between calls, identical rows moved,
@@ -296,6 +311,16 @@ the whole screen returned 49 rows in 902 bytes and took three commands. After th
 reply stopped at 30 changes (619 bytes), while the full list had 68 rows (1,202 bytes).
 Opening About returned six changes in 297 bytes. With only three rows in the dialog, a full
 read was smaller at 203 bytes. Compare both kinds of reply when changing the server.
+
+On macOS with the same debug APK before and after tree pruning (baseline `9ea1631bc`), a full
+Home read went from 49 rows and 902 bytes to 32 rows and 851 bytes. After scrolling, the list
+went from 68 rows and 1,202 bytes to 40 rows and 1,057 bytes. The dialog stayed at three rows
+and 203 bytes. Grouping captions saves more lines than bytes. The first 30 rows of Home now
+include more of the screen, so the launch reply grew from 593 to 839 bytes.
+
+Each full read took two control commands instead of three. A coordinate tap went from five
+to three, a text tap from six to four, and focusing and typing the note from eight to six.
+An already focused editor also saves a tap and a settle.
 
 ## Using the optional interpreter
 

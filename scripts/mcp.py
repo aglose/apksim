@@ -80,7 +80,7 @@ def unquote(v):
 
 
 def parse_nodes(raw):
-    """`nodes` output -> list of dicts. A clickable box with no text that holds exactly one text node is folded into it
+    """The ART engine's flat `nodes` output. A clickable box with no text that holds exactly one text node is folded into it
     (a nav item or list row is one entry, tapped at the box's centre)."""
     out = []
     for ent in ENTRY.split(raw.replace("\n", " ")):
@@ -110,13 +110,90 @@ def parse_nodes(raw):
     return [n for i, n in enumerate(out) if i not in drop]
 
 
+def parse_tree(records, size, matches=None):
+    """A depth-first ui-tree mcp reply. Keep the inherited viewport and nearest control on a depth stack.
+    Each label belongs to at most one control. Never infer ownership from coincident rectangles."""
+    out, stack = [], []
+    for depth, role, rid, flags, bounds, text, desc, hint, uid, *match in records:
+        while stack and stack[-1][0] >= depth:
+            stack.pop()
+        _, clip, owner, parent = stack[-1] if stack else (-1, (0, 0, *size), None, None)
+        l, t, r, b = (op(x, y) for op, x, y in zip((max, max, min, min), bounds, clip))
+        box = l, t, r, b
+        if "s" in flags:
+            clip = box
+        if "v" not in flags or r - l <= 4 or b - t <= 4:
+            stack.append((depth, clip, owner, None))
+            continue
+        field = "e" in flags or role == "EditText"
+        # Compose also publishes empty, passive role nodes under the real checkable control.
+        form = field or "k" in flags or (role in ("CheckBox", "Switch", "RadioButton") and "f" in flags)
+        click = form or "c" in flags or "l" in flags
+        n = dict(b=box, field=field, click=click, pw="p" in flags, id=rid, role=role, uid=uid,
+                 text=text, desc=desc, hint=hint, focused="F" in flags, selected="S" in flags)
+        if matches is not None and match:
+            matches.append(dict(match[0], b=box, focused=n["focused"], uid=uid))
+        if parent:
+            # Keep the full identity for drift checks even when the label is redundant in the answer.
+            n["duplicate"] = bool(label(n) and label(n) in (parent["text"], parent["desc"], parent["hint"]))
+        if click or "f" in flags:
+            if owner:
+                owner["nested"] = True
+                if contains(n, center(owner)):
+                    owner["covered"] = True
+            owner = n
+            if not label(n) or field:
+                n["labels"] = []
+                n["form"] = form
+        elif label(n) and owner and "labels" in owner and not n.get("duplicate"):
+            owner["labels"].append(n)
+        stack.append((depth, clip, owner, n))
+        if click or (label(n) and not n.get("duplicate")) or "labels" in n:
+            out.append(n)
+
+    for n in out:
+        labels = n.pop("labels", [])
+        if not labels or n.get("covered"):
+            continue
+        # A floating field label can sit across the editor's top edge when focused.
+        if not n["field"] and not all(contains(n, center(c)) for c in labels):
+            continue
+        if n.get("form"):
+            # The field/switch itself must survive, with its own id, focus, role and password state.
+            if len(labels) != 1 or n.get("nested") or n["hint"]:
+                continue
+            n["hint"] = label(labels[0])
+            if labels[0]["id"]:
+                n["box_id"] = labels[0]["id"]
+        elif len(labels) == 1 and not n.get("nested"):
+            child = labels[0]
+            child.update(click=True, box=n["b"], box_id=n["id"], tap=center(n), box_uid=n["uid"])
+            n["folded"] = True
+            continue
+        elif (n["click"] and 2 <= len(labels) <= 4 and n["b"][3] - n["b"][1] <= size[1] // 4
+              and all(c["role"] == "TextView" and not c["id"] and len(label(c)) <= 60 for c in labels)):
+            # Short, passive captions of one list row. Nested controls own their own labels. Keep
+            # every exact text alias so "Item 1" still wins over a substring of "Item 10".
+            n["captions"] = tuple(label(c) for c in labels)
+            n["text"] = " · ".join(n["captions"])
+        else:
+            continue
+        n["label_uids"] = [c["uid"] for c in labels]
+        for c in labels:
+            c["folded"] = True
+    return [n for n in out if not n.get("folded") and (n["click"] or label(n))]
+
+
 def label(n):
     return n["text"] or n["desc"] or n["hint"]
 
 
 def line(n):
     kind = ("pw-field" if n["pw"] else "field") if n["field"] else ("click" if n["click"] else "")
-    s = n["ref"] + (" " + json.dumps(label(n), ensure_ascii=False) if label(n) else "")
+    s = n["ref"] + (" " + json.dumps(label(n), ensure_ascii=False) if label(n) and not n.get("duplicate") else "")
+    if (not label(n) or n.get("duplicate")) and n["id"]:
+        tag = n["id"].rsplit("/", 1)[-1]
+        s += " #" + (tag if re.fullmatch(r"[\w.-]+", tag) else json.dumps(tag, ensure_ascii=False))
     if n["field"] and n["hint"] and n["text"]:
         s += " hint=" + json.dumps(n["hint"], ensure_ascii=False)
     return s + (" " + kind if kind else "")
@@ -197,7 +274,7 @@ class Tree:
         old = self.nodes
         for o in old:
             o.pop("_from", None)  # keep only the previous tree, not a chain of every earlier one
-        free = list(range(len(old)))
+        free = dict(enumerate(old))
         for n in new:
             n["ref"] = None
         # A refresh between actions must not reassign a vanished row's ref to the first remaining
@@ -213,51 +290,45 @@ class Tree:
 
         before, after = positions(old), positions(new)
         repeated = {k for group in (before, after) for k, pts in group.items() if len(pts) > 1}
-        ambiguous = {k for k in repeated if sorted(before[k]) != sorted(after[k])
+        ambiguous = {k for k in repeated if len(before[k]) != len(after[k]) or set(before[k]) != set(after[k])
                      or len(set(before[k])) != len(before[k])}
 
-        def compatible(o, n):
-            if identity(o) != identity(n):
-                return False
-            if key(o) in repeated or key(n) in repeated:
-                return key(o) == key(n) and center(o) == center(n) and key(o) not in ambiguous
-            return True
-
-        # 1. the same label and kind.
-        for n in new:
-            if not label(n):
-                continue
-            for i in free:
-                o = old[i]
-                if label(o) == label(n) and compatible(o, n):
-                    n["ref"] = o["ref"]
-                    n["_from"] = o
-                    free.remove(i)
-                    break
-        # 2. other text in the same place and kind.
-        for n in new:
-            if n["ref"]:
-                continue
-            for i in free:
-                o = old[i]
-                if o["b"][:2] == n["b"][:2] and label(o) and compatible(o, n):
+        def match(index):
+            # Keep the old traversal order when several labels start at the same point.
+            candidates = collections.defaultdict(collections.deque)
+            for i, o in free.items():
+                k = index(o, True)
+                if k is not None:
+                    candidates[k].append(i)
+            for n in new:
+                if not n["ref"] and (hits := candidates.get(index(n, False))):
+                    o = free.pop(hits.popleft())
                     n["ref"], n["_from"] = o["ref"], o
-                    free.remove(i)
-                    break
-        # 3. unlabelled clickables: the same box.
-        for n in new:
-            if n["ref"]:
-                continue
-            for i in free:
-                if old[i]["b"] == n["b"] and not label(old[i]) and not label(n) and compatible(old[i], n):
-                    n["ref"], n["_from"] = old[i]["ref"], old[i]
-                    free.remove(i)
-                    break
+
+        # 1. A unique label can move. Repeated labels must keep their whole group of centres.
+        def by_label(n, previous):
+            k = key(n)
+            if label(n) and k not in ambiguous:
+                return k, center(n) if k in repeated else None
+
+        # 2. Other text in the same place and kind (a counter). Never fall back for a repeated label.
+        def by_position(n, previous):
+            if key(n) not in repeated and (not previous or label(n)):
+                return identity(n), n["b"][:2]
+
+        # 3. An unlabelled control only keeps its ref at the same box.
+        def by_box(n, previous):
+            if not label(n) and key(n) not in ambiguous:
+                return identity(n), n["b"]
+
+        match(by_label)
+        match(by_position)
+        match(by_box)
         for n in new:
             if not n["ref"]:
                 self.seq += 1
                 n["ref"] = "e%d" % self.seq
-        removed = [old[i] for i in free]
+        removed = list(free.values())
         added = [n for n in new if "_from" not in n]
         changed = [n for n in new if "_from" in n and (label(n["_from"]) != label(n) or n["_from"]["click"] != n["click"])]
         self.nodes = new
@@ -345,6 +416,7 @@ class Instance:
         self.stderr = collections.deque(maxlen=4000)
         self.slock = threading.Lock()
         self.tree = Tree()
+        self.last_activity = None
         self.cv = threading.Condition()
         self.size = (822, 1782)
         self.rec_files = []
@@ -562,11 +634,17 @@ class Server:
             raise Fail("unknown instance " + str(iid))
         return self.inst[iid]
 
-    def nodes(self, i, mode="update"):
-        raw = i.cmd("nodes")
-        if raw.startswith("error"):
-            raise Fail(raw)
-        return parse_nodes(raw)
+    def nodes(self, i, selector=None):
+        if i.engine == "art":
+            i.last_activity = self.activity(i)
+            return parse_nodes(self.act(i, "nodes"))
+        # Always take a fresh tree: a cached settle can predate a change of focus or an overlay.
+        raw = self.act(i, "ui-tree mcp" + (" visible=true " + selector if selector else ""))
+        act, w, h, records = json.loads(raw)
+        i.last_activity, i.size = act.rsplit(".", 1)[-1], (w, h)
+        matches = [] if selector else None
+        nodes = parse_tree(records, i.size, matches)
+        return matches if selector else nodes
 
     def settle(self, i):
         r = i.cmd("settle 2500 150")
@@ -620,8 +698,8 @@ class Server:
         """Settle, read the tree and answer with what changed since the last answer."""
         if note is None:
             note = self.settle(i)
-        act = self.activity(i)
         added, removed, changed = i.tree.update(self.nodes(i))
+        act = i.last_activity
         lines = describe_change(added, removed, changed)
         if not lines:
             lines = ["no change"]
@@ -629,12 +707,6 @@ class Server:
         if act != before_act:
             h += " (was %s)" % before_act
         return h + "\n" + "\n".join(lines)
-
-    def prepare(self, i):
-        if not i.tree.nodes:
-            self.settle(i)
-            i.tree.update(self.nodes(i))
-        return self.activity(i)
 
     # --- tools
     def t_launch(self, a):
@@ -694,12 +766,13 @@ class Server:
                 i.cursor = "on"
             i.connect()
             r = i.cmd("settle 20000 300")
-            m = re.search(r"mBounds=Rect\(0, 0 - (\d+), (\d+)\)", i.cmd("config"))
-            if m:
-                i.size = (int(m.group(1)), int(m.group(2)))
-            added, _, _ = i.tree.update(self.nodes(i))
+            if i.engine == "art":
+                m = re.search(r"mBounds=Rect\(0, 0 - (\d+), (\d+)\)", i.cmd("config"))
+                if m:
+                    i.size = (int(m.group(1)), int(m.group(2)))
+            i.tree.update(self.nodes(i))
             shown = [line(n) for n in i.tree.nodes if label(n) or n["click"]]
-            act = self.activity(i)
+            act = i.last_activity
         except Fail:
             i.close()
             raise
@@ -778,17 +851,25 @@ class Server:
         """The on-screen nodes a selector names (the instance's `ui find`), each with its ref where the last answer has one."""
         if not isinstance(sel, str) or not sel.strip() or any(ord(c) < 32 for c in sel):
             raise Fail("selector: KEY=VALUE words, such as resId=fab or desc=Rename role=Button")
-        r = json.loads(self.act(i, "ui find visible=true %s limit=50" % sel))
-        found = [n for n in r["nodes"] if not n.get("offscreen")]
-        known = {}
+        if i.engine == "art":
+            r = json.loads(self.act(i, "ui find visible=true %s limit=50" % sel))
+            found = [n for n in r["nodes"] if not n.get("offscreen")]
+            known = {n["b"]: n["ref"] for n in i.tree.nodes}
+            for n in i.tree.nodes:
+                if "box" in n:
+                    known.setdefault(n["box"], n["ref"])
+            for n in found:
+                n["b"] = tuple(n["bounds"])
+                n["ref"] = known.get(n["b"])
+            return found, r["count"]
+        found = self.nodes(i, sel)
+        known = {n[k]: n["ref"] for n in i.tree.nodes for k in ("uid", "box_uid") if k in n}
         for n in i.tree.nodes:
-            known[n["b"]] = n["ref"]
-            if "box" in n:
-                known.setdefault(n["box"], n["ref"])
-        for n in found:
-            n["b"] = tuple(n["bounds"])
-            n["ref"] = known.get(n["b"])
-        return found, r["count"]
+            for uid in n.get("label_uids", ()):
+                known[uid] = n["ref"]
+        for n in found[:50]:
+            n["ref"] = known.get(n["uid"])
+        return found[:50], len(found)
 
     def find(self, i, a):
         """The node a ref, selector or text names, from the screen as it is now; selector and text must name one."""
@@ -804,7 +885,10 @@ class Server:
             return ex[0]
         want = a["text"].lower()
         cands = [n for n in self.nodes(i) if label(n)]
-        ex = [n for n in cands if label(n).lower() == want] or [n for n in cands if want in label(n).lower()]
+        ex = [n for n in cands if label(n).lower() == want or (n["field"] and n["hint"].lower() == want)
+              or any(part.lower() == want for part in n.get("captions", ()))]
+        if not ex:
+            ex = [n for n in cands if want in label(n).lower()]
         if not ex:
             raise Fail("no node with text %r: call nodes" % a["text"])
         if len(ex) > 1:
@@ -890,7 +974,7 @@ class Server:
             if "selector" not in a and not valid_tap_target(point):
                 raise Fail("count needs one ref, text, selector, or integer x and y")
 
-        before = self.prepare(i)
+        before = i.last_activity
         shifts = []
         for k in range(count):
             try:
@@ -923,17 +1007,30 @@ class Server:
     def t_type(self, a):
         i = self.get(a)
         t = a.get("text")
-        if not isinstance(t, str) or not t or any(ord(c) < 32 and c != "\n" for c in t):
-            raise Fail("text: a non-empty string with no control characters except newline")
+        clear = a.get("clear", False)
+        if type(clear) is not bool or ("clear" in a and i.engine == "art"):
+            raise Fail("clear: expected a boolean on the default runtime")
+        if clear:
+            targets = [a[k] for k in ("ref", "tap_text", "selector") if k in a]
+            if len(targets) > 1 or any(not isinstance(v, str) or not v.strip() for v in targets):
+                raise Fail("clear: give one target or omit it to clear the focused field")
+        if not isinstance(t, str) or (not t and not clear) or any(ord(c) < 32 and c != "\n" for c in t):
+            raise Fail("text: expected text without control characters except newline (empty requires clear)")
         try:
             data = t.encode()
         except UnicodeEncodeError:
             raise Fail("text: expected valid Unicode") from None
-        before = self.prepare(i)
+        before = i.last_activity
+        editor = None
         if a.get("ref") or a.get("tap_text") or a.get("selector"):
-            x, y = self.tap_point(i, {"ref": a.get("ref"), "text": a.get("tap_text"), "selector": a.get("selector")})
-            self.act(i, "tap %d %d" % (x, y))
-            self.settle(i)
+            editor = self.find(i, {"ref": a.get("ref"), "text": a.get("tap_text"), "selector": a.get("selector")})
+            if clear and not editor["field"]:
+                raise Fail("clear: target must be an editable field")
+            if not (editor.get("field") and editor.get("focused")):
+                self.act(i, "tap %d %d" % center(editor))
+                self.settle(i)
+        if clear:
+            self.act(i, "clear-text" + (" " + editor["uid"] if editor else ""))
         # type64 keeps spaces and Unicode together. Never echo its payload, even in a failed reply.
         for index, part in enumerate(data.split(b"\n")):
             if index:
@@ -948,13 +1045,13 @@ class Server:
         if not KEYS.match(k):
             raise Fail("key: a name such as ENTER, DEL, TAB, A")
         mods = [m for m in a.get("modifiers", []) if m in ("ctrl", "shift", "alt", "meta")]
-        before = self.prepare(i)
+        before = i.last_activity
         r = self.act(i, "key %s %d %s" % (k, max(1, min(int(a.get("count", 1)), 50)), " ".join(mods)))
         return self.finish_action(i, "key " + k + ("" if r == "ok" else " " + r), before, a)
 
     def t_swipe(self, a):
         i = self.get(a)
-        before = self.prepare(i)
+        before = i.last_activity
         m = re.search(r"mBounds=Rect\(0, 0 - (\d+), (\d+)\)", i.cmd("config"))
         if m:
             i.size = (int(m.group(1)), int(m.group(2)))
@@ -979,7 +1076,7 @@ class Server:
 
     def t_back(self, a):
         i = self.get(a)
-        before = self.prepare(i)
+        before = i.last_activity
         return self.finish_action(i, "back " + self.act(i, "back"), before, a)
 
     def t_open_url(self, a):
@@ -989,7 +1086,7 @@ class Server:
             raise Fail("url: scheme://... without spaces")
         if re.match(r"(?i)(file|content|intent|android-app)://", u):
             raise Fail("url: file, content and intent links are not opened (they name host files or other apps)")
-        before = self.prepare(i)
+        before = i.last_activity
         return self.answer(i, "open " + self.act(i, "open " + u), before)
 
     def t_device(self, a):
@@ -999,7 +1096,7 @@ class Server:
             raise Fail("unsupported ART device setting")
         if s not in DEVICE or not re.fullmatch(DEVICE[s], v):
             raise Fail("setting/value: " + "; ".join("%s %s" % (k, p) for k, p in DEVICE.items()))
-        before = self.prepare(i)
+        before = i.last_activity
         if s == "process-death":
             # EOF alone could also mean an app crash. Only the replacement JVM can confirm this task.
             task = os.urandom(16).hex()
@@ -1021,13 +1118,13 @@ class Server:
         if a.get("selector"):
             found, total = self.select(i, a["selector"])
             more = " (the first 50 of %d matches)" % total if total > 50 else ""
-            return "%s | %d nodes%s\n%s" % (self.activity(i), len(found), more, "\n".join(
+            return "%s | %d nodes%s\n%s" % (i.last_activity, len(found), more, "\n".join(
                 found_line(n) + (" @%d,%d,%d,%d" % n["b"] if a.get("bounds") and n["ref"] else "") for n in found))
         q = (a.get("text") or "").lower()
         rows = [n for n in i.tree.nodes if (label(n) or n["click"]) and (not q or q in label(n).lower())]
         bounds = a.get("bounds")
         out = [line(n) + (" @%d,%d,%d,%d" % n["b"] if bounds else "") for n in rows]
-        return "%s | %d nodes\n%s" % (self.activity(i), len(rows), "\n".join(out))
+        return "%s | %d nodes\n%s" % (i.last_activity, len(rows), "\n".join(out))
 
     def t_inspect(self, a):
         """The `ui` commands (docs/ui-inspection.md) as an outline an agent can read: the JSON tree is 100+ KB a screen."""
@@ -1259,8 +1356,8 @@ TOOLS = [
                   "items": {"type": "object", "properties": TAP_TARGET, "additionalProperties": False,
                             "oneOf": [{"required": ["ref"], "maxProperties": 1}, {"required": ["text"], "maxProperties": 1},
                                       {"required": ["x", "y"], "maxProperties": 2}]}}))),
-    ("type", "Type text, pressing Enter for each newline (optionally tap ref/tap_text/selector first).", S(
-        {"text": STR, "ref": STR, "tap_text": STR, "selector": SEL}, ["text"])),
+    ("type", "Type text, pressing Enter for each newline (focus ref/tap_text/selector first if needed).", S(
+        {"text": STR, "ref": STR, "tap_text": STR, "selector": SEL, "clear": {"type": "boolean"}}, ["text"])),
     ("key", "Press a key (ENTER, DEL, TAB, ...).", S({"key": STR, "count": INT, "modifiers": {"type": "array", "items": STR}}, ["key"])),
     ("swipe", "Swipe by direction (up scrolls to later content; from the centre or a ref/text) or x1,y1,x2,y2.", S(
         {"direction": {"type": "string", "enum": ["up", "down", "left", "right"]}, "ref": STR, "text": STR,
@@ -1321,6 +1418,11 @@ def art_tools():
             desc = "Start a trusted APK offline on ART. Use a preset device or a custom size."
             del props["record"]
             props["options"]["description"] = "Options: " + ", ".join(sorted(ART_OPTIONS))
+        elif name == "type":
+            props.pop("clear", None)
+        elif name == "steps":
+            for step in props["steps"]["items"]["oneOf"]:
+                step["properties"].pop("clear", None)
         elif name == "inspect":
             desc = "Inspect the accessible view hierarchy, a node or a screen point."
             props["action"]["enum"] = ["tree", "at", "node"]

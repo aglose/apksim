@@ -123,7 +123,9 @@ def parse_tree(reply):
         except ValueError:
             continue
         if len(box) == 4:
-            recs.append(Rec(int(f[0]), f[1], f[2], f[3], box, f[5], f[6], f[7]))
+            # Focus and selection are transient. Keep them out of screen_sig's warm-return comparison.
+            flags = f[3].replace("F", "").replace("S", "")
+            recs.append(Rec(int(f[0]), f[1], f[2], flags, box, f[5], f[6], f[7]))
     return recs
 
 

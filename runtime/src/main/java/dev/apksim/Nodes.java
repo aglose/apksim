@@ -289,7 +289,7 @@ public final class Nodes {
    * `nodes tree`: every node, with its depth, class, view id name, state flags and bounds, whether or not it has
    * anything to say (scripts/crawl.py hashes the structure and finds what to tap). Records are separated by \u001e,
    * fields by a tab: depth, class, id, flags (c clickable, l long-clickable, e editable, k checkable, K checked,
-   * s scrollable, f focusable, p password, d disabled, v visible to the user, t text cut off: TextTruncation), l,t,r,b, text, description, hint
+   * s scrollable, f focusable, F focused, S selected, p password, d disabled, v visible to the user, t text cut off: TextTruncation), l,t,r,b, text, description, hint
    * (tabs and line breaks in them become spaces). With [ids] (`nodes tree ids`) a ninth field: the node's id in
    * `ui tree` (Inspect), where the node is there as `a11y`: v12 for a view's own node, c345 for a node Compose publishes
    * (its layout node's semantics id), v12:7 for another provider's virtual node 7 under view v12.
@@ -309,17 +309,7 @@ public final class Nodes {
     walkDepth(roots, (n, depth) -> {
       AccessibilityNodeInfo i = n.info;
       i.getBoundsInScreen(r);
-      StringBuilder f = new StringBuilder();
-      if (i.isClickable()) f.append('c');
-      if (i.isLongClickable()) f.append('l');
-      if (i.isEditable()) f.append('e');
-      if (i.isCheckable()) f.append('k');
-      if (i.isChecked()) f.append('K');
-      if (i.isScrollable()) f.append('s');
-      if (i.isFocusable()) f.append('f');
-      if (i.isPassword()) f.append('p');
-      if (!i.isEnabled()) f.append('d');
-      if (n.onScreen()) f.append('v');
+      StringBuilder f = flags(n);
       if (cut != null && !n.text().isEmpty() && cut.cutOff(n)) f.append('t');
       b.append(depth).append('\t').append(flat(String.valueOf(i.getClassName()))).append('\t')
           .append(i.getViewIdResourceName() == null ? "" : flat(i.getViewIdResourceName())).append('\t').append(f).append('\t')
@@ -330,6 +320,50 @@ public final class Nodes {
       b.append('\u001e');
     });
     return b.toString();
+  }
+
+  private static StringBuilder flags(Node n) {
+    AccessibilityNodeInfo i = n.info;
+    StringBuilder f = new StringBuilder();
+    if (i.isClickable()) f.append('c');
+    if (i.isLongClickable()) f.append('l');
+    if (i.isEditable()) f.append('e');
+    if (i.isCheckable()) f.append('k');
+    if (i.isChecked()) f.append('K');
+    if (i.isScrollable()) f.append('s');
+    if (i.isFocusable()) f.append('f');
+    if (i.isFocused()) f.append('F');
+    if (i.isSelected()) f.append('S');
+    if (i.isPassword()) f.append('p');
+    if (!i.isEnabled()) f.append('d');
+    if (n.onScreen()) f.append('v');
+    return f;
+  }
+
+  /** A lossless fast tree for MCP: tabs and newlines in editable text survive the one-line reply.
+   * For a selector include its normal match data, so even a folded child has its ancestors for clipping. */
+  static String mcp(List<View> roots, String activity, int w, int h, Selector selector) {
+    JsonOut j = new JsonOut(4096).arr().str(activity).num(w).num(h).arr();
+    Rect r = new Rect();
+    walkDepth(roots, (n, depth) -> {
+      n.info.getBoundsInScreen(r);
+      String id = n.info.getViewIdResourceName();
+      j.arr().num(depth).str(n.role()).str(id == null || id.isEmpty() ? n.testTag() : id).str(flags(n))
+          .arr().num(r.left).num(r.top).num(r.right).num(r.bottom).endArr()
+          .str(n.info.isPassword() ? "" : n.text()).str(n.description()).str(n.hint()).str(n.uiId());
+      if (selector != null && selector.matches(n)) j.raw(Selector.json(n));
+      j.endArr();
+    });
+    return j.endArr().endArr().b.toString();
+  }
+
+  /** Never clear a different editor if focus moved between resolving the target and dispatch. */
+  static Node focusedEditor(List<View> roots, String id) {
+    List<Node> found = new ArrayList<>();
+    walk(roots, n -> {
+      if (n.onScreen() && n.info.isEditable() && n.info.isEnabled() && n.info.isFocused()) found.add(n);
+    });
+    return found.size() == 1 && (id == null || id.equals(found.get(0).uiId())) ? found.get(0) : null;
   }
 
   private static String flat(String s) {

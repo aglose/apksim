@@ -47,6 +47,9 @@ def sid(recs):
 
 
 def main():
+    raw = "0\tButton\tclose\tcv\t0,0,60,60\tClose\t\t\x1e"
+    check(crawl.screen_sig(crawl.parse_tree(raw)) == crawl.screen_sig(crawl.parse_tree(raw.replace("cv", "cFSv"))),
+          "focus and selection flags keep the same return signature")
     crawl.SCREEN_IDS = 2
     miami = place("Miami", "Florida, United States", 389)
     boston = place("Boston", "Massachusetts, United States", 483)

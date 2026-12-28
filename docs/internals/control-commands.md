@@ -559,7 +559,13 @@ A sub-command nobody knows is a `usage: ` answer in `permission`, `notifications
 `memory`, `logcat` and `debug layout`, which took it for a status question or for their default, and `location` refuses
 a point outside -90 to 90 and -180 to 180.
 `nodes tree [all]` (every accessibility node with depth, class, id and flags, records split by U+001E: what `scripts/crawl.py`
-hashes and taps),
+hashes and taps). `F` means input focus and `S` selected. The crawler ignores both for its return signature.
+`ui-tree mcp [SELECTOR]` returns JSON [activity, width, height, records] directly from the same walk, without
+truncation checks. A record has depth, role, resource id or Compose test tag, flags, bounds, text, description, hint,
+UI id and, for a match, the selector result. Password text stays empty. `clear-text [UI_ID]` writes through
+ACTION_SET_TEXT only on the unique visible, enabled, focused editor and checks its id if supplied. Like typing,
+this is a write under a control lease.
+
 *Views that say nothing until asked* (`LateTrees`; a WebView's page: webview.md, "The tree"): Flutter builds its semantics tree only while AccessibilityManager is enabled, so `nodes` had one empty view
 until `screenreader on`. A command that reads the tree (`LateTrees.reads`) first looks for a shown view whose class, not the framework's, overrides
 `getAccessibilityNodeProvider` (R8 renames FlutterView, not that) and answers null: accessibility is then enabled, without a service or touch

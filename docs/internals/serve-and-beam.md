@@ -660,9 +660,16 @@ is reported to the caller and never reclaimed automatically (`mcp-check.py`, `ap
 A fatal app exception closes the socket, so `events` with an explicit
 instance id reports exit 10 from the child process after it ends.
 `apksim mcp --apps DIR [--out DIR]` (`scripts/mcp.py`, stdlib Python, protocol 2026-07-28 and the handshake revisions): tools to launch and drive instances over `--control`; each action answers with the node changes since the last answer. Allow-listed launch options, output folder only, `--no-autofill`. With both the server's `--window` and the tool's `window: true`, the launch follows the normal Mac window default (canvas, overridable with `APKSIM_WINDOW`). Otherwise it is headless. docs/mcp.md; `scripts/mcp-check.py` checks it.
+The default runtime answers `ui-tree mcp` with activity, display and nodes together (#1419 A1/A5). The fast crawler
+format flattens newlines, so the MCP variant uses JSON and skips the settle cache to see current focus and overlays.
+`parse_tree` intersects scroll ancestors on a depth stack, then folds a single passive label into its control
+unless another control is nested inside. A short clickable row can combine two to four passive, untagged
+TextView captions, keeping each as an exact text alias and keeping separate refs for any nested controls.
+A selector uses the same walk and clips before counting its matches.
+A raw point uses the previous activity for its diff and makes no pre-action read. ART keeps its flat format.
 `Tree.update` and `Server.resolve` (#1419 A2) keep the ids of both the label and its folded tap box.
 Between answers, `resolve` requires the exact label and kind. It checks repeated matches against their
-previous centres and refuses new clickable or editable nodes at the tap point. The flat dump has no
+previous centres and refuses new clickable or editable nodes at the tap point. The accessibility walk has no
 z-order, so this can refuse a tap even if the new control is underneath. `mcp-check.py` swaps two
 Rename icons, drops a row and adds an overlapping button between the two reads.
 `Server.finish_action` (#838) sends `wait until` in place of the final settle when asked, then updates refs and
@@ -674,7 +681,8 @@ leave the reference tree intact for the final diff. `tap` answers when its event
 `text` after the first tap `drawn` sends `settle 500 32 50 tree 100`: without it the lookup read the old screen, and a label
 that moves was tapped at its old place. `tree` ends the wait on a screen that keeps animating. A failed tap stops the
 loop and reports how many were confirmed.
-`t_type` (#1419 A3) checks all the text before tapping. Each LF sends `key ENTER` and each nonempty line
+`t_type` (#1419 A3) validates text before tapping and skips the focus tap and settle for a focused editor.
+`clear` passes the live target's UI id to `clear-text`, so a focus change cannot clear a different field. Each LF sends `key ENTER` and each nonempty line
 uses `type64` as in `journey.py`, preserving spaces and Unicode in one command without reading the host clipboard
 (`paste`). The reply reports the character count. Errors omit the rejected line's payload.
 `mcp-check.py` reads a multiline note back on Trips and checks an error from a stand-in that echoes its input.

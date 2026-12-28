@@ -172,9 +172,7 @@ check(json.loads(p.stdout.readline()).get("error", {}).get("code") == -32602, "p
 t = c.ok("launch", apk=apk)
 print("launch answer:", len(t), "bytes")
 check("MainActivity" in t and "FAB clicks: 0" in t, "launch answers with the screen")
-# The FAB's box folds into its icon's label ("Add"); a test app built before the icon had one has it unlabelled. (The
-# list's rows are clickable boxes too, each holding several texts, so they stay unlabelled entries.) The launch answer
-# lists the screen's first nodes only, and the FAB comes after the list: `nodes` has them all.
+# The FAB can come after the launch reply's line limit. Read the full list to find it.
 history = json.loads(c.ok("events"))
 check(any(e["kind"] == "activity" and e["detail"].endswith("MainActivity") for e in history["events"])
       and not json.loads(c.ok("events", since=history["next"]))["events"], "events since the last answer")
@@ -194,6 +192,12 @@ note = "a  b \n\n café"
 t = c.ok("type", tap_text="Trip note", text=note)
 check(t.startswith("typed %d chars ok" % len(note)) and json.dumps(note, ensure_ascii=False) in c.ok("nodes"),
       "Trip note keeps spaces, a blank line and Unicode")
+check(c.tool("type", selector="field=true", clear="false", text="oops")[1].get("isError"),
+      "non-boolean clear refused")
+c.ok("type", tap_text="Trip note", clear=True, text="replacement")
+check('"replacement"' in c.ok("nodes"), "replace the focused multiline note by its label")
+c.ok("type", clear=True, text="")
+check("replacement" not in c.ok("nodes"), "clear the focused note without typing")
 c.ok("tap", text="Home")
 
 t = c.ok("tap", ref=fab[0])
@@ -334,7 +338,7 @@ check(p.returncode == 0, "server exits cleanly")
 import signal, textwrap
 FAKE = textwrap.dedent("""\
     #!/usr/bin/env python3
-    import os, socket, sys, threading, time
+    import json, os, socket, sys, threading, time
     mode = os.environ["FAKE_MODE"]
     srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(8)
     print("[apksim] control port %d" % srv.getsockname()[1], file=sys.stderr, flush=True)
@@ -348,9 +352,19 @@ FAKE = textwrap.dedent("""\
                     commands.append(line.strip() if w == "tap" else w)
                 if w == "activity":
                     f.write("|".join(commands) + "\\n"); f.flush(); continue
+            if w == "ui-tree" and mode != "silent":
+                records = [[0, "View", "", "v", [0, 0, 10, 10], "Hello", "", "", "v1"]]
+                if mode == "dup":
+                    records.append([0, "View", "", "v", [0, 20, 10, 30], "Hello", "", "", "v2"])
                 # The tap is only queued: until a settle, Next is still at its old place.
-                if w == "nodes" and "tap 7 9" in commands[-2:]:
-                    f.write('[%s] text="Next" ; \\n' % ("10,20,20,30" if commands[-1] == "settle" else "50,60,60,70")); f.flush(); continue
+                if mode == "burst" and "tap 7 9" in commands[-2:]:
+                    box = [10, 20, 20, 30] if commands[-1] == "settle" else [50, 60, 60, 70]
+                    records = [[0, "View", "", "v", box, "Next", "", "", "v3"]]
+                if mode == "visible" and len(line.split()) > 2 and "visible=true" not in line.split():
+                    f.write("error: offscreen match\\n")
+                else:
+                    f.write(json.dumps(["x.Main", 822, 1782, records]) + "\\n")
+                f.flush(); continue
             if mode == "silent" or (mode == "hangtap" and w == "tap") or (mode == "hangwait" and w == "wait"):
                 time.sleep(3600)
             if mode == "visible" and w in ("wait", "ui"):
@@ -442,16 +456,16 @@ check(conn.sock.settimeout.call_args[0] == (0.05,), "a late tap gets only the re
 # Change the screen between handing out refs and dispatching input. Keep the real parsing and diff.
 def changed_screen(before, after, refresh=False):
     server = mcp.Server.__new__(mcp.Server)
-    inst = Mock(id="a1", tree=mcp.Tree())
+    inst = Mock(id="a1", tree=mcp.Tree(), engine="apksim", last_activity="Main")
     server.inst = {inst.id: inst}
-    inst.tree.update(mcp.parse_nodes(before))
+    inst.tree.update(mcp.parse_tree(before, (100, 100)))
     if refresh:
-        inst.tree.update(mcp.parse_nodes(after))
+        inst.tree.update(mcp.parse_tree(after, (100, 100)))
     commands = []
 
     def cmd(text):
         commands.append(text)
-        return {"nodes": after, "activity": "x.Main", "settle 2500 150": "settled"}.get(text, "ok")
+        return {"ui-tree mcp": json.dumps(["x.Main", 100, 100, after]), "settle 2500 150": "settled"}.get(text, "ok")
 
     inst.cmd = cmd
     try:
@@ -461,9 +475,62 @@ def changed_screen(before, after, refresh=False):
     return reply, [c for c in commands if c.startswith("tap ")]
 
 
-def rename(y, tag):
-    return '[0,%d,40,%d] clickable id="%s" ; [2,%d,10,%d] desc="Rename" ; ' % (y, y + 20, tag, y, y + 10)
+def node(depth, box, flags="v", text="", tag="", role="View", desc="", uid="v1"):
+    return [depth, role, tag, flags, box, text, desc, "", uid]
 
+
+def rename(y, tag):
+    return [node(0, [0, y, 40, y + 20], "cv", tag=tag), node(1, [2, y, 10, y + 10], desc="Rename")]
+
+
+screen = [node(0, [-10, 0, 90, 80], "sv"), node(1, [-10, 20, 100, 100], "sv"),
+          node(2, [-50, -10, 140, 130], "cv", tag="row"), node(3, [5, 20, 20, 40]),
+          node(3, [30, 20, 60, 40], text="Row"), node(2, [0, 76, 100, 90], "cv", text="Sliver"),
+          node(0, [0, 10, 45, 70], "cv", text="Check"), node(1, [1, 10, 15, 30], text="Check"),
+          node(1, [2, 20, 25, 50], "kvS", text="Check", role="Switch")]
+rows = mcp.parse_tree(screen, (70, 100))
+check(len(rows) == 3 and rows[0]["box_id"] == "row" and mcp.center(rows[0]) == (35, 50)
+      and rows[2]["selected"] and rows[2]["duplicate"] and all(n["click"] for n in rows),
+      "clip nested scroll areas, fold a decorative sibling and keep a duplicate-labelled switch")
+rows = mcp.parse_tree([node(0, [0, 0, 50, 40], "ckv", tag="save"),
+                       node(1, [2, 2, 30, 35], desc="Save"), node(1, [0, 0, 50, 40], role="CheckBox")], (100, 100))
+check(len(rows) == 1 and mcp.label(rows[0]) == "Save" and rows[0]["id"] == "save",
+      "a passive role node adds no second checkbox beside the real control")
+captions = []
+for number, y in [(1, 0), (10, 30)]:
+    captions += [node(0, [0, y, 80, y + 25], "cv"),
+                 node(1, [0, y, 30, y + 10], text="Item %d" % number, role="TextView"),
+                 node(1, [0, y + 12, 30, y + 22], text="Day trip", role="TextView"),
+                 node(1, [60, y, 80, y + 20], "ckv", text="Save")]
+server = mcp.Server.__new__(mcp.Server)
+inst = Mock(id="a1", tree=mcp.Tree(), engine="apksim", last_activity="Main")
+inst.cmd.return_value = json.dumps(["x.Main", 100, 100, captions])
+rows = server.nodes(inst)
+check(len(rows) == 4 and [mcp.label(n) for n in rows[1::2]] == ["Save", "Save"]
+      and server.tap_point(inst, {"text": "Item 1"}) == (40, 12),
+      "a compact row keeps exact text targeting and its separate Save control")
+editor = [node(0, [0, 0, 40, 20], "eFv", text="Note")]
+inst = Mock(id="a1", tree=mcp.Tree(), engine="apksim", last_activity="Main")
+server.inst = {inst.id: inst}
+inst.tree.update(mcp.parse_tree(editor, (100, 100)))
+inst.cmd.side_effect = lambda cmd: json.dumps(["x.Main", 100, 100, editor]) if cmd == "ui-tree mcp" else "ok"
+server.t_type(dict(ref="e1", clear=True, text="a"))
+check([c.args[0] for c in inst.cmd.call_args_list] ==
+      ["ui-tree mcp", "clear-text v1", "type64 YQ==", "settle 2500 150", "ui-tree mcp"],
+      "focused type verifies the editor and skips the tap and focus settle")
+inst.cmd.reset_mock()
+inst.cmd.side_effect = lambda cmd: "error: changed focus" if cmd.startswith("clear-text") else json.dumps(["x.Main", 100, 100, editor])
+try:
+    server.t_type(dict(ref="e1", clear=True, text="a"))
+except mcp.Fail as err:
+    check("changed focus" in str(err) and len(inst.cmd.call_args_list) == 2, "a failed clear stops before typing")
+else:
+    check(False, "a failed clear must stop before typing")
+inst.cmd.reset_mock()
+inst.tree.update([])
+server.t_tap(dict(x=1, y=2))
+check([c.args[0] for c in inst.cmd.call_args_list] == ["tap 1 2", "settle 2500 150", "ui-tree mcp"],
+      "coordinate tap takes three commands even with an empty previous tree")
 
 first, second = rename(0, "row-1"), rename(40, "row-2")
 t, taps = changed_screen(first + second, rename(0, "row-2") + rename(40, "row-1"))
@@ -471,7 +538,7 @@ check(taps == ["tap 20 50"] and "e1 shifted from 20,10 to 20,50" in t and "no ch
       "the ref follows its folded box's id when two identical icons trade places")
 t, taps = changed_screen(first, rename(0, "row-2"))
 check(not taps and "occupied" in t, "a replacement icon with the same label and position gets no tap")
-t, taps = changed_screen(first, first + '[0,0,50,35] clickable text="Confirm" ; ')
+t, taps = changed_screen(first, first + [node(0, [0, 0, 50, 35], "cv", text="Confirm")])
 check(not taps and "occupied" in t and "Confirm" in t, "a new control overlapping a still visible target blocks input")
 duplicates = rename(0, "") + rename(40, "")
 t, taps = changed_screen(duplicates, duplicates)
@@ -481,9 +548,9 @@ check(not taps and "ambiguous" in t, "a vanished row does not redirect a tap to 
 for y in (0, 40):
     t, taps = changed_screen(duplicates, rename(y, ""), refresh=True)
     check(not taps and "not on screen" in t, "a refresh retires both duplicate refs when only y=%d remains" % y)
-t, taps = changed_screen('[0,0,40,20] clickable id="delete" ; ', '[0,40,40,60] clickable id="delete" ; ')
+t, taps = changed_screen([node(0, [0, 0, 40, 20], "cv", tag="delete")], [node(0, [0, 40, 40, 60], "cv", tag="delete")])
 check(not taps and "no longer" in t, "a repeated resource id alone cannot move an unlabelled target")
-t, taps = changed_screen(first, '[0,60,20,80] text="Closed" ; [0,80,20,90] field text="draft" ; ')
+t, taps = changed_screen(first, [node(0, [0, 60, 20, 80], text="Closed"), node(0, [0, 80, 20, 90], "ev", text="draft")])
 check(not taps and "no longer on screen" in t and "Closed" in t and "draft" not in t,
       "a missing target reports fresh labels without field contents")
 
