@@ -20,7 +20,7 @@ want "native/elfloader.c" "code startup arm64 loader flutter"
 want "scripts/native-tmpfile-check.c" "code loader"
 # Cross-engine checks and the installed Mac package.
 for f in art/src/dev/apksim/art/Main.java art/res/dev/apksim/art/kit.dex art/kit/build.sh art/jvm.options scripts/{art-jdk,build-art}.sh \
-         runtime/src/main/java/dev/apksim/{plugin/PortablePlugin,webview/PageScripts}.java; do
+         runtime/src/main/java/dev/apksim/{BinderLink,plugin/PortablePlugin,webview/PageScripts}.java; do
   exists "$f"
   want "$f" "code startup loader package"
 done
@@ -29,7 +29,7 @@ want "runtime/src/main/java/dev/apksim/video/Mp4.java" "code startup loader flut
 want "testapks/keyboard-fixture/keyboard-fixture.apk" "code loader package"
 want "testapks/process-fixture/process-fixture.apk" "code loader"
 want "testapks/manifest-fixture/expected.txt" "code loader"
-for f in scripts/art{_plugin_check,-automation-check,-issues,-check}.py; do
+for f in scripts/art{_plugin_check,-automation-check,-issues,-check,-processes-check,-sandbox-check}.py; do
   exists "$f"
   want "$f" "code loader"
 done
