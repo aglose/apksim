@@ -366,138 +366,150 @@ static int s_log_is_loggable(int priority, const char *tag, int otherwise) {
 static int s_log_is_loggable_len(int priority, const char *tag, size_t n, int otherwise) { return s_log_is_loggable(priority, tag, otherwise); }
 
 // ---------------------------------------------------------------- the environment
-// App-scoped process environment shared by loaded ELF code (getenv, setenv, unsetenv, putenv, clearenv, environ) and
-// Java's android.system.Os (OsEnv via ElfLoader JNI). Once initialized from Java's startup snapshot (ElfLoader.extracted
-// -> OsEnv.attachNative), this never reads or mutates the host's live environ, so app changes stay away from simulator
-// settings and cannot race with host threads calling setenv (such as native/linux/webview_linux.c's GTK thread).
-// Defaults match what init gives every app process, which native code reads with no fallback (Skia's Android font
-// manager opens getenv("ANDROID_ROOT") + "/fonts/" + each file of fonts.xml; DevicePaths maps /system/fonts).
-typedef struct {
-  char *kv;  // "NAME=VALUE"
-  size_t name_len;
-  int owned;  // 1 if heap-allocated by us, 0 if caller-owned (putenv)
-} EnvEntry;
-
+// The environment of the app: one for loaded ELF code (getenv, setenv, unsetenv, putenv, clearenv, environ) and Java's
+// android.system.Os (OsEnv, over ElfLoader's natives). It starts as Java's snapshot of the host's (ElfLoader.extracted ->
+// OsEnv.attachNative) and is then its own, so that the app's changes stay away from the simulator's settings and from
+// host threads that call setenv (GTK's in native/linux/webview_linux.c). TZ alone goes to the host as well
+// (env_time_zone_locked). The defaults are what init gives every app process, which native code reads with no fallback
+// (Skia's Android font manager opens getenv("ANDROID_ROOT") + "/fonts/" + each file of fonts.xml; DevicePaths maps
+// /system/fonts).
+// As in bionic, `environ` is the environment, whoever made the array and its strings, and nothing is freed: native code
+// may keep what getenv returned, or an `environ` it means to put back.
 static pthread_mutex_t env_lock = PTHREAD_MUTEX_INITIALIZER;
 static int env_initialized;
-static EnvEntry *env_entries;
-static char **app_environ;  // NULL-terminated table exposed as bionic's `environ`
-static size_t env_len, env_cap;
+static char **env_table;    // the array made here last, with room for env_cap entries and the NULL
+static char **app_environ;  // bionic's `environ`: env_table, until native code assigns an array of its own (or NULL)
+static size_t env_cap;
+static char *env_zone;      // the TZ the host has been given, or had
 
-// Keep recently retired heap entries and older app_environ pointer tables so concurrent native readers holding a
-// pointer returned by getenv() or environ do not observe a freed buffer while keeping memory bounded under churn.
-enum { ENV_RETIRED_CAP = 256 };
-static char *env_retired[ENV_RETIRED_CAP];
-static size_t env_retired_pos;
-typedef struct RetiredEnvTable {
-  struct RetiredEnvTable *next;
-  char **table;
-} RetiredEnvTable;
-static RetiredEnvTable *env_retired_tables;
+static int env_is(const char *entry, const char *name, size_t nlen) { return !strncmp(entry, name, nlen) && entry[nlen] == '='; }
 
-static void env_retire_kv(char *kv) {
-  free(env_retired[env_retired_pos]);
-  env_retired[env_retired_pos] = kv;
-  env_retired_pos = (env_retired_pos + 1) % ENV_RETIRED_CAP;
+static size_t env_count_locked(void) {
+  size_t n = 0;
+  while (app_environ && app_environ[n]) n++;
+  return n;
 }
 
-static int env_grow_locked(size_t need) {
-  if (need <= env_cap && app_environ) return 0;
-  size_t cap = env_cap ? env_cap : 64;
-  while (cap < need) cap *= 2;
-  EnvEntry *ne = realloc(env_entries, cap * sizeof *ne);
-  if (!ne) return -1;
-  env_entries = ne;
-  char **nt = malloc((cap + 1) * sizeof *nt);
-  if (!nt) return -1;
-  for (size_t i = 0; i < env_len; i++) nt[i] = env_entries[i].kv;
-  nt[env_len] = NULL;
-  if (app_environ) {
-    RetiredEnvTable *rt = malloc(sizeof *rt);
-    if (rt) {
-      rt->table = app_environ;
-      rt->next = env_retired_tables;
-      env_retired_tables = rt;
-    }
-  }
-  app_environ = nt;
+// A new array of ours for `environ`, with n entries and room for `more`. The old one is left as it is.
+static int env_table_locked(char *const *entries, size_t n, size_t more) {
+  size_t cap = 64;
+  while (cap < n + more) cap *= 2;
+  char **t = malloc((cap + 1) * sizeof *t);
+  if (!t) return -1;
+  if (n) memcpy(t, entries, n * sizeof *t);
+  t[n] = NULL;
+  app_environ = env_table = t;
   env_cap = cap;
   return 0;
 }
 
-static ssize_t env_find_locked(const char *name, size_t nlen) {
-  for (size_t i = 0; i < env_len; i++) {
-    if (env_entries[i].name_len == nlen && !memcmp(env_entries[i].kv, name, nlen)) return (ssize_t)i;
-  }
-  return -1;
+// Before a change: `environ` is an array of ours with room for `more`. One that native code assigned is copied.
+static int env_ours_locked(size_t more) {
+  size_t n = env_count_locked();
+  return env_table && app_environ == env_table && n + more <= env_cap ? 0 : env_table_locked(app_environ, n, more);
 }
 
-static int env_put_raw_locked(char *entry, size_t nlen, int owned) {
-  ssize_t idx = env_find_locked(entry, nlen);
-  if (idx >= 0) {
-    if (env_entries[idx].owned) env_retire_kv(env_entries[idx].kv);
-    env_entries[idx] = (EnvEntry){entry, nlen, owned};
-    app_environ[idx] = entry;
-    return 0;
+static char *env_value_locked(const char *name, size_t nlen) {
+  for (char **e = app_environ; e && *e; e++) {
+    if (env_is(*e, name, nlen)) return *e + nlen + 1;
   }
-  if (env_grow_locked(env_len + 1)) return -1;
-  env_entries[env_len] = (EnvEntry){entry, nlen, owned};
-  app_environ[env_len] = entry;
-  app_environ[++env_len] = NULL;
+  return NULL;
+}
+
+// The time functions are the host's and read its TZ: that one variable is the host's too, so that a library's
+// setenv("TZ", "UTC", 1) counts for its localtime and mktime. bionic's localtime_r looks at TZ each time, glibc's does not.
+static void env_time_zone_locked(void) {
+  const char *zone = env_value_locked("TZ", 2);
+  if (zone && env_zone ? !strcmp(zone, env_zone) : !zone && !env_zone) return;
+  char *copy = zone ? strdup(zone) : NULL;
+  if (zone && !copy) return;
+  free(env_zone);
+  env_zone = copy;
+  if (copy) setenv("TZ", copy, 1);
+  else unsetenv("TZ");
+  tzset();
+}
+
+static int env_put_entry_locked(char *entry, size_t nlen) {
+  if (env_ours_locked(1)) return -1;
+  char **e = app_environ;
+  while (*e && !env_is(*e, entry, nlen)) e++;
+  if (!*e) e[1] = NULL;
+  *e = entry;
+  env_time_zone_locked();
   return 0;
 }
 
 static int env_put_locked(const char *name, size_t nlen, const char *value, int overwrite) {
-  ssize_t idx = env_find_locked(name, nlen);
-  if (idx >= 0 && !overwrite) return 0;
+  if (!overwrite && env_value_locked(name, nlen)) return 0;
   size_t vlen = strlen(value);
-  char *kv = malloc(nlen + 1 + vlen + 1);
-  if (!kv) return -1;
-  memcpy(kv, name, nlen);
-  kv[nlen] = '=';
-  memcpy(kv + nlen + 1, value, vlen + 1);
-  if (idx >= 0) {
-    if (env_entries[idx].owned) env_retire_kv(env_entries[idx].kv);
-    env_entries[idx] = (EnvEntry){kv, nlen, 1};
-    app_environ[idx] = kv;
-    return 0;
+  char *entry = malloc(nlen + 1 + vlen + 1);
+  if (!entry) return -1;
+  memcpy(entry, name, nlen);
+  entry[nlen] = '=';
+  memcpy(entry + nlen + 1, value, vlen + 1);
+  if (!env_put_entry_locked(entry, nlen)) return 0;
+  free(entry);
+  return -1;
+}
+
+static int env_remove_locked(const char *name, size_t nlen) {
+  if (env_ours_locked(0)) return -1;
+  char **to = app_environ;
+  for (char **e = to; *e; e++) {
+    if (!env_is(*e, name, nlen)) *to++ = *e;
   }
-  if (env_grow_locked(env_len + 1)) {
-    free(kv);
-    return -1;
-  }
-  env_entries[env_len] = (EnvEntry){kv, nlen, 1};
-  app_environ[env_len] = kv;
-  app_environ[++env_len] = NULL;
+  *to = NULL;
+  env_time_zone_locked();
   return 0;
 }
 
-static void env_remove_locked(const char *name, size_t nlen) {
-  ssize_t idx = env_find_locked(name, nlen);
-  if (idx < 0) return;
-  if (env_entries[idx].owned) env_retire_kv(env_entries[idx].kv);
-  size_t last = --env_len;
-  if ((size_t)idx < last) {
-    memmove(&env_entries[idx], &env_entries[idx + 1], (last - (size_t)idx) * sizeof *env_entries);
-    memmove(&app_environ[idx], &app_environ[idx + 1], (last - (size_t)idx) * sizeof *app_environ);
+static void env_hold(void) { pthread_mutex_lock(&env_lock); }
+static void env_let_go(void) { pthread_mutex_unlock(&env_lock); }
+
+// What the environment starts with: "NAME=VALUE" n times, each behind the last one's NUL. Java gives it again after each
+// test, the same as a rule, so the strings are kept and found again.
+static void env_start_locked(const char *packed, size_t size) {
+  static char **kept;
+  static size_t kept_n, kept_cap;
+  if (!env_initialized) {
+    pthread_atfork(env_hold, env_let_go, env_let_go);  // a forked child asks for the environment before its exec
+    const char *zone = getenv("TZ");
+    env_zone = zone ? strdup(zone) : NULL;
   }
-  app_environ[last] = NULL;
+  env_initialized = 1;
+  size_t count = 0, n = 0;
+  for (size_t i = 0; i < size; i++) count += packed[i] == '\0';
+  char **list = malloc((count + 1) * sizeof *list);
+  if (!list) return;
+  for (const char *entry = packed, *end = packed + size; entry < end; entry += strlen(entry) + 1) {
+    const char *eq = strchr(entry, '=');
+    if (!eq || eq == entry) continue;
+    char *string = NULL;
+    for (size_t i = 0; i < kept_n && !string; i++) {
+      if (!strcmp(kept[i], entry)) string = kept[i];
+    }
+    if (!string) {
+      if (kept_n == kept_cap) {
+        char **more = realloc(kept, (kept_cap ? kept_cap * 2 : 64) * sizeof *kept);
+        if (!more) break;
+        kept = more, kept_cap = kept_cap ? kept_cap * 2 : 64;
+      }
+      if (!(string = strdup(entry))) break;
+      kept[kept_n++] = string;
+    }
+    list[n++] = string;
+  }
+  int same = env_table && app_environ == env_table && env_count_locked() == n && !memcmp(list, env_table, n * sizeof *list);
+  if (!same) env_table_locked(list, n, 0);
+  free(list);
+  env_time_zone_locked();
 }
 
-static void env_clear_locked(void) {
-  for (size_t i = 0; i < env_len; i++) {
-    if (env_entries[i].owned) env_retire_kv(env_entries[i].kv);
-  }
-  env_len = 0;
-  if (app_environ) app_environ[0] = NULL;
-}
-
-// Standalone fallback when libelfloader is loaded outside the JVM (e.g. native-stubs-check.py). Inside apksim,
-// ElfLoader.extracted calls OsEnv.attachNative -> nativeEnvInit first, so this never walks the host's live environ.
+// Without the JVM (native-stubs-check.py): the host's own. Inside apksim ElfLoader.extracted has called nativeEnvInit
+// before anything can ask.
 static void env_ensure_init_locked(void) {
   if (env_initialized) return;
-  env_initialized = 1;
-  if (env_grow_locked(64)) return;
 #ifdef __APPLE__
   char ***ep = _NSGetEnviron();
   char **host = ep ? *ep : NULL;
@@ -505,18 +517,16 @@ static void env_ensure_init_locked(void) {
   extern char **environ;
   char **host = environ;
 #endif
-  if (host) {
-    for (size_t i = 0; host[i]; i++) {
-      const char *eq = strchr(host[i], '=');
-      if (!eq || eq == host[i]) continue;
-      char *copy = strdup(host[i]);
-      if (!copy) break;
-      if (env_put_raw_locked(copy, (size_t)(eq - host[i]), 1)) {
-        free(copy);
-        break;
-      }
-    }
+  size_t size = 0, at = 0;
+  for (char **e = host; e && *e; e++) size += strlen(*e) + 1;
+  char *packed = malloc(size ? size : 1);
+  for (char **e = host; packed && e && *e && at < size; e++) {
+    size_t len = strlen(*e) + 1;
+    memcpy(packed + at, *e, len);
+    at += len;
   }
+  env_start_locked(packed ? packed : "", at);
+  free(packed);
   env_put_locked("ANDROID_ROOT", 12, "/system", 1);
   env_put_locked("ANDROID_DATA", 12, "/data", 1);
   env_put_locked("ANDROID_STORAGE", 15, "/storage", 1);
@@ -527,8 +537,7 @@ static char *s_getenv(const char *name) {
   size_t nlen = strlen(name);
   pthread_mutex_lock(&env_lock);
   env_ensure_init_locked();
-  ssize_t idx = env_find_locked(name, nlen);
-  char *val = idx >= 0 ? env_entries[idx].kv + nlen + 1 : NULL;
+  char *val = env_value_locked(name, nlen);
   pthread_mutex_unlock(&env_lock);
   return val;
 }
@@ -548,9 +557,9 @@ static int s_unsetenv(const char *name) {
   size_t nlen = strlen(name);
   pthread_mutex_lock(&env_lock);
   env_ensure_init_locked();
-  env_remove_locked(name, nlen);
+  int r = env_remove_locked(name, nlen);
   pthread_mutex_unlock(&env_lock);
-  return 0;
+  return r ? fail(ENOMEM) : 0;
 }
 
 static int s_putenv(char *str) {
@@ -560,7 +569,7 @@ static int s_putenv(char *str) {
   size_t nlen = (size_t)(eq - str);
   pthread_mutex_lock(&env_lock);
   env_ensure_init_locked();
-  int r = env_put_raw_locked(str, nlen, 0);
+  int r = env_put_entry_locked(str, nlen);
   pthread_mutex_unlock(&env_lock);
   return r ? fail(ENOMEM) : 0;
 }
@@ -568,7 +577,8 @@ static int s_putenv(char *str) {
 static int s_clearenv(void) {
   pthread_mutex_lock(&env_lock);
   env_ensure_init_locked();
-  env_clear_locked();
+  for (char **e = app_environ; e && *e; e++) *e = NULL;  // in the array it is, as bionic
+  env_time_zone_locked();
   pthread_mutex_unlock(&env_lock);
   return 0;
 }
@@ -589,31 +599,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeEnvInit(JNIEnv *env, jcla
   if (n > 0 && !buf) return;
   if (n > 0) (*env)->GetByteArrayRegion(env, jpacked, 0, n, (jbyte *)buf);
   pthread_mutex_lock(&env_lock);
-  env_initialized = 1;
-  env_clear_locked();
-  size_t count = 0;
-  for (jsize i = 0; i < n; i++) {
-    if (buf[i] == '\0') count++;
-  }
-  if (!env_grow_locked(count ? count : 1)) {
-    jsize start = 0;
-    for (jsize i = 0; i < n; i++) {
-      if (buf[i] != '\0') continue;
-      const char *entry = buf + start;
-      size_t len = (size_t)(i - start);
-      start = i + 1;
-      const char *eq = memchr(entry, '=', len);
-      if (!eq || eq == entry) continue;
-      char *copy = malloc(len + 1);
-      if (!copy) break;
-      memcpy(copy, entry, len);
-      copy[len] = '\0';
-      if (env_put_raw_locked(copy, (size_t)(eq - entry), 1)) {
-        free(copy);
-        break;
-      }
-    }
-  }
+  env_start_locked(buf ? buf : "", (size_t)n);
   pthread_mutex_unlock(&env_lock);
   free(buf);
 }
@@ -631,9 +617,8 @@ JNIEXPORT jbyteArray JNICALL Java_dev_apksim_ElfLoader_nativeGetenv(JNIEnv *env,
   size_t vlen = 0;
   pthread_mutex_lock(&env_lock);
   env_ensure_init_locked();
-  ssize_t idx = env_find_locked(name, nlen);
-  if (idx >= 0) {
-    const char *val = env_entries[idx].kv + nlen + 1;
+  const char *val = env_value_locked(name, nlen);
+  if (val) {
     vlen = strlen(val);
     copy = malloc(vlen ? vlen : 1);
     if (copy && vlen) memcpy(copy, val, vlen);
@@ -683,10 +668,10 @@ JNIEXPORT jint JNICALL Java_dev_apksim_ElfLoader_nativeUnsetenv(JNIEnv *env, jcl
   size_t nlen = strlen(name);
   pthread_mutex_lock(&env_lock);
   env_ensure_init_locked();
-  env_remove_locked(name, nlen);
+  int r = env_remove_locked(name, nlen);
   pthread_mutex_unlock(&env_lock);
   free(name);
-  return 0;
+  return r ? A_ENOMEM : 0;
 }
 
 JNIEXPORT jbyteArray JNICALL Java_dev_apksim_ElfLoader_nativeEnviron(JNIEnv *env, jclass c) {
@@ -694,21 +679,22 @@ JNIEXPORT jbyteArray JNICALL Java_dev_apksim_ElfLoader_nativeEnviron(JNIEnv *env
   pthread_mutex_lock(&env_lock);
   env_ensure_init_locked();
   size_t total = 0;
-  for (size_t i = 0; i < env_len; i++) total += strlen(env_entries[i].kv) + 1;
+  for (char **e = app_environ; e && *e; e++) total += strlen(*e) + 1;
   char *buf = total ? malloc(total) : NULL;
+  size_t at = 0;
   if (buf) {
-    size_t at = 0;
-    for (size_t i = 0; i < env_len; i++) {
-      size_t len = strlen(env_entries[i].kv) + 1;
-      memcpy(buf + at, env_entries[i].kv, len);
+    for (char **e = app_environ; e && *e; e++) {
+      size_t len = strlen(*e) + 1;
+      if (len > total - at) break;  // native code changed it meanwhile
+      memcpy(buf + at, *e, len);
       at += len;
     }
   }
   pthread_mutex_unlock(&env_lock);
   if (!total) return (*env)->NewByteArray(env, 0);
   if (!buf) return NULL;
-  jbyteArray out = (*env)->NewByteArray(env, (jsize)total);
-  if (out) (*env)->SetByteArrayRegion(env, out, 0, (jsize)total, (const jbyte *)buf);
+  jbyteArray out = (*env)->NewByteArray(env, (jsize)at);
+  if (out) (*env)->SetByteArrayRegion(env, out, 0, (jsize)at, (const jbyte *)buf);
   free(buf);
   return out;
 }

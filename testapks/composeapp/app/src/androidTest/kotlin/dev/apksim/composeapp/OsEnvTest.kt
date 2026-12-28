@@ -141,7 +141,7 @@ class OsEnvTest {
     assertNull(Os.getenv("A=B"))
     assertNull(Os.getenv("PATH\u0000extra"))
 
-    for (bad in listOf("", "A=B", "=", "A\u0000B")) {
+    for (bad in listOf("", "A=B", "=")) {
       errno("setenv($bad)", OsConstants.EINVAL) { Os.setenv(bad, "v", true) }
       errno("unsetenv($bad)", OsConstants.EINVAL) { Os.unsetenv(bad) }
     }

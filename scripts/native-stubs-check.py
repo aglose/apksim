@@ -295,6 +295,45 @@ def checks(path):
     check("app putenv updates app env", (c_putenv(put_buf), c_getenv(b"APKSIM_STUB_PUT")), (0, b"alpha"))
     check("app putenv does not leak to host", host_getenv(b"APKSIM_STUB_PUT"), None)
     check("app unsetenv removes key", (c_unsetenv(b"APKSIM_STUB_ENV"), c_getenv(b"APKSIM_STUB_ENV")), (0, None))
+    # The host's time functions read the host's TZ, so that one variable goes there: Android's localtime_r reads it each time.
+    host_tz, tm = host_getenv(b"TZ"), (C.c_int * 32)()
+    c_localtime_r = C.CFUNCTYPE(C.c_void_p, C.POINTER(C.c_int64), C.c_void_p)(lib.bionic_lookup(b"localtime_r"))
+    def hour():
+        c_localtime_r(C.byref(C.c_int64(0)), tm)
+        return tm[2]
+    before = hour()
+    check("app setenv(TZ) counts for localtime_r", (c_setenv(b"TZ", b"AAA-3", 1), hour(), c_setenv(b"TZ", b"BBB-5", 1), hour()), (0, 3, 0, 5))
+    check("app unsetenv(TZ) does too", (c_unsetenv(b"TZ"), host_getenv(b"TZ")), (0, None))
+    if host_tz is not None:
+        c_setenv(b"TZ", host_tz, 1)
+    check("the host's zone is back", (host_getenv(b"TZ"), hour()), (host_tz, before))
+    # `environ` assigned by native code: an array of its own, then NULL.
+    slot, own = C.c_void_p.from_address(env_addr), (C.c_char_p * 3)(b"OWN=1", b"PATH=/own", None)
+    whole, saved = env_entries(), slot.value
+    slot.value = C.addressof(own)
+    check("an environ of the app's own is read", (c_getenv(b"OWN"), c_getenv(b"PATH"), c_getenv(b"ANDROID_ROOT")), (b"1", b"/own", None))
+    check("and changed, not past its end", (c_setenv(b"NEW", b"2", 1), c_unsetenv(b"OWN"), env_entries(), list(own)),
+          (0, 0, [b"PATH=/own", b"NEW=2"], [b"OWN=1", b"PATH=/own", None]))
+    twice = (C.c_char_p * 4)(b"A=1", b"A=2", b"B=3", None)
+    slot.value = C.addressof(twice)
+    check("unsetenv takes every one of a name", (c_unsetenv(b"A"), c_getenv(b"A"), env_entries()), (0, None, [b"B=3"]))
+    slot.value = None
+    check("environ = NULL clears", (c_getenv(b"PATH"), c_unsetenv(b"PATH"), c_setenv(b"PATH", b"/x", 1), env_entries()), (None, 0, 0, [b"PATH=/x"]))
+    slot.value = C.addressof(own)
+    c_clearenv()
+    slot.value = saved
+    check("an environ put back is as it was", env_entries(), whole)
+    named = C.create_string_buffer(b"AB=1")
+    c_putenv(named)
+    named.value = b"C=2"
+    check("a putenv string is the caller's to change", (c_setenv(b"C", b"3", 1), c_getenv(b"C"), sum(e.startswith(b"C=") for e in env_entries())), (0, b"3", 1))
+    c_unsetenv(b"C")
+    kept_ptr = C.CFUNCTYPE(C.c_void_p, C.c_char_p)(lib.bionic_lookup(b"getenv"))
+    c_setenv(b"KEPT", b"first", 1)
+    first = kept_ptr(b"KEPT")
+    for i in range(1000):
+        c_setenv(b"KEPT", b"%05d" % i, 1)
+    check("what getenv returned stays readable", (C.string_at(first), c_unsetenv(b"KEPT")), (b"first", 0))
     host_path = host_getenv(b"PATH")
     if host_path is not None:
         check("app unsetenv(PATH) leaves host PATH intact",

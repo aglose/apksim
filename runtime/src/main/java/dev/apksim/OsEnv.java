@@ -17,7 +17,8 @@ import java.util.Objects;
  * <p>The initial snapshot is taken lazily from {@link System#getenv()} (HotSpot's startup snapshot, never walking the
  * live C {@code char **environ} that host threads such as GTK in native/linux/webview_linux.c may reallocate) with
  * Android's standard {@code ANDROID_ROOT}, {@code ANDROID_DATA} and {@code ANDROID_STORAGE} defaults applied. Mutations
- * never touch the host process's environment, keeping app changes away from simulator settings. Once {@link ElfLoader}
+ * stay away from the host process's environment and so from simulator settings, but for {@code TZ}, which the host's
+ * {@code localtime} reads there (native/bionic_common.c). Once {@link ElfLoader}
  * loads {@code libelfloader}, {@link #attachNative()} transfers the table into {@code native/bionic_common.c}'s
  * mutex-protected store so Java ({@code Os.*}) and loaded ELF code ({@code getenv}/{@code setenv}/{@code unsetenv}/
  * {@code putenv}/{@code clearenv}/{@code environ}) share one app-scoped environment.
