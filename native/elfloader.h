@@ -132,9 +132,10 @@ long bionic_gettid(void);              // the thread's number as Java and /proc 
 long bionic_gettid_of(pthread_t t);    // another's; -1: there is none (macOS)
 #ifdef __linux__
 #include <sys/types.h>
-struct timespec;
 pid_t bionic_tid_swap(pid_t tid);      // involution swapping the Android main thread's kernel tid with pid
-long bionic_linux_futex_pi(uint32_t *addr, int operation, const struct timespec *until);
+int bionic_clock_swap(int clock);      // the same in a thread's CPU clock
+int bionic_ptrace_is_ignored(int request);
+int bionic_linux_futex(uint32_t *addr, int operation, uint32_t val, const void *val2, uint32_t *addr2, uint32_t val3, long *answer);
 #endif
 void bionic_pthread_exit(void *value);  // runs what the thread has pushed
 #ifdef __linux__

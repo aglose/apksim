@@ -33,6 +33,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <unwind.h>
@@ -67,6 +68,12 @@ __attribute__((constructor)) static void find_thread_number(void) {
 }
 long bionic_gettid(void) { return thread_number ? thread_number() : art_guest_tid(syscall(SYS_gettid)); }
 pid_t bionic_tid_swap(pid_t tid) { return tid_swapper ? (pid_t)tid_swapper((long)tid) : art_guest_tid(tid); }
+// The same for the clock of one thread's CPU time, which has the thread's number in it: ~tid << 3 | 4 | a kind of 0 to 2
+// (3 is a descriptor's clock). An app makes one itself from a tid; pthread_getcpuclockid's is told the same way.
+clockid_t bionic_clock_swap(clockid_t clock) {
+  if (clock >= 0 || !(clock & 4) || (clock & 3) == 3) return clock;
+  return (clockid_t)(~(uint32_t)bionic_tid_swap((pid_t)~(clock >> 3)) << 3 | ((uint32_t)clock & 7));
+}
 
 // A container's process may not raise a thread's priority, as Android lets an app: that is accepted and changes nothing,
 // as on a Mac. Flutter's engine logs an error for each thread otherwise. Lowering one works.
@@ -103,7 +110,18 @@ static int s_sched_setscheduler(pid_t pid, int policy, const struct sched_param 
 static int s_sched_rr_get_interval(pid_t pid, struct timespec *tp) {
   return sched_rr_get_interval(pid > 0 ? bionic_tid_swap(pid) : pid, tp);
 }
+static int s_clock_gettime(clockid_t clock, struct timespec *t) { return clock_gettime(clock < 0 ? bionic_clock_swap(clock) : clock, t); }
+static int s_clock_getres(clockid_t clock, struct timespec *t) { return clock_getres(bionic_clock_swap(clock), t); }
+static int s_clock_nanosleep(clockid_t clock, int flags, const struct timespec *t, struct timespec *left) {
+  return clock_nanosleep(bionic_clock_swap(clock), flags, t, left);
+}
+static int s_pthread_getcpuclockid(pthread_t t, clockid_t *clock) {
+  int e = pthread_getcpuclockid(t, clock);
+  if (!e) *clock = bionic_clock_swap(*clock);
+  return e;
+}
 static int s_timer_create(clockid_t clockid, struct sigevent *sevp, timer_t *timerid) {
+  clockid = bionic_clock_swap(clockid);
   struct sigevent copy;
   if (sevp && sevp->sigev_notify == SIGEV_THREAD_ID && sevp->_sigev_un._tid > 0) {
     copy = *sevp;
@@ -291,22 +309,43 @@ static int s_fd_isset_chk(int fd, const fd_set *s, size_t c) { return FD_ISSET(f
 static void *s_memcpy_chk(void *d, const void *s, size_t n, size_t c) { return memcpy(d, s, n); }
 static long s_gettid(void) { return bionic_gettid(); }
 
-// PI futexes (FUTEX_LOCK_PI / FUTEX_UNLOCK_PI / FUTEX_TRYLOCK_PI / FUTEX_LOCK_PI2) store the owner's tid in the
-// userspace lock word, which apps (e.g. libdispatch) compare against gettid(). When the Android main thread's tid is
-// virtualized to pid (main_thread != pid), kernel PI futexes would write the real kernel tid and fail EPERM on unlock
-// when userspace wrote pid. Handle PI futexes in userspace in virtual tid space (matching ../rawsyscalls.c on macOS).
-// Private PI futexes key by virtual address; shared PI futexes (without FUTEX_PRIVATE_FLAG) resolve MAP_SHARED backing
-// identity (dev, inode, file offset) from /proc/self/maps so aliased mappings share one waiter queue as the kernel does.
+// PTRACE_TRACEME, which libraries call to keep debuggers off, would make the launcher (or the container's init) this
+// process's tracer: it waits for no stops, so the first signal would stop the JVM for good. A forked child's is real.
+static pid_t own_pid;
+__attribute__((constructor)) static void keep_own_pid(void) { own_pid = getpid(); }
+int bionic_ptrace_is_ignored(int request) { return request == PTRACE_TRACEME && getpid() == own_pid; }
+static long s_ptrace(int request, int pid, void *addr, void *data) {
+  if (bionic_ptrace_is_ignored(request)) return 0;
+  return ptrace(request, bionic_tid_swap(pid), addr, data);
+}
+// A forked child waits for the threads of its parent that it traces, by the numbers it traced them by. A child's own
+// number is never one of the two that are swapped.
+static pid_t s_wait4(pid_t pid, int *status, int options, struct rusage *usage) {
+  return bionic_tid_swap(wait4(bionic_tid_swap(pid), status, options, usage));
+}
+static pid_t s_waitpid(pid_t pid, int *status, int options) { return s_wait4(pid, status, options, NULL); }
+static pid_t s_wait(int *status) { return s_wait4(-1, status, 0, NULL); }
+static int s_waitid(idtype_t type, id_t id, siginfo_t *info, int options) {
+  int r = waitid(type, type == P_PID ? (id_t)bionic_tid_swap((pid_t)id) : id, info, options);
+  if (!r && info) info->si_pid = bionic_tid_swap(info->si_pid);
+  return r;
+}
+
+// PI futexes (FUTEX_LOCK_PI, FUTEX_LOCK_PI2, FUTEX_TRYLOCK_PI, FUTEX_UNLOCK_PI, FUTEX_WAIT_REQUEUE_PI, FUTEX_CMP_REQUEUE_PI)
+// have the owner's tid in the word, which apps (libdispatch) compare with gettid(). The Android main thread's is pid
+// there (above) and another for the kernel, which would write its own and refuse the main thread's unlock. So they are
+// served here while the swap is on, in the numbers the app sees (native.md "Futexes that know their owner"):
+// - with FUTEX_PRIVATE_FLAG by a queue of this process's waiters, as ../rawsyscalls.c does on macOS: the lock is handed
+//   to the one that waited longest;
+// - without it, the word may be other processes' too, whose waiters no queue here could hold. They sleep in the kernel, on
+//   the word: whoever leaves the lock empties the word and wakes one, which takes it if nobody was faster. This takes no
+//   lock of this process, so a forked child, which may have been made while another thread had one, uses it too.
 #ifndef FUTEX_LOCK_PI2
 #define FUTEX_LOCK_PI2 13
 #endif
-typedef struct {
-  uint64_t a, b, c;  // private: a = (uintptr_t)addr; shared MAP_SHARED: a = dev, b = ino, c = file_offset
-  int shared;
-} PiKey;
 typedef struct PiWaiter {
   struct PiWaiter *next;
-  PiKey key;
+  _Atomic uint32_t *word;
   uint32_t tid, owner;
   _Atomic uint32_t mine;
 } PiWaiter;
@@ -316,104 +355,19 @@ static pthread_once_t pi_once = PTHREAD_ONCE_INIT;
 static void pi_init(void) {
   for (int i = 0; i < 64; i++) pthread_mutex_init(&pi_waiters[i].lock, NULL);
 }
-static int pi_key_eq(const PiKey *x, const PiKey *y) {
-  return x->shared == y->shared && x->a == y->a && x->b == y->b && x->c == y->c;
-}
-static PiKey pi_key_for(const void *addr, int operation) {
-  PiKey key = {.a = (uintptr_t)addr, .b = 0, .c = 0, .shared = 0};
-  if (operation & FUTEX_PRIVATE_FLAG) return key;
-  int saved = errno;
-  int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
-  if (fd < 0) { errno = saved; return key; }
-  uintptr_t uaddr = (uintptr_t)addr;
-  char buf[4096];
-  size_t used = 0;
-  int done = 0, skipping = 0;
-  while (!done) {
-    ssize_t got = read(fd, buf + used, sizeof buf - 1 - used);
-    if (got <= 0) {
-      if (got < 0 && errno == EINTR) continue;
-      if (used == 0) break;
-      buf[used] = '\n';
-      used++;
-      done = 1;
-    } else {
-      used += (size_t)got;
-    }
-    char *line = buf;
-    for (;;) {
-      char *nl = memchr(line, '\n', (size_t)(buf + used - line));
-      if (!nl) {
-        size_t rem = (size_t)(buf + used - line);
-        if (rem >= sizeof buf - 1) {
-          // Overlong line (e.g. huge pathname): parse the leading fields once, then discard until '\n'.
-          if (!skipping) {
-            buf[sizeof buf - 1] = 0;
-            unsigned long long start = 0, end = 0, off = 0, maj = 0, min = 0, ino = 0;
-            char perms[8] = "";
-            if (sscanf(line, "%llx-%llx %7s %llx %llx:%llx %llu", &start, &end, perms, &off, &maj, &min, &ino) >= 7) {
-              if (uaddr < start) { done = 1; break; }
-              if (uaddr < end) {
-                if (strlen(perms) >= 4 && perms[3] == 's' && ino != 0) {
-                  key.shared = 1;
-                  key.a = (maj << 32) | (min & 0xffffffffull);
-                  key.b = ino;
-                  key.c = off + (uaddr - start);
-                }
-                done = 1;
-                break;
-              }
-            }
-            skipping = 1;
-          }
-          used = 0;
-        } else if (line != buf) {
-          memmove(buf, line, rem);
-          used = rem;
-        }
-        break;
-      }
-      *nl = 0;
-      if (skipping) {
-        skipping = 0;
-      } else {
-        unsigned long long start = 0, end = 0, off = 0, maj = 0, min = 0, ino = 0;
-        char perms[8] = "";
-        if (sscanf(line, "%llx-%llx %7s %llx %llx:%llx %llu", &start, &end, perms, &off, &maj, &min, &ino) >= 7) {
-          if (uaddr < start) { done = 1; break; }
-          if (uaddr < end) {
-            if (strlen(perms) >= 4 && perms[3] == 's' && ino != 0) {
-              key.shared = 1;
-              key.a = (maj << 32) | (min & 0xffffffffull);
-              key.b = ino;
-              key.c = off + (uaddr - start);
-            }
-            done = 1;
-            break;
-          }
-        }
-      }
-      line = nl + 1;
-    }
-  }
-  close(fd);
-  errno = saved;
-  return key;
-}
-static PiWaiters *pi_queue(const PiKey *key) {
+static PiWaiters *pi_queue(const void *word) {
   pthread_once(&pi_once, pi_init);
-  uint64_t h = key->a ^ (key->a >> 2) ^ (key->a >> 12) ^ (key->b * 0x9e3779b97f4a7c15ull) ^ (key->c >> 2) ^ (key->c >> 12) ^ (uint64_t)key->shared;
-  return &pi_waiters[(size_t)((h ^ (h >> 16) ^ (h >> 32)) % 64)];
+  return &pi_waiters[((uintptr_t)word >> 2 ^ (uintptr_t)word >> 12) % 64];
 }
-static PiWaiter **pi_top(PiWaiters *q, const PiKey *key) {
+static PiWaiter **pi_top(PiWaiters *q, const void *word) {
   PiWaiter **at = &q->first;
-  while (*at && !pi_key_eq(&(*at)->key, key)) at = &(*at)->next;
+  while (*at && (*at)->word != word) at = &(*at)->next;
   return at;
 }
 static void pi_gets(PiWaiters *q, PiWaiter *w) {
   for (PiWaiter **at = &q->first; *at;) {
     if (*at == w) { *at = w->next; continue; }
-    if (pi_key_eq(&(*at)->key, &w->key)) (*at)->owner = w->tid;
+    if ((*at)->word == w->word) (*at)->owner = w->tid;
     at = &(*at)->next;
   }
 }
@@ -432,15 +386,15 @@ static int pi_thread_lives(uint32_t tid) {
   errno = saved;
   return alive;
 }
-static long pi_lock(_Atomic uint32_t *word, const PiKey *key, uint32_t me, int try_only, const struct timespec *until, clockid_t clock) {
-  PiWaiters *q = pi_queue(key);
-  PiWaiter w = {.key = *key, .tid = me}, **top;
+static long pi_lock(_Atomic uint32_t *word, uint32_t me, int try_only, const struct timespec *until, clockid_t clock) {
+  PiWaiters *q = pi_queue(word);
+  PiWaiter w = {.word = word, .tid = me}, **top;
   pthread_mutex_lock(&q->lock);
   long r = 1;
   for (uint32_t v = atomic_load(word); r == 1;) {
     w.owner = v & FUTEX_TID_MASK;
     if (w.owner == me) r = -EDEADLK;
-    else if (*(top = pi_top(q, key))) {
+    else if (*(top = pi_top(q, word))) {
       if (w.owner == (*top)->owner || (!w.owner && (v & FUTEX_OWNER_DIED))) { w.owner = (*top)->owner; break; }
       r = -EINVAL;
     } else if (!w.owner) {
@@ -478,7 +432,7 @@ static long pi_lock(_Atomic uint32_t *word, const PiKey *key, uint32_t me, int t
       for (top = &q->first; *top != &w; top = &(*top)->next) {}
       *top = w.next;
       r = -ETIMEDOUT;
-    } else if (*pi_top(q, key) == &w && !pi_thread_lives(w.owner)) {
+    } else if (*pi_top(q, word) == &w && !pi_thread_lives(w.owner)) {
       pi_gets(q, &w);
       atomic_store(word, me | FUTEX_WAITERS | FUTEX_OWNER_DIED);
       r = 0;
@@ -487,10 +441,10 @@ static long pi_lock(_Atomic uint32_t *word, const PiKey *key, uint32_t me, int t
   }
   return r;
 }
-static long pi_unlock(_Atomic uint32_t *word, const PiKey *key, uint32_t me) {
-  PiWaiters *q = pi_queue(key);
+static long pi_unlock(_Atomic uint32_t *word, uint32_t me) {
+  PiWaiters *q = pi_queue(word);
   pthread_mutex_lock(&q->lock);
-  PiWaiter *top = *pi_top(q, key);
+  PiWaiter *top = *pi_top(q, word);
   uint32_t v = atomic_load(word);
   long r = -EPERM;
   while (r && (v & FUTEX_TID_MASK) == me) {
@@ -507,16 +461,113 @@ static long pi_unlock(_Atomic uint32_t *word, const PiKey *key, uint32_t me) {
   }
   return r;
 }
-__attribute__((visibility("hidden"))) long bionic_linux_futex_pi(uint32_t *addr, int operation, const struct timespec *until) {
-  int op = operation & FUTEX_CMD_MASK, realtime = (operation & FUTEX_CLOCK_REALTIME) != 0;
-  if (realtime && op != FUTEX_LOCK_PI2) return -ENOSYS;
-  int waits = op == FUTEX_LOCK_PI || op == FUTEX_LOCK_PI2;
-  if (((uintptr_t)addr & 3) || (waits && until && !pi_is_time(until))) return -EINVAL;
-  PiKey key = pi_key_for(addr, operation);
+
+// The futex system call by itself: its answer or minus its errno.
+static long pi_kernel(void *addr, int operation, uint32_t val, const void *val2, void *addr2, uint32_t val3) {
+  int saved = errno;
+  long r = syscall(SYS_futex, addr, operation, val, val2, addr2, val3);
+  if (r < 0) r = -errno;
+  errno = saved;
+  return r;
+}
+// Whether the thread with this number lives, in this process, its parent or any other. The first thread of a process
+// that has ended keeps its number until somebody waits for it.
+static int pi_lives_anywhere(uint32_t tid) {
+  int saved = errno, lives = 1;
+  pid_t t = bionic_tid_swap((pid_t)tid);
+  if (syscall(SYS_tkill, t, 0)) {
+    lives = errno != ESRCH;
+  } else if (syscall(SYS_tgkill, getpid(), t, 0)) {
+    char text[256];
+    snprintf(text, sizeof text, "/proc/%d/stat", (int)t);
+    int fd = (int)syscall(SYS_openat, AT_FDCWD, text, O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd < 0 ? 0 : read(fd, text, sizeof text - 1);
+    if (fd >= 0) close(fd);
+    text[n > 0 ? n : 0] = 0;
+    const char *state = strrchr(text, ')');
+    lives = !(state && state[1] == ' ' && (state[2] == 'Z' || state[2] == 'X'));
+  }
+  errno = saved;
+  return lives;
+}
+static long pi_lock_shared(_Atomic uint32_t *word, uint32_t me, int try_only, const struct timespec *until, clockid_t clock) {
+  int waited = 0;  // for an owner that lived: one that dies then leaves the lock to who waits, as in the kernel
+  for (uint32_t v = atomic_load(word);;) {
+    uint32_t owner = v & FUTEX_TID_MASK;
+    if (owner == me) return -EDEADLK;
+    if (!owner) {
+      // One that slept keeps FUTEX_WAITERS for the others that may, so that its unlock is a call too and wakes the next.
+      if (atomic_compare_exchange_strong(word, &v, v | me | (waited ? FUTEX_WAITERS : 0))) return 0;
+      continue;
+    }
+    // Before giving up as well: this one may have been woken in place of another that sleeps on.
+    if (!(v & FUTEX_WAITERS)) {
+      if (!atomic_compare_exchange_strong(word, &v, v | FUTEX_WAITERS)) continue;
+      v |= FUTEX_WAITERS;
+    }
+    if (!pi_lives_anywhere(owner)) {
+      if (waited) {
+        if (atomic_compare_exchange_strong(word, &v, me | FUTEX_WAITERS | FUTEX_OWNER_DIED)) return 0;
+        continue;
+      }
+      uint32_t was = v;
+      if ((v = atomic_load(word)) == was) return -ESRCH;
+      continue;
+    }
+    if (try_only) return -EAGAIN;
+    int64_t slice = 500000000, left = until ? pi_nanos_until(until, clock) : slice;
+    if (left <= 0) return -ETIMEDOUT;
+    if (left < slice) slice = left;
+    pi_kernel(word, FUTEX_WAIT, v, &(struct timespec){.tv_nsec = slice}, NULL, 0);
+    waited = 1;
+    v = atomic_load(word);
+  }
+}
+static long pi_unlock_shared(_Atomic uint32_t *word, uint32_t me) {
+  uint32_t v = atomic_load(word);
+  do {
+    if ((v & FUTEX_TID_MASK) != me) return -EPERM;
+  } while (!atomic_compare_exchange_strong(word, &v, 0));
+  pi_kernel(word, FUTEX_WAKE, 1, NULL, NULL, 0);
+  return 0;
+}
+// The kernel wakes a waiter of FUTEX_WAIT_REQUEUE_PI with the second futex's lock in its hands. Here it takes the lock
+// itself once it is woken, before the call returns: the same for the caller, but that all of those that
+// FUTEX_CMP_REQUEUE_PI would move to the lock's queue wake to stand in it.
+static long pi_wait_requeue(uint32_t *addr, int operation, uint32_t val, const struct timespec *until, uint32_t *lock, uint32_t me) {
+  int flags = operation & (FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME);
+  long r;
+  while ((r = pi_kernel(addr, FUTEX_WAIT_BITSET | flags, val, until, NULL, FUTEX_BITSET_MATCH_ANY)) == -EINTR) {}
+  if (r) return r;
+  clockid_t clock = flags & FUTEX_CLOCK_REALTIME ? CLOCK_REALTIME : CLOCK_MONOTONIC;
+  return (flags & FUTEX_PRIVATE_FLAG ? pi_lock : pi_lock_shared)((_Atomic uint32_t *)lock, me, 0, until, clock);
+}
+// A futex call with the kernel's arguments (val2: a time, or FUTEX_CMP_REQUEUE_PI's second number): 1 when it is
+// answered here, in [answer], minus the error's number for one; 0 when it is the kernel's to answer.
+__attribute__((visibility("hidden"))) int bionic_linux_futex(uint32_t *addr, int operation, uint32_t val, const void *val2,
+                                                             uint32_t *addr2, uint32_t val3, long *answer) {
+  int op = operation & FUTEX_CMD_MASK, realtime = (operation & FUTEX_CLOCK_REALTIME) != 0, shared = !(operation & FUTEX_PRIVATE_FLAG);
+  int requeues = op == FUTEX_WAIT_REQUEUE_PI || op == FUTEX_CMP_REQUEUE_PI;
+  if (!requeues && op != FUTEX_LOCK_PI && op != FUTEX_LOCK_PI2 && op != FUTEX_TRYLOCK_PI && op != FUTEX_UNLOCK_PI) return 0;
+  // A forked child's own numbers are the kernel's, but in a word it shares the parent's are not.
+  pid_t pid = shared ? own_pid : getpid();
+  if (bionic_tid_swap(pid) == pid) return 0;
   uint32_t me = (uint32_t)bionic_gettid() & FUTEX_TID_MASK;
-  if (op == FUTEX_UNLOCK_PI) return pi_unlock((_Atomic uint32_t *)addr, &key, me);
-  clockid_t clock = (op == FUTEX_LOCK_PI || realtime) ? CLOCK_REALTIME : CLOCK_MONOTONIC;
-  return pi_lock((_Atomic uint32_t *)addr, &key, me, !waits, waits ? until : NULL, clock);
+  _Atomic uint32_t *word = (_Atomic uint32_t *)addr;
+  const struct timespec *until = op == FUTEX_LOCK_PI || op == FUTEX_LOCK_PI2 || op == FUTEX_WAIT_REQUEUE_PI ? val2 : NULL;
+  clockid_t clock = op == FUTEX_LOCK_PI || realtime ? CLOCK_REALTIME : CLOCK_MONOTONIC;
+  int more = (int)(intptr_t)val2;
+  if (realtime && op != FUTEX_LOCK_PI2 && op != FUTEX_WAIT_REQUEUE_PI) *answer = -ENOSYS;
+  else if (((uintptr_t)addr & 3) || (until && !pi_is_time(until))) *answer = -EINVAL;
+  else if (requeues && (((uintptr_t)addr2 & 3) || addr2 == addr)) *answer = -EINVAL;
+  else if (requeues && !addr2) *answer = -EFAULT;
+  else if (op == FUTEX_WAIT_REQUEUE_PI) *answer = pi_wait_requeue(addr, operation, val, until, addr2, me);
+  else if (op == FUTEX_CMP_REQUEUE_PI)
+    *answer = val != 1 || more < 0 ? -EINVAL
+              : pi_kernel(addr, FUTEX_CMP_REQUEUE | (operation & FUTEX_PRIVATE_FLAG), more == INT32_MAX ? (uint32_t)more : (uint32_t)more + 1, NULL, addr2, val3);
+  else if (op == FUTEX_UNLOCK_PI) *answer = (shared ? pi_unlock_shared : pi_unlock)(word, me);
+  else *answer = (shared ? pi_lock_shared : pi_lock)(word, me, op == FUTEX_TRYLOCK_PI, until, clock);
+  return 1;
 }
 
 // The kernel's, or the seals of a region of shared memory (../sharedmem.c), plus F_OWNER_TID translation.
@@ -551,6 +602,20 @@ static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
     return r > 0 ? bionic_tid_swap((pid_t)r) : r;
   }
   if (n == SYS_fcntl && (b == 1034 /* F_GET_SEALS */ || b == F_SETOWN_EX || b == F_GETOWN_EX)) return s_fcntl((int)a, (int)b, c);
+  if (n == SYS_clock_gettime || n == SYS_clock_getres || n == SYS_clock_nanosleep || n == SYS_timer_create) a = bionic_clock_swap((clockid_t)a);
+  if (n == SYS_ptrace) {
+    if (bionic_ptrace_is_ignored((int)a)) return 0;
+    b = bionic_tid_swap((pid_t)b);
+  }
+  if (n == SYS_wait4) {
+    r = syscall(n, bionic_tid_swap((pid_t)a), b, c, d);
+    return bionic_tid_swap((pid_t)r);
+  }
+  if (n == SYS_waitid) {  // the kernel's has the rusage as well
+    r = syscall(n, a, (int)a == P_PID ? bionic_tid_swap((pid_t)b) : b, c, d, e);
+    if (!r && c) ((siginfo_t *)c)->si_pid = bionic_tid_swap(((siginfo_t *)c)->si_pid);
+    return r;
+  }
   if (n == SYS_timer_create && b) {
     const struct sigevent *sev = (const struct sigevent *)b;
     if (sev->sigev_notify == SIGEV_THREAD_ID && sev->_sigev_un._tid > 0) {
@@ -575,13 +640,10 @@ static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
        || n == SYS_sched_getattr
 #endif
       ) && (pid_t)a > 0) a = bionic_tid_swap((pid_t)a);
-  if (n == SYS_futex) {
-    int op = (int)b & FUTEX_CMD_MASK;
-    if (((op >= FUTEX_LOCK_PI && op <= FUTEX_TRYLOCK_PI) || op == FUTEX_LOCK_PI2) && bionic_tid_swap(getpid()) != getpid()) {
-      r = bionic_linux_futex_pi((uint32_t *)a, (int)b, (const struct timespec *)d);
-      if (r < 0) { errno = (int)-r; return -1; }
-      return r;
-    }
+  if (n == SYS_futex && bionic_linux_futex((uint32_t *)a, (int)b, (uint32_t)c, (const void *)d, (uint32_t *)e, (uint32_t)f, &r)) {
+    if (r >= 0) return r;
+    errno = (int)-r;
+    return -1;
   }
   return syscall(n, a, b, c, d, e, f);
 }
@@ -686,14 +748,6 @@ FORMATTED(scanf, char) FORMATTED(wprintf, wchar_t) FORMATTED(wscanf, wchar_t)
 static void s_vsyslog(int priority, const char *f, va_list v) {
   static const char android[] = {7, 7, 7, 6, 5, 4, 4, 3};  // LOG_EMERG, ALERT, CRIT: FATAL ... DEBUG
   s_log_vprint(android[priority & 7], "syslog", f, v);
-}
-// PTRACE_TRACEME, which libraries call to keep debuggers off, would make the launcher (or the container's init) this
-// process's tracer: it waits for no stops, so the first signal would stop the JVM for good. A forked child's is real.
-static pid_t own_pid;
-__attribute__((constructor)) static void keep_own_pid(void) { own_pid = getpid(); }
-static long s_ptrace(int request, int pid, void *addr, void *data) {
-  if (request == PTRACE_TRACEME && getpid() == own_pid) return 0;
-  return ptrace(request, pid, addr, data);
 }
 static void s_syslog(int priority, const char *f, ...) {
   va_list v;
@@ -1340,6 +1394,8 @@ static const Entry table[] = {
     E("sysconf", s_sysconf), E("getaddrinfo", s_getaddrinfo), E("freeaddrinfo", s_freeaddrinfo), E("gai_strerror", s_gai_strerror),
     E("getnameinfo", s_getnameinfo),
     E("newlocale", s_newlocale), E("setlocale", s_setlocale), E("gettid", s_gettid), E("fcntl", s_fcntl), E("syscall", s_syscall), E("pthread_create", s_pthread_create), E("thrd_create", s_thrd_create), E("thrd_exit", s_thrd_exit), E("ptrace", s_ptrace),
+    E("wait", s_wait), E("waitpid", s_waitpid), E("wait4", s_wait4), E("waitid", s_waitid), E("clock_gettime", s_clock_gettime), E("clock_getres", s_clock_getres),
+    E("clock_nanosleep", s_clock_nanosleep), E("pthread_getcpuclockid", s_pthread_getcpuclockid),
     E("__gnu_strerror_r", s_gnu_strerror_r),
     E("__strlen_chk", s_strlen_chk), E("__strchr_chk", s_strchr_chk), E("__strrchr_chk", s_strrchr_chk),
     E("__strlcpy_chk", s_strlcpy_chk), E("__strlcat_chk", s_strlcat_chk), E("strlcpy", s_strlcpy), E("strlcat", s_strlcat),

@@ -562,8 +562,7 @@ static int to_tid(int tgid, int tid, const ASiginfo *i) {
   }
 #ifdef __linux__
   if (tgid != getpid() || !dropped(s)) {
-    int real_tid = tgid == getpid() ? (int)bionic_tid_swap((pid_t)tid) : tid;
-    return result((int)syscall(SYS_tgkill, tgid, real_tid, s));
+    return result((int)syscall(SYS_tgkill, tgid, bionic_tid_swap((pid_t)tid), s));
   }
 #endif
   return 0;
@@ -615,7 +614,12 @@ int signal_syscall(long n, long a, long b, long c, long d, long *answer) {
       if (b != 8) return 0;
       r = s_sigpending((uint64_t *)a);
       break;
-    case SYS_tkill: r = s_tgkill(getpid(), (int)a, (int)b); break;
+    case SYS_tkill: {  // any process's thread, unlike tgkill: a forked child's parent's too
+      int saved = errno, own = !syscall(SYS_tgkill, getpid(), bionic_tid_swap((pid_t)a), 0) || errno != ESRCH;
+      errno = saved;
+      r = own ? s_tgkill(getpid(), (int)a, (int)b) : result((int)syscall(SYS_tkill, bionic_tid_swap((pid_t)a), (int)b));
+      break;
+    }
     case SYS_tgkill: r = s_tgkill((int)a, (int)b, (int)c); break;
 #endif
     default: return 0;

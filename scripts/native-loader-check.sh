@@ -100,6 +100,12 @@ never = {name(c) for c in cases} - ran - {
     "NativeLoaderTest.timerCreateAndFcntlSetownExDeliverToMainThread",  # Linux only: tests Linux timer_create(SIGEV_THREAD_ID) and fcntl(F_SETOWN_EX) TID swap
     "NativeLoaderTest.rawSyscallDispatcherIsReentrantAcrossSignals",  # Linux only: tests Linux arm64 raw_linux_svc reentrancy across signals
     "NativeLoaderTest.sharedPiFutexesMatchAcrossAliasedMappings",  # Linux only: macOS futex_pi keys by virtual address
+    # Linux only: the numbers of threads that the image swaps, and what macOS has not (fork's child, ptrace, shared PI futexes, a thread's CPU clock)
+    "NativeLoaderTest.aForkedChildReachesItsParentsMainThread",
+    "NativeLoaderTest.aPiFutexIsHeldAcrossProcesses",
+    "NativeLoaderTest.aRequeuedWaiterHasThePiFutex",
+    "NativeLoaderTest.aThreadsCpuClockIsMadeFromItsNumber",
+    "NativeLoaderTest.aHandlersRawCallKeepsTheSignalStack",
 }
 if not sys.argv[2]:
     never = {n for n in never if not n.startswith("NativeEglTest.")}

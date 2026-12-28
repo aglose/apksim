@@ -1274,6 +1274,33 @@ class NativeLoaderTest {
     assertEquals("ok", said)
   }
 
+  // On the Android main thread, whose number is the process's for the app and another for Linux's kernel (issue 1625).
+  private fun rawOnMain(name: String) {
+    assumeTrue(!mac)
+    var said = ""
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      said = RawFixture.check(name, InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.path)
+    }
+    assertEquals("ok", said)
+  }
+
+  // A crash reporter's child signals, reads and traces its parent's threads by the numbers the app has for them: it got
+  // the JVM's first thread in the main thread's place.
+  @Test fun aForkedChildReachesItsParentsMainThread() = rawOnMain("childAndParent")
+
+  // A lock that names its owner in memory two processes share: the owner in the other one was taken for a thread that
+  // had ended, and a child slept on after its parent had left the lock.
+  @Test fun aPiFutexIsHeldAcrossProcesses() = rawOnMain("piProcesses")
+
+  // FUTEX_WAIT_REQUEUE_PI and FUTEX_CMP_REQUEUE_PI, a condition variable's: the kernel wrote its own number of the thread.
+  @Test fun aRequeuedWaiterHasThePiFutex() = rawOnMain("piRequeue")
+
+  // ~tid << 3 | 6, the clock of a thread's CPU time, was the JVM's first thread's.
+  @Test fun aThreadsCpuClockIsMadeFromItsNumber() = rawOnMain("threadClock")
+
+  // A raw call by a handler on the alternate signal stack left that stack for the kernel to use again from its top.
+  @Test fun aHandlersRawCallKeepsTheSignalStack() = rawOnMain("signalStack")
+
   @Test fun rawFileCallsAnswerAsTheKernel() = raw("files")
 
   // On Linux x86_64 raw `syscall` instructions are not rewritten, so on the Android main thread RAW(__NR_gettid)

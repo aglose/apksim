@@ -24,6 +24,7 @@
 #include <pthread.h>
 #ifndef __APPLE__
 #include <signal.h>
+#include <sys/wait.h>
 #endif
 #include <stdatomic.h>
 #include <stdio.h>
@@ -229,16 +230,41 @@ static int is_proc_candidate(int dirfd, const char *p) {
   return 0;
 }
 
+static long proc_openat(uint64_t *x) {
+  int fd = openat((int)x[0], (const char *)x[1], (int)x[2], (mode_t)x[3]);
+  return fd < 0 ? -errno : fd;
+}
+static long proc_readlinkat(uint64_t *x) {
+  ssize_t n = readlinkat((int)x[0], (const char *)x[1], (char *)x[2], (size_t)x[3]);
+  return n < 0 ? -errno : n;
+}
+long raw_call_on(uint64_t *x, uint64_t stack, long (*fn)(uint64_t *));
+__asm__(".text\n.globl raw_call_on\n.hidden raw_call_on\n.type raw_call_on, %function\n.p2align 2\nraw_call_on:\n"
+    "  stp x29, x30, [sp, #-16]!\n  mov x29, sp\n  mov sp, x1\n  blr x2\n  mov sp, x29\n  ldp x29, x30, [sp], #16\n  ret\n");
+// These two have some 20 KB of paths on the stack, more than many an alternate signal stack. A handler's call, which
+// stays on the stack it is on (raw_linux_svc), runs them on the lower part of the thread's block's, kept for this: with
+// every signal blocked meanwhile there is one at a time.
+enum { PROC_STACK = 48 * 1024 };
+static long proc_call(uint64_t *x, long (*fn)(uint64_t *)) {
+  if (x[168 / 8]) return fn(x);  // on the block's stack already
+  uint64_t all = ~0ull, before, block = raw_thread_pointer() - TP_OFFSET;
+  linux_raw_svc6(135 /* rt_sigprocmask */, SIG_SETMASK, (long)&all, (long)&before, 8, 0, 0);
+  long r = raw_call_on(x, (block + sizeof(Block) - STACK + PROC_STACK) & ~15ull, fn);
+  linux_raw_svc6(135, SIG_SETMASK, (long)&before, 0, 8, 0, 0);
+  return r;
+}
+
 // Handles intercepted arm64 Linux raw syscalls on a stack-allocated register frame (x[0..15]) without touching
 // errno or other registers: dup3 (24, keeps 1/2), fcntl F_SETOWN_EX/F_GETOWN_EX (25), /proc openat/readlinkat
-// (56, 78), PI futex (98, virtual-tid userspace handler when swap is active), timer_create (107), perf_event_open
-// (241), and TID-bearing syscalls (gettid, set_tid_address, tkill, tgkill, rt_tgsigqueueinfo, sched_*,
-// setpriority/getpriority, ioprio_*). Reentrant across signal handlers on the same thread.
+// (56, 78), PI futex (98, bionic_linux_futex), timer_create (107), a thread's CPU clock in clock_gettime, clock_getres and
+// clock_nanosleep (113-115), ptrace (117), waitid and wait4 (95, 260), perf_event_open (241), and TID-bearing syscalls
+// (gettid, set_tid_address, tkill, tgkill, rt_tgsigqueueinfo, sched_*, setpriority/getpriority, ioprio_*). Reentrant
+// across signal handlers on the same thread. In a forked child as well (devicepaths.c, apksim_main_thread).
 __attribute__((visibility("hidden"), used)) void raw_linux_dispatch(uint64_t *x) {
   int saved = errno;
   long n = (long)x[8];
   pid_t cur_pid = (pid_t)linux_raw_svc6(172, 0, 0, 0, 0, 0, 0);
-  int swap_on = cur_pid == raw_own_pid && bionic_tid_swap(cur_pid) != cur_pid;
+  int swap_on = bionic_tid_swap(raw_own_pid) != raw_own_pid;
   long r;
   switch (n) {
     case 24:  // dup3
@@ -265,37 +291,46 @@ __attribute__((visibility("hidden"), used)) void raw_linux_dispatch(uint64_t *x)
     }
     case 56:  // openat
       if (swap_on && is_proc_candidate((int)x[0], (const char *)x[1])) {
-        int fd = openat((int)x[0], (const char *)x[1], (int)x[2], (mode_t)x[3]);
-        r = fd < 0 ? -errno : fd;
+        r = proc_call(x, proc_openat);
       } else {
         r = linux_raw_svc6(56, (long)x[0], (long)x[1], (long)x[2], (long)x[3], 0, 0);
       }
       break;
     case 78:  // readlinkat
       if (swap_on && is_proc_candidate((int)x[0], (const char *)x[1])) {
-        ssize_t got = readlinkat((int)x[0], (const char *)x[1], (char *)x[2], (size_t)x[3]);
-        r = got < 0 ? -errno : got;
+        r = proc_call(x, proc_readlinkat);
       } else {
         r = linux_raw_svc6(78, (long)x[0], (long)x[1], (long)x[2], (long)x[3], 0, 0);
       }
       break;
-    case 98: {  // futex (only PI ops reach here)
-      int op = (int)x[1] & 0x7f;
-      if (((op >= 6 && op <= 8) || op == 13) && swap_on) {
-        r = bionic_linux_futex_pi((uint32_t *)x[0], (int)x[1], (const struct timespec *)x[3]);
-      } else {
+    case 95:  // waitid
+      r = linux_raw_svc6(95, (long)x[0], (int)x[0] == P_PID ? bionic_tid_swap((pid_t)x[1]) : (long)x[1], (long)x[2], (long)x[3], (long)x[4], 0);
+      if (!r && x[2]) ((siginfo_t *)x[2])->si_pid = bionic_tid_swap(((siginfo_t *)x[2])->si_pid);
+      break;
+    case 260:  // wait4
+      r = linux_raw_svc6(260, bionic_tid_swap((pid_t)x[0]), (long)x[1], (long)x[2], (long)x[3], 0, 0);
+      r = bionic_tid_swap((pid_t)r);
+      break;
+    case 117:  // ptrace
+      r = bionic_ptrace_is_ignored((int)x[0]) ? 0 : linux_raw_svc6(117, (long)x[0], bionic_tid_swap((pid_t)x[1]), (long)x[2], (long)x[3], 0, 0);
+      break;
+    case 113: case 114: case 115:  // clock_gettime, clock_getres, clock_nanosleep (only with a thread's CPU clock)
+      r = linux_raw_svc6(n, bionic_clock_swap((int)x[0]), (long)x[1], (long)x[2], (long)x[3], 0, 0);
+      break;
+    case 98:  // futex (only the PI operations reach here)
+      if (!bionic_linux_futex((uint32_t *)x[0], (int)x[1], (uint32_t)x[2], (const void *)x[3], (uint32_t *)x[4], (uint32_t)x[5], &r)) {
         r = linux_raw_svc6(98, (long)x[0], (long)x[1], (long)x[2], (long)x[3], (long)x[4], (long)x[5]);
       }
       break;
-    }
     case 107: {  // timer_create
       const struct sigevent *sev = (const struct sigevent *)x[1];
+      long clock = bionic_clock_swap((int)x[0]);
       if (sev && sev->sigev_notify == SIGEV_THREAD_ID && sev->_sigev_un._tid > 0) {
         struct sigevent copy = *sev;
         copy._sigev_un._tid = bionic_tid_swap(copy._sigev_un._tid);
-        r = linux_raw_svc6(107, (long)x[0], (long)&copy, (long)x[2], 0, 0, 0);
+        r = linux_raw_svc6(107, clock, (long)&copy, (long)x[2], 0, 0, 0);
       } else {
-        r = linux_raw_svc6(107, (long)x[0], (long)x[1], (long)x[2], 0, 0, 0);
+        r = linux_raw_svc6(107, clock, (long)x[1], (long)x[2], 0, 0, 0);
       }
       break;
     }
@@ -311,10 +346,10 @@ __attribute__((visibility("hidden"), used)) void raw_linux_dispatch(uint64_t *x)
       r = linux_raw_svc6(130, (pid_t)x[0] > 0 ? bionic_tid_swap((pid_t)x[0]) : (long)x[0], (long)x[1], 0, 0, 0, 0);
       break;
     case 131:  // tgkill
-      r = linux_raw_svc6(131, (long)x[0], ((pid_t)x[0] == cur_pid && (pid_t)x[1] > 0) ? bionic_tid_swap((pid_t)x[1]) : (long)x[1], (long)x[2], 0, 0, 0);
+      r = linux_raw_svc6(131, (long)x[0], bionic_tid_swap((pid_t)x[1]), (long)x[2], 0, 0, 0);
       break;
     case 240:  // rt_tgsigqueueinfo
-      r = linux_raw_svc6(240, (long)x[0], ((pid_t)x[0] == cur_pid && (pid_t)x[1] > 0) ? bionic_tid_swap((pid_t)x[1]) : (long)x[1], (long)x[2], (long)x[3], 0, 0);
+      r = linux_raw_svc6(240, (long)x[0], bionic_tid_swap((pid_t)x[1]), (long)x[2], (long)x[3], 0, 0);
       break;
     case 241: {  // perf_event_open
       long pid = (!(x[4] & 4 /* PERF_FLAG_PID_CGROUP */) && (pid_t)x[1] > 0) ? bionic_tid_swap((pid_t)x[1]) : (long)x[1];
@@ -349,7 +384,9 @@ __attribute__((visibility("hidden"), used)) void raw_linux_dispatch(uint64_t *x)
 // without touching stack, other registers, or NZCV. Intercepted calls allocate a 688-byte register frame on the
 // thread's Block stack (outer call, marking Block.in_call = 1 before switching sp and clearing it after restoring sp)
 // or directly below the current sp (nested call from a signal handler while Block.in_call != 0), preserving every
-// register and NZCV, then return to x17 + 12 (answered).
+// register and NZCV, then return to x17 + 12 (answered). A handler on the thread's alternate signal stack stays there too
+// (sigaltstack, 132, says whether it is): once sp is elsewhere the kernel takes that stack for free, and starts the next
+// SA_ONSTACK handler at its top, over the frames of the one that is making the call.
 void raw_linux_svc(void);
 __asm__(".text\n.globl raw_linux_svc\n.hidden raw_linux_svc\n.type raw_linux_svc, %function\n.p2align 2\nraw_linux_svc:\n"
     "  sub x16, x8, #24\n  cbz x16, .Lraw_linux_enter\n"
@@ -362,16 +399,29 @@ __asm__(".text\n.globl raw_linux_svc\n.hidden raw_linux_svc\n.type raw_linux_svc
     "  sub x16, x16, #6\n  cbz x16, .Lraw_linux_enter\n"
     "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
     "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
-    "  sub x16, x16, #5\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #3\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
     "  br x17\n"
     "1:\n"
+    "  sub x16, x8, #113\n  cbz x16, 3f\n"  // a clock: one thread's CPU time, below 0 with bit 2
+    "  sub x16, x16, #1\n  cbz x16, 3f\n"
+    "  sub x16, x16, #1\n  cbnz x16, 4f\n"
+    "3:\n"
+    "  tbz w0, #31, 5f\n  tbnz w0, #2, .Lraw_linux_enter\n"
+    "5:\n"
+    "  br x17\n"
+    "4:\n"
     "  sub x16, x8, #56\n  cbz x16, .Lraw_linux_enter\n"
     "  sub x16, x8, #78\n  cbz x16, .Lraw_linux_enter\n"
     "  sub x16, x8, #107\n  cbz x16, .Lraw_linux_enter\n"
     "  sub x16, x8, #178\n  cbz x16, .Lraw_linux_enter\n"
     "  sub x16, x8, #130\n  lsr x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #95\n  cbz x16, .Lraw_linux_enter\n"
     "  sub x16, x8, #96\n  cbz x16, .Lraw_linux_enter\n"
-    "  sub x16, x8, #118\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #260\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x8, #117\n  cbz x16, .Lraw_linux_enter\n"
+    "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
     "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
     "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
     "  sub x16, x16, #1\n  cbz x16, .Lraw_linux_enter\n"
@@ -399,6 +449,10 @@ __asm__(".text\n.globl raw_linux_svc\n.hidden raw_linux_svc\n.type raw_linux_svc
     ".Lraw_linux_have_block:\n"
     "  ldr x17, [x16, #432]\n"
     "  cbnz x17, .Lraw_linux_nested\n"
+    "  sub sp, sp, #48\n  stp x1, x8, [sp]\n"
+    "  mov x0, #0\n  add x1, sp, #16\n  mov x8, #132\n  svc #0\n"
+    "  ldr w17, [sp, #24]\n  ldp x1, x8, [sp]\n  add sp, sp, #48\n"
+    "  tbnz w17, #0, .Lraw_linux_nested\n"
     "  mov x17, #1\n"
     "  str x17, [x16, #432]\n"
     "  ldr x0, [x16, #416]\n"

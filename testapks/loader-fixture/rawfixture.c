@@ -25,32 +25,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
-static __thread char err[300];
-#define FAIL(...) do { snprintf(err, sizeof err, __VA_ARGS__); return err; } while (0)
-#define CHECK(x) do { if (!(x)) FAIL("line %d: %s", __LINE__, #x); } while (0)
-
-static long raw(long n, long a, long b, long c, long d, long e, long f) {
-#ifdef __aarch64__
-  register long x8 __asm__("x8") = n;
-  register long x0 __asm__("x0") = a;
-  register long x1 __asm__("x1") = b;
-  register long x2 __asm__("x2") = c;
-  register long x3 __asm__("x3") = d;
-  register long x4 __asm__("x4") = e;
-  register long x5 __asm__("x5") = f;
-  __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory", "cc");
-  return x0;
-#else
-  register long r10 __asm__("r10") = d;
-  register long r8 __asm__("r8") = e;
-  register long r9 __asm__("r9") = f;
-  long r = n;
-  __asm__ volatile("syscall" : "+a"(r) : "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory", "cc");
-  return r;
-#endif
-}
-#define RAW_(n, a, b, c, d, e, f, ...) raw(n, (long)(a), (long)(b), (long)(c), (long)(d), (long)(e), (long)(f))
-#define RAW(...) RAW_(__VA_ARGS__, 0, 0, 0, 0, 0, 0, 0)
+#include "rawcall.h"
 
 // setresuid and setresgid are functions (Go's syscall package imports them): an app may set the ids it has, no others.
 static const char *ids(void) {
@@ -714,10 +689,12 @@ static const char *reentrant(void) {
 static const char *reentrant(void) { return "ok"; }
 #endif
 
+const char *check_thread_ids(const char *name);  // threadidfixture.c
+
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_RawFixture_check(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   (void)self;
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL), *dir = (*env)->GetStringUTFChars(env, jdir, NULL);
-  const char *r = "no such check";
+  const char *r = check_thread_ids(name);
   if (!strcmp(name, "ids")) r = ids();
   if (!strcmp(name, "registers")) r = registers();
   if (!strcmp(name, "threadSlot")) r = threadSlot();
