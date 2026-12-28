@@ -101,6 +101,27 @@ command("home", "ok")
 command("resume", "ok")
 command("settle 10000 80 100", "settled")
 command("nodes", "pip=false transitions=0")
+# `home` and `resume` in one turn of the main loop, from two connections: the request made on leaving is gone by then too.
+other = socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=20).makefile("rw")
+together = 0
+for _ in range(20):
+    action("Guide on leave")
+    stream.write("home\n")
+    other.write("resume\n")
+    stream.flush()
+    other.flush()
+    left, back = stream.readline().strip(), other.readline().strip()
+    if left != "ok":
+        sys.exit(f"home expected 'ok', got {left!r}")
+    if back != "ok":
+        command("resume", "ok")  # it came first
+    command("settle 10000 80 100", "settled")
+    command("nodes", "pip=false transitions=0")
+    together += back == "ok"
+    if together == 3:
+        break
+if not together:
+    sys.exit("resume never came after home")
 action("Overlay")
 command("stack", "Guide=stopped")
 action("back")

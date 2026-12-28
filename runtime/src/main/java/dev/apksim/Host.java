@@ -515,6 +515,11 @@ public class Host {
     return true;
   }
 
+  /** Home took the screen: a request made on leaving pins nothing, and `resume` can come in the same turn. */
+  static void dropGuideRequest() {
+    if (current != null) current.pendingGuide = null;
+  }
+
   static boolean requestedGuide(Activity activity) {
     Host h = current;
     return h != null && h.pendingGuide == activity;
