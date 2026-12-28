@@ -14,5 +14,6 @@ for JAR in "$ALL" "$DIST"; do
 done
 ICU="$(unzip -l "$ALL" | awk '{print $4}' | grep '^icu/icudt' | head -1)"
 unzip -q -o -p "$ALL" "$ICU" > "$OUT/icu/icudt.dat"
-ls -la "$OUT" "$OUT/icu"; du -sh "$OUT"
+ls -la "$OUT" "$OUT/icu"
+du -sh "$OUT" || true  # only to read: build.sh, side by side in setup.sh, renames files in lib/ meanwhile, and du fails on one gone
 "$ROOT/scripts/build-native.sh"
