@@ -1054,7 +1054,8 @@ final class GuestFiles {
     if (name.equals("getChannel")) return Objects.requireNonNull(cursor(self.data)).channel(!owner.equals(OUT));
     if (name.equals("getFD")) {
       Obj fd = new Obj(DESCRIPTOR);
-      fd.data = Objects.requireNonNull(cursor(self.data));
+      Descriptors.Fd parcel = Descriptors.descriptor(self.data);
+      fd.data = parcel != null && parcel.host != null ? parcel : Objects.requireNonNull(cursor(self.data));
       return fd;
     }
     if (owner.equals(FILE)) {

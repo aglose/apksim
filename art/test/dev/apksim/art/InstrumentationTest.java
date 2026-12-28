@@ -159,6 +159,21 @@ public final class InstrumentationTest {
     }
   }
 
+  private static void refusedBundle(Vm vm, Path root, String cls) throws Exception {
+    var bundles = new TestBundles(new TestBundles.Config(root, false, 1, List.of(), List.of()));
+    bundles.testStarted(cls, METHOD, null, METHOD, null);
+    PrintStream original = System.err;
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+      System.setErr(out);
+      bundles.listenerFailure(vm, new AssertionError("fixture"));
+    } finally {
+      System.setErr(original);
+    }
+    if (!bytes.toString(StandardCharsets.UTF_8).contains("not written: java.io.IOException"))
+      throw new AssertionError("unsafe bundle path " + cls + ": " + bytes);
+  }
+
   private static void storage() throws Exception {
     Path dir = Files.createTempDirectory("art-storage");
     Path outputs = dir.resolve("outputs"), files = outputs.resolve("googletest/test_outputfiles");
@@ -176,10 +191,31 @@ public final class InstrumentationTest {
         try (OutputStream stream = (OutputStream) Descriptors.hostStream(vm, open(vm, "nested/out", "wa"), true)) {
           stream.write(66);
         }
-        leaked = open(vm, "nested/out", "r");
-        if (!Arrays.equals(((InputStream) Descriptors.hostStream(vm, leaked, false)).readAllBytes(), new byte[] {65, 66}))
-          throw new AssertionError("test storage append");
+        Descriptors.Fd original = open(vm, "nested/out", "r");
+        Vm.Obj in = new Vm.Obj("Ljava/io/FileInputStream;");
+        in.data = Descriptors.hostStream(vm, original, false);
+        Object handle = vm.call(in, "getFD", "()Ljava/io/FileDescriptor;");
+        Vm.Obj copy = (Vm.Obj) vm.callStatic(Descriptors.PFD, "dup", "(Ljava/io/FileDescriptor;)" + Descriptors.PFD, handle);
+        leaked = (Descriptors.Fd) copy.data;
+        if ((int) vm.call(in, "read", "()I") != 65) throw new AssertionError("test storage read");
+        vm.call(in, "close", "()V");
+        if ((int) vm.call(handle, "valid", "()Z") != 0 || !leaked.host.isOpen()
+            || !Arrays.equals(((InputStream) Descriptors.hostStream(vm, leaked, false)).readAllBytes(), new byte[] {66}))
+          throw new AssertionError("test storage append or duplicate descriptor");
+        Path bundles = Files.createDirectory(dir.resolve("bundles"));
+        refusedBundle(vm, bundles, "../escape");
+        refusedBundle(vm, bundles, "nested/class");
+        if (Files.exists(dir.resolve("escape")) || Files.exists(bundles.resolve("nested")))
+          throw new AssertionError("class created an unexpected directory");
+        Path unrelated = Files.createDirectories(bundles.resolve("other").resolve(TestBundles.folder("other", METHOD)));
+        Path note = Files.writeString(unrelated.resolve("notes"), "keep");
+        refusedBundle(vm, bundles, "other");
+        if (!Files.readString(note).equals("keep")) throw new AssertionError("removed unrelated file");
         Path outside = Files.writeString(dir.resolve("outside"), "original");
+        if (dir.getFileSystem().supportedFileAttributeViews().contains("unix")) {
+          Files.createLink(files.resolve("hardlink"), outside);
+          denied(vm, "hardlink");
+        }
         try {
           Files.createSymbolicLink(files.resolve("link"), dir);
           Files.createSymbolicLink(files.resolve("leaf"), outside);
@@ -187,6 +223,12 @@ public final class InstrumentationTest {
           if (!System.getProperty("os.name").startsWith("Windows")) throw e;
         }
         if (Files.isSymbolicLink(files.resolve("leaf"))) {
+          Files.createSymbolicLink(bundles.resolve("linked"), dir);
+          refusedBundle(vm, bundles, "linked");
+          Path bundle = Files.createDirectories(bundles.resolve(CLASS).resolve(TestBundles.folder(CLASS, METHOD)));
+          Files.createSymbolicLink(bundle.resolve("failure.txt"), outside);
+          refusedBundle(vm, bundles, CLASS);
+          if (!Files.isSymbolicLink(bundle.resolve("failure.txt"))) throw new AssertionError("removed unrelated link");
           denied(vm, "link/outside");
           denied(vm, "leaf");
           if (!Files.readString(outside).equals("original")) throw new AssertionError("overwrote link target");

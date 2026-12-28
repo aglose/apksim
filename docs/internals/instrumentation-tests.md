@@ -42,22 +42,41 @@ execution parity across the suite.
 method (`GuestMember`), the Espresso handler is wrapped through `Espresso.BASE.failureHolder()`, and the runner's report
 stands for the listener. The tree is read late for a handled failure, as an activity finishes. ART's bundle has no
 deadline per part, `looper.txt` has no queued messages, and `logcat.txt` has no times or thread IDs.
+An unmatched replay request becomes a failure before the final bundle decision. If a redaction would
+alter `repro.sh`, the file contains only a notice and exits 1. Never run a partly redacted shell command.
 
 `TestCoverage` reads the selected classes' lines from the DEX. The interpreter has no check for it. A covered method
 (`Covered`) runs its own copy of the code, with the unused opcode 0x73 at each line's first instruction. At a mark the
-interpreter counts the line and goes on in the copy where that line alone is unmarked. Covered methods are never
-compiled or inlined, and invocations count as they end. The universe holds every line in the debug info.
+interpreter counts the line, restores its instruction and puts the previous mark back. One copy per active
+frame keeps memory linear in the method size. A line that loops to itself counts once until another line runs.
+Covered methods are never compiled or inlined, and invocations count as they end. The universe holds every
+line in the debug info.
 
 `TestListeners` makes the listeners in the test's guest after the runner's onCreate, on the instrumentation thread.
-Their descriptions carry the method's annotations. An ignored test starts no guest, so the next guest's listeners hear of
-it, or the last one's. A listener that throws or cannot be made fails the run. `TestStorageProvider` answers the storage
-authorities with host files (`Descriptors.openHostFile`), under `cache/test-outputs` in the state folder by default.
-`--test-worker` runs units from stdin with a fresh guest per test, in the frames `TestWorker` reads. A test that ignores
-its timeout's interrupts for 10 s ends the process as on the default engine.
+Their descriptions carry the method's annotations. JUnit's own Result listener counts the events before
+other listeners read the result. Its class initialization needs ObjectStreamClass.getFields in `GuestSerial`.
+JUnit 4.13 also gets suite callbacks. An ignored test starts no guest, so the next guest's listeners hear of
+it, or the last one's. A unit with only ignored tests starts no listeners. A listener that throws or cannot
+be made fails the run.
+
+`TestStorageProvider` answers the storage authorities with host files (`Descriptors.openHostFile`), under
+`cache/test-outputs` in the state folder by default. `TestFiles` checks each guest path component before
+descending into it, including bundle class and method directories. File opens refuse symbolic links.
+Descriptors and streams use guest numbers. Duplicates share the open channel and its position, and guest
+shutdown closes any left open. The host must keep the output directories stable during the run.
+
+`--test-worker` runs units from stdin in the frames `TestWorker` reads. Each unit ends with APKSIM_UNIT,
+then EOF retires the process with INSTRUMENTATION_CODE. Without that footer a clean worker can report a
+spurious run failure. A test that ignores its timeout's interrupts for 10 s ends the process as on the default
+engine. `workers-check.py --engine art -n 1` compares the same 53 outcomes across single-process, recycled
+and budgeted runs, including two deliberate process deaths, two assertion failures and replay.
 
 `Launches` keeps the task of the test package's activities (ActivityScenario's helpers) apart from the app's when a start
 clears the task. A second ActivityScenario still clears the first one's activity, as on a device. The default engine
-leaves it, so `FailureBundleTest` starts its dialog activity with `startActivitySync`.
+leaves it, so `FailureBundleTest` starts its dialog activity with `startActivitySync`. The target Application's
+callbacks exclude test-only helpers. A pending service bind retains the first intent per filter even if the
+client unbinds before service creation. Thermal listeners get the initial NONE status on their executor.
+ART has no thermal changes from the shell.
 
 ## Instrumentation tests (androidTest APKs)
 `./apksim --instrument app-debug-androidTest.apk [-e KEY VALUE]... app-debug.apk` runs a test APK against the app as

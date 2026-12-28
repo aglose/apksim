@@ -279,6 +279,7 @@ final class TestCoverage {
   void write() {
     try {
       Files.createDirectories(dir);
+      if (!Files.isDirectory(dir, java.nio.file.LinkOption.NOFOLLOW_LINKS)) throw new IOException("invalid coverage directory");
       StringBuilder hits = new StringBuilder("V\t1\n");
       for (ClassTrack cls : classes.values()) emit(hits, cls, false);
       put(dir.resolve("cov-" + ProcessHandle.current().pid() + "-" + Long.toHexString(System.nanoTime()) + ".cov"), hits);
@@ -318,8 +319,9 @@ final class TestCoverage {
   }
 
   private static void put(Path file, StringBuilder text) throws IOException {
-    Path tmp = file.resolveSibling(file.getFileName() + ".tmp-" + ProcessHandle.current().pid() + "-" + System.nanoTime());
-    Files.writeString(tmp, text, StandardCharsets.UTF_8);
+    Path tmp = file.resolveSibling(file.getFileName() + "." + ProcessHandle.current().pid() + "-"
+        + Long.toHexString(System.nanoTime()) + ".tmp");
+    Files.writeString(tmp, text, StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
     Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
   }
 

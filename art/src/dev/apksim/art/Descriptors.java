@@ -83,8 +83,13 @@ final class Descriptors {
     if ((mode & TRUNCATE) != 0) options.add(StandardOpenOption.TRUNCATE_EXISTING);
     if ((mode & APPEND) != 0) options.add(StandardOpenOption.APPEND);
     try {
-      if (Files.exists(file, NOFOLLOW_LINKS) && !Files.isRegularFile(file, NOFOLLOW_LINKS))
-        throw new IOException("not a regular test file");
+      if (Files.exists(file, NOFOLLOW_LINKS)) {
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS) || !file.toRealPath().equals(file))
+          throw new IOException("not a regular test file");
+        if (file.getFileSystem().supportedFileAttributeViews().contains("unix")
+            && !Integer.valueOf(1).equals(Files.getAttribute(file, "unix:nlink", NOFOLLOW_LINKS)))
+          throw new IOException("linked test file");
+      }
       FileChannel channel = FileChannel.open(file, options);
       try {
         return peer(of(vm).add(null, file.getFileName().toString(), null, channel));
@@ -241,27 +246,52 @@ final class Descriptors {
       host = vm.storage.stream(fd.file, write);
     }
     Runnable close = () -> close(vm, (Obj) parcel);
-    stream.data = write ? new java.io.FilterOutputStream((OutputStream) host) {
-      @Override public void write(byte[] b, int at, int n) throws IOException { out.write(b, at, n); }
-      @Override public void close() { close.run(); }
-    } : new java.io.FilterInputStream((InputStream) host) {
-      long left = length < 0 ? Long.MAX_VALUE : length;
-      @Override public int read() throws IOException {
-        if (left <= 0) return -1;
-        int value = in.read();
-        if (value >= 0) left--;
-        return value;
-      }
-      @Override public int read(byte[] b, int at, int n) throws IOException {
-        if (left <= 0) return n == 0 ? 0 : -1;
-        int count = in.read(b, at, (int) Math.min(n, left));
-        if (count > 0) left -= count;
-        return count;
-      }
-      @Override public long skip(long n) throws IOException { long skipped = in.skip(Math.min(n, left)); left -= skipped; return skipped; }
-      @Override public int available() throws IOException { return (int) Math.min(left, in.available()); }
-      @Override public void close() { close.run(); }
-    };
+    stream.data = write ? new ParcelOutput((OutputStream) host, fd, close)
+        : new ParcelInput((InputStream) host, fd, close, length);
+  }
+
+  /** FileInputStream.getFD() and FileOutputStream.getFD() return only the guest handle. */
+  static Fd descriptor(Object data) {
+    return data instanceof ParcelInput in ? in.fd : data instanceof ParcelOutput out ? out.fd : null;
+  }
+
+  private static final class ParcelOutput extends java.io.FilterOutputStream {
+    final Fd fd;
+    final Runnable close;
+    ParcelOutput(OutputStream out, Fd fd, Runnable close) {
+      super(out);
+      this.fd = fd;
+      this.close = close;
+    }
+    @Override public void write(byte[] b, int at, int n) throws IOException { out.write(b, at, n); }
+    @Override public void close() { close.run(); }
+  }
+
+  private static final class ParcelInput extends java.io.FilterInputStream {
+    final Fd fd;
+    final Runnable close;
+    long left;
+    ParcelInput(InputStream in, Fd fd, Runnable close, long length) {
+      super(in);
+      this.fd = fd;
+      this.close = close;
+      left = length < 0 ? Long.MAX_VALUE : length;
+    }
+    @Override public int read() throws IOException {
+      if (left <= 0) return -1;
+      int value = in.read();
+      if (value >= 0) left--;
+      return value;
+    }
+    @Override public int read(byte[] b, int at, int n) throws IOException {
+      if (left <= 0) return n == 0 ? 0 : -1;
+      int count = in.read(b, at, (int) Math.min(n, left));
+      if (count > 0) left -= count;
+      return count;
+    }
+    @Override public long skip(long n) throws IOException { long skipped = in.skip(Math.min(n, left)); left -= skipped; return skipped; }
+    @Override public int available() throws IOException { return (int) Math.min(left, in.available()); }
+    @Override public void close() { close.run(); }
   }
 
   /** close(2) of a number that native code was given. False if it is not one of these. */
