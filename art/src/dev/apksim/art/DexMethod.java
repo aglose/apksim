@@ -2,8 +2,8 @@ package dev.apksim.art;
 
 import dev.apksim.dex.DexFile;
 
-/** One method of a loaded guest class. */
-final class DexMethod extends CallTarget {
+/** One method of a loaded guest class. Its one subclass is a method under --coverage. */
+class DexMethod extends CallTarget {
   final DexClass owner;
   final MethodKey key;
   final int access, code;
@@ -61,7 +61,11 @@ final class DexMethod extends CallTarget {
 
   char[] insns() {
     char[] all = insns;
-    if (all != null) return all;
+    return all != null ? all : (insns = read());
+  }
+
+  /** The code item's units, with the register counts set. */
+  final char[] read() {
     DexFile dex = owner.file;
     int registers = dex.u16(code), ins = dex.u16(code + 2);
     if (ins != words() || registers < ins) throw new IllegalArgumentException("bad DEX argument count in " + this);
@@ -69,7 +73,7 @@ final class DexMethod extends CallTarget {
     this.ins = ins;
     freezes = owner.hasFinals && key.name.equals("<init>");
     // One zero unit past the end, so an instruction can look at the next opcode.
-    return insns = dex.units(code + 16, dex.i32(code + 12), 1);
+    return dex.units(code + 16, dex.i32(code + 12), 1);
   }
 
   /** Runs with words in caller-owned arrays of at least {@code words()}. */

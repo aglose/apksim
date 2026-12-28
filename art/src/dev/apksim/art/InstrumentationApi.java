@@ -20,10 +20,16 @@ final class InstrumentationApi {
   private ExecutorService tests;
   final ArtManifest manifest;
   final Resources test;
+  final java.nio.file.Path testOutputs;
   UiAutomation automation;
 
   InstrumentationApi(Vm guest, java.nio.file.Path apk, String locale, ArtManifest manifest, Map<String, String> args) {
+    this(guest, apk, locale, manifest, args, null);
+  }
+
+  InstrumentationApi(Vm guest, java.nio.file.Path apk, String locale, ArtManifest manifest, Map<String, String> args, java.nio.file.Path testOutputs) {
     this.manifest = manifest;
+    this.testOutputs = testOutputs;
     String testPackage = manifest.packageName();
     // The test application's assets and resource IDs are independent of the target's, even
     // when both packages use 0x7f. The archive is the launcher's test APK, never a guest path.
@@ -59,6 +65,9 @@ final class InstrumentationApi {
     return owner.equals(RUNNER) || owner.equals("Landroidx/test/platform/app/InstrumentationRegistry;")
         || owner.equals("Landroidx/test/InstrumentationRegistry;") || owner.equals("Landroid/support/test/InstrumentationRegistry;");
   }
+
+  Obj peer() { return instrumentation; }
+  Map<String, Object> argumentMap() { return Extras.values(arguments); }
 
   void start(Vm vm, String runner, String application) {
     activityMonitor = register(vm, "Activity");

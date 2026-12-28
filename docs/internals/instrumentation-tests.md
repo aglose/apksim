@@ -26,7 +26,7 @@ resources. A runner subclass's newApplication and onCreate run in the guest. And
 the application and activity events, and ActivityScenario can launch helpers declared in the test manifest.
 
 Each ordinary test gets a fresh VM, including its statics. Ordinary class fixtures share a guest within the
-class. Filtered custom runner leaves can repeat class setup. Runner listeners, Test Storage, arbitrary custom
+class. Filtered custom runner leaves can repeat class setup. Arbitrary custom
 runners, full Espresso and UiAutomator coverage, and per-method hard timeouts for fixture APKs without JUnit
 remain incomplete. Use a process timeout. The raw result stream uses am instrument status codes. A test failure
 exits 1 and an invalid target or selector exits 2.
@@ -37,6 +37,27 @@ that repeats methods, parameter names with commas, the runner's application, an 
 The sample listing matched all 1,884 distinct default-runtime names in the verification build. A separate run of
 20 selected tests passed 19 and skipped one on its declared assumption. Discovery alone does not establish
 execution parity across the suite.
+
+`TestBundles` writes the default engine's bundle from the same points. The body is the reflective call of the test
+method (`GuestMember`), the Espresso handler is wrapped through `Espresso.BASE.failureHolder()`, and the runner's report
+stands for the listener. The tree is read late for a handled failure, as an activity finishes. ART's bundle has no
+deadline per part, `looper.txt` has no queued messages, and `logcat.txt` has no times or thread IDs.
+
+`TestCoverage` reads the selected classes' lines from the DEX. The interpreter has no check for it. A covered method
+(`Covered`) runs its own copy of the code, with the unused opcode 0x73 at each line's first instruction. At a mark the
+interpreter counts the line and goes on in the copy where that line alone is unmarked. Covered methods are never
+compiled or inlined, and invocations count as they end. The universe holds every line in the debug info.
+
+`TestListeners` makes the listeners in the test's guest after the runner's onCreate, on the instrumentation thread.
+Their descriptions carry the method's annotations. An ignored test starts no guest, so the next guest's listeners hear of
+it, or the last one's. A listener that throws or cannot be made fails the run. `TestStorageProvider` answers the storage
+authorities with host files (`Descriptors.openHostFile`), under `cache/test-outputs` in the state folder by default.
+`--test-worker` runs units from stdin with a fresh guest per test, in the frames `TestWorker` reads. A test that ignores
+its timeout's interrupts for 10 s ends the process as on the default engine.
+
+`Launches` keeps the task of the test package's activities (ActivityScenario's helpers) apart from the app's when a start
+clears the task. A second ActivityScenario still clears the first one's activity, as on a device. The default engine
+leaves it, so `FailureBundleTest` starts its dialog activity with `startActivitySync`.
 
 ## Instrumentation tests (androidTest APKs)
 `./apksim --instrument app-debug-androidTest.apk [-e KEY VALUE]... app-debug.apk` runs a test APK against the app as

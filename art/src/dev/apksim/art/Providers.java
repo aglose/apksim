@@ -55,6 +55,7 @@ final class Providers {
 
   /** The live provider for an authority, or null when this device has none. */
   private static Obj find(Vm vm, String authority) {
+    if (TestStorageProvider.handles(vm, authority)) return TestStorageProvider.provider(vm, authority);
     Info info = Packages.provider(vm, authority);
     if (info == null || !Packages.of(vm).enabled(info)) return null;
     Providers all = of(vm);

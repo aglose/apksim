@@ -79,6 +79,8 @@ def run(args, a, name, extra, classes=SUITE, fail=True):
     local = os.path.join(a.here, name)
     cmd = [sys.executable, os.path.join(ROOT, "scripts/instrument.py"), a.app, a.test, "-e", "class",
            ",".join(PKG + c for c in classes)] + extra
+    if a.engine != "apksim":
+        cmd += ["--engine", a.engine]
     if a.apksim:
         cmd += ["--apksim", a.apksim]
     r = subprocess.run(cmd + ["--coverage", out] + (["--coverage-local", local] if a.local else []),
@@ -172,6 +174,7 @@ def main():
     p.add_argument("out", nargs="?", help="parent of a new run directory (default: work/coverage-check)")
     p.add_argument("--apksim")
     p.add_argument("--local")
+    p.add_argument("--engine", choices=("apksim", "art"), default="apksim")
     a = p.parse_args()
     try:
         prepare_paths(a)
@@ -287,7 +290,9 @@ def main():
 
     print("no change in behaviour")
     base = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/instrument.py"), a.app, a.test, "-e", "class",
-                           ",".join(PKG + c for c in SUITE)] + (["--apksim", a.apksim] if a.apksim else []),
+                           ",".join(PKG + c for c in SUITE)]
+                          + (["--engine", a.engine] if a.engine != "apksim" else [])
+                          + (["--apksim", a.apksim] if a.apksim else []),
                           capture_output=True, text=True, env={**os.environ, "APKSIM_STANDBY": "0"})
     n = lambda t: re.search(r"(\d+) tests in [\d.]+ s: (.*)", t).groups()
     check(n(base.stderr + base.stdout)[1] == n(r1.stderr + r1.stdout)[1] and n(base.stderr + base.stdout)[0] == n(r1.stderr + r1.stdout)[0],

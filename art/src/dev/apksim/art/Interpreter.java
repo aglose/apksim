@@ -258,6 +258,9 @@ final class Interpreter {
                   p[a] = kind == 0x91 ? literal - source : Arithmetic.binary32(kind, source, literal);
                   r[a] = null;
                   pc += 2;
+                } else if (op == TestCoverage.MARK && m instanceof TestCoverage.Covered covered) {
+                  c = covered.line(pc); // the same code, with this instruction in place
+                  count--;
                 } else pc = rare(vm, links, c, pc, p, r);
                 continue;
             }

@@ -6,7 +6,11 @@ import java.util.concurrent.TimeUnit;
 
 /** Entry point of the optional standalone interpreter. Native APK libraries require explicit consent. */
 public final class Main {
-  private Path apk, token, shot, testApk;
+  private Path apk, token, shot, testApk, bundlesDir, coverageDir, testOutputs;
+  private boolean bundlesAll, testWorker, pooled;
+  private int bundlesMax = 50;
+  private final java.util.List<java.util.regex.Pattern> bundlesRedact = new java.util.ArrayList<>();
+  private java.util.List<String> rawArgs = java.util.List.of();
   private String slots, location;
   private Path recording;
   private boolean bluetooth = true;
@@ -34,6 +38,7 @@ public final class Main {
   }
 
   private void parse(String[] args) {
+    rawArgs = java.util.List.of(args);
     String engine = "art";
     for (int i = 0; i < args.length; i++) {
       String arg = args[i];
@@ -44,6 +49,8 @@ public final class Main {
       else if (arg.equals("--no-network")) noNetwork = true;
       else if (arg.equals("--soft-keyboard")) soft = true;
       else if (arg.equals("--fresh")) fresh = true;
+      else if (arg.equals("--test-worker")) testWorker = true;
+      else if (arg.equals("--pooled")) pooled = true;
       else if (arg.equals("--no-autofill")) {
         // ART has no host autofill.
       } else if (arg.equals("--no-sandbox")) {
@@ -57,10 +64,14 @@ public final class Main {
         switch (arg) {
           case "--engine" -> engine = value;
           case "--jvm" -> {
-            // instrument.py needs to distinguish runner results from a test's own sendStatus.
-            if (!value.equals("-Dapksim.runnerStatusOnly=true"))
+            // instrument.py needs to distinguish runner results from a test's own sendStatus, and coverage may name packages.
+            if (value.equals("-Dapksim.runnerStatusOnly=true")) {
+              System.setProperty("apksim.runnerStatusOnly", "true");
+            } else if (value.startsWith("-Dapksim.deps.packages=")) {
+              System.setProperty("apksim.deps.packages", value.substring("-Dapksim.deps.packages=".length()));
+            } else {
               throw new IllegalArgumentException("ART does not support arbitrary --jvm options");
-            System.setProperty("apksim.runnerStatusOnly", "true");
+            }
           }
           case "--ez" -> {
             if (value.isEmpty() || ++i == args.length ||
@@ -81,6 +92,19 @@ public final class Main {
             if (testApk != null) throw new IllegalArgumentException("expected just one --instrument TEST.apk");
             testApk = Path.of(value).toAbsolutePath();
           }
+          case "--bundles" -> bundlesDir = Path.of(value);
+          case "--bundles-on" -> bundlesAll = switch (value) {
+            case "failed" -> false;
+            case "all" -> true;
+            default -> throw new IllegalArgumentException("--bundles-on takes failed or all");
+          };
+          case "--bundles-max" -> bundlesMax = number(value, 1_000_000);
+          case "--bundles-redact" -> {
+            try { bundlesRedact.add(java.util.regex.Pattern.compile(value)); }
+            catch (java.util.regex.PatternSyntaxException e) { throw new IllegalArgumentException("--bundles-redact: " + e.getMessage()); }
+          }
+          case "--coverage" -> coverageDir = Path.of(value);
+          case "--test-outputs" -> testOutputs = Path.of(value);
           case "-e" -> {
             if (value.isBlank() || ++i == args.length) throw new IllegalArgumentException("expected -e KEY VALUE");
             arguments.put(value, args[i]);
@@ -129,6 +153,9 @@ public final class Main {
       throw new IllegalArgumentException("--allow-native grants host access and cannot enforce --no-network");
     if (apk == null || !Files.isRegularFile(apk)) throw new IllegalArgumentException("expected a local APK, got " + apk);
     if (!arguments.isEmpty() && testApk == null) throw new IllegalArgumentException("-e needs --instrument TEST.apk");
+    if ((bundlesDir != null || coverageDir != null || testOutputs != null || testWorker || pooled) && testApk == null)
+      throw new IllegalArgumentException("--bundles, --coverage, --test-outputs, --test-worker and --pooled need --instrument TEST.apk");
+    if (testWorker && pooled) throw new IllegalArgumentException("--test-worker and --pooled cannot be combined");
     if (testApk != null && offlineWebView)
       throw new IllegalArgumentException("--webview offline is unavailable in ART instrumentation");
     if (testApk != null && slots != null)
@@ -213,7 +240,10 @@ public final class Main {
         try { TimeUnit.SECONDS.sleep(timeout); }
         catch (InterruptedException e) { return; }
         System.err.println("[apksim] art: --timeout " + timeout);
-        if (running[0] != null) running[0].threads.dump(System.err);
+        if (running[0] != null) {
+          if (running[0].bundles != null) running[0].bundles.watchdog(running[0], "timed out after " + timeout + " s");
+          running[0].threads.dump(System.err);
+        }
         System.exit(124);
       }, "apksim-art-timeout");
       watchdog.setDaemon(true);
@@ -223,7 +253,10 @@ public final class Main {
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
         bluetooth, peripherals, recording == null ? null : HarReplay.load(recording));
     if (testApk != null) {
-      System.exit(InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, allowNative, translateArm, plugins, environment));
+      TestBundles.Config bundleConfig = bundlesDir == null ? null
+          : new TestBundles.Config(bundlesDir, bundlesAll, bundlesMax, java.util.List.copyOf(bundlesRedact), rawArgs);
+      var options = new InstrumentationRun.Options(bundleConfig, coverageDir, testOutputs, testWorker, pooled, running);
+      System.exit(InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, allowNative, translateArm, plugins, environment, options));
       return;
     }
     Apk archive = Apk.read(apk);

@@ -44,6 +44,8 @@ final class Services {
   private final Map<Obj, Running> byService = new IdentityHashMap<>();
   private final Map<Object, Client> clients = new IdentityHashMap<>();
   private final List<Waiting> waiting = new ArrayList<>();
+  // The service record keeps the first Intent per filter even if its waiting client unbinds.
+  private final Map<String, Map<Intents.Filter, Bound>> pendingBinds = new LinkedHashMap<>();
 
   private Services(Vm vm) { this.vm = vm; }
 
@@ -65,6 +67,8 @@ final class Services {
     Obj service = Factory.make(vm, Kind.SERVICE, name, intent);
     Running made = new Running(name, service);
     synchronized (this) {
+      var pending = pendingBinds.remove(name);
+      if (pending != null) made.bound.putAll(pending);
       running.put(name, made);
       byService.put(service, made);
     }
@@ -190,7 +194,12 @@ final class Services {
       synchronized (this) {
         if (!clients.containsKey(connection)) return; // unbound before it was connected
         r = running.get(info.name());
-        if (r == null && !create) { waiting.add(new Waiting(info.name(), intent, connection, executor)); return; }
+        if (r == null && !create) {
+          pendingBinds.computeIfAbsent(info.name(), k -> new LinkedHashMap<>())
+              .computeIfAbsent(Intents.of(intent).filter(), k -> new Bound(intent));
+          waiting.add(new Waiting(info.name(), intent, connection, executor));
+          return;
+        }
       }
       if (r == null) r = create(info.name(), intent);
       connect(r, intent, connection, executor, create);
@@ -210,7 +219,7 @@ final class Services {
     }
     if (!b.asked) {
       b.asked = true;
-      b.binder = vm.call(r.service, "onBind", "(" + INTENT + ")" + BINDER, intent);
+      b.binder = vm.call(r.service, "onBind", "(" + INTENT + ")" + BINDER, b.intent);
     } else if (b.unbound && b.rebind) vm.call(r.service, "onRebind", "(" + INTENT + ")V", intent);
     b.unbound = false;
     tell(link, b.binder, false);

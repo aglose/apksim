@@ -2,7 +2,7 @@
 """Observer gate: turning every observer of a test run on must not change what the run reports.
 
 Usage: observer-gate.py APP.apk TEST.apk [OUT] [--apksim CMD] [--local PATH] [--time-factor F] [--min-tests N] [--no-rec] [--no-coverage]
-                        [--record-format avi|mp4] [--window MODE] [-- instrument.py options]
+                        [--record-format avi|mp4] [--window MODE] [--engine apksim|art] [-- instrument.py options]
 
 Runs the suite twice through instrument.py, once plain and once with every observer a test run has: failure bundles
 for every test (--bundles --bundles-on all), a movie of every test (--record all), the flight recorder's net and db
@@ -98,6 +98,8 @@ def main():
     p.add_argument("--no-coverage", action="store_true", help="leave --coverage out")
     p.add_argument("--record-format", choices=["avi", "mp4"], default="avi",
                    help="the movies' format (mp4 needs an H.264 encoder: the Mac's, or libopenh264)")
+    p.add_argument("--engine", choices=("apksim", "art"), default="apksim",
+                   help="art has no movies and no flight recorder: its observers are bundles and coverage")
     p.add_argument("--window", metavar="MODE",
                    help="also show the observed run in a window (apksim --window MODE with --instrument; Mac)")
     p.add_argument("--compare", nargs=4, metavar=("PLAIN.xml", "OBSERVED.xml", "PLAIN_S", "OBSERVED_S"),
@@ -122,23 +124,27 @@ def main():
     inst = [sys.executable, os.path.join(ROOT, "scripts/instrument.py"), a.app, a.test]
     if a.apksim:
         inst += ["--apksim", a.apksim]
+    if a.engine != "apksim":
+        inst += ["--engine", a.engine]
+    art = a.engine == "art"
     # instrument.py's own arguments, then its -- (options for apksim) when the caller gave one.
     own, passthrough = (rest[:rest.index("--")], rest[rest.index("--") + 1:]) if "--" in rest else (rest, [])
     d = lambda name: os.path.join(a.out, name)       # as apksim sees it
     l = lambda name: os.path.join(here, name)        # as this script does
     plain_cmd = inst + own + ["--xml", l("plain.xml")] + (["--"] + passthrough if passthrough else [])
-    obs = ["--xml", l("observed.xml"), "--bundles", d("bundles"), "--record", "all", "--record-dir", d("movies"),
-           "--record-format", a.record_format]
+    obs = ["--xml", l("observed.xml"), "--bundles", d("bundles")]
+    if not art:
+        obs += ["--record", "all", "--record-dir", d("movies"), "--record-format", a.record_format]
     if a.apksim:
-        obs += ["--bundles-local", l("bundles"), "--record-local", l("movies")]
+        obs += ["--bundles-local", l("bundles")] + ([] if art else ["--record-local", l("movies")])
     if not a.no_coverage:
         obs += ["--coverage", d("coverage")]
         if a.apksim:
             obs += ["--coverage-local", l("coverage")]
-    jvm = ["--bundles-on", "all"] + ([] if a.no_rec else ["--rec", "net,db"]) + (["--window", a.window] if a.window else [])
+    jvm = ["--bundles-on", "all"] + ([] if a.no_rec or art else ["--rec", "net,db"]) + (["--window", a.window] if a.window else [])
     observed_cmd = inst + own + obs + ["--"] + passthrough + jvm
-    print("observer-gate: observers on: bundles (all tests), movies (" + a.record_format + ")"
-          + ("" if a.no_rec else ", flight recorder net+db") + ("" if a.no_coverage else ", coverage")
+    print("observer-gate: observers on: bundles (all tests)" + ("" if art else ", movies (" + a.record_format + ")")
+          + ("" if a.no_rec or art else ", flight recorder net+db") + ("" if a.no_coverage else ", coverage")
           + (", a window (" + a.window + ")" if a.window else ""), flush=True)
     rc_plain, t_plain = run(plain_cmd, "plain")
     rc_seen, t_seen = run(observed_cmd, "observed")

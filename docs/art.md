@@ -60,10 +60,22 @@ fail the run. A fresh guest normally starts for each method. Tests with class fi
 The main looper can be driven by Espresso. UiAutomator can inspect views and virtual
 nodes, rotate the display, and send keys and gestures. Espresso can inject Back while it drives
 the main looper. UiAutomation can capture the display and returns null if a secure window is visible.
-Gaps remain in AndroidX test APIs,
-accessibility events, runner listeners and Test Storage. Use the default
-engine for worker pools, coverage, recordings and failure bundles. Instrumentation takes seed files
-but does not write to a persistent slot.
+Gaps remain in AndroidX test APIs and
+accessibility events. Instrumentation takes seed files but does not write to a persistent slot.
+
+These work as on the default engine, with the same files and exit codes.
+
+- `--bundles DIR` with `--bundles-on`, `--bundles-max` and `--bundles-redact` ([CI bundles](ci-bundles.md))
+- `--coverage DIR` ([coverage](coverage.md)). Selected code runs interpreted, so it is slower. A line that
+  only loops to itself counts once.
+- `--workers N`, `--isolate`, `--shards` and `--recycle-tests` of `apksim instrument` ([workers](workers.md))
+- AndroidX Test Storage and `--test-outputs DIR`
+- JUnit run listeners named by `-e listener` or added by the runner's `onCreate`. Each guest is a run of its own,
+  so a listener usually hears a run start and finish around every test, as under Android Test Orchestrator.
+
+`bundle-check.py`, `coverage-check.py`, `workers-check.py` and `observer-gate.py` take `--engine art`. Test movies,
+`--record-deps`, exit marks, early reaping and `--rec` need the default engine, and an ART run with one of them stops
+with an error. A bundle's `looper.txt` lists the activity stack without the queued messages.
 
 Use `--location LAT,LNG` for a simulated fix before application startup. Over control, use
 `location LAT LNG`, `location run`, `location bike`, `location drive`, `location` or `location none`.

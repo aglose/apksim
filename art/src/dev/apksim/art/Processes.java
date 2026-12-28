@@ -13,6 +13,8 @@ final class Processes {
   static final String MANAGER = "Landroid/app/ActivityManager;", MEMORY = "Landroid/app/ActivityManager$MemoryInfo;";
   static final String PROCESS = "Landroid/os/Process;", LOCK = "Landroid/os/PowerManager$WakeLock;", OPS = "Landroid/app/AppOpsManager;";
   static final String USER = "Landroid/os/UserHandle;", USAGE = "Landroid/app/usage/UsageStatsManager;", DEBUG = "Landroid/os/Debug;";
+  static final String POWER = "Landroid/os/PowerManager;";
+  private static final String THERMAL = "Landroid/os/PowerManager$OnThermalStatusChangedListener;";
   static final String BATTERY = "Landroid/os/BatteryManager;";
   static final String TASK = "Landroid/app/ActivityManager$TaskDescription;";
   private static final String INFO = "Landroid/app/ActivityManager$RunningAppProcessInfo;", S = "Ljava/lang/String;", LIST = "Ljava/util/List;";
@@ -267,6 +269,22 @@ final class Processes {
       case MANAGER -> { return manager(vm, method, a); }
       case MEMORY -> { return method.equals("<init>()V") ? null : Platform.MISSING; }
       case PROCESS -> { return process(vm, method, a); }
+      case POWER -> {
+        // The device keeps THERMAL_STATUS_NONE. Deliver the initial status on the supplied executor.
+        switch (method) {
+          case "addThermalStatusListener(" + THERMAL + ")V",
+               "addThermalStatusListener(Ljava/util/concurrent/Executor;" + THERMAL + ")V" -> {
+            Object listener = a[a.length - 1];
+            if (listener == null || a[0] == null) throw new Vm.Thrown(new NullPointerException());
+            Tasks.execute(vm, a.length == 1 ? null : a[0], () -> vm.call(listener, "onThermalStatusChanged", "(I)V", 0));
+            return null;
+          }
+          case "removeThermalStatusListener(" + THERMAL + ")V" -> {
+            if (a[0] == null) throw new Vm.Thrown(new NullPointerException());
+            return null;
+          }
+        }
+      }
       case LOCK -> { return self == null ? Platform.MISSING : lock(vm, method, self, a); }
       case OPS -> { return ops(vm, method, a); }
       case DEBUG -> { return debug(method, a); }

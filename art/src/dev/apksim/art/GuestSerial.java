@@ -528,6 +528,35 @@ final class GuestSerial {
     @Override public Object get(String name, Object v) { String k = name + ":" + OBJECT; return values.containsKey(k) ? vm.bridge.toHost(values.get(k), Object.class) : v; }
   }
 
+  /** JUnit Result looks up its serialized form as the class initializes. A caller gets its own array. */
+  private static Object serialFields(Vm vm, DexClass c) {
+    String array = "[Ljava/io/ObjectStreamField;";
+    List<Object> fields = new ArrayList<>();
+    if (c != null && vm.assignable(c.type, SERIALIZABLE) && !vm.assignable(c.type, EXTERNAL)) {
+      DexClass.Field declared = c.own("serialPersistentFields", array);
+      if (declared != null && (declared.access() & 0x1a) == 0x1a) { // private static final
+        c.initialize();
+        if (c.staticRefs[declared.slot()] instanceof Object[] explicit) {
+          Object copy = Interpreter.newArray(vm, array, explicit.length);
+          System.arraycopy(explicit, 0, copy, 0, explicit.length);
+          return copy;
+        }
+      }
+      // The stream descriptor orders primitive fields first, then references, each by name.
+      Map<String, String> names = new TreeMap<>();
+      c.instanceFields((name, field) -> {
+        if ((field.access() & 0x80) == 0) names.put(name, field.type());
+      });
+      for (boolean reference : new boolean[]{false, true}) names.forEach((name, type) -> {
+        if (Vm.reference(type) == reference) fields.add(vm.construct("Ljava/io/ObjectStreamField;",
+            "(Ljava/lang/String;Ljava/lang/Class;)V", name, vm.classObject(type)));
+      });
+    }
+    Object out = Interpreter.newArray(vm, array, fields.size());
+    for (int i = 0; i < fields.size(); i++) Interpreter.arrayPut(vm, out, i, fields.get(i));
+    return out;
+  }
+
   /** ObjectStreamClass of a guest class. */
   private record Description(Vm vm, Vm.Type type) implements Dynamic.Target {
     public boolean matches(String key) { return !Monitors.handles(key) && !key.startsWith("getClass(") && !key.startsWith("equals(") && !key.startsWith("hashCode("); }
@@ -536,6 +565,7 @@ final class GuestSerial {
       return switch (key) {
         case "getName()Ljava/lang/String;" -> vm.binaryName(type.descriptor());
         case "forClass()Ljava/lang/Class;" -> type;
+        case "getFields()[Ljava/io/ObjectStreamField;" -> serialFields(vm, c);
         case "getSerialVersionUID()J" -> {
           DexClass.Field f = c == null ? null : c.field("serialVersionUID", "J", true);
           if (f == null || f.owner() != c) throw new UnsupportedOperationException("the default serialVersionUID of " + type.descriptor());

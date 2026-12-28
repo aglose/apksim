@@ -399,6 +399,33 @@ final class GuestThreads implements AutoCloseable {
     }
   }
 
+  /**
+   * JUnit's FailOnTimeout interrupts the thread of a test that ran out of time and leaves it. One that ignores
+   * interrupts for 10 s more ends the process on the default engine. This says where it is, or null if none is left.
+   */
+  String stuckTimeoutThread() {
+    List<Thread> snapshot;
+    synchronized (live) { snapshot = List.copyOf(live); }
+    for (Thread t : snapshot) {
+      if (!(t instanceof Worker w && w.self.data instanceof State state && "Time-limited test".equals(state.name))) continue;
+      try {
+        for (int second = 0; second < 10 && t.isAlive(); second++) {
+          t.interrupt();
+          t.join(1000);
+        }
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return null;
+      }
+      if (!t.isAlive()) continue;
+      StringBuilder b = new StringBuilder("[apksim] test still running 10 s after its timeout, ignoring interrupts; "
+          + "ending the process (on a device its thread would be abandoned). It is at:\n");
+      for (StackTraceElement f : (StackTraceElement[]) vm.stackTrace(w.self)) b.append("\tat ").append(f).append('\n');
+      return b.toString();
+    }
+    return null;
+  }
+
   private List<Obj> alive(Object wanted) {
     List<Obj> found = new ArrayList<>();
     if (wanted == null || groupOf((State) main.data) == wanted) found.add(main);

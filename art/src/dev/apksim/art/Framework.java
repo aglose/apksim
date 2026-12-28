@@ -299,6 +299,7 @@ final class Framework {
   record Result(int request, int code, Obj data) {}
 
   void destroy(Screen screen) {
+    if (vm.bundles != null) vm.bundles.finishing(vm, screen);
     boolean foreground = stack.peek() == screen;
     pause(screen);
     stack.remove(screen);
@@ -583,10 +584,18 @@ final class Framework {
     if (owner.equals("Landroid/util/Log;") && method.equals("getStackTraceString(Ljava/lang/Throwable;)Ljava/lang/String;"))
       return stackTrace(a[0]);
     if (owner.equals("Landroid/util/Log;") && name.matches("[vdiwe]") && a.length >= 2) {
-      if (logs) {
-        boolean message = descriptor.startsWith("(Ljava/lang/String;Ljava/lang/String;");
-        System.err.println(name.toUpperCase(Locale.ROOT) + "/" + a[0] + ": " + (message ? a[1] : ""));
-        if (descriptor.endsWith("Ljava/lang/Throwable;)I")) System.err.print(stackTrace(a[a.length - 1]));
+      boolean hasMsg = descriptor.startsWith("(Ljava/lang/String;Ljava/lang/String;");
+      boolean hasThrow = descriptor.endsWith("Ljava/lang/Throwable;)I");
+      if (logs || vm.bundles != null) {
+        String level = name.toUpperCase(Locale.ROOT);
+        String tag = String.valueOf(a[0]);
+        String msg = hasMsg ? String.valueOf(a[1]) : "";
+        String st = hasThrow ? stackTrace(a[a.length - 1]) : null;
+        if (vm.bundles != null) vm.bundles.log(level, tag, msg, st);
+        if (logs) {
+          System.err.println(level + "/" + tag + ": " + msg);
+          if (st != null) System.err.print(st);
+        }
       }
       return 0;
     }

@@ -17,13 +17,17 @@ public final class InstrumentationTest {
   }
 
   private static String run(int expected, Path app, Path tests, Map<String, String> args) throws Exception {
+    return run(expected, app, tests, args, InstrumentationRun.Options.NONE);
+  }
+
+  private static String run(int expected, Path app, Path tests, Map<String, String> args, InstrumentationRun.Options options) throws Exception {
     PrintStream original = System.out;
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     int code;
     try (PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
       System.setOut(out);
       code = InstrumentationRun.run(app, tests, args, "en-US", "phone", "ask", Connectivity.Profile.BLOCKED, false, false, List.of(),
-          new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of()));
+          new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of()), options);
     } finally {
       System.setOut(original);
     }
@@ -96,6 +100,79 @@ public final class InstrumentationTest {
       throw new AssertionError(executed);
   }
 
+  /** Bundles and coverage leave a run's results alone, and hold what the default engine's do. */
+  private static void observed(Map<String, String> only) throws Exception {
+    Path dir = java.nio.file.Files.createTempDirectory("art-observed"), bundles = dir.resolve("bundles"), coverage = dir.resolve("coverage");
+    try {
+      var options = new InstrumentationRun.Options(new TestBundles.Config(bundles, false, 50, List.of(java.util.regex.Pattern.compile("AssertionError")), List.of("APP.apk")),
+          coverage, null, false, false, null);
+      String output = run(1, apk("manifest", "-process"), TEST, only, options);
+      results(output, -2, 1);
+      Path bundle = bundles.resolve(CLASS).resolve(TestBundles.folder(CLASS, METHOD));
+      try (var files = java.nio.file.Files.list(bundle)) {
+        var names = files.map(f -> f.getFileName().toString()).collect(java.util.stream.Collectors.toSet());
+        if (!names.containsAll(Set.of("failure.txt", "logcat.txt", "looper.txt", "nodes.txt", "repro.sh", "threads.txt", "windows.txt")))
+          throw new AssertionError(names);
+      }
+      String failure = java.nio.file.Files.readString(bundle.resolve("failure.txt"));
+      if (!failure.contains("test: " + CLASS + "#" + METHOD) || !failure.contains("[redacted]") || failure.contains("AssertionError")) throw new AssertionError(failure);
+      String hits = null, universe = null;
+      try (var files = java.nio.file.Files.list(coverage)) {
+        for (Path f : files.toList()) {
+          if (f.getFileName().toString().startsWith("cov-")) hits = java.nio.file.Files.readString(f);
+          else universe = java.nio.file.Files.readString(f);
+        }
+      }
+      String method = "M\t" + METHOD + "\t()V\t";
+      if (hits == null || !hits.contains(method + "1\nL\t") || universe == null || !universe.contains(method + "0\nL\t"))
+        throw new AssertionError(hits + "\n" + universe);
+      run(0, APP, TEST, Map.of("fixture", "given"), options);
+      try (var left = java.nio.file.Files.list(bundles.resolve(CLASS))) {
+        if (left.count() != 1) throw new AssertionError("a passing test left a bundle");
+      }
+    } finally {
+      try (var files = java.nio.file.Files.walk(dir)) {
+        for (Path f : files.sorted(Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(f);
+      }
+    }
+  }
+
+  /** The runner's listeners and Test Storage, and what the listeners hear of tests that never start. */
+  private static void listeners(Path app, Path tests) throws Exception {
+    String pkg = "dev.apksim.composeapp.";
+    Path outputs = java.nio.file.Files.createTempDirectory("art-outputs"), files = outputs.resolve("googletest/test_outputfiles");
+    var options = new InstrumentationRun.Options(null, null, outputs, false, false, null);
+    try {
+      results(run(0, app, tests, Map.of("class", pkg + "RunnerListenersTest"), options), 0, 8); // one is a test's own status
+      for (String heard : List.of("listener", "listener-started")) {
+        Path file = files.resolve(heard).resolve(pkg + "RunnerListenersTest#theRunnersListenerHearsTheTest.txt");
+        if (java.nio.file.Files.size(file) == 0) throw new AssertionError(file);
+      }
+      if (java.nio.file.Files.exists(files.resolve("never-written"))) throw new AssertionError("a read made a folder");
+      results(run(0, app, tests, Map.of("class", pkg + "ClassFixtureArgumentsTest", "runnerState", "given"), options), 0, 2);
+      try (var runs = java.nio.file.Files.list(files.resolve("listener-runs"))) {
+        for (Path file : runs.toList())
+          if (!java.nio.file.Files.readString(file).equals("started\nfinished\n")) throw new AssertionError(file);
+      }
+    } finally {
+      try (var all = java.nio.file.Files.walk(outputs)) {
+        for (Path file : all.sorted(Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(file);
+      }
+    }
+    // A listener that cannot be made fails the run, and no test.
+    PrintStream err = System.err;
+    ByteArrayOutputStream said = new ByteArrayOutputStream();
+    String missing;
+    try (PrintStream out = new PrintStream(said, true, StandardCharsets.UTF_8)) {
+      System.setErr(out);
+      missing = run(1, app, tests, Map.of("class", pkg + "RunnerListenersTest#theRunnersListenerHearsTheTest", "listener", "no.such.Listener"));
+    } finally {
+      System.setErr(err);
+    }
+    results(missing, 0, 1);
+    if (!said.toString(StandardCharsets.UTF_8).contains("1 runner or listener failure(s): the run fails")) throw new AssertionError(said);
+  }
+
   public static void main(String[] args) throws Exception {
     String ruleClass = "dev.apksim.manifestfixture.ClassRuleArgumentsTest";
     String ruleTest = "theClassesFixturesHadTheRunsArguments";
@@ -112,6 +189,7 @@ public final class InstrumentationTest {
     String failed = run(1, apk("manifest", "-process"), TEST, only);
     if (!results(failed, -2, 1).equals(List.of(METHOD)) || !failed.contains("stack=java.lang.AssertionError")
         || !failed.contains(CLASS + "." + METHOD)) throw new AssertionError(failed);
+    observed(only);
     // The process variant fails if a listing ever executes the test.
     String listed = run(0, apk("manifest", "-process"), TEST, Map.of("log", "true", "class", CLASS + "#" + METHOD));
     if (!results(listed, 0, 1).equals(List.of(METHOD))) throw new AssertionError(listed);
@@ -138,7 +216,10 @@ public final class InstrumentationTest {
     if (!results(ui, 0, 5).equals(results(ui, 1, 5))) throw new AssertionError(ui);
     Path sample = args.length == 0 ? Path.of("testapks/composeapp/app/build/outputs/apk") : Path.of(args[0]);
     Path app = sample.resolve("debug/app-debug.apk"), tests = sample.resolve("androidTest/debug/app-debug-androidTest.apk");
-    if (args.length > 0 || java.nio.file.Files.isRegularFile(app) && java.nio.file.Files.isRegularFile(tests)) compose(app, tests);
+    if (args.length > 0 || java.nio.file.Files.isRegularFile(app) && java.nio.file.Files.isRegularFile(tests)) {
+      compose(app, tests);
+      listeners(app, tests);
+    }
     System.out.println("ART instrumentation: both fixture suites, selectors, listing, sharding and failure reporting passed");
   }
 }

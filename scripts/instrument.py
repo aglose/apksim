@@ -2134,11 +2134,11 @@ def run(stack):
     check_options(p, a, argv, passthrough)
     ENGINE = a.engine
     if ENGINE == "art":
-        if a.workers or a.reap_early or a.exit_marks or a.record_deps or a.bundles or a.coverage or a.record:
-            p.error("ART does not support workers, exit marks, early reaping, dependency recording, bundles, coverage or movies")
+        if a.reap_early or a.exit_marks or a.record_deps or a.record:
+            p.error("ART does not support exit marks, early reaping, dependency recording or movies")
         if "--engine" in passthrough:
             p.error("choose --engine once, before --")
-        a.prepare = a.prewarm = "off"
+        a.prepare = "off"
     if a.grant_permissions:
         passthrough = ["--permissions", "grant"] + passthrough
     alone = [re.compile(rx) for rx in a.isolate_classes]

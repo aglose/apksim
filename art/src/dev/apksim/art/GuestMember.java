@@ -378,11 +378,15 @@ final class GuestMember implements Dynamic.Target {
         if (args.length != method.params().length) throw new Vm.Thrown(new IllegalArgumentException("argument count"));
         for (int i = 0; i < args.length; i++) args[i] = unpack(vm, inputs[i], method.params()[i]);
         Object target = constructor ? vm.allocate(owner()) : receiver(vm, w[1]);
+        boolean body = !constructor && vm.bundles != null && vm.bundles.isBody(owner(), name(), method.descriptor());
+        if (body) vm.bundles.beforeBody(vm);
         try {
           Object result = target == null || Modifier.isPrivate(flags) || constructor
               ? vm.callback(owner(), target, name(), method.descriptor(), args) : vm.call(target, name(), method.descriptor(), args);
+          if (body) vm.bundles.bodyPassed(vm);
           return constructor ? target : box(result, method.ret());
         } catch (Vm.Thrown e) {
+          if (body) vm.bundles.bodyFailed(vm, e);
           throw new Vm.Thrown(new java.lang.reflect.InvocationTargetException(vm.bridge.thrown(e)));
         }
       default:

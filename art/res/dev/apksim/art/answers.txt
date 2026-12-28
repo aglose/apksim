@@ -455,9 +455,6 @@ getLocationPowerSaveMode()I 0
 getCurrentThermalStatus()I 0
 getThermalHeadroom(I)F NaN
 getBatteryDischargePrediction()Ljava/time/Duration; null
-addThermalStatusListener(Landroid/os/PowerManager$OnThermalStatusChangedListener;)V ok
-addThermalStatusListener(Ljava/util/concurrent/Executor;Landroid/os/PowerManager$OnThermalStatusChangedListener;)V ok
-removeThermalStatusListener(Landroid/os/PowerManager$OnThermalStatusChangedListener;)V ok
 newWakeLock(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock; new
 getThermalHeadroomThresholds()Ljava/util/Map; []
 isBatteryDischargePredictionPersonalized()Z 0

@@ -180,7 +180,8 @@ final class DexClass {
       if (m != null) return m;
       MethodRef ref = file.method(table[i + 1] - 1);
       MethodKey key = vm.key(ref.name(), ref.descriptor());
-      m = new DexMethod(DexClass.this, key, table[i + 2], table[i + 3]);
+      m = vm.coverage == null ? new DexMethod(DexClass.this, key, table[i + 2], table[i + 3])
+          : vm.coverage.method(DexClass.this, key, table[i + 2], table[i + 3]);
       return resolved.compareAndSet(slot, null, m) ? m : resolved.get(slot);
     }
 

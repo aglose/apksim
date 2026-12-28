@@ -85,6 +85,11 @@ final class Launches {
     return null;
   }
 
+  static boolean ofTest(Framework fw, String name) {
+    return fw.vm.instrumentation != null && fw.manifest.component(Kind.ACTIVITY, name) == null
+        && fw.vm.instrumentation.manifest.component(Kind.ACTIVITY, name) != null;
+  }
+
   /** Finish everything above a screen that comes back to the front. Nothing of it is shown in between. */
   private static List<Screen> above(Framework fw, Screen target) {
     List<Screen> gone = new ArrayList<>();
@@ -112,7 +117,13 @@ final class Launches {
     if (top != null && (flags & NO_USER_ACTION) == 0 && top.resumed) top.leaving = true;
     boolean reuse = start.request() < 0 && top != null;
     if (reuse && (flags & CLEAR_TASK) != 0 && (flags & NEW_TASK) != 0) {
-      List<Screen> gone = above(fw, null);
+      // ActivityScenario's helpers are the test package's, whose task is another: neither start clears the other's.
+      boolean test = ofTest(fw, name);
+      List<Screen> gone = new ArrayList<>();
+      for (Screen s : fw.stack) if (ofTest(fw, s.name()) == test) {
+        s.finishing = true;
+        gone.add(s);
+      }
       fw.start(start, null, null, null);
       for (Screen s : gone) fw.destroy(s);
       return;

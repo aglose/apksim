@@ -38,6 +38,7 @@ final class Jit {
   }
 
   void hot(DexMethod m) {
+    if (m.limit < 0) { ((TestCoverage.Covered) m).left(); return; }
     synchronized (m) {
       if (m.limit == Long.MAX_VALUE) return;
       m.limit = Long.MAX_VALUE;
@@ -47,7 +48,7 @@ final class Jit {
 
   /** Code that can take over an interpreted invocation which is about to run the loop header at pc. */
   CallCode osr(DexMethod m, int pc) {
-    if (THRESHOLD == Long.MAX_VALUE) return null;
+    if (THRESHOLD == Long.MAX_VALUE || m.limit < 0) return null;
     synchronized (m) {
       for (Osr o = m.osr; o != null; o = o.next) if (o.pc == pc) return o.code;
       m.osr = new Osr(pc, null, m.osr);

@@ -1,6 +1,7 @@
 package dev.apksim.composeapp
 
 import android.app.AlertDialog
+import android.content.Intent
 import android.util.Log
 import android.view.ViewGroup
 import androidx.compose.ui.test.assertIsDisplayed
@@ -90,15 +91,22 @@ class FailureBundleEspressoTest {
 
   /**
    * The same with a dialog-themed activity over MainActivity: both windows are captured, and each one's tree is read as
-   * its own scenario closes (FloatingActivity's first, while MainActivity's is still in use).
+   * its own activity finishes (FloatingActivity's first, while MainActivity's is still in use). A second ActivityScenario
+   * would clear the task and MainActivity with it, as on a device.
    */
   @Test
   fun noMatchingViewOverFloatingActivity() {
     failOnPurpose()
     marker("noMatchingViewOverFloatingActivity")
     ActivityScenario.launch(MainActivity::class.java).use {
-      ActivityScenario.launch(FloatingActivity::class.java).use {
+      val instrumentation = InstrumentationRegistry.getInstrumentation()
+      val top = instrumentation.startActivitySync(
+        Intent(instrumentation.targetContext, FloatingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      )
+      try {
         onView(withText("No view has this text")).check(matches(isDisplayed()))
+      } finally {
+        instrumentation.runOnMainSync { top.finish() }
       }
     }
   }

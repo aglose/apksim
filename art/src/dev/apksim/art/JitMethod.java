@@ -937,7 +937,7 @@ final class JitMethod {
    * the JVM's compiler cannot see through a call by {@code entry}. False leaves the call as it is.
    */
   private boolean inline(int pc, DexMethod d) {
-    if (!d.plain || d.isStatic() && !d.owner.ready) return false;
+    if (!d.plain || d.limit < 0 || d.isStatic() && !d.owner.ready) return false;
     char[] i = d.insns();
     if (d.freezes) return false;
     int op = i[0] & 255, a = i[0] >>> 8 & 15, b = i[0] >>> 12, length = i.length - 1, first = d.registers - d.ins;
