@@ -34,8 +34,8 @@ frames, never the last one.
 
 On a control connection (after `auth TOKEN` where the instance asks for one):
 
-1. `framewatch FILE`, in a folder both processes can reach (on a Mac a temporary one, not one
-   under your home folder: the app's sandbox refuses to write there). The instance answers `ok framewatch` and draws the current screen
+1. `framewatch FILE`, in a folder both processes can reach (on a Mac use a temporary one: the
+   app's sandbox refuses most places under your home folder). The instance answers `ok framewatch` and draws the current screen
    once, even a still one.
 2. For each display size it makes a file of four frames, readable by its user alone, and writes `s GEN W H 4 PATH`. PATH is
    `FILE.GEN`, GEN counting from 1; it must not exist yet. Buffer N starts at byte `N * W * H * 4`. A pixel is 4 bytes, blue, green, red, alpha, and

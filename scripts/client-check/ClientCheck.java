@@ -158,6 +158,12 @@ public class ClientCheck {
           check("refuses a feed: " + feed.trim(), true, e);
         }
       }
+      String linked = failure(app::screenshot);
+      check("a picture that is a link is not read", linked.contains("NOFOLLOW_LINKS"), linked);
+      try (ApksimRawFrames frames = app.rawFrames()) {
+        String odd = failure(() -> frames.next(Duration.ofSeconds(20)));  // told after 5 s, as the app runs on
+        check("a file of frames numbered with a path is refused", odd.contains("NumberFormatException"), odd);
+      }
       String old = failure(() -> app.run("ping"));
       check("an apksim that cannot tell a failure is an error, not a success", old.contains("use a newer one"), old);
       String crashed = failure(() -> app.command("crash"));
@@ -499,7 +505,7 @@ public class ClientCheck {
       check("and what comes after it", back != null && Arrays.equals(argb(back), argb(app.screenshot())), back);
 
       frames.close();
-      String closed = failure(() -> frames.next(Duration.ofSeconds(5)));
+      String closed = failure(() -> frames.next(Duration.ofSeconds(20)));  // told after 5 s, as the app runs on
       check("a closed raw stream says so", closed.equals("the frame stream is closed"), closed);
       for (int i = 0; i < 50 && !streamThreads(app).isEmpty(); i++) Thread.sleep(100);
       check("the last raw stream closed, its threads are gone", streamThreads(app).isEmpty(), streamThreads(app));
@@ -723,7 +729,10 @@ class FakeApp {
           Runtime.getRuntime().halt(0);
         }
         case "checked ping" -> out.println("unknown command: checked"); // as an older apksim
-        default -> out.println("ok"); // auth
+        default -> {
+          if (line.startsWith("shot ")) Files.createSymbolicLink(Path.of(line.substring(5)), Path.of("/etc/hosts"));
+          out.println(line.startsWith("framewatch ") ? "ok framewatch\ns x/y 1 1 4 none" : "ok"); // ok: auth too
+        }
       }
     }
   }

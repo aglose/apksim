@@ -2,11 +2,13 @@ package dev.apksim.client;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -259,8 +261,8 @@ public final class ApksimInstance implements AutoCloseable {
     Path file = folder.resolve("shot-" + shots.incrementAndGet() + ".png");
     String answer = command("shot " + file);
     if (!answer.startsWith("ok")) throw new ApksimCommandException("shot", answer);
-    try {
-      return Files.readAllBytes(file);
+    try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {  // the app can write there too
+      return in.readAllBytes();
     } finally {
       Files.deleteIfExists(file);
     }
