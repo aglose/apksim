@@ -10,6 +10,7 @@ job it ran in. So the hook gets a `ps` that calls the stand-in Runner.Worker and
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -108,10 +109,31 @@ LINUX = [
     (False, "minified in a workflow of its own", "minified", ref("other.yml"), "pull_request", event()),
     (False, "changes, which reads a secret", "changes", CI, "pull_request", event()),
     (False, "build", "build", CI, "pull_request", event()),
+    (False, "linux, which needs Docker", "linux", CI, "pull_request", event()),
+    (False, "linux-minified, which needs Docker", "linux-minified", CI, "pull_request", event()),
     (False, "the Mac's startup-gate", "startup-gate", GATE, "pull_request", event()),
     (False, "the Mac's package", "package", RELEASE, "pull_request", event()),
 ]
-CASES = [(c[0], f"{system}: {c[1]}", *c[2:], system) for system, cases in (("Darwin", MAC), ("Linux", LINUX)) for c in cases]
+IMAGE = [  # a machine with `image-jobs` beside the hook
+    (True, "linux of an own branch", "linux", CI, "pull_request", event()),
+    (True, "linux-minified of an own branch", "linux-minified", CI, "pull_request", event()),
+    (False, "linux of a fork", "linux", CI, "pull_request", event(FORK)),
+    (False, "linux-minified of a deleted fork", "linux-minified", CI, "pull_request", event(None)),
+    (False, "linux of a push to main", "linux", CI, "push", pushed("heads/main")),
+    (False, "linux of a tag", "linux", CI, "push", pushed("tags/v1.2.3")),
+    (False, "linux by hand", "linux", CI, "workflow_dispatch", by_hand("release/1.2.3")),
+    (False, "linux of pull_request_target", "linux", CI, "pull_request_target", event()),
+    (False, "linux in a workflow of its own", "linux", ref("other.yml"), "pull_request", event()),
+    (False, "linux with another repository's event", "linux", CI, "pull_request", event(REPO, FORK)),
+    (False, "linux-arm64", "linux-arm64", CI, "pull_request", event()),
+    (False, "minified", "minified", CI, "pull_request", event()),
+    (False, "quick-checks", "quick-checks", CI, "pull_request", event()),
+    (False, "apks", "apks", RELEASE, "pull_request", event()),
+]
+MAC_IMAGE = [
+    (False, "linux with the file on a Mac", "linux", CI, "pull_request", event()),
+]
+CASES = [(c[0], f"{system}: {c[1]}", *c[2:], system) for system, cases in (("Darwin", MAC), ("Linux", LINUX), ("Linux-image", IMAGE), ("Darwin-image", MAC_IMAGE)) for c in cases]
 
 
 def decide(tmp, number, job, workflow, name, data, system):
@@ -121,8 +143,9 @@ def decide(tmp, number, job, workflow, name, data, system):
         with open(payload, "w") as f:
             json.dump(data, f)
     env = {"PATH": tmp + ":/usr/bin:/bin", "GITHUB_REPOSITORY": REPO, "GITHUB_JOB": job, "GITHUB_WORKFLOW_REF": workflow,
-           "GITHUB_EVENT_NAME": name, "GITHUB_EVENT_PATH": payload, "SYSTEM": system}
-    p = subprocess.run(["/bin/bash", "-c", WORKER, HOOK], env=env,
+           "GITHUB_EVENT_NAME": name, "GITHUB_EVENT_PATH": payload, "SYSTEM": system.split("-")[0]}
+    hook = os.path.join(tmp, "image", "hook.sh") if system.endswith("-image") else HOOK
+    p = subprocess.run(["/bin/bash", "-c", WORKER, hook], env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
     return p.returncode, p.stdout
 
@@ -135,6 +158,9 @@ def main():
             with open(os.path.join(tmp, name), "w") as f:
                 f.write(text)
             os.chmod(os.path.join(tmp, name), 0o755)
+        os.mkdir(os.path.join(tmp, "image"))
+        shutil.copy(HOOK, os.path.join(tmp, "image", "hook.sh"))
+        open(os.path.join(tmp, "image", "image-jobs"), "w").close()
         answers = list(pool.map(lambda c: decide(tmp, c[0], *c[1][2:]), enumerate(CASES)))
     for (allowed, what, *_), (status, out) in zip(CASES, answers):
         went_on = "a later step" in out

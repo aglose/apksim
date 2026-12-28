@@ -417,7 +417,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `gles.sh` (`apksim gles`: ANGLE from Google, native.md "Native EGL"), `gles-pin.py URL` (by hand: the lines it pins an emulator package with), `gles-check.py` (quick checks: the installer against a server of its own, the licence question in a terminal, damaged and refused
   downloads, the search compared with `Gl.libraryDir`; `--launch FLUTTER.apk DIR` by hand on a Mac: what a Flutter app and a native crash (`gaps-fixture`) say without a library, and that Flutter draws with an installed one cold, warm and beamed. The warm case needs normal memory pressure, as standbys quit above it: before it looked for the launcher's `cold launch:` line, it passed without one),
   `check-launch-config.sh` (the launcher's saved-options loader and `launch-config.sh`; `finder.sh` is Mac-only),
-  `runner-hook-check.py` (CI quick check: the self-hosted runners' job-started hook, `runner-job-started.sh`, on 48 made-up events, forks, `main` and
+  `runner-hook-check.py` (CI quick check: the self-hosted runners' job-started hook, `runner-job-started.sh`, on 73 made-up events, forks, `main` and
   other jobs among them; a refusal must kill the process that stands for the runner's worker; about 5 s),
   `check-gnu-tools.sh` (CI quick check, issue 1113: GNU's tools ahead of macOS's in PATH, as with Homebrew coreutils'
   `gnubin`. Fails on a BSD-only call through PATH in any script, workflow or runtime class (`stat -f`, `cp -c`, `date -r`,
@@ -1384,6 +1384,28 @@ As on the Mac, the condition in the workflow is only routing. What keeps forks o
 `scripts/runner-job-started.sh`, which refuses every other job there. Install the hook before setting the variable, check
 once on the real runner that it refuses (docs/startup-gate.md "Check the hook once", with this machine's labels), and copy
 it again whenever it changes.
+
+### Image jobs on a self-hosted machine
+
+A second variable, `LINUX_IMAGE_RUNNER` (JSON, a label or a list), sends `ci.yml`'s `linux-minified` and the legs `app` and
+`suites` of `linux` to a self-hosted x86_64 Linux machine with Docker: first attempts of pull requests from this repository's own
+branches only, and never a tag's. Another attempt uses GitHub's runners. Unset, nothing changes.
+
+```bash
+gh variable set LINUX_IMAGE_RUNNER --body '["apksim-image"]'   # labels no other runner carries
+gh variable delete LINUX_IMAGE_RUNNER                          # back to ubuntu-latest
+```
+
+- **Labels of its own.** GitHub gives a job to any runner that has all the job's labels: a runner with
+  `self-hosted, Linux, X64, docker` would take `LINUX_RUNNER`'s jobs too.
+- **A machine of its own.** Docker makes a job root, so nothing inside the guest protects anything: a new virtual machine for
+  each job, kept off its host and the network from outside it. An empty file `image-jobs` beside the installed hook makes
+  `scripts/runner-job-started.sh` let through these jobs and no others; without it, it refuses them.
+- **It needs** Docker, `zstd`, `gh`, `python3`, Node, and the Android SDK's `adb` with `ANDROID_HOME`, 8 GB of memory for `suites`
+  (a peak of 7.3 GB was measured; 4.1 for `app`, 1.1 for `linux-minified`), and a connection that fetches 830 MB for each job in about a minute.
+- **Why these.** They are among the longest legs. On a 20-thread desktop their checks took 4.5 minutes (`app`, GitHub's 6.8), 4.5 (`suites`, 5.9)
+  and 5.0 (`linux-minified`, 5.2), and loading the image 1 rather than 0.6. What is saved is mostly the wait for a runner.
+  `timing` and `test-cpu-gate` compare times and were not tried there; `build` holds a token that writes packages.
 
 ## Agent review and PR workflow
 

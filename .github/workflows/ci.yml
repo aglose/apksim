@@ -287,7 +287,12 @@ jobs:
   linux:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
+    # LINUX_IMAGE_RUNNER sends the two longest legs to a self-hosted Linux machine with Docker, for this repository's own
+    # branches (docs/internals/scripts-docs-ci.md "Image jobs on a self-hosted machine"). `timing` compares times: never there.
+    runs-on: >-
+      ${{ fromJSON(vars.LINUX_IMAGE_RUNNER && github.run_attempt == '1' && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["app", "suites"]'), matrix.leg) && vars.LINUX_IMAGE_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 30
     strategy:
       fail-fast: false  # every leg's failures from one run
@@ -387,7 +392,10 @@ jobs:
   linux-minified:
     needs: [build, minified]
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.minified.result == 'success' && needs.build.outputs.code != 'false' }}
-    runs-on: ubuntu-latest
+    # As `linux`'s two longest legs.
+    runs-on: >-
+      ${{ fromJSON(vars.LINUX_IMAGE_RUNNER && github.run_attempt == '1' && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository && vars.LINUX_IMAGE_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
