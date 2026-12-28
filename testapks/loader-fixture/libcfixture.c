@@ -970,6 +970,7 @@ const char *check_signal_masks(void);
 const char *check_signal_queue(void);
 const char *check_signalfd(void);
 const char *check_process_signals(void);
+const char *check_forked_signals(void);
 const char *check_block_all(int block);
 const char *check_thread_end(void);
 const char *check_thread_number(void);
@@ -1019,6 +1020,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "signalQueue")  ? check_signal_queue()
                   : !strcmp(name, "signalfd")     ? check_signalfd()
                   : !strcmp(name, "processSignals") ? check_process_signals()
+                  : !strcmp(name, "forkedSignals") ? check_forked_signals()
                   : !strcmp(name, "blockAll")     ? check_block_all(1)
                   : !strcmp(name, "unblockAll")   ? check_block_all(0)
                   : !strcmp(name, "dlopen")       ? check_dlopen(dir)

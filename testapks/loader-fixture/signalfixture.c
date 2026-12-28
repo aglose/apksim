@@ -6,13 +6,16 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
+#include <sys/uio.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -192,6 +195,39 @@ static int open_descriptors(void) {
   return n;
 }
 
+ssize_t __read_chk(int, void *, size_t, size_t);  // what read is with _FORTIFY_SOURCE
+
+// The ways to read a burst of 1,001 signals to its end.
+enum { WAYS = 6 };
+static const char *const ways[WAYS] = {"read", "readv", "__read_chk", "syscall", "fread, one at a time", "fread, all at once"};
+static struct { int way, fd; FILE *stream; sem_t done; struct signalfd_siginfo got[1001]; } burst;
+static void *read_burst(void *unused) {
+  long bad = 0;
+  int first = SIGRTMIN;
+  // Its own, as Linux gives a thread no other's.
+  for (int n = 0; n < 1000 && !bad; n++) bad = pthread_sigqueue(pthread_self(), first, (union sigval){.sival_int = n});
+  if (!bad && raise(SIGALRM)) bad = errno;
+  for (size_t have = 0; have < sizeof burst.got && !bad;) {
+    char *to = (char *)burst.got + have;
+    size_t room = sizeof burst.got - have;
+    struct iovec part = {to, room};
+    ssize_t r = -1;
+    switch (burst.way) {
+      case 0: r = read(burst.fd, to, room); break;
+      case 1: r = readv(burst.fd, &part, 1); break;
+      case 2: r = __read_chk(burst.fd, to, room, room); break;
+      case 3: r = syscall(SYS_read, burst.fd, to, room); break;
+      case 4: r = (ssize_t)fread(to, 1, sizeof burst.got[0], burst.stream); break;
+      case 5: r = (ssize_t)fread(to, 1, room, burst.stream); break;
+    }
+    if (r > 0) have += (size_t)r;
+    else bad = errno ? errno : -1;
+  }
+  if (!bad && (waiting(first) || waiting(SIGALRM))) bad = -2;
+  sem_post(&burst.done);
+  return (void *)bad;
+}
+
 // Descriptors of the same signals, closed ones, and one through which more go than fit in it at once.
 static const char *descriptors(void) {
   int first = SIGRTMIN;
@@ -205,6 +241,45 @@ static const char *descriptors(void) {
     if (pthread_sigqueue(pthread_self(), first, (union sigval){.sival_int = n}) || poll(&p, 1, 0) != 1) FAIL("real-time signal %d is not readable", n);
     if (read(fd, i, sizeof i) != sizeof i[0] || i[0].ssi_int != n) FAIL("real-time signal %d: value %d", n, i[0].ssi_int);
   }
+
+  // More unread at once than a pipe holds: the rest goes in as they are read, by whatever way, until none is pending.
+  // The reads block, some inside the C library, so they have a thread of their own that can be given up.
+  if (fcntl(fd, F_SETFL, 0)) FAIL("fcntl: errno %d", errno);
+  burst.fd = fd, burst.stream = fdopen(dup(fd), "r");
+  if (!burst.stream || sem_init(&burst.done, 0, 0)) FAIL("fdopen: errno %d", errno);
+  for (burst.way = 0; burst.way < WAYS; burst.way++) {
+    const char *way = ways[burst.way];
+    memset(burst.got, 0, sizeof burst.got);
+    pthread_t reader;
+    struct timespec end;
+    clock_gettime(CLOCK_REALTIME, &end);
+    end.tv_sec += 20;
+    if (pthread_create(&reader, NULL, read_burst, NULL)) FAIL("pthread_create");
+    if (sem_timedwait(&burst.done, &end)) {
+      int n = 0;
+      while (n < 1001 && burst.got[n].ssi_signo) n++;
+      FAIL("%s: only %d of 1001 signals came", way, n);
+    }
+    void *bad;
+    if (pthread_join(reader, &bad) || bad) FAIL("%s: errno %ld (-2: some are still pending)", way, (long)bad);
+    int next = 0, alarms = 0;
+    for (int n = 0; n < 1001; n++) {
+      if (burst.got[n].ssi_signo == SIGALRM) alarms++;
+      else if (burst.got[n].ssi_int != next++) FAIL("%s: of 1000 signals, value %d in place %d", way, burst.got[n].ssi_int, next - 1);
+    }
+    if (alarms != 1 || poll(&p, 1, 0)) FAIL("%s: %d alarms, or signals left", way, alarms);
+  }
+  fclose(burst.stream), sem_destroy(&burst.done);
+  if (fcntl(fd, F_SETFL, O_NONBLOCK)) FAIL("fcntl: errno %d", errno);
+
+  // One closed while it is full is let go of, and the last signal, which had no room, is still pending.
+  sigset64_t second = set_of(first + 1, 0);
+  int open = open_descriptors(), full = signalfd64(-1, &second, 0), last = -1;
+  for (int n = 0; n < 600; n++) if (pthread_sigqueue(pthread_self(), first + 1, (union sigval){.sival_int = n})) FAIL("pthread_sigqueue %d", n);
+  close(full);
+  for (siginfo_t one; sigtimedwait64(&second, &one, &at_once) == first + 1;) last = one.si_value.sival_int;
+  if (last != 599) FAIL("a full descriptor was closed: the last signal pending is %d", last);
+  for (int tries = 0; open_descriptors() > open; tries++, usleep(10000)) if (tries == 1000) FAIL("a full descriptor was closed: %d more are open", open_descriptors() - open);
 
   // One that was closed takes nothing, and leaves no descriptor behind.
   close(signalfd64(-1, &both, 0));
@@ -313,6 +388,38 @@ static const char *process(void) {
   return NULL;
 }
 const char *check_process_signals(void) { return on_a_thread(process); }
+
+static const char *forked(void) {
+  sigset64_t alarm = set_of(SIGALRM, 0), all;
+  sigfillset64(&all);
+  pthread_sigmask64(SIG_SETMASK, &all, NULL);
+  // A forked child starts with none pending.
+  if (raise(SIGUSR1) || waiting(SIGUSR1) != 1) FAIL("raise(SIGUSR1)");
+  int status;
+  pid_t child = fork();
+  if (!child) _exit(waiting(SIGUSR1));
+  if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status)) FAIL("fork: errno %d", errno);
+  sigset64_t user = set_of(SIGUSR1, 0);
+  if (WEXITSTATUS(status) || sigtimedwait64(&user, NULL, &at_once) != SIGUSR1) FAIL("a signal pending before a fork: %d in the child, or gone here", WEXITSTATUS(status));
+
+  // Nor does a thread of the parent's wait in it, which would come before the child's own descriptor.
+  taken = sent_all = 0;
+  pthread_t waits;
+  if (pthread_create(&waits, NULL, take_alarm, NULL)) FAIL("pthread_create");
+  usleep(100000);  // until it waits
+  child = fork();
+  if (!child) {
+    struct pollfd own = {signalfd64(-1, &alarm, 0), POLLIN, 0};
+    _exit(kill(getpid(), SIGALRM) || poll(&own, 1, 0) != 1);
+  }
+  if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status)) FAIL("fork: errno %d", errno);
+  while (!taken) pthread_kill(waits, SIGALRM), usleep(10000);
+  sent_all = 1;
+  if (pthread_join(waits, NULL)) FAIL("pthread_join");
+  if (WEXITSTATUS(status)) FAIL("in a forked child, a signal waits for a thread of its parent's");
+  return NULL;
+}
+const char *check_forked_signals(void) { return on_a_thread(forked); }
 
 // Everything blocked on the calling thread, or its mask as it was: whether the JVM's own signals still reach it.
 const char *check_block_all(int block) {

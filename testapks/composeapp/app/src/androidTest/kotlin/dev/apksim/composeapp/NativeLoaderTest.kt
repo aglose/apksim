@@ -999,6 +999,13 @@ class NativeLoaderTest {
 
   @Test fun signalfdReadsBlockedSignals() = assertEquals("ok", libc("signalfd"))
 
+  // Not on a Mac, where a fork gives the memory of a library that is written to after it another object of the kernel's,
+  // and /proc/self/maps then has no name for it: aLibraryFindsItsMemoryInProc fails in the same process.
+  @Test fun aForkedChildHasNoSignalsOfItsParents() {
+    assumeTrue(!mac)
+    assertEquals("ok", libc("forkedSignals"))
+  }
+
   // On a device the process's other threads block none of these, and one of them would take the signal.
   @Test fun aSignalToTheProcessWaitsForItsSender() {
     assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
