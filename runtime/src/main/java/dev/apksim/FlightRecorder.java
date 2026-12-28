@@ -511,7 +511,7 @@ final class FlightRecorder {
   /** Where a command has a text that a recording keeps as its length: the clipboard's, or a reply to a notification. 0: none. */
   private static int textAt(String[] a) {
     if (a.length < 2) return 0;
-    return a[0].equals("clipboard") && a[1].equals("set") ? 2 : a[0].equals("notifications") && a[1].equals("reply") ? 3 : 0;
+    return a[0].equals("clipboard") && a[1].equals("set") ? 2 : a[0].equals("notifications") && a[1].equals("reply") ? CommandLog.replyText(a) : 0;
   }
 
   /** A command as a recording keeps it when it has such a text, which stays here; else null. */

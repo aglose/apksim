@@ -250,6 +250,10 @@ if [[ -n "${WEAR_NOTIFICATIONS:-}" ]]; then
   expect 'its action' '-> tapped' 'tap-text Next day'
   shown 'Day 4 of 14'
   expect 'the list once more' 'launcher -> notifications' back 'settle 10000 300' launcher
+  # Back leads to where the list was scrolled to.
+  expect 'one at the end of the list' '-> tapped' 'rotary 12' 'settle 10000 300' 'tap-text Build finished'
+  shown 'Run again'
+  expect 'the end of the list after Back' 'clickable text="Clear all"' back 'settle 10000 300' nodes
   # Its own action for a watch, and its contentIntent, which starts an activity and takes the notification away.
   expect 'another one, the oldest' '-> tapped' 'rotary 12' 'settle 10000 300' 'tap-text Build finished'
   shown 'Run again'
@@ -275,6 +279,10 @@ if [[ -n "${WEAR_NOTIFICATIONS:-}" ]]; then
   expect 'dismissing it' '-> tapped' 'tap-text Dismiss'
   got="$(drive 'settle 10000 300' 'rotary 12' 'settle 10000 300' nodes 'rotary -12' 'settle 10000 300' nodes | tee -a "$out/control.log")"
   [[ "$got" == *'Clear all'* && "$got" != *Survey* ]] || { echo "wear-home-check: after Dismiss: $got" >&2; exit 1; }
+  # An open one that is taken back leads to where the list was too, here its start, wherever that one was scrolled to.
+  expect 'one that will go' '-> tapped' 'rotary -12' 'settle 10000 300' 'tap-text Ana'
+  shown 'Mark read'
+  expect 'the start of the list when it is gone' '] text="Notifications"' 'rotary 12' 'settle 10000 300' 'notifications dismiss 1' 'wait 700' 'settle 10000 300' nodes
   # Clear all leaves the one that is ongoing.
   expect 'clearing' '-> ok' 'launcher notifications' 'settle 10000 300' 'rotary 12' 'settle 10000 300'
   expect 'clearing' '-> tapped' 'tap-text Clear all'

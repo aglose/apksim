@@ -13,6 +13,11 @@ import java.util.Set;
 final class CommandLog {
   private CommandLog() {}
 
+  /** Where the text of `notifications reply N|KEY|last TEXT` starts: right after `reply` when the notification was forgotten. drive.py and ctl.py have the same. */
+  static int replyText(String[] a) {
+    return a.length > 3 && a[2].matches("last|\\d+|b64:.*|.*\\|.*") ? 3 : 2;
+  }
+
   static String shown(String[] a) {
     String all = String.join(" ", a);
     switch (a[0]) {
@@ -33,8 +38,9 @@ final class CommandLog {
         return a.length > 2 && a[1].equals("fill") ? "autofill fill (" + a[2].length() + " characters)" : all;
       }
       case "notifications" -> {
-        if (a.length < 4 || !a[1].equals("reply")) return all;
-        return "notifications reply " + a[2] + " (" + String.join(" ", Arrays.copyOfRange(a, 3, a.length)).length() + " characters)";
+        if (a.length < 3 || !a[1].equals("reply")) return all;
+        int text = replyText(a);
+        return String.join(" ", Arrays.copyOf(a, text)) + " (" + String.join(" ", Arrays.copyOfRange(a, text, a.length)).length() + " characters)";
       }
       case "devpush" -> {
         return a.length > 1 ? "devpush " + a[1] + " (" + (a.length > 2 ? a[2].length() : 0) + " characters)" : all;

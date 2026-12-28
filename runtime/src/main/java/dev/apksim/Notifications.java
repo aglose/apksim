@@ -43,7 +43,6 @@ final class Notifications {
   private final Runnable toFront;
   private final NotificationManager manager;
   private final Map<Notification, Boolean> seen = new IdentityHashMap<>();
-  private StatusBarNotification lastShown;
   /** The shell asked to hear of changes (`notifications watch`), and what it last heard. */
   private boolean watched;
   private String watchedSignature = "";
@@ -70,7 +69,10 @@ final class Notifications {
         System.err.println("[apksim] system: notifications");
       }
     }
-    for (StatusBarNotification sbn : manager.getActiveNotifications()) {
+    // In the order they were posted: the banner that stays is the newest's, which a click on it opens (`last`).
+    StatusBarNotification[] all = manager.getActiveNotifications();
+    java.util.Arrays.sort(all, Comparator.comparingLong(ShadowSimNotificationManager::order));
+    for (StatusBarNotification sbn : all) {
       Notification n = sbn.getNotification();
       if (seen.put(n, Boolean.TRUE) != null) continue;
       if (!allowed()) {
@@ -80,8 +82,8 @@ final class Notifications {
         continue;
       }
       System.err.println("[apksim] notification: " + title(n) + " — " + text(n));
-      lastShown = sbn;
-      SimWindow.showBanner(label(), title(n), text(n));
+      // Not for a summary beside its group, which `last` leaves out too.
+      if (inShade(sbn, all)) SimWindow.showBanner(label(), title(n), text(n));
     }
   }
 
@@ -213,9 +215,15 @@ final class Notifications {
   /** What the device shows, as its shade has it: none without the permission, and not the summary of a group that has others. */
   List<StatusBarNotification> shown() {
     if (!allowed()) return List.of();
-    List<StatusBarNotification> all = List.of(manager.getActiveNotifications());
-    return all.stream().filter(s -> (s.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) == 0 || all.stream().noneMatch(
-        o -> o != s && s.getNotification().getGroup() != null && s.getNotification().getGroup().equals(o.getNotification().getGroup()))).toList();
+    StatusBarNotification[] all = manager.getActiveNotifications();
+    return java.util.Arrays.stream(all).filter(s -> inShade(s, all)).toList();
+  }
+
+  /** Not the summary of a group that has others among {@code all}. */
+  private static boolean inShade(StatusBarNotification s, StatusBarNotification[] all) {
+    String group = s.getNotification().getGroup();
+    return (s.getNotification().flags & Notification.FLAG_GROUP_SUMMARY) == 0 || group == null
+        || java.util.Arrays.stream(all).noneMatch(o -> o != s && group.equals(o.getNotification().getGroup()));
   }
 
   /** The keys and post times of {@link #shown}, as one string: another one means something was posted, changed or taken back. {@code ongoing}: of ongoing activities alone. */
@@ -319,11 +327,6 @@ final class Notifications {
     }
     // As on a device, where the app is started and finds no text.
     return action.actionIntent.isImmutable() ? "sent, but the app does not get the text: its PendingIntent is FLAG_IMMUTABLE" : "ok";
-  }
-
-  /** The banner was clicked. */
-  String openLast() {
-    return lastShown == null ? Answers.failed("no notification") : open(lastShown);
   }
 
   String open(StatusBarNotification sbn) {

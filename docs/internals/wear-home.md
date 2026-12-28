@@ -27,7 +27,7 @@ Dismiss. An action with a RemoteInput leads to a screen with its label, a field 
 - They are drawn from the notification's extras, as a watch does. RemoteViews an app made for a phone's shade are not used.
 - The actions are the WearableExtender's where it has any. A group's summary is left out when others of the group are there, and goes with the last of them.
 - What a tap does is `Notifications`' own, so the screen and the `notifications` command do the same.
-- The screens follow what the app posts and takes back (`WearHome.tick`, with `Notifications.tick`), not under a finger, and stay where they were scrolled to. An open one is drawn again only for itself. One a reply is being typed on stays as it is,
+- The screens follow what the app posts and takes back (`WearHome.tick`, with `Notifications.tick`), not under a finger, and stay where they were scrolled to; Back from an open one leads to that place too. An open one is drawn again only for itself. One a reply is being typed on stays as it is,
   until its notification is gone. The manager is not loaded for an app that posts none.
 
 ## Ongoing activities

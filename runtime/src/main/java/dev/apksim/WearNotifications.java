@@ -35,6 +35,8 @@ final class WearNotifications {
   /** The key of the notification that is open, or null for the list; and the number of its action a reply is for, or -1. */
   private String open;
   private int replying = -1;
+  /** How far down the list was when one of it was opened: Back leads there. */
+  private int listAt;
   /** The open notification as it was drawn. */
   private Notification drawn;
   /** Which post that was: an app that keeps one Notification.Builder posts the same object again, changed. */
@@ -61,6 +63,11 @@ final class WearNotifications {
     return now == null || replying < 0 && (now.getNotification() != drawn || ShadowSimNotificationManager.order(now) != drawnAt);
   }
 
+  /** The open one was taken back, so the list comes next. */
+  boolean leaves() {
+    return open != null && opened() == null;
+  }
+
   private StatusBarNotification opened() {
     for (StatusBarNotification sbn : notifications.shown()) if (sbn.getKey().equals(open)) return sbn;
     return null;
@@ -71,7 +78,10 @@ final class WearNotifications {
     if (one == null) {
       open = null;
       replying = -1;
-      return home.scroll(all());
+      View list = home.scroll(all());
+      WearHome.scrollTo(list, listAt);
+      listAt = 0;
+      return list;
     }
     Notification n = one.getNotification();
     drawn = n;
@@ -89,7 +99,10 @@ final class WearNotifications {
     boolean clearable = false;
     for (StatusBarNotification sbn : shown) {
       View card = card(sbn.getNotification(), false);
-      card.setOnClickListener(v -> go(sbn.getKey(), -1));
+      card.setOnClickListener(v -> {
+        listAt = ((View) list.getParent()).getScrollY();
+        go(sbn.getKey(), -1);
+      });
       list.addView(card, wide());
       clearable |= Notifications.clearable(sbn);
     }

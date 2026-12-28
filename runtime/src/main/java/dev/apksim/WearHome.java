@@ -170,9 +170,13 @@ final class WearHome {
     count();
     if (screen.equals(TILES) || ((Root) window).touched || posted().equals(posted) || stream != null && !stream.changed()) return;
     View before = ((Root) window).getChildAt(0);
-    int down = before.getScrollY();
+    int down = stream != null && stream.leaves() ? 0 : before.getScrollY();  // the list has a place of its own
     show(screen);
-    View now = ((Root) window).getChildAt(0);
+    scrollTo(((Root) window).getChildAt(0), down);
+  }
+
+  /** Where {@code now}, a new view of what was there before, is scrolled to once it is laid out. */
+  static void scrollTo(View now, int down) {
     if (down > 0) now.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
       @Override
       public void onLayoutChange(View v, int l, int t, int r, int b, int l0, int t0, int r0, int b0) {

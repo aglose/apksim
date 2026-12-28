@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drives a running instance over its --control port. Usage: drive.py PORT 'cmd' ['cmd' ...] ; 'wait MS' sleeps.
 APKSIM_CONTROL_TOKEN_FILE names the token file of an instance started with --control-token-file."""
-import os, socket, sys, time
+import os, re, socket, sys, time
 port = int(sys.argv[1])
 tries = max(1, int(os.environ.get("APKSIM_DRIVE_TRIES", "400")))
 for i in range(tries):
@@ -50,7 +50,10 @@ def shown_command(cmd):
         return f"key ({([n for n in parts[2:] if n.isdigit()] or ['1'])[-1]} characters)"
     if verb == "autofill" and len(parts) > 2 and parts[1] == "fill":
         return f"autofill fill ({len(stripped.split(None, 2)[2])} characters)"
-    if verb == "notifications" and len(parts) > 3 and parts[1] == "reply":
+    if verb == "notifications" and len(parts) > 2 and parts[1] == "reply":
+        # The notification forgotten: what stands in its place is the text (CommandLog.replyText).
+        if len(parts) == 3 or not re.fullmatch(r"last|\d+|b64:.*|.*\|.*", parts[2]):
+            return f"notifications reply ({len(stripped.split(None, 2)[2])} characters)"
         return f"notifications reply {parts[2]} ({len(stripped.split(None, 3)[3])} characters)"
     if verb == "devpush" and len(parts) > 1:
         rest = stripped.split(None, 2)[2] if len(parts) > 2 else ""

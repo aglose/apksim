@@ -85,7 +85,7 @@ window only; a `.mp4` name gets MP4, else QuickTime; the last picture is held to
 shell, `apksim os`: `watch` prints `[apksim] system: notifications` at each change to what is shown, `shell` answers
 base64 of a JSON array with each one's key, texts, time, ongoing, progress, small icon as a white 48 px PNG, color,
 action titles and whether it pops up as a heads-up; `action` sends an action's intent, `dismiss` cancels one that is
-not ongoing and sends its deleteIntent; docs/multi-app.md. `actions` lists the numbered actions and what those with a
+not ongoing and sends its deleteIntent, and with the last of a group its summary goes too, as when `open` takes that one away; docs/multi-app.md. `actions` lists the numbered actions and what those with a
 RemoteInput take, `reply` sends TEXT with the first of those, as typed or, when it is one of the choices, as picked; the log has its length only, as for `type`; an app whose
 PendingIntent is FLAG_IMMUTABLE gets no text, and the answer says so; `ongoing` lists a watch app's ongoing activities with their status now, and with a number taps one (wear-home.md); a watch has the WearableExtender's actions in place of the others;
 `last` is the newest of those shown: not one taken back, nor a group's summary beside its group, and none without the notification permission;
