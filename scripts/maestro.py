@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Run a Maestro test against an isolated headless device. Maestro 2.2.0, plus grpcio and adb for the default engine."""
+"""Run a Maestro test against an isolated headless device. The default engine needs the maestro CLI (run
+with 2.2.0 and 2.13.0), grpcio and adb; ART needs exactly Maestro 2.2.0's libraries."""
 import argparse
 import asyncio
 import fcntl
@@ -712,6 +713,7 @@ async def run(args):
             async with await asyncio.start_server(lambda r, w: transport(device, r, w), LOCAL, 0) as server:
                 serial = "localhost:" + str(server.sockets[0].getsockname()[1])
                 await adb("connect", serial)
+                print(f"Maestro: adb -s {serial}", flush=True)
                 try:
                     cli = await asyncio.create_subprocess_exec("maestro", "--device", serial, "test", *args.flow)
                     try:
@@ -764,7 +766,7 @@ def check(parser, args):
         (grpc, f"the grpcio package of {sys.executable} (python3 -m pip install grpcio in a virtual environment, "
                "or apt-get install python3-grpcio on Debian and Ubuntu)"),
         (shutil.which("adb"), "adb on PATH (Android's platform-tools, or apt-get install adb on Debian and Ubuntu)"),
-        (cli, "maestro on PATH (the Maestro CLI, 2.2.0)"),
+        (cli, "maestro on PATH (the Maestro CLI; run with 2.2.0 and 2.13.0)"),
         (args.client.is_file(), f"{args.client} (part of the Maestro CLI; --client PATH before the APK names another)"),
     ) if not there]
     if missing:
@@ -795,5 +797,7 @@ if __name__ == "__main__":
     parser.add_argument("apk", type=Path)
     parser.add_argument("flow", nargs=argparse.REMAINDER, help="flows or a folder of them, and options of maestro test")
     args = parser.parse_args()
+    if args.engine == "art" and args.prop:
+        parser.error("--prop requires the default engine")
     check(parser, args)
     raise SystemExit(run_art(parser, args) if args.engine == "art" else asyncio.run(run(args)))

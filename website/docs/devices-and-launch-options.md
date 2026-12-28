@@ -403,8 +403,8 @@ its input. Your Mac's microphone is never used.
 is API 37. In test runs leave `FINGERPRINT` alone: with a device's, Compose's test rule waits for draw passes that
 never come.
 
-**`--prop`** is read by `android.os.SystemProperties`, `getprop` and the app's native code from before
-`Application.onCreate`, on every kind of launch.
+With the default engine, **`--prop`** sets a property before `Application.onCreate` on cold and warm launches.
+The app can read it through `android.os.SystemProperties` or native code. You can read it with `adb shell getprop`.
 
 - **Names and values** follow Android's rules: letters, digits and `_ - . @ :` in a name, and at most 91 bytes in a
     value unless the name starts with `ro.`. A value may hold spaces, quotes, commas and `=`; quote it for your shell.

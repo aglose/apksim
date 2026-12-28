@@ -232,12 +232,13 @@ takes the network offline, and disable ends airplane mode and gives back the con
   (`assertVisible`, a screenshot) that finds the process gone in the restart is asked once of the new one; a tap, text input or
   other input whose call is lost fails, as whether it was done is not known. Up to three restarts within 60 s are started again; a fourth is a loop: the run says so and
   the app stays stopped until the next `launchApp` or `openLink`. `stopApp` and `clearState` start the count again.
-- System properties last for the whole run, as on a device: a value set with `adb shell setprop` is there at the next `launchApp`, after
+- With the default engine, system properties last for the whole run. A value set with `adb shell setprop` is there at the next `launchApp`, after
   `stopApp` and `clearState` too. To set one before the app first starts, put `--prop` before the APK, once for each:
-  `apksim maestro --prop debug.myapp.api=http://127.0.0.1:8080/ app.apk flow.yaml`. One saved with `apksim config` works as well. While the
+  `apksim maestro --prop debug.myapp.api=http://127.0.0.1:8080/ app.apk flow.yaml`. One saved with `apksim config` works as well. Use the `adb -s localhost:PORT` command printed at startup to reach the same device throughout the flow. While the
   app is stopped, a plain `setprop NAME VALUE` works, but not for a `ro.` name.
 - `clearState` or `launchApp` with `clearState: true` also clears the package's private data and its external
-  data and media folders. Shared files and device settings survive within the run.
+  data and media folders. Shared files and `settings put` values survive within the run. Unlike on a device, night mode, the font and
+  animation scale, `wm size`, Wi-Fi, mobile data, airplane mode and Bluetooth go back to the launch options at each new process.
 - `setAirplaneMode` turns the network off or on as `network offline` does; turning it off gives back the network conditions it replaced.
 - `hideKeyboard` closes the on-screen keyboard: the runner starts the app with a soft keyboard, so Back closes it and does not leave the screen.
 - A file picker that a flow opens shows the matching photos and files from the device's Pictures, DCIM or Download folders, newest first. A flow taps one to pick it, or presses Back to cancel.
