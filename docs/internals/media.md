@@ -237,6 +237,34 @@ its container once prepared, turned as it says. No sound and no picture. A `Vide
 In test runs a local source the probe can read (a file, a content Uri of MediaStore or the app's own provider) plays the same way; one it cannot (a
 MediaDataSource, garbage) stays Robolectric's error, and `addMediaInfo`/`addException` still win; SoundPool is still
 Robolectric's. `apksim://mediaplayer?src=NAME` (`ci-smoke.sh`), `scripts/check-media-probe.sh` (CI, `MediaProbeCheck`).
+
+`getPlaybackParams` returned null and an app that read the speed crashed in `onPrepared` (issue 1633).
+`ShadowSimMediaPlayer` now returns a copy and merges just the fields set by `setPlaybackParams`. It counts the position
+at the requested speed and scales the wait for Robolectric's next playback event (`postEventDelayed`). Preparation
+and seek callbacks keep their own timing. Pitch and the audio modes are stored only because playback is silent.
+
+`MediaPlayerParamsTest` follows the Android documentation, CTS's `MediaPlayerTest` and AOSP's native code on
+`main` (`mediaplayer.cpp`, `android_media_MediaPlayer.cpp`, `NuPlayer`, `NuPlayerDriver` and `NuPlayerRenderer`).
+It has run on apksim only.
+- Reading or writing params before `setDataSource` or after `reset` or `release` throws IllegalStateException.
+  Setting a playback field while stopped also throws. Preparing after a stop rewinds and keeps the rate.
+  A reset forgets the params. Speed and pitch default to 1 and the fallback mode to `AUDIO_FALLBACK_MODE_FAIL`
+  (AOSP's `AUDIO_PLAYBACK_RATE_DEFAULT`).
+- Before preparation the player stores the params. Once prepared, a nonzero speed starts playback, even when
+  only pitch changed and the current speed is nonzero. Zero pauses. The speed reads 0 while paused or at the end.
+  `start()` resumes at the previous speed.
+- Nonzero speeds and pitches outside 0.01 to 20 throw IllegalArgumentException. A device's audio track can impose
+  tighter limits (speed / pitch of 0.1 to 6 in the default fallback mode, and its buffer size). The simulator
+  accepts 8 even when a device would refuse it. It also skips the preview when seeking a movie before the first
+  start, so the speed still reads 1 where the preview would leave it at 0.
+- `getSyncParams` also returned null. Before the first start the player keeps the sync fields (default tolerance
+  0.044) and the last call's optional frame rate hint. From the first start it reports defaults and rejects
+  changes with IllegalArgumentException for a non-default sync source and IllegalStateException otherwise.
+
+Two Robolectric timing fixes matter here. Calling `start()` again while playing used to rewind to the last start.
+Each turn of a loop scheduled the next end twice, so a 100 ms loop occupied the main thread after about twenty
+turns. Only one playback event is now queued at a time.
+
 The framework's own reading and writing of movies: `MediaExtractor` (`ShadowSimMediaExtractor`), `MediaMuxer`
 (`ShadowSimMediaMuxer`) and `MediaMetadataRetriever` (`ShadowSimMediaMetadataRetriever`), in test runs and running
 instances. Robolectric's are props: an extractor with no tracks but those a test adds, a muxer that writes the bare

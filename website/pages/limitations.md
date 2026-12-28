@@ -119,7 +119,10 @@ The extractor and retriever download the file during `setDataSource`, so call it
 MediaPlayer downloads during preparation. Use `prepareAsync()` on the UI thread. The limit is 256 MiB.
 Redirects with caller-supplied headers or cookies are unsupported. The same format limits as local files
 apply. Framework MediaPlayer reports size, duration and playback position without playing sound or
-drawing frames. `MediaSync` supports normal speed and pause with an AudioTrack and timestamped video.
+drawing frames. Playback speed changes the position and completion time. Pitch and audio modes are
+stored only. A device's audio output can reject speeds that apksim accepts, such as 8×. Seeking a video
+before the first start skips the preview. Sync settings apply only until playback starts.
+`MediaSync` supports normal speed and pause with an AudioTrack and timestamped video.
 
 For consecutive pictures from an MP4, use `MediaMetadataRetriever.getFramesAtIndex`. On a Mac it shares
 the work of decoding from the preceding key frame within one call. Linux and sources that read through

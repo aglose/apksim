@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.media.MediaDataSource;
 import android.media.MediaPlayer;
+import android.media.PlaybackParams;
+import android.media.SyncParams;
 import android.net.Uri;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
@@ -33,6 +35,9 @@ import org.robolectric.util.ReflectionHelpers;
  * first one's duration). A local file that cannot be opened throws FileNotFoundException, as a device does. A source
  * whose length nothing here can read (a file of another kind) gets a placeholder length in a running instance; in
  * a test run it stays Robolectric's error, since a test that forgot addMediaInfo() should hear of it.
+ *
+ * <p>setPlaybackParams' speed moves the position and the completion; which states and values it takes, and the
+ * defaults, are AOSP's (libmedia's MediaPlayer, NuPlayer and its Renderer; issue 1633).
  */
 @Implements(MediaPlayer.class)
 public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
@@ -45,6 +50,17 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   private volatile Input remote;
   private Thread download;
   private MediaInfo preparedInfo;
+
+  /** A private snapshot. During a pause its speed is the one to resume at. */
+  private PlaybackParams rate = defaultRate();
+  /** NuPlayer's mPaused: getPlaybackParams' speed reads 0. */
+  private boolean paused;
+  private SyncParams sync = defaultSync();
+  private float syncFrameRate = -1;
+  /** Started since the source was set: a device's player has its Renderer, which supports no sync settings. */
+  private boolean rendering;
+  /** The playback event in the handler's queue. */
+  private MediaEvent queued;
 
   /** A source's duration, -1 when it cannot be read. */
   private interface Probe {
@@ -267,8 +283,174 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
     download = null;
   }
 
-  @Implementation @Override protected void _reset() { cancelDownload(); super._reset(); }
-  @Implementation @Override protected void _release() { cancelDownload(); super._release(); }
+  @Implementation @Override protected void _reset() { cancelDownload(); forgetParams(); super._reset(); }
+  @Implementation @Override protected void _release() { cancelDownload(); forgetParams(); super._release(); }
+
+  /** AUDIO_PLAYBACK_RATE_DEFAULT: its fallback mode is FAIL, not the Java constant named DEFAULT. */
+  private static PlaybackParams defaultRate() {
+    return new PlaybackParams().setSpeed(1).setPitch(1)
+        .setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_FAIL)
+        .setAudioStretchMode(PlaybackParams.AUDIO_STRETCH_MODE_DEFAULT);
+  }
+
+  /** AVSyncSettings' defaults. */
+  private static SyncParams defaultSync() {
+    return new SyncParams().setSyncSource(SyncParams.SYNC_SOURCE_DEFAULT)
+        .setAudioAdjustMode(SyncParams.AUDIO_ADJUST_MODE_DEFAULT).setTolerance(0.044f);
+  }
+
+  private static PlaybackParams withSpeed(PlaybackParams p, float speed) {
+    return new PlaybackParams().setSpeed(speed).setPitch(p.getPitch())
+        .setAudioFallbackMode(p.getAudioFallbackMode()).setAudioStretchMode(p.getAudioStretchMode());
+  }
+
+  private void forgetParams() {
+    rate = defaultRate();
+    sync = defaultSync();
+    syncFrameRate = -1;
+    paused = rendering = false;
+    queued = null;
+  }
+
+  /** The native player exists from setDataSource to reset or release, in the error state too. */
+  private void requireSource() {
+    if (getState() == State.IDLE || getState() == State.END) throw new IllegalStateException();
+  }
+
+  @Implementation
+  protected PlaybackParams getPlaybackParams() {
+    requireSource();
+    return withSpeed(rate, paused ? 0 : rate.getSpeed());
+  }
+
+  /** Both params classes use mSet to mark the fields supplied by the caller. Unset getters throw. */
+  @Implementation
+  protected void setPlaybackParams(PlaybackParams params) {
+    PlaybackParams next = getPlaybackParams();
+    int set = ReflectionHelpers.getField(params, "mSet");
+    if (set == 0) return;
+    if ((set & 1) != 0) next.setSpeed(params.getSpeed());
+    if ((set & 2) != 0) next.setPitch(params.getPitch());
+    if ((set & 4) != 0) next.setAudioFallbackMode(params.getAudioFallbackMode());
+    if ((set & 8) != 0) next.setAudioStretchMode(params.getAudioStretchMode());
+    float speed = next.getSpeed(), pitch = next.getPitch();
+    if (getState() == State.STOPPED) throw new IllegalStateException();
+    if ((speed != 0 && speed < 0.01f) || speed > 20 || pitch < 0.01f || pitch > 20) {
+      // NuPlayer's limits. A device's audio track has narrower ones while sound plays (media.md); nothing opens one here.
+      throw new IllegalArgumentException("speed " + speed + ", pitch " + pitch);
+    }
+    if (speed == 0) {
+      rate = withSpeed(next, rate.getSpeed());
+      if (getState() == State.STARTED) _pause();
+      paused = true;
+      return;
+    }
+    if (isReallyPlaying() && speed != rate.getSpeed()) {
+      // Anchor at the position reached at the old speed before scheduling the rest at the new one.
+      setCurrentPosition(getCurrentPositionRaw());
+      rate = next;
+      doStart();
+    } else {
+      rate = next;
+    }
+    switch (getState()) {
+      case PREPARED, PAUSED, PLAYBACK_COMPLETED -> start();
+      default -> {}
+    }
+  }
+
+  @Implementation
+  protected SyncParams getSyncParams() {
+    requireSource();
+    int source = sync.getSyncSource(), adjust = sync.getAudioAdjustMode();
+    float tolerance = sync.getTolerance();
+    if (source < 0 || source > SyncParams.SYNC_SOURCE_VSYNC || adjust < 0
+        || adjust > SyncParams.AUDIO_ADJUST_MODE_RESAMPLE || tolerance < 0 || tolerance >= 1) {
+      throw new IllegalStateException();  // checked here on a device, not when they are set
+    }
+    SyncParams p = new SyncParams().setSyncSource(source).setAudioAdjustMode(adjust).setTolerance(tolerance);
+    return syncFrameRate >= 0 ? p.setFrameRate(syncFrameRate) : p;
+  }
+
+  /** Kept until playback starts; from then on a device supports no change, and reads the defaults. */
+  @Implementation
+  protected void setSyncParams(SyncParams params) {
+    requireSource();
+    int set = ReflectionHelpers.getField(params, "mSet");
+    if (set == 0) return;
+    int source = (set & 1) != 0 ? params.getSyncSource() : sync.getSyncSource();
+    if (rendering) {
+      if (source != SyncParams.SYNC_SOURCE_DEFAULT) throw new IllegalArgumentException();
+      throw new IllegalStateException();
+    }
+    sync = new SyncParams().setSyncSource(source)
+        .setAudioAdjustMode((set & 2) != 0 ? params.getAudioAdjustMode() : sync.getAudioAdjustMode())
+        .setTolerance((set & 4) != 0 ? params.getTolerance() : sync.getTolerance());
+    syncFrameRate = (set & 8) != 0 ? params.getFrameRate() : -1;
+  }
+
+  /** Nothing when started already, as on a device: Robolectric's would play again from where it last started. */
+  @Implementation
+  @Override
+  protected void start() {
+    if (getState() == State.STARTED) return;
+    super.start();
+    if (getState() != State.STARTED) return;
+    paused = false;
+    if (!rendering) {
+      rendering = true;
+      sync = defaultSync();
+      syncFrameRate = -1;
+    }
+  }
+
+  @Implementation
+  @Override
+  protected void _pause() {
+    super._pause();
+    if (getState() == State.PAUSED) paused = true;
+  }
+
+  @Implementation
+  @Override
+  protected void _stop() {
+    if (getState() == State.STARTED) paused = true;
+    super._stop();
+    if (getState() == State.STOPPED) setCurrentPosition(0);  // re-preparing seeks to the start
+  }
+
+  @Override
+  public void invokeCompletionListener() {
+    paused = true;
+    super.invokeCompletionListener();
+  }
+
+  /** Use the same start time and offset as Robolectric so a seek, pause or loop moves both clocks together. */
+  @Override
+  public int getCurrentPositionRaw() {
+    double speed = rate.getSpeed();
+    if (speed == 1 || !isReallyPlaying()) return super.getCurrentPositionRaw();
+    int from = ReflectionHelpers.getField(this, "startOffset");
+    long started = ReflectionHelpers.getField(this, "startTime");
+    // The fraction keeps an event's own position from rounding to the millisecond before it, where it would run again.
+    double played = (android.os.SystemClock.uptimeMillis() - started) * speed + 1e-6;
+    return (int) Math.max(from, Math.min(getMediaInfo().duration, from + played));
+  }
+
+  /**
+   * Robolectric's playback events (its RunList, a List) are due by the position: the wait is that much shorter or
+   * longer at another speed. One at a time is queued: Robolectric's handler queues the next one again after doStart()
+   * did, so a looping sound's completions doubled at every turn.
+   */
+  @Override
+  public void postEventDelayed(MediaEvent e, long delay) {
+    if (e instanceof List<?>) {
+      if (queued != null) getHandler().removeMessages(MEDIA_EVENT, queued);
+      queued = e;
+      delay = (long) Math.ceil(delay / (double) rate.getSpeed());
+    }
+    super.postEventDelayed(e, delay);
+  }
 
   @Implementation
   @Override
