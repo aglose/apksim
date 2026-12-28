@@ -1,0 +1,18 @@
+{
+  "enforce": false,
+  "owners": ["aglose"],
+  "own_reviews": ["yschimke"],
+  "codex_app": "chatgpt-codex-connector",
+  "owner_only": [
+    ".github/*",
+    ".claude/*",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "apksim",
+    "scripts/hooks/*",
+    "scripts/agent-review.py",
+    "scripts/outside-approval.py",
+    "scripts/check-sandbox-writes.sh",
+    "scripts/run-quick-checks.py"
+  ]
+}

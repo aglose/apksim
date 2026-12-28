@@ -215,6 +215,11 @@ with those reports. Never fill gaps with guessed results or copy a Mac launch in
 - Required checks include `linux-smoke`, `startup-gate` and `release-checks`. Outside contributors also
   need a collaborator's approval on the current commit (`outside-approval`). A new push needs a fresh
   approval. Maintainers handle the project review and merge. See [review rules](AGENTS.md#git-and-pull-requests).
+- The `agent-review` status shows whether an agent has reviewed the current change. It is only reported for now. A review
+  by Codex's GitHub app counts, and so does one a maintainer runs. Contributors with a record of reliable pull requests
+  can be listed in the [review policy](.github/review-policy.json): their own agent's review then counts for their own
+  pull requests. It follows the [reviewer's checklist](.claude/agents/pr-reviewer.md) and is posted with
+  `scripts/agent-review.py post`. Changes to CI, the sandbox or the review rules always need a maintainer's.
 
 Interested in longer-term testing? See the [compatibility dashboard guide](docs/compatibility-plan.md)
 for how reviewed journeys reach the public results.

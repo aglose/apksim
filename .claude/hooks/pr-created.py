@@ -36,7 +36,8 @@ print(json.dumps({
             "A pull request was just created: " + ", ".join(urls) + ". Per AGENTS.md (\"Git and pull requests\"), "
             "start the `pr-reviewer` agent (Agent tool, subagent_type \"pr-reviewer\", which runs on Sonnet 5.6) on it "
             "now, giving it the PR number and this worktree's path. When it reports, check its findings against the "
-            "code, fix those that hold up on the PR's branch and push, and tell the user what it found and what was fixed or left (with reasons)."
+            "code, fix those that hold up on the PR's branch and push, post the receipt with "
+            "`scripts/agent-review.py post`, and tell the user what it found and what was fixed or left (with reasons)."
         ),
     }
 }))

@@ -1,0 +1,48 @@
+# Sets the `agent-review` commit status: an agent's review of the pull request's current change has been posted
+# (scripts/agent-review.py says exactly when it passes, .github/review-policy.json whose reviews count).
+# - Every trigger here runs main's copy of this file with a token that may set statuses, for forks too. So this must
+#   never check out or run a pull request's code: it checks out main only.
+# - `issue_comment`: a receipt is a comment. Codex's app edits its comment when a review ends.
+# - `workflow_run`: outside-review.yml marks that a pull request was opened or pushed to (outside-approval.yml has why).
+# - On a schedule: what no event reports.
+# No job here may be named `agent-review`: the name must be the status alone.
+name: agent-review
+on:
+  issue_comment:
+    types: [created, edited, deleted]
+  workflow_run:
+    workflows: [outside-review]
+    types: [completed]
+  schedule:
+    - cron: '22,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  evaluate:
+    if: >-
+      github.event_name != 'issue_comment' || (github.event.issue.pull_request &&
+      (contains(github.event.comment.body, 'apksim-review:v1') || contains(github.event.comment.body, 'codex-review-state:v1')))
+    # One at a time; a waiting run may be replaced by a newer one, since each looks at every open pull request. On the
+    # job, not the workflow: a comment that is no review must not replace a run that waits.
+    concurrency:
+      group: agent-review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/review-policy.json
+            /scripts/agent-review.py
+            /scripts/outside-approval.py
+          sparse-checkout-cone-mode: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/agent-review.py check "$GITHUB_REPOSITORY"
