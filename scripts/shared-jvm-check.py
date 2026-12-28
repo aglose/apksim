@@ -943,7 +943,9 @@ def ipc_check(folder):
         assert "101" in jobs_list and "102" in jobs_list, jobs_list
         assert "ran job 101" in ctl(port, "jobs run dev.apksim.ipcbeta 101")
         assert "ran job 102" in ctl(port, "jobs run dev.apksim.ipcbeta 102")
-        wait_for(port, "101:def", "102:sync", "jOk=true")
+        # The default namespace is null, and a service is told the one its job was scheduled in.
+        jobs = re.search(r"beta rx .*? jobs=(\S+)", wait_for(port, "101:def", "102:sync", "jOk=true"))[1].split(",")
+        assert sorted(jobs) == ["101:def", "102:sync@sync", "103:auto"], jobs
 
         assert stats(port)["pid"] == pid
         time.sleep(2)

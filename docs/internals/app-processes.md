@@ -47,7 +47,7 @@ Processes then call each other directly.
 - `ContentResolver.notifyChange` reaches the observers in every process (`ShadowSimContentResolver`), through the default one.
   Not for `content://settings`: each process keeps settings of its own and tells its observers itself.
 - Jobs: the process that schedules one keeps it, and when it is due it runs in the process its service declares, started for it
-  (`BackgroundWork.run`, `AppProcesses.runJob`). One whose process ends first runs again after its backoff. `jobs`, `services` and
+  (`BackgroundWork.run`, `AppProcesses.runJob`), which is told the job's namespace too, as a JobInfo does not carry it. One whose process ends first runs again after its backoff. `jobs`, `services` and
   `alarms` answer for every running process, each other one's after its name (`[:remote] 77: ...`), and `jobs run ID` finds the job.
 - A PendingIntent in a Parcel takes its intents, kind, code and flags along, and the process that reads it makes it again
   (`ShadowSimPendingIntent`). Robolectric writes only its number in a list of the writing process's.

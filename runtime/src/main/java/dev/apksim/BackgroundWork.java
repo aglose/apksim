@@ -240,7 +240,7 @@ final class BackgroundWork {
   }
 
   private String runJob(JobKey key, JobInfo j) {
-    if (AppProcesses.on && AppProcesses.runJob(j, done -> endedAway(key, j, done))) {
+    if (AppProcesses.on && AppProcesses.runJob(j, key.namespace(), done -> endedAway(key, j, done))) {
       lastRun.put(key, SystemClock.uptimeMillis());
       runningAway.add(key);
       return "ran job " + j.getId();
@@ -254,7 +254,7 @@ final class BackgroundWork {
       } else {
         c = create(j);
       }
-      JobParameters p = parameters(j);
+      JobParameters p = parameters(j, key.namespace());
       lastRun.put(key, SystemClock.uptimeMillis());
       System.err.println("[apksim] job " + j.getId() + " runs in " + key.pkg() + "/" + j.getService().getShortClassName());
       boolean more;
@@ -285,23 +285,24 @@ final class BackgroundWork {
     return Robolectric.buildService(cls).create();
   }
 
-  private static JobParameters parameters(JobInfo j) {
-    return new JobParameters(null, null, j.getId(), j.getExtras(), j.getTransientExtras(), j.getClipData(), 0, false,
+  /** [namespace]: the one of the JobScheduler it was scheduled with (forNamespace), null for the default one. */
+  private static JobParameters parameters(JobInfo j, String namespace) {
+    return new JobParameters(null, namespace, j.getId(), j.getExtras(), j.getTransientExtras(), j.getClipData(), 0, false,
         j.isExpedited(), j.isUserInitiated(), null, null, null);
   }
 
   /** onStartJob: whether the job goes on after it. */
-  private static boolean startJob(ServiceController<? extends Service> c, JobInfo j) {
+  private static boolean startJob(ServiceController<? extends Service> c, JobInfo j, String namespace) {
     System.err.println("[apksim] job " + j.getId() + " runs in " + j.getService().getShortClassName());
-    return ((JobService) c.get()).onStartJob(parameters(j));
+    return ((JobService) c.get()).onStartJob(parameters(j, namespace));
   }
 
   /** A job of another process's scheduler whose service this one declares; DONE once it has finished. Main thread. */
-  static void runForAnother(JobInfo j, Runnable done) {
+  static void runForAnother(JobInfo j, String namespace, Runnable done) {
     BackgroundWork w = of(RuntimeEnvironment.getApplication());
     try {
       ServiceController<? extends Service> c = w.create(j);
-      if (startJob(c, j)) w.forOthers.put(c, done);
+      if (startJob(c, j, namespace)) w.forOthers.put(c, done);
       else ended(c, done);
     } catch (ReflectiveOperationException | RuntimeException e) {
       System.err.println("[apksim] job " + j.getId() + " failed: " + e);

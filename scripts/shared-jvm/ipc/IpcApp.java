@@ -654,7 +654,8 @@ public class IpcApp extends Activity {
           && getPackageName().equals(getApplication().getPackageName())
           && getClassLoader() == IpcApp.class.getClassLoader();
       if (!ok) jobAppOk = false;
-      ranJobs.add(params.getJobId() + ":" + tag);
+      String namespace = params.getJobNamespace();
+      ranJobs.add(params.getJobId() + ":" + tag + (namespace == null ? "" : "@" + namespace));
       notifyRx();
       jobFinished(params, false);
       return false;

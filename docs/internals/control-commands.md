@@ -178,7 +178,8 @@ wait. The same control commands still answer it. Back queues cancel after the wi
 keeps the dialog until its callback or a change of owner. An old dialog cannot answer the next request. Taps outside leave it open. If the requester finishes,
 the window goes away and `permission allow|deny` can still decide the package's request.
 Background work (`BackgroundWork`): started services run (and stop on stopSelf), JobScheduler jobs run once their
-delay passes (charging/idle ones wait for `jobs run ID`; WorkManager rides on this), alarms fire on the simulated clock
+delay passes (charging/idle ones wait for `jobs run ID`; WorkManager rides on this; the service reads the
+namespace a job was scheduled in from `getJobNamespace()`), alarms fire on the simulated clock
 (Robolectric's auto-schedule) and reach manifest receivers. Those set for a time of day (RTC, RTC_WAKEUP,
 setAlarmClock) fire from Host's loop once `SimClock` reaches them, so within its 250 ms idle sleep
 (`TimeZones.ShadowSimAlarmManager.fireWallClockAlarms`; Robolectric posts them at their time since 1970 minus

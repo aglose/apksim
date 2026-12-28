@@ -108,7 +108,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `PrivateProvider` (`SecurityException`, `grantUriPermission`, `revokeUriPermission`, cross-app
   Intent `FLAG_GRANT_READ_URI_PERMISSION`), broadcasts (`RECEIVER_EXPORTED` vs
   `RECEIVER_NOT_EXPORTED`, `setPackage`, manifest `<receiver>`), and guest `JobScheduler`
-  (default and `sync` namespaces, automatic tick, `jobs` and `jobs run PKG ID`).
+  (default and `sync` namespaces, which the service is told, automatic tick, `jobs` and `jobs run PKG ID`).
 - `python3 scripts/shared-jvm-check.py --tasks` compiles `scripts/shared-jvm/tasks/` (`TasksApp`)
   and links two packages (Alpha, Beta), checking distinct `getTaskId()`, package-scoped
   `ActivityManager.getAppTasks()`, `documentLaunchMode` (`intoExisting` and `always`),
