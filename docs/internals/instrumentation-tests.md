@@ -405,7 +405,9 @@ a lock's catch-all range); it translates them and runs them on a plain JVM. `mul
 files, a class in `classes.dex` making a super call to a default method that only its superclass in `classes2.dex`
 reaches (issue 522): the translator asks the whole app for superclasses and interfaces (`dex/Hierarchy`, AppClasses'
 across every DEX file and the test APK's; the class cache keeps each answer used as 14 bits of a hash in two
-one-byte entries, under a `NUL class NUL method` key and the same key with a trailing NUL (`AppClasses.shapeAnswer`), so a pack still depends on other DEX files only through recorded answers). Its `build.sh` rebuilds the committed
+one-byte entries, under a `NUL class NUL method` key and the same key with a trailing NUL (`AppClasses.shapeAnswer`), so a pack still depends on other DEX files only through recorded answers). It also has React
+Native's `createTimer` in `classes.dex` with its renamed clock and a stand-in `android.os.SystemClock` in `classes2.dex` (issue 1603),
+which `scripts/TimerClockCacheCheck.java` reads too. Its `build.sh` rebuilds the committed
 `.dex` files. When the translator miscompiles a new shape, add it there and check it fails before the fix.
 The native loader's is `testapks/loader-fixture` (`loaderfixture.c`, built with the NDK by its `build.sh` into the
 test app's `jniLibs` for arm64-v8a and x86_64; the `.so` files are committed so the test app needs no NDK), run by

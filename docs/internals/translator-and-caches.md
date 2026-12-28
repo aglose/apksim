@@ -291,7 +291,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   allowance. The next frame anchor resets it. Instrumentation has no Host anchor and keeps its existing clock.
   `scripts/worker-timer-check.sh` exercises both call sites during one main-thread turn.
   The match follows a relocated `react/modules/core/JavaTimerManager` and its own `react/common/SystemClock`.
-  R8 full mode can keep `createTimer` and rename the clock without inlining it (`g3.j.b()`, issue 1603; so 4 of the 6
+  R8 full mode can keep `createTimer` and rename the clock without inlining it (`G4.h.b()` in issue 1603; so 4 of the 6
   React Native release builds looked at). So a static `()J` call in `createTimer` also counts when its target,
   whatever its class is called, is `invoke-static System.nanoTime`, `move-result-wide`, `return-wide` and nothing else
   (`DexFile.wrapsNanoTime`). The same class's `currentTimeMillis` and `uptimeMillis` wrappers run as they are. The
