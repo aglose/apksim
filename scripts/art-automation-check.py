@@ -168,6 +168,10 @@ if __name__ == "__main__":
         for opts in ((), ("--isolate", "-j", "1"), ("--shards", "2", "-j", "1")):
             if expected != suite("art", folder, *opts):
                 raise AssertionError("runners disagree on test identities")
+        for worker in ((), ("--workers", "1", "--recycle-tests", "1")):
+            suite("art", folder, *worker, "-e", "class", "dev.apksim.manifestfixture.ClassRuleArgumentsTest",
+                  "-e", "checkDevice", "true", count=1, launch=("--no-network", "--timezone", "Asia/Tokyo",
+                  "--clock", "2024-01-01T00:00:00Z", "--anim-scale", "0.5", "--broadcast", "dev.apksim.TEST"))
         if args.compose_apks:
             compose(folder, args.compose_apks, args.allow_native)
         mcp(folder)

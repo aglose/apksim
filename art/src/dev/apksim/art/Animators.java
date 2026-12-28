@@ -164,9 +164,9 @@ final class Animators {
       return o;
     }
     static Obj ofPropertyValuesHolder(Vm vm, Object[] holders) { Obj o = make(vm, VALUE); ((Value) o.data).setValues(holders); return o; }
-    static float getDurationScale() { return 1; }
-    static boolean areAnimatorsEnabled() { return true; }
-    static boolean registerDurationScaleChangeListener(Object l) { return true; } // the scale never changes here
+    static float getDurationScale(Vm vm) { return vm.framework.animScale; }
+    static boolean areAnimatorsEnabled(Vm vm) { return getDurationScale(vm) > 0; }
+    static boolean registerDurationScaleChangeListener(Object l) { return true; } // live listener callbacks are not implemented
     static boolean unregisterDurationScaleChangeListener(Object l) { return true; }
     static long getFrameDelay() { return FRAME; }
     static void setFrameDelay(long ms) {} // frames follow the display, as on a phone
@@ -276,34 +276,38 @@ final class Animators {
         if (mine == turns) turn();
       }, FRAME);
     }
+    // The public duration and play time are in animation time. The frame clock is in wall time.
+    private long scaledDuration() { return (long) (duration * (double) getDurationScale(vm)); }
     void setCurrentPlayTime(long ms) { setCurrentFraction(duration > 0 ? (float) ms / duration : 1); }
     void setCurrentFraction(float f) {
       if (!ready) prepare();
       f = clamp(f);
-      if (startTime >= 0 && started) startTime = vm.framework.now() - (long) (duration * f); else seek = f;
+      if (startTime >= 0 && started) startTime = vm.framework.now() - (long) (scaledDuration() * f); else seek = f;
       overall = f;
       apply(current(f, reversing));
     }
     long getCurrentPlayTime() {
       if (seek >= 0) return (long) (duration * seek);
-      return !started || startTime < 0 ? 0 : vm.framework.now() - startTime;
+      float scale = getDurationScale(vm);
+      return !started || startTime < 0 ? 0 : (long) ((vm.framework.now() - startTime) / (scale > 0 ? scale : 1));
     }
     void frame(long now) {
-      if (startTime < 0) startTime = reversing ? now : now + delay;
+      if (startTime < 0) startTime = reversing ? now : now + (long) (delay * (double) getDurationScale(vm));
       if (paused) { if (pausedAt < 0) pausedAt = now; return; }
       if (pausedAt >= 0) { startTime += now - pausedAt; pausedAt = -1; }
       if (!on) {
         if (startTime > now) return;
         begin();
       }
-      if (seek >= 0) { startTime = now - (long) (duration * seek); seek = -1; }
+      if (seek >= 0) { startTime = now - (long) (scaledDuration() * seek); seek = -1; }
       if (step(Math.max(now, startTime))) finish();
     }
     boolean step(long now) {
       boolean done = false;
-      float all = duration > 0 ? (float) (now - startTime) / duration : 1, last = overall;
+      long scaled = scaledDuration();
+      float all = scaled > 0 ? (float) (now - startTime) / scaled : 1, last = overall;
       boolean turned = (int) all > (int) last, over = repeat >= 0 && all >= repeat + 1;
-      if (duration == 0) done = true;
+      if (scaled == 0) done = true;
       else if (turned && !over) tell(listeners, "Repeat");
       else if (over) done = true;
       overall = clamp(all);
@@ -341,7 +345,7 @@ final class Animators {
     void reverse() {
       if (startTime >= 0 && started) {
         long now = vm.framework.now(), played = now - startTime;
-        startTime = now - (duration - played);
+        startTime = now - (scaledDuration() - played);
         reversing = !reversing;
       } else if (started) { reversing = !reversing; end(); }
       else play(true);

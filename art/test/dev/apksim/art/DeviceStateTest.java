@@ -184,6 +184,31 @@ public final class DeviceStateTest {
     expect(host, System.getProperty(name));
   }
 
+  private static void animationScale() {
+    String type = "Landroid/animation/ValueAnimator;";
+    try {
+      for (float scale : new float[] {0, 0.5f, 2}) {
+        vm.framework.animScale = scale;
+        expect(Float.floatToIntBits(scale), vm.callStatic(type, "getDurationScale", "()F"));
+        expect(scale == 0 ? 0 : 1, vm.callStatic(type, "areAnimatorsEnabled", "()Z"));
+        Obj obj = (Obj) vm.callStatic(type, "ofFloat", "([F)" + type, new float[] {0, 1});
+        Animators.Value value = (Animators.Value) obj.data;
+        value.setDuration(200);
+        value.start();
+        value.frame(1000);
+        if (scale > 0) {
+          value.frame(1000 + (long) (scale * 100));
+          expect(0.5f, value.overall);
+          value.frame(1000 + (long) (scale * 200));
+        }
+        expect(false, value.isRunning());
+        expect(200L, value.getDuration());
+      }
+    } finally {
+      vm.framework.animScale = 1;
+    }
+  }
+
   public static void main(String[] args) {
     // Each part runs whatever became of the others, so one run names every gap.
     int failed = 0;
@@ -194,7 +219,7 @@ public final class DeviceStateTest {
     activity = vm.framework.stack.element().activity;
     Object window = vm.call(activity, "getWindow", "()Landroid/view/Window;");
     for (Runnable part : new Runnable[] {() -> windows(window), () -> bars(window), DeviceStateTest::keyboard, DeviceStateTest::dialogKeyboard, DeviceStateTest::overlay, DeviceStateTest::missingProperty,
-        DeviceStateTest::battery, DeviceStateTest::network, DeviceStateTest::properties}) {
+        DeviceStateTest::animationScale, DeviceStateTest::battery, DeviceStateTest::network, DeviceStateTest::properties}) {
       try { part.run(); }
       catch (Throwable e) { failed++; e.printStackTrace(); }
     }

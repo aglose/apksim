@@ -506,3 +506,9 @@ while Win.traverse defers drawing and frame commit callbacks. Re-enabling it wak
 main thread. UiAutomation.takeScreenshot renders the windows there, handing the guest
 its own frame buffer. It declines the whole capture if a shown window has FLAG_SECURE.
 FrameworkTest checks the callback, pixel contents and secure case.
+
+### ART property animation timing
+
+ART's `ValueAnimator` reads the guest animation scale for its duration, start delay, play time and reverse position.
+The public duration stays in animation time. A scale of zero finishes on the next frame. `DeviceStateTest` checks
+zero, half and double duration. Live duration-scale listener callbacks are still missing.

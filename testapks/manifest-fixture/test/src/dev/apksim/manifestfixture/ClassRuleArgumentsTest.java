@@ -45,6 +45,13 @@ public class ClassRuleArgumentsTest {
     assertEquals("the @ClassRule", "given", ruled);
     assertEquals("@BeforeClass", "given", beforeClass);
     assertEquals("the test", "given", argument());
+    // Requested only by art-automation-check.py. The usual device run has no clock override.
+    if ("true".equals(InstrumentationRegistry.getArguments().getString("checkDevice"))) {
+      assertEquals("time zone", "Asia/Tokyo", java.util.TimeZone.getDefault().getID());
+      assertEquals("animation scale", "0.5", Float.toString(android.animation.ValueAnimator.getDurationScale()));
+      long elapsed = System.currentTimeMillis() - 1704067200000L;
+      if (elapsed < 0 || elapsed > 120000) throw new AssertionError("unexpected clock offset " + elapsed);
+    }
   }
 
   private static String argument() {

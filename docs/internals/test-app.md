@@ -164,7 +164,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   apart from the test app because that one is the startup cache's training workload. Its `build.sh` also makes a variant
   whose application names its process and a test APK (one class, on the runtime's JUnit); all three are committed.
   `expected.txt` has what a device gives, from the platform's documentation: not compared with an emulator yet.
-  `scripts/manifest-fixture-check.sh`.
+  `scripts/manifest-fixture-check.sh`. With `-e checkDevice true` the class rule test also checks the clock, time
+  zone and animation scale passed by `art-automation-check.py`, in a direct run and in a recycled worker.
 - `testapks/back-fixture`: an app not opted in to platform back (targetSdk 28), its launcher activity with an
   AutoCompleteTextView's dropdown open (its onKeyPreIme logs the Back it gets), and a `Second` activity opted in by its own
   attribute, with an onBackPressed override. Its `build.sh` makes `back-fixture.apk`, committed. `scripts/back-fixture-check.sh`.
