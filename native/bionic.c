@@ -2466,6 +2466,8 @@ void *bionic_lookup(const char *name) {
   if (atrace) return atrace;
   void *gl = nativegl_lookup(name);
   if (gl) return gl;
+  void *na = nativeactivity_lookup(name);
+  if (na) return na;
   void *shared = sharedmem_lookup(name);
   if (shared) return shared;
   void *p = bionic_libc_lookup(name);

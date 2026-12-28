@@ -223,7 +223,11 @@ On an Apple Silicon Mac, native libc and POSIX calls — including directory and
 
 **NativeActivity**
 
-`android.app.NativeActivity` loads its APK's library through the ELF loader and calls `ANativeActivity_onCreate` with the activity, VM/environment, paths, SDK, asset manager and saved state. Start, resume, pause, stop, destroy, save-state, focus, configuration, low-memory and content-rect callbacks are delivered. Graphics and input are not handed to the activity: surface and input-queue callbacks are not dispatched (`ANativeWindow` and `AInputQueue` are never passed to it), `AConfiguration_*`, the `ANativeActivity_*` helper calls (`finish`, window flags/format, soft input) and Vulkan are unsupported. A winit/Vulkan NativeActivity app still does not render; native EGL/GLES and `ANativeWindow_*` work for an APK's own code on Apple Silicon and in the Linux image (see above). A NativeActivity loaded by an app-created class loader is not covered. `apksim compat` reports every enabled activity or alias targeting one as a partial `native-activity` finding (worded as a launcher when it is one); components explicitly disabled with `android:enabled="false"` (or a disabled application) are ignored (resource-valued flags are not resolved).
+`android.app.NativeActivity` loads its APK's library through the ELF loader and calls `ANativeActivity_onCreate` with the activity, VM/environment, paths, SDK, asset manager and saved state. Start, resume, pause, stop, destroy, save-state, focus, configuration, low-memory and content-rect callbacks are delivered.
+
+The default runtime delivers window creation, resize, redraw and destruction on the main thread. Native code can draw with `ANativeWindow_lock` and `ANativeWindow_unlockAndPost`. After Home, wait for the new window before drawing again. The `ANativeActivity_*` helpers can finish the activity, change its window flags and format, and show or hide the soft keyboard (`--soft-keyboard`).
+
+Native input queues (`AInputQueue`), `AConfiguration_*` and Vulkan remain unsupported. A winit app that requires Vulkan still cannot render. A NativeActivity loaded by an app-created class loader is not covered. `apksim compat` reports every enabled activity or alias targeting one as a partial `native-activity` finding (worded as a launcher when it is one); components explicitly disabled with `android:enabled="false"` (or a disabled application) are ignored (resource-valued flags are not resolved).
 </div>
 <div class="sim-card" markdown>
 <div class="sim-card-label">Rendering &amp; test threading</div>

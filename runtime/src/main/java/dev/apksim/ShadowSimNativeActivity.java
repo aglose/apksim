@@ -10,10 +10,12 @@ import org.robolectric.annotation.RealObject;
 
 /**
  * NativeActivity's framework native methods through the existing ELF loader and a native ANativeActivity bridge
- * (native/nativeactivity.c): load the APK's library, call its entry point and dispatch the non-graphics lifecycle
- * callbacks. The Java lifecycle code still runs, so manifest metadata, saved state and view setup are the framework's.
+ * (native/nativeactivity.c): load the APK's library, call its entry point and dispatch the lifecycle and window
+ * callbacks. The Java lifecycle code still runs, so manifest metadata, saved state and view setup are the framework's, and
+ * so are the surface callbacks: ViewRootImpl makes them for the window NativeActivity takes
+ * ({@link dev.apksim.video.TakenSurface}).
  *
- * <p>Surface, input-queue, window and graphics support are separate projects (issue 1144; issues 899 and 1132).
+ * <p>The input queue and Vulkan are separate projects (issue 1144).
  */
 @Implements(NativeActivity.class)
 public class ShadowSimNativeActivity extends TestActivities.ShadowSimActivity {
@@ -37,9 +39,9 @@ public class ShadowSimNativeActivity extends TestActivities.ShadowSimActivity {
     if (handle == 0) {
       dlError = NativeActivityBridge.takeError();
     } else {
-      KnownGaps.note("native-activity-window",
-          "NativeActivity has no ANativeWindow or AInputQueue yet: its surface and input-queue callbacks are not "
-              + "dispatched, so an app that draws stays black");
+      KnownGaps.note("native-activity-input",
+          "NativeActivity has no AInputQueue yet: its input-queue callbacks are not dispatched, so touches and keys do "
+              + "not reach the library");
     }
     return handle;
   }
@@ -101,23 +103,27 @@ public class ShadowSimNativeActivity extends TestActivities.ShadowSimActivity {
     NativeActivityBridge.onContentRectChanged(handle, x, y, width, height);
   }
 
-  // No ANativeWindow or AInputQueue exists yet (issues 899 and 1132): surface and input-queue callbacks have
-  // nothing to hand to the library, so they are no-ops until those pieces exist. Filling them in needs more than
-  // this: a later window PR must make a Surface for the taken SurfaceHolder and call NativeActivity's
-  // SurfaceHolder callbacks itself (as ShadowSimSurfaceView does), because ShadowSimViewRootImpl leaves the render
-  // target invalid and framework code never calls onSurfaceCreatedNative here.
   @Implementation
-  protected void onSurfaceCreatedNative(long handle, Surface surface) {}
+  protected void onSurfaceCreatedNative(long handle, Surface surface) {
+    NativeActivityBridge.onSurfaceCreated(handle, surface);
+  }
 
   @Implementation
-  protected void onSurfaceChangedNative(long handle, Surface surface, int format, int width, int height) {}
+  protected void onSurfaceChangedNative(long handle, Surface surface, int format, int width, int height) {
+    NativeActivityBridge.onSurfaceChanged(handle, surface);
+  }
 
   @Implementation
-  protected void onSurfaceRedrawNeededNative(long handle, Surface surface) {}
+  protected void onSurfaceRedrawNeededNative(long handle, Surface surface) {
+    NativeActivityBridge.onSurfaceRedrawNeeded(handle);
+  }
 
   @Implementation
-  protected void onSurfaceDestroyedNative(long handle) {}
+  protected void onSurfaceDestroyedNative(long handle) {
+    NativeActivityBridge.onSurfaceDestroyed(handle);
+  }
 
+  // No AInputQueue exists yet: the input-queue callbacks have nothing to hand to the library.
   @Implementation
   protected void onInputQueueCreatedNative(long handle, long queue) {}
 

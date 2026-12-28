@@ -1,21 +1,33 @@
 #!/usr/bin/env python3
-"""Checks NativeActivity's framework path on a minimal non-graphics fixture (testapks/nativeactivity-fixture, issue 1144).
+"""Checks NativeActivity on a fixture without DEX (testapks/nativeactivity-fixture, issue 1144).
 
-The fixture's library loads through the existing ELF loader and ANativeActivity_onCreate runs with the activity,
-environment and assets. On the first resume it calls onLowMemory() and onConfigurationChanged(), recreates once from
-its content-rect callback and finishes on the second resume, so start/resume/pause/stop/destroy, focus, content-rect,
-configuration, low-memory and saved state arrive in order. A skipped library reports getDlError's message instead of
-"null". No ANativeWindow, input queue, EGL/GLES or Vulkan is involved or claimed.
+- lifecycle: the fixture's library loads through the existing ELF loader and ANativeActivity_onCreate runs with the
+  activity, environment and assets. On the first resume it calls onLowMemory() and onConfigurationChanged(), recreates
+  once from its content-rect callback and finishes on the second resume, so the callbacks but the window's, and the
+  saved state, arrive in order.
+- window-lifecycle: the .Lifecycle component gets the window's callbacks too, on the main thread and in the order AOSP's
+  code gives them on a device (not compared with one), over a recreate and a finish. The ANativeActivity_* functions act
+  later, on the main looper, called from a thread the JVM never saw too.
+- window: the .Window component's thread draws into the ANativeWindow and the pixels are on the screen: at first, after
+  Home and back (another window), and turned to landscape (the same one). A frame it draws once its window went is refused. The
+  soft keyboard follows ANativeActivity_showSoftInput and hideSoftInput.
+- load-error: a skipped library reports getDlError's message instead of "null".
+
+No input queue, AConfiguration_*, EGL/GLES or Vulkan is involved.
 
     scripts/nativeactivity-check.py                                                      the Mac (a built checkout)
-    APKSIM="docker run ... -v DIR:/work IMAGE" OUTDIR=DIR scripts/nativeactivity-check.py  the Linux image
+    APKSIM="docker run ... -p 127.0.0.1:PORT:PORT -v DIR:/work IMAGE" PORT=PORT OUTDIR=DIR scripts/nativeactivity-check.py  the Linux image
 """
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import time
+
+from png_pixels import read_png
 
 ROOT = Path(__file__).resolve().parents[1]
 APK = ROOT / "testapks/nativeactivity-fixture/nativeactivity-fixture.apk"
@@ -34,18 +46,21 @@ def check(what, ok, shown=""):
             print("     " + shown.replace("\n", "\n     "))
 
 
-def launch(name, *args):
+def command(*args):
     image = os.environ.get("APKSIM")
-    if image:
-        shutil.copy(APK, OUT)
-        apk = APK.name
-        cmd = [*shlex.split(image), "--headless", *args, apk]
-    else:
-        cmd = [str(ROOT / "apksim"), "--headless", *args, str(APK)]
+    if not image:
+        return [str(ROOT / "apksim"), "--headless", "--no-autofill", *args, str(APK)]
+    shutil.copy(APK, OUT)
+    return [*shlex.split(image), "--headless", "--no-autofill", *args, APK.name]
+
+
+ENV = dict(os.environ, APKSIM_STANDBY="0")
+
+
+def launch(name, *args):
     try:
-        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                           errors="replace", timeout=120,
-                           env=dict(os.environ, APKSIM_STANDBY="0"))
+        r = subprocess.run(command(*args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           errors="replace", timeout=120, env=ENV)
         code, output = r.returncode, r.stdout
     except subprocess.TimeoutExpired as e:
         out = e.stdout or ""
@@ -64,9 +79,9 @@ first = events[0] if events else ""
 check("the library loads and ANativeActivity_onCreate runs with the activity and assets",
       code == 0 and first.startswith("create ") and "saved=0" in first and all(k in first for k in fields),
       f"exit {code}\n" + "\n".join(events[:8] or lines[-20:]))
-check("the lifecycle run reports the known NativeActivity window gap",
-      any("known gap" in line and "NativeActivity" in line and "ANativeWindow" in line and "input" in line
-          for line in lines),
+check("the lifecycle run reports the known NativeActivity input gap",
+      any("known gap" in line and "NativeActivity" in line and "AInputQueue" in line for line in lines)
+      and not any("known gap" in line and "ANativeWindow" in line for line in lines),
       "\n".join(lines[-20:]))
 check("no NativeActivity framework native is reported as an unshadowed gap",
       "android.app.NativeActivity" not in "\n".join(line for line in lines if "gaps" in line), "\n".join(lines[-20:]))
@@ -87,6 +102,122 @@ check("the saved state comes back to the recreated activity",
 check("the app ended cleanly by finishing its only activity",
       code == 0 and "FATAL EXCEPTION" not in "\n".join(lines),
       f"exit {code}\n" + "\n".join(lines[-20:]))
+
+code, lines = launch("window-lifecycle", "--fresh", "--timeout", "60", "--activity", ".Lifecycle")
+events = [line[len(PREFIX):] for line in lines if line.startswith(PREFIX)]
+names = [event.split()[0] for event in events]
+up = ["create", "start", "resume", "window-created", "window-resized", "content-rect", "window-redraw", "drawn", "focus"]
+check("the window's callbacks arrive in the expected order among the others",
+      names == [*up, "asked", "window-resized", "window-attrs", "window-redraw", "drawn",
+                "pause", "window-destroyed", "stop", "save", "destroy",
+                *up, "pause", "window-destroyed", "stop", "destroy"], "\n".join(events or lines[-20:]))
+told = [e for e in events if e.startswith("window-") and not e.startswith("window-attrs")]
+check("each window callback comes on the main thread with a window of the display's size",
+      len(told) == 10 and all(re.fullmatch(r"window-\w+ w=822 h=1782 fmt=[14]", e) for e in told), "\n".join(told))
+check("every frame drawn in onNativeWindowRedrawNeeded is taken", events.count("drawn 0") == 3, "\n".join(events))
+# The flags: KEEP_SCREEN_ON (0x80) added, NOT_TOUCHABLE (0x10) added and removed. RGB_565 (4) is NativeActivity's own
+# format, RGBA_8888 (1) what the fixture set.
+attrs = re.search(r"window-attrs flags=0x([0-9a-f]+) fmt=(\d+)", "\n".join(events))
+check("setWindowFlags and setWindowFormat change the window, and the ANativeWindow's format with it",
+      told and attrs and int(attrs[1], 16) & 0x90 == 0x80 and attrs[2] == "1"
+      and told[0].endswith("fmt=4") and "window-resized w=822 h=1782 fmt=1" in told, "\n".join(events))
+check("ANativeActivity_finish, called on a thread of the app's, ends it",
+      code == 0 and "FATAL EXCEPTION" not in "\n".join(lines),
+      f"exit {code}\n" + "\n".join(lines[-20:]))
+
+
+
+def drive(port, *commands):
+    r = subprocess.run([sys.executable, str(ROOT / "scripts/drive.py"), port, *commands], stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True, timeout=60)
+    return r.stdout
+
+
+def window():
+    log = OUT / "window.log"
+    asked = os.environ.get("PORT", "") if os.environ.get("APKSIM") else "auto"
+    bind = ["--control-bind", "0.0.0.0"] if os.environ.get("APKSIM") else []
+    with log.open("w") as f:
+        app = subprocess.Popen(command("--fresh", "--timeout", "110", "--soft-keyboard", "--control", asked, *bind,
+                                       "--activity", ".Window"), stdout=f, stderr=subprocess.STDOUT, env=ENV)
+
+    def events():
+        return [line[len(PREFIX):] for line in log.read_text(errors="replace").splitlines() if line.startswith(PREFIX)]
+
+    def wait(event, count):
+        """Whether the fixture has said [event] that many times, within 40 s."""
+        end = time.monotonic() + 40
+        while time.monotonic() < end and app.poll() is None:
+            if sum(e == event for e in events()) >= count:
+                return True
+            time.sleep(0.1)
+        return False
+
+    def shows(name, width, height):
+        """Whether the screen is this size, with a red top-left quarter and the rest green, within 10 s."""
+        folder = "/work" if os.environ.get("APKSIM") else str(OUT)
+        seen = "no screenshot"
+        for _ in range(20):
+            (OUT / name).unlink(missing_ok=True)
+            seen = drive(port, "wait 500", f"shot {folder}/{name}")
+            if (OUT / name).exists():
+                w, h, pixels = read_png(OUT / name)
+                at = [pixels(x, y)[:3] for x, y in ((9, 9), (w // 2 - 9, h // 2 - 9), (w // 2 + 9, h // 2 - 9),
+                                                    (w // 2 - 9, h // 2 + 9), (w - 9, h - 9))]
+                seen = f"{w}x{h} {at}"
+                red, green = (255, 0, 0), (0, 255, 0)
+                if (w, h) == (width, height) and at == [red, red, green, green, green]:
+                    return True, seen
+        return False, seen
+
+    def keyboard(state):
+        """Whether `keyboard` says [state] within 10 s."""
+        for _ in range(20):
+            answer = drive(port, "keyboard", "wait 500").splitlines()
+            if answer and state in answer[0]:
+                return True, answer[0]
+        return False, "\n".join(answer)
+
+    try:
+        started = wait("frames 2", 1)
+        check("a thread of the app draws into the ANativeWindow", started, log.read_text(errors="replace")[-2000:])
+        if not started:
+            return
+        port = asked if asked != "auto" else re.search(r"control port (\d+)", log.read_text())[1]
+        check("ANativeActivity_showSoftInput raises the soft keyboard", *keyboard("on, showing"))
+        drive(port, "home")
+        check("a frame drawn after onNativeWindowDestroyed, by a thread that kept the window, is refused",
+              "late frame refused" in events() and "late frame taken" not in events(), "\n".join(events()))
+        drive(port, "resume")
+        check("the activity gets another window when it is back", wait("frames 2", 2), "\n".join(events()))
+        check("a retained window cannot draw to the replacement surface",
+              "retained window disconnected" in events(), "\n".join(events()))
+        check("ANativeActivity_hideSoftInput takes the soft keyboard down", *keyboard("on, hidden"))
+        check("the screen shows what the library drew", *shows("window.png", 822, 1782))
+        before = len(events())
+        drive(port, "rotate landscape")
+        check("the turned screen shows it at the new size", *shows("window-landscape.png", 1782, 822))
+        turned = [e.split()[0] for e in events()[before:]]
+        check("a rotation the activity handles resizes its window", [e for e in turned if e.startswith("window-")] == ["window-resized", "window-redraw"]
+              and "unexpected" not in turned, "\n".join(events()[before:]))
+        order = [e.split()[0] for e in events()[:before] if not e.startswith(("frames", "content-rect", "configuration"))]
+        up = ["start", "resume", "window-created", "window-resized", "window-redraw", "focus"]
+        check("Home destroys the window before onStop, and coming back makes one",
+              order == ["create-window", *up, "pause", "window-destroyed", "stop", "late", "focus", *up[:3], "retained", *up[3:]], "\n".join(events()))
+        check("no window callback came on another thread", not any("NOT ON" in e for e in events()), "\n".join(events()))
+        drive(port, "quit")
+        try:
+            code = app.wait(20)
+        except subprocess.TimeoutExpired:
+            code = "none"
+        check("the run ends cleanly", code == 0, f"exit {code}\n" + log.read_text(errors="replace")[-2000:])
+    finally:
+        if app.poll() is None:
+            app.terminate()  # the launcher's: it ends the instance it started
+            app.wait(20)
+
+
+window()
 
 code, lines = launch("load-error", "--fresh", "--timeout", "60", "--skip-library", "nativeactivityfixture")
 text = "\n".join(lines)

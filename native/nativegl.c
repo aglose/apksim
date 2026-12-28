@@ -497,7 +497,8 @@ static void window_size(Window *w, int *width, int *height) {
     let_go(env, app);
   }
   pthread_mutex_lock(&lock);
-  if (w->fixed_w > 0 && w->fixed_h > 0) {
+  // Fixed geometry changes the dimensions of a live queue. It cannot bring a released Surface back.
+  if (*width > 0 && *height > 0 && w->fixed_w > 0 && w->fixed_h > 0) {
     *width = w->fixed_w;
     *height = w->fixed_h;
   }
@@ -1296,6 +1297,12 @@ static void *override_lookup(const char *name) {
   }
   return externaltex_egl(name);  // EGLImages
 }
+
+void *nativegl_env_for_call(void) { return env_for_call(); }
+void *nativegl_window_from_surface(void *env, void *surface) { return w_from_surface(env, surface); }
+void nativegl_window_release(void *window) { w_release(window); }
+int32_t nativegl_window_width(void *window) { return w_width(window); }
+int32_t nativegl_window_height(void *window) { return w_height(window); }
 
 void *nativegl_lookup(const char *name) {
   if (!strcmp(name, "eglGetCurrentContext")) return (void *)e_get_current_context;  // answers without a library too

@@ -2,7 +2,7 @@ package dev.apksim.video;
 
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
-import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.View;
 import dev.apksim.DirectBuffers;
 import dev.apksim.Host;
@@ -18,7 +18,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * An EGL window surface on a {@link SurfaceTarget}: a TextureView or SurfaceView, an encoder's input Surface
+ * An EGL window surface on a {@link SurfaceTarget}: a TextureView, SurfaceView or window, an encoder's input Surface
  * ({@link InputSurface}), an ImageReader, or a standalone SurfaceTexture read with updateTexImage. EGL has no window to
  * draw into here, so the surface is a pbuffer (ShadowSimEGL14), and each swap reads it back and publishes it to its
  * consumer ({@link VideoSurfaces} or {@link SurfaceTarget}), as the display or BufferQueue would take the buffer on a
@@ -262,7 +262,7 @@ public final class EglWindow {
     if (current(EGL_DRAW) != draw) return null;
     long read = current(EGL_READ);
     boolean opaque = noAlpha || encoded
-        || (view != null ? (view instanceof SurfaceView s ? !ShadowSimSurfaceView.translucent(s) : view.isOpaque())
+        || (view != null ? (view instanceof TextureView ? view.isOpaque() : target.opaque())
             : target.reader() != null && target.reader().getImageFormat() == PixelFormat.RGBX_8888);
     if (view == null && !encoded) {
       if (read != draw && !makeCurrent(draw, draw)) return null;

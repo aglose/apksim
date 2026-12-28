@@ -438,12 +438,12 @@
    "imports": {
     "darwin": {
      "libkoreader-monolibtic.so": ["gethostbyaddr", "mknod", "mkstemp64", "posix_fallocate", "readdir64"],
-     "libluajit-launcher.so": ["AConfiguration_delete", "AConfiguration_fromAssetManager", "AConfiguration_new", "AInputQueue_attachLooper", "AInputQueue_detachLooper", "AInputQueue_finishEvent", "AInputQueue_getEvent", "AInputQueue_preDispatchEvent", "ANativeActivity_finish"],
+     "libluajit-launcher.so": ["AConfiguration_delete", "AConfiguration_fromAssetManager", "AConfiguration_new", "AInputQueue_attachLooper", "AInputQueue_detachLooper", "AInputQueue_finishEvent", "AInputQueue_getEvent", "AInputQueue_preDispatchEvent"],
      "libluajit.so": ["setitimer"],
      "libsdcv.so": ["__libc_init", "frexpl"]
     },
     "linux": {
-     "libluajit-launcher.so": ["AConfiguration_delete", "AConfiguration_fromAssetManager", "AConfiguration_new", "AInputQueue_attachLooper", "AInputQueue_detachLooper", "AInputQueue_finishEvent", "AInputQueue_getEvent", "AInputQueue_preDispatchEvent", "ANativeActivity_finish"],
+     "libluajit-launcher.so": ["AConfiguration_delete", "AConfiguration_fromAssetManager", "AConfiguration_new", "AInputQueue_attachLooper", "AInputQueue_detachLooper", "AInputQueue_finishEvent", "AInputQueue_getEvent", "AInputQueue_preDispatchEvent"],
      "libluajit.so": ["setitimer"],
      "libsdcv.so": ["__libc_init"]
     }

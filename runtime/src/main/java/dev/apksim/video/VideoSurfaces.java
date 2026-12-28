@@ -22,6 +22,7 @@ public final class VideoSurfaces {
 
   private static final class Entry {
     final View view;
+    final TakenSurface window;  // only for Window.takeSurface
     volatile Bitmap picture;
     /** Reads a newer picture than [picture], which its producer has not read yet ({@link #unread}), or null. */
     volatile java.util.function.Supplier<Bitmap> unread;
@@ -45,8 +46,9 @@ public final class VideoSurfaces {
     /** Not the view's, which the app can clear (View.getHandler): with the post gone, [posted] would stay set for good. */
     final Handler main = new Handler(Looper.getMainLooper());
 
-    Entry(View view) {
+    Entry(View view, TakenSurface window) {
       this.view = view;
+      this.window = window;
     }
   }
 
@@ -152,11 +154,21 @@ public final class VideoSurfaces {
   }
 
   static void attach(SurfaceTexture surface, View view) {
-    Entry e = new Entry(view);
+    attach(surface, view, null);
+  }
+
+  static void attach(SurfaceTexture surface, View view, TakenSurface window) {
+    Entry e = new Entry(view, window);
     synchronized (readers) {
       forget(ENTRIES.put(surface, e));
     }
     watchFor(surface, e);
+  }
+
+  /** Window attributes for native render threads, without walking the view hierarchy off its thread. */
+  public static TakenSurface windowOf(SurfaceTexture surface) {
+    Entry e = surface == null ? null : ENTRIES.get(surface);
+    return e == null ? null : e.window;
   }
 
   static void detach(SurfaceTexture surface) {
@@ -345,7 +357,7 @@ public final class VideoSurfaces {
     return null;
   }
 
-  /** The view showing [surface] (a TextureView or a SurfaceView), or null. */
+  /** The view showing [surface] (a TextureView, a SurfaceView or the root of a window, {@link TakenSurface}), or null. */
   public static View viewOf(SurfaceTexture surface) {
     Entry e = surface == null ? null : ENTRIES.get(surface);
     return e == null ? null : e.view;

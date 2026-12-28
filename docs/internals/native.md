@@ -807,11 +807,20 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   pointers; `onSaveInstanceState` copies the returned buffer into a `byte[]` and frees it; content rect passes an
   `ARect`; `unloadNativeCode` calls `onDestroy`, deletes the refs and frees the state (libraries are never dlclosed);
   `getDlError` returns and clears the thread-local error, and Java-side loader errors are kept in the shadow field.
-  Surface and input-queue natives are no-ops: the activity is never handed an `ANativeWindow` or `AInputQueue`
-  (once per run `loadNativeCode` names that missing window through `KnownGaps.note`); native EGL/GLES and
-  `ANativeWindow_*` exist for an APK's own code on Apple Silicon and in the Linux image (nativegl.c), while
-  `AConfiguration_*`, the `ANativeActivity_*` helpers and Vulkan remain missing, so a winit/Vulkan NativeActivity
-  still draws nothing. Fixture `testapks/nativeactivity-fixture` and `scripts/nativeactivity-check.py` check load, create,
+  For a window taken with `Window.takeSurface`, `ShadowSimViewRootImpl` supplies a Surface during relayout
+  (rendering.md, `TakenSurface`). ViewRootImpl calls the framework's `SurfaceHolder.Callback2` on the main thread.
+  `onSurfaceCreatedNative` takes a reference through nativegl.c's `ANativeWindow_fromSurface` and holds it through
+  `onNativeWindowDestroyed`. A change for the same surface delivers `onNativeWindowResized`, including the first
+  change after creation. A replacement ends the old window before announcing the new one. Redraw uses the current
+  window. An app thread may hold its own reference across a stop, but even fixed-size buffers cannot be locked
+  after the queue closes. The next surface gets a new queue even when the Java Surface object is reused.
+  The five `ANativeActivity_*` helpers share nativegl.c's attachment for native threads. They take a reference to
+  the live activity under a mutex, release the mutex before calling Java, and post finish, window format, window
+  flags (add and remove as a mask) or show/hide IME to the main looper. Queued work checks NativeActivity's
+  own mDestroyed field, even when the app's subclass declares a field of the same name.
+  `AInputQueue` callbacks remain no-ops (`KnownGaps.note`), and `AConfiguration_*` and Vulkan remain missing.
+  Fixture `testapks/nativeactivity-fixture` and `scripts/nativeactivity-check.py` check load, create, window callback
+  order and thread, posted pixels across Home and rotation, the retired window and all five helpers,
   the main lifecycle, focus, content-rect, configuration, low-memory, saved state across a recreate, and the
   `getDlError` message (issue 1144). `apksim compat` reports enabled NativeActivity activities and aliases
   targeting one as a partial `native-activity` finding (a launcher one is worded as such), with the limits above.

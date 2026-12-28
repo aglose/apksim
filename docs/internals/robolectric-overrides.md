@@ -190,8 +190,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `ShadowSimNativeActivity` (issue 1144) extends `TestActivities.ShadowSimActivity` for `android.app.NativeActivity`
   (one shadow per object) and implements its framework natives (`loadNativeCode`, `getDlError`, `unloadNativeCode`
   and the `on*Native` callbacks) through `NativeActivityBridge` / `native/nativeactivity.c` (native.md). The framework's
-  own Java lifecycle code still runs; NativeActivity's surface and input-queue callbacks are no-ops until the window
-  and input wiring exist (issues 899, 1132), and `loadNativeCode` notes the missing window once through `KnownGaps.note`.
+  own Java lifecycle code still runs. `ShadowSimViewRootImpl.updateRenderTargetIfNeeded` gives a window with
+  `mSurfaceHolder` its own valid Surface (rendering.md, `TakenSurface`), so the framework calls the activity's
+  surface methods. Only the input-queue callbacks are no-ops.
 - Known gaps (`KnownGaps`, `ShadowKnownGaps`): what apksim is known to lack, said when an app meets it (the tripwire above
   finds the natives nobody knew of). Three kinds, each in `gaps` (`known gap: ...` after the natives), after the exit
   line (`[apksim] known gaps in this run: ...`, `Exits.log`) and in a native crash's summary (host.md "Fatal signals"):
@@ -210,7 +211,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     without `--mic`, `SpeechRecognizer`, classic Bluetooth sockets, the legacy
     camera, data and multimedia messages. A new entry needs a `missing` row (`partial` where only a part is) in `subsystem-audit.py`'s STATUS.
   - Limitations of a partly supported subsystem, one line when reached (`KnownGaps.note`): a loaded `NativeActivity`
-    has no `ANativeWindow` or `AInputQueue` yet, so an app that draws stays black (`ShadowSimNativeActivity`).
+    has no `AInputQueue` to deliver touches or keys to native code (`ShadowSimNativeActivity`).
 
   The state is in system properties: `AppInfo` runs outside the sandbox, the shadows inside it, each with its own copy of
   the class. In a test run the lines come once per process, whatever the test; `serve` and `beam` sessions have them in
@@ -262,7 +263,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`throwException`, `subscriptionList`), and `ShadowTelecomManager` (`accounts`). Re-check those field names at every
   Robolectric upgrade (`PermissionGuardsTest`, `Target28Test`).
 - `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.18.1's, ahead of it on the
-  class path), five changes. First, a configuration change that recreates an activity no longer calls `System.gc()`.
+  class path), six changes. First, a configuration change that recreates an activity no longer calls `System.gc()`.
   Robolectric collects there after destroying the old activity (its activities share one base context, and
   it wants AppCompat's weak per-context caches flushed so tests do not depend on when a collection last ran): a full
   stop-the-world collection inside every rotation, appearance, locale or font-scale change, for each activity of the
@@ -286,8 +287,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   destroy (instrumentation-tests.md, `FinishLifecycleTest`). Fourth, `pause`, `stop` and `destroy` do nothing to an
   activity that is destroyed already. Fifth,
   `windowFocusChanged` leaves the focus with a dialog the activity showed in onCreate or onResume, before its own window
-  was added: that dialog is above the window (`Host.stackSubWindows`, `DialogFocusTest`). At an upgrade:
-  re-apply all five (the comment at the top of the file lists them).
+  was added: that dialog is above the window (`Host.stackSubWindows`, `DialogFocusTest`). Sixth, `stop` and `configurationChange`
+  call `performStop` with preserveWindow false for a taken surface. The framework then stops the window and
+  dispatches `surfaceDestroyed` before `onStop`. Other windows keep the old behaviour. At an upgrade,
+  re-apply all six (the comment at the top of the file lists them).
 - `org.robolectric.res.android.CppAssetManager2` (apksim's copy of Robolectric 4.18.1's, ahead of it on the class
   path) and `ResourceHits`: two hook lines (`GetResource`, and `GetBag(int, List)` before its cache) record every
   resource id the framework resolves, for the `deps resources` command and `crawl.py --record-deps`. Off unless

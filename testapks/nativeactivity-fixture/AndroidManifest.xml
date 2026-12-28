@@ -1,16 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The NativeActivity fixture (scripts/nativeactivity-check.py, issue 1144): a no-DEX, non-graphics NativeActivity
-     whose library logs the create and lifecycle callbacks. Built by build.sh below; the APK is committed. -->
+     whose library logs the create and lifecycle callbacks, and two aliases whose library is told of its window and draws.
+     Built by build.sh below; the APK is committed. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.apksim.nativeactivityfixture">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
     <application android:label="nativeactivity fixture" android:hasCode="false" android:extractNativeLibs="true">
-        <activity android:name="android.app.NativeActivity" android:exported="true">
+        <activity android:name="android.app.NativeActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden">
             <meta-data android:name="android.app.lib_name" android:value="nativeactivityfixture" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity-alias android:name=".Lifecycle" android:targetActivity="android.app.NativeActivity" android:exported="true">
+            <meta-data android:name="android.app.lib_name" android:value="nativewindowfixture" />
+            <meta-data android:name="android.app.func_name" android:value="Lifecycle_onCreate" />
+        </activity-alias>
+        <activity-alias android:name=".Window" android:targetActivity="android.app.NativeActivity" android:exported="true">
+            <meta-data android:name="android.app.lib_name" android:value="nativewindowfixture" />
+            <meta-data android:name="android.app.func_name" android:value="Window_onCreate" />
+        </activity-alias>
     </application>
 </manifest>

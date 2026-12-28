@@ -225,8 +225,8 @@ app_replaced_class() {
   APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/replaced-class-check.sh"
 }
 app_native_activity() {
-  # NativeActivity's framework loader and non-graphics lifecycle (testapks/nativeactivity-fixture; issue 1144).
-  APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -e APKSIM_STANDBY=0 -v $OUT:/work $IMAGE" OUTDIR="$OUT" \
+  # NativeActivity's framework loader, lifecycle and window (testapks/nativeactivity-fixture; issue 1144).
+  APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -e APKSIM_STANDBY=0 -p 127.0.0.1:7492:7492 -v $OUT:/work $IMAGE" OUTDIR="$OUT" PORT=7492 \
     python3 "$ROOT/scripts/nativeactivity-check.py"
 }
 app_key_back() {

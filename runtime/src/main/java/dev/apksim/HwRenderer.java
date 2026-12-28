@@ -13,6 +13,7 @@ import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import com.android.internal.R;
 import dev.apksim.video.PictureFrames;
+import dev.apksim.video.TakenSurface;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -75,6 +76,7 @@ final class HwRenderer {
   }
 
   private static final int PFLAG_DRAWN = 0x20;
+  private static final int PFLAG_DIRTY = 0x200000;
   private static final int PFLAG_INVALIDATED = 0x80000000;
 
   /** What {@link #rootNode} shows: whether windows cover it, then each window's display list, place and dim. */
@@ -255,7 +257,8 @@ final class HwRenderer {
    * ({@code canHaveDisplayList} is false) and the window drew blank. On a device ViewRootImpl.drawSoftware draws it
    * with View.draw into the surface's canvas; here View.draw records it into a node of its own instead, which HWUI
    * rasterizes with the other windows. The views keep their software path (no display list per view, software
-   * layers as drawing caches, View.isHardwareAccelerated() false); only the canvas they draw on records.
+   * layers as drawing caches, View.isHardwareAccelerated() false); only the canvas they draw on records. A window the app
+   * draws itself is one too, with that picture and none of its views ({@link dev.apksim.video.TakenSurface}).
    */
   private final java.util.Map<View, RenderNode> softwareNodes = new java.util.WeakHashMap<>();
 
@@ -285,7 +288,15 @@ final class HwRenderer {
       node.setPosition(0, 0, root.getWidth(), root.getHeight());
       RecordingCanvas c = node.beginRecording(root.getWidth(), root.getHeight());
       try {
-        root.draw(c);
+        TakenSurface taken = TakenSurface.of(root);
+        if (taken == null) {
+          root.draw(c);
+        } else {
+          taken.draw(c);
+          PRIVATE_FLAGS.setInt(root, (PRIVATE_FLAGS.getInt(root) | PFLAG_DRAWN) & ~(PFLAG_DIRTY | PFLAG_INVALIDATED));
+        }
+      } catch (IllegalAccessException e) {
+        throw new IllegalStateException(e);
       } finally {
         node.endRecording();
       }
@@ -369,7 +380,9 @@ final class HwRenderer {
     // An opaque first window covers everything, so clearing first would only waste a full-screen fill. The first one
     // drawn: hidden and unsized windows below it (an app's empty overlay, a stopped activity's) draw nothing.
     View first = roots.stream().filter(HwRenderer::drawn).findFirst().orElse(null);
-    boolean covered = first != null && first.isOpaque() && first.getWidth() >= width && first.getHeight() >= height;
+    TakenSurface taken = first != null && !first.isHardwareAccelerated() ? TakenSurface.of(first) : null;
+    boolean covered = first != null && (taken != null ? taken.opaque() : first.isOpaque())
+        && first.getWidth() >= width && first.getHeight() >= height;
     // One dim layer, as the window manager's Dimmer keeps: beneath the top-most drawn window with FLAG_DIM_BEHIND, at
     // its dimAmount. Dims of lower windows do not stack on it (issue 507).
     View dimmer = null;

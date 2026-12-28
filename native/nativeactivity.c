@@ -1,10 +1,15 @@
-// android.app.NativeActivity's framework natives (issue 1144): one ANativeActivity and callback table per activity,
-// the library's entry point called with the saved state, and the app's callbacks called from the Java lifecycle.
-// The library is loaded by ElfLoader through the existing ELF loader; its Module handle is passed to create().
-// No ANativeWindow, AInputQueue, AConfiguration or graphics here: the Java shadow makes those callbacks no-ops
-// until those pieces exist.
+// android.app.NativeActivity's framework natives and libandroid's ANativeActivity_* functions (issue 1144): one
+// ANativeActivity and callback table per activity, the library's entry point called with the saved state, and the
+// lifecycle and window callbacks as Java's calls come. The library is loaded by ElfLoader through the existing ELF
+// loader; its Module handle is passed to create(). AInputQueue, AConfiguration_* and Vulkan stay out of scope here.
+//
+// Every callback comes on the main thread, from the framework's own calls. The ANativeWindow is the window's Surface's
+// (nativegl.c), and a reference to it is held from onNativeWindowCreated until onNativeWindowDestroyed returned, as
+// AOSP does. An app's thread that keeps the window longer needs a reference of its own (ANativeWindow_acquire); that one
+// stays valid, with a Surface nothing shows any more, so ANativeWindow_lock fails and a late frame goes nowhere.
 #include <jni.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -72,7 +77,52 @@ typedef struct NativeCode {
   jobject activityRef;
   jobject assetManagerRef;
   char *internalDataPath, *externalDataPath, *obbPath;
+  void *window;  // ANativeWindow, a reference of ours; NULL without a surface. Main thread
+  int32_t windowWidth, windowHeight;  // AOSP's lastWindowWidth and lastWindowHeight
+  struct NativeCode *next;  // under `lock`, as is refs
+  int refs;  // one until destroy, one for each ANativeActivity_* call that uses it
 } NativeCode;
+
+static jclass bridge;  // NativeActivityBridge
+static jmethodID m_request;
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static NativeCode *codes;  // the activities that are not destroyed
+
+// Main thread, before an activity's library first runs.
+static int init(JNIEnv *env, jclass cls) {
+  if (bridge != NULL) return 1;
+  jmethodID request = (*env)->GetStaticMethodID(env, cls, "request", "(Ljava/lang/Object;III)V");
+  if (request == NULL) {
+    (*env)->ExceptionClear(env);
+    return 0;
+  }
+  m_request = request;
+  bridge = (*env)->NewGlobalRef(env, cls);
+  return bridge != NULL;
+}
+
+// The activity's state, for this call to use until code_release; NULL for one that is destroyed.
+static NativeCode *code_use(ANativeActivity *activity) {
+  pthread_mutex_lock(&lock);
+  NativeCode *code = codes;
+  while (code != NULL && &code->activity != activity) code = code->next;
+  if (code != NULL) code->refs++;
+  pthread_mutex_unlock(&lock);
+  return code;
+}
+
+static void code_release(JNIEnv *env, NativeCode *code) {
+  pthread_mutex_lock(&lock);
+  int last = --code->refs == 0;
+  pthread_mutex_unlock(&lock);
+  if (!last) return;
+  if (code->activityRef != NULL) (*env)->DeleteGlobalRef(env, code->activityRef);
+  if (code->assetManagerRef != NULL) (*env)->DeleteGlobalRef(env, code->assetManagerRef);
+  free(code->internalDataPath);
+  free(code->externalDataPath);
+  free(code->obbPath);
+  free(code);
+}
 
 static _Thread_local char g_error[512];
 
@@ -97,7 +147,10 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_NativeActivityBridge_takeError(JNIEnv 
 JNIEXPORT jlong JNICALL Java_dev_apksim_NativeActivityBridge_create(
     JNIEnv *env, jclass cls, jlong module, jstring funcName, jobject activity, jstring internalDataPath,
     jstring externalDataPath, jstring obbPath, jint sdkVersion, jobject assetManager, jbyteArray savedState) {
-  (void)cls;
+  if (!init(env, cls)) {
+    set_error("no NativeActivityBridge");
+    return 0;
+  }
   Module *m = (Module *)(intptr_t)module;
   if (m == NULL) {
     set_error("no library loaded");
@@ -120,6 +173,7 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_NativeActivityBridge_create(
     set_error("out of memory");
     return 0;
   }
+  code->refs = 1;
   code->internalDataPath = copy_string(env, internalDataPath, "");
   code->externalDataPath = copy_string(env, externalDataPath, "");
   code->obbPath = copy_string(env, obbPath, "");
@@ -160,17 +214,16 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_NativeActivityBridge_create(
     }
     stateLength = (*env)->GetArrayLength(env, savedState);
   }
+  pthread_mutex_lock(&lock);  // before the entry point, which may call ANativeActivity_* already
+  code->next = codes;
+  codes = code;
+  pthread_mutex_unlock(&lock);
   entry(&code->activity, state, state == NULL ? 0 : (size_t)stateLength);
   if (state != NULL) (*env)->ReleaseByteArrayElements(env, savedState, state, JNI_ABORT);
   return (jlong)(intptr_t)code;
 
 fail:
-  if (code->activityRef != NULL) (*env)->DeleteGlobalRef(env, code->activityRef);
-  if (code->assetManagerRef != NULL) (*env)->DeleteGlobalRef(env, code->assetManagerRef);
-  free(code->internalDataPath);
-  free(code->externalDataPath);
-  free(code->obbPath);
-  free(code);
+  code_release(env, code);
   return 0;
 }
 
@@ -179,12 +232,13 @@ JNIEXPORT void JNICALL Java_dev_apksim_NativeActivityBridge_destroy(JNIEnv *env,
   NativeCode *code = (NativeCode *)(intptr_t)handle;
   if (code == NULL) return;
   if (code->callbacks.onDestroy != NULL) code->callbacks.onDestroy(&code->activity);
-  if (code->activityRef != NULL) (*env)->DeleteGlobalRef(env, code->activityRef);
-  if (code->assetManagerRef != NULL) (*env)->DeleteGlobalRef(env, code->assetManagerRef);
-  free(code->internalDataPath);
-  free(code->externalDataPath);
-  free(code->obbPath);
-  free(code);
+  if (code->window != NULL) nativegl_window_release(code->window);
+  pthread_mutex_lock(&lock);
+  NativeCode **link = &codes;
+  while (*link != code) link = &(*link)->next;
+  *link = code->next;
+  pthread_mutex_unlock(&lock);
+  code_release(env, code);
 }
 
 #define CODE(handle) ((NativeCode *)(intptr_t)(handle))
@@ -273,4 +327,115 @@ JNIEXPORT void JNICALL Java_dev_apksim_NativeActivityBridge_onContentRectChanged
     ARect rect = {x, y, x + width, y + height};
     code->callbacks.onContentRectChanged(&code->activity, &rect);
   }
+}
+
+typedef void (*WindowCallback)(ANativeActivity *, void *);
+
+static void tell_window(NativeCode *code, WindowCallback callback, void *window) {
+  if (window != NULL && callback != NULL) callback(&code->activity, window);
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_NativeActivityBridge_onSurfaceCreated(
+    JNIEnv *env, jclass cls, jlong handle, jobject surface) {
+  (void)cls;
+  NativeCode *code = CODE(handle);
+  if (code == NULL) return;
+  void *old = code->window;
+  code->window = nativegl_window_from_surface(env, surface);
+  if (old != NULL) nativegl_window_release(old);
+  tell_window(code, code->callbacks.onNativeWindowCreated, code->window);
+}
+
+// As AOSP's onSurfaceChanged_native, which keeps the size only of a window that came with this call: one that
+// onSurfaceCreated brought is resized with every change, the first one right after it was created included.
+JNIEXPORT void JNICALL Java_dev_apksim_NativeActivityBridge_onSurfaceChanged(
+    JNIEnv *env, jclass cls, jlong handle, jobject surface) {
+  (void)cls;
+  NativeCode *code = CODE(handle);
+  if (code == NULL) return;
+  void *old = code->window;
+  code->window = nativegl_window_from_surface(env, surface);
+  if (old != code->window) {
+    tell_window(code, code->callbacks.onNativeWindowDestroyed, old);
+    tell_window(code, code->callbacks.onNativeWindowCreated, code->window);
+    if (code->window != NULL) {
+      code->windowWidth = nativegl_window_width(code->window);
+      code->windowHeight = nativegl_window_height(code->window);
+    }
+  } else if (code->window != NULL && (nativegl_window_width(code->window) != code->windowWidth
+                                      || nativegl_window_height(code->window) != code->windowHeight)) {
+    tell_window(code, code->callbacks.onNativeWindowResized, code->window);
+  }
+  if (old != NULL) nativegl_window_release(old);
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_NativeActivityBridge_onSurfaceRedrawNeeded(
+    JNIEnv *env, jclass cls, jlong handle) {
+  (void)env;
+  (void)cls;
+  NativeCode *code = CODE(handle);
+  if (code != NULL) tell_window(code, code->callbacks.onNativeWindowRedrawNeeded, code->window);
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_NativeActivityBridge_onSurfaceDestroyed(
+    JNIEnv *env, jclass cls, jlong handle) {
+  (void)env;
+  (void)cls;
+  NativeCode *code = CODE(handle);
+  if (code == NULL || code->window == NULL) return;
+  tell_window(code, code->callbacks.onNativeWindowDestroyed, code->window);
+  nativegl_window_release(code->window);
+  code->window = NULL;
+}
+
+// ---------------------------------------------------------------- ANativeActivity_*, called on any thread
+
+// AOSP writes a command to a pipe the main looper reads; NativeActivityBridge.request posts it to the main looper.
+static void request(ANativeActivity *activity, int command, int32_t a, int32_t b) {
+  JNIEnv *env = nativegl_env_for_call();
+  NativeCode *code = env != NULL ? code_use(activity) : NULL;
+  if (code == NULL) return;
+  // The app's own pending exception waits: no call of Java may be made with it.
+  jthrowable app = (*env)->ExceptionOccurred(env);
+  if (app != NULL) (*env)->ExceptionClear(env);
+  jvalue args[4] = {{.l = code->activityRef}, {.i = command}, {.i = a}, {.i = b}};
+  (*env)->CallStaticVoidMethodA(env, bridge, m_request, args);
+  if ((*env)->ExceptionCheck(env)) (*env)->ExceptionDescribe(env);
+  code_release(env, code);
+  if (app != NULL) {
+    (*env)->Throw(env, app);
+    (*env)->DeleteLocalRef(env, app);
+  }
+}
+
+// NativeActivityBridge's constants of the same names.
+enum { FINISH, SET_WINDOW_FORMAT, SET_WINDOW_FLAGS, SHOW_SOFT_INPUT, HIDE_SOFT_INPUT };
+
+static void a_finish(ANativeActivity *activity) { request(activity, FINISH, 0, 0); }
+static void a_set_window_format(ANativeActivity *activity, int32_t format) {
+  request(activity, SET_WINDOW_FORMAT, format, 0);
+}
+static void a_set_window_flags(ANativeActivity *activity, uint32_t add, uint32_t remove) {
+  request(activity, SET_WINDOW_FLAGS, (int32_t)add, (int32_t)(add | remove));
+}
+static void a_show_soft_input(ANativeActivity *activity, uint32_t flags) {
+  request(activity, SHOW_SOFT_INPUT, (int32_t)flags, 0);
+}
+static void a_hide_soft_input(ANativeActivity *activity, uint32_t flags) {
+  request(activity, HIDE_SOFT_INPUT, (int32_t)flags, 0);
+}
+
+void *nativeactivity_lookup(const char *name) {
+  if (strncmp(name, "ANativeActivity_", 16)) return NULL;
+  static const struct { const char *name; void *fn; } table[] = {
+      {"ANativeActivity_finish", (void *)a_finish},
+      {"ANativeActivity_setWindowFormat", (void *)a_set_window_format},
+      {"ANativeActivity_setWindowFlags", (void *)a_set_window_flags},
+      {"ANativeActivity_showSoftInput", (void *)a_show_soft_input},
+      {"ANativeActivity_hideSoftInput", (void *)a_hide_soft_input},
+  };
+  for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+    if (!strcmp(name, table[i].name)) return table[i].fn;
+  }
+  return NULL;
 }

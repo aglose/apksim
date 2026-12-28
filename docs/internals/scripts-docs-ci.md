@@ -759,7 +759,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `back-fixture-check.sh` (the same leg: `testapks/back-fixture`, an app not opted in with an AutoCompleteTextView's dropdown open: `back` and `key BACK` close the dropdown in onKeyPreIme and keep the activity, the second leaves it; an opted-in activity's back preview answers `target=activity`; the soft keyboard goes away on either key; host.md),
   `nativeactivity-check.py` (ci-smoke's app leg, and the Mac: `testapks/nativeactivity-fixture`'s no-DEX NativeActivity
   loads through the ELF loader, `ANativeActivity_onCreate` runs, callbacks arrive in order (including focus,
-  content-rect, configuration, low-memory and saved state across a recreate), and `--skip-library` reports
+  content-rect, configuration, low-memory and saved state across a recreate), the window callbacks run on the
+  main thread, the five activity helpers work, pixels follow resume and rotation, a retained window refuses
+  late draws after Home, and `--skip-library` reports
   `getDlError`'s message instead of null; native.md),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),

@@ -420,10 +420,9 @@ def scan(path, abi=ABI):
                 1,
                 "native-activity",
                 ("An enabled launcher activity" if launcher else "An enabled activity")
-                + " that is, or extends, android.app.NativeActivity has partial non-graphics lifecycle support: "
-                "surface and input-queue callbacks are not dispatched (no ANativeWindow or AInputQueue is handed "
-                "to the activity), AConfiguration_* and the ANativeActivity_* helpers are missing, and Vulkan is "
-                "unsupported; library/import failures are reported separately.",
+                + " that is, or extends, android.app.NativeActivity has partial support: lifecycle, ANativeWindow "
+                "surface callbacks and ANativeActivity_* helpers work, while input-queue callbacks (AInputQueue), "
+                "AConfiguration_* and Vulkan are unsupported; library/import failures are reported separately.",
             )
         ignored = declared(manifest)
         if ignored:

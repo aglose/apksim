@@ -12,6 +12,7 @@ import dev.apksim.video.PicturePool;
 import dev.apksim.video.InputSurface;
 import dev.apksim.video.ShadowSimSurfaceView;
 import dev.apksim.video.SurfaceTarget;
+import dev.apksim.video.TakenSurface;
 import dev.apksim.video.VideoSurfaces;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
@@ -144,24 +145,32 @@ final class NativeWindows {
     return ((Window) window).surface;
   }
 
-  /** The size of the window's buffers ({@link SurfaceTarget#size}), width in the high half. */
+  /**
+   * The size of the window's buffers ({@link SurfaceTarget#size}), width in the high half; 0 once its Surface is gone (a
+   * view or window that was closed while native code held a reference), where a device's calls fail too.
+   */
   static long size(Object window) {
     SurfaceTarget t = ((Window) window).target;
+    if (t != null && !t.open()) return 0;
     int[] size = t == null ? new int[] {1, 1} : t.size();
     return (long) size[0] << 32 | size[1];
   }
 
   /**
    * The WINDOW_FORMAT_* of the window's buffers when native code sets none: a SurfaceView's is what its holder was given
-   * (RGB_565 for one that was given none or OPAQUE), an ImageReader's what it was made with, any other's RGBA_8888.
+   * (RGB_565 for one that was given none or OPAQUE), a taken window's what the window was ({@link TakenSurface}; RGBX_8888
+   * for OPAQUE), an ImageReader's what it was made with, any other's RGBA_8888.
    */
   static int format(Object window) {
     SurfaceTarget t = ((Window) window).target;
-    SurfaceView view = t != null && t.view() instanceof SurfaceView v ? v : null;
-    int format = view != null ? ShadowSimSurfaceView.format(view)
+    View view = t != null ? t.view() : null;
+    TakenSurface taken = t == null ? null : VideoSurfaces.windowOf(t.texture());
+    boolean layer = view instanceof SurfaceView || taken != null;
+    int format = view instanceof SurfaceView v ? ShadowSimSurfaceView.format(v)
+        : taken != null ? taken.format()
         : t != null && t.reader() != null ? t.reader().getImageFormat() : PixelFormat.RGBA_8888;
     if (format == PixelFormat.RGB_565 || format == PixelFormat.RGBX_8888) return format;  // the WINDOW_FORMAT_* too
-    return view != null && !PixelFormat.formatHasAlpha(format) ? PixelFormat.RGBX_8888 : PixelFormat.RGBA_8888;
+    return layer && !PixelFormat.formatHasAlpha(format) ? PixelFormat.RGBX_8888 : PixelFormat.RGBA_8888;
   }
 
   /**

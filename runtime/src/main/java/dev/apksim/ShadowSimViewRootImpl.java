@@ -6,6 +6,7 @@ import android.graphics.RenderNode;
 import android.view.SurfaceControl;
 import android.view.View;
 import android.view.ViewRootImpl;
+import dev.apksim.video.TakenSurface;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowViewRootImpl;
@@ -89,9 +90,13 @@ public class ShadowSimViewRootImpl extends ShadowViewRootImpl {
    */
   @Implementation(minSdk = 37)
   protected void updateRenderTargetIfNeeded() {
-    org.robolectric.shadow.api.Shadow.directlyOn(realObject, ViewRootImpl.class, "updateRenderTargetIfNeeded");
-    android.view.Surface surface = ReflectionHelpers.getField(realObject, "mSurface");
-    if (!surface.isValid()) ReflectionHelpers.setField(realObject, "mRenderTargetIsValid", false);
+    if (ReflectionHelpers.getField(realObject, "mSurfaceHolder") != null) {
+      updateTaken();
+      ReflectionHelpers.setField(realObject, "mRenderTargetIsValid", realObject.mSurface.isValid());
+    } else {
+      org.robolectric.shadow.api.Shadow.directlyOn(realObject, ViewRootImpl.class, "updateRenderTargetIfNeeded");
+      if (!realObject.mSurface.isValid()) ReflectionHelpers.setField(realObject, "mRenderTargetIsValid", false);
+    }
 
     // On hide, API 37 moves the surface control to mCachedSurfaceControl. Robolectric's
     // WindowSessionDelegate.relayout immediately fills the empty live slot with a dummy.
@@ -108,6 +113,37 @@ public class ShadowSimViewRootImpl extends ShadowViewRootImpl {
         }
       }
     }
+  }
+
+  /** The surface of a window whose app took it (Window.takeSurface); null until its first relayout, and for any other. */
+  private TakenSurface taken;
+
+  public static TakenSurface takenSurface(ViewRootImpl window) {
+    return org.robolectric.shadow.api.Shadow.extract(window) instanceof ShadowSimViewRootImpl s ? s.taken : null;
+  }
+
+  /**
+   * The one window that does have a surface, while it is shown. ViewRootImpl then finds its render target valid or gone
+   * after the relayout, and tells the app's SurfaceHolder.Callback2 of it before the layout, as on a device. In place of
+   * ViewRootImpl's own method, whose BLASTBufferQueue has no surface to give.
+   */
+  private void updateTaken() {
+    if (taken == null) taken = new TakenSurface(realObject);
+    boolean stopped = ReflectionHelpers.getField(realObject, "mStopped");
+    int visibility = ReflectionHelpers.callInstanceMethod(realObject, "getHostVisibility");
+    if (visibility == View.VISIBLE && !stopped) {
+      android.graphics.Point size = ReflectionHelpers.getField(realObject, "mSurfaceSize");
+      taken.update(size.x, size.y);
+    } else {
+      taken.release();
+    }
+  }
+
+  /** The window stops, is hidden or goes away. Where a callback is due, ViewRootImpl made it before this. */
+  @Implementation
+  protected void destroySurface() {
+    if (taken != null) taken.release();
+    org.robolectric.shadow.api.Shadow.directlyOn(realObject, ViewRootImpl.class, "destroySurface");
   }
 
   /**
@@ -149,7 +185,8 @@ public class ShadowSimViewRootImpl extends ShadowViewRootImpl {
     RecordingCanvas c = node.beginRecording(view.getWidth(), view.getHeight());
     boolean keep = TestRecorder.ON;
     try {
-      view.draw(c);
+      if (taken != null) taken.draw(c);
+      else view.draw(c);
     } finally {
       node.endRecording();
       // A test movie or the --window viewer (issue 881) rasterizes this recording for its frames ({@link #drawn}),

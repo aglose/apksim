@@ -266,6 +266,12 @@ void *assets_lookup(const char *name);
 // name is the library's, through missing_stub.
 void nativegl_init(void *env);
 void *nativegl_lookup(const char *name);
+void *nativegl_env_for_call(void);         // ANativeActivity_* uses the same attachment as ANativeWindow_*
+// The NDK's ANativeWindow_fromSurface, _release, _getWidth and _getHeight, for nativeactivity.c.
+void *nativegl_window_from_surface(void *env, void *surface);
+void nativegl_window_release(void *window);
+int32_t nativegl_window_width(void *window);
+int32_t nativegl_window_height(void *window);
 int nativegl_available(void);              // whether there is such a library on this machine; loads no driver
 int nativegl_binds(const char *name);      // whether an import of this gl* or egl* name is that library's
 int nativegl_load(void);                   // loads it, once; 0 if there is none or it cannot be
@@ -293,3 +299,5 @@ void *atrace_lookup(const char *name);
 void *sharedmem_lookup(const char *name);
 int sharedmem_limit(int fd, size_t length, int prot);
 int sharedmem_seals(int fd);
+// nativeactivity.c: libandroid's ANativeActivity_*.
+void *nativeactivity_lookup(const char *name);
