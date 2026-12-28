@@ -10,7 +10,7 @@ public final class Main {
   private boolean bundlesAll, testWorker, pooled;
   private int bundlesMax = 50;
   private final java.util.List<java.util.regex.Pattern> bundlesRedact = new java.util.ArrayList<>();
-  private java.util.List<String> rawArgs = java.util.List.of();
+  private java.util.List<String> reproArgs = java.util.List.of();
   private String slots, location, clockSpec, timezone;
   private Path recording;
   private boolean bluetooth = true, declaredProcesses, noActivity, child;
@@ -42,7 +42,7 @@ public final class Main {
     // The launcher has expanded defaults. Replaying them a second time could change the test or turn an
     // ignored, saved --no-sandbox into an explicit opt-out. Keep option values verbatim, even lookalikes.
     var replayArgs = new java.util.ArrayList<String>();
-    replayArgs.add("--no-defaults");
+    replayArgs.addAll(java.util.List.of("--no-defaults", "--engine", "art"));
     String engine = "art";
     for (int i = 0; i < args.length; i++) {
       int first = i;
@@ -169,9 +169,19 @@ public final class Main {
           default -> throw new IllegalArgumentException(arg + ": not supported by the art engine");
         }
       }
+      // Keep or discard the whole parsed option, never an option-shaped value in isolation.
+      if (switch (arg) {
+        case "--engine", "--no-defaults", "--test-worker", "--pooled", "--coverage",
+             "--bundles", "--bundles-on", "--bundles-max", "--bundles-redact" -> true;
+        case "-e" -> switch (args[first + 1]) {
+          case "class", "notClass", "package", "notPackage", "numShards", "shardIndex", "log" -> true;
+          default -> false;
+        };
+        default -> false;
+      }) continue;
       for (int j = first; j <= i; j++) replayArgs.add(args[j]);
     }
-    rawArgs = java.util.List.copyOf(replayArgs);
+    reproArgs = java.util.List.copyOf(replayArgs);
     if (!engine.equals("art")) throw new IllegalArgumentException("expected --engine art");
     if (translateArm && !allowNative) throw new IllegalArgumentException("--translate-arm64 requires --allow-native");
     if (noNetwork) profile = Connectivity.Profile.BLOCKED;
@@ -298,7 +308,7 @@ public final class Main {
         bluetooth, peripherals, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts);
     if (testApk != null) {
       TestBundles.Config bundleConfig = bundlesDir == null ? null
-          : new TestBundles.Config(bundlesDir, bundlesAll, bundlesMax, java.util.List.copyOf(bundlesRedact), rawArgs);
+          : new TestBundles.Config(bundlesDir, bundlesAll, bundlesMax, java.util.List.copyOf(bundlesRedact), reproArgs);
       var options = new InstrumentationRun.Options(bundleConfig, coverageDir, testOutputs, testWorker, pooled, running);
       System.exit(InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, allowNative, translateArm, plugins, environment, options));
       return;

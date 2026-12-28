@@ -35,7 +35,7 @@ import java.util.regex.Pattern;
 final class TestBundles {
   private static final int LOG_LINES = 5000;
 
-  record Config(Path dir, boolean all, int max, List<Pattern> redact, List<String> rawArgs) {}
+  record Config(Path dir, boolean all, int max, List<Pattern> redact, List<String> reproArgs) {}
 
   private final Config config;
   private final ReentrantLock lock = new ReentrantLock();
@@ -539,26 +539,7 @@ final class TestBundles {
   }
 
   private void writeRepro(Path file, String cls, String method) throws IOException {
-    List<String> args = new ArrayList<>();
-    List<String> raw = config.rawArgs;
-    for (int i = 0; i < raw.size(); i++) {
-      String s = raw.get(i);
-      if (s.equals("--pooled") || s.equals("--test-worker") || s.equals("--prepare")) {
-        continue;
-      } else if (s.startsWith("--bundles") || List.of("--coverage", "--record", "--record-dir", "--record-size", "--record-fps", "--record-format").contains(s)) {
-        i++;
-      } else if (s.equals("-e") && i + 2 < raw.size()) {
-        if (!List.of("class", "notClass", "package", "notPackage", "numShards", "shardIndex", "log").contains(raw.get(i + 1)))
-          args.addAll(raw.subList(i, i + 3));
-        i += 2;
-      } else {
-        args.add(s);
-      }
-    }
-    if (!args.contains("--engine")) {
-      args.add(0, "art");
-      args.add(0, "--engine");
-    }
+    List<String> args = new ArrayList<>(config.reproArgs);
     String sel = cls + (method == null ? "" : "#" + method.replace("\\", "\\\\").replace(",", "\\,"));
     args.addAll(Math.max(args.size() - 1, 0), List.of("-e", "class", sel));
     String shown = sel.replace("\r", "\\r").replace("\n", "\\n");

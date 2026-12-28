@@ -467,7 +467,8 @@ class Instance:
 def check_repro(b):
     # A saved opt-out was ignored. It must never become a typed opt-out in the generated command.
     config = b.base / "saved"
-    b.file(config / "defaults.conf", b"--no-sandbox\n")
+    # Option-shaped values cannot be stripped separately. Dropping --pooled would shift --no-sandbox.
+    b.file(config / "defaults.conf", b"--no-sandbox\n--locale --pooled\n--locale --no-sandbox\n--locale en-US\n")
     env = {**b.env, "APKSIM_CONFIG_DIR": str(config), "APKSIM_NO_DEFAULTS": ""}
     app = ROOT / "testapks/manifest-fixture/manifest-fixture.apk"
     out = b.home / "test bundles"

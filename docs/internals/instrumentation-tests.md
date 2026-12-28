@@ -46,6 +46,8 @@ During Activity.finish the main thread tries the capture lock once. If the Espre
 waiting for main, the body or teardown handles any pending tree. `InstrumentationTest` bounds this path at two
 seconds with another thread holding the lock. An unmatched replay request becomes a failure before the final bundle decision. If a redaction would
 alter `repro.sh`, the file contains only a notice and exits 1. Never run a partly redacted shell command.
+ART records whole options and their values during parsing. Replay skips saved defaults and keeps option-shaped
+values in place so that removing worker and reporting options cannot turn a value into a sandbox opt-out.
 
 `TestCoverage` reads the selected classes' lines from the DEX. The interpreter has no check for it. A covered method
 (`Covered`) runs its own copy of the code, with the unused opcode 0x73 at each line's first instruction. At a mark the
