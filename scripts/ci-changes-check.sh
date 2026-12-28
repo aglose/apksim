@@ -28,6 +28,7 @@ want "art/res/dev/apksim/art/boot.txt" "code loader package"
 want "runtime/src/main/java/dev/apksim/video/Mp4.java" "code startup loader flutter package"
 want "testapks/keyboard-fixture/keyboard-fixture.apk" "code loader package"
 want "testapks/process-fixture/process-fixture.apk" "code loader"
+want "testapks/launch-priority/res/values/bools.xml" "code loader"
 want "testapks/manifest-fixture/expected.txt" "code loader"
 for f in scripts/art{_plugin_check,-automation-check,-issues,-check,-processes-check,-sandbox-check}.py; do
   exists "$f"
