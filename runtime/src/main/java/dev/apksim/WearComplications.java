@@ -123,7 +123,7 @@ final class WearComplications {
           return Answers.failed("error: " + e.getMessage());
         }
         if (current != null) current.end();
-        current = activate(app, source, type, null);
+        current = activate(app, source, type, newId(), null);
         return "ok " + current.name.flattenToShortString() + " " + type;
       }
       case "status" -> {
@@ -193,8 +193,13 @@ final class WearComplications {
     });
   }
 
-  private static Active activate(Application app, ServiceInfo source, String type, Runnable changed) {
-    Active a = new Active(app, source, type, nextId++, changed);
+  /** For a slot that has had none: what the sources know it by. */
+  static int newId() {
+    return nextId++;
+  }
+
+  private static Active activate(Application app, ServiceInfo source, String type, int id, Runnable changed) {
+    Active a = new Active(app, source, type, id, changed);
     ACTIVE.add(a);
     answerUpdateRequests();
     a.bind();
@@ -203,12 +208,12 @@ final class WearComplications {
 
   /**
    * SOURCE, named as for `complication show` or one of the watch's own, for a slot of the watch face that takes ACCEPTED, the numbers of types in the slot's
-   * own order: with TYPE, or the first of them the source has. CHANGED runs when it has data. Throws IllegalArgumentException.
+   * own order: with TYPE, or the first of them the source has. ID is the slot's, whatever is in it ({@link #newId}). CHANGED runs when it has data. Throws IllegalArgumentException.
    */
-  static Filled forSlot(Application app, String source, String type, int[] accepted, Runnable changed) {
+  static Filled forSlot(Application app, String source, String type, int[] accepted, int id, Runnable changed) {
     String fits = typeForSlot(app, source, type, accepted);
     if (WearSystemComplications.has(source)) return WearSystemComplications.fill(app, source, fits, changed);
-    return activate(app, find(app, source), fits, changed);
+    return activate(app, find(app, source), fits, id, changed);
   }
 
   /** The type that {@link #forSlot} would ask SOURCE for. Throws as it does, and asks for nothing. */

@@ -34,6 +34,8 @@ public final class Sdk {
     public static final WearApiVersion WEAR_BAKLAVA_0 = new WearApiVersion();
     public static final WearApiVersion WEAR_BAKLAVA_1 = new WearApiVersion();
     public static final WearApiVersion WEAR_CINNAMON_BUN_0 = new WearApiVersion();
+    public static final WearApiVersion WEAR_CINNAMON_BUN_1 = new WearApiVersion();
+    public static final WearApiVersion WEAR_CINNAMON_BUN_2 = new WearApiVersion();
 
     public static WearApiVersion lookup(String requiredVersion) {
       return null;

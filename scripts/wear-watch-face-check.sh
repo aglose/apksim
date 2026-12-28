@@ -57,6 +57,8 @@ start() {
   echo "wear-watch-face-check: no answer on the control channel ($log)" >&2
   exit 1
 }
+# The log so far is in $out/runtime.log, for a container too.
+logged() { if [[ -n "$image" ]]; then docker logs "$name" >"$out/runtime.log" 2>&1; fi; }
 start runtime.log "${args[@]}" "$shots/wear.apk"
 
 # expect WHAT TEXT CMD...: the commands' answers, which must hold TEXT.
@@ -319,6 +321,20 @@ until_it 'the slots of that style' 'slot 102 off SHORT_TEXT; slot 103 [' watchfa
 looks recreated 004000 004000 left right bottom
 expect 'the first style' '-> ok' 'watchface style slots=unread'
 until_it 'the battery again' 'slot 102 [182,395][272,440] SHORT_TEXT: battery SHORT_TEXT shown' watchface
+# To its source each slot is the one it was: an id for each of the two it was in, and an end before each new beginning.
+expect 'its source chosen again' '-> ok' 'watchface set 100 CountComplication'
+until_it 'asked once' '.CountComplication SHORT_TEXT shown requests=1' watchface
+logged
+python3 - "$out/runtime.log" <<'PY'
+import re, sys
+told = re.findall(r"CountComplication: (activated|deactivated) (\d+)", open(sys.argv[1], errors="replace").read())
+on, ids = set(), []
+for what, slot in told:
+    if (what == "activated") == (slot in on): sys.exit(f"wear-watch-face-check: {what} {slot} out of turn in {told}")
+    (on.add if what == "activated" else on.remove)(slot)
+    if what == "activated": ids.append(slot)
+if len(set(ids)) != 2 or len(ids) < 6: sys.exit(f"wear-watch-face-check: the two slots of CountComplication have not kept their ids in {told}")
+PY
 # A display that asks for something else of an ambient screen: the face draws the bar in white for it.
 expect 'burn-in' '-> ok' 'ambient on burnin'
 looks burnin 000000 FFFFFF left right bottom
@@ -345,7 +361,7 @@ expect 'taking it away' 'watchface -> no watch face' 'wait 500' watchface
 # says TEXT: the app prints it, within 15 s.
 says() {
   for _ in $(seq 1 60); do
-    if [[ "$shots" == /work ]]; then docker logs "$name" >"$out/runtime.log" 2>&1; fi
+    logged
     if grep -Fq -- "$1" "$out/runtime.log"; then return; fi
     sleep 0.25
   done
@@ -365,7 +381,9 @@ looks new 400000 400000 left bottom
 expect 'no such file' 'error: no file' 'watchface show no-such.apk'
 expect 'an APK that is no such face' 'error: ' "watchface show $shots/tile-host.apk"
 expect 'the face that was there' '.PlainFace shown' watchface
-expect 'a face without code' '-> ok dev.apksim.formatface' "watchface show $shots/format.apk"
+mkdir -p "$out/a folder"
+cp "$out/format.apk" "$out/a folder/a face.apk"
+expect 'a face without code' '-> ok dev.apksim.formatface' "watchface show $shots/a folder/a face.apk"
 looks format 000040 00FFFF
 expect 'its name' 'watchface -> dev.apksim.formatface shown' watchface
 expect 'ambient' '-> ok' 'ambient on'
@@ -382,6 +400,19 @@ expect 'the same file, other contents' '-> ok dev.apksim.formatface' "watchface 
 looks format-rebuilt 000040 FF8000
 expect 'the other face' '-> ok' 'watchface show .PlainFace'
 looks last 400000 400000 left bottom
+# One that the control service has no answer for is a wallpaper after 20 s. It hears of changes only, and that its surface has gone as another face takes its place.
+expect 'a wallpaper' '-> ok' 'watchface show BareFace'
+until_it 'no answer for it yet' '.BareFace loading' watchface
+looks bare 0000FF 0000FF
+expect 'hidden and back' '-> ok' home 'wait 500' 'watchface show BareFace' 'wait 16000'
+until_it 'why it is no more than that' '.BareFace shown (its control service gave no face in 20 s)' watchface
+expect 'its style' 'error: the watch face has no style: its control service gave no face in 20 s' 'watchface style'
+expect 'another in its place' '-> ok' 'watchface show .PlainFace'
+says 'BareFace: destroyed'
+until_it 'which is as ever' '.PlainFace shown;' watchface
+told="$(sed -n 's/^BareFace: //p' "$out/runtime.log" | paste -sd, -)"
+[[ "$told" == "surface created,visible true,visible false,visible true,visible false,surface destroyed,destroyed" ]] ||
+  { echo "wear-watch-face-check: BareFace was told: $told" >&2; exit 1; }
 drive quit >/dev/null
 # The replay has a data slot of its own, and the copy of the APK in the recorded one is gone since it was built again.
 stop

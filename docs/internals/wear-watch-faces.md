@@ -16,6 +16,7 @@ style and the data of its complications. apksim has no system UI, so an app's wa
 2. Only then is the wallpaper service bound and attached. The engine it makes looks for such a request and becomes that face; an engine made first starts
    as a face nobody has asked for, with the style it had last.
 3. The engine has no window. It is given the view's surface by the fields `WallpaperService.Engine.updateSurface` sets, then told of it and shown.
+   Later it is told of its visibility when that changes, and that the surface is gone, also when it is destroyed with it.
 4. The face reports itself to the client, which reads its style schema and its slots.
 
 The client's calls are made from a thread of its own: the face runs them on the main thread and has the caller wait, as from another process.
@@ -28,7 +29,8 @@ released then.
   `ambient on burnin` makes it again.
 - Down, up and cancel of a touch. A tap on a complication sends the data's `PendingIntent`, which the face does itself.
 - Each slot's first default source that is in the app, with the type the face names for it. Without one, the watch's own that it names (wear-complications.md "The watch's own"). `set` puts another of the app's, or one of the watch's, there, with a type both have. The data comes from
-  `WearComplications` (wear-complications.md), so a face's complications are updated as that says.
+  `WearComplications` (wear-complications.md), so a face's complications are updated as that says. A source knows the slot by one id for as long as the app runs, whatever is in the slot
+  and however often the face is made again: androidx documents it as unique for the face and the slot.
 - Only a slot that is on has a source. When the style switches one off, its source is deactivated and asked for nothing more, and when the slot is on again the source is
   activated again. A watch does so: androidx tells it the slots that are on (`setActiveComplications`), and documents `onComplicationDeactivated` for the others. `set` checks what it is given
   for a slot that is off, and keeps it for when the slot is on.
@@ -37,7 +39,7 @@ released then.
 - Not visible while another screen covers it. The same face shown again comes back as it was; another one replaces it.
 
 An app without the control service (the older library's `CanvasWatchFaceService`), or whose control service has not
-answered for the face in 20 s, gets only the wallpaper half, and `watchface` says `no control service`. Such a `CanvasWatchFaceService` is drawn. An androidx face
+answered for the face in 20 s, gets only the wallpaper half, and `watchface` says `no control service`, or `its control service gave no face in 20 s`. Such a `CanvasWatchFaceService` is drawn. An androidx face
 without its control service, which no app should have, stays black.
 
 A face that throws as it is made ends the app, as the uncaught exception it is. A tile host that is missing is an error of `show`, and one that does not work is
@@ -53,7 +55,7 @@ The fixture has a small one of its own, `FormatFace`, which draws no more than t
 ./apksim --headless --device watch --no-activity --control 7400 testapks/wearapp/watchface/build/outputs/apk/debug/watchface-debug.apk
 python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/build/outputs/apk/debug/formatface-debug.apk" 'wait 3000' watchface 'shot face.png'
 ```
-- `watchface show FACE.apk` copies the APK into the data slot (`watch-faces/PACKAGE-SHA256.apk`), makes the package manager know it and has the runtime draw it, over the
+- `watchface show FACE.apk`, whose path may have single spaces, copies the APK into the data slot (`watch-faces/PACKAGE-SHA256.apk`), makes the package manager know it and has the runtime draw it, over the
   same two services as any face. Styles, taps, ambient mode and the slots are as above. An APK with other contents is shown as a new one, also with the size and
   the time of the one before, and the copy of the package's earlier build goes.
   The screen's intent and state name the file only, not its folder: a recording's checkpoint has the copy, and the replay has it in a data slot of its own.
@@ -76,6 +78,7 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
   hidden, and that an ambient screen asks for burn-in protection. A style switches one slot off and another on, and the sources hear of it. The update of a complication is asked for in both ways (wear-complications.md).
   The app's `LateControl` holds a face back until it was taken away, and the check wants it asked to be released: its engine is gone by then and has
   dropped it anyway. That a face which takes longer than the 20 s, whose engine stays, is let go was read in androidx's code.
+  `BareFace`, a wallpaper without androidx, prints what the engine is told, and `CountComplication` the ids it is told.
 - By hand: the ambient time moves on after a minute (that needs the tick), a face that throws as it is made (exit 10), and a small `CanvasWatchFaceService`
   of the older library: drawn, and again after `home`.
 - By hand: a debug build of Google's `WatchFaceKotlin` sample, unmodified (its last version before it was removed from wear-os-samples): it is drawn,

@@ -33,10 +33,17 @@ import androidx.wear.watchface.complications.datasource.TimeInterval
 import androidx.wear.watchface.complications.datasource.TimelineEntry
 import java.time.Instant
 
-/** A count that its tap raises, which asks for an update. The title has what the watch told the service, in order: a(ctivated), d(eactivated). */
+/** A count that its tap raises, which asks for an update. The title has what the watch told the service, in order: a(ctivated), d(eactivated), and it prints each with the id. */
 class CountComplication : ComplicationDataSourceService() {
-  override fun onComplicationActivated(complicationInstanceId: Int, type: ComplicationType) { events += "a" }
-  override fun onComplicationDeactivated(complicationInstanceId: Int) { events += "d" }
+  override fun onComplicationActivated(complicationInstanceId: Int, type: ComplicationType) {
+    events += "a"
+    println("CountComplication: activated $complicationInstanceId")
+  }
+
+  override fun onComplicationDeactivated(complicationInstanceId: Int) {
+    events += "d"
+    println("CountComplication: deactivated $complicationInstanceId")
+  }
 
   override fun onComplicationRequest(request: ComplicationRequest, listener: ComplicationRequestListener) {
     val title = plain(events)

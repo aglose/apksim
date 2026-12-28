@@ -45,6 +45,7 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -108,6 +109,11 @@ final class WearWatchFaces {
   private static Shown current;
   /** What the user chose for each face, which a watch remembers too: until `remove`. */
   private static final Map<String, Chosen> CHOSEN = new HashMap<>();
+  /**
+   * The complication's id for each face and slot, "FACE SLOT", whatever is in the slot. A source is told it, and knows the slot by it when the face is
+   * made again. The same face in an activity, over the lock screen, has its own beside the watch's: both may be there at once.
+   */
+  private static final Map<String, Integer> INSTANCES = new HashMap<>();
 
   /** Settings with their options, and slots with their sources: a null source is a slot that was emptied. */
   private record Chosen(Map<String, String> style, Map<String, Source> slots) {}
@@ -133,13 +139,14 @@ final class WearWatchFaces {
         return b.toString();
       }
       case "show" -> {
-        if (a.length != 3) return usage();
+        if (a.length < 3) return usage();
+        String asked = String.join(" ", Arrays.copyOfRange(a, 2, a.length));  // a file's path may have spaces
         ComponentName face;
         String format = null, name;
         try {
-          if (a[2].endsWith(".apk")) {
+          if (asked.endsWith(".apk")) {
             face = runtime(app);
-            Path installed = copy(app, Storage.absolute(a[2]));
+            Path installed = copy(app, Storage.absolute(asked));
             format = installed.getFileName().toString();
             try {
               name = install(app, installed);
@@ -149,7 +156,7 @@ final class WearWatchFaces {
             }
             dropOlder(name, installed);
           } else {
-            face = find(app, a[2]);
+            face = find(app, asked);
             name = face.flattenToShortString();
           }
         } catch (IllegalArgumentException e) {
@@ -159,9 +166,9 @@ final class WearWatchFaces {
           return Answers.failed("error: no tile host at " + WearTiles.hostApk()
               + ": watch faces need a source checkout of apksim, where scripts/build-tile-host.sh builds it");
         }
-        Face asked = new Face(face, format, name);
-        if (format != null) WearHome.installed(asked);
-        start.accept(asked);
+        Face shown = new Face(face, format, name);
+        if (format != null) WearHome.installed(shown);
+        start.accept(shown);
         return "ok " + name;
       }
       case "status" -> {
@@ -416,6 +423,8 @@ final class WearWatchFaces {
     private boolean started;
     private boolean ready;
     private String error;
+    /** Why the face is a wallpaper and no more, or null. */
+    private String alone;
     /** What the user, or the face's own defaults, put in each slot. */
     private final Map<Integer, WearComplications.Filled> slots = new LinkedHashMap<>();
     /** The slots that have been given a source, or none, since the style last switched them on. */
@@ -533,7 +542,7 @@ final class WearWatchFaces {
         return;
       }
       main.postDelayed(() -> {
-        if (view == of && !ready && error == null) alone();
+        if (view == of && !ready && error == null) alone("its control service gave no face in " + LOADING_MS / 1000 + " s");
       }, LOADING_MS);
       Runnable attach = () -> {
         if (view == of) attach();
@@ -542,15 +551,15 @@ final class WearWatchFaces {
       burnIn = flags.contains("burnin");
       lowBit = flags.contains("lowbit");
       // The engine is made after the client has asked for it, which is how androidx makes the two one face.
-      Object bound = client("bind", face.service().getPackageName(), format, "wfId-apksim-" + nextInstance++, WearableActivityController.ambient(),
+      Object bound = client("bind", face.service().getPackageName(), format, "apksim-" + nextInstance++, WearableActivityController.ambient(),
           burnIn, lowBit, attach);
-      if (Boolean.FALSE.equals(bound)) alone();
+      if (Boolean.FALSE.equals(bound)) alone("no control service");
     }
 
-    /** The app has no control service, or has one that does not know this face: it is a wallpaper and no more. */
-    private void alone() {
-      System.err.println("[apksim] watch face " + name
-          + ": no WatchFaceControlService (androidx.wear.watchface) answers for it, so it only draws");
+    /** The app has no control service (androidx's WatchFaceControlService), or has one that does not know this face in time: it is a wallpaper and no more. */
+    private void alone(String why) {
+      alone = why;
+      System.err.println("[apksim] watch face " + name + ": " + why + ", so it only draws");
       client("close");
       client = null;
       attach();
@@ -631,7 +640,7 @@ final class WearWatchFaces {
       holder.setSurfaceFrameSize(w, h);
       for (String size : new String[] {"mCurWidth", "mWidth"}) ReflectionHelpers.setField(WallpaperService.Engine.class, engine, size, w);
       for (String size : new String[] {"mCurHeight", "mHeight"}) ReflectionHelpers.setField(WallpaperService.Engine.class, engine, size, h);
-      for (String flag : new String[] {"mCreated", "mSurfaceCreated", "mDrawingAllowed"}) {
+      for (String flag : new String[] {"mCreated", "mSurfaceCreated", "mReportedSurfaceCreated", "mDrawingAllowed"}) {
         ReflectionHelpers.setField(WallpaperService.Engine.class, engine, flag, true);
       }
       // The holder's callbacks are told as well: androidx's OpenGL renderer has its surface from them.
@@ -654,7 +663,9 @@ final class WearWatchFaces {
       return holder.mCallbacks == null ? List.of() : List.copyOf(holder.mCallbacks);
     }
 
+    /** As the system, tells the engine of a change only. */
     private void visible(boolean is) {
+      if (ReflectionHelpers.<Boolean>getField(engine, "mReportedVisible") == is) return;
       for (String flag : new String[] {"mVisible", "mReportedVisible"}) ReflectionHelpers.setField(WallpaperService.Engine.class, engine, flag, is);
       engine.onVisibilityChanged(is);
     }
@@ -676,9 +687,7 @@ final class WearWatchFaces {
       if (engine == null) return;
       visible(false);
       ReflectionHelpers.setField(WallpaperService.Engine.class, engine, "mDrawingAllowed", false);
-      BaseSurfaceHolder given = (BaseSurfaceHolder) engine.getSurfaceHolder();
-      for (SurfaceHolder.Callback c : callbacks(given)) c.surfaceDestroyed(given);
-      engine.onSurfaceDestroyed(given);
+      ReflectionHelpers.callInstanceMethod(WallpaperService.Engine.class, engine, "reportSurfaceDestroyed");
       surfaceGiven = false;
     }
 
@@ -763,28 +772,23 @@ final class WearWatchFaces {
       int id = -1;
       for (int s : (int[]) client("slots")) if (slot.equals("" + s)) id = s;
       if (id == -1) return Answers.failed("error: the watch face has no slot " + slot);
-      WearComplications.Filled made = null;
-      if (off(id)) {
-        // Kept by `choose` for when the slot is on.
-        try {
-          if (source != null) WearComplications.typeForSlot(app, source, type, (int[]) client("types", id));
-          return "ok";
-        } catch (IllegalArgumentException e) {
-          return Answers.failed("error: " + e.getMessage());
-        }
+      int[] types = (int[]) client("types", id);
+      try {
+        if (source != null) WearComplications.typeForSlot(app, source, type, types);
+      } catch (IllegalArgumentException e) {
+        return Answers.failed("error: " + e.getMessage());
       }
+      if (off(id)) return "ok";  // kept by `choose` for when the slot is on
+      // The old source ends first, as both have the slot's id.
+      WearComplications.Filled old = slots.remove(id);
+      if (old != null) old.end();
       if (source != null) {
         WearComplications.Filled[] self = new WearComplications.Filled[1];
         int to = id;
-        try {
-          made = self[0] = WearComplications.forSlot(app, source, type, (int[]) client("types", id), () -> give(to, self[0]));
-        } catch (IllegalArgumentException e) {
-          return Answers.failed("error: " + e.getMessage());
-        }
+        self[0] = WearComplications.forSlot(app, source, type, types,
+            INSTANCES.computeIfAbsent((context instanceof FaceActivity ? "activity " : "") + name + " " + id, s -> WearComplications.newId()), () -> give(to, self[0]));
+        slots.put(id, self[0]);
       }
-      WearComplications.Filled old = slots.remove(id);
-      if (old != null) old.end();
-      if (made != null) slots.put(id, made);
       give(id, null);
       return "ok";
     }
@@ -800,7 +804,7 @@ final class WearWatchFaces {
 
     private String missing(String what) {
       return Answers.failed(error != null ? "error: " + error : client != null ? "error: the watch face is loading"
-          : "error: the watch face has no " + what + ", without a control service");
+          : "error: the watch face has no " + what + ": " + alone);
     }
 
     String style(String choice) {
@@ -822,7 +826,7 @@ final class WearWatchFaces {
       if (error != null) return b.append("error: ").append(error).toString();
       if (!ready) return b.append("loading").toString();
       b.append("shown");
-      if (client == null) return b.append(" (no control service)").toString();
+      if (client == null) return b.append(" (").append(alone).append(")").toString();
       for (int slot : (int[]) client("slots")) {
         Rect r = (Rect) client("bounds", slot);
         b.append("; slot ").append(slot).append(r == null ? " off" : " " + r.toShortString()).append(' ')
