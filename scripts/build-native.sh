@@ -7,6 +7,9 @@ unset CDPATH
 ROOT="$(cd -P "$(dirname "$0")/.." && pwd -P)"
 source "$ROOT/scripts/jdk.sh"   # JNI headers
 mkdir -p "$ROOT/work/runtime"
+# The oldest macOS the libraries load on. Without it clang takes the building Mac's own version, and a release built on
+# macOS 27 would start nowhere else (package-release.sh refuses one).
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-15.0}"
 exec python3 -I - "$ROOT" "$JDK" "$@" <<'PY'
 from __future__ import annotations
 import argparse

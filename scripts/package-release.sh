@@ -73,6 +73,16 @@ for j in "$D"/work/runtime/lib/conscrypt-openjdk-uber-*.jar; do
   [[ "$(unzip -Z1 "$j" 'META-INF/native/*' 2>/dev/null | wc -l | tr -d ' ')" == 1 ]] \
     || fail "$(basename "$j") should keep exactly its osx-aarch_64 library"
 done
+# Whatever Mac built them, the libraries must load on macOS 15 (build-native.sh sets it).
+MACHO=0
+while IFS= read -r f; do
+  MIN="$(/usr/bin/otool -l "$f" 2>/dev/null | awk '$1 == "minos" { print $2; exit }')"
+  [[ -n "$MIN" ]] || continue
+  MACHO=$((MACHO + 1))
+  [[ "${MIN%%.*}" -le 15 && "$MIN" != 15.[1-9]* ]] || fail "work/runtime/${f#"$D/work/runtime/"} needs macOS $MIN: rebuild it with scripts/build-native.sh --clean"
+done < <(find "$D/work/runtime" -type f \( -name '*.dylib' -o -perm -100 \))
+[[ "$MACHO" -ge 10 ]] || fail "read the oldest macOS of only $MACHO native files"
+echo "native files: $MACHO, all for macOS 15 or older"
 for f in libandroid_runtime.dylib librobolectric-nativeruntime.dylib icu/icudt.dat hyphen-data fonts/fonts.xml; do
   [[ -e "$D/work/runtime/$f" ]] || fail "work/runtime/$f is missing: run scripts/prepare-runtime.sh"
 done

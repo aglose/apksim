@@ -1,4 +1,4 @@
-# Automatically reruns failed jobs on main, on pull requests and of a release when a `ci`, `startup-gate` or `release` run failed
+# Automatically reruns failed jobs on main, on pull requests, of a release branch's candidate and of a release when a `ci`, `startup-gate` or `release` run failed
 # solely because GitHub could not acquire a hosted runner (e.g. macOS arm64 capacity timeouts: "The job was not acquired
 # by Runner of type hosted"): a pull request's required checks stayed red until somebody saw why, and a release waited
 # unsigned (`notarize`, on the tag's push) or could miss Homebrew (`tap`, once it is published).
@@ -20,6 +20,7 @@ jobs:
     if: >-
       ((github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') ||
        github.event.workflow_run.event == 'pull_request' ||
+       (github.event.workflow_run.event == 'workflow_dispatch' && startsWith(github.event.workflow_run.head_branch, 'release/')) ||
        ((github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'release') &&
         startsWith(github.event.workflow_run.head_branch, 'v'))) &&
       (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled') &&
@@ -86,6 +87,11 @@ jobs:
               # `tap` and `image-latest` look again themselves: a rerun can wait for its Mac while the next one is published.
               wanted = f"the latest release ({branch})"
               current = api(f"repos/{repo}/releases/latest")["tag_name"] == branch
+          elif event == "workflow_dispatch":
+              # A release branch's candidate: not once the branch has a newer one, whose run this would cancel.
+              wanted = f"{branch}'s newest candidate"
+              runs = api(f"repos/{repo}/actions/workflows/{int(os.environ['WORKFLOW_ID'])}/runs?event=workflow_dispatch&branch={branch}&per_page=1")["workflow_runs"]
+              current = [str(r["id"]) for r in runs] == [run_id]
           elif branch != "main":
               # Not from a tag that was moved or deleted since (matching-refs has no such ref then), nor beside a newer run of a
               # tag pushed again. That no release was made by hand meanwhile, release.yml checks itself before it drafts one.

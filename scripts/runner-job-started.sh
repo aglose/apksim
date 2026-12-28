@@ -9,7 +9,7 @@
 #   only somebody who can write to the repository starts). People download what that run packages, so a Mac that takes it
 #   must give each job a new virtual machine: one that keeps what other branches' jobs left has no place in a release.
 # On Linux: ci.yml's minified, instrument-checks and quick-checks for such a pull request, and release.yml's apks for that
-# or such a manual run.
+# or such a manual run. A release's test app comes from it, so that machine too must be new for each job.
 #
 # Exiting non-zero is not enough: the runner runs the hook as a step of the job, and a failed step only fails the job,
 # so a later step with `if: always()` or `failure()` (or an action's `pre-if`) still runs (actions/runner,

@@ -61,7 +61,7 @@ git fetch origin && git push origin origin/main:refs/heads/release/VERSION
 gh workflow run release.yml -R aglose/apksim --ref release/VERSION     # the candidate; its Mac package is made on the owner's Mac
 ```
 From here only what is on that branch is released. Look that its `apks` and `package` jobs were taken by the self-hosted
-machines (`gh run view RUN`). When one is off, cancel the run and start it again with `gh run rerun RUN`: another attempt
+machines (`gh api repos/aglose/apksim/actions/runs/RUN/jobs --jq '.jobs[]|[.name,.runner_name,.status]|@tsv'`). When one is off, cancel the run and start it again with `gh run rerun RUN`: another attempt
 uses GitHub's. For a late code fix, land it on `main` by PR, `git cherry-pick` it onto the branch and start the
 workflow again.
 
@@ -85,7 +85,8 @@ origin/release/VERSION`.
    may change here: another path makes the tag build everything again.
 5. Run `scripts/hooks/check-private --staged` on the staged change, commit (no trailer) and
    `git push origin HEAD:release/VERSION`. No PR and no CI: the tag's own run checks the commit.
-6. Bring the same commit to `main`: `git push origin HEAD:refs/heads/docs-VERSION`, open a PR (title like "Docs for
+6. Bring that one commit to `main` (not the branch, which may hold cherry-picked fixes): in a worktree at `origin/main`,
+   `git cherry-pick` it, `git push origin HEAD:refs/heads/docs-VERSION`, open a PR (title like "Docs for
    VERSION: ...", no "Generated with" line) and merge it as in step 2 whenever its checks pass, rebased if `main` moved. The
    release does not wait for it. (A branch of its own, as GitHub deletes a merged PR's branch and the release branch must stay.)
 
@@ -105,6 +106,7 @@ branch's candidate (the tarball, test app and images step 3 built as 0.0.0-ci.SH
 version: docs/internals/releases-and-linux.md "Releases from candidates") and checks the released images. `draft` waits
 for the promoted package, signs it, waits for Apple, checks it as a quarantined install, makes the **draft** release with
 the tarball, `SHA256SUMS` and the test app, and has `release-images.yml` tag the images. It waits for the tag's checks before drafting.
+The tag's `startup-gate` goes to the self-hosted Mac: if that is off, cancel the run and `gh run rerun` it, which uses GitHub's.
 Run it as a background command and write the release notes (step 6.1) meanwhile. **Do not hand
 back before the draft is published**: steps 5-7 (publish, tap and `:latest` checks, worktree removal, report) belong to
 the same piece of work as the merges.
@@ -119,8 +121,9 @@ the images may be tagged after it. The same goes for a release without `RELEASE_
 `promoted-draft`. When the only failed jobs there say "not acquired by Runner of type hosted", start them
 again (`gh run rerun RUN --failed`) instead of pushing the tag again.
 **Stop** if the run fails before the draft for another reason: show the failing job's log tail
-(`gh run view RUN_ID --log-failed | tail -60`), fix on a branch via PR if it is a code or workflow problem, and delete and
-re-push the tag only after the fix is on main (tell the owner you are moving an unpublished tag, and delete an
+(`gh run view RUN_ID --log-failed | tail -60`), fix on a branch via PR if it is a code or workflow problem. Once that is on `main`,
+cherry-pick it onto `release/VERSION`, start release.yml on the branch again, then delete the tag and push it again at the
+branch's head, never at a commit of `main` (tell the owner you are moving an unpublished tag, and delete an
 incomplete draft first).
 
 ## 6. Release notes and publish

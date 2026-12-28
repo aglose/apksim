@@ -111,7 +111,7 @@ through a symlink with a canonical APK path (a path containing `/../` failed add
 
 How releases are made since 0.103.0, whose signing job GitHub dropped three times for want of a Mac ("not acquired by
 Runner of type hosted"). The repository variable `RELEASE_SIGNING=local` makes release.yml skip `notarize`,
-`promoted-draft` and `tap`; the tag's run still promotes main's candidate and runs the legs on the images, all on
+`promoted-draft` and `tap`; the tag's run still promotes the candidate and runs the legs on the images, all on
 Linux. The separate tag CI and startup workflows still need Macs ("Release branches" says which). From a checkout of the tag:
 - `scripts/release-local.sh draft VERSION [NOTES.md]` waits for the `promote` job, downloads its `promoted-dist`
   artifact, signs and notarizes it (`notarize-release.sh --local`: the login keychain's one Developer ID Application
@@ -227,6 +227,10 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   - Still on GitHub: the images (they need a token that writes packages, and one an arm64 Linux machine), the legs, the
     tag's other CI, and `mac-native`, which needs a hosted Mac: the self-hosted Mac's virtual machine refuses
     VideoToolbox's Constrained Baseline profile.
+  - The Mac that packages may run a newer macOS than users have (27.3 when this was written): clang then builds for that
+    version alone, and the check of the installed release, on the same machine, passes. So `build-native.sh` sets
+    `MACOSX_DEPLOYMENT_TARGET` to 15.0, what `macos-15` gave every release before, `package-release.sh` refuses a native
+    file that needs more, and the job records SDK 15.5 as before, since AppKit goes by it.
   - Checked offline only (`promote-release-check.py`, `release-gate-check.py`, `runner-hook-check.py`), not yet in a release.
 - **Fallback.** No candidate (none built, its run failed or was cancelled, its artifacts expired, or the commits since
   change more than `INERT`), or promotion fails. In those cases the tag rebuilds, checks and signs the package, its tags
