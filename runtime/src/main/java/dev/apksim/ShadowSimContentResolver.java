@@ -83,8 +83,8 @@ public class ShadowSimContentResolver extends ShadowContentResolver {
       DesktopProviders.ProviderRecord rec = crossAppTarget(uri, caller);
       if (rec != null) {
         DesktopProviders.checkAccess(rec, caller, uri, false);
-        return DesktopProviders.invokeUnchecked(rec, caller,
-            () -> rec.provider.query(uri, projection, queryArgs, cancellationSignal));
+        Bundle args = DesktopBinders.copyBundle(queryArgs, caller, rec.ownerPkg);
+        return DesktopProviders.invokeUnchecked(rec, caller, () -> rec.provider.query(uri, projection, args, cancellationSignal));
       }
     }
     return query(uri, projection, queryArgs, cancellationSignal);
@@ -199,8 +199,7 @@ public class ShadowSimContentResolver extends ShadowContentResolver {
       DesktopProviders.ProviderRecord rec = crossAppTarget(uri, caller);
       if (rec != null) {
         DesktopProviders.checkReachable(rec, caller, uri);
-        return DesktopProviders.invokeUnchecked(rec, caller,
-            () -> rec.provider.call(uri.getAuthority(), method, arg, extras));
+        return DesktopProviders.call(rec, caller, uri.getAuthority(), method, arg, extras);
       }
     }
     return super.call(uri, method, arg, extras);

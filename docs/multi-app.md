@@ -36,9 +36,10 @@ exposed part of a window to raise it and give it keyboard focus. A mint border m
   The other windows stay interactive. Back (including predictive back) returns to the previous
   activity in the focused window. Moving or resizing a child also changes the frame its parent
   will use on return.
-- Cross-package launches enforce `android:exported`, set `getCallingPackage()`,
+- Cross-package launches enforce `android:exported` and the activity's `android:permission`
+  (a refusal is a log line and a cancelled result, not the device's `SecurityException`), set `getCallingPackage()`,
   `getCallingActivity()` and `getReferrer()`, and isolate extras and finish-time results
-  through a Parcel copy with the recipient's class loader. `FLAG_ACTIVITY_FORWARD_RESULT`
+  through a Parcel copy with the recipient's class loader, where a binder stays its own app's. `FLAG_ACTIVITY_FORWARD_RESULT`
   transfers a pending request to a third app while keeping the original requester as the
   calling activity and the forwarding app as the referrer. Launches with
   `FLAG_ACTIVITY_NEW_TASK`, `singleTask`, `singleInstance` or a non-Activity caller open in
@@ -65,14 +66,19 @@ exposed part of a window to raise it and give it keyboard focus. A mint border m
   `clearCallingIdentity()` / `restoreCallingIdentity()`, and `SecurityException` on
   `exported=false`). Guest `ContentProvider`s are installed before `Application.onCreate()` and
   enforce `exported`, read/write permissions and URI grants (`grantUriPermission`,
-  `revokeUriPermission` and cross-app Intent `FLAG_GRANT_READ_URI_PERMISSION`). Cross-app
+  `revokeUriPermission` and cross-app Intent `FLAG_GRANT_READ_URI_PERMISSION`). The
+  Bundles of `call()` (both ways), of queries, inserts, updates and deletes, of typed files and of an
+  ordered broadcast's result are copied into the other app's classes; those of `applyBatch()` and a Cursor's extras are not yet. Cross-app
   `sendBroadcast()` and `sendOrderedBroadcast()` enforce `RECEIVER_EXPORTED` /
   `RECEIVER_NOT_EXPORTED`, `setPackage`, permissions and manifest `<receiver>` rules. Guest
   `JobScheduler` scopes jobs per `(package, namespace)` and runs guest `JobService`s in their
   own `ClassLoader`.
 - Each package receives a distinct virtual UID in `[10000..19999]` (`ApplicationInfo.uid`,
   `getPackagesForUid()`, `getNameForUid()`, `getOpPackageName()`, per-app
-  `checkSelfPermission()` and AOSP-accurate `checkCallingPermission()`). Uncaught Java
+  `checkSelfPermission()` and AOSP-accurate `checkCallingPermission()`). A permission one of the
+  desktop's apps declares is granted as if all were installed together: a normal one to whoever asks
+  for it, a signature one only to apps signed with the same certificates, a runtime one with
+  `--permissions grant`. Uncaught Java
   exceptions in an app—on the main thread, during `View.onDraw` / traversal or on a background
   thread—are contained to that package: apksim logs `FATAL EXCEPTION`, cancels pending
   cross-app `ActivityResults` with `RESULT_CANCELED`, delivers `DeathRecipient.binderDied()`
@@ -94,8 +100,15 @@ the primary package's `sharedjvm` data slot; guest data is temporary. Ordinary
   blocks its siblings.
 - Fatal JVM or native crashes (`SIGSEGV`, `OutOfMemoryError`, and non-`StackOverflowError`
   `VirtualMachineError`) cannot be contained to one package and bring down the whole JVM.
-- A call to another app's service waits without a limit. If the main thread makes it and the service
+- A call to another app's service, or to a binder that came in an Intent, a result or a Bundle, waits
+  without a limit. If the main thread makes it and the other side
   posts to the main thread and waits, both wait forever: on a device those are two main threads.
+- The primary app starts before the others are known, so until each is started a permission that one
+  declares counts as granted to an app that asks for it.
+- A `PendingIntent` sent with another app's context (a tap on a guest's notification, too) starts its
+  activity as that app, not as its creator: one that is not exported, or whose permission that app
+  lacks, is refused.
+- An `IntentSender` does not cross in a Bundle between apps. A `PendingIntent` does.
 - The Settings pages for drawing over other apps and for accessibility services do not open here.
 - A Recents card is a crop of the desktop, so a covered window's card shows what was on top of it.
 
@@ -150,7 +163,9 @@ installation before `Application.onCreate()`, cross-app `bindService` / `startSe
 `stopService` through the in-JVM Parcel-marshalled Binder proxy (binder worker pool, FIFO
 `FLAG_ONEWAY`, bidirectional callback `IBinder`, pipe `ParcelFileDescriptor`, `linkToDeath`,
 caller virtual UID with `clearCallingIdentity()` / `restoreCallingIdentity()`, and
-`exported=false` `SecurityException`), public and private `ContentProvider`s with
+`exported=false` `SecurityException`), activities and services behind normal, signature and system
+permissions, with Alpha signed by one key and Beta and Gamma by another, an app's own Parcelable through
+`ContentResolver.call` and `ContentProviderClient.call`, a binder in an Intent and in a result, public and private `ContentProvider`s with
 `grantUriPermission` / `revokeUriPermission` and cross-app Intent
 `FLAG_GRANT_READ_URI_PERMISSION`, isolated cross-app `sendBroadcast` / `sendOrderedBroadcast`
 (`RECEIVER_EXPORTED` / `RECEIVER_NOT_EXPORTED`, `setPackage`, manifest `<receiver>`), and guest

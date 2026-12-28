@@ -827,7 +827,8 @@ def cross_app(folder):
 
 
 def ipc_check(folder):
-    fixture_apk(folder, local_jdk(), "ipc")
+    jdk = local_jdk()
+    fixture_apk(folder, jdk, "ipc")
     aapt, android = android_sdk()
     template = (ROOT / "scripts/shared-jvm/ipc/AndroidManifest.xml").read_text()
     specs = [
@@ -835,19 +836,28 @@ def ipc_check(folder):
         ("dev.apksim.ipcbeta", "Beta"),
         ("dev.apksim.ipcgamma", "Gamma"),
     ]
-    apks = [folder / "ipc.apk"]
-    for pkg, label in specs[1:]:
+    apks = []
+    for i, (pkg, label) in enumerate(specs):
         manifest = folder / f"{pkg}.xml"
         manifest.write_text(
             template
             .replace("dev.apksim.ipcalpha", pkg)
             .replace('android:label="Alpha"', f'android:label="{label}"')
+            .replace("_OWN", "_" + label.upper())
+            .replace("_NEXT", "_" + specs[(i + 1) % 3][1].upper())
         )
         apk = folder / f"{pkg}.apk"
         subprocess.run([aapt, "link", "-I", android, "--manifest", manifest, "-o", apk],
                        check=True, timeout=10)
         with ZipFile(apk, "a") as out:
             out.write(folder / "ipc/classes.dex", "classes.dex")
+        # Beta and Gamma are one developer's, so Beta gets Gamma's signature permission. Alpha gets neither's.
+        key = folder / ("one.p12" if label == "Alpha" else "two.p12")
+        if not key.exists():
+            subprocess.run([f"{jdk}/bin/keytool", "-genkeypair", "-keystore", key, "-storepass", "android", "-alias", "key",
+                            "-keyalg", "EC", "-dname", f"CN={key.stem}"], check=True, timeout=20, capture_output=True)
+        subprocess.run([f"{jdk}/bin/java", "-jar", aapt.parent / "lib/apksigner.jar", "sign", "--ks", key,
+                        "--ks-pass", "pass:android", "--min-sdk-version", "30", apk], check=True, timeout=20)
         apks.append(apk)
     workspace = folder / "ipc desktop"
     prepare_apps(workspace, apks)
@@ -919,6 +929,38 @@ def ipc_check(folder):
         wait_for(port, f"gamma grantScreen=ok:priv-beta:2:uid={uids['gamma']}")
         tap("gamma GrantClose")
         wait_for(port, "gamma pub=ok")
+
+        # A call's bundles: each app gets its own copy of the Parcelable, and binders that run as the other app.
+        for button, name in (("CallNote", "call"), ("ClientNote", "client")):
+            for me, peer in (("alpha", "beta"), ("beta", "gamma"), ("gamma", "alpha")):
+                tap(f"{me} {button}")
+                wait_for(port, f"{me} {name}=hi-{me}@{peer} mine={uids[peer]}>{uids[me]} theirs={uids[me]}>{uids[peer]}")
+
+        # The result extras of an ordered broadcast, which every app's receiver reads and adds to.
+        tap("beta BcNote")
+        wait_for(port, "beta ordered=hi+alpha+beta+gamma.")
+
+        # Permissions: a normal one is held, a signature one between two apps of one signer, a system one never.
+        tap("alpha Perms")
+        wait_for(port, "alpha perms normal=yes signature=denied system=denied self=false")
+        tap("beta Perms")
+        wait_for(port, "beta perms normal=yes signature=yes system=denied self=true")
+        tap("gamma Perms")
+        wait_for(port, "gamma perms normal=yes signature=denied system=denied self=false")
+
+        # An activity's permission, and the binders in its intent and its result.
+        tap("alpha Token")
+        wait_for(port, f"beta NormalScreen token={uids['beta']}>{uids['alpha']}")
+        tap("beta Return")
+        wait_for(port, f"alpha token1={uids['alpha']}>{uids['beta']}")
+        tap("alpha SigToken")
+        wait_for(port, "alpha token2=cancelled")
+        tap("beta SigToken")
+        wait_for(port, f"gamma SignatureScreen token={uids['gamma']}>{uids['beta']}")
+        tap("gamma Return")
+        wait_for(port, f"beta token2={uids['beta']}>{uids['gamma']}")
+        tap("beta Unasked")
+        wait_for(port, "beta token3=cancelled")
 
         # 3. Broadcasts: RECEIVER_EXPORTED vs RECEIVER_NOT_EXPORTED, setPackage scoping, manifest <receiver>.
         tap("alpha BcAll")

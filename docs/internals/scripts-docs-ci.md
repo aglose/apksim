@@ -104,7 +104,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `EchoService` over `DesktopBinders` (distinct caller virtual UID, `clearCallingIdentity`/
   `restoreCallingIdentity`, 1,000-call microbenchmark printing idle MiB and mean µs/call,
   `FLAG_ONEWAY`, bidirectional callback `IBinder`, pipe `ParcelFileDescriptor`, `linkToDeath`),
-  `PrivateService` `SecurityException`, `startService`/`stopService`, `PublicProvider` and
+  `PrivateService` `SecurityException`, services and activities behind normal, signature and system
+  permissions (Alpha is signed with one key, Beta and Gamma with another), a custom Parcelable
+  through provider `call` and an ordered broadcast's result, the owner of a binder sent in an Intent or a result, `startService`/`stopService`, `PublicProvider` and
   `PrivateProvider` (`SecurityException`, `grantUriPermission`, `revokeUriPermission`, cross-app
   Intent `FLAG_GRANT_READ_URI_PERMISSION`), broadcasts (`RECEIVER_EXPORTED` vs
   `RECEIVER_NOT_EXPORTED`, `setPackage`, manifest `<receiver>`), and guest `JobScheduler`

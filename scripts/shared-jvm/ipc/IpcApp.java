@@ -10,11 +10,13 @@ import android.app.job.JobService;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.ContentProvider;
+import android.content.ContentProviderClient;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -25,6 +27,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
+import android.os.Parcelable;
 import android.os.PersistableBundle;
 import android.os.RemoteException;
 import android.view.View;
@@ -76,7 +79,7 @@ public class IpcApp extends Activity {
   private ServiceConnection echoConn;
   private int dynExpCount, dynNotExpCount;
   private String lastDynExp = "none";
-  private BroadcastReceiver expReceiver, notExpReceiver;
+  private BroadcastReceiver expReceiver, notExpReceiver, noteReceiver;
 
   private static String shortName(String pkg) {
     if (ALPHA.equals(pkg)) return "alpha";
@@ -177,6 +180,16 @@ public class IpcApp extends Activity {
     };
     registerReceiver(notExpReceiver, new IntentFilter("dev.apksim.ipc.BC_GLOBAL"), Context.RECEIVER_NOT_EXPORTED);
 
+    noteReceiver = new BroadcastReceiver() {
+      @Override public void onReceive(Context context, Intent intent) {
+        Bundle extras = getResultExtras(true);
+        extras.setClassLoader(IpcApp.class.getClassLoader());
+        Note note = extras.getParcelable("note");
+        extras.putParcelable("note", new Note(note.text + "+" + me));
+      }
+    };
+    registerReceiver(noteReceiver, new IntentFilter("dev.apksim.ipc.BC_NOTE"), Context.RECEIVER_EXPORTED);
+
     addRow(this, layout,
         me + " BindNext", v -> doBindNext(),
         me + " Bench", v -> doBench());
@@ -241,7 +254,19 @@ public class IpcApp extends Activity {
 
     addRow(this, layout,
         me + " SchedJobs", v -> doScheduleJobs(),
-        null, null);
+        me + " Perms", v -> doPermissions());
+
+    addRow(this, layout,
+        me + " CallNote", v -> doCallNote(false),
+        me + " ClientNote", v -> doCallNote(true));
+
+    addRow(this, layout,
+        me + " Token", v -> startActivityForResult(tokenScreen(NormalScreen.class), 1),
+        me + " SigToken", v -> startActivityForResult(tokenScreen(SignatureScreen.class), 2));
+
+    addRow(this, layout,
+        me + " Unasked", v -> startActivityForResult(tokenScreen(UnaskedScreen.class), 3),
+        me + " BcNote", v -> doOrderedNote());
 
     setContentView(layout);
   }
@@ -249,6 +274,7 @@ public class IpcApp extends Activity {
   @Override protected void onDestroy() {
     if (expReceiver != null) try { unregisterReceiver(expReceiver); } catch (Exception ignored) { }
     if (notExpReceiver != null) try { unregisterReceiver(notExpReceiver); } catch (Exception ignored) { }
+    if (noteReceiver != null) try { unregisterReceiver(noteReceiver); } catch (Exception ignored) { }
     if (echoConn != null) try { unbindService(echoConn); } catch (Exception ignored) { }
     if (active == this) active = null;
     super.onDestroy();
@@ -449,6 +475,120 @@ public class IpcApp extends Activity {
         + " sync=" + syncJs.getAllPendingJobs().size());
   }
 
+  /** Binding the next app's services: one behind a normal permission, a signature one, and one only the system holds. */
+  private void doPermissions() {
+    String next = shortName(nextPkg).toUpperCase(Locale.ROOT);
+    status.setText(me + " perms normal=" + binds(NormalService.class) + " signature=" + binds(SignatureService.class)
+        + " system=" + binds(SystemService.class)
+        + " self=" + (checkSelfPermission("dev.apksim.ipc.SIGNATURE_" + next) == PackageManager.PERMISSION_GRANTED));
+  }
+
+  private String binds(Class<?> service) {
+    ServiceConnection c = new ServiceConnection() {
+      @Override public void onServiceConnected(ComponentName name, IBinder b) {}
+      @Override public void onServiceDisconnected(ComponentName name) {}
+    };
+    try {
+      boolean ok = bindService(new Intent().setComponent(new ComponentName(nextPkg, service.getName())), c, BIND_AUTO_CREATE);
+      unbindService(c);
+      return ok ? "yes" : "no";
+    } catch (SecurityException e) {
+      return "denied";
+    }
+  }
+
+  /** ContentResolver.call, or a ContentProviderClient's, with this app's Parcelable and binder there and theirs back. */
+  private void doCallNote(boolean client) {
+    try {
+      Bundle extras = new Bundle();
+      extras.putParcelable("note", new Note("hi-" + me));
+      extras.putBinder("token", new Token());
+      Uri uri = Uri.parse("content://" + nextPkg + ".public");
+      Bundle answer;
+      if (client) {
+        try (ContentProviderClient c = getContentResolver().acquireContentProviderClient(uri)) {
+          answer = c.call("note", null, extras);
+        }
+      } else {
+        answer = getContentResolver().call(uri, "note", null, extras);
+      }
+      answer.setClassLoader(getClassLoader());
+      Note note = answer.getParcelable("note");
+      status.setText(me + (client ? " client" : " call") + "=" + note.text + " theirs=" + Token.ask(answer.getBinder("token")));
+    } catch (Throwable t) {
+      status.setText(me + " callErr=" + t);
+    }
+  }
+
+  /** An ordered broadcast whose result extras hold a Parcelable that every app has its own class of. */
+  private void doOrderedNote() {
+    Bundle extras = new Bundle();
+    extras.putParcelable("note", new Note("hi"));
+    sendOrderedBroadcast(new Intent("dev.apksim.ipc.BC_NOTE"), null, new BroadcastReceiver() {
+      @Override public void onReceive(Context context, Intent intent) {
+        Bundle result = getResultExtras(true);
+        result.setClassLoader(IpcApp.class.getClassLoader());
+        Note note = result.getParcelable("note");
+        status.setText(me + " ordered=" + note.text + ".");
+      }
+    }, null, RESULT_OK, null, extras);
+  }
+
+  private Intent tokenScreen(Class<?> screen) {
+    Bundle b = new Bundle();
+    b.putBinder("token", new Token());
+    return new Intent().setComponent(new ComponentName(nextPkg, screen.getName())).putExtras(b);
+  }
+
+  @Override protected void onActivityResult(int request, int result, Intent data) {
+    super.onActivityResult(request, result, data);
+    status.setText(me + " token" + request + "=" + (result != RESULT_OK || data == null ? "cancelled"
+        : Token.ask(data.getExtras().getBinder("token"))));
+  }
+
+  /** A binder that says which uid calls it, and which one it runs as itself. */
+  static final class Token extends Binder {
+    @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+      if (code != TX_CALLBACK) return false;
+      int caller = Binder.getCallingUid();
+      long id = Binder.clearCallingIdentity();
+      reply.writeString(caller + ">" + Binder.getCallingUid());
+      Binder.restoreCallingIdentity(id);
+      return true;
+    }
+
+    static String ask(IBinder token) {
+      Parcel data = Parcel.obtain();
+      Parcel reply = Parcel.obtain();
+      try {
+        token.transact(TX_CALLBACK, data, reply, 0);
+        return reply.readString();
+      } catch (RemoteException e) {
+        return e.toString();
+      } finally {
+        data.recycle();
+        reply.recycle();
+      }
+    }
+  }
+
+  /** Each app has its own copy of this class. */
+  public static final class Note implements Parcelable {
+    final String text;
+
+    Note(String text) {
+      this.text = text;
+    }
+
+    @Override public int describeContents() { return 0; }
+    @Override public void writeToParcel(Parcel out, int flags) { out.writeString(text); }
+
+    public static final Creator<Note> CREATOR = new Creator<>() {
+      @Override public Note createFromParcel(Parcel in) { return new Note(in.readString()); }
+      @Override public Note[] newArray(int n) { return new Note[n]; }
+    };
+  }
+
   private static String readAll(FileInputStream fis) throws IOException {
     byte[] buf = new byte[512];
     int n, total = 0;
@@ -530,6 +670,39 @@ public class IpcApp extends Activity {
     }
   }
 
+  public static class NormalService extends Service {
+    @Override public IBinder onBind(Intent intent) { return new Binder(); }
+  }
+
+  public static final class SignatureService extends NormalService {}
+
+  public static final class SystemService extends NormalService {}
+
+  /** Says who the binder in its intent takes it for, and gives one of its own back. */
+  public static class NormalScreen extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      String me = shortName(getPackageName());
+      LinearLayout layout = new LinearLayout(this);
+      layout.setOrientation(LinearLayout.VERTICAL);
+      TextView tv = new TextView(this);
+      tv.setTextSize(10f);
+      tv.setText(me + " " + getClass().getSimpleName() + " token=" + Token.ask(getIntent().getExtras().getBinder("token")));
+      layout.addView(tv);
+      layout.addView(compactButton(this, me + " Return", v -> {
+        Bundle b = new Bundle();
+        b.putBinder("token", new Token());
+        setResult(RESULT_OK, new Intent().putExtras(b));
+        finish();
+      }));
+      setContentView(layout);
+    }
+  }
+
+  public static final class SignatureScreen extends NormalScreen {}
+
+  public static final class UnaskedScreen extends NormalScreen {}
+
   public static final class PrivateService extends Service {
     @Override public IBinder onBind(Intent intent) {
       return new Binder();
@@ -593,6 +766,16 @@ public class IpcApp extends Activity {
       } catch (IOException e) {
         throw new FileNotFoundException(e.getMessage());
       }
+    }
+
+    @Override public Bundle call(String method, String arg, Bundle extras) {
+      extras.setClassLoader(getClass().getClassLoader());
+      Note note = extras.getParcelable("note");
+      Bundle answer = new Bundle();
+      answer.putParcelable("note", new Note(note.text + "@" + shortName(getContext().getPackageName())
+          + " mine=" + Token.ask(extras.getBinder("token"))));
+      answer.putBinder("token", new Token());
+      return answer;
     }
 
     @Override public String getType(Uri uri) { return "vnd.android.cursor.dir/items"; }

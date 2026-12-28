@@ -71,7 +71,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `cancelFor(pkg)`), `ShadowSimPackageManager` queries `(myPid(), DesktopIpc.uidOf(pkg))`,
     and `ShadowSimContextImpl` implements AOSP-accurate `checkSelfPermission` /
     `checkCallingPermission` / `checkCallingOrSelfPermission` alongside per-guest
-    `mOpPackageName` and `mAttributionSource`.
+    `mOpPackageName` and `mAttributionSource`. `register` settles the permissions the desktop's own
+    apps declare (`grantDeclaredPermissions`): each app was installed before its peers were known,
+    when another app's permission counts as granted. `holdsPermission` falls back on what an install
+    grants (`atInstall`), not on the app merely asking: any permission but a dangerous one used to
+    pass, so `BIND_JOB_SERVICE` and a stranger's signature permission did too.
   - `DesktopBinders` wraps cross-app `IBinder`s in `DesktopBinderProxy` (`queryLocalInterface`
     returns `null`; sync `transact` runs on the `apksim-desktop-binder` daemon pool;
     `FLAG_ONEWAY` runs on a per-binder serial FIFO queue), deep-copies `ShadowParcel.ByteBuffer`
@@ -79,7 +83,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     and `ShadowSimParcel.HELD` FDs, wraps/unwraps bidirectional `IBinder`s, copies
     `Serializable` values with the receiver's `ClassLoader`, propagates calling identity and
     `withPackage`, supports `linkToDeath`/`unlinkToDeath`, and delivers deaths on
-    `teardown(pkg)`. `DesktopServices` handles `startService`/`stopService`/`bindService`/
+    `teardown(pkg)`. `copyIntent` is the one way an Intent or a result crosses, activities too
+    (`Host.prepareDesktopIntent`, `ActivityResults.finished`): a plain Parcel copy hands over a raw
+    binder, whose calls run as the receiver. `DesktopServices` handles `startService`/`stopService`/`bindService`/
     `unbindService` (enforcing explicit intents, `exported`, `ServiceInfo.permission`, attaching
     guest services through their own `AppComponentFactory`/`ClassLoader`/`Context`/`Application`,
     and ticking in Host's loop).
@@ -88,7 +94,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     (`grantUriPermission`, `revokeUriPermission`, `grantForIntent`), and
     `ShadowSimContentResolver` intercepts all query/insert/bulkInsert/update/delete/getType/call/
     applyBatch/stream and `acquire*` paths through per-caller `GuardedProvider`s with
-    `AttributionSource` and `ShadowBinder` calling identity when `DesktopIpc.active`.
+    `AttributionSource` and `ShadowBinder` calling identity when `DesktopIpc.active`. Bundles that
+    go into a provider, the one `call` returns and an ordered broadcast's result extras pass `DesktopBinders.copyBundle`: the same class
+    in two apps' loaders is two classes, so a Parcelable handed over as it is failed its cast. Not
+    done: a Cursor's extras, `applyBatch`'s extras and results.
   - `DesktopBroadcasts` (with `ShadowSimBroadcastReceiver.isFor` checking
     `component.getPackageName()`) unifies dynamic (`RECEIVER_EXPORTED`/`RECEIVER_NOT_EXPORTED`/
     API 34) and manifest `<receiver>` delivery across primary and guests with Parcel-copied

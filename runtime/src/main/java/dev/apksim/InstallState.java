@@ -421,7 +421,7 @@ final class InstallState {
   }
 
   /** Whether installing grants [permission] (with [runtime]: --permissions grant, runtime ones as well). */
-  private static boolean eligible(android.content.pm.PackageManager pm, String pkg, String permission, boolean runtime) {
+  static boolean eligible(android.content.pm.PackageManager pm, String pkg, String permission, boolean runtime) {
     android.content.pm.PermissionInfo info;
     try {
       info = pm.getPermissionInfo(permission, 0);
@@ -437,7 +437,7 @@ final class InstallState {
   }
 
   /** Granted at install at base protection level [protection]: normal always, dangerous with [runtime], signature if [own]. */
-  private static boolean grantedAt(int protection, boolean runtime, boolean own) {
+  static boolean grantedAt(int protection, boolean runtime, boolean own) {
     if (protection == android.content.pm.PermissionInfo.PROTECTION_NORMAL) return true;
     if (protection == android.content.pm.PermissionInfo.PROTECTION_DANGEROUS) return runtime;
     if (protection == android.content.pm.PermissionInfo.PROTECTION_SIGNATURE) return own;

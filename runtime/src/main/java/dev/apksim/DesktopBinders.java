@@ -1,10 +1,12 @@
 package dev.apksim;
 
 import android.content.Intent;
+import android.os.Bundle;
 import android.os.DeadObjectException;
 import android.os.IBinder;
 import android.os.IInterface;
 import android.os.Parcel;
+import android.os.Parcelable;
 import android.os.Process;
 import android.os.RemoteException;
 import android.os.UserHandle;
@@ -55,7 +57,8 @@ final class DesktopBinders {
 
   /**
    * Returns an {@link IBinder} suitable for {@code callerPkg} to invoke {@code real} owned by {@code ownerPkg}.
-   * Same-package returns the raw binder; returning a proxy to its own owner unwraps it back to the original binder.
+   * Same-package, or an owner that is not known (empty), returns the raw binder; returning a proxy to its own owner
+   * unwraps it back to the original binder.
    */
   static IBinder proxy(IBinder real, String ownerPkg, String callerPkg) {
     if (real == null) return null;
@@ -63,7 +66,7 @@ final class DesktopBinders {
       if (p.ownerPkg.equals(callerPkg)) return p.real;
       return proxy(p.real, p.ownerPkg, callerPkg);
     }
-    if (ownerPkg == null || callerPkg == null || ownerPkg.equals(callerPkg)) return real;
+    if (ownerPkg == null || ownerPkg.isEmpty() || callerPkg == null || ownerPkg.equals(callerPkg)) return real;
     synchronized (BY_OWNER) {
       List<WeakReference<DesktopBinderProxy>> list = BY_OWNER.computeIfAbsent(ownerPkg, k -> new ArrayList<>());
       for (Iterator<WeakReference<DesktopBinderProxy>> it = list.iterator(); it.hasNext(); ) {
@@ -126,15 +129,28 @@ final class DesktopBinders {
     if (senderPkg == null || receiverPkg == null || senderPkg.equals(receiverPkg)) {
       return new Intent(src);
     }
+    Intent copy = copy(src, Intent.CREATOR, senderPkg, receiverPkg);
+    ClassLoader loader = DesktopIpc.loaderOf(receiverPkg);
+    if (loader != null) copy.setExtrasClassLoader(loader);
+    return copy;
+  }
+
+  /** The same for a Bundle that goes with a provider call, or comes back from one. Within an app it is handed on as it is. */
+  static Bundle copyBundle(Bundle src, String senderPkg, String receiverPkg) {
+    if (src == null || senderPkg == null || receiverPkg == null || senderPkg.equals(receiverPkg)) return src;
+    Bundle copy = copy(src, Bundle.CREATOR, senderPkg, receiverPkg);
+    ClassLoader loader = DesktopIpc.loaderOf(receiverPkg);
+    if (loader != null) copy.setClassLoader(loader);
+    return copy;
+  }
+
+  private static <T extends Parcelable> T copy(T src, Parcelable.Creator<T> creator, String senderPkg, String receiverPkg) {
     Parcel p1 = Parcel.obtain();
     Parcel p2 = Parcel.obtain();
     try {
       src.writeToParcel(p1, 0);
       copyParcel(p1, p2, senderPkg, receiverPkg);
-      Intent copy = Intent.CREATOR.createFromParcel(p2);
-      ClassLoader loader = DesktopIpc.loaderOf(receiverPkg);
-      if (loader != null) copy.setExtrasClassLoader(loader);
-      return copy;
+      return creator.createFromParcel(p2);
     } finally {
       p1.recycle();
       p2.recycle();

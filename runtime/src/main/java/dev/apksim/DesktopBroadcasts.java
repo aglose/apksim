@@ -53,15 +53,24 @@ final class DesktopBroadcasts {
     int code;
     String data;
     Bundle extras;
+    /** The app that [extras] come from: the sender, then the last receiver. */
+    String owner;
     boolean aborted;
 
-    OrderedState(int code, String data, Bundle extras) {
+    OrderedState(int code, String data, Bundle extras, String owner) {
+      this.owner = owner;
       this.code = code;
       this.data = data;
       this.extras = extras;
     }
 
-    void take(BroadcastReceiver.PendingResult pr) {
+    /** The extras as [pkg] gets them: a copy in its own classes if another app put them there. */
+    Bundle extrasFor(String pkg) {
+      return DesktopBinders.copyBundle(extras, owner, pkg);
+    }
+
+    void take(BroadcastReceiver.PendingResult pr, String receiverPkg) {
+      owner = receiverPkg;
       code = pr.getResultCode();
       data = pr.getResultData();
       extras = pr.getResultExtras(false);
@@ -107,7 +116,7 @@ final class DesktopBroadcasts {
     int senderUid = senderPkg.equals(SYSTEM) ? Process.SYSTEM_UID : rawUid >= 0 ? rawUid : Process.myUid();
     boolean explicit = intent.getComponent() != null || intent.getPackage() != null;
     List<Target> targets = collectTargets(senderPkg, intent, receiverPermission);
-    OrderedState state = new OrderedState(initialCode, initialData, initialExtras);
+    OrderedState state = new OrderedState(initialCode, initialData, initialExtras, senderPkg);
     deliverOrdered(0, targets, caller, senderPkg, senderUid, intent, explicit, resultReceiver, scheduler, state);
   }
 
@@ -120,7 +129,7 @@ final class DesktopBroadcasts {
         ClassLoader loader = DesktopIpc.loaderOf(senderPkg);
         if (loader != null) copy.setExtrasClassLoader(loader);
         h.post(() -> DesktopIpc.withPackage(senderPkg, () -> {
-          BroadcastReceiver.PendingResult pr = new BroadcastReceiver.PendingResult(state.code, state.data, state.extras,
+          BroadcastReceiver.PendingResult pr = new BroadcastReceiver.PendingResult(state.code, state.data, state.extrasFor(senderPkg),
               TYPE_UNREGISTERED, true, false, false, null, 0, 0, senderUid, senderPkg);
           give(resultReceiver, pr);
           Context ctx = caller != null ? caller : DesktopIpc.appOf(senderPkg);
@@ -149,7 +158,7 @@ final class DesktopBroadcasts {
       // goAsync(): the next one waits for finish(), as long as a device would (BROADCAST_FG_TIMEOUT).
       BroadcastReceiver.PendingResult async = held;
       Shadows.shadowOf(async).getFuture().addListener(() -> MAIN.post(() -> {
-        if (!gone.get()) state.take(async);
+        if (!gone.get()) state.take(async, t.receiverPkg);
         next.run();
       }), Runnable::run);
       MAIN.postDelayed(next, 10_000);
@@ -173,14 +182,14 @@ final class DesktopBroadcasts {
       }
       int code = ordered ? state.code : 0;
       String data = ordered ? state.data : null;
-      Bundle extras = ordered ? state.extras : null;
+      Bundle extras = ordered ? state.extrasFor(t.receiverPkg) : null;
       BroadcastReceiver.PendingResult pr = new BroadcastReceiver.PendingResult(code, data, extras, type, ordered, false,
           false, null, 0, 0, senderUid, senderPkg);
       AtomicBoolean abort = give(receiver, pr);
       receiver.onReceive(t.receiverContext, copy);
       if (!ordered) return;
       state.aborted = abort.get();
-      if (receiver.getPendingResult() == pr) state.take(pr);
+      if (receiver.getPendingResult() == pr) state.take(pr, t.receiverPkg);
       else held[0] = pr;
     });
     return held[0];

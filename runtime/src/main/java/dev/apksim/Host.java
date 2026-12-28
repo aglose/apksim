@@ -2826,21 +2826,9 @@ public class Host {
     }
   }
 
-  private static Intent prepareDesktopIntent(Intent next, ActivityInfo info, boolean crossApp) {
-    Intent copy;
-    if (crossApp) {
-      android.os.Parcel parcel = android.os.Parcel.obtain();
-      try {
-        next.writeToParcel(parcel, 0);
-        parcel.setDataPosition(0);
-        copy = Intent.CREATOR.createFromParcel(parcel);
-      } finally {
-        parcel.recycle();
-      }
-    } else {
-      copy = new Intent(next);
-    }
-    return copy.setComponent(new ComponentName(info.packageName, info.name));
+  private static Intent prepareDesktopIntent(Intent next, ActivityInfo info, String callerPkg) {
+    return DesktopBinders.copyIntent(next, callerPkg, info.packageName)
+        .setComponent(new ComponentName(info.packageName, info.name));
   }
 
   private void startDesktop(ShadowActivity.IntentForResult start) throws Exception {
@@ -2909,6 +2897,13 @@ public class Host {
       return;
     }
 
+    if (info.permission != null && !callerPkg.equals(info.packageName) && !DesktopIpc.holdsPermission(callerPkg, info.permission)) {
+      System.err.println("[apksim] refusing desktop activity " + next + ": requires permission " + info.permission);
+      ActivityResults.Request cancelled = activeRequest;
+      if (cancelled != null) Crashes.app(() -> results.cancel(cancelled));
+      return;
+    }
+
     int flags = next.getFlags();
     int docMode = info.documentLaunchMode;
     boolean newDoc = (flags & Intent.FLAG_ACTIVITY_NEW_DOCUMENT) != 0;
@@ -2934,7 +2929,7 @@ public class Host {
     if (crossApp) {
       DesktopProviders.grantForIntent(callerPkg, info.packageName, next);
     }
-    Intent opened = prepareDesktopIntent(next, info, crossApp);
+    Intent opened = prepareDesktopIntent(next, info, callerPkg);
 
     DesktopTasks.TaskSlot homeSlot = desktop.staticByPkg.get(info.packageName);
     String targetAffinity = info.taskAffinity;

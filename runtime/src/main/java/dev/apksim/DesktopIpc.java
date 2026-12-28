@@ -7,10 +7,14 @@ import android.content.pm.PackageManager;
 import android.content.pm.PackageParser;
 import android.content.pm.PermissionInfo;
 import android.os.Process;
+import dev.apksim.serve.ApkSigners;
+import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +22,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 
 /**
  * Shared-JVM desktop IPC registry: tracks primary and guest packages, their virtual UIDs, ClassLoaders, manifests,
@@ -46,6 +51,9 @@ public final class DesktopIpc {
     final Path apk;
     final ClassLoader loader;
     final Set<String> requestedPermissions;
+    /** The permissions its manifest declares, with their protection levels. */
+    final Map<String, PermissionInfo> declaredPermissions;
+    private Set<ByteBuffer> signers;
 
     AppEntry(String pkg, Application app, PackageParser.Package parsed, AppComponentFactory factory,
         Function<Context, Context> contextFactory, AppClasses classes, int uid, Path apk) {
@@ -63,6 +71,33 @@ public final class DesktopIpc {
         perms.addAll(parsed.requestedPermissions);
       }
       this.requestedPermissions = Collections.unmodifiableSet(perms);
+      Map<String, PermissionInfo> declared = new HashMap<>();
+      if (parsed != null && parsed.permissions != null) {
+        for (PackageParser.Permission p : parsed.permissions) {
+          // The framework's own stay as it declares them, whatever an app says.
+          if (!InstallState.frameworkProtection().containsKey(p.info.name)) declared.put(p.info.name, p.info);
+        }
+      }
+      this.declaredPermissions = Collections.unmodifiableMap(declared);
+    }
+
+    /** The certificates its APK is signed with: none for an unsigned one, which has no signer in common with any other. */
+    private synchronized Set<ByteBuffer> signers() {
+      if (signers == null) {
+        Set<ByteBuffer> found = new HashSet<>();
+        try {
+          ApkSigners.Certificates c = apk == null ? null : ApkSigners.certificatesOf(apk);
+          if (c != null) for (byte[] cert : c.certs()) found.add(ByteBuffer.wrap(cert));
+        } catch (IOException e) {
+          System.err.println("[apksim] APK signing certificates of " + pkg + ": " + e.getMessage());
+        }
+        signers = found;
+      }
+      return signers;
+    }
+
+    boolean sameSigner(AppEntry other) {
+      return this == other || !signers().isEmpty() && signers().equals(other.signers());
     }
 
     int targetSdkVersion() {
@@ -98,7 +133,7 @@ public final class DesktopIpc {
   public static void register(String pkg, Application app, PackageParser.Package parsed, AppComponentFactory factory,
       Function<Context, Context> contextFactory, AppClasses classes, int uid, Path apk) {
     AppEntry entry = new AppEntry(pkg, app, parsed, factory, contextFactory, classes, uid, apk);
-    APPS.put(pkg, entry);
+    AppEntry before = APPS.put(pkg, entry);
     if (uid >= 0) BY_UID.put(uid, pkg);
     if (entry.loader != null && entry.loader != ClassLoader.getSystemClassLoader()) {
       BY_LOADER.put(entry.loader, pkg);
@@ -108,6 +143,42 @@ public final class DesktopIpc {
     if (primary != null && pkg.equals(primary)) {
       DesktopProviders.registerPrimaryProviders(entry);
     }
+    if (before == null) grantDeclaredPermissions(entry);  // not again after `restart`: a runtime one may be granted by now
+  }
+
+  /**
+   * The permissions that the desktop's apps declare, as installing them all grants them. Each app was installed before
+   * its peers were known, when another app's permission counts as granted (InstallState.eligible).
+   */
+  private static void grantDeclaredPermissions(AppEntry added) {
+    Application primary = RuntimeEnvironment.getApplication();
+    if (primary == null) return;
+    boolean runtime = "grant".equals(System.getProperty("apksim.permissions"));
+    for (AppEntry e : APPS.values()) {
+      for (String perm : e.requestedPermissions) {
+        AppEntry owner = declarer(perm);
+        if (owner == null || e != added && owner != added) continue;
+        if (atInstall(e, perm, runtime)) Shadows.shadowOf(primary).grantPermissions(Process.myPid(), e.uid, perm);
+        else Shadows.shadowOf(primary).denyPermissions(Process.myPid(), e.uid, perm);
+      }
+    }
+  }
+
+  /** The desktop's app that declares [perm], or null. */
+  private static AppEntry declarer(String perm) {
+    for (AppEntry e : APPS.values()) {
+      if (e.declaredPermissions.containsKey(perm)) return e;
+    }
+    return null;
+  }
+
+  /** Whether installing [e] grants it [perm], which it asks for: a signature permission if its declarer has the same signer. */
+  private static boolean atInstall(AppEntry e, String perm, boolean runtime) {
+    AppEntry owner = declarer(perm);
+    if (owner == null) return e.app != null && InstallState.eligible(e.app.getPackageManager(), e.pkg, perm, runtime);
+    int protection = owner.declaredPermissions.get(perm).getProtection();
+    return InstallState.grantedAt(protection, runtime,
+        protection == PermissionInfo.PROTECTION_SIGNATURE && e.sameSigner(owner));
   }
 
   public static void unregisterAll() {
@@ -273,20 +344,9 @@ public final class DesktopIpc {
       if (checkApp.checkPermission(perm, Process.myPid(), e.uid) == PackageManager.PERMISSION_GRANTED) {
         return true;
       }
-      // Normal / custom install-time permissions declared in <uses-permission> count as held unless dangerous.
-      if (e.requestedPermissions.contains(perm) && !isDangerous(checkApp.getPackageManager(), perm)) {
-        return true;
-      }
+      // An install-time one stays held where the package manager lost the grant. A runtime one is only what was granted.
+      if (e.requestedPermissions.contains(perm) && atInstall(e, perm, false)) return true;
     }
     return false;
-  }
-
-  private static boolean isDangerous(PackageManager pm, String perm) {
-    if (pm == null) return false;
-    try {
-      return (pm.getPermissionInfo(perm, 0).getProtection() & PermissionInfo.PROTECTION_DANGEROUS) != 0;
-    } catch (PackageManager.NameNotFoundException | RuntimeException e) {
-      return false;
-    }
   }
 }

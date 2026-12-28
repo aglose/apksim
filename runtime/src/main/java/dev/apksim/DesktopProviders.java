@@ -375,6 +375,14 @@ public final class DesktopProviders {
     }
   }
 
+  /** ContentProvider.call across apps: each side gets the other's Bundle as a copy in its own classes ({@link DesktopBinders#copyBundle}). */
+  static Bundle call(ProviderRecord rec, String callerPkg, String authority, String method, String arg, Bundle extras) {
+    Bundle sent = DesktopBinders.copyBundle(extras, callerPkg, rec.ownerPkg);
+    Bundle answer = invokeUnchecked(rec, callerPkg, () -> authority == null
+        ? rec.provider.call(method, arg, sent) : rec.provider.call(authority, method, arg, sent));
+    return DesktopBinders.copyBundle(answer, rec.ownerPkg, callerPkg);
+  }
+
   private static Object setCallingAttribution(ContentProvider provider, int uid, String pkg) {
     if (SET_CALLING_ATTRIBUTION == null || pkg == null) return null;
     try {
@@ -421,6 +429,11 @@ public final class DesktopProviders {
       this.callerPkg = callerPkg;
     }
 
+    /** The caller's Bundle, as the provider gets it. */
+    private Bundle sent(Bundle b) {
+      return DesktopBinders.copyBundle(b, callerPkg, rec.ownerPkg);
+    }
+
     @Override
     public boolean onCreate() {
       return true;
@@ -438,7 +451,8 @@ public final class DesktopProviders {
     @Override
     public Cursor query(Uri uri, String[] projection, Bundle queryArgs, CancellationSignal cancellationSignal) {
       checkAccess(rec, callerPkg, uri, false);
-      return invokeUnchecked(rec, callerPkg, () -> rec.provider.query(uri, projection, queryArgs, cancellationSignal));
+      Bundle args = sent(queryArgs);
+      return invokeUnchecked(rec, callerPkg, () -> rec.provider.query(uri, projection, args, cancellationSignal));
     }
 
     @Override
@@ -471,7 +485,8 @@ public final class DesktopProviders {
     @Override
     public Uri insert(Uri uri, ContentValues values, Bundle extras) {
       checkAccess(rec, callerPkg, uri, true);
-      return invokeUnchecked(rec, callerPkg, () -> rec.provider.insert(uri, values, extras));
+      Bundle sent = sent(extras);
+      return invokeUnchecked(rec, callerPkg, () -> rec.provider.insert(uri, values, sent));
     }
 
     @Override
@@ -489,7 +504,8 @@ public final class DesktopProviders {
     @Override
     public int update(Uri uri, ContentValues values, Bundle extras) {
       checkAccess(rec, callerPkg, uri, true);
-      return invokeUnchecked(rec, callerPkg, () -> rec.provider.update(uri, values, extras));
+      Bundle sent = sent(extras);
+      return invokeUnchecked(rec, callerPkg, () -> rec.provider.update(uri, values, sent));
     }
 
     @Override
@@ -501,19 +517,20 @@ public final class DesktopProviders {
     @Override
     public int delete(Uri uri, Bundle extras) {
       checkAccess(rec, callerPkg, uri, true);
-      return invokeUnchecked(rec, callerPkg, () -> rec.provider.delete(uri, extras));
+      Bundle sent = sent(extras);
+      return invokeUnchecked(rec, callerPkg, () -> rec.provider.delete(uri, sent));
     }
 
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
       checkReachable(rec, callerPkg, null);
-      return invokeUnchecked(rec, callerPkg, () -> rec.provider.call(method, arg, extras));
+      return DesktopProviders.call(rec, callerPkg, null, method, arg, extras);
     }
 
     @Override
     public Bundle call(String authority, String method, String arg, Bundle extras) {
       checkReachable(rec, callerPkg, null);
-      return invokeUnchecked(rec, callerPkg, () -> rec.provider.call(authority, method, arg, extras));
+      return DesktopProviders.call(rec, callerPkg, authority, method, arg, extras);
     }
 
     @Override
@@ -594,7 +611,8 @@ public final class DesktopProviders {
     public AssetFileDescriptor openTypedAssetFile(Uri uri, String mimeTypeFilter, Bundle opts) throws FileNotFoundException {
       checkAccess(rec, callerPkg, uri, false);
       try {
-        return invoke(rec, callerPkg, () -> rec.provider.openTypedAssetFile(uri, mimeTypeFilter, opts));
+        Bundle sent = sent(opts);
+        return invoke(rec, callerPkg, () -> rec.provider.openTypedAssetFile(uri, mimeTypeFilter, sent));
       } catch (FileNotFoundException | RuntimeException e) {
         throw e;
       } catch (Exception e) {
@@ -607,7 +625,8 @@ public final class DesktopProviders {
         throws FileNotFoundException {
       checkAccess(rec, callerPkg, uri, false);
       try {
-        return invoke(rec, callerPkg, () -> rec.provider.openTypedAssetFile(uri, mimeTypeFilter, opts, signal));
+        Bundle sent = sent(opts);
+        return invoke(rec, callerPkg, () -> rec.provider.openTypedAssetFile(uri, mimeTypeFilter, sent, signal));
       } catch (FileNotFoundException | RuntimeException e) {
         throw e;
       } catch (Exception e) {

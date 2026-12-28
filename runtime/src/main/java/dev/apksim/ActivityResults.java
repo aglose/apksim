@@ -176,18 +176,10 @@ final class ActivityResults {
     if (r == null) return;
     ShadowActivity s = shadowOf((Activity) done.get());
     Intent data = s.getResultIntent();
-    if (data != null && !done.get().getPackageName().equals(r.requester().getPackageName())) {
-      if (DesktopIpc.active) {
-        DesktopProviders.grantForIntent(done.get().getPackageName(), r.requester().getPackageName(), data);
-      }
-      android.os.Parcel parcel = android.os.Parcel.obtain();
-      try {
-        data.writeToParcel(parcel, 0);
-        parcel.setDataPosition(0);
-        data = Intent.CREATOR.createFromParcel(parcel);
-      } finally {
-        parcel.recycle();
-      }
+    String from = done.get().getPackageName(), to = r.requester().getPackageName();
+    if (data != null && !from.equals(to)) {
+      if (DesktopIpc.active) DesktopProviders.grantForIntent(from, to, data);
+      data = DesktopBinders.copyIntent(data, from, to);
     }
     deliver(r, s.getResultCode(), data);
   }

@@ -1,5 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.ipcalpha">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+  <!-- _OWN and _NEXT: ipc_check puts in this app's name and that of the one it calls. -->
+  <permission android:name="dev.apksim.ipc.NORMAL_OWN" android:protectionLevel="normal" />
+  <permission android:name="dev.apksim.ipc.SIGNATURE_OWN" android:protectionLevel="signature" />
+  <uses-permission android:name="dev.apksim.ipc.NORMAL_NEXT" />
+  <uses-permission android:name="dev.apksim.ipc.SIGNATURE_NEXT" />
+  <uses-permission android:name="android.permission.BIND_JOB_SERVICE" />
   <application android:name="dev.apksim.ipc.IpcApp$App" android:label="Alpha" android:theme="@android:style/Theme.Material.Light.NoActionBar">
     <activity android:name="dev.apksim.ipc.IpcApp" android:exported="true">
       <intent-filter>
@@ -8,6 +14,12 @@
       </intent-filter>
     </activity>
     <activity android:name="dev.apksim.ipc.IpcApp$GrantScreen" android:exported="true" />
+    <activity android:name="dev.apksim.ipc.IpcApp$NormalScreen" android:exported="true" android:permission="dev.apksim.ipc.NORMAL_OWN" />
+    <activity android:name="dev.apksim.ipc.IpcApp$SignatureScreen" android:exported="true" android:permission="dev.apksim.ipc.SIGNATURE_OWN" />
+    <activity android:name="dev.apksim.ipc.IpcApp$UnaskedScreen" android:exported="true" android:permission="dev.apksim.ipc.UNASKED" />
+    <service android:name="dev.apksim.ipc.IpcApp$NormalService" android:exported="true" android:permission="dev.apksim.ipc.NORMAL_OWN" />
+    <service android:name="dev.apksim.ipc.IpcApp$SignatureService" android:exported="true" android:permission="dev.apksim.ipc.SIGNATURE_OWN" />
+    <service android:name="dev.apksim.ipc.IpcApp$SystemService" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE" />
     <service android:name="dev.apksim.ipc.IpcApp$EchoService" android:exported="true" />
     <service android:name="dev.apksim.ipc.IpcApp$PrivateService" android:exported="false" />
     <service android:name="dev.apksim.ipc.IpcApp$WorkerService" android:exported="true" />
