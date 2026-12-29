@@ -34,7 +34,7 @@ class ServiceAnswersTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val context = instrumentation.targetContext
   private val jobs = context.getSystemService(JobScheduler::class.java)
-  private val onApksim = Build.FINGERPRINT == "robolectric"
+  private val onApksim = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
 
   @After
   fun noJobs() {

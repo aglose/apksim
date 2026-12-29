@@ -2,6 +2,8 @@ package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 /** State a phone's own framework keeps for an app: whose window it is, the bars, the keyboard, the battery and the network. */
@@ -91,6 +93,31 @@ public final class DeviceStateTest {
     expect(0, ((List<?>) vm.call(imm, "getEnabledInputMethodSubtypeList", "(" + INFO + "Z)Ljava/util/List;", keyboard, 0)).size());
     expect(1, vm.call(layout, "equals", "(Ljava/lang/Object;)Z", vm.call(keyboard, "getSubtypeAt", "(I)" + SUBTYPE, 0)));
     expect(1, ((List<?>) vm.call(imm, "getEnabledInputMethodSubtypeList", "(" + INFO + "Z)Ljava/util/List;", null, 1)).size());
+    // Separately obtained descriptors for the same service must work as shortcut keys.
+    String pkg = (String) vm.call(keyboard, "getPackageName", "()" + TEXT);
+    expect(pkg + ".settings.SettingsActivity", vm.call(keyboard, "getSettingsActivity", "()" + TEXT));
+    Map<?, ?> shortcuts = (Map<?, ?>) vm.call(imm, "getShortcutInputMethodsAndSubtypes", "()Ljava/util/Map;");
+    expect(1, shortcuts.size());
+    expect(List.of(layout), shortcuts.get(keyboard));
+    Object enabled = ((List<?>) vm.call(imm, "getEnabledInputMethodList", "()Ljava/util/List;")).get(0);
+    expect(List.of(layout), shortcuts.get(enabled));
+    expect(vm.call(keyboard, "getId", "()" + TEXT).hashCode(), vm.call(enabled, "hashCode", "()I"));
+    Object other = vm.construct(INFO, "(" + TEXT + TEXT + "Ljava/lang/CharSequence;" + TEXT + ")V",
+        pkg, pkg + ".Other", "Other", null);
+    expect(null, shortcuts.get(other));
+    expect(null, vm.call(other, "getSettingsActivity", "()" + TEXT));
+    expect(0, vm.call(other, "getSubtypeCount", "()I"));
+    expect(List.of(), vm.call(imm, "getEnabledInputMethodSubtypeList", "(" + INFO + "Z)Ljava/util/List;", other, 1));
+    Locale original = vm.resources.locale();
+    try {
+      vm.resources.locale(Locale.FRANCE);
+      Map<?, ?> fresh = (Map<?, ?>) vm.call(imm, "getShortcutInputMethodsAndSubtypes", "()Ljava/util/Map;");
+      Object french = ((List<?>) fresh.get(keyboard)).get(0);
+      expect("fr-FR", vm.call(french, "getLanguageTag", "()" + TEXT));
+      expect("en-US", vm.call(((List<?>) shortcuts.get(keyboard)).get(0), "getLanguageTag", "()" + TEXT));
+    } finally {
+      vm.resources.locale(original);
+    }
   }
 
   /** androidx's text preferences ask for the keyboard while they build their dialog. It comes up with the dialog. */

@@ -135,7 +135,10 @@ final class Ime {
         if ((int) a[1] != 0 && (a[0] == null || Keyboards.isBuiltIn(a[0]))) list.add(Keyboards.defaultSubtype(vm)); // implicit from the locale
         return list;
       }
-      case "getShortcutInputMethodsAndSubtypes()Ljava/util/Map;" -> { return new java.util.HashMap<>(); } // no voice keyboard
+      case "getShortcutInputMethodsAndSubtypes()Ljava/util/Map;" -> {
+        // As in ShadowSimInputMethodManager, the shortcut names the active keyboard and layout.
+        return java.util.Map.of(Keyboards.current(vm), java.util.List.of(Keyboards.defaultSubtype(vm)));
+      }
       case "getCurrentInputMethodSubtype()Landroid/view/inputmethod/InputMethodSubtype;" -> { return Keyboards.defaultSubtype(vm); }
       case "getLastInputMethodSubtype()Landroid/view/inputmethod/InputMethodSubtype;" -> { return null; }
       case "isFullscreenMode()Z", "isStylusHandwritingAvailable()Z", "isConnectionlessStylusHandwritingAvailable()Z",

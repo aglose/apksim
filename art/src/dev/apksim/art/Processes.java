@@ -289,17 +289,20 @@ final class Processes {
       case MEMORY -> { return method.equals("<init>()V") ? null : Platform.MISSING; }
       case PROCESS -> { return process(vm, method, a); }
       case POWER -> {
-        // The device keeps THERMAL_STATUS_NONE. Deliver the initial status on the supplied executor.
         switch (method) {
+          case "getCurrentThermalStatus()I" -> { return Thermal.of(vm).status(); }
+          case "getThermalHeadroom(I)F" -> { return Float.floatToRawIntBits(Thermal.of(vm).headroom()); }
+          case "getThermalHeadroomThresholds()Ljava/util/Map;" -> { return Thermal.thresholds(); }
           case "addThermalStatusListener(" + THERMAL + ")V",
                "addThermalStatusListener(Ljava/util/concurrent/Executor;" + THERMAL + ")V" -> {
             Object listener = a[a.length - 1];
             if (listener == null || a[0] == null) throw new Vm.Thrown(new NullPointerException());
-            Tasks.execute(vm, a.length == 1 ? null : a[0], () -> vm.call(listener, "onThermalStatusChanged", "(I)V", 0));
+            Thermal.of(vm).add(a.length == 1 ? null : a[0], listener);
             return null;
           }
           case "removeThermalStatusListener(" + THERMAL + ")V" -> {
             if (a[0] == null) throw new Vm.Thrown(new NullPointerException());
+            Thermal.of(vm).remove(a[0]);
             return null;
           }
         }

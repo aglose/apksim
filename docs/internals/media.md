@@ -487,6 +487,11 @@ accounts), and the instance logs its length, not its text (`serve-check.py` sign
 print or edit the owner's file, and never type the owner's password: if it is missing, ask the owner.
 
 ## Audio devices
+ART's Sound lists the speaker first and an earpiece on phones and foldables. The output ports
+have no fixed profiles. The mixer properties give the sample rate and frame count. The simulated
+microphone describes mono PCM at 48 kHz. SoundTest and six AudioDevicesTest cases cover route
+changes, posted device callbacks and minimum volumes. A seventh needs Robolectric shadow APIs.
+
 `AudioDevices` and `SystemBroadcasts.ShadowSimAudioManager`, in test runs and running instances. `getDevices` lists a
 built-in speaker and, on a phone or foldable, an earpiece; an input only with `--mic` ("Microphone" below; without it
 `android.hardware.microphone` is false). Output is 48000 Hz, 512 frames at a time (CoreAudio's default I/O buffer): PROPERTY_OUTPUT_SAMPLE_RATE and

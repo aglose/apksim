@@ -13,7 +13,17 @@ final class Keyboards {
   private Keyboards() {}
 
   private static Obj info(Vm vm, String pkg, String type, String label) { return Beans.make(vm, INFO, "packageName", pkg, "serviceName", type, "label", label); }
-  static Obj current(Vm vm) { return info(vm, PACKAGE, CLASS, "Android Keyboard"); }
+  static Obj current(Vm vm) {
+    Obj keyboard = info(vm, PACKAGE, CLASS, "Android Keyboard");
+    Beans.set(keyboard, "settingsActivity", PACKAGE + ".settings.SettingsActivity");
+    return keyboard;
+  }
+
+  // InputMethodInfo's identity is its flattened component, independent of its label and settings.
+  private static String id(Obj info) {
+    return new Component((String) Beans.value(info, "packageName", TEXT), (String) Beans.value(info, "serviceName", TEXT)).shortString();
+  }
+
   /** Its one layout, letters for the language the phone is set to. */
   static Obj defaultSubtype(Vm vm) {
     Obj out = vm.allocate(SUBTYPE);
@@ -21,7 +31,8 @@ final class Keyboards {
     return out;
   }
   static boolean isBuiltIn(Object imi) {
-    return imi instanceof Obj o && PACKAGE.equals(Beans.value(o, "packageName", TEXT));
+    return imi instanceof Obj o && PACKAGE.equals(Beans.value(o, "packageName", TEXT))
+        && CLASS.equals(Beans.value(o, "serviceName", TEXT));
   }
   static List<Object> enabled(Vm vm) { return new ArrayList<>(List.of(current(vm))); }
   static List<Object> all(Vm vm) {
@@ -39,14 +50,16 @@ final class Keyboards {
   static Object invoke(Vm vm, Obj self, String method, Object[] a) {
     String pkg = self == null ? null : (String) Beans.value(self, "packageName", TEXT), type = self == null ? null : (String) Beans.value(self, "serviceName", TEXT);
     return switch (method) {
-      case "getId()" + TEXT -> pkg + "/" + (type.startsWith(pkg + ".") ? type.substring(pkg.length()) : type);
+      case "getId()" + TEXT -> id(self);
+      case "hashCode()I" -> id(self).hashCode();
+      case "equals(Ljava/lang/Object;)Z" -> a[0] instanceof Obj o && INFO.equals(o.type) && id(self).equals(id(o)) ? 1 : 0;
       case "getComponent()" + COMPONENT -> vm.construct(COMPONENT, "(" + TEXT + TEXT + ")V", pkg, type);
       case "loadLabel(" + MANAGER + ")" + LABEL -> Beans.value(self, "label", LABEL);
       case "getServiceInfo()Landroid/content/pm/ServiceInfo;" -> Beans.make(vm, "Landroid/content/pm/ServiceInfo;", "packageName", pkg, "name", type, "enabled", 1, "exported", 1,
           "permission", "android.permission.BIND_INPUT_METHOD");
-      case "getSubtypeCount()I" -> PACKAGE.equals(pkg) ? 1 : 0;
+      case "getSubtypeCount()I" -> isBuiltIn(self) ? 1 : 0;
       case "getSubtypeAt(I)" + SUBTYPE -> {
-        if (PACKAGE.equals(pkg) && (int) a[0] == 0) yield defaultSubtype(vm);
+        if (isBuiltIn(self) && (int) a[0] == 0) yield defaultSubtype(vm);
         throw new Vm.Thrown(new IndexOutOfBoundsException("subtype index " + a[0]));
       }
       case "getIsDefaultResourceId()I" -> 0;

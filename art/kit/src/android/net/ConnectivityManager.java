@@ -112,17 +112,21 @@ public class ConnectivityManager {
     return c;
   }
 
-  // An address behind the device's own router, as on an emulator. The computer's addresses and name servers stay private,
-  // so no server is listed: lookups through the system work, and an app with a resolver of its own uses its fallback.
-  private static LinkProperties link() {
+  // Like the sandboxed default engine, advertise only the simulated router for DNS.
+  // Guest system lookups still follow the launch network policy. No host resolver is exposed.
+  private static LinkProperties link(Network network) {
     LinkProperties p = new LinkProperties();
+    boolean wifi = WIFI.equals(network);
+    String iface = wifi ? "wlan0" : "rmnet0";
     try {
       InetAddress router = InetAddress.getByAddress(new byte[]{10, 0, 2, 2}), any = InetAddress.getByAddress(new byte[4]);
-      p.setInterfaceName("wlan0");
-      p.setLinkAddresses(Arrays.asList(new LinkAddress(InetAddress.getByAddress(new byte[]{10, 0, 2, 16}), 24, 128, 0)));
-      p.addRoute(new RouteInfo(new IpPrefix(any, 0), router, "wlan0"));
-      p.addRoute(new RouteInfo(new IpPrefix(router, 24), null, "wlan0"));
-      p.setDhcpServerAddress((Inet4Address) router);
+      InetAddress local = InetAddress.getByAddress(new byte[]{10, 0, 2, wifi ? (byte) 16 : (byte) 15});
+      p.setInterfaceName(iface);
+      p.setLinkAddresses(Arrays.asList(new LinkAddress(local, 24, 128, 0)));
+      p.addRoute(new RouteInfo(new IpPrefix(any, 0), router, iface));
+      p.addRoute(new RouteInfo(new IpPrefix(router, 24), null, iface));
+      p.setDnsServers(Arrays.asList(router));
+      if (wifi) p.setDhcpServerAddress((Inet4Address) router);
     } catch (UnknownHostException impossible) { throw new IllegalStateException(impossible); }
     return p;
   }
@@ -148,7 +152,7 @@ public class ConnectivityManager {
     return network == null ? new Network[0] : new Network[]{network};
   }
   public NetworkCapabilities getNetworkCapabilities(Network network) { return current(network) ? capabilities(network) : null; }
-  public LinkProperties getLinkProperties(Network network) { return current(network) ? link() : null; }
+  public LinkProperties getLinkProperties(Network network) { return current(network) ? link(network) : null; }
   @Deprecated public NetworkInfo getActiveNetworkInfo() { permitted(); return getNetworkInfo(active()); }
   @Deprecated public NetworkInfo getNetworkInfo(Network network) { return current(network) ? info(WIFI.equals(network) ? TYPE_WIFI : TYPE_MOBILE, true) : null; }
   @Deprecated public NetworkInfo getNetworkInfo(int type) { permitted(); return type == TYPE_WIFI || type == TYPE_MOBILE ? info(type, type == TYPE_WIFI ? wifiConnected() : mobileConnected()) : null; }
@@ -239,7 +243,7 @@ public class ConnectivityManager {
       handler.post(() -> {
         if (!signalOnly && registered()) callback.onAvailable(network);
         if (registered()) callback.onCapabilitiesChanged(network, snapshot);
-        if (!signalOnly && registered()) callback.onLinkPropertiesChanged(network, link());
+        if (!signalOnly && registered()) callback.onLinkPropertiesChanged(network, link(network));
         if (!signalOnly && registered()) callback.onBlockedStatusChanged(network, false);
       });
     }

@@ -383,6 +383,10 @@ NONE at launch; `addThermalStatusListener(Executor, listener)` registers (Robole
 overload, and the real one threw "Thermal status listener failed to set"), is called at once with the status and again on
 each `thermal` change, and `getCurrentThermalStatus` agrees (`apksim://system-sources` has a "thermal" line). `getThermalHeadroomThresholds` gives the
 API 37 emulator's values, and `getThermalHeadroom` the threshold of the current status (0.9 with none), so the two agree.
+ART keeps Thermal per VM and forwards the command to declared processes. It queues changes
+under a lock, then submits callbacks outside it so inline executors can reenter. ThermalTest
+and ServiceAnswersTest exercise both engines through UiAutomation. ART's Ime and Keyboards
+expose the active layout in the shortcut map and identify the input method by component.
 `sensor [list|accel X Y Z|gyro X Y Z|tilt PITCH ROLL|shake [MS]|light LUX|proximity near|far|CM|pressure HPA|humidity PCT|temperature C|steps N|+N|heart-rate BPM|off|worn yes|no|reset|NAME off|on]`
 and `--sensor NAME=VALUE` (repeatable; `accel=0:9.8:0`, `tilt=-45:0`; `-Dapksim.sensors`, kept by warm launches) (`Sensors`): SensorManager's sensors, which
 Robolectric's ShadowSensorManager has none of (an app coroutine awaiting a first sensor value hung silently: issue 96's

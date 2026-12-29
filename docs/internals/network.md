@@ -249,6 +249,10 @@ its certificate). Any option turns it on; without one, the hooks cost one static
 - Every NetworkInfo is made by `NetInfos`: Robolectric's `ShadowNetworkInfo.newInstance` skips the constructor, so
   `getTypeName()`, `getSubtypeName()` and `getExtraInfo()` were null and `typeName.equals("WIFI")` threw. The first is
   made before Application.onCreate (the sticky broadcasts): three reflected field writes, no ConnectivityManager class.
+- ART's kit ConnectivityManager advertises one simulated DNS server, the router. WifiManager
+  reports it as dns1 in the DHCP lease. Cellular link properties have their own interface and
+  no DHCP server. WifiTest checks snapshots and callback values. System lookups still follow
+  the launch policy.
 - LinkProperties and bandwidth (`HostNetworks`): the Wi-Fi network has a default route, one DNS server and a DHCP server,
   route and DHCP server the router's address, taken as the subnet's first, not from the host's routing table, so it can be
   wrong. The DNS server is the host's first in `/etc/resolv.conf` (IPv4 if it has one), as an app with a resolver of its own

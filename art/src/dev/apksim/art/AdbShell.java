@@ -64,6 +64,7 @@ final class AdbShell {
         }
         return Bluetooth.ble(app.vm, arg);
       }
+      if (line.equals("thermal") || line.startsWith("thermal ")) return Commands.device(app.vm, "thermal", line.substring(7).trim());
       if (line.equals("sensor") || line.startsWith("sensor ")) return Commands.device(app.vm, "sensor", line.substring(6).trim());
       if (line.equals("location") || line.startsWith("location ")) return Commands.device(app.vm, "location", line.substring(8).trim());
       if (line.equals("network") || line.startsWith("network ")) {
@@ -213,7 +214,7 @@ final class AdbShell {
       case "apksim" -> {
         // No command with a host path, and no implicit access to future control verbs.
         switch (verb) {
-          case "ping", "quit", "device", "sensor", "bluetooth", "ble", "health", "location", "network", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
+          case "ping", "quit", "device", "sensor", "thermal", "bluetooth", "ble", "health", "location", "network", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",
               "open", "logcat" -> { return command(String.join(" ", a.subList(1, n))) + "\n"; }

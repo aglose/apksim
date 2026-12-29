@@ -1,6 +1,9 @@
 package dev.apksim.art;
 
 import dev.apksim.dex.DexFile;
+import java.net.InetAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +29,49 @@ public final class WifiTest {
     expect(null, vm.call(info, "getInformationElements", "()Ljava/util/List;"));
   }
 
+  private static Object link(Vm vm, Object manager, Object network) {
+    return vm.call(manager, "getLinkProperties", "(Landroid/net/Network;)Landroid/net/LinkProperties;", network);
+  }
+
+  private static List<?> dns(Vm vm, Object link) {
+    return (List<?>) vm.call(link, "getDnsServers", "()Ljava/util/List;");
+  }
+
+  private static void leases() {
+    Vm vm = new Vm(List.of(), "fixture");
+    // Both radios report connected, but no host traffic is allowed.
+    Connectivity.Profile.ONLINE.blockedLaunch("true,true,false,-50").initialize(vm);
+    Object wifi = vm.framework.context.instance(Connectivity.WIFI);
+    Object manager = vm.framework.context.instance(Connectivity.MANAGER);
+    Object[] networks = (Object[]) vm.call(manager, "getAllNetworks", "()[Landroid/net/Network;");
+    expect(2, networks.length);
+    Object wlan = link(vm, manager, networks[0]);
+    Object router = vm.call(wlan, "getDhcpServerAddress", "()Ljava/net/Inet4Address;");
+    expect(List.of(router), dns(vm, wlan));
+    int address = ByteBuffer.wrap(((InetAddress) router).getAddress()).order(ByteOrder.LITTLE_ENDIAN).getInt();
+    Object lease = vm.call(wifi, "getDhcpInfo", "()Landroid/net/DhcpInfo;");
+    var primary = DexFile.fieldRef("Landroid/net/DhcpInfo;", "I", "dns1");
+    expect(address, vm.get(primary, lease));
+    expect(0, vm.get(DexFile.fieldRef("Landroid/net/DhcpInfo;", "I", "dns2"), lease));
+    vm.call(wlan, "clear", "()V");
+    expect(List.of(router), dns(vm, link(vm, manager, networks[0])));
+
+    Object mobile = link(vm, manager, networks[1]);
+    expect("rmnet0", vm.call(mobile, "getInterfaceName", "()Ljava/lang/String;"));
+    expect(null, vm.call(mobile, "getDhcpServerAddress", "()Ljava/net/Inet4Address;"));
+    expect(List.of(router), dns(vm, mobile));
+    Connectivity.command(vm, "wifi off");
+    expect(null, link(vm, manager, networks[0]));
+    expect(List.of(router), dns(vm, link(vm, manager, Connectivity.active(vm))));
+    expect(0, vm.get(primary, vm.call(wifi, "getDhcpInfo", "()Landroid/net/DhcpInfo;")));
+    expect(address, vm.get(primary, lease)); // the old lease stays a snapshot
+    Connectivity.command(vm, "offline");
+    expect(null, link(vm, manager, networks[1]));
+    expect(false, Connectivity.online(vm));
+  }
+
   public static void main(String[] args) throws Exception {
+    leases();
     var manifest = Apk.read(Path.of("testapks/keyboard-fixture/keyboard-fixture.apk")).manifest();
     for (String permission : List.of("ACCESS_NETWORK_STATE", "ACCESS_WIFI_STATE", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION")) {
       manifest.startTag("uses-permission", Map.of("android:name", "android.permission." + permission));

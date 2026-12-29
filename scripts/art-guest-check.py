@@ -92,6 +92,17 @@ def suite(args, check):
         "NoSimTelephonyTest": "noSimAnswersAreConsistentAndNonNull",
         "BleAdvertisingTest": "extendedAdvertisingLoopsBackToExtendedScans",
     })
+    check("Thermal state and audio routing", {
+        "ThermalTest": (
+            "a_aListenerIsCalledAtOnceWithNone b_changesReachListenersInOrderAndTheGetterAgrees "
+            "c_eachTestStartsFromNoneWithNoListeners d_aRemovedListenerHearsNothingMoreAndADuplicateIsOnce "
+            "e_nullArgumentsAreRejectedAndLeaveNothingBehind "
+            "f_listenersThrowingTheSameExceptionDoNotWedgeNotifications"),
+        "ServiceAnswersTest": "theHeadroomFollowsTheThermalStatus",
+        "AudioDevicesTest": (
+            "choosingTheSpeakerIsSpeakerphone speakerphoneMovesTheCall speakerphoneOffKeepsAnotherDevice "
+            "theFirstDeviceCallbackIsPosted devicesKeepTheirIdentity anAlarmKeepsItsMinimum"),
+    })
     check("Bluetooth scans and permissions", {
         "BleTest": (
             "a_aScanFindsThePeripheralWithItsAdvertisementOnTheMainThread "

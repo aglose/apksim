@@ -203,7 +203,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   use the same scroll position as the text. Icons tinted from a color selector use its themed default color
   when the app requests a single color.
 - The [device probe](conformance.md) checks 4,105 answers from the app and activity against
-  an API 37 emulator. On the Mac, 3,690 matched exactly and 415 differed. Modem reporting,
+  an API 37 emulator. On the Mac, 3,720 matched exactly and 385 differed. Modem reporting,
   Bluetooth capabilities and permission-aware Wi-Fi scans added 40 matches. Static wallpapers and
   vibration added another 28. Blob storage, contact keys and SDK sandbox queries added 20 more.
   Lights, voice interaction, web apps and Protected Audience added 22 matches. All expected
@@ -220,7 +220,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   settings. UDP, NIO channels and native sockets do not. Use `--no-network`
   to block host traffic. Like the default engine, ART can still report a connected network to the app.
   Combine `--no-network` with `--network-profile offline` to also start in airplane mode.
-  Radio commands cannot restore host access.
+  Radio commands cannot restore host access. Link properties report the simulated router as
+  the sole DNS server. This does not run a DNS server or expose the host resolver settings.
   `TrafficStats` counts bytes from Java TCP streams and HTTP bodies, including replayed data.
   Packet counts are estimates. Each guest starts at zero. Native sockets, UDP, NIO and other
   processes do not contribute.
@@ -236,7 +237,14 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Overlays above other apps are refused, as without the permission on a phone.
 - The built-in keyboard offers one layout for the device locale. A focused window can have an active
   input method without a text editor. Dialogs can request the soft keyboard before they open.
-  The battery broadcast and BatteryManager report a full battery on mains power.
+  The shortcut map lists the current keyboard layout. The keyboard advertises settings metadata
+  but does not open a settings screen.
+- The battery broadcast and BatteryManager report a full battery on mains power.
+  Use `thermal` to read the simulated thermal state and `thermal severe` to change it.
+  The status, headroom and listener callbacks follow the same state. Each test starts at `none`.
+- A phone or foldable can route calls between the earpiece and speaker. AudioManager reports
+  route changes to registered listeners. The simulated output mixer runs at 48 kHz with
+  512 frames per buffer. This describes the guest API and does not enable host playback.
 - Like the default engine, ART treats a requested permission from another app as granted at install time
   when its protection level is unknown. The other app and its data remain unavailable. Unknown Android
   permissions stay denied.

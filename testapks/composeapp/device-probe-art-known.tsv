@@ -10,7 +10,6 @@ codec.h264.encoder	app,activity	false	(b) no codecs: an app hears that none is i
 codec.hevc.decoder	app,activity	false	(b) no codecs: an app hears that none is installed
 codec.opus.decoder	app,activity	false	(b) no codecs: an app hears that none is installed
 codec.vp9.decoder	app,activity	false	(b) no codecs: an app hears that none is installed
-conn.linkProperties.dns	app,activity	0	(b) the computer's name servers stay private, and lookups through the system work
 feature.hardware.camera	app,activity	false	(b) no camera
 feature.hardware.camera.any	app,activity	false	(b) no camera
 feature.hardware.fingerprint	app,activity	false	(b) no biometric hardware
@@ -19,12 +18,7 @@ feature.software.device_admin	app,activity	false	(b) not listed: no WebView, pri
 feature.software.picture_in_picture	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.print	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.webview	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
-obj.audioInput.getAudioProfiles	app,activity	empty	(b) the engine's own sound devices, one speaker and one microphone kind
 obj.audioInput.getSpeakerLayoutChannelMask	app,activity	0	(b) the engine's own sound devices, one speaker and one microphone kind
-obj.audioOutput.getChannelCounts	app,activity	non-empty	(b) the engine's own sound devices, one speaker and one microphone kind
-obj.audioOutput.getChannelMasks	app,activity	non-empty	(b) the engine's own sound devices, one speaker and one microphone kind
-obj.audioOutput.getEncodings	app,activity	non-empty	(b) the engine's own sound devices, one speaker and one microphone kind
-obj.audioOutput.getSampleRates	app,activity	non-empty	(b) the engine's own sound devices, one speaker and one microphone kind
 obj.battery.currentAverage	app,activity	0	(b) a full battery on mains: no current flows, and nothing measures it
 obj.battery.currentNow	app,activity	0	(b) a full battery on mains: no current flows, and nothing measures it
 obj.bluetoothAdapter.getDiscoverableTimeout	app,activity	null	(b) the simulated controller is not discoverable, matching the default runtime
@@ -35,13 +29,10 @@ obj.configuration.mcc	app,activity	0	(b) no SIM and no telephony service: the em
 obj.configuration.mnc	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 obj.context.isLocalVoiceInteractionSupported	activity	false	(b) no voice interaction service
 obj.deviceConfigurationInfo.reqInputFeatures	app,activity	0	(b) no hardware keyboard on the simulated device
-obj.dhcpInfo.dns1	app,activity	0	(b) the computer's name servers stay private, and lookups through the system work
-obj.dhcpInfo.dns2	app,activity	0	(b) the computer's name servers stay private, and lookups through the system work
+obj.dhcpInfo.dns2	app,activity	0	(b) one simulated DNS server, as in the default engine
 obj.display.hdrCapabilities.getDesiredMaxAverageLuminance	app,activity	<0	(b) one plain screen without HDR
 obj.display.hdrCapabilities.getDesiredMaxLuminance	app,activity	<0	(b) one plain screen without HDR
 obj.display.hdrCapabilities.getDesiredMinLuminance	app,activity	<0	(b) one plain screen without HDR
-obj.inputMethod.getSettingsActivity	app,activity	null	(b) the engine's own keyboard has no settings screen
-obj.linkProperties.getDnsServers	app,activity	empty	(b) the computer's name servers stay private, and lookups through the system work
 obj.location.gps.hasNetworkRequirement	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
 obj.location.network.hasBearingSupport	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
 obj.location.network.hasNetworkRequirement	app,activity	false	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
@@ -109,7 +100,6 @@ svc.display.getDisplayTopology	app,activity	null	(b) one plain screen without HD
 svc.display_hash.getSupportedHashAlgorithms	app,activity	empty	(b) one plain screen without HDR
 svc.file	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.file_integrity.isApkVeritySupported	app,activity	false	(b) a phone without this service, or with nothing installed for it
-svc.input_method.getShortcutInputMethodsAndSubtypes	app,activity	empty	(b) the engine's own keyboard is the only one: there is no voice input to switch to
 svc.ipsec	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.jobscheduler	app,activity	android.app.job.JobScheduler	(b) the class's own name: the engine has no subclass behind the public type
 svc.keystore	app,activity	null	(b) a phone without this service, or with nothing installed for it
@@ -157,7 +147,6 @@ svc.phone.isDataConnectionAllowed	app,activity	false	(b) no SIM or connected pho
 svc.phone.isDataEnabled	app,activity	false	(b) no SIM or connected phone service
 svc.phone.isDataRoamingEnabled	app,activity	false	(b) no SIM or connected phone service
 svc.phone.isTtyModeSupported	app,activity	false	(b) no SIM or connected phone service
-svc.power.getThermalHeadroomThresholds	app,activity	empty	(b) a device as it comes out of the box, with no such service set up
 svc.protected_signals_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.ranging	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.security_state.getGlobalSecurityState	app,activity	empty	(b) a phone without this service, or with nothing installed for it

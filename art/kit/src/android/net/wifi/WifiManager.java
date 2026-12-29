@@ -57,7 +57,11 @@ public class WifiManager {
   }
   @Deprecated public DhcpInfo getDhcpInfo() {
     DhcpInfo d = new DhcpInfo();
-    if (online()) { d.ipAddress = 0x1002000a; d.gateway = d.serverAddress = 0x0202000a; d.leaseDuration = 86400; }
+    if (online()) {
+      d.ipAddress = 0x1002000a;
+      d.gateway = d.serverAddress = d.dns1 = 0x0202000a; // Same simulated router as the Wi-Fi LinkProperties.
+      d.leaseDuration = 86400;
+    }
     return d;
   }
   public List<ScanResult> getScanResults() {

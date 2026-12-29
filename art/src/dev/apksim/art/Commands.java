@@ -251,7 +251,7 @@ final class Commands {
         for (Screen each : fw.stack) each.recreate = each.forgotten = true;
         if (!away) fw.behind.back();
       }
-      case "sensor", "location", "network", "bluetooth" -> { return device(vm, verb, arg); }
+      case "sensor", "thermal", "location", "network", "bluetooth" -> { return device(vm, verb, arg); }
       case "push" -> { return Broadcasts.of(vm).push(arg); }
       case "ble" -> { return Bluetooth.ble(vm, arg); }
       case "health" -> { return HealthConnect.of(vm).command(vm, arg); }
@@ -474,6 +474,7 @@ final class Commands {
   static String device(Vm vm, String verb, String arg) {
     String reply = switch (verb) {
       case "sensor" -> SensorControls.command(vm, arg);
+      case "thermal" -> Thermal.of(vm).command(arg);
       case "location" -> Locations.command(vm, arg);
       case "network" -> Connectivity.command(vm, arg);
       case "bluetooth" -> Bluetooth.command(vm, arg);

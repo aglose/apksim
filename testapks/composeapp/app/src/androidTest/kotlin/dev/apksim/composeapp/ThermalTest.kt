@@ -28,7 +28,7 @@ class ThermalTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val context = instrumentation.targetContext
   private val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-  private val onApksim = Build.FINGERPRINT == "robolectric"
+  private val onApksim = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
   private val inline = Executor { it.run() }
 
   private fun shell(command: String): String {
@@ -87,7 +87,7 @@ class ThermalTest {
 
   @Test
   fun c_eachTestStartsFromNoneWithNoListeners() {
-    assumeTrue("Robolectric's per-test reset", onApksim)
+    assumeTrue("apksim per-test reset", onApksim)
     assertEquals(PowerManager.THERMAL_STATUS_NONE, pm.currentThermalStatus)
     // The listener of the last test was removed, but a reset would drop a forgotten one too: none hears this.
     val heard = mutableListOf<Int>()

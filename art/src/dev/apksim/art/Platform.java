@@ -149,7 +149,7 @@ final class Platform {
       case MediaSessions.SESSION, MediaSessions.CALLBACK, MediaSessions.TOKEN, MediaSessions.CONTROLLER, MediaSessions.CONTROLS, MediaSessions.WATCHER,
           MediaSessions.PLAYBACK, MediaSessions.STATES, MediaSessions.MANAGER, MediaSessions.METADATA, MediaSessions.METADATA_BUILDER ->
           MediaSessions.call(vm, owner, method, self, args);
-      case Sound.MANAGER, Sound.BUILDER, Sound.DEVICE, Sound.CALLBACK -> Sound.call(vm, owner, method, self, args);
+      case Sound.MANAGER, Sound.BUILDER, Sound.DEVICE, Sound.CALLBACK, Sound.TRACK, Sound.PROFILE -> Sound.call(vm, owner, method, self, args);
       case Database.DB, Database.PROGRAM, Database.STATEMENT, Database.QUERY, Database.HELPER, Database.DRIVER,
           "Landroid/database/sqlite/SQLiteDatabase$OpenParams;", "Landroid/database/sqlite/SQLiteDatabase$OpenParams$Builder;" ->
           Database.call(vm, owner, method, self, args);
