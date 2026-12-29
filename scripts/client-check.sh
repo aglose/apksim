@@ -11,6 +11,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
 APK="$ROOT/testapks/gaps-fixture/gaps-fixture-quiet.apk"
+CLIP="$ROOT/testapks/media-fixture/clip.aac"
 "$ROOT/scripts/build-client.sh"
 JAR="$ROOT/work/dist/apksim-launcher.jar"
 TMP="$(mktemp -d)"
@@ -28,10 +29,10 @@ mkdir "$TMP/example"
 if [[ "${1:-}" == --image ]]; then
   # Copied, for a Docker whose VM shares only some folders. --init reaps what the launcher leaves, as an init does.
   IMAGE="${2:?usage: client-check.sh --image IMAGE}"
-  cp "$JAR" "$APK" "$TMP/"
+  cp "$JAR" "$APK" "$CLIP" "$TMP/"
   chmod -R a+rX "$TMP"
   CID="$(docker create --init --entrypoint java "$IMAGE" -cp /client-check/apksim-launcher.jar:/client-check ClientCheck \
-    /opt/apksim/apksim /client-check/gaps-fixture-quiet.apk)"
+    /opt/apksim/apksim /client-check/gaps-fixture-quiet.apk /client-check/clip.aac)"
   trap 'docker rm -f "$CID" >/dev/null; rm -rf "$TMP"' EXIT
   docker cp -q "$TMP" "$CID:/client-check"
   docker start -a "$CID"
@@ -40,4 +41,4 @@ fi
 RUN=("$JDK/bin/java" -Djava.io.tmpdir="$TMP" -cp "$JAR:$TMP" ClientCheck)
 if [[ "${1:-}" == --no-launch ]]; then "${RUN[@]}"; exit; fi
 [[ "$(uname -s)" == Darwin ]] || export JAVA_HOME="$JDK"  # a checkout's launcher takes its JVM from there on Linux
-"${RUN[@]}" "${1:-$ROOT/apksim}" "${2:-$APK}"
+"${RUN[@]}" "${1:-$ROOT/apksim}" "${2:-$APK}" "$CLIP"

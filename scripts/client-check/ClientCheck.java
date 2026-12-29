@@ -1,3 +1,4 @@
+import dev.apksim.client.ApksimAudio;
 import dev.apksim.client.ApksimCommandException;
 import dev.apksim.client.ApksimExit;
 import dev.apksim.client.ApksimFrame;
@@ -9,6 +10,7 @@ import dev.apksim.client.ApksimLogLine;
 import dev.apksim.client.ApksimShellResult;
 import dev.apksim.client.ApksimRawFrame;
 import dev.apksim.client.ApksimRawFrames;
+import dev.apksim.client.ApksimSound;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -83,6 +85,7 @@ public class ClientCheck {
       launches(Path.of(args[0]), Path.of(args[1]));
       frames(Path.of(args[0]), Path.of(args[1]));
       rawFrames(Path.of(args[0]), Path.of(args[1]));
+      audio(Path.of(args[0]), Path.of(args[1]), Path.of(args[2]));
     }
     badLaunchers();
     badApps();
@@ -151,7 +154,7 @@ public class ClientCheck {
     Path apk = Path.of("no.apk");
     try (ApksimInstance app = ApksimLaunch.of(fake("ok"), apk).output(line -> { throw new AssertionError(line); }).start()) {
       check("a listener's error does not stop the output being read", app.command("noise").equals("ok"), "no answer");
-      for (String feed : List.of("stream 80", " netwatch", "hostwatch")) {
+      for (String feed : List.of("stream 80", " netwatch", "hostwatch", "audiowatch")) {
         try {
           check("refuses a feed", false, app.command(feed));
         } catch (IllegalArgumentException e) {
@@ -163,6 +166,16 @@ public class ClientCheck {
       try (ApksimRawFrames frames = app.rawFrames()) {
         String odd = failure(() -> frames.next(Duration.ofSeconds(20)));  // told after 5 s, as the app runs on
         check("a file of frames numbered with a path is refused", odd.contains("NumberFormatException"), odd);
+      }
+      try (ApksimAudio audio = app.audio()) {
+        // 50 pieces of 100,000 bytes, of which 4 MB are kept, then one that is none.
+        check("sound for a slow caller", app.command("fed").equals("ok"), "no answer");
+        Thread.sleep(300);
+        long first = audio.next(Duration.ofSeconds(1)).number(), next = first + 1;
+        while (next <= 50 && audio.next(Duration.ofSeconds(1)).number() == next) next++;
+        check("a slow caller loses the oldest pieces, and number() shows it", first == 10 && next == 51, first + " to " + (next - 1) + " of 50");
+        String odd = failure(() -> audio.next(Duration.ofSeconds(20)));
+        check("sound that cannot be read ends the stream and says so", odd.contains("the audio stream ended: "), odd);
       }
       String old = failure(() -> app.run("ping"));
       check("an apksim that cannot tell a failure is an error, not a success", old.contains("use a newer one"), old);
@@ -395,6 +408,53 @@ public class ClientCheck {
     try (var all = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
       return all.filter(f -> f.getFileName().toString().startsWith("apksim-client-")).toList();
     }
+  }
+
+  /** {@code clip} is a second of a 440 Hz tone, which apksim's own check plays through an AudioTrack. */
+  private static void audio(Path launcher, Path apk, Path clip) throws Exception {
+    ApksimAudio open;
+    try (ApksimInstance app = ApksimLaunch.of(launcher, apk).options("--headless", "--audio", "mute").start()) {
+      open = app.audio();
+      try (ApksimAudio closed = app.audio()) {
+        check("a silent app sends no sound", closed.next(Duration.ofMillis(300)) == null, "some");
+        closed.close();
+        String why = failure(() -> closed.next(Duration.ofSeconds(1)));
+        check("a closed sound stream says so", why.equals("the sound stream is closed"), why);
+      }
+      CompletableFuture<String> played = CompletableFuture.supplyAsync(() -> {
+        try {
+          return app.command("selftest " + clip.toRealPath());
+        } catch (IOException e) {
+          return e.toString();
+        }
+      });
+      ApksimSound first = open.next(Duration.ofSeconds(20)), sound = first;
+      check("sound arrives while the app plays", first != null && !played.isDone(), first + ", " + played);
+      if (first == null) return;
+      check("it is the track's", first.rate() == 44100 && first.channels() == 2 && first.pcm().length <= 44100 / 50 * 4, first);
+      long ahead = Duration.between(java.time.Instant.now(), first.presented()).toMillis();
+      check("due about now", Math.abs(ahead) < 1000, ahead + " ms ahead");
+      int samples = 0, waves = 0, last = 0;
+      long number = 0;
+      boolean all = true;
+      while (sound != null && sound.track() == first.track()) {
+        all &= sound.number() == ++number;
+        var left = java.nio.ByteBuffer.wrap(sound.pcm()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+        for (int i = 0; i < left.limit(); i += 2, samples++) {
+          if (last < 0 && left.get(i) >= 0) waves++;
+          last = left.get(i);
+        }
+        sound = open.next(Duration.ofSeconds(1));
+      }
+      double hz = waves * 44100.0 / Math.max(1, samples);
+      check("every piece, in order", all && samples > 44100 * 9 / 10, samples + " samples, " + number + " pieces");
+      check("which is the clip's tone", Math.abs(hz - 440) < 15, hz + " Hz");
+      String answer = played.get(20, TimeUnit.SECONDS);
+      check("the app played it", !answer.contains("WRONG") && !answer.startsWith("error"), answer);
+      while (open.next(Duration.ofMillis(300)) != null) { /* the self-test's other track */ }
+    }
+    String ended = failure(() -> open.next(Duration.ofSeconds(20)));
+    check("a sound stream ends with the app and says how", ended.startsWith("the app has ended (exit 0"), ended);
   }
 
   /**
@@ -691,6 +751,8 @@ public class ClientCheck {
 
 /** The control channel of an app that is not there: {@code hang} never answers, {@code crash} ends it, `deaf` ignores quit. */
 class FakeApp {
+  private static final java.util.concurrent.CountDownLatch FED = new java.util.concurrent.CountDownLatch(1);
+
   static void run(String[] args) throws Exception {
     boolean deaf = args[1].equals("deaf");
     try (ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
@@ -730,6 +792,17 @@ class FakeApp {
           if (deaf) Thread.sleep(60_000);
           System.out.println("[apksim] exit 0: quit command");
           Runtime.getRuntime().halt(0);
+        }
+        case "audiowatch" -> {
+          out.println("ok audiowatch\nx what is this");
+          String pcm = java.util.Base64.getEncoder().encodeToString(new byte[100_000]);
+          for (int i = 0; i < 50; i++) out.println("u 0 1 44100 2 " + pcm);
+          out.println("u now 1 44100 2 AAAA");
+          FED.countDown();
+        }
+        case "fed" -> {
+          FED.await();
+          out.println("ok");
         }
         case "checked ping" -> out.println("unknown command: checked"); // as an older apksim
         default -> {
