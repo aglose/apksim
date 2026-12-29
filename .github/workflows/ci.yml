@@ -966,22 +966,29 @@ jobs:
           path: testapks/composeapp
       - name: Hidden simulator windows and menu handoff
         run: python3 scripts/canvas-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
+      # Each of these runs after a failure too, so that one run shows which of them fail: a Mac is long to wait for.
       - name: Local service plugins and per-test teardown
+        if: ${{ !cancelled() }}
         run: scripts/service-plugin-check.sh
       - name: ART interpreter, framework and fixture tests
+        if: ${{ !cancelled() }}
         run: |
           art/kit/build.sh --check
           scripts/build-art.sh
           python3 scripts/art-check.py
       - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: portable-clients
           path: testapks
       - name: Portable services with real Android clients on both engines
+        if: ${{ !cancelled() }}
         run: python3 scripts/portable-pilot-check.py
       - name: ART's sandbox, what it refuses and what works inside it
+        if: ${{ !cancelled() }}
         run: python3 scripts/art-sandbox-check.py
       - name: ART workers, reporting and observer isolation
+        if: ${{ !cancelled() }}
         run: |
           base=testapks/composeapp/app/build/outputs/apk
           app=("$base/debug/app-debug.apk" "$base/androidTest/debug/app-debug-androidTest.apk")
@@ -991,14 +998,17 @@ jobs:
           python3 scripts/observer-gate.py "${app[@]}" work/art-observer --engine art --min-tests 3 -- \
             -e class dev.apksim.composeapp.MainActivityTest --timings off -- --headless --no-network --timeout 180
       - name: Plugins, APK tests and automation on both runtimes
+        if: ${{ !cancelled() }}
         run: |
           python3 scripts/art_plugin_check.py
           python3 scripts/art-automation-check.py --compose-apks testapks/composeapp/app/build/outputs/apk
           python3 scripts/art-issues.py --engine apksim
           python3 scripts/art-issues.py --engine art
       - name: Native loader check
+        if: ${{ !cancelled() }}
         run: scripts/native-loader-check.sh
       - name: NativeActivity fixture
+        if: ${{ !cancelled() }}
         env:
           APKSIM_STANDBY: '0'
         run: python3 scripts/nativeactivity-check.py

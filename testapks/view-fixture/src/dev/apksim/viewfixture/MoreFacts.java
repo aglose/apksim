@@ -166,6 +166,7 @@ final class MoreFacts {
       d[0].dismiss();
       LinearLayout l = in[0] = new LinearLayout(c);
       l.setLayoutTransition(new android.animation.LayoutTransition());
+      l.getLayoutTransition().setDuration(1000);  // long enough for a few frames on a slow machine
       l.setOrientation(LinearLayout.VERTICAL);
       l.addView(new View(c), 100, 100);
       FrameLayout around = new FrameLayout(c);
@@ -180,8 +181,7 @@ final class MoreFacts {
       around.getViewTreeObserver().addOnPreDrawListener(() -> { if (around.getHeight() > 100 && around.getHeight() < 200) seen[0]++; return true; });
       in[0].addView(new View(c), 100, 100);
     });
-    steps.add(() -> {});
-    steps.add(() -> {});
+    for (int i = 0; i < 5; i++) steps.add(() -> {});
     steps.add(() -> say("grow.around", () -> (seen[0] > 2) + " " + ((View) in[0].getParent()).getHeight()));
     ListView[] fast = new ListView[1];
     steps.add(() -> {

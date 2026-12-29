@@ -1257,7 +1257,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `package` when its `route-*` job finds a temporary repository label for that PR, head, job, run and attempt.
   Without a match within a minute the job uses GitHub. `scripts/check-fork-routing.py` runs each lookup with a
   stand-in for GitHub, including a late reservation and fallback. The guest hook checks the approval before checkout. The persistent hook still refuses all forks.
-  `mac-native` (by default on `macos-15`; after `build`, for its APKs; on pull requests only when `native/`,
+  `mac-native` (by default on `macos-15`; after `build`, for its APKs; its later checks run after one that fails too; on pull requests only when `native/`,
   the Java of the loader, `/proc`, file descriptors, `android.system.Os`, `JsSandbox` or GLES (`gl/Gl`; `loader_re` and `jsengine_re` in scripts/ci-changes.sh list the classes), the fixture libraries or their tests, MediaCodec's encoders, indexed video retrieval, `XmlSaxTest`
   or the standalone engine and its tests (see “Cross-engine checks”) change, always on `main`; not required): `setup.sh --no-train`
   with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh` (with `NativeEglTest` and
