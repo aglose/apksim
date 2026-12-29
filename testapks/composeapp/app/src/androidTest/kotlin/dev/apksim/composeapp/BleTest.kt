@@ -206,6 +206,10 @@ class BleTest : BleScanFixture() {
     override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) =
       add("changed ${hex(value)}")
     override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) = add("mtu $mtu $status")
+    // Android dispatches this callback, but hides the declaration from the public SDK.
+    @Suppress("unused", "UNUSED_PARAMETER")
+    fun onConnectionUpdated(g: BluetoothGatt, interval: Int, latency: Int, timeout: Int, status: Int) =
+      add("priority $interval $latency $timeout $status")
     override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) = add("rssi $rssi $status")
     override fun onPhyUpdate(g: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) = add("phy update $txPhy $rxPhy $status")
     override fun onPhyRead(g: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) = add("phy read $txPhy $rxPhy $status")
@@ -334,6 +338,10 @@ class BleTest : BleScanFixture() {
     g.requestMtu(247)
     waitFor("mtu") { cb.has("mtu") }
     assertTrue(cb.events.toString(), cb.has("mtu 247 0"))
+    assertTrue(g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH))
+    waitFor("high connection priority") { cb.has("priority 6 0 500 0") }
+    assertTrue(g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER))
+    waitFor("low power connection priority") { cb.has("priority 80 2 500 0") }
     g.readRemoteRssi()
     waitFor("rssi") { cb.has("rssi") }
     shell("apksim ble rssi C0:FF:EE:00:18:0D -80")

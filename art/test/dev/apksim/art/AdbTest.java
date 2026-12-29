@@ -326,6 +326,13 @@ public final class AdbTest {
     }
   }
 
+  private static void runnerBluetooth(Vm vm, String power) {
+    var unused = java.nio.file.Path.of("unused");
+    List<String> command = AdbTests.of(vm).runnerCommand(unused, unused);
+    expect(command.contains("--no-network"));
+    expect(Collections.indexOfSubList(command, List.of("--bluetooth", power)) >= 0);
+  }
+
   private static void radios() throws Exception {
     for (var radio : List.of(new Connectivity.Radios(false, true, false, -76),
         new Connectivity.Radios(true, true, false, -67), new Connectivity.Radios(false, false, false, -95),
@@ -450,9 +457,13 @@ public final class AdbTest {
     var shell = new AdbShell(vm, null);
     new Main.Environment(false, 1, 1, null, List.of("light 345", "proximity near"), List.of(), List.of()).apply(vm);
     expect(new String(shell.run("pm list features"), UTF_8).contains("feature:android.hardware.bluetooth_le\n"));
+    AdbTests.configure(vm, java.nio.file.Path.of("unused"), "en-US", "phone", "ask", List.of());
+    runnerBluetooth(vm, "on");
     shell.run("svc bluetooth disable");
+    runnerBluetooth(vm, "off");
     expect(new String(shell.run("dumpsys bluetooth_manager"), UTF_8).startsWith("off (STATE_OFF"));
     shell.run("cmd bluetooth_manager enable");
+    runnerBluetooth(vm, "on");
     expect(new String(shell.run("apksim bluetooth"), UTF_8).startsWith("on (STATE_ON"));
     expect(new String(shell.run("apksim ble"), UTF_8).contains("scans=0"));
     String readings = new String(shell.run("apksim sensor list"), UTF_8);

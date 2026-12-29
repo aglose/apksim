@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise signed ART instrumentation installs. Uses disposable keys and an isolated local adb server."""
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -35,9 +36,57 @@ def fixtures(folder, signer):
     return folder / ("one" + app.name), folder / ("one" + test.name), folder / ("two" + test.name), test
 
 
+@contextmanager
+def connected(server, log, command):
+    with log.open("wb") as stream:
+        sim = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.monotonic() + 25
+        while True:
+            messages = log.read_text(errors="replace")
+            device = re.search(r"adb device on localhost:(\d+)", messages)
+            if device and "first-frame" in messages:
+                break
+            if sim.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(messages[-1200:])
+            time.sleep(0.05)
+        target = "127.0.0.1:" + device[1]
+        run(*server, "connect", target)
+        client = (*server, "-s", target)
+        yield sim, client
+    finally:
+        if sim.poll() is None:
+            sim.kill()
+            sim.wait(5)
+        run(*server, "kill-server", ok=False)
+
+
+def compose_settings(launcher, server, folder, apks):
+    command = [*launcher, "--headless", "--no-network", "--timeout", "110", "--adb", "auto",
+               "--bluetooth", "off", "--setting", "global:apksim_slot_seed=seeded",
+               "--setting", "system:font_scale=1.3", "--build", "model=SimPhone9", apks / "debug/app-debug.apk"]
+    with connected(server, folder / "compose.log", command) as (_, client):
+        reply = run(*client, "install", "-t", apks / "androidTest/debug/app-debug-androidTest.apk")
+        if "Success" not in reply:
+            raise AssertionError(reply)
+        pkg = "dev.apksim.composeapp"
+        methods = ["DeviceIdentityTest#bluetoothOffAtLaunchIsOffBeforeTheApplicationStarts",
+                   "DeviceIdentityTest#aBuildFieldGivenAtLaunchIsThereBeforeTheApplicationStarts",
+                   "SlotStateTest#c_aSeededSettingIsThereForEveryTest",
+                   "SlotStateTest#e_aSeededFontScaleReachesTheTestsActivities"]
+        selector = ",".join(pkg + "." + method for method in methods)
+        output = run(*client, "shell", "am", "instrument", "-w", "-r", "-e", "class", selector,
+                     "-e", "bluetooth", "off", "-e", "settingSeed", "seeded", "-e", "fontSeed", "1.3",
+                     "-e", "model", "SimPhone9", pkg + ".test/" + pkg + ".HarnessRunner", timeout=100)
+        if output.count("INSTRUMENTATION_STATUS_CODE: 0") != len(methods) or "INSTRUMENTATION_CODE: -1" not in output:
+            raise AssertionError(output[-2400:])
+        print("Signed adb instrumentation inherited Bluetooth, identity, launch settings and font scale")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jar", type=Path, help="run this jar without the launcher and its Mac sandbox")
+    parser.add_argument("--compose-apks", type=Path, help="also test signed Compose debug APKs in the given outputs/apk folder")
     args = parser.parse_args()
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
     if not sdk or not Path(sdk).is_absolute():
@@ -59,21 +108,9 @@ def main():
                     [art_jdk.tool("java"), "@art/jvm.options", "-jar", args.jar or "work/art.jar"])
         command = [*launcher, "--headless", "--no-network", "--network-profile", "offline",
                    "--adb", "auto", "--timeout", "110", "--activity", ".LowLauncher", app]
-        with log.open("wb") as stream:
-            sim = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT)
-        try:
-            deadline = time.monotonic() + 25
-            while True:
-                messages = log.read_text(errors="replace")
-                device = re.search(r"adb device on localhost:(\d+)", messages)
-                if device and "first-frame" in messages:
-                    break
-                if sim.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError(messages[-1200:])
-                time.sleep(0.05)
-            target = "127.0.0.1:" + device[1]
-            run(*server, "connect", target)
-            client = (*server, "-s", target)
+        if args.compose_apks:
+            compose_settings(launcher, server, folder, args.compose_apks)
+        with connected(server, log, command) as (sim, client):
             shell = (*client, "shell")
             component = "dev.apksim.manifestfixture.test/androidx.test.runner.AndroidJUnitRunner"
             for bad in [unsigned, other, app]:
@@ -157,11 +194,6 @@ def main():
             if sim.wait(10) != 0 or "started=Main injected as .Alias for .Alias" not in log.read_text(errors="replace"):
                 raise AssertionError(log.read_text(errors="replace")[-500:])
             print("Signed adb install, refusals, isolated instrumentation, uninstall, radio, raw capture and launcher passed")
-        finally:
-            if sim.poll() is None:
-                sim.kill()
-                sim.wait(5)
-            run(*server, "kill-server", ok=False)
 
 
 if __name__ == "__main__":

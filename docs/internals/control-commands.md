@@ -262,7 +262,11 @@ Stopping a callback scan posts its last partial batch if permissions still allow
 A PendingIntent scan cancels without a final flush. After a scripted peripheral hangs up,
 an autoConnect client waits one advertising interval to reconnect.
 BleGatt keeps values on the peripheral and subscriptions, MTU and PHY on the connection.
-Delayed replies belong to the link that requested them. Disconnecting before delivery
+Connection priority requests need connect permission. On a live link they post
+onConnectionUpdated with an interval in 1.25 ms units and a latency in events.
+High uses 6 and 0, low power uses 80 and 2, and balanced and DCK use 36 and 0.
+The supervision timeout is 500 units of 10 ms. Delayed replies belong to the link
+that requested them. Disconnecting before delivery
 discards the reply even if the same client reconnects. Pairing can be interrupted by
 removal or a power cycle. BluetoothTest covers scripted timelines, filters and the input
 limit. The guest BleTest exercises permissions, callbacks, bonding and timeouts.

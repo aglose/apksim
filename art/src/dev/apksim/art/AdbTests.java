@@ -181,6 +181,22 @@ final class AdbTests {
 
   static final String RADIO_PROPERTY = "apksim.art.adbRadios";
 
+  // Read the radios for each am instrument, even when the same test APK runs repeatedly.
+  List<String> runnerCommand(Path jar, Path tests) {
+    String exe = File.separatorChar == '\\' ? "java.exe" : "java";
+    Path java = Path.of(System.getProperty("java.home"), "bin", exe);
+    var radios = Connectivity.radios(vm);
+    String profile = radios.online() ? Connectivity.profile(vm).spec() : "offline";
+    List<String> cmd = new ArrayList<>(List.of(java.toString(), "-Xmx512m", "-XX:TieredStopAtLevel=1",
+        "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"), "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
+        "-D" + RADIO_PROPERTY + "=" + radios.snapshot(), "-D" + SETTINGS_PROPERTY + "=true",
+        "-jar", jar.toString(), "--headless", "--timeout", "90", "--no-network", "--network-profile", profile,
+        "--bluetooth", Bluetooth.enabled(vm) ? "on" : "off", "--permissions", launch.permissions,
+        "--device", launch.device, "--locale", launch.locale, "--instrument", tests.toString()));
+    vm.framework.context.identity.appendTo(cmd);
+    return cmd;
+  }
+
   private String instrument(List<String> args, OutputStream out, AdbShell shell) throws IOException {
     Installed test = installed;
     String component = args.isEmpty() ? "" : args.get(args.size() - 1);
@@ -190,18 +206,7 @@ final class AdbTests {
     try { jar = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI()); }
     catch (URISyntaxException invalid) { throw new IOException("invalid engine location"); }
     if (!Files.isRegularFile(jar)) throw new IOException("run the packaged ART engine for adb instrumentation");
-    String exe = File.separatorChar == '\\' ? "java.exe" : "java";
-    Path java = Path.of(System.getProperty("java.home"), "bin", exe);
-    // Match the simulated connectivity at the start of the run. Host traffic stays blocked in every child.
-    var radios = Connectivity.radios(vm);
-    String profile = radios.online() ? Connectivity.profile(vm).spec() : "offline";
-    List<String> cmd = new ArrayList<>(List.of(java.toString(), "-Xmx512m", "-XX:TieredStopAtLevel=1",
-        "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"), "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
-        "-D" + RADIO_PROPERTY + "=" + radios.snapshot(), "-D" + SETTINGS_PROPERTY + "=true",
-        "-jar", jar.toString(), "--headless", "--timeout", "90", "--no-network", "--network-profile", profile,
-        "--permissions", launch.permissions,
-        "--device", launch.device, "--locale", launch.locale, "--instrument", test.file.toString()));
-    vm.framework.context.identity.appendTo(cmd);
+    List<String> cmd = runnerCommand(jar, test.file);
     boolean wait = false;
     for (int i = 0; i < args.size() - 1; i++) {
       String arg = args.get(i);

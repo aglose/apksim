@@ -390,6 +390,23 @@ final class BleGatt {
         case "getDevice()" + DEVICE -> { return device; }
         case "getServices()" + LIST -> { return new ArrayList<>(services); }
         case "getService(" + U + ")" + SERVICE -> { return find(services, a[0]); }
+        case "requestConnectionPriority(I)Z" -> {
+          int priority = (int) a[0];
+          if (priority < 0 || priority > 3)
+            throw new Vm.Thrown(new IllegalArgumentException("connectionPriority not within valid range"));
+          // Android checks registration before calling the service. A pending or auto-connect
+          // client is still registered, but only a live link can send a parameter update.
+          if (closed || peer == null && !waiting && !auto) return 0;
+          Bluetooth.need(vm, false);
+          if (peer != null) {
+            // Intervals in 1.25 ms units. DCK uses the same interval as balanced on this device.
+            int interval = priority == 1 ? 6 : priority == 2 ? 80 : 36;
+            int latency = priority == 2 ? 2 : 0;
+            post(false, () -> vm.call(callback, "onConnectionUpdated", "(" + GATT + "IIII)V",
+                gatt, interval, latency, 500, 0));
+          }
+          return 1;
+        }
         case "close()V" -> {
           closed = true;
           clients.remove(this);

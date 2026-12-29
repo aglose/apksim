@@ -30,6 +30,7 @@ final class BleGattTest {
     try (var threads = vm.threads) {
       BleGattTest test = new BleGattTest(vm);
       test.requests();
+      test.priorities();
       test.lifecycle();
       test.worker();
     }
@@ -53,6 +54,10 @@ final class BleGattTest {
         String action = key.substring(0, key.indexOf('('));
         events.add(action + " " + switch (action) {
           case "onConnectionStateChange", "onMtuChanged", "onReadRemoteRssi" -> w[2] + " " + w[3];
+          case "onConnectionUpdated" -> {
+            expect("onConnectionUpdated(" + GATT + "IIII)V", key);
+            yield w[2] + " " + w[3] + " " + w[4] + " " + w[5];
+          }
           case "onServicesDiscovered" -> w[2].toString();
           case "onDescriptorWrite", "onCharacteristicWrite" -> w[3].toString();
           case "onDescriptorRead" -> w[3] + " " + hex(w[4]);
@@ -170,18 +175,64 @@ final class BleGattTest {
     expect(0, vm.call(g, "connect", "()Z"));
   }
 
+  private int priority(Object gatt, int value) {
+    return (int) vm.call(gatt, "requestConnectionPriority", "(I)Z", value);
+  }
+
+  private void priorities() {
+    expect("ok", ble(vm, "add {\"address\":\"" + ADDRESS + "\",\"latencyMs\":25}"));
+    Object g = connect(0);
+    now += 25;
+    drain("onConnectionStateChange 0 2");
+    expect(1, vm.call(g, "discoverServices", "()Z"));
+    for (int value = 0; value <= 3; value++) expect(1, priority(g, value));
+    now += 24;
+    drain();
+    now++;
+    drain("onServicesDiscovered 0", "onConnectionUpdated 36 0 500 0", "onConnectionUpdated 6 0 500 0",
+        "onConnectionUpdated 80 2 500 0", "onConnectionUpdated 36 0 500 0");
+
+    expect(1, priority(g, 1));
+    vm.framework.context.permissions.special(CONNECT, false);
+    for (int bad : new int[]{-1, 4}) {
+      try { priority(g, bad); throw new AssertionError("accepted priority " + bad); }
+      catch (Vm.Thrown e) { if (!(e.value instanceof IllegalArgumentException)) throw e; }
+    }
+    try { priority(g, 0); throw new AssertionError("missing connect permission"); }
+    catch (Vm.Thrown e) { if (!(e.value instanceof SecurityException)) throw e; }
+    now += 25;
+    drain(); // Permission lost between request and reply.
+    vm.framework.context.permissions.special(CONNECT, true);
+    expect(1, priority(g, 1));
+    vm.call(g, "disconnect", "()V");
+    drain("onConnectionStateChange 0 0");
+    expect(0, priority(g, 1));
+    expect(1, vm.call(g, "connect", "()Z"));
+    now += 25;
+    drain("onConnectionStateChange 0 2"); // The old link's delayed response must not reach this one.
+    expect(1, priority(g, 1));
+    vm.call(g, "close", "()V");
+    expect(0, priority(g, 1));
+    now += 25;
+    drain();
+    expect("ok", ble(vm, "add heart-rate"));
+  }
+
   private void lifecycle() {
     Object g = connect(0);
     vm.call(g, "close", "()V");
     drain();
     expect("ok", ble(vm, "remove all"));
     g = connect(0);
+    expect(1, priority(g, 0)); // Registered, but no peer to send the update.
     now += 29_999;
     drain();
     now++;
     drain("onConnectionStateChange 133 0");
+    expect(0, priority(g, 0));
     vm.call(g, "close", "()V");
     g = connect(1);
+    expect(1, priority(g, 0));
     now += 40_000;
     drain();
     expect("ok", ble(vm, "add battery:" + ADDRESS));
@@ -231,6 +282,8 @@ final class BleGattTest {
     Object g = vm.call(device, "connectGatt", "(" + CTX + "Z" + CALLBACK + ")" + GATT, context, 0, cb);
     expect("onConnectionStateChange(" + GATT + "II)V", calls.poll(3, TimeUnit.SECONDS));
     expect("onServicesDiscovered(" + GATT + "I)V", calls.poll(3, TimeUnit.SECONDS));
+    expect(1, priority(g, 1));
+    expect("onConnectionUpdated(" + GATT + "IIII)V", calls.poll(3, TimeUnit.SECONDS));
     vm.call(g, "disconnect", "()V");
     expect("onConnectionStateChange(" + GATT + "II)V", calls.poll(3, TimeUnit.SECONDS));
     vm.call(g, "close", "()V");

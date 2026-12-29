@@ -54,23 +54,36 @@ for f in scripts/{art-guest-check.py,art-release-check.py,art-ready.py,art_jdk.p
   exists "$f"
   want "$f" "code loader package"
 done
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/BleTest.kt" "code affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/BleFilterTest.kt" "code affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/ThermalTest.kt" "code affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/AudioDevicesTest.kt" "code affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/ServiceAnswersTest.kt" "code affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/SensorsTest.kt" "code loader affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/LocationUpdatesTest.kt" "code affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NoSimTelephonyTest.kt" "code loader affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/HealthConnectTest.kt" "code affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/DescriptorOwnershipTest.kt" "code loader affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/PermissionGuardsTest.kt" "code loader affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/SystemServiceManagersTest.kt" "code affected package"
-for f in testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/{CoveredWindows,StackWindows,SurfaceProducer,ToastListener,UiaEngine,conformance/UiAutomatorConformance,upgrade/AppUiAutomatorUpgrade}Test.kt; do
-  exists "$f"
-  want "$f" "code affected package"
-done
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/HomeScreenTest.kt" "code loader affected package"
+# Ask the suite for its classes without running them. Check the declaring files, since
+# BuildOverridesTest shares DeviceIdentityTest.kt and BleAdvertisingTest shares BleTest.kt.
+guest_files="$(python3 -B - <<'PYTHON'
+import re, runpy, sys
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, "scripts")
+guest = runpy.run_path("scripts/art-guest-check.py")
+classes = set()
+guest["suite"](SimpleNamespace(descriptors=True, graphics=True, webview=True),
+               lambda group, methods, **options: classes.update(methods))
+sources = {}
+for path in Path("testapks/composeapp/app/src/androidTest/kotlin").rglob("*.kt"):
+    text = path.read_text(encoding="utf-8")
+    package = re.search(r"^package ([\w.]+)", text, re.M)
+    if package:
+        for name in re.findall(r"^class (\w+)\b", text, re.M):
+            sources[package[1] + "." + name] = path
+for path in sorted({sources[guest["PACKAGE"] + name] for name in classes}):
+    print(path)
+PYTHON
+)"
+while read -r f; do
+  case "${f##*/}" in
+    DescriptorOwnershipTest.kt|GlesTest.kt|HomeScreenTest.kt|InstrumentationInputTest.kt|NativeEglTest.kt|NoSimTelephonyTest.kt|PermissionGuardsTest.kt|SensorsTest.kt)
+      want "$f" "code loader affected package" ;;
+    *) want "$f" "code affected package" ;;
+  esac
+done <<<"$guest_files"
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/LinkedSandboxActivity.kt" "code loader app"
 want "native/linux/bionic_linux.c" "code arm64 flutter"
 want "runtime/src/main/java/dev/apksim/Libc.java" "code startup arm64 loader flutter"
@@ -83,8 +96,6 @@ want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/LogTa
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt" "code app"
 # `affected` runs every device test, and instrument.py with all it imports.
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt" "code affected"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NativeEglTest.kt" "code loader affected package"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/GlesTest.kt" "code loader affected package"  # native-loader-check.sh runs one of it
 # The test app's fixtures that load a library of their own: native-loader-check.sh runs their tests.
 for f in $(grep -lE 'System\.load(Library)?\(' testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/*Fixture*.kt); do
   want "$f" "code loader app"

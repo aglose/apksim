@@ -164,7 +164,8 @@ can install one instrumentation package up to 128 MiB. The SDK's `lib/apksigner.
 packages with the same signers and the test manifest must target the running package.
 `adb install --no-streaming -t TEST.apk` stages the same verified install in `/data/local/tmp`.
 `adb shell am instrument -w [-r] [-e KEY VALUE] PACKAGE[/RUNNER]` runs a separate guest with
-a 90 second timeout. It inherits the simulated radio state, device identity, launch settings and initial scales.
+a 90 second timeout. Each run inherits the current Bluetooth, Wi-Fi and cellular state,
+the device identity, launch settings and initial scales.
 Settings written later by the app or shell stay with the running device. Host network access stays blocked.
 The original activity stays open. The runner starts with fresh data and has
 no native access or plugins. Ordinary app installs and split packages are unsupported.
@@ -376,6 +377,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   A2DP service listeners receive callbacks on the main looper when the adapter switches on or off.
   Closing the proxy cancels pending callbacks. Central GATT clients can connect, discover services,
   read and write characteristics, subscribe to notifications and request MTU, RSSI and PHY changes.
+  `requestConnectionPriority` reports simulated connection parameters asynchronously on a live link.
   Use `ble notify ADDRESS CHAR HEX`, `ble set ADDRESS CHAR HEX` and `ble disconnect ADDRESS`
   to drive a connection. Pairing simulates bond state and interruptions without PIN exchange.
   Host radio access, GATT server mode and periodic advertising remain unavailable.

@@ -530,6 +530,10 @@ listeners. `python3 scripts/art-adb-install.py` uses a private adb server and si
 disposable keys. It checks rejection, streamed and non-streaming installs, scratch cleanup and a push/pull,
 replacement from shared storage, runner discovery, a selected method,
 the unchanged running activity, uninstall, radio controls, raw capture and the launcher's exported alias.
+Add `--compose-apks testapks/composeapp/app/build/outputs/apk` after assembling both debug APKs
+to run four signed guest tests first. They check that the isolated runner starts with Bluetooth off
+when the device has it off and receives the selected model, seeded setting and font scale.
+AdbTests reads Bluetooth on each invocation so toggling it between runs takes effect.
 Checked on macOS with platform-tools, including PNG, XML, explicit activity launch, a 260000-byte push and pull,
 960000 bytes each way through both forward types and an offline test run.
 
