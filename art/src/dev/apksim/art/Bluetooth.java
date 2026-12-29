@@ -3,6 +3,7 @@ package dev.apksim.art;
 import dev.apksim.art.Vm.Obj;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -24,6 +25,11 @@ final class Bluetooth {
   private volatile boolean discovering;
   private int search;
   private final BleScanner le;
+  // Guarded by le, the same lock as the list of peripherals and each GATT link. A bond,
+  // including the device's last name, outlives a disconnection or an adapter power cycle.
+  private static final int NONE = 10, BONDING = 11, BONDED = 12;
+  private final Map<String, String> bonds = new LinkedHashMap<>();
+  private final Map<String, Object> pairing = new LinkedHashMap<>();
   private final Map<Obj, Object> audio = new LinkedHashMap<>();
 
   private Bluetooth(Vm vm) {
@@ -49,10 +55,15 @@ final class Bluetooth {
       if (want != on) {
         int intermediate = want ? 11 : 13;
         state(on ? 12 : 10, intermediate);
-        on = want;
-        if (!on) {
-          discovery(false);
-          le.stopAll();
+        synchronized (le) {
+          on = want;
+          if (on) le.gatt.on();
+          else {
+            discovery(false);
+            le.stopAll();
+            for (String address : pairing.keySet()) bondChanged(device(vm, address), BONDING, NONE);
+            pairing.clear();
+          }
         }
         state(intermediate, on ? 12 : 10);
         for (Obj proxy : audio.keySet()) notifyAudio(proxy, on);
@@ -126,7 +137,11 @@ final class Bluetooth {
   }
 
   static void need(Vm vm, boolean scan) {
-    if (!allowed(vm, scan)) throw new Vm.Thrown(new SecurityException("requires " + permission(vm, scan)));
+    if (!allowed(vm, scan)) {
+      String name = permission(vm, scan);
+      if (vm.framework.targetSdk() < 31) name = name.substring(name.lastIndexOf('.') + 1);
+      throw new Vm.Thrown(new SecurityException("Need " + name + " permission"));
+    }
   }
 
   record Remote(String address) implements Vm.Data {
@@ -138,6 +153,71 @@ final class Bluetooth {
     Obj device = vm.allocate(DEVICE);
     device.data = new Remote(address);
     return device;
+  }
+
+  static boolean bonded(Vm vm, String address) {
+    Bluetooth radio = of(vm);
+    synchronized (radio.le) { return radio.bonds.containsKey(address); }
+  }
+
+  private void bondChanged(Obj device, int before, int after) {
+    String extra = "android.bluetooth.device.extra.";
+    Broadcasts.of(vm).bluetooth("android.bluetooth.device.action.BOND_STATE_CHANGED",
+        Map.of(extra + "DEVICE", device, extra + "PREVIOUS_BOND_STATE", before, extra + "BOND_STATE", after));
+  }
+
+  // Called with le locked. Only the attempt that started this timer may complete it.
+  private int pair(Obj device, String address) {
+    if (!on || bonds.containsKey(address) || pairing.containsKey(address)) return 0;
+    BleGatt.Preset peer = le.gatt.devices.get(address);
+    Object attempt = new Object();
+    pairing.put(address, attempt);
+    bondChanged(device, NONE, BONDING);
+    vm.framework.loopers.postMain(() -> {
+      synchronized (le) {
+        // A later attempt can reuse both the address and the guest's BluetoothDevice. A
+        // peripheral that left and returned is a new one, even if it has the same address.
+        if (!pairing.remove(address, attempt)) return;
+        boolean success = on && peer != null && le.gatt.devices.get(address) == peer && peer.bondable() && peer.connectable();
+        if (success) bonds.put(address, peer.script.name);
+        bondChanged(device, BONDING, success ? BONDED : NONE);
+      }
+    }, peer == null ? 100 : Math.max(100, peer.latencyMs()));
+    return 1;
+  }
+
+  private Object remote(Obj device, String address, String method, Object[] args) {
+    need(vm, false);
+    synchronized (le) {
+      switch (method) {
+        case "getName()" + STRING, "getAlias()" + STRING -> {
+          String name = le.name(address);
+          return name == null ? bonds.get(address) : name;
+        }
+        case "getType()I" -> {
+          return bonds.containsKey(address) || le.gatt.devices.containsKey(address) || le.name(address) != null ? 2 : 0;
+        }
+        case "getBondState()I" -> { return bonds.containsKey(address) ? BONDED : pairing.containsKey(address) ? BONDING : NONE; }
+        case "createBond()Z", "createBond(I)Z" -> {
+          if (args.length != 0 && ((int) args[0] < 0 || (int) args[0] > 2))
+            throw new Vm.Thrown(new IllegalArgumentException("Invalid transport"));
+          return pair(device, address);
+        }
+        case "cancelBondProcess()Z" -> {
+          if (pairing.remove(address) == null) return 0;
+          bondChanged(device, BONDING, NONE);
+          return 1;
+        }
+        case "removeBond()Z" -> {
+          if (!bonds.containsKey(address)) return 0;
+          bonds.remove(address);
+          le.gatt.unbond(address);
+          bondChanged(device, BONDED, NONE);
+          return 1;
+        }
+        default -> { return Platform.MISSING; }
+      }
+    }
   }
 
   static Object call(Vm vm, String owner, String method, Obj self, Object[] args) {
@@ -171,9 +251,10 @@ final class Bluetooth {
         case "getAddress()" + STRING, "toString()" + STRING -> { return r.address; }
         case "hashCode()I" -> { return r.hashCode(); }
         case "equals(Ljava/lang/Object;)Z" -> { return self.equals(args[0]) ? 1 : 0; }
-        case "getName()" + STRING, "getAlias()" + STRING -> { need(vm, false); return of(vm).le.name(r.address); }
-        case "getType()I" -> { need(vm, false); return of(vm).le.name(r.address) == null ? 0 : 2; }
-        case "getBondState()I" -> { need(vm, false); return 10; } // BOND_NONE
+        case "getName()" + STRING, "getAlias()" + STRING, "getType()I", "getBondState()I",
+             "createBond()Z", "createBond(I)Z", "cancelBondProcess()Z", "removeBond()Z" -> {
+          return of(vm).remote(self, r.address, method, args);
+        }
       }
     }
     if (owner.startsWith("Landroid/bluetooth/BluetoothGatt")) return of(vm).le.gatt.call(owner, method, self, args);
@@ -201,7 +282,12 @@ final class Bluetooth {
         Broadcasts.of(vm).bluetooth(ACTION + "LOCAL_NAME_CHANGED", Map.of(EXTRA + "LOCAL_NAME", value));
         return 1;
       }
-      case "getBondedDevices()Ljava/util/Set;" -> { need(vm, false); return Set.of(); }
+      case "getBondedDevices()Ljava/util/Set;" -> {
+        need(vm, false);
+        Set<Obj> snapshot = new LinkedHashSet<>();
+        synchronized (le) { for (String address : bonds.keySet()) snapshot.add(device(vm, address)); }
+        return Set.copyOf(snapshot);
+      }
       case "getScanMode()I" -> { need(vm, true); return on ? 21 : 20; }
       case "isDiscovering()Z" -> { need(vm, true); return discovering ? 1 : 0; }
       case "startDiscovery()Z", "cancelDiscovery()Z" -> { need(vm, true); return discovery(method.startsWith("start")); }

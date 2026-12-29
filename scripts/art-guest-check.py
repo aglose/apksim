@@ -92,6 +92,45 @@ def suite(args, check):
         "NoSimTelephonyTest": "noSimAnswersAreConsistentAndNonNull",
         "BleAdvertisingTest": "extendedAdvertisingLoopsBackToExtendedScans",
     })
+    check("Bluetooth scans and permissions", {
+        "BleTest": (
+            "a_aScanFindsThePeripheralWithItsAdvertisementOnTheMainThread "
+            "a_bFiltersAndRepeatsFollowTheAdvertisingIntervalOnTheClock "
+            "a_cFirstMatchAndMatchLost "
+            "a_dBatchedResultsAndAPendingIntentScan "
+            "e_aScanningWithoutBluetoothScanThrows "
+            "e_bWithoutLocationAScanRunsAndFindsNothing "
+            "e_bbRevokingLocationMidScanStopsTheResults "
+            "e_cConnectingWithoutBluetoothConnectThrows "
+            "e_dASixthScanWithinThirtySecondsHearsNothing "
+            "f_aTheAdapterGoingOffDropsConnectionsAndTheScanner "
+            "z_eachTestStartsWithTheLaunchPeripheralsOnly"),
+        "BleFilterTest": "scriptedAdvertisementsMatchMaskedServiceAndManufacturerData",
+    })
+    check("Bluetooth GATT and pairing", {
+        "BleTest": (
+            "b_aConnectDiscoverReadWriteOnABinderThread "
+            "b_dAScanStartedFromAGattCallbackWithoutAHandler "
+            "b_bNotificationsNeedTheCccDescriptorAndFollowTheTimeline "
+            "b_cTheDeprecatedCallbacksAndAHandler "
+            "b_eASecondClientSharesTheLinkItsMtuPhyAndGetsItsOwnNotificationPayload "
+            "d_aBonding "
+            "d_bATimelineIsReadInPhaseWithoutASubscriptionAndAnExplicitValueHoldsUntilTheNextStep "
+            "d_cPairingInterruptedEndsUnbonded "
+            "d_dPairingAcrossAnAdapterPowerCycleEndsUnbonded"),
+    })
+    check("Bluetooth reconnection", {
+        "BleTest": (
+            "c_aThePeripheralGoingAwayOrHangingUp "
+            "c_aaAnswerDelayedByLatencyIsDroppedWhenTheLinkEndsFirst "
+            "c_abAnswerDelayedByLatencyArrivesWhenTheLinkStaysUp "
+            "c_acDisconnectDuringPendingReadThenReconnectReadsNewValue"),
+    })
+    check("Bluetooth connection timeouts", {
+        "BleTest": (
+            "c_bADirectConnectionToNothingFailsAfterThirtySeconds "
+            "c_cAnAutoConnectWaitsForThePeripheral"),
+    })
     check("Health Connect", {
         "HealthConnectTest": (
             "a_grantedPermissionsAreTheAppsOwn b_insertAndReadBackInOrderAndByPage "

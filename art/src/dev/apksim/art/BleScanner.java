@@ -1,6 +1,7 @@
 package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
+import dev.apksim.net.BrowserJson;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -12,7 +13,7 @@ import java.util.Set;
 import java.util.UUID;
 import static dev.apksim.art.Bluetooth.STRING;
 
-/** BLE advertisements from the built-in presets and guest advertising sessions. All time is guest uptime.
+/** BLE advertisements from scripted peripherals and guest advertising sessions. All time is guest uptime.
  * An advertisement and its ScanResult are snapshots, even if the peripheral later moves. */
 final class BleScanner {
   private static final String P = "Landroid/bluetooth/le/";
@@ -49,12 +50,44 @@ final class BleScanner {
   }
 
   private record Result(Peripheral peripheral, long nanos) {}
-  private record Filter(String address, String name, UUID uuid) {
-    boolean accepts(Peripheral p) {
-      return (address == null || address.equals(p.address)) && (name == null || name.equals(p.name))
-          && (uuid == null || p.data.services.contains(uuid));
+  private static byte[] copy(byte[] bytes) { return bytes == null ? null : bytes.clone(); }
+  private static UUID uuid(Object peer) { return peer == null ? null : (UUID) ((Obj) peer).data; }
+
+  // Both data filters match a prefix, with a one bit selecting a bit to compare. An
+  // empty prefix still requires that the advertisement contain the specified field.
+  private record Prefix<K>(K key, byte[] data, byte[] mask) {
+    Prefix {
+      if (mask != null && (data == null || mask.length != data.length)) throw invalid("invalid data mask length");
+      data = copy(data);
+      mask = copy(mask);
+    }
+
+    boolean matches(Map<K, byte[]> fields) {
+      byte[] value = fields.get(key);
+      if (value == null) return false;
+      if (data == null) return true;
+      if (data.length > value.length) return false;
+      for (int i = 0; i < data.length; i++)
+        if (((value[i] ^ data[i]) & (mask == null ? 255 : mask[i])) != 0) return false;
+      return true;
     }
   }
+
+  private record Filter(String address, String name, UUID uuid, UUID mask, Prefix<UUID> service, Prefix<Integer> company) {
+    boolean accepts(Peripheral p) {
+      return (address == null || address.equals(p.address)) && (name == null || name.equals(p.name))
+          && (uuid == null || p.data.services.stream().anyMatch(this::matches))
+          && (service == null || service.matches(p.data.serviceData))
+          && (company == null || company.data == null || company.matches(p.data.companies));
+    }
+
+    boolean matches(UUID actual) {
+      if (mask == null) return uuid.equals(actual);
+      return ((actual.getMostSignificantBits() ^ uuid.getMostSignificantBits()) & mask.getMostSignificantBits()) == 0
+          && ((actual.getLeastSignificantBits() ^ uuid.getLeastSignificantBits()) & mask.getLeastSignificantBits()) == 0;
+    }
+  }
+  private static final Filter EMPTY = new Filter(null, null, null, null, null, null);
   private record Options(int type, int mode, long delay, boolean legacy, int phy) {}
   private static final Options DEFAULT = new Options(1, 0, 0, true, 1);
 
@@ -68,7 +101,7 @@ final class BleScanner {
 
   synchronized String name(String address) {
     BleGatt.Preset p = gatt.devices.get(address);
-    return p == null ? advertising.name(address) : p.packet.name;
+    return p == null ? advertising.name(address) : p.script.name;
   }
 
   private boolean location() {
@@ -80,21 +113,63 @@ final class BleScanner {
 
   private final class Scan {
     final Object callback;
+    final Obj intent;
+    final Map<BleGatt.Preset, Obj> pulses = new IdentityHashMap<>();
     final List<Filter> filters;
     final Options settings;
     final Set<String> seen = new HashSet<>();
     final List<Obj> pending = new ArrayList<>();
     final boolean eligible = location();
     volatile boolean stopped;
-    long batch;
+    Obj batchTimer;
 
-    Scan(Object callback, List<Filter> filters, Options settings) {
+    Scan(Object callback, Obj intent, List<Filter> filters, Options settings) {
+      this.intent = intent;
       this.callback = callback;
       this.filters = filters;
       this.settings = settings;
     }
 
-    boolean visible() { return !stopped && eligible && Bluetooth.allowed(vm, true) && location(); }
+    boolean visible() { return !stopped && Bluetooth.enabled(vm) && eligible && Bluetooth.allowed(vm, true) && location(); }
+
+    // Each scripted peripheral advertises at its own interval. A replacement at the same
+    // address starts a fresh timer, never inheriting the old one's queued event.
+    void sight(BleGatt.Preset preset) {
+      report(preset.packet, false);
+      Obj timer = Tasks.of(() -> {
+        synchronized (BleScanner.this) {
+          if (!stopped && pulses.containsKey(preset)) sight(preset);
+        }
+      });
+      pulses.put(preset, timer);
+      vm.framework.loopers.post(vm.framework.loopers.mainExecutor(), timer, preset.intervalMs());
+    }
+
+    void cancel(Obj timer) {
+      if (timer != null) vm.framework.loopers.remove(vm.framework.loopers.mainExecutor(), timer);
+    }
+
+    void close() {
+      stopped = true;
+      cancel(batchTimer);
+      pending.clear();
+      pulses.values().forEach(this::cancel);
+      pulses.clear();
+    }
+
+    void send(int type, List<Obj> results) {
+      // Use the same token path as alarms so one-shot, cancellation and immutable
+      // PendingIntents have their normal effect. Never run a receiver under the scanner lock.
+      Intents fill = new Intents();
+      fill.extras().values.put("android.bluetooth.le.extra.CALLBACK_TYPE", type);
+      fill.extras().values.put("android.bluetooth.le.extra.LIST_SCAN_RESULT", new ArrayList<>(results));
+      PendingIntents all = PendingIntents.of(vm);
+      all.send(intent, 0, Intents.peer(fill), null, null, false);
+      synchronized (all) { if (!PendingIntents.of(intent).canceled) return; }
+      synchronized (BleScanner.this) {
+        if (scans.remove(callback, this)) close();
+      }
+    }
 
     boolean accepts(Peripheral p) {
       if (settings.legacy ? !p.params.legacy : settings.phy != 255 && settings.phy != (p.params.legacy ? 1 : p.params.primary))
@@ -104,6 +179,7 @@ final class BleScanner {
 
     void report(Peripheral p, boolean lost) {
       if (!visible() || !accepts(p)) return;
+      if (!lost && settings.mode == -1 && scans.values().stream().noneMatch(s -> s.settings.mode != -1)) return;
       int type;
       if (lost) {
         if (!seen.remove(p.address) || (settings.type & 4) == 0) return;
@@ -114,77 +190,76 @@ final class BleScanner {
         type = 2;
       }
       Obj result = wrap(RESULT, new Result(p, vm.framework.now() * 1_000_000L));
-      if (settings.delay == 0) {
-        Tasks.post(vm, null, () -> { if (visible()) vm.call(callback, "onScanResult", "(I" + RESULT + ")V", type, result); });
-      } else {
-        if (pending.isEmpty()) {
-          long token = ++batch;
-          vm.framework.loopers.postMain(() -> {
-            synchronized (BleScanner.this) { if (!stopped && batch == token) flush(); }
-          }, settings.delay);
-        }
-        pending.add(result);
-      }
+      if (settings.delay > 0 && type == 1) pending.add(result);
+      else Tasks.post(vm, null, () -> {
+        if (!visible()) return;
+        if (intent != null) send(type, List.of(result));
+        else vm.call(callback, "onScanResult", "(I" + RESULT + ")V", type, result);
+      });
     }
 
     void flush() {
       if (pending.isEmpty()) return;
       List<Obj> batch = new ArrayList<>(pending);
       pending.clear();
-      Tasks.post(vm, null, () -> { if (visible()) vm.call(callback, "onBatchScanResults", "(" + LIST + ")V", batch); });
+      Tasks.post(vm, null, () -> {
+        if (!visible()) return;
+        if (intent != null) send(1, batch);
+        else vm.call(callback, "onBatchScanResults", "(" + LIST + ")V", batch);
+      });
+    }
+
+    void scheduleBatch() {
+      batchTimer = Tasks.of(() -> {
+        synchronized (BleScanner.this) {
+          if (stopped) return;
+          flush();
+          scheduleBatch();
+        }
+      });
+      vm.framework.loopers.post(vm.framework.loopers.mainExecutor(), batchTimer, settings.delay);
     }
   }
 
-  // One pulse for all scans. A stop and restart invalidates the earlier scheduled pulse.
-  private long epoch;
-  private void schedule(long generation) {
-    vm.framework.loopers.postMain(() -> {
-      synchronized (this) {
-        if (generation != epoch || scans.isEmpty()) return;
-        for (Scan scan : scans.values()) for (BleGatt.Preset p : gatt.devices.values()) scan.report(p.packet, false);
-        schedule(generation);
-      }
-    }, 1000);
-  }
-
   synchronized void stopAll() {
-    for (Scan scan : scans.values()) scan.stopped = true;
+    scans.values().forEach(Scan::close);
     scans.clear();
     advertising.clear();
     gatt.off();
     starts.clear();
-    epoch++;
   }
 
-  private void failed(Object callback, int code) {
-    Tasks.post(vm, null, () -> vm.call(callback, "onScanFailed", "(I)V", code));
+  private int failed(Object callback, Obj intent, int code) {
+    if (intent == null) Tasks.post(vm, null, () -> vm.call(callback, "onScanFailed", "(I)V", code));
+    return code;
   }
 
-  private synchronized void start(Object callback, List<?> requested, Options options) {
-    Bluetooth.need(vm, true);
+  private synchronized int start(Object callback, Obj intent, List<?> requested, Options options) {
     if (callback == null || options == null) throw invalid("callback and settings required");
-    if (!Bluetooth.enabled(vm)) { failed(callback, 3); return; }
-    if (scans.containsKey(callback)) { failed(callback, 1); return; }
+    if (!Bluetooth.enabled(vm)) return failed(callback, intent, 3);
+    Bluetooth.need(vm, true);
+    if (intent == null && scans.containsKey(callback)) return failed(callback, null, 1);
     List<Filter> filters = new ArrayList<>();
     if (requested != null) for (Object f : requested) filters.add((Filter) ((Obj) f).data);
-    if (!options.legacy && options.phy != 1 && options.phy != 3 && options.phy != 255) {
-      failed(callback, 4);
-      return;
-    }
-    if (options.type != 1 && (options.delay != 0 || filters.isEmpty() || filters.contains(new Filter(null, null, null)))) {
-      failed(callback, 4);
-      return;
+    if (!options.legacy && options.phy != 1 && options.phy != 3 && options.phy != 255)
+      return failed(callback, intent, 4);
+    if (options.type != 1 && (filters.isEmpty() || filters.contains(EMPTY)))
+      return failed(callback, intent, 4);
+    if (intent != null) {
+      Scan previous = scans.remove(callback);
+      if (previous != null) previous.close();
     }
     long now = vm.framework.now();
-    while (!starts.isEmpty() && now - starts.getFirst() >= 30_000) starts.removeFirst();
+    while (!starts.isEmpty() && now - starts.getFirst() > 30_000) starts.removeFirst();
     // Android's scanner silently suppresses the sixth scan inside the 30-second window.
-    if (starts.size() >= 5) return;
+    if (starts.size() >= 5) return 0;
     starts.add(now);
-    Scan scan = new Scan(callback, filters, options);
+    Scan scan = new Scan(callback, intent, filters, options);
     scans.put(callback, scan);
-    for (BleGatt.Preset p : gatt.devices.values()) scan.report(p.packet, false);
+    for (BleGatt.Preset p : gatt.devices.values()) scan.sight(p);
     advertising.current(p -> scan.report(p, false));
-    if (scans.size() == 1) schedule(++epoch);
+    if (options.delay > 0 && options.type == 1) scan.scheduleBatch();
+    return 0;
   }
 
   private synchronized void stop(Object callback, boolean flush) {
@@ -195,25 +270,52 @@ final class BleScanner {
     if (flush) scan.flush();
     else {
       scans.remove(callback);
-      scan.stopped = true;
-      if (scans.isEmpty()) epoch++;
+      scan.close();
     }
+  }
+
+  private void added(String address) {
+    BleGatt.Preset preset = gatt.devices.get(address);
+    for (Scan scan : scans.values()) scan.sight(preset);
   }
 
   private void remove(String address) {
     BleGatt.Preset old = gatt.devices.remove(address);
     if (old == null) return;
     old.drop(8);
-    for (Scan scan : scans.values()) scan.report(old.packet, true);
+    for (Scan scan : scans.values()) {
+      scan.cancel(scan.pulses.remove(old));
+      scan.report(old.packet, true);
+    }
   }
 
   synchronized String command(String arg) {
-    String[] words = arg.trim().split("\\s+");
+    String command = arg.trim();
+    if (command.startsWith("add ")) {
+      String json = command.substring(4).stripLeading();
+      if (json.startsWith("{") || json.startsWith("[")) {
+        List<BlePeripheral> scripts;
+        try { scripts = BlePeripheral.parse(json); }
+        catch (IllegalArgumentException e) { return "error: " + BrowserJson.quote(e.getMessage()); }
+        for (BlePeripheral script : scripts) {
+          String address = script.address;
+          remove(address);
+          gatt.add(script);
+          added(address);
+        }
+        return "ok";
+      }
+    }
+    String[] words = command.split("\\s+");
     if (arg.isBlank()) {
       StringBuilder out = new StringBuilder();
+      if (gatt.devices.isEmpty()) out.append("no peripherals; ");
       for (BleGatt.Preset preset : gatt.devices.values()) {
         Peripheral p = preset.packet;
-        out.append(p.address).append(' ').append(p.name).append(" rssi=").append(p.rssi);
+        out.append(p.address);
+        if (preset.script.name != null) out.append(' ').append(BrowserJson.quote(preset.script.name));
+        out.append(" rssi=").append(p.rssi);
+        if (Bluetooth.bonded(vm, p.address)) out.append(" bonded");
         preset.describe(out);
         out.append("; ");
       }
@@ -228,7 +330,7 @@ final class BleScanner {
       Peripheral p = BleAdvertising.preset(address, hr);
       remove(address);
       gatt.add(p, hr);
-      for (Scan scan : scans.values()) scan.report(p, false);
+      added(address);
       return "ok";
     }
     if (words.length == 2 && words[0].equals("remove") && words[1].equals("all")) {
@@ -263,8 +365,17 @@ final class BleScanner {
     switch (owner) {
       case SCANNER -> {
         switch (method) {
-          case "startScan(" + CALLBACK + ")V" -> start(a[0], null, DEFAULT);
-          case "startScan(" + LIST + SETTINGS + CALLBACK + ")V" -> start(a[2], (List<?>) a[0], a[1] == null ? null : (Options) ((Obj) a[1]).data);
+          case "startScan(" + CALLBACK + ")V" -> start(a[0], null, null, DEFAULT);
+          case "startScan(" + LIST + SETTINGS + CALLBACK + ")V" -> start(a[2], null, (List<?>) a[0], a[1] == null ? null : (Options) ((Obj) a[1]).data);
+          case "startScan(" + LIST + SETTINGS + PendingIntents.TYPE + ")I" -> {
+            if (a[2] == null) throw invalid("missing pending intent");
+            return start(PendingIntents.of(a[2]), (Obj) a[2], (List<?>) a[0],
+                a[1] == null ? DEFAULT : (Options) ((Obj) a[1]).data);
+          }
+          case "stopScan(" + PendingIntents.TYPE + ")V" -> {
+            if (a[0] == null) throw invalid("missing pending intent");
+            stop(PendingIntents.of(a[0]), false);
+          }
           case "stopScan(" + CALLBACK + ")V" -> stop(a[0], false);
           case "flushPendingScanResults(" + CALLBACK + ")V" -> stop(a[0], true);
           default -> { return Platform.MISSING; }
@@ -273,20 +384,43 @@ final class BleScanner {
       }
       case FILTER_BUILDER, FILTER -> {
         if (self == null) return Platform.MISSING;
-        if (owner.equals(FILTER_BUILDER) && method.equals("<init>()V")) { self.data = new Filter(null, null, null); return null; }
+        if (owner.equals(FILTER_BUILDER) && method.equals("<init>()V")) { self.data = EMPTY; return null; }
         Filter f = (Filter) self.data;
         switch (method) {
-          case "setDeviceName(" + STRING + ")" + FILTER_BUILDER -> self.data = new Filter(f.address, (String) a[0], f.uuid);
+          case "setDeviceName(" + STRING + ")" + FILTER_BUILDER -> self.data = new Filter(f.address, (String) a[0], f.uuid, f.mask, f.service, f.company);
           case "setDeviceAddress(" + STRING + ")" + FILTER_BUILDER -> {
             if (a[0] != null && !Bluetooth.address((String) a[0])) throw invalid("invalid device address");
-            self.data = new Filter((String) a[0], f.name, f.uuid);
+            self.data = new Filter((String) a[0], f.name, f.uuid, f.mask, f.service, f.company);
           }
-          case "setServiceUuid(" + Binders.UUID + ")" + FILTER_BUILDER ->
-              self.data = new Filter(f.address, f.name, a[0] == null ? null : (UUID) ((Obj) a[0]).data);
+          case "setServiceUuid(" + Binders.UUID + ")" + FILTER_BUILDER,
+               "setServiceUuid(" + Binders.UUID + Binders.UUID + ")" + FILTER_BUILDER -> {
+            UUID mask = a.length == 2 ? uuid(a[1]) : null;
+            if (a[0] == null && mask != null) throw invalid("service UUID required with mask");
+            self.data = new Filter(f.address, f.name, uuid(a[0]), mask, f.service, f.company);
+          }
+          case "setServiceData(" + Binders.UUID + "[B)" + FILTER_BUILDER,
+               "setServiceData(" + Binders.UUID + "[B[B)" + FILTER_BUILDER -> {
+            if (a[0] == null) throw invalid("service data UUID required");
+            var service = new Prefix<>(uuid(a[0]), (byte[]) a[1], a.length == 3 ? (byte[]) a[2] : null);
+            self.data = new Filter(f.address, f.name, f.uuid, f.mask, service, f.company);
+          }
+          case "setManufacturerData(I[B)" + FILTER_BUILDER, "setManufacturerData(I[B[B)" + FILTER_BUILDER -> {
+            int id = (int) a[0];
+            if (id < 0 && a[1] != null) throw invalid("invalid manufacturer ID");
+            var company = new Prefix<>(id, (byte[]) a[1], a.length == 3 ? (byte[]) a[2] : null);
+            self.data = new Filter(f.address, f.name, f.uuid, f.mask, f.service, id == -1 ? null : company);
+          }
           case "build()" + FILTER -> { return wrap(FILTER, f); }
           case "getDeviceName()" + STRING -> { return f.name; }
           case "getDeviceAddress()" + STRING -> { return f.address; }
           case "getServiceUuid()" + Binders.UUID -> { return parcel(f.uuid); }
+          case "getServiceUuidMask()" + Binders.UUID -> { return parcel(f.mask); }
+          case "getServiceDataUuid()" + Binders.UUID -> { return f.service == null ? null : parcel(f.service.key); }
+          case "getServiceData()[B" -> { return f.service == null ? null : copy(f.service.data); }
+          case "getServiceDataMask()[B" -> { return f.service == null ? null : copy(f.service.mask); }
+          case "getManufacturerId()I" -> { return f.company == null ? -1 : f.company.key; }
+          case "getManufacturerData()[B" -> { return f.company == null ? null : copy(f.company.data); }
+          case "getManufacturerDataMask()[B" -> { return f.company == null ? null : copy(f.company.mask); }
           case "matches(" + RESULT + ")Z" -> { return a[0] != null && f.accepts(((Result) ((Obj) a[0]).data).peripheral) ? 1 : 0; }
           default -> { return Platform.MISSING; }
         }
@@ -348,7 +482,7 @@ final class BleScanner {
         return switch (method) {
           case "getBytes()[B" -> p.bytes.clone();
           case "getDeviceName()" + STRING -> p.name;
-          case "getAdvertiseFlags()I" -> p.params.connectable && p.params.discoverable ? 6 : -1;
+          case "getAdvertiseFlags()I" -> p.bytes.length >= 3 && p.bytes[0] == 2 && p.bytes[1] == 1 ? p.bytes[2] & 255 : -1;
           case "getTxPowerLevel()I" -> p.data.power ? p.params.dbm : Integer.MIN_VALUE;
           case "getServiceUuids()" + LIST -> p.data.services.isEmpty() ? null : p.data.services.stream().map(this::parcel).toList();
           default -> p.data.read(vm, method, a);

@@ -1673,6 +1673,8 @@ profile, from an app's JNI method and from a plugin, and each again with `--no-s
 checks native opt-in, offline ARM64 translation, outputs, slot isolation during saves and a read-only release with its
 class archive. With the Compose sample it checks SQLite and the offline WebView (logged-in session and WebKit library
 needed). The sample holds its WebView until the page finishes and JavaScript returns the screen dimensions.
+For `--ble` the sandbox check reads a relative JSON file and checks that its sibling
+and writes to the file stay blocked.
 The Mac job also runs the ART variants of the worker, bundle, coverage and observer checks with the sample test APKs.
 The sandbox check runs a failure bundle's replay command with changed defaults and checks the original sandbox holds.
 On a Mac scripts/art-adb-install.py also uses the sandboxed launcher unless `--jar` names a jar.
@@ -1699,6 +1701,9 @@ tests. They check a triangle and JNI version query, a SurfaceTexture window, dis
 pbuffers. The check requires all four XML identities and rejects skips.
 `scripts/art-guest-check.py` runs the debug Compose instrumentation headless and offline.
 It checks every expected method and rejects missing, skipped, duplicate and unfinished tests.
+Four Bluetooth groups cover 26 BleTest cases and a masked advertising filter test.
+Run the connection timeouts separately from reconnection because ART waits in real time
+and each instrumentation group has a 120 second limit.
 The provider check requires the second process to start. Five service checks exercise guest
 blob sessions and leases, SDK sandbox interface registration and contact read permissions. Add `--graphics` or `--descriptors`
 for the trusted sample's translated ARM64 code and `--webview` for local pages, guest cookies

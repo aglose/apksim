@@ -13,8 +13,8 @@ import static dev.apksim.art.BleAdvertising.*;
 /** Snapshot of an advertising payload. Neither getter arrays nor the builder can mutate a scan result. */
 final class BleAdvertisingData {
   static final BleAdvertisingData EMPTY = new BleAdvertisingData();
-  private final Map<Integer, byte[]> companies = new LinkedHashMap<>();
-  private final Map<UUID, byte[]> serviceData = new LinkedHashMap<>();
+  final Map<Integer, byte[]> companies = new LinkedHashMap<>();
+  final Map<UUID, byte[]> serviceData = new LinkedHashMap<>();
   final List<UUID> services = new ArrayList<>();
   boolean name, power;
 

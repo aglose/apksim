@@ -52,6 +52,10 @@ for f in scripts/{art-guest-check.py,art-release-check.py,art-ready.py,art_jdk.p
   exists "$f"
   want "$f" "code loader package"
 done
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/BleTest.kt" "code affected package"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/BleFilterTest.kt" "code affected package"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NoSimTelephonyTest.kt" "code loader affected package"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/HealthConnectTest.kt" "code affected package"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/DescriptorOwnershipTest.kt" "code loader affected package"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/PermissionGuardsTest.kt" "code loader affected package"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/SystemServiceManagersTest.kt" "code affected package"

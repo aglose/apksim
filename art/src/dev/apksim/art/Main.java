@@ -20,6 +20,7 @@ public final class Main {
   private boolean bluetooth = true, declaredProcesses, noActivity, child;
   private final java.util.List<String> health = new java.util.ArrayList<>();
   private final java.util.List<String> peripherals = new java.util.ArrayList<>();
+  private final java.util.List<String> peripheralArgs = new java.util.ArrayList<>();
   private final java.util.List<String> sensors = new java.util.ArrayList<>();
   private final java.util.List<String> broadcasts = new java.util.ArrayList<>();
   private boolean fresh, soft, offlineWebView, noRelaunch, listening;
@@ -172,7 +173,10 @@ public final class Main {
             case "off" -> false;
             default -> throw new IllegalArgumentException("--bluetooth takes on or off");
           };
-          case "--ble" -> peripherals.add(value);
+          case "--ble" -> {
+            peripherals.add(BlePeripheralInput.launch(value));
+            peripheralArgs.add(value); // Do not put the contents of a file on a child command line.
+          }
           case "--health" -> {
             if (!value.equals("week") && !value.stripLeading().startsWith("{") && !value.stripLeading().startsWith("["))
               throw new IllegalArgumentException("ART --health takes week or inline JSON");
@@ -628,7 +632,7 @@ public final class Main {
     if (translateArm) flags.add("--translate-arm64");
     if (!bluetooth) { flags.add("--bluetooth"); flags.add("off"); }
     for (String spec : health) { flags.add("--health"); flags.add(spec); }
-    for (String p : peripherals) { flags.add("--ble"); flags.add(p); }
+    for (String p : peripheralArgs) { flags.add("--ble"); flags.add(p); }
     if (recording != null) { flags.add("--network"); flags.add("replay"); flags.add(recording.toAbsolutePath().toString()); }
     return flags;
   }

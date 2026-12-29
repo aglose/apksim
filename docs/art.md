@@ -325,19 +325,21 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Use the online profile to make recorded responses reachable. Recording, HTTP/2, WebSockets,
   native traffic replay and custom matching options remain unsupported.
 - The simulated Bluetooth adapter starts on. Use `--bluetooth off`, then `bluetooth on`, `off`
-  or `toggle`. Add a peripheral with `--ble heart-rate` or `--ble battery`. The control commands
-  are `ble add PRESET[:ADDRESS]`, `ble remove ADDRESS|all` and `ble rssi ADDRESS DBM`.
+  or `toggle`. Add [scripted peripherals](ble.md) with `--ble heart-rate`, `--ble battery`
+  or `--ble FILE` (JSON, up to 1 MiB). Repeat the option for more devices.
+  Use `ble add PRESET[:ADDRESS]` or `ble add JSON` during a run, then `ble remove ADDRESS|all`
+  or `ble rssi ADDRESS DBM`. The control socket accepts inline JSON only for custom devices.
   Simulated scans see legacy advertisements by default. Use `setLegacy(false)` to include
   extended advertising sets with service and manufacturer data. Five sets can be registered
   at once. Disabling a set keeps its slot until the app stops it.
-  A2DP service listeners receive
-  callbacks on the main looper when the adapter switches on or off. Closing the proxy cancels
-  pending callbacks. Central GATT clients can connect to the presets, discover services, read and
-  write characteristics, subscribe to notifications and request MTU, RSSI and PHY changes.
+  Scans support masked UUID, manufacturer and service data filters, batching, first match,
+  match lost and delivery to a PendingIntent.
+  A2DP service listeners receive callbacks on the main looper when the adapter switches on or off.
+  Closing the proxy cancels pending callbacks. Central GATT clients can connect, discover services,
+  read and write characteristics, subscribe to notifications and request MTU, RSSI and PHY changes.
   Use `ble notify ADDRESS CHAR HEX`, `ble set ADDRESS CHAR HEX` and `ble disconnect ADDRESS`
-  to drive a connection. There is no host radio access, bonding, GATT server, custom peripheral
-  file, periodic advertising or PendingIntent scan delivery. Scans expose the payload but
-  cannot filter by manufacturer or service data.
+  to drive a connection. Pairing simulates bond state and interruptions without PIN exchange.
+  Host radio access, GATT server mode and periodic advertising remain unavailable.
 - `MediaExtractor` reads local MP4, M4A, 3GP, WebM and Ogg Opus samples. `MediaMuxer` writes
   encoded H.264, HEVC, MPEG-4 video and AAC samples into guest MP4 and 3GP files.
   Writing through a file descriptor preserves the caller's file position.

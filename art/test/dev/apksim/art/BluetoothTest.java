@@ -373,6 +373,8 @@ public final class BluetoothTest {
     extended(vm, adapter, scanner, uuid);
     permissions.special(CONNECT, false);
     denied(vm, () -> vm.call(adapter, "getAddress", "()" + STRING));
+    BlePeripheralTest.run();
+    BleFilterTest.run(apk);
     BleGattTest.run(apk);
     System.out.println("Bluetooth controller, permissions, scripted scans and GATT passed");
   }

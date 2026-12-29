@@ -11,6 +11,12 @@ them, connects, discovers their GATT services, reads, writes and subscribes to n
 python3 scripts/drive.py 7400 'ble' 'ble notify C0:FF:EE:00:18:0D 2A37 00C8' 'ble disconnect C0:FF:EE:00:18:0D'
 ```
 
+With `--engine art`, pass a JSON file of up to 1 MiB at launch. During a run,
+use `ble add` with a preset or inline JSON. Only the launcher can name a host file.
+An instrumentation test can also give UiAutomation the absolute guest path of a file
+it wrote in app storage. ART simulates bonding without a PIN exchange and supports
+central GATT clients. It has no GATT server or periodic advertising.
+
 ## Peripherals
 
 A JSON file holds one peripheral, a list, or `{"peripherals": [...]}`:

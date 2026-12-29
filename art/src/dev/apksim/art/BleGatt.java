@@ -1,6 +1,8 @@
 package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
+import dev.apksim.art.BlePeripheral.Characteristic;
+import dev.apksim.art.BlePeripheral.Descriptor;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -24,8 +26,7 @@ final class BleGatt {
       CHAR = P + "Characteristic;", DESCRIPTOR = P + "Descriptor;";
   private static final String CONNECT = "connectGatt(Landroid/content/Context;Z" + CALLBACK;
   private static final String U = "Ljava/util/UUID;", LIST = "Ljava/util/List;";
-  private static final int READ = 2, WRITE = 8, NOTIFY = 16;
-  private static final int HEART = 0x2A37, SENSOR = 0x2A38, CONTROL = 0x2A39, LEVEL = 0x2A19, CCC = 0x2902;
+  private static final int READ = 2, NO_RESPONSE = 4, WRITE = 8, NOTIFY = 16, INDICATE = 32, SIGNED = 64;
   private static final HexFormat HEX = HexFormat.of().withUpperCase();
   private final Vm vm;
   private final BleScanner scanner;
@@ -54,92 +55,96 @@ final class BleGatt {
 
   static UUID uuid(int id) { return new UUID(((long) id << 32) | 0x1000L, 0x800000805f9b34fbL); }
 
-  // The presets have one characteristic per UUID. An advertisement is immutable, the peripheral
-  // survives RSSI changes and keeps its values across disconnects. CCC and MTU last for one link.
+  // Attribute handles, unlike UUIDs, are unique across a peripheral's services. All
+  // clients on that link share the negotiated MTU, PHY, values and CCC settings.
   final Map<String, Preset> devices = new LinkedHashMap<>();
   final class Preset {
     BleScanner.Peripheral packet;
-    final Map<Integer, byte[]> values = new LinkedHashMap<>();
+    final BlePeripheral script;
     final Map<Integer, byte[]> ccc = new HashMap<>();
-    final long start = vm.framework.now();
-    final int timed, period;
-    long changedAt = start;
-    boolean ticking;
-    byte[] lastWritten;
     int mtu = 23, tx = 1, rx = 1;
 
-    Preset(BleScanner.Peripheral packet, boolean heart) {
-      this.packet = packet;
-      if (heart) {
-        values.put(HEART, new byte[]{0, 72});
-        values.put(SENSOR, new byte[]{1});
-        values.put(CONTROL, new byte[0]);
-      }
-      values.put(LEVEL, new byte[]{100});
-      timed = heart ? HEART : LEVEL;
-      period = heart ? 1000 : 60_000;
+    Preset(BlePeripheral script) {
+      this.script = script;
+      packet = script.packet();
+      long now = vm.framework.now();
+      for (var service : script.services) for (var ch : service.characteristics)
+        ch.timelineStart = ch.valueAt = now;
     }
 
-    long steps() { return Math.max(0, vm.framework.now() - start) / period; }
+    boolean bondable() { return script.bondable; }
+    boolean connectable() { return script.connectable; }
+    int latencyMs() { return script.latencyMs; }
+    int intervalMs() { return script.intervalMs; }
 
-    byte[] value(int id) {
-      if (id == timed) {
-        long n = timed == HEART ? steps() : Math.min(4, steps());
-        if (start + n * period > changedAt) {
-          if (id == LEVEL) return new byte[]{(byte) (100 - n)};
-          int phase = (int) ((n - 1) % 8);
-          return new byte[]{0, (byte) (80 - 2 * Math.abs(4 - phase))};
-        }
-      }
-      return values.get(id);
+    long steps(Characteristic ch) {
+      return Math.max(0, vm.framework.now() - ch.timelineStart) / ch.timelineEveryMs;
     }
 
-    boolean enabled(int id) { return ccc.containsKey(id) && (ccc.get(id)[0] & 1) != 0; }
+    byte[] value(Characteristic ch) {
+      if (ch.timeline == null) return ch.value;
+      long n = steps(ch);
+      int size = ch.timeline.size();
+      if (!ch.timelineLoop) n = Math.min(n, size);
+      if (n == 0 || ch.timelineStart + n * ch.timelineEveryMs <= ch.valueAt) return ch.value;
+      return ch.timeline.get((int) ((n - 1) % size));
+    }
+
+    boolean enabled(Characteristic ch) {
+      byte[] bits = ccc.get(ch.handle);
+      return bits != null && (bits[0] & 3) != 0;
+    }
 
     void schedule() {
-      if (ticking || !enabled(timed) || timed == LEVEL && steps() >= 4) return;
-      if (clients.stream().noneMatch(c -> c.peer == this && c.registered.containsKey(timed))) return;
-      ticking = true;
-      long next = start + (steps() + 1) * period;
+      for (var service : script.services) for (var ch : service.characteristics) schedule(ch);
+    }
+
+    void schedule(Characteristic ch) {
+      if (ch.timeline == null || ch.ticking || !enabled(ch)) return;
+      if (clients.stream().noneMatch(c -> c.peer == this && c.registered.containsKey(ch.handle))) return;
+      long ticks = steps(ch);
+      if (!ch.timelineLoop && ticks >= ch.timeline.size()) return;
+      ch.ticking = true;
+      long next = ch.timelineStart + (ticks + 1) * ch.timelineEveryMs;
       vm.framework.loopers.postMain(() -> {
         synchronized (scanner) {
-          ticking = false;
-          changed(timed);
-          schedule();
+          ch.ticking = false;
+          if (devices.get(script.address) != this) return;
+          changed(ch);
+          schedule(ch);
         }
       }, Math.max(0, next - vm.framework.now()));
     }
 
-    void changed(int id) {
-      if (!enabled(id)) return;
+    void changed(Characteristic ch) {
+      if (!enabled(ch)) return;
       for (Client c : clients) {
-        Obj ch = c.registered.get(id);
-        if (c.peer == this && ch != null) c.deliver(ch, value(id).clone(), true);
+        Obj obj = c.registered.get(ch.handle);
+        if (c.peer == this && obj != null) c.deliver(obj, value(ch).clone(), true);
       }
     }
 
     String set(String key, String hex, boolean notify) {
-      int id;
-      byte[] value;
       try {
-        id = key.length() == 36 ? (int) (UUID.fromString(key).getMostSignificantBits() >>> 32) : Integer.parseUnsignedInt(key, 16);
-        if (!values.containsKey(id) || key.length() == 36 && !uuid(id).toString().equalsIgnoreCase(key))
-          return "error: no such characteristic";
+        Characteristic ch = script.characteristic(BlePeripheral.uuid(key));
+        if (ch == null) return "error: no such characteristic";
         if (hex.length() > 1024) return "error: value too long";
-        value = HEX.parseHex(hex);
+        ch.value = HEX.parseHex(hex);
+        ch.valueAt = vm.framework.now();
+        if (notify) changed(ch);
+        return "ok";
       } catch (IllegalArgumentException e) { return "error: invalid characteristic UUID or hex value"; }
-      values.put(id, value);
-      if (id == timed) changedAt = vm.framework.now();
-      if (notify) changed(id);
-      return "ok";
     }
 
     void describe(StringBuilder out) {
       long n = clients.stream().filter(c -> c.peer == this).count();
       out.append(", ").append(n).append(n == 1 ? " connection" : " connections");
       if (n > 0) out.append(" (mtu ").append(mtu).append(')');
-      for (int id : values.keySet()) if (enabled(id)) out.append(", notifying ").append(HEX.toHexDigits((short) id));
-      if (lastWritten != null) out.append(", written 2A39=").append(HEX.formatHex(lastWritten));
+      for (var service : script.services) for (var ch : service.characteristics) {
+        if (enabled(ch)) out.append(", notifying ").append(BlePeripheral.shortName(ch.uuid));
+        if (ch.lastWritten != null) out.append(", written ").append(BlePeripheral.shortName(ch.uuid))
+            .append('=').append(HEX.formatHex(ch.lastWritten));
+      }
     }
 
     void drop(int status) {
@@ -147,10 +152,23 @@ final class BleGatt {
     }
   }
 
+  void unbond(String address) {
+    Preset old = devices.get(address);
+    if (old != null && clients.stream().noneMatch(c -> c.peer == old)) old.ccc.clear();
+  }
+
   void add(BleScanner.Peripheral packet, boolean heart) {
-    Preset p = new Preset(packet, heart);
-    devices.put(packet.address(), p);
-    for (Client c : clients) if (c.waiting && c.address.equals(packet.address())) c.join(p);
+    add(BlePeripheral.preset(packet, heart));
+  }
+
+  void add(BlePeripheral script) {
+    Preset p = new Preset(script);
+    devices.put(script.address, p);
+    if (Bluetooth.enabled(vm) && p.connectable()) for (Client c : clients) if (c.waiting && c.address.equals(script.address)) c.join(p);
+  }
+
+  void on() {
+    for (Client c : clients) if (c.waiting) c.connect();
   }
 
   void off() {
@@ -171,13 +189,14 @@ final class BleGatt {
   // Discovery returns new objects with a local value cache. Attribute handles follow the server's
   // order: service, then declaration and value for each characteristic, then its descriptors.
   private static final class Attribute {
-    final int id, handle, properties;
+    final UUID id;
+    final int handle, properties;
     final Obj parent;
-    final Map<UUID, Obj> children = new LinkedHashMap<>();
+    final List<Obj> children = new ArrayList<>();
     volatile byte[] value;
     int writeType = 2;
 
-    Attribute(Obj parent, int id, int handle, int properties) {
+    Attribute(Obj parent, UUID id, int handle, int properties) {
       this.parent = parent;
       this.id = id;
       this.handle = handle;
@@ -186,15 +205,15 @@ final class BleGatt {
 
     Object call(String method, Object[] a) {
       return switch (method) {
-        case "getUuid()" + U -> uuid(id);
+        case "getUuid()" + U -> id;
         case "getInstanceId()I" -> handle;
-        case "getType()I" -> 0; // primary
+        case "getType()I" -> properties; // service type
         case "getProperties()I" -> properties;
         case "getPermissions()I" -> ((properties & READ) != 0 ? 1 : 0) | ((properties & WRITE) != 0 ? 16 : 0);
         case "getService()" + SERVICE, "getCharacteristic()" + CHAR -> parent;
-        case "getCharacteristics()" + LIST, "getDescriptors()" + LIST -> new ArrayList<>(children.values());
+        case "getCharacteristics()" + LIST, "getDescriptors()" + LIST -> new ArrayList<>(children);
         case "getIncludedServices()" + LIST -> new ArrayList<>();
-        case "getCharacteristic(" + U + ")" + CHAR, "getDescriptor(" + U + ")" + DESCRIPTOR -> children.get(a[0]);
+        case "getCharacteristic(" + U + ")" + CHAR, "getDescriptor(" + U + ")" + DESCRIPTOR -> find(children, a[0]);
         case "getWriteType()I" -> writeType;
         case "setWriteType(I)V" -> { writeType = (int) a[0]; yield null; }
         case "setValue([B)Z" -> { value = (byte[]) a[0]; yield 1; }
@@ -206,12 +225,17 @@ final class BleGatt {
 
   private static Attribute attr(Obj o) { return (Attribute) o.data; }
 
+  private static Obj find(List<Obj> attributes, Object uuid) {
+    for (Obj o : attributes) if (attr(o).id.equals(uuid)) return o;
+    return null;
+  }
+
   private final class Client {
     final Obj gatt = vm.allocate(GATT);
     final Obj device;
     final String address;
     final Object callback, handler;
-    final Map<UUID, Obj> services = new LinkedHashMap<>();
+    final List<Obj> services = new ArrayList<>();
     final Map<Integer, Obj> registered = new HashMap<>();
     Preset peer;
     boolean auto, waiting, busy, closed;
@@ -240,6 +264,14 @@ final class BleGatt {
         }
         action.run();
       };
+      if (peer != null && peer.latencyMs() > 0) {
+        vm.framework.loopers.postMain(() -> {
+          synchronized (scanner) { if (!closed && token == generation) dispatch(task); }
+        }, peer.latencyMs());
+      } else dispatch(task);
+    }
+
+    void dispatch(Runnable task) {
       if (handler != null) Tasks.post(vm, handler, task);
       else {
         if (binder == null) {
@@ -252,7 +284,7 @@ final class BleGatt {
 
     void connect() {
       Preset found = devices.get(address);
-      if (found != null) { join(found); return; }
+      if (found != null && found.connectable()) { join(found); return; }
       waiting = true;
       int token = generation;
       if (!auto) vm.framework.loopers.postMain(() -> {
@@ -270,12 +302,12 @@ final class BleGatt {
       Preset old = peer;
       peer = null;
       busy = false;
-      waiting = auto && (status == 8 || status == 19);
+      waiting = !closed && auto && (status == 8 || status == 19 || status == 22);
       int token = ++generation;
       services.clear();
       registered.clear();
       if (old != null && clients.stream().noneMatch(c -> c.peer == old)) {
-        old.ccc.clear();
+        if (!Bluetooth.bonded(vm, address)) old.ccc.clear();
         old.mtu = 23;
         old.tx = old.rx = 1;
       }
@@ -286,30 +318,27 @@ final class BleGatt {
       }, 1000);
     }
 
-    Obj attribute(String type, Obj parent, int id, int handle, int properties) {
+    Obj attribute(String type, Obj parent, UUID id, int handle, int properties) {
       Obj o = vm.allocate(type);
       o.data = new Attribute(parent, id, handle, properties);
-      (parent == null ? services : attr(parent).children).put(uuid(id), o);
-      if ((properties & NOTIFY) != 0) attribute(DESCRIPTOR, o, CCC, handle + 1, READ | WRITE);
+      if (type.equals(CHAR) && (properties & NO_RESPONSE) != 0) attr(o).writeType = 1;
+      (parent == null ? services : attr(parent).children).add(o);
       return o;
     }
 
     void discover() {
-      boolean heart = peer.timed == HEART;
-      if (heart) {
-        Obj hr = attribute(SERVICE, null, 0x180D, 1, 0);
-        attribute(CHAR, hr, HEART, 3, NOTIFY);
-        attribute(CHAR, hr, SENSOR, 6, READ);
-        attribute(CHAR, hr, CONTROL, 8, WRITE);
+      for (var service : peer.script.services) {
+        Obj s = attribute(SERVICE, null, service.uuid, service.handle, service.primary ? 0 : 1);
+        for (var ch : service.characteristics) {
+          Obj c = attribute(CHAR, s, ch.uuid, ch.handle, ch.properties);
+          for (var d : ch.descriptors) attribute(DESCRIPTOR, c, d.uuid, d.handle, READ | WRITE);
+        }
       }
-      Obj battery = attribute(SERVICE, null, 0x180F, heart ? 9 : 1, 0);
-      attribute(CHAR, battery, LEVEL, heart ? 11 : 3, READ | NOTIFY);
     }
 
     boolean owns(Obj obj) {
       if (peer == null || obj == null || !(obj.data instanceof Attribute a)) return false;
-      if (a.parent == null) return services.get(uuid(a.id)) == obj;
-      return attr(a.parent).children.get(uuid(a.id)) == obj && owns(a.parent);
+      return a.parent == null ? services.contains(obj) : attr(a.parent).children.contains(obj) && owns(a.parent);
     }
 
     void deliver(Obj obj, byte[] value, boolean notification) {
@@ -323,20 +352,31 @@ final class BleGatt {
     int write(Obj obj, byte[] data, int type) {
       if (!owns(obj)) return 4; // ERROR_DEVICE_NOT_CONNECTED
       Attribute a = attr(obj);
-      if ((a.properties & WRITE) == 0) return 200;
+      if ((a.properties & (WRITE | NO_RESPONSE | SIGNED)) == 0) return 200;
       if (busy) return 201;
       boolean descriptor = obj.type.equals(DESCRIPTOR);
-      // The presets support notifications only and their control point requires a response.
-      int status = descriptor ? cccStatus(data) : (type == 2 ? 0 : 3);
       byte[] value = data.clone();
-      if (status == 0) {
-        if (descriptor) {
-          peer.ccc.put(attr(a.parent).id, value.clone());
-          peer.schedule();
+      int status;
+      if (descriptor) {
+        if (a.id.equals(BlePeripheral.CCC)) {
+          Attribute parent = attr(a.parent);
+          status = cccStatus(value, parent.properties);
+          if (status == 0) {
+            peer.ccc.put(parent.handle, value.clone());
+            peer.schedule();
+          }
         } else {
-          peer.lastWritten = value.clone();
-          peer.values.put(a.id, peer.lastWritten);
+          status = 0;
+          ((Descriptor) peer.script.descriptor(a.handle)[1]).value = value.clone();
         }
+      } else if ((a.properties & (type == 1 ? NO_RESPONSE : WRITE | SIGNED)) == 0) status = 3;
+      else if (type == 1 && value.length > peer.mtu - 3) status = 13;
+      else {
+        status = 0;
+        Characteristic ch = peer.script.characteristic(a.handle);
+        ch.lastWritten = ch.value = value.clone();
+        ch.writes++;
+        ch.valueAt = vm.framework.now();
       }
       post(true, () -> { if (status == 0) a.value = value; }, () -> {
         if (descriptor) vm.call(callback, "onDescriptorWrite", "(" + GATT + DESCRIPTOR + "I)V", gatt, obj, status);
@@ -348,8 +388,8 @@ final class BleGatt {
     Object call(String method, Object[] a) {
       switch (method) {
         case "getDevice()" + DEVICE -> { return device; }
-        case "getServices()" + LIST -> { return new ArrayList<>(services.values()); }
-        case "getService(" + U + ")" + SERVICE -> { return services.get(a[0]); }
+        case "getServices()" + LIST -> { return new ArrayList<>(services); }
+        case "getService(" + U + ")" + SERVICE -> { return find(services, a[0]); }
         case "close()V" -> {
           closed = true;
           clients.remove(this);
@@ -380,7 +420,10 @@ final class BleGatt {
           Obj obj = (Obj) a[0];
           if (busy || !owns(obj) || (attr(obj).properties & READ) == 0) return 0;
           Attribute item = attr(obj);
-          byte[] value = item.id == CCC ? peer.ccc.getOrDefault(attr(item.parent).id, new byte[2]) : peer.value(item.id);
+          byte[] value;
+          if (obj.type.equals(CHAR)) value = peer.value(peer.script.characteristic(item.handle));
+          else if (item.id.equals(BlePeripheral.CCC)) value = peer.ccc.getOrDefault(attr(item.parent).handle, new byte[2]);
+          else value = ((Descriptor) peer.script.descriptor(item.handle)[1]).value;
           deliver(obj, value.clone(), false);
           return 1;
         }
@@ -397,16 +440,16 @@ final class BleGatt {
         }
         case "setCharacteristicNotification(" + CHAR + "Z)Z" -> {
           Obj obj = (Obj) a[0];
-          if (!owns(obj) || (attr(obj).properties & NOTIFY) == 0) return 0;
-          if ((int) a[1] == 0) registered.remove(attr(obj).id);
-          else registered.put(attr(obj).id, obj);
+          if (!owns(obj) || (attr(obj).properties & (NOTIFY | INDICATE)) == 0) return 0;
+          if ((int) a[1] == 0) registered.remove(attr(obj).handle);
+          else registered.put(attr(obj).handle, obj);
           peer.schedule();
           return 1;
         }
         case "readRemoteRssi()Z", "requestMtu(I)Z" -> {
           if (peer == null) return 0;
           boolean rssi = a.length == 0;
-          int value = rssi ? peer.packet.rssi() : Math.max(23, Math.min(517, (int) a[0]));
+          int value = rssi ? peer.packet.rssi() : Math.max(23, Math.min(peer.script.mtu, Math.min(517, (int) a[0])));
           if (!rssi) peer.mtu = value;
           post(false, () -> vm.call(callback, rssi ? "onReadRemoteRssi" : "onMtuChanged", "(" + GATT + "II)V", gatt, value, 0));
           return 1;
@@ -426,9 +469,10 @@ final class BleGatt {
     }
   }
 
-  private static int cccStatus(byte[] data) {
+  private static int cccStatus(byte[] data, int properties) {
     if (data.length != 2) return 13; // invalid attribute length
-    return (data[0] & ~1) == 0 && data[1] == 0 ? 0 : 0xfd; // CCC improperly configured
+    int allowed = ((properties & NOTIFY) != 0 ? 1 : 0) | ((properties & INDICATE) != 0 ? 2 : 0);
+    return (data[0] & ~allowed) == 0 && data[1] == 0 ? 0 : 0xfd; // CCC improperly configured
   }
 
   private static int phy(int mask) {

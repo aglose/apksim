@@ -180,7 +180,7 @@ class BleTest : BleScanFixture() {
 
   @Before
   fun setUp() {
-    assumeTrue("apksim only: an emulator has no scripted peripherals", Build.FINGERPRINT == "robolectric")
+    assumeTrue("apksim only: an emulator has no scripted peripherals", Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/"))
     grantScanPermissions()
   }
 

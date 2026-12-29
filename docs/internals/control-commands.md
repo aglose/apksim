@@ -254,10 +254,15 @@ messages in the foreground, without obtaining a token.
 (`dev.apksim.ble`, docs/ble.md): scripted BLE peripherals that the framework's own BluetoothLeScanner and BluetoothGatt
 find and talk to (apksim answers their IBluetoothScan/IBluetoothGatt binders), in running instances and test runs
 (`BleTest`; `scripts/ble-check.py` drives `apksim://ble`).
-In ART, BleScanner owns the heart-rate and battery presets. BleGatt keeps characteristic data on
-each preset and registration state on the connection. The guest sees both legacy and value callbacks.
-BluetoothTest covers the controls, notifications, disconnect and permission changes. JSON peripherals,
-server mode and bonding are missing.
+In ART, BlePeripheralInput reads a launcher file or a guest file opened by UiAutomation
+(up to 1 MiB). The control socket accepts presets or inline JSON. BlePeripheral validates
+the entire batch before BleScanner installs it. Advertisement filters and ScanFilter.matches
+use the same masks. BleScanner delivers results to callbacks or PendingIntents.
+BleGatt keeps values on the peripheral and subscriptions, MTU and PHY on the connection.
+Delayed replies belong to the link that requested them. Disconnecting before delivery
+discards the reply even if the same client reconnects. Pairing can be interrupted by
+removal or a power cycle. BluetoothTest covers scripted timelines, filters and the input
+limit. The guest BleTest exercises permissions, callbacks, bonding and timeouts.
 BleAdvertising shares five slots between legacy and extended advertising. BleParameters and
 BleAdvertisingData validate settings and encode payloads. The guest BleAdvertisingTest follows
 a 48-byte manufacturer payload into an extended scan, then disables and stops the set.

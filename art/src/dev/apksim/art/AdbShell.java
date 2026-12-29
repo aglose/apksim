@@ -53,7 +53,17 @@ final class AdbShell {
       if (line.equals("package")) return pkg;
       if (line.equals("bluetooth") || line.startsWith("bluetooth ")) return Commands.device(app.vm, "bluetooth", line.substring(9).trim());
       if (line.equals("health") || line.startsWith("health ")) return HealthConnect.of(app.vm).command(app.vm, line.substring(6).trim());
-      if (line.equals("ble") || line.startsWith("ble ")) return Bluetooth.ble(app.vm, line.substring(3).trim());
+      if (line.equals("ble") || line.startsWith("ble ")) {
+        String arg = line.substring(3).trim();
+        // UiAutomation can supply a script it wrote in this guest. Never resolve
+        // a guest path against the launcher directory or grant adb private storage.
+        if (arg.startsWith("add /")) {
+          try (InputStream in = app.vm.storage.contents(arg.substring(4))) {
+            arg = "add " + BlePeripheralInput.read(in);
+          }
+        }
+        return Bluetooth.ble(app.vm, arg);
+      }
       if (line.equals("sensor") || line.startsWith("sensor ")) return Commands.device(app.vm, "sensor", line.substring(6).trim());
       if (line.equals("location") || line.startsWith("location ")) return Commands.device(app.vm, "location", line.substring(8).trim());
       if (line.equals("network") || line.startsWith("network ")) {

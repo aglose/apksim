@@ -234,6 +234,15 @@ def check_shell(b):
     tcp = {"tcp": f"nc -z -w 2 127.0.0.1 {b.port}"}
     judge("online", b.shell(tcp), None, tcp)
     judge("--no-network", b.shell(tcp, "--no-network"), b.shell(tcp, "--no-network", "--no-sandbox"))
+    peripheral = home / "sensor data.json"
+    sibling = home / "other sensor.json"
+    b.file(peripheral, b'{"address":"C0:FF:EE:00:12:34","name":"test"}')
+    b.file(sibling, b'{}')
+    judge("--ble input", b.shell({"peripheral": reads(peripheral), "other": reads(sibling),
+                                  "write": appends(peripheral)}, "--ble", peripheral), None, {"peripheral"})
+    started = b.run("--ble", peripheral.name)
+    if started.returncode:
+        raise AssertionError("relative BLE file: " + started.stderr[-1000:])
     har = home / "replay.har"
     b.file(har, b'{"log":{"entries":[]}}')
     judge("--network replay", b.shell({**tcp, "har": reads(har)}, "--network", "replay", har), None, {"har"})
