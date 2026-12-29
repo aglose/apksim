@@ -62,6 +62,9 @@ public final class LocalSockets {
 
   // A linked app may hand either end to another app by path. For a local script, remember which
   // descriptors belong to that file-backed pipe so the service can wait for its last writer.
+  // Take the source descriptor's monitor first, then this lock across the host dup and the
+  // membership change. dup2 can replace that source through a different FileDescriptor.
+  static final Object PIPE_LOCK = new Object();
   private static volatile boolean hasLinkedPipes;
   private static final class LinkedPipe {
     static final Map<FileDescriptor, LinkedPipe> ENDS = new java.util.WeakHashMap<>();
@@ -70,23 +73,22 @@ public final class LocalSockets {
 
   static void copyPipeEnd(FileDescriptor from, FileDescriptor to) {
     if (!hasLinkedPipes) return;
-    synchronized (LinkedPipe.ENDS) {
-      // Os.dup2 returns an alias, while the original FileDescriptor still owns the number.
-      FileDescriptor owner = Descriptors.holder(Descriptors.number(from));
-      if (owner != null) from = owner;
-      if (from == to) return;
-      LinkedPipe previous = LinkedPipe.ENDS.remove(to);
-      if (previous != null) previous.writers.remove(to);
-      LinkedPipe pipe = LinkedPipe.ENDS.get(from);
-      if (pipe == null) return;
-      LinkedPipe.ENDS.put(to, pipe);
-      if (pipe.writers.contains(from)) pipe.writers.add(to);
-    }
+    assert Thread.holdsLock(PIPE_LOCK);
+    // Os.dup2 returns an alias, while the original FileDescriptor still owns the number.
+    FileDescriptor owner = Descriptors.holder(Descriptors.number(from));
+    if (owner != null) from = owner;
+    if (from == to) return;
+    LinkedPipe previous = LinkedPipe.ENDS.remove(to);
+    if (previous != null) previous.writers.remove(to);
+    LinkedPipe pipe = LinkedPipe.ENDS.get(from);
+    if (pipe == null) return;
+    LinkedPipe.ENDS.put(to, pipe);
+    if (pipe.writers.contains(from)) pipe.writers.add(to);
   }
 
   private static boolean linkedReader(FileDescriptor fd) {
     if (!hasLinkedPipes) return false;
-    synchronized (LinkedPipe.ENDS) {
+    synchronized (PIPE_LOCK) {
       LinkedPipe pipe = LinkedPipe.ENDS.get(fd);
       return pipe != null && !pipe.writers.contains(fd);
     }
@@ -99,7 +101,7 @@ public final class LocalSockets {
     if (!linkedReader(fd)) return;
     // A duplicate shares the read position. Bytes already consumed are not part of this script.
     while (length < 0 || channel.size() - channel.position() < length) {
-      synchronized (LinkedPipe.ENDS) {
+      synchronized (PIPE_LOCK) {
         if (LinkedPipe.ENDS.get(fd).writers.stream().noneMatch(FileDescriptor::valid)) return;
       }
       Thread.sleep(10);
@@ -1147,7 +1149,7 @@ public final class LocalSockets {
         LinkedPipe pipe = new LinkedPipe();
         FileDescriptor read = pair[0].getFileDescriptor(), write = pair[1].getFileDescriptor();
         pipe.writers.add(write);
-        synchronized (LinkedPipe.ENDS) {
+        synchronized (PIPE_LOCK) {
           LinkedPipe.ENDS.put(read, pipe);
           LinkedPipe.ENDS.put(write, pipe);
           hasLinkedPipes = true;
@@ -1224,9 +1226,10 @@ public final class LocalSockets {
     /** Robolectric's gives a descriptor of a copy of the file's content, so what was written to it was lost. */
     @Implementation
     protected static android.os.ParcelFileDescriptor dup(FileDescriptor fd) throws IOException {
-      ParcelFileDescriptor copy = adoptFd(Descriptors.dup(fd));
-      if (hasLinkedPipes) copyPipeEnd(fd, copy.getFileDescriptor());
-      return copy;
+      FileDescriptor copy = new FileDescriptor();
+      Descriptors.dupInto(fd, copy);
+      Descriptors.tell(copy);
+      return new ParcelFileDescriptor(copy);
     }
 
     /**

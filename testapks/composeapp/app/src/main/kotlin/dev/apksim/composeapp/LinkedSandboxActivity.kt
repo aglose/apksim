@@ -3,11 +3,15 @@ package dev.apksim.composeapp
 import android.app.Activity
 import android.content.res.AssetFileDescriptor
 import android.os.Bundle
+import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import androidx.javascriptengine.JavaScriptSandbox
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** scripts/jsengine-check.py launches this with --peer. An instrumentation run has no peers. */
 class LinkedSandboxActivity : Activity() {
@@ -87,6 +91,7 @@ class LinkedSandboxActivity : Activity() {
               if (spare.valid()) Os.close(spare)
             }
           }
+          checkRacingCopies(script)
           script.delete()
 
           // The header has already been consumed. Wait for four more bytes, without requiring EOF.
@@ -107,5 +112,60 @@ class LinkedSandboxActivity : Activity() {
       System.err.println("linked sandbox passed")
       runOnUiThread { finish() }
     }.start()
+  }
+
+  private fun checkRacingCopies(script: java.io.File) {
+    // A racing copy must get both the bytes and the pipe role from the same side of dup2.
+    val (empty, hold) = ParcelFileDescriptor.createPipe()
+    hold.use {
+      empty.use {
+        script.inputStream().use { file ->
+          ParcelFileDescriptor.dup(file.fd).use { changing ->
+            val number = changing.fd
+            val stop = AtomicBoolean()
+            val started = CountDownLatch(1)
+            val replace = FutureTask {
+              while (!stop.get()) {
+                Os.dup2(empty.fileDescriptor, number)
+                Os.dup2(file.fd, number)
+                started.countDown()
+              }
+            }
+            Thread(replace).start()
+            try {
+              check(started.await(5, TimeUnit.SECONDS))
+              repeat(600) { i ->
+                val duplicate = when (i % 3) {
+                  0 -> ParcelFileDescriptor.fromFd(number)
+                  1 -> changing.dup()
+                  else -> parcelCopy(changing)
+                }
+                duplicate.use {
+                  val bytes = Os.fstat(it.fileDescriptor).st_size
+                  val size = it.statSize
+                  check(size == (if (bytes == 0L) -1L else script.length())) {
+                    "racing copy ${i % 3} has $bytes bytes but reported $size"
+                  }
+                }
+              }
+            } finally {
+              stop.set(true)
+              replace.get(5, TimeUnit.SECONDS)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private fun parcelCopy(source: ParcelFileDescriptor): ParcelFileDescriptor {
+    val parcel = Parcel.obtain()
+    try {
+      source.writeToParcel(parcel, 0)
+      parcel.setDataPosition(0)
+      return ParcelFileDescriptor.CREATOR.createFromParcel(parcel)
+    } finally {
+      parcel.recycle()
+    }
   }
 }

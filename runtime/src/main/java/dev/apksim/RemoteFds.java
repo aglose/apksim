@@ -169,7 +169,6 @@ final class RemoteFds {
   /** A file of its own for [fd], which is [f]'s or, when that is null, a bare one. */
   private static RandomAccessFile copy(RandomAccessFile f, FileDescriptor fd) throws IOException {
     RandomAccessFile copy = Descriptors.dupAsFile(fd);
-    LocalSockets.copyPipeEnd(fd, copy.getFD());
     Ref from = f == null ? null : opened.get(f);
     if (from != null) opened.put(copy, from);
     return copy;

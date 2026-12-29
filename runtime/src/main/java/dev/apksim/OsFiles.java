@@ -195,9 +195,11 @@ final class OsFiles {
   static FileDescriptor dup(FileDescriptor fd) throws ErrnoException {
     number("dup", fd);
     synchronized (fd) {  // not closed, and its number not another file's, meanwhile
-      FileDescriptor copy = Descriptors.owning(Libc.call("dup", number("dup", fd)));
-      LocalSockets.copyPipeEnd(fd, copy);
-      return copy;
+      synchronized (LocalSockets.PIPE_LOCK) {
+        FileDescriptor copy = Descriptors.owning(Libc.call("dup", number("dup", fd)));
+        LocalSockets.copyPipeEnd(fd, copy);
+        return copy;
+      }
     }
   }
 
@@ -213,11 +215,13 @@ final class OsFiles {
       // The process's output is not the app's to redirect (native/bionic_common.c bionic_keeps_output).
       if (to == 1 || to == 2) return Descriptors.naming(to);
       if (to == n || Descriptors.told(to)) {
-        FileDescriptor owner = Descriptors.holder(to);
-        int result = Libc.call("dup2", n, to);
-        // Only a successful replacement changes what the owner and its next fromFd copy refer to.
-        if (to != n && owner != null) LocalSockets.copyPipeEnd(fd, owner);
-        return Descriptors.naming(result);
+        synchronized (LocalSockets.PIPE_LOCK) {
+          FileDescriptor owner = Descriptors.holder(to);
+          int result = Libc.call("dup2", n, to);
+          // Only a successful replacement changes what the owner and its next fromFd copy refer to.
+          if (to != n && owner != null) LocalSockets.copyPipeEnd(fd, owner);
+          return Descriptors.naming(result);
+        }
       }
       int free;
       try {
