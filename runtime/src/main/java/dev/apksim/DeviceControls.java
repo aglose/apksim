@@ -449,6 +449,9 @@ final class DeviceControls {
           + (redirect != null ? " (a sign-in, back to " + redirect.getScheme() + "://)" : ""));
       return true;
     }
+    if (web && BeamSandbox.ON) {
+      System.err.println("[apksim] link not shown: no tab took it (" + uri.getScheme() + "://" + uri.getAuthority() + ")");
+    }
     if (!window) return false;
     if (redirect != null) {
       System.err.println("[apksim] sign-in redirect to " + redirect.getScheme() + "://" + (redirect.getAuthority() == null ? "" : redirect.getAuthority())

@@ -9,15 +9,18 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /**
  * Web links the app opens outside itself, told to whoever watches this instance (issue 336): `apksim serve` and
  * `apksim beam` attach a `hostwatch` control connection, and get a line `o URL [REDIRECT]` for each link the instance
- * opens nowhere itself (headless: there is no Mac window to open one from; or beamed, whatever its window: BeamSandbox). REDIRECT is the link's
- * `redirect_uri` when one of the app's own filters takes it: a sign-in, whose final address the watcher's user can
+ * opens nowhere itself (headless: there is no Mac window to open one from; or beamed, whatever its window:
+ * BeamSandbox). REDIRECT is the link's `redirect_uri` when one of the app's own filters takes it: a sign-in, whose final address the watcher's user can
  * hand back with `open URL`. The watcher's tab shows the link; nothing is opened here.
  */
 final class HostLinks {
   private HostLinks() {}
 
   private static final List<PrintWriter> WATCHERS = new CopyOnWriteArrayList<>();
-  /** The last links nobody watched for, with when: a watcher attaching within {@link #EARLY_NANOS} hears of them. */
+  /**
+   * The last links nobody watched for, with when: a watcher attaching within {@link #EARLY_NANOS} hears of them. In Beam
+   * whenever it attaches: a detached session's window shows no links, so the next tab is the only way to them (#1640).
+   */
   private static final List<Object[]> EARLY = new java.util.ArrayList<>();
   private static final long EARLY_NANOS = 30_000_000_000L;
   /** A link's longest form sent on: what a tab's `open URL` may be, too (Session.check). */
@@ -29,7 +32,7 @@ final class HostLinks {
     synchronized (EARLY) {
       // What the app opened before anyone watched (serve attaches as the app starts): told now, if recent.
       long now = System.nanoTime();
-      for (Object[] e : EARLY) if (now - (long) e[0] < EARLY_NANOS) out.println((String) e[1]);
+      for (Object[] e : EARLY) if (BeamSandbox.ON || now - (long) e[0] < EARLY_NANOS) out.println((String) e[1]);
       EARLY.clear();
       WATCHERS.add(out);
     }

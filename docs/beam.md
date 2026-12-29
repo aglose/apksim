@@ -597,7 +597,7 @@ sandbox of their own (`APKSIM_BEAM_SANDBOX`, set by the agent; standbys named wi
   programs copied into scratch. The agent starts standbys from outside this profile. An app that runs a command
   (`Runtime.exec("sh")`) gets the IOException of a program it may not run. `APKSIM_JAVA`, if set, must be a JDK's own
   `java` or a link to it: a wrapper script or `/usr/bin/java` starts another program, which the profile refuses.
-  The sandbox also denies `lsopen`, Apple events and lookups of the LaunchServices endpoints that open apps
+  The sandbox also denies `lsopen`, Apple events, launchd jobs and lookups of the LaunchServices endpoints that open apps
   (`com.apple.lsd.*` and `com.apple.coreservices.quarantine-resolver`) and the browser authentication agents
   (`com.apple.SafariLaunchAgent*` and `com.apple.AuthenticationServices*`). The separate
   `com.apple.coreservices.launchservicesd` service stays available for window registration when a session detaches.
@@ -627,11 +627,11 @@ sandbox of their own (`APKSIM_BEAM_SANDBOX`, set by the agent; standbys named wi
   and `emptyTree`), never by path: a folder swapped for a link between a walk and a delete by path led that delete
   outside (a probe racing swaps against the old code lost a file of another folder's within 107 rounds; none in
   3,460 now). A link anywhere, the slot itself included, is removed alone.
-- **Fail closed**: the launcher runs a beamed instance in the beam profile or inside one, and refuses it otherwise.
+- **Fail closed**: the launcher runs a beamed instance in the beam profile, and refuses it otherwise.
   It used to skip the sandbox whenever `APKSIM_SANDBOXED` (meaning "already in one") or `APKSIM_NOCACHE` (training)
-  was set, so an agent started from a shell that had either ran sites' APKs unsandboxed, silently. A standby spawned
-  inside is told it is (`APKSIM_SANDBOXED=beam`), and the launcher checks that rather than trusting it: inside, a
-  write to `STATE/beam` is refused. The agent also strips those variables from its instances' environment.
+  was set, so an agent started from a shell that had either ran sites' APKs unsandboxed, silently. The launcher
+  itself cannot run inside the profile, so it never takes a word that it is in one. The agent also strips those
+  variables from its instances' environment.
 - **Standbys**: a standby's sandbox is the one it started in, so an instance never starts the next (its rules name its
   own PID); the agent starts beam standbys itself, at its start and a second after each session's first frame, and when a trusted page says hello (`/beam/hello`, at most every 5 s; the launcher starts none while one is there: issue 577). A launch that goes cold says why, in the session's log and the agent's: `[apksim] cold launch: no standby named ..|the standby ... was still booting|the option -D... rules a standby out|standbys are off here` with the standby's name (`APKSIM_COLD_WHY_LOG=1` asks for it from any launch).
 - **Cost**: none measured. First frame in the tab 0.17 s, as before (0.29 s while the APK cache entry was rebuilt in
@@ -644,7 +644,8 @@ sandbox of their own (`APKSIM_BEAM_SANDBOX`, set by the agent; standbys named wi
   for `lsopen`, Apple events and job creation. It sends no requests to the services. Only if these checks pass does
   the test ask the app to open links. The full suite also checks screenshot destinations and shared cache writes.
 - **Not covered**. The service rules cover the named services. A new system service that opens apps for its callers
-  would need a rule too. Two simultaneous sessions can read and write each other's `beam-N` and `bm<12 hex>-N` slots
+  would need a rule too. Control of other apps through input events (`hid-control`) is left to macOS's Accessibility
+  permission. Two simultaneous sessions can read and write each other's `beam-N` and `bm<12 hex>-N` slots
   (a standby's profile cannot name the slot a launch will take; a moved session's `bm` name is random, and no beamed
   app can list `cache/data`, so it would have to guess 48 bits); an APK can read other builds' APKs in `beam/uploads` (other sites' published apps);
   services on this Mac that listen on every interface stay reachable at its own network address (and the local
@@ -1240,8 +1241,8 @@ When a beamed app opens a web link, the tab shows the same card as a server sess
 opens"). The visitor clicks the link to open it. If the app handles the link's `redirect_uri` or `redirect_url`, the
 card includes a box to paste the final address back into the app. Beam ignores mail links and never starts the
 Mac's browser or authentication session automatically, even when its window is visible (issue 1640).
-While detached, the window has no link card. A tab that reconnects within 30 seconds can receive up to four
-recent links from `HostLinks`.
+While detached, the window has no link card. The app's last four links wait in `HostLinks` for the next tab that
+takes the session back.
 
 ## Builds from an artifact store (2026-11-08, issue 177)
 

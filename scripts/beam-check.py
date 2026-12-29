@@ -246,8 +246,7 @@ def sandbox_checks(apksim, apk):
         ("allowed", "signal itself", "sh -c 'kill -0 $$'"),
         # A terminal of the visitor's (opened, not read): a cold-launched instance shares the agent's terminal session.
         *([("denied", f"open a terminal of the visitor's ({tty})", f"exec 3< {tty}")] if tty else []),  # its own pid: the ( ) the probe runs in is a child
-        # Its own sandbox is every warm beamed instance's (each spawns the next standby inside its own): a child stands
-        # in for another site's session in it.
+        # A child is in the same sandbox: it stands in for whatever else could be.
         ("denied", "signal a process in its own sandbox (another beamed session)", "sleep 3 & kill -0 $!"),
         ("denied", "read the Mac's clipboard (the pasteboard service)", "pbpaste >/dev/null && [ -n \"$(pbpaste)\" ]"),
         ("allowed", "look a name up through the system resolver", "dscacheutil -q host -a name example.com | grep -q ip_address"),
@@ -293,7 +292,7 @@ def sandbox_checks(apksim, apk):
     # or APKSIM_NOCACHE (training) never lets a beamed launch run without the beam profile.
     for extra in ({"APKSIM_SANDBOXED": "1"}, {"APKSIM_SANDBOXED": "beam"}, {"APKSIM_NOCACHE": "1"}):
         e = dict(ENV, APKSIM_BEAM_SANDBOX="1", **extra,
-                 APKSIM_SANDBOX_TEST="if ( ls $HOME ) >/dev/null 2>&1; then echo unsandboxed; else echo sandboxed; fi")
+                 APKSIM_SANDBOX_TEST="/bin/ls /usr/lib >/dev/null || exit 1; if ( /bin/ls $HOME ) >/dev/null 2>&1; then echo unsandboxed; else echo sandboxed; fi")
         r = subprocess.run([apksim, apk], capture_output=True, text=True, timeout=60, env=e)
         check(r.stdout.strip().endswith("sandboxed") and "unsandboxed" not in r.stdout,
               f"sandbox: a beamed launch with {extra} in its environment still runs in it ({r.stdout.strip()[-20:]})")
@@ -735,9 +734,9 @@ def loopback_checks(apksim, apk):
     l6.listen(8)
     # The profile: the opened port connects, another loopback port and the same port over IPv6 do not. A malformed
     # entry in the list is dropped, the valid ones stay.
-    script = ("if nc -z -w 2 127.0.0.1 $1 >/dev/null 2>&1; then echo 'open allowed'; else echo 'open denied'; fi\n"
-              "if nc -z -w 2 127.0.0.1 $2 >/dev/null 2>&1; then echo 'other allowed'; else echo 'other denied'; fi\n"
-              "if nc -6 -z -w 2 ::1 $1 >/dev/null 2>&1; then echo 'v6 allowed'; else echo 'v6 denied'; fi")
+    script = ("if /usr/bin/nc -z -w 2 127.0.0.1 $1 >/dev/null 2>&1; then echo 'open allowed'; else echo 'open denied'; fi\n"
+              "if /usr/bin/nc -z -w 2 127.0.0.1 $2 >/dev/null 2>&1; then echo 'other allowed'; else echo 'other denied'; fi\n"
+              "if /usr/bin/nc -6 -z -w 2 ::1 $1 >/dev/null 2>&1; then echo 'v6 allowed'; else echo 'v6 denied'; fi")
     for listing, want in ((str(p1), True), (f"junk,0,70000,{p1}", True), ("", False)):
         e = dict(ENV, APKSIM_BEAM_SANDBOX="1", APKSIM_BEAM_LOOPBACK=listing,
                  APKSIM_SANDBOX_TEST=f"sh -c {sh_quote(script)} probe {p1} {p2}")
