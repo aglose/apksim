@@ -492,30 +492,38 @@ static int pi_lives_anywhere(uint32_t tid) {
 }
 static long pi_lock_shared(_Atomic uint32_t *word, uint32_t me, int try_only, const struct timespec *until, clockid_t clock) {
   int waited = 0;  // for an owner that lived: one that dies then leaves the lock to who waits, as in the kernel
+  int marked = 0;  // FUTEX_WAITERS is from here, or nobody else who set it was left to take the lock
   for (uint32_t v = atomic_load(word);;) {
     uint32_t owner = v & FUTEX_TID_MASK;
     if (owner == me) return -EDEADLK;
     if (!owner) {
       // One that slept keeps FUTEX_WAITERS for the others that may, so that its unlock is a call too and wakes the next.
-      if (atomic_compare_exchange_strong(word, &v, v | me | (waited ? FUTEX_WAITERS : 0))) return 0;
+      if (atomic_compare_exchange_strong(word, &v, v | me | (waited || marked ? FUTEX_WAITERS : 0))) return 0;
       continue;
     }
     // Before giving up as well: this one may have been woken in place of another that sleeps on.
     if (!(v & FUTEX_WAITERS)) {
       if (!atomic_compare_exchange_strong(word, &v, v | FUTEX_WAITERS)) continue;
       v |= FUTEX_WAITERS;
+      marked = 1;
     }
+    int64_t slice = 500000000, left = until ? pi_nanos_until(until, clock) : slice;
     if (!pi_lives_anywhere(owner)) {
       if (waited) {
         if (atomic_compare_exchange_strong(word, &v, me | FUTEX_WAITERS | FUTEX_OWNER_DIED)) return 0;
         continue;
       }
       uint32_t was = v;
-      if ((v = atomic_load(word)) == was) return -ESRCH;
+      if ((v = atomic_load(word)) != was) continue;
+      // Another that waited may be about to take it, once its sleep of a slice is over: the kernel would have handed it on.
+      if (marked || try_only || left <= 0) return -ESRCH;
+      slice += slice / 2;
+      pi_kernel(word, FUTEX_WAIT, v, &(struct timespec){.tv_nsec = left < slice ? left : slice}, NULL, 0);
+      marked = 1;
+      v = atomic_load(word);
       continue;
     }
     if (try_only) return -EAGAIN;
-    int64_t slice = 500000000, left = until ? pi_nanos_until(until, clock) : slice;
     if (left <= 0) return -ETIMEDOUT;
     if (left < slice) slice = left;
     pi_kernel(word, FUTEX_WAIT, v, &(struct timespec){.tv_nsec = slice}, NULL, 0);

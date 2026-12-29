@@ -243,13 +243,14 @@ __asm__(".text\n.globl raw_call_on\n.hidden raw_call_on\n.type raw_call_on, %fun
     "  stp x29, x30, [sp, #-16]!\n  mov x29, sp\n  mov sp, x1\n  blr x2\n  mov sp, x29\n  ldp x29, x30, [sp], #16\n  ret\n");
 // These two have some 20 KB of paths on the stack, more than many an alternate signal stack. A handler's call, which
 // stays on the stack it is on (raw_linux_svc), runs them on the lower part of the thread's block's, kept for this: with
-// every signal blocked meanwhile there is one at a time.
+// every signal blocked meanwhile there is one at a time. A handler without SA_ONSTACK that interrupted a raw call is on the
+// block's stack itself, maybe down to that part, and goes on below its own frames.
 enum { PROC_STACK = 48 * 1024 };
 static long proc_call(uint64_t *x, long (*fn)(uint64_t *)) {
-  if (x[168 / 8]) return fn(x);  // on the block's stack already
-  uint64_t all = ~0ull, before, block = raw_thread_pointer() - TP_OFFSET;
+  uint64_t all = ~0ull, before, low = raw_thread_pointer() - TP_OFFSET + sizeof(Block) - STACK;
+  if ((uint64_t)x - low < STACK) return fn(x);
   linux_raw_svc6(135 /* rt_sigprocmask */, SIG_SETMASK, (long)&all, (long)&before, 8, 0, 0);
-  long r = raw_call_on(x, (block + sizeof(Block) - STACK + PROC_STACK) & ~15ull, fn);
+  long r = raw_call_on(x, (low + PROC_STACK) & ~15ull, fn);
   linux_raw_svc6(135, SIG_SETMASK, (long)&before, 0, 8, 0, 0);
   return r;
 }

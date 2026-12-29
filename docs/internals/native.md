@@ -968,7 +968,7 @@ How it works:
   A handler on the alternate signal stack stays there as well, even when it interrupted no raw call (issue 1625): the kernel looks at `sp` alone, so once that was on `Block`'s stack the next `SA_ONSTACK` signal
   started its handler at the top of the alternate stack, over the frames of the first. `raw_linux_svc` asks `sigaltstack` before each outer call it answers (one more system call for these; the others still go straight to the kernel).
   `/proc`'s `openat` and `readlinkat` take some 20 KB of stack here, more than many an alternate stack has (a handler that read `/proc/self/task` with 16 KB ended the process when its signal came during a raw call), so a handler's run on
-  the lower 48 KB of the block's stack with every signal blocked (`proc_call`). `threadidfixture.c` `signalStack` / `aHandlersRawCallKeepsTheSignalStack`.
+  the lower 48 KB of the block's stack with every signal blocked (`proc_call`); one without `SA_ONSTACK` that interrupted a raw call is on that stack already and goes on below its own frames. `threadidfixture.c` `signalStack` / `aHandlersRawCallKeepsTheSignalStack`.
 - `dup2`/`dup3` over 1 or 2 are answered and not done, whoever asks (`bionic_keeps_output`, both hosts).
 - `setresuid`/`setresgid` (and raw) take -1 or the app's own id for each, and give EPERM for another, as the kernel does
   for a process without privileges; the host's ids are never changed. `getresuid`/`getresgid`, `setfsuid`/`setfsgid`, `dup3` and a `mincore` that
@@ -1037,7 +1037,8 @@ time two threads met at one, `FUTEX_LOCK_PI` answered ENOSYS and libdispatch end
 - *On Linux without `FUTEX_PRIVATE_FLAG`* (issue 1625) the word may be in memory that other processes have too, whose waiters no queue of this one can hold: one waiting in another process was never woken, and an owner there was
   taken for a thread that had ended (ESRCH). `pi_lock_shared` sleeps in the kernel on the word itself (`FUTEX_WAIT`), so the kernel finds the waiters of every process and of every mapping of the memory (before, `/proc/self/maps` was read
   for that at each call). Who leaves the lock empties the word and wakes one; a waiter sets `FUTEX_WAITERS` before it sleeps or gives up, and has it in the word when it takes the lock after a sleep, so that its unlock is a call and
-  wakes the next. The owner is looked for among all processes' threads (`pi_lives_anywhere`; one that has ended and was not waited for yet, state Z, is gone). It takes no lock of the process, so it works in a forked child, whichever locks other
+  wakes the next. The owner is looked for among all processes' threads (`pi_lives_anywhere`; one that has ended and was not waited for yet, state Z, is gone). One that comes for the lock of an owner that has ended, with
+  `FUTEX_WAITERS` in the word already, sleeps up to 750 ms before it says ESRCH: who waited before may be about to take it, where the kernel hands it on at once (`FUTEX_TRYLOCK_PI` does not sleep, and says ESRCH in that time). It takes no lock of the process, so it works in a forked child, whichever locks other
   threads had at the fork. A child uses it for shared words, where its parent's main thread has the app's number, and the kernel for private ones. What differs from the kernel: the one that waited longest is woken first, but another thread may
   be faster, and the word is 0 in between.
 - *`FUTEX_WAIT_REQUEUE_PI` and `FUTEX_CMP_REQUEUE_PI`* (Linux with the swap, issue 1625; ENOSYS on macOS), a condition variable's, reached the kernel, which put its own numbers in the lock's word and kept its waiters where the unlock above did not

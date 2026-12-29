@@ -71,7 +71,7 @@ static int wait_for(_Atomic int *what, int at_least) {
 typedef struct {
   char err[300], comm[64];
   Lock lock, seq;
-  _Atomic int step, child_step, signals, on_main, ready, had;
+  _Atomic int step, child_step, signals, on_main, ready, had, watcher, untraceable;
   long count;
 } Shared;
 static Shared *shared;
@@ -88,6 +88,7 @@ static const char *share(void) {
 static struct { _Atomic pid_t pid; _Atomic int over; } watched;
 static void *watch(void *arg) {
   (void)arg;
+  atomic_store(&shared->watcher, gettid());
   for (int i = 0; i < 3000 && !atomic_load(&watched.over); i++) usleep(10000);
   if (!atomic_load(&watched.over)) kill(atomic_load(&watched.pid), SIGKILL);
   return NULL;
@@ -164,7 +165,17 @@ static void look_at_parent(uintptr_t here) {
     snprintf(want, sizeof want, "%d (", parent);
     CHILD_CHECK(slurp(way, path, text, sizeof text) > 0 && !strncmp(text, want, strlen(want)));
     // Traced: the thread that stops is the one with this stack. PTRACE_SEIZE sends no SIGSTOP, which could stay behind.
+    if (atomic_load(&shared->untraceable)) continue;
     long r = trace(way, PTRACE_SEIZE, parent, NULL, NULL);
+    if (r == -EPERM || r == -ENOSYS) {
+      // Some hosts let nobody trace (Yama's ptrace_scope 2 and 3, a seccomp profile, qemu-user): then it is refused as
+      // well for a thread whose number is the same for the app and the kernel.
+      CHILD_CHECK(wait_for(&shared->watcher, 1));
+      if (trace(way, PTRACE_SEIZE, atomic_load(&shared->watcher), NULL, NULL) == r) {
+        atomic_store(&shared->untraceable, (int)-r);
+        continue;
+      }
+    }
     if (r) CHILD_FAIL("PTRACE_SEIZE of the parent's main thread by %s: %ld", ways[way], r);
     CHILD_CHECK(trace(way, PTRACE_INTERRUPT, parent, NULL, NULL) == 0);
     if (way == SYSCALL) {
@@ -218,6 +229,7 @@ static const char *child_and_parent(void) {
   this_is_main = 0;
   RAW(__NR_rt_sigaction, SIGURG, &old, 0, 8);
   RAW(__NR_rt_sigprocmask, SIG_SETMASK, &mask, 0, 8);
+  if (atomic_load(&shared->untraceable)) fprintf(stderr, "threadidfixture: this host lets no process trace another (%s): that part was not checked\n", strerror(atomic_load(&shared->untraceable)));
   return no ? no : "ok";
 }
 
@@ -254,6 +266,14 @@ static void child_with_locks(void) {
   usleep(50000);
   _exit(0);
 }
+// Comes for the lock of a child that has ended while another still waits for it: the lock is that one's, then this one's.
+static void *come_late(void *child) {
+  siginfo_t info;
+  while (waitid(P_PID, (id_t)(intptr_t)child, &info, WEXITED | WNOWAIT) == -1 && errno == EINTR) {}
+  struct timespec far = in_ms(CLOCK_REALTIME, 10000);
+  long r = futex_by(SYSCALL, &shared->lock, FUTEX_LOCK_PI, 0, &far, NULL, 0);
+  return (void *)(r ? r : futex_by(SYSCALL, &shared->lock, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0));
+}
 static const char *with_child(void) {
   Lock *l = &shared->lock;
   uint32_t me = (uint32_t)gettid();
@@ -281,10 +301,16 @@ static const char *with_child(void) {
   CHECK(child_step(100));
   uint32_t child = atomic_load(l) & FUTEX_TID_MASK;
   struct timespec far = in_ms(CLOCK_REALTIME, 10000);
+  pthread_t late;
+  void *later = NULL;
+  CHECK(!pthread_create(&late, NULL, come_late, (void *)(intptr_t)child));
   long r = futex_by(SYSCALL, l, FUTEX_LOCK_PI, 0, &far, NULL, 0);
-  if (r) FAIL("waiting for the lock of a child that ends: %ld, the word is %#x", r, atomic_load(l));
-  CHECK(atomic_load(l) == (me | FUTEX_WAITERS | FUTEX_OWNER_DIED));
-  CHECK(futex_by(SYSCALL, l, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0) == 0);
+  uint32_t word = atomic_load(l);
+  long left = r ? 0 : futex_by(SYSCALL, l, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0);
+  pthread_join(late, &later);
+  if (r) FAIL("waiting for the lock of a child that ends: %ld, the word is %#x", r, word);
+  CHECK(word == (me | FUTEX_WAITERS | FUTEX_OWNER_DIED) && left == 0);
+  if (later) FAIL("another thread that came for the lock once the child had ended got %ld", (long)later);
   // It has ended and nobody waited for it yet: its number is still taken, by no thread that will ever leave a lock.
   atomic_store(l, child);
   CHECK(futex_by(SYSCALL, l, FUTEX_LOCK_PI, 0, NULL, NULL, 0) == -ESRCH);
@@ -508,14 +534,14 @@ static const char *thread_clock(void) {
 // ---------------------------------------------------------------- a handler on the alternate signal stack
 
 #ifdef __aarch64__
-enum { ALT = 128 * 1024, SMALL = 16384, PAD = 32768 };
+enum { ALT = 128 * 1024, SMALL = 16384, PAD = 32768, DEEP = 84 * 1024 };
 static struct {
   char *stack;
   size_t size;
   Lock lock;
   _Atomic int depth, nested, held;
   long got;
-  int changed, nested_above, files;
+  int changed, nested_above, files, deep;
   char copy[ALT];
 } alt;
 __attribute__((noinline)) static void outer_handler(void) {
@@ -566,6 +592,16 @@ static void on_small(int s) {
   RAW(__NR_close, fd), RAW(__NR_close, task);
   alt.files += n > 0 && link > 0;
 }
+// The same where the interrupted raw call is, on the stack apksim runs those on: below frames that take most of it.
+static void on_deep(int s) {
+  volatile char pad[DEEP];
+  for (int i = 0; i < DEEP; i++) pad[i] = (char)(i * 7);
+  int before = alt.files, same = 1;
+  on_small(s);
+  for (int i = 0; i < DEEP; i++) same &= pad[i] == (char)(i * 7);
+  alt.deep = same && alt.files == before + 1;
+  atomic_store(&alt.nested, 1);
+}
 static const char *signal_stack(void) {
   memset(&alt, 0, sizeof alt);
   char *map = mmap(NULL, ALT + SMALL, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -590,13 +626,22 @@ static const char *signal_stack(void) {
     tgkill(getpid(), (pid_t)me, SIGURG);
     RAW(__NR_tgkill, getpid(), me, SIGURG);  // arrives in this call
   }
+  int files = alt.files, deep = 0;
+  if (!over && !small && !set_handler(SIGURG, on_deep, SA_RESTART, NULL)) {
+    atomic_store(&alt.lock, 0), atomic_store(&alt.nested, 0), atomic_store(&alt.held, 0);
+    if (!pthread_create(&t, NULL, alt_holder, (void *)(intptr_t)me)) {
+      deep = wait_for(&alt.held, 1) && !RAW(__NR_futex, &alt.lock, FUTEX_LOCK_PI | FUTEX_PRIVATE_FLAG, 0, NULL, 0, 0) && alt.deep;
+      pthread_join(t, NULL);
+    }
+  }
   RAW(__NR_rt_sigaction, SIGURG, &old, 0, 8);
   RAW(__NR_sigaltstack, &old_ss, NULL);
   RAW(__NR_rt_sigprocmask, SIG_SETMASK, &mask, 0, 8);
   munmap(map, ALT + SMALL);
   CHECK(made && atomic_load(&alt.nested) && alt.got == 0 && left == 0);
   if (over) return "a signal during a handler's raw call started a handler over the frames of the first";
-  CHECK(!small && alt.files == 2);
+  CHECK(!small && files == 2);
+  if (!deep) return "a handler deep in the stack of the raw call it interrupted lost its frames, or the files it read";
   return "ok";
 }
 #else

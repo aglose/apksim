@@ -719,11 +719,12 @@ static pthread_cond_t log_came = PTHREAD_COND_INITIALIZER;
 
 #ifdef APKSIM_STANDALONE_ART
 // Each VM loads a private bridge. Publish before the first APK module's constructors run.
-static int art_main_tid;
+static int art_main_tid, art_pid;  // of the process the VM is in: a forked child names its parent's threads too
 JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeMainTid(JNIEnv *env, jclass owner, jint tid) {
+  art_pid = getpid();
   art_main_tid = tid;
 }
-int art_guest_tid(int tid) { return !art_main_tid ? tid : tid == art_main_tid ? getpid() : tid == getpid() ? art_main_tid : tid; }
+int art_guest_tid(int tid) { return !art_main_tid ? tid : tid == art_main_tid ? art_pid : tid == art_pid ? art_main_tid : tid; }
 #endif
 
 static int64_t log_thread(void) {
