@@ -55,6 +55,31 @@ public final class WebViewTest {
     if (!expected.equals(actual)) throw new AssertionError("Expected " + expected + ", got " + actual);
   }
 
+  private void shortcut(int code) throws Exception {
+    if (!web.onKeyDown(code, Keys.make(vm, 0, code, 0x1000))) throw new AssertionError("unhandled shortcut " + code);
+    web.onKeyUp(code, Keys.make(vm, 1, code, 0x1000));
+    settle();
+  }
+
+  private void clipboard() throws Exception {
+    Object board = vm.call(web.context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "clipboard");
+    vm.call(board, "setText", "(Ljava/lang/CharSequence;)V", "guest");
+    shortcut(29); // Ctrl+A
+    shortcut(31); // Ctrl+C
+    expect("typed12", (String) vm.call(board, "getText", "()Ljava/lang/CharSequence;"));
+    vm.call(board, "setText", "(Ljava/lang/CharSequence;)V", "pasted ✓");
+    shortcut(50); // Ctrl+V reads the guest's new clip
+    expect("\"pasted ✓\"", eval("document.activeElement.value"));
+    vm.call(board, "setText", "(Ljava/lang/CharSequence;)V", "before cut");
+    shortcut(29);
+    shortcut(52); // Ctrl+X
+    expect("\"\"", eval("document.activeElement.value"));
+    expect("pasted ✓", (String) vm.call(board, "getText", "()Ljava/lang/CharSequence;"));
+    vm.call(board, "clearPrimaryClip", "()V");
+    shortcut(50);
+    expect("\"\"", eval("document.activeElement.value"));
+  }
+
   private int centerPixel() {
     var image = vm.framework.render();
     try { return image.getRGB(image.getWidth() / 2, image.getHeight() / 2); }
@@ -192,6 +217,7 @@ public final class WebViewTest {
       web.onKeyUp(67, Keys.make(vm, 1, 67, 0));
       settle();
       expect("\"typed12\"", eval("document.querySelector('input').value"));
+      clipboard();
       web.onTouchEvent(Motion.make(vm, 0, 3, 3, 150, 600));
       web.onTouchEvent(Motion.make(vm, 2, 3, 4, 150, 200));
       web.onTouchEvent(Motion.make(vm, 1, 3, 5, 150, 200));

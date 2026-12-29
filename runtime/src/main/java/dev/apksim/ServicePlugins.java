@@ -161,10 +161,14 @@ final class ServicePlugins {
 
     boolean isLasting() { return lasting; }
 
-    void trackService(ComponentName component) {
+    void reserveService(ComponentName component) {
       if (!components.add(Objects.requireNonNull(component))) {
         throw new IllegalArgumentException("duplicate plugin service " + component);
       }
+    }
+
+    // Ineligible services still reserve their component, but cannot resume a bind from the last test.
+    void registeredService(ComponentName component) {
       if (lasting) own.add(component);
     }
 
@@ -182,9 +186,10 @@ final class ServicePlugins {
 
     @Override public void addBoundService(ComponentName component, Predicate<Intent> matcher, BoundServiceHandler handler) {
       checkInstall();
-      trackService(component);
+      reserveService(component);
       if (lasting) {
         ExternalBinders.registerLasting(component, matcher, handler::onBind);
+        registeredService(component);
       } else {
         ExternalBinders.register(component, matcher, handler::onBind);
       }

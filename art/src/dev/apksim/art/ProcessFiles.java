@@ -64,8 +64,8 @@ final class ProcessFiles {
     return host == null ? null : Path.of(host);
   }
 
-  int open(String path, boolean write, boolean append, boolean truncate) throws IOException {
-    return ask(OPEN, p -> { p.writeString(path); p.writeInt((write ? 1 : 0) | (append ? 2 : 0) | (truncate ? 4 : 0)); }).readInt();
+  int open(String path, boolean write, boolean truncate) throws IOException {
+    return ask(OPEN, p -> { p.writeString(path); p.writeInt((write ? 1 : 0) | (truncate ? 2 : 0)); }).readInt();
   }
   GuestFiles.Info stat(int file) throws IOException { return readInfo(ask(STAT, p -> p.writeInt(file))); }
   /** At most CHUNK bytes, as a read may give fewer than it is asked for. -1 at the end. */
@@ -75,10 +75,14 @@ final class ProcessFiles {
     System.arraycopy(got, 0, to, off, got.length);
     return got.length;
   }
-  void write(int file, int at, byte[] from, int off, int len) throws IOException {
+  void write(int file, int at, byte[] from, int off, int len, boolean append) throws IOException {
     for (int done = 0; done < len; done += CHUNK) {
       int start = done, count = Math.min(CHUNK, len - done);
-      ask(WRITE, p -> { p.writeInt(file); p.writeInt(at + start); p.writeRawBytes(Arrays.copyOfRange(from, off + start, off + start + count)); });
+      ask(WRITE, p -> {
+        p.writeInt(file);
+        p.writeInt(append ? -1 : at + start); // F_SETFL can change append after OPEN
+        p.writeRawBytes(Arrays.copyOfRange(from, off + start, off + start + count));
+      });
     }
   }
   void resize(int file, long size) throws IOException { ask(RESIZE, p -> { p.writeInt(file); p.writeLong(size); }); }
@@ -145,7 +149,7 @@ final class ProcessFiles {
         String path = in.readString();
         int how = in.readInt();
         int number = numbers.incrementAndGet();
-        open.put(number, new Open(files.cursor(path, (how & 1) != 0, (how & 2) != 0, (how & 4) != 0), pid));
+        open.put(number, new Open(files.cursor(path, (how & 1) != 0, false, (how & 2) != 0), pid));
         out.writeInt(number);
       }
       case STAT -> writeInfo(out, files.info(cursor(in.readInt())));
@@ -160,7 +164,7 @@ final class ProcessFiles {
         GuestFiles.Cursor c = cursor(in.readInt());
         int at = in.readInt();
         byte[] from = in.readRawBytes();
-        synchronized (files) { c.write(c.append ? c.size() : at, from, 0, from.length); } // O_APPEND: whoever else writes
+        synchronized (files) { c.write(at == -1 ? c.size() : at, from, 0, from.length); } // O_APPEND: whoever else writes
       }
       case RESIZE -> cursor(in.readInt()).resize(in.readLong());
       case CLOSE -> {

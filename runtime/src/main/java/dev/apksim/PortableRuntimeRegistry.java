@@ -148,7 +148,7 @@ final class PortableRuntimeRegistry implements Registry {
     Objects.requireNonNull(matches, "matches");
     Objects.requireNonNull(handler, "handler");
     ComponentName cn = toComponentName(spec.component());
-    context.trackService(cn);
+    context.reserveService(cn);
     if (!spec.enabled() || !spec.exported()) return;
     ExternalBinders.register(
         cn,
@@ -161,6 +161,7 @@ final class PortableRuntimeRegistry implements Registry {
           return toBinder(ep, bindings.acquire(ep, request));
         },
         context.isLasting());
+    context.registeredService(cn);
   }
 
   // ---- Host implementation ----

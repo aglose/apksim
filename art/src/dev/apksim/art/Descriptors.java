@@ -36,7 +36,6 @@ final class Descriptors {
       this(number, null, "socket:", null);
       this.socket = socket;
     }
-    int mode;
     volatile boolean closed;
     Object handler, listener;
     boolean nativeFile;
@@ -118,7 +117,6 @@ final class Descriptors {
 
   private synchronized Fd add(Obj file, String path, End end, FileChannel host, int mode) {
     Fd fd = new Fd(next(), file, path, end, host);
-    fd.mode = mode;
     if (file != null) {
       int flags = (mode & WRITE) == 0 ? 0 : (mode & READ) == 0 ? 1 : 2;
       fd.description = new ArmFiles.Open(file, null, flags | ((mode & APPEND) != 0 ? 0x400 : 0) | 0x80000);
@@ -170,7 +168,6 @@ final class Descriptors {
     if (nativeFull()) return -1;
     GuestFiles.Cursor cursor = (GuestFiles.Cursor) file.data;
     Fd fd = new Fd(numbers.take(), file, cursor.path, null);
-    fd.mode = (cursor.read ? READ : 0) | (cursor.write ? WRITE : 0) | (cursor.append ? APPEND : 0);
     fd.description = new ArmFiles.Open(file, null, flags);
     fd.nativeFile = true;
     nativeFiles++;
@@ -180,7 +177,6 @@ final class Descriptors {
 
   private static Fd copy(Fd from, int number, boolean detach) {
     Fd copy = new Fd(number, from.file, from.path, from.input == null || detach ? from.input : from.input.copy(), from.host);
-    copy.mode = from.mode;
     copy.description = from.description;
     if (from.input == null) {
       copy.uses = from.uses;
@@ -266,6 +262,11 @@ final class Descriptors {
       throw failure;
     }
     return peer(fd);
+  }
+
+  /** Binder snapshots the current status, including F_SETFL through any duplicate. */
+  static int mode(GuestFiles.Cursor c) {
+    return (c.read ? READ : 0) | (c.write ? WRITE : 0) | (c.status.enabled ? APPEND : 0);
   }
 
   private static int mode(String mode) {
@@ -458,6 +459,7 @@ final class Descriptors {
       table.numbers.free(fd.number);
       last = --fd.uses[0] == 0;
     }
+    GuestFiles.invalidateChannels(fd);
     if (last) {
       if (fd.file != null) vm.call(fd.file, "close", "()V");
       else try { if (fd.host != null) fd.host.close(); else fd.input.close(); }
@@ -584,8 +586,7 @@ final class Descriptors {
           if (from instanceof GuestFiles.Cursor c && c.open()) {
             Obj access = vm.allocate("Ljava/io/RandomAccessFile;");
             access.data = vm.storage.cursor(c);
-            int mode = (c.read ? READ : 0) | (c.write ? WRITE : 0) | (c.append ? APPEND : 0);
-            return registerFile(vm, access, c.path, mode);
+            return registerFile(vm, access, c.path, mode(c));
           }
         } catch (IOException closed) { throw new Vm.Thrown(closed); }
         throw new Vm.Thrown(new IOException("dup failed: EBADF (Bad file descriptor)"));
@@ -598,8 +599,10 @@ final class Descriptors {
       case "detachFd()I" -> {
         Fd from = fd(self);
         int number = from.number;
-        if (from.socket == null) of(vm).detach(from);
-        else if (!from.socket.releaseSocket(from, true)) throw new Vm.Thrown(new IllegalStateException("Already closed"));
+        if (from.socket == null) {
+          of(vm).detach(from);
+          GuestFiles.invalidateChannels(from);
+        } else if (!from.socket.releaseSocket(from, true)) throw new Vm.Thrown(new IllegalStateException("Already closed"));
         notifyListener(vm, from, true);
         return number;
       }

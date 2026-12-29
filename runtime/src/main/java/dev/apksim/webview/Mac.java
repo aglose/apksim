@@ -273,8 +273,11 @@ public final class Mac {
     prepare(v.profile());
     var spec = new BrowserProvider.PageSpec(width, height, openWidth, openHeight, density, userAgent, dark,
         handled, before == null ? 0 : before.id(), v.profileId());
-    BrowserProvider.Page page = provider.createPage(spec, EVENTS);
-    views.put(page.id(), new WeakReference<>(v));
+    // A provider can report a creation failure before createPage returns an id.
+    // Give the listener its weak association before starting the native page.
+    var view = new WeakReference<>(v);
+    BrowserProvider.Page page = provider.createPage(spec, new Events(view));
+    views.put(page.id(), view);
     return page;
   }
 
@@ -415,21 +418,16 @@ public final class Mac {
 
   static void taskGone(long key) { PageHandled.gone(key); }
 
-  private static final BrowserProvider.Listener EVENTS = new BrowserProvider.Listener() {
-    private SimWebView view(long id) {
-      WeakReference<SimWebView> ref = views.get(id);
-      return ref == null ? null : ref.get();
-    }
-
+  private record Events(WeakReference<SimWebView> view) implements BrowserProvider.Listener {
     @Override public void onFrame(long id, int w, int h, long input, ByteBuffer pixels, Runnable done) {
-      SimWebView v = view(id);
+      SimWebView v = view.get();
       if (v == null) done.run();
       else v.picture(id, w, h, input, pixels, done);
     }
 
     @Override public void onEvent(long id, int type, long[] n, String[] s) {
       long key = n[2];
-      SimWebView v = view(id);
+      SimWebView v = view.get();
       switch (type) {
         case EV_TASK -> PageFiles.start(v, key, s[0], s[1], n[3] != 0);
         case EV_WEB_TASK -> PageHandled.start(v, id, key, s, n[3] != 0, n[4] != 0);
@@ -457,7 +455,7 @@ public final class Mac {
         }
       }
     }
-  };
+  }
 
   private static native boolean nativeInit(String bridgePrefix, String ruleDir, String pageKey, String pageScript, String watchScript, boolean testPages);
 

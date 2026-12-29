@@ -18,6 +18,8 @@ keeps the existing JNI symbols and loads the library. The shared provider owns p
 event thread and per-page script replies. It copies no frames. Listeners copy BGRA pixels before
 returning and acknowledge the frame after the app has taken it. A weak handle and Cleaner release a
 page even without destroy. The default engine keeps its own network, cookie, file and request policy.
+The listener has a weak view reference before native creation, so an immediate profile-store failure
+can post the crash to the main looper before the page ID enters the lookup table.
 Its main looper, bridge thread and outstanding evaluation failure callbacks stay in its `Mac`.
 
 `--engine art --webview offline` requires macOS 14 or newer on Apple Silicon, a login session and

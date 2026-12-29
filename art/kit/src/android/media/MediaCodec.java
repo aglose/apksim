@@ -303,17 +303,24 @@ public final class MediaCodec {
   @Deprecated public ByteBuffer[] getOutputBuffers() { requireState(EXECUTING); return new ByteBuffer[BUFFER_COUNT]; }
 
   public void releaseOutputBuffer(int index, boolean render) {
-    releaseOutputBuffer(index, render ? System.nanoTime() : -1L);
+    releaseOutputBuffer(index, render, null);
   }
 
   public void releaseOutputBuffer(int index, long renderTimestampNs) {
+    releaseOutputBuffer(index, true, renderTimestampNs);
+  }
+
+  private void releaseOutputBuffer(int index, boolean render, Long timestampNs) {
     OutputFrame frame = output(index);
     leased[index] = null;
-    if (frame.pixels == null || renderTimestampNs < 0 || !surface.isValid()
-        || !MediaPlayer.postFrame(surface, frame.pixels, width, height)) return;
+    if (!render || frame.pixels == null || !surface.isValid()) return;
+    // The boolean overload queues the sample's presentation time, even when rendering immediately.
+    long surfaceTime = timestampNs == null ? frame.ptsUs * 1000L : timestampNs;
+    if (!MediaPlayer.postFrame(surface, frame.pixels, width, height, surfaceTime)) return;
     OnFrameRenderedListener listener = renderedListener;
     if (listener == null) return;
     long pts = frame.ptsUs;
+    long renderTimestampNs = timestampNs == null ? System.nanoTime() : timestampNs;
     int turn = generation;
     Runnable notify = () -> {
       if (turn == generation && state == EXECUTING && listener == renderedListener)

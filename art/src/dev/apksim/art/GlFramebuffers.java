@@ -16,7 +16,21 @@ final class GlFramebuffers {
   private static final double[][] FOUR = {{.375, .125}, {.875, .375}, {.125, .625}, {.625, .875}};
   private static final double[][] TWO = {{.25, .25}, {.75, .75}};
 
-  private static final class Storage {
+  private interface Attachment {
+    Storage storage();
+  }
+
+  // An attachment names a layer of the texture object, even across glTexImage3D.
+  private static final class ArrayTexture {
+    Storage[] layers;
+  }
+
+  private record Layer(ArrayTexture texture, int index) implements Attachment {
+    public Storage storage() { return index < texture.layers.length ? texture.layers[index] : null; }
+  }
+
+  private static final class Storage implements Attachment {
+    public Storage storage() { return this; }
     int width, height, samples;
     Surface[] colors;
     float[][] depths;
@@ -44,14 +58,20 @@ final class GlFramebuffers {
   }
 
   private static final class Frame {
-    Storage color, depth;
+    Attachment color, depth;
+    void detach(ArrayTexture texture) {
+      if (color instanceof Layer layer && layer.texture == texture) color = null;
+      if (depth instanceof Layer layer && layer.texture == texture) depth = null;
+    }
     int status() {
       if (color == null) return depth == null ? 0x8cd7 : 0x8cdd;
-      if (color.colors == null || color.width == 0 || color.height == 0) return 0x8cd6;
+      Storage rgba = color.storage();
+      if (rgba == null || rgba.colors == null || rgba.width == 0 || rgba.height == 0) return 0x8cd6;
       if (depth != null) {
-        if (depth.depths == null) return 0x8cd6;
-        if (depth.samples != color.samples) return 0x8d56;
-        if (depth.width != color.width || depth.height != color.height) return 0x8cd9;
+        Storage z = depth.storage();
+        if (z == null || z.depths == null) return 0x8cd6;
+        if (z.samples != rgba.samples) return 0x8d56;
+        if (z.width != rgba.width || z.height != rgba.height) return 0x8cd9;
       }
       return COMPLETE;
     }
@@ -59,7 +79,7 @@ final class GlFramebuffers {
 
   private final Map<Integer, Frame> frames = new HashMap<>();
   private final Map<Integer, Storage> buffers = new HashMap<>();
-  private final Map<Integer, Storage[]> arrays = new HashMap<>();
+  private final Map<Integer, ArrayTexture> arrays = new HashMap<>();
   private final Map<Integer, Integer> textures = new HashMap<>();
   int read, draw, render;
   private int serial;
@@ -122,21 +142,21 @@ final class GlFramebuffers {
         if (!valid(t)) { c.error(ENUM); break; }
         Frame f = target(t);
         if (f == null) { c.error(OPERATION); break; }
-        Storage storage;
+        Attachment attachment;
         if (name.equals("glFramebufferTextureLayer")) {
-          Storage[] layers = arrays.get((int) a[2]);
+          ArrayTexture texture = arrays.get((int) a[2]);
           int layer = (int) a[4];
-          if ((int) a[2] == 0) storage = null;
-          else if (layers == null || (int) a[3] != 0 || layer < 0 || layer >= layers.length) { c.error(VALUE); break; }
-          else storage = layers[layer];
+          if ((int) a[2] == 0) attachment = null;
+          else if (texture == null || (int) a[3] != 0 || layer < 0 || layer >= texture.layers.length) { c.error(VALUE); break; }
+          else attachment = new Layer(texture, layer);
         } else {
           if ((int) a[2] != RENDERBUFFER) { c.error(ENUM); break; }
-          storage = buffers.get((int) a[3]);
-          if (storage == null && (int) a[3] != 0) { c.error(OPERATION); break; }
+          attachment = buffers.get((int) a[3]);
+          if (attachment == null && (int) a[3] != 0) { c.error(OPERATION); break; }
         }
         switch ((int) a[1]) {
-          case COLOR -> f.color = storage;
-          case DEPTH, DEPTH_STENCIL -> f.depth = storage;
+          case COLOR -> f.color = attachment;
+          case DEPTH, DEPTH_STENCIL -> f.depth = attachment;
           default -> c.error(ENUM);
         }
       }
@@ -176,7 +196,7 @@ final class GlFramebuffers {
       c.error(VALUE);
       return null;
     }
-    Storage[] layers = arrays.get(id);
+    Storage[] layers;
     if (allocate) {
       if ((int) a[6] != 0 || ((int) a[2] != 0x8058 && (int) a[2] != 0x1908)) return Platform.MISSING;
       layers = new Storage[n];
@@ -184,8 +204,11 @@ final class GlFramebuffers {
         layers[i] = new Storage();
         layers[i].allocate(w, h, 0, false);
       }
-      arrays.put(id, layers);
+      arrays.computeIfAbsent(id, k -> new ArrayTexture()).layers = layers;
       if (a[9] == null) return null;
+    } else {
+      ArrayTexture texture = arrays.get(id);
+      layers = texture == null ? null : texture.layers;
     }
     if (layers == null || x < 0 || y < 0 || z < 0 || z > layers.length - n ||
         n > 0 && (x > layers[z].width - w || y > layers[z].height - h)) { c.error(VALUE); return null; }
@@ -212,26 +235,32 @@ final class GlFramebuffers {
     int count = (int) a[0];
     if (arrays.isEmpty() && textures.isEmpty() || count < 0 || count > 1 << 20) return;
     for (int id : SoftwareTriangles.readIds(a, count)) {
-      arrays.remove(id);
+      ArrayTexture texture = arrays.remove(id);
+      if (texture != null) {
+        // Unbound framebuffers keep the old object even if a new texture reuses its name.
+        if (read != 0) frames.get(read).detach(texture);
+        if (draw != 0 && draw != read) frames.get(draw).detach(texture);
+      }
       textures.values().removeIf(v -> v == id);
     }
   }
 
   Surface read(Context c) {
     Frame f = frames.get(read);
-    if (f.status() != COMPLETE) c.error(INCOMPLETE);
-    else if (f.color.samples != 0) c.error(OPERATION);
-    else return f.color.colors[0];
-    return null;
+    if (f.status() != COMPLETE) { c.error(INCOMPLETE); return null; }
+    Storage color = f.color.storage();
+    if (color.samples != 0) { c.error(OPERATION); return null; }
+    return color.colors[0];
   }
 
   Object draw(Context c, String name, Object[] a) {
     Frame f = frames.get(draw);
     if (f.status() != COMPLETE) { c.error(INCOMPLETE); return null; }
-    for (int i = 0; i < f.color.colors.length; i++) {
-      Surface s = f.color.colors[i];
-      s.depth = f.depth == null ? null : f.depth.depths[i];
-      s.hasDepth = f.depth != null;
+    Storage color = f.color.storage(), depth = f.depth == null ? null : f.depth.storage();
+    for (int i = 0; i < color.colors.length; i++) {
+      Surface s = color.colors[i];
+      s.depth = depth == null ? null : depth.depths[i];
+      s.hasDepth = depth != null;
       Object result = SoftwareEgl.draw(c, s, name, a);
       if (result != null) return result;
     }
@@ -244,9 +273,12 @@ final class GlFramebuffers {
       c.error(INCOMPLETE);
       return;
     }
-    if (to != null && to.color.samples != 0) { c.error(OPERATION); return; }
-    if (to != null) dst = to.color.colors[0];
-    Surface[] samples = from == null ? new Surface[]{src} : from.color.colors;
+    if (to != null) {
+      Storage color = to.color.storage();
+      if (color.samples != 0) { c.error(OPERATION); return; }
+      dst = color.colors[0];
+    }
+    Surface[] samples = from == null ? new Surface[]{src} : from.color.storage().colors;
     src = samples[0];
     int x0 = (int) a[0], y0 = (int) a[1], x1 = (int) a[2], y1 = (int) a[3];
     int u0 = (int) a[4], v0 = (int) a[5], u1 = (int) a[6], v1 = (int) a[7];

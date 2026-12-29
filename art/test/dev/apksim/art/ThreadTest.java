@@ -294,6 +294,33 @@ public final class ThreadTest {
     }
   }
 
+  private static void timerFailure() throws Exception {
+    Vm vm = vm("fixture-d8-debug.dex");
+    try (var threads = vm.threads) {
+      Obj timer = vm.allocate("Ljava/util/Timer;");
+      Obj task = new Obj("Ljava/util/TimerTask;");
+      var worker = new CompletableFuture<Thread>();
+      task.data = new Dynamic.Target() {
+        public boolean matches(String key) { return key.equals("run()V"); }
+        public Object call(Vm guest, String key, Object[] words) {
+          worker.complete(Thread.currentThread());
+          throw new Vm.Thrown(new IllegalStateException("failed timer"));
+        }
+      };
+      vm.call(timer, "<init>", "()V");
+      vm.call(timer, "schedule", "(Ljava/util/TimerTask;Ljava/util/Date;)V", task, new java.util.Date(0));
+      Thread thread = worker.get(3, TimeUnit.SECONDS);
+      thread.join(3000);
+      expect(false, thread.isAlive());
+      try {
+        threads.checkFailure();
+        throw new AssertionError("lost a timer exception");
+      } catch (Vm.Thrown failure) {
+        expect("failed timer", ((IllegalStateException) failure.value).getMessage());
+      }
+    }
+  }
+
   private static void timers() throws Exception {
     Vm vm = vm("fixture-d8-debug.dex");
     var started = new CountDownLatch(1);
@@ -325,6 +352,7 @@ public final class ThreadTest {
   }
 
   public static void main(String[] args) throws Exception {
+    timerFailure();
     timers();
     constants();
     contend();

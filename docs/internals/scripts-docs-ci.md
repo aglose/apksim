@@ -1660,7 +1660,8 @@ On a Mac scripts/art-adb-install.py also uses the sandboxed launcher unless `--j
 On the Mac job, build both engines before running scripts/art_plugin_check.py. It compiles
 two service examples once and checks the same JARs on both runtimes, including a failed install
 and a client reconnecting between tests. The portable probe also checks shared endpoint
-lifetime and Parcel arrays. The optional `scripts/portable-pilot-check.py` runs the fusedloc,
+lifetime and Parcel arrays. The CI job `portable-clients` builds Android clients on Linux.
+On the Mac, `scripts/portable-pilot-check.py` runs the fusedloc,
 wearable and portable debug fixtures sequentially with networking disabled. See
 `examples/service-plugin/README.md` for offline builds and the client versions.
 scripts/art-automation-check.py compares JUnit XML

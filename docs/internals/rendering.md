@@ -59,6 +59,14 @@ storage is local to the context. Stencil operations, general texture attachments
 are still missing. `GlesTest` checks a second resolve after a depth-tested draw, and the native
 fixture uploads a layer and scales it into the default framebuffer.
 
+Array attachments identify the texture object and layer. Redefining an array replaces its storage.
+An attached layer outside the new range makes the framebuffer incomplete until restored. Deletion
+detaches the object from the bound read and draw framebuffers. Other framebuffers retain it through
+name reuse. `GraphicsTest` checks replacement, removal, restoration and a blit from a retained layer.
+`ArmGl` copies pixels to guest memory only when the read succeeds. `ArmNativeLibsTest` checks that
+incomplete and multisampled framebuffers leave the destination intact and that an earlier GL error
+does not prevent a later read.
+
 `GraphicsTest` checks the Java bindings, clipping, readback, indexed textured draws, invalid
 attributes, blending, depth and texture release. `ArmJniTest` runs `ArmNativeLibsTest` against
 the native entry points, including a pbuffer, a shared Java context and a native window.

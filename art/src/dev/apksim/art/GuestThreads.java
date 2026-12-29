@@ -355,6 +355,13 @@ final class GuestThreads implements AutoCloseable {
         String name = key.startsWith("<init>(Ljava/lang/String;") ? (String) args[0]
             : "apksim-art-timer-" + sequence.incrementAndGet();
         Timer timer = new Timer(name, true);
+        // The JDK owns this thread. Bind failures to this guest even in a test worker
+        // with no process-wide handler. Epoch zero precedes any guest schedule.
+        timer.schedule(new TimerTask() {
+          @Override public void run() {
+            Thread.currentThread().setUncaughtExceptionHandler(GuestThreads.this::uncaught);
+          }
+        }, new Date(0));
         timers.add(timer);
         self.data = timer;
       }

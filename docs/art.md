@@ -226,7 +226,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `--permissions screen` to show the dialog in a headless run too.
 - Real worker threads, monitors, wait and notify, handler threads with separate queues, executors, futures and
   `java.util.concurrent`. The main thread handles UI and control commands. A guest can block it. One app can have
-  512 live threads. An uncaught exception on a background thread ends the app, also while its main thread waits.
+  512 live threads. Unhandled exceptions on background threads, including timer tasks, end the app
+  even while the main thread waits.
   At a `--timeout` the engine prints what each of the app's threads was doing. A thread that ends notifies those who
   wait on its `Thread` object, and a static initializer may wait for a thread that calls methods on the class's objects.
 - An allocation that is too large throws an `OutOfMemoryError` the app can catch. A class whose superclass or interface
@@ -306,7 +307,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   presentation timestamps for an `ImageReader` or standalone `SurfaceTexture`. Readback and window swaps
   include these draws. Unsupported shader syntax fails compilation with a diagnostic.
   Offscreen rendering supports RGBA8 color and depth buffers with up to four samples, and
-  nearest-neighbor color resolves. General GLSL, stencil tests, ES 1 contexts and Vulkan are unavailable.
+  nearest-neighbor color resolves. Framebuffers can attach level-zero RGBA8 array layers and follow
+  changes to their storage. A failed read from an incomplete or multisampled framebuffer leaves the
+  destination unchanged. General GLSL, stencil tests, ES 1 contexts and Vulkan are unavailable.
 - The public `java.*` and `javax.*` API of the JDK that Android has too is there for the app: its classes can extend
   and implement library types, and both sides see one object. Reflection, `Proxy`, method handles, `VarHandle`,
   atomics, `Unsafe` fields and serialization work on the app's own classes. A type Android lacks (`java.awt`, for one)

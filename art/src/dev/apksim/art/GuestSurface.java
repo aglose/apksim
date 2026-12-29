@@ -132,7 +132,7 @@ final class GuestSurface {
   }
   private static int[] pixels(BufferedImage i) { return ((java.awt.image.DataBufferInt) i.getRaster().getDataBuffer()).getData(); }
 
-  private synchronized void unlock(Object canvas) {
+  synchronized void unlock(Object canvas, long timestamp) {
     if (locked == null || locked.peer != canvas)
       throw new Vm.Thrown(new IllegalArgumentException("canvas object must be the same instance that was previously returned by lockCanvas"));
     locked.close();
@@ -141,7 +141,7 @@ final class GuestSurface {
     if (!valid || drawn.getWidth() != width || drawn.getHeight() != height) return; // resized or gone while it was drawn on
     back = image;
     image = drawn;
-    posted(image, vm.framework.nowNanos());
+    posted(image, timestamp);
   }
 
   synchronized void draw(Graphics2D g, int w, int h) {
@@ -214,7 +214,7 @@ final class GuestSurface {
         if (canvas == null && self == surface) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
         return canvas;
       }
-      case "unlockCanvasAndPost(Landroid/graphics/Canvas;)V" -> unlock(a[0]);
+      case "unlockCanvasAndPost(Landroid/graphics/Canvas;)V" -> unlock(a[0], vm.framework.nowNanos());
       // The app's say in the display's rate and its frame queue: this display keeps its own rate.
       case "setFrameRate(FI)V", "setFrameRate(FII)V", "clearFrameRate()V", "setProducerThrottlingEnabled(Z)V" -> {}
       case "setKeepScreenOn(Z)V", "setType(I)V" -> {} // the screen never sleeps, and a type has meant nothing since Android 3

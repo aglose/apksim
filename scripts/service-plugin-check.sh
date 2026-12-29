@@ -59,10 +59,16 @@ lasting wrong lasting-service LastingService yes
 refuse 'lasting is true or false' --plugin "$out/wrong.jar"
 lasting lasting-service lasting-service LastingService true
 lasting lasting-client lasting-client LastingClient true
-run --plugin "$out/lasting-service.jar" --plugin "$out/lasting-client.jar" "${both[@]}" --instrument "$testapk" -e fixture given
+lasting eligibility eligibility LastingEligibility true
+lasting eligibility-client eligibility-client 'LastingEligibility$Client' true
+run --plugin "$out/lasting-service.jar" --plugin "$out/lasting-client.jar" \
+  --plugin "$out/eligibility.jar" --plugin "$out/eligibility-client.jar" "${both[@]}" --instrument "$testapk" -e fixture given
 grep -q "^OK ($tests tests)" "$out/run.log"
 test "$(grep -c 'probe received greeting' "$out/run.log")" -eq "$tests"
-for test in $(seq "$tests"); do grep -q "lasting client: test $test passed" "$out/run.log"; done
+for test in $(seq "$tests"); do
+  grep -q "lasting client: test $test passed" "$out/run.log"
+  grep -q "lasting eligibility: test $test passed" "$out/run.log"
+done
 test "$(grep -c 'lasting client: connected again' "$out/run.log")" -eq "$((tests - 1))"
 # An install that fails halfway fails its own test only, and leaves nothing.
 lasting lasting-broken lasting-broken LastingBroken true

@@ -21,7 +21,8 @@ with `--no-network`. An explicit `--translate-arm64` prevents host fallback. Wor
 restores the surface dimensions. The lock reports the chosen format and stride. On post, `GuestSurface`
 scales a fixed buffer to the current size and treats RGBX as opaque. A producer following the surface
 still loses a frame if it resized during drawing. `ArmLibcTest` checks sizes, format reset, pixels,
-invalid requests, lock exclusion and guest memory after release. Native EGL still has no display.
+invalid requests, lock exclusion and guest memory after release. Translated ARM64 EGL shares the software display with Java GLES.
+It supports windows and pbuffers, without a hardware display or arbitrary GPU extensions.
 
 During idle trim, `ArmMemory` releases full pages read from immutable files. Writable subpages keep
 the entire page resident, even after protection changes back to read-only. To let workers finish an

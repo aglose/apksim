@@ -272,11 +272,15 @@ final class ArmFiles {
         if (open == null) return error(cpu, 9);
         if (b == 1) return (open.flags & 0x80000) == 0 ? 0 : 1;
         if (b == 2) { open.flags = open.flags & ~0x80000 | ((c & 1) != 0 ? 0x80000 : 0); return 0; }
-        if (b == 3) return open.flags & 0xc03;
+        if (b == 3) {
+          if (open.file == null) return open.flags & 0xc03;
+          // A stream and its dup can have separate Open wrappers around the same file status.
+          return (open.flags & 0x803) | (((GuestFiles.Cursor) open.file.data).status.enabled ? 0x400 : 0);
+        }
         if (b == 4) {
           synchronized (rt.vm.storage) {
             open.flags = open.flags & ~0xc00 | (int) c & 0xc00;
-            if (open.file != null) ((GuestFiles.Cursor) open.file.data).append = (open.flags & 0x400) != 0;
+            if (open.file != null) ((GuestFiles.Cursor) open.file.data).status.enabled = (c & 0x400) != 0;
           }
           return 0;
         }

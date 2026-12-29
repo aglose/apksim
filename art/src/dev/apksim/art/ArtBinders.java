@@ -529,11 +529,12 @@ final class ArtBinders implements AutoCloseable {
       dos.writeLong(token);
       dos.writeBoolean(readEnd);
     } else {
+      if (fd.socket != null) throw new IOException("Cannot transfer a socket through Binder");
+      if (fd.file == null || fd.path == null) throw new IOException("Binder needs a named guest file");
       long offset = (long) vm.call(fd.file, "getFilePointer", "()J");
-      int mode = fd.mode != 0 ? fd.mode : 0x10000000;
       dos.writeByte(TAG_PFD_FILE);
-      dos.writeUTF(fd.path == null ? "" : fd.path);
-      dos.writeInt(mode);
+      dos.writeUTF(fd.path);
+      dos.writeInt(Descriptors.mode((GuestFiles.Cursor) fd.file.data));
       dos.writeLong(offset);
     }
   }

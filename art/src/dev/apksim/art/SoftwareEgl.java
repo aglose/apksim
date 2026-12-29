@@ -4,6 +4,8 @@ import static dev.apksim.art.ArmGl.*;
 import dev.apksim.art.Vm.Obj;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.WeakHashMap;
 
 /** Software display for the two Java EGL bindings and translated ARM64 EGL/GLES. Buffers use the same top-down ARGB rows as GuestSurface.
@@ -23,6 +25,8 @@ final class SoftwareEgl {
   }
   private final ThreadLocal<int[]> errors = ThreadLocal.withInitial(() -> new int[]{SUCCESS});
   private final WeakHashMap<Thread, Binding> bindings = new WeakHashMap<>();
+  // A Java context can own native mappings without ever exporting its EGL handle.
+  private final Set<Context> contexts = new HashSet<>(), pending = new HashSet<>();
   // A standalone SurfaceTexture owns its producers. Keep only weak references here so that an
   // app can release both after eglDestroySurface, and reuse the producer across repeated binds.
   private final WeakHashMap<Obj, java.lang.ref.WeakReference<GuestSurface>> textures = new WeakHashMap<>();
@@ -113,6 +117,17 @@ final class SoftwareEgl {
     }
   }
   private record Binding(Obj context, Obj draw, Obj read) {}
+
+  // Destroy and the last terminate invalidate handles immediately. A current context
+  // keeps its share group until unbound, even on another thread or display generation.
+  private void collectContexts() {
+    pending.removeIf(c -> {
+      for (var entry : bindings.entrySet())
+        if (entry.getValue().context.data == c && entry.getKey().isAlive()) return false;
+      c.triangles.release();
+      return true;
+    });
+  }
 
   private Obj make(Vm vm, String type, Handle data) {
     Obj obj = vm.allocate(type);
@@ -239,6 +254,8 @@ final class SoftwareEgl {
       }
       if (name.equals("eglTerminate")) {
         if (users > 0 && --users == 0) {
+          pending.addAll(contexts);
+          contexts.clear();
           config = null;
           exported.clear();
           nativeHandle(display);
@@ -277,7 +294,9 @@ final class SoftwareEgl {
           if (a[2] != vm.framework.context.instance(contextType) && !live(a[2], Context.class)) return fail(vm, type, BAD_CONTEXT);
           int version = attr(a, 3, VERSION, 1);
           if (version != 2 && version != 3) return fail(vm, type, BAD_MATCH);
-          return make(vm, contextType, new Context((Context) ((Obj) a[2]).data, version));
+          Context c = new Context((Context) ((Obj) a[2]).data, version);
+          contexts.add(c);
+          return make(vm, contextType, c);
         }
         case "eglCreatePbufferSurface", "eglCreateWindowSurface" -> {
           if (a[1] != config) return fail(vm, type, BAD_CONFIG);
@@ -298,6 +317,7 @@ final class SoftwareEgl {
           if (!live(a[1], context ? Context.class : Surface.class)) return fail(vm, type, context ? BAD_CONTEXT : BAD_SURFACE);
           Handle h = (Handle) ((Obj) a[1]).data;
           exported.remove(h.id);
+          if (h instanceof Context c && contexts.remove(c)) pending.add(c);
           h.generation = -1; // a current binding keeps its storage until unbound
           return 1;
         }
@@ -310,6 +330,7 @@ final class SoftwareEgl {
           }
           if (!live(ctx, Context.class)) return fail(vm, type, BAD_CONTEXT);
           if (!live(draw, Surface.class) || !live(read, Surface.class)) return fail(vm, type, BAD_SURFACE);
+          bindings.keySet().removeIf(t -> !t.isAlive());
           for (Binding b : bindings.values()) if (b != active && (b.context == ctx || b.draw == draw || b.read == draw
               || b.draw == read || b.read == read)) return fail(vm, type, BAD_ACCESS);
           Context c = (Context) ctx.data;
@@ -367,6 +388,8 @@ final class SoftwareEgl {
       }
     } catch (IndexOutOfBoundsException | IllegalArgumentException e) {
       return fail(vm, type, BAD_ATTRIBUTE);
+    } finally {
+      if (!pending.isEmpty()) collectContexts();
     }
   }
 
@@ -409,7 +432,36 @@ final class SoftwareEgl {
     else for (int i = from; i < to; i++) pixels[i] = pixels[i] & ~c.mask | c.color & c.mask;
   }
 
+  // Report this read's success independently of any earlier, unconsumed GL error.
+  boolean readRgba(int x, int y, int w, int h, ByteBuffer dest) {
+    Binding b = binding();
+    Context c = (Context) b.context.data;
+    Surface s = c.fb.read == 0 ? (Surface) b.read.data : c.fb.read(c);
+    if (s == null) return false;
+    if (w < 0 || h < 0 || w > MAX_SIDE || h > MAX_SIDE) { c.error(0x501); return false; }
+    if (w == 0 || h == 0) return true;
+    int rowBytes = ((w * 4 + c.packAlignment - 1) / c.packAlignment) * c.packAlignment;
+    long needed = (long) (h - 1) * rowBytes + (long) w * 4;
+    if (needed > dest.remaining()) throw new Vm.Thrown(new IllegalArgumentException("buffer too small"));
+    ByteBuffer rgba = dest.duplicate();
+    int base = rgba.position();
+    for (int j = 0; j < h; j++) {
+      rgba.position(base + j * rowBytes);
+      for (int i = 0; i < w; i++) {
+        int col = x + i, row = s.height - 1 - (y + j);
+        int argb = col < 0 || col >= s.width || row < 0 || row >= s.height ? 0 : s.pixels[row * s.width + col];
+        rgba.putInt(Integer.rotateLeft(argb, 8));
+      }
+    }
+    return true;
+  }
+
   Object gl(String name, Object[] a) {
+    if (name.equals("glReadPixels")) {
+      if ((int) a[4] != 0x1908 || (int) a[5] != 0x1401 || !(a[6] instanceof ByteBuffer dest)) return Platform.MISSING;
+      readRgba((int) a[0], (int) a[1], (int) a[2], (int) a[3], dest);
+      return null;
+    }
     Binding b = binding();
     Context c = (Context) b.context.data;
     Surface s = (Surface) b.draw.data;
@@ -418,10 +470,6 @@ final class SoftwareEgl {
         (name.equals("glBindTexture") || name.equals("glTexParameteri") ||
          name.equals("glTexImage3D") || name.equals("glTexSubImage3D")) && (int) a[0] == 0x8c1a)
       return c.fb.command(c, (Surface) b.read.data, s, name, a);
-    if (name.equals("glReadPixels")) {
-      s = c.fb.read == 0 ? (Surface) b.read.data : c.fb.read(c);
-      if (s == null) return null;
-    }
     if (c.fb.draw != 0 && (name.equals("glClear") || name.equals("glDrawArrays") || name.equals("glDrawElements")))
       return c.fb.draw(c, name, a);
     return draw(c, s, name, a);
@@ -616,25 +664,6 @@ final class SoftwareEgl {
                 Arrays.fill(depth, row + x, row + right, c.clearDepth);
               }
             }
-          }
-        }
-      }
-      case "glReadPixels" -> {
-        int x = (int) a[0], y = (int) a[1], w = (int) a[2], h = (int) a[3];
-        if ((int) a[4] != 0x1908 || (int) a[5] != 0x1401 || !(a[6] instanceof ByteBuffer dest)) return Platform.MISSING;
-        if (w < 0 || h < 0 || w > MAX_SIDE || h > MAX_SIDE) { c.error(0x501); return null; }
-        if (w == 0 || h == 0) return null;
-        int rowBytes = ((w * 4 + c.packAlignment - 1) / c.packAlignment) * c.packAlignment;
-        long needed = (long) (h - 1) * rowBytes + (long) w * 4;
-        if (needed > dest.remaining()) throw new Vm.Thrown(new IllegalArgumentException("buffer too small"));
-        ByteBuffer rgba = dest.duplicate();
-        int base = rgba.position();
-        for (int j = 0; j < h; j++) {
-          rgba.position(base + j * rowBytes);
-          for (int i = 0; i < w; i++) {
-            int col = x + i, row = s.height - 1 - (y + j);
-            int argb = col < 0 || col >= s.width || row < 0 || row >= s.height ? 0 : s.pixels[row * s.width + col];
-            rgba.putInt(Integer.rotateLeft(argb, 8));
           }
         }
       }

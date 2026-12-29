@@ -852,6 +852,35 @@ jobs:
           echo "build-arm64: $BUILD, linux-arm64: $LEGS"
           test "$BUILD" = success && test "$LEGS" = success
 
+  # Build the Android clients off the Mac. mac-native has no Android SDK.
+  portable-clients:
+    needs: changes
+    if: needs.changes.outputs.code != 'false' && needs.changes.outputs.loader != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: clients
+        with:
+          path: testapks/*-fixture/build/outputs/apk/debug/*.apk
+          key: portable-clients-v1-${{ hashFiles('testapks/fusedloc-fixture/**', 'testapks/wearable-fixture/**', 'testapks/portable-fixture/**', 'testapks/composeapp/gradle/wrapper/**') }}
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.clients.outputs.cache-hit != 'true'
+      - name: Build portable service clients
+        if: steps.clients.outputs.cache-hit != 'true'
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          for fixture in fusedloc wearable portable; do
+            testapks/composeapp/gradlew -p "testapks/$fixture-fixture" -PlocationClient=21.4.0 assembleDebug
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-clients
+          path: testapks/*-fixture/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
   # The Mac publishes a one-job reservation after checking the reviewed head. Give it a minute
   # to see this run. A missing reservation, including when the Mac is offline, means GitHub.
   route-mac-native:
@@ -888,7 +917,7 @@ jobs:
   # Built as release.yml's `package` job does: no Android SDK in sight,
   # so setup.sh builds no test app; the APKs are `build`'s. Not a required check.
   mac-native:
-    needs: [changes, build, linux-smoke, route-mac-native]
+    needs: [changes, build, linux-smoke, route-mac-native, portable-clients]
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.loader != 'false' && needs.build.result == 'success' && (github.event_name != 'pull_request' || needs.linux-smoke.result == 'success') }}
     # A turn begins before there is a Mac: a job that a reservation (below) sends to a Mac that has gone would keep the
     # others waiting for up to a day, so one with a reservation takes no turn.
@@ -944,6 +973,12 @@ jobs:
           art/kit/build.sh --check
           scripts/build-art.sh
           python3 scripts/art-check.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable-clients
+          path: testapks
+      - name: Portable services with real Android clients on both engines
+        run: python3 scripts/portable-pilot-check.py
       - name: ART's sandbox, what it refuses and what works inside it
         run: python3 scripts/art-sandbox-check.py
       - name: ART workers, reporting and observer isolation

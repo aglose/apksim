@@ -54,6 +54,43 @@ public final class MediaSamplesTest {
     }
   }
 
+  private static void releaseToReader(Vm vm, Object codec, int out, long nanos) {
+    String readerType = "Landroid/media/ImageReader;";
+    Object reader = vm.callStatic(readerType, "newInstance", "(IIII)" + readerType, 16, 12, 1, 1);
+    Object target = vm.call(reader, "getSurface", "()Landroid/view/Surface;");
+    vm.call(codec, "setOutputSurface", "(Landroid/view/Surface;)V", target);
+    vm.call(codec, "releaseOutputBuffer", "(IJ)V", out, nanos);
+    Object image = vm.call(reader, "acquireNextImage", "()Landroid/media/Image;");
+    expect(nanos, vm.call(image, "getTimestamp", "()J"));
+    vm.call(image, "close", "()V");
+    vm.call(reader, "close", "()V");
+  }
+
+  /** A standalone texture latches the posted timestamp only with a current GL context. */
+  private static void releaseToTexture(Vm vm, Object codec, int out, long nanos) {
+    SoftwareEgl egl = vm.framework.graphics.egl;
+    String base = "Landroid/opengl/EGL";
+    Object display = egl.call(vm, "eglGetDisplay", base + "Display;", new Object[]{0});
+    expect(1, egl.call(vm, "eglInitialize", "Z", new Object[]{display, null, 0, null, 0}));
+    Object[] configs = new Object[1];
+    expect(1, egl.call(vm, "eglGetConfigs", "Z", new Object[]{display, configs, 0, 1, new int[1], 0}));
+    Object context = egl.call(vm, "eglCreateContext", base + "Context;", new Object[]{display, configs[0],
+        vm.framework.context.instance(base + "Context;"), new int[]{0x3098, 2, 0x3038}, 0});
+    Object pbuffer = egl.call(vm, "eglCreatePbufferSurface", base + "Surface;",
+        new Object[]{display, configs[0], new int[]{0x3057, 1, 0x3056, 1, 0x3038}, 0});
+    expect(1, egl.call(vm, "eglMakeCurrent", "Z", new Object[]{display, pbuffer, pbuffer, context}));
+    Object st = vm.construct(Textures.TYPE, "(I)V", 1);
+    Object target = vm.construct(GuestSurface.SURFACE, "(" + Textures.TYPE + ")V", st);
+    vm.call(codec, "setOutputSurface", "(Landroid/view/Surface;)V", target);
+    vm.call(codec, "releaseOutputBuffer", "(IJ)V", out, nanos);
+    vm.call(st, "updateTexImage", "()V");
+    expect(nanos, vm.call(st, "getTimestamp", "()J"));
+    vm.call(target, "release", "()V");
+    vm.call(st, "release", "()V");
+    expect(1, egl.call(vm, "eglReleaseThread", "Z", new Object[0]));
+    expect(1, egl.call(vm, "eglTerminate", "Z", new Object[]{display}));
+  }
+
   /** Compare actual posted pixels against the retriever, including a seek beyond the first decode batch. */
   private static void playback(Vm vm, String name, Object player, Object retriever, Object extractor) {
     long[] now = {2000};
@@ -61,7 +98,9 @@ public final class MediaSamplesTest {
     int[] posts = new int[1], color = new int[1];
     int w = Integer.parseInt((String) vm.call(retriever, "extractMetadata", "(I)Ljava/lang/String;", 18));
     int h = Integer.parseInt((String) vm.call(retriever, "extractMetadata", "(I)Ljava/lang/String;", 19));
-    GuestSurface surface = new GuestSurface(vm, w, h, image -> {
+    long[] timestamp = new long[1];
+    GuestSurface surface = new GuestSurface(vm, w, h, GuestSurface.ConsumerType.IMAGE_READER, (image, nanos) -> {
+      timestamp[0] = nanos;
       posts[0]++;
       color[0] = image.getRGB(w / 2, h / 2);
     });
@@ -81,6 +120,7 @@ public final class MediaSamplesTest {
     int expected = (int) vm.call(first, "getPixel", "(II)I", w / 2, h / 2);
     vm.call(player, "start", "()V");
     expect(1, posts[0]);
+    expect(now[0] * 1_000_000L, timestamp[0]);
     expect(expected, color[0]);
     now[0] += 100;
     while (vm.framework.loopers.dispatch(now[0])) {}
@@ -133,7 +173,18 @@ public final class MediaSamplesTest {
         if (out < 0) break;
         int outFlags = (int) vm.get(new dev.apksim.dex.DexFile.FieldRef(INFO, "I", "flags"), info);
         long time = (long) vm.get(new dev.apksim.dex.DexFile.FieldRef(INFO, "J", "presentationTimeUs"), info);
-        vm.call(codec, "releaseOutputBuffer", "(IZ)V", out, 1);
+        // The override need not be a whole number of microseconds or match the sample or clock.
+        if (outputCount == 1) releaseToReader(vm, codec, out, 9_876_543_211L);
+        else if (outputCount == 2) {
+          releaseToTexture(vm, codec, out, 7_654_321_987L);
+          vm.call(codec, "setOutputSurface", "(Landroid/view/Surface;)V", surface.surface);
+        } else if (outputCount == 3) {
+          vm.call(codec, "releaseOutputBuffer", "(IZ)V", out, 0);
+          expect(end + 1, posts[0]);
+        } else {
+          vm.call(codec, "releaseOutputBuffer", "(IZ)V", out, 1);
+          if ((outFlags & 4) == 0) expect(time * 1000L, timestamp[0]);
+        }
         fails(IllegalStateException.class, () -> vm.call(codec, "releaseOutputBuffer", "(IZ)V", out, 1));
         if ((outFlags & 4) != 0) { expect(true, done); sawEnd = true; break; }
         if (time < previous) throw new AssertionError("decode order leaked to output");
@@ -144,7 +195,7 @@ public final class MediaSamplesTest {
     expect(true, sawEnd);
     expect(-1, vm.call(codec, "dequeueOutputBuffer", dequeue, info, 0L));
     expect(inputCount, outputCount);
-    expect(end + outputCount, posts[0]); // No synthetic frame at EOS.
+    expect(end + outputCount - 3, posts[0]); // Two went to other surfaces, one was dropped, none at EOS.
     expect(-1, vm.call(codec, "dequeueInputBuffer", "(J)I", 0L));
     vm.call(codec, "flush", "()V");
     expect(0, vm.call(codec, "dequeueInputBuffer", "(J)I", 0L));

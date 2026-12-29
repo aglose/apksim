@@ -9,7 +9,7 @@ final class MediaOutput implements ContainerWriter.Output {
   private int at;
 
   private MediaOutput(Vm vm, Vm.Obj fd) throws IOException {
-    if (!(fd.data instanceof GuestFiles.Cursor original) || !original.write || original.append)
+    if (!(fd.data instanceof GuestFiles.Cursor original) || !original.write || original.status.enabled)
       throw new IOException("A writable, seekable media descriptor is required");
     synchronized (vm.storage) { file = vm.storage.new Cursor(original, false); }
   }

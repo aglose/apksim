@@ -78,12 +78,16 @@ finishes with code -1.
 `cache/test-outputs` in the state folder by default. `TestFiles` checks each guest path component before
 descending into it, including bundle class and method directories. File opens refuse symbolic links.
 Descriptors and streams use guest numbers. Duplicates share the open channel and its position, and guest
-shutdown closes any left open. The host must keep the output directories stable during the run.
+shutdown closes any left open. FileInputStream and FileOutputStream channels over regular descriptors
+follow that same position. A Binder transfer snapshots the current append flag. Later changes are
+local to each process. Transferring a native socket fails with IOException and leaves it open.
+The host must keep the output directories stable during the run.
 
 `--test-worker` runs units from stdin in the frames `TestWorker` reads. Each unit ends with APKSIM_UNIT,
 then EOF retires the process with INSTRUMENTATION_CODE. Without that footer a clean worker can report a
 spurious run failure. A test that ignores its timeout's interrupts for 10 s ends the process as on the default
-engine. `workers-check.py --engine art -n 1` compares the same 53 outcomes across single-process, recycled
+engine. Before halting, ART stops child writers and removes temporary databases without taking SQLite
+locks. The halt skips ordinary JVM shutdown hooks. `workers-check.py --engine art -n 1` compares the same 53 outcomes across single-process, recycled
 and budgeted runs, including two deliberate process deaths, two assertion failures and replay.
 
 `Launches` keeps the task of the test package's activities (ActivityScenario's helpers) apart from the app's when a start

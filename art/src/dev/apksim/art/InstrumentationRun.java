@@ -10,6 +10,13 @@ import java.util.*;
 
 /** Headless JUnit 4 test bodies executed in the guest. Discovery reads metadata only, even for -e log true. */
 final class InstrumentationRun {
+  static void haltStuckTest(Vm guest) {
+    // halt skips shutdown hooks. Stop child writers and retire temporary files
+    // without waiting for a SQLite lock held by the stuck test.
+    try { guest.framework.database.shutdown(guest.processes); }
+    finally { Runtime.getRuntime().halt(1); }
+  }
+
   private static final String JUNIT = "Lorg/junit/", TEST = JUNIT + "Test;", IGNORE = JUNIT + "Ignore;";
   private static final String BEFORE = JUNIT + "Before;", AFTER = JUNIT + "After;";
   private static final String BEFORE_CLASS = JUNIT + "BeforeClass;", AFTER_CLASS = JUNIT + "AfterClass;";
@@ -624,8 +631,7 @@ final class InstrumentationRun {
                 System.err.print(stuck);
                 System.err.flush();
                 out.flush();
-                if (guest.processes != null) guest.processes.close();
-                Runtime.getRuntime().halt(1);
+                haltStuckTest(guest);
               }
             }
             if (bundles != null) bundles.listenerFailure(guest, e);

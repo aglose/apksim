@@ -135,7 +135,7 @@ final class GuestOs {
         case "flags(" + FD + ")I" -> {
           Object fd = open(a[0]);
           if (fd == null) yield -BADF;
-          if (fd instanceof GuestFiles.Cursor c) yield (c.append ? APPEND : 0) | (c.write ? c.read ? RDWR : WRONLY : 0);
+          if (fd instanceof GuestFiles.Cursor c) yield (c.status.enabled ? APPEND : 0) | (c.write ? c.read ? RDWR : WRONLY : 0);
           yield fd instanceof Descriptors.Sink || "out".equals(fd) || "err".equals(fd) ? WRONLY : 0;
         }
         case "link(" + S + ")" + S -> {

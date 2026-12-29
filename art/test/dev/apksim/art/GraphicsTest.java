@@ -309,7 +309,7 @@ public final class GraphicsTest {
     check(px3.getInt(0) == 0x00ff00ff, "ES3 #version 300 es VAO draw");
     // A diagonal crosses exactly two of four samples at (0,0). A pixel-center-only
     // implementation would give either all green or all black after the resolve.
-    int[] fb = new int[2];
+    int[] fb = new int[3];
     gl.call("glGenFramebuffers", "V", 1, fb, 0);
     gl.call("glGenRenderbuffers", "V", 1, fb, 1);
     gl.call("glBindFramebuffer", "V", 0x8d40, fb[0]);
@@ -328,6 +328,44 @@ public final class GraphicsTest {
     gl.call("glDeleteRenderbuffers", "V", 1, fb, 1);
     gl.call("glReadPixels", "V", 0, 0, 1, 1, 0x1908, 0x1401, px3);
     check(px3.getInt(0) == 0x008000ff && (int) gl.call("glGetError", "I") == 0, "four-sample diagonal");
+    // An attachment follows its layer through replacement, even when the layer disappears temporarily.
+    int[] arrayTexture = new int[1];
+    gl.call("glGenTextures", "V", 1, arrayTexture, 0);
+    gl.call("glBindTexture", "V", 0x8c1a, arrayTexture[0]);
+    var layers = java.nio.ByteBuffer.allocateDirect(8).putInt(0, 0x00ff00ff).putInt(4, 0xff0000ff);
+    gl.call("glTexImage3D", "V", 0x8c1a, 0, 0x8058, 1, 1, 2, 0, 0x1908, 0x1401, layers);
+    gl.call("glGenFramebuffers", "V", 3, fb, 0);
+    gl.call("glBindFramebuffer", "V", 0x8d40, fb[2]);
+    gl.call("glFramebufferTextureLayer", "V", 0x8d40, 0x8ce0, arrayTexture[0], 0, 0);
+    gl.call("glBindFramebuffer", "V", 0x8ca8, fb[0]);
+    gl.call("glBindFramebuffer", "V", 0x8ca9, fb[1]);
+    for (int target : new int[]{0x8ca8, 0x8ca9})
+      gl.call("glFramebufferTextureLayer", "V", target, 0x8ce0, arrayTexture[0], 0, 1);
+    gl.call("glReadPixels", "V", 0, 0, 1, 1, 0x1908, 0x1401, px3);
+    check(px3.getInt(0) == 0xff0000ff, "attached array layer");
+    layers.putInt(0, 0xff00ffff).putInt(4, 0x0000ffff);
+    gl.call("glTexImage3D", "V", 0x8c1a, 0, 0x8058, 1, 1, 2, 0, 0x1908, 0x1401, layers);
+    gl.call("glReadPixels", "V", 0, 0, 1, 1, 0x1908, 0x1401, px3);
+    check(px3.getInt(0) == 0x0000ffff, "redefined array layer");
+    gl.call("glTexImage3D", "V", 0x8c1a, 0, 0x8058, 1, 1, 1, 0, 0x1908, 0x1401, null);
+    check((int) gl.call("glCheckFramebufferStatus", "I", 0x8ca8) == 0x8cd6, "layer out of range");
+    gl.call("glTexImage3D", "V", 0x8c1a, 0, 0x8058, 1, 1, 2, 0, 0x1908, 0x1401, layers);
+    gl.call("glClear", "V", 0x4000);
+    gl.call("glReadPixels", "V", 0, 0, 1, 1, 0x1908, 0x1401, px3);
+    check(px3.getInt(0) == 0x000000ff, "clear through restored layer");
+    gl.call("glDeleteTextures", "V", 1, arrayTexture, 0);
+    for (int target : new int[]{0x8ca8, 0x8ca9})
+      check((int) gl.call("glCheckFramebufferStatus", "I", target) == 0x8cd7, "deleted array detached");
+    // The unbound framebuffer retains the original object through reuse and deletion of its name.
+    gl.call("glBindTexture", "V", 0x8c1a, arrayTexture[0]);
+    gl.call("glTexImage3D", "V", 0x8c1a, 0, 0x8058, 1, 1, 1, 0, 0x1908, 0x1401, layers.putInt(0, 0xffffffff));
+    gl.call("glBindFramebuffer", "V", 0x8ca8, fb[2]);
+    gl.call("glBindFramebuffer", "V", 0x8ca9, 0);
+    gl.call("glDeleteTextures", "V", 1, arrayTexture, 0);
+    gl.call("glBlitFramebuffer", "V", 0, 0, 1, 1, 0, 0, 1, 1, 0x4000, 0x2600);
+    gl.call("glDeleteFramebuffers", "V", 3, fb, 0);
+    gl.call("glReadPixels", "V", 0, 0, 1, 1, 0x1908, 0x1401, px3);
+    check(px3.getInt(0) == 0xff00ffff && (int) gl.call("glGetError", "I") == 0, "retained layer blit");
     Platform.invoke(vm, "Landroid/opengl/GLES30;", "glBindVertexArray(I)V", null, new Object[]{0});
     Platform.invoke(vm, "Landroid/opengl/GLES30;", "glDeleteVertexArrays(I[II)V", null, new Object[]{1, vaos, 0});
     check((int) gl.call("eglMakeCurrent", "Z", d, p, p, c) == 1 && gl.call("eglGetCurrentContext", context) == c, "bind");

@@ -373,6 +373,26 @@ final class ArmNativeLibsTest {
     call("glReadPixels", 0, 0, 1, 2, 0x1908, 0x1401, rgba);
     check(0x11223344, mem.read(rgba + 4, 4)); // GL_PACK_ALIGNMENT leaves padding alone.
     check(0xff, mem.read(rgba + 8, 1));
+
+    long fb = mem.allocate(8);
+    call("glGenFramebuffers", 1, fb);
+    call("glBindFramebuffer", 0x8ca8, mem.read(fb, 4));
+    mem.write(rgba, 4, 0x12345678);
+    call("glReadPixels", 0, 0, 1, 1, 0x1908, 0x1401, rgba);
+    check(0x506, call("glGetError"));
+    check(0x12345678, mem.read(rgba, 4));
+    call("glGenRenderbuffers", 1, fb + 4);
+    call("glBindRenderbuffer", 0x8d41, mem.read(fb + 4, 4));
+    call("glRenderbufferStorageMultisample", 0x8d41, 4, 0x8058, 4, 4);
+    call("glFramebufferRenderbuffer", 0x8ca8, 0x8ce0, 0x8d41, mem.read(fb + 4, 4));
+    call("glReadPixels", 0, 0, 1, 1, 0x1908, 0x1401, rgba);
+    check(0x12345678, mem.read(rgba, 4));
+    call("glDeleteFramebuffers", 1, fb);
+    call("glDeleteRenderbuffers", 1, fb + 4);
+    call("glReadPixels", 0, 0, 1, 1, 0x1908, 0x1401, rgba);
+    check(0xff, mem.read(rgba, 1)); // A pending error must not suppress a successful read.
+    check(0x502, call("glGetError"));
+
     call("glReadPixels", 0, 0, Integer.MAX_VALUE, 2, 0x1908, 0x1401, rgba);
     check(0x501, call("glGetError"));
     call("glGenBuffers", Integer.MAX_VALUE, rgba);

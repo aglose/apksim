@@ -69,7 +69,7 @@ final class GuestChannel extends FileChannel {
   @Override public int write(ByteBuffer src) throws IOException {
     synchronized (file.lock()) {
       check(true);
-      if (file.append) file.place[0] = file.size();
+      if (file.status.enabled) file.place[0] = file.size();
       int count = write(src, file.place[0]);
       file.place[0] += count;
       return count;

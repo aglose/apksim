@@ -238,7 +238,7 @@ final class SoftwareTriangles {
 
   private static final class Objects {
     final java.util.Set<Long> fences = new java.util.HashSet<>();
-    int serial;
+    int serial, contexts;
     final Map<Integer, Shader> shaders = new HashMap<>();
     final Map<Integer, Program> programs = new HashMap<>();
     final Map<Integer, BufferObj> buffers = new HashMap<>();
@@ -337,7 +337,18 @@ final class SoftwareTriangles {
   private Program program;
   private Executable executable;
 
-  SoftwareTriangles(SoftwareTriangles other) { objects = other == null ? new Objects() : other.objects; }
+  SoftwareTriangles(SoftwareTriangles other) {
+    objects = other == null ? new Objects() : other.objects;
+    synchronized (objects) { objects.contexts++; }
+  }
+
+  void release() {
+    synchronized (objects) {
+      use(null);
+      if (--objects.contexts == 0) for (BufferObj buffer : objects.buffers.values()) buffer.unmap();
+    }
+  }
+
   int current() { return program == null ? 0 : program.id; }
   int arrayBuffer() { return arrayBuffer; }
   int elementArrayBuffer() { return currentVao.elementArrayBuffer; }
@@ -638,6 +649,8 @@ final class SoftwareTriangles {
           int[] ids = new int[n];
           for (int i = 0; i < n; i++) {
             int id = ++objects.serial;
+            // glBindBuffer can have created this name, with a mapping of its own.
+            while (objects.buffers.containsKey(id)) id = ++objects.serial;
             objects.buffers.put(id, new BufferObj(id));
             ids[i] = id;
           }

@@ -73,7 +73,9 @@ shutdown hooks. Trusted plugins must stop their own work and avoid putting state
 classes stay from one test of a run to the next, and so does the Binder in that client. With a loader per test, the client called into a
 closed one, and a class that nothing had needed before was not found (`NoClassDefFoundError`). Such a plugin has one loader until the process
 ends, and `registerLasting` for its services, so a bind the reset cut off is made again. A service it registers for one test and not for the
-next is refused there (`ExternalBinders.notLasting`).
+next is refused there (`ExternalBinders.notLasting`). A portable declaration still reserves its component
+for duplicate checks when private or disabled. Only a successful registration keeps the service eligible
+for reconnection. `LastingEligibility` alternates both kinds of refusal with successful binds across tests.
 - Reset between tests as for any plugin: the instance, its registrations and packages, and `close`. Only its statics stay, and `close` has
   to reset them. A Binder the app kept belongs to the earlier instance, so state both need goes in a static.
 - It is a choice of the plugin's, and not the rule for all, so that the others start every test with fresh statics whatever `close` does.

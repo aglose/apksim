@@ -557,13 +557,13 @@ final class ArmGl {
         int x = (int) cpu.x[0], y = (int) cpu.x[1], w = (int) cpu.x[2], h = (int) cpu.x[3],
             format = (int) cpu.x[4], type = (int) cpu.x[5];
         if (w < 0 || h < 0 || w > 4096 || h > 4096) { display.currentContext().error(0x501); return 0; }
+        if (format != 0x1908 || type != 0x1401) throw new UnsupportedOperationException("ARM64 GL call: glReadPixels");
         long destPtr = cpu.x[6];
         int align = display.currentContext().packAlignment;
         int rowBytes = ((w * 4 + align - 1) / align) * align;
         int total = w > 0 && h > 0 ? (h - 1) * rowBytes + w * 4 : 0;
         ByteBuffer buf = ByteBuffer.allocate(total).order(ByteOrder.BIG_ENDIAN);
-        Object res = display.gl(name, new Object[]{x, y, w, h, format, type, buf});
-        if (res == Platform.MISSING) throw new UnsupportedOperationException("ARM64 GL call: glReadPixels");
+        if (!display.readRgba(x, y, w, h, buf)) return 0;
         if (total > 0 && destPtr != 0) {
           if (rowBytes == w * 4) mem.put(destPtr, buf.array());
           else for (int row = 0; row < h; row++)

@@ -423,6 +423,7 @@ final class Web extends Box.Absolute {
           if (n.length > 3) expectedPicture = Math.max(expectedPicture, n[3]);
           if (callback != null) callback.accept(message(s));
         }
+        case BrowserProvider.EV_COPIED -> vm.call(clipboard(), "setText", "(Ljava/lang/CharSequence;)V", s[0]);
         case BrowserProvider.EV_SAME -> receivedPicture = Math.max(receivedPicture, n[2]);
         case BrowserProvider.EV_PAGE -> handlePageWatch(message(s));
         default -> { return; }
@@ -752,26 +753,41 @@ final class Web extends Box.Absolute {
     browser.key(token, down, macCode, text, mods, repeat, command, "");
   }
 
+  private Object clipboard() {
+    return vm.call(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "clipboard");
+  }
+
+  private String pasteText() {
+    Object text = vm.call(clipboard(), "getText", "()Ljava/lang/CharSequence;");
+    return text == null ? "" : (String) vm.call(text, "toString", "()Ljava/lang/String;");
+  }
+
   @Override boolean onKeyDown(int code, Keys e) {
-    if (browser == null || e.isSystem()) return super.onKeyDown(code, e);
+    BrowserProvider.Page owner = browser;
+    if (owner == null || e.isSystem()) return super.onKeyDown(code, e);
     if (client != null && (int) vm.call(client, "shouldOverrideKeyEvent", "(" + WEB + Keys.TYPE + ")Z", peer, e.peer) != 0) {
       return false;
     }
+    if (browser != owner) return true; // The client replaced the page.
     if (e.isCtrlPressed()) {
       String cmd = switch (code) {
-        case 29 -> "selectAll"; // KEYCODE_A
-        case 31 -> "copy";      // KEYCODE_C
-        case 52 -> "cut";       // KEYCODE_X
-        case 50 -> "paste";     // KEYCODE_V
-        case 54 -> "undo";      // KEYCODE_Z
-        case 53 -> "redo";      // KEYCODE_Y
+        case 29 -> "SelectAll"; // KEYCODE_A
+        case 31 -> "Copy";      // KEYCODE_C
+        case 52 -> "Cut";       // KEYCODE_X
+        case 50 -> "Paste";     // KEYCODE_V
+        case 54 -> "Undo";      // KEYCODE_Z
+        case 53 -> "Redo";      // KEYCODE_Y
         default -> null;
       };
       if (cmd != null) {
+        // Only paste may read the guest clipboard. Coercing a clip to text can
+        // run app code, so don't send its result to a replacement document.
+        String clip = cmd.equals("Paste") ? pasteText() : null;
+        if (browser != owner) return true;
         long token = ++this.token;
         inputCallbacks.put(token, null);
         updateBusy();
-        browser.command(token, cmd, "");
+        owner.command(token, cmd, clip);
         return true;
       }
     }

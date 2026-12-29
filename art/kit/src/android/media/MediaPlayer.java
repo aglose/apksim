@@ -375,7 +375,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
       error(MEDIA_ERROR_UNKNOWN, MEDIA_ERROR_MALFORMED);
       return;
     }
-    if (!postFrame(target, decoded, cachedW, cachedH)) return;
+    if (!postFrame(target, decoded, cachedW, cachedH, null)) return;
     lastRenderedFrame = frameIdx;
     if (!firstFrameReported) {
       firstFrameReported = true;
@@ -383,7 +383,9 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     }
   }
 
-  static boolean postFrame(Surface target, int[] pixels, int width, int height) {
+  private static native void postCanvas(Surface target, Canvas canvas, long timestampNs);
+
+  static boolean postFrame(Surface target, int[] pixels, int width, int height, Long timestampNs) {
     Canvas canvas = target.lockCanvas(null);
     if (canvas == null) return false;
     try {
@@ -394,7 +396,8 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
         bmp.recycle();
       }
     } finally {
-      target.unlockCanvasAndPost(canvas);
+      if (timestampNs == null) target.unlockCanvasAndPost(canvas);
+      else postCanvas(target, canvas, timestampNs);
     }
     return true;
   }

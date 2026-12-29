@@ -375,14 +375,14 @@ public final class DataSlotTest {
   }
 
   /** System.exit (as in --timeout) skips close. Drop the live database, leave the last slot image alone. */
-  private static void timeout(Path tmp) throws Exception {
-    Path scratch = Files.createDirectory(tmp.resolve("timeout"));
+  private static void timeout(Path tmp, String mode, int status) throws Exception {
+    Path scratch = Files.createDirectory(tmp.resolve(mode));
     Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
         "@art/jvm.options", "-Djava.awt.headless=true", "-Dapksim.state=" + tmp, "-Djava.io.tmpdir=" + scratch,
-        "-cp", System.getProperty("java.class.path"), DataSlotTest.class.getName(), "timeout").inheritIO().start();
+        "-cp", System.getProperty("java.class.path"), DataSlotTest.class.getName(), mode).inheritIO().start();
     try {
       expect(child.waitFor(30, java.util.concurrent.TimeUnit.SECONDS), true);
-      expect(child.exitValue(), 124);
+      expect(child.exitValue(), status);
     } finally { child.destroyForcibly(); }
     try (var files = Files.list(scratch)) {
       expect(files.filter(p -> p.getFileName().toString().startsWith("apksim-art-db-")).toList(), List.of());
@@ -390,7 +390,7 @@ public final class DataSlotTest {
   }
 
   public static void main(String[] args) throws Exception {
-    if (args.length == 1 && args[0].equals("timeout")) {
+    if (args.length == 1 && (args[0].equals("timeout") || args[0].equals("stuck"))) {
       Vm vm = guest();
       vm.processes = ArtProcesses.createHub(vm, Path.of("unused"), List.of());
       try (var slot = DataSlot.open(vm, "test", false)) {
@@ -399,6 +399,7 @@ public final class DataSlotTest {
         vm.call(db, "execSQL", "(Ljava/lang/String;)V", "insert into sample values (42)");
         Path host = vm.storage.database(ROOT + "databases/data.db", false);
         expect(Files.size(Path.of(host + "-wal")) > 0, true);
+        if (args[0].equals("stuck")) InstrumentationRun.haltStuckTest(vm);
         System.exit(124);
       }
     }
@@ -424,7 +425,10 @@ public final class DataSlotTest {
         expect(loop.permit(60_000_000_000L), true);
       }
       write(sql);
-      if (sql && !System.getProperty("os.name").startsWith("Windows")) timeout(tmp);
+      if (sql && !System.getProperty("os.name").startsWith("Windows")) {
+        timeout(tmp, "timeout", 124);
+        timeout(tmp, "stuck", 1);
+      }
       read(sql);
       Path folder = tmp.resolve("cache/art-data/pkg-check.client");
       if (!System.getProperty("os.name").startsWith("Windows")) {

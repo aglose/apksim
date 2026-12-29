@@ -787,6 +787,9 @@ final class GuestFiles {
     return n.bytes;
   }
 
+  /** F_SETFL changes the status of the open file, including all its duplicates. */
+  static final class Append { volatile boolean enabled; }
+
   /** One open file: the position shared by its stream, its channel and its descriptor. */
   final class Cursor implements Closeable, Bridge.Internal {
     private Node node;
@@ -795,18 +798,21 @@ final class GuestFiles {
     private int remote; // the default process's number for it, when that keeps the file
     private int[] uses; // of that number, by duplicates
     final boolean write;
-    volatile boolean append; // F_SETFL on the same open file
+    final Append status;
     boolean read = true;
     private GuestChannel channel;
+    private Closeable stream; // only for a channel borrowing a parcel stream's descriptor
+    private Set<Cursor> views; // such channels on this open file, possibly through different duplicates
 
     Cursor(String raw, boolean write, boolean append, boolean truncate) throws IOException {
       path = canonical(name(raw).path);
+      status = new Append();
+      status.enabled = append;
       ProcessFiles there = away(path);
       if (there != null) {
         this.write = write;
-        this.append = append;
         place = new int[1];
-        remote = there.open(path, write, append, truncate);
+        remote = there.open(path, write, truncate);
         uses = new int[]{1};
         node = new Node(false); // only its locks count
         tell(FileWatch.OPEN, path);
@@ -822,7 +828,6 @@ final class GuestFiles {
       node = n;
       place = new int[1];
       this.write = write;
-      this.append = append;
       if (truncate) resize(0);
       n.handles++;
       tell(FileWatch.OPEN, path);
@@ -837,10 +842,24 @@ final class GuestFiles {
       place = sharePosition ? from.place : new int[1];
       path = from.path;
       write = from.write;
-      append = from.append;
+      status = from.status;
       read = from.read;
       node.handles++;
       if ((remote = from.remote) != 0) (uses = from.uses)[0]++;
+    }
+
+    /** Borrow the file without acquiring another handle. The stream owns a single descriptor,
+     * while its duplicates share the position and status, including changes made after getChannel. */
+    private Cursor(Cursor from, Closeable stream, boolean input) {
+      this.stream = stream;
+      node = from.node;
+      remote = from.remote;
+      path = from.path;
+      place = from.place;
+      status = from.status;
+      read = input && from.read;
+      write = !input && from.write;
+      channel = new GuestChannel(this, read);
     }
 
     /** A file without a name. */
@@ -852,7 +871,7 @@ final class GuestFiles {
       place = new int[1];
       path = null;
       write = true;
-      append = false;
+      status = new Append();
     }
 
     private Node current() throws IOException {
@@ -876,10 +895,35 @@ final class GuestFiles {
     GuestChannel channel(boolean read) {
       synchronized (GuestFiles.this) { return channel == null ? channel = new GuestChannel(this, read) : channel; }
     }
+
+    private GuestChannel streamChannel(Obj stream, Descriptors.Fd fd, boolean input) throws IOException {
+      synchronized (GuestFiles.this) {
+        if (Beans.value(stream, "@channel", CHANNEL) instanceof GuestChannel cached) return cached;
+        Cursor view = new Cursor(this, (Closeable) stream.data, input);
+        if (fd.closed) view.channel.close();
+        else {
+          // A registered descriptor must not keep an abandoned adopting parcel alive through its stream.
+          if (views == null) views = Collections.newSetFromMap(new WeakHashMap<>());
+          views.add(view);
+        }
+        Beans.set(stream, "@channel", view.channel);
+        return view.channel;
+      }
+    }
+
     List<GuestChannel.Lock> locks() { return node == null ? List.of() : node.locks; }
     Object lock() { return GuestFiles.this; }
 
     @Override public void close() {
+      if (stream != null) {
+        synchronized (GuestFiles.this) {
+          if (node != null) node.locks.removeIf(lock -> lock.channel() == channel);
+          node = null;
+        }
+        Descriptors.Fd fd = Descriptors.descriptor(stream);
+        if (!fd.closed) Descriptors.close(vm, fd);
+        return;
+      }
       synchronized (GuestFiles.this) {
         if (node == null) return;
         node.locks.removeIf(lock -> lock.channel() == channel);
@@ -943,7 +987,7 @@ final class GuestFiles {
         if (!write) throw new IOException("Read only");
         if (len == 0) return;
         if (remote != 0) {
-          vm.processes.files.write(remote, at, buf, off, len);
+          vm.processes.files.write(remote, at, buf, off, len, status.enabled);
           tell(FileWatch.MODIFY, path);
           return;
         }
@@ -988,7 +1032,7 @@ final class GuestFiles {
       @Override public void write(int value) throws IOException { write(new byte[]{(byte) value}, 0, 1); }
       @Override public void write(byte[] buf, int off, int len) throws IOException {
         synchronized (GuestFiles.this) {
-          if (append) place[0] = size();
+          if (status.enabled) place[0] = size();
           Cursor.this.write(place[0], buf, off, len);
           place[0] += len;
         }
@@ -1025,7 +1069,7 @@ final class GuestFiles {
   synchronized Cursor cursor(String path, boolean write, boolean append, boolean truncate) throws IOException { return new Cursor(path, write, append, truncate); }
   synchronized Cursor cursor(Cursor from) throws IOException { return new Cursor(from); }
 
-  /** Give the hub the append flag too, so it chooses EOF under its file lock on each write. */
+  /** Each write sends the current append flag so the hub can choose EOF under its file lock. */
   synchronized Cursor descriptor(String path, boolean read, boolean write, boolean append, boolean truncate, int offset)
       throws IOException {
     Cursor c = new Cursor(path, write, append, truncate);
@@ -1044,6 +1088,26 @@ final class GuestFiles {
     if (c.node == null || c.node.fixed) return false;
     c.node.mode = mode & 07777;
     return true;
+  }
+
+  /** Called after close or detach, outside the descriptor table lock. Never take the channel's
+   * close lock under the filesystem lock: a concurrent channel.close() takes them in reverse. */
+  static void invalidateChannels(Descriptors.Fd fd) {
+    if (fd.file == null) return;
+    Cursor c = (Cursor) fd.file.data;
+    List<GuestChannel> closing;
+    synchronized (c.lock()) {
+      if (c.views == null) return;
+      closing = new ArrayList<>();
+      c.views.removeIf(view -> {
+        if (Descriptors.descriptor(view.stream) != fd) return false;
+        closing.add(view.channel);
+        return true;
+      });
+    }
+    for (GuestChannel channel : closing) {
+      try { channel.close(); } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
   }
 
   private static Cursor cursor(Object data) {
@@ -1068,7 +1132,14 @@ final class GuestFiles {
   Object invoke(String owner, String name, String desc, String[] params, Object receiver, Object[] args) throws IOException {
     Obj self = (Obj) receiver;
     if (owner.equals(DESCRIPTOR)) return descriptor(self, name + desc);
-    if (name.equals("getChannel")) return Objects.requireNonNull(cursor(self.data)).channel(!owner.equals(OUT));
+    if (name.equals("getChannel")) {
+      boolean input = !owner.equals(OUT);
+      Descriptors.Fd fd = Descriptors.descriptor(self.data);
+      if (fd != null && fd.file != null) return ((Cursor) fd.file.data).streamChannel(self, fd, input);
+      Cursor c = cursor(self.data);
+      if (c == null) throw new UnsupportedOperationException("getChannel on a stream without a guest file");
+      return c.channel(input);
+    }
     if (name.equals("getFD")) {
       Descriptors.Fd parcel = Descriptors.descriptor(self.data);
       if (parcel != null) return parcel.handle();

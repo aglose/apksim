@@ -44,6 +44,8 @@ With the decoder configured, MediaCodecList exposes the two synchronous Surface 
 MediaCodec can create by name or MIME type (AVC and HEVC). Encoded samples are bounded to
 2 MiB per input buffer and 512 pictures or 32 MiB per group. A key frame or EOS closes a group.
 Dequeue decodes batches in presentation order, pairing sorted timestamps with reordered pixels.
+A rendered buffer posts the caller's nanosecond timestamp to ImageReader or SurfaceTexture. The
+boolean overload uses the sample presentation time converted to nanoseconds.
 Flush drops outstanding buffers and queued pictures. No secure, async, encoder or raw output mode.
 Run MediaSamplesTest both with APKSIM_ART_FFMPEG unset and with a trusted FFmpeg path to check
 discovery, errors, playback pixels, seek and completion, extractor-to-codec output and buffer ownership.
