@@ -2141,6 +2141,10 @@ public final class TestActivities {
     private static final String JS_SANDBOX = "org.chromium.android_webview.js_sandbox.service.JsSandboxService0";
     private static volatile boolean jsSandboxAsked;
 
+    static void teardownJsSandbox(String pkg) {
+      if (jsSandboxAsked) dev.apksim.webview.JsSandbox.teardown(pkg);
+    }
+
     @Override
     protected void unbindService(android.content.ServiceConnection connection) {
       // A refused connection may also hold a binding that succeeded (the same connection bound before or after); that
@@ -2202,7 +2206,11 @@ public final class TestActivities {
         int ext = ExternalBinders.bind(intent, executor, connection);
         if (ext == ExternalBinders.NOT_HANDLED && isJsSandbox(intent.getComponent())) {
           jsSandboxAsked = true;
-          ext = dev.apksim.webview.JsSandbox.bind(intent.getComponent(), executor, connection)
+          // Outside a desktop dispatch (e.g. a library worker), the guest owns its copy of the connection class.
+          String owner = DesktopIpc.currentPackage();
+          if (owner == null && DesktopIpc.active) owner = DesktopIpc.packageOfLoader(connection.getClass().getClassLoader());
+          if (owner == null) owner = DesktopIpc.primaryPackage();
+          ext = dev.apksim.webview.JsSandbox.bind(owner, intent.getComponent(), executor, connection)
               ? ExternalBinders.BOUND : ExternalBinders.REFUSED;
         }
         if (ext == ExternalBinders.REFUSED) {

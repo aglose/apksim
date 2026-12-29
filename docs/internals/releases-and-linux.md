@@ -93,8 +93,8 @@ The ZIP is for Apple only. The tarball has the
 same signed binaries and no stapled ticket. Check an actual quarantined install before changing the tap.
 
 The script signs the JDK and native runtime, including Conscrypt's library inside its jar, and removes
-the Intel-only sqlite4java library from the staged shadows jar. Only java and the JDK's tools beside it get the hardened runtime exceptions
-(`JAVA_ENTITLEMENTS`): JIT, executable memory, the launcher's dyld preloads and libraries signed by others.
+the Intel-only sqlite4java library from the staged shadows jar. Java and the JDK's tools beside it get
+`JAVA_ENTITLEMENTS` for JIT, executable memory, the launcher's dyld preloads and libraries signed by others.
 The last (`com.apple.security.cs.disable-library-validation`) is for libraries the user chooses: ANGLE from the Android
 SDK's emulator or `APKSIM_GLES_DIR`, which Flutter apps need, and `--jvm -agentpath:...`. Temurin's own signature has it;
 re-signing replaces that list, and releases 0.99.0 to 0.103.0 went out without it, so their java refused every ANGLE
@@ -109,6 +109,9 @@ list shows a Flutter release app.
 The tools (`jcmd`, `jfr`, `keytool`, `javac`...) start a JVM each, so they need the same list. 0.99.0 to 0.103.0 gave it to
 java alone, and each of the 13 tools tried in the published 0.103.0 crashed as it started (exit 133); apksim uses none of them,
 so nothing failed. `--check-java signed` reads every tool's list too and starts `jcmd`.
+The one other program with a hardened runtime exception is `work/runtime/apksim-jsengine`. It gets only
+`com.apple.security.cs.allow-jit` (`JSENGINE_ENTITLEMENTS`) so JavaScriptCore can compile scripts. Both
+`build-native.sh` and release signing give it that entitlement, and `--check-java signed` checks its list too.
 Two rules keep signing from breaking what was tested before it:
 - **Nothing is taken unseen.** Before the first signature, `check_dropped` compares what each program came with to what it
   will get, and stops at a difference that `NOT_KEPT` (`debugger`, for `jhsdb` on a running process, and two that only Homebrew's openjdk has) or `NEEDS_NONE`

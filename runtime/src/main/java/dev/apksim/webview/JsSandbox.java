@@ -12,6 +12,7 @@ import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import dev.apksim.HostOs;
+import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.FileInputStream;
@@ -20,7 +21,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -76,7 +77,7 @@ public final class JsSandbox {
   private static final int EXIT_MEMORY = 9;
 
   /** A bind: the service it was given, and the executor its connection is called on (null: the main thread). */
-  private record Binding(ComponentName component, Executor executor, Service service) {}
+  private record Binding(String owner, ComponentName component, Executor executor, Service service) {}
 
   private static final Map<ServiceConnection, Binding> BINDINGS = new ConcurrentHashMap<>();
   private static final AtomicLong COUNT = new AtomicLong();
@@ -85,7 +86,7 @@ public final class JsSandbox {
   private JsSandbox() {}
 
   /** False, as for a service that is not installed, where there is no engine: on Linux. */
-  public static boolean bind(ComponentName component, Executor executor, ServiceConnection connection) {
+  public static boolean bind(String owner, ComponentName component, Executor executor, ServiceConnection connection) {
     Path engine = HostOs.MAC ? Path.of(System.getProperty("apksim.runtime", ""), "apksim-jsengine") : null;
     if (engine == null || !Files.isExecutable(engine)) {
       if (!toldWhy) {
@@ -95,7 +96,7 @@ public final class JsSandbox {
       }
       return false;
     }
-    Binding b = new Binding(component, executor, new Service(engine));
+    Binding b = new Binding(owner, component, executor, new Service(engine));
     // Bound already by this connection: as on a device, it is not called again.
     if (BINDINGS.putIfAbsent(connection, b) != null) return true;
     post(b, () -> {
@@ -110,6 +111,13 @@ public final class JsSandbox {
     if (b == null) return false;
     b.service.end();
     return true;
+  }
+
+  /** A desktop app went away without unbinding. Leave the other apps' engines running. */
+  public static void teardown(String pkg) {
+    BINDINGS.forEach((connection, b) -> {
+      if (pkg.equals(b.owner) && BINDINGS.remove(connection, b)) b.service.end();
+    });
   }
 
   /** Between tests: nothing of one runs on into the next. */
@@ -227,6 +235,9 @@ public final class JsSandbox {
           data.enforceInterface(ISOLATE);
           AssetFileDescriptor file = data.readTypedObject(AssetFileDescriptor.CREATOR);  // a duplicate, closed here
           if (file == null) throw new NullPointerException("no file");
+          // Claim the duplicate before returning. RemoteFds.send reuses an unclaimed one if the caller sends
+          // the same descriptor again while this evaluation is still queued.
+          file.getFileDescriptor();
           add(new Evaluation(null, file, data.readStrongBinder()));
         }
         case CLOSE -> {
@@ -330,6 +341,16 @@ public final class JsSandbox {
       }
     }
 
+    /** An answer we could not prepare leaves the library waiting forever unless it hears of service death. */
+    private void report(Evaluation e, int error, String text) {
+      if (service.ended) return;
+      try {
+        deliver(e, error, text);
+      } catch (IOException | RuntimeException | OutOfMemoryError x) {
+        service.died("could not send an evaluation result: " + x);
+      }
+    }
+
     /** False if the isolate is over. */
     private boolean run(Evaluation e, Process p, DataInputStream answers) throws IOException, InterruptedException {
       String code = e.code;
@@ -419,30 +440,42 @@ public final class JsSandbox {
     }
     // A channel, so an interrupt at close even releases a read waiting on an empty pipe.
     try (FileInputStream stream = new FileInputStream(file.getFileDescriptor())) {
-      if (start > 0) stream.getChannel().position(start);
-      InputStream in = Channels.newInputStream(stream.getChannel());
-      byte[] script = in.readNBytes(length == AssetFileDescriptor.UNKNOWN_LENGTH ? Integer.MAX_VALUE : (int) length);
-      if (script.length < length) throw new EOFException("the script has " + script.length + " bytes, not " + length);
-      return new String(script, StandardCharsets.UTF_8);
+      // A duplicate shares the caller's file position, also with other isolates. Only pipes need sequential reads.
+      FileChannel channel = stream.getChannel();
+      boolean seekable = file.getParcelFileDescriptor().getStatSize() >= 0;
+      if (!seekable && start != 0) throw new IOException("cannot seek in a pipe");
+      int limit = length == AssetFileDescriptor.UNKNOWN_LENGTH ? Integer.MAX_VALUE : (int) length;
+      ByteArrayOutputStream script = new ByteArrayOutputStream();
+      ByteBuffer chunk = ByteBuffer.allocate(Math.min(limit, 8192));
+      while (script.size() < limit) {
+        chunk.clear().limit(Math.min(chunk.capacity(), limit - script.size()));
+        int n = seekable ? channel.read(chunk, start + script.size()) : channel.read(chunk);
+        if (n <= 0) break;
+        script.write(chunk.array(), 0, n);
+      }
+      if (script.size() < length) throw new EOFException("the script has " + script.size() + " bytes, not " + length);
+      return script.toString(StandardCharsets.UTF_8);
     }
   }
 
   /** Tells E's client: the result if ERROR is -1, otherwise what failed. */
-  private static void report(Evaluation e, int error, String text) {
+  private static void deliver(Evaluation e, int error, String text) throws IOException {
     boolean fd = e.file != null;
     Parcel data = Parcel.obtain();
-    Parcel reply = Parcel.obtain();
+    Parcel reply = null;
     ParcelFileDescriptor[] pipe = null;
+    boolean writerStarted = false;
     try {
       data.writeInterfaceToken(fd ? FD_CALLBACK : CALLBACK);
       if (error >= 0) data.writeInt(error);
       if (!fd) {
         data.writeString(text);
-        e.callback.transact(error < 0 ? REPORT_RESULT : REPORT_ERROR, data, null, IBinder.FLAG_ONEWAY);
+        callback(e.callback, error < 0 ? REPORT_RESULT : REPORT_ERROR, data, null);
         return;
       }
       // The library drops the last character of an error it reads from a file: a line end, for it to drop.
       byte[] bytes = (error < 0 ? text : text + "\n").getBytes(StandardCharsets.UTF_8);
+      reply = Parcel.obtain();
       pipe = ParcelFileDescriptor.createPipe();
       OutputStream to = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]);
       // On a thread of its own: the client may read in the call below, or never.
@@ -453,16 +486,28 @@ public final class JsSandbox {
           // The client did not want all of it (a result over its limit).
         }
       }).start();
+      writerStarted = true;
       data.writeTypedObject(new AssetFileDescriptor(pipe[0], 0, bytes.length), 0);
-      e.callback.transact(error < 0 ? REPORT_RESULT_WITH_FD : REPORT_ERROR_WITH_FD, data, reply, 0);
-      reply.readException();
-    } catch (RemoteException | RuntimeException | IOException x) {
+      callback(e.callback, error < 0 ? REPORT_RESULT_WITH_FD : REPORT_ERROR_WITH_FD, data, reply);
+    } finally {
+      if (pipe != null) {
+        closeQuietly(pipe[0]);
+        if (!writerStarted) closeQuietly(pipe[1]);
+      }
+      data.recycle();
+      if (reply != null) reply.recycle();
+    }
+  }
+
+  private static void callback(IBinder client, int code, Parcel data, Parcel reply) throws IOException {
+    try {
+      if (!client.transact(code, data, reply, reply == null ? IBinder.FLAG_ONEWAY : 0)) {
+        throw new IOException("the callback did not accept transaction " + code);
+      }
+      if (reply != null) reply.readException();
+    } catch (RemoteException | RuntimeException x) {
       // As from another process: what a callback throws does not reach the service, nor stop the next evaluation.
       System.err.println("[apksim] JavaScriptSandbox: the app's callback failed: " + x);
-    } finally {
-      data.recycle();
-      reply.recycle();
-      if (pipe != null) closeQuietly(pipe[0]);
     }
   }
 

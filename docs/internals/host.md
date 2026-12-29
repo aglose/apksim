@@ -128,8 +128,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `Permissions.cancelFor(pkg)`, detaches windows via `DesktopCrash.forceDetachWindow`
     (clearing `ViewRootImpl.mIsInTraversal = false` — Trap B — calling `unscheduleTraversals()`
     and `WindowManagerGlobal.removeView` with `doRemoveView` fallback) and
-    `HwRenderer.dropWindow`, tears down services/binders/providers/broadcasts/jobs
-    (`DesktopIpc.teardown`, keeping `AppEntry` for `NEW_TASK` revival), cleans up main-looper
+    `HwRenderer.dropWindow`, tears down services/binders/providers/broadcasts/jobs and that package's
+    JavaScript sandboxes (`DesktopIpc.teardown`, keeping `AppEntry` for `NEW_TASK` revival), cleans up main-looper
     messages, `AnimationHandler` callbacks and background threads
     (`DesktopCrash.cleanupPackageRuntime`), and calls `DesktopCrash.recoverMainLooper()` to
     re-schedule surviving main-looper `ViewRootImpl`s stuck with `mTraversalScheduled == true`

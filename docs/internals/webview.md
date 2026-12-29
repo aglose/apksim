@@ -685,6 +685,14 @@ On Linux there is no engine: the bind is refused, with one line that says so, an
 - **Stopping** (`isolate.close()`, `sandbox.close()`, an unbind, the end of the app however it comes): the pipe closes, and the engine, which looks
   every 20 ms while a script runs, ends itself. `destroyForcibly` is only quicker: a beamed app's sandbox denies signals to other processes.
   The library answers its waiting evaluations itself then, so the service calls nobody back, as a device's does.
+  In a shared desktop each binding belongs to the caller. `DesktopIpc.teardown` ends that package's bindings even if a crash
+  prevented an unbind. The other guests keep theirs.
+- **Files.** Claim the descriptor in the Binder call, before `RemoteFds.send` can reuse the same unclaimed duplicate
+  for another evaluation. It shares its position with the app and other duplicates, so read each slice by position, even
+  at offset zero. A pipe is read in order and can still be interrupted by closing the isolate. If the script ends before the declared length,
+  the library reports `DataInputException`.
+- **Answers.** The service can ignore an exception thrown by the app's callback. If it cannot prepare the result pipe
+  or send the answer, it disconnects the service so the library fails pending evaluations with `SandboxDeadException`.
 - **Memory:** past 1 GB of its own footprint the engine ends with status 9, and what waited in that isolate gets
   `MEMORY_LIMIT_EXCEEDED`, on which the library ends the sandbox. A crash of the engine is `onServiceDisconnected`: the library fails
   every evaluation in every isolate with `SandboxDeadException`. The service is not started again by itself, as Android would for a bind that stays.
@@ -703,4 +711,5 @@ On Linux there is no engine: the bind is refused, with one line that says so, an
 - Error texts begin as V8's do (`Uncaught Error: boom`), then have JavaScriptCore's stack. The wording after `Uncaught SyntaxError: ` is JavaScriptCore's.
 
 `scripts/jsengine-check.py` (a Mac; in CI's `mac-native`): the engine alone, a launch that loads none of this, and `JavaScriptSandboxTest` with the
-library itself in the ordinary sandbox, with `--no-network` and as beamed.
+library itself in the ordinary sandbox, with `--no-network` and as beamed. It reuses one descriptor across isolates,
+makes the result pipe fail with `EMFILE` inside the test process and tears down one desktop package beside a live one.

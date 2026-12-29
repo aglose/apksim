@@ -208,6 +208,7 @@ public final class DesktopIpc {
    */
   public static void teardown(String pkg) {
     if (pkg == null) return;
+    TestActivities.ShadowSimInstrumentation.teardownJsSandbox(pkg);
     DesktopServices.teardown(pkg);
     DesktopBinders.teardown(pkg);
     DesktopProviders.teardown(pkg);
