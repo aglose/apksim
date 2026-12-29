@@ -1130,8 +1130,9 @@ public final class LocalSockets {
 
     @Implementation
     protected static android.os.ParcelFileDescriptor fromFd(int fd) throws IOException {
-      // Keep both ends of a linked pipe in the same group, just as dup(FileDescriptor) does.
-      FileDescriptor source = hasLinkedPipes ? Descriptors.holder(fd) : null;
+      // Even before the first linked pipe exists, dup2 can install its reader or writer
+      // between this lookup and the host dup. Always copy a live holder under PIPE_LOCK.
+      FileDescriptor source = Descriptors.holder(fd);
       return source != null ? dup(source) : adoptFd(Descriptors.dup(fd));
     }
 

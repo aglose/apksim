@@ -19,6 +19,8 @@ class LinkedSandboxActivity : Activity() {
     super.onCreate(state)
     check(ComposeApp.peerAtCreate)
     Thread {
+      val script = cacheDir.resolve("replacement.js").apply { writeText("'file'") }
+      checkRacingCopies(script)
       // The caller can create the pipe even before binding the sandbox.
       val (reader, writer) = ParcelFileDescriptor.createPipe()
       JavaScriptSandbox.createConnectedInstanceAsync(this).get(10, TimeUnit.SECONDS).use { sandbox ->
@@ -56,7 +58,6 @@ class LinkedSandboxActivity : Activity() {
 
           // dup2 keeps the destination number but changes what its owner and fromFd should see.
           val (target, oldWriter) = ParcelFileDescriptor.createPipe()
-          val script = cacheDir.resolve("replacement.js").apply { writeText("'file'") }
           oldWriter.use {
             target.use {
               script.inputStream().use { file -> Os.dup2(file.fd, target.fd) }
@@ -91,7 +92,6 @@ class LinkedSandboxActivity : Activity() {
               if (spare.valid()) Os.close(spare)
             }
           }
-          checkRacingCopies(script)
           script.delete()
 
           // The header has already been consumed. Wait for four more bytes, without requiring EOF.
@@ -116,43 +116,46 @@ class LinkedSandboxActivity : Activity() {
 
   private fun checkRacingCopies(script: java.io.File) {
     // A racing copy must get both the bytes and the pipe role from the same side of dup2.
-    val (empty, hold) = ParcelFileDescriptor.createPipe()
-    hold.use {
-      empty.use {
-        script.inputStream().use { file ->
-          ParcelFileDescriptor.dup(file.fd).use { changing ->
-            val number = changing.fd
-            val stop = AtomicBoolean()
-            val started = CountDownLatch(1)
-            val replace = FutureTask {
+    script.inputStream().use { file ->
+      ParcelFileDescriptor.dup(file.fd).use { changing ->
+        val number = changing.fd
+        val stop = AtomicBoolean()
+        val started = CountDownLatch(1)
+        val replace = FutureTask {
+          val (empty, hold) = ParcelFileDescriptor.createPipe()
+          hold.use {
+            empty.use {
               while (!stop.get()) {
                 Os.dup2(empty.fileDescriptor, number)
                 Os.dup2(file.fd, number)
                 started.countDown()
               }
             }
-            Thread(replace).start()
-            try {
-              check(started.await(5, TimeUnit.SECONDS))
-              repeat(600) { i ->
-                val duplicate = when (i % 3) {
-                  0 -> ParcelFileDescriptor.fromFd(number)
-                  1 -> changing.dup()
-                  else -> parcelCopy(changing)
-                }
-                duplicate.use {
-                  val bytes = Os.fstat(it.fileDescriptor).st_size
-                  val size = it.statSize
-                  check(size == (if (bytes == 0L) -1L else script.length())) {
-                    "racing copy ${i % 3} has $bytes bytes but reported $size"
-                  }
-                }
+          }
+        }
+        // Start copying a live file before the first pipe exists. Keep copying through its
+        // creation, then require the replacement thread to have run before testing all paths.
+        ParcelFileDescriptor.fromFd(number).use { check(it.statSize == script.length()) }
+        Thread(replace).start()
+        try {
+          repeat(600) { i ->
+            if (i == 30) check(started.await(5, TimeUnit.SECONDS))
+            val duplicate = when (i % 3) {
+              0 -> ParcelFileDescriptor.fromFd(number)
+              1 -> changing.dup()
+              else -> parcelCopy(changing)
+            }
+            duplicate.use {
+              val bytes = Os.fstat(it.fileDescriptor).st_size
+              val size = it.statSize
+              check(size == (if (bytes == 0L) -1L else script.length())) {
+                "racing copy ${i % 3} has $bytes bytes but reported $size"
               }
-            } finally {
-              stop.set(true)
-              replace.get(5, TimeUnit.SECONDS)
             }
           }
+        } finally {
+          stop.set(true)
+          replace.get(5, TimeUnit.SECONDS)
         }
       }
     }

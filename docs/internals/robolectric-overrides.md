@@ -70,6 +70,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   is still a file, because RemoteFds hands a file over by its path, except for the local JavaScript sandbox's
   own pipes. `LocalSockets.LinkedPipe` tracks local readers and writers of those files for script input (webview.md).
   For `fromFd`, `Descriptors.holder` recovers the live FileDescriptor that supplied the number to `getFd`.
+  Look it up even before the first linked pipe exists: the file may become that pipe via `dup2` before the copy.
   Duplicating it preserves the pipe end even after the original closes. A closed holder cannot identify a reused number.
   `Os.dup` also copies the end. On a successful `Os.dup2` over a live holder, `copyPipeEnd` removes that holder
   from its old pipe and writer set before copying the source's role, if any. A failed call or a copy onto itself changes nothing.

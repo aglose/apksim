@@ -97,8 +97,9 @@ without the INTERNET permission; the check makes one of the test app by changing
 which `scripts/jsengine-check.py` gives. That check also launches `LinkedSandboxActivity` with `--peer` (ignored
 under instrumentation) to test delayed script input and a large result with another app installed. A caller
 also duplicates both ends by number, replaces readers and writers with `Os.dup2` and submits a fixed-length
-script after consuming a header. While a second thread alternates a descriptor between an empty linked
-pipe and a nonempty file, 600 copies by number, by descriptor and via Parcel must agree with their own
+script after consuming a header. Copies start before a second thread creates the first linked pipe and
+alternates a descriptor between that empty pipe and a nonempty file. The 600 concurrent copies by
+number, by descriptor and via Parcel must agree with their own
 `fstat`. Before the fix a copy of the pipe reported a final size of zero.
 
 ## The Android upgrade suite
