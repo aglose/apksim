@@ -156,6 +156,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `io` has the bytes macOS counted to and from the disk (`proc_pid_rusage`); it does not count calls or the bytes they moved, so `rchar`, `wchar`, `syscr` and `syscw` are 0.
   - `maps` and `smaps` (issue 1095, `maps_open` in `devicepaths.c`) list this process's memory regions. Each read-only open
     (`open`, `openat`, `fopen`, raw `openat`, Java's file calls, names relative to `/proc/self`) takes a fresh snapshot.
+    `O_CREAT | O_EXCL` gets EEXIST even with `O_RDONLY`. An attempt to truncate gets EACCES through `proc_refuses_open`.
     `freopen` and bionic's `freopen64` on ordinary streams reopen the snapshot through Darwin's `/dev/fd/N` so libc resets the stream.
     A 16 KB buffer feeds an unlinked file, so a reader can seek back to the same text however long it is. The walk skips the pages
     allocated for this open's buffers, preserving any adjoining pages the kernel put in the same region.
@@ -177,8 +178,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
       The buffers are mapped for this open, numbers written by `digits`, links followed by `getattrlist` and the file named
       `open.PID.N` without `mkstemp`. The two copies of the app's folder names have lock-free atomic bytes and a generation
       count. Readers can take the previous copy while a writer is interrupted and retry if another thread reuses that copy (`own_set`, `own_now`).
+      Each `LazyPath` for the certificate authorities and time zones publishes its name and realpath together once (`publish_path`,
+      release/acquire). A reader that interrupts setup skips that path, as it does after a failed setup.
     - An Android library is mostly in the loader's anonymous memory, so `elfloader.c` publishes each one (`ElfMap`, `native/elfmaps.h`: an atomic list, read without a lock, as a library is never unloaded) before its
       constructors run. Its lines have the library's path under `nativeLibraryDir` and the offsets of its program headers, at the new address for data `--move-shared-data` moved. With 4 KB segments one Mac page can be on several lines.
+      A verified file offset from the kernel wins when it differs from the header's. `MAP_FIXED` can replace a page with another of the same file.
       Permissions stay the kernel's. For them to be a device's, the loader takes write access from pages that only read-only segments use (`protect_read_only`), and fails the load before publication if that protection fails.
     - `smaps` adds sizes from the kernel's page counts, and page by page for a part of a region. `Pss` divides by the kernel's reference count, and `Referenced` is `Rss`: estimates, both.
     - Not so: a library's code in memory is not its file's, as the loader rewrites some of it (native.md), and macOS refuses to make it writable, so a library that finds code here in order to patch it still fails (issue 1289 has one such app).
@@ -229,7 +233,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     A path relative to a folder's descriptor (`unlinkat` after `opendir`) is not refused, here and in `/proc`: it changes the instance's own copy.
   - Checked by `ProcFilesTest`, `NativeLoaderTest#aLibraryReadsItsOwnProcessInProc`, `#aLibraryReadsItsLimitsOpenFilesAndThreadsInProc`, and `#aLibraryFindsItsMemoryInProc`, the two page fixtures' tests (`hostfixture.c` `proc`, `procLists`, `procMaps`, `maps4k`, `mapsMoved`) and the "proc:" and "open files:" lines of `apksim://slot`
     (`slot-check.sh`: a running instance's static initializer and `attachBaseContext`; `restart-check.py`: after a restart in place); on a Mac in CI by `native-loader-check.sh` (`mac-native`). Not compared with a device.
-    `scripts/native-maps-check.c` exercises private writes, remapping between kernel questions, scratch pages, concurrent folder changes
+    `scripts/native-maps-check.c` exercises private writes, remapping between kernel questions and over a published library,
+    scratch pages, exclusive creation and truncation by absolute and relative names, concurrent folder changes and lazy path setup,
     and absolute opens in host signal handlers. On a device the library tests require a separate file only when the library was extracted.
     An uncompressed library can be mapped directly from its APK.
 - `MediaStoreProvider`: MediaStore, the content provider `media`, over the files of `/sdcard` (in a test run,

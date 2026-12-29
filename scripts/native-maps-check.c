@@ -12,6 +12,7 @@
 #include <sys/mman.h>
 #include <signal.h>
 #include <sys/wait.h>
+#include <stdatomic.h>
 #define PAGE 16384L
 
 // Force the races between kernel calls. These hooks are idle during the threaded tests.
@@ -43,6 +44,16 @@ static kern_return_t region_answer(vm_map_read_t task, mach_vm_address_t *at, ma
   }
   return k;
 }
+// Hold set_folder between writing the first name and resolving the second.
+static atomic_int resolving;
+static char *resolve_path(const char *p, char *out) {
+  if (resolving == 1) {
+    resolving = 2;
+    while (resolving == 2) usleep(100);
+  }
+  return realpath(p, out);
+}
+#define realpath(p, out) resolve_path(p, out)
 #define mmap scratch_map
 #define mach_vm_page_info page_answer
 #define mach_vm_region_recurse region_answer
@@ -50,6 +61,7 @@ static kern_return_t region_answer(vm_map_read_t task, mach_vm_address_t *at, ma
 #undef mach_vm_region_recurse
 #undef mach_vm_page_info
 #undef mmap
+#undef realpath
 
 static int failed;
 static const char *const FILES[] = {"/proc/self/maps", "/proc/self/smaps"};
@@ -150,6 +162,26 @@ static void private_writes(const char *folder) {
   p = map_private(2);
   p[0] = 1;
   shape("a deleted file", p, "nn");
+}
+
+// A library copied into anonymous memory, then a different page of that same file mapped over its middle.
+static void elf_replaced(void) {
+  char *p = mmap(NULL, 3 * PAGE, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0);
+  if (p == MAP_FAILED) exit(2);
+  ElfPhdr ph = {.type = 1, .offset = OFFSET, .filesz = 3 * PAGE, .align = PAGE};
+  ElfMap library = {.base = (uintptr_t)p, .end = (uintptr_t)p + 3 * PAGE, .dev = file_stat.st_dev, .ino = file_stat.st_ino,
+                    .path = "/lib/fixture.so", .phdr = &ph, .phnum = 1};
+  apksim_elf_maps = &library;
+  shape("anonymous library before replacement", p, "nnn");
+  if (mmap(p + PAGE, PAGE, PROT_READ, MAP_PRIVATE | MAP_FIXED, file_fd, 9 * PAGE) == MAP_FAILED) exit(2);
+  for (int i = 0; i < 2; i++) {
+    char got[4];
+    for (int j = 0; j < 3; j++)
+      pages(FILES[i], p + j * PAGE, 1, j == 1 ? 9 * PAGE : OFFSET + j * PAGE, file_stat.st_ino, got + j);
+    check(!strcmp(got, "nnn"), "same file remapped inside a published library", got);
+  }
+  apksim_elf_maps = NULL;
+  munmap(p, 3 * PAGE);
 }
 
 static void direct_replaced(void) {
@@ -278,6 +310,73 @@ static void folder_reads(void) {
   check(!mixed, "whole folder names during concurrent publication", "");
 }
 
+static void *set_lazy_paths(void *arg) {
+  char **paths = arg;
+  publish_path(&ca, paths[0]);
+  publish_path(&tz, paths[1]);
+  return NULL;
+}
+
+static void lazy_paths(const char *folder) {
+  char paths[2][PATH_MAX], real[2][PATH_MAX], out[PATH_MAX];
+  const char *device[] = {CACERTS, TZDATA};
+  Maps c = {0};
+  for (int i = 0; i < 2; i++) {
+    snprintf(real[i], PATH_MAX, "%s/real%d", folder, i);
+    snprintf(paths[i], PATH_MAX, "%s/link%d", folder, i);
+    if (mkdir(real[i], 0700) || symlink(real[i], paths[i])) exit(2);
+  }
+  pthread_t t;
+  resolving = 1;
+  if (pthread_create(&t, NULL, set_lazy_paths, (char *[]){paths[0], paths[1]})) exit(2);
+  for (int i = 0; i < 2; i++) {
+    for (int j = 0; resolving != 2; j++) {
+      if (j == 50000) exit(2);
+      usleep(100);
+    }
+    maps_path(&c, paths[i], out);
+    check(!strcmp(out, paths[i]), "unpublished path stays hidden while resolving", device[i]);
+    resolving = i ? 0 : 1;
+    // Observe publication through maps_path itself, before pthread_join synchronizes with the writer.
+    for (int j = 0; j < 50000 && !strcmp(out, paths[i]); j++) {
+      usleep(100);
+      maps_path(&c, paths[i], out);
+    }
+    int ok = !strcmp(out, device[i]);
+    maps_path(&c, real[i], out);
+    check(ok && !strcmp(out, device[i]), "both path forms published together", device[i]);
+  }
+  pthread_join(t, NULL);
+  int dir = open(real[0], O_RDONLY | O_DIRECTORY);
+  check(dir >= 0 && served_relative(dir, "cert", out) && !strcmp(out, CACERTS "/cert"), "published certificate directory by descriptor", "");
+  if (dir >= 0) close(dir);
+  for (int i = 0; i < 2; i++) unlink(paths[i]), rmdir(real[i]);
+  LazyPath missing = {.once = PTHREAD_MUTEX_INITIALIZER};
+  publish_path(&missing, NULL);
+  check(path_state(&missing) < 0 && !made_ready(NULL, &missing), "failed setup stays unavailable", "");
+}
+
+static void open_flags(void) {
+  int cwd = open(".", O_RDONLY | O_DIRECTORY), dir = dp_open("/proc/self", O_RDONLY | O_DIRECTORY);
+  if (cwd < 0 || dir < 0) exit(2);
+  for (int i = 0; i < 2; i++) {
+    for (int j = 0; j < 2; j++) {
+      int flags = O_RDONLY | (j ? O_TRUNC : O_CREAT | O_EXCL), ok = 1;
+      for (int k = 0; k < 4; k++) {
+        const char *p = k < 2 ? FILES[i] : strrchr(FILES[i], '/') + 1;
+        if (k >= 2 && fchdir(k == 2 ? dir : cwd)) exit(2);  // only relative open needs the proc cwd
+        errno = 0;
+        int fd = k & 1 ? dp_openat(dir, p, flags, 0600) : dp_open(p, flags, 0600);
+        if (fd >= 0 || errno != (j ? EACCES : EEXIST)) ok = 0;
+        if (fd >= 0) close(fd);
+      }
+      check(ok, j ? "open and openat refuse truncation" : "open and openat refuse exclusive creation", FILES[i]);
+    }
+  }
+  close(cwd);
+  close(dir);
+}
+
 static const char *volatile handler_file;
 static atomic_int opened, bad, done;
 static int interrupted;
@@ -343,12 +442,15 @@ int main(int argc, char **argv) {
   proc_root_len = strlen(proc_root);
   proc_on = 1;
   private_writes(folder);
+  elf_replaced();
+  open_flags();
   direct_replaced();
   split_neighbour();
   scratch_pages();
   remapped(folder, 0);
   remapped(folder, 1);
   folder_reads();
+  lazy_paths(folder);
   handlers(folder);
   DIR *d = opendir(proc_root);
   int left = 0;

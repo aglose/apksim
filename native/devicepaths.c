@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -140,12 +141,19 @@ static int font_path(const char *p) { return fonts_on && p && p[0] == '/' && p[1
 static JavaVM *ca_vm;
 static jclass ca_class;
 static jmethodID ca_method;
-static char ca[PATH_MAX];
-static size_t ca_len;
-static char ca_real[PATH_MAX];
-static size_t ca_real_len;
+// Each name and its realpath are immutable once published. A maps reader may have interrupted
+// set_folder itself, so it must neither wait for the writer nor look at either name until then.
+typedef struct {
+  pthread_mutex_t once;
+  atomic_int state;  // 0 until Java answered, then 1 for a usable path or -1 for a failed setup
+  char name[PATH_MAX], real[PATH_MAX];
+  size_t len, real_len;
+} LazyPath;
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "signal handlers read lazy paths");
+static int path_state(const LazyPath *path) { return atomic_load_explicit(&path->state, memory_order_acquire); }
+static int made_ready(jmethodID method, LazyPath *path);
+static LazyPath ca = {.once = PTHREAD_MUTEX_INITIALIZER};
 static int ca_path(const char *p) { return ca_vm && p && p[0] == '/' && (p[1] == 's' || p[1] == 'a') && (under(p, CACERTS) || under(p, CACERTS_OLD)); }
-static int ca_ready(void);
 
 // The time zones a device has, all in one file: bionic's, Go's, Rust's and Swift's own time zone code reads it by path, not a
 // host's folder with a file for each. Made at the first call on either path too (DevicePaths.tzdata). Only the files: the
@@ -153,12 +161,8 @@ static int ca_ready(void);
 #define TZDATA "/apex/com.android.tzdata/etc/tz/tzdata"
 #define TZDATA_SYSTEM "/system/usr/share/zoneinfo/tzdata"
 static jmethodID tz_method;
-static char tz[PATH_MAX];
-static size_t tz_len;
-static char tz_real[PATH_MAX];
-static size_t tz_real_len;
+static LazyPath tz = {.once = PTHREAD_MUTEX_INITIALIZER};
 static int tz_path(const char *p) { return tz_method && p && p[0] == '/' && (p[1] == 's' || p[1] == 'a') && (!strcmp(p, TZDATA) || !strcmp(p, TZDATA_SYSTEM)); }
-static int tz_ready(void);
 
 /** Whether the answer to a call on [p] has to be turned back into a device path. */
 static int answers_device(const char *p) { return (active && device_path(p)) || proc_path(p) || font_path(p) || ca_path(p) || tz_path(p); }
@@ -216,8 +220,8 @@ static const char *map(const char *p, char *buf) {
   }
 #endif
   if (font_path(p)) return join(buf, fonts, fonts_len, under(p, FONTS) ? p + strlen(FONTS) : "/fonts.xml") ? buf : p;
-  if (ca_path(p)) return ca_ready() && join(buf, ca, ca_len, p + strlen(under(p, CACERTS) ? CACERTS : CACERTS_OLD)) ? buf : p;
-  if (tz_path(p)) return tz_ready() && join(buf, tz, tz_len, "") ? buf : p;
+  if (ca_path(p)) return made_ready(ca_method, &ca) && join(buf, ca.name, ca.len, p + strlen(under(p, CACERTS) ? CACERTS : CACERTS_OLD)) ? buf : p;
+  if (tz_path(p)) return made_ready(tz_method, &tz) && join(buf, tz.name, tz.len, "") ? buf : p;
   if (!active || !device_path(p)) return p;
   char d[PATH_MAX], f[PATH_MAX];
   const char *src = p;
@@ -255,8 +259,8 @@ static void unmap(char *out) {
   if (proc_on && out[0] == '/' && out[1] == 'p' && linux_unmap_proc(out)) return;
 #endif
   if (fonts_on && (swap_prefix(out, fonts_real, fonts_real_len, FONTS) || swap_prefix(out, fonts, fonts_len, FONTS))) return;
-  if (ca_len && (swap_prefix(out, ca_real, ca_real_len, CACERTS) || swap_prefix(out, ca, ca_len, CACERTS))) return;
-  if (tz_len && (swap_prefix(out, tz_real, tz_real_len, TZDATA) || swap_prefix(out, tz, tz_len, TZDATA))) return;
+  if (path_state(&ca) > 0 && (swap_prefix(out, ca.real, ca.real_len, CACERTS) || swap_prefix(out, ca.name, ca.len, CACERTS))) return;
+  if (path_state(&tz) > 0 && (swap_prefix(out, tz.real, tz.real_len, TZDATA) || swap_prefix(out, tz.name, tz.len, TZDATA))) return;
   if (!active) return;
   if (swap_prefix(out, host_real, host_real_len, DEVICE_ROOT) || swap_prefix(out, host, host_len, DEVICE_ROOT)) return;
   if (swap_prefix(out, skel_real, skel_real_len, "") || swap_prefix(out, skel, skel_len, "")) return;
@@ -1193,11 +1197,11 @@ static const char *map_proc(const char *p, char *buf) {
 
 /** The path of [p], a relative one, from the folder [fd] (AT_FDCWD: the working folder) in [out] when that is in one of the folders served here, as the app names it. */
 static int served_relative(int fd, const char *p, char *out) {
-  if (!p || !*p || p[0] == '/' || !(proc_root_real_len || fonts_real_len || ca_len)) return 0;
+  if (!p || !*p || p[0] == '/' || !(proc_root_real_len || fonts_on || path_state(&ca) > 0)) return 0;
   char d[PATH_MAX];
   if (fd == AT_FDCWD ? !getcwd(d, sizeof d) : fcntl(fd, F_GETPATH, d) != 0) return 0;
   if (!swap_prefix(d, proc_root_real, proc_root_real_len, "") && !(fonts_on && swap_prefix(d, fonts_real, fonts_real_len, FONTS)) &&
-      !(ca_len && swap_prefix(d, ca_real, ca_real_len, CACERTS))) return 0;
+      !(path_state(&ca) > 0 && swap_prefix(d, ca.real, ca.real_len, CACERTS))) return 0;
   size_t n = strlen(d);
   if (n + 2 > sizeof d) return 0;
   d[n] = '/', d[n + 1] = 0;
@@ -1487,7 +1491,10 @@ static void maps_region(Maps *c, const Region *r, uint64_t from, uint64_t end) {
     uint64_t to = end < m->end ? end : m->end, offset;
     const struct vinfo_stat *s = &c->info.prp_vip.vip_vi.vi_stat;
     int other = r->file && (s->vst_ino != m->ino || s->vst_dev != (uint32_t)m->dev);  // a file the app mapped over it
-    if (!other && maps_segment(c, m, from, &to, &offset)) {
+    // MAP_FIXED can replace a page with another offset of the same file. Only defer to
+    // the loader when the kernel agrees or cannot tell (including anonymous copies).
+    if (!other && maps_segment(c, m, from, &to, &offset) &&
+        (!r->placed || r->offset + (from - r->start) == offset)) {
       MapLine *e = maps_line(c, r, from, to);
       e->offset = offset, e->dev = (uint32_t)m->dev, e->ino = m->ino;
       maps_path(c, m->path, e->path);
@@ -1679,8 +1686,10 @@ static int maps_open(int smaps, int flags) {
 static int proc_open(const char *p, int flags, const void *caller) {
   long long tid;
   int file = proc_file(p, &tid);
-  if (!file || (flags & O_ACCMODE) != O_RDONLY || (flags & O_DIRECTORY)) return -1;
-  if (file == P_MAPS || file == P_SMAPS) {  // before anything that takes a lock
+  int maps = file == P_MAPS || file == P_SMAPS;
+  if (maps && (flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) return errno = EEXIST, -2;
+  if (!file || (flags & O_ACCMODE) != O_RDONLY || (flags & (O_DIRECTORY | O_TRUNC))) return -1;
+  if (maps) {  // before anything that takes a lock
     int text = maps_open(file == P_SMAPS, flags);
     return text < 0 ? -2 : text;  // not the empty file that stands for it: a process without memory
   }
@@ -2835,40 +2844,34 @@ static void remember(JNIEnv *env, jclass c) {
   }
 }
 
-/** Whether the folder or file [method] of DevicePaths makes is there; made by Java the first time ([done]), on whatever thread asks, its path then in [dst] and [real]. */
-static int made_ready(jmethodID method, pthread_mutex_t *once, volatile int *done, char *dst, size_t *len, char *real, size_t *real_len) {
-  if (*done) return *len > 0;
+static void publish_path(LazyPath *path, const char *f) {
+  int ok = f && set_folder(f, path->name, &path->len, path->real, &path->real_len);
+  atomic_store_explicit(&path->state, ok ? 1 : -1, memory_order_release);
+}
+
+/** Whether the folder or file [method] of DevicePaths makes is there. Only a lookup by device name asks Java to make it. */
+static int made_ready(jmethodID method, LazyPath *path) {
+  int state = path_state(path);
+  if (state) return state > 0;
   int saved = errno, attached = 0;
-  pthread_mutex_lock(once);
+  pthread_mutex_lock(&path->once);
   JNIEnv *env = NULL;
-  if (!*done && (*ca_vm)->GetEnv(ca_vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+  if (!path_state(path) && (*ca_vm)->GetEnv(ca_vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
     attached = (*ca_vm)->AttachCurrentThreadAsDaemon(ca_vm, (void **)&env, NULL) == JNI_OK;
     if (!attached) env = NULL;
   }
-  if (!*done && env && !(*env)->ExceptionCheck(env)) {
+  if (env && !(*env)->ExceptionCheck(env)) {
     jstring made = (*env)->CallStaticObjectMethodA(env, ca_class, method, NULL);
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     const char *f = made ? (*env)->GetStringUTFChars(env, made, NULL) : NULL;
-    if (f && !set_folder(f, dst, len, real, real_len)) *len = 0;
+    publish_path(path, f);
     if (f) (*env)->ReleaseStringUTFChars(env, made, f);
     if (made) (*env)->DeleteLocalRef(env, made);
-    __sync_synchronize();
-    *done = 1;
   }
   if (attached) (*ca_vm)->DetachCurrentThread(ca_vm);
-  pthread_mutex_unlock(once);
+  pthread_mutex_unlock(&path->once);
   errno = saved;
-  return *len > 0;
-}
-static int ca_ready(void) {
-  static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
-  static volatile int done;
-  return made_ready(ca_method, &once, &done, ca, &ca_len, ca_real, &ca_real_len);
-}
-static int tz_ready(void) {
-  static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
-  static volatile int done;
-  return made_ready(tz_method, &once, &done, tz, &tz_len, tz_real, &tz_real_len);
+  return path_state(path) > 0;
 }
 
 /**
