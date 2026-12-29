@@ -181,10 +181,12 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   the activity renamed), kept by the rules Expo's modules have. Built by its `build.sh` (kotlinc and its own libraries, R8,
   aapt2; unsigned), the APK committed. `scripts/kotlin-reflect-check.sh` (translator-and-caches.md "Kotlin's metadata").
 - `testapks/nativeactivity-fixture`: a no-DEX `android.app.NativeActivity` app whose small arm64-v8a/x86_64 library
-  logs the create and lifecycle callbacks, recreates once (saved state), then finishes. Its two aliases select a
+  logs the create and lifecycle callbacks, recreates once (saved state), then finishes. Its three aliases select a
   separate library so the original entry point also runs in the standalone interpreter. `.Lifecycle` draws on
   redraw, changes format and flags, recreates and finishes from a worker. `.Window` draws on a worker, toggles
-  the keyboard and holds a window across Home. Built by its `build.sh`, the APK committed.
+  the keyboard and keeps a window, a locked buffer and a Java Surface across Home. Its green background turns
+  blue for a landscape buffer. `.Egl` swaps a current window surface before and after teardown. Built by its
+  `build.sh`, the APK committed.
   `scripts/nativeactivity-check.py` (native.md "nativeactivity.c").
 - `testapks/gaps-fixture`: an app that declares what apksim ignores (other processes, an isolated service, a shared user
   id) and does one thing apksim lacks per `gapsfixture://NAME` link or `--feature gapsfixture.NAME`: `web-url`, `web-file`,

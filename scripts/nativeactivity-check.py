@@ -9,11 +9,12 @@
   code gives them on a device (not compared with one), over a recreate and a finish. The ANativeActivity_* functions act
   later, on the main looper, called from a thread the JVM never saw too.
 - window: the .Window component's thread draws into the ANativeWindow and the pixels are on the screen: at first, after
-  Home and back (another window), and turned to landscape (the same one). A frame it draws once its window went is refused. The
-  soft keyboard follows ANativeActivity_showSoftInput and hideSoftInput.
+  Home and back (another window), and turned to landscape (the same one). A pending post, a new lock and a round trip
+  through a Java Surface cannot draw after Home. The soft keyboard follows ANativeActivity_showSoftInput and hideSoftInput.
+- egl: a current EGL surface can swap before the activity finishes, then fails once its window is gone.
 - load-error: a skipped library reports getDlError's message instead of "null".
 
-No input queue, AConfiguration_*, EGL/GLES or Vulkan is involved.
+No input queue, AConfiguration_* or Vulkan is involved.
 
     scripts/nativeactivity-check.py                                                      the Mac (a built checkout)
     APKSIM="docker run ... -p 127.0.0.1:PORT:PORT -v DIR:/work IMAGE" PORT=PORT OUTDIR=DIR scripts/nativeactivity-check.py  the Linux image
@@ -125,6 +126,13 @@ check("ANativeActivity_finish, called on a thread of the app's, ends it",
       code == 0 and "FATAL EXCEPTION" not in "\n".join(lines),
       f"exit {code}\n" + "\n".join(lines[-20:]))
 
+code, lines = launch("egl", "--fresh", "--timeout", "60", "--activity", ".Egl")
+events = [line[len(PREFIX):] for line in lines if line.startswith(PREFIX)]
+if code == 0 and events == ["no EGL display"] and sys.platform == "darwin" and not os.environ.get("APKSIM"):
+    print("skip no EGL display on this Mac")
+else:
+    check("a current EGL surface swaps before teardown and reports EGL_BAD_SURFACE after it",
+          code == 0 and events == ["live swap taken", "late swap refused"], "\n".join(events or lines[-20:]))
 
 
 def drive(port, *commands):
@@ -154,7 +162,7 @@ def window():
         return False
 
     def shows(name, width, height):
-        """Whether the screen is this size, with a red top-left quarter and the rest green, within 10 s."""
+        """Whether the screen is this size, with a red top-left quarter and the rest green (blue in landscape), within 10 s."""
         folder = "/work" if os.environ.get("APKSIM") else str(OUT)
         seen = "no screenshot"
         for _ in range(20):
@@ -165,8 +173,8 @@ def window():
                 at = [pixels(x, y)[:3] for x, y in ((9, 9), (w // 2 - 9, h // 2 - 9), (w // 2 + 9, h // 2 - 9),
                                                     (w // 2 - 9, h // 2 + 9), (w - 9, h - 9))]
                 seen = f"{w}x{h} {at}"
-                red, green = (255, 0, 0), (0, 255, 0)
-                if (w, h) == (width, height) and at == [red, red, green, green, green]:
+                red, background = (255, 0, 0), (0, 0, 255) if width > height else (0, 255, 0)
+                if (w, h) == (width, height) and at == [red, red, background, background, background]:
                     return True, seen
         return False, seen
 
@@ -185,11 +193,17 @@ def window():
             return
         port = asked if asked != "auto" else re.search(r"control port (\d+)", log.read_text())[1]
         check("ANativeActivity_showSoftInput raises the soft keyboard", *keyboard("on, showing"))
+        check("releasing one Java Surface leaves another on the same live native window",
+              "roundtrip live" in events(), "\n".join(events()))
         drive(port, "home")
+        check("a buffer locked before Home cannot be posted after teardown",
+              "pending post refused" in events(), "\n".join(events()))
         check("a frame drawn after onNativeWindowDestroyed, by a thread that kept the window, is refused",
               "late frame refused" in events() and "late frame taken" not in events(), "\n".join(events()))
         drive(port, "resume")
         check("the activity gets another window when it is back", wait("frames 2", 2), "\n".join(events()))
+        check("neither a saved Surface nor a new one from the retained window reaches the replacement",
+              "roundtrip disconnected" in events(), "\n".join(events()))
         check("a retained window cannot draw to the replacement surface",
               "retained window disconnected" in events(), "\n".join(events()))
         check("ANativeActivity_hideSoftInput takes the soft keyboard down", *keyboard("on, hidden"))
@@ -197,10 +211,12 @@ def window():
         before = len(events())
         drive(port, "rotate landscape")
         check("the turned screen shows it at the new size", *shows("window-landscape.png", 1782, 822))
-        turned = [e.split()[0] for e in events()[before:]]
-        check("a rotation the activity handles resizes its window", [e for e in turned if e.startswith("window-")] == ["window-resized", "window-redraw"]
-              and "unexpected" not in turned, "\n".join(events()[before:]))
-        order = [e.split()[0] for e in events()[:before] if not e.startswith(("frames", "content-rect", "configuration"))]
+        turned = events()[before:]
+        check("the resize and redraw callbacks both see the landscape window",
+              [e for e in turned if e.startswith("window-")] ==
+              ["window-resized w=1782 h=822 fmt=4", "window-redraw w=1782 h=822 fmt=4"]
+              and not any(e.startswith("unexpected") for e in turned), "\n".join(turned))
+        order = [e.split()[0] for e in events()[:before] if not e.startswith(("frames", "content-rect", "configuration", "roundtrip", "pending"))]
         up = ["start", "resume", "window-created", "window-resized", "window-redraw", "focus"]
         check("Home destroys the window before onStop, and coming back makes one",
               order == ["create-window", *up, "pause", "window-destroyed", "stop", "late", "focus", *up[:3], "retained", *up[3:]], "\n".join(events()))

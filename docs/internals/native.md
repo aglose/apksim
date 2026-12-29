@@ -813,14 +813,17 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   `onNativeWindowDestroyed`. A change for the same surface delivers `onNativeWindowResized`, including the first
   change after creation. A replacement ends the old window before announcing the new one. Redraw uses the current
   window. An app thread may hold its own reference across a stop, but even fixed-size buffers cannot be locked
-  after the queue closes. The next surface gets a new queue even when the Java Surface object is reused.
+  after the queue closes. ViewRootImpl reuses its Java Surface for the next queue, so a taken window keeps only
+  its original SurfaceTexture. `ANativeWindow_toSurface` gives each caller a separately releasable wrapper of
+  that texture (null once closed). `fromSurface` finds the same window by texture, even for a wrapper kept over
+  Home. A new queue gets a new window. Other kinds of Surface still use the Java object's identity.
   The five `ANativeActivity_*` helpers share nativegl.c's attachment for native threads. They take a reference to
   the live activity under a mutex, release the mutex before calling Java, and post finish, window format, window
   flags (add and remove as a mask) or show/hide IME to the main looper. Queued work checks NativeActivity's
   own mDestroyed field, even when the app's subclass declares a field of the same name.
   `AInputQueue` callbacks remain no-ops (`KnownGaps.note`), and `AConfiguration_*` and Vulkan remain missing.
   Fixture `testapks/nativeactivity-fixture` and `scripts/nativeactivity-check.py` check load, create, window callback
-  order and thread, posted pixels across Home and rotation, the retired window and all five helpers,
+  order and thread, posted pixels across Home and rotation, Surface round trips, late posts and swaps, all five helpers,
   the main lifecycle, focus, content-rect, configuration, low-memory, saved state across a recreate, and the
   `getDlError` message (issue 1144). `apksim compat` reports enabled NativeActivity activities and aliases
   targeting one as a partial `native-activity` finding (a launcher one is worded as such), with the limits above.
@@ -1102,6 +1105,9 @@ native code (issues 899 and 1010), which makes its context and draws into a view
   here a second may be made while the first one's frame is still being shown). One thread at a time has its software buffer, from `ANativeWindow_lock` to the end of `unlockAndPost`.
   `ANativeWindow_lock` gives memory of ours (RGBA, RGBX, 565) and `unlockAndPost` a picture to the view (`VideoSurfaces`, as a decoded video frame), so `shot`, recordings
   and streams have it. No GLES library is needed for these. The picture is one that nobody reads (rendering.md "Window surfaces").
+  A disconnected queue has size zero. `unlockAndPost` checks before converting even a buffer locked while live,
+  and `eglSwapBuffers` before reading back even a still-current pbuffer (`EGL_BAD_SURFACE`). Both also check
+  `NativeWindows.post`'s result in case the queue closed since, including while waiting for a vsync.
 - *Opaque means opaque*: an RGBX buffer, and any frame for an opaque SurfaceView or TextureView (the default for both), is handed over with its alpha
   set to 255 (`covers`), as players leave X at 0 and a game may clear to alpha 0. `Bitmap.setHasAlpha(false)` alone did not do: the pixels were copied
   with the alpha they had. It is done in the loop that turns the frame over, which takes no longer for it (0.24 ms for 822x1782).

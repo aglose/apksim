@@ -760,8 +760,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `nativeactivity-check.py` (ci-smoke's app leg, and the Mac: `testapks/nativeactivity-fixture`'s no-DEX NativeActivity
   loads through the ELF loader, `ANativeActivity_onCreate` runs, callbacks arrive in order (including focus,
   content-rect, configuration, low-memory and saved state across a recreate), the window callbacks run on the
-  main thread, the five activity helpers work, pixels follow resume and rotation, a retained window refuses
-  late draws after Home, and `--skip-library` reports
+  main thread, the five activity helpers work, resize and redraw give the landscape dimensions and the pixels
+  change with them. Home retires a window even through a Java Surface round trip or a pending post. A current
+  EGL surface refuses swaps after teardown (skipped on a Mac without EGL), and `--skip-library` reports
   `getDlError`'s message instead of null; native.md),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),

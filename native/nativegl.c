@@ -74,7 +74,7 @@ void nativegl_init(void *jenv) {
   m_size = !m_open ? NULL : (*env)->GetStaticMethodID(env, c, "size", "(Ljava/lang/Object;)J");
   m_format = !m_size ? NULL : (*env)->GetStaticMethodID(env, c, "format", "(Ljava/lang/Object;)I");
   m_covers = !m_format ? NULL : (*env)->GetStaticMethodID(env, c, "covers", "(Ljava/lang/Object;)Z");
-  m_post = !m_covers ? NULL : (*env)->GetStaticMethodID(env, c, "post", "(Ljava/lang/Object;Ljava/nio/ByteBuffer;IIZJ)V");
+  m_post = !m_covers ? NULL : (*env)->GetStaticMethodID(env, c, "post", "(Ljava/lang/Object;Ljava/nio/ByteBuffer;IIZJ)Z");
   m_close = !m_post ? NULL : (*env)->GetStaticMethodID(env, c, "close", "(Ljava/lang/Object;)V");
   m_bgra = !m_close ? NULL : (*env)->GetStaticMethodID(env, c, "bgra", "()Z");
   m_surface = !m_bgra ? NULL : (*env)->GetStaticMethodID(env, c, "surface", "(Ljava/lang/Object;)Landroid/view/Surface;");
@@ -530,10 +530,10 @@ static int covers(JNIEnv *env, Window *w) {
 // Hands [w] x [h] pixels in a Bitmap's byte order to the view, which shows them from the next vsync on, or with their time
 // to an ImageReader, a SurfaceTexture or an encoder; with [wait] after the display has taken the frame before, as a
 // device's eglSwapBuffers waits when its buffers are all queued.
-static void post(JNIEnv *env, Window *w, jobject buffer, int width, int height, int wait, int64_t time) {
+static int post(JNIEnv *env, Window *w, jobject buffer, int width, int height, int wait, int64_t time) {
   jvalue a[6] = {{.l = w->java}, {.l = buffer}, {.i = width}, {.i = height}, {.z = wait != 0}, {.j = time}};
-  (*env)->CallStaticVoidMethodA(env, helper, m_post, a);
-  threw(env, "ANativeWindow");
+  jboolean accepted = (*env)->CallStaticBooleanMethodA(env, helper, m_post, a);
+  return !threw(env, "ANativeWindow") && accepted;
 }
 
 // One Surface is one window for as long as a reference to it is held, as on a device, where the pointer is the Surface's
@@ -695,6 +695,10 @@ static int32_t w_lock(Window *w, WindowBuffer *out, void *dirty) {
 }
 
 static int32_t w_post(JNIEnv *env, Window *w) {
+  // The queue may have closed since lock. A resize alone still allows posting the buffer we locked.
+  int width, height;
+  window_size(w, &width, &height);
+  if (width <= 0 || height <= 0) return -EINVAL;
   size_t n = (size_t)w->bits_w * w->bits_h;
   int swap = bgra(env);
   if (w->bits_format == WINDOW_FORMAT_RGB_565) {
@@ -726,8 +730,7 @@ static int32_t w_post(JNIEnv *env, Window *w) {
     if (local) (*env)->DeleteLocalRef(env, local);
     if (threw(env, "ANativeWindow_unlockAndPost") || !w->posted_buffer) return -ENOMEM;
   }
-  post(env, w, w->posted_buffer, w->bits_w, w->bits_h, 1, NO_TIME);
-  return 0;
+  return post(env, w, w->posted_buffer, w->bits_w, w->bits_h, 1, NO_TIME) ? 0 : -EINVAL;
 }
 
 static int32_t w_unlock_and_post(Window *w) {
@@ -1179,10 +1182,8 @@ static int read_frame(JNIEnv *env, WinSurface *ws) {
 }
 
 // The surface takes its window's size at the next frame, as a device's does when it dequeues a buffer.
-static void follow_window(WinSurface *ws) {
-  int width, height;
-  window_size(ws->window, &width, &height);
-  if (width <= 0 || height <= 0 || (width == ws->w && height == ws->h)) return;
+static void follow_window(WinSurface *ws, int width, int height) {
+  if (width == ws->w && height == ws->h) return;
   gles_lock();
   if (!ws->pbuffer) {  // the display has ended since the frame was read
     gles_unlock();
@@ -1219,9 +1220,14 @@ static EGLBoolean e_swap_buffers(EGLDisplay display, EGLSurface surface) {
   } else {
     JNIEnv *env = env_for_call();
     jthrowable app = hold(env);
-    if (env && read_frame(env, ws)) post(env, ws->window, ws->buffer, ws->w, ws->h, ws->interval, ws->time);
+    // A current pbuffer can outlive its window. Check before readback, then let post catch a concurrent close.
+    int width, height;
+    window_size(ws->window, &width, &height);
+    if (width <= 0 || height <= 0) r = fail(EGL_BAD_SURFACE);
+    else if (!env || !read_frame(env, ws)) r = fail(EGL_BAD_ALLOC);
+    else if (!post(env, ws->window, ws->buffer, ws->w, ws->h, ws->interval, ws->time)) r = fail(EGL_BAD_SURFACE);
     let_go(env, app);
-    follow_window(ws);
+    if (r) follow_window(ws, width, height);
   }
   surface_done(ws);
   return r;

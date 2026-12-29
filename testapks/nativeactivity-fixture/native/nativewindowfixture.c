@@ -1,5 +1,5 @@
 // The NativeActivity fixture's windows (issue 1144; scripts/nativeactivity-check.py). An entry point for each alias of
-// the manifest, both logging the callbacks they get. In a library of its own: the other one imports nothing of
+// the manifest, each logging the callbacks they get. In a library of its own: the other one imports nothing of
 // libandroid, and the ART interpreter's NativeActivityTest runs it.
 //
 // Lifecycle_onCreate ends by itself. Once the first activity has the focus it calls every ANativeActivity_* function but
@@ -7,10 +7,14 @@
 // state and calls ANativeActivity_finish from a thread the JVM never saw once it is to draw.
 //
 // Window_onCreate draws: a thread of its own for each window, with a reference of its own to it, posts frames of a red
-// top-left quarter on green until onNativeWindowDestroyed, which does not wait for it. It keeps the window until the
+// top-left quarter on green (blue in landscape). It keeps the first buffer it locks after two frames until the
 // activity stopped, then tries to draw once more. The first window's thread shows the soft keyboard, the second's hides it.
+//
+// Egl_onCreate keeps a current EGL window surface through teardown, then tries to swap it again.
+#include <EGL/egl.h>
 #include <android/native_activity.h>
 #include <android/native_window.h>
+#include <android/native_window_jni.h>
 #include <android/window.h>
 #include <jni.h>
 #include <pthread.h>
@@ -123,11 +127,13 @@ static int draw(ANativeWindow *window) {
   ANativeWindow_Buffer buffer;
   int error = ANativeWindow_lock(window, &buffer, NULL);
   if (error != 0) return error;
+  // A portrait frame stretched over the rotated window would still have the same quarters.
+  int landscape = buffer.width > buffer.height;
   for (int y = 0; y < buffer.height; y++) {
     for (int x = 0; x < buffer.width; x++) {
       int red = x < buffer.width / 2 && y < buffer.height / 2;
-      if (buffer.format == WINDOW_FORMAT_RGB_565) ((uint16_t *)buffer.bits)[y * buffer.stride + x] = red ? 0xf800 : 0x07e0;
-      else ((uint32_t *)buffer.bits)[y * buffer.stride + x] = red ? 0xff0000ff : 0xff00ff00;
+      if (buffer.format == WINDOW_FORMAT_RGB_565) ((uint16_t *)buffer.bits)[y * buffer.stride + x] = red ? 0xf800 : landscape ? 0x001f : 0x07e0;
+      else ((uint32_t *)buffer.bits)[y * buffer.stride + x] = red ? 0xff0000ff : landscape ? 0xffff0000 : 0xff00ff00;
     }
   }
   return ANativeWindow_unlockAndPost(window);
@@ -235,16 +241,22 @@ static ANativeWindow *retained;  // main thread: keep the first window across Ho
 
 static void *drawer_run(void *arg) {
   Drawer *d = arg;
-  int frames = 0;
+  int frames = 0, locked = 0;
   while (!atomic_load(&d->end)) {
     if (draw(d->window) == 0 && ++frames == 2) {
+      if (d->first) {
+        ANativeWindow_Buffer buffer;
+        locked = ANativeWindow_lock(d->window, &buffer, NULL) == 0;
+      }
       say_int("frames", frames);
       if (d->first) ANativeActivity_showSoftInput(d->activity, 0);
       else ANativeActivity_hideSoftInput(d->activity, 0);
+      if (locked) break;
     }
     usleep(16000);
   }
   while (!atomic_load(&d->gone)) usleep(1000);
+  if (locked) say(ANativeWindow_unlockAndPost(d->window) < 0 ? "pending post refused" : "pending post taken");
   // The window is still this thread's, with nothing to show it: the call fails and nothing is touched after free.
   int error = draw(d->window);
   ANativeWindow_release(d->window);
@@ -252,12 +264,46 @@ static void *drawer_run(void *arg) {
   return NULL;
 }
 
+// A Surface given to the app belongs to it. Keep one over Home and also ask for one from the old window after resume.
+static jobject saved_surface;
+
+static void release_surface(JNIEnv *env, jobject surface) {
+  jclass cls = (*env)->GetObjectClass(env, surface);
+  (*env)->CallVoidMethod(env, surface, (*env)->GetMethodID(env, cls, "release", "()V"));
+  (*env)->DeleteLocalRef(env, cls);
+}
+
+static int disconnected(JNIEnv *env, jobject surface, ANativeWindow *old) {
+  ANativeWindow *w = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
+  if (!w) return 1;
+  int ok = w == old && draw(w) < 0;
+  ANativeWindow_release(w);
+  return ok;
+}
+
 static void drawer_created(ANativeActivity *activity, ANativeWindow *window) {
   say_window("window-created", window);
+  JNIEnv *env = activity->env;
   if (retained != NULL) {
+    jobject stale = ANativeWindow_toSurface(env, retained);
+    say(disconnected(env, stale, retained) && disconnected(env, saved_surface, retained)
+        ? "roundtrip disconnected" : "roundtrip reused");
+    if (stale && !(*env)->IsSameObject(env, stale, saved_surface)) release_surface(env, stale);
+    if (saved_surface && !(*env)->IsSameObject(env, stale, saved_surface)) release_surface(env, saved_surface);
+    (*env)->DeleteGlobalRef(env, saved_surface);
+    saved_surface = NULL;
     say(retained != window && draw(retained) < 0 ? "retained window disconnected" : "retained window reused");
     ANativeWindow_release(retained);
     retained = NULL;
+  } else {
+    jobject copy = ANativeWindow_toSurface(env, window);
+    saved_surface = (*env)->NewGlobalRef(env, ANativeWindow_toSurface(env, window));
+    // Releasing the framework's own Surface here would tear down the window before the other checks run.
+    int independent = copy && !(*env)->IsSameObject(env, copy, saved_surface);
+    if (independent) release_surface(env, copy);
+    ANativeWindow *same = ANativeWindow_fromSurface(env, saved_surface);
+    say(independent && same == window ? "roundtrip live" : "roundtrip broken");
+    if (same) ANativeWindow_release(same);
   }
   Drawer *d = calloc(1, sizeof *d);
   d->activity = activity;
@@ -293,6 +339,8 @@ static void drawer_stop(ANativeActivity *activity) {
 }
 
 static void drawer_destroy(ANativeActivity *activity) {
+  if (saved_surface) (*activity->env)->DeleteGlobalRef(activity->env, saved_surface);
+  saved_surface = NULL;
   if (retained != NULL) ANativeWindow_release(retained);
   retained = NULL;
   on_destroy(activity);
@@ -355,4 +403,46 @@ void Lifecycle_onCreate(ANativeActivity *activity, void *saved_state, size_t sav
   activity->callbacks->onNativeWindowResized = on_window_resized;
   activity->callbacks->onNativeWindowRedrawNeeded = on_window_redraw;
   activity->callbacks->onNativeWindowDestroyed = on_window_destroyed;
+}
+
+// ---------------------------------------------------------------- Egl_onCreate
+
+static EGLDisplay display;
+static EGLContext context;
+static EGLSurface surface;
+
+static void egl_created(ANativeActivity *activity, ANativeWindow *window) {
+  display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  if (!display || (intptr_t)display == -1) {
+    say("no EGL display");
+  } else {
+    EGLConfig config;
+    EGLint count = 0;
+    const EGLint want[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_NONE};
+    const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+    if (eglInitialize(display, NULL, NULL) && eglChooseConfig(display, want, &config, 1, &count) && count) {
+      context = eglCreateContext(display, config, EGL_NO_CONTEXT, version);
+      surface = eglCreateWindowSurface(display, config, window, NULL);
+      if (context && surface && eglMakeCurrent(display, surface, surface, context) && eglSwapBuffers(display, surface))
+        say("live swap taken");
+    }
+  }
+  ANativeActivity_finish(activity);
+}
+
+static void egl_stopped(ANativeActivity *activity) {
+  if (!surface) return;
+  if (eglGetCurrentSurface(EGL_DRAW) == surface) {
+    EGLBoolean swapped = eglSwapBuffers(display, surface);
+    say(!swapped && eglGetError() == EGL_BAD_SURFACE ? "late swap refused" : "late swap failed check");
+  }
+  eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  eglDestroySurface(display, surface);
+  eglDestroyContext(display, context);
+  eglTerminate(display);
+}
+
+void Egl_onCreate(ANativeActivity *activity, void *saved_state, size_t saved_state_size) {
+  activity->callbacks->onNativeWindowCreated = egl_created;
+  activity->callbacks->onStop = egl_stopped;
 }

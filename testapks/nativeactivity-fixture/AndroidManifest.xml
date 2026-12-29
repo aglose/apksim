@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The NativeActivity fixture (scripts/nativeactivity-check.py, issue 1144): a no-DEX, non-graphics NativeActivity
-     whose library logs the create and lifecycle callbacks, and two aliases whose library is told of its window and draws.
+     whose library logs the create and lifecycle callbacks, and three aliases whose library is told of its window and draws.
      Built by build.sh below; the APK is committed. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="dev.apksim.nativeactivityfixture">
@@ -21,6 +21,10 @@
         <activity-alias android:name=".Window" android:targetActivity="android.app.NativeActivity" android:exported="true">
             <meta-data android:name="android.app.lib_name" android:value="nativewindowfixture" />
             <meta-data android:name="android.app.func_name" android:value="Window_onCreate" />
+        </activity-alias>
+        <activity-alias android:name=".Egl" android:targetActivity="android.app.NativeActivity" android:exported="true">
+            <meta-data android:name="android.app.lib_name" android:value="nativewindowfixture" />
+            <meta-data android:name="android.app.func_name" android:value="Egl_onCreate" />
         </activity-alias>
     </application>
 </manifest>
