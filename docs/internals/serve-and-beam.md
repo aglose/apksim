@@ -668,6 +668,7 @@ TextView captions, keeping each as an exact text alias and keeping separate refs
 A selector uses the same walk and clips before counting its matches.
 A raw point uses the previous activity for its diff and makes no pre-action read. ART keeps its flat format.
 `Tree.update` and `Server.resolve` (#1419 A2) keep the ids of both the label and its folded tap box.
+An editor's identity also includes its UI id, hint and description, even when a value hides the hint.
 Between answers, `resolve` requires the exact label and kind. It checks repeated matches against their
 previous centres and refuses new clickable or editable nodes at the tap point. The accessibility walk has no
 z-order, so this can refuse a tap even if the new control is underneath. `mcp-check.py` swaps two

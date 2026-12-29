@@ -243,7 +243,10 @@ def center(n):
 
 def identity(n):
     """Include the tapping box's id: repeated icons may differ only in their parents' test tags."""
-    return n["id"], n.get("box_id"), n["role"], n["click"], n["field"], n["pw"]
+    # Two editors can have the same value, which hides their hints in label(). A ref must never
+    # follow that value to a replacement field, even across a refresh at the same position.
+    editor = (n["uid"], n["hint"], n["desc"]) if n["field"] and "uid" in n else None
+    return n["id"], n.get("box_id"), n["role"], n["click"], n["field"], n["pw"], editor
 
 
 def contains(n, point):

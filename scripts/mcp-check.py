@@ -526,6 +526,23 @@ except mcp.Fail as err:
     check("changed focus" in str(err) and len(inst.cmd.call_args_list) == 2, "a failed clear stops before typing")
 else:
     check(False, "a failed clear must stop before typing")
+for uid, hint in (("v2", "Amount"), ("v1", "Quantity"), ("v2", "Quantity")):
+    original = node(0, [0, 0, 40, 20], "eFv", text="7", role="EditText")
+    original[7] = "Amount"
+    replacement = original[:7] + [hint, uid]
+    inst.tree = mcp.Tree()
+    inst.tree.update(mcp.parse_tree([original], (100, 100)))
+    inst.cmd.reset_mock()
+    inst.cmd.side_effect = lambda cmd: json.dumps(["x.Main", 100, 100, [replacement]])
+    try:
+        server.t_type(dict(ref="e1", clear=True, text="8"))
+    except mcp.Fail:
+        check([c.args[0] for c in inst.cmd.call_args_list] == ["ui-tree mcp"],
+              "a new editor with the same value gets no tap, clear or typing")
+    else:
+        check(False, "a replacement field must invalidate the ref")
+    inst.tree.update(mcp.parse_tree([replacement], (100, 100)))
+    check(inst.tree.nodes[0]["ref"] != "e1", "a refresh retires a replaced editor ref")
 inst.cmd.reset_mock()
 inst.tree.update([])
 server.t_tap(dict(x=1, y=2))
