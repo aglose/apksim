@@ -208,9 +208,11 @@ with those reports. Never fill gaps with guessed results or copy a Mac launch in
 
 - Fork if you lack write access. Use your own GitHub noreply address. Keep personal information and
   AI attribution trailers out of commits and PRs. Stage only your files. Rebase your own branch on
-  upstream main when needed. Never rewrite a shared checkout.
-- Use the [PR template](.github/pull_request_template.md). Link the issue, show the failing and passing
-  command, and call out untested platforms. For external bug fixes, native shim tables, shadow maps
+  upstream main only for a conflict or when you need something new there: each push starts CI again and
+  needs a fresh approval. Never rewrite a shared checkout.
+- Use the [PR template](.github/pull_request_template.md). Link the issue, and for a fix
+  show the same steps before and after it: a reviewer should see the bug and its absence without running
+  anything. Call out untested platforms. For external bug fixes, native shim tables, shadow maps
   or manifest reading, include the command that finds sibling cases and account for each result.
 - Required checks include `linux-smoke`, `startup-gate` and `release-checks`. Outside contributors also
   need a collaborator's approval on the current commit (`outside-approval`). A new push needs a fresh

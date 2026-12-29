@@ -26,6 +26,7 @@ Rules from AGENTS.md apply throughout (read "Git and pull requests" if unsure):
 ```bash
 git fetch origin --tags --prune
 git show origin/main:.claude/skills/release/SKILL.md | diff "${CLAUDE_SKILL_DIR}/SKILL.md" -   # a difference: follow main's copy
+python3 scripts/pr-turns.py            # whose turn each open PR is, and what for
 gh pr list --state open --limit 200 --json number,title,headRefName,isDraft,mergeable,statusCheckRollup,reviewDecision
 git tag --sort=-v:refname | head -3
 ```

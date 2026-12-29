@@ -98,9 +98,13 @@ owner asks.
   for unrelated advisory jobs. Check each name on the current commit because some jobs appear late. Respect explicit
   holds and investigate relevant failures. If an advisory job is the only test of the change, wait for it or verify it
   on `main` (docs/internals/scripts-docs-ci.md, "How long a pull request waits").
-- Keep branches current by rebasing on `origin/main` and `git push --force-with-lease` on your own branch, not by merging
-  `main` in. A branch cut from another PR's branch is rebased once that PR lands: `git rebase --onto origin/main
-  OLD_PARENT_TIP` (the parent's squash is a new commit, so a plain rebase would replay the parent's commits).
+- `python3 scripts/pr-turns.py` says whose turn each open pull request is (it only reads); `... since N` shows what its
+  author changed since an owner last looked.
+- Rebase only for a conflict with `main` or when the change needs something new there, not to be current: `main` does not
+  ask for it, and each push costs a whole CI round and an outside contributor their approval. Then rebase on
+  `origin/main` and `git push --force-with-lease` your own branch; do not merge `main` in. A branch cut from
+  another PR's branch is rebased once that PR lands: `git rebase --onto origin/main OLD_PARENT_TIP` (the parent's squash
+  is a new commit, so a plain rebase would replay the parent's commits).
 - Releases are made from a branch `release/X.Y.Z` (the `release` skill), so `main` takes merges meanwhile. Do not delete one
   before its release is published and in the tap.
 - CI does not cover the Mac-only parts (window, Metal, VideoToolbox, AOT timings): say in the PR what was checked locally.

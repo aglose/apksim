@@ -153,6 +153,8 @@ CHECKS = [
     ("What a failed quick check prints", [sys.executable, "scripts/run-quick-checks.py", "--self-test"]),
     ("Approval of outside pull requests", [sys.executable, "scripts/outside-approval.py", "--self-test"]),
     ("Agent reviews of pull requests", [sys.executable, "scripts/agent-review.py", "--self-test"]),
+    ("Whose turn a pull request is", [sys.executable, "scripts/pr-turns.py", "--self-test"]),
+    ("Merging documentation pull requests", [sys.executable, "scripts/pr-merge-docs.py", "--self-test"]),
 ]
 
 

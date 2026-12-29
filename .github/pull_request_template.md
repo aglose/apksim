@@ -4,6 +4,14 @@
 
 **Change**
 
+<!-- For a fix or anything a user sees; delete the section otherwise. The same command or steps on main and on this branch,
+with what each printed, or a picture of each (a video when it moves). "The tests pass" is not it: CI says that.
+From a recording of the bug, scripts/pr-evidence.py makes this (docs/bug-to-pr.md). Remove private data. -->
+**Before and after**
+- Steps:
+- Before (`main`):
+- After:
+
 <!-- For a fix of a report from outside, or a change to a native shim table, a shadow map or manifest reading; delete
 the section otherwise. The same fault usually has siblings: #799 came back as #896, #811 as #897, #815 as #901. -->
 **Siblings**
@@ -14,7 +22,7 @@ the section otherwise. The same fault usually has siblings: #799 came back as #8
 
 **Checked locally**
 
-<!-- Commands, host and before/after results. For app journeys, include the public build, starting state,
+<!-- Commands, host and results. For app journeys, include the public build, starting state,
 simulated inputs, observable assertion and any Android comparison. Remove private data from all evidence. -->
 
 **Not done**

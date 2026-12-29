@@ -70,11 +70,14 @@ On a second review of the same PR, look at what changed since the first and whet
    one name where the PR could have fixed or checked the kind is a finding (medium). Say so too when no check would
    catch the next one of its kind, and name the existing check it belongs in (`stub-census.sh`,
    the native import checks, a fixture under `testapks/`).
-7. **Docs**: new options, commands, classes or behaviour must be in the matching `docs/internals/*.md` file (and
+7. **Before and after**: a fix, or a change a user sees, shows the same steps on `main` and on the branch in its
+   description (a new feature: after alone). Missing, or only "tests pass", is a finding (low). Say so too when what is
+   shown would look the same without the change, or shows something else than the claim (medium).
+8. **Docs**: new options, commands, classes or behaviour must be in the matching `docs/internals/*.md` file (and
    `website/docs/`, `website/pages/`, `docs/`, or `README.md` where they belong), in the project's style; stale
    statements the PR makes false. AGENTS.md is loaded into every session: a PR that adds more than a line or two of
    subsystem detail to it should put that in `docs/internals/` instead.
-8. Simplification and reuse, only where it clearly matters (duplicate of an existing helper, dead code left behind).
+9. Simplification and reuse, only where it clearly matters (duplicate of an existing helper, dead code left behind).
    No style nits.
 
 Verify each finding before reporting it: read the code that would have to be wrong, trace the failing input, and
