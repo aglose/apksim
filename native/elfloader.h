@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef __APPLE__
+#include "elfmaps.h"
+#endif
 
 #ifndef __APPLE__
 // glibc before 2.38 has no strlcpy/strlcat.
@@ -46,6 +49,9 @@ typedef struct Module {
   const uint64_t *dynamic;  // the DYNAMIC segment (DT_NEEDED for dlsym(RTLD_NEXT))
   void *phdr_copy;
   int phnum;
+#ifdef __APPLE__
+  ElfMap map;  // for /proc/self/maps
+#endif
   int pending_irelative;
   const void *tls_image;
   size_t tls_filesz;

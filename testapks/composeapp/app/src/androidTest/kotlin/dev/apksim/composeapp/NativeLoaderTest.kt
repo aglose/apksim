@@ -812,6 +812,13 @@ class NativeLoaderTest {
   // listed, read and opened again, and the threads by the numbers gettid gives.
   @Test fun aLibraryReadsItsLimitsOpenFilesAndThreadsInProc() = assertEquals("ok", libc("procLists"))
 
+  // Its own code and data in /proc/self/maps and smaps (issue 1095), and memory that comes and goes meanwhile. In the Linux
+  // image the list is the kernel's, for which a library is the loader's anonymous memory.
+  @Test fun aLibraryFindsItsMemoryInProc() {
+    val apksim = System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }
+    assertEquals("ok", libc(if (mac || !apksim) "procMapsNamed" else "procMaps"))
+  }
+
   // A thread that native code named from another, which macOS cannot do itself, and that Java's setName then names.
   @Test fun aThreadHasTheNameItWasGivenLast() {
     var said = ""
@@ -1134,6 +1141,7 @@ class NativeLoaderTest {
     PageFixtures.load4k()
     assertEquals("ok", PageFixtures.check4k())
     assertEquals("ok", PageFixtures.check4k())
+    if (mac) assertEquals("ok", libc("maps4k"))
   }
 
   // On the Mac the rest need writable data moved off a page it shares with code, which only --move-shared-data does
@@ -1166,6 +1174,7 @@ class NativeLoaderTest {
     PageFixtures.loadNoRelro()
     assertEquals("ok", PageFixtures.checkNoRelro())
     assertEquals("ok", PageFixtures.checkNoRelro())
+    if (mac) assertEquals("ok", libc("mapsMoved"))
   }
 
   // Moved data a C++ exception's unwinding needs (the personality slot .eh_frame reaches indirectly, and the typed

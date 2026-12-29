@@ -19,6 +19,7 @@
 #include <langinfo.h>
 #include <libgen.h>
 #include <limits.h>
+#include <link.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <locale.h>
@@ -34,10 +35,12 @@
 #include <sched.h>
 #include <search.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
@@ -45,6 +48,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <sys/uio.h>
 #include <sys/xattr.h>
 #include <time.h>
@@ -1499,5 +1503,234 @@ const char *check_multinetwork_dns(void) {
   if (cfd < 0) FAIL("android_res_nquery for cancel: %d", cfd);
   res_cancel(cfd);
   if (fcntl(cfd, F_GETFD) != -1) FAIL("android_res_cancel left descriptor %d open", cfd);
+  return "ok";
+}
+
+// /proc/self/maps and smaps (issue 1095): what they say must be so, as hooking libraries write to the addresses there.
+typedef struct { unsigned long lo, hi, offset, ino; unsigned major, minor; char perms[8], path[PATH_MAX]; } Mapping;
+static int read_mapping(const char *line, Mapping *m) {
+  m->path[0] = 0;
+  return sscanf(line, "%lx-%lx %7s %lx %x:%x %lu %4095[^\n]", &m->lo, &m->hi, m->perms, &m->offset, &m->major, &m->minor, &m->ino, m->path) >= 7 &&
+         m->lo < m->hi && strlen(m->perms) == 4 && strchr("ps", m->perms[3]);
+}
+/** The mapping with [at] in it in [file]: 1, 0 when there is none, -1 when there is no file, -2 for a wrong line, -3 for lines out of order. */
+static int find_mapping(const char *file, const void *at, Mapping *found) {
+  FILE *f = fopen(file, "r");
+  char line[PATH_MAX + 128];
+  unsigned long end = 0;
+  int r = 0;
+  if (!f) return -1;
+  while (r >= 0 && fgets(line, sizeof line, f)) {
+    Mapping m;
+    if (line[0] >= 'A' && line[0] <= 'Z') continue;  // smaps: what there is of the last one
+    if (!read_mapping(line, &m)) r = -2;
+    else if (m.lo < end) r = -3;
+    else if (end = m.hi, (unsigned long)at >= m.lo && (unsigned long)at < m.hi) *found = m, r = 1;
+  }
+  fclose(f);
+  return r;
+}
+static int ends_in(const char *s, const char *end) {
+  size_t n = strlen(s), k = strlen(end);
+  return n >= k && !strcmp(s + n - k, end);
+}
+
+// One 16 KB Mac page can have three different file offsets (header, code, RELRO). The moved data's offset
+// belongs to its new address. Check both ends of each file-backed segment against the live program headers.
+static int check_map_offsets(struct dl_phdr_info *info, size_t size, void *arg) {
+  const char *name = arg;
+  if (strcmp(info->dlpi_name, name)) return 0;
+  for (int i = 0; i < info->dlpi_phnum; i++) {
+    const ElfW(Phdr) *p = &info->dlpi_phdr[i];
+    if (p->p_type != PT_LOAD || !p->p_filesz) continue;
+    for (int last = 0; last < 2; last++) {
+      unsigned long delta = last ? p->p_filesz - 1 : 0;
+      unsigned long at = info->dlpi_addr + p->p_vaddr + delta;
+      Mapping m = {0};
+      if (find_mapping("/proc/self/maps", (void *)at, &m) != 1 || !ends_in(m.path, name) ||
+          m.offset + (at - m.lo) != p->p_offset + delta ||
+          ((p->p_flags & PF_X) && strcmp(m.perms, "r-xp")) ||
+          ((p->p_flags & PF_W) && last && strcmp(m.perms, "rw-p"))) {
+        snprintf(err, sizeof err, "%s: segment %d at %lx: expected offset %lx, got %lx-%lx %s %lx", name, i, at, (unsigned long)p->p_offset + delta, m.lo, m.hi, m.perms, m.offset);
+        return -1;
+      }
+    }
+  }
+  return 1;
+}
+const char *check_page_maps(const char *name) {
+  int result = dl_iterate_phdr(check_map_offsets, (void *)name);
+  return result == 1 ? "ok" : result ? err : "library missing from dl_iterate_phdr";
+}
+
+static const char maps_constant[] = "a constant of /proc/self/maps' check";
+static int maps_variable = 0x13572468;
+static int maps_zeroed[1 << 14];
+
+// Two files mapped in turns at one address, each in its own way, while the main thread reads the list.
+typedef struct { int a, b; size_t page; char *at; atomic_int stop; } Churn;
+static void *churn_mappings(void *arg) {
+  Churn *c = arg;
+  for (int i = 0; !atomic_load(&c->stop); i++) {
+    if (i & 1) mmap(c->at, c->page, PROT_READ, MAP_PRIVATE | MAP_FIXED, c->a, 0);
+    else mmap(c->at, c->page, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, c->b, (off_t)c->page);
+    void *other = mmap(NULL, c->page * 3, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (other != MAP_FAILED) munmap(other, c->page * 3);
+  }
+  return NULL;
+}
+static const char *check_churn(const char *folder, size_t page) {
+  char name[512];
+  Churn c = {.page = page};
+  struct stat sa, sb;
+  snprintf(name, sizeof name, "%s/maps-a.bin", folder);
+  c.a = open(name, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  snprintf(name, sizeof name, "%s/maps-b.bin", folder);
+  c.b = open(name, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  if (c.a < 0 || c.b < 0 || ftruncate(c.a, (off_t)page) || ftruncate(c.b, (off_t)page * 2) || fstat(c.a, &sa) || fstat(c.b, &sb)) FAIL("maps: files: errno %d", errno);
+  c.at = mmap(NULL, page, PROT_READ, MAP_PRIVATE, c.a, 0);
+  if (c.at == MAP_FAILED) FAIL("maps: mmap: errno %d", errno);
+  pthread_t t;
+  if (pthread_create(&t, NULL, churn_mappings, &c)) FAIL("maps: no thread");
+  Mapping m = {0};
+  int seen_a = 0, seen_b = 0, r = 1, wrong = 0;
+  for (int i = 0; i < 400 && r >= 0 && !wrong && (i < 60 || !seen_a || !seen_b); i++) {
+    if ((r = find_mapping("/proc/self/maps", c.at, &m)) != 1) continue;
+    int a = ends_in(m.path, "/maps-a.bin"), b = ends_in(m.path, "/maps-b.bin");
+    seen_a += a, seen_b += b;
+    wrong = a ? strcmp(m.perms, "r--p") || m.offset != 0 || m.ino != sa.st_ino : b ? strcmp(m.perms, "rw-s") || m.offset != page || m.ino != sb.st_ino : m.path[0] != 0;
+  }
+  atomic_store(&c.stop, 1);
+  pthread_join(t, NULL);
+  munmap(c.at, page);
+  close(c.a);
+  close(c.b);
+  unlink(name);
+  snprintf(name, sizeof name, "%s/maps-a.bin", folder);
+  unlink(name);
+  if (r < 0) FAIL("maps while memory is mapped: %d", r);
+  if (wrong) FAIL("maps while memory is mapped: %s %lx %lu %.200s", m.perms, m.offset, m.ino, m.path);
+  if (!seen_a || !seen_b) FAIL("maps while memory is mapped: the files were there %d and %d times", seen_a, seen_b);
+  return "ok";
+}
+
+/**
+ * Page [i] of a private mapping of [name] from [offset]: a list may leave a file out (a Mac's does where no page tells the
+ * offset any more, [known] 0), but never says a wrong offset or inode.
+ */
+static const char *check_private_page(const char *what, const char *at, size_t page, int i, size_t offset, const struct stat *s, const char *name, int known) {
+  for (int k = 0; k < 2; k++) {
+    const char *file = k ? "/proc/self/smaps" : "/proc/self/maps";
+    Mapping m = {0};
+    int r = find_mapping(file, at + page * i, &m), named = ends_in(m.path, name);
+    if (r != 1 || (!named && (known || m.path[0] || m.offset || m.ino)) ||
+        (named && (m.offset + ((unsigned long)at + page * i - m.lo) != offset + page * i || m.ino != s->st_ino || m.perms[3] != 'p')))
+      FAIL("%s: %s: page %d: %d %lx-%lx %s %lx %lu %.100s", file, what, i, r, m.lo, m.hi, m.perms, m.offset, m.ino, m.path);
+  }
+  return NULL;
+}
+// A private mapping that does not start at the file's start, before and after writes to it: they do not change what it is of.
+static const char *check_private_writes(const char *folder, size_t page) {
+  char name[512];
+  struct stat s;
+  const size_t offset = page * 5;
+  const char *bad = NULL;
+  snprintf(name, sizeof name, "%s/maps-private.bin", folder);
+  int fd = open(name, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0 || ftruncate(fd, (off_t)page * 16) || fstat(fd, &s)) FAIL("maps: private file: errno %d", errno);
+  char *a = mmap(NULL, page * 4, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, (off_t)offset), *b = mmap(NULL, page * 4, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, (off_t)offset);
+  if (a == MAP_FAILED || b == MAP_FAILED) FAIL("maps: private mmap: errno %d", errno);
+  for (int step = 0; step < 4 && !bad; step++) {
+    static const char *const steps[] = {"before a write", "after a write", "the written page protected", "all pages written"};
+    if (step == 1) a[page] = 1;
+    if (step == 2) mprotect(a + page, page, PROT_READ);
+    if (step == 3) for (int i = 0; i < 4; i++) b[page * i] = 1;
+    for (int i = 0; i < 4 && !bad; i++) bad = check_private_page(steps[step], step == 3 ? b : a, page, i, offset, &s, "/maps-private.bin", step < 3);
+  }
+  // The first page, all of whose region is written to: only what follows it still tells.
+  mprotect(b, page * 4, PROT_READ);
+  munmap(b, page * 4);
+  if (!bad && (b = mmap(NULL, page * 4, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, (off_t)offset)) != MAP_FAILED) {
+    b[0] = 1;
+    mprotect(b, page, PROT_READ);
+    for (int i = 0; i < 4 && !bad; i++) bad = check_private_page("the first page written and protected", b, page, i, offset, &s, "/maps-private.bin", 1);
+    munmap(b, page * 4);
+  }
+  munmap(a, page * 4);
+  close(fd);
+  unlink(name);
+  return bad ? bad : "ok";
+}
+
+/** [named]: this library's mappings have its name (in apksim's Linux image they are the loader's anonymous memory). */
+const char *check_proc_maps(const char *folder, int named) {
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  maps_variable++;
+  const struct { const void *at; const char *perms; int is_named; const char *what; } parts[] = {
+      {(const void *)&check_proc_maps, "r-xp", 1, "code"}, {maps_constant, "r--p", 1, "constants"}, {&maps_variable, "rw-p", 1, "data"}, {&maps_zeroed[(1 << 14) - 1], "rw-p", 0, "zeroed data"}};
+  Mapping m;
+  for (int i = 0; i < 4; i++) {
+    int r = find_mapping("/proc/self/maps", parts[i].at, &m);
+    if (r != 1) FAIL("maps: %s: %d (errno %d)", parts[i].what, r, errno);
+    if (!named) continue;
+    if (strcmp(m.perms, parts[i].perms) || ends_in(m.path, "/libloaderfixture.so") != parts[i].is_named) FAIL("maps: %s: %s %.200s", parts[i].what, m.perms, m.path);
+    if (!parts[i].is_named) continue;
+    struct stat s;
+    int fd = open(m.path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || fstat(fd, &s)) FAIL("maps: %.200s: errno %d", m.path, errno);
+    if (s.st_ino != m.ino || s.st_dev != makedev(m.major, m.minor)) FAIL("maps: the library is file %lu on %x:%x, not %lu on %lx", m.ino, m.major, m.minor, (unsigned long)s.st_ino, (unsigned long)s.st_dev);
+    // The offset leads to the same bytes in the file: hooking libraries read the symbols there.
+    char there[sizeof maps_constant];
+    if (parts[i].at == maps_constant &&
+        (pread(fd, there, sizeof there, (off_t)(m.offset + ((unsigned long)maps_constant - m.lo))) != sizeof there || memcmp(there, maps_constant, sizeof there))) FAIL("maps: offset %lx is not where the constants are", m.offset);
+    close(fd);
+  }
+
+  // The other ways to the file.
+  char text[64], path[64];
+  snprintf(path, sizeof path, "/proc/%d/maps", (int)getpid());
+  int self = open("/proc/self", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int fds[] = {open(path, O_RDONLY | O_CLOEXEC), openat(self, "maps", O_RDONLY | O_CLOEXEC), openat(AT_FDCWD, "/proc/self/maps", O_RDONLY | O_CLOEXEC),
+               (int)syscall(SYS_openat, AT_FDCWD, "/proc/self/maps", O_RDONLY | O_CLOEXEC, 0), openat(self, "smaps", O_RDONLY | O_CLOEXEC)};
+  for (int i = 0; i < 5; i++) {
+    if (fds[i] < 0 || read(fds[i], text, sizeof text) != sizeof text) FAIL("maps: opened in way %d: errno %d", i, errno);
+    if (!memchr(text, '-', 32)) FAIL("maps: opened in way %d: %.32s", i, text);
+    close(fds[i]);
+  }
+  close(self);
+
+  // Memory as it is mapped and unmapped.
+  char *own = mmap(NULL, page * 3, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  char *shared = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (own == MAP_FAILED || shared == MAP_FAILED || mprotect(own + page, page, PROT_NONE)) FAIL("maps: mmap: errno %d", errno);
+  if (find_mapping("/proc/self/maps", own, &m) != 1 || strcmp(m.perms, "rw-p") || m.hi != (unsigned long)own + page) FAIL("maps: private memory: %lx-%lx %s", m.lo, m.hi, m.perms);
+  if (find_mapping("/proc/self/maps", own + page, &m) != 1 || strcmp(m.perms, "---p") || m.lo != (unsigned long)own + page || m.hi != m.lo + page) FAIL("maps: protected memory: %lx-%lx %s", m.lo, m.hi, m.perms);
+  if (find_mapping("/proc/self/maps", shared, &m) != 1 || strcmp(m.perms, "rw-s")) FAIL("maps: shared memory: %s", m.perms);
+  munmap(shared, page);
+  munmap(own, page * 3);
+  const char *churn = check_churn(folder, page);
+  if (strcmp(churn, "ok")) return churn;
+  const char *writes = check_private_writes(folder, page);
+  if (strcmp(writes, "ok")) return writes;
+
+  // smaps: the constants' memory, read just now, and what maps has of them.
+  FILE *f = fopen("/proc/self/smaps", "r");
+  char line[PATH_MAX + 128];
+  int here = 0, found = 0;
+  unsigned long size = 0, rss = 0, value;
+  while (f && fgets(line, sizeof line, f)) {
+    if (read_mapping(line, &m)) {
+      if ((here = (unsigned long)maps_constant >= m.lo && (unsigned long)maps_constant < m.hi)) found = 1, size = (m.hi - m.lo) >> 10;
+    } else if (here && sscanf(line, "Size: %lu kB", &value) == 1) {
+      if (value != size) FAIL("smaps: Size %lu, not %lu", value, size);
+    } else if (here && sscanf(line, "Rss: %lu kB", &value) == 1) {
+      rss = value;
+    }
+  }
+  if (!f || !found || !rss || rss > size) FAIL("smaps: found %d, %lu of %lu kB", found, rss, size);
+  fclose(f);
+
+  if (!unlink("/proc/self/maps") || !unlink("/proc/self/smaps")) FAIL("maps deleted");
+  if (geteuid() && (open("/proc/self/maps", O_WRONLY) >= 0 || fopen("/proc/self/smaps", "r+"))) FAIL("maps opened to be written");
   return "ok";
 }

@@ -5,7 +5,8 @@
 # NativeLogTest (liblog's lines in logcat), the loader tests again with --move-shared-data, --skip-library and
 # -Dapksim.nativeFallthrough=true, which they need for the rest, two of them in French, three in beam's sandbox, NativeEglTest and one of GlesTest (which
 # need a GLES library on this Mac), the cache of ANGLE's shaders (gl-cache-check.sh), and native code that overflows its stack
-# (native-overflow-check.sh); first the stubs (native-stubs-check.py). Between the runs every test must have run: one
+# (native-overflow-check.sh); first the stubs (native-stubs-check.py)
+# and /proc/self/maps after private writes and in signal handlers (native-maps-check.c). Between the runs every test must have run: one
 # that is skipped in all of them fails the check, but for NativeEglTest's with no GLES library. The Linux image runs
 # the same classes in ci.yml's `suites` leg, on Linux's shim; this is ci.yml's `mac-native` job.
 #   scripts/native-loader-check.sh [APP.apk TEST.apk]   (default: the test app's debug build and its androidTest APK)
@@ -33,6 +34,9 @@ clang -O2 -Wall -Werror "$ROOT/testapks/loader-fixture/dnsfallback.c" -lresolv -
 echo "== tmpfile and thread signal masks"
 clang -O2 "$ROOT/scripts/native-tmpfile-check.c" -o "$OUT/tmpfile-check"
 APKSIM_TMPFILE_DIR="$OUT" DYLD_INSERT_LIBRARIES="$ROOT/work/runtime/libdevicepaths.dylib" "$OUT/tmpfile-check" || fail=1
+echo "== /proc/self/maps after private writes and in signal handlers"
+( source "$ROOT/scripts/jdk.sh"; clang -O2 -Wall -Werror -Wno-unused-function -I"$JDK/include" -I"$JDK/include/darwin" "$ROOT/scripts/native-maps-check.c" -o "$OUT/maps-check" ) &&
+  mkdir "$OUT/maps" && "$OUT/maps-check" "$OUT/maps" || fail=1
 echo "== path errors"
 clang -O2 "$ROOT/testapks/loader-fixture/patherrno.c" -o "$OUT/patherrno"
 mkdir "$OUT/patherrno-dir"

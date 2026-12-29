@@ -79,7 +79,11 @@
 
 typedef struct { uint32_t name; uint8_t info, other; uint16_t shndx; uint64_t value, size; } Sym;
 typedef struct { uint64_t offset, info; int64_t addend; } Rela;
+#ifdef __APPLE__
+typedef ElfPhdr Phdr;
+#else
 typedef struct { uint32_t type, flags; uint64_t offset, vaddr, paddr, filesz, memsz, align; } Phdr;
+#endif
 
 #define ARENA_SIZE (1ULL << 33)
 uintptr_t elf_arena_lo, elf_arena_hi;
@@ -1268,6 +1272,34 @@ static void free_module(Module *m) {
   free(m);
 }
 
+#ifdef __APPLE__
+// A segment that is only to be read is not writable, as on a device, where the library's constants fault when written to
+// and /proc/self/maps says r--p. The pages it has in common with another segment (4 KB alignment) stay as that one needs.
+static void protect_read_only(const Module *m, size_t page) {
+  const Phdr *ph = m->phdr;
+  for (int i = 0; i < m->phnum; i++) {
+    if (ph[i].type != PT_LOAD || (ph[i].flags & 7) != 4) continue;
+    uintptr_t from = (m->base + ph[i].vaddr) & ~(page - 1), to = (m->base + ph[i].vaddr + ph[i].memsz + page - 1) & ~(page - 1);
+    for (int j = 0; j < m->phnum; j++) {
+      if (ph[j].type != PT_LOAD || !(ph[j].flags & 3)) continue;
+      uintptr_t s = (m->base + ph[j].vaddr) & ~(page - 1), e = (m->base + ph[j].vaddr + ph[j].memsz + page - 1) & ~(page - 1);
+      if (s <= from && e > from) from = e;
+      else if (s > from && s < to) to = s;
+    }
+    if (from < to) mprotect((void *)from, to - from, PROT_READ);
+  }
+}
+
+// Tells /proc/self/maps (devicepaths.c) of a library, before any of its code runs: from here on it is never unloaded.
+// Under load_lock; read without it.
+static void publish_map(Module *m) {
+  static ElfMaps *maps;
+  if (!maps && !(maps = dlsym(RTLD_DEFAULT, "apksim_elf_maps"))) return;  // APKSIM_DEVICE_PATHS=0
+  m->map = (ElfMap){atomic_load_explicit(maps, memory_order_relaxed), m->base, m->base + m->size, m->file_dev, m->file_ino, m->path, m->phdr, m->phnum};
+  atomic_store_explicit(maps, &m->map, memory_order_release);
+}
+#endif
+
 static Module *load_in(uint64_t space, const char *path, char *err, size_t errlen) {
   pthread_mutex_lock(&load_lock);
   Module *result = NULL;
@@ -1690,6 +1722,10 @@ protection_failed:
     }
   }
   munmap(file, st.st_size);
+#ifdef __APPLE__
+  protect_read_only(m, page);
+  publish_map(m);
+#endif
 
   // What these open (dlopen) is a load of its own, not a part of the one that brought this library.
   Module *outer = loading;

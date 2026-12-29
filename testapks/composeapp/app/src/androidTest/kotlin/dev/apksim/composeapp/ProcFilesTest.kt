@@ -496,10 +496,67 @@ class ProcFilesTest {
     file.delete()
   }
 
-  /** What an app's hooking libraries would patch code by, and a Mac has no true one of, is not made up. */
+  /** The process's memory, as Java code reads it: whole, in order, and the app's library under a path that leads to it (issue 1095). */
   @Test
-  fun thereAreNoMadeUpMaps() {
+  fun mapsAndSmapsDescribeTheLoadedLibrary() {
+    assertEquals("ok", LoaderFixture.check("table"))  // which loads the library
+    val form = Regex("([0-9a-f]{8,})-([0-9a-f]{8,}) ([r-][w-][x-][ps]) [0-9a-f]{8,} [0-9a-f]{2,}:[0-9a-f]{2,} [0-9]+(?: +(\\S.*))?")
+    val metric = Regex("[A-Z][A-Za-z_0-9]+:.*")
+    for (name in listOf("maps", "smaps")) {
+      val file = File("/proc/self/$name")
+      assertTrue(name, file.isFile && file.canRead() && name in File("/proc/self").list()!!)
+      assertEquals("/proc/$pid/$name", file.canonicalPath)
+      val lines = Files.readAllLines(file.toPath()).filter { name == "maps" || !metric.matches(it) }
+      var end = 0L
+      val library = mutableListOf<String>()
+      for (line in lines) {
+        val (from, to, permissions, path) = requireNotNull(form.matchEntire(line.trimEnd())) { "$name: $line" }.destructured
+        val start = java.lang.Long.parseUnsignedLong(from, 16)
+        assertTrue("$name: $line after ${end.toString(16)}", java.lang.Long.compareUnsigned(start, end) >= 0)
+        end = java.lang.Long.parseUnsignedLong(to, 16)
+        assertTrue(line, java.lang.Long.compareUnsigned(start, end) < 0)
+        if (path.endsWith("/libloaderfixture.so")) library += "$permissions $path"
+      }
+      // Both lists must extend well past the 32 KB buffer used for the other proc files.
+      if (mac) assertTrue("${lines.size} lines", lines.sumOf { it.length + 1 } > 65536)
+      if (mac || !apksim) {  // in the Linux image a library is in the loader's anonymous memory
+        assertEquals(name, setOf("r--p", "r-xp", "rw-p"), library.map { it.substringBefore(' ') }.toSet())
+        val path = library.map { it.substringAfter(' ') }.distinct().single()
+        assertTrue(path, path.startsWith(context.applicationInfo.nativeLibraryDir))
+        assertEquals("\u007fELF", FileInputStream(path).use { f -> ByteArray(4).also { f.read(it) } }.decodeToString())
+      }
+    }
+    if (mac) assertThrows(FileNotFoundException::class.java) { RandomAccessFile("/proc/self/maps", "rw").close() }
+    assertFalse(File("/proc/self/maps").delete())
+  }
+
+  @Test
+  fun concurrentMapReadersHaveIndependentSnapshots() {
     assumeTrue(mac)
-    for (name in listOf("maps", "smaps")) assertFalse(name, File("/proc/self/$name").exists())
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+    val ready = CountDownLatch(4)
+    try {
+      val readers = List(4) { i ->
+        pool.submit {
+          val file = File(if (i % 2 == 0) "/proc/self/maps" else "/proc/$pid/smaps")
+          ready.countDown()
+          assertTrue(ready.await(10, TimeUnit.SECONDS))
+          RandomAccessFile(file, "r").use { input ->
+            val original = ByteArray(4096)
+            input.readFully(original)
+            val text = file.readText()
+            assertTrue(text.endsWith('\n') && text.length > 65536)
+            assertEquals(i % 2 != 0, "\nRss:" in text)
+            input.seek(0)
+            val again = ByteArray(original.size)
+            input.readFully(again)
+            assertTrue(original.contentEquals(again))
+          }
+        }
+      }
+      readers.forEach { it.get(30, TimeUnit.SECONDS) }
+    } finally {
+      pool.shutdownNow()
+    }
   }
 }

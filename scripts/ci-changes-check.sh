@@ -18,6 +18,7 @@ want "docs/linux-docker.md runtime/src/main/java/dev/apksim/serve/Serve.java" "c
 want "runtime/src/main/java/dev/apksim/dex/ClassTranslator.java" "code startup affected cpu"
 want "native/elfloader.c" "code startup arm64 loader flutter"
 want "scripts/native-tmpfile-check.c" "code loader"
+want "scripts/native-maps-check.c" "code loader"
 # Cross-engine checks and the installed Mac package.
 for f in art/src/dev/apksim/art/Main.java art/res/dev/apksim/art/kit.dex art/kit/build.sh art/jvm.options scripts/{art-jdk,build-art}.sh \
          runtime/src/main/java/dev/apksim/{BinderLink,plugin/PortablePlugin,webview/PageScripts}.java; do
