@@ -25,6 +25,7 @@ CASES = [
     (f"checked type {SECRET}", f"checked type ({N} characters)"),
     (f"type {SECRET} {SECRET}", f"type ({2 * N + 1} characters)"),
     (f"type64 {B64}", f"type64 ({len(B64)} Base64 characters)"),
+    (f"checked replace64 {B64} v3", f"checked replace64 ({len(B64)} Base64 characters)"),
     (f"autofill fill {SECRET}", f"autofill fill ({N} characters)"),
     (f"devpush example.app {SECRET}", f"devpush example.app ({N} characters)"),
     *((f"system {verb} example.app {EXTRAS}", f"system {verb} example.app ({len(EXTRAS)} characters)")

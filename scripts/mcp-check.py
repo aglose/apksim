@@ -196,8 +196,10 @@ check(c.tool("type", selector="field=true", clear="false", text="oops")[1].get("
       "non-boolean clear refused")
 c.ok("type", tap_text="Trip note", clear=True, text="replacement")
 check('"replacement"' in c.ok("nodes"), "replace the focused multiline note by its label")
+c.ok("type", clear=True, text=note)
+check(json.dumps(note, ensure_ascii=False) in c.ok("nodes"), "replacement preserves blank lines, spaces and Unicode")
 c.ok("type", clear=True, text="")
-check("replacement" not in c.ok("nodes"), "clear the focused note without typing")
+check(json.dumps(note, ensure_ascii=False) not in c.ok("nodes"), "clear the focused note without typing")
 c.ok("tap", text="Home")
 
 t = c.ok("tap", ref=fab[0])
@@ -299,6 +301,20 @@ check("not on screen" in c.tool("tap", ref="e999")[0], "stale ref reports itself
 check(c.tool("open_url", url="file:///etc/hosts")[1].get("isError"), "file: links refused")
 # A new JVM keeps the port but starts with no lease, feed or cursor. Never repeat the restart action.
 c.ok("record", action="stop")
+for move, target, prefix in (("clear", {"tap_text": "Original"}, ""), ("clear", {}, ""),
+                             ("letter", {"tap_text": "Original"}, "a"), ("line", {}, "a\n")):
+    c.ok("open_url", url="apksim://edittext?move=" + move)
+    t, result = c.tool("type", clear=True, text=prefix + "private", **target)
+    screen = c.ok("nodes")
+    check(result.get("isError") and "editor changed" in t and "private" not in t
+          and ' "Other field" hint=' in screen and json.dumps(prefix or "Type here") in screen and "private" not in screen,
+          "stop replacement when focus moves on %s (%s)" % (move, "targeted" if target else "focused"))
+    c.ok("back")
+c.ok("open_url", url="apksim://edittext")
+c.ok("type", text="earlier" * 24, until="field=true")
+c.ok("type", clear=True, text="later")
+check('"later"' in c.ok("nodes"), "an already true until cannot let a replacement overtake queued text")
+c.ok("back")
 for strip in (0, 4, 5):
     c.ok("open_url", url="apksim://edittext?strip=%d" % strip)
     visible = strip > 4
@@ -383,7 +399,7 @@ FAKE = textwrap.dedent("""\
                 else:
                     f.write(('{"count":0,"nodes":[]}' if w == "ui" else "ok 1") + "\\n")
                 f.flush(); continue
-            if mode == "err" and w == "type64":
+            if mode == "err" and w in ("type64", "replace64"):
                 f.write("error: rejected " + line); f.flush(); continue
             if mode == "err" and w not in ("nodes", "activity", "config", "settle", "quit", "events"):
                 f.write("error: nope\\n"); f.flush(); continue
@@ -526,12 +542,12 @@ inst.tree.update(mcp.parse_tree(editor, (100, 100)))
 inst.cmd.side_effect = lambda cmd: json.dumps(["x.Main", 100, 100, editor]) if cmd == "ui-tree mcp" else "ok"
 server.t_type(dict(ref="e1", clear=True, text="a"))
 check([c.args[0] for c in inst.cmd.call_args_list] ==
-      ["ui-tree mcp", "clear-text v1", "type64 YQ==", "settle 2500 150", "ui-tree mcp"],
+      ["ui-tree mcp", "replace64 YQ== v1", "settle 2500 150", "ui-tree mcp"],
       "focused type verifies the editor and skips the tap and focus settle")
 inst.cmd.reset_mock()
 inst.cmd.side_effect = lambda cmd: "error: changed focus" if cmd.startswith("clear-text") else json.dumps(["x.Main", 100, 100, editor])
 try:
-    server.t_type(dict(ref="e1", clear=True, text="a"))
+    server.t_type(dict(ref="e1", clear=True, text=""))
 except mcp.Fail as err:
     check("changed focus" in str(err) and len(inst.cmd.call_args_list) == 2, "a failed clear stops before typing")
 else:
@@ -590,6 +606,9 @@ for bad in ("", "a\nb\rquit", "a\tb", "a\n\ud800"):
 t, res = qc.tool("type", text="abc")
 check(res.get("isError") and "line 1" in t and "YWJj" not in t and "abc" not in t,
       "a failed type hides even the encoded text")
+t, res = qc.tool("type", clear=True, text="abc")
+check(res.get("isError") and "replacement" in t and "YWJj" not in t and "abc" not in t,
+      "a failed replacement hides even the encoded text")
 for tool, kw in (("tap", dict(x=5, y=5)), ("key", dict(key="ENTER")), ("back", {}), ("swipe", dict(direction="up")),
                  ("device", dict(setting="appearance", value="dark")), ("open_url", dict(url="apksim://x"))):
     t, res = qc.tool(tool, **kw)

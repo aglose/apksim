@@ -17,9 +17,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`beforeInput`, from `FlightRecorder.input`); a second after an input, as before, it landed in the middle of
   what the input started (issue 320: a dropped screen load, a player stuck after its first picture). It ends in
   `Host.arrange`, as every stack change does. `rec-check.py` checks when they come.
-  A successful `clear-text [UI_ID]` ends the current typing run and records only `clear-text` after the
-  edit succeeds. Replay uses the focused editor, since ids change across processes. The keys test in
-  `replay-check.py` rejects a stale id, replaces text, checks the journal and replays the replacement.
+  `Host.clearEditor` ends the current typing run and records only `clear-text` after ACTION_SET_TEXT
+  succeeds for `clear-text`, `replace64` or the helper. Replay uses the focused editor, since ids change
+  across processes. The replacement's events go through normal input recording at dispatch. The keys test
+  in `replay-check.py` checks ordering behind queued text, stale ids, invalid UTF-8, the journal and replay.
   `scripts/replay-adb.py BUNDLE -s SERIAL --yes` plays a bundle on a device over adb (the checkpoint's data, /sdcard
   and Settings put back, its display set, `input.jsonl` at its recorded offsets; the network is live; issue 192).
   Only `--dry-run` works without `--yes`. Check before calling adb, even without data.zip (installation,

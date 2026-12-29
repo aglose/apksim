@@ -57,8 +57,11 @@ The `--rec*` options are read after the hand-off, so a recording launch still go
 | `db+values` | As `db`, plus bound values, ContentValues, simpleQuery results, and the SQL as written | the same |
 | `screen` | Turning it on, or `rec clear`, redraws the windows so a still screen has a first frame, and so does a screen that goes still right after a frame the rate limit passed over, so the last state of every change is kept. 5 frames a second, scaled to at most 960 px on the long side, JPEG quality 70 (`-Dapksim.rec.screenFps`, `-Dapksim.rec.screenMax`, read per launch) | The raster thread copies a presented frame at most 5 times a second; a low-priority thread scales and encodes it |
 
-A successful `clear-text` records the clear action alone. Replay clears the focused editor before typing
-the replacement. The clear entry omits the previous contents and the original editor's UI id.
+A successful clear from `clear-text`, MCP replacement or the ARTEMIS helper records only `clear-text`.
+Replay clears the focused editor. For MCP replacement the journal then contains the characters and Enter
+keys actually dispatched, subject to the usual password rules. The clear entry omits the previous contents
+and the original editor's UI id. Helper typing uses accessibility directly and produces no input events.
+The recorder uses helper-supplied passwords to scrub matching requests as it does for autofill.
 
 Covered by `db`: Room's framework driver, SQLDelight's Android driver, `SQLiteOpenHelper` code. Not covered: a bundled
 SQLite (androidx.sqlite's `BundledSQLiteDriver`, which ships its own native library), or SQLite reached from native

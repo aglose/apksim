@@ -478,8 +478,14 @@ def keys_checks():
     check(d.wait_text(lambda t: t == "abc") is not None, "recorded: the text is in the field")
     uid = json.loads(d("ui find field=true"))["nodes"][0]["id"]
     check(d("clear-text stale").startswith("error:"), "refuse a stale editor before recording a clear")
-    check(d("clear-text " + uid) == "ok", "clear the focused editor by its current UI id")
-    d("type xyz")
+    check(d("type64 " + "YWJj" * 24) == "ok" and d("clear-text " + uid) == "ok",
+          "clear by UI id after the entire queued type, without waiting between commands")
+    check(d.wait_text(lambda t: t == "Type here", seconds=2) is not None, "clear left only the hint")
+    d("type abc")
+    check(d("checked replace64 eHl6 stale").startswith("failed error:"), "refuse replacement in a stale editor")
+    check(d("checked replace64 /w== " + uid).startswith("failed error:") and "abc" in d.texts(),
+          "invalid UTF-8 fails before clearing")
+    check(d("checked replace64 eHl6 " + uid) == "ok ok", "guarded replacement completes before replying")
     check(d.wait_text(lambda t: t == "xyz") is not None, "recorded: replacement text only")
     time.sleep(0.5)
     bundle, due = os.path.join(a.out, "keys.apkrec"), os.path.join(a.out, "keys-due.apkrec")
@@ -498,7 +504,8 @@ def keys_checks():
             if name == "input.jsonl":
                 journal, at = [json.loads(line) for line in data.splitlines()], None
                 clears = [e["cmd"] for e in journal if e.get("cmd", [])[:1] == ["clear-text"]]
-                check(clears == [["clear-text"]], "only the successful clear recorded, without an id or field contents")
+                check(clears == [["clear-text"], ["clear-text"]] and b"replace64" not in data and b"eHl6" not in data,
+                      "only successful clears recorded, without ids or replacement payloads")
                 for e in journal:
                     at = e if "cmd" in e else at
                     if at:

@@ -760,7 +760,8 @@ public class Host {
           pendingScript.removeFirstOccurrence(new SimWindow.Event(AFTER_INPUT, 0, 0, 0));
           AfterInput late = afterInput.poll();
           System.err.println("[apksim] " + late.cmd.args[0] + ": the input queued before it was not done after " + AFTER_INPUT_NANOS / 1_000_000_000L + " s, not waiting longer");
-          answer(late.cmd);
+          if (editsText(late.cmd.args)) late.cmd.fail("error: earlier input did not finish");
+          else answer(late.cmd);
         }
         if (LazySystemServices.isLoaded("alarm")) TimeZones.ShadowSimAlarmManager.fireWallClockAlarms();
         Control.Pending cmd;
@@ -812,7 +813,7 @@ public class Host {
             continue;
           }
           // Also behind an event this turn dispatched: what it posted runs below (Back on the root activity hides the app).
-          if (startsActivity(cmd.args) && (!pendingScript.isEmpty() || drag != null || lastInput == start)) {
+          if ((startsActivity(cmd.args) || editsText(cmd.args)) && (!pendingScript.isEmpty() || drag != null || lastInput == start)) {
             afterInput.add(new AfterInput(cmd, System.nanoTime()));
             pendingScript.add(new SimWindow.Event(AFTER_INPUT, 0, 0, 0));
             continue;
@@ -1061,6 +1062,10 @@ public class Host {
     if (hostOwned) Watchdog.hold();
     if (startsActivity(cmd.args) || cmd.args[0].equals("restart")) Updates.stopAsked = false;
     try {
+      if (cmd.args[0].equals("replace64")) {
+        beginReplacement(cmd);  // answers after dispatch, or at the first change of editor
+        return;
+      }
       reply = cmd instanceof RawScreencap shot && copyDisplay(shot) ? "ok" : runCommand(cmd.args);
     } catch (Crashes.AppCrash crash) {
       // App code threw in a transition the command ran: a crash, as on a device (below). Answered first, so the
@@ -1460,6 +1465,7 @@ public class Host {
     });
     controls.results().clear();
     controls.permissions().clear();
+    if (replacement != null) endReplacement("error: dropped by a restart");
     pendingScript.clear();
     for (AfterInput a; (a = afterInput.poll()) != null; ) a.cmd.fail("error: dropped by a restart");
     drags.clear();
@@ -1895,17 +1901,23 @@ public class Host {
   private static final long MAX_ROTARY_MS = 120_000;
   /** In pendingScript: the next of {@link #afterInput} runs here. */
   private static final int AFTER_INPUT = 102;
+  /** Holds the place of a single guarded replacement through its last character. */
+  private static final int REPLACE = 103;
   /** The longest a command waits for the input before it (minutes of `rotary`, a page of text): less than the 30 s drive.py waits for an answer. */
   private static final long AFTER_INPUT_NANOS = 20_000_000_000L;
 
   private record AfterInput(Control.Pending cmd, long since) {}
 
   /**
-   * Commands that start an activity, waiting for the input queued before them: Back, keys and text are answered once
+   * Commands that start an activity or clear an editor, waiting for the input queued before them: Back, keys and text are answered once
    * queued, and an `open` sent next covered the screen they were meant for before they were dispatched (issue 1178).
-   * On a device `input` returns once its events are handled. Every other command runs at once, a gesture going on or not.
+   * A clear would erase only a prefix. Reads can still run at once, a gesture going on or not.
    */
   private final ArrayDeque<AfterInput> afterInput = new ArrayDeque<>();
+
+  private static boolean editsText(String[] a) {
+    return a[0].equals("clear-text") || a[0].equals("replace64");
+  }
 
   private static boolean startsActivity(String[] a) {
     return a[0].equals("open") || a.length > 1 && (a[0].equals("system") && (a[1].equals("deliver") || a[1].equals("activate"))
@@ -2096,11 +2108,8 @@ public class Host {
       }
       return new SimWindow.Event(SimWindow.ROTARY, w / 2f, h / 2f, repeat.value());
     }
-    if (repeat.type() != SimWindow.CHAR) committingRun = null;
-    else if (committingRun == null) committingRun = runNeedsCommit();
-    if (committingRun != null && now - lastInput < KEY_ANSWER_NANOS && waitsForKey((char) repeat.value(), repeat.y() == SimWindow.PASTED)) return null;
-    if (repeat.type() == SimWindow.KEY && textUnanswered && now - lastInput < KEY_ANSWER_NANOS && !types((int) repeat.value(), (int) repeat.x())
-        && mayAnswerKeysLate(keyTarget(rootViews()))) return null;
+    if (repeat.type() == REPLACE) return nextReplacement(now - lastInput);
+    if (waitingForKey(repeat, pendingScript, now - lastInput)) return null;
     SimWindow.Event e = pendingScript.poll();
     if (e.type() == AFTER_INPUT) {
       answer(afterInput.poll().cmd);
@@ -2111,6 +2120,70 @@ public class Host {
     if (e == null || e.type() != DRAG) return e;
     drag = drags.poll();
     return drag.down(now);
+  }
+
+  // The marker stays ahead of later input, even from another controller. Keep the actual events separate
+  // so a focus change discards only this command's suffix. Ordinary typing never walks the accessibility tree.
+  private record Replacement(Control.Pending cmd, View host, int virtualId, ArrayDeque<SimWindow.Event> events) {}
+  private Replacement replacement;
+
+  private void beginReplacement(Control.Pending cmd) {
+    String[] a = cmd.args;
+    try {
+      if (a.length < 2 || a.length > 3) throw new IllegalArgumentException();
+      byte[] bytes = java.util.Base64.getDecoder().decode(a[1]);
+      String text = java.nio.charset.StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+      ArrayDeque<SimWindow.Event> events = new ArrayDeque<>();
+      for (char ch : text.toCharArray()) {
+        if (ch < ' ' && ch != '\n') throw new IllegalArgumentException();
+        events.add(ch == '\n' ? new SimWindow.Event(SimWindow.KEY, 0, 0, KeyEvent.KEYCODE_ENTER)
+            : new SimWindow.Event(SimWindow.CHAR, 0, 0, ch));
+      }
+      Nodes.Node editor = clearEditor(a.length == 3 ? a[2] : null);
+      if (editor == null) {
+        cmd.fail("error: cannot clear the focused editor");
+        return;
+      }
+      replacement = new Replacement(cmd, editor.host, editor.virtualId, events);
+      committingRun = null;
+      pendingScript.addFirst(new SimWindow.Event(REPLACE, 0, 0, 0));
+    } catch (Crashes.AppCrash crash) {
+      throw crash;
+    } catch (Exception ex) {
+      cmd.fail("error: cannot replace text");  // never echo a payload or a provider's exception
+    }
+  }
+
+  private SimWindow.Event nextReplacement(long elapsed) {
+    if (replacement.events.isEmpty()) {
+      endReplacement(null);
+      return null;
+    }
+    if (waitingForKey(replacement.events.peek(), replacement.events, elapsed)) return null;
+    // A clear listener, a key or Enter may move focus, even between virtual fields on the same View.
+    Nodes.Node current;
+    try {
+      current = focusedEditor(null);
+    } catch (RuntimeException unavailable) {
+      // A provider that stops answering during the edit must not turn a control query into an app crash.
+      endReplacement("error: cannot verify the focused editor");
+      return null;
+    }
+    if (current == null || current.host != replacement.host || current.virtualId != replacement.virtualId
+        || focusOf(keyTarget(rootViews())) != replacement.host) {
+      endReplacement("error: editor changed during replacement");
+      return null;
+    }
+    return replacement.events.remove();
+  }
+
+  private void endReplacement(String error) {
+    pendingScript.removeFirstOccurrence(new SimWindow.Event(REPLACE, 0, 0, 0));
+    committingRun = null;
+    pendingHighSurrogate = 0;
+    if (error == null) replacement.cmd.finish("ok");
+    else replacement.cmd.fail(error);
+    replacement = null;
   }
 
   /** How long keys wait for a new activity's window: the input dispatcher's timeout on a device. */
@@ -3157,6 +3230,13 @@ public class Host {
         : Nodes.focusedEditor(AccessibleWindows.reported(rootViews()), h.w, h.h, id);
   }
 
+  static Nodes.Node clearEditor(String id) {
+    Nodes.Node editor = focusedEditor(id);
+    if (editor == null || !editor.setText("")) return null;
+    FlightRecorder.editorCleared();
+    return editor;
+  }
+
   /** "home" or "lock" while that screen is in front of the app, else null. */
   static String hiddenBy() {
     Host h = current;
@@ -4064,8 +4144,17 @@ public class Host {
   }
   private static final long KEY_ANSWER_NANOS = 100_000_000L;
 
-  private boolean runNeedsCommit() {
-    for (SimWindow.Event e : pendingScript) {
+  private boolean waitingForKey(SimWindow.Event e, ArrayDeque<SimWindow.Event> queue, long elapsed) {
+    if (e.type() != SimWindow.CHAR) committingRun = null;
+    else if (committingRun == null) committingRun = runNeedsCommit(queue);
+    if (elapsed >= KEY_ANSWER_NANOS) return false;
+    if (committingRun != null) return waitsForKey((char) e.value(), e.y() == SimWindow.PASTED);
+    return e.type() == SimWindow.KEY && textUnanswered && !types((int) e.value(), (int) e.x())
+        && mayAnswerKeysLate(keyTarget(rootViews()));
+  }
+
+  private boolean runNeedsCommit(ArrayDeque<SimWindow.Event> queue) {
+    for (SimWindow.Event e : queue) {
       if (e.type() != SimWindow.CHAR) return false;
       if (!hasMappedKey(keysOf((char) e.value()))) return true;
     }
@@ -4917,9 +5006,7 @@ public class Host {
         }
       }
       case "clear-text" -> {
-        Nodes.Node editor = focusedEditor(a.length > 1 ? a[1] : null);
-        if (editor == null || !editor.setText("")) return Answers.failed("error: cannot clear the focused editor");
-        FlightRecorder.editorCleared();
+        if (clearEditor(a.length > 1 ? a[1] : null) == null) return Answers.failed("error: cannot clear the focused editor");
       }
       case "type64" -> {
         // type64 BASE64: UTF-8 text typed as it is, spaces included (a command line splits on whitespace).

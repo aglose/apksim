@@ -44,8 +44,8 @@ def shown_command(cmd):
     if verb == "type":
         text = stripped[5:] if stripped.startswith("type ") else ""
         return f"type ({len(text)} characters)"
-    if verb == "type64":
-        return f"type64 ({len(parts[1]) if len(parts) > 1 else 0} Base64 characters)"
+    if verb in ("type64", "replace64"):
+        return f"{verb} ({len(parts[1]) if len(parts) > 1 else 0} Base64 characters)"
     if verb == "key" and len(parts) > 1 and types(parts[1]) and not {"ctrl", "meta"} & set(parts[2:]):
         return f"key ({([n for n in parts[2:] if n.isdigit()] or ['1'])[-1]} characters)"
     if verb == "autofill" and len(parts) > 2 and parts[1] == "fill":

@@ -190,7 +190,10 @@ inside the display and every scrolling ancestor. A field reference expires when 
 even if the value stays the same.
 
 The call fails before typing if the target is not editable, focus landed on a different editor,
-or the editor refused the accessibility set-text action. The optional ART engine omits `clear`.
+or the editor refused the accessibility set-text action. Replacement waits for earlier queued input, even
+when an earlier `until` was already true. If clearing or typing moves focus, the tool stops before sending
+another character or Enter and reports an error. The clear and any text already typed remain in effect.
+Check the field before retrying. The optional ART engine omits `clear`.
 
 ### Waiting for a change
 

@@ -47,15 +47,17 @@ def stub(apk, code):
 
 
 @contextlib.contextmanager
-def device(apk, serial, folder):
+def device(apk, serial, folder, *options):
     if serial:
         yield serial
         return
     log = folder / "instance.log"
     with log.open("w") as out:
         proc = subprocess.Popen([ROOT / "apksim", "--headless", "--no-autofill", "--fresh", "--data-slots", "artemischeck",
-                                 "--control", "auto", "--adb", "auto", apk], stdout=out, stderr=out,
-                                env=dict(os.environ, APKSIM_STANDBY="0", APKSIM_NO_DEFAULTS="1"))
+                                 "--control", "auto", "--adb", "auto", *options, Path(apk).resolve()],
+                                cwd=folder, stdout=out, stderr=out,
+                                env=dict(os.environ, APKSIM_STANDBY="0", APKSIM_NO_DEFAULTS="1",
+                                         APKSIM_HOME=str(folder), APKSIM_NO_TRAIN="1"))
     control = None
 
     def stop():
@@ -93,7 +95,7 @@ def device(apk, serial, folder):
         yield serial
 
 
-def check(serial, folder):
+def check(serial, folder, recording=False):
     def adb(*args):
         return subprocess.check_output([ADB, "-s", serial, *args], text=True, timeout=60).strip()
 
@@ -208,6 +210,42 @@ def check(serial, folder):
         action("type", text="7", append=True)
         shell("apksim", "settle")
         assert 'text="7"' in request("/dump_xml", token)
+        if recording:
+            # Only our private instance has the local TLS fixture mapped in. Compose reports bullets
+            # for the password, so the recorder cannot recover the value by reading the editor.
+            shell("apksim", "rec", "on", "input", "net")
+            shell("apksim", "rec", "checkpoint", "now")
+            action("clear")
+            shell("apksim", "open", "apksim://network?signin=1")
+            shell("apksim", "settle")
+            shell("apksim", "tap-text", "Password")
+            shell("apksim", "settle")
+            password = "correct horse"  # scripts/network-fixture.py
+            action("type", text=password)
+            shell("apksim", "settle")
+            assert not request("/action", token, dict(cmd="type", append=True, text="x"))["success"]
+            shell("apksim", "tap-text", "Sign", "in")
+            for _ in range(100):
+                if "signin: 200" in request("/dump_xml", token):
+                    break
+                time.sleep(.1)
+            else:
+                raise AssertionError("fixture sign-in failed")
+            assert shell("apksim", "rec", "save", "helper.apkrec").startswith("saving")
+            for _ in range(100):
+                if "KB in" in shell("apksim", "rec"):
+                    break
+                time.sleep(.1)
+            shell("apksim", "rec", "off")
+            with zipfile.ZipFile(folder / "helper.apkrec") as bundle:
+                har = bundle.read("network.har")
+                entries = json.loads(har)["log"]["entries"]
+                signin, = [e for e in entries if e["request"]["url"].endswith("/v1/signin")]
+                journal = bundle.read("input.jsonl")
+                assert password.encode() not in har + journal and signin.get("_apksimRedactedInput")
+                assert json.loads(signin["request"]["postData"]["text"])["password"] == "x" * len(password)
+                commands = [json.loads(line).get("cmd", []) for line in journal.splitlines()]
+                assert [cmd for cmd in commands if cmd[:1] == ["clear-text"]] == [["clear-text"]]
         for screen, package in (("home", "com.android.launcher3"), ("lock", "com.android.systemui")):
             shell("apksim", screen)
             try:
@@ -276,5 +314,15 @@ if __name__ == "__main__":
     if bool(args.apk) == bool(args.serial):
         parser.error("give APP.apk or --serial SERIAL")
     cleanup_check()
-    with tempfile.TemporaryDirectory() as tmp, device(args.apk, args.serial, Path(tmp)) as serial:
-        check(serial, Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as cleanup:
+        folder = Path(tmp).resolve()
+        options = []
+        if args.apk:
+            fixture = cleanup.enter_context(subprocess.Popen(
+                [sys.executable, ROOT / "scripts/network-fixture.py", folder], stdout=subprocess.PIPE, text=True))
+            cleanup.callback(fixture.terminate)
+            ready = re.fullmatch(r"ready (\d+)", fixture.stdout.readline().strip())
+            assert ready, "network fixture did not start"
+            options = ["--network-host", "api.apksim.test=127.0.0.1:" + ready[1], "--network-trust", folder / "cert.pem"]
+        serial = cleanup.enter_context(device(args.apk, args.serial, folder, *options))
+        check(serial, folder, recording=bool(args.apk))

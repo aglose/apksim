@@ -683,10 +683,11 @@ leave the reference tree intact for the final diff. `tap` answers when its event
 that moves was tapped at its old place. `tree` ends the wait on a screen that keeps animating. A failed tap stops the
 loop and reports how many were confirmed.
 `t_type` (#1419 A3) validates text before tapping and skips the focus tap and settle for a focused editor.
-`clear` passes the live target's UI id to `clear-text`, so a focus change cannot clear a different field. Each LF sends `key ENTER` and each nonempty line
-uses `type64` as in `journey.py`, preserving spaces and Unicode in one command without reading the host clipboard
-(`paste`). The reply reports the character count. Errors omit the rejected line's payload.
-`mcp-check.py` reads a multiline note back on Trips and checks an error from a stand-in that echoes its input.
+`clear` passes the live target's UI id when given, to `clear-text` for empty text or `replace64` for a
+replacement. Host binds the whole replacement to the editor it clears, even without a target. Ordinary
+typing still sends `key ENTER` for each LF and `type64` for each nonempty line. Both preserve spaces and
+Unicode. Errors omit the payload even if the instance echoes it. `mcp-check.py` checks multiline notes,
+focus changes on clear, a letter and Enter, and immediate replacement after an already satisfied wait.
 
 ## Code notes
 - **An app's restart in a session** (issue 658, docs/restart.md "In a browser tab"; the instance's side is host.md

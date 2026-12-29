@@ -61,7 +61,7 @@ In a shared JVM desktop, `activity` and `stack` report the focused app. On the s
 Each stack lists its top first. `windows` includes stopped activities from all stacks.
 
 Input commands (`tap`, `swipe`, `type`, `key`, `back`...) are answered once queued, and Host's loop dispatches them on its next turns.
-A command that starts an activity (`open`, `system activate`, `system deliver`, `notifications open|action|reply|ongoing`) runs and is answered after the input queued before it, and what that input posted (Back on the root activity only posts the way to the home screen: an `open` read in the turn that dispatched it was started behind that screen), at most 20 s later (then it runs anyway, with a log line); every other command, and other clients' reads, run at once, a gesture or a long `type` going on or not, and `restart` drops what is queued, answering such an `open` with an error. Before (issue 1178) an `open` read in the same loop turn as a `back` just answered covered the screen it was for, and Back was lost.
+A command that starts an activity (`open`, `system activate`, `system deliver`, `notifications open|action|reply|ongoing`) runs and is answered after the input queued before it, and what that input posted (Back on the root activity only posts the way to the home screen: an `open` read in the turn that dispatched it was started behind that screen), at most 20 s later (then it runs anyway, with a log line). `clear-text` and `replace64` wait behind earlier input in the same queue and fail if it takes more than 20 s. Other clients' reads still run at once. `restart` drops queued input and fails waiting commands and active replacements. Before (issue 1178) an `open` read in the same loop turn as a `back` just answered covered the screen it was for, and Back was lost.
 Back, keys and text sent before a new activity's window has its first layout wait for it (`Host.windowTakes`), 5 s at most, as a device's input dispatcher does; with no window to wait for they are dropped, and the log says so (`[apksim] no window takes keys: dropped ...`). Behind the home or lock screen they are dropped silently, and touches do not wait. `scripts/input-order-check.py`.
 For screenshot tests (docs/snapshots.md): `settle [MAX_MS] [QUIET_MS] [HORIZON_MS]` (answers once nothing is queued,
 dirty or wanting a frame (a vsync requested for HORIZON_MS with no frame drawn, as an open Compose Popup's position polling does, is ignored and the answer says so: issue 612, `Host.busy`) and no main-thread message is due within HORIZON_MS (not counting a caret blink or AndroidX ProfileInstaller's delayed startup write), for QUIET_MS of real time with no frame
@@ -563,8 +563,11 @@ hashes and taps). `F` means input focus and `S` selected. The crawler ignores bo
 `ui-tree mcp [SELECTOR]` returns JSON [activity, width, height, records] directly from the same walk, without
 truncation checks. A record has depth, role, resource id or Compose test tag, flags, bounds, text, description, hint,
 UI id and, for a match, the selector result. Password text stays empty. `clear-text [UI_ID]` writes through
-ACTION_SET_TEXT only on the unique visible, enabled, focused editor and checks its id if supplied. Like typing,
-this is a write under a control lease.
+ACTION_SET_TEXT only on the unique visible, enabled, focused editor and checks its id if supplied.
+`replace64 BASE64 [UI_ID]` validates UTF-8 before clearing, then dispatches characters and Enter for LF.
+Host keeps its events behind a single queue marker. Before each it checks the focused editor's host View
+and virtual id and the key window's focus. A change drops only the remaining replacement and fails the
+command. Success comes after the last dispatch. Both commands count as writes under a control lease.
 
 *Views that say nothing until asked* (`LateTrees`; a WebView's page: webview.md, "The tree"): Flutter builds its semantics tree only while AccessibilityManager is enabled, so `nodes` had one empty view
 until `screenreader on`. A command that reads the tree (`LateTrees.reads`) first looks for a shown view whose class, not the framework's, overrides
@@ -622,7 +625,7 @@ Before probing any slot lock, erase checks the package syntax and exact director
 check) uses temporary slots and holds a lock across processes in checkout, installed and `APKSIM_HOME` layouts.
 `scripts/ctl.py list` / `ctl.py [@PID|@PORT|@APKNAME] CMD [ARGS] [';' CMD...]` finds running instances by themselves
 (each writes `work/tmp/<pid>/control.port`, and `launch.info` with APK, device and launch owner); `--control auto` takes a free port.
-`ctl.py` (for a chain of commands) and `drive.py` print the length instead of the text of `type`, `type64`, `autofill fill`,
+`ctl.py` (for a chain of commands) and `drive.py` print the length instead of the text of `type`, `type64`, `replace64`, `autofill fill`,
 `devpush` (not its package), the last word (the extras) of `system deliver|result|bind|broadcast`, a `key` that types, `clipboard set` and `auth`: the instance's
 own log line (`CommandLog`) hides the same ones. A `key` that types (`CommandLog.typingKey`: letters, digits, symbols, Space, the number pad,
 Shift and Alt; the flight recorder's rule for a password field too) is `key (1 characters)`, its modifiers left out, since a password also comes a key at a

@@ -248,7 +248,9 @@ broadcast token in the header or query. It belongs to one installation and is ch
 XML and JSON dumps share `AdbShell.awaitTree` with uiautomator for providers that need accessibility enabled.
 `UiDump.xml` reads only the active window. On the same main-loop turn, `Host.runningScreen` supplies a private
 bitmap unless Home or Lock hides the app. The helper thread encodes and recycles it. An empty View editor's
-hint is skipped on append. Password append is refused. Gesture replies use adb input's delivery wait. The settings switches don't bind a service.
+hint is skipped on append. Password append is refused. Before a password replacement the helper calls
+`FlightRecorder.leftOutValue` for HAR redaction, since Compose exposes only bullets. A successful helper
+clear uses the same `Host.clearEditor` journal entry as control. Gesture replies use adb input's delivery wait. The settings switches don't bind a service.
 No phone recents or shade, raw JSON-RPC, invisible nodes or accessibility event stream. The protocol check
 uses a manifest fixture and stdlib HTTP. It runs without the upstream CLI or an LLM.
 

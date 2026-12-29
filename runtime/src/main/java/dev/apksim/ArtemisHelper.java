@@ -205,12 +205,14 @@ final class ArtemisHelper {
         yield ok;
       }
       case "type", "clear" -> AdbShell.onMain(() -> {
+        if (cmd.equals("clear")) return Host.clearEditor(null) != null;
         Nodes.Node n = Host.focusedEditor(null);
         if (n == null) return false;
-        if (cmd.equals("clear")) return n.setText("");
         boolean append = request.optBoolean("append", false);
         if (append && n.info.isPassword()) return false;  // never write masking characters back
-        return n.setText((append && !n.info.isShowingHintText() ? n.text() : "") + request.getString("text"));
+        String text = request.getString("text");
+        if (n.info.isPassword()) FlightRecorder.leftOutValue(text);  // Compose exposes only bullets to the recorder
+        return n.setText((append && !n.info.isShowingHintText() ? n.text() : "") + text);
       });
       case "clipboard" -> "ok".equals(AdbShell.control("clipboard", "set", request.getString("text")));
       case "global" -> switch (request.getString("action")) {

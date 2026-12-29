@@ -174,6 +174,10 @@ clipboard, Back and Home. Appending to password fields and opening Recents, noti
 return failure. The phone has no system UI for those panels. Reinstalling or removing the helper invalidates
 the token. The adb device itself still trusts every connected adb client.
 
+The flight recorder logs a successful helper clear as `clear-text`. Helper typing uses accessibility
+and produces no keystrokes to replay. Password replacements use the same request redaction as autofill
+when the recorder saves a HAR.
+
 ## Maestro
 
 Use `apksim maestro` for flows that stop the app, launch it cold or clear its data. Put `adb` and the Maestro CLI

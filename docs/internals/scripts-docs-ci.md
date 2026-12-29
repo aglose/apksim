@@ -6,7 +6,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 ## Layout notes
 - `scripts/artemis-helper-check.py APP.apk` launches the Compose test app headless with `--adb auto`.
   The Linux app leg passes `--serial SERIAL` on the existing adb session after `adb-check.py`. A generated
-  binary manifest exercises companion installation, authentication and replacement. A stand-in fails
+  binary manifest exercises companion installation, authentication and replacement. The standalone run
+  also checks password append refusal, sign-in HAR redaction against the local TLS fixture and a clear in
+  the input journal. The shared serial has no fixture mapping. A stand-in fails
   cleanup commands to check the remaining restores, forward removal and shutdown of the owned child. See adb.md.
 - `scripts/check-temp-cleanup.py` (CI quick check) checks the EXIT traps in `check-train-status.sh`,
   `check-state-folders.sh`, `check-migrate-state.sh`, `check-sandbox-writes.sh`, `check-avd.sh` and

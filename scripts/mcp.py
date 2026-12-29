@@ -1034,13 +1034,24 @@ class Server:
                 self.act(i, "tap %d %d" % center(editor))
                 self.settle(i)
         if clear:
-            self.act(i, "clear-text" + (" " + editor["uid"] if editor else ""))
-        # type64 keeps spaces and Unicode together. Never echo its payload, even in a failed reply.
-        for index, part in enumerate(data.split(b"\n")):
-            if index:
-                self.act(i, "key ENTER")
-            if part and i.cmd("type64 " + base64.b64encode(part).decode()) != "ok":
-                raise Fail("type: instance rejected line %d" % (index + 1))
+            target = " " + editor["uid"] if editor else ""
+            if not data:
+                self.act(i, "clear-text" + target)
+            else:
+                # One command pins even an untargeted replacement to the editor it clears. Do not
+                # echo the reply: an older or third-party instance could include the whole payload.
+                reply = i.cmd("replace64 " + base64.b64encode(data).decode() + target)
+                if reply == "error: editor changed during replacement":
+                    raise Fail("type: editor changed during replacement, check the field before retrying")
+                if reply != "ok":
+                    raise Fail("type: instance rejected replacement")
+        else:
+            # type64 keeps spaces and Unicode together. Never echo its payload, even in a failed reply.
+            for index, part in enumerate(data.split(b"\n")):
+                if index:
+                    self.act(i, "key ENTER")
+                if part and i.cmd("type64 " + base64.b64encode(part).decode()) != "ok":
+                    raise Fail("type: instance rejected line %d" % (index + 1))
         return self.finish_action(i, "typed %d chars ok" % len(t), before, a)
 
     def t_key(self, a):
