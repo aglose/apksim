@@ -105,7 +105,10 @@ The phone starts with GPS and passive providers enabled and no coordinates. A re
 current location can wait up to 30 seconds for the first simulated fix. Supplying coordinates
 also enables the network and fused providers. The app still needs location permission.
 Use `location none` to disable updates and discard the previous fix.
-GPX files, Play services and pending-intent subscriptions are outside this implementation.
+Moving routes include speed and bearing in framework and plugin fixes. Listener requests
+can set a duration, minimum distance, minimum interval and update limit. A flush queues
+completion on the listener's executor. GPX files, hardware batching, Criteria and PendingIntent
+subscriptions are unsupported.
 
 Run `sensor list` to see the simulated hardware and current values. Try `sensor tilt -45 0`,
 `sensor light 300`, `sensor proximity near` or `sensor reset`. Set initial values with

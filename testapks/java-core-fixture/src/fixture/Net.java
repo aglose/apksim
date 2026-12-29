@@ -52,7 +52,11 @@ public final class Net {
     e.addError(SslError.SSL_UNTRUSTED);
     same(SslError.SSL_UNTRUSTED, e.getPrimaryError());
     yes(e.hasError(SslError.SSL_EXPIRED) && !e.hasError(SslError.SSL_IDMISMATCH), "errors");
-    same(-1L, TrafficStats.getTotalRxPackets());
+    // Earlier parts can exchange loopback traffic in this guest. Only the guest's UID is tracked.
+    long packets = TrafficStats.getTotalRxPackets();
+    yes(packets >= 0, "guest packet counter");
+    same(packets, TrafficStats.getUidRxPackets(android.os.Process.myUid()));
+    same(0L, TrafficStats.getUidRxPackets(android.os.Process.myUid() + 1));
 
     services((NsdManager) context.getSystemService(Context.NSD_SERVICE));
   }

@@ -252,7 +252,9 @@ its certificate). Any option turns it on; without one, the hooks cost one static
 - ART's kit ConnectivityManager advertises one simulated DNS server, the router. WifiManager
   reports it as dns1 in the DHCP lease. Cellular link properties have their own interface and
   no DHCP server. WifiTest checks snapshots and callback values. System lookups still follow
-  the launch policy.
+  the launch policy. The Net fixture in JavaCoreTest compares the total packet count with
+  the guest UID because earlier fixture parts can already have used loopback. Other UIDs
+  report zero.
 - LinkProperties and bandwidth (`HostNetworks`): the Wi-Fi network has a default route, one DNS server and a DHCP server,
   route and DHCP server the router's address, taken as the subnet's first, not from the host's routing table, so it can be
   wrong. The DNS server is the host's first in `/etc/resolv.conf` (IPv4 if it has one), as an app with a resolver of its own

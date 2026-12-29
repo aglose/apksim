@@ -367,7 +367,7 @@ final class Processes {
         // On mains with a full battery, like the sticky ACTION_BATTERY_CHANGED.
         switch (method) {
           case "getIntProperty(I)I" -> {
-            return switch ((int) a[0]) { case 1 -> 4_000_000; case 2, 3 -> 0; case 4 -> 100; case 6 -> 5; default -> Integer.MIN_VALUE; };
+            return switch ((int) a[0]) { case 1 -> 4_000_000; case 2, 3 -> 0; case 4 -> 100; case 6 -> 5; default -> vm.framework.targetSdk() < 28 ? 0 : Integer.MIN_VALUE; };
           }
           case "getLongProperty(I)J" -> { return switch ((int) a[0]) { case 1 -> 4_000_000L; case 2, 3 -> 0L; case 4 -> 100L; case 6 -> 5L; default -> Long.MIN_VALUE; }; }
           case "getStringProperty(I)" + S -> { return null; }

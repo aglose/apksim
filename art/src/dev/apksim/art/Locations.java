@@ -12,7 +12,7 @@ final class Locations {
   private static final List<String> PHONE = List.of("gps", "network", "passive");
   private static final List<String> START_ENABLED = List.of("gps", "passive");
   private static final List<String> INJECTED = List.of("gps", "network", "passive", "fused");
-  record Point(double latitude, double longitude, long time, long elapsed, long epoch) {
+  record Point(double latitude, double longitude, long time, long elapsed, long epoch, float speed, float bearing) {
     Obj location(Vm vm, String provider) {
       Obj value = vm.construct(LOCATION, "(Ljava/lang/String;)V", provider);
       vm.call(value, "setLatitude", "(D)V", Double.doubleToLongBits(latitude));
@@ -20,6 +20,10 @@ final class Locations {
       vm.call(value, "setTime", "(J)V", time);
       vm.call(value, "setElapsedRealtimeNanos", "(J)V", elapsed);
       vm.call(value, "setAccuracy", "(F)V", Float.floatToIntBits(5));
+      if (speed > 0) {
+        vm.call(value, "setSpeed", "(F)V", Float.floatToIntBits(speed));
+        vm.call(value, "setBearing", "(F)V", Float.floatToIntBits(bearing));
+      }
       return value;
     }
   }
@@ -29,29 +33,63 @@ final class Locations {
     final Obj looper;
     final long interval;
     final double distance;
-    final boolean single;
+    final long expires;
+    int remaining;
+    Obj timer;
     Point last;
     volatile boolean cancelled;
-    Subscription(String provider, Object listener, Object executor, Obj looper, long interval, double distance, boolean single) {
+
+    Subscription(String provider, Object listener, Object executor, Obj looper, long interval, double distance,
+        int remaining, long expires) {
       this.provider = provider;
       this.listener = java.util.Objects.requireNonNull(listener);
       this.executor = executor;
       this.looper = looper;
       this.interval = interval;
       this.distance = distance;
-      this.single = single;
+      this.remaining = remaining;
+      this.expires = expires;
     }
 
-    synchronized void send(Vm vm, Point fix) {
-      if (last != null && last.epoch == fix.epoch && (single || fix.elapsed - last.elapsed < interval * 1e6 || meters(fix, last) < distance)) return;
-      last = fix;
-      Runnable deliver = () -> {
-        if (fix.epoch != of(vm).epoch) return;
-        if (single) synchronized (of(vm).subscriptions) { of(vm).subscriptions.remove(this); }
-        if (!cancelled && allowed(vm)) vm.call(listener, "onLocationChanged", "(" + LOCATION + ")V", fix.location(vm, provider));
-      };
+    void dispatch(Vm vm, Runnable deliver) {
       if (looper != null) vm.framework.loopers.post(looper, Tasks.of(deliver), 0);
       else Tasks.execute(vm, executor, deliver);
+    }
+
+    void send(Vm vm, Point fix) {
+      Locations state = of(vm);
+      synchronized (state.subscriptions) {
+        if (cancelled || vm.framework.now() >= expires) return;
+        if (last != null && last.epoch == fix.epoch &&
+            (fix.elapsed - last.elapsed < interval * 1e6 || meters(fix, last) < distance)) return;
+        last = fix;
+      }
+      dispatch(vm, () -> {
+        synchronized (state.subscriptions) {
+          // An old route can be cleared before its queued callback runs. Don't consume an update in that case.
+          if (cancelled || fix.epoch != state.epoch || !allowed(vm) || vm.framework.now() >= expires) return;
+          if (--remaining == 0) {
+            state.subscriptions.remove(this);
+            cancel(vm);
+          }
+        }
+        vm.call(listener, "onLocationChanged", "(" + LOCATION + ")V", fix.location(vm, provider));
+      });
+    }
+
+    void flush(Vm vm, int code) {
+      // Every fix is submitted immediately. Queue the optional completion on the same executor.
+      dispatch(vm, () -> {
+        if (cancelled) return;
+        if (vm.hasMethod(listener, "onFlushComplete", "(I)V")
+            || listener instanceof Obj o && o.data instanceof Dynamic.Target t && t.matches("onFlushComplete(I)V"))
+          vm.call(listener, "onFlushComplete", "(I)V", code);
+      });
+    }
+
+    void cancel(Vm vm) {
+      cancelled = true;
+      if (timer != null) vm.framework.loopers.remove(vm.framework.loopers.mainExecutor(), timer);
     }
   }
 
@@ -166,7 +204,8 @@ final class Locations {
     double radius = speed == 0 ? 0 : speed == 30 ? 4000 : 800;
     double angle = radius == 0 ? 0 : speed * (now - start) / (1000 * radius);
     Point next = new Point(lat + radius * Math.cos(angle) / 111320,
-        lng + radius * Math.sin(angle) / (111320 * Math.cos(Math.toRadians(lat))), System.currentTimeMillis(), now * 1_000_000, epoch);
+        lng + radius * Math.sin(angle) / (111320 * Math.cos(Math.toRadians(lat))), vm.currentTimeMillis(), now * 1_000_000,
+        epoch, (float) speed, speed == 0 ? 0 : (float) (90 + Math.toDegrees(angle)) % 360);
     point = next;
     notifyObservers(next);
     List<Subscription> snapshot;
@@ -176,16 +215,49 @@ final class Locations {
     vm.framework.loopers.postMain(() -> fix(vm, current, lat, lng, speed, start), 1000);
   }
 
-  private void remove(Object listener, String provider) {
+  private static Subscription subscription(Vm vm, String method, String provider, Object[] a) {
+    if (method.contains("LocationRequest;")) {
+      if (!(a[1] instanceof Obj options)) throw new Vm.Thrown(new IllegalArgumentException("missing request"));
+      long interval = (long) Beans.value(options, "intervalMillis", "J");
+      long min = (long) Beans.value(options, "minUpdateIntervalMillis", "J");
+      long duration = (long) Beans.value(options, "durationMillis", "J");
+      long now = vm.framework.now();
+      return new Subscription(provider, a[3], a[2], null, min < 0 ? interval : Math.min(min, interval),
+          Float.intBitsToFloat((int) Beans.value(options, "minUpdateDistanceMeters", "F")),
+          (int) Beans.value(options, "maxUpdates", "I"), duration >= Long.MAX_VALUE - now ? Long.MAX_VALUE : now + duration);
+    }
+    Obj looper = method.contains("Landroid/os/Looper;") ? (Obj) a[a.length-1] : null;
+    if (method.startsWith("requestSingleUpdate("))
+      return new Subscription(provider, a[1], null, looper, 0, 0, 1, Long.MAX_VALUE);
+    boolean executor = method.contains("Ljava/util/concurrent/Executor;");
+    return new Subscription(provider, a[executor ? 4 : 3], executor ? a[3] : null, looper,
+        Math.max(0, (long) a[1]), Float.intBitsToFloat((int) a[2]), Integer.MAX_VALUE, Long.MAX_VALUE);
+  }
+
+  private void register(Vm vm, Subscription request) {
+    synchronized (subscriptions) {
+      remove(vm, request.listener, request.provider);
+      subscriptions.add(request);
+      if (request.expires == Long.MAX_VALUE) return;
+      request.timer = Tasks.of(() -> {
+        synchronized (subscriptions) {
+          request.cancelled = true;
+          subscriptions.remove(request);
+        }
+      });
+      vm.framework.loopers.post(vm.framework.loopers.mainExecutor(), request.timer, request.expires - vm.framework.now());
+    }
+  }
+
+  private void remove(Vm vm, Object listener, String provider) {
     synchronized (subscriptions) {
       subscriptions.removeIf(sub -> {
         if (sub.listener != listener || provider != null && !sub.provider.equals(provider)) return false;
-        sub.cancelled = true;
+        sub.cancel(vm);
         return true;
       });
     }
   }
-
 
   static Object call(Vm vm, String method, Obj self, Object[] a) {
     int open = method.indexOf('(');
@@ -193,7 +265,7 @@ final class Locations {
     Locations state = of(vm);
     String name = method.substring(0, open);
     if (name.equals("removeUpdates") && method.contains("LocationListener;")) {
-      state.remove(a[0], null);
+      state.remove(vm, a[0], null);
       return null;
     }
     if (configured(vm)) {
@@ -219,6 +291,11 @@ final class Locations {
         case "getCurrentLocation" -> {
           permitted(vm);
           if (a[0] == null || !providers.contains(a[0])) throw new Vm.Thrown(new IllegalArgumentException("unknown provider"));
+          long timeout = 30_000;
+          if (method.contains("LocationRequest;")) {
+            if (!(a[1] instanceof Obj options)) throw new Vm.Thrown(new IllegalArgumentException("missing request"));
+            timeout = Math.min(timeout, (long) Beans.value(options, "durationMillis", "J"));
+          }
           Current request = new Current((String) a[0], a[a.length - 3], a[a.length - 2], a[a.length - 1]);
           synchronized (state.waiting) {
             fix = state.point;
@@ -229,7 +306,7 @@ final class Locations {
                   if (!state.waiting.removeIf(pending -> pending == request)) return;
                 }
                 request.deliver(vm, null);
-              }, 30_000);
+              }, timeout);
               return null;
             }
           }
@@ -238,19 +315,24 @@ final class Locations {
         }
         case "requestLocationUpdates", "requestSingleUpdate" -> {
           permitted(vm);
-          if (!method.contains("LocationListener;") || byCriteria || method.contains("LocationRequest;"))
+          if (!method.contains("LocationListener;") || byCriteria || !method.startsWith("(Ljava/lang/String;", open))
             throw new UnsupportedOperationException(MANAGER + "." + method);
           if (a[0] == null || !providers.contains(a[0])) throw new Vm.Thrown(new IllegalArgumentException("unknown provider"));
-          boolean once = name.equals("requestSingleUpdate");
-          boolean executor = method.contains("Ljava/util/concurrent/Executor;");
-          Object listener = a[once ? 1 : executor ? 4 : 3];
-          Obj looper = method.contains("Landroid/os/Looper;") ? (Obj) a[a.length-1] : null;
-          Subscription request = new Subscription((String) a[0], listener, executor ? a[3] : null, looper,
-              once ? 0 : Math.max(0, (long) a[1]), once ? 0 : Float.intBitsToFloat((int) a[2]), once);
-          state.remove(listener, request.provider);
-          synchronized (state.subscriptions) { state.subscriptions.add(request); }
+          Subscription request = subscription(vm, method, (String) a[0], a);
+          state.register(vm, request);
           if (fix != null) request.send(vm, fix);
           return null;
+        }
+        case "requestFlush" -> {
+          Subscription found = null;
+          synchronized (state.subscriptions) {
+            for (Subscription sub : state.subscriptions)
+              if (sub.listener == a[1] && sub.provider.equals(a[0]) && sub.expires > vm.framework.now()) found = sub;
+          }
+          if (found != null) {
+            found.flush(vm, (int) a[2]);
+            return null;
+          }
         }
       }
     }

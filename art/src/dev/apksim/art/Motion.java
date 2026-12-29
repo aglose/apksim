@@ -12,6 +12,9 @@ final class Motion implements Hosts.Attached {
   final Vm vm;
   final Obj peer;
   int action, source = 0x1002, buttons, meta, flags, edges, actionButton, device = 1;
+  // A display id is event metadata. The simulator still has a single window stack.
+  int display, classification;
+  float xPrecision = 1, yPrecision = 1;
   long down, when;
   int[] ids = {0};
   float[] xs = {0}, ys = {0};
@@ -33,6 +36,7 @@ final class Motion implements Hosts.Attached {
     Motion m = new Motion(vm, peer);
     peer.data = m;
     m.action = action;
+    if ((action & 255) == 1) m.pressure = 0; // synthesized ACTION_UP
     m.down = down;
     m.when = when;
     m.xs[0] = x;
@@ -50,6 +54,12 @@ final class Motion implements Hosts.Attached {
   Motion copy() {
     Motion m = make(vm, action, down, when, ids.clone(), xs.clone(), ys.clone());
     m.source = source;
+    m.display = display;
+    m.device = device;
+    m.classification = classification;
+    m.xPrecision = xPrecision;
+    m.yPrecision = yPrecision;
+    m.actionButton = actionButton;
     m.buttons = buttons;
     m.meta = meta;
     m.flags = flags;
@@ -124,13 +134,20 @@ final class Motion implements Hosts.Attached {
   // ---- the platform's methods ----
 
   static Motion obtain(Vm vm, long down, long when, int action, float x, float y, int meta) {
-    Motion m = make(vm, action, down, when, x, y);
-    m.meta = meta;
-    m.source = 0x1002;
-    return m;
+    return obtain(vm, down, when, action, x, y, 1, 1, meta, 1, 1, 0, 0);
   }
   static Motion obtain(Vm vm, long down, long when, int action, float x, float y, float pressure, float size, int meta, float xp, float yp, int device, int edges) {
-    Motion m = obtain(vm, down, when, action, x, y, meta);
+    return obtain(vm, down, when, action, x, y, pressure, size, meta, xp, yp, device, edges, 2, 0);
+  }
+  static Motion obtain(Vm vm, long down, long when, int action, float x, float y, float pressure, float size, int meta, float xp, float yp,
+                       int device, int edges, int source, int display) {
+    Motion m = make(vm, action, down, when, x, y);
+    m.meta = meta;
+    m.tool = 0; // no PointerProperties supplied
+    m.source = source;
+    m.display = display;
+    m.xPrecision = xp;
+    m.yPrecision = yp;
     m.pressure = pressure;
     m.size = size;
     m.device = device;
@@ -141,6 +158,14 @@ final class Motion implements Hosts.Attached {
   static Motion obtainNoHistory(Vm vm, Motion src) { Motion m = src.copy(); m.history = new ArrayList<>(); return m; }
   static Motion obtain(Vm vm, long down, long when, int action, int count, Object[] props, Object[] coords, int meta, int buttons,
                        float xp, float yp, int device, int edges, int source, int flags) {
+    return obtain(vm, down, when, action, count, props, coords, meta, buttons, xp, yp, device, edges, source, 0, flags);
+  }
+  static Motion obtain(Vm vm, long down, long when, int action, int count, Object[] props, Object[] coords, int meta, int buttons,
+                       float xp, float yp, int device, int edges, int source, int display, int flags) {
+    return obtain(vm, down, when, action, count, props, coords, meta, buttons, xp, yp, device, edges, source, display, flags, 0);
+  }
+  static Motion obtain(Vm vm, long down, long when, int action, int count, Object[] props, Object[] coords, int meta, int buttons,
+                       float xp, float yp, int device, int edges, int source, int display, int flags, int classification) {
     int[] ids = new int[count];
     float[] xs = new float[count], ys = new float[count];
     for (int i = 0; i < count; i++) {
@@ -153,6 +178,10 @@ final class Motion implements Hosts.Attached {
     m.buttons = buttons;
     m.source = source;
     m.flags = flags;
+    m.display = display;
+    m.classification = classification;
+    m.xPrecision = xp;
+    m.yPrecision = yp;
     m.device = device;
     m.edges = edges;
     if (count > 0) {
@@ -161,10 +190,6 @@ final class Motion implements Hosts.Attached {
       m.size = Float.intBitsToFloat(number((Obj) coords[0], "size"));
     }
     return m;
-  }
-  static Motion obtain(Vm vm, long down, long when, int action, int count, Object[] props, Object[] coords, int meta, int buttons,
-                       float xp, float yp, int device, int edges, int source, int display, int flags, int classification) {
-    return obtain(vm, down, when, action, count, props, coords, meta, buttons, xp, yp, device, edges, source, flags);
   }
   static Motion obtain(Vm vm, long down, long when, int action, int count, float x, float y, float pressure, float size, int meta, float xp, float yp, int device, int edges) {
     return obtain(vm, down, when, action, x, y, pressure, size, meta, xp, yp, device, edges);
@@ -200,7 +225,9 @@ final class Motion implements Hosts.Attached {
   int getActionMasked() { return masked(); }
   int getActionIndex() { return actionIndex(); }
   int getActionButton() { return actionButton; }
-  int getClassification() { return 0; }
+  void setActionButton(int v) { actionButton = v; }
+  void setButtonState(int v) { buttons = v; }
+  int getClassification() { return classification; }
   void setAction(int v) { action = v; }
   int getPointerCount() { return ids.length; }
   int getPointerId(int i) { return ids[check(i)]; }
@@ -213,7 +240,7 @@ final class Motion implements Hosts.Attached {
   float getRawY() { return ys[0] + rawY; }
   float getRawX(int i) { return xs[check(i)] + rawX; }
   float getRawY(int i) { return ys[check(i)] + rawY; }
-  float getPressure() { return masked() == 1 ? 0 : pressure; }
+  float getPressure() { return pressure; }
   float getPressure(int i) { return pressure; }
   float getSize() { return size; }
   float getSize(int i) { return size; }
@@ -225,15 +252,16 @@ final class Motion implements Hosts.Attached {
   float getToolMinor(int i) { return 20; }
   float getOrientation() { return 0; }
   float getOrientation(int i) { return 0; }
-  float getXPrecision() { return 1; }
-  float getYPrecision() { return 1; }
+  float getXPrecision() { return xPrecision; }
+  float getYPrecision() { return yPrecision; }
   int getToolType(int i) { return tool; }
   int getSource() { return source; }
   void setSource(int v) { source = v; }
   boolean isFromSource(int v) { return (source & v) == v; }
   int getDeviceId() { return device; }
   Obj getDevice() { return null; } // injected input has no hardware behind it
-  int getDisplayId() { return 0; }
+  int getDisplayId() { return display; }
+  void setDisplayId(int v) { display = v; }
   int getMetaState() { return meta; }
   int getButtonState() { return buttons; }
   boolean isButtonPressed(int button) { return button != 0 && (buttons & button) == button; }
@@ -317,7 +345,7 @@ final class Motion implements Hosts.Attached {
       b.append(", id[").append(i).append("]=").append(ids[i]).append(", x[").append(i).append("]=").append(x(i)).append(", y[").append(i).append("]=").append(y(i));
     return b.append(", metaState=").append(meta).append(", flags=0x").append(Integer.toHexString(flags)).append(", edgeFlags=0x").append(Integer.toHexString(edges))
         .append(", pointerCount=").append(ids.length).append(", historySize=").append(history.size()).append(", eventTime=").append(when)
-        .append(", downTime=").append(down).append(", deviceId=").append(device).append(", source=0x").append(Integer.toHexString(source)).append(" }").toString();
+        .append(", downTime=").append(down).append(", deviceId=").append(device).append(", source=0x").append(Integer.toHexString(source)).append(", displayId=").append(display).append(" }").toString();
   }
   static int axisFromString(String s) {
     String name = s.startsWith("AXIS_") ? s : "AXIS_" + s;

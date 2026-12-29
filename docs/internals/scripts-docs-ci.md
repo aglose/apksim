@@ -1701,6 +1701,8 @@ tests. They check a triangle and JNI version query, a SurfaceTexture window, dis
 pbuffers. The check requires all four XML identities and rejects skips.
 `scripts/art-guest-check.py` runs the debug Compose instrumentation headless and offline.
 It checks every expected method and rejects missing, skipped, duplicate and unfinished tests.
+The location tests use injected coordinates on ART. The default engine has no location
+command during instrumentation. The sensor group checks 16 device and listener cases.
 The thermal and audio group checks listener delivery, thermal headroom, call routing and volume limits.
 Four Bluetooth groups cover 26 BleTest cases and a masked advertising filter test.
 Run the connection timeouts separately from reconnection because ART waits in real time

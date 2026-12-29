@@ -22,12 +22,30 @@ public final class ServicePluginTest {
           vm.framework.application(null);
           exercise(vm);
           typedParcels(vm, plugins);
+          location(vm, plugins);
         } finally {
           plugins.reset();
         }
       }
     }
     System.out.println("ServicePluginTest: passed");
+  }
+
+  private static void location(Vm vm, ServicePlugins plugins) throws Exception {
+    if (plugins.currentLocation() != null) throw new AssertionError("fix leaked across guests");
+    var fixes = new ArrayList<ServicePlugins.LocationData>();
+    try (var registration = plugins.observeLocation(fixes::add)) {
+      Locations.command(vm, "bike");
+      var moving = plugins.currentLocation();
+      if (!moving.hasSpeed() || moving.speed() != 6f || !moving.hasBearing() || moving.bearing() != 90f
+          || !moving.equals(fixes.get(0))) throw new AssertionError("moving fix " + fixes);
+      Locations.command(vm, "1 2");
+      var still = plugins.currentLocation();
+      if (still.hasSpeed() || still.hasBearing() || !still.equals(fixes.get(1)))
+        throw new AssertionError("stationary fix " + fixes);
+    }
+    Locations.command(vm, "none");
+    if (plugins.currentLocation() != null || fixes.size() != 2) throw new AssertionError("observer outlived registration");
   }
 
   // Cross the boundary in both directions. A plugin reading back its own writes would miss

@@ -880,7 +880,7 @@ SensorManager. It caches feature names until a profile change or a sensor is add
 The launcher accepts repeated `--sensor NAME=VALUE` settings before each app starts, including
 a fresh instrumentation guest. The control socket and the guest ADB shell both accept
 `sensor` and `location`. No host hardware is read.
-Each registration has its own handler. TestLooperManager hides pending future sample timers
+Registrations share the listener's first looper and keep separate timers. TestLooperManager hides pending future sample timers
 when peeking because hardware samples do not occupy a real app's queue before arrival.
 Due events and messages remain in order. SensorControlsTest checks listeners, timing, device
 changes and permissions. SensorsTest also exercises Espresso during continuous redraws.
@@ -888,3 +888,7 @@ changes and permissions. SensorsTest also exercises Espresso during continuous r
 LocationTest checks a phone with GPS and passive providers but no initial fix. LocationManager
 queues current requests until a fix or a 30-second timeout. The epoch on a queued reading
 prevents an old fix from being delivered after `location none`. A TV starts without providers.
+LocationUpdatesTest checks speed, bearing and flush delivery for a LocationRequest through
+the guest's shell. LocationTest checks expiration, cancellation and update limits. The current
+and observed fixes in ServicePlugins carry the same motion fields. ServicePluginTest checks
+a moving fix, a stationary one and listener cleanup on both plugin adapters.

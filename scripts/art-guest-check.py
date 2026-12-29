@@ -92,6 +92,9 @@ def suite(args, check):
         "NoSimTelephonyTest": "noSimAnswersAreConsistentAndNonNull",
         "BleAdvertisingTest": "extendedAdvertisingLoopsBackToExtendedScans",
     })
+    check("Simulated location", {
+        "LocationUpdatesTest": "movingFixHasSpeedAndBearing requestUpdatesAndFlushOnExecutor",
+    })
     check("Sensor registration and device controls", {
         "SensorsTest": (
             "aPhoneListsTheEmulatorsSensors theFeaturesFollowTheSensors "

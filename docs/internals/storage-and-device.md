@@ -413,6 +413,11 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   task, where a device keeps the entry until it is removed; none in Application.onCreate before the first activity; `moveTaskTo` and
   `requestWindowingLayer` never call back; `getRunningTasks` and `getRecentTasks` are still empty; `Activity.finishAndRemoveTask` finishes
   only the caller (a device takes the rest of its task too; in a test run it is destroyed as finish() does, `FinishLifecycleTest`), and `isTaskRoot` is Robolectric's (true).
+- ART keeps a full battery on mains power. Broadcasts resolves the charging drawable when
+  the battery sticky is first requested and checks protected actions before any sticky change.
+  A rejected send or removal leaves the original intact. DeviceStateTest checks the resource,
+  charge and status against BatteryManager. Unsupported integer properties return zero for
+  targets below 28 and Integer.MIN_VALUE for newer ones.
 - `ShadowSimBatteryManager`: the properties come from the sticky ACTION_BATTERY_CHANGED (`SystemBroadcasts.battery`: full, discharging, as before; now with its
   icon, cycle count and charging status), so the two agree, also after a sticky broadcast a test sends. 4,000 mAh when full; the current is negative while
   discharging. The energy counter stays `Long.MIN_VALUE`, as on the emulator.

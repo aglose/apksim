@@ -246,21 +246,22 @@ public final class ServicePlugins implements AutoCloseable {
     Binders.runWithCallingUid(uid, action);
   }
 
+  private static LocationData locationData(Locations.Point p) {
+    if (p == null) return null;
+    boolean moving = p.speed() > 0;
+    return new LocationData("fused", p.latitude(), p.longitude(), 5f, p.time(), p.elapsed(),
+        false, 0.0, moving, p.speed(), moving, p.bearing());
+  }
+
   public LocationData currentLocation() {
     Vm current = vm;
-    if (current == null) return null;
-    Locations.Point p = Locations.current(current);
-    if (p == null) return null;
-    return new LocationData("fused", p.latitude(), p.longitude(), 5f, p.time(), p.elapsed(),
-        false, 0.0, false, 0f, false, 0f);
+    return current == null ? null : locationData(Locations.current(current));
   }
 
   public AutoCloseable observeLocation(Consumer<LocationData> observer) {
     Vm current = vm;
     if (current == null) return () -> {};
-    AutoCloseable reg = Locations.observe(current, p -> observer.accept(p == null ? null
-        : new LocationData("fused", p.latitude(), p.longitude(), 5f, p.time(), p.elapsed(),
-            false, 0.0, false, 0f, false, 0f)));
+    AutoCloseable reg = Locations.observe(current, p -> observer.accept(locationData(p)));
     trackCleanup(reg);
     return reg;
   }

@@ -1052,6 +1052,10 @@ The device-difference probe catches framework getters that answer null, a defaul
 
 ## ART test input
 
+`InputEventTest` exercises the hidden display ID accessors that UiAutomator looks up by
+reflection. MotionEvent and KeyEvent preserve display IDs on copies. The metadata does
+not create a second input target. TestInput still dispatches to one display.
+
 `UiAutomation` collects events while the command runs and applies the caller's filter. The
 guest reports the event source across snapshots and rejects actions on a detached view.
 `WindowsTest` checks identity, stale actions and filter timeouts. The AndroidX checks cover

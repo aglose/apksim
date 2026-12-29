@@ -178,14 +178,42 @@ public final class DeviceStateTest {
     expect(.5f, Float.intBitsToFloat((int) vm.call(view, "getAlpha", "()F")));
   }
 
-  /** The broadcast, the manager and the job scheduler describe one battery. */
-  private static void battery() {
+  private static Object batterySticky() {
     Object filter = vm.construct("Landroid/content/IntentFilter;", "(" + TEXT + ")V", "android.intent.action.BATTERY_CHANGED");
-    Object sticky = vm.call(activity, "registerReceiver", "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;", null, filter);
-    int status = (int) vm.call(sticky, "getIntExtra", "(" + TEXT + "I)I", "status", -1), plugged = (int) vm.call(sticky, "getIntExtra", "(" + TEXT + "I)I", "plugged", -1);
-    Object manager = service("batterymanager");
-    expect(vm.call(manager, "getIntProperty", "(I)I", 6), status);
-    expect(vm.call(manager, "isCharging", "()Z"), (status == 2 || status == 5) && plugged > 0 ? 1 : 0);
+    return vm.call(activity, "registerReceiver", "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;", null, filter);
+  }
+
+  /** The broadcast, the manager and the job scheduler describe one full battery on mains. */
+  private static void battery() {
+    Object sticky = batterySticky(), manager = service("batterymanager");
+    java.util.function.ToIntFunction<String> extra = key -> (int) vm.call(sticky, "getIntExtra", "(" + TEXT + "I)I", key, -1);
+    expect(5, extra.applyAsInt("status"));
+    expect(1, extra.applyAsInt("plugged"));
+    expect(1, extra.applyAsInt("android.os.extra.CHARGING_STATUS")); // normal charging state
+    expect(5, extra.applyAsInt("android.os.extra.CAPACITY_LEVEL"));
+    Object resources = vm.call(activity, "getResources", "()Landroid/content/res/Resources;");
+    int icon = extra.applyAsInt("icon-small");
+    expect("stat_sys_battery_charge", vm.call(resources, "getResourceEntryName", "(I)" + TEXT, icon));
+    if (vm.call(activity, "getDrawable", "(I)" + Drawables.BASE, icon) == null) throw new AssertionError("missing battery icon");
+    expect(1, vm.call(manager, "isCharging", "()Z"));
+    expect(extra.applyAsInt("status"), vm.call(manager, "getIntProperty", "(I)I", 6));
+    expect(extra.applyAsInt("charge_counter"), vm.call(manager, "getIntProperty", "(I)I", 1));
+    expect(100L * extra.applyAsInt("level") / extra.applyAsInt("scale"), vm.call(manager, "getLongProperty", "(I)J", 4));
+    expect(0, vm.call(manager, "getIntProperty", "(I)I", 2)); // no current into a full battery
+    expect(0L, vm.call(manager, "getLongProperty", "(I)J", 3));
+    expect(Integer.MIN_VALUE, vm.call(manager, "getIntProperty", "(I)I", 5)); // energy counter unavailable
+    expect(Long.MIN_VALUE, vm.call(manager, "getLongProperty", "(I)J", 5));
+
+    vm.call(sticky, "putExtra", "(" + TEXT + "I)" + Intents.TYPE, "level", 12);
+    for (String method : List.of("sendStickyBroadcast", "removeStickyBroadcast")) {
+      try {
+        vm.call(activity, method, "(" + Intents.TYPE + ")V", sticky);
+        throw new AssertionError("allowed " + method + " for protected battery state");
+      } catch (Vm.Thrown e) {
+        if (!vm.isInstance(e.value, "Ljava/lang/SecurityException;")) throw e;
+      }
+      expect(100, vm.call(batterySticky(), "getIntExtra", "(" + TEXT + "I)I", "level", -1));
+    }
   }
 
   private static void network() {

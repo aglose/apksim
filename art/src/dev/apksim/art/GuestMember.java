@@ -36,6 +36,11 @@ final class GuestMember implements Dynamic.Target {
   // Reflectable boot signatures are explicit. Never turn the DEX query into a host method lookup.
   private static final List<GuestMember> BOOT = List.of(
       new GuestMember(Modifier.PUBLIC | Modifier.STATIC, Loopers.HANDLER, "createAsync", Loopers.HANDLER, Loopers.LOOPER),
+      // UiAutomator selects the target display through the event's hidden accessors.
+      new GuestMember(Modifier.PUBLIC, Motion.TYPE, "setDisplayId", "V", "I"),
+      new GuestMember(Modifier.PUBLIC, Motion.TYPE, "getDisplayId", "I"),
+      new GuestMember(Modifier.PUBLIC | Modifier.FINAL, Keys.TYPE, "setDisplayId", "V", "I"),
+      new GuestMember(Modifier.PUBLIC | Modifier.FINAL, Keys.TYPE, "getDisplayId", "I"),
       // API 31's hidden overload lets a test driver skip the animation wait.
       new GuestMember(Modifier.PUBLIC, "Landroid/app/UiAutomation;", "injectInputEvent", "Z", "Landroid/view/InputEvent;", "Z", "Z"),
       // Not public API, but every device answers it and native library loaders ask.

@@ -7,7 +7,8 @@ final class Keys implements Hosts.Attached {
   static final String TYPE = "Landroid/view/KeyEvent;";
   final Vm vm;
   final Obj peer;
-  int code, action, repeat, meta, flags, source = 0x101, device = -1, scan;
+  int code, action, repeat, meta, flags, source, device = -1, scan;
+  int display = -1; // Display.INVALID_DISPLAY until an input target is chosen
   long down, when;
   String characters;
   boolean tracking;
@@ -15,10 +16,17 @@ final class Keys implements Hosts.Attached {
   Keys(Vm vm, Obj peer) { this.vm = vm; this.peer = peer; }
   @Override public Obj peer() { return peer; }
 
-  static Keys make(Vm vm, int action, int code, int meta) {
+  private static Keys allocate(Vm vm) {
     Obj peer = vm.allocate(TYPE);
     Keys k = new Keys(vm, peer);
     peer.data = k;
+    return k;
+  }
+
+  static Keys make(Vm vm, int action, int code, int meta) {
+    Keys k = allocate(vm);
+    k.source = 0x101; // synthesized keyboard input
+    k.display = 0;
     k.action = action;
     k.code = code;
     k.meta = meta;
@@ -32,13 +40,35 @@ final class Keys implements Hosts.Attached {
   void init(long down, long when, int action, int code, int repeat, int meta, int device, int scan) { init(down, when, action, code, repeat, meta); this.device = device; this.scan = scan; }
   void init(long down, long when, int action, int code, int repeat, int meta, int device, int scan, int flags) { init(down, when, action, code, repeat, meta, device, scan); this.flags = flags; }
   void init(long down, long when, int action, int code, int repeat, int meta, int device, int scan, int flags, int source) { init(down, when, action, code, repeat, meta, device, scan, flags); this.source = source; }
-  void init(long when, String characters, int device, int flags) { this.when = down = when; this.characters = characters; action = 2; this.flags = flags; }
-  void init(Keys o) { init(o.down, o.when, o.action, o.code, o.repeat, o.meta, o.device, o.scan, o.flags, o.source); characters = o.characters; }
+  void init(long when, String characters, int device, int flags) {
+    init(when, when, 2, 0, 0, 0, device, 0, flags, 0x101);
+    this.characters = characters;
+  }
+  void init(Keys o) { init(o, o.when, o.repeat); }
+  void init(Keys o, long when, int repeat) {
+    init(o.down, when, o.action, o.code, repeat, o.meta, o.device, o.scan, o.flags, o.source);
+    display = o.display;
+    characters = o.characters;
+  }
 
-  static Keys changeAction(Vm vm, Keys e, int action) { Keys k = copy(vm, e); k.action = action; return k; }
-  static Keys changeFlags(Vm vm, Keys e, int flags) { Keys k = copy(vm, e); k.flags = flags; return k; }
-  static Keys changeTimeRepeat(Vm vm, Keys e, long when, int repeat) { Keys k = copy(vm, e); k.when = when; k.repeat = repeat; return k; }
-  private static Keys copy(Vm vm, Keys e) { Keys k = make(vm, 0, 0, 0); k.init(e); return k; }
+  static Keys obtain(Vm vm, long down, long when, int action, int code, int repeat, int meta, int device, int scan,
+                     int flags, int source, String characters) {
+    return obtain(vm, down, when, action, code, repeat, meta, device, scan, flags, source, -1, characters);
+  }
+  static Keys obtain(Vm vm, long down, long when, int action, int code, int repeat, int meta, int device, int scan,
+                     int flags, int source, int display, String characters) {
+    Keys k = allocate(vm);
+    k.init(down, when, action, code, repeat, meta, device, scan, flags, source);
+    k.display = display;
+    k.characters = characters;
+    return k;
+  }
+  Keys copy() { return obtain(vm, this); }
+
+  static Keys changeAction(Vm vm, Keys e, int action) { Keys k = obtain(vm, e); k.action = action; k.characters = null; return k; }
+  static Keys changeFlags(Vm vm, Keys e, int flags) { Keys k = obtain(vm, e); k.flags = flags; return k; }
+  static Keys changeTimeRepeat(Vm vm, Keys e, long when, int repeat) { Keys k = obtain(vm, e); k.when = when; k.repeat = repeat; return k; }
+  static Keys obtain(Vm vm, Keys e) { Keys k = allocate(vm); k.init(e); return k; }
 
   int getAction() { return action; }
   int getKeyCode() { return code; }
@@ -52,9 +82,11 @@ final class Keys implements Hosts.Attached {
   int getDeviceId() { return device; }
   Obj getDevice() { return null; }
   int getScanCode() { return scan; }
-  int getDisplayId() { return 0; }
+  int getDisplayId() { return display; }
+  void setDisplayId(int v) { display = v; }
   long getDownTime() { return down; }
   long getEventTime() { return when; }
+  long getEventTimeNanos() { return java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(when); }
   String getCharacters() { return characters; }
   boolean isShiftPressed() { return (meta & 1) != 0; }
   boolean isAltPressed() { return (meta & 2) != 0; }
@@ -85,7 +117,7 @@ final class Keys implements Hosts.Attached {
   @Override public String toString() {
     return "KeyEvent { action=" + (action == 0 ? "ACTION_DOWN" : action == 1 ? "ACTION_UP" : "ACTION_MULTIPLE") + ", keyCode=" + keyCodeToString(code)
         + ", scanCode=" + scan + ", metaState=" + Integer.toHexString(meta) + ", flags=0x" + Integer.toHexString(flags) + ", repeatCount=" + repeat
-        + ", eventTime=" + when + ", downTime=" + down + ", deviceId=" + device + ", source=0x" + Integer.toHexString(source) + " }";
+        + ", eventTime=" + when + ", downTime=" + down + ", deviceId=" + device + ", source=0x" + Integer.toHexString(source) + ", displayId=" + display + " }";
   }
   char getDisplayLabel() { return (char) character(code, true); }
   KeyMap getKeyCharacterMap() { return KeyMap.load(vm, device); }
