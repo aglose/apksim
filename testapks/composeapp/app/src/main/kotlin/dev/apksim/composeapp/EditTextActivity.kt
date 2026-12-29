@@ -1,7 +1,9 @@
 package dev.apksim.composeapp
 
 import android.app.Activity
+import android.graphics.Rect
 import android.os.Bundle
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 
@@ -11,7 +13,19 @@ class EditTextActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val field = EditText(this).apply { hint = "Type here"; requestFocus() }
-    setContentView(LinearLayout(this).apply { addView(field) })
+    val strip = intent.data?.getQueryParameter("strip")?.toIntOrNull()
+    val parent = if (strip == null) LinearLayout(this) else object : LinearLayout(this) {
+      // Like a virtual editor reporting its full rectangle inside a partly scrolled viewport.
+      override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.isScrollable = true
+        val at = IntArray(2)
+        field.getLocationOnScreen(at)
+        info.setBoundsInScreen(Rect(at[0], at[1], at[0] + field.width, at[1] + strip))
+      }
+    }
+    parent.addView(field)
+    setContentView(parent)
   }
 
   private var windowTaken = false

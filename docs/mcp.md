@@ -185,6 +185,10 @@ contents, use `clear`. Omit the target to use the focused editor. Use empty text
 {"tool":"type","arguments":{"selector":"field=true","clear":true,"text":"Updated note"}}
 ```
 
+On the default runtime, reads, waits and clearing require more than four pixels of width and height
+inside the display and every scrolling ancestor. A field reference expires when its UI id or hint changes,
+even if the value stays the same.
+
 The call fails before typing if the target is not editable, focus landed on a different editor,
 or the editor refused the accessibility set-text action. The optional ART engine omits `clear`.
 

@@ -674,7 +674,8 @@ class Server:
                 ms = a.get("timeout_ms", 5000)
                 if remaining is not None:
                     ms = min(ms, max(0, int(remaining * 1000) - min(1000, int(remaining * 200))))
-                self.act(i, "wait until visible=true %s timeout=%d" % (a["until"], ms))
+                mode = "" if i.engine == "art" else "--mcp "
+                self.act(i, "wait until %svisible=true %s timeout=%d" % (mode, a["until"], ms))
                 note = ""
             else:
                 note = self.settle(i)

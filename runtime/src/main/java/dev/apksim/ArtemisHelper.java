@@ -205,7 +205,7 @@ final class ArtemisHelper {
         yield ok;
       }
       case "type", "clear" -> AdbShell.onMain(() -> {
-        Nodes.Node n = Nodes.focusedEditor(AccessibleWindows.reported(Host.rootViews()), null);
+        Nodes.Node n = Host.focusedEditor(null);
         if (n == null) return false;
         if (cmd.equals("clear")) return n.setText("");
         boolean append = request.optBoolean("append", false);

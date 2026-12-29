@@ -4,6 +4,8 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## The test app
+- `apksim://edittext?strip=N` reports an N-pixel scroll viewport above a focused field that still reports
+  its full bounds. `mcp-check.py` checks reads, waits and clear at zero, four and five pixels.
 - `testapks/arm64-fixture` uses two guest threads, two ARM64-only ELF libraries and a JNI callback.
   `scripts/art-arm64-check.py` checks the displayed total and ABI. Its `build.sh` uses SDK 36, a JDK
   and NDK clang targeting API 26. Linux can also use Zig 0.13 via `ZIG` and `JAVA_HOME`.

@@ -938,7 +938,7 @@ public class Host {
             waitTree.pending.finish("none");
             waitTree = null;
           }
-          if (waitUntil != null && waitUntil.check(List.of(), frames, controls.hidden())) waitUntil = null;
+          if (waitUntil != null && waitUntil.check(List.of(), frames, controls.hidden(), w, h)) waitUntil = null;
           boolean nothing = drag == null && pendingScript.isEmpty() && !SimWindow.holdsEvent() && Control.QUEUE.isEmpty() && heldQuery == null && !Inspect.wanted()
               && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS;
           memory.tick(nothing, false, hw);
@@ -1011,7 +1011,7 @@ public class Host {
         if (waitTree != null && waitTree.check(roots,
             !firstFrame && pendingScript.isEmpty() && drag == null,
             looper.isIdle() && !anyNeedsLayout(roots))) waitTree = null;
-        if (waitUntil != null && waitUntil.check(roots, frames, controls.hidden())) waitUntil = null;
+        if (waitUntil != null && waitUntil.check(roots, frames, controls.hidden(), w, h)) waitUntil = null;
         // Nothing to do until a message is due or something arrives: sleep (idleWait) rather than poll every 2 ms.
         boolean still = !firstFrame && settle == null && waitTree == null && drag == null && pendingScript.isEmpty()
             && !SimWindow.holdsEvent() && System.nanoTime() - lastInput > IDLE_AFTER_INPUT_NANOS && Control.QUEUE.isEmpty() && heldQuery == null && !Inspect.wanted()
@@ -3150,6 +3150,13 @@ public class Host {
     ShadowSimWindowManagerImpl.focusTop();
   }
 
+  /** Resolve on the same turn as set-text, with the display size used by ui-tree mcp. */
+  static Nodes.Node focusedEditor(String id) {
+    Host h = current;
+    return h == null || h.controls.hidden() ? null
+        : Nodes.focusedEditor(AccessibleWindows.reported(rootViews()), h.w, h.h, id);
+  }
+
   /** "home" or "lock" while that screen is in front of the app, else null. */
   static String hiddenBy() {
     Host h = current;
@@ -4910,7 +4917,7 @@ public class Host {
         }
       }
       case "clear-text" -> {
-        Nodes.Node editor = Nodes.focusedEditor(AccessibleWindows.reported(rootViews()), a.length > 1 ? a[1] : null);
+        Nodes.Node editor = focusedEditor(a.length > 1 ? a[1] : null);
         if (editor == null || !editor.setText("")) return Answers.failed("error: cannot clear the focused editor");
       }
       case "type64" -> {

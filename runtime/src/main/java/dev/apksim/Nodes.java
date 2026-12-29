@@ -340,13 +340,33 @@ public final class Nodes {
     return f;
   }
 
+  interface McpVisitor {
+    void visit(Node n, int depth, Rect bounds);
+  }
+
+  /** MCP reads, waits and destructive editor actions must agree on the usable part of a node.
+   * Keep scroll ancestors even if accessibility marks the container itself invisible. */
+  static void walkMcp(List<View> roots, int w, int h, boolean keepAncestors, McpVisitor visitor) {
+    record Clip(int depth, Rect bounds) {}
+    java.util.ArrayDeque<Clip> clips = new java.util.ArrayDeque<>();
+    clips.push(new Clip(-1, new Rect(0, 0, w, h)));
+    walkDepth(roots, (n, depth) -> {
+      while (clips.peek().depth >= depth) clips.pop();
+      Rect r = new Rect();
+      n.info.getBoundsInScreen(r);
+      Rect clip = clips.peek().bounds;
+      if (clip.isEmpty() || r.isEmpty() || !r.intersect(clip)) r.setEmpty();
+      if (n.info.isScrollable()) clips.push(new Clip(depth, r));
+      // The serialized depth walk needs invisible ancestors too, or their children can join a previous sibling.
+      if (keepAncestors || r.width() > 4 && r.height() > 4 && n.onScreen()) visitor.visit(n, depth, r);
+    });
+  }
+
   /** A lossless fast tree for MCP: tabs and newlines in editable text survive the one-line reply.
    * For a selector include its normal match data, so even a folded child has its ancestors for clipping. */
   static String mcp(List<View> roots, String activity, int w, int h, Selector selector) {
     JsonOut j = new JsonOut(4096).arr().str(activity).num(w).num(h).arr();
-    Rect r = new Rect();
-    walkDepth(roots, (n, depth) -> {
-      n.info.getBoundsInScreen(r);
+    walkMcp(roots, w, h, true, (n, depth, r) -> {
       String id = n.info.getViewIdResourceName();
       j.arr().num(depth).str(n.role()).str(id == null || id.isEmpty() ? n.testTag() : id).str(flags(n))
           .arr().num(r.left).num(r.top).num(r.right).num(r.bottom).endArr()
@@ -358,10 +378,10 @@ public final class Nodes {
   }
 
   /** Never clear a different editor if focus moved between resolving the target and dispatch. */
-  static Node focusedEditor(List<View> roots, String id) {
+  static Node focusedEditor(List<View> roots, int w, int h, String id) {
     List<Node> found = new ArrayList<>();
-    walk(roots, n -> {
-      if (n.onScreen() && n.info.isEditable() && n.info.isEnabled() && n.info.isFocused()) found.add(n);
+    walkMcp(roots, w, h, false, (n, depth, bounds) -> {
+      if (n.info.isEditable() && n.info.isEnabled() && n.info.isFocused()) found.add(n);
     });
     return found.size() == 1 && (id == null || id.equals(found.get(0).uiId())) ? found.get(0) : null;
   }

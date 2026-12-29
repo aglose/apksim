@@ -14,6 +14,7 @@ final class WaitUntil {
   final Control.Pending pending;
   private final Selector selector;
   private final boolean absent;
+  private final boolean mcp;
   private final long maxMs;
   private final long started = System.nanoTime();
   private long checkedFrame = -1;
@@ -37,7 +38,8 @@ final class WaitUntil {
     if (end > 2 && (a[end - 1].equals("present") || a[end - 1].equals("absent"))) gone = a[--end].equals("absent");
     if (end <= 2 || !a[1].equals("until")) throw new IllegalArgumentException(USAGE);
     this.pending = pending;
-    this.selector = Selector.parse(Arrays.copyOf(a, end), 2);
+    this.mcp = a[2].equals("--mcp");
+    this.selector = Selector.parse(Arrays.copyOf(a, end), mcp ? 3 : 2);
     this.absent = gone;
     this.maxMs = max;
   }
@@ -52,7 +54,7 @@ final class WaitUntil {
    * background), and at MAX_MS. A view that builds its tree only once asked is asked here, as it may come after the
    * command, and while it has none nothing is absent.
    */
-  boolean check(List<View> roots, long frames, boolean hidden) {
+  boolean check(List<View> roots, long frames, boolean hidden, int w, int h) {
     long now = System.nanoTime();
     long ms = (now - started) / 1_000_000;
     boolean timedOut = ms >= maxMs;
@@ -61,21 +63,29 @@ final class WaitUntil {
     checkedAt = now;
     boolean waking = !hidden && LateTrees.waking(roots);
     List<View> shown = AccessibleWindows.reported(roots);
-    List<Nodes.Node> found = selector.find(shown);
+    List<Nodes.Node> found = new java.util.ArrayList<>();
+    walk(shown, w, h, n -> {
+      if (selector.matches(n)) found.add(n);
+    });
     if (found.isEmpty() == absent && !(absent && waking)) {
       pending.finish("ok " + ms + (absent ? "" : " " + selector.json(found)));
       return true;
     }
     if (!timedOut) return false;
-    pending.fail("error: timed out after " + ms + " ms: " + (waking && found.isEmpty() ? "a view's first tree is still to come" : absent ? "still there: " + selector.json(found) : closest(shown)));
+    pending.fail("error: timed out after " + ms + " ms: " + (waking && found.isEmpty() ? "a view's first tree is still to come" : absent ? "still there: " + selector.json(found) : closest(shown, w, h)));
     return true;
   }
 
+  private void walk(List<View> roots, int w, int h, java.util.function.Consumer<Nodes.Node> visit) {
+    if (mcp) Nodes.walkMcp(roots, w, h, false, (n, depth, bounds) -> visit.accept(n));
+    else Nodes.walk(roots, visit);
+  }
+
   /** The first node that meets the most of the selector's keys, so a wrong key is told from a slow app. */
-  private String closest(List<View> roots) {
+  private String closest(List<View> roots, int w, int h) {
     Nodes.Node[] best = {null};
     int[] most = {0};
-    Nodes.walk(roots, n -> {
+    walk(roots, w, h, n -> {
       int met = selector.met(n, false);
       if (met > most[0]) {
         most[0] = met;

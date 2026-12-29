@@ -299,6 +299,16 @@ check("not on screen" in c.tool("tap", ref="e999")[0], "stale ref reports itself
 check(c.tool("open_url", url="file:///etc/hosts")[1].get("isError"), "file: links refused")
 # A new JVM keeps the port but starts with no lease, feed or cursor. Never repeat the restart action.
 c.ok("record", action="stop")
+for strip in (0, 4, 5):
+    c.ok("open_url", url="apksim://edittext?strip=%d" % strip)
+    visible = strip > 4
+    count = int(visible)
+    check("| %d nodes" % count in c.ok("nodes", selector="field=true"), "editor viewport, %d px" % strip)
+    t = c.ok("key", key="DPAD_LEFT", until="field=true" + ("" if visible else " absent"), read="field=true", timeout_ms=500)
+    check("read: %d visible" % count in t, "wait and read agree on a %d px strip" % strip)
+    t, result = c.tool("type", clear=True, text="")
+    check(bool(result.get("isError")) != visible, "untargeted clear checks a %d px strip" % strip)
+    c.ok("back")
 c.ok("tap", text="Trips")
 c.ok("type", tap_text="Trip note", text="unfinished draft")
 check("unfinished draft" in c.ok("nodes"), "unsaved draft visible before death")
