@@ -74,11 +74,57 @@ public final class SoundTest {
     vm.framework.tick();
     expect(List.of(speaker, earpiece), seen);
     vm.call(audio, "removeOnCommunicationDeviceChangedListener", "(" + listener + ")V", changed);
+    reentrantRoutes(vm, audio, speaker, earpiece, listener);
     vm.framework.profile = dev.apksim.DeviceProfile.find("tablet");
     expect(List.of(speaker), vm.call(audio, "getAvailableCommunicationDevices", "()Ljava/util/List;"));
     expect(speaker, vm.call(audio, "getCommunicationDevice", "()" + Sound.DEVICE));
     expect(0, vm.call(audio, "setCommunicationDevice", "(" + Sound.DEVICE + ")Z", earpiece));
     vm.framework.profile = dev.apksim.DeviceProfile.find("phone");
+  }
+
+  private static void reentrantRoutes(Vm vm, Object audio, Object speaker, Object earpiece, String listener) {
+    Obj direct = new Obj("Ljava/util/concurrent/Executor;");
+    direct.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("execute(Ljava/lang/Runnable;)V"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        expect(false, Thread.holdsLock(guest.state(Sound.class, ignored -> null)));
+        return guest.call(words[1], "run", "()V");
+      }
+    };
+    var seen = new java.util.ArrayList<Object>();
+    var failure = new IllegalStateException("listener failed");
+    Obj first = new Obj(listener), second = target(listener, "onCommunicationDeviceChanged", seen);
+    first.data = new Dynamic.Target() {
+      private boolean fail;
+      public boolean matches(String key) { return key.equals("onCommunicationDeviceChanged(" + Sound.DEVICE + ")V"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        if (words[1] == speaker) {
+          guest.call(audio, "clearCommunicationDevice", "()V");
+          if (fail) throw new Vm.Thrown(failure);
+          fail = true;
+        }
+        return null;
+      }
+    };
+    String add = "(Ljava/util/concurrent/Executor;" + listener + ")V";
+    vm.call(audio, "addOnCommunicationDeviceChangedListener", add, direct, first);
+    vm.call(audio, "addOnCommunicationDeviceChangedListener", add, direct, second);
+    vm.call(audio, "setSpeakerphoneOn", "(Z)V", 1);
+    expect(List.of(speaker, earpiece), seen);
+    expect(earpiece, vm.call(audio, "getCommunicationDevice", "()" + Sound.DEVICE));
+    seen.clear();
+    try {
+      vm.call(audio, "setSpeakerphoneOn", "(Z)V", 1);
+      throw new AssertionError("lost the inline listener's exception");
+    } catch (Vm.Thrown e) {
+      expect(failure, e.value);
+    }
+    expect(List.of(speaker, earpiece), seen);
+    vm.call(audio, "removeOnCommunicationDeviceChangedListener", "(" + listener + ")V", first);
+    vm.call(audio, "setSpeakerphoneOn", "(Z)V", 1);
+    vm.call(audio, "clearCommunicationDevice", "()V");
+    expect(List.of(speaker, earpiece, speaker, earpiece), seen);
+    vm.call(audio, "removeOnCommunicationDeviceChangedListener", "(" + listener + ")V", second);
   }
 
   public static void main(String[] args) {

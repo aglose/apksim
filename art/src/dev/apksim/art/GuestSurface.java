@@ -88,19 +88,33 @@ final class GuestSurface {
   }
 
   void post(int[] argb, int w, int h, int stride, long timestamp) {
-    post(argb, w, h, stride, timestamp, null);
+    post(argb, w, h, stride, timestamp, null, false);
   }
 
-  synchronized void post(int[] argb, int w, int h, int stride, long timestamp, SoftwareEgl.Pictures pictures) {
+  synchronized void post(int[] argb, int w, int h, int stride, long timestamp, SoftwareEgl.Pictures pictures, boolean fixed) {
     if (!valid) return;
     boolean resized = width != w || height != h;
-    if (resized && consumer != ConsumerType.TEXTURE) return;
+    // A SurfaceTexture always receives the drawn size. Other consumers discard a stale
+    // frame after a resize, but an explicitly sized native buffer fills the whole surface.
+    boolean scale = resized && consumer != ConsumerType.TEXTURE;
+    if (scale && !fixed) return;
     if (stride < w || ((long) h - 1) * stride + w > argb.length)
       throw new IllegalArgumentException("Invalid Surface buffer");
-    // A SurfaceTexture's new default size applies to the next buffer. Deliver the old one at its drawn size.
-    BufferedImage frame = resized || image == null ? new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE) : image;
-    for (int y = 0; y < h; y++) System.arraycopy(argb, y * stride, pixels(frame), y * w, w);
-    if (!resized) image = frame;
+    BufferedImage frame;
+    if (resized && !scale) frame = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
+    else {
+      if (image == null) image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB_PRE);
+      frame = image;
+    }
+    int[] out = pixels(frame);
+    if (scale) {
+      for (int y = 0; y < height; y++) {
+        int row = (int) ((long) y * h / height) * stride;
+        for (int x = 0; x < width; x++) out[y * width + x] = argb[row + (int) ((long) x * w / width)];
+      }
+    } else {
+      for (int y = 0; y < h; y++) System.arraycopy(argb, y * stride, out, y * w, w);
+    }
     if (sink instanceof Surfaces.Texture view) view.posted(frame, pictures);
     else posted(frame, timestamp);
   }

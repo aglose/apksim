@@ -60,7 +60,11 @@ final class ArmWindow {
     Producer(long handle, Window window) { this.handle = handle; this.window = window; }
     GuestSurface surface() { return window.surface; }
     boolean resize(SoftwareEgl.Surface s) {
-      synchronized (ArmWindow.this) { return s.resize(window.width(), window.height()); }
+      synchronized (ArmWindow.this) {
+        if (!s.resize(window.width(), window.height())) return false;
+        s.fixed = window.requestedWidth != 0;
+        return true;
+      }
     }
     void disconnect() {
       synchronized (ArmWindow.this) {

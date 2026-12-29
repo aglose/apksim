@@ -1,6 +1,7 @@
 package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -25,6 +26,8 @@ final class Sound {
   private final Obj speakerPort, earpiece, microphone;
   private final Map<Object, Object> callbacks = new IdentityHashMap<>();
   private final List<Listener> listeners = new ArrayList<>();
+  private final ArrayDeque<Runnable> routeChanges = new ArrayDeque<>();
+  private boolean drainingRoutes;
   private int capture = 1, ringer = 2, mode, sessions = 16;
   private boolean speaker, micMuted;
   private Obj focus, handler;
@@ -132,18 +135,33 @@ final class Sound {
   private Obj communicationDevice(Vm vm) { return speaker || !hasEarpiece(vm) ? speakerPort : earpiece; }
 
   private void route(Vm vm, boolean loudspeaker) {
-    Obj after;
-    List<Listener> recipients;
     synchronized (this) {
       Obj before = communicationDevice(vm);
       speaker = loudspeaker;
-      after = communicationDevice(vm);
-      if (before == after) return;
-      recipients = List.copyOf(listeners);
+      Obj after = communicationDevice(vm);
+      if (before == after || listeners.isEmpty()) return;
+      // Queue the entire change before any inline listener can select another route.
+      for (Listener listener : listeners) routeChanges.add(() -> Tasks.execute(vm, listener.executor,
+          () -> vm.call(listener.callback, "onCommunicationDeviceChanged", "(" + DEVICE + ")V", after)));
+      if (drainingRoutes) return;
+      drainingRoutes = true;
     }
-    // An executor may dispatch inline and the callback may query or change the route.
-    for (Listener listener : recipients) Tasks.execute(vm, listener.executor,
-        () -> vm.call(listener.callback, "onCommunicationDeviceChanged", "(" + DEVICE + ")V", after));
+    // Submit outside the lock. Finish queued notifications even if an executor or listener throws.
+    Throwable failure = null;
+    while (true) {
+      Runnable next;
+      synchronized (this) {
+        next = routeChanges.poll();
+        if (next == null) {
+          drainingRoutes = false;
+          break;
+        }
+      }
+      try { next.run(); }
+      catch (RuntimeException | Error e) { if (failure == null) failure = e; }
+    }
+    if (failure instanceof RuntimeException e) throw e;
+    if (failure instanceof Error e) throw e;
   }
 
   private static int minimum(int stream) { return stream == 0 || stream == 4 ? 1 : 0; }

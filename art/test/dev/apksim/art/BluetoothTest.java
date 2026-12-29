@@ -369,6 +369,16 @@ public final class BluetoothTest {
     drain(vm);
     expect(2, cb.results.size()); // no retroactive access
     vm.call(scanner, "stopScan", SINGLE, cb.peer);
+    // A callback scan drains its final batch on stop, even before the first report timer.
+    Callback batched = new Callback();
+    vm.call(scanner, "startScan", FILTERED, null, settings(vm, 1, 5000), batched.peer);
+    vm.call(scanner, "stopScan", SINGLE, batched.peer);
+    expect(0, batched.results.size());
+    drain(vm);
+    expect(1, batched.results.size());
+    now += 6000;
+    drain(vm);
+    expect(1, batched.results.size());
     advertising(vm, adapter, scanner, uuid, filter);
     extended(vm, adapter, scanner, uuid);
     permissions.special(CONNECT, false);

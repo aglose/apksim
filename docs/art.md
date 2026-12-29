@@ -374,6 +374,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 - Java EGL10, EGL14 and translated ARM64 EGL use software rendering. The reported OpenGL ES
   version is 3.0. ES 2 and 3 contexts support a subset of the API. Pbuffers, windows and textures
   are limited to 4096 pixels per side. `GLSurfaceView` runs its renderer on its own thread.
+  A native window can request a fixed buffer size. ART scales that buffer to the window.
+  A SurfaceTexture receives the buffer at the size the app drew.
   The CPU renderer draws indexed and non-indexed triangles, strips and fans, with matrix transforms,
   vertex colors, depth testing, culling and blending. Java and native EGL can set presentation
   timestamps for an `ImageReader` or standalone `SurfaceTexture`. The GLSL ES 1.00 and 3.00 subset

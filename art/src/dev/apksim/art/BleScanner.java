@@ -120,7 +120,7 @@ final class BleScanner {
     final Set<String> seen = new HashSet<>();
     final List<Obj> pending = new ArrayList<>();
     final boolean eligible = location();
-    volatile boolean stopped;
+    volatile boolean stopped, deliverFinalBatch;
     Obj batchTimer;
 
     Scan(Object callback, Obj intent, List<Filter> filters, Options settings) {
@@ -130,7 +130,8 @@ final class BleScanner {
       this.settings = settings;
     }
 
-    boolean visible() { return !stopped && Bluetooth.enabled(vm) && eligible && Bluetooth.allowed(vm, true) && location(); }
+    boolean visible() { return !stopped && permitted(); }
+    boolean permitted() { return Bluetooth.enabled(vm) && eligible && Bluetooth.allowed(vm, true) && location(); }
 
     // Each scripted peripheral advertises at its own interval. A replacement at the same
     // address starts a fresh timer, never inheriting the old one's queued event.
@@ -203,7 +204,7 @@ final class BleScanner {
       List<Obj> batch = new ArrayList<>(pending);
       pending.clear();
       Tasks.post(vm, null, () -> {
-        if (!visible()) return;
+        if ((stopped && !deliverFinalBatch) || !permitted()) return;
         if (intent != null) send(1, batch);
         else vm.call(callback, "onBatchScanResults", "(" + LIST + ")V", batch);
       });
@@ -270,6 +271,12 @@ final class BleScanner {
     if (flush) scan.flush();
     else {
       scans.remove(callback);
+      // A callback scan owns its last partial batch even after the timers stop.
+      // PendingIntent cancellation and adapter shutdown discard buffered reports.
+      if (scan.intent == null && scan.settings.delay > 0) {
+        scan.deliverFinalBatch = true;
+        scan.flush();
+      }
       scan.close();
     }
   }

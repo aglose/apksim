@@ -315,7 +315,7 @@ final class BleGatt {
       post(false, () -> vm.call(callback, "onConnectionStateChange", "(" + GATT + "II)V", gatt, status, 0));
       if (waiting && status == 19) vm.framework.loopers.postMain(() -> {
         synchronized (scanner) { if (generation == token && waiting && devices.get(address) == old) join(old); }
-      }, 1000);
+      }, old.intervalMs());
     }
 
     Obj attribute(String type, Obj parent, UUID id, int handle, int properties) {

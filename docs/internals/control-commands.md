@@ -258,6 +258,9 @@ In ART, BlePeripheralInput reads a launcher file or a guest file opened by UiAut
 (up to 1 MiB). The control socket accepts presets or inline JSON. BlePeripheral validates
 the entire batch before BleScanner installs it. Advertisement filters and ScanFilter.matches
 use the same masks. BleScanner delivers results to callbacks or PendingIntents.
+Stopping a callback scan posts its last partial batch if permissions still allow delivery.
+A PendingIntent scan cancels without a final flush. After a scripted peripheral hangs up,
+an autoConnect client waits one advertising interval to reconnect.
 BleGatt keeps values on the peripheral and subscriptions, MTU and PHY on the connection.
 Delayed replies belong to the link that requested them. Disconnecting before delivery
 discards the reply even if the same client reconnects. Pairing can be interrupted by

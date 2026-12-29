@@ -217,6 +217,7 @@ final class SoftwareEgl {
     Pictures pictures;
     GuestSurface window;
     ArmWindow.Producer producer;
+    boolean fixed; // geometry of the allocated buffer, before a later setBuffersGeometry
     boolean resizeWindow() { return producer == null ? resize(window.width(), window.height()) : producer.resize(this); }
     void disconnect() {
       if (producer != null) producer.disconnect();
@@ -343,7 +344,7 @@ final class SoftwareEgl {
     if (!pending.isEmpty()) collectContexts();
   }
 
-  private record Post(int[] pixels, int width, int height, long time) {}
+  private record Post(int[] pixels, int width, int height, boolean fixed, long time) {}
 
   Object call(Vm vm, String name, String type, Object[] a) {
     if (!name.equals("eglGetError")) errors.get()[0] = SUCCESS;
@@ -352,7 +353,7 @@ final class SoftwareEgl {
     if (out instanceof Post post) {
       // A listener may destroy this very surface. Notify it outside the display lock.
       Surface s = (Surface) ((Obj) a[1]).data;
-      s.window.post(post.pixels, post.width, post.height, post.width, post.time, s.pictures);
+      s.window.post(post.pixels, post.width, post.height, post.width, post.time, s.pictures, post.fixed);
       pace(vm, s);
       return 1;
     }
@@ -554,7 +555,7 @@ final class SoftwareEgl {
             // Closing an ImageReader abandons its queue. The EGL producer can still finish its swaps.
             if (!s.window.valid()) return s.window.imageReader() ? 1
                 : fail(vm, type, s.window.activityWindow() ? BAD_SURFACE : BAD_NATIVE_WINDOW);
-            Post post = new Post(s.pixels, s.width, s.height,
+            Post post = new Post(s.pixels, s.width, s.height, s.fixed,
                 s.presentationTime == null ? vm.framework.nowNanos() : s.presentationTime);
             if (!s.resizeWindow()) return fail(vm, type, BAD_ALLOC);
             return post;

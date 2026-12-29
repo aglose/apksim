@@ -596,6 +596,11 @@ native code, with a readback of its own (native.md "Native EGL").
 
 ## ART instrumentation screenshots
 
+Fixed-size native EGL buffers carry the requested geometry through the swap. GuestSurface
+scales them to a non-texture consumer with nearest-neighbour sampling. SurfaceTexture
+receives the drawn size. A frame from before a default-size window resize still drops.
+ArmNativeLibsTest exercises the native producer, a geometry reset and the next frame.
+
 On the standalone engine, HardwareRenderer.setDrawingEnabled(false) keeps layout running
 while Win.traverse defers drawing and frame commit callbacks. Re-enabling it wakes the
 main thread. UiAutomation.takeScreenshot renders the windows there, handing the guest

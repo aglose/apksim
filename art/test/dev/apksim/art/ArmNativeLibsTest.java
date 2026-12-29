@@ -527,11 +527,67 @@ final class ArmNativeLibsTest {
 
     check(1, call("eglMakeCurrent", dpy, 0, 0, 0));
     check(1, call("eglDestroySurface", dpy, winSurf));
+    fixedWindow(dpy, cfg, ctx);
     check(1, call("eglDestroySurface", dpy, surf));
     check(1, call("eglDestroyContext", dpy, ctx));
     check(1, call("eglTerminate", dpy));
     if (egl.fromNative(cfg) != null) throw new AssertionError("terminated EGL config still exported");
     check(1, call("eglReleaseThread"));
     call("ANativeWindow_release", nativeWin);
+  }
+
+  /** A fixed-size native EGL buffer must reach the whole activity, even on the last swap
+   * before the producer switches back to the default size. */
+  private void fixedWindow(long dpy, long cfg, long ctx) {
+    GuestSurface surface = GuestSurface.activity(vm);
+    surface.follow(4, 2);
+    long window = call("ANativeWindow_fromSurface", state.env, state.refs.local(surface.surface));
+    check(0, call("ANativeWindow_setBuffersGeometry", window, 2, 1, 1));
+    long target = call("eglCreateWindowSurface", dpy, cfg, window, 0);
+    check(1, call("eglMakeCurrent", dpy, target, target, ctx));
+    check(1, call("eglSwapInterval", dpy, 0));
+    long size = mem.allocate(4);
+    check(1, call("eglQuerySurface", dpy, target, 0x3057, size));
+    check(2, mem.read(size, 4));
+    int one = Float.floatToRawIntBits(1f);
+    cpu.v[0] = one; cpu.v[1] = 0; cpu.v[2] = 0; cpu.v[3] = one;
+    call("glClearColor");
+    call("glClear", 0x4000);
+    call("glEnable", 0xc11);
+    call("glScissor", 1, 0, 1, 1);
+    cpu.v[0] = 0; cpu.v[1] = one;
+    call("glClearColor");
+    call("glClear", 0x4000);
+    call("glDisable", 0xc11);
+    check(1, call("eglSwapBuffers", dpy, target));
+    checkFrame(surface, 0xffff0000, 0xff00ff00);
+
+    // The next allocation follows the consumer again. The buffer being posted is still 2x1.
+    check(0, call("ANativeWindow_setBuffersGeometry", window, 0, 0, 0));
+    call("glClear", 0x4000);
+    check(1, call("eglSwapBuffers", dpy, target));
+    checkFrame(surface, 0xff00ff00, 0xff00ff00);
+    check(1, call("eglQuerySurface", dpy, target, 0x3057, size));
+    check(4, mem.read(size, 4));
+    // A stale default-size frame is still dropped when the consumer has resized.
+    surface.follow(8, 4);
+    check(1, call("eglSwapBuffers", dpy, target));
+    if (surface.painted()) throw new AssertionError("stale EGL frame presented");
+    call("glClear", 0x4000);
+    check(1, call("eglSwapBuffers", dpy, target));
+    checkFrame(surface, 0xff00ff00, 0xff00ff00);
+    check(1, call("eglMakeCurrent", dpy, 0, 0, 0));
+    check(1, call("eglDestroySurface", dpy, target));
+    call("ANativeWindow_release", window);
+    mem.free(size);
+  }
+
+  private static void checkFrame(GuestSurface surface, int left, int right) {
+    if (!surface.painted()) throw new AssertionError("successful fixed-size EGL swap dropped its frame");
+    var image = GuestCanvas.buffer(4, 2);
+    var g = image.createGraphics();
+    try { surface.draw(g, 4, 2); } finally { g.dispose(); }
+    for (int y = 0; y < 2; y++)
+      for (int x = 0; x < 4; x++) check(x < 2 ? left : right, image.getRGB(x, y));
   }
 }

@@ -491,6 +491,8 @@ ART's Sound lists the speaker first and an earpiece on phones and foldables. The
 have no fixed profiles. The mixer properties give the sample rate and frame count. The simulated
 microphone describes mono PCM at 48 kHz. SoundTest and six AudioDevicesTest cases cover route
 changes, posted device callbacks and minimum volumes. A seventh needs Robolectric shadow APIs.
+Sound submits route changes in order outside its state lock. A listener that switches the
+route inside a callback cannot overtake the earlier change for another listener.
 
 `AudioDevices` and `SystemBroadcasts.ShadowSimAudioManager`, in test runs and running instances. `getDevices` lists a
 built-in speaker and, on a phone or foldable, an earpiece; an input only with `--mic` ("Microphone" below; without it

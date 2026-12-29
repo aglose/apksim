@@ -198,6 +198,16 @@ final class BleGattTest {
     expect("ok", ble(vm, "add heart-rate"));
     drain("onConnectionStateChange 0 2");
     expect(0, vm.call(g, "readCharacteristic", READ, level)); // stale service on a new link
+    expect("ok", ble(vm, "remove " + ADDRESS));
+    drain("onConnectionStateChange 8 0");
+    expect("ok", ble(vm, "add {\"address\":\"" + ADDRESS + "\",\"intervalMs\":5000}"));
+    drain("onConnectionStateChange 0 2");
+    expect("ok", ble(vm, "disconnect " + ADDRESS));
+    drain("onConnectionStateChange 19 0");
+    now += 4999;
+    drain();
+    now++;
+    drain("onConnectionStateChange 0 2");
     command(vm, "off");
     drain("onConnectionStateChange 22 0");
     expect(null, connect(0));
