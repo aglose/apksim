@@ -16,7 +16,7 @@ import java.util.Map;
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
 
-/** The app's shortcuts, kept for this launch. There is no home screen to show them on, so none can be pinned. */
+/** The app's shortcuts for this launch. A simulated launcher accepts pin requests without showing a home screen. */
 public class ShortcutManager {
   public static final int FLAG_MATCH_CACHED = 8, FLAG_MATCH_DYNAMIC = 2, FLAG_MATCH_MANIFEST = 1,
       FLAG_MATCH_PINNED = 4;
@@ -110,7 +110,8 @@ public class ShortcutManager {
 
   private int room(ComponentName activity) {
     int used = 0;
-    for (ShortcutInfo s : all.values()) if (activity != null && activity.equals(s.activity)) used++;
+    for (ShortcutInfo s : all.values())
+      if ((s.isDynamic() || s.isDeclaredInManifest()) && activity != null && activity.equals(s.activity)) used++;
     return MAX - used;
   }
 
@@ -121,6 +122,7 @@ public class ShortcutManager {
     s.flags = given.flags & ShortcutInfo.LONG_LIVED | ShortcutInfo.DYNAMIC;
     s.complete(main());
     ShortcutInfo old = all.get(s.id);
+    if (old != null && old.isPinned()) s.flags |= ShortcutInfo.PINNED;
     if ((old == null || !old.isDynamic()) && room(s.activity) <= 0) throw new IllegalArgumentException("Max number of dynamic shortcuts exceeded");
     all.put(s.id, s);
   }
@@ -140,10 +142,13 @@ public class ShortcutManager {
     if (s == null) throw new NullPointerException("shortcut cannot be null");
     changeable(s.id);
     ComponentName activity = s.activity == null ? main() : s.activity;
-    if (!all.containsKey(s.id) && room(activity) <= 0) { // the least important one makes room
+    ShortcutInfo old = all.get(s.id);
+    if ((old == null || !old.isDynamic()) && room(activity) <= 0) { // the least important one makes room
+      s.copy().complete(activity);
       ShortcutInfo last = null;
-      for (ShortcutInfo other : all.values()) if (other.isDynamic() && (last == null || other.rank > last.rank)) last = other;
-      all.remove(last.id);
+      for (ShortcutInfo other : all.values())
+        if (other.isDynamic() && activity.equals(other.activity) && (last == null || other.rank > last.rank)) last = other;
+      if (last != null) removeDynamic(last);
     }
     put(s);
   }
@@ -152,24 +157,61 @@ public class ShortcutManager {
     for (ShortcutInfo s : list) if (all.containsKey(s.id)) all.get(s.id).join(s);
     return true;
   }
-  public synchronized void removeAllDynamicShortcuts() { all.values().removeIf(ShortcutInfo::isDynamic); }
+  // A dynamic or manifest shortcut can also be pinned. Removing it from the dynamic
+  // list leaves the launcher's copy available for updates, including disable and enable.
+  private void removeDynamic(ShortcutInfo s) {
+    if (s == null || !s.isDynamic()) return;
+    if (!s.isPinned()) all.remove(s.id);
+    else {
+      s.flags &= ~ShortcutInfo.DYNAMIC;
+      s.rank = 0;
+      s.changed = System.currentTimeMillis();
+    }
+  }
+  public synchronized void removeAllDynamicShortcuts() {
+    for (ShortcutInfo s : new ArrayList<>(all.values())) removeDynamic(s);
+  }
   public synchronized void removeDynamicShortcuts(List<String> ids) {
     changeable(ids);
-    for (String id : ids) all.remove(id);
+    for (String id : ids) removeDynamic(all.get(id));
   }
-  public synchronized void removeLongLivedShortcuts(List<String> ids) { removeDynamicShortcuts(ids); }
-  public void disableShortcuts(List<String> ids) { removeDynamicShortcuts(ids); }
-  public void disableShortcuts(List<String> ids, CharSequence message) { removeDynamicShortcuts(ids); }
-  public void enableShortcuts(List<String> ids) {
-    if (ids == null) throw new NullPointerException("shortcutIds must be provided");
-  } // a disabled shortcut lives on only where it was pinned
+  public synchronized void removeLongLivedShortcuts(List<String> ids) {
+    removeDynamicShortcuts(ids);
+    for (String id : ids) if (all.containsKey(id)) all.get(id).flags &= ~ShortcutInfo.LONG_LIVED;
+  }
+  public void disableShortcuts(List<String> ids) { disableShortcuts(ids, (CharSequence) null); }
+  public void disableShortcuts(List<String> ids, int message) { disableShortcuts(ids, context.getText(message)); }
+  public void disableShortcuts(List<String> ids, String message) { disableShortcuts(ids, (CharSequence) message); }
+  public synchronized void disableShortcuts(List<String> ids, CharSequence message) {
+    removeDynamicShortcuts(ids);
+    for (String id : ids) {
+      ShortcutInfo s = all.get(id);
+      if (s == null) continue;
+      s.enabled = false;
+      s.reason = ShortcutInfo.DISABLED_REASON_BY_APP;
+      if (message != null) s.disabled = message;
+      s.changed = System.currentTimeMillis();
+    }
+  }
+  public synchronized void enableShortcuts(List<String> ids) {
+    changeable(ids);
+    for (String id : ids) {
+      ShortcutInfo s = all.get(id);
+      if (s == null || s.enabled) continue;
+      s.enabled = true;
+      s.reason = ShortcutInfo.DISABLED_REASON_NOT_DISABLED;
+      s.changed = System.currentTimeMillis();
+    }
+  }
 
   public synchronized List<ShortcutInfo> getDynamicShortcuts() { return with(ShortcutInfo.DYNAMIC); }
-  public List<ShortcutInfo> getPinnedShortcuts() { return new ArrayList<>(); }
+  public synchronized List<ShortcutInfo> getPinnedShortcuts() { return with(ShortcutInfo.PINNED); }
   public synchronized List<ShortcutInfo> getManifestShortcuts() { declared(); return with(ShortcutInfo.MANIFEST); }
   public synchronized List<ShortcutInfo> getShortcuts(int match) {
     declared();
-    return with(((match & FLAG_MATCH_DYNAMIC) == 0 ? 0 : ShortcutInfo.DYNAMIC) | ((match & FLAG_MATCH_MANIFEST) == 0 ? 0 : ShortcutInfo.MANIFEST));
+    return with(((match & FLAG_MATCH_DYNAMIC) == 0 ? 0 : ShortcutInfo.DYNAMIC)
+        | ((match & FLAG_MATCH_MANIFEST) == 0 ? 0 : ShortcutInfo.MANIFEST)
+        | ((match & FLAG_MATCH_PINNED) == 0 ? 0 : ShortcutInfo.PINNED));
   }
   public int getMaxShortcutCountPerActivity() { return MAX; }
   public boolean isRateLimitingActive() { return false; }
@@ -178,7 +220,45 @@ public class ShortcutManager {
   public void reportShortcutUsed(String id) {
     if (id == null) throw new NullPointerException("shortcutId cannot be null");
   } // a hint for the launcher's own ranking
-  public boolean isRequestPinShortcutSupported() { return false; }
-  public boolean requestPinShortcut(ShortcutInfo shortcut, IntentSender result) { return false; }
-  public Intent createShortcutResultIntent(ShortcutInfo shortcut) { return null; }
+  public boolean isRequestPinShortcutSupported() { return true; }
+
+  /** An existing enabled shortcut can be pinned by ID alone. Preparing a result never installs a new shortcut. */
+  private ShortcutInfo pinTarget(ShortcutInfo given) {
+    if (!context.getPackageName().equals(given.pkg)) throw new IllegalArgumentException("Shortcut belongs to another package");
+    declared();
+    ShortcutInfo existing = all.get(given.id);
+    if (existing != null) {
+      if (!existing.isEnabled()) throw new IllegalArgumentException("Shortcut is disabled: " + given.id);
+      return existing;
+    }
+    if (given.activity != null && !given.pkg.equals(given.activity.getPackageName()))
+      throw new IllegalArgumentException("Shortcut activity belongs to another package");
+    ShortcutInfo s = given.copy();
+    s.complete(main());
+    s.icon = given.icon;
+    s.flags &= ShortcutInfo.LONG_LIVED;
+    s.rank = 0;
+    return s;
+  }
+
+  public boolean requestPinShortcut(ShortcutInfo shortcut, IntentSender result) {
+    synchronized (this) {
+      ShortcutInfo s = pinTarget(shortcut);
+      s.flags |= ShortcutInfo.PINNED;
+      s.changed = System.currentTimeMillis();
+      all.put(s.id, s);
+    }
+    // A receiver may immediately query or change the pin. Never call it with the store locked.
+    if (result != null) {
+      try { result.sendIntent(context, 0, null, null, null); }
+      catch (IntentSender.SendIntentException e) { throw new IllegalStateException("Cannot send shortcut result", e); }
+    }
+    return true;
+  }
+
+  public synchronized Intent createShortcutResultIntent(ShortcutInfo shortcut) {
+    ShortcutInfo s = pinTarget(shortcut);
+    return new Intent().putExtra(Intent.EXTRA_SHORTCUT_ID, s.id).putExtra(Intent.EXTRA_SHORTCUT_NAME, s.label.toString())
+        .putExtra(Intent.EXTRA_SHORTCUT_INTENT, s.getIntent());
+  }
 }

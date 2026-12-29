@@ -80,12 +80,12 @@ public final class ShortcutInfo implements Parcelable {
     if (from.longLabel != null) longLabel = from.longLabel;
     if (from.disabled != null) disabled = from.disabled;
     if (from.icon != null) icon = from.icon;
-    if (from.intents != null) intents = from.intents;
+    if (from.intents != null) intents = from.getIntents();
     if (from.ranked) { rank = from.rank; ranked = true; }
     if (from.surfaces != 0) surfaces = from.surfaces;
     if (from.theme != 0) theme = from.theme;
-    if (from.categories != null) categories = from.categories;
-    if (from.extras != null) extras = from.extras;
+    if (from.categories != null) categories = new ArraySet<>(from.categories);
+    if (from.extras != null) extras = from.extras.deepCopy();
     if (from.locus != null) locus = from.locus;
     if (from.persons != null) persons = from.persons;
     flags |= from.flags & LONG_LIVED;

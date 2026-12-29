@@ -46,7 +46,7 @@ class SensorsTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val context = instrumentation.targetContext
   private val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-  private val onApksim = Build.FINGERPRINT == "robolectric"
+  private val onApksim = Build.FINGERPRINT.let { it == "robolectric" || it.startsWith("apksim/standalone/") }
   private val thread = HandlerThread("sensor-test").also { it.start() }
   private val handler = Handler(thread.looper)
   private val registered = mutableListOf<SensorEventListener>()

@@ -61,17 +61,48 @@ public final class SensorControlsTest {
     }
   }
 
+  private static void listenerLimit(Vm vm, Object manager) {
+    // Two registrations by one listener consume one slot. Unregistering just one
+    // of its sensors must not let another listener take that slot.
+    Object light = sensor(vm, 5), proximity = sensor(vm, 8);
+    List<Samples> all = new ArrayList<>();
+    for (int i = 0; i < 128; i++) {
+      Samples sample = new Samples();
+      expect(1, sample.register(vm, light, 3));
+      if (i == 0) expect(1, sample.register(vm, proximity, 3));
+      all.add(sample);
+    }
+    vm.call(manager, "unregisterListener", "(" + LISTENER + SENSOR + ")V", all.get(0).listener, proximity);
+    Samples extra = new Samples();
+    try {
+      extra.register(vm, light, 3);
+      throw new AssertionError("accepted a 129th listener");
+    } catch (Vm.Thrown t) {
+      if (!vm.isInstance(t.value, "Ljava/lang/IllegalStateException;")) throw t;
+    }
+    all.get(0).stop(vm);
+    expect(1, extra.register(vm, light, 3));
+    extra.stop(vm);
+    for (Samples sample : all) sample.stop(vm);
+    drain(vm);
+    expect(List.of(), all.get(0).values);
+  }
+
   public static void main(String[] args) throws Exception {
     Vm vm = new Vm(List.of(), "fixture");
     try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
       vm.networkAllowed = vm.network = false;
       vm.framework.clock = () -> now;
       Object manager = vm.framework.context.instance(SensorControls.MANAGER);
+      expect("Landroid/hardware/SystemSensorManager;", vm.type(manager));
+      expect(true, vm.isInstance(manager, SensorControls.MANAGER));
       expect(18, vm.call(vm.call(manager, "getSensorList", "(I)Ljava/util/List;", -1), "size", "()I"));
       expect(1, feature(vm, "accelerometer"));
       expect(1, feature(vm, "stepcounter"));
       expect(null, sensor(vm, 19)); // present, permission withheld
       Object accel = sensor(vm, 1);
+      int handle = (int) vm.call(accel, "getHandle", "()I");
+      expect(accel, vm.call(manager, "getSensorByHandle", "(I)" + SENSOR, handle));
       expect(0, vm.call(accel, "getId", "()I"));
       expect(0, vm.call(sensor(vm, 2), "getId", "()I"));
       expect(false, vm.call(accel, "getHandle", "()I").equals(vm.call(sensor(vm, 2), "getHandle", "()I")));
@@ -82,6 +113,7 @@ public final class SensorControlsTest {
       expect(1, vm.call(sensor(vm, 8), "isWakeUpSensor", "()Z"));
       Samples motion = new Samples();
       expect(0, motion.register(vm, accel, -1));
+      expect(0, vm.call(manager, "registerListener", "(" + LISTENER + SENSOR + "II)Z", motion.listener, accel, 1, -1));
       try {
         motion.register(vm, accel, 0);
         throw new AssertionError("unpermitted high sampling rate");
@@ -113,6 +145,7 @@ public final class SensorControlsTest {
       SensorControls.command(vm, "accel off");
       expect(0, feature(vm, "accelerometer"));
       expect(null, sensor(vm, 1));
+      expect(null, vm.call(manager, "getSensorByHandle", "(I)" + SENSOR, handle));
       expect(1 | 8 | 128, vm.call(manager, "getSensors", "()I"));
       now += 40;
       drain(vm);
@@ -123,9 +156,11 @@ public final class SensorControlsTest {
       expect(3, motion.values.size());
       motion.stop(vm);
 
+      listenerLimit(vm, manager);
       Samples light = new Samples();
       expect(1, light.register(vm, sensor(vm, 5), 3));
-      drain(vm);
+      // Do not drain between registration and the commands. The first event
+      // must still be the value at registration, then one per distinct change.
       for (String value : List.of("7", "7", "10")) SensorControls.command(vm, "light " + value);
       expect(1, vm.call(manager, "flush", "(" + LISTENER + ")Z", light.listener));
       drain(vm);

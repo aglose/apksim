@@ -150,8 +150,6 @@ svc.phone.isTtyModeSupported	app,activity	false	(b) no SIM or connected phone se
 svc.protected_signals_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.ranging	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.security_state.getGlobalSecurityState	app,activity	empty	(b) a phone without this service, or with nothing installed for it
-svc.sensor	app,activity	android.hardware.SensorManager	(b) the class's own name: the engine has no subclass behind the public type
-svc.shortcut.isRequestPinShortcutSupported	app,activity	false	(b) a device as it comes out of the box, with no such service set up
 svc.sms.getCarrierConfigValues	app,activity	empty	(b) no SIM or connected phone service
 svc.sms.getSmscAddress	app,activity	null	(b) no SIM or connected phone service
 svc.sms.getSubscriptionId	app,activity	<0	(b) no SIM or connected phone service

@@ -58,6 +58,11 @@ final class AndroidContext {
   synchronized Obj instance(String descriptor) {
     Obj known = objects.get(descriptor);
     if (known != null) return known;
+    if (descriptor.equals(SensorControls.MANAGER)) {
+      known = vm.construct("Landroid/hardware/SystemSensorManager;");
+      objects.put(descriptor, known);
+      return known;
+    }
     if (descriptor.equals("Landroid/hardware/lights/LightsManager;")) {
       // Use a framework context for the privileged device-light service, independent of
       // the app's ContextWrapper overrides and the unprivileged input-device manager.

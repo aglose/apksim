@@ -5,6 +5,8 @@ import android.os.MemoryFile;
 import java.util.ArrayList;
 import android.os.Looper;
 import android.os.SystemClock;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -14,7 +16,7 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /** The default runtime's sensor catalog and pose model, scheduled on the guest's own loopers. */
-public class SensorManager {
+public abstract class SensorManager {
   public static final int AXIS_MINUS_X = 129, AXIS_MINUS_Y = 130, AXIS_MINUS_Z = 131, AXIS_X = 1, AXIS_Y = 2,
       AXIS_Z = 3, DATA_X = 0, DATA_Y = 1, DATA_Z = 2, RAW_DATA_INDEX = 3, RAW_DATA_X = 3, RAW_DATA_Y = 4,
       RAW_DATA_Z = 5, SENSOR_ACCELEROMETER = 2, SENSOR_ALL = 127, SENSOR_DELAY_FASTEST = 0, SENSOR_DELAY_GAME = 1,
@@ -115,6 +117,9 @@ public class SensorManager {
 
   private static final Object LOCK = new Object();
   private static final CopyOnWriteArrayList<Reg> REGS = new CopyOnWriteArrayList<>();
+  // Each listener shares a looper across its registrations, even if a subsequent
+  // registration supplies a different Handler. A sensor still has its own timer.
+  private static final Map<SensorEventListener, Looper> LOOPERS = new IdentityHashMap<>();
   private static final Set<String> REMOVED = new LinkedHashSet<>();
   private static native String kind();
   private static native int rotation();
@@ -126,7 +131,7 @@ public class SensorManager {
     for (int i = 0; i < ALL_SPECS.length; i++) ALL_SPECS[i].handle = i + 1;
   }
 
-  private static List<Sensor> specs() {
+  static List<Sensor> specs() {
     List<Sensor> list = kindSpecs(kind());
     synchronized (LOCK) {
       for (int i = list.size() - 1; i >= 0; i--) if (REMOVED.contains(list.get(i).key)) list.remove(i);
@@ -150,33 +155,35 @@ public class SensorManager {
     }
   }
 
-  private static boolean permitted(Sensor sensor) {
+  static boolean permitted(Sensor sensor) {
     if (sensor.permission == null) return true;
     if (sensor.permission.equals("android.permission.ACTIVITY_RECOGNITION") && targetSdk() < 29) return true;
     if (sensor == HEART && targetSdk() >= 36 && hasPermission("android.permission.health.READ_HEART_RATE")) return true;
     return hasPermission(sensor.permission);
   }
 
+  protected abstract List<Sensor> getFullSensorList();
+
   public List<Sensor> getSensorList(int type) {
     List<Sensor> out = new ArrayList<>();
-    for (Sensor s : specs()) if ((type == Sensor.TYPE_ALL || type == s.type) && permitted(s)) out.add(s);
-    return out;
+    for (Sensor s : getFullSensorList()) if (type == Sensor.TYPE_ALL || type == s.type) out.add(s);
+    return Collections.unmodifiableList(out);
   }
 
   public Sensor getDefaultSensor(int type) {
-    for (Sensor s : specs()) if (type == s.type && permitted(s)) return s;
+    for (Sensor s : getFullSensorList()) if (type == s.type) return s;
     return null;
   }
 
   public Sensor getDefaultSensor(int type, boolean wakeUp) {
-    for (Sensor s : specs()) if (type == s.type && wakeUp == s.wakeUp && permitted(s)) return s;
+    for (Sensor s : getFullSensorList()) if (type == s.type && wakeUp == s.wakeUp) return s;
     return null;
   }
 
   public boolean registerListener(SensorEventListener l, Sensor sensor, int rate) { return register(l, sensor, rate, null); }
-  public boolean registerListener(SensorEventListener l, Sensor sensor, int rate, int latency) { return register(l, sensor, rate, null); }
+  public boolean registerListener(SensorEventListener l, Sensor sensor, int rate, int latency) { return latency >= 0 && register(l, sensor, rate, null); }
   public boolean registerListener(SensorEventListener l, Sensor sensor, int rate, Handler handler) { return register(l, sensor, rate, handler); }
-  public boolean registerListener(SensorEventListener l, Sensor sensor, int rate, int latency, Handler handler) { return register(l, sensor, rate, handler); }
+  public boolean registerListener(SensorEventListener l, Sensor sensor, int rate, int latency, Handler handler) { return latency >= 0 && register(l, sensor, rate, handler); }
   public void unregisterListener(SensorEventListener listener) { unregister(listener, null); }
   public void unregisterListener(SensorEventListener listener, Sensor sensor) { unregister(listener, sensor); }
 
@@ -449,6 +456,9 @@ public class SensorManager {
     void start() {
       active = true;
       if (sensor.mode == 3) return;  // detector fires only for actual steps
+      // Capture the initial on-change value now. A command can change it before the
+      // looper gets its first turn, in which case both samples must be delivered.
+      if (sensor.mode == ON_CHANGE) { post(); return; }
       nextNs = SystemClock.elapsedRealtimeNanos();
       handler.postDelayed(this, this, 0);
     }
@@ -522,10 +532,15 @@ public class SensorManager {
       int min = sensor.minDelayUs > 0 ? sensor.minDelayUs : 10_000;
       long period = Math.max(min, us);
       if (sensor.maxDelayUs > 0) period = Math.min(period, sensor.maxDelayUs);
-      Looper looper = handler != null ? handler.getLooper() : Looper.getMainLooper();
+      Looper looper = LOOPERS.get(l);
+      if (looper == null) {
+        if (LOOPERS.size() >= 128) throw new IllegalStateException("Too many sensor listeners (128)");
+        looper = handler != null ? handler.getLooper() : Looper.getMainLooper();
+      }
       // As SensorEventQueue.addSensor: a listener already registered for the sensor is refused, and keeps its first rate.
       for (Reg r : REGS) if (r.listener == l && r.sensor == sensor) return false;
       Reg r = new Reg(l, sensor, looper, period * 1000L);
+      LOOPERS.put(l, looper);
       REGS.add(r);
       r.start();
       return true;
@@ -534,12 +549,14 @@ public class SensorManager {
 
   private static void unregister(SensorEventListener l, Sensor sensor) {
     synchronized (LOCK) {
+      boolean remaining = false;
       for (Reg r : REGS) {
-        if (r.listener == l && (sensor == null || r.sensor == sensor)) {
-          r.stop();
-          REGS.remove(r);
-        }
+        if (r.listener != l) continue;
+        if (sensor != null && r.sensor != sensor) { remaining = true; continue; }
+        r.stop();
+        REGS.remove(r);
       }
+      if (!remaining) LOOPERS.remove(l);
     }
   }
 

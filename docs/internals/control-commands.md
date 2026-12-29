@@ -383,6 +383,10 @@ NONE at launch; `addThermalStatusListener(Executor, listener)` registers (Robole
 overload, and the real one threw "Thermal status listener failed to set"), is called at once with the status and again on
 each `thermal` change, and `getCurrentThermalStatus` agrees (`apksim://system-sources` has a "thermal" line). `getThermalHeadroomThresholds` gives the
 API 37 emulator's values, and `getThermalHeadroom` the threshold of the current status (0.9 with none), so the two agree.
+ART's SystemSensorManager shares the first handler looper across each listener's registrations.
+An on-change sensor captures its initial reading at registration. SensorControlsTest covers
+the listener limit and handle lookup. ShortcutTest checks in-memory pins, dynamic removal,
+disabled shortcuts and launcher success callbacks.
 ART keeps Thermal per VM and forwards the command to declared processes. It queues changes
 under a lock, then submits callbacks outside it so inline executors can reenter. ThermalTest
 and ServiceAnswersTest exercise both engines through UiAutomation. ART's Ime and Keyboards

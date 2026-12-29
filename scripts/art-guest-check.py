@@ -92,6 +92,18 @@ def suite(args, check):
         "NoSimTelephonyTest": "noSimAnswersAreConsistentAndNonNull",
         "BleAdvertisingTest": "extendedAdvertisingLoopsBackToExtendedScans",
     })
+    check("Sensor registration and device controls", {
+        "SensorsTest": (
+            "aPhoneListsTheEmulatorsSensors theFeaturesFollowTheSensors "
+            "aSecondRegistrationOfTheSameListenerAndSensorIsRefusedAndKeepsTheFirst "
+            "onChangeSensorsDeliverTheirValueAtRegistration accuracyIsToldBeforeTheFirstEvent "
+            "anAccelerometerListenerGetsAnEventAtOnceOnItsHandler gravityAndTheGyroscopeAreAtRest "
+            "lightAndProximityFollowTheShellCommand lightSensorListenerAcrossRemovalAndRestoration "
+            "aSensorTakenAwayIsGoneAndItsFeatureWith aSensorTakenAwayStopsItsEventsAndComesBackWithItsListener "
+            "permissionGatedSensorsAreHiddenWithoutThePermission stepsCountAndTheHeartRateWatchNeedsAPermission "
+            "theStepDetectorFiresOncePerStepWithRisingTimestamps tiltAccelAndShakeMoveTheAccelerometer "
+            "flushAndBadRates"),
+    })
     check("Thermal state and audio routing", {
         "ThermalTest": (
             "a_aListenerIsCalledAtOnceWithNone b_changesReachListenersInOrderAndTheGetterAgrees "

@@ -57,6 +57,7 @@ want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/BleFi
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/ThermalTest.kt" "code affected package"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/AudioDevicesTest.kt" "code affected package"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/ServiceAnswersTest.kt" "code affected package"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/SensorsTest.kt" "code affected package"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NoSimTelephonyTest.kt" "code loader affected package"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/HealthConnectTest.kt" "code affected package"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/DescriptorOwnershipTest.kt" "code loader affected package"
