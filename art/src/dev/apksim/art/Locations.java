@@ -193,14 +193,15 @@ final class Locations {
       double lng = speed == 0 ? Double.parseDouble(parts[1]) : -122.0090;
       if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) throw new NumberFormatException();
       state.injected = true;
-      state.fix(vm, ++state.generation, lat, lng, speed, vm.framework.now());
+      // The first fix defines the route origin, even if the clock ticks during dispatch.
+      long start = vm.framework.now();
+      state.fix(vm, ++state.generation, lat, lng, speed, start, start);
       return "ok";
     } catch (NumberFormatException bad) { return "error: location LAT LNG | run | bike | drive | none"; }
   }
 
-  private void fix(Vm vm, long current, double lat, double lng, double speed, long start) {
+  private void fix(Vm vm, long current, double lat, double lng, double speed, long start, long now) {
     if (generation != current) return;
-    long now = vm.framework.now();
     double radius = speed == 0 ? 0 : speed == 30 ? 4000 : 800;
     double angle = radius == 0 ? 0 : speed * (now - start) / (1000 * radius);
     Point next = new Point(lat + radius * Math.cos(angle) / 111320,
@@ -212,7 +213,7 @@ final class Locations {
     synchronized (subscriptions) { snapshot = java.util.List.copyOf(subscriptions); }
     complete(vm, next);
     for (Subscription sub : snapshot) sub.send(vm, next);
-    vm.framework.loopers.postMain(() -> fix(vm, current, lat, lng, speed, start), 1000);
+    vm.framework.loopers.postMain(() -> fix(vm, current, lat, lng, speed, start, vm.framework.now()), 1000);
   }
 
   private static Subscription subscription(Vm vm, String method, String provider, Object[] a) {

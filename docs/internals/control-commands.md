@@ -851,7 +851,9 @@ DisplayControls applies device, rotate, locale, fontscale and appearance through
 Locations enables simulated providers only when the caller supplies a location. It updates
 Settings and the feature list, issues fresh guest Location objects through the kit, and
 checks permissions on read and delivery. A route generation invalidates callbacks from
-a prior route. LocationTest uses a controlled clock to check movement and cancellation.
+a prior route. The first fix uses the route start time for both its position and bearing.
+Later fixes use elapsed time since that start. LocationTest advances the clock between reads
+to check the initial bearing, subsequent movement and cancellation.
 
 ## ART device service discovery
 

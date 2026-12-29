@@ -102,7 +102,10 @@ public final class LocationTest {
     check(count[0] == 1);
     vm.clockOffset = 86_400_000L;
     long before = vm.currentTimeMillis();
+    // A tick between clock reads must not move the first fix along the route.
+    app.clock = () -> clock++;
     check(app.command("location bike").equals("ok"));
+    app.clock = () -> clock;
     Object bike = vm.call(service, "getLastKnownLocation", LAST, "gps");
     check((long) vm.call(bike, "getTime", "()J") >= before);
     check(vm.call(bike, "hasSpeed", "()Z").equals(1) && vm.call(bike, "hasBearing", "()Z").equals(1));
@@ -112,6 +115,8 @@ public final class LocationTest {
     clock += 1000;
     app.tick();
     check(count[0] == 3);
+    Object later = vm.call(service, "getLastKnownLocation", LAST, "gps");
+    check(Float.intBitsToFloat((int) vm.call(later, "getBearing", "()F")) > 90f);
     vm.call(service, "removeUpdates", "(" + LISTENER + ")V", listener);
     clock += 1000;
     app.tick();
