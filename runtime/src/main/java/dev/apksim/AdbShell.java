@@ -2483,9 +2483,7 @@ final class AdbShell {
       else if (!o.startsWith("-")) file = o;
     }
     if (!TestActivities.testRun() && !Looper.getMainLooper().isCurrentThread()) ShadowSimUiAutomation.liveSettle(1000);
-    if (!Looper.getMainLooper().isCurrentThread()) {
-      while (onMain(() -> LateTrees.waking(Host.rootViews()))) Thread.sleep(10);
-    }
+    awaitTree();
     boolean c = compressed;
     boolean w = windows;
     String xml = onMain(() -> UiDump.xml(c, w));
@@ -2749,6 +2747,15 @@ final class AdbShell {
       default -> {
         return "error: " + a[0] + " is not available in a test run";
       }
+    }
+  }
+
+  /** Prepare the first accessibility tree for either adb dump protocol without blocking the main looper. */
+  static void awaitTree() throws Exception {
+    if (Looper.getMainLooper().isCurrentThread()) return;
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+    while (onMain(() -> Host.hiddenBy() == null && LateTrees.waking(Host.rootViews())) && System.nanoTime() - end < 0) {
+      Thread.sleep(10);
     }
   }
 

@@ -244,8 +244,10 @@ the port stays reserved for the process, including after uninstall, so a stale f
 host listener. One HTTP request per stream, no new listener. Its ten-second monotonic deadline applies to
 the packet queue for the header and body together, including an idle peer. Other adb streams keep waiting. Except for `/ping`, requests need the
 broadcast token in the header or query. It belongs to one installation and is checked after reading the body.
-`UiDump.xml` and `Host.runningScreen` run on one main-loop turn, then the helper thread encodes and recycles
-the private bitmap. Gesture replies use adb input's delivery wait. The settings switches don't bind a service.
+XML and JSON dumps share `AdbShell.awaitTree` with uiautomator for providers that need accessibility enabled.
+`UiDump.xml` reads only the active window. On the same main-loop turn, `Host.runningScreen` supplies a private
+bitmap unless Home or Lock hides the app. The helper thread encodes and recycles it. An empty View editor's
+hint is skipped on append. Password append is refused. Gesture replies use adb input's delivery wait. The settings switches don't bind a service.
 No phone recents or shade, raw JSON-RPC, invisible nodes or accessibility event stream. The protocol check
 uses a manifest fixture and stdlib HTTP. It runs without the upstream CLI or an LLM.
 

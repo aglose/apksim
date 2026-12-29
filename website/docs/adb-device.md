@@ -164,6 +164,10 @@ Point the [ARTEMIS](https://github.com/google/artemis) helper backend at that se
 the helper APK and enable its entry in secure settings. apksim reads its manifest and serves the v2 HTTP calls
 directly over `adb forward tcp:0 tcp:18888`. It runs no code from the helper APK and opens no extra listener.
 
+Dumps describe only the active accessibility window. When Home or Lock hides the app, snapshots return
+that screen's XML with `has_screenshot: false` and omit the image. Send the request header and body within
+ten seconds of opening the forward stream.
+
 Only `/ping` works without the session token. The helper supports XML and JSON dumps, a combined XML and
 JPEG snapshot, taps, double taps, long presses, swipes, typing and clearing the focused editor, setting the
 clipboard, Back and Home. Appending to password fields and opening Recents, notifications or quick settings

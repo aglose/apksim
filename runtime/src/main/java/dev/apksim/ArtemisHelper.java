@@ -90,6 +90,7 @@ final class ArtemisHelper {
         json(s, result);
       } else if (get && (path.equals("/dump_xml") || path.equals("/hierarchy.xml")
           || path.equals("/dump") && "xml".equals(r.query().get("format")))) {
+        AdbShell.awaitTree();
         String xml = AdbShell.onMain(() -> UiDump.xml(false, false));
         if (xml == null) fail(s, 503);
         else Http.respond(s.out, 200, "application/xml; charset=utf-8", xml.getBytes(StandardCharsets.UTF_8));
@@ -125,12 +126,14 @@ final class ArtemisHelper {
   private record Screen(int w, int h, int rotation, String xml, Bitmap frame) {}
 
   private static JSONObject capture(boolean image, boolean elements) throws Exception {
+    AdbShell.awaitTree();
     // One main-loop turn for both observations. Encode the private bitmap on the forward thread.
     Screen screen = AdbShell.onMain(() -> {
       Display display = AdbShell.app().getSystemService(WindowManager.class).getDefaultDisplay();
       Point size = new Point();
       display.getRealSize(size);
-      return new Screen(size.x, size.y, display.getRotation(), UiDump.xml(false, false), image ? Host.runningScreen() : null);
+      return new Screen(size.x, size.y, display.getRotation(), UiDump.xml(false, false),
+          image && Host.hiddenBy() == null ? Host.runningScreen() : null);
     });
     Bitmap frame = screen.frame;
     try {
@@ -207,7 +210,7 @@ final class ArtemisHelper {
         if (cmd.equals("clear")) return n.setText("");
         boolean append = request.optBoolean("append", false);
         if (append && n.info.isPassword()) return false;  // never write masking characters back
-        return n.setText((append ? n.text() : "") + request.getString("text"));
+        return n.setText((append && !n.info.isShowingHintText() ? n.text() : "") + request.getString("text"));
       });
       case "clipboard" -> "ok".equals(AdbShell.control("clipboard", "set", request.getString("text")));
       case "global" -> switch (request.getString("action")) {

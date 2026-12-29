@@ -203,6 +203,26 @@ def check(serial, folder):
         action("clear")
         shell("apksim", "settle")
         assert "Café" not in request("/dump_xml", token)
+        shell("apksim", "open", "apksim://edittext")
+        shell("apksim", "settle")
+        action("type", text="7", append=True)
+        shell("apksim", "settle")
+        assert 'text="7"' in request("/dump_xml", token)
+        for screen, package in (("home", "com.android.launcher3"), ("lock", "com.android.systemui")):
+            shell("apksim", screen)
+            try:
+                hidden = request("/snapshot", token)
+                assert package in hidden["xml"] and not hidden["has_screenshot"] and "screenshot_base64" not in hidden
+            finally:
+                shell("apksim", "resume")
+            shell("apksim", "settle")
+            assert request("/snapshot", token)["has_screenshot"]
+        # The chart appears after one second. No nodes, ui or wait-until call can wake it first.
+        shell("apksim", "open", "apksim://own-nodes?bars=late")
+        shell("apksim", "settle")
+        time.sleep(1.2)
+        assert "bar 1" in request("/dump_xml", token)
+        assert "bar 2" in request("/snapshot", token)["xml"]
         authorize(secrets.token_hex(24))
         request("/snapshot", token, status=401)
         stub(apk, 38)
