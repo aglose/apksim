@@ -137,6 +137,13 @@ dump and listening ports for both cases.
   once every intent in the token has decoded. If a pipe writer cannot get a descriptor, its copy closes
   immediately so the last writer can still signal EOF. Replacing or truncating parcel data
   closes the discarded descriptors and leaves the reader's copy open (`ParcelDescriptorTest`).
+  A duplicate made from a file stream keeps its guest path and access mode when it crosses Binder.
+  Each frame carrying pipe ends owns them until the receiver claims them on its stream sockets.
+  The receiver acknowledges delivery after decoding, including one-way calls and discarded replies.
+  A failed send or disconnect also releases unclaimed ends. Ordinary calls use the original frame format.
+  `ArtPipeTransferTest` checks that the last writer still signals EOF after a rejected or abandoned transfer.
+  `ParcelRoundTripTest` checks clip data, grant flags, job content triggers, network requests and byte
+  estimates locally and through the Binder encoder.
   The Mac sandbox blocks outbound TCP in offline and replay runs. Each JVM then binds a Unix socket in a private
   directory for the launch. The endpoint ID replaces the TCP port in the message and the key check stays the same.
 - **Files.** The default process keeps the guest file tree. Other processes use `ProcessFiles` to open handles there.
@@ -154,9 +161,16 @@ dump and listening ports for both cases.
   delivery counts when it hands them out again. An empty queue ends the run only after all deliveries are complete.
   A remote `jobFinished` queues its reply before returning, so `sendPending` can flush it if the caller immediately
   kills its process. Releasing the service still runs on the main looper.
+  The scheduling process sends trigger URIs and deadline status with each run. Stops use the scheduler's
+  callback binder and run number so an old stop cannot cancel a replacement. Connectivity loss respects
+  the service's retry decision. Completion, cancellation and scheduler death release the service and watch.
   Deleting a channel removes its posts and their owners from the hub's startup snapshot, including when a
   channel group is deleted. The fixture's `DeepWork` screen checks the snapshot in a new process and exercises
-  late enqueues, retry, stale and duplicate completions, and a successful run with the same job ID.
+  late enqueues, retry, stale and duplicate completions, cancellation, replacement and connectivity loss.
+  The hub checks the 8 MiB limit before saving posts. An oversized replacement removes the old post
+  from peers. During startup the child fetches each change separately before its main looper handles live
+  updates. `DeepNotifications` checks three 6 MiB posts and a 9 MiB replacement. Before this change
+  the combined reply exceeded Binder's 16 MiB limit and the new process could not attach.
   `deviceChanged` forwards the last change of each kind to running processes and to one that starts later.
 
 **Checked on macOS.** `scripts/art-check.py` runs `scripts/art-processes-check.py` on Unix with SQLite (JDK 22+).

@@ -17,6 +17,7 @@
     <activity android:name=".OtherActivity" android:exported="false" />
     <activity android:name=".Deep" android:exported="true" />
     <activity android:name=".DeepWork" android:exported="true" />
+    <activity android:name=".DeepNotifications" android:exported="true" />
     <activity android:name=".DeepBinder" android:exported="true" />
     <service android:name=".DeepService" android:process=":remote" android:exported="false" />
     <service android:name=".RemoteService" android:process=":remote"

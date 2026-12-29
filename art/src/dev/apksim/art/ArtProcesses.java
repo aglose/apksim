@@ -35,10 +35,10 @@ final class ArtProcesses implements AutoCloseable {
 
   // Node transaction codes.
   private static final int BIND = 1, UNBIND = 2, START = 3, STOP = 4, PROVIDER = 5, BROADCAST = 6,
-      RUNNING = 7, PERMISSIONS = 8, NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11, JOB = 12, WORK = 13, CALLBACK = 14;
+      RUNNING = 7, PERMISSIONS = 8, NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11, JOB = 12, WORK = 13, CALLBACK = 14, STOP_JOB = 15;
   // Hub-only transaction codes.
   private static final int ATTACH = 20, PROCESS = 21, ROUTE = 22, ACTIVITY = 23, KILL = 24,
-      FS_OP = 25, KS_OP = 26;
+      FS_OP = 25, KS_OP = 26, NEXT_NOTIFICATION = 27;
   // Bound callback codes.
   private static final int CONNECTED = Services.CONNECTED, DISCONNECTED = Services.DISCONNECTED, DIED = Services.DIED;
   // Job callbacks to the scheduling process.
@@ -64,6 +64,7 @@ final class ArtProcesses implements AutoCloseable {
     volatile int pid;
     volatile Process jvm;
     final List<NotifChange> acks = new ArrayList<>();
+    final Deque<NotifChange> snapshot = new ArrayDeque<>();
     Other(String name) { this.name = name; }
   }
 
@@ -114,6 +115,7 @@ final class ArtProcesses implements AutoCloseable {
 
   // Jobs running in remote processes.
   private final Map<Integer, JobRun> jobRuns = new ConcurrentHashMap<>();
+  private final Map<Client, ServedJob> servedJobs = new ConcurrentHashMap<>();
   private final AtomicInteger nextJobRun = new AtomicInteger();
 
   // Notification ordering & state.
@@ -234,12 +236,20 @@ final class ArtProcesses implements AutoCloseable {
     if (names != null && pids != null && importances != null) {
       updateRunningList(names, pids, importances);
     }
-    // 2. Notification & channel acks + snapshot.
-    synchronized (notifLock) {
-      int n = reply.readInt();
-      for (int i = 0; i < n; i++) {
-        NotifChange c = NotifChange.read(vm, reply);
-        applyNotifLocal(c, defaultName());
+    // 2. Pull each change separately. Together even three eligible posts can exceed a Binder frame.
+    // The main looper applies later changes only once this initial snapshot is in place.
+    int n = reply.readInt();
+    for (int i = 0; i < n; i++) {
+      try (Parcels next = request()) {
+        next.writeString(told.name);
+        try (Parcels post = call(hub(), NEXT_NOTIFICATION, next)) {
+          NotifChange c = post.readReply(() -> NotifChange.read(vm, post));
+          synchronized (notifLock) { applyNotifLocal(c, defaultName()); }
+        }
+      } catch (Vm.Thrown failure) {
+        // A side object (e.g. a bitmap) can still take its encoded frame over the wire limit.
+        if (!vm.isInstance(failure.value, "Landroid/os/RemoteException;")) throw failure;
+        System.err.println("[apksim] skipping an undeliverable notification during attach: " + failure);
       }
     }
     // 3. What was done to the device since the launch.
@@ -707,10 +717,11 @@ final class ArtProcesses implements AutoCloseable {
     later(a.process, () -> {
       Obj n = nodeOf(a.process, true);
       if (n == null) return;
-      Parcels data = request();
-      Parcels.write(vm, Intents.TYPE, copy, data, 0);
-      data.writeInt(foreground ? 1 : 0);
-      call(n, START, data);
+      try (Parcels data = request()) {
+        Parcels.write(vm, Intents.TYPE, copy, data, 0);
+        data.writeInt(foreground ? 1 : 0);
+        call(n, START, data).close();
+      }
     });
     return Component.peer(new Component(vm.framework.context.pkg, a.className));
   }
@@ -724,10 +735,10 @@ final class ArtProcesses implements AutoCloseable {
       Future<Boolean> f = queue(a.process).submit(() -> {
         Obj n = nodeOf(a.process, false);
         if (n == null) return false;
-        Parcels data = request();
-        Parcels.write(vm, Intents.TYPE, copy, data, 0);
-        Parcels reply = call(n, STOP, data);
-        return reply.readInt() != 0;
+        try (Parcels data = request()) {
+          Parcels.write(vm, Intents.TYPE, copy, data, 0);
+          try (Parcels reply = call(n, STOP, data)) { return reply.readInt() != 0; }
+        }
       });
       return f.get(START_MS, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
@@ -803,12 +814,13 @@ final class ArtProcesses implements AutoCloseable {
           if (n.data instanceof ArtBinders.Proxy proxy) proxy.linkHostDeath(watch);
         }
         try {
-          Parcels data = request();
-          Parcels.write(vm, Intents.TYPE, intent, data, 0);
-          data.writeInt(flags);
-          data.writeBinder(node());
-          data.writeInt(id);
-          call(n, BIND, data);
+          try (Parcels data = request()) {
+            Parcels.write(vm, Intents.TYPE, intent, data, 0);
+            data.writeInt(flags);
+            data.writeBinder(node());
+            data.writeInt(id);
+            call(n, BIND, data).close();
+          }
         } catch (Throwable e) {
           died(n);
         }
@@ -1333,12 +1345,13 @@ final class ArtProcesses implements AutoCloseable {
       return;
     }
     later(defaultName(), () -> {
-      Parcels data = request();
-      Parcels.write(vm, Intents.TYPE, copy, data, 0);
-      data.writeString(permission);
-      data.writeString(processName());
-      data.writeInt(shell ? 1 : 0);
-      call(hub(), ROUTE, data);
+      try (Parcels data = request()) {
+        Parcels.write(vm, Intents.TYPE, copy, data, 0);
+        data.writeString(permission);
+        data.writeString(processName());
+        data.writeInt(shell ? 1 : 0);
+        call(hub(), ROUTE, data).close();
+      }
     });
   }
 
@@ -1363,14 +1376,15 @@ final class ArtProcesses implements AutoCloseable {
     later(process, () -> {
       Obj n = started(process, true);
       if (n == null) return;
-      Parcels data = request();
-      Parcels.write(vm, Intents.TYPE, copy, data, 0);
-      data.writeString(permission);
-      data.writeInt(shell ? 1 : 0);
-      data.writeInt(senderUid);
-      data.writeString(senderPkg);
-      data.writeInt(manifestOnly ? 1 : 0);
-      call(n, BROADCAST, data);
+      try (Parcels data = request()) {
+        Parcels.write(vm, Intents.TYPE, copy, data, 0);
+        data.writeString(permission);
+        data.writeInt(shell ? 1 : 0);
+        data.writeInt(senderUid);
+        data.writeString(senderPkg);
+        data.writeInt(manifestOnly ? 1 : 0);
+        call(n, BROADCAST, data).close();
+      }
     });
   }
 
@@ -1410,9 +1424,10 @@ final class ArtProcesses implements AutoCloseable {
     Obj copy = Intents.copy(intent);
     Intents.of(copy).flags |= 0x10000000; // FLAG_ACTIVITY_NEW_TASK
     later(defaultName(), () -> {
-      Parcels data = request();
-      Parcels.write(vm, Intents.TYPE, copy, data, 0);
-      call(hub(), ACTIVITY, data);
+      try (Parcels data = request()) {
+        Parcels.write(vm, Intents.TYPE, copy, data, 0);
+        call(hub(), ACTIVITY, data).close();
+      }
     });
   }
 
@@ -1460,20 +1475,25 @@ final class ArtProcesses implements AutoCloseable {
   /** Called from KitNatives when NotificationManager mutates state locally. */
   void onLocalNotification(int kind, String key, Obj sbn, Obj channel, Obj group) {
     if (Boolean.TRUE.equals(applyingRemoteNotif.get()) || closed) return;
-    if (told == null) {
-      NotifChange c = new NotifChange(kind, key, 0, sbn, channel, group);
-      synchronized (notifLock) {
-        recordHubNotif(c, processName());
-        passOnNotif(c, processName());
-      }
-      return;
-    }
-    long seq = localNotifSeq.incrementAndGet();
+    long seq = told == null ? 0 : localNotifSeq.incrementAndGet();
     NotifChange c = new NotifChange(kind, key, seq, sbn, channel, group);
-    synchronized (notifLock) { pendingLocalNotif.put(c.slotKey(), seq); }
-    Parcels data = notifParcel(c, processName());
-    if (data == null) return;
-    later(defaultName(), () -> call(hub(), NOTIFICATIONS, data));
+    // Check before recording, even when no other process is listening yet. An oversized replacement
+    // stays local, but peers must forget the old version of the post.
+    try (Parcels checked = notifParcel(c, processName())) {
+      if (checked == null) {
+        if (kind == 1) onLocalNotification(2, key, null, null, null);
+        return;
+      }
+      if (told == null) {
+        synchronized (notifLock) {
+          recordHubNotif(c, processName());
+          passOnNotif(c, processName());
+        }
+      } else {
+        synchronized (notifLock) { pendingLocalNotif.put(c.slotKey(), seq); }
+        sendNotif(defaultName(), null, c, processName());
+      }
+    }
   }
 
   private void recordHubNotif(NotifChange change, String from) {
@@ -1526,8 +1546,7 @@ final class ArtProcesses implements AutoCloseable {
   private void passOnNotif(NotifChange c, String from) {
     NotifChange wire = new NotifChange(c.kind, c.key, 0, c.sbn, c.channel, c.group);
     for (var e : runningOthers(from).entrySet()) {
-      Parcels data = notifParcel(wire, from);
-      if (data != null) later(e.getKey(), () -> call(e.getValue(), NOTIFICATIONS, data));
+      sendNotif(e.getKey(), e.getValue(), wire, from);
     }
   }
 
@@ -1536,8 +1555,7 @@ final class ArtProcesses implements AutoCloseable {
     NotifChange ack = new NotifChange(c.kind, c.key, c.ackSeq, null, null, null);
     Obj target = runningOthers(null).get(from);
     if (target != null) {
-      Parcels data = notifParcel(ack, defaultName());
-      if (data != null) later(from, () -> call(target, NOTIFICATIONS, data));
+      sendNotif(from, target, ack, defaultName());
       return;
     }
     synchronized (others) {
@@ -1546,15 +1564,27 @@ final class ArtProcesses implements AutoCloseable {
     }
   }
 
+  private void sendNotif(String name, Obj target, NotifChange c, String from) {
+    later(name, () -> {
+      try (Parcels data = notifParcel(c, from)) {
+        if (data != null) call(target == null ? hub() : target, NOTIFICATIONS, data).close();
+      }
+    });
+  }
+
   private Parcels notifParcel(NotifChange c, String from) {
     Parcels data = request();
-    data.writeString(from);
-    c.write(vm, data);
-    if (data.rawSize() > MAX_NOTIFICATION) {
-      System.err.println("[apksim] notification " + c.key + " is too large for other processes: " + data.rawSize() + " bytes");
-      return null;
+    try {
+      data.writeString(from);
+      c.write(vm, data);
+      if (data.rawSize() <= MAX_NOTIFICATION) return data;
+    } catch (RuntimeException | Error failure) {
+      data.close();
+      throw failure;
     }
-    return data;
+    System.err.println("[apksim] notification " + c.key + " is too large for other processes: " + data.rawSize() + " bytes");
+    data.close();
+    return null;
   }
 
   private void applyNotifLocal(NotifChange c, String from) {
@@ -1632,12 +1662,30 @@ final class ArtProcesses implements AutoCloseable {
   private final class JobRun {
     final int id;
     final Obj params;
+    final String target;
+    private Obj destination; // set on the ordered queue for target before any stop can run
     private ArtBinders.Proxy watched;
     private final Runnable onDeath = () -> end(false);
 
-    JobRun(int id, Obj params) { this.id = id; this.params = params; }
+    JobRun(int id, Obj params, String target) { this.id = id; this.params = params; this.target = target; }
+
+    void stop(int reason) {
+      later(target, () -> {
+        if (jobRuns.get(id) != this) return;
+        try (Parcels data = request()) {
+          data.writeBinder(jobCallback());
+          data.writeInt(id);
+          data.writeInt(reason);
+          call(destination, STOP_JOB, data).close();
+          if (reason == Jobs.CANCELLED) end(true);
+        } catch (Throwable e) {
+          end(false);
+        }
+      });
+    }
 
     void watch(Obj node) {
+      destination = node;
       if (node.data instanceof ArtBinders.Proxy proxy) {
         synchronized (this) { watched = proxy; }
         proxy.linkHostDeath(onDeath);
@@ -1656,14 +1704,14 @@ final class ArtProcesses implements AutoCloseable {
     }
   }
 
-  boolean runJob(Obj jobInfo, String namespace, Obj params) {
+  java.util.function.IntConsumer runJob(Obj jobInfo, String namespace, Obj params, Jobs.Triggered triggered) {
     Obj svcComp = (Obj) Beans.value(jobInfo, "service", Component.TYPE);
-    if (svcComp == null) return false;
+    if (svcComp == null) return null;
     Component comp = Component.of(svcComp);
     Info info = vm.framework.manifest == null ? null : vm.framework.manifest.component(Kind.SERVICE, comp.name());
-    if (info == null || info.process().equals(processName())) return false;
+    if (info == null || info.process().equals(processName())) return null;
     String target = info.process();
-    JobRun run = new JobRun(nextJobRun.incrementAndGet(), params);
+    JobRun run = new JobRun(nextJobRun.incrementAndGet(), params, target);
     jobRuns.put(run.id, run);
     Obj callback = jobCallback();
     later(target, () -> {
@@ -1671,18 +1719,69 @@ final class ArtProcesses implements AutoCloseable {
         Obj n = nodeOf(target, true);
         if (n == null) throw new IOException("process " + target + " did not start");
         run.watch(n);
-        Parcels data = request();
-        Parcels.write(vm, Jobs.INFO, jobInfo, data, 0);
-        data.writeString(namespace);
-        data.writeBinder(callback);
-        data.writeInt(run.id);
-        call(n, JOB, data);
+        try (Parcels data = request()) {
+          Parcels.write(vm, Jobs.INFO, jobInfo, data, 0);
+          data.writeString(namespace);
+          data.writeBinder(callback);
+          data.writeInt(run.id);
+          triggered.write(data);
+          call(n, JOB, data).close();
+        }
       } catch (Throwable e) {
         System.err.println("[apksim] job did not run in " + target + ": " + e);
         run.end(false);
       }
     });
-    return true;
+    return run::stop;
+  }
+
+  // A job id or namespace alone cannot distinguish replacements or two different schedulers.
+  private final class ServedJob implements Jobs.Remote {
+    final Client client;
+    private Obj params;
+    private final Runnable onDeath = () -> vm.framework.loopers.postMain(() -> stop(Jobs.CANCELLED));
+
+    ServedJob(Client client) { this.client = client; }
+
+    void start(Obj info, String namespace, Jobs.Triggered triggered) {
+      servedJobs.put(client, this);
+      if (client.node.data instanceof ArtBinders.Proxy proxy) proxy.linkHostDeath(onDeath);
+      params = Jobs.of(vm).runForAnother(info, namespace, triggered, this);
+    }
+
+    void stop(int reason) {
+      if (servedJobs.get(client) == this) Jobs.of(vm).stopForAnother(params, reason);
+    }
+
+    private Parcels requestRun() {
+      Parcels p = request();
+      p.writeInt(client.id);
+      return p;
+    }
+
+    @Override public Jobs.Dequeued dequeue() {
+      try (Parcels p = requestRun()) {
+        return Jobs.Dequeued.takeReply(vm, call(client.node, DEQUEUE, p));
+      }
+    }
+
+    @Override public boolean complete(int delivery) {
+      try (Parcels p = requestRun()) {
+        p.writeInt(delivery);
+        try (Parcels reply = call(client.node, COMPLETE, p)) { return reply.readInt() != 0; }
+      }
+    }
+
+    @Override public void end(boolean success) {
+      if (!servedJobs.remove(client, this)) return;
+      if (client.node.data instanceof ArtBinders.Proxy proxy) proxy.unlinkHostDeath(onDeath);
+      later(defaultName(), () -> {
+        try (Parcels p = requestRun()) {
+          p.writeInt(success ? 1 : 0);
+          call(client.node, ENDED, p).close();
+        }
+      });
+    }
   }
 
   /** Runs a control command like {@code jobs} or {@code jobs run ID} in the other processes. */
@@ -2004,34 +2103,18 @@ final class ArtProcesses implements AutoCloseable {
       case JOB -> {
         Obj jobInfo = (Obj) data.readPlatform(vm, Jobs.INFO);
         String namespace = data.readString();
-        Obj callback = data.readBinder(vm);
-        int runId = data.readInt();
-        Jobs.Remote remote = new Jobs.Remote() {
-          private Parcels requestRun() {
-            Parcels p = request();
-            p.writeInt(runId);
-            return p;
-          }
-
-          @Override public Jobs.Dequeued dequeue() {
-            return Jobs.Dequeued.takeReply(vm, call(callback, DEQUEUE, requestRun()));
-          }
-
-          @Override public boolean complete(int delivery) {
-            Parcels p = requestRun();
-            p.writeInt(delivery);
-            return call(callback, COMPLETE, p).readInt() != 0;
-          }
-
-          @Override public void end(boolean success) {
-            later(defaultName(), () -> {
-              Parcels p = requestRun();
-              p.writeInt(success ? 1 : 0);
-              call(callback, ENDED, p);
-            });
-          }
-        };
-        vm.framework.loopers.postMain(() -> Jobs.of(vm).runForAnother(jobInfo, namespace, remote));
+        Client client = new Client(data.readBinder(vm), data.readInt());
+        Jobs.Triggered triggered = Jobs.Triggered.read(vm, data);
+        vm.framework.loopers.postMain(() -> new ServedJob(client).start(jobInfo, namespace, triggered));
+        reply.writeInt(0);
+      }
+      case STOP_JOB -> {
+        Client client = new Client(data.readBinder(vm), data.readInt());
+        int reason = data.readInt();
+        vm.framework.loopers.postMain(() -> {
+          ServedJob run = servedJobs.get(client);
+          if (run != null) run.stop(reason);
+        });
         reply.writeInt(0);
       }
       case WORK -> {
@@ -2044,6 +2127,18 @@ final class ArtProcesses implements AutoCloseable {
         String text = ans.completeOnTimeout("busy", 2, TimeUnit.SECONDS).join();
         reply.writeInt(0);
         reply.writeString(text);
+      }
+      case NEXT_NOTIFICATION -> {
+        String name = data.readString();
+        int pid = (int) Binders.call(vm, Binders.BINDER, "getCallingPid()I", null, new Object[0]);
+        Other o;
+        synchronized (others) { o = others.get(name); }
+        if (o == null || o.pid == 0 || o.pid != pid)
+          throw new Vm.Thrown(new IllegalStateException("no attached process " + name));
+        NotifChange c;
+        synchronized (notifLock) { c = o.snapshot.removeFirst(); }
+        reply.writeInt(0);
+        c.write(vm, reply);
       }
       case ATTACH -> {
         String name = data.readString();
@@ -2090,9 +2185,10 @@ final class ArtProcesses implements AutoCloseable {
     if (theirs.data instanceof ArtBinders.Proxy proxy) {
       proxy.linkHostDeath(() -> gone(o));
     }
-    List<NotifChange> snap = new ArrayList<>();
+    Deque<NotifChange> snap = o.snapshot;
     List<String[]> replay = new ArrayList<>();
     synchronized (notifLock) {
+      snap.clear();
       snap.addAll(o.acks);
       o.acks.clear();
       snap.addAll(hubGroups.values());
@@ -2136,7 +2232,6 @@ final class ArtProcesses implements AutoCloseable {
     reply.writeInts(pidArr);
     reply.writeInts(impArr);
     reply.writeInt(snap.size());
-    for (NotifChange c : snap) c.write(vm, reply);
     reply.writeInt(replay.size());
     for (String[] cmd : replay) reply.writeStrings(cmd);
   }

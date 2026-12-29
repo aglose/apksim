@@ -20,7 +20,25 @@ final class Jobs {
   static final String ENGINE = PREFIX + "JobServiceEngine;", LOCAL = PREFIX + "JobServiceEngine$Local;";
   static final String TRIGGER = PREFIX + "JobInfo$TriggerContentUri;", PARAMS = PREFIX + "JobParameters;", ITEM = PREFIX + "JobWorkItem;";
   private static final long MIN_PERIOD = 900_000, MIN_FLEX = 300_000, MAX_BACKOFF = 18_000_000;
-  private static final int CANCELLED = 1; // JobParameters.STOP_REASON_CANCELLED_BY_APP
+  static final int CANCELLED = 1; // JobParameters.STOP_REASON_CANCELLED_BY_APP
+
+  // The triggering URIs belong to this invocation. Another change may already be waiting for the next.
+  record Triggered(List<Obj> uris, int expired) {
+    void apply(Obj params) {
+      Beans.set(params, "uris", uris);
+      Beans.set(params, "expired", expired);
+    }
+
+    void write(Parcels data) {
+      data.writeInt(expired);
+      data.writeStrings(uris.stream().map(uri -> GuestUri.of(uri).text()).toArray(String[]::new));
+    }
+
+    static Triggered read(Vm vm, Parcels data) {
+      int expired = data.readInt();
+      return new Triggered(java.util.Arrays.stream(data.readStrings(vm)).map(GuestUri::parse).toList(), expired);
+    }
+  }
 
   interface Remote {
     Dequeued dequeue();
@@ -63,6 +81,7 @@ final class Jobs {
     final Remote remote;
     long earliest, latest;
     int failures;
+    java.util.function.IntConsumer stopRemote;
     Obj alarm, params, service, runner; // runner: the service itself, or the binder of its JobServiceEngine
     final List<Obj> uris = new ArrayList<>(), work = new ArrayList<>();
     final Map<Integer, Obj> dispatched = new LinkedHashMap<>();
@@ -258,6 +277,10 @@ final class Jobs {
             service = job.service;
             Beans.set(params, "stopReason", 7); // STOP_REASON_CONSTRAINT_CONNECTIVITY
           }
+          if (job.stopRemote != null) {
+            job.stopRemote.accept(7); // The service reports its retry decision through end().
+            return;
+          }
           boolean retry = runner != null && (int) vm.call(runner, runner == service ? "onStopJob" : "stop", "(" + PARAMS + ")Z", params) != 0;
           finished(params, retry);
         });
@@ -293,17 +316,22 @@ final class Jobs {
   }
 
   private void run(Job job) {
-    Obj params, service = null;
+    Obj params, service;
+    Triggered triggered;
     synchronized (this) {
       if (pending.get(job.key) != job || job.params != null) return;
       job.alarm = null;
       params = job.params = vm.allocate(PARAMS);
       params.data = job;
-      Beans.set(params, "uris", new ArrayList<>(job.uris));
-      Beans.set(params, "expired", number(job.info, "periodic") == 0 && vm.framework.now() >= job.latest && !met(job.info) ? 1 : 0);
+      triggered = new Triggered(List.copyOf(job.uris),
+          number(job.info, "periodic") == 0 && vm.framework.now() >= job.latest && !met(job.info) ? 1 : 0);
+      triggered.apply(params);
       job.uris.clear();
     }
-    if (vm.processes != null && vm.processes.runJob(job.info, job.key.namespace, params)) return;
+    if (vm.processes != null) {
+      job.stopRemote = vm.processes.runJob(job.info, job.key.namespace, params, triggered);
+      if (job.stopRemote != null) return;
+    }
     service = Services.of(vm).hold(service(job.info));
     synchronized (this) { job.service = service; }
     boolean own = vm.assignable(service.type, SERVICE);
@@ -314,11 +342,12 @@ final class Jobs {
   }
 
   /** Runs a job scheduled in another process on this process's JobService; catches startup exceptions to trigger backoff. */
-  void runForAnother(Obj jobInfo, String namespace, Remote remote) {
+  Obj runForAnother(Obj jobInfo, String namespace, Triggered triggered, Remote remote) {
     Key key = new Key(namespace, number(jobInfo, "id"));
     Job job = new Job(key, jobInfo, remote);
     Obj params = job.params = vm.allocate(PARAMS);
     params.data = job;
+    triggered.apply(params);
     Obj service;
     try {
       service = Services.of(vm).hold(service(jobInfo));
@@ -327,7 +356,7 @@ final class Jobs {
       Obj runner = own ? service : (Obj) vm.call(service, "onBind", "(" + Intents.TYPE + ")Landroid/os/IBinder;", vm.construct(Intents.TYPE));
       if (runner == null || !own && !vm.assignable(runner.type, LOCAL)) {
         finished(params, false);
-        return;
+        return params;
       }
       job.runner = runner;
       int keep = (int) vm.call(runner, own ? "onStartJob" : "start", "(" + PARAMS + ")Z", params);
@@ -335,6 +364,29 @@ final class Jobs {
     } catch (Throwable t) {
       System.err.println("[apksim] remote job " + key.id + " threw on start: " + t);
       finished(params, true);
+    }
+    return params;
+  }
+
+  /** Runs on the service main looper. Only one of a stop and a racing jobFinished can end the run. */
+  void stopForAnother(Obj params, int reason) {
+    Job job = (Job) params.data;
+    Obj runner, service;
+    synchronized (this) {
+      if (job.params != params) return;
+      service = job.service;
+      runner = job.runner;
+      job.params = job.service = job.runner = null;
+      Beans.set(params, "stopReason", reason);
+    }
+    boolean retry = true;
+    try {
+      retry = (int) vm.call(runner, runner == service ? "onStopJob" : "stop", "(" + PARAMS + ")Z", params) != 0;
+    } catch (Throwable t) {
+      System.err.println("[apksim] remote job " + job.key.id + " threw on stop: " + t);
+    } finally {
+      job.remote.end(reason == CANCELLED || !retry);
+      Services.of(vm).release(service);
     }
   }
 
@@ -346,7 +398,7 @@ final class Jobs {
       synchronized (this) {
         if (job.params != params) return;
         service = job.service;
-        job.params = job.service = null;
+        job.params = job.service = job.runner = null;
       }
       // Publish the completion before jobFinished returns. The app may immediately kill its own process,
       // which flushes outgoing calls but cannot wait for another turn of the main looper.
@@ -358,7 +410,8 @@ final class Jobs {
     synchronized (this) {
       if (job.params != params) return;
       service = job.service;
-      job.params = job.service = null;
+      job.params = job.service = job.runner = null;
+      job.stopRemote = null;
       if (pending.get(job.key) == job) {
         // Only unacknowledged deliveries return to the front, including after the service process dies.
         if (again) job.work.addAll(0, job.dispatched.values());
@@ -432,6 +485,11 @@ final class Jobs {
         runner = job.runner;
         Beans.set(params, "stopReason", CANCELLED);
         job.params = null;
+      }
+      if (job.stopRemote != null) {
+        job.stopRemote.accept(CANCELLED);
+        job.stopRemote = null;
+        return;
       }
       if (service == null) return;
       if (runner != null) vm.call(runner, runner == service ? "onStopJob" : "stop", "(" + PARAMS + ")Z", params);

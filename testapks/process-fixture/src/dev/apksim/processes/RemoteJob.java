@@ -8,12 +8,28 @@ import android.os.Process;
 /** A job of the default process's that runs in {@code :remote}: it says where, and ends a little later. */
 public class RemoteJob extends JobService {
   static volatile String ran = "none";
+  static volatile String events = "";
+  private boolean observed;
   private static final java.util.concurrent.atomic.AtomicInteger runs = new java.util.concurrent.atomic.AtomicInteger();
 
   @Override
   public boolean onStartJob(JobParameters p) {
     String text = p.getExtras().getString("text");
     ran = App.getProcessName() + " " + text + " " + runs.incrementAndGet();
+    if ("content".equals(text)) {
+      events = java.util.Arrays.toString(p.getTriggeredContentUris()) + " "
+          + java.util.Arrays.toString(p.getTriggeredContentAuthorities()) + " " + p.isOverrideDeadlineExpired();
+      return false;
+    }
+    if ("deadline".equals(text)) {
+      events = "expired " + p.isOverrideDeadlineExpired();
+      return false;
+    }
+    if ("original".equals(text) || "replacement".equals(text) || "connectivity".equals(text)) {
+      observed = true;
+      events += " start " + text;
+      return true;
+    }
     if ("work".equals(text)) {
       new Thread(() -> drain(p)).start();
       return true;
@@ -85,5 +101,14 @@ public class RemoteJob extends JobService {
     }
   }
 
-  @Override public boolean onStopJob(JobParameters p) { return false; }
+  @Override public boolean onStopJob(JobParameters p) {
+    if (!observed) return false;
+    events += " stop " + p.getExtras().getString("text") + "/" + p.getStopReason();
+    return true;
+  }
+
+  @Override public void onDestroy() {
+    if (observed) events += " destroyed";
+    super.onDestroy();
+  }
 }

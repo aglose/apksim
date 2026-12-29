@@ -235,7 +235,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   work inside the app. With `--processes declared`, services, providers and receivers run in the processes named by
   `android:process`. Each starts on demand in a headless JVM and exits with the app. Activities stay in the default
   process. A remote `JobService` can pick up work enqueued while it runs. On retry, unfinished items come
-  before new work. Deleting a notification channel clears its posts for processes that start later too.
+  before new work. Cancellation and replacement stop the previous run. The remote service receives
+  its content triggers and deadline status and can request a retry after losing connectivity.
+  Deleting a notification channel clears its posts for processes that start later too. A notification
+  larger than 8 MiB as a Parcel stays in the posting process. Smaller posts transfer separately at startup.
   The default is `--processes one`. Instrumentation requires that mode.
   See the [process implementation and limits](internals/app-processes.md#the-art-engine-devapksimartartprocesses).
 - Activities go through their manifest: aliases, launch modes, results, stacks, saved state, configuration changes and

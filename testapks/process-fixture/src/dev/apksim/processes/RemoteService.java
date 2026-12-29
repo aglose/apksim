@@ -106,6 +106,7 @@ public class RemoteService extends Service {
           case "channel": return App.channel(RemoteService.this);
           case "heard": return heard;
           case "job": return RemoteJob.ran;
+          case "job events": return RemoteJob.events;
           case "deliveries": return RemoteJob.deliveries;
           case "added": RemoteJob.added.countDown(); return "ok";
           case "schedule":

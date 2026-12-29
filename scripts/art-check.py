@@ -66,7 +66,7 @@ def test_jar(tmp):
     tests += ["RegionTest", "IdleTrimTest", "ClassArchiveTest", "StatsTest"]
     tests.append("FontsTest")
     tests.append("HostCodeTest")
-    tests += ["AdbTest", "DataSlotTest", "ParcelDescriptorTest", "GuestDexTest", "NativeActivityTest", "InstrumentationTest"]
+    tests += ["AdbTest", "DataSlotTest", "ParcelDescriptorTest", "ArtPipeTransferTest", "ParcelRoundTripTest", "GuestDexTest", "NativeActivityTest", "InstrumentationTest"]
     tests.append("FaultsTest")
     tests.append("UnsafeTest")
     tests.append("SoundTest")

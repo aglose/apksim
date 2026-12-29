@@ -28,6 +28,24 @@ public class DeepWork extends Deep {
     return jobs.getPendingJob(42) == null;
   }
 
+  private JobInfo.Builder job(String text) {
+    PersistableBundle extras = new PersistableBundle();
+    extras.putString("text", text);
+    return new JobInfo.Builder(42, new ComponentName(this, RemoteJob.class)).setExtras(extras);
+  }
+
+  private void events(IRemote remote, String label, String expected) {
+    same(label, expected, () -> {
+      String seen = "";
+      for (int i = 0; i < 150; i++) {
+        seen = remote.ask("job events");
+        if (seen.equals(expected)) break;
+        Thread.sleep(50);
+      }
+      return seen;
+    });
+  }
+
   @Override void checks() throws Exception {
     NotificationManager manager = getSystemService(NotificationManager.class);
     manager.createNotificationChannelGroup(new NotificationChannelGroup("group", "Group"));
@@ -46,10 +64,7 @@ public class DeepWork extends Deep {
 
     IRemote remote = bind(RemoteService.class);
     JobScheduler jobs = getSystemService(JobScheduler.class).forNamespace("work");
-    PersistableBundle extras = new PersistableBundle();
-    extras.putString("text", "work");
-    JobInfo info = new JobInfo.Builder(42, new ComponentName(this, RemoteJob.class)).setExtras(extras)
-        .setBackoffCriteria(10_000, JobInfo.BACKOFF_POLICY_LINEAR).build();
+    JobInfo info = job("work").setBackoffCriteria(10_000, JobInfo.BACKOFF_POLICY_LINEAR).build();
     jobs.enqueue(info, item("retry", 1));
     String first = " start retry1/1 waiting";
     same("the first delivery stays active while the queue is empty", first, () -> {
@@ -75,5 +90,36 @@ public class DeepWork extends Deep {
     jobs.enqueue(info, item("once", 4));
     same("a new job with the same id completes", true, () -> finished(jobs));
     same("successful work runs once", retried + " start once4/1", () -> remote.ask("deliveries"));
+
+    String uri = "content://dev.apksim.processes.changes/job";
+    jobs.schedule(job("content").addTriggerContentUri(new JobInfo.TriggerContentUri(android.net.Uri.parse(uri), 0)).build());
+    App.notifyChange(this, "job");
+    same("a triggered remote job finishes", true, () -> finished(jobs));
+    events(remote, "the triggering URI and authority reach the service", "[" + uri + "] [dev.apksim.processes.changes] false");
+
+    jobs.schedule(job("deadline").setRequiresDeviceIdle(true).setOverrideDeadline(50).build());
+    same("a deadline overrides idle in another process", true, () -> finished(jobs));
+    events(remote, "the remote service sees deadline expiry", "expired true");
+
+    jobs.schedule(job("original").build());
+    String original = "expired true start original";
+    events(remote, "the job starts before replacement", original);
+    jobs.schedule(job("replacement").build());
+    String replaced = original + " stop original/1 destroyed start replacement";
+    events(remote, "replacement stops only the original run", replaced);
+    jobs.cancel(42);
+    String cancelled = replaced + " stop replacement/1 destroyed";
+    events(remote, "cancellation stops and releases the replacement", cancelled);
+    same("a requested retry cannot revive a cancelled job", true, () -> jobs.getPendingJob(42) == null);
+
+    jobs.schedule(job("connectivity").setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build());
+    String online = cancelled + " start connectivity";
+    events(remote, "network job ready for disconnect", online);
+    events(remote, "connectivity loss stops and releases the service", online + " stop connectivity/7 destroyed");
+    same("the service requested a retry when disconnected", true, () -> {
+      for (int i = 0; i < 150 && jobs.getPendingJobReason(42) == JobScheduler.PENDING_JOB_REASON_EXECUTING; i++) Thread.sleep(50);
+      return jobs.getPendingJobReason(42) == JobScheduler.PENDING_JOB_REASON_CONSTRAINT_CONNECTIVITY;
+    });
+    jobs.cancel(42);
   }
 }
