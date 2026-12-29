@@ -399,6 +399,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      # The wear part compiles a plugin against the runtime, whose classes are newer than JDK 17's. GitHub's machines have a JDK 25.
+      - uses: actions/setup-java@v4
+        if: runner.environment == 'self-hosted'
+        with:
+          distribution: temurin
+          java-version: 25
       - name: Load the image and the test app
         env:
           GH_TOKEN: ${{ github.token }}
