@@ -59,11 +59,16 @@ def suite(args, check):
     }, flags=("-e", "uiaEngine", "true"))
     check("UI Automator conformance", {
         "conformance.UiAutomatorConformanceTest": (
-            "aClickByTextLands setTextFillsAField scrollUntilFindsARecyclerViewRowFarDown "
-            "scrollUntilGoesThroughTallRecyclerViewItems scrollUntilFindsARowFarDown "
+            "aClickByTextLands setTextFillsAField scrollUntilFindsARowFarDown "
             "aScrollEventsSourceIsTheScrolledView untilGoneWaitsForARemoval pressBackClosesADialog "
             "theDisplaySizeIsTheAppsDisplay setOrientationLeftTurnsTheActivity "
             "theHierarchyDumpHasTheTexts executeShellCommandReturnsItsOutput"),
+    }, flags=("-e", "uiaEngine", "true"))
+    # Each swipe short of a list's end waits out UiAutomator's second for the end's event, as on a phone,
+    # so the RecyclerView ones need a time limit of their own on GitHub's Mac.
+    check("UI Automator RecyclerView scrolling", {
+        "conformance.UiAutomatorConformanceTest": (
+            "scrollUntilFindsARecyclerViewRowFarDown scrollUntilGoesThroughTallRecyclerViewItems"),
     }, flags=("-e", "uiaEngine", "true"))
     check("AndroidX activity and fragment conformance", {
         "conformance.ActivityConformanceTest": (
