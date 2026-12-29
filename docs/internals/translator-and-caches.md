@@ -453,7 +453,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   window stayed white. Nothing is hidden here, so `ClassTranslator` gives the library's methods bodies that call
   `HiddenApis`, which is reflection with the library's own argument rules, and makes its initializer return where it would
   throw. `invoke` and `newInstance` get the member there and call it in the library's own class, so `Class.forName`
-  through the library finds the classes of its loader (a plugin's `DexClassLoader`). What `getDeclaredMethod` and its like
+  through the library finds the classes of its loader (a plugin's `DexClassLoader`). `invoke` also passes the method through
+  `JniNames.method`, as app code's own `Method.invoke` does, so `loadClass("[I")` and the XML parser factories answer
+  alike. What `getDeclaredMethod` and its like
   hand out is not made accessible, as the library's is not. The class is known by two strings, as R8 renames it:
   `getUnsafe` in its static initializer, and `artFieldOrMethod` in any direct method (the initializer up to version 6.1,
   `readOffsetData` in 6.2). Its methods are known by their types. A DEX file without the second string costs one binary

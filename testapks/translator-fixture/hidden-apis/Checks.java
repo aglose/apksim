@@ -8,6 +8,7 @@ import java.lang.reflect.Method;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import javax.xml.parsers.DocumentBuilderFactory;
 
 /**
  * Code in the shape of LSPosed's AndroidHiddenApiBypass, which reads ART's method tables out of memory (dev.apksim.dex.HiddenApis):
@@ -170,6 +171,10 @@ public class Checks {
         + same("renamed", Renamed.a(Target.class, null, "twice", new Object[] {8}), 16)
         + same("version 6.2", Library62.invoke(Target.class, null, "twice", 9), 18)
         + same("forName, of a class in this DEX file alone", Library.invoke(Class.class, null, "forName", "fixture.Checks$Target"), Target.class)
+        + same("loadClass, of an array", Library.invoke(ClassLoader.class, Checks.class.getClassLoader(), "loadClass", "[I"), int[].class)
+        + same("loadClass, with slashes", Renamed.a(ClassLoader.class, Checks.class.getClassLoader(), "loadClass", new Object[] {"java/lang/String"}), String.class)
+        + same("loadClass, with dots", Library.invoke(ClassLoader.class, Checks.class.getClassLoader(), "loadClass", "fixture.Checks$Target"), Target.class)
+        + same("a parser factory", Library.invoke(DocumentBuilderFactory.class, null, "newInstance").getClass(), DocumentBuilderFactory.newInstance().getClass())
         + same("getDeclaredMethod", opened(twice).invoke(null, 5), 10)
         + same("getDeclaredConstructor", ((Target) opened(Library.getDeclaredConstructor(Target.class, int.class)).newInstance(6)).n, 6)
         + same("getDeclaredMethods", Library.getDeclaredMethods(Target.class).size() >= 4, true)
