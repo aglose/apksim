@@ -339,8 +339,12 @@ class CameraTest {
     } finally {
       shell("apksim camera pattern")
       session?.close()
-      reader.close()
       device.close()
+      reader.setOnImageAvailableListener(null, null)
+      val drained = java.util.concurrent.CountDownLatch(1)
+      handler.post { drained.countDown() }
+      drained.await(5, java.util.concurrent.TimeUnit.SECONDS)
+      reader.close()
     }
   }
 
@@ -441,6 +445,11 @@ class CameraTest {
     } finally {
       session?.close()
       device.close()
+      reader.setOnImageAvailableListener(null, null)
+      texture.setOnFrameAvailableListener(null)
+      val drained = java.util.concurrent.CountDownLatch(1)
+      handler.post { drained.countDown() }
+      drained.await(5, java.util.concurrent.TimeUnit.SECONDS)
       reader.close()
       surface.release()
       texture.release()

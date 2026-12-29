@@ -15,6 +15,7 @@ final class Textures {
   /** A texture that no view owns. */
   private static final class Queue {
     int width = 1, height = 1;
+    boolean detached;
     volatile boolean released;
     volatile Listener listener;
     volatile Frame latest, current;
@@ -34,6 +35,7 @@ final class Textures {
     if (name.equals("<init>")) {
       Queue created = new Queue();
       if (method.startsWith("<init>(I")) created.texture = (int) a[0];
+      else created.detached = true;
       self.data = created;
       return null;
     }
@@ -79,10 +81,12 @@ final class Textures {
         SoftwareEgl.Context c = vm.framework.graphics.egl.currentContext();
         if (c == null) c = vm.framework.graphics.legacyEgl.currentContext();
         if (q != null && c != null && bind(q, c.triangles, name, a)) return null;
-        // A detached texture can latch a software camera buffer without a GL context.
-        if (name.equals("updateTexImage") && c == null && q != null && q.texture == 0 && q.latest != null) {
+        // A detached texture (SurfaceTexture(boolean) or after detachFromGLContext) latches without a GL context,
+        // matching ShadowSimSurfaceTexture even if released or its producer Surface was already released.
+        if (name.equals("updateTexImage") && c == null && q != null && q.detached && q.texture == 0) {
           synchronized (q) {
-            for (GuestSurface s : q.producers) if (s.cameraFrame) { q.current = q.latest; return null; }
+            if (!q.released && q.latest != null) q.current = q.latest;
+            return null;
           }
         }
         if (name.equals("updateTexImage"))
@@ -101,10 +105,12 @@ final class Textures {
         int id = (int) args[0];
         if (q.texture != 0 || !context.external(id, q.current)) return false;
         q.texture = id;
+        q.detached = false;
       } else if (name.equals("detachFromGLContext")) {
         if (q.texture == 0) return false;
         context.deleteTexture(q.texture);
         q.texture = 0;
+        q.detached = true;
         q.context = null;
         return true;
       } else {
