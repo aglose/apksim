@@ -14,7 +14,7 @@ mkdir "$scratch/classes"
 "${jdk:+$jdk/bin/}javac" -J-XX:TieredStopAtLevel=1 -source 17 -target 17 -Xlint:-options -encoding UTF-8 \
   --add-exports java.base/jdk.internal.misc=ALL-UNNAMED -d "$scratch/classes" art/raw/*.java
 "${jdk:+$jdk/bin/}javac" -J-XX:TieredStopAtLevel=1 --release 17 -encoding UTF-8 -classpath "$scratch/classes" -d "$scratch/classes" \
-  runtime/src/main/java/dev/apksim/{Axml,BinderLink,DeviceProfile,NodeSelector,JsonOut,DataSeeds,SdcardSeeds,webview/BrowserProvider,webview/NativeBrowser,webview/PageScripts,dex/DexFile,net/Json,net/Conditions,video/Mp4,video/Mp4Writer,video/WebM,video/OggOpus,video/MediaProbe}.java art/src/dev/apksim/{,art/,net/,video/,webview/}*.java
+  runtime/src/main/java/dev/apksim/{Axml,BinderLink,CompatTable,DeviceProfile,NodeSelector,JsonOut,DataSeeds,SdcardSeeds,webview/BrowserProvider,webview/NativeBrowser,webview/PageScripts,dex/DexFile,net/Json,net/Conditions,video/Mp4,video/Mp4Writer,video/WebM,video/OggOpus,video/MediaProbe}.java art/src/dev/apksim/{,art/,net/,video/,webview/}*.java
 # Keep the interpreter usable on 17. Only the optional SQLite adapter needs the stable foreign API.
 version=$("${jdk:+$jdk/bin/}javac" -version)
 if [[ "$version" =~ javac[[:space:]]+([0-9]+) && "${BASH_REMATCH[1]}" -ge 22 ]]; then
@@ -25,6 +25,7 @@ fi
 echo "Add-Exports: java.base/jdk.internal.misc" > "$scratch/manifest"
 # The platform's files one by one, so that the engine reads those an app uses and holds none.
 cp -R art/res/. "$scratch/classes/"
+cp runtime/src/main/resources/dev/apksim/compat-table.tsv "$scratch/classes/dev/apksim/compat-table.tsv"
 res="$scratch/classes/dev/apksim/art"
 mkdir "$res/framework"
 archive="$PWD/art/res/dev/apksim/art/framework.zip"

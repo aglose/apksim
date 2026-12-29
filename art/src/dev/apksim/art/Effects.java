@@ -181,9 +181,7 @@ final class Effects {
           Mat device = new Mat(java.awt.geom.AffineTransform.getTranslateInstance(in.x, in.y));
           Mat inverse = t.inverse();
           if (inverse != null) content.local(new Mat(inverse).pre(device));
-          Obj child = new Obj("Landroid/graphics/Shader;");
-          child.data = content;
-          ((Shader) shader.data).child(input, child);
+          ((Shader) shader.data).child(input, content);
           return draw(in, t, c -> {
             GuestCanvas.Ink ink = new GuestCanvas.Ink(0xff000000);
             ink.shader = shader;

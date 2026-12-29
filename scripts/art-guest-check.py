@@ -47,7 +47,12 @@ def suite(args, check):
                                     "sendCharacterSyncAndKeyDownUpEditTheFocusedEditText",
     })
     check("UI Automation and windows", {
-        "conformance.UiAutomatorConformanceTest": "setTextFillsAField aScrollEventsSourceIsTheScrolledView pressBackClosesADialog",
+        "conformance.UiAutomatorConformanceTest": (
+            "aClickByTextLands setTextFillsAField scrollUntilFindsARecyclerViewRowFarDown "
+            "scrollUntilGoesThroughTallRecyclerViewItems scrollUntilFindsARowFarDown "
+            "aScrollEventsSourceIsTheScrolledView untilGoneWaitsForARemoval pressBackClosesADialog "
+            "theDisplaySizeIsTheAppsDisplay setOrientationLeftTurnsTheActivity "
+            "theHierarchyDumpHasTheTexts executeShellCommandReturnsItsOutput"),
         "CoveredWindowsTest": "withNoDialogTheActivityIsReported aFullScreenDialogHidesTheActivity "
                               "aPopupOpenedBeforeAFullScreenDialogIsCoveredToo aPopupOpenedAfterAFullScreenDialogStaysUnderIt "
                               "aSmallModalDialogHidesTheActivity aNonModalDialogLeavesTheActivityReported "
@@ -58,6 +63,119 @@ def suite(args, check):
                          "aFilterGetsAnEventThatComesLater aWaitGivesAWorkerTheTimeItNeeds "
                          "aTapOnAViewStillSlidingInLandsOnIt looksAtAScreenThatNeverStopsAnimating",
     }, flags=("-e", "uiaEngine", "true"))
+    check("AndroidX activity, fragment, lifecycle, and navigation conformance", {
+        "conformance.ActivityConformanceTest": (
+            "backGoesToTheLastAddedEnabledCallback registeringForAResultAfterStartThrows "
+            "recreateKeepsTheViewModelAndItsSavedState closingTheScenarioClearsViewModels "
+            "savedStateRegistryProviderRoundTrips fullyDrawnReporterCallsItsListenersWhenTheLastReporterLeaves "
+            "lifecycleEventsArriveInOrder rootWindowInsetsExistAfterLayout recreateSavesStateAfterStop "
+            "recreateUsesAppComponentFactoryForConstructorInjectedActivity"),
+        "conformance.FragmentConformanceTest": (
+            "createdStateDestroysTheView recreateRestoresArgumentsAndState backPopsTheBackStack "
+            "fragmentResultReachesItsListener fragmentResultWaitsForStarted dialogFragmentShowsAndBackDismissesIt "
+            "childFragmentFollowsItsParent nonCancelableDialogIgnoresBack backCallbackFollowsTheViewLifecycle"),
+        "conformance.LifecycleConformanceTest": (
+            "processLifecycleIsResumedWithAnActivity processLifecycleStopsAfterItsDelay "
+            "repeatOnLifecycleRestartsItsBlock lifecycleScopeEndsWithTheActivity "
+            "withStartedWaitsForStarted currentStateFlowFollowsTheLifecycle"),
+        "conformance.NavigationConformanceTest": (
+            "fragmentNavigationAndBack popUpToInclusiveReplacesTheStart deepLinkReachesItsDestination "
+            "fragmentBackStackSurvivesRecreate resultThroughSavedStateHandle navigateUpPops"),
+        "conformance.NavigationComposeConformanceTest": (
+            "composeNavigationKeepsSaveableStateAcrossBack predictiveBackCancelledThenCompleted"),
+        "conformance.RotationConformanceTest": "aRotationWhileStoppedDoesNotPauseAgain",
+    })
+    check("AndroidX Compose UI, Foundation, and Material 3 conformance", {
+        "conformance.ComposeUiConformanceTest": (
+            "positionInWindowFollowsOffsetAndDensity compositionLocalsMatchResources aRequestedFocusTakesKeyEvents "
+            "aLongPressIsNotATap derivedStateRecomposesOnlyOnChange anAndroidViewTakesClicks "
+            "systemBarInsetsMatchTheView backHandlerTakesBackWhileEnabled lifecycleOwnerIsTheActivityResumed "
+            "anAnimationFollowsThePausedClock saveableStateIsRestored anImeActionRunsTheKeyboardAction "
+            "windowInfoContainerSizeIsTheWindows"),
+        "conformance.ComposeFoundationConformanceTest": (
+            "scrollToIndexMakesItFirstVisible aSwipeFlingsAndSettles keyedItemsKeepStateWhenReordered "
+            "aPagerSwipeSettlesOnTheNextPage animateScrollToPageEndsThere typedTextReachesTheState "
+            "aClickEmitsPressAndRelease performScrollToMovesTheScrollState"),
+        "conformance.Material3ConformanceTest": (
+            "aSnackbarActionIsReported aShortSnackbarTimesOut aDropdownItemIsPickedAndTheMenuCloses "
+            "backDismissesADropdownMenu aSliderFollowsDragAndSemantics switchAndCheckboxToggle "
+            "anAlertDialogConfirms aBottomSheetShowsAndHides aTabRowSelectsTheClickedTab "
+            "aTooltipShowsAndHides aPullDownRefreshes aSwipeDismisses aDrawerClosesOnAScrimTap "
+            "aMenuInsideADialogTakesClicks"),
+    })
+    check("AndroidX Espresso and RecyclerView conformance", {
+        "conformance.EspressoConformanceTest": (
+            "typeTextAndClick anIdlingResourceHoldsEspresso onIdleDoesNotWaitForADelayedPost "
+            "onDataClicksARowOffScreen aSpinnerDropdownIsAPlatformPopup aDialogsButtonsAreInItsRoot "
+            "scrollToReachesAFarButton missingAndAmbiguousMatches intentsStubAndRecordStarts replaceTextSetsTheField"),
+        "conformance.RecyclerViewConformanceTest": (
+            "onlyVisibleRowsAreBound espressoScrollsToAndClicksARow aSwipeFlingsAndSettles "
+            "smoothScrollEndsOnTheRow submitListCommitsOnTheMainThread aRemovalAnimationFinishes "
+            "itemTouchHelperSwipeDismisses scrollPositionSurvivesRecreate aGridSpanLookupLaysOutRows "
+            "anAccessibilityScrollPagesTheList aSwipeOnANestedListScrollsOnlyIt"),
+    })
+    check("AndroidX persistence, threading, and background work conformance", {
+        "conformance.ChoreographerThreadConformanceTest": (
+            "aThreadsChoreographerHasFrameAfterFrame threadsAndTheMainThreadHaveTheirFramesSideBySide "
+            "aThreadThatRunsLateKeepsHavingFrames aThreadThatEndsWithAFrameAskedForLeavesTheOthersTheirs"),
+        "conformance.DataStoreConformanceTest": (
+            "anEditIsReadBack dataEmitsEachEdit aNewStoreOnTheFileReadsWhatTheLastWrote "
+            "twoActiveStoresOnOneFileFail aFailedEditLeavesTheOldValue aCorruptFileThrowsWithoutAHandler "
+            "aCorruptFileIsReplacedByTheHandler theDelegateIsOneStorePerProcess"),
+        "conformance.LatchConformanceTest": (
+            "aTimedAwaitSeesAPostToTheMainThread aTimedAwaitSeesADelayedPost anUntimedAwaitSeesAPostToTheMainThread "
+            "aLatchNobodyCountsDownTimesOut aWorkerCountingDownEndsTheWait anInterruptEndsTheWait "
+            "fullyDrawnReporterListenerAwaited aWorkerEndsTheWaitDuringAnEndlessFrameLoop "
+            "aWaitTimesOutDuringAnEndlessFrameLoop aWorkerEndsTheWaitWhileARunnableRepostsItself"),
+        "conformance.RoomConformanceTest": (
+            "aBlockingQueryFromTheTestBodyWorks aBlockingQueryOnTheMainThreadThrows "
+            "aBlockingQueryInALifecycleCallbackThrows aBlockingQueryInRunOnUiThreadThrows "
+            "suspendInsertsAndQueries aFlowQueryEmitsAgainAfterAnInsert anInvalidationObserverHearsAWrite "
+            "aTransactionRollsBackOnException aFileDatabaseKeepsItsRowsAcrossReopen "
+            "aMigrationRunsWhenAnOlderVersionIsOpened aDestructiveFallbackStartsEmpty aMissingMigrationThrows"),
+        "conformance.ValueAnimatorConformanceTest": (
+            "anInfiniteRepeatCountReadsBackAsInfinite anInfiniteAnimatorKeepsRepeating"),
+        "conformance.WorkManagerConformanceTest": (
+            "aOneTimeRequestSucceedsWithItsOutput aChainPassesOutputOn aFailureFailsItsDependents "
+            "aRetryRunsAgainAfterItsBackoff uniqueWorkKeepKeepsTheFirst uniqueWorkReplaceCancelsTheFirst "
+            "cancellingStopsACoroutineWorker unmetConstraintsKeepWorkEnqueued anInitialDelayHoldsTheWorkFirst"),
+    })
+    check("Core framework lifecycle, focus, broadcasts, IME, and compat", {
+        "FinishLifecycleTest": (
+            "closeWithAParkInOnStopDestroysOnceAfterTheStop moveToDestroyedWithAParkInOnStopDestroysOnceAfterTheStop "
+            "finishInOnResumeWaitsForTheResumeToEnd closeAfterFinishDestroysOnce finishAndRemoveTaskDestroysOnce "
+            "recreateInOnResumeWaitsForTheResumeToEnd aStartForTheActivityInOnResumeWaitsForTheResumeToEnd "
+            "backOnALauncherRootInOnPauseWaitsForThePauseToEnd"),
+        "DialogFocusTest": (
+            "aDialogTakesTheFocusAndGivesItBack aWindowDyingInItsTraversalIsNotGivenTheFocus "
+            "aWindowBeingRemovedIsNotGivenTheFocus aDialogShownBeforeTheActivitysWindowIsAboveIt"),
+        "BroadcastQueueTest": (
+            "twoPlainBroadcastsAreBothDelivered twoOrderedBroadcastsAreBothDelivered "
+            "orderedBroadcastsAfterAStickyOneReachTheirResultReceivers "
+            "aPlainBroadcastAheadOfAnOrderedOneLeavesItsResultAlone anExplicitBroadcastReachesOnlyItsComponent"),
+        "InputConnectionTest": (
+            "theFocusedViewHasOneOpenConnection restartInputAsksAgain "
+            "aDialogsEditorTakesTheConnectionAndGivesItBack aViewThatGoesClosesItsConnection"),
+        "InputMethodManagerTest": (
+            "listsDefaultKeyboardSubtypeAndShortcutMap isActiveIsTrueWhenAnActivityWindowHasFocus "
+            "aFocusedTextFieldIsTheCurrentFocusAndAcceptsText"),
+        "CompatChangeTest": (
+            "changeEnabledSinceTheAppsTargetIsOn changeEnabledSinceALaterTargetIsOff disabledChangeIsOff "
+            "uidAndPackageOverloadsAgree compatCommandListsWhatWasAsked chmodAppliesTheMode "
+            "gapsCommandAnswers hiddenApiExemptionsIsNotAGap"),
+    })
+    check("App journeys upgrade", {
+        "upgrade.AppJourneyUpgradeTest": (
+            "searchAndTheSavedFilterNarrowTheListTogether recreationKeepsTheCounterTheSearchTheFilterAndTheSavedPlaces "
+            "recreationForgetsWhatIsOnlyRemembered aHalfFilledBookingAndItsDialogSurviveRecreation "
+            "aDateTypedThenPickedOnTheCalendar theBudgetSliderFollowsTheFingerToBothEnds "
+            "theStepperStopsAtItsLimitsAndOneTransportIsChosen bookingFromTheEndOfThePageShowsASnackbar "
+            "theListKeepsItsPlaceWhileAPageIsOpen theLastRowScrollsClearOfTheFabAndTheNavigationBar "
+            "theMenuFollowsWhatThereIsToClear aRenamedTripIsThereForTheNextActivity "
+            "aHardwareKeyboardEditsTheTripNote anInputMethodComposesTheSearch "
+            "aNightConfigurationPaintsTheDarkPalette eachCaptureShowsTheContentSetLast "
+            "landscapeHasARailAndAGridAndPortraitTheBarAgain controlsHaveRolesStatesAndLabels"),
+    })
     check("Activity stack", {
         "StackWindowsTest": "aTaskSentToTheBackShowsNoWindow aTaskBroughtBackShowsItsWindow "
                             "aStoppedActivityRotatedAndResumedShowsItsWindow onlyTheTopActivitysWindowIsShown "

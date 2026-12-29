@@ -16,6 +16,7 @@ import java.util.zip.*;
  */
 final class ApkIndex {
   private static final int HEADER = 46, LOCAL = 30;
+  private static final boolean WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
 
   /** One reading of the directory. The table holds the place of each name in it plus one, by hash. */
   private record Directory(FileChannel file, long modified, long length, ByteBuffer bytes, long first, int[] table) {}
@@ -54,12 +55,123 @@ final class ApkIndex {
     });
   }
 
+  /** Metadata for one entry in the APK's central directory, resolved to its data offset. */
+  record Entry(String name, int method, long offset, long packed, long size) {}
+
+  /** Entry metadata, or null if absent. */
+  Entry entry(String name) throws IOException {
+    return retry(d -> {
+      int at = find(d, name);
+      if (at < 0) return null;
+      if ((d.bytes.getShort(at + 8) & 1) != 0) throw new ZipException("encrypted ZIP entry " + name);
+      int method = u16(d.bytes, at + 10);
+      long packed = u32(d.bytes, at + 20), size = u32(d.bytes, at + 24);
+      return new Entry(name, method, start(d, at), packed, size);
+    });
+  }
+
+  /** Lock-free read/inflate of an APK entry into heap (small) or a file-backed read-only mapping. */
+  ByteBuffer mapEntry(Entry e, long total) throws IOException {
+    if (e.size < 0 || e.size > Integer.MAX_VALUE) throw new IOException("oversized ZIP entry " + e.name);
+    int size = (int) e.size;
+    if (e.method == ZipEntry.STORED) {
+      if (!WINDOWS) {
+        return retry(d -> d.file.map(FileChannel.MapMode.READ_ONLY, e.offset, size).order(ByteOrder.LITTLE_ENDIAN));
+      }
+      if (size <= 256 * 1024 && total <= 4 * 1024 * 1024) {
+        byte[] bytes = new byte[size];
+        readAt(e.offset, bytes, size);
+        return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+      }
+      java.nio.file.Path file = java.nio.file.Files.createTempFile("apksim-art-", ".bin");
+      try (FileChannel out = FileChannel.open(file, java.nio.file.StandardOpenOption.READ,
+          java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.DELETE_ON_CLOSE)) {
+        byte[] buf = new byte[256 * 1024];
+        long pos = e.offset, left = size;
+        while (left > 0) {
+          int chunk = (int) Math.min(buf.length, left);
+          readAt(pos, buf, chunk);
+          ByteBuffer src = ByteBuffer.wrap(buf, 0, chunk);
+          while (src.hasRemaining()) out.write(src);
+          pos += chunk;
+          left -= chunk;
+        }
+        return out.map(FileChannel.MapMode.READ_ONLY, 0, size).order(ByteOrder.LITTLE_ENDIAN);
+      }
+    }
+    if (e.method != ZipEntry.DEFLATED) throw new ZipException("invalid compression method " + e.method + " of " + e.name);
+    if (e.packed > 256L << 20) throw new IOException("oversized compressed ZIP entry " + e.name);
+    long packedLeft = e.packed, inPos = e.offset;
+    // Stream compressed chunks via lock-free FileChannel.read with a bounded buffer so parallel
+    // multidex inflation never spikes the managed heap with multi-megabyte compressed arrays.
+    byte[] raw = new byte[(int) Math.min(64 * 1024, packedLeft) + 1];
+    Inflater inflater = new Inflater(true);
+    try {
+      if (size <= 256 * 1024 && total <= 4 * 1024 * 1024) {
+        byte[] out = new byte[size];
+        for (int n = 0; n < size;) {
+          if (inflater.needsInput()) {
+            if (packedLeft <= 0) throw new EOFException("truncated ZIP entry " + e.name);
+            int chunk = (int) Math.min(raw.length - 1, packedLeft);
+            readAt(inPos, raw, chunk);
+            inPos += chunk;
+            packedLeft -= chunk;
+            inflater.setInput(raw, 0, packedLeft == 0 ? chunk + 1 : chunk);
+          }
+          int more = inflater.inflate(out, n, size - n);
+          if (more == 0 && (inflater.finished() || !inflater.needsInput())) throw new EOFException("truncated ZIP entry " + e.name);
+          n += more;
+        }
+        return ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
+      }
+      java.nio.file.Path file = java.nio.file.Files.createTempFile("apksim-art-", ".bin");
+      try (FileChannel out = FileChannel.open(file, java.nio.file.StandardOpenOption.READ,
+          java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.DELETE_ON_CLOSE)) {
+        byte[] buf = new byte[64 * 1024];
+        int written = 0;
+        while (written < size) {
+          if (inflater.needsInput()) {
+            if (packedLeft <= 0) throw new EOFException("truncated ZIP entry " + e.name);
+            int chunk = (int) Math.min(raw.length - 1, packedLeft);
+            readAt(inPos, raw, chunk);
+            inPos += chunk;
+            packedLeft -= chunk;
+            inflater.setInput(raw, 0, packedLeft == 0 ? chunk + 1 : chunk);
+          }
+          int more = inflater.inflate(buf, 0, Math.min(buf.length, size - written));
+          if (more == 0 && (inflater.finished() || !inflater.needsInput())) throw new EOFException("truncated ZIP entry " + e.name);
+          if (more > 0) {
+            ByteBuffer src = ByteBuffer.wrap(buf, 0, more);
+            while (src.hasRemaining()) out.write(src);
+            written += more;
+          }
+        }
+        return out.map(FileChannel.MapMode.READ_ONLY, 0, size).order(ByteOrder.LITTLE_ENDIAN);
+      }
+    } catch (DataFormatException ex) {
+      throw new ZipException("invalid data in ZIP entry " + e.name + ": " + ex.getMessage());
+    } finally {
+      inflater.end();
+    }
+  }
+
   /** Where the data of a stored entry starts and how long it is, or null when it is compressed. */
   long[] place(String name) throws IOException {
     return retry(d -> {
       int at = find(d, name);
       if (at < 0) throw new FileNotFoundException(name);
       return u16(d.bytes, at + 10) != ZipEntry.STORED ? null : new long[]{start(d, at), u32(d.bytes, at + 24)};
+    });
+  }
+
+  /** Reads {@code length} bytes from absolute APK offset {@code offset} into {@code into}, reusing the open channel. */
+  void readAt(long offset, byte[] into, int length) throws IOException {
+    retry(d -> {
+      ByteBuffer buf = ByteBuffer.wrap(into, 0, length);
+      while (buf.hasRemaining()) {
+        if (d.file.read(buf, offset + buf.position()) < 0) throw new EOFException("truncated APK");
+      }
+      return null;
     });
   }
 

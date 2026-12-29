@@ -127,7 +127,9 @@ final class Framework {
   }
 
   /** Input focus moved in a window. */
-  void focusChanged(Win win) { if (ime && !input.wanted()) keyboard(false); }
+  void focusChanged(Win win) {
+    if (win == windows.active || windows.active == null && win == windows.top()) input.focusChanged();
+  }
 
   void application(String descriptor) {
     app = descriptor == null ? vm.construct(APPLICATION)
@@ -241,6 +243,7 @@ final class Framework {
     screen.caller = launch.from;
     screen.retained = retained;
     screen.lifecycle.kept = kept;
+    lastStarted = screen;
     if (replaced == null) stack.push(screen);
     else replace(replaced, screen);
     vm.call(activity, "attachBaseContext", "(Landroid/content/Context;)V", vm.allocate("Landroid/content/Context;"));
@@ -252,7 +255,7 @@ final class Framework {
       vm.call(activity, "onPostCreate", "(Landroid/os/Bundle;)V", saved);
       resume(screen);
     }
-    if (old != null && !screen.finishing && (manifest == null || !manifest.dialog(target))) {
+    if (old != null && !screen.finishing && !screen.translucent() && (manifest == null || !manifest.dialog(target))) {
       // An opaque window also covers activities left visible below a floating one.
       for (Screen below : List.copyOf(stack)) if (below != screen && below.started) stop(below);
     }
@@ -355,6 +358,7 @@ final class Framework {
     prompts.finished(screen);
   }
 
+  Screen lastStarted;
   boolean finished() { return !noActivity && stack.isEmpty(); }
   int frames() { return frames; }
 
@@ -398,13 +402,19 @@ final class Framework {
   /** A turn that ends with everything drawn, for a command whose answer has to include its effect. */
   void tick() { turn(true); }
 
+  boolean awaitsTraversal() {
+    if (!dirty || stack.isEmpty()) return false;
+    for (Win w : windows.shown()) if (!w.removed && (w.first || w.layoutRequested || w.insetsDirty)) return true;
+    return false;
+  }
+
   /** Tests on the UI thread cannot leave a first traversal to the blocked main loop.
    * Give it one display opportunity without drawing twice per vsync or draining animations.
    * A simulated clock only advances when its driver asks it to. */
   void idleTurn(boolean sharedThread) {
     int before = frames;
     turn();
-    if (!sharedThread || clock != wallClock || before != frames || !dirty || stack.isEmpty()) return;
+    if (clock != wallClock || before != frames || !dirty || stack.isEmpty()) return;
     long left;
     while ((left = nextFrameNs - nowNanos()) > 0) {
       if (Thread.currentThread().isInterrupted()) return;

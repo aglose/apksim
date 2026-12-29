@@ -61,6 +61,14 @@ final class Win {
     if (token == null) { token = vm.allocate("Landroid/os/Binder;"); token.data = this; }
     return token;
   }
+  /** Application window token: the parent window's token for sub-windows (popups/panels), else this window's token. */
+  Obj applicationToken() {
+    if (params.type >= 1000 && params.type < 2000) {
+      if (params.token instanceof Obj t && t.data instanceof Win parent && parent != this) return parent.applicationToken();
+      if (owner != null && owner.window != null && owner.window.win != null && owner.window.win != this) return owner.window.win.token();
+    }
+    return token();
+  }
   Obj controller() {
     if (controller == null) { controller = vm.allocate(Framework.CONTROLLER); controller.data = this; }
     return controller;
@@ -152,7 +160,7 @@ final class Win {
       if (!fit) vm.call(root.peer, "measure", "(II)V", ws, hs);
     }
     int nw = w >= 0 ? w : w == Lp.MATCH ? roomW : root.measuredWidth, nh = h >= 0 ? h : h == Lp.MATCH ? roomH : root.measuredHeight;
-    int gravity = Gravity.absolute(params.gravity == 0 ? phone != null && phone.floating ? 17 : phone == null ? 51 : 51 : params.gravity, fw.rtl());
+    int gravity = Gravity.absolute(params.gravity == 0 ? phone != null ? 17 : 51 : params.gravity, fw.rtl());
     int gx = gravity & 7, gy = gravity >> 4 & 7;
     int mx = Math.round(params.horizontalMargin * roomW), my = Math.round(params.verticalMargin * roomH);
     int ox = above == null ? 0 : above.x, oy = above == null ? top : above.y, ow = above == null ? roomW : above.width, oh = above == null ? roomH : above.height;
@@ -277,6 +285,7 @@ final class Win {
     root.vWindowFocus(on);
     observers().windowFocus(on);
     if (phone != null) phone.focusChanged(on);
+    fw.input.focusChanged();
     insetsDirty = true;
     fw.invalidate();
   }

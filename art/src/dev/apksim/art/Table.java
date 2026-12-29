@@ -23,7 +23,7 @@ final class Table {
   private final Map<Integer, Integer> packages = new HashMap<>();
   private final Map<ResConfig, Map<Integer, int[]>> chunks = new HashMap<>();
   private final Supplier<ResConfig> wanted;
-  private Map<String, Integer> names;
+  private Map<String, Map<String, Integer>> namesByType;
 
   Table(ByteBuffer data, boolean platform, Supplier<ResConfig> wanted) {
     b = data;
@@ -185,24 +185,48 @@ final class Table {
   }
 
   synchronized int identifier(String type, String name) {
-    if (names == null) {
-      names = new HashMap<>();
+    if (namesByType == null) namesByType = new HashMap<>();
+    Map<String, Integer> map = namesByType.get(type);
+    if (map == null) {
+      map = new HashMap<>();
+      Map<String, Integer> out = map;
       packages.forEach((id, p) -> {
+        int typePool = p + b.getInt(p + 268);
+        int typeCount = b.getInt(typePool + 8);
+        int wantedTypeId = 0;
+        for (int i = 0; i < typeCount; i++) {
+          if (type.equals(Resources.string(b, typePool, i))) {
+            wantedTypeId = i + 1;
+            break;
+          }
+        }
+        if (wantedTypeId == 0) return;
+        boolean[] seen = null;
         for (int t = p + u16(p + 2); t < end(p); t = end(t)) {
-          if (u16(t) != 0x201) continue;
-          String kind = Resources.string(b, p + b.getInt(p + 268), u8(t + 8) - 1);
+          if (u16(t) != 0x201 || u8(t + 8) != wantedTypeId) continue;
           int n = Math.min(65536, b.getInt(t + 12));
           boolean sparse = (u8(t + 9) & 1) != 0;
+          int entriesOffset = t + b.getInt(t + 16);
+          int offsetsBase = t + u16(t + 2);
           for (int pos = 0; pos < n; pos++) {
-            int index = sparse ? u16(t + u16(t + 2) + 4 * pos) : pos;
-            int offset = sparse ? 4 * u16(t + u16(t + 2) + 4 * pos + 2) : offset(t, index);
-            if (offset >= 0) names.putIfAbsent(kind + "/" + keyName(p, t + b.getInt(t + 16) + offset),
-                id << 24 | u8(t + 8) << 16 | index);
+            int index = sparse ? u16(offsetsBase + 4 * pos) : pos;
+            if (seen != null && index < seen.length && seen[index]) continue;
+            int offset = sparse ? 4 * u16(offsetsBase + 4 * pos + 2) : offset(t, index);
+            if (offset >= 0) {
+              if (seen == null || index >= seen.length) {
+                boolean[] grown = new boolean[Math.max(n, index + 1)];
+                if (seen != null) System.arraycopy(seen, 0, grown, 0, seen.length);
+                seen = grown;
+              }
+              seen[index] = true;
+              out.putIfAbsent(keyName(p, entriesOffset + offset), id << 24 | wantedTypeId << 16 | index);
+            }
           }
         }
       });
+      namesByType.put(type, map);
     }
-    return names.getOrDefault(type + "/" + name, 0);
+    return map.getOrDefault(name, 0);
   }
 
   boolean bag(int entry) { return (u16(entry + 2) & 1) != 0; }

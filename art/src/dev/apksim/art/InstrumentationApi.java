@@ -13,7 +13,11 @@ final class InstrumentationApi {
   private static final String NEW_APP = "(Ljava/lang/ClassLoader;Ljava/lang/String;Landroid/content/Context;)Landroid/app/Application;";
   private static final String LIFECYCLE = "Landroidx/test/runner/lifecycle/";
   private Obj instrumentation = new Obj(INSTRUMENTATION);
-  private Obj activityMonitor, applicationMonitor;
+  private static final String MONITOR = "Landroid/app/Instrumentation$ActivityMonitor;";
+  private static final String RESULT = "Landroid/app/Instrumentation$ActivityResult;";
+  private static final String INTENTS = "Landroidx/test/runner/intent/";
+  private final List<Obj> monitors = new CopyOnWriteArrayList<>();
+  private Obj activityMonitor, applicationMonitor, intentMonitor;
   private final Obj testContext = new Obj("Landroid/content/Context;");
   private Obj arguments;
   private final BlockingQueue<FutureTask<Object>> requests = new LinkedBlockingQueue<>();
@@ -61,8 +65,12 @@ final class InstrumentationApi {
 
   // Supply only the runner base. A subclass in the test APK keeps its DEX, including newApplication
   // and onCreate. Its super call must not start a second suite inside this one.
+  static boolean isRunner(String owner) {
+    return owner.equals(RUNNER) || owner.equals("Landroid/support/test/runner/AndroidJUnitRunner;");
+  }
+
   static boolean registry(String owner) {
-    return owner.equals(RUNNER) || owner.equals("Landroidx/test/platform/app/InstrumentationRegistry;")
+    return isRunner(owner) || owner.equals("Landroidx/test/platform/app/InstrumentationRegistry;")
         || owner.equals("Landroidx/test/InstrumentationRegistry;") || owner.equals("Landroid/support/test/InstrumentationRegistry;");
   }
 
@@ -88,6 +96,11 @@ final class InstrumentationApi {
   void start(Vm vm, String runner, String application) {
     activityMonitor = register(vm, "Activity");
     applicationMonitor = register(vm, "Application");
+    String monitor = "Landroidx/test/internal/runner/intent/IntentMonitorImpl;";
+    if (vm.definition(monitor) != null) {
+      intentMonitor = vm.construct(monitor);
+      vm.callStatic(INTENTS + "IntentMonitorRegistry;", "registerInstance", "(" + INTENTS + "IntentMonitor;)V", intentMonitor);
+    }
     String type = "L" + runner.replace('.', '/') + ";";
     if (type.equals(RUNNER) || type.equals("Landroid/support/test/runner/AndroidJUnitRunner;")) {
       vm.framework.application(application);
@@ -100,6 +113,32 @@ final class InstrumentationApi {
     Object app = vm.call(instrumentation, "newApplication", NEW_APP, vm.loaders.app(), name, vm.allocate("Landroid/content/Context;"));
     if (app == null || app != vm.framework.app) throw new UnsupportedOperationException("runner must delegate newApplication to Instrumentation");
     vm.call(instrumentation, "onCreate", "(Landroid/os/Bundle;)V", arguments);
+  }
+
+  /** Consult the guest runner and any ActivityMonitors before resolving a start, even for external intents. */
+  boolean intercept(Vm vm, Screen from, Obj intent, int request) {
+    Obj result = null;
+    if (intentMonitor != null) {
+      vm.call(intentMonitor, "signalIntent", "(Landroid/content/Intent;)V", intent);
+      String registry = INTENTS + "IntentStubberRegistry;";
+      if (vm.definition(registry) != null && (int) vm.callStatic(registry, "isLoaded", "()Z") != 0)
+        result = (Obj) main(vm, () -> {
+          Object stubber = vm.callStatic(registry, "getInstance", "()" + INTENTS + "IntentStubber;");
+          return vm.call(stubber, "getActivityResultForIntent", "(Landroid/content/Intent;)" + RESULT, intent);
+        });
+    }
+    if (result == null) for (Obj monitor : monitors) {
+      result = (Obj) vm.call(monitor, "onStartActivity", "(Landroid/content/Intent;)" + RESULT, intent);
+      if (result != null) break;
+    }
+    if (result == null) return false;
+    if (request >= 0 && from != null) {
+      int code = (int) vm.call(result, "getResultCode", "()I");
+      Obj data = (Obj) vm.call(result, "getResultData", "()Landroid/content/Intent;");
+      Framework.Result reply = new Framework.Result(request, code, Intents.copy(data));
+      vm.framework.loopers.postMain(() -> vm.framework.answer(from, reply));
+    }
+    return true;
   }
 
   private Obj register(Vm vm, String subject) {
@@ -128,7 +167,7 @@ final class InstrumentationApi {
   static final String RESOURCE = "Lorg/junit/rules/ExternalResource;";
 
   static boolean handles(String owner) {
-    return registry(owner) || owner.equals(RESOURCE) || owner.equals(INSTRUMENTATION) || owner.equals("Landroidx/test/core/app/ApplicationProvider;")
+    return registry(owner) || owner.equals(MONITOR) || owner.equals(RESOURCE) || owner.equals(INSTRUMENTATION) || owner.equals("Landroidx/test/core/app/ApplicationProvider;")
         || owner.equals("Lorg/junit/Assert;") || owner.equals("Lorg/junit/Assume;");
   }
 
@@ -139,6 +178,9 @@ final class InstrumentationApi {
     if (owner.equals("Lorg/junit/Assert;") || owner.equals("Lorg/junit/Assume;")) return assertion(vm, k, args);
     switch (k.key) {
       case "<init>()V" -> { return null; }
+      case "addMonitor(" + MONITOR + ")V" -> { monitors.add((Obj) args[0]); return null; }
+      case "removeMonitor(" + MONITOR + ")V" -> { monitors.remove(args[0]); return null; }
+      case "onStartActivity(Landroid/content/Intent;)" + RESULT -> { return null; } // no interception by default
       case "newApplication" + NEW_APP -> {
         String name = (String) args[1];
         app.application(name.equals("android.app.Application") ? null : "L" + name.replace('.', '/') + ";");
@@ -168,10 +210,12 @@ final class InstrumentationApi {
       case "startActivitySync(Landroid/content/Intent;)Landroid/app/Activity;",
            "startActivitySync(Landroid/content/Intent;Landroid/os/Bundle;)Landroid/app/Activity;" -> {
         return main(vm, () -> {
+          app.lastStarted = null;
           Launches.start(vm, null, (Obj) args[0], -1);
           idle(vm);
-          if (app.finished()) throw new Vm.Thrown(new IllegalStateException("activity finished before startActivitySync returned"));
-          return app.stack.element().activity;
+          if (!app.stack.isEmpty()) return app.stack.element().activity;
+          if (app.lastStarted != null) return app.lastStarted.activity;
+          throw new Vm.Thrown(new IllegalStateException("activity finished before startActivitySync returned"));
         });
       }
       case "sendStatus(ILandroid/os/Bundle;)V" -> {
@@ -207,7 +251,11 @@ final class InstrumentationApi {
         vm.threads.checkFailure();
         if (!app.finished()) app.turn();
         else if (!app.pending.isEmpty()) Launches.run(app, app.pending.remove());
-        else app.loopers.dispatch(app.now());
+        else {
+          // A ValueAnimator belongs to its Looper even before any activity has launched.
+          app.loopers.dispatch(app.now());
+          app.animators.animateNanos(app.nowNanos());
+        }
         FutureTask<Object> task = api.requests.poll(app.finished() ? 1 : Math.min(2, app.nextDelay()), TimeUnit.MILLISECONDS);
         if (task != null) task.run();
       }

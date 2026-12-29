@@ -29,6 +29,8 @@ class Dialogs implements Hosts.Attached {
       Resources.Value v = Themes.of(vm, context).attribute(vm.resources, attr);
       if (v != null && v.type() == 1) theme = v.data();
     }
+    if (theme == 0 && attr == A.alertDialogTheme)
+      theme = vm.framework.context.nightMode == 2 ? A.Theme_DeviceDefault_Dialog_Alert : A.Theme_DeviceDefault_Light_Dialog_Alert;
     this.context = Guest.themed(vm, context, theme);
     Screen screen = Screen.of(vm, context);
     window = PhoneWindow.make(vm, this.context, screen, this);
@@ -124,7 +126,14 @@ class Dialogs implements Hosts.Attached {
   }
 
   boolean dispatchTouchEvent(Motion e) { return window.superDispatchTouchEvent(e) || (int) vm.call(peer, "onTouchEvent", Widget.MOTION, e.peer) != 0; }
-  boolean onTouchEvent(Motion e) { return false; }
+  boolean onTouchEvent(Motion e) {
+    if (cancelable && showing && outside && e.masked() == 0
+        && (window.decor == null || !window.decor.pointIn(e.x(), e.y(), 0))) {
+      vm.call(peer, "cancel", "()V");
+      return true;
+    }
+    return false;
+  }
   boolean dispatchGenericMotionEvent(Motion e) { return window.superDispatchGenericMotionEvent(e); }
   boolean onGenericMotionEvent(Motion e) { return false; }
   boolean dispatchTrackballEvent(Motion e) { return false; }
@@ -319,7 +328,12 @@ class Dialogs implements Hosts.Attached {
       if (own == null) (list != null ? list : scroller).setScrollIndicators((top ? 1 : 0) | (any ? 2 : 0), 3);
     }
     private Object movement;
-    private Attrs look() { return new Attrs(vm, context, null, A.alertDialogStyle, 0); }
+    private Attrs look() {
+      Attrs a = new Attrs(vm, context, null, A.alertDialogStyle, 0);
+      if (a.res(A.layout, 0) != 0) return a;
+      int fallback = vm.framework.context.nightMode == 2 ? A.Theme_DeviceDefault_Dialog_Alert : A.Theme_DeviceDefault_Light_Dialog_Alert;
+      return new Attrs(vm, Guest.themed(vm, context, fallback), null, A.alertDialogStyle, 0);
+    }
     private Widget part(String name) { return (Widget) window.decor.find(AlertLayouts.id(vm, name)); }
     /** A panel of this layout, or the one a dialog's own view brings for it: the buttons beside a clock's switch. */
     private Widget panel(String name, View own) {
@@ -479,6 +493,7 @@ class Dialogs implements Hosts.Attached {
     void init(Obj context, int theme) {
       this.theme = theme;
       if (theme == 0) { Resources.Value v = Themes.of(vm, context).attribute(vm.resources, A.alertDialogTheme); if (v != null && v.type() == 1) this.theme = v.data(); }
+      if (this.theme == 0) this.theme = vm.framework.context.nightMode == 2 ? A.Theme_DeviceDefault_Dialog_Alert : A.Theme_DeviceDefault_Light_Dialog_Alert;
       this.context = Guest.themed(vm, context, this.theme);
       base = context;
     }

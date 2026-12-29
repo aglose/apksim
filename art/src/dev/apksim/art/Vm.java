@@ -88,6 +88,7 @@ final class Vm {
   private final DexLinks[] links;
   private volatile DexLinks[] path;
   private final Map<String, DexClass> classes = new ConcurrentHashMap<>();
+  private final Set<String> absentClasses = ConcurrentHashMap.newKeySet();
   private final Map<String, TypeLink> types = new ConcurrentHashMap<>();
   // Methods by descriptor, then name: a lookup from the framework builds no string.
   private final Map<String, Map<String, MethodKey>> keys = new ConcurrentHashMap<>();
@@ -175,6 +176,7 @@ final class Vm {
   void replacePath(List<DexLinks> entries) {
     entries.add(links[links.length - 1]); // The framework kit is never replaceable by a guest path.
     path = entries.toArray(DexLinks[]::new);
+    absentClasses.clear();
   }
 
   DexLinks links(DexFile dex) {
@@ -298,6 +300,7 @@ final class Vm {
     }
     if (HostApi.boot(target) && Core.assignable(actual, target)) return true;
     if (HostApi.boot(actual)) return false;
+    if (instrumentation != null && InstrumentationApi.isRunner(actual)) return assignable("Landroid/app/Instrumentation;", target);
     if (GuestLoaders.handles(actual)) return GuestLoaders.assignable(actual, target);
     for (String iface : Hierarchy.interfaces(actual)) if (assignable(iface, target)) return true;
     String parent = Hierarchy.parent(actual);
@@ -385,8 +388,10 @@ final class Vm {
       DexClass raced = classes.putIfAbsent(type, made);
       return raced == null ? made : raced;
     }
+    if (absentClasses.contains(type)) return null;
     boolean kit = Kit.has(type); // An app cannot replace a platform class with one of its own.
-    for (DexLinks l : path) {
+    DexLinks[] current = path;
+    for (DexLinks l : current) {
       if (kit != (l == links[links.length - 1])) continue;
       int index = l.dex.classDefIndex(internal);
       if (index < 0) continue;
@@ -394,6 +399,7 @@ final class Vm {
       DexClass raced = classes.putIfAbsent(d.type, d);
       return raced == null ? d : raced;
     }
+    if (path == current) absentClasses.add(type);
     return null;
   }
 
@@ -418,6 +424,7 @@ final class Vm {
     if (platform(type)) return Hierarchy.parent(type);
     DexClass d = definition(type);
     if (d == null) {
+      if (instrumentation != null && InstrumentationApi.isRunner(type)) return "Landroid/app/Instrumentation;";
       if (GuestLoaders.handles(type)) return GuestLoaders.parent(type);
       return proxies.containsKey(type) ? "Ljava/lang/reflect/Proxy;" : Core.superType(type);
     }

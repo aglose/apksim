@@ -303,11 +303,11 @@ final class RenderNodes {
     while (c.saveCount() > count) c.restore();
   }
 
-  static java.awt.image.BufferedImage render(Obj picture, int width, int height) {
-    Recorded r = (Recorded) picture.data;
+  static java.awt.image.BufferedImage render(Vm vm, Obj picture, int width, int height) {
     java.awt.image.BufferedImage image = GuestCanvas.buffer(width, height);
     try (GuestCanvas c = new GuestCanvas(GuestCanvas.graphics(image), width, height, null)) {
-      picture(c, picture, new Rectangle2D.Double(0, 0, width, height));
+      if (picture.type.equals(PICTURE)) picture(c, picture, new Rectangle2D.Double(0, 0, width, height));
+      else vm.call(picture, "draw", "(Landroid/graphics/Canvas;)V", c.peer);
     }
     return image;
   }

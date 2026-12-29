@@ -50,7 +50,11 @@ final class GuestMember implements Dynamic.Target {
       new GuestMember(Modifier.PUBLIC | Modifier.STATIC, CLASS, "forName", CLASS, STRING),
       new GuestMember(Modifier.PUBLIC | Modifier.STATIC, CLASS, "forName", CLASS, STRING, "Z", LOADER),
       new GuestMember(Modifier.PUBLIC, LOADER, "loadClass", CLASS, STRING),
-      new GuestMember(Modifier.PROTECTED, LOADER, "loadClass", CLASS, STRING, "Z"));
+      new GuestMember(Modifier.PROTECTED, LOADER, "loadClass", CLASS, STRING, "Z"),
+      new GuestMember(Modifier.PUBLIC | Modifier.STATIC, Compat.CHANGES, "isChangeEnabled", "Z", "J"),
+      new GuestMember(Modifier.PUBLIC | Modifier.STATIC, Compat.CHANGES, "isChangeEnabled", "Z", "J", STRING, "Landroid/os/UserHandle;"),
+      new GuestMember(Modifier.PUBLIC | Modifier.STATIC, Compat.CHANGES, "isChangeEnabled", "Z", "J", "I"),
+      new GuestMember(Modifier.PUBLIC | Modifier.STATIC, Compat.COMPAT, "isChangeEnabled", "Z", "J"));
 
   // Calls on these answer for the guest. Other library members are listed from the JDK's public API.
   private static List<GuestMember> library(String owner, String target, boolean declared) {

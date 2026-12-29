@@ -21,8 +21,10 @@ class Popups implements Hosts.Attached {
   Popups(Vm vm, Obj peer) { this.vm = vm; this.peer = peer; }
   @Override public Obj peer() { return peer; }
 
+  static final String DECOR = "Landroid/widget/PopupWindow$PopupDecorView;";
+
   /** The popup's own root: background, insets of its shadow, Back and outside touches. */
-  private static final class Holder extends Box.Frame {
+  static final class Holder extends Box.Frame {
     Popups popup;
     Holder(Vm vm, Obj peer) { super(vm, peer); }
     @Override boolean dispatchTouchEvent(Motion e) {
@@ -133,7 +135,7 @@ class Popups implements Hosts.Attached {
   private void open(Win parent, int gravity, int x, int y, int w, int h) {
     if (content == null) throw new Vm.Thrown(new IllegalStateException("You must specify a valid content view by calling setContentView() before attempting to show the popup."));
     if (context == null) context = (Obj) ((Widget) content).context;
-    Obj hp = vm.allocate("Landroid/widget/FrameLayout;");
+    Obj hp = vm.allocate(DECOR);
     holder = new Holder(vm, hp);
     hp.data = holder;
     holder.init(context, null, 0, 0);

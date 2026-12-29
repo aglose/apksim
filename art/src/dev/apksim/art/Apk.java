@@ -7,43 +7,85 @@ import java.nio.*;
 import java.nio.channels.*;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.zip.*;
 import static java.nio.file.StandardOpenOption.*;
 
 /** A read-only APK. Keep large DEX files out of the managed heap even when compressed. */
-record Apk(ArtManifest manifest, List<DexFile> files) {
+record Apk(ArtManifest manifest, List<DexFile> files, ApkIndex index) {
+  Apk(ArtManifest manifest, List<DexFile> files) { this(manifest, files, null); }
   /** Read just the package for the Mac data slot rule, with the same limits as the launch. */
   public static void main(String[] args) throws IOException {
-    try (ZipFile zip = new ZipFile(Path.of(args[0]).toAbsolutePath().toFile())) {
-      System.out.println(manifest(zip).packageName());
-    }
+    System.out.println(manifest(new ApkIndex(Path.of(args[0]).toAbsolutePath())).packageName());
   }
 
   static Apk read(Path path) throws IOException {
-    try (ZipFile zip = new ZipFile(path.toFile())) {
-      ArtManifest manifest = manifest(zip);
-      List<DexFile> files = new ArrayList<>();
-      long total = 0;
-      for (int i = 1; ; i++) {
-        ZipEntry entry = zip.getEntry(i == 1 ? "classes.dex" : "classes" + i + ".dex");
-        if (entry == null) break;
-        if (entry.getSize() < 112 || (total += entry.getSize()) > (1L << 30))
-          throw new IOException("invalid or oversized " + entry.getName());
-        try (InputStream in = zip.getInputStream(entry)) {
-          ByteBuffer bytes = readEntry(in, (int) entry.getSize(), total).order(ByteOrder.LITTLE_ENDIAN);
-          for (int offset = 0; offset < bytes.limit();) {
-            int length = validate(bytes, offset, entry.getName());
-            files.add(new DexFile(bytes.duplicate().position(offset)));
-            offset += length;
-          }
+    ApkIndex index = new ApkIndex(path);
+    ArtManifest manifest = manifest(index);
+    List<ApkIndex.Entry> entries = new ArrayList<>();
+    int large = 0;
+    long total = 0;
+    for (int i = 1; ; i++) {
+      String name = i == 1 ? "classes.dex" : "classes" + i + ".dex";
+      ApkIndex.Entry entry = index.entry(name);
+      if (entry == null) break;
+      if (entry.size() < 112 || (total += entry.size()) > (1L << 30))
+        throw new IOException("invalid or oversized " + name);
+      entries.add(entry);
+      if (entry.size() >= 512 * 1024 && entry.method() == ZipEntry.DEFLATED) large++;
+    }
+    List<DexFile> files = new ArrayList<>();
+    int workers = Math.min(large, Math.min(8, Runtime.getRuntime().availableProcessors()));
+    if (workers < 2) {
+      total = 0;
+      for (ApkIndex.Entry entry : entries) readDex(index, entry, total += entry.size(), files);
+    } else {
+      // Inflation dominates opening a large multidex APK. Each worker reads its own compressed entry
+      // via lock-free FileChannel.read and inflates directly into its file-backed mapping.
+      // Keep both the small-entry heap budget and class lookup order in APK order, not completion order.
+      ExecutorService pool = Executors.newFixedThreadPool(workers, r -> new Thread(r, "apksim-dex-reader"));
+      try {
+        List<Future<List<DexFile>>> futures = new ArrayList<>(entries.size());
+        total = 0;
+        for (ApkIndex.Entry entry : entries) {
+          long end = total += entry.size();
+          futures.add(pool.submit(() -> {
+            List<DexFile> part = new ArrayList<>();
+            readDex(index, entry, end, part);
+            return part;
+          }));
         }
+        // Overlap static table initialization (Kit DEX, SDK hierarchy, boot class list) with parallel DEX inflation.
+        Kit.has("");
+        Hierarchy.known("");
+        HostApi.onAndroid("");
+        for (Future<List<DexFile>> result : futures) files.addAll(result.get());
+      } catch (ExecutionException e) {
+        if (e.getCause() instanceof IOException io) throw io;
+        if (e.getCause() instanceof RuntimeException ex) throw ex;
+        if (e.getCause() instanceof Error error) throw error;
+        throw new IOException(e.getCause());
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new InterruptedIOException("reading DEX files");
+      } finally {
+        pool.shutdownNow();
       }
-      if (files.isEmpty() && ((manifest.appFlags() & 4) != 0 || manifest.components(ArtManifest.Kind.ACTIVITY).stream()
-          .noneMatch(info -> frameworkActivity(manifest.activityTarget(info.name()))))) {
-        String launcher = manifest.launcherName();
-        throw new IOException("no classes.dex in " + path + (launcher == null ? "" : " (launcher " + launcher + ")"));
-      }
-      return new Apk(manifest, files);
+    }
+    if (files.isEmpty() && ((manifest.appFlags() & 4) != 0 || manifest.components(ArtManifest.Kind.ACTIVITY).stream()
+        .noneMatch(info -> frameworkActivity(manifest.activityTarget(info.name()))))) {
+      String launcher = manifest.launcherName();
+      throw new IOException("no classes.dex in " + path + (launcher == null ? "" : " (launcher " + launcher + ")"));
+    }
+    return new Apk(manifest, files, index);
+  }
+
+  private static void readDex(ApkIndex index, ApkIndex.Entry entry, long total, List<DexFile> files) throws IOException {
+    ByteBuffer bytes = index.mapEntry(entry, total);
+    for (int offset = 0; offset < bytes.limit();) {
+      int length = validate(bytes, offset, entry.name());
+      files.add(new DexFile(bytes.duplicate().position(offset)));
+      offset += length;
     }
   }
 
@@ -63,6 +105,41 @@ record Apk(ArtManifest manifest, List<DexFile> files) {
   }
 
   /** Resolve manifest integers before a device is configured, opening the table only on a reference. */
+  static ArtManifest manifest(ApkIndex index) throws IOException {
+    ApkIndex.Entry entry = index.entry("AndroidManifest.xml");
+    if (entry == null || entry.size() < 8 || entry.size() > (8 << 20)) throw new IOException("missing or oversized manifest");
+    byte[] xml = index.read("AndroidManifest.xml");
+    try {
+      return new ArtManifest(xml, new java.util.function.IntUnaryOperator() {
+        private Table table;
+        private boolean read;
+        public int applyAsInt(int id) {
+          if (!read) {
+            read = true;
+            try {
+              ApkIndex.Entry arsc = index.entry("resources.arsc");
+              if (arsc != null) {
+                if (arsc.size() < 12 || arsc.size() > 256L << 20) throw new IOException("invalid resources.arsc size");
+                table = new Table(index.mapEntry(arsc, arsc.size()), false,
+                    () -> ResConfig.of(Locale.ROOT, 0, 0, 160, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+              }
+            } catch (IOException e) { throw new UncheckedIOException(e); }
+          }
+          for (int depth = 0; table != null && depth < 16; depth++) {
+            int at = table.find(id);
+            if (at < 0) break;
+            Resources.Value v = table.raw(at);
+            if (v == null) break;
+            if (v.type() >= 16 && v.type() <= 18) return v.data();
+            if (v.type() != 1) break;
+            id = v.data();
+          }
+          return 0;
+        }
+      });
+    } catch (UncheckedIOException e) { throw e.getCause(); }
+  }
+
   static ArtManifest manifest(ZipFile zip) throws IOException {
     ZipEntry entry = zip.getEntry("AndroidManifest.xml");
     if (entry == null || entry.getSize() < 8 || entry.getSize() > (8 << 20)) throw new IOException("missing or oversized manifest");
@@ -131,7 +208,7 @@ record Apk(ArtManifest manifest, List<DexFile> files) {
     }
     Path file = Files.createTempFile("apksim-art-", ".bin");
     try (FileChannel out = FileChannel.open(file, READ, WRITE, DELETE_ON_CLOSE)) {
-      byte[] buffer = new byte[64 * 1024];
+      byte[] buffer = new byte[256 * 1024];
       while (out.position() < size) {
         int n = in.read(buffer, 0, (int) Math.min(buffer.length, size - out.position()));
         if (n == -1) throw new EOFException("truncated DEX");

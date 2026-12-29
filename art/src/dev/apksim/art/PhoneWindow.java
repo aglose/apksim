@@ -306,7 +306,7 @@ final class PhoneWindow implements Hosts.Attached {
     win.appearance |= pendingAppearance;
     win.behavior = pendingBehavior;
     win.hidden = pendingHidden;
-    if (dialog != null) win.outside = dialog::outside;
+    if (dialog != null) win.outside = null; // dialogs receive outside touches via dispatchTouchEvent -> onTouchEvent
     else if (floating && screen != null) win.outside = () -> {
       if (screen.outsideFinishes == null ? theme().b(A.windowCloseOnTouchOutside, false) : screen.outsideFinishes) vm.call(screen.activity, "finish", "()V");
     };

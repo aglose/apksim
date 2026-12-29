@@ -63,9 +63,9 @@ android/graphics/Paint$FontMetricsInt top ascent descent bottom leading
 android/graphics/Paint$FontMetrics top ascent descent bottom leading
 android/graphics/BitmapFactory$Options inBitmap inMutable inJustDecodeBounds inSampleSize inPreferredConfig inPreferredColorSpace inPremultiplied=true inDither inDensity inTargetDensity inScreenDensity inScaled=true inPurgeable inInputShareable inPreferQualityOverSpeed inTempStorage outWidth outHeight outMimeType outConfig outColorSpace mCancel
 android/text/BoringLayout$Metrics top ascent descent bottom leading width
+android/app/Instrumentation$ActivityResult resultCode resultData : (ILandroid/content/Intent;)=resultCode,resultData
 android/view/MotionEvent$PointerCoords x y pressure size touchMajor touchMinor toolMajor toolMinor orientation isResampled : (Landroid/view/MotionEvent$PointerCoords;)=&
-android/view/MotionEvent$PointerProperties id toolType : (Landroid/view/MotionEvent$PointerCoords x y pressure size touchMajor touchMinor toolMajor toolMinor orientation isResampled : (Landroid/view/MotionEvent$PointerCoords;)=&
-android/view/MotionEvent$PointerProperties;)=&
+android/view/MotionEvent$PointerProperties id=-1 toolType=0 : (Landroid/view/MotionEvent$PointerProperties;)=&
 
 # Autofill
 android/view/autofill/AutofillValue ~ kind textValue toggleValue listValue dateValue

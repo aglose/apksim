@@ -317,14 +317,8 @@ final class ArmElf {
       this.entry = entry;
       size = bounded(entry.getSize(), 256 << 20);
       in = zip.getInputStream(entry);
-      java.nio.file.Path apk = java.nio.file.Path.of(zip.getName());
       long[] place = entry.getMethod() == ZipEntry.STORED ? files.place(entry.getName()) : null;
-      stored = place == null ? null : (at, into) -> {
-        try (var file = new java.io.RandomAccessFile(apk.toFile(), "r")) {
-          file.seek(place[0] + at);
-          file.readFully(into, 0, (int) Math.min(into.length, place[1] - at));
-        }
-      };
+      stored = place == null ? null : (at, into) -> files.readAt(place[0] + at, into, (int) Math.min(into.length, place[1] - at));
     }
 
     // Deflated entries have no random access. Inflate once outside the heap, then

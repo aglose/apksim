@@ -190,6 +190,22 @@ final class InputConnections {
 
   /** The text around the selection that an editor hands over at the start, from an offset into the whole. */
   private static Object info(Vm vm, String method, Obj self, Object[] a) {
+    if (method.equals("dump(Landroid/util/Printer;Ljava/lang/String;)V")) {
+      // Diagnostic metadata only. Never include the initial surrounding text.
+      String prefix = (String) a[1];
+      for (String line : new String[]{
+          "inputType=0x" + Integer.toHexString((int) Beans.value(self, "inputType", "I"))
+              + " imeOptions=0x" + Integer.toHexString((int) Beans.value(self, "imeOptions", "I"))
+              + " privateImeOptions=" + Beans.value(self, "privateImeOptions", SEQUENCE),
+          "actionLabel=" + Beans.value(self, "actionLabel", SEQUENCE) + " actionId=" + Beans.value(self, "actionId", "I"),
+          "initialSelStart=" + Beans.value(self, "initialSelStart", "I") + " initialSelEnd=" + Beans.value(self, "initialSelEnd", "I")
+              + " initialCapsMode=0x" + Integer.toHexString((int) Beans.value(self, "initialCapsMode", "I")),
+          "hintText=" + Beans.value(self, "hintText", SEQUENCE) + " label=" + Beans.value(self, "label", SEQUENCE),
+          "packageName=" + Beans.value(self, "packageName", SEQUENCE) + " fieldId=" + Beans.value(self, "fieldId", "I")
+              + " fieldName=" + Beans.value(self, "fieldName", SEQUENCE)})
+        vm.call(a[0], "println", "(Ljava/lang/String;)V", prefix + line);
+      return null;
+    }
     if (method.equals("setInitialSurroundingText(" + SEQUENCE + ")V") || method.equals("setInitialSurroundingSubText(" + SEQUENCE + "I)V")) {
       Beans.set(self, "initialText", java.util.Objects.requireNonNull(a[0]).toString());
       Beans.set(self, "initialOffset", a.length > 1 ? a[1] : 0);

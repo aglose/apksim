@@ -21,9 +21,11 @@ final class Resources {
 
   Resources(Vm vm) { this.vm = vm; assets.data = this; }
 
-  void configure(Path apk, String tag) {
+  void configure(Path apk, String tag) { configure(apk, null, tag); }
+
+  void configure(Path apk, ApkIndex index, String tag) {
     this.apk = apk;
-    files = apk == null ? null : new ApkIndex(apk);
+    files = apk == null ? null : index != null ? index : new ApkIndex(apk);
     app = null;
     noTable = false;
     try {
@@ -46,10 +48,19 @@ final class Resources {
 
   private Table app() {
     if (app != null || apk == null || noTable) return app;
-    try (ZipFile zip = new ZipFile(apk.toFile())) {
-      app = readTable(zip, this::wanted);
-      noTable = app == null;
-      return app;
+    try {
+      if (files != null) {
+        ApkIndex.Entry entry = files.entry("resources.arsc");
+        if (entry == null) { noTable = true; return null; }
+        if (entry.size() < 12 || entry.size() > 256L << 20) throw new IOException("invalid resources.arsc size");
+        app = new Table(files.mapEntry(entry, entry.size()), false, this::wanted);
+        return app;
+      }
+      try (ZipFile zip = new ZipFile(apk.toFile())) {
+        app = readTable(zip, this::wanted);
+        noTable = app == null;
+        return app;
+      }
     } catch (IOException e) {
       throw new IllegalArgumentException(e.getMessage(), e);
     }

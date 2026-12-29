@@ -82,7 +82,7 @@ def test_jar(tmp):
         tests.append("WebViewTest")
     tests.append("StatesTest")
     tests += ["ShaderTest", "BitmapTest", "DrawingTest", "MeasuresTest", "PlatformDrawablesTest", "ScratchTest"]
-    tests += ["RouteTest", "ClassBytesTest"]
+    tests += ["RouteTest", "ClassBytesTest", "StartupConformanceTest"]
     if COMPOSE.exists():
         tests.append("TimerTest")
     if sqlite:

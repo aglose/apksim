@@ -652,7 +652,7 @@ class Widget extends Traits implements Hosts.Peer {
   }
   void removeOnAttachStateChangeListener(Object o) { if (attachListeners != null) attachListeners.removeIf(x -> x == o); }
   Obj getWindowToken() { Win win = attachedWin(); return win == null ? null : win.token(); }
-  Obj getApplicationWindowToken() { return getWindowToken(); }
+  Obj getApplicationWindowToken() { Win win = attachedWin(); return win == null ? null : win.applicationToken(); }
   Obj getWindowId() { Win win = attachedWin(); return win == null ? null : win.token(); }
   Obj getDisplay() { return attached ? (Obj) vm.framework.context.instance(Configs.DISPLAY) : null; }
   Obj getViewTreeObserver() {

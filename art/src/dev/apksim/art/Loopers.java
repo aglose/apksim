@@ -124,6 +124,9 @@ final class Loopers {
     }; }
 
     public Object call(Vm vm, String method, Object[] args) {
+      if (method.equals("peekWhen()Ljava/lang/Long;") && !vm.framework.finished() && vm.framework.awaitsTraversal()) {
+        InstrumentationApi.main(vm, () -> { vm.framework.idleTurn(true); return null; });
+      }
       synchronized (main) {
         if (acquired != this) throw new Vm.Thrown(new RuntimeException("TestLooperManager already released"));
         switch (method) {

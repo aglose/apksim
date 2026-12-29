@@ -56,9 +56,16 @@ final class Ime {
     if (old != null) vm.call(old, "closeConnection", "()V");
   }
 
+  /** Update the active InputConnection when window or view focus changes. */
+  void focusChanged() {
+    Obj target = focused();
+    if (target != view) start(target);
+    if (fw.ime && connection == null) fw.keyboard(false);
+  }
+
   private boolean ready() {
     Obj target = focused();
-    if (target != view || connection == null) start(target);
+    if (target != view) start(target);
     return connection != null;
   }
 
@@ -104,14 +111,27 @@ final class Ime {
         return w != null && a[0] == (w.focus == null ? w.root : w.focus).peer ? 1 : 0;
       }
       case "isActive()Z" -> { return fw.windows.active != null ? 1 : 0; } // the window itself is served while no field has the focus
-      case "isAcceptingText()Z" -> { return connection != null || wanted() ? 1 : 0; }
+      case "isAcceptingText()Z" -> {
+        Obj target = focused();
+        if (target != view) start(target);
+        return connection != null ? 1 : 0;
+      }
       case "restartInput(" + VIEW + ")V", "invalidateInput(" + VIEW + ")V" -> {
         if (a[0] != null && a[0] == focused()) start((Obj) a[0]);
         fw.invalidate();
       }
-      case "showSoftInput(" + VIEW + "I)Z", "showSoftInput(" + VIEW + "I" + RESULT + ")Z" -> { return show(a[0]); }
+      case "showSoftInput(" + VIEW + "I)Z", "showSoftInput(" + VIEW + "I" + RESULT + ")Z" -> {
+        boolean was = fw.ime;
+        int shown = show(a[0]);
+        if (shown != 0 && a.length > 2 && a[2] != null)
+          vm.call(a[2], "send", "(ILandroid/os/Bundle;)V", was ? 0 : 2, null);
+        return shown;
+      }
       case "hideSoftInputFromWindow(" + TOKEN + "I)Z", "hideSoftInputFromWindow(" + TOKEN + "I" + RESULT + ")Z" -> {
+        boolean was = fw.ime;
         fw.keyboard(false);
+        if (a.length > 2 && a[2] != null)
+          vm.call(a[2], "send", "(ILandroid/os/Bundle;)V", was ? 3 : 1, null);
         return 1;
       }
       case "toggleSoftInput(II)V", "toggleSoftInputFromWindow(" + TOKEN + "II)V" -> {

@@ -1,6 +1,8 @@
 package dev.apksim.art;
 
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Decides which DEX methods get compiled and does so on its own thread. The interpreter runs everything first: most
@@ -21,9 +23,9 @@ final class Jit {
 
   private final Vm vm;
   private final LinkedBlockingQueue<Request> queue = new LinkedBlockingQueue<>();
-  private Thread thread;
-  private int methods, failed;
-  private long bytes, nanos;
+  private Thread[] threads;
+  private final AtomicInteger methods = new AtomicInteger(), failed = new AtomicInteger();
+  private final AtomicLong bytes = new AtomicLong(), nanos = new AtomicLong();
 
   Jit(Vm vm) { this.vm = vm; }
 
@@ -60,10 +62,15 @@ final class Jit {
   private void request(Request r) {
     if (SYNC) { compile(r); return; }
     synchronized (queue) {
-      if (thread == null) {
-        thread = new Thread(this::work, "apksim-art-compiler");
-        thread.setDaemon(true);
-        thread.start();
+      if (threads == null) {
+        int count = Math.min(2, Math.max(1, Runtime.getRuntime().availableProcessors() / 2));
+        threads = new Thread[count];
+        for (int i = 0; i < count; i++) {
+          Thread t = new Thread(this::work, count == 1 ? "apksim-art-compiler" : "apksim-art-compiler-" + (i + 1));
+          t.setDaemon(true);
+          t.start();
+          threads[i] = t;
+        }
       }
     }
     queue.add(r);
@@ -78,7 +85,9 @@ final class Jit {
   }
 
   void close() {
-    synchronized (queue) { if (thread != null) thread.interrupt(); }
+    synchronized (queue) {
+      if (threads != null) for (Thread t : threads) t.interrupt();
+    }
   }
 
   // The class being defined takes its constants from here in its initializer, on the defining thread.
@@ -100,16 +109,16 @@ final class Jit {
       HANDOFF.set(compiler.constants());
       code = CallShapes.instance(file);
       code.vm = vm;
-      bytes += file.length;
-      methods++;
+      bytes.addAndGet(file.length);
+      methods.incrementAndGet();
       if (TRACE) System.err.printf("[jit] %s%s %d units, %d bytes, %.2f ms%n", m, r.osr < 0 ? "" : " at " + r.osr,
           m.insns.length - 1, file.length, (System.nanoTime() - start) / 1e6);
     } catch (JitMethod.Unsupported | IllegalStateException e) {
-      failed++;
+      failed.incrementAndGet();
       if (TRACE) System.err.println("[jit] " + m + " stays interpreted: " + e.getMessage());
       return;
     } finally {
-      nanos += System.nanoTime() - start;
+      nanos.addAndGet(System.nanoTime() - start);
     }
     if (r.osr >= 0) synchronized (m) {
       m.osr = new Osr(r.osr, code, m.osr);
@@ -124,6 +133,6 @@ final class Jit {
   }
 
   String stats() {
-    return " jitMethods=" + methods + " jitFailed=" + failed + " jitClassKb=" + bytes / 1024 + " jitMs=" + nanos / 1_000_000;
+    return " jitMethods=" + methods.get() + " jitFailed=" + failed.get() + " jitClassKb=" + bytes.get() / 1024 + " jitMs=" + nanos.get() / 1_000_000;
   }
 }

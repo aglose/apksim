@@ -23,6 +23,7 @@ final class Launches {
     Obj intent = Intents.copy(peer);
     Intents i = Intents.of(intent);
     Screen from = screen(caller);
+    if (caller != null && vm.instrumentation != null && vm.instrumentation.intercept(vm, from, intent, request)) return;
     if (AccessPrompts.permission(vm, i) != null || system(i)) {
       vm.framework.pending.add(new Framework.Start(intent, null, request, from));
       vm.wakeMain();

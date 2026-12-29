@@ -287,10 +287,10 @@ final class GuestNio extends FileSystem {
           throw new AccessDeniedException(p.toString());
     }
 
-    BasicFileAttributes attributes(Path p) throws IOException {
+    PosixFileAttributes attributes(Path p) throws IOException {
       GuestFiles.Info info = info(p);
       if (info == null) throw new NoSuchFileException(p.toString());
-      return new BasicFileAttributes() {
+      return new PosixFileAttributes() {
         @Override public FileTime lastModifiedTime() { return FileTime.fromMillis(info.modified()); }
         @Override public FileTime lastAccessTime() { return lastModifiedTime(); }
         @Override public FileTime creationTime() { return FileTime.fromMillis(info.created()); }
@@ -300,10 +300,27 @@ final class GuestNio extends FileSystem {
         @Override public boolean isOther() { return false; }
         @Override public long size() { return info.folder() ? 4096 : info.size(); }
         @Override public Object fileKey() { return info.id(); }
+        @Override public UserPrincipal owner() { return () -> info.own() ? "app" : "root"; }
+        @Override public GroupPrincipal group() { return () -> info.own() ? "app" : "root"; }
+        @Override public Set<PosixFilePermission> permissions() {
+          Set<PosixFilePermission> perms = EnumSet.noneOf(PosixFilePermission.class);
+          int m = info.mode();
+          if ((m & 0400) != 0) perms.add(PosixFilePermission.OWNER_READ);
+          if ((m & 0200) != 0) perms.add(PosixFilePermission.OWNER_WRITE);
+          if ((m & 0100) != 0) perms.add(PosixFilePermission.OWNER_EXECUTE);
+          if ((m & 0040) != 0) perms.add(PosixFilePermission.GROUP_READ);
+          if ((m & 0020) != 0) perms.add(PosixFilePermission.GROUP_WRITE);
+          if ((m & 0010) != 0) perms.add(PosixFilePermission.GROUP_EXECUTE);
+          if ((m & 0004) != 0) perms.add(PosixFilePermission.OTHERS_READ);
+          if ((m & 0002) != 0) perms.add(PosixFilePermission.OTHERS_WRITE);
+          if ((m & 0001) != 0) perms.add(PosixFilePermission.OTHERS_EXECUTE);
+          return perms;
+        }
       };
     }
     @Override public <A extends BasicFileAttributes> A readAttributes(Path p, Class<A> type, LinkOption... options) throws IOException {
-      if (type != BasicFileAttributes.class) throw new UnsupportedOperationException("file attributes " + type.getName());
+      if (type != BasicFileAttributes.class && type != PosixFileAttributes.class)
+        throw new UnsupportedOperationException("file attributes " + type.getName());
       return type.cast(attributes(p));
     }
     @Override public Map<String, Object> readAttributes(Path p, String names, LinkOption... options) throws IOException {

@@ -110,8 +110,21 @@ final class Screen {
 
   /** Whether what is behind this activity shows through. */
   boolean translucent() {
+    // Both APKs use package id 0x7f. A helper activity's theme belongs to the test APK.
+    if (info != null && Launches.ofTest(fw, name())) {
+      Resources resources = vm.instrumentation.test;
+      int style = info.theme();
+      if (style == 0) style = vm.instrumentation.manifest.appInfo().theme();
+      return windowFlag(resources, style, A.windowIsFloating) || windowFlag(resources, style, A.windowIsTranslucent);
+    }
     Attrs a = new Attrs(vm, activity, null, 0, 0);
     return a.b(A.windowIsTranslucent, false) || a.b(A.windowIsFloating, false);
+  }
+
+  private static boolean windowFlag(Resources resources, int style, int key) {
+    Resources.Value flag = resources.style(style, key);
+    if (flag != null && flag.type() == 1) flag = resources.resolve(flag.data(), 0);
+    return flag != null && flag.type() == 18 && flag.data() != 0;
   }
 
   private boolean clientVisible = true, serverVisible;

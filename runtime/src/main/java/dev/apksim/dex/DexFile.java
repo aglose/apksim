@@ -37,8 +37,22 @@ public final class DexFile {
     volatile FieldRef[] fields;
     volatile String[] internalTypes;
     volatile int[] defsByType;
+    volatile TypeIndex typeIndex;
     String[] typeNames;
     java.util.Map<String, Integer> namedClasses;
+  }
+
+  /** Coarse pivot table over the sorted {@code L...;} slice of type_ids: avoids direct-buffer reads on out-of-range DEXes. */
+  private static final class TypeIndex {
+    final int lo, hi;
+    final int[] indices;
+    final String[] names;
+    TypeIndex(int lo, int hi, int[] indices, String[] names) {
+      this.lo = lo;
+      this.hi = hi;
+      this.indices = indices;
+      this.names = names;
+    }
   }
 
   /**
@@ -95,6 +109,7 @@ public final class DexFile {
     shared.methods = null;
     shared.fields = null;
     shared.internalTypes = null;
+    shared.typeIndex = null;
   }
 
   private int findMethodHandles() {
@@ -319,8 +334,28 @@ public final class DexFile {
    */
   public int findClassType(String internalName) {
     if (shared.namedClasses != null) return shared.namedClasses.getOrDefault(internalName, -1);
-    int lo = 0;
-    int hi = field32(0x40) - 1;
+    TypeIndex index = shared.typeIndex;
+    if (index == null) shared.typeIndex = index = buildTypeIndex();
+    int lo = index.lo;
+    int hi = index.hi;
+    if (lo > hi) return -1;
+    String[] names = index.names;
+    int count = names.length;
+    if (count > 0) {
+      int cFirst = compareDescriptor(names[0], internalName);
+      if (cFirst >= 0) return cFirst == 0 ? index.indices[0] : -1;
+      int cLast = compareDescriptor(names[count - 1], internalName);
+      if (cLast <= 0) return cLast == 0 ? index.indices[count - 1] : -1;
+      int plo = 0, phi = count - 1;
+      while (plo + 1 < phi) {
+        int pmid = (plo + phi) >>> 1;
+        int c = compareDescriptor(names[pmid], internalName);
+        if (c == 0) return index.indices[pmid];
+        if (c < 0) plo = pmid; else phi = pmid;
+      }
+      lo = index.indices[plo] + 1;
+      hi = index.indices[phi] - 1;
+    }
     while (lo <= hi) {
       int mid = (lo + hi) >>> 1;
       int c = compareClassDescriptor(i32(typeIds + mid * 4), internalName);
@@ -329,17 +364,83 @@ public final class DexFile {
     return -1;
   }
 
+  private TypeIndex buildTypeIndex() {
+    int n = field32(0x40);
+    if (n == 0) return new TypeIndex(1, 0, new int[0], new String[0]);
+    int lo = firstTypeAtOrAfter(n, 'L');
+    int hi = firstTypeAtOrAfter(n, 'M') - 1;
+    if (lo > hi) return new TypeIndex(1, 0, new int[0], new String[0]);
+    int span = hi - lo + 1;
+    int pivots = Math.min(span, 64);
+    int[] indices = new int[pivots];
+    String[] names = new String[pivots];
+    if (pivots == 1) {
+      indices[0] = lo;
+      names[0] = string(i32(typeIds + lo * 4));
+    } else {
+      for (int i = 0; i < pivots; i++) {
+        int idx = lo + (int) ((long) i * (span - 1) / (pivots - 1));
+        indices[i] = idx;
+        names[i] = string(i32(typeIds + idx * 4));
+      }
+    }
+    return new TypeIndex(lo, hi, indices, names);
+  }
+
+  private int firstTypeAtOrAfter(int n, char ch) {
+    int lo = 0, hi = n;
+    while (lo < hi) {
+      int mid = (lo + hi) >>> 1;
+      int p = i32(stringIds + i32(typeIds + mid * 4) * 4);
+      while (d.get(p++) < 0) {
+        // Skip the ULEB128 length.
+      }
+      int first = d.get(p) & 0xff;
+      if (first < ch) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+
   /** Compares string {@code idx} with "L" + name + ";" by UTF-16 values, as DEX sorts strings. */
   private int compareClassDescriptor(int idx, String name) {
+    String[] all = shared.strings;
+    if (all != null) {
+      String cached = all[idx];
+      if (cached != null) return compareDescriptor(cached, name);
+    }
     int p = i32(stringIds + idx * 4);
     while (d.get(p++) < 0) {
       // Skip the ULEB128 length.
     }
-    int n = name.length() + 2;
-    for (int i = 0; ; i++) {
+    int first = d.get(p) & 0xff;
+    if (first != 'L') return first == 0 ? -1 : first < 'L' ? -1 : 1;
+    p++;
+    int nameLen = name.length();
+    int i = 0;
+    int limit = d.limit();
+    // Compare 4 ASCII bytes per direct-buffer read on the common ASCII class-name path.
+    while (i + 4 <= nameLen && p + 4 <= limit) {
+      int word = d.getInt(p);
+      if ((word & 0x80808080) != 0 || ((word - 0x01010101) & ~word & 0x80808080) != 0) break;
+      int b0 = word & 0xff;
+      char c0 = name.charAt(i);
+      if (b0 != c0) return b0 < c0 ? -1 : 1;
+      int b1 = (word >>> 8) & 0xff;
+      char c1 = name.charAt(i + 1);
+      if (b1 != c1) return b1 < c1 ? -1 : 1;
+      int b2 = (word >>> 16) & 0xff;
+      char c2 = name.charAt(i + 2);
+      if (b2 != c2) return b2 < c2 ? -1 : 1;
+      int b3 = word >>> 24;
+      char c3 = name.charAt(i + 3);
+      if (b3 != c3) return b3 < c3 ? -1 : 1;
+      p += 4;
+      i += 4;
+    }
+    while (true) {
       int a = d.get(p) & 0xff;
-      if (a == 0) return i < n ? -1 : 0;
-      if (i >= n) return 1;
+      if (a == 0) return i <= nameLen ? -1 : 0;
+      if (i > nameLen) return 1;
       char c;
       if (a < 0x80) {
         c = (char) a;
@@ -351,9 +452,21 @@ public final class DexFile {
         c = (char) ((a & 0x0f) << 12 | (d.get(p + 1) & 0x3f) << 6 | (d.get(p + 2) & 0x3f));
         p += 3;
       }
-      char q = i == 0 ? 'L' : i == n - 1 ? ';' : name.charAt(i - 1);
+      char q = i < nameLen ? name.charAt(i) : ';';
       if (c != q) return c < q ? -1 : 1;
+      i++;
     }
+  }
+
+  private static int compareDescriptor(String desc, String name) {
+    int dLen = desc.length(), nLen = name.length(), total = nLen + 2;
+    int limit = Math.min(dLen, total);
+    for (int i = 0; i < limit; i++) {
+      char a = desc.charAt(i);
+      char b = i == 0 ? 'L' : i == total - 1 ? ';' : name.charAt(i - 1);
+      if (a != b) return a < b ? -1 : 1;
+    }
+    return Integer.compare(dLen, total);
   }
 
   /** Whether the file has a string that starts with {@code prefix}, which is ASCII: a binary search, as strings are sorted. */

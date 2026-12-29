@@ -104,6 +104,8 @@ final class Platform {
   private static Object subject(Vm vm, String owner, String method, Obj self, Object[] args) {
     if (owner.startsWith(HealthConnect.H)) return HealthConnect.call(vm, owner, method, self, args);
     return switch (owner) {
+      case Motion.PROPERTIES -> Motion.properties(method, self, args);
+      case Compat.CHANGES, Compat.COMPAT -> Compat.call(vm, method, args);
       case HardwareBuffers.TYPE -> HardwareBuffers.call(vm, owner, method, self, args);
       case VoiceInteraction.TYPE -> VoiceInteraction.call(vm, method);
       case WebApps.TYPE, WebApps.INSTALL, WebApps.BUILDER, WebApps.QUERY -> WebApps.call(vm, owner, method, self, args);

@@ -120,7 +120,8 @@ final class Menus implements Hosts.Attached {
   Menus setIcon(Obj d) { from.setIcon(d); return this; }
 
   /** What a tap on an item does. The anchor places a submenu. */
-  boolean pick(Item i, View anchor) {
+  boolean pick(Item i, View anchor) { return pick(i, anchor, () -> {}); }
+  boolean pick(Item i, View anchor, Runnable closed) {
     if (!i.enabled) return false;
     if (i.click != null && (int) vm.call(i.click, "onMenuItemClick", "(" + ITEM + ")Z", i.peer) != 0) return true;
     if (i.provider != null) {
@@ -130,10 +131,14 @@ final class Menus implements Hosts.Attached {
         vm.call(i.provider, "onPrepareSubMenu", "(" + SUB + ")V", i.sub.peer);
       }
     }
+    if (i.sub != null) {
+      if (anchor != null && i.sub.hasVisibleItems()) show(vm, context, i.sub, anchor, 0x800003, 0, closed);
+      else closed.run();
+      return true;
+    }
     if (chosen.test(i.peer)) return true;
     if (i.intent != null) { vm.call(context, "startActivity", "(Landroid/content/Intent;)V", i.intent); return true; }
-    if (i.sub != null && anchor != null && i.sub.hasVisibleItems()) { show(vm, context, i.sub, anchor, 0x800005, 0, () -> {}); return true; }
-    return i.sub != null;
+    return false;
   }
 
   static final class Item implements Hosts.Attached {
@@ -265,9 +270,9 @@ final class Menus implements Hosts.Attached {
       if (!i.enabled) return;
       into[0] = i.sub != null;
       rows.dismiss();
-      menu.pick(i, anchor);
+      menu.pick(i, anchor, closed);
     };
-    rows.setOnDismissListener(Guest.callback("Landroid/widget/PopupWindow$OnDismissListener;", (n, a) -> { menu.open = null; closed.run(); return null; }));
+    rows.setOnDismissListener(Guest.callback("Landroid/widget/PopupWindow$OnDismissListener;", (n, a) -> { menu.open = null; if (!into[0]) closed.run(); return null; }));
     menu.open = rows;
     rows.show();
     return rows;

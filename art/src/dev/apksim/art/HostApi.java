@@ -13,11 +13,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * host: {@link HostHooks} and the guest's own files, threads and loaders answer for it.
  */
 final class HostApi {
-  /** Internal names of every public library class of the SDK (scripts/art-platform-table.py). */
+  /** Descriptors of every public library class of the SDK (scripts/art-platform-table.py). */
   private static final Set<String> ANDROID = new HashSet<>(4096);
   static {
     try (InputStream in = HostApi.class.getResourceAsStream("boot.txt")) {
-      new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().forEach(ANDROID::add);
+      new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().forEach(name -> ANDROID.add("L" + name + ";"));
     } catch (IOException e) { throw new UncheckedIOException(e); }
   }
 
@@ -57,9 +57,8 @@ final class HostApi {
       return element == null || element == void.class ? null : element.arrayType();
     }
     if (!bootNamed(descriptor)) return null;
-    String name = descriptor.substring(1, descriptor.length() - 1);
-    if (!ANDROID.contains(name)) return null;
-    name = name.replace('/', '.');
+    if (!onAndroid(descriptor)) return null;
+    String name = descriptor.substring(1, descriptor.length() - 1).replace('/', '.');
     try {
       Class<?> c = Class.forName(name, false, HostApi.class.getClassLoader());
       for (Class<?> outer = c; outer != null; outer = outer.getDeclaringClass())
@@ -82,7 +81,7 @@ final class HostApi {
   }
 
   /** Android has the class even when this JDK is too old for it. */
-  static boolean onAndroid(String descriptor) { return ANDROID.contains(descriptor.substring(1, descriptor.length() - 1)); }
+  static boolean onAndroid(String descriptor) { return ANDROID.contains(descriptor); }
 
   /** A class of the engine's own whose objects are equal only to themselves. */
   static boolean identity(String descriptor) { 

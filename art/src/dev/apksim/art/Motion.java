@@ -196,9 +196,27 @@ final class Motion implements Hosts.Attached {
   }
   static Motion obtain(Vm vm, long down, long when, int action, int count, int[] ids, Object[] coords, int meta, float xp, float yp, int device, int edges, int source, int flags) {
     Object[] props = new Object[count];
-    for (int i = 0; i < count; i++) { Obj p = vm.construct("Landroid/view/MotionEvent$PointerProperties;"); Beans.set(p, "id", ids[i]); props[i] = p; }
+    for (int i = 0; i < count; i++) { Obj p = vm.construct(PROPERTIES); Beans.set(p, "id", ids[i]); props[i] = p; }
     return obtain(vm, down, when, action, count, props, coords, meta, 0, xp, yp, device, edges, source, flags);
   }
+  static final String PROPERTIES = "Landroid/view/MotionEvent$PointerProperties;";
+
+  static Object properties(String method, Obj self, Object[] a) {
+    switch (method) {
+      case "clear()V" -> {
+        Beans.set(self, "id", -1);
+        Beans.set(self, "toolType", 0);
+      }
+      case "copyFrom(" + PROPERTIES + ")V" -> {
+        Obj source = (Obj) a[0];
+        Beans.set(self, "id", number(source, "id"));
+        Beans.set(self, "toolType", number(source, "toolType"));
+      }
+      default -> { return Platform.MISSING; }
+    }
+    return null;
+  }
+
   static final String COORDS = "Landroid/view/MotionEvent$PointerCoords;";
   private static final String[] SHARES = {"x", "y", "pressure", "size", "touchMajor", "touchMinor", "toolMajor", "toolMinor", "orientation"};
   /** MotionEvent.PointerCoords, whose fields are the first of its axes. */

@@ -127,6 +127,7 @@ final class Views {
     Hosts.host("Landroid/app/ProgressDialog;", Dialogs.Alert.class);
     Hosts.host("Landroid/widget/Toast;", Popups.Toast.class);
     Hosts.host("Landroid/widget/PopupWindow;", Popups.class);
+    Hosts.host(Popups.DECOR, Popups.Holder.class);
     Hosts.host("Landroid/widget/ListPopupWindow;", Popups.Rows.class);
     Hosts.host("Landroid/widget/PopupMenu;", Popups.Menu.class);
     Hosts.host(Menus.MENU, Menus.class);

@@ -3,7 +3,8 @@
 -XX:TieredStopAtLevel=1
 -XX:CICompilerCount=1
 -XX:ReservedCodeCacheSize=64m
--Xmn8m
+-XX:NewRatio=2
+-XX:MaxNewSize=24m
 -Xms16m
 -Xmx512m
 -Xss2m
