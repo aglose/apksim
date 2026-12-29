@@ -159,10 +159,10 @@ final class WearWatchFaces {
           return Answers.failed("error: no tile host at " + WearTiles.hostApk()
               + ": watch faces need a source checkout of apksim, where scripts/build-tile-host.sh builds it");
         }
-          Face asked = new Face(face, format, name);
-          if (format != null) WearHome.installed(asked);
-          start.accept(asked);
-          return "ok " + name;
+        Face asked = new Face(face, format, name);
+        if (format != null) WearHome.installed(asked);
+        start.accept(asked);
+        return "ok " + name;
       }
       case "status" -> {
         Face picked = WearHome.picked();
@@ -397,7 +397,8 @@ final class WearWatchFaces {
     private final IBinder token = new Binder();
     private final Application app;
     private final Context context;
-    final Face face;
+    /** The face asked for, and of one in the Watch Face Format the build that is drawn. */
+    Face face;
     private final Consumer<View> screen;
     private final Runnable taken;
     private final WearableActivityController controller;
@@ -508,7 +509,9 @@ final class WearWatchFaces {
       screen.accept(view);
       if (face.apk() != null) {
         try {
-          name = format = install(app, installed(face.apk()));
+          Path copy = installed(face.apk());
+          name = format = install(app, copy);
+          face = new Face(face.service(), copy.getFileName().toString(), name);
         } catch (IllegalArgumentException e) {
           fail(e.getMessage());
           return;

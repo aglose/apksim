@@ -203,6 +203,7 @@ if [[ -n "${WEAR_HOME:-}" ]]; then
   looks format 000040 00FFFF
   expect 'its name' 'watchface -> dev.apksim.formatface shown' 'launcher apps' 'wait 300' 'launcher face' watchface
   looks format-again 000040 00FFFF
+  cp "$out/format.apk" "$out/format-first.apk"
   # Another build, shown over the lock screen, is the one that is installed: the watch's own face is of it too, also when it is made again.
   rebuild
   expect 'another build of it' '-> ok dev.apksim.formatface' lock "watchface show $shots/format.apk" unlock 'wait 1000'
@@ -210,6 +211,10 @@ if [[ -n "${WEAR_HOME:-}" ]]; then
   looks format-rebuilt 000040 FF8000
   expect 'another font size' '-> ok' 'fontscale 1.1'
   looks format-remade 000040 FF8000
+  # And the first build once more, which is another one again.
+  expect 'the first build' '-> ok dev.apksim.formatface' lock "watchface show $shots/format-first.apk" unlock 'wait 1000'
+  expect 'home with it' '-> ok' home
+  looks format-first 000040 00FFFF
   drive quit >/dev/null
   echo "The fixture's watch face was picked on the watch, covered, and taken away"
   exit 0
