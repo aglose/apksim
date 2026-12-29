@@ -46,7 +46,7 @@ $OutputOptions = @('--shot', '--xml')
 # backslash: the launcher's value options are `grep -E "^\s+--[a-z-]+\).*shift 2" apksim`, instrument.py's `add_argument`.
 $LiteralOptions = @(
   '--bundles-redact', '--bundles-on', '--bundles-max', '--isolate-classes', '--device', '--appearance', '--locale',
-  '--timezone', '--network-profile', '--bluetooth', '--sensor', '--activity', '--permissions', '--feature', '--skip-library', '--window', '--network-redact',
+  '--timezone', '--network-profile', '--bluetooth', '--biometrics', '--sensor', '--activity', '--permissions', '--feature', '--skip-library', '--window', '--network-redact',
   '--network-match', '--network-ignore-query', '--network-ignore-header', '--network-host', '--ignore', '--diff',
   '--shard-label', '--source-prefix', '--order', '--record', '--record-format'
 )

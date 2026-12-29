@@ -194,6 +194,7 @@ final class AdbTests {
         "--bluetooth", Bluetooth.enabled(vm) ? "on" : "off", "--permissions", launch.permissions,
         "--device", launch.device, "--locale", launch.locale, "--instrument", tests.toString()));
     vm.framework.context.identity.appendTo(cmd);
+    Biometrics.of(vm).appendTo(cmd);
     return cmd;
   }
 

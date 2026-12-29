@@ -203,6 +203,12 @@ def suite(args, check):
         "OnceOnlyProviderTest": "theProviderIsInstalledForTheFirstTest theProviderIsStillInstalledForTheNextTest",
     }, declared=True)
 
+    check("Biometrics without enrollment", {
+        "BiometricsTest": "noSecureLockMeansNoFingerprint",
+    })
+    check("Biometrics with enrollment", {
+        "BiometricsTest": "anEnrolledFingerprintMeansASecureLock theConfirmCredentialIntentOfASecureLockCanBeStarted",
+    }, flags=("--biometrics", "enrolled", "-e", "biometrics", "enrolled"))
     check("Device identity at launch", {
         "DeviceIdentityTest": (
             "theSerialLooksLikeADevicesAndIsThereBeforeTheApplicationStarts "
@@ -244,7 +250,7 @@ def suite(args, check):
             "telephonyFollowsInstallAndMaestroRestart telecomAndSubscriptionsFollowReadPhoneState "
             "ownSelfManagedPhoneAccountsNeedManageOwnCalls bluetoothAdapterGettersNeedConnectOrScan "
             "passwordComplexityNeedsItsPermission contactKeysNeedReadContacts "
-            "advancedProtectionNeedsItsPermission"),
+            "advancedProtectionNeedsItsPermission biometricCanAuthenticateNeedsUseBiometric"),
         "NoSimTelephonyTest": "noSimAnswersAreConsistentAndNonNull",
         "BleAdvertisingTest": "extendedAdvertisingLoopsBackToExtendedScans",
     })

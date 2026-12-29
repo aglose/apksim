@@ -251,7 +251,7 @@ final class Commands {
         for (Screen each : fw.stack) each.recreate = each.forgotten = true;
         if (!away) fw.behind.back();
       }
-      case "sensor", "thermal", "location", "network", "bluetooth" -> { return device(vm, verb, arg); }
+      case "sensor", "thermal", "location", "network", "bluetooth", "biometrics" -> { return device(vm, verb, arg); }
       case "push" -> { return Broadcasts.of(vm).push(arg); }
       case "ble" -> { return Bluetooth.ble(vm, arg); }
       case "health" -> { return HealthConnect.of(vm).command(vm, arg); }
@@ -478,6 +478,7 @@ final class Commands {
       case "location" -> Locations.command(vm, arg);
       case "network" -> Connectivity.command(vm, arg);
       case "bluetooth" -> Bluetooth.command(vm, arg);
+      case "biometrics" -> Biometrics.of(vm).command(arg.trim());
       default -> DisplayControls.command(vm.framework, verb, arg);
     };
     // A process has a device and a rotation of its own only with activities, which run in the default one.

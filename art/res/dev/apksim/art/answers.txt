@@ -251,13 +251,11 @@ setTorchMode(Ljava/lang/String;Z)V !java/lang/IllegalArgumentException No such c
 getNumberOfCameras()I 0
 open()Landroid/hardware/Camera; null
 
-# No USB, no companion devices, no fingerprint or face hardware (BIOMETRIC_ERROR_NO_HARDWARE).
+# No USB or companion devices. Biometrics handles the simulated reader and screen lock.
 [android/hardware/usb/UsbManager]
 getDeviceList()Ljava/util/HashMap; []
 getAccessoryList()[Landroid/hardware/usb/UsbAccessory; null
 [android/hardware/biometrics/BiometricManager]
-canAuthenticate()I 12
-canAuthenticate(I)I 12
 getBiometricSensorStrengths()Ljava/util/Map; !java/lang/SecurityException Must have USE_BIOMETRIC_INTERNAL permission
 
 # Locations handles provider state. No position is assumed before a fix.
@@ -320,12 +318,6 @@ getUserRestrictions()Landroid/os/Bundle; new
 getUserRestrictions(Landroid/os/UserHandle;)Landroid/os/Bundle; new
 getUserName()Ljava/lang/String; !java/lang/SecurityException You need MANAGE_USERS or CREATE_USERS or QUERY_USERS or GET_ACCOUNTS_PRIVILEGED permissions to: get user name
 [android/app/KeyguardManager]
-isKeyguardLocked()Z 0
-isKeyguardSecure()Z 0
-isDeviceLocked()Z 0
-isDeviceSecure()Z 0
-inKeyguardRestrictedInputMode()Z 0
-createConfirmDeviceCredentialIntent(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/Intent; null
 addKeyguardLockedStateListener(Ljava/util/concurrent/Executor;Landroid/app/KeyguardManager$KeyguardLockedStateListener;)V ok
 removeKeyguardLockedStateListener(Landroid/app/KeyguardManager$KeyguardLockedStateListener;)V ok
 addDeviceLockedStateListener(Ljava/util/concurrent/Executor;Landroid/app/KeyguardManager$DeviceLockedStateListener;)V ok

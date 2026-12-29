@@ -21,7 +21,7 @@ public final class Main {
   private final java.util.List<String> health = new java.util.ArrayList<>();
   private final java.util.List<String> peripherals = new java.util.ArrayList<>();
   private final java.util.List<String> peripheralArgs = new java.util.ArrayList<>();
-  private String serial;
+  private String serial, biometrics;
   private boolean explicitFontScale, explicitAnimScale;
   private final java.util.List<String> settings = new java.util.ArrayList<>();
   private final java.util.List<String> build = new java.util.ArrayList<>();
@@ -175,6 +175,10 @@ public final class Main {
           case "--font-scale" -> { fontScale = DisplayControls.scale(value); explicitFontScale = true; }
           case "--setting" -> { DeviceSettings.validateSetting(value); settings.add(value); }
           case "--location" -> location = value;
+          case "--biometrics" -> {
+            if (!value.equals("enrolled") && !value.equals("auto")) throw new IllegalArgumentException("--biometrics takes enrolled or auto");
+            biometrics = value;
+          }
           case "--bluetooth" -> bluetooth = switch (value) {
             case "on" -> true;
             case "off" -> false;
@@ -242,7 +246,7 @@ public final class Main {
       for (int j = first; j <= i; j++) replayArgs.add(args[j]);
     }
     reproArgs = java.util.List.copyOf(replayArgs);
-    identity = new DeviceIdentity(features, build, serial);
+    identity = new DeviceIdentity(features, build, serial, biometrics);
     if (!engine.equals("art")) throw new IllegalArgumentException("expected --engine art");
     if (translateArm && !allowNative) throw new IllegalArgumentException("--translate-arm64 requires --allow-native");
     if (noNetwork) profile = profile.blockedLaunch(testApk == null ? null : System.getProperty(AdbTests.RADIO_PROPERTY));
@@ -651,6 +655,7 @@ public final class Main {
     if (translateArm) flags.add("--translate-arm64");
     if (!bluetooth) { flags.add("--bluetooth"); flags.add("off"); }
     identity.appendTo(flags);
+    if (biometrics != null) { flags.add("--biometrics"); flags.add(biometrics); }
     for (String spec : health) { flags.add("--health"); flags.add(spec); }
     for (String p : peripheralArgs) { flags.add("--ble"); flags.add(p); }
     if (recording != null) { flags.add("--network"); flags.add("replay"); flags.add(recording.toAbsolutePath().toString()); }

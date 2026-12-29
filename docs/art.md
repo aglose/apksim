@@ -397,7 +397,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   With FFmpeg enabled, `MediaCodecList` lists software H.264 and HEVC decoders. Synchronous
   `MediaCodec` sends pictures to a Surface once it receives the next key frame or end of stream.
   It needs closed groups of pictures. There is no encoder, DRM, asynchronous codec or raw output buffer support.
-  The device has no camera, microphone, sound output, NFC or fingerprint reader.
+  The device has no camera, microphone, sound output or NFC.
+  A phone includes one simulated strong fingerprint reader (`PackageManager.FEATURE_FINGERPRINT`)
+  backed by `BiometricManager`, `BiometricPrompt`, `FingerprintManager` and `KeyguardManager`,
+  configured with `--biometrics enrolled|auto` and driven with `biometrics` control or adb commands.
   An `AudioTrack` plays in silence at the right speed.
 - Java EGL10, EGL14 and translated ARM64 EGL use software rendering. The reported OpenGL ES
   version is 3.0. ES 2 and 3 contexts support a subset of the API. Pbuffers, windows and textures

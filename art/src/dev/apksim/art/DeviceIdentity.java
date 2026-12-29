@@ -6,7 +6,9 @@ import java.util.List;
 import java.util.Map;
 
 /** Launch declarations for the simulated device. No values come from the host. */
-record DeviceIdentity(List<String> features, List<String> build, String serial) {
+record DeviceIdentity(List<String> features, List<String> build, String serial, String biometrics) {
+  DeviceIdentity(List<String> features, List<String> build, String serial) { this(features, build, serial, null); }
+
   static final DeviceIdentity DEFAULT = new DeviceIdentity(List.of(), List.of(), null);
 
   DeviceIdentity {
@@ -26,6 +28,7 @@ record DeviceIdentity(List<String> features, List<String> build, String serial) 
     AndroidContext context = vm.framework.context;
     context.identity = this;
     for (String feature : features) Packages.overrideFeature(vm, feature);
+    if (biometrics != null) Biometrics.of(vm).initial(biometrics);
     if (!build.isEmpty()) {
       Map<String, Object> fields = new HashMap<>();
       for (String spec : build) fields.put(spec.substring(0, spec.indexOf('=')), parse(spec));

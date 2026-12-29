@@ -210,7 +210,6 @@ On timeout or SIGTERM, a shutdown hook removes temporary SQLite files after stop
 children. It does not save the dying guest over a persistent slot.
 
 **Limits specific to ART.** The shared limits above apply except that ART supports nested Binder calls and pipes.
-- Its device has no fingerprint reader. The shared check expects an error for `biometrics`.
 - Instrumentation refuses persistent slots. For an app with secondary processes, `--instrument --processes declared`
   also refuses `--coverage` and `--network replay`. Children do not report hits or replay misses to the test runner.
 - `FileChannel.lock` does not hold between processes, and a FileObserver hears only its own process's changes.

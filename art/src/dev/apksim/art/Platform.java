@@ -132,6 +132,7 @@ final class Platform {
       case Telephony.NUMBER, Telephony.PARSED -> Telephony.number(vm, owner, method, self, args);
       case Telephony.CARRIER, Telephony.SUBSCRIPTIONS -> Telephony.service(vm, owner, method, args);
       case Telephony.ACCOUNT -> Telephony.account(vm, method, self, args);
+      case Biometrics.MANAGER, Biometrics.STRINGS, Biometrics.KEYGUARD -> Biometrics.of(vm).call(method, self, args);
       case DevicePolicy.TYPE -> DevicePolicy.call(vm, method);
       case DeviceListeners.SERIAL, DeviceListeners.VCN -> DeviceListeners.call(vm, owner, method, self, args);
       case GuestUri.TYPE, GuestUri.BUILDER, GuestUri.MATCHER, GuestUri.IDS -> GuestUri.call(vm, owner, method, self, args);

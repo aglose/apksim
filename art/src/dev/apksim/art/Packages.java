@@ -50,7 +50,7 @@ final class Packages {
     return features;
   }
 
-  // --feature changes the package manager's declarations, not the hardware behind them.
+  // --feature changes the package manager's declarations. The fingerprint reader follows its declaration.
   // Apply it after device defaults, including after a profile switch.
   private final Map<String, Boolean> overrides = new ConcurrentHashMap<>();
 
@@ -89,7 +89,7 @@ final class Packages {
   private static final Set<String> PHONE = Set.of("android.software.midi", "android.hardware.touchscreen", "android.hardware.touchscreen.multitouch",
       "android.hardware.touchscreen.multitouch.distinct", "android.hardware.faketouch", "android.hardware.screen.portrait",
       "android.hardware.ram.normal", "android.hardware.wifi", "android.software.input_methods", "android.software.activities_on_secondary_displays",
-      "android.software.credentials");
+      "android.software.credentials", Biometrics.FEATURE, "android.software.secure_lock_screen");
   private static final Set<String> TV = Set.of("android.software.leanback", "android.software.leanback_only",
       "android.hardware.type.television", "android.hardware.screen.landscape", "android.hardware.ram.normal",
       "android.software.input_methods");

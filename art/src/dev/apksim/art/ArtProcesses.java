@@ -1916,12 +1916,18 @@ final class ArtProcesses implements AutoCloseable {
   private void deviceChanged(String[] c) {
     synchronized (deviceLock) {
       String kind = switch (c[0]) {
+        case "biometrics" -> switch (c[1]) {
+          case "hardware" -> "biometrics hardware";
+          case "lockout", "reset" -> "biometrics lockout";
+          default -> "biometrics";
+        };
         case "network" -> c[1].equals("reconnect") ? null : c[1].matches("wifi|cellular") ? "network " + c[1] + c.length : "network";
         case "sensor" -> c[1].equals("shake") ? null : "sensor " + c[1] + (c.length == 3 && c[2].matches("on|off") ? " there" : "");
         case "settings" -> "settings " + c[2] + " " + c[3];
         default -> c[0];
       };
       if (kind != null) {
+        if (kind.equals("biometrics") && c[1].equals("unenroll")) deviceState.remove("biometrics lockout");
         deviceState.remove(kind);
         deviceState.put(kind, c);
       }
@@ -1946,6 +1952,14 @@ final class ArtProcesses implements AutoCloseable {
       case "clock" -> { return new String[]{verb, Long.toString(vm.clockOffset)}; } // an instant would be a little later there
     }
     if (a[0].isEmpty() || a[0].equals("status")) return null;
+    if (verb.equals("biometrics")) {
+      if (a[0].matches("enroll|unenroll|auto|toggle")) return new String[]{verb, switch (Biometrics.of(vm).mode()) {
+        case "auto" -> "auto";
+        case "enrolled" -> "enroll";
+        default -> "unenroll";
+      }};
+      if (!a[0].matches("hardware|lockout|reset")) return null; // prompt replies are local
+    }
     if (verb.equals("bluetooth")) return new String[]{verb, reply.contains("(on)") ? "on" : "off"};
     if (verb.equals("network")) {
       var radios = Connectivity.radios(vm);

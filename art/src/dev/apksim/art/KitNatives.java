@@ -20,6 +20,7 @@ final class KitNatives {
       ArmMemory mem = memory(vm, a[0]);
       synchronized (mem) { return access(mem, key, a); }
     }
+    if (owner.equals(Biometrics.REQUEST) || owner.equals(Biometrics.FINGERPRINT)) return Biometrics.of(vm).nativeCall(key, a);
     if (owner.equals(SensorControls.MANAGER)) return SensorControls.call(vm, key, a);
     if (owner.equals(GuestOs.OS)) return GuestOs.call(vm, key, a);
     return switch (owner + "." + key) {

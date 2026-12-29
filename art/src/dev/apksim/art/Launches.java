@@ -75,12 +75,15 @@ final class Launches {
 
   /** Actions a phone's own system apps answer. */
   static boolean system(Intents i) {
-    if (i.component != null || i.packageName != null || i.action == null) return false;
+    if (i.component != null || i.action == null) return false;
+    if (i.action.equals("android.app.action.CONFIRM_DEVICE_CREDENTIAL"))
+      return i.packageName == null || i.packageName.equals("com.android.settings");
+    if (i.packageName != null) return false;
     if (i.action.startsWith("android.settings.")) return true;
     return switch (i.action) {
       case "android.intent.action.CHOOSER", "android.intent.action.GET_CONTENT", "android.intent.action.OPEN_DOCUMENT",
           "android.intent.action.CREATE_DOCUMENT", "android.intent.action.OPEN_DOCUMENT_TREE", "android.provider.action.PICK_IMAGES",
-          "android.app.action.CONFIRM_DEVICE_CREDENTIAL", "android.intent.action.RINGTONE_PICKER", "android.app.role.action.REQUEST_ROLE" -> true;
+          "android.intent.action.RINGTONE_PICKER", "android.app.role.action.REQUEST_ROLE" -> true;
       default -> false;
     };
   }
