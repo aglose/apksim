@@ -153,11 +153,14 @@ def screens(tmp):
             app = App(tmp, "--processes", "declared", "--control", "auto", "--data-slots", SLOT, *permissions,
                       *(["--fresh"] if launch == 0 else []), "--activity", "." + screen)
             if screen == "DeepWork":
-                ready = "Processes: PASS network job ready for disconnect"
-                until(lambda: ready in app.log() or "Processes: DONE" in app.log() or app.process.poll() is not None, 120)
-                if ready in app.log():
+                for marker, command in (("network job ready for disconnect", "network offline"),
+                                        ("the service requested a retry when disconnected", "network online")):
+                    ready = "Processes: PASS " + marker
+                    until(lambda: ready in app.log() or "Processes: DONE" in app.log() or app.process.poll() is not None, 120)
+                    if ready not in app.log():
+                        break
                     port = re.search(r"control port (\d+)", app.log()).group(1)
-                    subprocess.run([sys.executable, ROOT / "scripts/drive.py", port, "network offline"], check=True)
+                    subprocess.run([sys.executable, ROOT / "scripts/drive.py", port, command], check=True)
             app.says("Processes: DONE", 200)
             log = app.log()
             done = re.search(r"Processes: DONE (\d+)/(\d+)", log)

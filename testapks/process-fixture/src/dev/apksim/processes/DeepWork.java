@@ -112,7 +112,10 @@ public class DeepWork extends Deep {
     events(remote, "cancellation stops and releases the replacement", cancelled);
     same("a requested retry cannot revive a cancelled job", true, () -> jobs.getPendingJob(42) == null);
 
-    jobs.schedule(job("connectivity").setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build());
+    jobs.schedule(job("connectivity").setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+        .addTriggerContentUri(new JobInfo.TriggerContentUri(android.net.Uri.parse(uri), 0))
+        .setBackoffCriteria(10_000, JobInfo.BACKOFF_POLICY_LINEAR).build());
+    App.notifyChange(this, "job");
     String online = cancelled + " start connectivity";
     events(remote, "network job ready for disconnect", online);
     events(remote, "connectivity loss stops and releases the service", online + " stop connectivity/7 destroyed");
@@ -120,6 +123,8 @@ public class DeepWork extends Deep {
       for (int i = 0; i < 150 && jobs.getPendingJobReason(42) == JobScheduler.PENDING_JOB_REASON_EXECUTING; i++) Thread.sleep(50);
       return jobs.getPendingJobReason(42) == JobScheduler.PENDING_JOB_REASON_CONSTRAINT_CONNECTIVITY;
     });
+    same("reconnection retries without another content change", true, () -> finished(jobs));
+    events(remote, "the retry has the original trigger", online + " stop connectivity/7 destroyed retry [" + uri + "]");
     jobs.cancel(42);
   }
 }

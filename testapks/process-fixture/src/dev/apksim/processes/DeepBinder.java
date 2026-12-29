@@ -1,6 +1,7 @@
 package dev.apksim.processes;
 
 import android.content.ContentValues;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
@@ -45,6 +46,17 @@ public class DeepBinder extends Deep {
       var answer = new java.util.concurrent.FutureTask<>(() -> { synchronized (lock) { return callBack(remote, here, 4); } });
       runOnUiThread(answer);
       return answer.get();
+    });
+    same("a remote stop ignores a pipe in the intent extras", -1, () -> {
+      Intent service = new Intent(this, RemoteService.class);
+      startService(service);
+      ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+      try (var reader = new ParcelFileDescriptor.AutoCloseInputStream(pipe[0])) {
+        try (var writer = pipe[1]) {
+          if (!stopService(service.putExtra("unused", writer))) throw new AssertionError("service not stopped");
+        }
+        return reader.read(); // EOF with the only writer closed
+      }
     });
     String text = "0123456789".repeat(30_000); // more than a pipe holds
     same("a pipe read there", text.length() + " " + text.hashCode(), () -> {

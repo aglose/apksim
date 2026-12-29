@@ -104,6 +104,7 @@ final class Jobs {
   }
   private static int number(Obj o, String name) { return (int) get(o, name, 0); }
   private static long time(Obj o, String name) { return (long) get(o, name, 0L); }
+  private static List<Obj> triggeringUris(Obj params) { return (List<Obj>) get(params, "uris", List.of()); }
   private static List<?> triggers(Obj info) { return (List<?>) get(info, "triggers", List.of()); }
   private static long interval(Obj info) { return Math.max(time(info, "interval"), MIN_PERIOD); }
   private static long flex(Obj info) { return Math.min(interval(info), Math.max(Math.max(time(info, "flex"), interval(info) / 20), MIN_FLEX)); }
@@ -414,7 +415,12 @@ final class Jobs {
       job.stopRemote = null;
       if (pending.get(job.key) == job) {
         // Only unacknowledged deliveries return to the front, including after the service process dies.
-        if (again) job.work.addAll(0, job.dispatched.values());
+        if (again) {
+          job.work.addAll(0, job.dispatched.values());
+          // Preserve the interrupted trigger ahead of changes that arrived during this run.
+          // Otherwise reconnecting after backoff still waits for a new content change.
+          job.uris.addAll(0, triggeringUris(params));
+        }
         job.dispatched.clear();
         if (again) retry(job);
         else if (number(job.info, "periodic") != 0) { job.failures = 0; window(job, Math.max(job.latest, vm.framework.now())); consider(job); }
@@ -606,7 +612,7 @@ final class Jobs {
 
   private Object params(String method, Obj self, Object[] a) {
     Job job = (Job) self.data;
-    List<?> uris = (List<?>) get(self, "uris", List.of());
+    List<Obj> uris = triggeringUris(self);
     switch (method.substring(0, method.indexOf('('))) {
       case "getJobId" -> { return job.key.id; }
       case "getJobNamespace" -> { return job.key.namespace; }
@@ -620,7 +626,7 @@ final class Jobs {
       case "getStopReason" -> { return number(self, "stopReason"); }
       case "getNetwork" -> { return network(job.info); }
       case "getTriggeredContentAuthorities" -> {
-        return uris.isEmpty() ? null : uris.stream().map(u -> ((GuestUri) ((Obj) u).data).authority()).distinct().toArray(String[]::new);
+        return uris.isEmpty() ? null : uris.stream().map(u -> GuestUri.of(u).authority()).distinct().toArray(String[]::new);
       }
       case "getTriggeredContentUris" -> {
         if (uris.isEmpty()) return null;

@@ -103,6 +103,7 @@ public class RemoteService extends Service {
             return "done";
           case "notifications at start": return App.notificationsAtStart;
           case "notifications": return notifications(RemoteService.this);
+          case "large content intent": return DeepNotifications.replace(RemoteService.this);
           case "channel": return App.channel(RemoteService.this);
           case "heard": return heard;
           case "job": return RemoteJob.ran;

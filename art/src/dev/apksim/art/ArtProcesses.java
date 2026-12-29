@@ -2,6 +2,7 @@ package dev.apksim.art;
 
 import dev.apksim.ArtManifest.Info;
 import dev.apksim.ArtManifest.Kind;
+import dev.apksim.BinderLink;
 import dev.apksim.art.Vm.Obj;
 import java.io.*;
 import java.lang.management.ManagementFactory;
@@ -729,14 +730,13 @@ final class ArtProcesses implements AutoCloseable {
   Boolean stopService(Obj intent) {
     Away a = awayService(intent);
     if (a == null) return null;
-    Obj copy = Intents.copy(intent);
-    Intents.of(copy).component = new Component(vm.framework.context.pkg, a.className);
     try {
       Future<Boolean> f = queue(a.process).submit(() -> {
         Obj n = nodeOf(a.process, false);
         if (n == null) return false;
         try (Parcels data = request()) {
-          Parcels.write(vm, Intents.TYPE, copy, data, 0);
+          // Stop has no Intent recipient to own a descriptor carried by the caller's extras.
+          data.writeString(a.className);
           try (Parcels reply = call(n, STOP, data)) { return reply.readInt() != 0; }
         }
       });
@@ -1480,7 +1480,7 @@ final class ArtProcesses implements AutoCloseable {
     // Check before recording, even when no other process is listening yet. An oversized replacement
     // stays local, but peers must forget the old version of the post.
     try (Parcels checked = notifParcel(c, processName())) {
-      if (checked == null) {
+      if (checked == null || !fitsNotificationFrame(checked)) {
         if (kind == 1) onLocalNotification(2, key, null, null, null);
         return;
       }
@@ -1564,10 +1564,38 @@ final class ArtProcesses implements AutoCloseable {
     }
   }
 
+  // The side table carries PendingIntents and bitmaps outside rawSize(). Check before either
+  // recording a post or expecting an acknowledgement from the hub.
+  private boolean fitsNotificationFrame(Parcels data) {
+    if (data.sideObjects().isEmpty()) return true;
+    try {
+      if (binders.encode(data).length <= BinderLink.MAX_FRAME) return true;
+      System.err.println("[apksim] encoded notification exceeds the Binder frame limit");
+    } catch (IOException e) {
+      System.err.println("[apksim] cannot forward notification: " + e);
+    }
+    return false;
+  }
+
   private void sendNotif(String name, Obj target, NotifChange c, String from) {
     later(name, () -> {
+      boolean sent = false;
       try (Parcels data = notifParcel(c, from)) {
-        if (data != null) call(target == null ? hub() : target, NOTIFICATIONS, data).close();
+        if (data == null) return;
+        call(target == null ? hub() : target, NOTIFICATIONS, data).close();
+        sent = true;
+      } finally {
+        // A queued send can still fail, e.g. if a side object changed after the size check.
+        // Never clear a newer post's pending acknowledgement or enqueue a deletion behind it.
+        if (!sent && told != null) {
+          synchronized (notifLock) { pendingLocalNotif.remove(c.slotKey(), c.ackSeq); }
+          if (c.kind == 1) {
+            NotifChange remove = new NotifChange(2, c.key, 0, null, null, null);
+            try (Parcels data = notifParcel(remove, from)) {
+              if (data != null) call(hub(), NOTIFICATIONS, data).close();
+            }
+          }
+        }
       }
     });
   }
@@ -2029,7 +2057,7 @@ final class ArtProcesses implements AutoCloseable {
         reply.writeInt(0);
       }
       case STOP -> {
-        Obj intent = (Obj) data.readPlatform(vm, Intents.TYPE);
+        Obj intent = Intents.explicit(vm.framework.context.pkg, data.readString());
         boolean ran = Services.of(vm).stopLocal(intent);
         reply.writeInt(0);
         reply.writeInt(ran ? 1 : 0);

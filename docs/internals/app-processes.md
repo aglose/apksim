@@ -138,6 +138,8 @@ dump and listening ports for both cases.
   immediately so the last writer can still signal EOF. Replacing or truncating parcel data
   closes the discarded descriptors and leaves the reader's copy open (`ParcelDescriptorTest`).
   A duplicate made from a file stream keeps its guest path and access mode when it crosses Binder.
+  The file owner applies append on every write, even if the sender's offset was zero. Stopping a remote
+  service sends only its resolved class name so no unused descriptor from its intent reaches the receiver.
   Each frame carrying pipe ends owns them until the receiver claims them on its stream sockets.
   The receiver acknowledges delivery after decoding, including one-way calls and discarded replies.
   A failed send or disconnect also releases unclaimed ends. Ordinary calls use the original frame format.
@@ -163,7 +165,8 @@ dump and listening ports for both cases.
   kills its process. Releasing the service still runs on the main looper.
   The scheduling process sends trigger URIs and deadline status with each run. Stops use the scheduler's
   callback binder and run number so an old stop cannot cancel a replacement. Connectivity loss respects
-  the service's retry decision. Completion, cancellation and scheduler death release the service and watch.
+  the service's retry decision. Retried jobs keep their original trigger URIs ahead of subsequent changes.
+  Completion, cancellation and scheduler death release the service and watch.
   Deleting a channel removes its posts and their owners from the hub's startup snapshot, including when a
   channel group is deleted. The fixture's `DeepWork` screen checks the snapshot in a new process and exercises
   late enqueues, retry, stale and duplicate completions, cancellation, replacement and connectivity loss.
@@ -171,6 +174,9 @@ dump and listening ports for both cases.
   from peers. During startup the child fetches each change separately before its main looper handles live
   updates. `DeepNotifications` checks three 6 MiB posts and a 9 MiB replacement. Before this change
   the combined reply exceeded Binder's 16 MiB limit and the new process could not attach.
+  An encoded pending intent can also exceed this limit even when the raw parcel fits. Check the side
+  objects before awaiting an acknowledgement. A failed send clears only the matching pending sequence
+  so the process can receive the next update to that key.
   `deviceChanged` forwards the last change of each kind to running processes and to one that starts later.
 
 **Checked on macOS.** `scripts/art-check.py` runs `scripts/art-processes-check.py` on Unix with SQLite (JDK 22+).

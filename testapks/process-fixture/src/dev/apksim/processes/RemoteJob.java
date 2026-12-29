@@ -10,6 +10,7 @@ public class RemoteJob extends JobService {
   static volatile String ran = "none";
   static volatile String events = "";
   private boolean observed;
+  private static boolean retrying;
   private static final java.util.concurrent.atomic.AtomicInteger runs = new java.util.concurrent.atomic.AtomicInteger();
 
   @Override
@@ -23,6 +24,10 @@ public class RemoteJob extends JobService {
     }
     if ("deadline".equals(text)) {
       events = "expired " + p.isOverrideDeadlineExpired();
+      return false;
+    }
+    if ("connectivity".equals(text) && retrying) {
+      events += " retry " + java.util.Arrays.toString(p.getTriggeredContentUris());
       return false;
     }
     if ("original".equals(text) || "replacement".equals(text) || "connectivity".equals(text)) {
@@ -103,6 +108,7 @@ public class RemoteJob extends JobService {
 
   @Override public boolean onStopJob(JobParameters p) {
     if (!observed) return false;
+    retrying = p.getStopReason() == JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY;
     events += " stop " + p.getExtras().getString("text") + "/" + p.getStopReason();
     return true;
   }

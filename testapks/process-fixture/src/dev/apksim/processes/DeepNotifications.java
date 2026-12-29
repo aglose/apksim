@@ -3,6 +3,8 @@ package dev.apksim.processes;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 
 /** One local-only post and several individually valid posts exceeding one Binder frame together. */
@@ -12,6 +14,28 @@ public class DeepNotifications extends Deep {
         .setContentTitle("post").build();
     post.extras.putByteArray("payload", new byte[mb << 20]);
     manager.notify(id, post);
+  }
+
+  static String replace(Context context) {
+    NotificationManager manager = context.getSystemService(NotificationManager.class);
+    Intent intent = new Intent(context, MainActivity.class).putExtra("large", new byte[17 << 20]);
+    PendingIntent action = PendingIntent.getActivity(context, 1, intent, PendingIntent.FLAG_IMMUTABLE);
+    manager.notify(5, new Notification.Builder(context, "big").setSmallIcon(android.R.drawable.ic_media_play)
+        .setContentTitle("local").setContentIntent(action).build());
+    // A later send through the same queue tells the test when the replacement was processed.
+    manager.notify(6, new Notification.Builder(context, "big").setSmallIcon(android.R.drawable.ic_media_play)
+        .setContentTitle("sent").build());
+    return RemoteService.notifications(context);
+  }
+
+  private String await(IRemote peer, String expected) throws Exception {
+    String posts = "";
+    for (int i = 0; i < 160; i++) {
+      posts = peer == null ? RemoteService.notifications(this) : peer.ask("notifications");
+      if (expected.equals(posts)) break;
+      Thread.sleep(50);
+    }
+    return posts;
   }
 
   @Override void checks() throws Exception {
@@ -27,5 +51,12 @@ public class DeepNotifications extends Deep {
     IRemote third = IRemote.Stub.asInterface(link.binder());
     same("a late process gets all eligible posts across frames", "[2 post, 3 post, 4 post]",
         () -> third.ask("notifications at start"));
+    manager.cancelAll();
+    post(manager, 5, 0);
+    same("child receives original", "[5 post]", () -> await(third, "[5 post]"));
+    same("large nested intent stays local", "[5 local, 6 sent]", () -> third.ask("large content intent"));
+    same("peers forget old version", "[6 sent]", () -> await(null, "[6 sent]"));
+    post(manager, 5, 0);
+    same("next update reaches child", "[5 post, 6 sent]", () -> await(third, "[5 post, 6 sent]"));
   }
 }
