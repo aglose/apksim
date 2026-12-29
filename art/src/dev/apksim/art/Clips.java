@@ -12,14 +12,19 @@ final class Clips {
   private static final String S = "Ljava/lang/String;", C = "Ljava/lang/CharSequence;", CONTEXT = "Landroid/content/Context;";
   private static final String LISTENER = "Landroid/content/ClipboardManager$OnPrimaryClipChangedListener;";
 
-  private record Clip(Obj description, List<Obj> items) {}
+  record Clip(Obj description, List<Obj> items) {}
   record Item(Object text, String html, Obj intent, Obj uri) {}
-  private static final class About {
+  static final class About {
     final Object label;
     final List<String> types;
-    final long created = System.currentTimeMillis();
+    final long created;
     Obj extras;
-    About(Object label, List<String> types) { this.label = label; this.types = types; }
+    About(Object label, List<String> types) { this(label, types, System.currentTimeMillis()); }
+    About(Object label, List<String> types, long created) {
+      this.label = label;
+      this.types = types;
+      this.created = created;
+    }
   }
   private static final class Board {
     Obj clip;

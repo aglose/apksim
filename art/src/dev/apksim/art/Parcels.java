@@ -475,6 +475,30 @@ final class Parcels implements AutoCloseable {
         catch (Throwable t) { copy.release(); throw t; }
         if ((flags & 1) != 0) Descriptors.release(vm, self); // PARCELABLE_WRITE_RETURN_VALUE
       }
+      case Clips.ABOUT -> {
+        Clips.About about = (Clips.About) self.data;
+        p.writeValue(vm, about.label, 0);
+        p.writeStrings(about.types.toArray(String[]::new));
+        p.writeLong(about.created);
+        p.writeBundle(vm, about.extras);
+      }
+      case Clips.CLIP -> {
+        Clips.Clip clip = (Clips.Clip) self.data;
+        write(vm, Clips.ABOUT, clip.description(), p, 0);
+        p.writeInt(clip.items().size());
+        for (Obj entry : clip.items()) {
+          Clips.Item item = (Clips.Item) entry.data;
+          p.writeValue(vm, item.text(), 0);
+          p.writeString(item.html());
+          p.writeTyped(vm, item.intent(), 0);
+          p.writeTyped(vm, item.uri(), 0);
+        }
+      }
+      case Jobs.TRIGGER -> {
+        GuestContent.Registration t = (GuestContent.Registration) self.data;
+        write(vm, GuestUri.TYPE, t.observer(), p, 0);
+        p.writeInt(t.descendants() ? 1 : 0);
+      }
       case Intents.TYPE -> writeIntent(vm, self, p);
       case Loopers.MESSAGE -> writeMessage(vm, self, p);
       case Jobs.INFO -> writeJobInfo(vm, self, p);
@@ -528,6 +552,7 @@ final class Parcels implements AutoCloseable {
     if (i.selector != null) writeIntent(vm, i.selector, p);
     p.writeInt(i.bounds == null ? 0 : 1);
     if (i.bounds != null) write(vm, "Landroid/graphics/Rect;", i.bounds, p, 0);
+    p.writeTyped(vm, i.clip, 0);
   }
 
   private Obj readIntent(Vm vm) {
@@ -551,6 +576,7 @@ final class Parcels implements AutoCloseable {
     }
     if (readInt() != 0) i.selector = readIntent(vm);
     if (readInt() != 0) i.bounds = (Obj) read(vm, "Landroid/graphics/Rect;");
+    if (readInt() != 0) i.clip = (Obj) read(vm, Clips.CLIP);
     return Intents.peer(i);
   }
 
@@ -609,6 +635,25 @@ final class Parcels implements AutoCloseable {
     p.writeInt((int) f.getOrDefault("Prefetch", 0));
     p.writeInt((int) f.getOrDefault("ImportantWhileForeground", 0));
     p.writeInt((int) f.getOrDefault("Priority", 300));
+    p.writeTyped(vm, f.get("ClipData"), 0);
+    p.writeInt((int) f.getOrDefault("ClipGrantFlags", 0));
+    List<?> triggers = (List<?>) f.getOrDefault("triggers", List.of());
+    p.writeInt(triggers.size());
+    for (Object trigger : triggers) write(vm, Jobs.TRIGGER, (Obj) trigger, p, 0);
+    p.writeLong((long) f.getOrDefault("TriggerContentUpdateDelay", -1L));
+    p.writeLong((long) f.getOrDefault("TriggerContentMaxDelay", -1L));
+    p.writeLong((long) f.getOrDefault("down", -1L));
+    p.writeLong((long) f.getOrDefault("up", -1L));
+    p.writeLong((long) f.getOrDefault("MinimumNetworkChunkBytes", -1L));
+    Object request = f.get("RequiredNetwork");
+    p.writeParcelable(vm, request, 0);
+    if (request != null) {
+      // The kit's NetworkCapabilities parcel carries the masks, but omits these two constraints.
+      p.writeParcelable(vm, vm.call(request, "getNetworkSpecifier", "()Landroid/net/NetworkSpecifier;"), 0);
+      List<Object> ids = Beans.list(vm, vm.call(request, "getSubscriptionIds", "()Ljava/util/Set;"));
+      p.writeInt(ids.size());
+      for (Object id : ids) p.writeInt((int) Interpreter.identity(id));
+    }
   }
 
   private Obj readJobInfo(Vm vm) {
@@ -637,6 +682,36 @@ final class Parcels implements AutoCloseable {
     Beans.set(info, "Prefetch", readInt());
     Beans.set(info, "ImportantWhileForeground", readInt());
     Beans.set(info, "Priority", readInt());
+    Beans.set(info, "ClipData", readTyped(vm, creator(vm, Clips.CLIP)));
+    Beans.set(info, "ClipGrantFlags", readInt());
+    int count = readInt();
+    if (count < 0 || count > available() / 12) throw bad("invalid job trigger count");
+    if (count > 0) {
+      List<Object> triggers = new ArrayList<>();
+      for (int i = 0; i < count; i++) triggers.add(read(vm, Jobs.TRIGGER));
+      Beans.set(info, "triggers", triggers);
+    }
+    Beans.set(info, "TriggerContentUpdateDelay", readLong());
+    Beans.set(info, "TriggerContentMaxDelay", readLong());
+    Beans.set(info, "down", readLong());
+    Beans.set(info, "up", readLong());
+    Beans.set(info, "MinimumNetworkChunkBytes", readLong());
+    String network = "Landroid/net/NetworkRequest;", builder = "Landroid/net/NetworkRequest$Builder;";
+    Object request = readParcelable(vm, null, network);
+    if (request != null) {
+      Object specifier = readParcelable(vm, null, "Landroid/net/NetworkSpecifier;");
+      int size = readInt();
+      if (size < 0 || size > available() / 4) throw bad("invalid job subscription count");
+      var subscriptions = new java.util.HashSet<Integer>();
+      for (int i = 0; i < size; i++) subscriptions.add(readInt());
+      if (specifier != null || !subscriptions.isEmpty()) {
+        Obj b = vm.construct(builder, "(" + network + ")V", request);
+        vm.call(b, "setNetworkSpecifier", "(Landroid/net/NetworkSpecifier;)" + builder, specifier);
+        vm.call(b, "setSubscriptionIds", "(Ljava/util/Set;)" + builder, subscriptions);
+        request = vm.call(b, "build", "()" + network);
+      }
+      Beans.set(info, "RequiredNetwork", request);
+    }
     return info;
   }
 
@@ -660,6 +735,31 @@ final class Parcels implements AutoCloseable {
         yield id;
       }
       case Processes.USER -> vm.callStatic(Processes.USER, "getUserHandleForUid", "(I)" + Processes.USER, readInt() * 100000);
+      case Clips.ABOUT -> {
+        Obj description = vm.allocate(type);
+        Object label = readValue(vm, null);
+        String[] types = readStrings(vm);
+        if (types == null) throw bad("invalid clip MIME types");
+        Clips.About about = new Clips.About(label, new ArrayList<>(Arrays.asList(types)), readLong());
+        about.extras = readBundle(vm, Extras.PERSISTABLE, null);
+        description.data = about;
+        yield description;
+      }
+      case Clips.CLIP -> {
+        Obj clip = vm.allocate(type), description = (Obj) read(vm, Clips.ABOUT);
+        int count = readInt();
+        if (count < 0 || count > available() / 16) throw bad("invalid clip item count");
+        List<Obj> items = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+          Obj item = vm.allocate(Clips.ITEM);
+          item.data = new Clips.Item(readValue(vm, null), readString(),
+              (Obj) readTyped(vm, creator(vm, Intents.TYPE)), (Obj) readTyped(vm, creator(vm, GuestUri.TYPE)));
+          items.add(item);
+        }
+        clip.data = new Clips.Clip(description, items);
+        yield clip;
+      }
+      case Jobs.TRIGGER -> vm.construct(type, "(" + GuestUri.TYPE + "I)V", read(vm, GuestUri.TYPE), readInt());
       case Intents.TYPE -> readIntent(vm);
       case Loopers.MESSAGE -> readMessage(vm);
       case Jobs.INFO -> readJobInfo(vm);
