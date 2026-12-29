@@ -210,26 +210,6 @@ static inline long linux_raw_svc6(long n, long a, long b, long c, long d, long e
   return x0;
 }
 
-static int is_proc_candidate(int dirfd, const char *p) {
-  if (!p || !*p) return 0;
-  if (p[0] == '/') return !strncmp(p, "/proc", 5) && (p[5] == 0 || p[5] == '/');
-  if (dirfd == AT_FDCWD) {
-    char cwd[256];
-    return linux_raw_svc6(17 /* getcwd */, (long)cwd, sizeof cwd, 0, 0, 0, 0) > 0 &&
-           !strncmp(cwd, "/proc", 5) && (cwd[5] == 0 || cwd[5] == '/');
-  }
-  if (dirfd >= 0) {
-    char link[48], target[16];
-    snprintf(link, sizeof link, "/proc/self/fd/%d", dirfd);
-    ssize_t n = linux_raw_svc6(78 /* readlinkat */, AT_FDCWD, (long)link, (long)target, sizeof target - 1, 0, 0);
-    if (n >= 5) {
-      target[n] = 0;
-      return !strncmp(target, "/proc", 5) && (n == 5 || target[5] == '/');
-    }
-  }
-  return 0;
-}
-
 static long proc_openat(uint64_t *x) {
   int fd = openat((int)x[0], (const char *)x[1], (int)x[2], (mode_t)x[3]);
   return fd < 0 ? -errno : fd;
@@ -291,14 +271,14 @@ __attribute__((visibility("hidden"), used)) void raw_linux_dispatch(uint64_t *x)
       break;
     }
     case 56:  // openat
-      if (swap_on && is_proc_candidate((int)x[0], (const char *)x[1])) {
+      if (swap_on && bionic_is_proc_path((int)x[0], (const char *)x[1])) {
         r = proc_call(x, proc_openat);
       } else {
         r = linux_raw_svc6(56, (long)x[0], (long)x[1], (long)x[2], (long)x[3], 0, 0);
       }
       break;
     case 78:  // readlinkat
-      if (swap_on && is_proc_candidate((int)x[0], (const char *)x[1])) {
+      if (swap_on && bionic_is_proc_path((int)x[0], (const char *)x[1])) {
         r = proc_call(x, proc_readlinkat);
       } else {
         r = linux_raw_svc6(78, (long)x[0], (long)x[1], (long)x[2], (long)x[3], 0, 0);

@@ -492,13 +492,15 @@ static int pi_lives_anywhere(uint32_t tid) {
 }
 static long pi_lock_shared(_Atomic uint32_t *word, uint32_t me, int try_only, const struct timespec *until, clockid_t clock) {
   int waited = 0;  // for an owner that lived: one that dies then leaves the lock to who waits, as in the kernel
-  int marked = 0;  // FUTEX_WAITERS is from here, or nobody else who set it was left to take the lock
+  int marked = 0;  // FUTEX_WAITERS is from here
+  int late = 0;    // for a lock whose owner had ended already, until [patience]
+  struct timespec patience;
   for (uint32_t v = atomic_load(word);;) {
     uint32_t owner = v & FUTEX_TID_MASK;
     if (owner == me) return -EDEADLK;
     if (!owner) {
       // One that slept keeps FUTEX_WAITERS for the others that may, so that its unlock is a call too and wakes the next.
-      if (atomic_compare_exchange_strong(word, &v, v | me | (waited || marked ? FUTEX_WAITERS : 0))) return 0;
+      if (atomic_compare_exchange_strong(word, &v, v | me | (waited || marked || late ? FUTEX_WAITERS : 0))) return 0;
       continue;
     }
     // Before giving up as well: this one may have been woken in place of another that sleeps on.
@@ -516,10 +518,17 @@ static long pi_lock_shared(_Atomic uint32_t *word, uint32_t me, int try_only, co
       uint32_t was = v;
       if ((v = atomic_load(word)) != was) continue;
       // Another that waited may be about to take it, once its sleep of a slice is over: the kernel would have handed it on.
-      if (marked || try_only || left <= 0) return -ESRCH;
-      slice += slice / 2;
-      pi_kernel(word, FUTEX_WAIT, v, &(struct timespec){.tv_nsec = left < slice ? left : slice}, NULL, 0);
-      marked = 1;
+      if (marked || try_only) return -ESRCH;
+      if (!late) {
+        late = 1;
+        clock_gettime(CLOCK_MONOTONIC, &patience);
+        patience.tv_nsec += 750000000;
+        if (patience.tv_nsec >= 1000000000) patience.tv_nsec -= 1000000000, patience.tv_sec++;
+      }
+      slice = pi_nanos_until(&patience, CLOCK_MONOTONIC);
+      if (until && left < slice) slice = left;
+      if (slice <= 0) return -ESRCH;
+      pi_kernel(word, FUTEX_WAIT, v, &(struct timespec){.tv_nsec = slice}, NULL, 0);
       v = atomic_load(word);
       continue;
     }
@@ -600,7 +609,29 @@ static int s_fcntl(int fd, int cmd, long arg) {
   }
   return r;
 }
-// The kernel's, but for signals and masks (../bionic_signals.c), tid-aligned calls, and F_GET_SEALS.
+// Whether [p] is in /proc, by its name, or from the folder it starts at.
+int bionic_is_proc_path(int dirfd, const char *p) {
+  if (!p || !*p) return 0;
+  char at[256];
+  if (p[0] == '/') {
+    return !strncmp(p, "/proc", 5) && (p[5] == 0 || p[5] == '/');
+  } else {
+    int saved = errno;
+    long n;
+    if (dirfd == AT_FDCWD) {
+      n = syscall(SYS_getcwd, at, sizeof at);
+    } else {
+      char link[48];
+      snprintf(link, sizeof link, "/proc/self/fd/%d", dirfd);
+      n = dirfd < 0 ? -1 : syscall(SYS_readlinkat, AT_FDCWD, link, at, sizeof at - 1);
+      if (n >= 0) at[n] = 0;
+    }
+    errno = saved;
+    return n > 0 && !strncmp(at, "/proc", 5) && (at[5] == 0 || at[5] == '/');
+  }
+}
+// The kernel's, but for signals and masks (../bionic_signals.c), tid-aligned calls, /proc's files (opened and links read),
+// and F_GET_SEALS.
 static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
   long r;
   if (signal_syscall(n, a, b, c, d, &r)) return r < 0 ? -1 : r;
@@ -611,6 +642,12 @@ static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
   }
   if (n == SYS_fcntl && (b == 1034 /* F_GET_SEALS */ || b == F_SETOWN_EX || b == F_GETOWN_EX)) return s_fcntl((int)a, (int)b, c);
   if (n == SYS_clock_gettime || n == SYS_clock_getres || n == SYS_clock_nanosleep || n == SYS_timer_create) a = bionic_clock_swap((clockid_t)a);
+  if ((n == SYS_openat || n == SYS_readlinkat) && bionic_tid_swap(own_pid) != own_pid && bionic_is_proc_path((int)a, (const char *)b)) {
+    return n == SYS_openat ? openat((int)a, (const char *)b, (int)c, (mode_t)d) : readlinkat((int)a, (const char *)b, (char *)c, (size_t)d);
+  }
+#ifdef SYS_open  // x86_64's
+  if (n == SYS_open || n == SYS_readlink) return s_syscall(n == SYS_open ? SYS_openat : SYS_readlinkat, AT_FDCWD, a, b, c, 0, 0);
+#endif
   if (n == SYS_ptrace) {
     if (bionic_ptrace_is_ignored((int)a)) return 0;
     b = bionic_tid_swap((pid_t)b);

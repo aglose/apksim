@@ -71,7 +71,7 @@ static int wait_for(_Atomic int *what, int at_least) {
 typedef struct {
   char err[300], comm[64];
   Lock lock, seq;
-  _Atomic int step, child_step, signals, on_main, ready, had, watcher, untraceable;
+  _Atomic int step, child_step, signals, on_main, ready, had, early, watcher, untraceable;
   long count;
 } Shared;
 static Shared *shared;
@@ -139,7 +139,7 @@ static long wait_by(int way, pid_t pid, int *status) {
   return way == FUNCTION ? answer(waitpid(pid, status, __WALL)) : CALL(way, __NR_wait4, pid, status, __WALL, NULL);
 }
 static ssize_t slurp(int way, const char *path, char *out, size_t size) {
-  long fd = way == FUNCTION ? answer(open(path, O_RDONLY | O_CLOEXEC)) : way == SYSCALL ? answer(openat(AT_FDCWD, path, O_RDONLY | O_CLOEXEC))
+  long fd = way == FUNCTION ? answer(open(path, O_RDONLY | O_CLOEXEC)) : way == SYSCALL ? answer(syscall(__NR_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC))
                             : RAW(__NR_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return fd;
   ssize_t n = read((int)fd, out, size - 1);
@@ -263,15 +263,15 @@ static void child_with_locks(void) {
   CHILD_CHECK(futex_by(way, &shared->lock, FUTEX_LOCK_PI, 0, NULL, NULL, 0) == 0);
   atomic_store(&shared->child_step, 100);
   for (int i = 0; i < 10000 && !(atomic_load(&shared->lock) & FUTEX_WAITERS); i++) usleep(1000);
-  usleep(50000);
+  usleep(300000);  // from the bit to asleep, on a busy machine too
   _exit(0);
 }
 // Comes for the lock of a child that has ended while another still waits for it: the lock is that one's, then this one's.
 static void *come_late(void *child) {
   siginfo_t info;
   while (waitid(P_PID, (id_t)(intptr_t)child, &info, WEXITED | WNOWAIT) == -1 && errno == EINTR) {}
-  struct timespec far = in_ms(CLOCK_REALTIME, 10000);
-  long r = futex_by(SYSCALL, &shared->lock, FUTEX_LOCK_PI, 0, &far, NULL, 0);
+  // Without a time to give up at, as most wait.
+  long r = futex_by(SYSCALL, &shared->lock, FUTEX_LOCK_PI, 0, NULL, NULL, 0);
   return (void *)(r ? r : futex_by(SYSCALL, &shared->lock, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0));
 }
 static const char *with_child(void) {
@@ -410,7 +410,7 @@ static void wait_told(int clock_flag) {
   if (futex_by(way, rq.lock, FUTEX_UNLOCK_PI | rq.flag, 0, NULL, NULL, 0)) return bad("a waiter's FUTEX_UNLOCK_PI failed");
   struct timespec far = in_ms(clock_flag ? CLOCK_REALTIME : CLOCK_MONOTONIC, 10000);
   long r = futex_by(way, rq.seq, FUTEX_WAIT_REQUEUE_PI | rq.flag | clock_flag, seq, &far, rq.lock, 0);
-  if (r == -EAGAIN) return bad("FUTEX_WAIT_REQUEUE_PI found another value: told too early");
+  if (r == -EAGAIN) return atomic_store(&shared->early, 1);  // told before it slept: the round is not one
   if (r) return bad(r == -ETIMEDOUT ? "FUTEX_WAIT_REQUEUE_PI timed out" : "FUTEX_WAIT_REQUEUE_PI failed");
   if ((atomic_load(rq.lock) & FUTEX_TID_MASK) != me) return bad("a waiter came back without the lock's word saying it has it");
   long n = shared->count;
@@ -420,10 +420,11 @@ static void wait_told(int clock_flag) {
   if (futex_by(way, rq.lock, FUTEX_UNLOCK_PI | rq.flag, 0, NULL, NULL, 0)) bad("a waiter's last FUTEX_UNLOCK_PI failed");
 }
 static void *wait_thread(void *flag) { return wait_told((int)(intptr_t)flag), NULL; }
+static int tell_after_ms;
 static void *tell_thread(void *many) {
   int waiters = (int)(intptr_t)many, way = rq.way;
   if (!wait_for(&shared->ready, waiters)) return bad("the waiters did not come"), NULL;
-  usleep(100000);  // from the unlock to asleep
+  usleep(tell_after_ms * 1000);  // from the unlock to asleep
   if (futex_by(way, rq.lock, FUTEX_LOCK_PI | rq.flag, 0, NULL, NULL, 0)) return bad("the teller's FUTEX_LOCK_PI failed"), NULL;
   uint32_t seq = atomic_fetch_add(rq.seq, 1) + 1;
   long wrong = futex_by(way, rq.seq, FUTEX_CMP_REQUEUE_PI | rq.flag, 1, (void *)(intptr_t)INT_MAX, rq.lock, seq + 1);
@@ -466,6 +467,7 @@ static const char *requeue_round(int way, int flag) {
   while (n) pthread_join(t[--n], NULL);
   int status = 0;
   while (child > 0 && waitpid(child, &status, 0) == -1 && errno == EINTR) {}
+  if (atomic_load(&shared->early)) return "a waiter was told before it slept";
   if (atomic_load(&rq.bad)) FAIL("%s lock, %s: %s", flag ? "private" : "shared", ways[way], atomic_load(&rq.bad));
   if (shared->err[0]) FAIL("%s", shared->err);
   if (child < 0 || status) FAIL("the child ended with %#x", status);
@@ -476,8 +478,13 @@ static const char *requeue_round(int way, int flag) {
 static const char *pi_requeue(void) {
   CHECK(gettid() == getpid());
   for (int way = SYSCALL; way < WAYS; way++) {
-    const char *no;
-    if ((no = requeue_round(way, FUTEX_PRIVATE_FLAG)) || (no = requeue_round(way, 0))) return no;
+    for (int shares = 0; shares < 2; shares++) {
+      const char *no = NULL;
+      tell_after_ms = 100;
+      do no = requeue_round(way, shares ? 0 : FUTEX_PRIVATE_FLAG);
+      while (no && shared && atomic_load(&shared->early) && (tell_after_ms *= 2) <= 1600);
+      if (no) return no;
+    }
   }
   return "ok";
 }

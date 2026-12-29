@@ -405,7 +405,9 @@ __attribute__((visibility("default"))) long apksim_tid_swap(long tid) {
 }
 #endif
 #define PROC_MAX 32768
+#ifdef __APPLE__
 static char proc_buf[PROC_MAX];  // under proc_lock: on the stack it would be in the frame of every open
+#endif
 
 /** Whether a call that returns to [caller] is one of java.io's or java.nio's. */
 static int from_java(const void *caller) {
@@ -1427,8 +1429,8 @@ static int proc_served_virt(int fd, const char *vp, int flags, const void *calle
   long long tid;
   int reopen = 0;
   int file = proc_file_linux_virt(vp, &tid, &reopen);
-  // A forked child may have been made while another thread was in dladdr or had proc_lock, which nobody gives back
-  // there: it asks neither (no Java runs in one), and has buffers of its own.
+  // No lock is taken: a signal's handler may ask while its own thread is in here. A forked child may have been made while
+  // another thread was in dladdr, whose lock nobody gives back there: it does not ask (no Java runs in one).
   int child = main_pid && getpid() != main_pid;
   int java = file && !child ? from_java(caller) : 0;
   if (!file || (!tid && !java)) return fd;
@@ -1445,18 +1447,11 @@ static int proc_served_virt(int fd, const char *vp, int flags, const void *calle
     }
     src = pfd;
   }
-  static char kernel_buf[PROC_MAX];
-  char *k = kernel_buf, *out = proc_buf;
   size_t n = 0;
-  if (child) {
-    k = mmap(NULL, 2 * PROC_MAX, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (k == MAP_FAILED) {
-      if (src != fd) close(src);
-      return fd;
-    }
-    out = k + PROC_MAX;
-  } else {
-    pthread_mutex_lock(&proc_lock);
+  char *k = mmap(NULL, 2 * PROC_MAX, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *out = k + PROC_MAX;
+  if (k == MAP_FAILED) {
+    if (src != fd) close(src);
+    return fd;
   }
   for (ssize_t r; n < PROC_MAX - 1 && (r = read(src, k + n, PROC_MAX - 1 - n)) > 0;) n += (size_t)r;
   k[n] = 0;
@@ -1464,8 +1459,7 @@ static int proc_served_virt(int fd, const char *vp, int flags, const void *calle
   size_t len = proc_text(file, tid, java, k, n, out);
   int m = len ? memfd_create("proc", flags & O_CLOEXEC ? MFD_CLOEXEC : 0) : -1;
   int ok = m >= 0 && write(m, out, len) == (ssize_t)len && lseek(m, 0, SEEK_SET) == 0;
-  if (child) munmap(k, 2 * PROC_MAX);
-  else pthread_mutex_unlock(&proc_lock);
+  munmap(k, 2 * PROC_MAX);
   if (ok) {
     close(fd);
     return m;
