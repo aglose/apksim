@@ -330,10 +330,13 @@ class AppUiAutomatorUpgradeTest {
       await("a way back up") { up in list().actionList }
       assertTrue(list().performAction(up.id, Bundle.EMPTY))
       assertShown("Where to next?")
-      // Compose leaves out what is covered, so the arrow is there only once it is clear of the FAB.
+      // The arrow is reported while the FAB still covers part of it, its centre included, and a tap there
+      // presses the FAB. Where a fling stops depends on the machine, so scroll until it is wholly above the FAB.
       val arrow = By.desc("Open Item 40")
+      val fab = find(By.clickable(true).hasDescendant(By.desc("Add"))).visibleBounds
       var pages = 0
-      while (!device.hasObject(arrow) && pages++ < 60) find(By.scrollable(true)).scroll(Direction.DOWN, 0.2f)
+      while ((device.findObject(arrow)?.visibleBounds?.let { it.bottom > fab.top } != false) && pages++ < 60)
+        find(By.scrollable(true)).scroll(Direction.DOWN, 0.2f)
       settled(arrow).click()
       assertShown("Cape Town")
     }
