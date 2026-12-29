@@ -103,8 +103,14 @@ final class Parcels implements AutoCloseable {
 
   // Raw values
 
+  private static final String TOO_LARGE = "Parcel exceeds 64 MiB";
+
+  static boolean exceedsLimit(Throwable error) {
+    return error instanceof Vm.Thrown t && t.value instanceof IllegalArgumentException e && TOO_LARGE.equals(e.getMessage());
+  }
+
   private void reserve(int count) {
-    if (count < 0 || position > LIMIT - count) throw new Vm.Thrown(new IllegalArgumentException("Parcel exceeds 64 MiB"));
+    if (count < 0 || position > LIMIT - count) throw new Vm.Thrown(new IllegalArgumentException(TOO_LARGE));
     int end = position + count;
     ensureCapacity(end);
     // Each side object occupies a four-byte marker. Even a partial overwrite invalidates it.
@@ -1060,7 +1066,7 @@ final class Parcels implements AutoCloseable {
       }
       case "setDataSize" -> {
         int size = (int) first;
-        if (size < 0 || size > LIMIT) throw new Vm.Thrown(new IllegalArgumentException("Parcel exceeds 64 MiB"));
+        if (size < 0 || size > LIMIT) throw new Vm.Thrown(new IllegalArgumentException(TOO_LARGE));
         p.ensureCapacity(size);
         if (size < p.size) discard(p.objects.tailMap(size - 3));
         p.size = size;

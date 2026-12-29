@@ -302,6 +302,13 @@ final class ArtBinders implements AutoCloseable {
     if (end != null) try { end.close(); } catch (IOException ignored) {}
   }
 
+  /** Include nested side objects as in a real transaction, without keeping a stream claim alive. */
+  int frameSize(Parcels p) throws IOException {
+    List<Long> tokens = new ArrayList<>();
+    try { return encode(p, tokens).length; }
+    finally { tokens.forEach(this::discardPipe); }
+  }
+
   /** Standalone parcel bytes have no connection to own a stream. */
   byte[] encode(Parcels p) throws IOException { return encode(p, null); }
 

@@ -175,7 +175,9 @@ dump and listening ports for both cases.
   updates. `DeepNotifications` checks three 6 MiB posts and a 9 MiB replacement. Before this change
   the combined reply exceeded Binder's 16 MiB limit and the new process could not attach.
   An encoded pending intent can also exceed this limit even when the raw parcel fits. Check the side
-  objects before awaiting an acknowledgement. A failed send clears only the matching pending sequence
+  objects before awaiting an acknowledgement. The size check releases its temporary pipe endpoints
+  immediately. Even a nested intent over the Parcel size limit stays local without failing the post.
+  A failed send clears only the matching pending sequence
   so the process can receive the next update to that key.
   `deviceChanged` forwards the last change of each kind to running processes and to one that starts later.
 

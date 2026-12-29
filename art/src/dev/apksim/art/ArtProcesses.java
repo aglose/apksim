@@ -1566,11 +1566,14 @@ final class ArtProcesses implements AutoCloseable {
 
   // The side table carries PendingIntents and bitmaps outside rawSize(). Check before either
   // recording a post or expecting an acknowledgement from the hub.
-  private boolean fitsNotificationFrame(Parcels data) {
+  boolean fitsNotificationFrame(Parcels data) {
     if (data.sideObjects().isEmpty()) return true;
     try {
-      if (binders.encode(data).length <= BinderLink.MAX_FRAME) return true;
+      if (binders.frameSize(data) <= BinderLink.MAX_FRAME) return true;
       System.err.println("[apksim] encoded notification exceeds the Binder frame limit");
+    } catch (Vm.Thrown failure) {
+      if (!Parcels.exceedsLimit(failure)) throw failure;
+      System.err.println("[apksim] nested notification data exceeds the Parcel limit");
     } catch (IOException e) {
       System.err.println("[apksim] cannot forward notification: " + e);
     }
@@ -1607,10 +1610,12 @@ final class ArtProcesses implements AutoCloseable {
       c.write(vm, data);
       if (data.rawSize() <= MAX_NOTIFICATION) return data;
     } catch (RuntimeException | Error failure) {
-      data.close();
-      throw failure;
+      if (!Parcels.exceedsLimit(failure)) {
+        data.close();
+        throw failure;
+      }
     }
-    System.err.println("[apksim] notification " + c.key + " is too large for other processes: " + data.rawSize() + " bytes");
+    System.err.println("[apksim] notification " + c.key + " is too large for other processes");
     data.close();
     return null;
   }

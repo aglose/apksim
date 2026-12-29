@@ -88,6 +88,18 @@ public final class ArtPipeTransferTest {
       ArtBinders.Proxy proxy = (ArtBinders.Proxy) binder.data;
       ArtBinders.Proxy missing = (ArtBinders.Proxy) local.binders.get(endpoint, Integer.MAX_VALUE).data;
 
+      pipe(client, "notification size check", false, writer -> {
+        try (Parcels post = new Parcels()) {
+          Parcels.write(client, Descriptors.PFD, writer, post, 0);
+          if (!local.fitsNotificationFrame(post)) throw new AssertionError("small notification pipe rejected");
+        }
+      });
+      try (Parcels post = new Parcels()) {
+        Intents intent = new Intents();
+        intent.extras().values.put("payload", new byte[64 << 20]);
+        post.writeBinder(PendingIntents.of(client).fromRemote("activity", 1, new Obj[]{Intents.peer(intent)}, 0));
+        if (local.fitsNotificationFrame(post)) throw new AssertionError("oversized nested intent accepted");
+      }
       pipe(client, "Messenger", true, writer -> {
         Obj messenger = client.allocate(Binders.MESSENGER);
         messenger.data = binder;
