@@ -26,7 +26,7 @@ new screen they lead to); the rest is carried over with its captures (docs/crawl
 line of JSON per finished screen and level on stdout.
 """
 import xml.etree.ElementTree as ET
-import argparse, concurrent.futures, difflib, hashlib, itertools, json, os, re, shlex, shutil, signal, subprocess, sys
+import argparse, collections, concurrent.futures, difflib, hashlib, itertools, json, os, re, shlex, shutil, signal, subprocess, sys
 import fnmatch, sqlite3, stat, struct, tempfile, threading, time, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -2366,6 +2366,9 @@ class Explorer:
                     continue
                 screen["actions"] = res["actions"]
                 screen["flaky"] = res.get("flaky")
+                screen.pop("unlisted", None)
+                if res.get("unlisted"):
+                    screen["unlisted"] = True  # [actions] is not all of its controls: appmap.unlisted
                 if res.get("unstable"):
                     screen["unstable"] = res["unstable"]
                 else:
@@ -2507,7 +2510,7 @@ class Explorer:
         for screen, r in sorted(zip(targets, results), key=lambda t: bool(t[1].get("note"))):
             old = screen["id"]
             screen["origin"] = "walked"
-            for k in ("captures", "settled", "unsettled", "flaky", "actions", "deps", "unstable"):
+            for k in ("captures", "settled", "unsettled", "flaky", "actions", "unlisted", "deps", "unstable"):
                 screen.pop(k, None)
             screen["captures"], screen["actions"] = {}, []
             if r.get("crash"):
@@ -2550,7 +2553,7 @@ class Explorer:
                 ns = self.screens[new_id]
                 if ns.get("origin") == "carried":
                     self.edges = [e for e in self.edges if e["from"] != new_id]
-                    for k in ("captures", "settled", "unsettled", "flaky", "deps", "unstable"):
+                    for k in ("captures", "settled", "unsettled", "flaky", "unlisted", "deps", "unstable"):
                         ns.pop(k, None)
                     ns["captures"], ns["actions"], ns["origin"] = {}, [], "walked"
                 self.order.remove(old)
@@ -4261,7 +4264,8 @@ def diff_seq(old, new, old_boxes=None, new_boxes=None):
 
 def ui_diff(base_s, new_s, above_fold_only=False, controls=True):
     """Semantic diff of two screens' title, visible texts (excluding clock ticks) and controls ([controls] False where a
-    walk never explored the screen on one side: it has no controls there because none were read)."""
+    walk never explored the screen on one side: it has no controls there because none were read). Where a walk could not
+    scroll to a screen's end (`unlisted`), a control only the other side has is no difference: it may be further down."""
     out = {}
     bt, nt = base_s.get("title") or "", new_s.get("title") or ""
     if bt != nt and not (TIME_RE.search(bt) and TIME_RE.search(nt)):
@@ -4281,10 +4285,23 @@ def ui_diff(base_s, new_s, above_fold_only=False, controls=True):
         acts = [a for a in (sc.get("actions") or [])
                 if a.get("kind") == "control" and (not above_fold_only or a.get("scrolls", 0) == 0)
                 and not TIME_RE.search(a.get("label", ""))]
-        return [a["label"] for a in acts], [a.get("box") for a in acts]
+        return [(a["label"], a.get("box")) for a in acts]
 
-    b_acts, b_ab = keep_acts(base_s)
-    n_acts, n_ab = keep_acts(new_s)
+    def known(acts, other):
+        """[acts] without those that [other], a list cut short, does not have (the second of a name against its second)."""
+        left = collections.Counter(label for label, _ in other)
+        out = []
+        for a in acts:
+            if left[a[0]] > 0:
+                left[a[0]] -= 1
+                out.append(a)
+        return out
+
+    b_keep, n_keep = keep_acts(base_s), keep_acts(new_s)
+    if not above_fold_only:  # the first screenful was read whatever the scrolls did
+        b_keep, n_keep = (known(b_keep, n_keep) if new_s.get("unlisted") else b_keep,
+                          known(n_keep, b_keep) if base_s.get("unlisted") else n_keep)
+    (b_acts, b_ab), (n_acts, n_ab) = [([x for x, _ in k], [box for _, box in k]) for k in (b_keep, n_keep)]
     ad = diff_seq(b_acts, n_acts, b_ab, n_ab) if controls else None
     if ad:
         out["controls"] = ad
@@ -4416,6 +4433,7 @@ class SeedCompare:
         ns, bs = self.new.screens[sid], self.base_by_pair[sid]
         unread = getattr(self.new, "unread_seed", {}).get(sid)
         missing_controls = sid in getattr(self.new, "unread_controls", ())
+        cut_short = bool(ns.get("unlisted"))
         ud = None if unread else ui_diff(bs, ns, above_fold_only=(getattr(args, "diff_controls", "all") == "none"),
                                          controls=not missing_controls and self.read_controls(bs["id"], sid))
         if ud:
@@ -4460,9 +4478,10 @@ class SeedCompare:
                 p["why"] = look
             elif look not in (p.get("why") or ""):
                 p["why"] = (p["why"] + "; " + look) if p.get("why") else look
-        if (unread or missing_controls) and p["status"] == "same":
+        if (unread or missing_controls or cut_short) and p["status"] == "same":
             why = (f"{unread} before the screen could be read. Its text is from the seed." if unread
-                   else "the screen was read, but its controls could not be checked.")
+                   else "the screen was read, but its controls could not be checked." if missing_controls
+                   else "the screen was read, but its controls below the fold were not all listed.")
             p.update(status="unknown", why=why + (" " + p["why"] if p.get("why") else ""))
         unstable_pair(p, ns, bs, "seed")
         ev = {k: p[k] for k in ("id", "base", "status", "was", "unstable_in", "why", "ui_diff", "unstable")

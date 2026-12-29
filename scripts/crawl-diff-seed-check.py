@@ -182,7 +182,7 @@ assert got == {"added": [{"from": "S2", "action": "w", "to": "T"}], "retargeted"
                "removed": [{"from": "S2", "action": "gone", "base_to": "H"}]}, got
 
 # The real Explorer.explore_seeded, its instance stood in for: [reached] is what each --only screen's path arrives at,
-# [walked] what the walk then finds on a screen ({id: (controls, transitions, whether the time ran out on it)}).
+# [walked] what the walk then finds on a screen ({id: (controls, transitions, whether the time ran out on it, or "unlisted" where a scroll failed)}).
 def seeded(seed, only, reached, walked, diff=True, *, pixels=None, parked=None, late_crash=False):
     folder = tempfile.mkdtemp(dir=out_dir)
     x = object.__new__(crawl.Explorer)
@@ -208,6 +208,8 @@ def seeded(seed, only, reached, walked, diff=True, *, pixels=None, parked=None, 
                 x.edges += [edge(s["id"], a, t) for a, t in ways]
                 x.explored.add(s["id"])
                 x.partial |= {s["id"]} if late else set()
+                if late == "unlisted":
+                    s["unlisted"] = True
     x.instances, x.budget = [], crawl.Budget(x.args)
     if parked:  # discover the reached screen with its worker still parked there
         def crash(*args, **kw):
@@ -338,6 +340,32 @@ assert [e["action"] for e in ed["removed"]] == ["Beta"] and st["B"] == "gone", (
 cut = seed_of({"Home": (None, ["Alpha", "Beta"]), "A": ("Home", [])}, [("Home", "Alpha", "A")], unexplored=["Home"], partly_explored=["Home"])
 _, st, ed = seeded(cut, ["Home"], {"Home": ("Home", False)}, {"Home": (["Alpha", "Beta"], [("Alpha", "A"), ("Beta", "A")], False)})
 assert ed == same, ed
+# A walk that could not scroll Home to its end does not know whether Beta is gone. One whose time ran out after it had listed
+# every control does (it is what Beta led to that may have another way in), and so does one that says nothing of either.
+for late, want, home, b in (("unlisted", same, "unknown", "unknown"), (True, None, "changed", "unknown"), (False, None, "changed", "gone")):
+    x, st, ed = seeded(ab, ["Home"], {"Home": ("Home", False)}, {"Home": (["Alpha"], [("Alpha", "A")], late)})
+    p = next(p for p in x.comparison["compare"] if p["base"] == "Home")
+    assert ed == (want or {**same, "removed": [{"from": "Home", "action": "Beta", "base_to": "B"}]}), (late, ed)
+    assert (st["Home"], st["B"]) == (home, b) and p.get("ui_diff", {}).get("controls", {}).get("removed", []) == ([] if want else ["Beta"]), (late, st, p)
+    assert ("below the fold" in p["why"]) == (late == "unlisted"), p
+# What such a walk did read is compared: a control only it has, one that leads elsewhere, and the text.
+x, st, ed = seeded(ab, ["Home"], {"Home": {"obs": {"id": "Home", "activity": "A", "nodes": 3, "recs": fake_recs(["Hello"])}}},
+                   {"Home": (["Gamma", "Alpha"], [("Gamma", "A"), ("Alpha", "Home")], "unlisted")})
+ud = x.comparison["compare"][0]["ui_diff"]
+assert st["Home"] == "changed" and ud["texts"]["replaced"] == [["Home", "Hello"]] and ud["controls"].get("added") == ["Gamma"] and "removed" not in ud["controls"], ud
+assert ed == {"added": [{"from": "Home", "action": "Gamma", "to": "A"}], "removed": [],
+              "retargeted": [{"from": "Home", "action": "Alpha", "to": "Home", "base_to": "A"}]}, ed
+# A seed that was cut short there does not know what is new. Walked again to its end, the screen has no such mark; carried, it keeps it.
+short = seed_of({"Home": (None, ["Alpha"]), "A": ("Home", [])}, [("Home", "Alpha", "A")], unexplored=["Home"], partly_explored=["Home"])
+short["screens"][0]["unlisted"] = True
+x, st, ed = seeded(short, ["Home"], {"Home": ("Home", False)}, {"Home": (["Alpha", "Beta"], [("Alpha", "A"), ("Beta", "A")], False)})
+assert ed == same and st["Home"] == "same" and "unlisted" not in x.screens["Home"], (st, ed)
+x, st, ed = seeded(short, ["A"], {"A": ("A", False)}, {"A": ([], [], False)})
+assert x.screens["Home"]["unlisted"] and x.unexplored() == ["Home"], x.screens["Home"]
+# The second of two controls with one name is not vouched for by the first.
+row = lambda n, **k: {"title": "L", "texts": [], "actions": [{"label": "Open", "kind": "control", "box": [0, i, 9, i + 9]} for i in range(n)], **k}
+assert not crawl.ui_diff(row(3), row(1, unlisted=True)) and not crawl.ui_diff(row(1, unlisted=True), row(3))
+assert crawl.ui_diff(row(3), row(1))["controls"]["removed"] == ["Open", "Open"] and crawl.ui_diff(row(1), row(3, unlisted=True))["controls"]["added"] == ["Open", "Open"]
 
 # The same build walked on (--seed without --diff-seed): a stored path that stops partway lands on List, which the seed has
 # explored. List keeps its transitions, and so Sheet its way in; Editor stays as the seed had it.

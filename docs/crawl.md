@@ -157,7 +157,12 @@ Three ways to walk what a signed-in user sees, from least to most set-up:
    under it, and is not scrolled further. The walk waits for the drag to end before it reads, also on a slow machine: a list
    seen half way is cut at other rows, and so has another id than where it stops. A drag that has not ended after 60 s is given
    up: a `flaky` finding and a line in `incomplete` say that not every control below the fold was listed, and the screen is
-   in `partly_explored`. Screens behind those controls may be missing from that walk, so `--base` can call them new or gone.
+   in `partly_explored`, with `unlisted: true`. `--base` and `--diff-seed` then do not take a control or a transition that is missing
+   from such a list for one the build lacks; its text, its picture and the controls that were read are compared. Two limits:
+   - a screen that only the controls not listed lead to is missing from that walk, so `--base` can still call it new or gone, and
+     `--diff-seed` can call it new. Look at `incomplete` first, and walk again;
+   - over a WebView that is still drawing its page, `settle` names the page and not the drag, so that drag is waited for
+     only once (6 s). A list read half way then is not marked in any way.
 4. A path is a start and a list of control commands (`tap-text Trips`, `tap 158 1110`, `drag ...`), what `drive.py`
    takes: `crawl.json` has it as `path`, the report prints it on the card. It is the shortest the walk found (breadth
    first), not the shortest possible.
@@ -433,7 +438,7 @@ directly against the seed's `crawl.json` and `screens/` without re-walking the b
 - If a selected path reaches another seed screen, the walk compares the text it read there. The screen's own
   successful read takes precedence when both paths reach it. If the app ends before any path reads the screen,
   the `flaky` entry retains the seed's text and the walk skips the text comparison. If control discovery fails,
-  the walk still compares any text it read and skips the controls. A later capture can still show a pixel change.
+  the walk still compares any text it read and skips the controls; when only a scroll to more of them failed, it compares those it read. A later capture can still show a pixel change.
   When a read fails and no difference is established, the pair and its event say `unknown` and give the reason
   in `why`. A crash or a missing capture needed for comparison still fails the run.
 - Where a difference is (issue 630). Each screen in `crawl.json` records `text_boxes` (the bounds `[l, t, r, b]` of
@@ -459,7 +464,7 @@ in), or when the control that led to it is still there and was not tried (`--max
 `added` (`from`, `action`, `to`), `removed` (`from`, `action`, `base_to`) and `retargeted` (`from`, `action`, `to`,
 `base_to`), with ids of screens replaced in the walk mapped to their new ids. Only what both walks know is listed: a control that one
 of them saw and did not try or follow (skipped, past `--max-actions` or `--max-screens`, out of time, a replay that
-failed) is no difference, nor are those of a screen whose controls one of them never read. A screen walked again that crashed, was cut short or is `flaky` is unknown
+failed) is no difference, nor is one missing where a walk could not scroll to the end (`unlisted`), nor are those of a screen whose controls one of them never read. A screen walked again that crashed, was cut short or is `flaky` is unknown
 ground: what only it led to is `unknown`, not `gone`. `unknown` does not fail the exit status; `gone` does. With `--diff-controls none` (one screenful read, nothing
 tapped) no carried screen is ever `gone`, only `unknown`, and `removed` is left empty with a `note`; the same holds for
 what a screen led to when a budget kept one of its transitions from being followed. Transitions of carried screens are the

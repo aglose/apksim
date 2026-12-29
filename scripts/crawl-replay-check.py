@@ -26,7 +26,7 @@ Exit status 1 on any failed expectation.
 import os, sys, tempfile, threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import crawl  # noqa: E402
+import appmap, crawl  # noqa: E402
 
 # The stand-in transitions synchronously on each command, so polling sleeps in wait_waypoint/read_stable add
 # ~60 s of pure wall time without changing which code paths run.
@@ -692,6 +692,7 @@ def main():
           "the flaky Weather is captured where its path leads now", str(caps))
     deterministic()
     slow_drags()
+    unlisted()
     if failures:
         print(f"{len(failures)} check(s) failed")
         sys.exit(1)
@@ -704,6 +705,7 @@ class SlowDrag(Small):
     edge has fewer controls, so the list seen half way is another structure than where the drag ends."""
     late = (0,)
     more = ()       # rows of this build that lead to a screen of their own
+    renamed = ()    # rows whose Open is called View in this build
     ROWS = 18
     DRAG, HALF, END = 700, 230, 1400  # what a drag scrolls, how far it is while under way, and the end of the list
 
@@ -720,6 +722,9 @@ class SlowDrag(Small):
             yield max(200, top), min(1500, top + 150), f"Row {k}", "Home"
             for y, name in ((top + 10, "Save"), (top + 90, "Open")):
                 if y >= 200 and y + 50 <= 1500:
+                    if name == "Open" and k in self.renamed:
+                        yield y, y + 50, f"View {k}", "Detail"
+                        continue
                     target = "Home" if name == "Save" else f"Extra{k}" if k in self.more else "Detail"
                     yield y, y + 50, f"{name} {k}", target
 
@@ -758,26 +763,32 @@ class SlowDrag(Small):
         return super().say(cmd)
 
 
+def walk_two(new, base):
+    """The walks of two builds as `--base` does them; [new] and [base] are what each stand-in sets of SlowDrag."""
+    with tempfile.TemporaryDirectory(prefix="crawl-replay-check-base-") as out:
+        args = crawl.parse(["stand-in.apk", "--out", out, "--base-option=--dark", "-j", "2", "--max-depth", "1", "--stable-ms", "0"])
+        walks = []
+        for name, sets in (("new", new), ("base", base)):
+            ex = crawl.Explorer(name, "stand-in.apk", args, out, [])
+            ex.ctx.update(patience_s=0, stable_ms=0)
+            app = type("App", (SlowDrag,), sets)
+            ex.instances = [app(ex.ctx), app(ex.ctx)]
+            ex.explore()
+            walks.append(ex)
+        pairs = crawl.pair_builds(*walks, args)
+        for ex in walks:
+            ex.close()
+            for inst in ex.instances:
+                os.rmdir(inst.stage)
+        return walks, pairs
+
+
 def slow_drags():
     """Two builds walked as `--base` does (real-time drags), the machine slow at different moments: #1593."""
     def compare(late_new, late_base, more_new=(), more_base=()):
-        with tempfile.TemporaryDirectory(prefix="crawl-replay-check-base-") as out:
-            args = crawl.parse(["stand-in.apk", "--out", out, "--base-option=--dark", "-j", "2", "--max-depth", "1", "--stable-ms", "0"])
-            walks = []
-            for name, late, more in (("new", late_new, more_new), ("base", late_base, more_base)):
-                ex = crawl.Explorer(name, "stand-in.apk", args, out, [])
-                ex.ctx.update(patience_s=0, stable_ms=0)
-                app = type("App", (SlowDrag,), {"late": late, "more": more})
-                ex.instances = [app(ex.ctx), app(ex.ctx)]
-                ex.explore()
-                walks.append(ex)
-            pairs = crawl.pair_builds(*walks, args)
-            for ex in walks:
-                ex.close()
-                for inst in ex.instances:
-                    os.rmdir(inst.stage)
-            return walks, [(p["status"], (walks[0].screens.get(p["id"]) or walks[1].screens.get(p["base"]))["title"])
-                           for p in pairs if p["status"] != "same"]
+        walks, pairs = walk_two({"late": late_new, "more": more_new}, {"late": late_base, "more": more_base})
+        return walks, [(p["status"], (walks[0].screens.get(p["id"]) or walks[1].screens.get(p["base"]))["title"])
+                       for p in pairs if p["status"] != "same"]
 
     def scrolled(ex):
         return sorted((e["action"], ex.screens[e["to"]]["title"] if e["to"] in ex.screens else e["to"])
@@ -814,6 +825,79 @@ def slow_drags():
     check(stuck.partial == {home} and len(unlisted[0]) == 1 and home in unlisted[0][0] and not quick.partial
           and not unlisted[1], "and that walk says it is incomplete there, where one with every drag done does not",
           f"{stuck.partial} {stuck.incomplete} {quick.partial} {quick.incomplete}")
+
+
+def unlisted():
+    """What is said to differ on a list that one walk could not scroll to its end: what that walk did not read is unknown, what
+    both read, and all of a list both read to its end, is compared. `--base` (its page too) and `--diff-seed`."""
+    full, stuck = {"late": (0,)}, {"late": (99,)}
+
+    def seen(new, base):
+        """{mode: (controls +, controls -, routes +, routes -, routes moved)} of the list, and what else the modes say."""
+        (n, b), pairs = walk_two(new, base)
+        home = n.order[0]
+        nd, bd = n.doc(), b.doc()
+        ui = crawl.ui_diff(b.screens[home], n.screens[home], controls=home in b.explored and home in n.explored)
+        page = {"screens": nd["screens"], "edges": nd["edges"], "unexplored": nd["unexplored"], "compare": pairs, "combos": [],
+                "partly_explored": nd.get("partly_explored"), "base_screens": bd["screens"], "base_edges": bd["edges"],
+                "base_unexplored": bd["unexplored"], "findings": []}
+        data = appmap.map_data(page)
+        ids = [x["id"] for x in data["nodes"]]
+
+        def labels(d):
+            c = (d or {}).get("controls") or {}
+            return ({y for _, y in c.get("replaced", [])} | set(c.get("added", [])),
+                    {x for x, _ in c.get("replaced", [])} | set(c.get("removed", [])))
+
+        def routes(r):
+            return tuple({e["action"] for e in r[k] if e["from"] == home} for k in ("added", "removed", "retargeted"))
+        moves = [m for m in data["moves"] if ids[m["from"]] == home]
+        moved = ({m["action"] for m in moves if m["kind"] in ("added", "renamed")},
+                 {m.get("old", m["action"]) for m in moves if m["kind"] in ("removed", "renamed")},
+                 {m["action"] for m in moves if m["kind"] == "moved"})
+        with tempfile.TemporaryDirectory(prefix="crawl-replay-check-seed-") as out:
+            doc = {"combos": [], "findings": []}
+            sc = crawl.SeedCompare(n, bd, out, doc, n.args, out)
+            sc.finish(None)
+        pair = next(p for p in doc["compare"] if p["id"] == home)
+        far = {data["nodes"][i]["t"] for i in range(len(ids)) if data["nodes"][i].get("far")}
+        return {"base": (*labels(ui), *moved), "seed": (*labels(pair.get("ui_diff")), *routes(doc["edge_changes"])),
+                "pair": pair, "far": far, "screens": {s["title"]: s for s in nd["screens"]}, "base_screen": b.screens[home],
+                "gone": {p["status"] for p in pairs} - {"same"}}
+    none = (set(), set(), set(), set(), set())
+    both = ("base", "seed")
+    keep, crawl.DRAG_MAX_S = crawl.DRAG_MAX_S, 0
+    try:
+        got = seen(full, full)
+        check(all(got[m] == none for m in both) and got["pair"]["status"] == "same", "a list read to its end twice: no control or route differs",
+              str({m: got[m] for m in both}))
+        for new, base, which in ((stuck, full, "new"), (full, stuck, "base"), (stuck, stuck, "new and the base")):
+            got = seen(new, base)
+            check(all(got[m] == none for m in both), f"the same list cut short in the {which} walk: no control or route is said to differ",
+                  str({m: got[m] for m in both})[:600])
+            check(got["pair"]["status"] == ("same" if new is full else "unknown"),
+                  "and --diff-seed says so when it is its own walk that could not read it", str(got["pair"])[:300])
+        # Row 2 is on the first screenful, row 12 below the fold.
+        differ = {"renamed": (2, 12), "more": (3, 11)}
+        got = seen({**full, **differ}, full)
+        want = ({"View 2", "View 12"}, {"Open 2", "Open 12"}, {"View 2", "View 12"}, {"Open 2", "Open 12"}, {"Open 3", "Open 11"})
+        check(all(got[m] == want for m in both) and got["pair"]["status"] == "changed", "every real difference of a list both read to its end is told",
+              str({m: got[m] for m in both})[:600])
+        got = seen({**stuck, **differ}, full)
+        want = ({"View 2"}, set(), {"View 2"}, set(), {"Open 3"})
+        check(all(got[m] == want for m in both) and got["pair"]["status"] == "changed",
+              "in a list the new walk cut short, a control only it has and a route that moved are told, one it lacks is not",
+              str({m: got[m] for m in both})[:600])
+        got = seen(full, {**stuck, **differ})
+        check(got["base"][:2] == (set(), {"View 2"}) and not any(got[m][2] for m in both) and got["seed"][3:] == ({"View 2"}, {"Open 3"}),
+              "in one the base walk cut short, the reverse", str({m: got[m] for m in both})[:600])
+        got = seen(stuck, {**full, "more": (12,)})
+        check("gone" in got["gone"] and got["far"] == {"Extra12"}, "a screen gone behind a part that was not read is marked as one that may still be there",
+              str((got["gone"], got["far"])))
+        got = seen(stuck, {**full, "more": (3,)})
+        check("gone" in got["gone"] and not got["far"], "one gone behind a control that was read and tried is not", str((got["gone"], got["far"])))
+    finally:
+        crawl.DRAG_MAX_S = keep
 
 
 def deterministic():
