@@ -21,7 +21,7 @@ translator-and-caches.md.
 - **Warm launches:** a system property read while a standby booted is ignored by the launch it becomes; only the `-D`
   switches listed in the launcher are honoured, read after the hand-off. A standby's JVM also fixed its directory at
   start: resolve paths from commands with `Storage.absolute`, not `Path.toAbsolutePath`.
-- **A beamed instance** may start only `env`, `java`, `jspawnhelper` and `/bin/cp`, and no other Mac app (docs/beam.md
+- **A beamed instance** may start only `env`, `java`, `jspawnhelper`, `/bin/cp` and `apksim-jsengine`, and no other Mac app (docs/beam.md
   "The beam sandbox"). Anything else an instance runs fails there, and CI does not run Beam: `scripts/beam-check.py`.
 - **Threads:** name every thread apksim starts `apksim-...` (`Crashes` takes any other for the app's). One that a person's
   eyes wait for (it draws or presents frames) calls `ThreadQos.ui()` as it starts.

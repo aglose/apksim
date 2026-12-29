@@ -592,9 +592,10 @@ sandbox of their own (`APKSIM_BEAM_SANDBOX`, set by the agent; standbys named wi
   `/dev/tty`). A cold-launched instance is in the agent's terminal session, so a site's app could otherwise read what
   the visitor types in the terminal running `apksim beam` and write escape sequences into it. Its stdin is
   `/dev/null` and its output a pipe either way.
-- **Programs and other Mac apps** (issue 1640). The profile allows execution of four files by real path.
+- **Programs and other Mac apps** (issue 1640). The profile allows execution of five files by real path.
   `/usr/bin/env` sets up the JVM, `java` runs it and handles restarts, the JDK uses `jspawnhelper` for child processes,
-  and `/bin/cp` copies cache entries and recording data. This excludes `/usr/bin/open`, shells and scripts, including
+  `/bin/cp` copies cache entries and recording data, and apksim's `apksim-jsengine` runs the scripts of
+  androidx.javascriptengine, in this same profile. This excludes `/usr/bin/open`, shells and scripts, including
   programs copied into scratch. The agent starts standbys from outside this profile. An app that runs a command
   (`Runtime.exec("sh")`) gets the IOException of a program it may not run. `APKSIM_JAVA`, if set, must be a JDK's own
   `java` or a link to it: a wrapper script or `/usr/bin/java` starts another program, which the profile refuses.

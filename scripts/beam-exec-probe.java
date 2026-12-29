@@ -102,6 +102,7 @@ class BeamExecProbe {
     run("launchctl", "/bin/launchctl", "version");
     run("true", "/usr/bin/true");
     run("java", java, "-version");
+    run("jsengine", args[0] + "/apksim-jsengine", "64");  // ends with its input
     run("java-through-env", "/usr/bin/env", "A=B", java, "-version");
 
     for (String s : List.of("com.apple.lsd.open", "com.apple.lsd.openurl", "com.apple.lsd.mapdb", "com.apple.lsd.modifydb",

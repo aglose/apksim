@@ -320,7 +320,7 @@ def program_checks(apksim, apk):
             got[name] = rest
     # cp clones its APK cache entry; java and env start its JVM, also for a restart in place; launchservicesd keeps the
     # list of running apps (it starts none), which a detached session's window needs to be in front and in the Dock.
-    may = ("cp", "java", "java-through-env", "service:com.apple.coreservices.launchservicesd")
+    may = ("cp", "java", "java-through-env", "jsengine", "service:com.apple.coreservices.launchservicesd")
     may_not = ("open", "open-through-env", "open-through-a-link", "copy-of-open", "copy-made-by-cp", "own-script",
                "open-by-posix_spawn", "copy-by-posix_spawn", "sh", "bash", "zsh", "osascript", "perl", "launchctl", "true",
                "service:com.apple.lsd.open", "service:com.apple.lsd.openurl", "service:com.apple.lsd.mapdb",
