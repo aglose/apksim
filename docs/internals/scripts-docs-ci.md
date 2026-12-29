@@ -1321,8 +1321,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   required check missing 3 hours after the push counts as stuck.
   `pr-turns.py since N` is for the second look: git brings the commit an owner last approved, reviewed or commented on to
   the main the branch starts from now (`git merge-tree`, in a folder of its own, no checkout), and the diff from there to
-  the head is what the author did. Files whose conflicts somebody resolved are named and shown whole, main's changes included,
-  as git's own side taken would leave no difference. A plain comment names no commit, so it counts only when no approval,
+  the head is what the author did. Files whose conflicts somebody resolved are shown against both sides, so a line of
+  main's that was dropped is seen, then named and shown once more since that look, as taking what git left would show nothing. A plain comment names no commit, so it counts only when no approval,
   review or receipt does, and the head it was about is told by when GitHub first ran something on it: a commit's own dates
   are its author's word. Control characters in a title or diff are spelled out (`<U+001B>`), as they could hide a line. **An approval is not carried over a
   rebase**, on purpose: in 13 pairs of an approved commit and the head that was merged, 12 had conflicts to resolve and

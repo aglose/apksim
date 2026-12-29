@@ -206,6 +206,8 @@ def rows_of(repo):
         docs = len(paths) == pr["changedFiles"] and docs_only(paths, policy) and \
             not any(f["changeType"] == "RENAMED" for f in pr["files"]["nodes"])    # from where, this query cannot say
         notes = ["docs only"] if docs else []
+        if what == "merge" and not all_passed(pr):
+            notes.append("a check that is not required failed or still runs")
         if unanswered(pr, policy["owners"]):
             notes.append("no owner has answered it yet")
         if whose == "you" and not docs and not re.search(r"\bbefore\b", pr["body"] or "", re.I):
@@ -239,16 +241,15 @@ def git(folder, *args, ok=(0,)):
 
 def changed_since(folder, main, old, head):
     """What was done to `old` to make `head`, apart from main's changes: the diff to `head` from what git makes of `old` and
-    the main that `head` starts from. Where git found a conflict that diff can be empty (the author took git's side), so
-    those files are named, with their whole diff from `old`."""
+    the main that `head` starts from. Where git found a conflict that diff takes out its markers
+    and the side not taken, or is empty when the author took what git left: those files are named too, with their diff from `old`."""
     base = git(folder, "merge-base", main, head)
-    tree, *clashes = git(folder, "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", base, old,
-                         ok=(0, 1)).split("\n")
+    tree, *clashes = git(folder, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", base, old, ok=(0, 1)).split("\0")
     clashes = [c for c in clashes if c]
     diff = ["diff", "--no-ext-diff", "--no-textconv", "--stat", "--patch"]
-    out = git(folder, *diff, tree, head, *(["--", ".", *(f":(exclude,literal){c}" for c in clashes)] if clashes else []))
+    out = git(folder, *diff, tree, head)
     if clashes:
-        out += "\n\nConflicts were resolved in these files. Their diffs hold main's changes too:\n" + "".join(f"  {c}\n" for c in clashes)
+        out += "\n\nConflicts were resolved in these files. Above: against both sides; below: since that look, with main's changes:\n" + "".join(f"  {c}\n" for c in clashes)
         out += git(folder, *diff, old, head, "--", *(f":(literal){c}" for c in clashes))
     return out.strip()
 
@@ -452,6 +453,13 @@ def self_test():
         diff = changed_since(d, main, old, edited)
         results.append(("since: an edit, without main's", "", "+new" in diff and "a/a" not in diff and "a/b" not in diff))
         results.append(("since: a resolved conflict", "", "+both" in changed_since(d, main, clash, commit(main, a="both\n"))))
+        kept = changed_since(d, main, clash, commit(main, a="mine\n"))
+        results.append(("since: the author's side kept, main's line dropped", "", "\n-2\n" in kept and "Conflicts were resolved" in kept))
+        odd = 'q"x\ty'
+        with_odd = commit(first, **{odd: "1\n"})
+        without = commit(with_odd, **{odd: None})
+        got = changed_since(d, without, commit(with_odd, **{odd: "2\n"}), commit(without, **{odd: "3\n"}))
+        results.append(("since: a conflicted file with an odd name", "", f"\n  {odd}\n" in got + "\n" and "-2\n+3" in got.split("Conflicts were")[1]))
         gone, main2 = commit(first, a=None), commit(first, a=None)
         for name, got in [("main's side taken", changed_since(d, main, clash, commit(main, b="2\n"))),
                           ("a removal dropped", changed_since(d, main, gone, commit(main, b="2\n"))),
