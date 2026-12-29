@@ -64,7 +64,8 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
 - **From a plugin** (`--plugin`, external-binders.md "Local service plugins"): `watchface show` takes the app's own runtime if it is one, else that of any other
   package. There is no interface of apksim's for it, as Android has one: a plugin adds the package with `addPackage`, and with `addBoundService` its wallpaper
   service of the category `RUNTIME_WATCH_FACE_SERVICE` (androidx's `WatchFaceRuntimeService` is the class to extend) and androidx's `WatchFaceControlService`, whose
-  matchers look at the intent's package as Android does. The plugin creates the services itself: `attach`, `onCreate`, then `onBind`.
+  matchers look at the intent's package as Android does. The wallpaper service's matcher has to take the explicit intent for its component too, as that is what
+  binds it: with the category alone the face is found and then fails to bind. The plugin creates the services itself: `attach`, `onCreate`, then `onBind`.
   Code in a plugin's JAR sees none of the Wear shared libraries that apksim stands in for (the Wear SDK), and an APK that the plugin loads does. A plugin can bring its own
   copies of any library class: they come before apksim's, for such an APK too.
   So a tool with its own player for the format shows faces beside any app, or with the face itself as the app (`--no-activity`, as it has none). `scripts/format-runtime-plugin/Runtime.java` is a small one.
