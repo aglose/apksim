@@ -178,7 +178,8 @@ dump and listening ports for both cases.
   objects before awaiting an acknowledgement. The size check releases its temporary pipe endpoints
   immediately. Even a nested intent over the Parcel size limit stays local without failing the post.
   A failed send clears only the matching pending sequence
-  so the process can receive the next update to that key.
+  so the process can receive the next update to that key. If an attachment has already closed,
+  a starting process skips that post and continues with the remaining snapshot entries.
   `deviceChanged` forwards the last change of each kind to running processes and to one that starts later.
 
 **Checked on macOS.** `scripts/art-check.py` runs `scripts/art-processes-check.py` on Unix with SQLite (JDK 22+).

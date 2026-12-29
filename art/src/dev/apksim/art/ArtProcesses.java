@@ -241,17 +241,20 @@ final class ArtProcesses implements AutoCloseable {
     // The main looper applies later changes only once this initial snapshot is in place.
     int n = reply.readInt();
     for (int i = 0; i < n; i++) {
+      NotifChange c;
       try (Parcels next = request()) {
         next.writeString(told.name);
         try (Parcels post = call(hub(), NEXT_NOTIFICATION, next)) {
-          NotifChange c = post.readReply(() -> NotifChange.read(vm, post));
-          synchronized (notifLock) { applyNotifLocal(c, defaultName()); }
+          c = post.readReply(() -> NotifChange.read(vm, post));
         }
       } catch (Vm.Thrown failure) {
-        // A side object (e.g. a bitmap) can still take its encoded frame over the wire limit.
-        if (!vm.isInstance(failure.value, "Landroid/os/RemoteException;")) throw failure;
+        // The hub removed this entry before serializing it. A closed attachment or failed
+        // decode invalidates only that entry. Losing the hub itself still aborts startup.
+        if (vm.isInstance(failure.value, "Landroid/os/DeadObjectException;")) throw failure;
         System.err.println("[apksim] skipping an undeliverable notification during attach: " + failure);
+        continue;
       }
+      synchronized (notifLock) { applyNotifLocal(c, defaultName()); }
     }
     // 3. What was done to the device since the launch.
     int devCount = reply.readInt();
@@ -1590,12 +1593,12 @@ final class ArtProcesses implements AutoCloseable {
       } finally {
         // A queued send can still fail, e.g. if a side object changed after the size check.
         // Never clear a newer post's pending acknowledgement or enqueue a deletion behind it.
-        if (!sent && told != null) {
-          synchronized (notifLock) { pendingLocalNotif.remove(c.slotKey(), c.ackSeq); }
-          if (c.kind == 1) {
+        if (!sent) {
+          if (told != null) synchronized (notifLock) { pendingLocalNotif.remove(c.slotKey(), c.ackSeq); }
+          if (c.kind == 1 && c.sbn != null) {
             NotifChange remove = new NotifChange(2, c.key, 0, null, null, null);
             try (Parcels data = notifParcel(remove, from)) {
-              if (data != null) call(hub(), NOTIFICATIONS, data).close();
+              if (data != null) call(target == null ? hub() : target, NOTIFICATIONS, data).close();
             }
           }
         }
