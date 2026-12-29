@@ -5,7 +5,7 @@ import dev.apksim.dex.DexFile.FieldRef;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** The keys of camera2, which apps name in their configurations before they ask for a camera. This device has none. */
+/** The keys of camera2, which apps name in their configurations before they ask for a camera. */
 final class CameraKeys {
   private static final String PACKAGE = "Landroid/hardware/camera2/";
   private static final String[] SECTIONS = {"SENSOR_INFO", "LENS_INFO", "FLASH_INFO", "STATISTICS_INFO", "LOGICAL_MULTI_CAMERA", "COLOR_CORRECTION", "DISTORTION_CORRECTION",
@@ -32,9 +32,13 @@ final class CameraKeys {
 
   static Object field(Vm vm, FieldRef f) {
     if (!handles(f.type()) || !f.type().equals(f.owner().substring(0, f.owner().length() - 1) + "$Key;")) return Platform.MISSING;
-    return vm.state(CameraKeys.class, v -> new CameraKeys()).made.computeIfAbsent(f.owner() + f.name(), key -> {
-      Obj peer = vm.allocate(f.type());
-      peer.data = name(f.name());
+    return key(vm, f.owner(), name(f.name()));
+  }
+
+  static Obj key(Vm vm, String owner, String name) {
+    return vm.state(CameraKeys.class, v -> new CameraKeys()).made.computeIfAbsent(owner + name, key -> {
+      Obj peer = vm.allocate(owner.substring(0, owner.length() - 1) + "$Key;");
+      peer.data = name;
       return peer;
     });
   }

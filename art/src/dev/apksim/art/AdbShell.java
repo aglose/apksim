@@ -215,6 +215,19 @@ final class AdbShell {
       case "apksim" -> {
         // No command with a host path, and no implicit access to future control verbs.
         switch (verb) {
+          case "camera" -> {
+            if (args.startsWith("image ")) {
+              if (!Camera.enabled(app.vm)) return Camera.of(app.vm).command(args) + "\n";
+              String path = args.substring(6).trim();
+              if (path.isEmpty()) return "error: usage: camera image PATH\n";
+              try (InputStream in = control == null ? app.vm.storage.contents(path) : location(path).open()) {
+                return Camera.of(app.vm).image(path, in) + "\n";
+              } catch (IOException e) {
+                return "error: cannot read an image from " + path + "\n";
+              }
+            }
+            return Camera.of(app.vm).command(args) + "\n";
+          }
           case "ping", "quit", "device", "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "network", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",

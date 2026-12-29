@@ -42,7 +42,7 @@ final class InstrumentationRun {
     final Set<String> annotations = new HashSet<>();
     final Map<String, List<Method>> hooks = new HashMap<>();
     String error, custom;
-    boolean rules, classRule;
+    boolean rules, classRule, shareClass, nameOrder;
     DexFile.FieldRef resource;
     Object activeResource;
 
@@ -50,7 +50,7 @@ final class InstrumentationRun {
 
     boolean ignores(Method m) { return annotations.contains(IGNORE) || m.annotations.containsKey(IGNORE); }
 
-    boolean shared() { return custom == null && (classRule || hooks.containsKey(BEFORE_CLASS) || hooks.containsKey(AFTER_CLASS)); }
+    boolean shared() { return custom == null && (shareClass || classRule || hooks.containsKey(BEFORE_CLASS) || hooks.containsKey(AFTER_CLASS)); }
 
     void expand(Vm vm) {
       // JUnit's IgnoredClassRunner reports one class description with a null method name.
@@ -75,6 +75,9 @@ final class InstrumentationRun {
       if (directory != 0) {
         var tags = vm.reflection.annotations(file, file.i32(directory), 1, null);
         annotations.addAll(tags.keySet());
+        Annotation order = tags.get(JUNIT + "FixMethodOrder;");
+        if (order != null && order.values().get("value") instanceof DexFile.FieldRef sorter)
+          nameOrder = sorter.name().equals("NAME_ASCENDING");
         Annotation runWith = tags.get("Lorg/junit/runner/RunWith;");
         if (runWith != null && runWith.values().get("value") instanceof Vm.Type runner && !RUNNERS.contains(runner.descriptor()))
           custom = runner.descriptor();
@@ -258,6 +261,7 @@ final class InstrumentationRun {
       if (exclude.contains(name) || !packages.isEmpty() && !in(name, packages) || in(name, skip)) continue;
       Suite suite = new Suite(type, name);
       suite.inspect(vm, file, i, new HashSet<>());
+      suite.shareClass = Boolean.parseBoolean(args.get("apksimShareClass"));
       suite.expand(vm);
       if (!suite.methods.isEmpty() && vm.declaringDex(type) != file)
         throw new IllegalArgumentException("test class shadowed by the app: " + name);
@@ -275,7 +279,7 @@ final class InstrumentationRun {
       selected += suite.methods.size();
       suite.methods.removeIf(m -> Math.abs((m.name + "(" + m.reported(suite) + ")").hashCode() % shards) != shard);
       // JUnit 4's default MethodSorters.DEFAULT orders by the signed name hash, with the name for collisions.
-      if (suite.custom == null) suite.methods.sort(Comparator.comparingInt((Method m) -> m.name.hashCode()).thenComparing(Method::name));
+      if (suite.custom == null) suite.methods.sort(suite.nameOrder ? Comparator.comparing(Method::name) : Comparator.comparingInt((Method m) -> m.name.hashCode()).thenComparing(Method::name));
       if (!suite.methods.isEmpty()) suites.add(suite);
     }
     if (!missing.isEmpty()) throw new IllegalArgumentException("no matching test: " + missing);
@@ -625,7 +629,10 @@ final class InstrumentationRun {
             started = true;
             InstrumentationApi.test(guest, () -> told.started(described));
           }
-          InstrumentationApi.test(guest, () -> suite.test(guest, method));
+          InstrumentationApi.test(guest, () -> {
+            try { suite.test(guest, method); }
+            finally { if (Camera.enabled(guest)) Camera.of(guest).reset(); }
+          });
         } catch (GuestJUnit.Ignored ignored) {
           code = -3;
         } catch (RuntimeException | AssertionError e) {

@@ -59,9 +59,11 @@ class CameraTest {
   private val mode = InstrumentationRegistry.getArguments().getString("camera")
   private var usedCameraX = false
 
+  private val onApksim = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
+
   @Before
   fun onApksimOnly() {
-    assumeTrue("apksim's camera", Build.FINGERPRINT == "robolectric")
+    assumeTrue("apksim's camera", onApksim)
     assumeTrue("run with -e camera fake|off and --camera fake|off", mode != null)
   }
 

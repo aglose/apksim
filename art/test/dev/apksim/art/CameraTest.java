@@ -1,0 +1,346 @@
+package dev.apksim.art;
+
+import dev.apksim.art.Vm.Obj;
+import dev.apksim.dex.DexFile;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.imageio.ImageIO;
+
+/** Camera2 manager, characteristics, capture sessions, frame delivery, controls, and test reset. */
+public final class CameraTest {
+  private static final String CM = Camera.P + "CameraManager;";
+  private static final String CHARS = Camera.P + "CameraCharacteristics;";
+  private static final String DEV = Camera.P + "CameraDevice;";
+  private static final String DEV_CB = Camera.P + "CameraDevice$StateCallback;";
+  private static final String SESS = Camera.P + "CameraCaptureSession;";
+  private static final String SESS_CB = Camera.P + "CameraCaptureSession$StateCallback;";
+  private static final String CAP_CB = Camera.P + "CameraCaptureSession$CaptureCallback;";
+  private static final String AVAIL_CB = Camera.P + "CameraManager$AvailabilityCallback;";
+  private static final String REQ = Camera.P + "CaptureRequest;";
+  private static final String BUILDER = Camera.P + "CaptureRequest$Builder;";
+  private static final String RES = Camera.P + "CaptureResult;";
+  private static final String TOTAL = Camera.P + "TotalCaptureResult;";
+  private static final String READER = "Landroid/media/ImageReader;";
+  private static final String IMAGE = "Landroid/media/Image;";
+  private static final String EXEC = "Ljava/util/concurrent/Executor;";
+
+  private static void check(boolean ok, String what) {
+    if (!ok) throw new AssertionError(what);
+  }
+
+  private static Obj directExecutor() {
+    Obj exec = new Obj(EXEC);
+    exec.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("execute(Ljava/lang/Runnable;)V"); }
+      public Object call(Vm vm, String key, Object[] words) {
+        vm.call(Vm.ref(words[1]), "run", "()V");
+        return null;
+      }
+    };
+    return exec;
+  }
+
+  private static Obj deviceCallback(AtomicReference<Obj> opened, List<String> events) {
+    Obj cb = new Obj(DEV_CB);
+    cb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("on"); }
+      public Object call(Vm vm, String key, Object[] words) {
+        if (key.startsWith("onOpened(")) opened.set((Obj) Vm.ref(words[1]));
+        else if (key.startsWith("onDisconnected(")) events.add("disconnected");
+        else if (key.startsWith("onClosed(")) events.add("closed");
+        else if (key.startsWith("onError(")) events.add("error:" + words[2]);
+        return null;
+      }
+    };
+    return cb;
+  }
+
+  private static Obj availabilityCallback(List<String> events) {
+    Obj cb = new Obj(AVAIL_CB);
+    cb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onCamera"); }
+      public Object call(Vm vm, String key, Object[] words) {
+        if (key.startsWith("onCameraAvailable(")) events.add("available " + Vm.ref(words[1]));
+        else if (key.startsWith("onCameraUnavailable(")) events.add("unavailable " + Vm.ref(words[1]));
+        return null;
+      }
+    };
+    return cb;
+  }
+
+  private static void testOptionsValidation() {
+    for (String bad : List.of("on", "true", "")) {
+      try {
+        new Camera.Options(bad, null);
+        throw new AssertionError("accepted bad mode " + bad);
+      } catch (IllegalArgumentException expected) {}
+    }
+    for (String bad : List.of("bad", "10x10", "9000x1000", "640x480,")) {
+      try {
+        new Camera.Options("fake", bad);
+        throw new AssertionError("accepted bad sizes " + bad);
+      } catch (IllegalArgumentException expected) {}
+    }
+    List<String> args = new ArrayList<>();
+    new Camera.Options("fake", "640x480,1440x1080").appendTo(args);
+    check(args.equals(List.of("--camera", "fake", "--camera-sizes", "640x480,1440x1080")), "appendTo: " + args);
+  }
+
+  private static void testOffMode() {
+    Vm vm = new Vm(List.of(), "fixture");
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
+      Object pm = vm.framework.context.instance(Packages.PM);
+      check((int) vm.call(pm, "hasSystemFeature", "(Ljava/lang/String;)Z", "android.hardware.camera.any") == 0, "no feature");
+      Object cm = vm.framework.context.instance(CM);
+      String[] ids = (String[]) vm.call(cm, "getCameraIdList", "()[Ljava/lang/String;");
+      check(ids.length == 0, "empty id list");
+      check((int) vm.callStatic("Landroid/media/CamcorderProfile;", "hasProfile", "(II)Z", 0, 1) == 0, "no profile");
+      check(Camera.of(vm).command("").startsWith("error:"), "camera command fails when off");
+      try {
+        vm.call(cm, "getCameraCharacteristics", "(Ljava/lang/String;)" + CHARS, "0");
+        throw new AssertionError("characteristics without camera");
+      } catch (Vm.Thrown t) {
+        check(t.value instanceof IllegalArgumentException, "expected IAE");
+      }
+    }
+  }
+
+  private static void testFakeCameraLifecycleAndFrames() throws Exception {
+    var manifest = Apk.read(Path.of("testapks/keyboard-fixture/keyboard-fixture.apk")).manifest();
+    manifest.startTag("uses-permission", Map.of("android:name", "android.permission.CAMERA"));
+    manifest.endTag("uses-permission");
+    Vm vm = new Vm(List.of(), manifest.packageName());
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
+      vm.framework.manifest = manifest;
+      new DeviceIdentity(List.of(), List.of(), null, new Camera.Options("fake", "1440x1080,640x480")).initialize(vm);
+      Object pm = vm.framework.context.instance(Packages.PM);
+      for (String f : Camera.FEATURES)
+        check((int) vm.call(pm, "hasSystemFeature", "(Ljava/lang/String;)Z", f) == 1, "missing feature " + f);
+
+      // Stand-in capture intent resolves only for IMAGE_CAPTURE.
+      Obj photoIntent = vm.construct(Intents.TYPE, "(Ljava/lang/String;)V", "android.media.action.IMAGE_CAPTURE");
+      check(vm.call(photoIntent, "resolveActivity", "(" + Packages.PM + ")" + Component.TYPE, pm) != null, "photo intent");
+      Obj videoIntent = vm.construct(Intents.TYPE, "(Ljava/lang/String;)V", "android.media.action.VIDEO_CAPTURE");
+      check(vm.call(videoIntent, "resolveActivity", "(" + Packages.PM + ")" + Component.TYPE, pm) == null, "no video intent");
+
+      Object cm = vm.framework.context.instance(CM);
+      String[] ids = (String[]) vm.call(cm, "getCameraIdList", "()[Ljava/lang/String;");
+      check(Arrays.equals(new String[]{"0", "1"}, ids), "ids: " + Arrays.toString(ids));
+
+      // Custom sizes reflected in characteristics and CamcorderProfile.
+      Obj chars0 = (Obj) vm.call(cm, "getCameraCharacteristics", "(Ljava/lang/String;)" + CHARS, "0");
+      Obj facingKey = CameraKeys.key(vm, CHARS, CameraKeys.name("LENS_FACING"));
+      check(Integer.valueOf(1).equals(Interpreter.identity(vm.call(chars0, "get", "(" + Camera.P + "CameraCharacteristics$Key;)Ljava/lang/Object;", facingKey))), "back facing");
+      Obj mapKey = CameraKeys.key(vm, CHARS, CameraKeys.name("SCALER_STREAM_CONFIGURATION_MAP"));
+      Obj map = (Obj) vm.call(chars0, "get", "(" + Camera.P + "CameraCharacteristics$Key;)Ljava/lang/Object;", mapKey);
+      Object[] sizes = (Object[]) vm.call(map, "getOutputSizes", "(I)[Landroid/util/Size;", 35);
+      check(sizes.length == 2 && (int) vm.call(sizes[0], "getWidth", "()I") == 1440, "custom sizes");
+      check((int) vm.callStatic("Landroid/media/CamcorderProfile;", "hasProfile", "(II)Z", 0, 1) == 1, "high profile");
+
+      // Opening without permission throws SecurityException.
+      Obj direct = directExecutor();
+      List<String> devEvents = new CopyOnWriteArrayList<>();
+      AtomicReference<Obj> opened = new AtomicReference<>();
+      try {
+        vm.call(cm, "openCamera", "(Ljava/lang/String;" + EXEC + DEV_CB + ")V", "0", direct, deviceCallback(opened, devEvents));
+        throw new AssertionError("opened without permission");
+      } catch (Vm.Thrown t) {
+        check(t.value instanceof SecurityException, "expected SecurityException");
+      }
+
+      vm.framework.context.permissions.installGrants();
+
+      // Availability callbacks and left-open reset semantics.
+      List<String> avail = new CopyOnWriteArrayList<>();
+      Obj availCb = availabilityCallback(avail);
+      vm.call(cm, "registerAvailabilityCallback", "(" + EXEC + AVAIL_CB + ")V", direct, availCb);
+      check(avail.equals(List.of("available 0", "available 1")), "initial avail: " + avail);
+
+      vm.call(cm, "openCamera", "(Ljava/lang/String;" + EXEC + DEV_CB + ")V", "1", direct, deviceCallback(opened, devEvents));
+      Obj leftOpen = opened.getAndSet(null);
+      check(leftOpen != null, "opened camera 1");
+      check(avail.equals(List.of("available 0", "available 1", "unavailable 1")), "open avail: " + avail);
+
+      Camera.of(vm).reset();
+      check(avail.equals(List.of("available 0", "available 1", "unavailable 1", "available 1")), "reset avail: " + avail);
+
+      // Late close on stale device must not free a newly opened device.
+      avail.clear();
+      vm.call(cm, "openCamera", "(Ljava/lang/String;" + EXEC + DEV_CB + ")V", "1", direct, deviceCallback(opened, devEvents));
+      Obj fresh = opened.getAndSet(null);
+      vm.call(leftOpen, "close", "()V");
+      check(avail.equals(List.of("unavailable 1")), "stale close kept fresh open: " + avail);
+
+      // Control commands: error and disconnect.
+      devEvents.clear();
+      check(Camera.of(vm).command("error 1 4").equals("camera: error 1 4"), "error command");
+      check(devEvents.contains("error:4"), "onError received: " + devEvents);
+      check(Camera.of(vm).command("disconnect 1").equals("camera: disconnected 1"), "disconnect command");
+      check(devEvents.contains("disconnected"), "onDisconnected received: " + devEvents);
+      check(avail.equals(List.of("unavailable 1", "available 1")), "disconnect freed camera: " + avail);
+
+      // Frame delivery into YUV + JPEG ImageReaders and SurfaceTexture, plus source switching.
+      devEvents.clear();
+      vm.call(cm, "openCamera", "(Ljava/lang/String;" + EXEC + DEV_CB + ")V", "0", direct, deviceCallback(opened, devEvents));
+      Obj dev = opened.getAndSet(null);
+      Obj yuvReader = (Obj) vm.callStatic(READER, "newInstance", "(IIII)" + READER, 320, 240, 35, 4);
+      Obj jpegReader = (Obj) vm.callStatic(READER, "newInstance", "(IIII)" + READER, 320, 240, 256, 2);
+      Obj yuvSurface = (Obj) vm.call(yuvReader, "getSurface", "()" + GuestSurface.SURFACE);
+      Obj jpegSurface = (Obj) vm.call(jpegReader, "getSurface", "()" + GuestSurface.SURFACE);
+      Obj texture = vm.construct(Textures.TYPE, "(Z)V", 0);
+      vm.call(texture, "setDefaultBufferSize", "(II)V", 320, 240);
+      Obj texSurface = vm.construct(GuestSurface.SURFACE, "(" + Textures.TYPE + ")V", texture);
+
+      List<String> sessionStates = new CopyOnWriteArrayList<>();
+      AtomicReference<Obj> sessionRef = new AtomicReference<>();
+      Obj sessCb = new Obj(SESS_CB);
+      sessCb.data = new Dynamic.Target() {
+        public boolean matches(String key) { return key.startsWith("on"); }
+        public Object call(Vm guest, String key, Object[] words) {
+          if (key.startsWith("onConfigured(")) sessionRef.set((Obj) Vm.ref(words[1]));
+          else if (key.startsWith("onActive(")) sessionStates.add("active");
+          else if (key.startsWith("onReady(")) sessionStates.add("ready");
+          else if (key.startsWith("onClosed(")) sessionStates.add("closed");
+          return null;
+        }
+      };
+
+      List<Obj> outConfigs = List.of(
+          vm.construct(Camera.P + "params/OutputConfiguration;", "(" + GuestSurface.SURFACE + ")V", yuvSurface),
+          vm.construct(Camera.P + "params/OutputConfiguration;", "(" + GuestSurface.SURFACE + ")V", jpegSurface),
+          vm.construct(Camera.P + "params/OutputConfiguration;", "(" + GuestSurface.SURFACE + ")V", texSurface));
+      Obj sessionConfig = vm.construct(Camera.P + "params/SessionConfiguration;",
+          "(ILjava/util/List;" + EXEC + SESS_CB + ")V", 0, outConfigs, direct, sessCb);
+      vm.call(dev, "createCaptureSession", "(" + Camera.P + "params/SessionConfiguration;)V", sessionConfig);
+      Obj session = sessionRef.get();
+      check(session != null, "session configured");
+
+      // Inject a solid red PNG image via host control command and capture a frame.
+      Path png = Files.createTempFile("apksim-cam-test-", ".png");
+      try {
+        BufferedImage red = new BufferedImage(32, 32, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = red.createGraphics();
+        g.setColor(Color.RED);
+        g.fillRect(0, 0, 32, 32);
+        g.dispose();
+        ImageIO.write(red, "png", png.toFile());
+        check(Camera.of(vm).command("image " + png).equals("camera: image " + png), "image command");
+
+        Obj previewBuilder = (Obj) vm.call(dev, "createCaptureRequest", "(I)" + BUILDER, 1);
+        vm.call(previewBuilder, "addTarget", "(" + GuestSurface.SURFACE + ")V", yuvSurface);
+        vm.call(previewBuilder, "addTarget", "(" + GuestSurface.SURFACE + ")V", texSurface);
+        Obj previewReq = (Obj) vm.call(previewBuilder, "build", "()" + REQ);
+
+        CountDownLatch gotFrame = new CountDownLatch(2);
+        List<Long> timestamps = new CopyOnWriteArrayList<>();
+        Obj capCb = new Obj(CAP_CB);
+        capCb.data = new Dynamic.Target() {
+          public boolean matches(String key) { return key.startsWith("onCapture"); }
+          public Object call(Vm guest, String key, Object[] words) {
+            if (key.startsWith("onCaptureCompleted(")) {
+              Obj total = (Obj) Vm.ref(words[3]);
+              Obj tsKey = CameraKeys.key(guest, RES, CameraKeys.name("SENSOR_TIMESTAMP"));
+              Object ts = Interpreter.identity(guest.call(total, "get", "(" + Camera.P + "CaptureResult$Key;)Ljava/lang/Object;", tsKey));
+              if (ts instanceof Long l) timestamps.add(l);
+              gotFrame.countDown();
+            }
+            return null;
+          }
+        };
+        vm.call(session, "setSingleRepeatingRequest", "(" + REQ + EXEC + CAP_CB + ")I", previewReq, direct, capCb);
+        check(gotFrame.await(5, TimeUnit.SECONDS), "repeating frames delivered");
+
+        Obj yuvImg = (Obj) vm.call(yuvReader, "acquireLatestImage", "()" + IMAGE);
+        check(yuvImg != null, "acquired YUV image");
+        long imgTs = (long) vm.call(yuvImg, "getTimestamp", "()J");
+        check(timestamps.contains(imgTs), "YUV timestamp matched TotalCaptureResult");
+        Object[] planes = (Object[]) vm.call(yuvImg, "getPlanes", "()[Landroid/media/Image$Plane;");
+        check(planes.length == 3, "3 YUV planes");
+        ByteBuffer vBuf = (ByteBuffer) vm.bridge.toHost(vm.call(planes[2], "getBuffer", "()Ljava/nio/ByteBuffer;"), ByteBuffer.class);
+        int vSample = vBuf.get(0) & 0xff;
+        // Solid red in limited BT.601 has V around 240 (well above neutral 128).
+        check(vSample > 200, "red image V chroma expected > 200, got " + vSample);
+        vm.call(yuvImg, "close", "()V");
+
+        // Detached SurfaceTexture latches the camera frame without GL context.
+        vm.call(texture, "updateTexImage", "()V");
+        check((long) vm.call(texture, "getTimestamp", "()J") > 0, "SurfaceTexture timestamp");
+
+        // Switch to `camera off` and verify black frames (Y ~ 16).
+        check(Camera.of(vm).command("off").equals("camera: off (black frames)"), "off command");
+        check(Camera.of(vm).command("").contains("source off"), "report shows off");
+        Thread.sleep(150);
+        Obj offImg = (Obj) vm.call(yuvReader, "acquireLatestImage", "()" + IMAGE);
+        check(offImg != null, "acquired off image");
+        Object[] offPlanes = (Object[]) vm.call(offImg, "getPlanes", "()[Landroid/media/Image$Plane;");
+        ByteBuffer yOff = (ByteBuffer) vm.bridge.toHost(vm.call(offPlanes[0], "getBuffer", "()Ljava/nio/ByteBuffer;"), ByteBuffer.class);
+        check((yOff.get(0) & 0xff) <= 20, "black luma when off");
+        vm.call(offImg, "close", "()V");
+
+        // Switch back to pattern and issue a single JPEG capture with EXIF orientation 90.
+        check(Camera.of(vm).command("pattern").equals("camera: test pattern"), "pattern command");
+        Obj stillBuilder = (Obj) vm.call(dev, "createCaptureRequest", "(I)" + BUILDER, 2);
+        vm.call(stillBuilder, "addTarget", "(" + GuestSurface.SURFACE + ")V", jpegSurface);
+        vm.call(stillBuilder, "set", "(" + Camera.P + "CaptureRequest$Key;Ljava/lang/Object;)V",
+            CameraKeys.key(vm, REQ, CameraKeys.name("JPEG_ORIENTATION")), Interpreter.boxed(90));
+        CountDownLatch gotJpeg = new CountDownLatch(1);
+        Obj jpegCb = new Obj(CAP_CB);
+        jpegCb.data = new Dynamic.Target() {
+          public boolean matches(String key) { return key.startsWith("onCapture"); }
+          public Object call(Vm guest, String key, Object[] words) {
+            if (key.startsWith("onCaptureSequenceCompleted(")) gotJpeg.countDown();
+            return null;
+          }
+        };
+        vm.call(session, "captureSingleRequest", "(" + REQ + EXEC + CAP_CB + ")I",
+            vm.call(stillBuilder, "build", "()" + REQ), direct, jpegCb);
+        check(gotJpeg.await(5, TimeUnit.SECONDS), "JPEG capture completed");
+        Obj jpegImg = (Obj) vm.call(jpegReader, "acquireNextImage", "()" + IMAGE);
+        check(jpegImg != null, "acquired JPEG image");
+        Object[] jpegPlanes = (Object[]) vm.call(jpegImg, "getPlanes", "()[Landroid/media/Image$Plane;");
+        ByteBuffer jb = (ByteBuffer) vm.bridge.toHost(vm.call(jpegPlanes[0], "getBuffer", "()Ljava/nio/ByteBuffer;"), ByteBuffer.class);
+        byte[] jpegBytes = new byte[jb.remaining()];
+        jb.get(jpegBytes);
+        vm.call(jpegImg, "close", "()V");
+        check((jpegBytes[0] & 0xff) == 0xff && (jpegBytes[1] & 0xff) == 0xd8, "JPEG SOI");
+        Obj exif = vm.construct("Landroid/media/ExifInterface;", "(Ljava/io/InputStream;)V",
+            vm.bridge.toGuest(new java.io.ByteArrayInputStream(jpegBytes), "Ljava/io/InputStream;"));
+        check((int) vm.call(exif, "getAttributeInt", "(Ljava/lang/String;I)I", "Orientation", 0) == 6, "EXIF orientation 90");
+
+        // Stop repeating -> onReady, close -> onClosed.
+        vm.call(session, "stopRepeating", "()V");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!sessionStates.contains("ready") && System.nanoTime() < deadline) Thread.sleep(10);
+        check(sessionStates.contains("active") && sessionStates.contains("ready"), "session states: " + sessionStates);
+        vm.call(session, "close", "()V");
+        check(sessionStates.contains("closed"), "session closed: " + sessionStates);
+      } finally {
+        Files.deleteIfExists(png);
+        vm.call(yuvReader, "close", "()V");
+        vm.call(jpegReader, "close", "()V");
+        vm.call(texSurface, "release", "()V");
+        vm.call(texture, "release", "()V");
+        vm.call(dev, "close", "()V");
+        vm.call(cm, "unregisterAvailabilityCallback", "(" + AVAIL_CB + ")V", availCb);
+      }
+      check(Camera.of(vm).command("bogus").startsWith("error:"), "bad command rejected");
+    }
+  }
+
+  public static void main(String[] args) throws Exception {
+    testOptionsValidation();
+    testOffMode();
+    testFakeCameraLifecycleAndFrames();
+    System.out.println("camera checks passed");
+  }
+}

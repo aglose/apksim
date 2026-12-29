@@ -1,6 +1,6 @@
 package android.media;
 
-/** The formats that a camera records in: none here. */
+/** Recording presets derived from the simulated cameras’ actual stream sizes. */
 public class CamcorderProfile {
   public static final int QUALITY_1080P = 6, QUALITY_2160P = 8, QUALITY_2K = 12, QUALITY_480P = 4, QUALITY_4KDCI = 10,
       QUALITY_720P = 5, QUALITY_8KUHD = 13, QUALITY_CIF = 3, QUALITY_HIGH = 1, QUALITY_HIGH_SPEED_1080P = 2004,
@@ -14,12 +14,41 @@ public class CamcorderProfile {
       QUALITY_TIME_LAPSE_QHD = 1011, QUALITY_TIME_LAPSE_QVGA = 1007, QUALITY_TIME_LAPSE_VGA = 1009, QUALITY_VGA = 9;
   public int duration, quality, fileFormat, videoCodec, videoBitRate, videoFrameRate, videoFrameWidth, videoFrameHeight, audioCodec, audioBitRate, audioSampleRate, audioChannels;
   private CamcorderProfile() {}
-  public static boolean hasProfile(int quality) { return false; }
-  public static boolean hasProfile(int cameraId, int quality) { return false; }
+  private static native int[] dimensions(int cameraId);
+  public static boolean hasProfile(int quality) { return hasProfile(0, quality); }
+  public static boolean hasProfile(int cameraId, int quality) { return get(cameraId, quality) != null; }
   public static CamcorderProfile get(int quality) { return get(0, quality); }
   public static CamcorderProfile get(int cameraId, int quality) {
-    if (quality < 0 || quality > 3000) throw new IllegalArgumentException("Unsupported quality level: " + quality);
-    throw new RuntimeException("Error retrieving camcorder profile params");
+    int[] sizes = dimensions(cameraId);
+    CamcorderProfile p = null;
+    for (int i = 0; i < sizes.length; i += 2) {
+      int w = sizes[i], h = sizes[i + 1];
+      if (((w | h) & 1) != 0 || w > 1920 || h > 1080) continue;
+      if (quality == QUALITY_HIGH && p == null || quality == QUALITY_LOW ||
+          quality == QUALITY_1080P && w == 1920 && h == 1080 || quality == QUALITY_720P && w == 1280 && h == 720 ||
+          quality == QUALITY_480P && (w == 720 || w == 640) && h == 480 ||
+          quality == QUALITY_VGA && w == 640 && h == 480 || quality == QUALITY_QVGA && w == 320 && h == 240) {
+        p = new CamcorderProfile();
+        p.duration = 30;
+        p.quality = quality;
+        p.fileFormat = 2; // MPEG-4
+        p.videoCodec = 2; // AVC
+        p.videoBitRate = Math.max(256000, w * h * 5);
+        p.videoFrameRate = 30;
+        p.videoFrameWidth = w;
+        p.videoFrameHeight = h;
+        p.audioCodec = 3; // AAC
+        p.audioBitRate = 128000;
+        p.audioSampleRate = 48000;
+        p.audioChannels = 2;
+      }
+    }
+    return p;
   }
-  public static EncoderProfiles getAll(String cameraId, int quality) { Integer.parseInt(cameraId); return null; }
+  public static EncoderProfiles getAll(String cameraId, int quality) {
+    CamcorderProfile profile;
+    try { profile = get(Integer.parseInt(cameraId), quality); }
+    catch (NumberFormatException bad) { return null; }
+    return profile == null ? null : new EncoderProfiles(profile);
+  }
 }

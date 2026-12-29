@@ -79,6 +79,12 @@ final class Textures {
         SoftwareEgl.Context c = vm.framework.graphics.egl.currentContext();
         if (c == null) c = vm.framework.graphics.legacyEgl.currentContext();
         if (q != null && c != null && bind(q, c.triangles, name, a)) return null;
+        // A detached texture can latch a software camera buffer without a GL context.
+        if (name.equals("updateTexImage") && c == null && q != null && q.texture == 0 && q.latest != null) {
+          synchronized (q) {
+            for (GuestSurface s : q.producers) if (s.cameraFrame) { q.current = q.latest; return null; }
+          }
+        }
         if (name.equals("updateTexImage"))
           throw new Vm.Thrown(new IllegalStateException("Unable to update texture contents (see logcat for details)"));
         throw new Vm.Thrown(new RuntimeException("Error during " + name + " (see logcat for details)"));
@@ -117,6 +123,7 @@ final class Textures {
     else if (texture.data instanceof Queue q) synchronized (q) {
       GuestSurface made = new GuestSurface(vm, q.released ? 0 : q.width, q.released ? 0 : q.height,
           GuestSurface.ConsumerType.TEXTURE, (frame, time) -> arrived(vm, texture, q, frame, time));
+      made.standaloneTexture = true;
       made.producer(self, () -> { synchronized (q) { q.producers.remove(made); } });
       if (!q.released) q.producers.add(made);
     } else throw new UnsupportedOperationException(GuestSurface.SURFACE + ".<init>(" + TYPE + ")V");
@@ -140,12 +147,15 @@ final class Textures {
   static Obj reader(Vm vm, Object reader, int width, int height) {
     Obj peer = vm.allocate(GuestSurface.SURFACE);
     int format = (int) vm.call(reader, "getImageFormat", "()I");
-    peer.data = new GuestSurface(vm, width, height, GuestSurface.ConsumerType.IMAGE_READER,
+    GuestSurface surface = new GuestSurface(vm, width, height, GuestSurface.ConsumerType.IMAGE_READER,
         (frame, time) -> vm.call(reader, "posted", "([BJ)V", bytes(frame, format), time));
+    surface.reader = reader;
+    surface.readerFormat = format;
+    peer.data = surface;
     return peer;
   }
 
-  private static byte[] bytes(BufferedImage frame, int format) {
+  static byte[] bytes(BufferedImage frame, int format) {
     int[] in = ((java.awt.image.DataBufferInt) frame.getRaster().getDataBuffer()).getData();
     if (format == 4) { // RGB_565
       byte[] out = new byte[in.length * 2];

@@ -251,6 +251,7 @@ final class Commands {
         for (Screen each : fw.stack) each.recreate = each.forgotten = true;
         if (!away) fw.behind.back();
       }
+      case "camera" -> { return Camera.of(vm).command(arg); }
       case "sensor", "thermal", "location", "network", "bluetooth", "biometrics" -> { return device(vm, verb, arg); }
       case "push" -> { return Broadcasts.of(vm).push(arg); }
       case "ble" -> { return Bluetooth.ble(vm, arg); }

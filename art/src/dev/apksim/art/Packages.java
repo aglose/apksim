@@ -40,6 +40,7 @@ final class Packages {
   static Set<String> features(Vm vm) {
     Set<String> features = new java.util.HashSet<>(baseFeatures(vm));
     features.addAll(SensorControls.features(vm));
+    if (Camera.enabled(vm)) features.addAll(Camera.FEATURES);
     features.addAll(Bluetooth.FEATURES);
     features.addAll(Telephony.features(vm));
     if (Locations.configured(vm)) features.addAll(LOCATION);
@@ -71,6 +72,7 @@ final class Packages {
     Boolean present = of(vm).overrides.get(feature);
     if (present != null) return present;
     if (feature.startsWith("android.hardware.sensor.")) return SensorControls.features(vm).contains(feature);
+    if (Camera.FEATURES.contains(feature)) return Camera.enabled(vm);
     if (Bluetooth.FEATURES.contains(feature)) return true;
     if (feature.startsWith("android.hardware.telephony")) return Telephony.features(vm).contains(feature);
     if (LOCATION.contains(feature)) return Locations.configured(vm);
@@ -295,6 +297,8 @@ final class Packages {
     ArrayList<Object> out = new ArrayList<>();
     if (kind == Kind.SERVICE && vm.framework.plugins != null) vm.framework.plugins.query((Obj) intent, out);
     for (Found found : resolve(vm, (Obj) intent, kind, flags)) out.add(resolved(vm, found, flags));
+    if (kind == Kind.ACTIVITY && Camera.capture(vm, Intents.of(intent)))
+      out.add(Beans.make(vm, P + "ResolveInfo;", "activityInfo", Camera.activityInfo(vm), "priority", -1, "isDefault", 1));
     return out;
   }
 

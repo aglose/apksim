@@ -233,20 +233,7 @@ getDefaultAdapter()Landroid/nfc/NfcAdapter; null
 [android/nfc/NfcAdapter]
 getDefaultAdapter(Landroid/content/Context;)Landroid/nfc/NfcAdapter; null
 
-# No cameras.
-[android/hardware/camera2/CameraManager]
-getCameraIdList()[Ljava/lang/String; []
-getConcurrentCameraIds()Ljava/util/Set; []
-registerAvailabilityCallback(Landroid/hardware/camera2/CameraManager$AvailabilityCallback;Landroid/os/Handler;)V ok
-registerAvailabilityCallback(Ljava/util/concurrent/Executor;Landroid/hardware/camera2/CameraManager$AvailabilityCallback;)V ok
-unregisterAvailabilityCallback(Landroid/hardware/camera2/CameraManager$AvailabilityCallback;)V ok
-registerTorchCallback(Landroid/hardware/camera2/CameraManager$TorchCallback;Landroid/os/Handler;)V ok
-registerTorchCallback(Ljava/util/concurrent/Executor;Landroid/hardware/camera2/CameraManager$TorchCallback;)V ok
-unregisterTorchCallback(Landroid/hardware/camera2/CameraManager$TorchCallback;)V ok
-getCameraCharacteristics(Ljava/lang/String;)Landroid/hardware/camera2/CameraCharacteristics; !java/lang/IllegalArgumentException No such camera
-openCamera(Ljava/lang/String;Landroid/hardware/camera2/CameraDevice$StateCallback;Landroid/os/Handler;)V !java/lang/IllegalArgumentException No such camera
-openCamera(Ljava/lang/String;Ljava/util/concurrent/Executor;Landroid/hardware/camera2/CameraDevice$StateCallback;)V !java/lang/IllegalArgumentException No such camera
-setTorchMode(Ljava/lang/String;Z)V !java/lang/IllegalArgumentException No such camera
+# Camera2 is handled by Camera. No legacy camera.
 [android/hardware/Camera]
 getNumberOfCameras()I 0
 open()Landroid/hardware/Camera; null

@@ -357,6 +357,7 @@ final class Framework {
     stop(screen);
     screen.lifecycle.run("Destroy", null);
     screen.closeWindows();
+    if (Camera.enabled(vm)) Camera.of(vm).destroy(screen);
     prompts.finished(screen);
   }
 

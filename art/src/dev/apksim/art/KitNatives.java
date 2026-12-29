@@ -93,6 +93,8 @@ final class KitNatives {
         yield null;
       }
       case "Landroid/media/ImageReader$Pixels;.buffer(Ljava/nio/ByteBuffer;IIIJ)Landroid/hardware/HardwareBuffer;" -> HardwareBuffers.image(vm, a);
+      case "Landroid/media/CamcorderProfile;.dimensions(I)[I" ->
+          Camera.enabled(vm) && ((int) a[0] == 0 || (int) a[0] == 1) ? Camera.of(vm).sizes.clone() : new int[0];
       case "Landroid/media/ImageReader;.open(II)Landroid/view/Surface;" -> Textures.reader(vm, a[0], (int) a[1], (int) a[2]);
       case "Landroid/media/ImageWriter;.size(Landroid/view/Surface;)J" -> a[0] instanceof Vm.Obj s && s.data instanceof GuestSurface to && to.valid() ? (long) to.width() << 32 | to.height() : 0L;
       case "Landroid/media/ImageWriter;.post(Landroid/view/Surface;[BII)V" -> { ((GuestSurface) ((Vm.Obj) a[0]).data).post((byte[]) a[1], (int) a[2], (int) a[3]); yield null; }

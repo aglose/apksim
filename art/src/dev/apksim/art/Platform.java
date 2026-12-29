@@ -102,6 +102,7 @@ final class Platform {
 
   /** UNLISTED, whatever the method, for a type without a case here. */
   private static Object subject(Vm vm, String owner, String method, Obj self, Object[] args) {
+    if (owner.startsWith(Camera.P) && !CameraKeys.handles(owner)) return Camera.call(vm, owner, method, self, args);
     if (owner.startsWith(HealthConnect.H)) return HealthConnect.call(vm, owner, method, self, args);
     return switch (owner) {
       case Motion.PROPERTIES -> Motion.properties(method, self, args);

@@ -12,7 +12,11 @@ final class GuestSurface {
   static final String VIEW = "Landroid/view/SurfaceView;";
   static final String HOLDER = "Landroid/view/SurfaceHolder;";
   static final String SURFACE = "Landroid/view/Surface;";
-  private final Vm vm;
+  final Vm vm;
+  Object reader;
+  int readerFormat;
+  boolean standaloneTexture;
+  volatile boolean cameraFrame;
   final Obj holder, surface;
   private final List<Object> callbacks = new ArrayList<>();
   private volatile int width, height;

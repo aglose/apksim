@@ -281,6 +281,25 @@ def suite(args, check):
     check("Simulated location", {
         "LocationUpdatesTest": "movingFixHasSpeedAndBearing requestUpdatesAndFlushOnExecutor",
     })
+    check("Simulated camera disabled", {
+        "CameraTest": "theCameraFeaturesFollowTheOption aCameraAppIsThereOnlyWithACamera cameraManagerListsABackAndAFrontCameraOrNone",
+    }, flags=("--camera", "off", "-e", "camera", "off"))
+    # Recorder and encoder surface tests depend on MediaRecorder and MediaCodec H.264 encoder support.
+    check("Simulated camera", {
+        "CameraTest": (
+            "recordingProfilesMatchTheFakeCameras theCameraFeaturesFollowTheOption "
+            "aCameraAppIsThereOnlyWithACamera cameraManagerListsABackAndAFrontCameraOrNone "
+            "switchingCameraOffAndBackToPatternRecoversInSameSession "
+            "availabilityCallbacksReportEveryCameraThenOpenAndClose openingTheCameraNeedsThePermission "
+            "aPreviewFillsAnOpaqueReaderAndASurfaceTexture "
+            "aRepeatingRequestFillsAnImageReaderWithChangingFrames "
+            "cameraXBindsAPreviewAndAnAnalysisAndGetsFrames "
+            "cameraXBindsAPreviewThatRequiresAFourByThreeSize "
+            "cameraXAnalysesFramesAtARequiredFourByThreeSize"),
+    }, flags=("--camera", "fake", "-e", "camera", "fake"))
+    check("Simulated camera left-open cleanup", {
+        "CameraLeftOpenTest": "a_leavesACameraAndACallbackOpen b_findsEveryCameraFree c_openedAgainInOnOpenedIsOpen",
+    }, flags=("--camera", "fake", "-e", "camera", "fake", "-e", "apksimShareClass", "true"))
     check("Sensor registration and device controls", {
         "SensorsTest": (
             "aPhoneListsTheEmulatorsSensors theFeaturesFollowTheSensors "

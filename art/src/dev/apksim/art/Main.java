@@ -21,7 +21,7 @@ public final class Main {
   private final java.util.List<String> health = new java.util.ArrayList<>();
   private final java.util.List<String> peripherals = new java.util.ArrayList<>();
   private final java.util.List<String> peripheralArgs = new java.util.ArrayList<>();
-  private String serial, biometrics;
+  private String serial, biometrics, camera = "off", cameraSizes;
   private boolean explicitFontScale, explicitAnimScale;
   private final java.util.List<String> settings = new java.util.ArrayList<>();
   private final java.util.List<String> build = new java.util.ArrayList<>();
@@ -199,6 +199,8 @@ public final class Main {
             recording = Path.of(args[i]).toAbsolutePath();
           }
           case "--network-profile" -> profile = Connectivity.Profile.parse(value);
+          case "--camera" -> camera = value;
+          case "--camera-sizes" -> cameraSizes = value;
           case "--feature" -> features.add(value);
           case "--build" -> build.add(value);
           case "--serial" -> serial = value;
@@ -246,7 +248,7 @@ public final class Main {
       for (int j = first; j <= i; j++) replayArgs.add(args[j]);
     }
     reproArgs = java.util.List.copyOf(replayArgs);
-    identity = new DeviceIdentity(features, build, serial, biometrics);
+    identity = new DeviceIdentity(features, build, serial, biometrics, new Camera.Options(camera, cameraSizes));
     if (!engine.equals("art")) throw new IllegalArgumentException("expected --engine art");
     if (translateArm && !allowNative) throw new IllegalArgumentException("--translate-arm64 requires --allow-native");
     if (noNetwork) profile = profile.blockedLaunch(testApk == null ? null : System.getProperty(AdbTests.RADIO_PROPERTY));

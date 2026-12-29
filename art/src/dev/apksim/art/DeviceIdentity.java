@@ -6,9 +6,16 @@ import java.util.List;
 import java.util.Map;
 
 /** Launch declarations for the simulated device. No values come from the host. */
-record DeviceIdentity(List<String> features, List<String> build, String serial, String biometrics) {
-  DeviceIdentity(List<String> features, List<String> build, String serial) { this(features, build, serial, null); }
-
+record DeviceIdentity(List<String> features, List<String> build, String serial, String biometrics, Camera.Options camera) {
+  DeviceIdentity(List<String> features, List<String> build, String serial) {
+    this(features, build, serial, null, new Camera.Options("off", null));
+  }
+  DeviceIdentity(List<String> features, List<String> build, String serial, String biometrics) {
+    this(features, build, serial, biometrics, new Camera.Options("off", null));
+  }
+  DeviceIdentity(List<String> features, List<String> build, String serial, Camera.Options camera) {
+    this(features, build, serial, null, camera);
+  }
   static final DeviceIdentity DEFAULT = new DeviceIdentity(List.of(), List.of(), null);
 
   DeviceIdentity {
@@ -38,6 +45,7 @@ record DeviceIdentity(List<String> features, List<String> build, String serial, 
   }
 
   void appendTo(List<String> args) {
+    camera.appendTo(args);
     if (serial != null) { args.add("--serial"); args.add(serial); }
     for (String feature : features) { args.add("--feature"); args.add(feature); }
     for (String spec : build) { args.add("--build"); args.add(spec); }

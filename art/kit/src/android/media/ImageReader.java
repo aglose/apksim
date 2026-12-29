@@ -55,7 +55,7 @@ public class ImageReader implements AutoCloseable {
 
   /** A phone makes who draws wait when nobody takes the frames. Here the oldest that waits is lost. */
   void posted(byte[] pixels, long timestamp) {
-    if (format != ImageFormat.PRIVATE && format != PixelFormat.RGBA_8888 && format != PixelFormat.RGBX_8888 && format != PixelFormat.RGB_565)
+    if (format != ImageFormat.YUV_420_888 && format != ImageFormat.JPEG && format != ImageFormat.PRIVATE && format != PixelFormat.RGBA_8888 && format != PixelFormat.RGBX_8888 && format != PixelFormat.RGB_565)
       throw new UnsupportedOperationException("ImageReader format " + format + " drawn on with a surface");
     OnImageAvailableListener to;
     Handler on;
@@ -67,6 +67,11 @@ public class ImageReader implements AutoCloseable {
       on = handler;
     }
     if (to != null) on.post(() -> { synchronized (this) { if (closed || listener != to) return; } to.onImageAvailable(this); });
+  }
+  synchronized boolean cameraFrame(byte[] pixels, long timestamp) {
+    if (closed || waiting.size() + taken >= max) return false;
+    posted(pixels, timestamp);
+    return true;
   }
   synchronized void gone() { taken--; }
 
@@ -156,9 +161,27 @@ public class ImageReader implements AutoCloseable {
       return buffer(rgba, width, height, format == ImageFormat.PRIVATE ? HardwareBuffer.RGBA_8888 : format,
           from != null ? from.usage : HardwareBuffer.USAGE_CPU_WRITE_OFTEN);
     }
+    private Plane plane(int start, int length, int row, int pixel) {
+      ByteBuffer bytes = rgba.duplicate();
+      bytes.position(start);
+      bytes.limit(start + length);
+      ByteBuffer slice = bytes.slice();
+      return new Plane() {
+        @Override public int getRowStride() { live(); return row; }
+        @Override public int getPixelStride() { live(); return pixel; }
+        @Override public ByteBuffer getBuffer() { live(); return slice; }
+      };
+    }
     @Override public Plane[] getPlanes() {
       live();
       if (format == ImageFormat.PRIVATE) return new Plane[0];
+      if (format == ImageFormat.JPEG) return new Plane[]{plane(0, rgba.capacity(), 0, 0)};
+      if (format == ImageFormat.YUV_420_888) {
+        int y = width * height, stride = (width + 1) & ~1;
+        int chroma = stride * ((height + 1) / 2) - 1;
+        // NV21 shares the VU bytes. Neither plane exposes the trailing padding byte.
+        return new Plane[]{plane(0, y, width, 1), plane(y + 1, chroma, stride, 2), plane(y, chroma, stride, 2)};
+      }
       return new Plane[]{new Plane() {
         @Override public int getRowStride() { return width * getPixelStride(); }
         @Override public int getPixelStride() { live(); return format == PixelFormat.RGB_565 ? 2 : 4; }
