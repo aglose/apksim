@@ -1078,8 +1078,8 @@ class WebViewNetworkTest {
     val other = web()
     resends = true
     val miss = listOf("started $WEB/posted", "error $WEB/posted -1 net::ERR_CACHE_MISS POST", "finished $WEB/posted")
-    assertEquals(miss, goes("$WEB/posted") { other.restoreState(state) })
-    assertEquals("what was sent is gone", miss, goes("$WEB/posted") { other.reload() })
+    assertEquals(miss + listOf("visited $WEB/posted again", "title $errorTitle", "visible $WEB/posted"), goes("$WEB/posted") { other.restoreState(state) })
+    assertEquals("what was sent is gone", miss + listOf("visited $WEB/posted again", "visible $WEB/posted"), goes("$WEB/posted") { other.reload() })
     assertEquals(null, onMain { other.restoreState(Bundle().apply { putByteArray("WEBVIEW_CHROMIUM_STATE", byteArrayOf(0, 0, 0, 1, 0)) }) })
     assertEquals(null, onMain { WebView::class.java.getMethod("saveState", Bundle::class.java).invoke(web, null) })
   }
@@ -1118,7 +1118,7 @@ class WebViewNetworkTest {
     onMain { web.goBackOrForward(-2) }
     waitFor("the first again") { onMain { web.title } == "Home" }
     quiet(100)
-    assertEquals("[Home] Details gone", list(web))
+    assertEquals("[Home] Details $errorTitle", list(web))
   }
 
   @Test fun aStoppedMoveLeavesTheListAlone() {

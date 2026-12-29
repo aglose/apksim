@@ -2,8 +2,12 @@ package org.chromium.support_lib_glue;
 
 import android.app.ActivityThread;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Handler;
 import android.util.AtomicFile;
 import android.webkit.CookieManager;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import java.io.File;
@@ -12,6 +16,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 
 /**
  * The WebView provider entry point that AndroidX loads by name. The APK supplies its own
@@ -24,7 +29,8 @@ public final class SupportLibReflectionUtil {
   public static InvocationHandler createWebViewProviderFactory() {
     return (self, method, args) -> switch (method.getName()) {
       case "getSupportedFeatures" -> WebView.getCurrentWebViewPackage() == null
-          ? new String[0] : profiles() ? new String[]{"ALGORITHMIC_DARKENING", "MULTI_PROCESS_QUERY", "MULTI_PROFILE"}
+          ? new String[0] : profiles()
+          ? new String[]{"ALGORITHMIC_DARKENING", "MULTI_PROCESS_QUERY", "MULTI_PROFILE", "WEB_MESSAGE_LISTENER"}
           : new String[]{"ALGORITHMIC_DARKENING"};
       case "getStatics" -> (InvocationHandler) (s, m, a) -> {
         if (m.getName().equals("isMultiProcessEnabled")) return profiles();
@@ -40,6 +46,9 @@ public final class SupportLibReflectionUtil {
   private static native boolean profiles();
   private static native Object[] managers(String key);
   private static native InvocationHandler profile(WebView view, String name);
+  private static native void addWebMessageListener(WebView view, String name, String[] rules, InvocationHandler listener);
+  private static native void removeWebMessageListener(WebView view, String name);
+  private static native void replyWebMessage(WebView view, int gen, String name, String data);
 
   private static InvocationHandler view(WebView web) {
     if (!profiles()) throw missing("createWebView");
@@ -47,6 +56,138 @@ public final class SupportLibReflectionUtil {
       case "getProfile" -> profile(web, null);
       case "setProfile" -> {
         profile(web, (String) java.util.Objects.requireNonNull(args[0]));
+        yield null;
+      }
+      case "addWebMessageListener" -> {
+        addWebMessageListener(web, (String) args[0], (String[]) args[1], (InvocationHandler) args[2]);
+        yield null;
+      }
+      case "removeWebMessageListener" -> {
+        removeWebMessageListener(web, (String) args[0]);
+        yield null;
+      }
+      default -> throw missing(method.getName());
+    };
+  }
+
+  /** Invoked by host WebMessages when a JS page posts to an addWebMessageListener object. */
+  static void deliverWebMessage(WebView view, InvocationHandler listener, String data, WebMessagePort[] ports,
+      Uri sourceOrigin, boolean isMainFrame, String name, int gen) {
+    if (listener == null) return;
+    InvocationHandler msgHandler = webMessageHandler(data, ports);
+    InvocationHandler replyHandler = replyProxyHandler(view, gen, name);
+    try {
+      // Invoke the AndroidX boundary adapter's onPostMessage(WebView, InvocationHandler, Uri, boolean, InvocationHandler).
+      listener.invoke(null, WebMessageListenerMethods.ON_POST_MESSAGE,
+          new Object[]{view, msgHandler, sourceOrigin, isMainFrame, replyHandler});
+    } catch (RuntimeException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw new RuntimeException(t);
+    }
+  }
+
+  private interface WebMessageListenerStub {
+    void onPostMessage(WebView view, InvocationHandler message, Uri sourceOrigin, boolean isMainFrame, InvocationHandler replyProxy);
+  }
+
+  private interface WebMessageCallbackStub {
+    void onMessage(InvocationHandler port, InvocationHandler message);
+  }
+
+  private interface WebMessageStub {
+    String getData();
+    InvocationHandler[] getPorts();
+  }
+
+  private interface ReplyProxyStub {
+    void postMessage(String message);
+  }
+
+  private static final class WebMessageListenerMethods {
+    static final Method ON_POST_MESSAGE;
+    static final Method ON_MESSAGE;
+    static final Method GET_DATA;
+    static final Method GET_PORTS;
+    static {
+      try {
+        ON_POST_MESSAGE = WebMessageListenerStub.class.getMethod("onPostMessage",
+            WebView.class, InvocationHandler.class, Uri.class, boolean.class, InvocationHandler.class);
+        ON_MESSAGE = WebMessageCallbackStub.class.getMethod("onMessage",
+            InvocationHandler.class, InvocationHandler.class);
+        GET_DATA = WebMessageStub.class.getMethod("getData");
+        GET_PORTS = WebMessageStub.class.getMethod("getPorts");
+      } catch (NoSuchMethodException e) {
+        throw new AssertionError(e);
+      }
+    }
+  }
+
+  private static InvocationHandler webMessageHandler(String data, WebMessagePort[] ports) {
+    InvocationHandler[] portHandlers = null;
+    if (ports != null && ports.length > 0) {
+      portHandlers = new InvocationHandler[ports.length];
+      for (int i = 0; i < ports.length; i++) portHandlers[i] = portHandler(ports[i]);
+    }
+    final InvocationHandler[] wrappedPorts = portHandlers;
+    return (self, method, args) -> switch (method.getName()) {
+      case "getData" -> data;
+      case "getPorts" -> wrappedPorts;
+      case "getSupportedFeatures" -> new String[0];
+      default -> throw missing(method.getName());
+    };
+  }
+
+  private static InvocationHandler portHandler(WebMessagePort port) {
+    final InvocationHandler[] holder = new InvocationHandler[1];
+    holder[0] = (self, method, args) -> switch (method.getName()) {
+      case "postMessage" -> {
+        InvocationHandler mh = (InvocationHandler) args[0];
+        String d = (String) mh.invoke(null, WebMessageListenerMethods.GET_DATA, null);
+        port.postMessage(new WebMessage(d));
+        yield null;
+      }
+      case "close" -> {
+        port.close();
+        yield null;
+      }
+      case "setWebMessageCallback" -> {
+        InvocationHandler cb = (InvocationHandler) args[0];
+        Handler h = args.length > 1 ? (Handler) args[1] : null;
+        if (cb == null) {
+          port.setWebMessageCallback(null, h);
+        } else {
+          port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort p, WebMessage msg) {
+              try {
+                cb.invoke(null, WebMessageListenerMethods.ON_MESSAGE,
+                    new Object[]{holder[0], webMessageHandler(msg.getData(), msg.getPorts())});
+              } catch (RuntimeException e) {
+                throw e;
+              } catch (Throwable t) {
+                throw new RuntimeException(t);
+              }
+            }
+          }, h);
+        }
+        yield null;
+      }
+      default -> throw missing(method.getName());
+    };
+    return holder[0];
+  }
+
+  private static InvocationHandler replyProxyHandler(WebView view, int gen, String name) {
+    final Object[] peer = new Object[1];
+    return (self, method, args) -> switch (method.getName()) {
+      case "getOrCreatePeer" -> {
+        if (peer[0] == null && args[0] instanceof Callable<?>) {
+          peer[0] = ((Callable<?>) args[0]).call();
+        }
+        yield peer[0];
+      }
+      case "postMessage" -> {
+        replyWebMessage(view, gen, name, (String) args[0]);
         yield null;
       }
       default -> throw missing(method.getName());

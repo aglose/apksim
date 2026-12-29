@@ -387,6 +387,7 @@ computeChargeTimeRemaining()J -1
 [android/print/PrintManager]
 getPrintJobs()Ljava/util/List; []
 isPrintServiceEnabled(Landroid/content/ComponentName;)Z 0
+print(Ljava/lang/String;Landroid/print/PrintDocumentAdapter;Landroid/print/PrintAttributes;)Landroid/print/PrintJob; null
 [android/app/GameManager]
 getGameMode()I 0
 setGameState(Landroid/app/GameState;)V ok

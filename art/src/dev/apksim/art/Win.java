@@ -24,7 +24,7 @@ final class Win {
   int hidden; // inset types hidden through the insets controller
   private Obj observer, token, insets, controller;
   private long flashed;
-  private int lastIme;
+  private int lastIme, cachedIme = -1;
   /** Called for a touch outside, for popups and dialogs. */
   Runnable outside;
 
@@ -126,9 +126,11 @@ final class Win {
   }
 
   Obj insets() {
-    if (insets == null) {
+    int curIme = focused || lastIme > 0 ? fw.imeInset() : 0;
+    if (insets == null || curIme != cachedIme) {
+      cachedIme = curIme;
       int top = !fw.profile.systemBars() ? 0 : Insets.STATUS, bottom = !fw.profile.systemBars() ? 0 : Insets.NAVIGATION;
-      int ime = focused || lastIme > 0 ? fw.imeInset() : 0;
+      int ime = curIme;
       top = Math.max(0, top - y);
       bottom = height == 0 ? bottom : Math.max(0, y + height - (fw.height - bottom));
       ime = ime == 0 ? 0 : height == 0 ? ime : Math.max(0, y + height - (fw.height - ime));

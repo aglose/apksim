@@ -75,22 +75,34 @@ expiration, loading and removal.
 
 As in the default engine, `createWebMessageChannel` pairs two ports in the app. ART's kit queues
 messages until a callback is registered, then posts them to its Handler or the main looper. Closing
-a port drops pending deliveries to it. A message can carry guest port references but does not transfer
-ownership. Neither engine connects the ports to JavaScript.
+a port drops pending deliveries to it. On macOS WKWebView pages, `WebMessages` also connects
+`WebView.postWebMessage(WebMessage, Uri)`, `WebMessagePort` transfer (in both directions via real
+browser `MessageChannel` and `window.postMessage`), and AndroidX `WebViewCompat.addWebMessageListener`
+(`WEB_MESSAGE_LISTENER` in `SupportLibReflectionUtil`) over the random `bridgePrefix` prompt channel
+to the guest main looper. `Web.createPrintDocumentAdapter` returns a `PrintDocumentAdapter` that
+lays out a page and writes the current WebView bitmap to a `PdfDocument` (`PrintManager.print`
+returns `null`). `Mac.busy` records per-page deadlines so stalled input gives up after 5 s
+(`LOST_NANOS`), matching `SimWebView`. Under `--webview on --no-network`, `Web.reaches()` still
+routes HTTP/HTTPS navigations through `WebRequests`/`WebTransport` (which immediately refuses with
+`ERR_INTERNET_DISCONNECTED` without opening any socket), preserving the zero-leak proxy policy and
+delivering the error page callbacks expected by `WebViewNavigationTest`.
 
 The guest main looper handles input replies, client callbacks and pictures. At `EV_COMMITTED` the
 client gets `doUpdateVisitedHistory` with the history address and `onPageCommitVisible` with the
 base address. A replacement load in the first callback suppresses the second. The initial empty
-script document sends neither. `WebViewTest` checks the order and addresses, and port callbacks
-on the main looper and a supplied Handler. Settle tracks loads,
+script document sends neither. `WebViewTest` checks the order and addresses, port callbacks
+on the main looper and a supplied Handler, JS `postWebMessage` / `WebMessagePort` transfer,
+`addWebMessageListener`, and `createPrintDocumentAdapter`. Settle tracks loads,
 first visible paint, evaluations and input through the corresponding picture or unchanged frame.
 Each new document gets its own handle. Queued replies from an older one cannot update it.
 `ArtJsBridge` exposes public non-static annotated DEX methods on the next script-enabled document,
 checking the document number and method again on a per-view guest HandlerThread. Its Looper
 dispatches work posted by guest methods and quits on destroy. An override without the
 annotation hides the inherited method. Calls are synchronous from JavaScript. Trust the whole page
-and the app. A bridge method runs as the guest and can exercise the app's permissions. Browser
-navigation, subresources, dialogs, page accessibility and full IME and fling behavior remain open.
+and the app. A bridge method runs as the guest and can exercise the app's permissions. Dialogs
+remain open; `WebViewPageTest`, `WebViewInputTest`, `WebViewNavigationTest`, `WebViewTreeTest`,
+`WebViewFilesTest`, `WebViewInterceptTest`, `WebViewLocalhostTest`, and `WebViewNetworkTest` all
+pass on macOS ART (wired in `scripts/art-guest-check.py` under `--webview` and `--online-webview`).
 
 `BrowserProviderTest` checks frame ownership and bridge filtering without native code. `WebViewTest`
 runs with `APKSIM_TEST_ART_WEBVIEW=1` in scripts/art-check.py. On Mac the guest page, input, script

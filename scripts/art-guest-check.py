@@ -2,8 +2,10 @@
 """Additional ART AndroidX checks. Build the debug Compose app and its test APK first."""
 import argparse
 from functools import partial
+import json
 import platform
 import runpy
+import sys
 import tempfile
 from pathlib import Path
 import subprocess
@@ -15,7 +17,23 @@ APKS = ROOT / "testapks/composeapp/app/build/outputs/apk"
 PACKAGE = "dev.apksim.composeapp."
 
 
-def run_group(command, cwd, env, name, methods, declared=False, flags=(), network=False):
+def run_group(command, cwd, env, name, methods, declared=False, flags=(), network=False, fixture=False):
+    if fixture:
+        with tempfile.TemporaryDirectory(prefix="art-web-fixture-") as td:
+            out = Path(td)
+            proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "scripts/webview-fixture.py"), str(out)],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            try:
+                ports = json.loads(proc.stdout.readline())
+                hosts = {"plain": ports["http"], "web": ports["https"], "xn--bcher-kva": ports["https"],
+                         "other": ports["https"], "bad": ports["bad"], "refused": 1}
+                host_flags = tuple(a for h, p in hosts.items() for a in ("--network-host", f"{h}.apksim.test=127.0.0.1:{p}"))
+                extra = (*host_flags, "--network-trust", str(out / "cert.pem"), "-e", "webviewWeb", str(ports["http"]))
+                run_group(command, cwd, env, name, methods, declared=declared, flags=(*flags, *extra), network=network, fixture=False)
+                return
+            finally:
+                proc.stdin.close()
+                proc.wait(timeout=10)
     expected = {(PACKAGE + cls, method) for cls, tests in methods.items() for method in tests.split()}
     selector = ",".join(sorted(cls + "#" + method for cls, method in expected))
     cmd = [*command, "--headless", *(() if network else ("--no-network",)), "--timeout", "120",
@@ -532,6 +550,50 @@ def suite(args, check):
                                     "aClientThatComesLaterIsAsked thePageThereIsAskedAboutToo aTextsLinkIsAskedAbout "
                                     "filesAreAskedAbout",
         }, flags=("--webview", "on", "-e", "webview", "true"))
+        check("WebView input (touch and scroll)", {
+            "WebViewInputTest": "aTapIsATouchAndAClick onlyATouchIsAUserActivation aPageThatTakesTheTouchHasNoClick "
+                                "aTapThatLeadsToAnotherPage aFieldWithoutItsPickerSaysSo aLinkAsksTheApp aTapInAFrame "
+                                "fieldsInAFrame fieldsInAFrameOfAnotherOrigin fieldsInAFrameOfAnotherOriginsFrame "
+                                "theKeyboardOfAFrameOfAnotherOrigin theFingerThatLiftsLast "
+                                "aLongPressIsTheAppsOrThePages twoFingers aDragScrollsThePage "
+                                "aFlingGoesOnAndATouchStopsIt aPageStillDrawsDuringFastScrolling "
+                                "anElementOfThePageScrolls touchActionAndPreventDefaultKeepTheFinger "
+                                "theAppAndThePageScroll theWheel aViewWithThePagesHeightStopsAtTheEnd "
+                                "aViewWithThePagesHeightTakesTaps aPageThatLocksItsScrolling "
+                                "aPageWithPlacesOfItsOwnToStop aFingerTakenAwayScrollsNoMore "
+                                "aFingerHoldsWhatTheOneBeforeWouldFling aSwipeIsNoUserActivation "
+                                "aParentMayTakeTheFinger aPageWithoutScripts",
+        }, flags=("--webview", "offline", "--soft-keyboard", "-e", "webview", "true"))
+        check("WebView input (keys and IME)", {
+            "WebViewInputTest": "keysTypeInTheField aPageThatTakesAKeyHasNoText whatThePageHasNoUseForComesBack "
+                                "tabLeavesThePageAtItsEnd theFieldSaysWhatItTakes aFieldOrItsFormSaysWhatIsCapital "
+                                "aFieldIsWhatItsTypeSays aPasswordThatIsShownIsOneStill "
+                                "theKeyboardComesWithTheFocusNotWithAChange anInputMethodEditsTheField "
+                                "nextIsTheFieldTheTabKeyGoesTo anInputMethodDeletesAroundTheCursor "
+                                "thePageHasTheLastWord theKeyboardComesAndGoesWithTheField "
+                                "theKeyboardOfAnotherViewStays theViewsFocusIsThePages theClipboardIsTheDevices "
+                                "aSelectIsADialog aTapIsDrawnOnceItIsSettled aTapIsDrawnInThePageAfterOneThatEnded "
+                                "aPageThatNeverAnswersHoldsNobodyUp",
+        }, flags=("--webview", "offline", "--soft-keyboard", "-e", "webview", "true"))
+        check("WebView navigation (callbacks and history)", {
+            "WebViewNavigationTest": "callbacksComeInChromiumsOrder theAppIsAskedAsAndroidAsks "
+                                     "aPlaceInAPageFromMemoryIsNotAsked aFrameIsAskedForOnlyWhereItIsNoWebAddress "
+                                     "aNavigationTheAppTakesLeavesThePageAsItWas backWithoutANetwork "
+                                     "theAppLoadsFromWithinTheQuestion aViewThatGoesAnswersWhatIsOpen "
+                                     "aViewThatIsForgottenAnswersWhatIsOpen aPageThatChangesItsMindSettles "
+                                     "aPageThatIsRefusedAnAddressWhileItLoadsSettles theAppGoesToAPlaceInThePage "
+                                     "aStoppedLoadIsThereOrIsNot",
+        }, flags=("--webview", "on", "-e", "webview", "true"))
+        check("WebView navigation (errors and load races)", {
+            "WebViewNavigationTest": "aRefusedLoadEndsTheOneBefore aStoppedLoadLeavesNoPlaceBehind "
+                                     "aFailedLoadHasAnErrorPage theAppsOwnErrorPageStays "
+                                     "aFallbackThatAlsoFailsHasItsOwnErrorPage "
+                                     "returningFromAnErrorRestoresTheTitleToTheApp "
+                                     "aViewDestroyedInAFailedLoadIsSilent aRestoredErrorPageHasItsTitleSaid "
+                                     "theErrorPageIsNamedInTheAppsLanguage aLoadThatNeverStartsIsAnError "
+                                     "theLastOfManyLoadsIsThere aLoadAsAnotherEndsIsStillTheAppsOwn "
+                                     "aPagesOwnReloadOfWhatTheAppLoadedIsAsked",
+        }, flags=("--webview", "on", "-e", "webview", "true"))
     if getattr(args, "online_webview", False):
         check("WebView localhost", {
             "WebViewLocalhostTest": "aPageAndItsPartsAreTheApps backAndForward whatIsPostedCanBeAnswered "
@@ -542,6 +604,36 @@ def suite(args, check):
                                     "twoLoadsInOneTurnEndWithTheSecond aClientAfterARefusedLoad "
                                     "whatIsTooMuchOrGivenUpIsSaid eachViewHasItsOwn",
         }, flags=("--webview", "on", "-e", "webview", "true"), network=True)
+        check("WebView network (requests, redirects, and cookies)", {
+            "WebViewNetworkTest": "aPageArrives aPageFromAssetsUsesTheWeb theWebIsNotLedToTheAppsFiles "
+                                  "theAppIsAskedOnEveryHop anHttpErrorIsAPageToo anHttpStatusThatIsNoneIsHeard "
+                                  "reloadTwiceStaysOnThePage aLoadFromWithinTheEndOfAnotherCanBeStopped "
+                                  "nothingAndAFileLeaveThePageThere aPageThatGoesToAFileWhileItLoadsEnds "
+                                  "reloadWithoutAPageLoadsAgain aFailureHasAndroidsNameForIt aPageThatBreaksOffStays "
+                                  "aServerThatNeverAnswersHoldsNobodyUp whatAPageAsksFor aFormIsPostedOnce "
+                                  "aFormThatFailsWasAPost aFormForANewWindowIsPosted anAddressIsSentAsABrowserSendsIt "
+                                  "aTextMayNameTheWeb aTextMayNameWhatIsBesideIt aScriptMayNameWhatIsBesideIt "
+                                  "aPageMovesWhileALinkLoads aPageChangesItsAddress aNewWindowIsThisView "
+                                  "reloadIsOfThePageThatIsThere theUserAgentIsAnAndroidWebViews "
+                                  "profilesIsolateCookiesAndStorage clearingCookiesWaitsForAnotherViewsRules "
+                                  "defaultHasCookiesAfterANamedPage defaultCanRefuseCookiesAfterANamedPage",
+        }, flags=("--webview", "on"), network=True, fixture=True)
+        check("WebView network (history, headers, downloads, and intercept)", {
+            "WebViewNetworkTest": "aProfileWithoutAnInterceptorDoesNotBorrowOne theAppsCookiesAreThePages "
+                                  "aTextHasTheCookiesOfItsAddress aPagesCookiesAreTheApps removedCookiesAreGoneFromPages "
+                                  "pagesHaveNoCookiesInAnAppThatAcceptsNone noneIsSentFromTheStartToo "
+                                  "aScriptsCookieIsThereForTheCallAfterIt theAppGoesBackAndForward "
+                                  "aPageGoneBackToIsWhereItWas textsAndFailuresHaveTheirPlace "
+                                  "thePagesOwnHistoryIsTheApps aFormIsNotSentAgainByGoingBack "
+                                  "aFormsAnswerCanMoveInItself aFailureInTheFormsPlaceIsNoForm aTitleStaysWithItsEntry "
+                                  "aStoppedMoveLeavesTheListAlone backOverATextToAPlaceInOnePage "
+                                  "theListIsClearedSavedAndRestored theAppPosts theAppsHeadersGoWithItsPage "
+                                  "theAppsHeadersStayOnItsSite aTextMayHaveAFileToFetch aFileIsTheAppsToFetch "
+                                  "whatTheAppLeavesIsTheServers aRedirectIsAskedAboutOnce "
+                                  "aSecondViewIsAskedAboutAServerTheFirstHas whatFailsSaysWhyOnce "
+                                  "aServerOfThisMachineIsNotAskedAbout aPageThatIsAskedAboutIsTheSamePage "
+                                  "aTestLeavesNothingForTheNext norTheNextForThisOne",
+        }, flags=("--webview", "on"), network=True, fixture=True)
 
 
 if __name__ == "__main__":

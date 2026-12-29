@@ -474,13 +474,16 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `shouldInterceptRequest` and public guest methods annotated with `@JavascriptInterface`.
   Use trusted APKs and trusted page content. Any script in the document can call those methods.
   On commit, the client receives the history address in `doUpdateVisitedHistory` and the page address
-  in `onPageCommitVisible`. `createWebMessageChannel()` connects two ports inside the app only.
-  Sending messages or transferring ports to JavaScript remains unsupported.
+  in `onPageCommitVisible`. `createWebMessageChannel()`, `postWebMessage(WebMessage, Uri)`,
+  `WebMessagePort` transfer to and from JavaScript (`window.onmessage` and `event.ports`), and
+  AndroidX `WebViewCompat.addWebMessageListener` work on macOS WKWebView pages (both offline and
+  online). `createPrintDocumentAdapter` lays out and renders the current page into a `PdfDocument`
+  via `onLayout`/`onWrite`; interactive PDF viewing and a system print spooler remain unsupported.
   In `--webview offline`, an explicit HTTPS base with a valid host and no credentials gives in-memory
   HTML its origin on macOS, other bases use `about:blank`, and the page cannot fetch web resources.
-  Add `--no-network` to also restrict the APK's own network access. Printing and PDF viewing remain
-  unsupported. When the macOS WebKit adapter is installed, `Packages` reports `com.android.webview`
-  and `android.software.webview`. It remembers service worker settings without running workers.
+  Add `--no-network` to also restrict the APK's own network access. When the macOS WebKit adapter is
+  installed, `Packages` reports `com.android.webview` and `android.software.webview`. It remembers
+  service worker settings without running workers.
   Traces include local navigation times only. Pages with an HTTPS base share cookies with the guest's
   `CookieManager`. A change may take a moment to appear in an open page. HttpOnly values stay in
   the guest. Script can briefly see its own write under the same name until the manager next reads

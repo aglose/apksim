@@ -31,6 +31,29 @@ final class KitNatives {
       case Web.GLUE + ".managers(Ljava/lang/String;)[Ljava/lang/Object;" -> Web.managers(vm, (String) Interpreter.identity(a[0]));
       case Web.GLUE + ".profile(Landroid/webkit/WebView;Ljava/lang/String;)Ljava/lang/reflect/InvocationHandler;" ->
           ((Web) ((Vm.Obj) a[0]).data).profile((String) Interpreter.identity(a[1]));
+      case Web.GLUE + ".addWebMessageListener(Landroid/webkit/WebView;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/reflect/InvocationHandler;)V" -> {
+        Object[] raw = (Object[]) a[2];
+        String[] rules = raw == null ? null : new String[raw.length];
+        if (raw != null) for (int i = 0; i < raw.length; i++) rules[i] = (String) Interpreter.identity(raw[i]);
+        ((Web) ((Vm.Obj) a[0]).data).addWebMessageListener((String) Interpreter.identity(a[1]), rules, (Vm.Obj) a[3]);
+        yield null;
+      }
+      case Web.GLUE + ".removeWebMessageListener(Landroid/webkit/WebView;Ljava/lang/String;)V" -> {
+        ((Web) ((Vm.Obj) a[0]).data).removeWebMessageListener((String) Interpreter.identity(a[1]));
+        yield null;
+      }
+      case Web.GLUE + ".replyWebMessage(Landroid/webkit/WebView;ILjava/lang/String;Ljava/lang/String;)V" -> {
+        ((Web) ((Vm.Obj) a[0]).data).replyWebMessage((int) a[1], (String) Interpreter.identity(a[2]), (String) Interpreter.identity(a[3]));
+        yield null;
+      }
+      case "Landroid/webkit/WebMessagePort;.nativePost(Landroid/webkit/WebView;IILjava/lang/String;[Landroid/webkit/WebMessagePort;)V" -> {
+        ((Web) ((Vm.Obj) a[0]).data).postPortMessage((int) a[1], (int) a[2], (String) Interpreter.identity(a[3]), (Object[]) a[4]);
+        yield null;
+      }
+      case "Landroid/webkit/WebMessagePort;.nativeClose(Landroid/webkit/WebView;II)V" -> {
+        ((Web) ((Vm.Obj) a[0]).data).closePortInJs((int) a[1], (int) a[2]);
+        yield null;
+      }
       case "Landroid/webkit/CookieManager;.policy(Z)V" -> { Mac.accept(vm, Web.store(a[0]), (int) a[1] != 0); yield null; }
       case "Landroid/webkit/CookieManager;.filled()V" -> { Mac.filled(vm, Web.store(a[0])); yield null; }
       case "Landroid/webkit/CookieManager;.snapshot()[Ljava/lang/String;" -> Mac.cookies(vm, Web.store(a[0]));

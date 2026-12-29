@@ -283,6 +283,199 @@ public final class WebViewTest {
     vm.call(pair[0], "close", "()V");
   }
 
+  private void webMessageJsAndTransfer() throws Exception {
+    String port = "Landroid/webkit/WebMessagePort;", message = "Landroid/webkit/WebMessage;";
+    String callback = "Landroid/webkit/WebMessagePort$WebMessageCallback;";
+    String base = "https://messages.example.test/index.html";
+    vm.call(web.getSettings(), "setJavaScriptEnabled", "(Z)V", 1);
+    web.loadDataWithBaseURL(base, """
+        <!doctype html><script>
+          window.got = [];
+          window.nestedGot = [];
+          window.addEventListener('message', function(e) {
+            got.push(e.data + ':' + (e.ports ? e.ports.length : 0));
+            if (e.ports && e.ports.length === 1) {
+              var p = e.ports[0];
+              got.push('isPort:' + (p instanceof MessagePort));
+              p.onmessage = function(pe) {
+                if (pe.data === 'ping') {
+                  var ch = new MessageChannel();
+                  ch.port1.onmessage = function(ne) {
+                    nestedGot.push(ne.data);
+                    ch.port1.postMessage('nested-ack:' + ne.data);
+                  };
+                  p.postMessage('with-nested', [ch.port2]);
+                } else {
+                  p.postMessage('from-js:' + pe.data);
+                }
+              };
+            }
+          });
+        </script><p>msg</p>""", "text/html", "utf-8", null);
+    settle();
+
+    // 1. postWebMessage origin matching: match, mismatch, wildcard, empty Uri.
+    Obj hello = vm.construct(message, "(Ljava/lang/String;)V", "hello-page");
+    web.postWebMessage(hello, GuestUri.parse("https://messages.example.test/other"));
+    web.postWebMessage(vm.construct(message, "(Ljava/lang/String;)V", "wrong-origin"),
+        GuestUri.parse("https://other.example.test"));
+    web.postWebMessage(vm.construct(message, "(Ljava/lang/String;)V", "wildcard"), GuestUri.parse("*"));
+    web.postWebMessage(vm.construct(message, "(Ljava/lang/String;)V", "empty"), GuestUri.parse(""));
+    awaitScript("got.length === 3");
+    expect("[\"hello-page:0\",\"wildcard:0\",\"empty:0\"]", eval("got"));
+
+    // 2. Port transfer Java -> JS -> Java + pre-queued message + nested JS->Java MessagePort transfer.
+    Object[] pair = (Object[]) vm.call(web.peer, "createWebMessageChannel", "()[" + port);
+    List<String> javaHeard = new java.util.ArrayList<>();
+    List<String> nestedHeard = new java.util.ArrayList<>();
+    Obj[] receivedNested = {null};
+    Obj nestedCb = vm.valueObject(callback);
+    nestedCb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onMessage("); }
+      public Object call(Vm guest, String key, Object[] words) {
+        nestedHeard.add((String) guest.call(words[2], "getData", "()Ljava/lang/String;"));
+        return null;
+      }
+    };
+    Obj mainCb = vm.valueObject(callback);
+    mainCb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onMessage("); }
+      public Object call(Vm guest, String key, Object[] words) {
+        String d = (String) guest.call(words[2], "getData", "()Ljava/lang/String;");
+        javaHeard.add(d);
+        Object[] ps = (Object[]) guest.call(words[2], "getPorts", "()[" + port);
+        if (ps != null && ps.length == 1) {
+          receivedNested[0] = (Obj) ps[0];
+          guest.call(receivedNested[0], "setWebMessageCallback", "(" + callback + ")V", nestedCb);
+          guest.call(receivedNested[0], "postMessage", "(" + message + ")V",
+              guest.construct(message, "(Ljava/lang/String;)V", "hello-nested"));
+        }
+        return null;
+      }
+    };
+    vm.call(pair[0], "setWebMessageCallback", "(" + callback + ")V", mainCb);
+    vm.call(pair[0], "postMessage", "(" + message + ")V", vm.construct(message, "(Ljava/lang/String;)V", "pre-queued"));
+    Object[] transfer = (Object[]) Interpreter.newArray(vm, "[" + port, 1);
+    transfer[0] = pair[1];
+    web.postWebMessage(vm.construct(message, "(Ljava/lang/String;[" + port + ")V", "init-port", (Object) transfer),
+        GuestUri.parse("https://messages.example.test"));
+    // Transferred port is neutered in Java.
+    boolean threw = false;
+    try {
+      vm.call(pair[1], "postMessage", "(" + message + ")V", hello);
+    } catch (Vm.Thrown expected) {
+      threw = true;
+    }
+    if (!threw) throw new AssertionError("transferred port accepted postMessage");
+    until(() -> javaHeard.contains("from-js:pre-queued"), "pre-queued port echo");
+    awaitScript("got.includes('isPort:true')");
+    vm.call(pair[0], "postMessage", "(" + message + ")V", vm.construct(message, "(Ljava/lang/String;)V", "ping"));
+    until(() -> nestedHeard.contains("nested-ack:hello-nested"), "nested port roundtrip");
+    expect("[\"hello-nested\"]", eval("nestedGot"));
+    vm.call(pair[0], "close", "()V");
+    vm.call(receivedNested[0], "close", "()V");
+
+    // 3. AndroidX WebViewCompat.addWebMessageListener boundary interface + JsReplyProxy.
+    List<String> listenerHeard = new java.util.ArrayList<>();
+    Obj boundaryListener = vm.valueObject("Ljava/lang/reflect/InvocationHandler;");
+    boundaryListener.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("invoke("); }
+      public Object call(Vm guest, String key, Object[] words) {
+        Object[] args = (Object[]) words[3];
+        Obj msgH = (Obj) args[1];
+        Obj originUri = (Obj) args[2];
+        boolean isMain = Boolean.TRUE.equals(args[3]);
+        Obj replyH = (Obj) args[4];
+        Obj msgMethod = (Obj) guest.call(
+            guest.callStatic("Ljava/lang/Class;", "forName", "(Ljava/lang/String;)Ljava/lang/Class;",
+                "org.chromium.support_lib_glue.SupportLibReflectionUtil$WebMessageStub"),
+            "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
+            "getData", Interpreter.newArray(guest, "[Ljava/lang/Class;", 0));
+        String d = (String) guest.call(msgH, "invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;",
+            null, msgMethod, null);
+        listenerHeard.add(d + "@" + GuestUri.of(originUri).text() + ":" + isMain);
+        Obj replyMethod = (Obj) guest.call(
+            guest.callStatic("Ljava/lang/Class;", "forName", "(Ljava/lang/String;)Ljava/lang/Class;",
+                "org.chromium.support_lib_glue.SupportLibReflectionUtil$ReplyProxyStub"),
+            "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
+            "postMessage", new Object[]{guest.callStatic("Ljava/lang/Class;", "forName", "(Ljava/lang/String;)Ljava/lang/Class;", "java.lang.String")});
+        guest.call(replyH, "invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;",
+            null, replyMethod, new Object[]{"reply-from-java:" + d});
+        return null;
+      }
+    };
+    web.addWebMessageListener("hostBridge", new String[]{"https://messages.example.test"}, boundaryListener);
+    web.loadDataWithBaseURL(base, """
+        <!doctype html><script>
+          window.replies = [];
+          hostBridge.onmessage = function(e) { replies.push(e.data); };
+          hostBridge.postMessage('from-listener');
+        </script>""", "text/html", "utf-8", null);
+    settle();
+    until(() -> !listenerHeard.isEmpty(), "web message listener");
+    expect("[from-listener@https://messages.example.test:true]", listenerHeard.toString());
+    awaitScript("replies.length === 1 && replies[0] === 'reply-from-java:from-listener'");
+    // Origin rule excludes other origins.
+    web.loadDataWithBaseURL("https://other.example.test/", "<p>other</p>", "text/html", "utf-8", null);
+    settle();
+    expect("\"undefined\"", eval("typeof hostBridge"));
+    // Removing the listener prevents injection on reload.
+    web.removeWebMessageListener("hostBridge");
+    web.loadDataWithBaseURL(base, "<p>removed</p>", "text/html", "utf-8", null);
+    settle();
+    expect("\"undefined\"", eval("typeof hostBridge"));
+  }
+
+  private void printAdapter() throws Exception {
+    Obj adapter = web.createPrintDocumentAdapter("report.pdf");
+    String[] laidOut = {null};
+    int[] pages = {0};
+    Obj layoutCb = vm.valueObject("Landroid/print/PrintDocumentAdapter$LayoutResultCallback;");
+    layoutCb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onLayout"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        if (key.startsWith("onLayoutFinished")) {
+          laidOut[0] = (String) guest.call(words[1], "getName", "()Ljava/lang/String;");
+          pages[0] = (int) guest.call(words[1], "getPageCount", "()I");
+        }
+        return null;
+      }
+    };
+    vm.call(adapter, "onStart", "()V");
+    vm.call(adapter, "onLayout",
+        "(Landroid/print/PrintAttributes;Landroid/print/PrintAttributes;Landroid/os/CancellationSignal;Landroid/print/PrintDocumentAdapter$LayoutResultCallback;Landroid/os/Bundle;)V",
+        null, null, null, layoutCb, null);
+    expect("report.pdf", laidOut[0]);
+    if (pages[0] != 1) throw new AssertionError("expected 1 page, got " + pages[0]);
+
+    String pdfPath = vm.storage.tempDir() + "/web-print.pdf";
+    Obj file = vm.construct("Ljava/io/File;", "(Ljava/lang/String;)V", pdfPath);
+    Obj pfd = (Obj) vm.callStatic("Landroid/os/ParcelFileDescriptor;", "open",
+        "(Ljava/io/File;I)Landroid/os/ParcelFileDescriptor;", file, 0x3c000000);
+    boolean[] wrote = {false};
+    Obj writeCb = vm.valueObject("Landroid/print/PrintDocumentAdapter$WriteResultCallback;");
+    writeCb.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onWrite"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        if (key.startsWith("onWriteFinished")) wrote[0] = true;
+        return null;
+      }
+    };
+    Object allPages = vm.callField("Landroid/print/PageRange;", "ALL_PAGES", "Landroid/print/PageRange;");
+    Object[] rangeArr = (Object[]) Interpreter.newArray(vm, "[Landroid/print/PageRange;", 1);
+    rangeArr[0] = allPages;
+    vm.call(adapter, "onWrite",
+        "([Landroid/print/PageRange;Landroid/os/ParcelFileDescriptor;Landroid/os/CancellationSignal;Landroid/print/PrintDocumentAdapter$WriteResultCallback;)V",
+        (Object) rangeArr, pfd, null, writeCb);
+    vm.call(pfd, "close", "()V");
+    vm.call(adapter, "onFinish", "()V");
+    if (!wrote[0]) throw new AssertionError("onWriteFinished not called");
+    byte[] pdfBytes;
+    try (var in = vm.storage.open(pdfPath)) { pdfBytes = in.readAllBytes(); }
+    String head = new String(pdfBytes, 0, Math.min(5, pdfBytes.length), java.nio.charset.StandardCharsets.US_ASCII);
+    expect("%PDF-", head);
+  }
+
   private void interruptedEvaluations() throws Exception {
     web.loadData("<p>first</p>", "text/html", null);
     settle();
@@ -494,7 +687,7 @@ public final class WebViewTest {
     eval("document.body.insertAdjacentHTML('beforeend','<section><app-label></app-label></section>');0");
     expect("\"normal\"", eval("getComputedStyle(document.documentElement).colorScheme"));
 
-    web.loadData("<style>body{background:#123456}</style><p>Styled</p>", "text/html", null);
+    web.loadData("<style>body{background:%23123456}</style><p>Styled</p>", "text/html", null);
     settle();
     expect("\"normal\"", eval("getComputedStyle(document.documentElement).colorScheme"));
     until(() -> center(0xff123456), "author background");
@@ -539,8 +732,8 @@ public final class WebViewTest {
     vm.call(web.getSettings(), "setJavaScriptEnabled", "(Z)V", 0);
     String html = """
         <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>plain</title>
-        <style>body{margin:0;height:3000px;background:#00cc00} input{position:absolute;left:0;top:0;width:200px;height:60px}</style>
-        <input id="box" onclick="document.body.style.background='#ff0000'">
+        <style>body{margin:0;height:3000px;background:rgb(0,204,0)} input{position:absolute;left:0;top:0;width:200px;height:60px}</style>
+        <input id="box" onclick="document.body.style.background='rgb(255,0,0)'">
         <script>document.title='scripted'</script>
         """;
     web.loadData(html, "text/html", "utf-8");
@@ -637,6 +830,8 @@ public final class WebViewTest {
     commits();
     ports();
     if (Mac.require().name().equals("webkit-macos")) {
+      webMessageJsAndTransfer();
+      printAdapter();
       supersededErrors();
       navigation();
       darkening();

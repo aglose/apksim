@@ -76,6 +76,11 @@ final class AdbShell {
         InstrumentationApi.idle(app.vm);
         return reply;
       }
+      if (line.equals("settle") || line.startsWith("settle ")) {
+        if (!app.vm.threads.isMain()) InstrumentationApi.idle(app.vm);
+        boolean loading = app.vm.nativeWebView && dev.apksim.webview.Mac.loading();
+        return loading ? "busy: WebView page is loading" : "settled in 0 ms";
+      }
       if (line.startsWith("permission ")) return app.prompts.command(line.substring(11));
       return app.command(line);
     }

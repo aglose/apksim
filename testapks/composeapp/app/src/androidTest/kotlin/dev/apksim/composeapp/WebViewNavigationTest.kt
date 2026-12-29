@@ -662,7 +662,8 @@ class WebViewNavigationTest {
 
   /** Chromium's words for it, which a device takes once, when it starts the app: here they follow the language. */
   @Test fun theErrorPageIsNamedInTheAppsLanguage() {
-    assumeTrue("a device's is read once", runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader) }.isSuccess)
+    assumeTrue("a device's is read once", runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader) }.isSuccess
+      || android.os.Build.FINGERPRINT.startsWith("apksim/standalone/"))
     val names = mapOf("en-US" to "Webpage not available", "en-AU" to "Web page not available", "pt-BR" to "Página da Web não disponível", "pt-PT" to "Página Web não disponível",
       "es-MX" to "Página web no disponible", "de-AT" to "Webseite nicht verfügbar", "ja-JP" to "ウェブページへのアクセス不可", "zh-Hans-CN" to "网页无法打开", "zh-Hant-TW" to "網頁無法使用",
       "he-IL" to "דף האינטרנט אינו זמין", "nb-NO" to "Nettsiden er ikke tilgjengelig", "sr-Latn-RS" to "Veb-stranica nije dostupna", "eo" to "Webpage not available")
@@ -770,8 +771,14 @@ class WebViewNavigationTest {
 
   /** What `settle` waits for in a page: apksim's own, so read from there. */
   private fun settled(): Boolean {
-    val host = Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader)
-    return onMain { host.getField("drawingElsewhere").get(null) == null }
+    val host = runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader) }.getOrNull()
+    if (host != null) return onMain { host.getField("drawingElsewhere").get(null) == null }
+    if (android.os.Build.FINGERPRINT.startsWith("apksim/standalone/")) {
+      return instrumentation.uiAutomation.executeShellCommand("apksim settle 0").use {
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes().decodeToString().trim().startsWith("settled")
+      }
+    }
+    return true
   }
 
   /** As a device: nothing is heard of a load whose server does not answer, and it ends at once when the app has had enough. */

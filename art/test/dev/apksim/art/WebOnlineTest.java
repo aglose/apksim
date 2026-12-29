@@ -144,6 +144,83 @@ public final class WebOnlineTest {
         "--network-host", "api.example.test=127.0.0.1:8080", "testapks/keyboard-fixture/keyboard-fixture.apk"});
   }
 
+  private static void checkWebMessageOriginRulesAndPorts() {
+    expect("*", WebMessages.normalizeTargetOrigin(""));
+    expect("*", WebMessages.normalizeTargetOrigin("*"));
+    expect("https://example.test", WebMessages.normalizeTargetOrigin("https://Example.Test:443/path?q=1"));
+    expect("http://a.test:8080", WebMessages.normalizeTargetOrigin("http://A.Test:8080/x"));
+    expect(null, WebMessages.normalizeTargetOrigin("not-a-uri"));
+
+    expect("*", WebMessages.normalizeRule("*"));
+    expect("https://app.example.test", WebMessages.normalizeRule("https://APP.Example.Test:443"));
+    expect("https://*.example.test", WebMessages.normalizeRule("https://*.Example.Test"));
+    expect("http://*.example.test:8080", WebMessages.normalizeRule("http://*.example.test:8080"));
+    expect(true, WebMessages.matchesAny("https://sub.example.test", List.of("https://*.example.test")));
+    expect(false, WebMessages.matchesAny("https://example.test", List.of("https://*.example.test")));
+    expect(false, WebMessages.matchesAny("https://evil-example.test", List.of("https://*.example.test")));
+    expect(false, WebMessages.matchesAny("http://sub.example.test", List.of("https://*.example.test")));
+    expect(true, WebMessages.matchesAny("null", List.of("*")));
+    for (String bad : List.of("", "ftp://example.test", "https://example.test/path", "https://user@example.test", "https://*")) {
+      boolean threw = false;
+      try { WebMessages.normalizeRule(bad); }
+      catch (Vm.Thrown expected) { threw = true; }
+      if (!threw) throw new AssertionError("expected invalid origin rule rejected: " + bad);
+    }
+
+    // In-guest WebMessagePort transfer state checks and PrintDocumentAdapter smoke test (no native browser needed).
+    Vm vm = new Vm(List.of(), "dev.apksim.test");
+    vm.framework.launch("Landroid/app/Activity;");
+    Vm.Obj activity = vm.framework.stack.element().activity;
+    Vm.Obj peer = vm.construct("Landroid/webkit/WebView;", "(Landroid/content/Context;)V", activity);
+    Web web = (Web) peer.data;
+    Object[] pair = web.createWebMessageChannel();
+    expect(1, vm.call(pair[0], "canTransfer", "()Z"));
+    vm.call(pair[0], "close", "()V");
+    expect(0, vm.call(pair[0], "canTransfer", "()Z"));
+    // Posting a message with a closed port must throw IllegalStateException.
+    Object[] badPorts = (Object[]) Interpreter.newArray(vm, "[Landroid/webkit/WebMessagePort;", 1);
+    badPorts[0] = pair[0];
+    Vm.Obj badMsg = vm.construct("Landroid/webkit/WebMessage;", "(Ljava/lang/String;[Landroid/webkit/WebMessagePort;)V", "x", (Object) badPorts);
+    boolean closedThrew = false;
+    try { web.postWebMessage(badMsg, GuestUri.parse("*")); }
+    catch (Vm.Thrown expected) { closedThrew = true; }
+    if (!closedThrew) throw new AssertionError("expected closed port transfer rejection");
+    // ServiceWorkerWebSettings defaults and permission check without INTERNET.
+    Vm.Obj sw = WebControllers.Workers.getInstance(vm);
+    Vm.Obj swSettings = (Vm.Obj) vm.call(sw, "getServiceWorkerWebSettings", "()Landroid/webkit/ServiceWorkerWebSettings;");
+    expect(-1, vm.call(swSettings, "getCacheMode", "()I"));
+    expect(1, vm.call(swSettings, "getAllowContentAccess", "()Z"));
+    expect(1, vm.call(swSettings, "getAllowFileAccess", "()Z"));
+    // PrintDocumentAdapter returned non-null even without nativeWebView.
+    Vm.Obj adapter = web.createPrintDocumentAdapter("doc");
+    if (adapter == null) throw new AssertionError("expected non-null PrintDocumentAdapter");
+  }
+
+  private static void checkHeadersAndFramingEdgeCases() throws Exception {
+    expect(true, WebTransport.header("X-Custom", "value-1"));
+    expect(false, WebTransport.header("Connection", "keep-alive"));
+    expect(false, WebTransport.header("Cookie", "a=1"));
+    expect(false, WebTransport.header("Transfer-Encoding", "chunked"));
+    expect(false, WebTransport.header("X-Bad", "a\r\nb"));
+    expect(false, WebTransport.header("Bad Name", "v"));
+
+    // 100 Continue followed by 204 No Content and multiple Set-Cookie + merged Vary headers.
+    String wire = "HTTP/1.1 100 Continue\r\n\r\n"
+        + "HTTP/1.1 204 No Content\r\n"
+        + "Set-Cookie: a=1; Path=/\r\n"
+        + "Set-Cookie: b=2; Path=/; HttpOnly\r\n"
+        + "Vary: Origin\r\n"
+        + "Vary: Accept-Encoding\r\n\r\n";
+    List<String> cookies = new ArrayList<>();
+    try (WebTransport.Response res = WebTransport.response(
+        new ByteArrayInputStream(wire.getBytes(StandardCharsets.ISO_8859_1)), "GET", cookies::add)) {
+      expect(204, res.status());
+      expect(List.of("a=1; Path=/", "b=2; Path=/; HttpOnly"), cookies);
+      expect("Origin, Accept-Encoding", res.headers().get("Vary"));
+      expect(0, res.body().readAllBytes().length);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     checkLocations();
     checkHosts();
@@ -153,6 +230,8 @@ public final class WebOnlineTest {
     checkHistory();
     checkWebSocketSecurityAndLifecycle();
     checkNetworkHostAllowedWithoutOnlineWebView();
+    checkWebMessageOriginRulesAndPorts();
+    checkHeadersAndFramingEdgeCases();
     System.out.println("ART online WebView helpers passed");
   }
 }

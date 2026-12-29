@@ -20,7 +20,7 @@ public final class Mac {
   public static boolean online() { return online; }
   public static boolean artTasks() { return delegated; }
   public static volatile java.util.function.LongConsumer onTaskGone;
-  private static final Set<Long> busyPages = ConcurrentHashMap.newKeySet();
+  private static final Map<Long, Long> busyPages = new ConcurrentHashMap<>();
   private static NativeBrowser provider;
   private static Object guest;
   private static LongSupplier clockOffset;
@@ -102,11 +102,22 @@ public final class Mac {
   }
 
   public static void busy(long id, boolean busy) {
-    if (busy) busyPages.add(id);
-    else busyPages.remove(id);
+    busy(id, busy ? Long.MAX_VALUE : 0L);
   }
 
-  public static boolean loading() { return !busyPages.isEmpty(); }
+  public static void busy(long id, long untilNanos) {
+    if (untilNanos == 0L) busyPages.remove(id);
+    else busyPages.put(id, untilNanos);
+  }
+
+  public static boolean loading() {
+    if (busyPages.isEmpty()) return false;
+    long now = System.nanoTime();
+    for (long until : busyPages.values()) {
+      if (until == Long.MAX_VALUE || now < until) return true;
+    }
+    return false;
+  }
 
   public static synchronized void reset() {
     if (provider != null) {

@@ -120,9 +120,20 @@ class WebViewInputTest {
   /** What an instance's `settle` waits for in a page: apksim's own, so read from there. On a device: a moment. */
   private fun settled() {
     val host = runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader) }.getOrNull()
-    if (host == null) return SystemClock.sleep(1000)
-    val waitsFor = host.getField("drawingElsewhere")
-    waitFor("nothing on its way to the page") { onMain { waitsFor.get(null) == null } }
+    if (host != null) {
+      val waitsFor = host.getField("drawingElsewhere")
+      waitFor("nothing on its way to the page") { onMain { waitsFor.get(null) == null } }
+      return
+    }
+    if (onArt) {
+      waitFor("nothing on its way to the page") {
+        instrumentation.uiAutomation.executeShellCommand("apksim settle 0").use {
+          android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes().decodeToString().trim().startsWith("settled")
+        }
+      }
+      return
+    }
+    SystemClock.sleep(1000)
   }
 
   private fun js(script: String): Any? {
@@ -136,6 +147,7 @@ class WebViewInputTest {
   private fun number(script: String): Double = (js(script) as Number).toDouble()
 
   private val onApksim = runCatching { Class.forName("dev.apksim.Host", false, WebView::class.java.classLoader) }.isSuccess
+  private val onArt = android.os.Build.FINGERPRINT.startsWith("apksim/standalone/")
   private val density get() = web.resources.displayMetrics.density
 
   // ---------------------------------------------------------------- fingers, at CSS pixels of the view
@@ -803,7 +815,7 @@ class WebViewInputTest {
   @Test fun keysTypeInTheField() = page(form, "keydown keypress input keyup") {
     tap(60f, 70f)
     keysToThePage = true
-    fun coded(s: String) = if (onApksim) s else s.replace(Regex("/[A-Za-z]+/"), "//")  // a device has `code` from the scan code, and these keys have none
+    fun coded(s: String) = if (onApksim || onArt) s else s.replace(Regex("/[A-Za-z]+/"), "//")  // a device has `code` from the scan code, and these keys have none
     assertEquals("a", js("document.activeElement.id"))
     type("ab")
     assertEquals("ab", js("a.value"))
