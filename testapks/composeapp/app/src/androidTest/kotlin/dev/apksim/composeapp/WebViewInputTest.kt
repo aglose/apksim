@@ -28,6 +28,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -1312,6 +1313,26 @@ class WebViewInputTest {
         waitFor("a view as high as there is room, round $it") { onMain { web.height } > 300 * density }
         load(page)
         waitFor("as high as at first ($first), round $it") { onMain { web.height } == first }
+      }
+    }
+  }
+
+  /** In a HorizontalScrollView, longer than there is room and wider than the display: its right side is there to scroll to. */
+  @Test fun aWideAndLongPageKeepsItsRightSide() {
+    page("", setUp = {
+      (it.web.parent as ViewGroup).removeView(it.web)
+      it.setContentView(HorizontalScrollView(it).apply { addView(it.web, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)) })
+    }) {
+      load("<div style='width:1000px;height:3000px;background:#00f'></div>")
+      waitFor("a view as wide as its page") { onMain { web.width } == (1000 * density).toInt() }
+      assertTrue("no longer than there is room", onMain { web.height } < 3000 * density)
+      val right = 900f * density  // (a Canvas has a density of its own)
+      waitFor("its right side") {
+        onMain {
+          val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+          web.draw(Canvas(bitmap).apply { translate(-right, -20f) })
+          bitmap.getPixel(0, 0).also { bitmap.recycle() } == Color.BLUE
+        }
       }
     }
   }

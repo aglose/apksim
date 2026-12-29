@@ -606,13 +606,17 @@ static void map_error(GError *err, const char **out_domain, int64_t *out_code) {
 /**
  * A page longer than the view that asks it for its height (there is no more room), or than a picture can be: it is laid out for
  * the view's height and scrolls in it, and a picture is of what it has scrolled to. A view as high as SimWebView.drawnHeight
- * goes may be longer than that itself. One CSS pixel more is rounding.
+ * goes may be longer than that itself. One CSS pixel more is rounding. For a view of open width the window is as wide as the
+ * display: a wider page is pictured whole, or its right side would be missing.
  */
 static gboolean view_is_giant(SimView *v) {
   double d = v->density > 0 ? v->density : 1.0f;
   double h = v->content_h * d;
+  if (!v->open_height) return FALSE;
+  if (h > 16000.0) return TRUE;
+  if (v->open_width > 0 && v->content_w * d > v->open_width + d) return FALSE;
   int drawn = MIN(16384, (16 << 20) / CLAMP(v->width_px, 1, 16384));
-  return v->open_height && (h > 16000.0 || (v->height_px > 0 && v->height_px < drawn && h > v->height_px + d));
+  return v->height_px > 0 && v->height_px < drawn && h > v->height_px + d;
 }
 
 static gboolean snapshot_timer_cb(gpointer data);
