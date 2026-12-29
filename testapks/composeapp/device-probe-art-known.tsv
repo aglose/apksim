@@ -16,7 +16,7 @@ feature.hardware.microphone	app,activity	false	(b) the engine's own sound device
 feature.software.device_admin	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.picture_in_picture	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.print	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
-feature.software.webview	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
+feature.software.webview	app,activity	false	linux: (b) no macOS WKWebView on Linux; macOS reports the WebView feature when installed
 obj.bluetoothAdapter.getDiscoverableTimeout	app,activity	null	(b) the simulated controller is not discoverable, matching the default runtime
 obj.bluetoothAdapter.getMaxConnectedAudioDevices	app,activity	<0	(b) the simulated controller has no audio profiles, matching the default runtime
 obj.bluetoothAdapter.isLePeriodicAdvertisingSupported	app,activity	false	(b) the simulated BLE scanner receives regular advertisements without periodic synchronization
@@ -65,7 +65,7 @@ static.TrafficStats.getTotalRxPackets	app,activity	0	(b) guest traffic only, no 
 static.TrafficStats.getTotalTxBytes	app,activity	0	(b) guest traffic only, no background system traffic
 static.TrafficStats.getTotalTxPackets	app,activity	0	(b) guest traffic only, no background system traffic
 static.UserManager.supportsMultipleUsers	app,activity	false	(b) a property of the device's build
-static.WebView.getCurrentWebViewPackage	app,activity	null	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
+static.WebView.getCurrentWebViewPackage	app,activity	null	linux: (b) no macOS WKWebView on Linux; macOS reports the WebView package when installed
 svc.accessibility.getAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.accessibility.getInstalledAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.account.getAuthenticatorTypes	app,activity	empty	(b) a phone without this service, or with nothing installed for it

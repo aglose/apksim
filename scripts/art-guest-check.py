@@ -284,7 +284,7 @@ def suite(args, check):
     check("Simulated camera disabled", {
         "CameraTest": "theCameraFeaturesFollowTheOption aCameraAppIsThereOnlyWithACamera cameraManagerListsABackAndAFrontCameraOrNone",
     }, flags=("--camera", "off", "-e", "camera", "off"))
-    # Recorder and encoder surface tests depend on MediaRecorder and MediaCodec H.264 encoder support.
+    # Recorder surface test depends on MediaRecorder; encoder surface runs on macOS ARM64 below.
     check("Simulated camera", {
         "CameraTest": (
             "recordingProfilesMatchTheFakeCameras theCameraFeaturesFollowTheOption "
@@ -390,6 +390,9 @@ def suite(args, check):
                 "anInputSurfaceIsForAnEncoderConfiguredForOne aDecodersPicturesGoIntoAnEncodersSurface "
                 "aViewShowsAPictureWithoutARotationAsItIs"),
         })
+        check("Simulated camera encoder", {
+            "CameraTest": "aCameraSessionWritesToAnEncodersSurface",
+        }, flags=("--camera", "fake", "-e", "camera", "fake"))
     if args.descriptors:
         check("Guest descriptor ownership", {
             "DescriptorOwnershipTest": (

@@ -74,6 +74,7 @@ final class Packages {
     if (feature == null) return false;
     Boolean present = of(vm).overrides.get(feature);
     if (present != null) return present;
+    if (feature.equals("android.software.webview")) return hasWebView(vm);
     if (feature.startsWith("android.hardware.sensor.")) return SensorControls.features(vm).contains(feature);
     if (Camera.FEATURES.contains(feature)) return Camera.enabled(vm);
     if (Bluetooth.FEATURES.contains(feature)) return true;
