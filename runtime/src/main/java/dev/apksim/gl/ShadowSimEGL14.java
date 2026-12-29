@@ -441,9 +441,13 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
   protected static boolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     long buffer = surface == null ? 0 : EglWindow.beforeSwap(surface.getNativeHandle());
     if (!on()) return ShadowEGL14.eglSwapBuffers(dpy, surface);
-    boolean swapped = ok(Gl.call("eglSwapBuffers", "IPP", ptr(dpy), Gl.address(buffer)));
-    if (swapped && surface != null) EglWindow.swapped(surface.getNativeHandle());
-    return swapped;
+    // A disconnected window maps to EGL_NO_SURFACE. Let EGL set and clear the thread's EGL_BAD_SURFACE
+    // normally, including if the queue disappeared during the driver's swap.
+    if (!ok(Gl.call("eglSwapBuffers", "IPP", ptr(dpy), Gl.address(buffer)))) return false;
+    if (surface != null && EglWindow.swapped(surface.getNativeHandle()) == 0) {
+      return ok(Gl.call("eglSwapBuffers", "IPP", ptr(dpy), MemorySegment.NULL));
+    }
+    return true;
   }
 
   @Implementation

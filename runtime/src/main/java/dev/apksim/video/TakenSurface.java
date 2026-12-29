@@ -44,7 +44,7 @@ public final class TakenSurface {
   public void update(int width, int height) {
     format = window.mWindowAttributes.format;
     if (texture == null) {
-      texture = new SurfaceTexture(false);
+      texture = ShadowSimSurfaceTexture.windowTexture();
       VideoSurfaces.attach(texture, window.getView(), this);
       // The name first: it says whose surface this is (VideoSurfaces.textureOf) as soon as the handle makes it valid.
       ReflectionHelpers.setField(Surface.class, window.mSurface, "mName", texture.toString());

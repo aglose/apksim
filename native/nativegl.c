@@ -435,7 +435,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_windows(JNIEnv *env, jc
   m_pbuffer = (*env)->GetStaticMethodID(env, windows, "pbuffer", "(J)J");
   m_handle = !m_pbuffer ? NULL : (*env)->GetStaticMethodID(env, windows, "handle", "(J)J");
   m_before_swap = !m_handle ? NULL : (*env)->GetStaticMethodID(env, windows, "beforeSwap", "(J)J");
-  m_swapped = !m_before_swap ? NULL : (*env)->GetStaticMethodID(env, windows, "swapped", "(J)V");
+  m_swapped = !m_before_swap ? NULL : (*env)->GetStaticMethodID(env, windows, "swapped", "(J)J");
   m_destroy = !m_swapped ? NULL : (*env)->GetStaticMethodID(env, windows, "destroying", "(JJ)V");
   m_time = !m_destroy ? NULL : (*env)->GetStaticMethodID(env, windows, "time", "(JJ)V");
   if (m_time) atomic_store(&java_windows, (*env)->NewGlobalRef(env, windows));
@@ -1210,8 +1210,10 @@ static EGLBoolean e_swap_buffers(EGLDisplay display, EGLSurface surface) {
   WinSurface *ws = surface_use(surface);
   if (!ws) {
     EGLSurface pbuffer = java_surface(surface, &m_before_swap);
+    // Java's window may have lost its queue before the swap or during readback.
+    if (surface && !pbuffer) return fail(EGL_BAD_SURFACE);
     EGLBoolean r = LOCKED(real.SwapBuffers(display, pbuffer));
-    if (r) java_window(surface, &m_swapped, 0);
+    if (r && surface && !java_surface(surface, &m_swapped)) return fail(EGL_BAD_SURFACE);
     return r;
   }
   EGLBoolean r = EGL_TRUE;

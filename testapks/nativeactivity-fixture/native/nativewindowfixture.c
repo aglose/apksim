@@ -10,7 +10,7 @@
 // top-left quarter on green (blue in landscape). It keeps the first buffer it locks after two frames until the
 // activity stopped, then tries to draw once more. The first window's thread shows the soft keyboard, the second's hides it.
 //
-// Egl_onCreate keeps a current EGL window surface through teardown, then tries to swap it again.
+// Egl_onCreate and JavaEgl_onCreate keep a current EGL window surface through teardown, then try to swap it again.
 #include <EGL/egl.h>
 #include <android/native_activity.h>
 #include <android/native_window.h>
@@ -276,7 +276,10 @@ static void release_surface(JNIEnv *env, jobject surface) {
 static int disconnected(JNIEnv *env, jobject surface, ANativeWindow *old) {
   ANativeWindow *w = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
   if (!w) return 1;
-  int ok = w == old && draw(w) < 0;
+  ANativeWindow_Buffer buffer;
+  int locked = ANativeWindow_lock(w, &buffer, NULL) == 0;
+  if (locked) ANativeWindow_unlockAndPost(w);
+  int ok = !locked && (old ? w == old : ANativeWindow_toSurface(env, w) == NULL);
   ANativeWindow_release(w);
   return ok;
 }
@@ -289,9 +292,6 @@ static void drawer_created(ANativeActivity *activity, ANativeWindow *window) {
     say(disconnected(env, stale, retained) && disconnected(env, saved_surface, retained)
         ? "roundtrip disconnected" : "roundtrip reused");
     if (stale && !(*env)->IsSameObject(env, stale, saved_surface)) release_surface(env, stale);
-    if (saved_surface && !(*env)->IsSameObject(env, stale, saved_surface)) release_surface(env, saved_surface);
-    (*env)->DeleteGlobalRef(env, saved_surface);
-    saved_surface = NULL;
     say(retained != window && draw(retained) < 0 ? "retained window disconnected" : "retained window reused");
     ANativeWindow_release(retained);
     retained = NULL;
@@ -329,13 +329,22 @@ static void drawer_destroyed(ANativeActivity *activity, ANativeWindow *window) {
 }
 
 static void drawer_stop(ANativeActivity *activity) {
-  (void)activity;
   say("stop");
   if (leaving == NULL) return;
   atomic_store(&leaving->gone, 1);
   pthread_join(leaving->thread, NULL);
   free(leaving);
   leaving = NULL;
+  if (!retained && saved_surface) {
+    // Second Home: only the first window's Java wrapper survived. Collect before reacquiring from it.
+    JNIEnv *env = activity->env;
+    jclass system = (*env)->FindClass(env, "java/lang/System");
+    (*env)->CallStaticVoidMethod(env, system, (*env)->GetStaticMethodID(env, system, "gc", "()V"));
+    say(disconnected(env, saved_surface, NULL) ? "wrapper disconnected" : "wrapper revived");
+    release_surface(env, saved_surface);
+    (*env)->DeleteGlobalRef(env, saved_surface);
+    saved_surface = NULL;
+  }
 }
 
 static void drawer_destroy(ANativeActivity *activity) {
@@ -410,6 +419,47 @@ void Lifecycle_onCreate(ANativeActivity *activity, void *saved_state, size_t sav
 static EGLDisplay display;
 static EGLContext context;
 static EGLSurface surface;
+static int java_egl;
+static jobject java_display, java_surface;
+
+// Use the same display and config as the native context, but let EGL14 make the window from the app's Surface.
+static EGLSurface java_window(JNIEnv *env, EGLConfig config, ANativeWindow *window) {
+  jclass egl = (*env)->FindClass(env, "android/opengl/EGL14");
+  jmethodID get = (*env)->GetStaticMethodID(env, egl, "eglGetDisplay", "(I)Landroid/opengl/EGLDisplay;");
+  java_display = (*env)->NewGlobalRef(env, (*env)->CallStaticObjectMethod(env, egl, get, 0));
+  EGLint id;
+  if (!eglGetConfigAttrib(display, config, EGL_CONFIG_ID, &id)) return NULL;
+  jint attrs[] = {EGL_CONFIG_ID, id, EGL_NONE};
+  jintArray want = (*env)->NewIntArray(env, 3);
+  (*env)->SetIntArrayRegion(env, want, 0, 3, attrs);
+  jobjectArray configs = (*env)->NewObjectArray(env, 1, (*env)->FindClass(env, "android/opengl/EGLConfig"), NULL);
+  jmethodID choose = (*env)->GetStaticMethodID(env, egl, "eglChooseConfig",
+      "(Landroid/opengl/EGLDisplay;[II[Landroid/opengl/EGLConfig;II[II)Z");
+  if (!(*env)->CallStaticBooleanMethod(env, egl, choose, java_display, want, 0, configs, 0, 1,
+                                       (*env)->NewIntArray(env, 1), 0)) return NULL;
+  jobject wrapper = ANativeWindow_toSurface(env, window);
+  jmethodID create = (*env)->GetStaticMethodID(env, egl, "eglCreateWindowSurface",
+      "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLConfig;Ljava/lang/Object;[II)Landroid/opengl/EGLSurface;");
+  jobject result = (*env)->CallStaticObjectMethod(env, egl, create, java_display,
+                                                  (*env)->GetObjectArrayElement(env, configs, 0), wrapper, want, 2);
+  release_surface(env, wrapper);
+  if (!result) return NULL;
+  java_surface = (*env)->NewGlobalRef(env, result);
+  jmethodID handle = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, result), "getNativeHandle", "()J");
+  return (EGLSurface)(uintptr_t)(*env)->CallLongMethod(env, result, handle);
+}
+
+static void java_swap(JNIEnv *env, int live) {
+  jclass egl = (*env)->FindClass(env, "android/opengl/EGL14");
+  jmethodID swap = (*env)->GetStaticMethodID(env, egl, "eglSwapBuffers",
+      "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;)Z");
+  jmethodID error = (*env)->GetStaticMethodID(env, egl, "eglGetError", "()I");
+  jboolean ok = (*env)->CallStaticBooleanMethod(env, egl, swap, java_display, java_surface);
+  jint code = (*env)->CallStaticIntMethod(env, egl, error);
+  if (live) say(ok && code == EGL_SUCCESS ? "live Java swap taken" : "live Java swap failed check");
+  else say(!ok && code == EGL_BAD_SURFACE && (*env)->CallStaticIntMethod(env, egl, error) == EGL_SUCCESS
+           ? "late Java swap refused" : "late Java swap failed check");
+}
 
 static void egl_created(ANativeActivity *activity, ANativeWindow *window) {
   display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -422,9 +472,11 @@ static void egl_created(ANativeActivity *activity, ANativeWindow *window) {
     const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
     if (eglInitialize(display, NULL, NULL) && eglChooseConfig(display, want, &config, 1, &count) && count) {
       context = eglCreateContext(display, config, EGL_NO_CONTEXT, version);
-      surface = eglCreateWindowSurface(display, config, window, NULL);
-      if (context && surface && eglMakeCurrent(display, surface, surface, context) && eglSwapBuffers(display, surface))
-        say("live swap taken");
+      surface = java_egl ? java_window(activity->env, config, window) : eglCreateWindowSurface(display, config, window, NULL);
+      if (context && surface && eglMakeCurrent(display, surface, surface, context)) {
+        if (eglSwapBuffers(display, surface)) say("live swap taken");
+        if (java_egl) java_swap(activity->env, 1);
+      }
     }
   }
   ANativeActivity_finish(activity);
@@ -434,15 +486,26 @@ static void egl_stopped(ANativeActivity *activity) {
   if (!surface) return;
   if (eglGetCurrentSurface(EGL_DRAW) == surface) {
     EGLBoolean swapped = eglSwapBuffers(display, surface);
-    say(!swapped && eglGetError() == EGL_BAD_SURFACE ? "late swap refused" : "late swap failed check");
+    say(!swapped && eglGetError() == EGL_BAD_SURFACE && eglGetError() == EGL_SUCCESS
+        ? "late swap refused" : "late swap failed check");
+    if (java_egl) java_swap(activity->env, 0);
   }
   eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   eglDestroySurface(display, surface);
   eglDestroyContext(display, context);
   eglTerminate(display);
+  if (java_egl) {
+    (*activity->env)->DeleteGlobalRef(activity->env, java_surface);
+    (*activity->env)->DeleteGlobalRef(activity->env, java_display);
+  }
 }
 
 void Egl_onCreate(ANativeActivity *activity, void *saved_state, size_t saved_state_size) {
   activity->callbacks->onNativeWindowCreated = egl_created;
   activity->callbacks->onStop = egl_stopped;
+}
+
+void JavaEgl_onCreate(ANativeActivity *activity, void *saved_state, size_t saved_state_size) {
+  java_egl = 1;
+  Egl_onCreate(activity, saved_state, saved_state_size);
 }

@@ -31,6 +31,7 @@ public class ShadowSimSurfaceTexture extends ShadowSurfaceTexture {
 
   @RealObject private SurfaceTexture real;
   private volatile long defaultSize;
+  private boolean window;
 
   private record Queued(GraphicFrame frame, long timestamp) {}
 
@@ -47,6 +48,18 @@ public class ShadowSimSurfaceTexture extends ShadowSurfaceTexture {
   private static ShadowSimSurfaceTexture shadow(SurfaceTexture texture) {
     Object shadow = texture == null ? null : org.robolectric.shadow.api.Shadow.extract(texture);
     return shadow instanceof ShadowSimSurfaceTexture s ? s : null;
+  }
+
+  /** A taken window's queue. Remember its kind even after VideoSurfaces.detach, without keeping the view. */
+  static SurfaceTexture windowTexture() {
+    SurfaceTexture texture = new SurfaceTexture(false);
+    shadow(texture).window = true;
+    return texture;
+  }
+
+  public static boolean isWindow(SurfaceTexture texture) {
+    ShadowSimSurfaceTexture s = shadow(texture);
+    return s != null && s.window;
   }
 
   /** The size [texture] was given with setDefaultBufferSize, {width, height}, or null: also for one no view shows. */

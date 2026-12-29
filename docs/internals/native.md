@@ -815,8 +815,11 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   window. An app thread may hold its own reference across a stop, but even fixed-size buffers cannot be locked
   after the queue closes. ViewRootImpl reuses its Java Surface for the next queue, so a taken window keeps only
   its original SurfaceTexture. `ANativeWindow_toSurface` gives each caller a separately releasable wrapper of
-  that texture (null once closed). `fromSurface` finds the same window by texture, even for a wrapper kept over
-  Home. A new queue gets a new window. Other kinds of Surface still use the Java object's identity.
+  that texture (null once closed). The wrapper's shadow holds the texture until release or collection. With
+  only the weak handle table, a collection after the last native release let `fromSurface` mistake it for a
+  Surface with no target and lock a 1x1 buffer. The texture remembers it belonged to a window after detach,
+  without keeping the view. `fromSurface` finds the same window while held and a disconnected queue after
+  Home, even if only the wrapper survived. Other kinds of Surface still use the Java object's identity.
   The five `ANativeActivity_*` helpers share nativegl.c's attachment for native threads. They take a reference to
   the live activity under a mutex, release the mutex before calling Java, and post finish, window format, window
   flags (add and remove as a mask) or show/hide IME to the main looper. Queued work checks NativeActivity's

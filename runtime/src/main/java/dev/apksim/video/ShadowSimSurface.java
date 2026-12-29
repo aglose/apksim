@@ -50,6 +50,17 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     return t == null ? null : t.get();
   }
 
+  // ANativeWindow_toSurface can outlive both ViewRootImpl's queue and the last native reference. Keep the
+  // original (possibly disconnected) texture on that wrapper alone, never in the static handle table.
+  private SurfaceTexture windowTexture;
+
+  public static Surface windowSurface(SurfaceTexture texture) {
+    Surface surface = new Surface(texture);
+    ShadowSimSurface shadow = org.robolectric.shadow.api.Shadow.extract(surface);
+    shadow.windowTexture = texture;
+    return surface;
+  }
+
   @RealObject private Surface real;
   private SurfaceTexture lockedTexture;
   private Canvas lockedCanvas;
@@ -147,6 +158,7 @@ public class ShadowSimSurface extends ShadowNativeSurface {
   @Filter(order = Filter.Order.AFTER)
   protected synchronized void release() {
     super.release();
+    windowTexture = null;
     dropFrames();
   }
 

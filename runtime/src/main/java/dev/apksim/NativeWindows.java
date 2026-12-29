@@ -10,6 +10,8 @@ import android.view.View;
 import dev.apksim.video.EglWindow;
 import dev.apksim.video.PicturePool;
 import dev.apksim.video.InputSurface;
+import dev.apksim.video.ShadowSimSurface;
+import dev.apksim.video.ShadowSimSurfaceTexture;
 import dev.apksim.video.ShadowSimSurfaceView;
 import dev.apksim.video.SurfaceTarget;
 import dev.apksim.video.TakenSurface;
@@ -71,7 +73,7 @@ final class NativeWindows {
     private boolean closed;  // guarded by this: native code has let go of it
 
     Window(Surface surface, SurfaceTarget target) {
-      this.surface = target != null && VideoSurfaces.windowOf(target.texture()) != null ? null : surface;
+      this.surface = target != null && ShadowSimSurfaceTexture.isWindow(target.texture()) ? null : surface;
       this.target = target;
     }
 
@@ -152,7 +154,7 @@ final class NativeWindows {
     Window w = (Window) window;
     if (w.surface != null) return w.surface;
     // ANativeWindow_toSurface gives the caller a Surface it can release independently of the framework.
-    return w.target.open() ? new Surface(w.target.texture()) : null;
+    return w.target.open() ? ShadowSimSurface.windowSurface(w.target.texture()) : null;
   }
 
   /**

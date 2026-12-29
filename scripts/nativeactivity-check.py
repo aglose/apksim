@@ -11,7 +11,8 @@
 - window: the .Window component's thread draws into the ANativeWindow and the pixels are on the screen: at first, after
   Home and back (another window), and turned to landscape (the same one). A pending post, a new lock and a round trip
   through a Java Surface cannot draw after Home. The soft keyboard follows ANativeActivity_showSoftInput and hideSoftInput.
-- egl: a current EGL surface can swap before the activity finishes, then fails once its window is gone.
+- egl and java-egl: a current EGL surface can swap before the activity finishes, then fails once its window is gone,
+  through both the NDK and EGL14.
 - load-error: a skipped library reports getDlError's message instead of "null".
 
 No input queue, AConfiguration_* or Vulkan is involved.
@@ -133,6 +134,11 @@ if code == 0 and events == ["no EGL display"] and sys.platform == "darwin" and n
 else:
     check("a current EGL surface swaps before teardown and reports EGL_BAD_SURFACE after it",
           code == 0 and events == ["live swap taken", "late swap refused"], "\n".join(events or lines[-20:]))
+    code, lines = launch("java-egl", "--fresh", "--timeout", "60", "--activity", ".JavaEgl")
+    events = [line[len(PREFIX):] for line in lines if line.startswith(PREFIX)]
+    check("EGL14 and the NDK both report EGL_BAD_SURFACE once per late swap of a Java window",
+          code == 0 and events == ["live swap taken", "live Java swap taken", "late swap refused", "late Java swap refused"],
+          "\n".join(events or lines[-20:]))
 
 
 def drive(port, *commands):
@@ -191,6 +197,8 @@ def window():
         check("a thread of the app draws into the ANativeWindow", started, log.read_text(errors="replace")[-2000:])
         if not started:
             return
+        # VideoSurfaces' diagnostic keeps the first texture alive for three seconds after it was attached.
+        collect_after = time.monotonic() + 3.2
         port = asked if asked != "auto" else re.search(r"control port (\d+)", log.read_text())[1]
         check("ANativeActivity_showSoftInput raises the soft keyboard", *keyboard("on, showing"))
         check("releasing one Java Surface leaves another on the same live native window",
@@ -221,6 +229,10 @@ def window():
         check("Home destroys the window before onStop, and coming back makes one",
               order == ["create-window", *up, "pause", "window-destroyed", "stop", "late", "focus", *up[:3], "retained", *up[3:]], "\n".join(events()))
         check("no window callback came on another thread", not any("NOT ON" in e for e in events()), "\n".join(events()))
+        time.sleep(max(0, collect_after - time.monotonic()))
+        drive(port, "home")
+        check("a Java Surface alone cannot revive the old queue after collection",
+              "wrapper disconnected" in events(), "\n".join(events()))
         drive(port, "quit")
         try:
             code = app.wait(20)
