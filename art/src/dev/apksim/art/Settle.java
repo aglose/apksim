@@ -32,7 +32,7 @@ final class Settle {
     long elapsed = (System.nanoTime() - start) / 1_000_000L;
     boolean drew = frames != app.frames();
     frames = app.frames();
-    boolean loading = app.vm.offlineWebView && dev.apksim.webview.Mac.loading();
+    boolean loading = app.vm.nativeWebView && dev.apksim.webview.Mac.loading();
     boolean busy = loading || (!app.stack.isEmpty() && (app.dirty || app.held)) || app.nextDelay() <= horizon;
     if (busy) since = -1;
     else if (since < 0 || drew) since = elapsed;

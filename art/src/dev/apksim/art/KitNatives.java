@@ -27,7 +27,7 @@ final class KitNatives {
     return switch (owner + "." + key) {
       case "Landroid/os/SystemProperties;.configured(Ljava/lang/String;)Ljava/lang/String;" ->
           vm.framework.context.buildProperties.get((String) Interpreter.identity(a[0]));
-      case Web.GLUE + ".profiles()Z" -> vm.offlineWebView && Mac.profiles() ? 1 : 0;
+      case Web.GLUE + ".profiles()Z" -> vm.nativeWebView && Mac.profiles() ? 1 : 0;
       case Web.GLUE + ".managers(Ljava/lang/String;)[Ljava/lang/Object;" -> Web.managers(vm, (String) Interpreter.identity(a[0]));
       case Web.GLUE + ".profile(Landroid/webkit/WebView;Ljava/lang/String;)Ljava/lang/reflect/InvocationHandler;" ->
           ((Web) ((Vm.Obj) a[0]).data).profile((String) Interpreter.identity(a[1]));

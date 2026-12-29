@@ -15,10 +15,10 @@ APKS = ROOT / "testapks/composeapp/app/build/outputs/apk"
 PACKAGE = "dev.apksim.composeapp."
 
 
-def run_group(command, cwd, env, name, methods, declared=False, flags=()):
+def run_group(command, cwd, env, name, methods, declared=False, flags=(), network=False):
     expected = {(PACKAGE + cls, method) for cls, tests in methods.items() for method in tests.split()}
     selector = ",".join(sorted(cls + "#" + method for cls, method in expected))
-    cmd = [*command, "--headless", "--no-network", "--timeout", "120",
+    cmd = [*command, "--headless", *(() if network else ("--no-network",)), "--timeout", "120",
            "--instrument", APKS / "androidTest/debug/app-debug-androidTest.apk", "-e", "class", selector]
     if declared:
         cmd.extend(["--processes", "declared"])
@@ -453,6 +453,37 @@ def suite(args, check):
                                    "againAfterTheDeviceWasReset serviceWorkerSettingsStartAfresh darkeningIsKeptForEachView "
                                    "profilesAreChosenOnceAndOwnTheirManagers",
         }, flags=("--webview", "offline"))
+        check("WebView accessibility tree", {
+            "WebViewTreeTest": "aPageIsToldAsOnADevice aPasswordStaysMaskedWhateverItsRole whatIsHiddenIsNotTold "
+                               "framesAndShadowRootsAreInIt aFormsFieldsMayHaveTheNamesOfItsProperties "
+                               "aLargePageHasABoundedTree theTreeFollowsThePage whatIsScrolledAwayHasNoArea "
+                               "anAccessibilityClickActivatesThePage actionsReachThePage uiAutomatorFindsAndTaps "
+                               "aNodeOfThePageBeforeIsNoneOfThisOne",
+        }, flags=("--webview", "offline", "-e", "webview", "true"))
+        check("WebView local files and providers", {
+            "WebViewFilesTest": "aPageFromAssetsHasItsParts linksReloadAndBackStayAmongAssets "
+                                "aTextWithTheAddressOfAssetsHasThem whatIsNotThereIsAnError "
+                                "filesAreForAnAppThatAllowsThem contentIsTheProviders aProvidersVideoPlays "
+                                "aLargeFileArrivesWholeAndIsLetGo otherPagesHaveNoFiles",
+        }, flags=("--webview", "offline", "-e", "webview", "true"))
+        check("WebView request interception", {
+            "WebViewInterceptTest": "aPageAndItsPartsAreTheApps anAnswerWithNothingInItIsAnError "
+                                    "whatIsLeftAloneFailsOnce oneSlowAnswerHoldsUpNoOther anAnswerCanBeAStream "
+                                    "eachViewAsksItsOwnClient anotherSitesAnswerNeedsItsWord whatIsPostedCanBeAnswered "
+                                    "aVideoIsTheAppsToo aPartOfAnAnswer aPartTheAppSaysItself theOlderMethodIsAskedToo "
+                                    "aClientThatComesLaterIsAsked thePageThereIsAskedAboutToo aTextsLinkIsAskedAbout "
+                                    "filesAreAskedAbout",
+        }, flags=("--webview", "on", "-e", "webview", "true"))
+    if args.online_webview:
+        check("WebView localhost", {
+            "WebViewLocalhostTest": "aPageAndItsPartsAreTheApps backAndForward whatIsPostedCanBeAnswered "
+                                    "aVideoSeeks whatIsNotThereFails aServerIsAskedForTheRest filesAreSentWhole "
+                                    "aPageGoesElsewhereAndIsLedBack whatNobodyWaitsForEnds anAppsStreamIsClosedOnce "
+                                    "aFileIsForTheDownloadListener aLoadWithoutAPageLeavesTheOneThereIs "
+                                    "aPageGoesToTheAppsByItself aClientSetAfterTheLoadIsAsked "
+                                    "twoLoadsInOneTurnEndWithTheSecond aClientAfterARefusedLoad "
+                                    "whatIsTooMuchOrGivenUpIsSaid eachViewHasItsOwn",
+        }, flags=("--webview", "on", "-e", "webview", "true"), network=True)
 
 
 if __name__ == "__main__":
@@ -460,6 +491,7 @@ if __name__ == "__main__":
     parser.add_argument("--descriptors", action="store_true", help="exercise guest Java and translated ARM64 file ownership")
     parser.add_argument("--graphics", action="store_true", help="translate the trusted sample's ARM64 GLES library")
     parser.add_argument("--webview", action="store_true", help="exercise local pages using the offline macOS adapter")
+    parser.add_argument("--online-webview", action="store_true", help="exercise online localhost WebView pages on macOS")
     parser.add_argument("--art-install", type=Path, metavar="DIR", help="run the installed macOS release in a fresh home")
     args = parser.parse_args()
     if args.art_install:

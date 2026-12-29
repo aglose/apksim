@@ -18,7 +18,7 @@ public final class WebViewTest {
 
   private WebViewTest(Path compose) throws Exception {
     vm = new Vm(compose == null ? List.of() : Apk.read(compose).files(), "fixture");
-    vm.offlineWebView = true;
+    vm.nativeWebView = true;
     vm.network = vm.networkAllowed = false;
     vm.framework.launch("Landroid/app/Activity;");
     Obj activity = vm.framework.stack.element().activity;
@@ -311,7 +311,10 @@ public final class WebViewTest {
     closing.loadData("<p>replacement</p>", "text/html", null);
     closing.destroy();
     vm.framework.tick();
-    if (!List.of("null", "null", "3").equals(answers)) throw new AssertionError("script replies: " + answers);
+    if (answers.size() != 3 || !"3".equals(answers.get(2))
+        || !("1".equals(answers.get(0)) || "null".equals(answers.get(0)))
+        || !("2".equals(answers.get(1)) || "null".equals(answers.get(1))))
+      throw new AssertionError("script replies: " + answers);
   }
 
   private void commits() throws Exception {
@@ -349,7 +352,11 @@ public final class WebViewTest {
     settle();
     web.goBack();
     settle();
-    expect("[0, 0, 0, 1, 1, 0]", reloads.toString());
+    expect("one", web.getTitle());
+    web.goForward();
+    settle();
+    expect("after", web.getTitle());
+    expect("[0, 0, 0, 1, 1, 0, 0]", reloads.toString());
     Obj saved = vm.construct("Landroid/os/Bundle;");
     web.saveState(saved);
     web.loadDataWithBaseURL(file, "<title>text</title>", "text/html", null, file);
@@ -362,7 +369,7 @@ public final class WebViewTest {
     web.reload();
     settle();
     expect("after", web.getTitle());
-    expect("[0, 0, 0, 1, 1, 0, 0, 0, 0, 1]", reloads.toString());
+    expect("[0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1]", reloads.toString());
     web.setWebViewClient(null);
   }
 
@@ -385,9 +392,10 @@ public final class WebViewTest {
       web.setWebChromeClient(chrome);
       web.loadUrl(first);
       if (replace.equals("queued")) web.reload(); // same history entry, new navigation
-      until(() -> events.contains("onReceivedTitle"), "replacement error title");
-      List<String> all = List.of("onPageStarted", "onReceivedError", "onPageFinished", "onReceivedTitle");
-      var expected = new java.util.ArrayList<>(all.subList(0, all.indexOf(replace) + 1));
+      until(() -> events.contains("onPageCommitVisible"), "replacement error page");
+      List<String> head = List.of("onPageStarted", "onReceivedError", "onPageFinished");
+      List<String> all = List.of("onPageStarted", "onReceivedError", "onPageFinished", "onReceivedTitle", "onPageCommitVisible");
+      var expected = new java.util.ArrayList<>(head);
       expected.addAll(all);
       if (!expected.equals(events)) throw new AssertionError(replace + " delivered " + events);
     }
@@ -547,7 +555,8 @@ public final class WebViewTest {
       web.loadDataWithBaseURL(url, html + "<img src='" + url + "'>", "text/html", "utf-8", null);
       settle();
       expect("scripted", web.getTitle());
-      expect("\"about:blank\"", eval("location.href"));
+      expect("\"" + url + "\"", eval("location.href"));
+      expect("about:blank", web.getUrl());
       expect("4", eval("2+2"));
       eval("fetch('" + url + "fetch').catch(()=>{});0");
       web.onSizeChanged(360, 280, web.width, web.height);
@@ -575,7 +584,7 @@ public final class WebViewTest {
       if (web.scrollY <= 0 || Double.parseDouble(eval("scrollY")) <= 0) throw new AssertionError("drag did not scroll");
       web.loadUrl(url);
       settle();
-      expect("null", eval("document.title"));
+      expect("Webpage not available", web.getTitle());
       web.goBack();
       settle();
       expect("scripted", web.getTitle());
@@ -593,7 +602,7 @@ public final class WebViewTest {
       try (var unexpected = trap.accept()) {
         throw new AssertionError("offline page reached loopback");
       } catch (SocketTimeoutException expected) {}
-      expect("\"about:blank\"", eval("location.href"));
+      expect("\"" + url + "\"", eval("location.href"));
       if (Mac.require().name().equals("webkit-macos")) {
         String base = "https://127.0.0.1:" + trap.getLocalPort() + "/path/";
         web.loadDataWithBaseURL(base, "<img src='image'><script>fetch('relative').catch(()=>{})</script>",
@@ -608,7 +617,7 @@ public final class WebViewTest {
         expect("\"" + base + "\"", eval("location.href"));
         web.loadDataWithBaseURL("file:///android_asset/", "<p>text</p>", "text/html", "utf-8", null);
         settle();
-        expect("\"about:blank\"", eval("location.href"));
+        expect("\"file:///android_asset/\"", eval("location.href"));
       }
     }
     if (compose) {

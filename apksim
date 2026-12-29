@@ -308,7 +308,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --header "NAME: VALUE", --netrc   HTTP headers or ~/.netrc credentials for URL launches (Artifactory, private releases)
   --skip-library NAME           the app's System.loadLibrary(NAME) throws UnsatisfiedLinkError (repeatable)
   --move-shared-data            macOS: load 4 KB-aligned libraries with data on a code page (experimental)
-  --webview offline             ART: render local HTML with a trusted installed browser adapter
+  --webview offline|on          ART: render local or online pages with the macOS browser adapter
   --plugin FILE.jar             load a trusted local service plugin (experimental, repeatable, cold launch)
   --experimental-gms-location   opt-in source-checkout GMS Fused Location pilot (getLastLocation(), getCurrentLocation(),
                                 requestLocationUpdates() with a listener or callback; #1011)
@@ -1175,7 +1175,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
   esac
 done
 if [[ -n "$ART_WEBVIEW" && "$ENGINE" != art ]]; then
-  echo "--webview offline requires --engine art" >&2; exit 2
+  echo "--webview requires --engine art" >&2; exit 2
 fi
 if [[ -n "$ART_EXTRAS" && "$ENGINE" != art ]]; then
   echo "--ez requires --engine art" >&2; exit 2

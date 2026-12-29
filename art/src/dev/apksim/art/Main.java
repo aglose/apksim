@@ -29,7 +29,9 @@ public final class Main {
   private final java.util.List<String> features = new java.util.ArrayList<>();
   private final java.util.List<String> sensors = new java.util.ArrayList<>();
   private final java.util.List<String> broadcasts = new java.util.ArrayList<>();
-  private boolean fresh, soft, offlineWebView, noRelaunch, listening;
+  private final java.util.List<String> networkHosts = new java.util.ArrayList<>();
+  private String networkTrust;
+  private boolean fresh, soft, nativeWebView, onlineWebView, noRelaunch, listening;
   private Connectivity.Profile profile = Connectivity.Profile.ONLINE;
   private int nightMode = 1;
   private float fontScale = 1, animScale = 1;
@@ -120,9 +122,12 @@ public final class Main {
           case "--data-file" -> dataFiles.add(value);
           case "--sdcard-file" -> sdcardFiles.add(value);
           case "--webview" -> {
-            if (!value.equals("offline")) throw new IllegalArgumentException("--webview takes offline");
-            offlineWebView = true;
+            if (!value.equals("offline") && !value.equals("on")) throw new IllegalArgumentException("--webview takes offline or on");
+            onlineWebView = value.equals("on");
+            nativeWebView = true;
           }
+          case "--network-host" -> networkHosts.add(value);
+          case "--network-trust" -> networkTrust = value.startsWith("inline:") ? value : Path.of(value).toAbsolutePath().toString();
           case "--plugin" -> plugins.add(Path.of(value).toAbsolutePath());
           case "--adb" -> adbPort = value.equals("auto") ? 0 : number(value, 65535);
           case "--instrument" -> {
@@ -285,10 +290,19 @@ public final class Main {
                      java.util.List<String> data, java.util.List<String> sdcard, boolean bluetooth,
                      java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
                      float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
-                     java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale) {
+                     java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale,
+                     java.util.List<String> networkHosts, String networkTrust) {
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                 java.util.List<String> data, java.util.List<String> sdcard) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false, java.util.List.of(), null);
+    }
+
+    Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
+                java.util.List<String> data, java.util.List<String> sdcard, boolean bluetooth,
+                java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
+                float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
+                java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale) {
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, java.util.List.of(), null);
     }
 
     void initialize(Vm vm, Connectivity.Profile profile) {
@@ -298,6 +312,11 @@ public final class Main {
       identity.initialize(vm);
       profile.initialize(vm);
       HarReplay.install(vm, replay);
+      for (String host : networkHosts) vm.webTransport.map(host);
+      if (networkTrust != null) {
+        try { vm.webTransport.trust(networkTrust); }
+        catch (Exception e) { throw new IllegalArgumentException("--network-trust: " + e.getMessage(), e); }
+      }
       Bluetooth.initial(vm, bluetooth);
       for (String device : peripherals) {
         String result = Bluetooth.ble(vm, "add " + device);
@@ -417,12 +436,13 @@ public final class Main {
       settings.addAll(AdbTests.readSettings(System.in));
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
         bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
-        java.util.List.copyOf(settings), explicitFontScale, explicitAnimScale);
+        java.util.List.copyOf(settings), explicitFontScale, explicitAnimScale, java.util.List.copyOf(networkHosts), networkTrust);
+    boolean allowWebNet = onlineWebView && !noNetwork && recording == null;
     if (testApk != null) {
-      if (offlineWebView) dev.apksim.webview.Mac.require();
+      if (nativeWebView) dev.apksim.webview.Mac.require(onlineWebView, allowWebNet);
       TestBundles.Config bundleConfig = bundlesDir == null ? null
           : new TestBundles.Config(bundlesDir, bundlesAll, bundlesMax, java.util.List.copyOf(bundlesRedact), reproArgs);
-      var options = new InstrumentationRun.Options(bundleConfig, coverageDir, testOutputs, testWorker, pooled, running, offlineWebView,
+      var options = new InstrumentationRun.Options(bundleConfig, coverageDir, testOutputs, testWorker, pooled, running, nativeWebView,
           declaredProcesses ? childBaseFlags() : null, movieDir == null ? null
               : new TestMovies.Config(movieDir, movieMode.equals("all"), movieWidth, movieHeight, movieFps));
       int code = InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, allowNative,
@@ -474,13 +494,13 @@ public final class Main {
       }
       environment = new Environment(soft, nightMode, fontScale, location, sensors, java.util.List.of(), java.util.List.of(),
           bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
-          java.util.List.of(), true, true);
+          java.util.List.of(), true, true, java.util.List.copyOf(networkHosts), networkTrust);
     } else {
       if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
     }
-    if (offlineWebView) {
-      dev.apksim.webview.Mac.require();
-      vm.offlineWebView = true;
+    if (nativeWebView) {
+      dev.apksim.webview.Mac.require(onlineWebView, onlineWebView && !noNetwork && recording == null);
+      vm.nativeWebView = true;
     }
     // A thread's failure ends the app also while its main thread waits for something, perhaps for that thread.
     vm.threads.fatal = t -> die(vm, t);
@@ -503,7 +523,7 @@ public final class Main {
     app.device(device);
     try (Database databases = app.database;
          AutoCloseable data = restarts.enter(vm, child ? null : slots, fresh,
-             !noRelaunch && !once && !allowNative && !offlineWebView && plugins.isEmpty()
+             !noRelaunch && !once && !allowNative && !nativeWebView && plugins.isEmpty()
                  && vm.processes == null && adbPort < 0 && recording == null);
          GuestThreads threads = vm.threads;
          ServicePlugins installed = plugins.isEmpty() ? null : ServicePlugins.open(vm, plugins);
@@ -613,7 +633,7 @@ public final class Main {
         }
       }
     } finally {
-      if (offlineWebView) dev.apksim.webview.Mac.reset();
+      if (nativeWebView) dev.apksim.webview.Mac.reset();
       if (Boolean.getBoolean("apksim.art.exitStats"))
         System.err.println("[apksim] exit-stats " + answer(vm, "stats"));
     }
@@ -650,7 +670,9 @@ public final class Main {
       flags.add("--network-profile");
       flags.add(profile.shape().spec());
     }
-    if (offlineWebView) { flags.add("--webview"); flags.add("offline"); }
+    if (nativeWebView) { flags.add("--webview"); flags.add(onlineWebView ? "on" : "offline"); }
+    for (String host : networkHosts) { flags.add("--network-host"); flags.add(host); }
+    if (networkTrust != null) { flags.add("--network-trust"); flags.add(networkTrust); }
     flags.add("--max-fps");
     flags.add(Integer.toString(maxFps));
     if (allowNative) flags.add("--allow-native");

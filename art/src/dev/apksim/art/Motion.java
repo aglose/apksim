@@ -188,6 +188,8 @@ final class Motion implements Hosts.Attached {
       m.tool = number((Obj) props[0], "toolType");
       m.pressure = Float.intBitsToFloat(number((Obj) coords[0], "pressure"));
       m.size = Float.intBitsToFloat(number((Obj) coords[0], "size"));
+      m.scrollY = Float.intBitsToFloat(axis((Obj) coords[0], 9));
+      m.scrollX = Float.intBitsToFloat(axis((Obj) coords[0], 10));
     }
     return m;
   }

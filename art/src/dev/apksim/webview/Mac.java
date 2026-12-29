@@ -14,6 +14,12 @@ import java.util.function.LongSupplier;
 public final class Mac {
   private Mac() {}
   public static final String PAGE_KEY = PageScripts.KEY;
+  public static final String CHROMIUM = "130.0.6723.102";
+  public static final String TREE = PageScripts.TREE, NO_READING = PageScripts.NO_READING, BODIES = PageScripts.BODIES;
+  private static volatile boolean online, delegated;
+  public static boolean online() { return online; }
+  public static boolean artTasks() { return delegated; }
+  public static volatile java.util.function.LongConsumer onTaskGone;
   private static final Set<Long> busyPages = ConcurrentHashMap.newKeySet();
   private static NativeBrowser provider;
   private static Object guest;
@@ -114,23 +120,44 @@ public final class Mac {
     busyPages.clear();
   }
 
-  public static synchronized BrowserProvider require() throws IOException {
-    if (provider != null) return provider;
+  public static boolean installed() {
+    try { library(); return true; }
+    catch (Exception e) { return false; }
+  }
+
+  private static Path library() throws IOException, java.net.URISyntaxException {
     String os = System.getProperty("os.name", "");
     if (!os.equals("Mac OS X") || !System.getProperty("os.arch").equals("aarch64")
         || Integer.parseInt(System.getProperty("os.version").split("[.]")[0]) < 14)
-      throw new IOException("Offline WebView requires macOS 14+ on Apple Silicon");
+      throw new IOException("WebView requires macOS 14+ on Apple Silicon");
     String libName = "libwebview.dylib";
+    // Never load from CWD, a guest slot, PATH or a system property.
+    Path jar = Path.of(Mac.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath();
+    Path lib = jar.resolveSibling("runtime").resolve(libName);
+    if (!Files.isRegularFile(jar) || !Files.isDirectory(lib.getParent(), LinkOption.NOFOLLOW_LINKS)
+        || !Files.isRegularFile(lib, LinkOption.NOFOLLOW_LINKS)) {
+      throw new IOException("WebView requires runtime/" + libName + " next to the ART jar");
+    }
+    return lib;
+  }
+
+  public static synchronized BrowserProvider require() throws IOException {
+    return provider == null ? require(false, false) : provider;
+  }
+
+  public static synchronized BrowserProvider require(boolean allowWeb) throws IOException {
+    return require(allowWeb, allowWeb);
+  }
+
+  // The process has one immutable WebKit policy, including across instrumentation resets.
+  public static synchronized BrowserProvider require(boolean delegateHttp, boolean allowNet) throws IOException {
+    if (provider != null) {
+      if (delegated != delegateHttp || online != allowNet) throw new IOException("WebView mode already selected");
+      return provider;
+    }
     String prefix = "apksim-bridge-" + Long.toHexString(new SecureRandom().nextLong()) + ":";
     try {
-      // Never load from CWD, a guest slot, PATH or a system property.
-      Path jar = Path.of(Mac.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath();
-      Path lib = jar.resolveSibling("runtime").resolve(libName);
-      if (!Files.isRegularFile(jar) || !Files.isDirectory(lib.getParent(), LinkOption.NOFOLLOW_LINKS)
-          || !Files.isRegularFile(lib, LinkOption.NOFOLLOW_LINKS)) {
-        throw new IOException("WebView requires runtime/" + libName + " next to the ART jar");
-      }
-      System.load(lib.toString());
+      System.load(library().toString());
       Path rules = Files.createTempDirectory("apksim-art-webview-");
       Runtime.getRuntime().addShutdownHook(new Thread(() -> {
         try (var paths = Files.walk(rules)) {
@@ -138,10 +165,11 @@ public final class Mac {
         } catch (IOException ignored) {}
       }, "apksim-art-webview-cleanup"));
       if (!nativeInit(prefix, rules.toString(), PageScripts.KEY, PageScripts.PAGE, PageScripts.WATCH, false)) {
-        throw new IOException(os.equals("Mac OS X")
-            ? "WebView requires a logged-in macOS session"
-            : "WebView native runtime could not initialize");
+        throw new IOException("WebView requires a logged-in macOS session");
       }
+      if (delegateHttp) nativeArtTasks();
+      delegated = delegateHttp;
+      online = allowNet;
       provider = new NativeBrowser("webkit-macos", prefix, busyPages::remove);
       return provider;
     } catch (LinkageError | java.net.URISyntaxException e) {
@@ -150,7 +178,10 @@ public final class Mac {
   }
 
   public static void refuseTask(long key) { nativeTaskEnd(key, -1102); }
-  static void taskGone(long key) {}
+  static void taskGone(long key) {
+    var cb = onTaskGone;
+    if (cb != null) cb.accept(key);
+  }
 
   public static BufferedImage copyBgra(int width, int height, ByteBuffer bgra) {
     BufferedImage image = new BufferedImage(Math.max(1, width), Math.max(1, height), BufferedImage.TYPE_INT_ARGB_PRE);
@@ -192,5 +223,11 @@ public final class Mac {
   static native void nativeKey(long id, long token, boolean down, int code, String types, int modifiers, boolean repeat, String command, String clip);
   static native void nativeFocus(long id, boolean focused);
   static native void nativeAnswer(long call, String result);
-  static native void nativeTaskEnd(long key, int failed);
+  private static native void nativeArtTasks();
+  public static native boolean nativeTaskResponse(long key, String type, long length, String part);
+  public static native boolean nativeTaskAnswer(long key, int status, String[] headers);
+  public static native byte[] nativeTaskBody(long key);
+  public static native void nativeTaskRedirect(long key, int status, String[] headers, String to);
+  public static native boolean nativeTaskData(long key, byte[] data, int length);
+  public static native void nativeTaskEnd(long key, int failed);
 }

@@ -124,7 +124,7 @@ option	value	cli	serve	beam	mcp	note
 --video	value	yes	yes	yes	yes	
 --wifi	value	yes	yes	yes	yes	
 --wifi-signal	value	yes	yes	yes	yes	
---webview	value	yes	no: local ART browser adapter	no: local ART browser adapter	no: native adapter	trusted offline pages on macOS
+--webview	value	yes	no: local ART browser adapter	no: local ART browser adapter	no: native adapter	offline or online pages on macOS
 --window	value	yes	no: serve runs its instances headless	server-only	no: the MCP server has its own window argument	with --instrument: a window that only watches the tests (issue 881)
 --window-x	value	yes	no: positions the Mac window	no: positions the Mac window	no: positions the Mac window	
 -e	pair	yes	no: test runs only	no: test runs only	no: test runs only	

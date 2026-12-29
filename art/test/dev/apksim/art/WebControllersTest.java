@@ -19,8 +19,8 @@ public final class WebControllersTest {
 
   public static void main(String[] args) {
     Vm vm = new Vm(List.of(), "fixture");
-    check(Web.getCurrentWebViewPackage(vm) == null);
-    vm.offlineWebView = true;
+    check((Web.getCurrentWebViewPackage(vm) != null) == dev.apksim.webview.Mac.installed());
+    vm.nativeWebView = true;
     check(Web.getCurrentWebViewPackage(vm) != null);
     vm.call(settings(vm), "setCacheMode", "(I)V", 2);
     check((int) vm.call(settings(vm), "getCacheMode", "()I") == 2);

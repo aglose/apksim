@@ -56,6 +56,7 @@ art_sandbox() {
       -Dapksim.control=*) control=1 ;;
       -Dapksim.network=replay:*) replay=1; files+=("${e#*=replay:}") ;;
       -Dapksim.camera=fake=*) files+=("${e#*=fake=}") ;;
+      -Dapksim.networkTrust=*) [[ "${e#*=}" == inline:* ]] || files+=("${e#*=}") ;;
       -Dapksim.experimental.gmsLocation=true) files+=("$ROOT/work/experimental/portable-fused.jar") ;;
       -Dapksim.experimental.gmsWearable=true) files+=("$ROOT/work/experimental/portable-wearable.jar") ;;
       -Dapksim.plugin.*=*) files+=("${e#*=}") ;;

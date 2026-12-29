@@ -42,7 +42,7 @@ final class WebControllers {
     Obj getServiceWorkerWebSettings() { return settings; }
     synchronized void setServiceWorkerClient(Obj value) {
       if (value != null && client == null)
-        System.err.println("[apksim] the offline WebView does not run service workers");
+        System.err.println("[apksim] WebView does not run service workers");
       client = value;
     }
   }

@@ -290,7 +290,7 @@ final class InstrumentationRun {
 
   // Null flags keep the default single process. An empty list still requests declared processes.
   record Options(TestBundles.Config bundles, Path coverage, Path testOutputs, boolean testWorker, boolean pooled,
-                 Vm[] activeVm, boolean offlineWebView, List<String> childFlags, TestMovies.Config movies) {
+                 Vm[] activeVm, boolean nativeWebView, List<String> childFlags, TestMovies.Config movies) {
     Options(TestBundles.Config bundles, Path coverage, Path testOutputs, boolean testWorker, boolean pooled, Vm[] activeVm) {
       this(bundles, coverage, testOutputs, testWorker, pooled, activeVm, false, null, null);
     }
@@ -581,7 +581,7 @@ final class InstrumentationRun {
         try {
           if (suite.error != null) throw new UnsupportedOperationException(suite.error);
           if (first) {
-            vm.offlineWebView = options.offlineWebView;
+            vm.nativeWebView = options.nativeWebView;
             environment.initialize(vm, profile);
             vm.instrumentation = new InstrumentationApi(vm, testApk, locale, tests.manifest(), args, options.testOutputs);
             vm.resources.configure(apk, locale);
@@ -709,7 +709,7 @@ final class InstrumentationRun {
           } finally {
             if (last) {
               if (options.activeVm != null && options.activeVm[0] == guest) options.activeVm[0] = null;
-              if (guest.offlineWebView) dev.apksim.webview.Mac.reset();
+              if (guest.nativeWebView) dev.apksim.webview.Mac.reset();
               if (manager != null) manager.reset();
               vm = null;
               if (listeners != null) brokenListeners += listeners.failures;

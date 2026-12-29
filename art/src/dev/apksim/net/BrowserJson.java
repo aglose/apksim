@@ -17,6 +17,16 @@ public final class BrowserJson {
     return Map.of();
   }
 
+  public static String parseString(String text) {
+    try {
+      Object v = Json.parse(text);
+      if (v instanceof String s) return s;
+    } catch (IllegalArgumentException | IndexOutOfBoundsException | StackOverflowError malformed) {
+      // Ignore malformed JSON from a page.
+    }
+    return null;
+  }
+
   public static String quote(CharSequence value) {
     if (value == null) return "null";
     StringBuilder b = new StringBuilder(value.length() + 2);

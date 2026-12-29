@@ -222,7 +222,9 @@ final class AccessNodes {
       Object found = vm.call(delegate, "getAccessibilityNodeProvider", "(" + VIEW + ")" + PROVIDER, view);
       if (found != null) return found;
     }
-    return vm.hasMethod(view, "getAccessibilityNodeProvider", "()" + PROVIDER) ? vm.call(view, "getAccessibilityNodeProvider", "()" + PROVIDER) : null;
+    if (vm.hasMethod(view, "getAccessibilityNodeProvider", "()" + PROVIDER))
+      return vm.call(view, "getAccessibilityNodeProvider", "()" + PROVIDER);
+    return view.data instanceof Web web ? web.getAccessibilityNodeProvider() : null;
   }
 
   /** Every node of a view's provider in reading order, without the view's own. */

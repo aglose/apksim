@@ -42,6 +42,10 @@ final class ArtJsBridge {
     loaded = Map.of();
   }
 
+  synchronized boolean hasObjects() {
+    return !objects.isEmpty();
+  }
+
   /** Builds the document-start JS script defining all registered bridge objects, or null if none. */
   synchronized String script(String bridgePrefix, boolean enabled) {
     loaded = enabled ? new LinkedHashMap<>(objects) : Map.of();

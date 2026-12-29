@@ -58,6 +58,7 @@ final class TestInput {
     if (app.finished()) return false;
     if (event.data instanceof Keys k) return key(app, Keys.changeFlags(app.vm, k, k.flags | 8));
     if (!(event.data instanceof Motion m)) throw new Vm.Thrown(new IllegalArgumentException("expected an input event"));
+    if (m.masked() == 8) return app.windows.wheel(m.getX(0), m.getY(0), m.scrollX, m.scrollY);
     if (trackball || (m.source & 4) != 0) {
       Win top = app.windows.top();
       if (top == null) return false;

@@ -73,6 +73,11 @@ final class Loopers {
 
   private Loop current() { return (Loop) ((GuestThreads.State) vm.threads.current().data).looper; }
   Obj mainLooper() { return main.looper; }
+  Obj mainHandler() {
+    Obj h = new Obj(HANDLER);
+    h.data = main;
+    return h;
+  }
   Obj mainExecutor() { return executor; }
   /** The calling thread's looper, or null. */
   Obj looper() { return current() == null ? null : current().looper; }

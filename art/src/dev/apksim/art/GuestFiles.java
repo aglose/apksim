@@ -210,6 +210,7 @@ final class GuestFiles {
     String process = Processes.name(vm);
     String text = path.equals("/proc/" + own + "/cmdline") ? process + "\0"
         : path.equals("/proc/" + own + "/comm") ? process.substring(Math.max(0, process.length() - 15)) + "\n"
+        : path.equals("/proc/" + own + "/status") ? processStatus(process)
         : switch (path) {
           case "/sys/devices/system/cpu/possible", "/sys/devices/system/cpu/present", "/sys/devices/system/cpu/online" -> cores == 1 ? "0\n" : "0-" + (cores - 1) + "\n";
           case "/proc/meminfo" -> {
@@ -224,6 +225,17 @@ final class GuestFiles {
     made.bytes = text.getBytes(StandardCharsets.UTF_8);
     made.size = made.bytes.length;
     return made;
+  }
+
+  private static String processStatus(String process) {
+    int pid = (int) ProcessHandle.current().pid();
+    long kb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024;
+    String name = process.substring(Math.max(0, process.length() - 15));
+    return String.format(Locale.ROOT,
+        "Name:\t%s%nState:\tR (running)%nTgid:\t%d%nPid:\t%d%nPPid:\t1%nTracerPid:\t0%n"
+            + "Uid:\t10000\t10000\t10000\t10000%nGid:\t10000\t10000\t10000\t10000%n"
+            + "VmPeak:\t%8d kB%nVmSize:\t%8d kB%nVmRSS:\t%8d kB%nThreads:\t%d%n",
+        name, pid, pid, kb, kb, kb, Thread.activeCount()).replace("\r", "");
   }
 
   /** Who keeps PATH, when that is the app's default process and this is another of its processes. Else null. */

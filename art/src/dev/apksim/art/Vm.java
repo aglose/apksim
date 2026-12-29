@@ -106,8 +106,9 @@ final class Vm {
   HarReplay replay;
   /** Whether a socket may use the host network. False under --no-network and replay. */
   volatile boolean network = true;
-  boolean offlineWebView;
+  boolean nativeWebView;
   boolean networkAllowed = true; // launch policy, independent of the radios a command can switch
+  final WebTransport webTransport = new WebTransport();
   final GuestNio nio = new GuestNio(this);
   /** Classes made at run time (java.lang.reflect.Proxy) with their interfaces. */
   final Map<String, String[]> proxies = new ConcurrentHashMap<>();
