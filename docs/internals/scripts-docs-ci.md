@@ -1733,6 +1733,7 @@ The thermal and audio group checks listener delivery, thermal headroom, call rou
 Four Bluetooth groups cover 26 BleTest cases and a masked advertising filter test.
 Run the connection timeouts separately from reconnection because ART waits in real time
 and each instrumentation group has a 120 second limit.
+The RecyclerView `scrollUntil` tests are a group apart for the same limit: each swipe waits for UiAutomator's event.
 The provider check requires the second process to start. Five service checks exercise guest
 blob sessions and leases, SDK sandbox interface registration and contact read permissions. Add `--graphics` or `--descriptors`
 for the trusted sample's translated ARM64 code and `--webview` for local pages, guest cookies
