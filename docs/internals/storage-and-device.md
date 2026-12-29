@@ -156,7 +156,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `io` has the bytes macOS counted to and from the disk (`proc_pid_rusage`); it does not count calls or the bytes they moved, so `rchar`, `wchar`, `syscr` and `syscw` are 0.
   - `maps` and `smaps` (issue 1095, `maps_open` in `devicepaths.c`) list this process's memory regions. Each read-only open
     (`open`, `openat`, `fopen`, raw `openat`, Java's file calls, names relative to `/proc/self`) takes a fresh snapshot.
-    `O_CREAT | O_EXCL` gets EEXIST even with `O_RDONLY`. An attempt to truncate gets EACCES through `proc_refuses_open`.
+    `O_CREAT | O_EXCL` gets EEXIST even with `O_RDONLY`, as do `fopen` and `freopen` with `wx`. A failed `freopen` closes the original stream. An attempt to truncate gets EACCES through `proc_refuses_open`.
     `freopen` and bionic's `freopen64` on ordinary streams reopen the snapshot through Darwin's `/dev/fd/N` so libc resets the stream.
     A 16 KB buffer feeds an unlinked file, so a reader can seek back to the same text however long it is. The walk skips the pages
     allocated for this open's buffers, preserving any adjoining pages the kernel put in the same region.
@@ -182,7 +182,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
       release/acquire). A reader that interrupts setup skips that path, as it does after a failed setup.
     - An Android library is mostly in the loader's anonymous memory, so `elfloader.c` publishes each one (`ElfMap`, `native/elfmaps.h`: an atomic list, read without a lock, as a library is never unloaded) before its
       constructors run. Its lines have the library's path under `nativeLibraryDir` and the offsets of its program headers, at the new address for data `--move-shared-data` moved. With 4 KB segments one Mac page can be on several lines.
-      A verified file offset from the kernel wins when it differs from the header's. `MAP_FIXED` can replace a page with another of the same file.
+      Anonymous copies use the header. For file mappings the kernel's offset wins. If the loader patched every page, it can have hidden the offset itself.
+      At publication the loader records the private objects of its patched code (`ElfShadow`). The header still gives the offset inside the same object at the same position.
+      A `MAP_FIXED` replacement with another page of the same file followed by a write loses its name if its offset is unknown.
       Permissions stay the kernel's. For them to be a device's, the loader takes write access from pages that only read-only segments use (`protect_read_only`), and fails the load before publication if that protection fails.
     - `smaps` adds sizes from the kernel's page counts, and page by page for a part of a region. `Pss` divides by the kernel's reference count, and `Referenced` is `Rss`: estimates, both.
     - Not so: a library's code in memory is not its file's, as the loader rewrites some of it (native.md), and macOS refuses to make it writable, so a library that finds code here in order to patch it still fails (issue 1289 has one such app).

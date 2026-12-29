@@ -1242,7 +1242,20 @@ static const char *proc_relative(int fd, const char *p, char *buf) {
 static int proc_refuses_open(int fd, const char *p, int flags) {
   return ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC))) && proc_refuses_at(fd, p);
 }
-static int proc_refuses_mode(const char *p, const char *mode) { return mode && strpbrk(mode, "wa+") && proc_refuses(p); }
+/** Exclusive creation checks existence before write permission, through both descriptors and stdio. */
+static int maps_exclusive(int file, int flags) {
+  if ((file != P_MAPS && file != P_SMAPS) || (flags & (O_CREAT | O_EXCL)) != (O_CREAT | O_EXCL)) return 0;
+  errno = EEXIST;
+  return 1;
+}
+static int proc_refuses_mode(const char *p, const char *mode) {
+  if (!mode || !strpbrk(mode, "wa+")) return 0;
+  if ((*mode == 'w' || *mode == 'a') && strchr(mode, 'x')) {
+    long long tid;
+    if (maps_exclusive(proc_file(p, &tid), O_CREAT | O_EXCL)) return 1;
+  }
+  return proc_refuses(p);
+}
 /** Whether access(W_OK) is refused: everything there but the path of a descriptor that may be written to. */
 static int proc_unwritable(int at, const char *p) {
   char rest[PATH_MAX];
@@ -1274,6 +1287,7 @@ typedef struct {
 typedef struct {
   uint64_t start, end, offset;
   vm_prot_t prot, max_prot;
+  vm32_object_id_t shadow;  // a private mapping whose file was identified but offset was not
   int shared, file, placed;  // placed: [offset] is the file's
   uint64_t resident, dirty, swapped, copied;  // smaps: pages
   unsigned refs, wired;
@@ -1476,6 +1490,14 @@ static int maps_segment(const Maps *c, const ElfMap *m, uint64_t at, uint64_t *t
   return found;
 }
 
+static int maps_patched(const ElfMap *m, const Region *r) {
+  if (!r->shadow) return 0;
+  for (const ElfShadow *s = m->shadows; s; s = s->next)
+    if (s->object == r->shadow && s->start <= r->start && s->end >= r->end &&
+        s->offset + (r->start - s->start) == r->offset) return 1;
+  return 0;
+}
+
 static void maps_region(Maps *c, const Region *r, uint64_t from, uint64_t end) {
   while (from < end) {
     const ElfMap *m = NULL;  // the first library that ends after [from]
@@ -1490,11 +1512,11 @@ static void maps_region(Maps *c, const Region *r, uint64_t from, uint64_t end) {
     }
     uint64_t to = end < m->end ? end : m->end, offset;
     const struct vinfo_stat *s = &c->info.prp_vip.vip_vi.vi_stat;
-    int other = r->file && (s->vst_ino != m->ino || s->vst_dev != (uint32_t)m->dev);  // a file the app mapped over it
-    // MAP_FIXED can replace a page with another offset of the same file. Only defer to
-    // the loader when the kernel agrees or cannot tell (including anonymous copies).
-    if (!other && maps_segment(c, m, from, &to, &offset) &&
-        (!r->placed || r->offset + (from - r->start) == offset)) {
+    // MAP_FIXED can replace a page with another of the same file. Trust the header for
+    // anonymous copies and for patched code still in the loader's own private object.
+    int same = (r->placed || r->shadow) && s->vst_ino == m->ino && s->vst_dev == (uint32_t)m->dev;
+    if ((!r->file || same) && maps_segment(c, m, from, &to, &offset) &&
+        (!r->file || (r->placed ? r->offset + (from - r->start) == offset : maps_patched(m, r)))) {
       MapLine *e = maps_line(c, r, from, to);
       e->offset = offset, e->dev = (uint32_t)m->dev, e->ino = m->ino;
       maps_path(c, m->path, e->path);
@@ -1620,10 +1642,11 @@ static int maps_next(Maps *c, uint64_t at, Region *r) {
       if (!i.shadow_depth) {
         if (!f->pri_shadow_depth && f->pri_obj_id == i.object_id) return r->placed = 1;
       } else if (maps_place(c, r, i.object_id)) {
+        if (!r->placed) r->shadow = i.object_id;
         return 1;
       }
     }
-    if (again >= 16) return r->file = 0, 1;
+    if (again >= 16) return 1;  // still file-backed, but with no verified offset
   }
 }
 
@@ -1687,7 +1710,7 @@ static int proc_open(const char *p, int flags, const void *caller) {
   long long tid;
   int file = proc_file(p, &tid);
   int maps = file == P_MAPS || file == P_SMAPS;
-  if (maps && (flags & (O_CREAT | O_EXCL)) == (O_CREAT | O_EXCL)) return errno = EEXIST, -2;
+  if (maps_exclusive(file, flags)) return -2;
   if (!file || (flags & O_ACCMODE) != O_RDONLY || (flags & (O_DIRECTORY | O_TRUNC))) return -1;
   if (maps) {  // before anything that takes a lock
     int text = maps_open(file == P_SMAPS, flags);
@@ -2164,7 +2187,12 @@ INTERPOSE(dp_fopen, fopen)
 static FILE *dp_freopen(const char *p, const char *m, FILE *f) {
   char b[PATH_MAX], d[PATH_MAX];
   p = proc_relative(AT_FDCWD, p, d);
-  if (proc_refuses_mode(p, m)) return NULL;
+  if (proc_refuses_mode(p, m)) {
+    int saved = errno;
+    fclose(f);  // freopen closes the original stream even when the new open fails.
+    errno = saved;
+    return NULL;
+  }
   if (m && *m == 'r' && !strchr(m, '+')) {
     long long tid;
     int file = proc_file(p, &tid);

@@ -127,6 +127,8 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   goes through the same cleanup as an executable protection failure, before `publish_map`, resolvers or constructors.
   `native-irelative-check.sh` links `refuseprotect.c` into the test runner as a dylib to refuse that call, check the
   list for `/proc/self/maps` stayed empty and load the same library again.
+  Before publication the loader records the VM objects of privately patched file mappings so a remapped page
+  does not inherit the file offset of the code it replaced (storage-and-device.md, "maps").
 - **Where an import is looked up** (`import_scope`, `resolve` in `elfloader.c`): as bionic does it, in the global group (the libraries
   loaded so far that were linked with `-z global`, DF_1_GLOBAL, the oldest first; for a plugin's library the app's too, as bionic's `create_namespace` gives
   a new namespace its parent's `get_shared_group`), then in the local group of the library whose load brought this one (it and its DT_NEEDED

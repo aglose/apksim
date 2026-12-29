@@ -180,6 +180,28 @@ static void elf_replaced(void) {
       pages(FILES[i], p + j * PAGE, 1, j == 1 ? 9 * PAGE : OFFSET + j * PAGE, file_stat.st_ino, got + j);
     check(!strcmp(got, "nnn"), "same file remapped inside a published library", got);
   }
+  // A write hides the original file offset. The ELF header now describes the wrong page.
+  if (mmap(p + PAGE, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, file_fd, 9 * PAGE) == MAP_FAILED) exit(2);
+  p[PAGE] = 1;
+  shape("dirty replacement in a published library", p, "nun");
+  apksim_elf_maps = NULL;
+  munmap(p, 3 * PAGE);
+
+  // The loader can itself patch every page. Those pages keep their offsets until replaced.
+  p = map_private(3);
+  p[0] = p[PAGE] = p[2 * PAGE] = 1;
+  mach_vm_address_t start = (uintptr_t)p;
+  mach_vm_size_t size;
+  natural_t depth = 0;
+  vm_region_submap_short_info_data_64_t i;
+  if (maps_ask(&start, &size, &depth, &i) != KERN_SUCCESS || start != (uintptr_t)p || size != 3 * PAGE) exit(2);
+  ElfShadow shadow = {NULL, start, start + size, i.offset, i.object_id};
+  library.base = start, library.end = start + size, library.shadows = &shadow;
+  apksim_elf_maps = &library;
+  shape("code patched throughout by the loader", p, "nnn");
+  if (mmap(p + PAGE, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, file_fd, 9 * PAGE) == MAP_FAILED) exit(2);
+  p[PAGE] = 1;
+  shape("dirty replacement between patched pages", p, "nun");
   apksim_elf_maps = NULL;
   munmap(p, 3 * PAGE);
 }
@@ -360,6 +382,19 @@ static void open_flags(void) {
   int cwd = open(".", O_RDONLY | O_DIRECTORY), dir = dp_open("/proc/self", O_RDONLY | O_DIRECTORY);
   if (cwd < 0 || dir < 0) exit(2);
   for (int i = 0; i < 2; i++) {
+    for (int j = 0; j < 2; j++) {
+      const char *mode = j ? "w+x" : "wx";
+      FILE *stream = dp_fopen(FILES[i], mode);
+      check(!stream && errno == EEXIST, "fopen refuses exclusive creation", FILES[i]);
+      if (stream) fclose(stream);
+      stream = fopen("/dev/null", "r");
+      if (!stream) exit(2);
+      int old = fileno(stream);
+      FILE *out = dp_freopen(FILES[i], mode, stream);
+      check(!out && errno == EEXIST, "freopen refuses exclusive creation", FILES[i]);
+      if (out) fclose(out);
+      else check(fcntl(old, F_GETFD) == -1 && errno == EBADF, "failed freopen closes its stream", FILES[i]);
+    }
     for (int j = 0; j < 2; j++) {
       int flags = O_RDONLY | (j ? O_TRUNC : O_CREAT | O_EXCL), ok = 1;
       for (int k = 0; k < 4; k++) {

@@ -8,6 +8,8 @@
 #include <fcntl.h>
 #ifdef __APPLE__
 #include <libkern/OSCacheControl.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #elif defined(__aarch64__)
 #include <sys/random.h>
 #endif
@@ -1296,7 +1298,24 @@ static int protect_read_only(const Module *m, size_t page) {
 static void publish_map(Module *m) {
   static ElfMaps *maps;
   if (!maps && !(maps = dlsym(RTLD_DEFAULT, "apksim_elf_maps"))) return;  // APKSIM_DEVICE_PATHS=0
-  m->map = (ElfMap){atomic_load_explicit(maps, memory_order_relaxed), m->base, m->base + m->size, m->file_dev, m->file_ino, m->path, m->phdr, m->phnum};
+  m->map = (ElfMap){atomic_load_explicit(maps, memory_order_relaxed), m->base, m->base + m->size, m->file_dev, m->file_ino, m->path, m->phdr, m->phnum, NULL};
+  // Patching every page of a file-backed code segment can hide its file offset. Remember
+  // which private object we patched so a later mapping over it cannot inherit that offset.
+  for (mach_vm_address_t at = m->base; at < m->map.end;) {
+    vm_region_submap_short_info_data_64_t i;
+    mach_msg_type_number_t n = VM_REGION_SUBMAP_SHORT_INFO_COUNT_64;
+    mach_vm_size_t size;
+    natural_t depth = 0;
+    if (mach_vm_region_recurse(mach_task_self(), &at, &size, &depth, (vm_region_recurse_info_t)&i, &n) != KERN_SUCCESS ||
+        !size || at >= m->map.end) break;
+    if (!i.is_submap && i.external_pager && i.shadow_depth) {
+      ElfShadow *s = malloc(sizeof *s);
+      if (!s) break;
+      *s = (ElfShadow){m->map.shadows, at, at + size, i.offset, i.object_id};
+      m->map.shadows = s;
+    }
+    at += size;
+  }
   atomic_store_explicit(maps, &m->map, memory_order_release);
 }
 #endif
