@@ -1757,6 +1757,27 @@ static const char *check_properties(void) {
   return "ok";
 }
 
+// apksim's own leniency on NULL names and handles: Android itself crashes on NULL here
+// (__system_property_find passes the name to strchr, _get goes through _find, and _read /
+// _read_callback dereference prop_info), so this check runs only under apksim.
+// volatile keeps clang from warning on NDK _Nonnull annotations or folding the NULL arguments.
+static const char *check_properties_null(void) {
+  const char *volatile null_name = NULL;
+  const prop_info *volatile null_pi = NULL;
+  if (__system_property_find(null_name) != NULL) FAIL("find(NULL) was not NULL");
+  char got[PROP_VALUE_MAX] = "?";
+  int len = __system_property_get(null_name, got);
+  if (len || got[0]) FAIL("get(NULL) gave '%s' (%d)", got, len);
+  prop_name[0] = prop_value[0] = '?';
+  prop_name[1] = prop_value[1] = 0;
+  len = __system_property_read(null_pi, prop_name, prop_value);
+  if (len || prop_name[0] || prop_value[0]) FAIL("read(NULL) gave %s=%s (%d)", prop_name, prop_value, len);
+  int calls = 0;
+  __system_property_read_callback(null_pi, on_prop, &calls);
+  if (calls != 0) FAIL("read_callback(NULL) ran %d times", calls);
+  return "ok";
+}
+
 
 // The APK's assets through libandroid's AAssetManager_* and AAsset_* (Flutter's engine reads flutter_assets this way):
 // loader-fixture/text.txt (compressed in the APK: 1000 lines "apksim asset line NNNN\n"), stored.ogg (stored: byte i
@@ -1977,6 +1998,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "epoll")    ? check_epoll()
                   : !strcmp(name, "closebadfd") ? check_close_bad_fd()
                   : !strcmp(name, "properties") ? check_properties()
+                  : !strcmp(name, "properties-null") ? check_properties_null()
                   : !strcmp(name, "libcNames") ? check_libc_names()
                   : !strcmp(name, "ioctl")    ? check_ioctl()
                   : !strcmp(name, "rtldNext") ? check_rtld_next()

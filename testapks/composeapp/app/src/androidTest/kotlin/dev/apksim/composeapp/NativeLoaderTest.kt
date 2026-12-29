@@ -666,6 +666,13 @@ class NativeLoaderTest {
 
   @Test fun systemPropertiesFindAndReadBack() = assertEquals("ok", LoaderFixture.check("properties"))
 
+  // apksim's system property shims accept NULL names and prop_info handles without crashing.
+  // Android itself crashes on NULL here, so run this check only under apksim.
+  @Test fun systemPropertiesAcceptNullArguments() {
+    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    assertEquals("ok", LoaderFixture.check("properties-null"))
+  }
+
   // __openat_2, lseek64, malloc_usable_size: bionic names macOS lacks, which Dart's file code calls next.
   @Test fun bionicOnlyLibcNamesWork() = assertEquals("ok", LoaderFixture.check("libcNames"))
 
