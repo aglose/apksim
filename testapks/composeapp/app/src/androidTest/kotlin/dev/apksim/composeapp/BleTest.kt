@@ -166,11 +166,14 @@ class BleTest : BleScanFixture() {
   }
 
   /** Lets [ms] of the simulated clock pass, running what it brings. */
-  private fun pass(ms: Long) {
-    var left = ms
-    while (left > 0) {
+  private fun pass(ms: Long) = passUntil(SystemClock.uptimeMillis() + ms)
+
+  // On a real-time clock, waiting for the main thread also advances the peripheral.
+  private fun passUntil(deadline: Long) {
+    while (true) {
+      val left = deadline - SystemClock.uptimeMillis()
+      if (left <= 0) break
       SystemClock.sleep(minOf(left, 100))
-      left -= 100
       instrumentation.waitForIdleSync()
       Thread.sleep(5)
     }
@@ -632,6 +635,9 @@ class BleTest : BleScanFixture() {
       "services": [{"uuid": "FFF0", "characteristics": [{"uuid": "FFF1", "properties": ["read"], "value": "00",
         "timeline": {"everyMs": 1000, "values": ["01", "02", "03"], "loop": false}}]}]}]""")
     shell("apksim ble add ${file.absolutePath}")
+    // The timeline starts at ble add. Discovery and each asynchronous read consume
+    // part of the current step, so sample relative to the same origin throughout.
+    val start = SystemClock.uptimeMillis()
     val (g, cb) = connected("C0:FF:EE:00:00:61")
     val c = g.getService(uuid16(0xFFF0)).getCharacteristic(uuid16(0xFFF1))
     fun read(): String {
@@ -641,11 +647,11 @@ class BleTest : BleScanFixture() {
       return cb.events.last { it.startsWith("read") }.split(" ")[1]
     }
     val values = mutableListOf(read())
-    pass(1_000); values += read()
-    pass(1_000); values += read()
+    passUntil(start + 1_000); values += read()
+    passUntil(start + 2_000); values += read()
     shell("apksim ble set C0:FF:EE:00:00:61 FFF1 09"); values += read()
-    pass(1_000); values += read()
-    pass(3_000); values += read()
+    passUntil(start + 3_000); values += read()
+    passUntil(start + 6_000); values += read()
     assertEquals("the initial value, steps by the clock, ble set until the next step, the last step held",
       listOf("00", "01", "02", "09", "03", "03"), values)
   }

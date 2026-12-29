@@ -96,8 +96,11 @@ final class BlePeripheralTest {
     expect("ok", scanner.command("add [" + SCRIPT + "]"));
     BleGatt.Preset peer = scanner.gatt.devices.get(ADDRESS);
     Characteristic c = peer.script.characteristic(CUSTOM);
-    now[0] += 50;
+    now[0] += 49;
+    expect("10", hex(peer.value(c)));
+    now[0]++;
     expect("11", hex(peer.value(c)));
+    now[0] += 17; // Write between ticks without shifting the next one.
     expect("ok", scanner.command("set " + ADDRESS + " " + CUSTOM + " 21"));
     expect("21", hex(peer.value(c)));
     expect("10", hex(parse(SCRIPT).get(0).characteristic(CUSTOM).value));
@@ -105,7 +108,10 @@ final class BlePeripheralTest {
     String invalid = "[" + SCRIPT + "," + SCRIPT.replace("sensor", "x".repeat(255)) + "]";
     expect(true, scanner.command("add " + invalid).startsWith("error:"));
     expect(peer, scanner.gatt.devices.get(ADDRESS));
+    now[0] += 32;
     expect("21", hex(peer.value(c)));
+    now[0]++;
+    expect("12", hex(peer.value(c)));
     now[0] += 500;
     expect("12", hex(peer.value(c)));
     String hidden = SCRIPT.replace("\"serviceUuids\"", "\"includeName\":false,\"connectable\":false,\"serviceUuids\"");
