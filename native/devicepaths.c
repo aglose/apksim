@@ -1429,7 +1429,7 @@ static int proc_served_virt(int fd, const char *vp, int flags, const void *calle
   long long tid;
   int reopen = 0;
   int file = proc_file_linux_virt(vp, &tid, &reopen);
-  // No lock is taken: a signal's handler may ask while its own thread is in here. A forked child may have been made while
+  // No lock of ours is taken: a signal's handler may ask while its own thread is in here. A forked child may have been made while
   // another thread was in dladdr, whose lock nobody gives back there: it does not ask (no Java runs in one).
   int child = main_pid && getpid() != main_pid;
   int java = file && !child ? from_java(caller) : 0;

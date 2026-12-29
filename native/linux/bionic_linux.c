@@ -679,7 +679,7 @@ long bionic_proc_readlinkat(int dirfd, const char *p, char *out, size_t size) {
   if (r < 0) r = -errno;
   if (r > 0) {
     struct iovec from = {link, (size_t)r}, to = {out, (size_t)r};
-    long n = syscall(SYS_process_vm_writev, (long)getpid(), &from, 1, &to, 1, 0);
+    long n = syscall(SYS_process_vm_writev, (long)getpid(), &from, 1L, &to, 1L, 0L);
     if (n < 0 && errno != EFAULT) memcpy(out, link, (size_t)r);  // a kernel or a sandbox without the call
     else if (n != r) r = -EFAULT;
   }
@@ -687,7 +687,8 @@ long bionic_proc_readlinkat(int dirfd, const char *p, char *out, size_t size) {
   return r;
 }
 // Whether libdevicepaths.so's functions, with some 20 KB of paths in their frames, have room where this runs: a handler on a
-// small alternate signal stack has not, where the kernel's call needs next to nothing.
+// small alternate signal stack has not, where the kernel's call needs next to nothing. One set with
+// SS_AUTODISARM looks like none from its handler, and is not measured.
 static int has_room_for_paths(void) {
   stack_t s;
   char here;

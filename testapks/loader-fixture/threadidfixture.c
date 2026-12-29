@@ -266,11 +266,11 @@ static void child_with_locks(void) {
   usleep(300000);  // from the bit to asleep, on a busy machine too
   _exit(0);
 }
-// FUTEX_LOCK_PI for the lock of one that has ended while another waits. From its end until that one has run, which puts its
+// FUTEX_LOCK_PI or FUTEX_TRYLOCK_PI for the lock of one that has ended while another waits. From its end until that one has run, which puts its
 // number in the word, the kernel has no owner to wait for and says EINVAL: then again.
-static long lock_late(Lock *l, const struct timespec *until) {
+static long lock_late(int operation, Lock *l, const struct timespec *until) {
   long r = -EINVAL;
-  for (int i = 0; i < 10000 && (r = futex_by(SYSCALL, l, FUTEX_LOCK_PI, 0, until, NULL, 0)) == -EINVAL; i++) usleep(500);
+  for (int i = 0; i < 10000 && (r = futex_by(SYSCALL, l, operation, 0, until, NULL, 0)) == -EINVAL; i++) usleep(500);
   return r;
 }
 // Comes for the lock of a child that has ended while another still waits for it: the lock is that one's, then this one's.
@@ -278,7 +278,7 @@ static void *come_late(void *child) {
   siginfo_t info;
   while (waitid(P_PID, (id_t)(intptr_t)child, &info, WEXITED | WNOWAIT) == -1 && errno == EINTR) {}
   // Without a time to give up at, as most wait.
-  long r = lock_late(&shared->lock, NULL);
+  long r = lock_late(FUTEX_LOCK_PI, &shared->lock, NULL);
   return (void *)(r ? r : futex_by(SYSCALL, &shared->lock, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0));
 }
 static const char *with_child(void) {
@@ -523,19 +523,21 @@ static const char *late_round(int short_first) {
   atomic_store(&shared->step, 1);
   siginfo_t info;
   while (first > 0 && waitid(P_PID, (id_t)first, &info, WEXITED | WNOWAIT) == -1 && errno == EINTR) {}
-  long r = 0, quick = 0;
+  long r = 0, quick = 0, tried = -EAGAIN;
   if (short_first) {
+    tried = lock_late(FUTEX_TRYLOCK_PI, l, NULL);
     struct timespec soon = in_ms(CLOCK_REALTIME, 20);
-    quick = lock_late(l, &soon);
+    quick = lock_late(FUTEX_LOCK_PI, l, &soon);
     if (!quick) r = futex_by(SYSCALL, l, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0);
   }
   atomic_store(&shared->step, 2);
   struct timespec far = in_ms(CLOCK_REALTIME, 10000);
-  if (!r) r = lock_late(l, &far);
+  if (!r) r = lock_late(FUTEX_LOCK_PI, l, &far);
   if (!r) r = futex_by(SYSCALL, l, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0);
   while (first > 0 && waitpid(first, NULL, 0) == -1 && errno == EINTR) {}
   while (second > 0 && waitpid(second, NULL, 0) == -1 && errno == EINTR) {}
   if (!held || second < 0) return "the children did not come";
+  if (tried != -EAGAIN) FAIL("a try for a lock that a waiter is to have after its owner ended: %ld", tried);
   if (quick && quick != -ETIMEDOUT) FAIL("20 ms for a lock that a waiter is to have after its owner ended: %ld", quick);
   if (r) FAIL("behind a waiter that got the lock of an owner that ended, and ended too: %ld, the word is %#x", r, atomic_load(l));
   if (atomic_load(&shared->had) != 1) return "the one that waited first did not get the lock";
@@ -544,8 +546,8 @@ static const char *late_round(int short_first) {
 
 // The teller ends with the lock right after FUTEX_CMP_REQUEUE_PI. Both are on one processor, where the waiter's turn comes
 // once the teller is gone.
-static struct { Lock *seq, *lock; int flag, cpu; } end;
-enum { SCHED_AT_ONCE = 0, SCHED_WHEN_IDLE = 5 };
+static struct { Lock *seq, *lock; int flag, cpu, moved; } end;
+enum { SCHED_WHEN_IDLE = 5 };
 static void on_one_cpu(void) {
   unsigned long mask[16] = {0};
   mask[end.cpu / 64] = 1ul << end.cpu % 64;
@@ -582,16 +584,16 @@ static const char *teller_ends(int flag) {
   if (syscall(__NR_sched_getaffinity, 0, sizeof mask, mask) < 0) return "sched_getaffinity failed";
   for (end.cpu = 0; end.cpu < 1023 && !(mask[end.cpu / 64] >> end.cpu % 64 & 1);) end.cpu++;
   pthread_t waiter, teller;  // threads for a shared lock too: a process takes longer to end, and the waiter runs before
-  int others = 0;
   CHECK(!pthread_create(&waiter, NULL, end_waiter, NULL));
   if (!wait_for(&shared->ready, 1)) return "the waiter did not come";
   usleep(30000);
   int made = !pthread_create(&teller, NULL, end_teller, NULL);
   if (made) pthread_join(teller, NULL);
-  syscall(__NR_sched_setscheduler, atomic_load(&shared->step), SCHED_AT_ONCE, &others);
+  syscall(__NR_sched_setaffinity, atomic_load(&shared->step), sizeof mask, mask);  // giving up SCHED_IDLE takes a privilege
   pthread_join(waiter, NULL);
   if (!made) return "the teller did not come";
   if (shared->count == -EAGAIN) return NULL;  // told before it slept
+  end.moved++;
   if (!atomic_load(&shared->had) || shared->count)
     FAIL("FUTEX_WAIT_REQUEUE_PI, a %s lock, its owner ended after FUTEX_CMP_REQUEUE_PI: %ld", flag ? "private" : "shared", shared->count);
   return NULL;
@@ -600,7 +602,11 @@ static const char *pi_owners_end(void) {
   CHECK(gettid() == getpid());
   const char *no;
   if ((no = late_round(0)) || (no = late_round(1))) return no;
-  for (int i = 0; i < 16; i++) if ((no = teller_ends(i % 2 ? FUTEX_PRIVATE_FLAG : 0))) return no;
+  for (int flag = 0; flag <= FUTEX_PRIVATE_FLAG; flag += FUTEX_PRIVATE_FLAG) {
+    end.moved = 0;
+    for (int i = 0; i < 100 && end.moved < 8; i++) if ((no = teller_ends(flag))) return no;
+    if (!end.moved) return "no waiter slept in time to be moved";
+  }
   return "ok";
 }
 
@@ -644,7 +650,7 @@ static const char *proc_paths(void) {
   CHECK(slurp(FUNCTION, comm_path, comm, sizeof comm) > 0);
   long page = sysconf(_SC_PAGESIZE);
   char *map = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  CHECK(map != MAP_FAILED && !munmap(map + page, page));
+  CHECK(map != MAP_FAILED && !mprotect(map + page, page, PROT_NONE));
   char *gone = map + page, *cut = gone - strlen(comm_path), *whole = cut - 1;
   for (int way = SYSCALL; way < WAYS; way++) {
     memset(text, 0, sizeof text);
@@ -676,7 +682,7 @@ static const char *proc_paths(void) {
   CHECK(answer(syscall(__NR_readlink, "/proc/thread-self", text, sizeof text - 1)) == (long)strlen(want) && !strcmp(text, want));
   CHECK(answer(syscall(__NR_readlink, "/proc/thread-self", gone, 64)) == -EFAULT);
 #endif
-  munmap(map, page);
+  munmap(map, 2 * page);
   const char *no;
   if ((no = proc_in_handler(128 * 1024, want)) || (no = proc_in_handler(16384, NULL))) return no;
   return "ok";
