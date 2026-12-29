@@ -133,6 +133,9 @@ skip_egl = code == 0 and events == ["no EGL display"] and sys.platform == "darwi
 if skip_egl:
     print("skip no EGL display on this Mac")
 else:
+    check("a native parameter error supersedes a Java driver error before native EGL loads",
+          events[:1] == ["Java first error ordered"], "\n".join(events))
+    events = events[1:]
     swaps = ["live swap taken", "live EGL10 swap taken", "live Java swap taken", "late swap refused",
              "late Java swap refused", "Java read native error", "native read Java error", "one error"]
     check("EGL14, EGL10 and the NDK report EGL_BAD_SURFACE once per late swap of a Java window",
@@ -198,14 +201,15 @@ def window(egl=False):
 
     try:
         if egl:
-            started = wait("live Java swap taken", 1)
-            live = ["live swap taken", "same current window", "Java bound window", "live EGL10 swap taken", "live Java swap taken"]
+            started = wait("separate read restored", 1)
+            live = ["live swap taken", "same current window", "Java bound window", "live EGL10 swap taken",
+                    "separate read bound", "live Java swap taken", "separate read restored"]
             check("Java can get and bind the NDK window as the current EGL draw and read surface",
                   started and events() == live, "\n".join(events() or log.read_text().splitlines()[-20:]))
             if not started:
                 return
             port = asked if asked != "auto" else re.search(r"control port (\d+)", log.read_text())[1]
-            check("a Java swap of the NDK window delivers the drawn pixels", *shows("egl.png", 822, 1782, green=True))
+            check("a Java swap of the NDK window delivers the drawn pixels despite a separate red read surface", *shows("egl.png", 822, 1782, green=True))
             drive(port, "home")
             late = events()[len(live):]
             check("NDK, EGL14 and EGL10 swaps of the current NDK window fail once each after Home",

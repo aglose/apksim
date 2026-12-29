@@ -1113,7 +1113,9 @@ native code (issues 899 and 1010), which makes its context and draws into a view
   `NativeWindows.post`'s result in case the queue closed since, including while waiting for a vsync.
   Java's `eglGetCurrentSurface` and the NDK's both use `window_handle` to recover the native window from
   the driver's pbuffer. Both APIs hold the same counted reference through `swap_window`, so Java can deliver
-  a native window's frame too. A Java destroy unlinks the window and drops its reference as the NDK does
+  a native window's frame too. When the app bound a different read surface, `read_frame` temporarily
+  binds the draw pbuffer for reading and restores the original read surface before posting. A failure of
+  either bind aborts the swap with the driver's error. A Java destroy unlinks the window and drops its reference as the NDK does
   (rendering.md, "Window surfaces").
 - *Opaque means opaque*: an RGBX buffer, and any frame for an opaque SurfaceView or TextureView (the default for both), is handed over with its alpha
   set to 255 (`covers`), as players leave X at 0 and a game may clear to alpha 0. `Bitmap.setHasAlpha(false)` alone did not do: the pixels were copied

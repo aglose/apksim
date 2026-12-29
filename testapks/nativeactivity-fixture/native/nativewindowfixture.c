@@ -557,11 +557,34 @@ static void java_swap(JNIEnv *env, int live) {
   }
 }
 
+// Use Java's driver before any native EGL call loads the shim's dispatch table.
+static int java_first(JNIEnv *env) {
+  jclass egl = (*env)->FindClass(env, "android/opengl/EGL14");
+  jmethodID get = (*env)->GetStaticMethodID(env, egl, "eglGetDisplay", "(I)Landroid/opengl/EGLDisplay;");
+  jobject d = (*env)->CallStaticObjectMethod(env, egl, get, 0);
+  jmethodID init = (*env)->GetStaticMethodID(env, egl, "eglInitialize", "(Landroid/opengl/EGLDisplay;[II[II)Z");
+  if (!(*env)->CallStaticBooleanMethod(env, egl, init, d, NULL, 0, NULL, 0)) return 0;
+  jmethodID swap = (*env)->GetStaticMethodID(env, egl, "eglSwapBuffers",
+      "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;)Z");
+  jfieldID none = (*env)->GetStaticFieldID(env, egl, "EGL_NO_SURFACE", "Landroid/opengl/EGLSurface;");
+  jmethodID error = (*env)->GetStaticMethodID(env, egl, "eglGetError", "()I");
+  void *(*client)(void *) = (void *(*)(void *))eglGetProcAddress("eglGetNativeClientBufferANDROID");
+  jboolean swapped = (*env)->CallStaticBooleanMethod(env, egl, swap, d, (*env)->GetStaticObjectField(env, egl, none));
+  int refused = client && !client(NULL);
+  jint code = (*env)->CallStaticIntMethod(env, egl, error);
+  jint next = (*env)->CallStaticIntMethod(env, egl, error);
+  jmethodID end = (*env)->GetStaticMethodID(env, egl, "eglTerminate", "(Landroid/opengl/EGLDisplay;)Z");
+  (*env)->CallStaticBooleanMethod(env, egl, end, d);
+  return !swapped && refused && code == EGL_BAD_PARAMETER && next == EGL_SUCCESS;
+}
+
 static void egl_created(ANativeActivity *activity, ANativeWindow *window) {
+  int first = java_egl && java_first(activity->env);
   display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   if (!display || (intptr_t)display == -1) {
     say("no EGL display");
   } else {
+    if (java_egl) say(first ? "Java first error ordered" : "Java first error failed");
     EGLint count = 0;
     const EGLint want[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_NONE};
     const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
@@ -578,11 +601,27 @@ static void egl_created(ANativeActivity *activity, ANativeWindow *window) {
         if (eglSwapBuffers(display, surface)) say("live swap taken");
         if (!java_egl) current_window(env);
         legacy_swap(env, 1);
-        // Only EGL14 swaps this green frame. A successful pbuffer swap would leave the screen blank.
+        // Leave a red pbuffer current for reading. Only the draw window has the green frame.
+        EGLSurface read = EGL_NO_SURFACE;
+        if (!java_egl) {
+          const EGLint size[] = {EGL_WIDTH, ANativeWindow_getWidth(window), EGL_HEIGHT, ANativeWindow_getHeight(window), EGL_NONE};
+          read = eglCreatePbufferSurface(display, config, size);
+          if (read && eglMakeCurrent(display, read, read, context)) {
+            glClearColor(1, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            if (eglMakeCurrent(display, surface, read, context)) say("separate read bound");
+          }
+        }
         glClearColor(0, 1, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
         java_swap(env, 1);
-        if (!java_egl) return;  // the driver checks the pixels and sends Home
+        if (!java_egl) {
+          say(read && eglGetCurrentSurface(EGL_READ) == read && eglGetCurrentSurface(EGL_DRAW) == surface
+              ? "separate read restored" : "wrong read surface");
+          eglMakeCurrent(display, surface, surface, context);
+          if (read) eglDestroySurface(display, read);
+          return;  // the driver checks the pixels and sends Home
+        }
       }
     }
   }

@@ -770,8 +770,9 @@ static void w_nothing(void) {}
 // An error of ours, for the eglGetError after a call that failed here and not in the library.
 static __thread EGLint pending;
 static EGLBoolean fail(EGLint error) {
-  // Discard any older driver failure now. A driver error still present at the query came later.
-  if (atomic_load(&loaded)) real.GetError();
+  // Java may have used the driver before the first native call, including an extension
+  // that skips ready(). Resolve its error function before discarding the older failure.
+  if (nativegl_load()) real.GetError();
   pending = error;
   return EGL_FALSE;
 }
@@ -1158,22 +1159,29 @@ static EGLSurface e_get_current_surface(EGLint which) {
 static EGLContext e_get_current_context(void) { return gles_current() && nativegl_load() ? real.GetCurrentContext() : NULL; }
 
 // Reads the pbuffer into ws->pixels, top row first, in a Bitmap's byte order, leaving the context's state as it was.
-static int read_frame(JNIEnv *env, WinSurface *ws) {
+static EGLBoolean read_frame(JNIEnv *env, WinSurface *ws) {
   size_t stride = (size_t)ws->w * 4;
   if (!ws->pixels || ws->buffer_w != ws->w || ws->buffer_h != ws->h) {
     surface_buffers_free(env, ws);
     ws->pixels = malloc(stride * ws->h);
-    if (!ws->pixels) return 0;
+    if (!ws->pixels) return fail(EGL_BAD_ALLOC);
     jobject local = (*env)->NewDirectByteBuffer(env, ws->pixels, (jlong)(stride * ws->h));
     if (local) ws->buffer = (*env)->NewGlobalRef(env, local);
     if (local) (*env)->DeleteLocalRef(env, local);
-    if (threw(env, "eglSwapBuffers") || !ws->buffer) return 0;
+    if (threw(env, "eglSwapBuffers") || !ws->buffer) return fail(EGL_BAD_ALLOC);
     ws->buffer_w = ws->w;
     ws->buffer_h = ws->h;
   }
   int swap = bgra(env);
   gles_lock();
   EGLContext context = real.GetCurrentContext();
+  // glReadPixels uses EGL_READ. The app may be drawing to this window but reading
+  // a different pbuffer. Keep both bindings intact outside the readback.
+  EGLSurface draw = real.GetCurrentSurface(EGL_DRAW), read = real.GetCurrentSurface(EGL_READ);
+  if (read != draw && !real.MakeCurrent(ws->display, draw, draw, context)) {
+    gles_unlock();
+    return EGL_FALSE;  // preserve the driver's error
+  }
   if (ws->checked != context) {
     const char *version = (const char *)real.glGetString(GL_VERSION);
     const char *extensions = (const char *)real.glGetString(GL_EXTENSIONS);
@@ -1206,7 +1214,9 @@ static int read_frame(JNIEnv *env, WinSurface *ws) {
   }
   if (alignment > 4) real.glPixelStorei(GL_PACK_ALIGNMENT, alignment);
   if (framebuffer) real.glBindFramebuffer(ws->es3 ? GL_READ_FRAMEBUFFER : GL_FRAMEBUFFER, (unsigned)framebuffer);
+  EGLBoolean restored = read == draw || real.MakeCurrent(ws->display, draw, read, context);
   gles_unlock();
+  if (!restored) return EGL_FALSE;
   // OpenGL's first row is the bottom one. An opaque view shows the pixels whatever alpha the app left in them.
   uint32_t opaque = covers(env, ws->window) ? 0xff000000u : 0;
   for (int y = 0; y < (ws->h + 1) / 2; y++) {
@@ -1221,7 +1231,7 @@ static int read_frame(JNIEnv *env, WinSurface *ws) {
     uint32_t *p = (uint32_t *)ws->pixels;
     for (size_t i = 0, n = (size_t)ws->w * ws->h; i < n; i++) p[i] = (p[i] & 0xff00ff00u) | ((p[i] >> 16) & 0xff) | ((p[i] & 0xff) << 16);
   }
-  return 1;
+  return EGL_TRUE;
 }
 
 // The surface takes its window's size at the next frame, as a device's does when it dequeues a buffer.
@@ -1262,7 +1272,8 @@ static EGLBoolean swap_window(EGLDisplay display, WinSurface *ws) {
     int width, height;
     window_size(ws->window, &width, &height);
     if (width <= 0 || height <= 0) r = fail(EGL_BAD_SURFACE);
-    else if (!env || !read_frame(env, ws)) r = fail(EGL_BAD_ALLOC);
+    else if (!env) r = fail(EGL_BAD_ALLOC);
+    else if (!read_frame(env, ws)) r = EGL_FALSE;
     else if (!post(env, ws->window, ws->buffer, ws->w, ws->h, ws->interval, ws->time)) r = fail(EGL_BAD_SURFACE);
     let_go(env, app);
     if (r) follow_window(ws, width, height);

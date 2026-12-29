@@ -389,7 +389,9 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
   before a pbuffer can be allocated. The 1x1 default is only for a standalone texture. On a Java window
   `beforeSwap` checks after pacing and `swapped` checks again after readback. Both return `EGL_NO_SURFACE`
   on detach. EGL14 lets the driver report `EGL_BAD_SURFACE` for that handle and native EGL sets the same error
-  for a Java handle. A shim failure clears any older driver error when it happens. At `eglGetError`, a driver
+  for a Java handle. A shim failure clears any older driver error when it happens. Even an extension
+  that needs no driver of its own (`eglGetNativeClientBufferANDROID`) resolves the EGL functions on
+  failure, since Java may have used the library before native EGL did. At `eglGetError`, a driver
   failure therefore came later. `nativegl.c`'s `take_error` consumes both on that thread and reports only
   the latest failure, whichever of EGL14, EGL10 or native EGL asks first.
 - *eglTerminate* closes the display's windows only when its last user leaves (native.md: the count is Java's and native code's

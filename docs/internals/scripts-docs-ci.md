@@ -765,7 +765,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   with only the Java wrapper left. Its Canvas locks fail too. EGL14 delivers a green frame to a native window.
   EGL14, EGL10 and native EGL report `EGL_BAD_SURFACE` once per late swap. Creating a window on the old
   wrapper reports `EGL_BAD_NATIVE_WINDOW`. With both failures on one thread, only the newest error is returned.
-  The 38 checks include eight EGL checks skipped on a Mac without EGL. `--skip-library` reports
+  The test also starts EGL from Java before a native parameter error and checks the green frame with a
+  red pbuffer bound for reading. The 39 checks include nine EGL checks skipped on a Mac without EGL. `--skip-library` reports
   `getDlError`'s message instead of null; native.md),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),
