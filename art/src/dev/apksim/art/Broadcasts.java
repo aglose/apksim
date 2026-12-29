@@ -34,9 +34,25 @@ final class Broadcasts {
     Pending(boolean ordered, boolean sticky) { this.ordered = ordered; this.sticky = sticky; }
   }
 
+  private record HostReceiver(String action, java.util.function.Consumer<Obj> listener) {}
+
   private final Vm vm;
   private final List<Registration> receivers = new ArrayList<>();
+  private List<HostReceiver> hostReceivers;
   private final Map<String, Obj> sticky = new LinkedHashMap<>();
+
+  AutoCloseable registerHost(String action, java.util.function.Consumer<Obj> listener) {
+    HostReceiver entry = new HostReceiver(action, listener);
+    synchronized (this) {
+      if (hostReceivers == null) hostReceivers = new ArrayList<>();
+      hostReceivers.add(entry);
+    }
+    return () -> {
+      synchronized (this) {
+        if (hostReceivers != null) hostReceivers.remove(entry);
+      }
+    };
+  }
 
   private Broadcasts(Vm vm) {
     this.vm = vm;
@@ -184,6 +200,28 @@ final class Broadcasts {
     if (pending.next != null) pending.next.run();
   }
 
+  /** Resolve a real manifest receiver. The guest library decides how to forward the message. */
+  String push(String text) {
+    Intents i = new Intents();
+    i.action = "com.google.android.c2dm.intent.RECEIVE";
+    i.packageName = vm.framework.context.pkg;
+    i.extras = new Extras();
+    try {
+      i.extras.values.putAll(dev.apksim.net.PushPayload.parse(text));
+    } catch (IllegalArgumentException | IndexOutOfBoundsException e) {
+      return "error: " + e.getMessage();
+    }
+    i.extras.values.put("google.message_id", "apksim-" + System.nanoTime());
+    i.extras.values.put("google.sent_time", System.currentTimeMillis());
+    i.extras.values.put("from", "apksim");
+    Obj peer = Intents.peer(i);
+    var targets = Packages.resolve(vm, peer, Kind.RECEIVER, 0);
+    if (targets.isEmpty()) return "error: the app has no FCM receiver (" + i.action + ")";
+    i.component = new Component(i.packageName, targets.get(0).info().name());
+    send(peer, null, false, null, null, null);
+    return "pushed through " + i.component.name();
+  }
+
   /** Every receiver gets its own copy. An ordered broadcast waits for each before the next, highest priority first. */
   void send(Obj sent, String permission, boolean ordered, Pending result, Obj last, Object scheduler) {
     Obj peer = Intents.copy(sent);
@@ -191,6 +229,23 @@ final class Broadcasts {
     if (intent.action != null && isProtected(intent.action))
       throw new Vm.Thrown(new SecurityException("Permission Denial: not allowed to send broadcast " + intent.action + " from uid=10000"));
     if (permission != null && vm.framework.context.permission(permission) != 0) return;
+    List<HostReceiver> matchedHost = null;
+    synchronized (this) {
+      if (hostReceivers != null) {
+        for (HostReceiver hr : hostReceivers) {
+          if (hr.action.equals(intent.action)) {
+            if (matchedHost == null) matchedHost = new ArrayList<>(1);
+            matchedHost.add(hr);
+          }
+        }
+      }
+    }
+    if (matchedHost != null) {
+      for (HostReceiver hr : matchedHost) {
+        Obj copy = Intents.copy(peer);
+        vm.framework.loopers.postMain(() -> hr.listener.accept(copy));
+      }
+    }
     List<Target> targets = new ArrayList<>();
     String pkg = vm.framework.context.pkg;
     if (intent.component == null && (intent.packageName == null || intent.packageName.equals(pkg))) {

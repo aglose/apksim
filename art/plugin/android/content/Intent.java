@@ -1,13 +1,17 @@
 package android.content;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 
-/** The fields an external service needs to select an endpoint. */
+/** The fields an external service needs to select an endpoint and read Intent extras. */
 public class Intent {
   private ComponentName component;
   private String action, pkg, type, data;
   private Set<String> categories;
+  private Map<String, Object> extras;
   private int flags;
 
   public Intent() {}
@@ -20,6 +24,7 @@ public class Intent {
     data = from.data;
     flags = from.flags;
     if (from.categories != null) categories = new LinkedHashSet<>(from.categories);
+    if (from.extras != null) extras = new LinkedHashMap<>(from.extras);
   }
   public Intent setComponent(ComponentName value) { component = value; return this; }
   public Intent setClassName(String pkg, String name) { return setComponent(new ComponentName(pkg, name)); }
@@ -34,6 +39,24 @@ public class Intent {
     return this;
   }
   public boolean hasCategory(String category) { return categories != null && categories.contains(category); }
+  public Intent putExtra(String name, String value) { return putRawExtra(name, value); }
+  public Intent putExtra(String name, int value) { return putRawExtra(name, value); }
+  public Intent putExtra(String name, long value) { return putRawExtra(name, value); }
+  public Intent putExtra(String name, boolean value) { return putRawExtra(name, value); }
+  public Intent putExtra(String name, byte[] value) { return putRawExtra(name, value); }
+  public Intent putRawExtra(String name, Object value) {
+    if (extras == null) extras = new LinkedHashMap<>();
+    extras.put(name, value);
+    return this;
+  }
+  public boolean hasExtra(String name) { return extras != null && extras.containsKey(name); }
+  public String getStringExtra(String name) { return extras != null && extras.get(name) instanceof String s ? s : null; }
+  public int getIntExtra(String name, int fallback) { return extras != null && extras.get(name) instanceof Number n ? n.intValue() : fallback; }
+  public long getLongExtra(String name, long fallback) { return extras != null && extras.get(name) instanceof Number n ? n.longValue() : fallback; }
+  public boolean getBooleanExtra(String name, boolean fallback) { return extras != null && extras.get(name) instanceof Boolean b ? b : fallback; }
+  public byte[] getByteArrayExtra(String name) { return extras != null && extras.get(name) instanceof byte[] b ? b : null; }
+  public Map<String, Object> rawExtras() { return extras == null ? Map.of() : Collections.unmodifiableMap(extras); }
+
   public ComponentName getComponent() { return component; }
   public String getAction() { return action; }
   public String getPackage() { return pkg; }
@@ -47,6 +70,9 @@ public class Intent {
     if (request.component() != null) intent.setClassName(request.component().pkg(), request.component().name());
     if (request.categories() != null) request.categories().forEach(intent::addCategory);
     intent.data = request.data();
+    if (request.extras() != null && !request.extras().isEmpty()) {
+      intent.extras = new LinkedHashMap<>(request.extras());
+    }
     return intent;
   }
 }

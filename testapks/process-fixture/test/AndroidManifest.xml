@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.processes.test">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+    <instrumentation android:name="androidx.test.runner.AndroidJUnitRunner" android:targetPackage="dev.apksim.processes" />
+    <application />
+</manifest>

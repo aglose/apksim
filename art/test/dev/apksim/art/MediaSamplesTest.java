@@ -12,16 +12,158 @@ public final class MediaSamplesTest {
     if (!Objects.equals(want, have)) throw new AssertionError("expected " + want + ", got " + have);
   }
 
+  private static final String CODEC = "Landroid/media/MediaCodec;", FORMAT = "Landroid/media/MediaFormat;",
+      INFO = "Landroid/media/MediaCodec$BufferInfo;";
+
+  private static void fails(Class<?> type, Runnable operation) {
+    try { operation.run(); }
+    catch (Vm.Thrown e) { if (type.isInstance(e.getCause())) return; throw e; }
+    throw new AssertionError("Expected " + type.getName());
+  }
+
+  private static void discovery(Vm vm) {
+    String list = "Landroid/media/MediaCodecList;", description = "Landroid/media/MediaCodecInfo;";
+    String caps = "Landroid/media/MediaCodecInfo$CodecCapabilities;";
+    Object codecs = vm.construct(list, "(I)V", 1);
+    Object[] all = (Object[]) vm.call(codecs, "getCodecInfos", "()[" + description);
+    String ffmpeg = System.getenv("APKSIM_ART_FFMPEG");
+    int count = ffmpeg == null || ffmpeg.isEmpty() ? 0 : 2;
+    Object unsupported = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, "video/av01", 320, 240);
+    expect(null, vm.call(codecs, "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", unsupported));
+    expect(count, all.length);
+    expect(count, vm.callStatic(list, "getCodecCount", "()I"));
+    for (int i = 0; i < count; i++) {
+      Object info = vm.callStatic(list, "getCodecInfoAt", "(I)" + description, i);
+      expect(all[i], info);
+      expect(0, vm.call(info, "isEncoder", "()Z"));
+      expect(1, vm.call(info, "isSoftwareOnly", "()Z"));
+      String type = ((String[]) vm.call(info, "getSupportedTypes", "()[Ljava/lang/String;"))[0];
+      String name = (String) vm.call(info, "getName", "()Ljava/lang/String;");
+      Object format = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, type, 1920, 1080);
+      expect(name, vm.call(codecs, "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", format));
+      Object capabilities = vm.call(info, "getCapabilitiesForType", "(Ljava/lang/String;)" + caps, type);
+      expect(1, vm.call(capabilities, "isFormatSupported", "(" + FORMAT + ")Z", format));
+      expect(null, vm.call(codecs, "findEncoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", format));
+      Object oversized = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, type, 4096, 4096);
+      expect(null, vm.call(codecs, "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", oversized));
+      vm.call(format, "setFeatureEnabled", "(Ljava/lang/String;Z)V", "secure-playback", 1);
+      expect(null, vm.call(codecs, "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", format));
+      Object decoder = vm.callStatic(CODEC, "createByCodecName", "(Ljava/lang/String;)" + CODEC, name);
+      expect(name, vm.call(decoder, "getCanonicalName", "()Ljava/lang/String;"));
+      vm.call(decoder, "release", "()V");
+    }
+  }
+
+  /** Compare actual posted pixels against the retriever, including a seek beyond the first decode batch. */
+  private static void playback(Vm vm, String name, Object player, Object retriever, Object extractor) {
+    long[] now = {2000};
+    vm.framework.clock = () -> now[0];
+    int[] posts = new int[1], color = new int[1];
+    int w = Integer.parseInt((String) vm.call(retriever, "extractMetadata", "(I)Ljava/lang/String;", 18));
+    int h = Integer.parseInt((String) vm.call(retriever, "extractMetadata", "(I)Ljava/lang/String;", 19));
+    GuestSurface surface = new GuestSurface(vm, w, h, image -> {
+      posts[0]++;
+      color[0] = image.getRGB(w / 2, h / 2);
+    });
+    vm.call(player, "setSurface", "(Landroid/view/Surface;)V", surface.surface);
+    if (!dev.apksim.video.FrameReader.available()) {
+      fails(java.io.IOException.class, () -> vm.call(player, "prepare", "()V"));
+      fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "video/avc"));
+      expect(0, posts[0]);
+      vm.call(player, "release", "()V");
+      return;
+    }
+    vm.call(player, "prepareAsync", "()V");
+    while (vm.framework.loopers.dispatch(now[0])) {}
+    expect(w, vm.call(player, "getVideoWidth", "()I"));
+    int duration = (int) vm.call(player, "getDuration", "()I");
+    Object first = vm.call(retriever, "getFrameAtIndex", "(I)Landroid/graphics/Bitmap;", 0);
+    int expected = (int) vm.call(first, "getPixel", "(II)I", w / 2, h / 2);
+    vm.call(player, "start", "()V");
+    expect(1, posts[0]);
+    expect(expected, color[0]);
+    now[0] += 100;
+    while (vm.framework.loopers.dispatch(now[0])) {}
+    expect(2, posts[0]);
+    vm.call(player, "pause", "()V");
+    now[0] += 100;
+    expect(100, vm.call(player, "getCurrentPosition", "()I"));
+    vm.call(player, "seekTo", "(JI)V", (long) duration / 2, 3);
+    Object middle = vm.call(retriever, "getFrameAtTime", "(JI)Landroid/graphics/Bitmap;", duration / 2 * 1000L, 3);
+    expect(vm.call(middle, "getPixel", "(II)I", w / 2, h / 2), color[0]);
+    vm.call(player, "start", "()V");
+    now[0] += duration;
+    while (vm.framework.loopers.dispatch(now[0])) {}
+    expect(0, vm.call(player, "isPlaying", "()Z"));
+    expect(duration, vm.call(player, "getCurrentPosition", "()I"));
+    vm.call(player, "stop", "()V");
+    vm.call(player, "prepare", "()V");
+    vm.call(player, "start", "()V");
+    vm.call(player, "release", "()V");
+    int end = posts[0];
+    now[0] += duration;
+    while (vm.framework.loopers.dispatch(now[0])) {}
+    expect(end, posts[0]);
+    if (!name.endsWith(".mp4")) return;
+    vm.call(extractor, "selectTrack", "(I)V", 0);
+    Object format = vm.call(extractor, "getTrackFormat", "(I)" + FORMAT, 0);
+    String mime = (String) vm.call(format, "getString", "(Ljava/lang/String;)Ljava/lang/String;", "mime");
+    Object codec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, mime);
+    vm.call(codec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V",
+        format, surface.surface, null, 0);
+    vm.call(codec, "start", "()V");
+    Object info = vm.construct(INFO);
+    String dequeue = "(" + INFO + "J)I";
+    expect(-2, vm.call(codec, "dequeueOutputBuffer", dequeue, info, 0L));
+    int inputCount = 0, outputCount = 0;
+    boolean done = false, sawEnd = false;
+    long previous = Long.MIN_VALUE;
+    while (!done) {
+      int index = (int) vm.call(codec, "dequeueInputBuffer", "(J)I", 0L);
+      if (index < 0) throw new AssertionError("input stalled");
+      ByteBuffer buffer = (ByteBuffer) vm.call(codec, "getInputBuffer", "(I)Ljava/nio/ByteBuffer;", index);
+      int size = (int) vm.call(extractor, "readSampleData", "(Ljava/nio/ByteBuffer;I)I", buffer, 0);
+      long pts = (long) vm.call(extractor, "getSampleTime", "()J");
+      int flags = size < 0 ? 4 : (int) vm.call(extractor, "getSampleFlags", "()I");
+      vm.call(codec, "queueInputBuffer", "(IIIJI)V", index, 0, Math.max(0, size), pts, flags);
+      if (size >= 0) { inputCount++; vm.call(extractor, "advance", "()Z"); }
+      else done = true;
+      for (;;) {
+        int out = (int) vm.call(codec, "dequeueOutputBuffer", dequeue, info, 0L);
+        if (out < 0) break;
+        int outFlags = (int) vm.get(new dev.apksim.dex.DexFile.FieldRef(INFO, "I", "flags"), info);
+        long time = (long) vm.get(new dev.apksim.dex.DexFile.FieldRef(INFO, "J", "presentationTimeUs"), info);
+        vm.call(codec, "releaseOutputBuffer", "(IZ)V", out, 1);
+        fails(IllegalStateException.class, () -> vm.call(codec, "releaseOutputBuffer", "(IZ)V", out, 1));
+        if ((outFlags & 4) != 0) { expect(true, done); sawEnd = true; break; }
+        if (time < previous) throw new AssertionError("decode order leaked to output");
+        previous = time;
+        if (outputCount++ == 0) expect(expected, color[0]);
+      }
+    }
+    expect(true, sawEnd);
+    expect(-1, vm.call(codec, "dequeueOutputBuffer", dequeue, info, 0L));
+    expect(inputCount, outputCount);
+    expect(end + outputCount, posts[0]); // No synthetic frame at EOS.
+    expect(-1, vm.call(codec, "dequeueInputBuffer", "(J)I", 0L));
+    vm.call(codec, "flush", "()V");
+    expect(0, vm.call(codec, "dequeueInputBuffer", "(J)I", 0L));
+    vm.call(codec, "release", "()V");
+    vm.call(extractor, "unselectTrack", "(I)V", 0);
+  }
+
   public static void main(String[] args) throws Exception {
     Vm vm = new Vm(List.of(), "media");
     vm.networkAllowed = vm.network = false;
+    discovery(vm);
     Object retriever = vm.construct("Landroid/media/MediaMetadataRetriever;");
     String metadata = "(I)Ljava/lang/String;";
     expect(null, vm.call(retriever, "extractMetadata", metadata, 12));
-    for (String name : List.of("h264-high-bframes.mp4", "hevc-main.mp4", "aac-lc.m4a", "opus.webm", "opus.ogg")) {
+    for (String name : List.of("h264-high-bframes.mp4", "hevc-main.mp4", "vp8.webm", "vp9.webm", "aac-lc.m4a", "opus.webm", "opus.ogg")) {
       byte[] bytes = Files.readAllBytes(Path.of("testapks/composeapp/app/src/main/assets/media", name));
       String path = vm.storage.tempDir() + "/movie";
       Object extractor = vm.construct("Landroid/media/MediaExtractor;");
+      Object player = vm.construct("Landroid/media/MediaPlayer;");
       try (var original = vm.storage.new Cursor(path, true, false, true)) {
         original.write(41, bytes, 0, bytes.length);
         original.place[0] = 7;
@@ -29,18 +171,25 @@ public final class MediaSamplesTest {
         fd.data = original;
         vm.call(extractor, "setDataSource", "(Ljava/io/FileDescriptor;JJ)V", fd, 41L, (long) bytes.length);
         vm.call(retriever, "setDataSource", "(Ljava/io/FileDescriptor;JJ)V", fd, 41L, (long) bytes.length);
+        vm.call(player, "setDataSource", "(Ljava/io/FileDescriptor;JJ)V", fd, 41L, (long) bytes.length);
         expect(7, original.place[0]);
       }
       // The caller closed its descriptor. Replacing the input clears the previous file's facts.
-      boolean video = name.endsWith(".mp4");
-      String mime = video ? "video/mp4" : name.endsWith(".webm") ? "audio/webm"
+      boolean video = name.endsWith(".mp4") || name.startsWith("vp");
+      String mime = video ? (name.endsWith(".webm") ? "video/webm" : "video/mp4") : name.endsWith(".webm") ? "audio/webm"
           : name.endsWith(".ogg") ? "audio/ogg" : "audio/mp4";
       expect(mime, vm.call(retriever, "extractMetadata", metadata, 12));
       expect("1", vm.call(retriever, "extractMetadata", metadata, 10));
       expect(video ? "yes" : null, vm.call(retriever, "extractMetadata", metadata, 17));
       expect(video ? null : "yes", vm.call(retriever, "extractMetadata", metadata, 16));
       expect(null, vm.call(retriever, "extractMetadata", metadata, -1));
-      if (video) {
+      if (!video) {
+        vm.call(player, "prepare", "()V");
+        vm.call(player, "start", "()V");
+        expect(1, vm.call(player, "isPlaying", "()Z"));
+        vm.call(player, "release", "()V");
+      } else {
+        playback(vm, name, player, retriever, extractor);
         String ffmpeg = System.getenv("APKSIM_ART_FFMPEG");
         if (ffmpeg == null) expect(null, vm.call(retriever, "getFrameAtTime", "()Landroid/graphics/Bitmap;"));
         else if (!ffmpeg.isEmpty()) {

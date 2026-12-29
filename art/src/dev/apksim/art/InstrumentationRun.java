@@ -277,7 +277,12 @@ final class InstrumentationRun {
     return suites;
   }
 
-  record Options(TestBundles.Config bundles, Path coverage, Path testOutputs, boolean testWorker, boolean pooled, Vm[] activeVm) {
+  // Null flags keep the default single process. An empty list still requests declared processes.
+  record Options(TestBundles.Config bundles, Path coverage, Path testOutputs, boolean testWorker, boolean pooled,
+                 Vm[] activeVm, boolean offlineWebView, List<String> childFlags) {
+    Options(TestBundles.Config bundles, Path coverage, Path testOutputs, boolean testWorker, boolean pooled, Vm[] activeVm) {
+      this(bundles, coverage, testOutputs, testWorker, pooled, activeVm, false, null);
+    }
     static final Options NONE = new Options(null, null, null, false, false, null);
   }
 
@@ -380,6 +385,10 @@ final class InstrumentationRun {
       Options options) throws Exception {
     Apk archive = Apk.read(apk), tests = Apk.read(testApk);
     ArtManifest manifest = archive.manifest();
+    // Child VMs don't contribute coverage or report replay misses to the runner.
+    if (options.childFlags != null && manifest.hasSecondaryProcesses() &&
+        (options.coverage != null || environment.replay() != null))
+      throw new IllegalArgumentException("ART multi-process instrumentation cannot combine --processes declared with --coverage or --network replay");
     String runner = tests.manifest().instrumentation();
     if (runner == null) throw new IllegalArgumentException(testApk.getFileName() + " has no <instrumentation>");
     if (!manifest.packageName().equals(tests.manifest().instrumentationTarget()))
@@ -459,6 +468,15 @@ final class InstrumentationRun {
     if (broken != 0) out.println("INSTRUMENTATION_RESULT: shortMsg=" + broken + " runner or listener failure(s)");
     out.println("INSTRUMENTATION_CODE: " + (broken == 0 ? -1 : 0));
     out.flush();
+  }
+
+  // A failed last listener may be the primary exception from try-with-resources.
+  // Never turn a simultaneous failure to drain the guest into a recoverable test result.
+  static void checkTeardown(Throwable failure) throws IOException {
+    for (Throwable close : failure.getSuppressed()) {
+      if (close instanceof IOException)
+        throw new IOException("cannot reuse ART worker after guest shutdown failed", failure);
+    }
   }
 
   private static void finishCallbacks(Vm guest, TestListeners listeners, Runnable callbacks) {
@@ -543,12 +561,17 @@ final class InstrumentationRun {
         try {
           if (suite.error != null) throw new UnsupportedOperationException(suite.error);
           if (first) {
+            vm.offlineWebView = options.offlineWebView;
             environment.initialize(vm, profile);
             vm.instrumentation = new InstrumentationApi(vm, testApk, locale, tests.manifest(), args, options.testOutputs);
             vm.resources.configure(apk, locale);
             Locale.setDefault(vm.resources.locale());
             Framework app = vm.framework;
             app.manifest = manifest;
+            // A hub lives exactly as long as this guest, including any class fixtures. Keep
+            // discovery process-free and give each child only the target APK, never the tests.
+            if (options.childFlags != null && manifest.hasSecondaryProcesses())
+              vm.processes = ArtProcesses.createHub(vm, apk, options.childFlags);
             Resources resources = vm.resources;
             manifest.resources = id -> {
               var value = resources.resolve(id, 0);
@@ -601,6 +624,7 @@ final class InstrumentationRun {
                 System.err.print(stuck);
                 System.err.flush();
                 out.flush();
+                if (guest.processes != null) guest.processes.close();
                 Runtime.getRuntime().halt(1);
               }
             }
@@ -614,7 +638,9 @@ final class InstrumentationRun {
         } finally {
           // Teardown can still fail or leave an unmatched request. Settle the outcome while the
           // guest can still deliver testFailure before testFinished and JUnit's final Result.
-          try (Database databases = last ? guest.framework.database : null; GuestThreads threads = last ? guest.threads : null) {
+          try (Database databases = last ? guest.framework.database : null;
+               GuestThreads threads = last ? guest.threads : null;
+               java.io.Closeable processes = last && guest.processes != null ? guest.processes::finishGuest : null) {
             if (last) {
               try {
                 if (classStarted) InstrumentationApi.test(guest, () -> suite.finishClass(guest));
@@ -652,12 +678,14 @@ final class InstrumentationRun {
               });
             }
           } catch (RuntimeException | AssertionError e) {
+            if (last && guest.processes != null) checkTeardown(e);
             code = -2;
             trace = (trace == null ? "" : trace) + trace(guest, e);
             if (bundles != null) bundles.listenerFailure(guest, e);
           } finally {
             if (last) {
               if (options.activeVm != null && options.activeVm[0] == guest) options.activeVm[0] = null;
+              if (guest.offlineWebView) dev.apksim.webview.Mac.reset();
               if (manager != null) manager.reset();
               vm = null;
               if (listeners != null) brokenListeners += listeners.failures;

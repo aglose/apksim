@@ -284,6 +284,11 @@ public final class ParcelDescriptorTest {
 
   public static void main(String[] args) throws Exception {
     Vm client = new Vm(List.of(), "check.client"), server = new Vm(List.of(), "check.client");
+    // A local parcel owns its copy just like one transferred to another process.
+    Obj localFile = file(client);
+    truncate(client, localFile);
+    Descriptors.release(client, localFile);
+    checkEmpty(client);
     try (ArtProcesses local = ArtProcesses.createHub(client, Path.of("unused"), List.of());
          ArtProcesses remote = ArtProcesses.createHub(server, Path.of("unused"), List.of())) {
       client.processes = local;

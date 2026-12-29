@@ -44,7 +44,24 @@ final class Framework {
   private final java.util.concurrent.atomic.AtomicBoolean posted = new java.util.concurrent.atomic.AtomicBoolean();
   /** A pre-draw listener has cancelled the last frame, as Flutter's does until its engine has drawn. It is tried again at the next one. */
   boolean held;
-  private long lastFrame;
+  // Share System.nanoTime() with guest java.lang.System and translated CLOCK_MONOTONIC.
+  private final LongSupplier wallClock = () -> System.nanoTime() / 1_000_000L;
+  final int displayHz = 120;
+  volatile int maxFps = displayHz;
+  private long lastFrameNs = Long.MIN_VALUE, nextFrameNs = Long.MIN_VALUE;
+
+  long frameNanos() { return 1_000_000_000L / Math.max(1, maxFps); }
+  long displayFrameNanos() { return 1_000_000_000L / Math.max(1, displayHz); }
+
+  void setMaxFps(int fps) {
+    if (fps < 1 || fps > 120) throw new IllegalArgumentException("max fps: " + fps + " (1-120)");
+    if (fps == maxFps) return;
+    maxFps = fps;
+    frameCallbacks.rateChanged();
+    animators.rateChanged();
+    if (lastFrameNs != Long.MIN_VALUE) nextFrameNs = nextVsync(lastFrameNs);
+    vm.wakeMain();
+  }
 
   void surfacePosted() {
     if (!posted.getAndSet(true)) vm.wakeup.run();
@@ -336,20 +353,32 @@ final class Framework {
   int imeInset() { return ime ? height / 3 : 0; }
 
 
-  /** The refresh of a 60 Hz display that a time falls in, on the grid that Choreographer keeps. */
-  private static long line(long ms) { return ms * 1_000_000 / FrameCallbacks.FRAME_NS; }
   /** The display shows one frame per refresh, so a change made while drawing waits for the next. After a pause a frame is due at once. */
-  private boolean frameDue() { return frames == 0 || line(now()) != line(lastFrame); }
+  private boolean frameDue(long nowNs) { return frames == 0 || nowNs >= nextFrameNs; }
+
+  // Choreographer schedules on the display grid. Starting a separate period from each draw
+  // would let a frame callback post a message that runs before its traversal.
+  private long nextVsync(long nowNs) {
+    long period = frameNanos();
+    return (nowNs / period + 1) * period;
+  }
+
+  long nextDelayNanos() {
+    long nowNs = nowNanos();
+    boolean due = dirty && !stack.isEmpty() && frameDue(nowNs);
+    if (due || modalAttached || !pending.isEmpty() || !closing.isEmpty() || !stack.isEmpty() && !behind.away && stack.element().recreate) return 0;
+    long delayNs = Math.min(animators.delayNanos(nowNs), loopers.delayNanos(nowNs));
+    if (dirty && !stack.isEmpty()) delayNs = Math.min(delayNs, Math.max(0, nextFrameNs - nowNs));
+    if (held) {
+      long heldDue = lastFrameNs == Long.MIN_VALUE ? nowNs : lastFrameNs + frameNanos();
+      delayNs = Math.min(delayNs, Math.max(0, heldDue - nowNs));
+    }
+    return delayNs;
+  }
 
   long nextDelay() {
-    boolean due = dirty && !stack.isEmpty() && frameDue();
-    if (due || modalAttached || !pending.isEmpty() || !closing.isEmpty() || !stack.isEmpty() && !behind.away && stack.element().recreate) return 0;
-      long delay = Math.min(animators.delay(now()), loopers.delay(now()));
-      if (dirty && !stack.isEmpty()) {
-        long next = (line(lastFrame) + 1) * FrameCallbacks.FRAME_NS; // whole milliseconds, so the first one past the line
-        delay = Math.min(delay, Math.max(0, (next + 999_999) / 1_000_000 - now()));
-      }
-      return held ? Math.min(delay, Math.max(0, lastFrame + 16 - now())) : delay;
+    long ns = nextDelayNanos();
+    return ns <= 0 ? 0 : (ns + 999_999L) / 1_000_000L;
   }
 
   /** A turn of the main loop: what is due now, and a frame when the display is ready for one. */
@@ -357,8 +386,26 @@ final class Framework {
   /** A turn that ends with everything drawn, for a command whose answer has to include its effect. */
   void tick() { turn(true); }
 
+  /** Tests on the UI thread cannot leave a first traversal to the blocked main loop.
+   * Give it one display opportunity without drawing twice per vsync or draining animations.
+   * A simulated clock only advances when its driver asks it to. */
+  void idleTurn(boolean sharedThread) {
+    int before = frames;
+    turn();
+    if (!sharedThread || clock != wallClock || before != frames || !dirty || stack.isEmpty()) return;
+    long left;
+    while ((left = nextFrameNs - nowNanos()) > 0) {
+      if (Thread.currentThread().isInterrupted()) return;
+      java.util.concurrent.locks.LockSupport.parkNanos(left);
+    }
+    turn();
+  }
+
   private void turn(boolean drawNow) {
-    if (held && now() >= lastFrame + 16) dirty = true;
+    AppRestarts.check(vm);
+    long nowNs = nowNanos();
+    long frameNs = frameNanos();
+    if (held && (lastFrameNs == Long.MIN_VALUE || nowNs >= lastFrameNs + frameNs)) dirty = true;
     if (posted.getAndSet(false)) dirty = true;
     // Bound a turn so a runnable that reposts itself cannot starve control.
     // Layout and drawing belong to the frame whose callbacks have just run.
@@ -370,20 +417,25 @@ final class Framework {
       } else if (!pending.isEmpty()) Launches.run(this, pending.remove());
       else if (!closing.isEmpty()) destroy(closing.remove());
       else if (!stack.isEmpty() && stack.element().recreate && !behind.away) recreate(stack.element());
-      else if (!loopers.dispatch(now(), frames == 0 && dirty)) break;
+      else if (!loopers.dispatchNanos(nowNanos(), frames == 0 && dirty)) break;
+      AppRestarts.check(vm);
     }
-    if (!finished()) dirty |= animators.animate(now());
-    if (dirty && !stack.isEmpty() && (drawNow || frameCallbacks.ran || frameDue())) {
+    nowNs = nowNanos();
+    if (!finished()) dirty |= animators.animateNanos(nowNs);
+    if (dirty && !stack.isEmpty() && (drawNow || frameDue(nowNs))) {
       frames++;
       dirty = false;
       held = false;
-      lastFrame = now();
+      lastFrameNs = nowNs;
+      nextFrameNs = nextVsync(nowNs);
       windows.frame();
     }
+    AppRestarts.check(vm);
   }
 
-  LongSupplier clock = () -> System.nanoTime() / 1_000_000;
+  LongSupplier clock = wallClock;
   long now() { return clock.getAsLong(); }
+  long nowNanos() { return clock == wallClock ? System.nanoTime() : clock.getAsLong() * 1_000_000L; }
   static View view(Object peer) { return (View) ((Obj) peer).data; }
   static int bit(boolean value) { return value ? 1 : 0; }
   static String text(Object value) { return Objects.toString(Vm.ref(value), ""); }
@@ -602,7 +654,7 @@ final class Framework {
     }
     if (self != null && self.data instanceof View) {
       switch (method) {
-        case "postOnAnimation(Ljava/lang/Runnable;)V" -> { return loopers.post(self, a[0], 16); }
+        case "postOnAnimation(Ljava/lang/Runnable;)V" -> { return loopers.postAtNanos(self, a[0], nowNanos() + frameNanos(), true); }
         case "post(Ljava/lang/Runnable;)Z", "postDelayed(Ljava/lang/Runnable;J)Z" -> {
           long delay = a.length == 1 ? 0 : Math.max(0, (long) a[1]);
           return loopers.post(self, Vm.ref(a[0]), delay);
@@ -640,7 +692,7 @@ final class Framework {
           return null;
         }
         if (method.equals("uptimeMillis()J") || method.equals("elapsedRealtime()J")) return now();
-        if (method.equals("elapsedRealtimeNanos()J") || method.equals("uptimeNanos()J")) return now() * 1_000_000L;
+        if (method.equals("elapsedRealtimeNanos()J") || method.equals("uptimeNanos()J")) return nowNanos();
         if (method.equals("currentThreadTimeMillis()J"))
           return java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime() / 1_000_000L;
       }

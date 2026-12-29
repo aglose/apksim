@@ -5,6 +5,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /** Guest side of the API 1 greeting example. Pass its JAR and optionally the independent probe. */
 public final class ServicePluginTest {
@@ -19,12 +21,43 @@ public final class ServicePluginTest {
         try {
           vm.framework.application(null);
           exercise(vm);
+          typedParcels(vm, plugins);
         } finally {
           plugins.reset();
         }
       }
     }
     System.out.println("ServicePluginTest: passed");
+  }
+
+  // Cross the boundary in both directions. A plugin reading back its own writes would miss
+  // a disagreement with the guest's Parcelable layout, such as a lost Messenger acknowledgement.
+  private static void typedParcels(Vm vm, ServicePlugins plugins) {
+    var message = new ServicePlugins.MessageWire(2, 42, 7, null, Map.of("ack", true), null);
+    var intent = new ServicePlugins.Request(null, "sample", PKG, null, null, Set.of("category"), 123,
+        Map.of("payload", "hello"));
+    Obj parcel = (Obj) vm.callStatic(Parcels.TYPE, "obtain", "()" + Parcels.TYPE);
+    try {
+      ServicePlugins.Parcel adapter = plugins.parcel(parcel);
+      adapter.writeMessageWire(message);
+      adapter.writeIntentRequest(intent);
+      Parcels data = Parcels.of(parcel);
+      data.writeInt(300);
+      data.setPosition(0);
+      Obj msg = (Obj) data.readPlatform(vm, Loopers.MESSAGE);
+      Obj request = (Obj) data.readPlatform(vm, Intents.TYPE);
+      if (data.readInt() != 300) throw new AssertionError("guest parcel alignment");
+      data.setPosition(0);
+      Parcels.write(vm, Loopers.MESSAGE, msg, data, 0);
+      Parcels.write(vm, Intents.TYPE, request, data, 0);
+      data.writeInt(400);
+      data.setPosition(0);
+      if (!message.equals(adapter.readMessageWire())) throw new AssertionError("message fields");
+      if (!intent.equals(adapter.readIntentRequest())) throw new AssertionError("intent fields");
+      if (data.readInt() != 400) throw new AssertionError("plugin parcel alignment");
+    } finally {
+      vm.call(parcel, "recycle", "()V");
+    }
   }
 
   private static void exercise(Vm vm) {

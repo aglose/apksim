@@ -95,10 +95,11 @@ dependencies on the app's private libraries and process-wide ELF symbol groups a
 - **React Native** apps run with Hermes, Fabric, Reanimated, Yoga and Expo modules. A bundle of plain JavaScript instead of
   Hermes bytecode is slow to start: with 11 MB, a video conference app takes 12 seconds to its first screen on an idle M-series Mac, and longer on a busy one. JavaScriptCore is untested.
 - **Go** libraries run, goroutines, garbage collector and HTTP server included.
-- **No GPU**: `eglGetDisplay` returns `EGL_NO_DISPLAY`, and `vkCreateInstance` finds no driver, as on a device whose GPU
-  driver did not load. Code with a software path uses it. Maps and animations that only draw with OpenGL ES (MapLibre, Rive),
-  `GLSurfaceView` and WebRTC video stay empty. They need a software OpenGL ES 2: a GLSL ES compiler, a triangle
-  rasterizer with depth, stencil and blending, textures and framebuffers, and EGL surfaces on `ANativeWindow`. None of it exists yet.
+- **Software OpenGL ES** supports EGL window surfaces on `ANativeWindow` and pbuffers.
+  Java EGL14 and translated native EGL share handles and current bindings. The ES 2 and ES 3
+  subset draws textured and colored triangles with depth, culling and blending.
+  [Rendering limits](art.md) include the shader subset and missing framebuffer objects.
+  GPU-dependent libraries can still fail. Vulkan has no driver.
 
 Measured on an M-series Mac with other work running: first frame and idle footprint after an interaction and two recreations.
 

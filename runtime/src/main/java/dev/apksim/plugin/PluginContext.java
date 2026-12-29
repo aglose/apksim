@@ -17,4 +17,9 @@ public interface PluginContext {
 
   /** The matcher also answers service discovery. Only a bind calls the handler. */
   void addBoundService(ComponentName component, Predicate<Intent> matcher, BoundServiceHandler handler);
+
+  /** Engine-backed portable registry with full Parcel, lifecycle, and host support. */
+  default PortablePlugin.Registry portable() {
+    return new PortableRegistry(this);
+  }
 }

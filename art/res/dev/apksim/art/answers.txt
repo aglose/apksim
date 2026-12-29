@@ -87,6 +87,10 @@
 @sms android/telephony/SmsManager
 @statusbar android/app/StatusBarManager
 @translation android/view/translation/TranslationManager
+@serial android/hardware/serial/SerialManager
+@vcn_management android/net/vcn/VcnManager
+@virtualdevice android/companion/virtual/VirtualDeviceManager
+@vpn_management android/net/VpnManager
 # These have a name on every phone, and here nothing behind it.
 -ad_selection_service android/adservices/adselection/AdSelectionManager
 -adid_service android/adservices/adid/AdIdManager
@@ -116,7 +120,6 @@
 -ranging android/ranging/RangingManager
 -satellite android/telephony/satellite/SatelliteManager
 -sdk_sandbox android/app/sdksandbox/SdkSandboxManager
--serial android/hardware/serial/SerialManager
 -telephony_ims android/telephony/ims/ImsManager
 -telephony_phone_number android/telephony/PhoneNumberManager
 -tethering android/net/TetheringManager
@@ -125,10 +128,7 @@
 -tv_input android/media/tv/TvInputManager
 -tv_interactive_app android/media/tv/interactive/TvInteractiveAppManager
 -ui_translation android/view/translation/UiTranslationManager
--vcn_management android/net/vcn/VcnManager
--virtualdevice android/companion/virtual/VirtualDeviceManager
 -voiceinteraction android/app/voiceinteraction/VoiceInteractionManager
--vpn_management android/net/VpnManager
 -web_app android/content/pm/webapp/WebAppManager
 -wifiaware android/net/wifi/aware/WifiAwareManager
 -wifirtt android/net/wifi/rtt/WifiRttManager
@@ -938,6 +938,27 @@ getPolicyType()I 0
 [android/companion/CompanionDeviceManager]
 getAssociations()Ljava/util/List; []
 getMyAssociations()Ljava/util/List; []
+# No companion creates a virtual device, and no serial ports attach to the guest.
+[android/companion/virtual/VirtualDeviceManager]
+getVirtualDevices()Ljava/util/List; []
+getVirtualDevice(I)Landroid/companion/virtual/VirtualDevice; null
+registerVirtualDeviceListener(Ljava/util/concurrent/Executor;Landroid/companion/virtual/VirtualDeviceManager$VirtualDeviceListener;)V ok
+unregisterVirtualDeviceListener(Landroid/companion/virtual/VirtualDeviceManager$VirtualDeviceListener;)V ok
+[android/hardware/serial/SerialManager]
+getPorts()Ljava/util/List; []
+# No subscriptions or carrier privileges. DeviceListeners delivers the initial VCN status.
+[android/net/vcn/VcnManager]
+getConfiguredSubscriptionGroups()Ljava/util/List; []
+setVcnConfig(Landroid/os/ParcelUuid;Landroid/net/vcn/VcnConfig;)V !java/lang/SecurityException No carrier privileges
+clearVcnConfig(Landroid/os/ParcelUuid;)V !java/lang/SecurityException No carrier privileges
+# No IPsec or user-authorized VPN profile. Never route through or configure a host VPN.
+[android/net/VpnManager]
+getProvisionedVpnProfileState()Landroid/net/VpnProfileState; null
+provisionVpnProfile(Landroid/net/PlatformVpnProfile;)Landroid/content/Intent; !java/lang/UnsupportedOperationException IPsec unavailable
+startProvisionedVpnProfile()V !java/lang/SecurityException No authorized VPN profile
+startProvisionedVpnProfileSession()Ljava/lang/String; !java/lang/SecurityException No authorized VPN profile
+deleteProvisionedVpnProfile()V ok
+stopProvisionedVpnProfile()V ok
 [android/content/pm/ApplicationInfo]
 areAttributionsUserVisible()Z 0
 getKnownActivityEmbeddingCerts()Ljava/util/Set; []

@@ -109,8 +109,12 @@ for the target in that test VM. These overrides do not persist or grant access o
 
 A trusted local [service plugin](../examples/service-plugin/README.md) can register packages and
 bound services before the application starts. Repeat `--plugin FILE.jar` for several. The portable
-API uses a shared descriptor and primitive Binder requests on both engines. The optional ART
-adapter supports a small subset of Android APIs used by existing plugins. A plugin runs as host
+API carries package signing certificates, Intent extras, typed Parcel values and Binder callbacks
+on both engines. The optional ART adapter also supports a subset of Android APIs used by existing
+plugins. Source builds include portable pilots for fused location, the unpaired Wearable Data Layer,
+offline Firebase messaging and watch Measure capabilities. Select each pilot with `--plugin`.
+The ART shortcuts `--experimental-gms-location` and `--experimental-gms-wearable` load the
+corresponding portable JARs next to the engine in `work/experimental/`. A plugin runs as host
 code. On a Mac [the sandbox](#the-mac-sandbox) limits it as it does the engine, so it is offline when the launch is.
 Elsewhere it can access host files and the network even when the guest runs offline.
 
@@ -183,8 +187,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   use the same scroll position as the text. Icons tinted from a color selector use its themed default color
   when the app requests a single color.
 - The [device probe](conformance.md) checks 4,105 answers from the app and activity against
-  an API 37 emulator. On the Mac, 3,542 matched exactly, up from 3,505. Differences fell from
-  548 to 511. Both runs also had 52 missing and 36 extra child getters because the parent object
+  an API 37 emulator. On the Mac, 3,558 matched exactly, up from 3,542. Differences fell from
+  511 to 503. There were 44 missing and 36 extra child getters because the parent object
   was unavailable on one side. These count toward neither matches nor differences. The reasons are in
   `testapks/composeapp/device-probe-art-known.tsv`. This is a separate comparison from
   `scripts/art-parity.py`, which compares ART directly with the default engine. Run the comparison
@@ -240,7 +244,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Deleting a notification channel clears its posts for processes that start later too. A notification
   larger than 8 MiB as a Parcel or 16 MiB with encoded attachments stays in the posting process.
   Smaller posts transfer separately at startup.
-  The default is `--processes one`. Instrumentation requires that mode.
+  The default is `--processes one`. With `--processes declared --instrument TEST.apk`, each test guest starts its own child processes. Only the target APK
+  loads in a child. Test runs use isolated data. For apps declaring secondary processes, coverage and
+  network replay require `--processes one` because the runner cannot combine child results.
   See the [process implementation and limits](internals/app-processes.md#the-art-engine-devapksimartartprocesses).
 - Activities go through their manifest: aliases, launch modes, results, stacks, saved state, configuration changes and
   `recreate`. At startup, `--activity` checks the default resource value when an activity or alias uses
@@ -255,7 +261,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 - Notifications have channels, groups, styles and actions, and the app can read its active ones. Alarms, clipboard, shortcuts,
   app settings, storage volumes, media routes, HTML text and cookies answer as on a phone. There is no home screen to show or pin shortcuts on.
 - A game or player can draw with `lockCanvas` on a `SurfaceView`, a `TextureView` or a `Surface` from a thread of its own.
-  `ImageReader` and `ImageWriter` pass RGBA frames only, and `PixelCopy` reads a window or a surface.
+  `ImageReader` accepts RGBA_8888, RGBX_8888 and RGB_565 frames. `ImageWriter` writes RGBA or RGBX frames.
+  `PixelCopy` reads a window or a surface.
 - Content providers take batches of operations. `DownloadManager` downloads while the network is on, and waits with
   `--no-network`. Phone numbers are formatted by the North American plan; another country's plan is refused with its name.
 - Credential Manager has no provider: a sign-in request hears that there are no credentials. `HttpEngine` sends its requests
@@ -276,24 +283,29 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   encoded H.264, HEVC, MPEG-4 video and AAC samples into guest MP4 and 3GP files.
   Writing through a file descriptor preserves the caller's file position.
   `MediaMetadataRetriever` reads track information, duration and dimensions from those local
-  containers. For still frames from H.264 and HEVC video, set the host environment variable
+  containers. For H.264, HEVC, VP8 or VP9 pictures and playback, set the host variable
   `APKSIM_ART_FFMPEG` to the absolute path of a trusted, current FFmpeg executable with
   `-fps_mode passthrough` or `-vsync passthrough` support. FFmpeg is optional and is not bundled.
   The decoder runs as a separate process with your account's privileges. Use only trusted media.
   The decoder receives encoded video through a pipe and returns pixels. It receives no guest path or URL.
   Without a decoder, time-based frame requests return null and indexed requests throw
-  `IllegalStateException`. This option does not provide playback or Android `MediaCodec` support.
+  `IllegalStateException`. Video preparation also fails without a decoder.
+  `MediaPlayer` and `VideoView` play local video silently. Playback decodes batches scaled to
+  fit within 640 by 640 pixels. Seeking and frame timing are approximate. Slow decoding can skip frames.
+  With FFmpeg enabled, `MediaCodecList` lists software H.264 and HEVC decoders. Synchronous
+  `MediaCodec` sends pictures to a Surface once it receives the next key frame or end of stream.
+  It needs closed groups of pictures. There is no encoder, DRM, asynchronous codec or raw output buffer support.
   The device has no camera, microphone, sound output, NFC or fingerprint reader.
-  A media player fails to prepare and an `AudioTrack` plays in silence at the right speed.
-- Java EGL10 and EGL14 have a software display. `ActivityManager.getDeviceConfigurationInfo()`
-  reports OpenGL ES 2.0. A thread can create an ES 2 context, clear an RGBA buffer or a
-  scissored region, read RGBA bytes and swap frames to a surface or texture. Each side is limited to 4096 pixels.
-  A swap waits for the display, 60 times a second. `GLSurfaceView` runs its renderer on a thread of its own over this, in both
-  render modes, through pauses, resumes and size changes. The CPU renderer supports `glDrawArrays` triangles, strips and fans
-  with a client float position array and a uniform or literal RGBA fragment color. Unsupported shader
-  syntax fails compilation with a diagnostic. Blending, depth and stencil tests, culling and texture sampling
-  are unavailable. Translated ARM64 calls to `glGetString` and `glGetError` see the Java context on the same
-  thread. Native EGL creation and ES 1 and ES 3 contexts remain unavailable.
+  An `AudioTrack` plays in silence at the right speed.
+- Java EGL10, EGL14 and translated ARM64 EGL use software rendering. The reported OpenGL ES
+  version is 3.0. ES 2 and 3 contexts support a subset of the API. Pbuffers, windows and textures
+  are limited to 4096 pixels per side. `GLSurfaceView` runs its renderer on its own thread.
+  The CPU renderer draws indexed and non-indexed triangles, strips and fans, with matrix transforms,
+  vertex colors, a 2D or external texture, depth testing, culling and blending. Java EGL can set
+  presentation timestamps for an `ImageReader` or standalone `SurfaceTexture`. Readback and window swaps
+  include these draws. Unsupported shader syntax fails compilation with a diagnostic.
+  Offscreen rendering supports RGBA8 color and depth buffers with up to four samples, and
+  nearest-neighbor color resolves. General GLSL, stencil tests, ES 1 contexts and Vulkan are unavailable.
 - The public `java.*` and `javax.*` API of the JDK that Android has too is there for the app: its classes can extend
   and implement library types, and both sides see one object. Reflection, `Proxy`, method handles, `VarHandle`,
   atomics, `Unsafe` fields and serialization work on the app's own classes. A type Android lacks (`java.awt`, for one)
@@ -325,7 +337,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `addStatesFromChildren` looks focused or pressed when a child is, as Material's text fields do. Scene
   transitions run (between scenes and on the popups an app gives them to, not between activities), drags go from view to view and into text fields, and `PixelCopy` reads the window. Edges stretch in no
   list: one that scrolls past its end glows. The keyboard and the system bars come and go in one step, so an app that
-  asks to move them itself is told no. No text classifier is installed, and a `VideoView` says it can't play the video.
+  asks to move them itself is told no. No text classifier is installed.
   Text is selected and its handles moved by hand, with the platform's bar of actions, and `setTextFilterEnabled` lists
   filter by typing. A long list with `setFastScrollEnabled` has its handle, with the section it passes. Apps that target Android 15 or later draw behind the system bars, as they must on a phone. Control and a letter
   reaches the view with focus, the screen and then the options menu. `viewtree`
@@ -333,10 +345,18 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   app gets a notice on the screen, since no such app is installed.
 - The APK stays open while the app runs, and can still be replaced or deleted, on Windows too. Layouts, drawables and
   assets read after a rebuild come from the new file, as code and the resource table do not: start the app again.
-- By default a `WebView` shows plain local markup, links and pictures. On macOS 14 or newer,
-  `--webview offline` opts into the local WebKit bridge for supported local documents. This option
-  needs the native adapter and is unavailable in instrumentation. Remote browsing, printing and
-  reading PDF files remain unsupported. Missing calls can interrupt an interaction after launch.
+- By default a `WebView` shows plain local markup, links and pictures. On an Apple Silicon Mac with
+  macOS 14 or newer and a login session, `--webview offline` uses the installed WebKit adapter for
+  local HTML, including in instrumentation. It supports taps, scrolling, basic keyboard and input
+  method editing, script evaluation and public guest methods annotated with `@JavascriptInterface`.
+  Use trusted APKs and trusted page content. Any script in the document can call those methods.
+  An explicit HTTPS base with a valid host and no credentials gives in-memory HTML its origin on macOS.
+  Other bases use `about:blank`. The page cannot fetch web or file resources. Add `--no-network` to also
+  restrict the APK's own network access. Remote browsing, page accessibility, printing and PDF
+  viewing remain unsupported. The offline adapter reports its own version under
+  `com.android.webview`. It remembers service worker settings without running workers.
+  Traces include local navigation times only. `CookieManager.flush()` saves cookies in the guest's
+  data directory. The manager and WebKit have separate cookie stores.
 - `--locale TAG` selects the device locale (default `en-US`). The resource reader handles scalar strings,
   integers, booleans and colors with default, language, region and SDK qualifiers. Asset reads are capped
   at 8 MiB per file. Try `--locale pt-BR testapks/locale-fixture/locale-fixture.apk` to see the application
@@ -349,7 +369,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   access to the host, on a Mac less what the sandbox denies.
   The control client can write a screenshot to a path on the host. Use a token on a shared machine.
 - Supported launch options include `--activity NAME`, `--ez KEY true|false`, `--device NAME`, `--appearance light|dark`, `--font-scale FACTOR`, `--soft-keyboard`, `--permissions ask|screen|grant|deny`, `--headless`, `--shot FILE`,
-  `--processes one|declared`, `--timezone ZONE`, `--clock TIME`, `--anim-scale N`, `--no-activity`, `--broadcast INTENT`,
+  `--max-fps N`, `--processes one|declared`, `--timezone ZONE`, `--clock TIME`, `--anim-scale N`, `--no-activity`, `--broadcast INTENT`,
   `--exit-after-first-frame`, `--control PORT|auto`, `--control-token-file FILE`, `--no-sandbox` and `--timeout SEC`.
   `--no-activity` starts the application headlessly, with adb and control available on request. Commands such as `back`
   return an error until an activity opens. Omit `--activity`, `--ez`, `--shot`, `--exit-after-first-frame` and
@@ -414,8 +434,10 @@ executed instructions. Heap and footprint are in MiB. The footprint covers the J
 graphics allocations. It uses Linux RSS, macOS physical footprint or the Windows working set. On Windows,
 if PowerShell cannot report the working set, ART asks `tasklist` for the same process. An unavailable
 reading is -1. A separate shell used to start the process is outside this figure.
-`frames` grows by at most 60 a second, the rate of the display, however often an app asks to be redrawn. It stands
-still on an unchanged screen. A control command that changes something draws at once.
+The ART display reports 120 Hz. Use `--max-fps N` at launch or `maxfps N` over control to cap
+redraws, frame callbacks and visible EGL swaps at 1 to 120 fps. The default is 120. Actual
+throughput depends on the app and host. `frames` stands still on an unchanged screen.
+A control command that changes something draws at once.
 `jitMethods`, `jitClassKb` and `jitMs` say how many DEX methods and loops were compiled, into how many KiB
 of JVM classes, and in how much time. `jitFailed` counts those that stay interpreted.
 With ARM64 translation, `arm64Calls` counts JNI method invocations, `arm64Instructions` counts guest
@@ -561,7 +583,13 @@ A first frame alone does not make an app usable. `python3 scripts/art-ready.py -
 a scripted interaction in real apps, recreates them and can compare their screens with the default engine's
 ([Is the ART engine ready?](art-ready.md)).
 
-The corpus check runs each case in a fresh process with APK native code disabled. It distinguishes
+The corpus check runs each case in a fresh process with APK native code disabled by default.
+Use `--trusted-arm64` to translate ARM64 code offline for the bundled native fixtures and the sample
+native surface. The sample restart case goes through its caller so the helper receives its intents.
+Use `--direct-activities` to exercise the helper without them. See [app restarts](restart.md) for
+the conditions under which single-process ART starts a fresh guest and preserves the control connection.
+
+The check distinguishes
 a rendered first frame, an app finishing before a frame, unsupported input or APIs, guest exceptions,
 timeouts and engine errors. Inconsistent outcomes, engine errors and timeouts fail the run. Use
 `--require-all` to fail on unsupported cases and guest exceptions too. With no APK arguments or pinned names it uses
@@ -592,9 +620,12 @@ quadrants. The native EGL half still has no display.
 
 On macOS the two engines pass the five offline cases in `scripts/art-issues.py` for Guard, Pool,
 Ids, Cursor and Keyboard. The commands are `python3 scripts/art-issues.py --engine apksim`
-and `python3 scripts/art-issues.py --engine art`. They use reduced fixtures. Guest Binder and
-descriptor ownership need their own checks. The Linux results below refer to the indicated
-earlier revision.
+and `python3 scripts/art-issues.py --engine art`. They use reduced fixtures.
+With the debug Compose app and its test APK built, run
+`python3 scripts/art-guest-check.py --descriptors --graphics --webview` on macOS for offline
+instrumentation checks. The 24 descriptor cases cover Java and translated ARM64 ownership,
+shared offsets, duplication, pipes, parcels, socket adoption and close listeners. Java streams
+over adopted sockets remain unsupported. The Linux results below refer to the indicated earlier revision.
 
 These headless checks compare a source build at `218cc95b` with the optional engine on Linux x86-64
 and JDK 24. The tests exercise the reported operations in small APKs. They do not establish that

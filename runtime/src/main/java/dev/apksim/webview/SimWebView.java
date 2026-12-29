@@ -109,10 +109,10 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   private WebChromeClient chrome;
   private DownloadListener downloads;
 
-  private Mac.Page page;     // null: no WKWebView yet
+  private BrowserProvider.Page page;     // null: no WKWebView yet
   private Set<String> handled = Set.of();  // http, https: what it leaves to PageHandled, which only a new one changes
   /** Where the next page needs another WKWebView (`handles`), that one, until its page is there: the one before stays the page, as on a device. */
-  private Mac.Page arriving;
+  private BrowserProvider.Page arriving;
   private Set<String> arrivingHandled = Set.of();
   private boolean destroyed;
   private Runnable again;    // reload()
@@ -269,7 +269,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   // ---------------------------------------------------------------- the page
 
   /** The WKWebView, made when first needed; null, with the reason said, where there can be none. */
-  private Mac.Page page(String call) {
+  private BrowserProvider.Page page(String call) {
     if (destroyed) return null;
     if (page != null) return page;
     if (!Mac.start()) {
@@ -283,27 +283,27 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     return page;
   }
 
-  private Mac.Page make(Set<String> handled, Mac.Page before) {
+  private BrowserProvider.Page make(Set<String> handled, BrowserProvider.Page before) {
     // Before its first layout a page is laid out for the display, not for a view of no size.
     android.util.DisplayMetrics dm = webView.getResources().getDisplayMetrics();
     int w = webView.getWidth(), h = webView.getHeight();
     if (w <= 0) w = dm.widthPixels;
     if (h <= 0) h = dm.heightPixels;
     readOpen();
-    Mac.Page made = Mac.create(this, webView, Math.min(w, MAX_SIDE), drawnHeight(w, h), openWidth, openHeight, density, settings.getUserAgentString(), dark(), handled, before);
-    if (Color.alpha(background) < 255) Mac.nativeTransparent(made.id(), true);
+    BrowserProvider.Page made = Mac.create(this, Math.min(w, MAX_SIDE), drawnHeight(w, h), openWidth, openHeight, density, settings.getUserAgentString(), dark(), handled, before);
+    if (Color.alpha(background) < 255) made.transparent(true);
     return made;
   }
 
   /** What loads go to. */
-  private Mac.Page loader() {
+  private BrowserProvider.Page loader() {
     return arriving != null ? arriving : page;
   }
 
   /** The WKWebView goes, the WebView stays (destroy(), or a test run's reset). */
   void end() {
     dropArriving();
-    if (page != null) page.end().clean();
+    if (page != null) page.close();
     page = null;
     handled = Set.of();
     again = pageAgain = gone = null;
@@ -335,20 +335,20 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
       unfinished = false;
       Mac.onMain(() -> finished(of));  // WebKit would say that the page there has ended
     }
-    if (coming != null) Mac.nativeStop(page.id(), -1, false);  // where it was going itself
+    if (coming != null) page.stop(-1, false);  // where it was going itself
     arriving = make(arrivingHandled = handles, page);
     // Only the page on screen may take pictures: both views would write to the same back bitmap.
   }
 
   /** Its page is there, and the one before goes. */
   private void arrive() {
-    Mac.Page was = page;
+    BrowserProvider.Page was = page;
     page = arriving;
     handled = arrivingHandled;
     arriving = null;
     Mac.answerAll(was.id());
-    was.end().clean();
-    if (shown) Mac.nativeShown(page.id(), true);
+    was.close();
+    if (shown) page.shown(true);
     history.forgetItems(false);
     forgetInput();
     focused = false;
@@ -360,7 +360,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   private void dropArriving() {
     file = null;
     if (arriving == null) return;
-    arriving.end().clean();
+    arriving.close();
     arriving = null;
     undrawn = false;
   }
@@ -407,7 +407,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     boolean now = seen && !paused;
     if (page == null || now == shown) return;
     shown = now;
-    Mac.nativeShown(page.id(), now);
+    page.shown(now);
     busy();
   }
 
@@ -584,7 +584,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     next = null;
     failed(to, anew, form, true);
     started = stopping = false;
-    if (page != null) Mac.nativeStop(page.id(), loads, false);
+    if (page != null) page.stop(loads, false);
   }
 
   /**
@@ -630,7 +630,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     if (page("postUrl") != null) {
       form = ++posts;
       if (!dev.apksim.HostOs.MAC) Mac.savePost(page.id(), form, to.trim(), copy);
-      Mac.nativePost(page.id(), form, url, copy);
+      page.post(form, url, copy);
     }
     load("postUrl", url, null, null, to.trim(), null, true, form);  // from here on it is a page's form
   }
@@ -725,8 +725,8 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     served = base == null && (web(scheme(shownUrl)) || testPage(scheme(shownUrl)));
     busy();
     if (!dev.apksim.HostOs.MAC && form != 0) Mac.armPost(loader().id(), form);
-    Mac.nativeLoad(loader().id(), loads, data, mime, base, settings.getUserAgentString(), script(), settings.getJavaScriptEnabled(), dark(), form, item, gone != null, sent,
-        settings.getDefaultTextEncodingName());
+    loader().load(new BrowserProvider.LoadRequest(loads, data, mime, base, settings.getUserAgentString(), script(), settings.getJavaScriptEnabled(), dark(), form, item, gone != null, sent,
+        settings.getDefaultTextEncodingName()));
   }
 
   /** What runs in each document before its own scripts. */
@@ -773,7 +773,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     overtake();
     if (page == null || !loading) return;
     stopping = true;
-    Mac.nativeStop(loader().id(), loads, coming != null);
+    loader().stop(loads, coming != null);
   }
 
   /** The app loads or stops from within shouldOverrideUrlLoading: the navigation it is being asked about ends first. */
@@ -888,12 +888,12 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
       return;
     }
     if (needsWeb(script, coming != null ? coming : pageAt != null ? pageAt : "")) openWeb();
-    Mac.evaluate(page.id(), script, callback);
+    Mac.evaluate(page, script, callback);
   }
 
   public void insertVisualStateCallback(long requestId, WebView.VisualStateCallback callback) {
     if (page == null) Mac.onMain(() -> callback.onComplete(requestId));
-    else Mac.evaluate(page.id(), "0", r -> callback.onComplete(requestId));
+    else Mac.evaluate(page, "0", r -> callback.onComplete(requestId));
   }
 
   private static String scheme(String url) {
@@ -1396,8 +1396,8 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
 
   public void setBackgroundColor(int color) {
     background = color;
-    if (page != null) Mac.nativeTransparent(page.id(), Color.alpha(color) < 255);
-    if (arriving != null) Mac.nativeTransparent(arriving.id(), Color.alpha(color) < 255);
+    if (page != null) page.transparent(Color.alpha(color) < 255);
+    if (arriving != null) arriving.transparent(Color.alpha(color) < 255);
     webView.invalidate();
   }
 
@@ -1425,8 +1425,8 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     if (page == null) return;
     readOpen();
     undrawn = true;
-    for (Mac.Page p : arriving == null ? new Mac.Page[] {page} : new Mac.Page[] {page, arriving}) {
-      Mac.nativeResize(p.id(), Math.min(w, MAX_SIDE), drawnHeight(w, h), openWidth, openHeight, density);
+    for (BrowserProvider.Page p : arriving == null ? new BrowserProvider.Page[] {page} : new BrowserProvider.Page[] {page, arriving}) {
+      p.resize(Math.min(w, MAX_SIDE), drawnHeight(w, h), openWidth, openHeight, density);
     }
     updateShown();
     busy();
@@ -1556,21 +1556,21 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
 
   /** Runs a script beside the page's own. `then` gets the object it answers as JSON: an empty one if it fails. */
   void call(String script, boolean touch, java.util.function.Consumer<JSONObject> then) {
-    if (page != null) Mac.nativeCall(page.id(), sent(r -> then.accept(json(r))), script, false, touch);
+    if (page != null) page.call(sent(r -> then.accept(json(r))), script, false, touch);
   }
 
   void callText(String script, java.util.function.Consumer<String> then) {
-    if (page != null) Mac.nativeCall(page.id(), sent(then), script, false, false);
+    if (page != null) page.call(sent(then), script, false, false);
   }
 
   /** In the world of PageScripts.WATCH. */
   void watch(String script, java.util.function.Consumer<String> then) {
-    if (page != null) Mac.nativeCall(page.id(), sent(then), script, true, false);
+    if (page != null) page.call(sent(then), script, true, false);
   }
 
   /** In that world, with user activation only for an accessibility click. */
   void act(String script, boolean click) {
-    if (page != null) Mac.nativeCall(page.id(), sent(r -> {}), script, true, click);
+    if (page != null) page.call(sent(r -> {}), script, true, click);
   }
 
   /** In that world, and no input: nothing waits for it. */
@@ -1578,7 +1578,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     if (page == null) return;
     long id = page.id();
     Mac.telling(id, true);
-    Mac.evaluate(id, script, true, r -> {
+    Mac.evaluate(page, script, true, r -> {
       Mac.telling(id, false);
       then.onReceiveValue(r);
     });
@@ -1595,20 +1595,20 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
 
   /** The end of a touch that may be a tap: a click there unless the page took the touch. */
   void tap(String script, float x, float y, java.util.function.Consumer<JSONObject> then) {
-    if (page != null) Mac.nativeTap(page.id(), sent(r -> then.accept(json(r))), script, x, y);
+    if (page != null) page.tap(sent(r -> then.accept(json(r))), script, x, y);
   }
 
   void text(int what, String text, int start, int length) {
-    if (page != null) Mac.nativeText(page.id(), sent(r -> {}), what, text, start, length);
+    if (page != null) page.text(sent(r -> {}), what, text, start, length);
   }
 
   /** One of WebKit's editing commands. `clip`: what a paste finds. */
   void command(String name, String clip) {
-    if (page != null) Mac.nativeCommand(page.id(), sent(r -> {}), name, clip);
+    if (page != null) page.command(sent(r -> {}), name, clip);
   }
 
   void key(boolean down, int code, String types, int modifiers, boolean repeat, String command, String clip, KeyEvent e) {
-    if (page != null) Mac.nativeKey(page.id(), sent(r -> {
+    if (page != null) page.key(sent(r -> {
       if (r.equals("unhandled")) unhandled(e);
     }), down, code, types, modifiers, repeat, command, clip);
   }
@@ -1660,7 +1660,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     boolean now = webView.hasFocus() && webView.hasWindowFocus();
     if (page == null || now == focused) return;
     focused = now;
-    Mac.nativeFocus(page.id(), now);
+    page.focus(now);
   }
 
   public void onFocusChanged(boolean has, int direction, Rect from) {
@@ -1899,7 +1899,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   public void clearHistory() {
     if (destroyed || !stopping && target != null && target != history.current()) return;
     history.clear();
-    if (page != null) Mac.nativeClearHistory(page.id());
+    if (page != null) page.clearHistory();
   }
 
   public WebBackForwardList copyBackForwardList() {

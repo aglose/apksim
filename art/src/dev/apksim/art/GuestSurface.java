@@ -21,7 +21,10 @@ final class GuestSurface {
   private boolean creating;
   final boolean watched; // a view shows it, so its producer goes at the display's rate
   private BufferedImage image;
-  private Consumer<BufferedImage> sink; // who takes the frames, when no view shows them
+  interface FrameSink { void accept(BufferedImage frame, long timestamp); }
+  private FrameSink sink;
+  enum ConsumerType { TEXTURE, IMAGE_READER }
+  private final ConsumerType consumer;
   private GuestCanvas locked;
   private BufferedImage back;
 
@@ -31,7 +34,13 @@ final class GuestSurface {
   }
 
   GuestSurface(Vm vm, int width, int height, Consumer<BufferedImage> sink, boolean watched) {
-    this(vm, watched);
+    this(vm, watched, null);
+    this.sink = (frame, time) -> sink.accept(frame);
+    follow(width, height);
+  }
+
+  GuestSurface(Vm vm, int width, int height, ConsumerType consumer, FrameSink sink) {
+    this(vm, false, consumer);
     this.sink = sink;
     follow(width, height);
   }
@@ -45,9 +54,10 @@ final class GuestSurface {
     valid = w > 0 && h > 0;
   }
 
-  GuestSurface(Vm vm) { this(vm, true); }
+  GuestSurface(Vm vm) { this(vm, true, null); }
 
-  private GuestSurface(Vm vm, boolean watched) {
+  private GuestSurface(Vm vm, boolean watched, ConsumerType consumer) {
+    this.consumer = consumer;
     this.vm = vm;
     this.watched = watched;
     holder = vm.allocate(HOLDER);
@@ -56,18 +66,27 @@ final class GuestSurface {
   }
 
   boolean valid() { return valid; }
+  boolean imageReader() { return consumer == ConsumerType.IMAGE_READER; }
   boolean painted() { return image != null; }
   int width() { return width; }
   int height() { return height; }
 
   /** A frame of premultiplied ARGB words. The caller keeps the array. */
-  synchronized void post(int[] argb, int w, int h, int stride) {
-    if (!valid || width != w || height != h) return; // resized while the frame was being drawn
+  void post(int[] argb, int w, int h, int stride) {
+    post(argb, w, h, stride, vm.framework.nowNanos());
+  }
+
+  synchronized void post(int[] argb, int w, int h, int stride, long timestamp) {
+    if (!valid) return;
+    boolean resized = width != w || height != h;
+    if (resized && consumer != ConsumerType.TEXTURE) return;
     if (stride < w || ((long) h - 1) * stride + w > argb.length)
       throw new IllegalArgumentException("Invalid Surface buffer");
-    if (image == null) image = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
-    for (int y = 0; y < h; y++) System.arraycopy(argb, y * stride, pixels(image), y * w, w);
-    posted();
+    // A SurfaceTexture's new default size applies to the next buffer. Deliver the old one at its drawn size.
+    BufferedImage frame = resized || image == null ? new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE) : image;
+    for (int y = 0; y < h; y++) System.arraycopy(argb, y * stride, pixels(frame), y * w, w);
+    if (!resized) image = frame;
+    posted(frame, timestamp);
   }
 
   void post(byte[] rgba, int w, int h) { post(rgba, w, h, false, false); }
@@ -88,11 +107,11 @@ final class GuestSurface {
         out[i++] = opaque | p & 0xff00ff00 | (p & 255) << 16 | p >>> 16 & 255;
       }
     }
-    posted();
+    posted(image, vm.framework.nowNanos());
   }
 
-  private void posted() {
-    if (sink != null) sink.accept(image);
+  private void posted(BufferedImage frame, long timestamp) {
+    if (sink != null) sink.accept(frame, timestamp);
     else vm.framework.surfacePosted();
   }
 
@@ -122,7 +141,7 @@ final class GuestSurface {
     if (!valid || drawn.getWidth() != width || drawn.getHeight() != height) return; // resized or gone while it was drawn on
     back = image;
     image = drawn;
-    posted();
+    posted(image, vm.framework.nowNanos());
   }
 
   synchronized void draw(Graphics2D g, int w, int h) {

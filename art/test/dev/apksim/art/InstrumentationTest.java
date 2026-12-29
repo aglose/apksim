@@ -39,7 +39,7 @@ public final class InstrumentationTest {
       System.setOut(out);
       var profile = replay == null ? Connectivity.Profile.BLOCKED : Connectivity.Profile.ONLINE;
       code = InstrumentationRun.run(app, tests, args, "en-US", "phone", "ask", profile, false, false, List.of(),
-          new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of(), true, List.of(), replay, null, null, 1, List.of()), options);
+          new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of(), true, List.of(), replay, null, null, 1, List.of(), 120), options);
     } finally {
       System.setOut(original);
     }
@@ -363,7 +363,23 @@ public final class InstrumentationTest {
     if (!said.toString(StandardCharsets.UTF_8).contains("1 runner or listener failure(s): the run fails")) throw new AssertionError(said);
   }
 
+  private static void failedTeardown() throws Exception {
+    var listener = new AssertionError("listener failed");
+    InstrumentationRun.checkTeardown(listener);
+    try (Closeable guest = () -> { throw new IOException("Binder callback still running"); }) {
+      throw listener;
+    } catch (AssertionError e) {
+      try {
+        InstrumentationRun.checkTeardown(e);
+        throw new AssertionError("worker reused after failed shutdown");
+      } catch (IOException shutdown) {
+        if (shutdown.getCause() != listener) throw shutdown;
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    failedTeardown();
     String ruleClass = "dev.apksim.manifestfixture.ClassRuleArgumentsTest";
     String ruleTest = "theClassesFixturesHadTheRunsArguments";
     String all = run(0, APP, TEST, Map.of("fixture", "given"));

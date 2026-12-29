@@ -10,7 +10,7 @@ public final class FramePacingTest {
 
   private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 
-  private static void pacing(Framework app) {
+  private static void pacing(Framework app) throws Exception {
     app.turn();
     now += 500;
     int before = app.frames();
@@ -18,7 +18,7 @@ public final class FramePacingTest {
     check(app.nextDelay() == 0, "a frame after a pause is due at once, not in " + app.nextDelay() + " ms");
     app.turn();
     check(app.frames() == before + 1, "the frame after a pause was not drawn");
-    // What a view does that changes something of its own in every draw.
+    // Default 120 Hz: what a view does that changes something of its own in every draw.
     long end = now + 1000;
     int turns = 0;
     while (now < end) {
@@ -27,13 +27,39 @@ public final class FramePacingTest {
       app.turn();
       if (app.frames() == drawn) {
         long wait = app.nextDelay();
-        check(wait > 0 && wait <= 17, "waits " + wait + " ms for the next frame");
+        check(wait > 0 && wait <= 9, "waits " + wait + " ms for the next 120 Hz frame");
         now += wait;
       }
       check(++turns < 1000, "the loop spins");
     }
     int shown = app.frames() - before;
-    check(shown >= 59 && shown <= 62, shown + " frames in a second");
+    check(shown >= 119 && shown <= 122, shown + " frames in a second at 120 Hz");
+    // Dynamic maxfps control command caps pacing without changing display refresh rate.
+    check("maxfps 60".equals(app.command("maxfps 60")), "maxfps 60 command");
+    check("maxfps 60".equals(app.command("maxfps")), "maxfps query");
+    check(app.command("maxfps 0").startsWith("error:"), "maxfps 0 rejected");
+    check(app.command("maxfps 121").startsWith("error:"), "maxfps 121 rejected");
+    check(app.command("display").contains("refreshHz=120"), "display stays 120 Hz");
+    now += 500;
+    app.invalidate();
+    app.turn();
+    int before60 = app.frames();
+    long end60 = now + 1000;
+    turns = 0;
+    while (now < end60) {
+      app.invalidate();
+      int drawn = app.frames();
+      app.turn();
+      if (app.frames() == drawn) {
+        long wait = app.nextDelay();
+        check(wait > 0 && wait <= 17, "waits " + wait + " ms for the next 60 Hz frame");
+        now += wait;
+      }
+      check(++turns < 1000, "the 60 Hz loop spins");
+    }
+    int shown60 = app.frames() - before60;
+    check(shown60 >= 59 && shown60 <= 62, shown60 + " frames in a second at 60 Hz");
+    check("maxfps 120".equals(app.command("maxfps 120")), "restore maxfps 120");
     // A command's answer includes its effect, so its turn draws at once.
     app.invalidate();
     int drawn = app.frames();
@@ -42,6 +68,39 @@ public final class FramePacingTest {
     app.tick();
     check(app.frames() == drawn + 2, "a command waited for the display");
     check(!app.dirty && app.nextDelay() > 17, "an unchanged screen is drawn again");
+  }
+
+  private static void order(Framework app) {
+    Vm vm = app.vm;
+    app.setMaxFps(30);
+    // Start just before a vsync. A draw measured from now would miss the next callback's frame.
+    now = 10_031;
+    app.invalidate();
+    app.tick();
+    int before = app.frames();
+    Obj callback = new Obj("Landroid/view/Choreographer$FrameCallback;");
+    int[] message = {-1};
+    callback.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("doFrame(J)V"); }
+      public Object call(Vm ignored, String key, Object[] words) {
+        app.invalidate();
+        app.loopers.postMain(() -> message[0] = app.frames());
+        return null;
+      }
+    };
+    Object clock = vm.callStatic(FrameCallbacks.CHOREOGRAPHER, "getInstance", "()" + FrameCallbacks.CHOREOGRAPHER);
+    vm.call(clock, "postFrameCallback", "(" + callback.type + ")V", callback);
+    now = 10_034;
+    app.turn();
+    app.turn();
+    check(message[0] == before + 1, "message posted in the frame ran before traversal");
+    // A test that waits for idle during an animation must not force a second traversal on that line.
+    app.invalidate();
+    InstrumentationApi.idle(vm);
+    check(app.frames() == before + 1, "waitForIdleSync drew twice in one frame");
+    now = 10_067;
+    app.turn();
+    check(app.frames() == before + 2, "lost the pending traversal");
   }
 
   /** Setting the value a second time must not ask for a frame, and a new value must. */
@@ -98,7 +157,28 @@ public final class FramePacingTest {
     vm.framework.clock = () -> now;
     vm.framework.launch("Landroid/app/Activity;");
     pacing(vm.framework);
+    order(vm.framework);
     unchanged(vm.framework);
     System.out.println("frame pacing checks passed");
+    // A real-time benchmark is informative locally, but cannot gate CI on host load.
+    if (!Boolean.getBoolean("apksim.art.benchFrames")) return;
+    Vm live = new Vm(apk.files(), apk.manifest().packageName());
+    live.resources.configure(file, "en-US");
+    live.framework.manifest = apk.manifest();
+    live.framework.launch("Landroid/app/Activity;");
+    int startFrames = live.framework.frames();
+    long t0 = System.nanoTime(), tEnd = t0 + 500_000_000L;
+    int wakes = 0;
+    while (System.nanoTime() < tEnd) {
+      live.framework.invalidate();
+      live.framework.turn();
+      live.framework.invalidate(); // simulates a view requesting the next frame during draw
+      long waitNs = live.framework.nextDelayNanos();
+      if (waitNs > 0) java.util.concurrent.locks.LockSupport.parkNanos(waitNs);
+      wakes++;
+    }
+    int liveFrames = live.framework.frames() - startFrames;
+    double liveFps = liveFrames * 1e9 / (System.nanoTime() - t0);
+    System.out.printf("wall-clock fps=%.1f (frames=%d, wakes=%d)%n", liveFps, liveFrames, wakes);
   }
 }

@@ -25,12 +25,12 @@ final class Loopers {
     return owner.data instanceof Handler h ? h.loop : (Loop) owner.data;
   }
 
-  private record Post(long due, long sequence, Obj owner, Object task, Object token, boolean delayed) {}
+  private record Post(long dueNs, long due, long sequence, Obj owner, Object task, Object token, boolean delayed) {}
 
   private static final class Loop {
     final Obj thread;
     final Obj looper = new Obj(LOOPER), queue = new Obj(QUEUE);
-    final PriorityQueue<Post> posts = new PriorityQueue<>(Comparator.comparingLong(Post::due).thenComparingLong(Post::sequence));
+    final PriorityQueue<Post> posts = new PriorityQueue<>(Comparator.comparingLong(Post::dueNs).thenComparingLong(Post::sequence));
     final List<Object> idlers = new ArrayList<>();
     long sequence, front;
     volatile boolean started, quit, idled;
@@ -41,12 +41,17 @@ final class Loopers {
       ((GuestThreads.State) thread.data).looper = this;
     }
 
+    synchronized long delayNanos(long nowNs) {
+      long next = posts.isEmpty() ? 60_000_000_000L : Math.max(0, Math.min(60_000_000_000L, posts.peek().dueNs - nowNs));
+      return idlers.isEmpty() || idled ? next : 0;
+    }
+
     synchronized long delay(long now) {
       long next = posts.isEmpty() ? 60_000 : Math.max(0, Math.min(60_000, posts.peek().due - now));
       return idlers.isEmpty() || idled ? next : 0;
     }
 
-    synchronized boolean due(long now) { return !posts.isEmpty() && posts.peek().due <= now; }
+    synchronized boolean dueNanos(long nowNs) { return !posts.isEmpty() && posts.peek().dueNs <= nowNs; }
   }
 
   private final Loop main;
@@ -77,8 +82,9 @@ final class Loopers {
     else post(executor, task, 0);
   }
   long delay(long now) { return main.delay(now); }
+  long delayNanos(long nowNs) { return main.delayNanos(nowNs); }
 
-  boolean dispatch(long now) { return dispatch(now, false); }
+  boolean dispatch(long now) { return dispatchNanos(now * 1_000_000L, false); }
 
   /** The acquired main queue is driven by the instrumentation runner. Keep the ordinary
    * UI pump available for synchronous requests, but never take a message behind its back. */
@@ -132,9 +138,10 @@ final class Loopers {
             return null;
           }
           case "next()" + MESSAGE -> {
-            while (!main.due(vm.framework.now())) {
+            while (!main.dueNanos(vm.framework.nowNanos())) {
               if (main.quit || acquired != this) return null;
-              try { main.wait(Math.max(1, main.delay(vm.framework.now()))); }
+              long waitNs = Math.max(1_000_000L, main.delayNanos(vm.framework.nowNanos()));
+              try { main.wait(waitNs / 1_000_000L, (int) (waitNs % 1_000_000L)); }
               catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new Vm.Thrown(e); }
             }
             Post post = main.posts.remove();
@@ -179,11 +186,12 @@ final class Loopers {
   }
 
   private Post waited;
-  boolean dispatch(long now, boolean firstLayout) {
+  boolean dispatch(long now, boolean firstLayout) { return dispatchNanos(now * 1_000_000L, firstLayout); }
+  boolean dispatchNanos(long nowNs, boolean firstLayout) {
     Post post;
     synchronized (main) {
       if (acquired != null) return false;
-      if (!main.due(now)) {
+      if (!main.dueNanos(nowNs)) {
         post = null;
       } else {
         // A slow cold composition can outlast a timer posted in onCreate.
@@ -230,11 +238,12 @@ final class Loopers {
     while (!vm.threads.closed) {
       Post post = null;
       synchronized (loop) {
-        long now = vm.framework.now();
-        if (loop.due(now)) post = loop.posts.remove();
+        long nowNs = vm.framework.nowNanos();
+        if (loop.dueNanos(nowNs)) post = loop.posts.remove();
         else if (loop.quit) break;
         else if (loop.idlers.isEmpty() || loop.idled) {
-          try { loop.wait(Math.max(1, loop.delay(now))); }
+          long waitNs = Math.max(100_000L, loop.delayNanos(nowNs));
+          try { loop.wait(waitNs / 1_000_000L, (int) (waitNs % 1_000_000L)); }
           catch (InterruptedException ignored) { /* VM shutdown or thread interruption. */ }
           continue;
         }
@@ -307,6 +316,7 @@ final class Loopers {
   void postMain(Runnable callback, long delay) { post(executor, task(callback), delay); }
   /** Post to the calling thread's own looper. */
   void postHere(Runnable callback, long delay) { post(current().looper, task(callback), delay); }
+  void postHereAtNanos(Runnable callback, long dueNs) { postAtNanos(current().looper, task(callback), dueNs, true); }
   void postMain(Runnable callback) { post(executor, task(callback), 0); }
 
   static Obj task(Runnable callback) {
@@ -325,12 +335,26 @@ final class Loopers {
     return add(owner, Objects.requireNonNull(task), null, due < now ? Long.MAX_VALUE : due, delay > 0);
   }
 
+  int postAtNanos(Obj owner, Object task, long dueNs, boolean delayed) {
+    long dueMs = dueNs <= 0 ? dueNs : 1 + (dueNs - 1) / 1_000_000L;
+    return addNanos(owner, Objects.requireNonNull(task), null, dueNs, dueMs, delayed);
+  }
+
+  private static long msToNs(long due) {
+    if (due <= 0) return due;
+    return due >= Long.MAX_VALUE / 1_000_000L ? Long.MAX_VALUE : due * 1_000_000L;
+  }
+
   // A time of 0 or less is the front of the queue. Each such post goes ahead of the ones before it.
   private int add(Obj owner, Object task, Object token, long due, boolean delayed) {
+    return addNanos(owner, task, token, msToNs(due), due, delayed);
+  }
+
+  private int addNanos(Obj owner, Object task, Object token, long dueNs, long due, boolean delayed) {
     Loop loop = loopOf(owner);
     synchronized (loop) {
       if (loop.quit) return 0;
-      loop.posts.add(new Post(due, due <= 0 ? --loop.front : loop.sequence++, owner, task, token, delayed));
+      loop.posts.add(new Post(dueNs, due, dueNs <= 0 ? --loop.front : loop.sequence++, owner, task, token, delayed));
       loop.idled = false;
       loop.notifyAll();
     }
@@ -500,7 +524,7 @@ final class Loopers {
           loop.notifyAll();
         }
         case "removeIdleHandler(Landroid/os/MessageQueue$IdleHandler;)V" -> loop.idlers.remove(args[0]);
-        case "isIdle()Z" -> { return loop.due(vm.framework.now()) ? 0 : 1; }
+        case "isIdle()Z" -> { return loop.dueNanos(vm.framework.nowNanos()) ? 0 : 1; }
         default -> throw new UnsupportedOperationException(QUEUE + "." + method);
       }
     }

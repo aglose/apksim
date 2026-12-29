@@ -26,33 +26,57 @@ before it opens. The request takes effect when its editor gains window focus. `O
 parent for views in transition and propagates attachment with the host. A missing numeric animator
 property logs a warning. Changing the name, target class or value type requires a fresh lookup.
 
-### Software ES 2
+### Software ES 2 and 3
 
-`ActivityManager.getDeviceConfigurationInfo()` reports the ES 2.0 context version even before EGL
-initialization. `GraphicsTest` requests that version and checks it against the bound renderer's
-version and pixel output. This describes the context type. The shader and draw limits below still apply.
+The ART engine reports ES 3.0 and accepts ES 2 and 3 contexts. Its single EGL config reports
+zero conformant bits and no stencil. Each side of a surface is limited to 4096 pixels.
+`SoftwareEgl` keeps per-thread bindings. Java EGL14 and `ArmGl` use the same display and
+exported IDs. Destroying an object drops its native reference, and the last terminate clears
+the remaining exports except the display. EGL10 has its own display. Window surfaces can
+post to a TextureView, standalone SurfaceTexture, ImageReader or ANativeWindow through `GuestSurface`.
+The recordable window config matches even when the app omits the surface type. Java
+`EGLExt.eglPresentationTimeANDROID` sets the window's timestamp in nanoseconds until changed.
+Swaps deliver outside the display lock. `Textures` converts reader planes to RGBA, opaque RGBX
+or RGB565 and snapshots the latest standalone texture frame. `updateTexImage` latches that
+frame and timestamp on the attached context, with a vertical flip in the texture matrix.
+`GlesTest` checks the config, reader formats, callbacks and external sampling across a resize.
 
-`SoftwareEgl` keeps a draw and read binding per thread. Window surfaces include both a TextureView's
-SurfaceTexture and a standalone SurfaceTexture. The latter uses the ordinary Surface producer so
-that a swap posts to the listener and release invalidates the window. `ArmGl` routes ARM64
-`glGetString` and `glGetError` to the Java EGL context current on that thread. Native EGL still has no
-display. An ARM64 call to an unsupported GL operation with a current Java context fails by name.
+`SimpleShader` parses a subset of GLSL ES 1.00 and 3.00. Positions may be multiplied by
+mat4 uniforms. Fragment colors combine literals, uniforms, interpolated vertex colors and one
+2D or external texture. Texture coordinates can use a mat4 transform. Unsupported expressions
+fail compilation. `SoftwareTriangles` keeps programs,
+buffers and textures in a share group and vertex array state per context. It clips triangles,
+strips and fans against six planes in homogeneous coordinates, divides by w and tests pixel
+centers with a half-open edge rule. Depth, culling, blending, scissor and color masks apply
+to the same top-down ARGB storage as clears and readback. There is no general shader compiler,
+or stencil test.
 
-`SimpleShader` parses a narrow GLSL ES 1.00 subset. A vertex shader writes one position attribute
-to `gl_Position`, using literal components to complete a vec2 or vec3. A fragment shader writes a
-vec4 uniform or literal vec4 to `gl_FragColor`. Other shader operations report a failed compile and
-a diagnostic. `SoftwareTriangles` holds programs and shaders per EGL share group, with vertex
-bindings per context. Its client arrays take floats with an optional stride. `glDrawArrays` clips
-triangles, strips and fans in homogeneous coordinates against all six planes, divides by w,
-maps the viewport and tests pixel centers with a half-open edge rule. Scissor and color masks
-apply to the same top-down ARGB storage as clears and readback. Depth, stencil, culling, blending,
-texture sampling, buffer objects and indexed drawing remain unsupported. A draw requiring those
-features must fail visibly.
+`GlFramebuffers` keeps separate read and draw bindings. Color renderbuffers have independent
+RGBA8 surfaces per sample. A depth attachment supplies a separate plane for each. Clears,
+scissoring and depth tests affect those planes. A nearest color blit averages the samples without
+discarding them. The software path supports level-zero RGBA8 array layers for blits. Attachment
+storage is local to the context. Stencil operations, general texture attachments and filtered blits
+are still missing. `GlesTest` checks a second resolve after a depth-tested draw, and the native
+fixture uploads a layer and scales it into the default framebuffer.
 
-`GraphicsTest` checks compilation and linking errors, bound positions, both windings, changing
-client memory, clipping, readback, mask and scissor, deferred deletion and texture release. The
-sample app's `GlesTest.drawsATriangleIntoAPbuffer` needs `--allow-native --translate-arm64 --no-network`
+`GraphicsTest` checks the Java bindings, clipping, readback, indexed textured draws, invalid
+attributes, blending, depth and texture release. `ArmJniTest` runs `ArmNativeLibsTest` against
+the native entry points, including a pbuffer, a shared Java context and a native window.
+The sample's `GlesTest.drawsATriangleIntoAPbuffer` needs `--allow-native --translate-arm64 --no-network`
 on ART because it also reads the GL version from the APK's JNI library.
+
+### ART frame timing
+
+`Framework`, `Loopers` and `FrameCallbacks` schedule in nanoseconds on the same monotonic clock
+as guest System.nanoTime and ARM64 CLOCK_MONOTONIC. Ordinary Handler deadlines stay in uptime
+milliseconds. The display reports 120 Hz even when `--max-fps` or `maxfps` caps redraws.
+Rate changes reschedule pending Choreographer and animator ticks. Traversal follows the same
+grid as Choreographer. Waiting for instrumentation idle processes due work without forcing another
+draw in the same frame. A held pre-draw waits for
+the next frame. Interactive control can still redraw immediately. Only watched EGL windows
+wait for the swap interval, outside the EGL lock. `FramePacingTest` and `LooperTest` exercise
+the scheduling grid with a test clock. `-Dapksim.art.benchFrames=true` also samples live throughput.
+`ArmNativeLibsTest` compares timestamps across Java, ARM64 and Choreographer.
 
 ## Code notes
 - The host draws into its own surface. An ordinary hardware window has no valid ViewRootImpl surface on which to

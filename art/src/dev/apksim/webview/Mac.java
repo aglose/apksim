@@ -3,55 +3,51 @@ package dev.apksim.webview;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.IOException;
-import java.lang.ref.*;
 import java.nio.*;
 import java.nio.file.*;
+import java.security.SecureRandom;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.*;
 
-/**
- * The offline subset of native/webview.m for the optional standalone jar. No nativeOpen, host files,
- * cookie import or JavaScript bridge. A page is always loaded from bytes with an opaque base.
- */
-public final class Mac implements AutoCloseable {
-  public interface Client {
-    void post(Runnable event);
-    void picture(BufferedImage image);
-    void finished(String title, int height);
-    void failed(String error);
+/** Trusted, explicitly opted-in local browser. No provider discovery on the guest class path. */
+public final class Mac {
+  private Mac() {}
+  public static final String PAGE_KEY = PageScripts.KEY;
+  private static final Set<Long> busyPages = ConcurrentHashMap.newKeySet();
+  private static NativeBrowser provider;
+
+  public static void busy(long id, boolean busy) {
+    if (busy) busyPages.add(id);
+    else busyPages.remove(id);
   }
 
-  private static final Map<Long, WeakReference<Mac>> pages = new ConcurrentHashMap<>();
-  private static final AtomicLong ids = new AtomicLong();
-  private static Cleaner cleaner;
-  private final long id = ids.incrementAndGet();
-  private final Client client;
-  private boolean finished, painted, visible = true;
+  public static boolean loading() { return !busyPages.isEmpty(); }
 
-  /** Called from the guest main thread, where the page and picture callbacks run. */
-  public static boolean loading() {
-    for (var ref : pages.values()) {
-      Mac page = ref.get();
-      if (page != null && (!page.finished || page.visible && !page.painted || !page.callbacks.isEmpty())) return true;
+  public static synchronized void reset() {
+    if (provider != null) {
+      provider.closePages();
+      nativeReset();
+      nativeCookiesFilled(0);
     }
-    return false;
+    busyPages.clear();
   }
-  private final Cleaner.Cleanable clean;
-  private final Map<Long, java.util.function.Consumer<String>> callbacks = new HashMap<>();
 
-  public static synchronized void require() throws IOException {
-    if (cleaner != null) return;
-    if (!System.getProperty("os.name").equals("Mac OS X")
-        || !System.getProperty("os.arch").equals("aarch64") || Integer.parseInt(System.getProperty("os.version").split("[.]")[0]) < 14)
-      throw new IOException("offline WebView needs macOS 14+ on Apple Silicon");
+  public static synchronized BrowserProvider require() throws IOException {
+    if (provider != null) return provider;
+    String os = System.getProperty("os.name", "");
+    if (!os.equals("Mac OS X") || !System.getProperty("os.arch").equals("aarch64")
+        || Integer.parseInt(System.getProperty("os.version").split("[.]")[0]) < 14)
+      throw new IOException("Offline WebView requires macOS 14+ on Apple Silicon");
+    String libName = "libwebview.dylib";
+    String prefix = "apksim-bridge-" + Long.toHexString(new SecureRandom().nextLong()) + ":";
     try {
-      // Never load from the working directory, a guest slot, PATH or a system property.
+      // Never load from CWD, a guest slot, PATH or a system property.
       Path jar = Path.of(Mac.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath();
-      Path lib = jar.resolveSibling("runtime").resolve("libwebview.dylib");
+      Path lib = jar.resolveSibling("runtime").resolve(libName);
       if (!Files.isRegularFile(jar) || !Files.isDirectory(lib.getParent(), LinkOption.NOFOLLOW_LINKS)
-          || !Files.isRegularFile(lib, LinkOption.NOFOLLOW_LINKS))
-        throw new IOException("offline WebView needs runtime/libwebview.dylib next to the ART jar");
+          || !Files.isRegularFile(lib, LinkOption.NOFOLLOW_LINKS)) {
+        throw new IOException("WebView requires runtime/" + libName + " next to the ART jar");
+      }
       System.load(lib.toString());
       Path rules = Files.createTempDirectory("apksim-art-webview-");
       Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -59,114 +55,56 @@ public final class Mac implements AutoCloseable {
           for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
         } catch (IOException ignored) {}
       }, "apksim-art-webview-cleanup"));
-      if (!nativeInit(UUID.randomUUID().toString(), rules.toString(), PageScripts.KEY, PageScripts.PAGE, PageScripts.WATCH, false))
-        throw new IOException("offline WebView needs a logged-in macOS session");
-      nativeCookiesFilled(0);
-      cleaner = Cleaner.create(r -> daemon(r, "apksim-art-webview-cleaner"));
-      daemon(Mac::events, "apksim-art-webview").start();
-    } catch (LinkageError | java.net.URISyntaxException e) {
-      throw new IOException("offline WebView unavailable", e);
-    }
-  }
-
-  private static Thread daemon(Runnable task, String name) {
-    Thread t = new Thread(task, name);
-    t.setDaemon(true);
-    return t;
-  }
-
-  public Mac(Client client, int width, int height, String agent, String html, boolean js) {
-    this.client = client;
-    long key = id;
-    clean = cleaner.register(this, () -> { pages.remove(key); nativeDestroy(key); });
-    pages.put(id, new WeakReference<>(this));
-    nativeCreate(id, side(width), side(height), 0, false, 2, agent, false, new String[0], 0, 0);
-    nativeShown(id, true);
-    nativeLoad(id, 1, html.getBytes(java.nio.charset.StandardCharsets.UTF_8), "text/html", "about:blank", agent,
-        null, js, false, 0, 0, false, null, "utf-8");
-  }
-
-  private static int side(int n) { return Math.min(4096, Math.max(1, n)); }
-
-  public void resize(int width, int height) { nativeResize(id, side(width), side(height), 0, false, 2); }
-  public void tap(float x, float y) { nativeTap(id, ids.incrementAndGet(), "void 0", x / 2, y / 2); }
-  public void shown(boolean visible) { this.visible = visible; nativeShown(id, visible); }
-  public void evaluate(String script, java.util.function.Consumer<String> result) {
-    long key = result == null ? 0 : ids.incrementAndGet();
-    if (result != null) callbacks.put(key, result);
-    nativeEvaluate(id, script, key, false);
-  }
-
-  @Override public void close() {
-    callbacks.clear();
-    clean.clean();
-  }
-
-  private static void events() {
-    for (;;) {
-      Object[] event = nativeNextEvent();
-      long[] n = (long[]) event[0];
-      String[] s = (String[]) event[1];
-      long id = n[1], key = n[2];
-      WeakReference<Mac> ref = pages.get(id);
-      Mac page = ref == null ? null : ref.get();
-      switch ((int) n[0]) {
-        case 6 -> nativeDecide(id, key, false); // no navigations from the page
-        case 7 -> nativeAnswer(key, "null");
-        case 26, 27 -> nativeTaskEnd(key, -1102); // no file: or content: requests
-        case 9 -> {
-          try {
-            if (page == null) { nativeFrameDone(id); continue; }
-            BufferedImage image = new BufferedImage((int) n[2], (int) n[3], BufferedImage.TYPE_INT_ARGB_PRE);
-            int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
-            ((ByteBuffer) event[2]).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(pixels);
-            page.client.post(() -> {
-              try {
-                if (pages.containsKey(id)) {
-                  page.painted = true;
-                  page.client.picture(image);
-                }
-              }
-              finally { nativeFrameDone(id); }
-            });
-          } finally { nativeFree(n[5], n[6]); }
-        }
-        case 4, 5, 8, 12 -> {
-          if (page == null) continue;
-          page.client.post(() -> {
-            if (!pages.containsKey(id)) return;
-            switch ((int) n[0]) {
-              case 4 -> {
-                page.finished = true;
-                page.client.finished(s[1], (int) n[3]);
-              }
-              case 8 -> {
-                var callback = page.callbacks.remove(key);
-                if (callback != null) callback.accept(s[0]);
-              }
-              default -> page.client.failed(s.length == 0 ? "offline WebView failed" : s[0]);
-            }
-          });
-        }
+      if (!nativeInit(prefix, rules.toString(), PageScripts.KEY, PageScripts.PAGE, PageScripts.WATCH, false)) {
+        throw new IOException(os.equals("Mac OS X")
+            ? "WebView requires a logged-in macOS session"
+            : "WebView native runtime could not initialize");
       }
+      nativeCookiesFilled(0);
+      provider = new NativeBrowser("webkit-macos", prefix, busyPages::remove);
+      return provider;
+    } catch (LinkageError | java.net.URISyntaxException e) {
+      throw new IOException("WebView native adapter unavailable", e);
     }
   }
 
-  private static native boolean nativeInit(String prefix, String rules, String key, String page, String watch, boolean test);
-  private static native void nativeCookiesFilled(long profile);
-  private static native void nativeCreate(long id, int w, int h, int openWidth, boolean openHeight, float density,
-      String agent, boolean dark, String[] handled, long before, long profile);
-  private static native void nativeResize(long id, int w, int h, int openWidth, boolean openHeight, float density);
-  private static native void nativeShown(long id, boolean shown);
-  private static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String agent, String script,
-      boolean js, boolean dark, long form, long item, boolean anew, String[] headers, String encoding);
-  private static native void nativeDestroy(long id);
-  private static native void nativeEvaluate(long id, String script, long callback, boolean watch);
-  private static native void nativeTap(long id, long token, String script, float x, float y);
-  private static native Object[] nativeNextEvent();
-  private static native void nativeFree(long address, long length);
-  private static native void nativeFrameDone(long id);
-  private static native void nativeDecide(long id, long decision, boolean allow);
-  private static native void nativeAnswer(long call, String result);
-  private static native void nativeTaskEnd(long key, int failed);
+  public static void refuseTask(long key) { nativeTaskEnd(key, -1102); }
+  static void taskGone(long key) {}
+
+  public static BufferedImage copyBgra(int width, int height, ByteBuffer bgra) {
+    BufferedImage image = new BufferedImage(Math.max(1, width), Math.max(1, height), BufferedImage.TYPE_INT_ARGB_PRE);
+    if (width > 0 && height > 0 && bgra != null && bgra.remaining() >= width * height * 4) {
+      int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+      bgra.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(pixels);
+    }
+    return image;
+  }
+
+  // ---- JNI entrypoints matching native/webview.m ----
+
+  static native boolean nativeInit(String prefix, String rules, String key, String page, String watch, boolean test);
+  static native void nativeReset();
+  static native void nativeCookiesFilled(long profile);
+  static native Object[] nativeNextEvent();
+  static native void nativeFree(long address, long length);
+  static native void nativeFrameDone(long id);
+  static native void nativeCreate(long id, int w, int h, int openWidth, boolean openHeight, float density, String agent, boolean dark, String[] handled, long before, long profile);
+  static native void nativeDestroy(long id);
+  static native void nativeResize(long id, int w, int h, int openWidth, boolean openHeight, float density);
+  static native void nativeShown(long id, boolean shown);
+  static native void nativeTransparent(long id, boolean transparent);
+  static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String agent, String script, boolean js, boolean dark, long form, long item, boolean anew, String[] headers, String encoding);
+  static native void nativePost(long id, long form, byte[] url, byte[] body);
+  static native void nativeClearHistory(long id);
+  static native void nativeStop(long id, long token, boolean say);
+  static native void nativeDecide(long id, long decision, boolean allow);
+  static native void nativeEvaluate(long id, String script, long callback, boolean watch);
+  static native void nativeCall(long id, long token, String script, boolean watch, boolean touch);
+  static native void nativeTap(long id, long token, String script, float x, float y);
+  static native void nativeText(long id, long token, int what, String text, int start, int length);
+  static native void nativeCommand(long id, long token, String name, String clip);
+  static native void nativeKey(long id, long token, boolean down, int code, String types, int modifiers, boolean repeat, String command, String clip);
+  static native void nativeFocus(long id, boolean focused);
+  static native void nativeAnswer(long call, String result);
+  static native void nativeTaskEnd(long key, int failed);
 }

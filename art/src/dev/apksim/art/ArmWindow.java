@@ -24,6 +24,11 @@ final class ArmWindow {
 
   ArmWindow(ArmMemory mem) { this.mem = mem; }
 
+  synchronized GuestSurface surface(long handle) {
+    Window window = windows.get(handle);
+    return window == null ? null : window.surface;
+  }
+
   private long lock(Window window, long buffer, long dirty) {
     if (window.locked) return -16;
     GuestSurface surface = window.surface;

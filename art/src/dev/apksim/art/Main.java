@@ -17,7 +17,7 @@ public final class Main {
   private final java.util.List<String> peripherals = new java.util.ArrayList<>();
   private final java.util.List<String> sensors = new java.util.ArrayList<>();
   private final java.util.List<String> broadcasts = new java.util.ArrayList<>();
-  private boolean fresh, soft, offlineWebView;
+  private boolean fresh, soft, offlineWebView, noRelaunch, listening;
   private Connectivity.Profile profile = Connectivity.Profile.ONLINE;
   private int nightMode = 1;
   private float fontScale = 1, animScale = 1;
@@ -28,7 +28,7 @@ public final class Main {
   private final java.util.Map<String, Boolean> launchFlags = new java.util.HashMap<>();
   private String permissions = "ask";
   private String activity, device = "phone", locale = "en-US";
-  private int port = -1, timeout;
+  private int port = -1, timeout, maxFps = 120;
   private final Vm[] running = new Vm[1];
   private boolean once, headless, quit, allowNative, translateArm, noNetwork;
 
@@ -48,6 +48,15 @@ public final class Main {
       int first = i;
       String arg = args[i];
       if (arg.equals("--headless")) headless = true;
+      else if (arg.equals("--experimental-gms-location") || arg.equals("--experimental-gms-wearable")) {
+        String pilot = arg.endsWith("location") ? "fused" : "wearable";
+        try {
+          Path jar = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+          plugins.add(jar.resolveSibling("experimental").resolve("portable-" + pilot + ".jar"));
+        } catch (java.net.URISyntaxException e) {
+          throw new IllegalArgumentException("cannot locate portable pilot", e);
+        }
+      }
       else if (arg.equals("--exit-after-first-frame")) once = true;
       else if (arg.equals("--translate-arm64")) translateArm = true;
       else if (arg.equals("--allow-native")) allowNative = true;
@@ -57,7 +66,8 @@ public final class Main {
       else if (arg.equals("--test-worker")) testWorker = true;
       else if (arg.equals("--pooled")) pooled = true;
       else if (arg.equals("--no-activity")) noActivity = true;
-      else if (arg.equals("--no-defaults") || arg.equals("--no-relaunch-on-exit")) {
+      else if (arg.equals("--no-relaunch-on-exit")) noRelaunch = true;
+      else if (arg.equals("--no-defaults")) {
         // Handled by launcher or no-op in standalone ART.
       } else if (arg.equals("--no-autofill")) {
         // ART has no host autofill.
@@ -165,6 +175,7 @@ public final class Main {
           case "--control" -> port = value.equals("auto") ? 0 : number(value, 65535);
           case "--control-token-file" -> token = Path.of(value).toAbsolutePath();
           case "--timeout" -> timeout = number(value, 2592000);
+          case "--max-fps" -> maxFps = number(value, 120);
           case "--shot" -> shot = Path.of(value).toAbsolutePath();
           default -> throw new IllegalArgumentException(arg + ": not supported by the art engine");
         }
@@ -197,12 +208,10 @@ public final class Main {
     if (noActivity && (activity != null || !launchFlags.isEmpty() || shot != null || once || testApk != null))
       throw new IllegalArgumentException("--no-activity cannot be combined with --activity, --ez, --shot, --exit-after-first-frame or --instrument");
     if (noActivity) headless = true;
-    if (testApk != null && offlineWebView)
-      throw new IllegalArgumentException("--webview offline is unavailable in ART instrumentation");
     if (testApk != null && slots != null)
       throw new IllegalArgumentException("ART test instances use isolated data, without persistent slots");
-    if (testApk != null && (declaredProcesses || child))
-      throw new IllegalArgumentException("--processes declared cannot be combined with --instrument");
+    if (testApk != null && child)
+      throw new IllegalArgumentException("a child process cannot run --instrument");
     if (testApk != null && (!Files.isRegularFile(testApk) || port >= 0 || adbPort >= 0 || shot != null ||
         activity != null || once || !launchFlags.isEmpty()))
       throw new IllegalArgumentException("--instrument needs a local test APK and cannot be combined with interactive or first-frame options");
@@ -214,15 +223,16 @@ public final class Main {
   record Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                      java.util.List<String> data, java.util.List<String> sdcard, boolean bluetooth,
                      java.util.List<String> peripherals, HarReplay replay, String clock, String timezone,
-                     float animScale, java.util.List<String> broadcasts) {
+                     float animScale, java.util.List<String> broadcasts, int maxFps) {
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                 java.util.List<String> data, java.util.List<String> sdcard) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), null, null, null, 1, java.util.List.of());
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), null, null, null, 1, java.util.List.of(), 120);
     }
 
     void initialize(Vm vm, Connectivity.Profile profile) {
       if (clock != null) vm.clockOffset = java.time.Instant.parse(clock).toEpochMilli() - System.currentTimeMillis();
       if (timezone != null) java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(timezone));
+      vm.framework.setMaxFps(maxFps);
       profile.initialize(vm);
       HarReplay.install(vm, replay);
       Bluetooth.initial(vm, bluetooth);
@@ -305,15 +315,41 @@ public final class Main {
     }
     System.err.println("[apksim] experimental art engine: local DEX interpreter, trusted APKs only");
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
-        bluetooth, peripherals, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts);
+        bluetooth, peripherals, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps);
     if (testApk != null) {
+      if (offlineWebView) dev.apksim.webview.Mac.require();
       TestBundles.Config bundleConfig = bundlesDir == null ? null
           : new TestBundles.Config(bundlesDir, bundlesAll, bundlesMax, java.util.List.copyOf(bundlesRedact), reproArgs);
-      var options = new InstrumentationRun.Options(bundleConfig, coverageDir, testOutputs, testWorker, pooled, running);
+      var options = new InstrumentationRun.Options(bundleConfig, coverageDir, testOutputs, testWorker, pooled, running, offlineWebView,
+          declaredProcesses ? childBaseFlags() : null);
       System.exit(InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, allowNative, translateArm, plugins, environment, options));
       return;
     }
     Apk archive = Apk.read(apk);
+    // Keep the watchdog and the control socket across guest restarts. A new guest gets
+    // its own classes, threads and Application. No host arguments come from the guest.
+    try (Control control = new Control(port, token); AppRestarts restarts = new AppRestarts()) {
+      for (;;) {
+        try {
+          launch(archive, start, environment, control, restarts);
+          return;
+        } catch (AppRestarts.Restart restart) {
+          if (restart.getSuppressed().length != 0) throw restart; // closing or saving failed
+          control.restarted();
+          start = System.currentTimeMillis();
+          activity = null;
+          noActivity = false;
+          launchFlags.clear();
+          dataFiles.clear();
+          sdcardFiles.clear();
+          broadcasts.clear();
+          System.err.println("[apksim] restart: launching the app again in a fresh ART guest");
+        }
+      }
+    }
+  }
+
+  private void launch(Apk archive, long start, Environment environment, Control control, AppRestarts restarts) throws Exception {
     var manifest = archive.manifest();
     String target = noActivity ? null : "L" + manifest.activityName(activity).replace('.', '/') + ";";
     Vm vm = new Vm(archive.files(), manifest.packageName());
@@ -331,7 +367,7 @@ public final class Main {
         catch (IllegalArgumentException ignored) {}
       }
       environment = new Environment(soft, nightMode, fontScale, location, sensors, java.util.List.of(), java.util.List.of(),
-          bluetooth, peripherals, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts);
+          bluetooth, peripherals, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps);
     } else {
       if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
     }
@@ -362,8 +398,10 @@ public final class Main {
     };
     app.device(device);
     try (Database databases = app.database;
-         DataSlot data = slots == null || child ? null : DataSlot.open(vm, slots, fresh);
-         GuestThreads threads = vm.threads; Control control = new Control(port, token);
+         AutoCloseable data = restarts.enter(vm, child ? null : slots, fresh,
+             !noRelaunch && !once && !allowNative && !offlineWebView && plugins.isEmpty()
+                 && vm.processes == null && adbPort < 0 && recording == null);
+         GuestThreads threads = vm.threads;
          ServicePlugins installed = plugins.isEmpty() ? null : ServicePlugins.open(vm, plugins);
          ArtProcesses others = vm.processes) { // they end before the data slot is saved
       // Share the control wait with guest loopers. A full queue already guarantees a wakeup.
@@ -377,11 +415,19 @@ public final class Main {
       }
       environment.apply(vm);
       app.application(manifest.application());
+      AppRestarts.check(vm);
       if (!noActivity) app.launch(target, launchFlags);
-      for (String b : broadcasts) Broadcasts.sendShell(vm, b);
+      AppRestarts.check(vm);
+      for (String b : broadcasts) {
+        Broadcasts.sendShell(vm, b);
+        AppRestarts.check(vm);
+      }
       threads.checkFailure();
       if (app.finished()) return;
-      control.listen(apk, device);
+      if (!listening) {
+        control.listen(apk, device);
+        listening = true;
+      }
       try (AdbServer adb = AdbServer.listen(adbPort, vm, control);
            Display window = headless || java.awt.GraphicsEnvironment.isHeadless() ? null :
           new Display(manifest.packageName(), control.requests)) {
@@ -406,6 +452,7 @@ public final class Main {
           }
           // Surface callbacks can fail on a guest worker while the UI thread draws.
           // An exit-after-first-frame launch never enters the normal failure check below.
+          AppRestarts.check(vm);
           threads.checkFailure();
           System.err.println("[apksim] first-frame " + (System.currentTimeMillis() - start) + " ms");
           if (once) return;
@@ -426,16 +473,19 @@ public final class Main {
             trim.drawn();
             shown = app.frames();
           }
-          long wait = app.nextDelay();
-          wait = trim.poll(wait);
+          long waitNs = app.nextDelayNanos();
+          long waitMs = (waitNs + 999_999L) / 1_000_000L;
+          long trimMs = trim.poll(waitMs);
+          if (trimMs < waitMs) waitNs = trimMs * 1_000_000L;
           if (!settling.isEmpty()) {
             settling.removeIf(pending -> pending.done(app));
-            if (!settling.isEmpty()) wait = Math.min(wait, 8);
+            if (!settling.isEmpty()) waitNs = Math.min(waitNs, 8_000_000L);
           }
+          AppRestarts.check(vm);
           Control.Request r = held;
-          if (held == null) r = control.requests.poll(wait, TimeUnit.MILLISECONDS);
-          else Thread.sleep(Math.min(wait, 5)); // the commands behind it wait too
-          if (r == null || r == wake) continue;
+          if (held == null) r = control.poll(waitNs);
+          else Thread.sleep(Math.min(Math.max(1L, waitNs / 1_000_000L), 5L)); // the commands behind it wait too
+          if (r == null) continue;
           String line = r.line();
           if (r.window() && app.behind.away) line = "resume"; // a click on the home screen's place
           boolean checked = line.startsWith("checked ");
@@ -452,11 +502,13 @@ public final class Main {
             }
           } else try { result = answer(vm, line); }
           catch (IOException | InvalidPathException e) { result = "error: " + e.getMessage(); }
+          AppRestarts.check(vm);
           r.answer().complete((checked ? (result.startsWith("error:") ? "failed " : "ok ") : "") + result);
           if (quit || app.finished()) r.sent().await(1, TimeUnit.SECONDS);
         }
       }
     } finally {
+      if (offlineWebView) dev.apksim.webview.Mac.reset();
       if (Boolean.getBoolean("apksim.art.exitStats"))
         System.err.println("[apksim] exit-stats " + answer(vm, "stats"));
     }
@@ -488,6 +540,9 @@ public final class Main {
   private java.util.List<String> childBaseFlags() {
     java.util.List<String> flags = new java.util.ArrayList<>();
     if (noNetwork) flags.add("--no-network");
+    if (offlineWebView) { flags.add("--webview"); flags.add("offline"); }
+    flags.add("--max-fps");
+    flags.add(Integer.toString(maxFps));
     if (allowNative) flags.add("--allow-native");
     if (translateArm) flags.add("--translate-arm64");
     if (!bluetooth) { flags.add("--bluetooth"); flags.add("off"); }

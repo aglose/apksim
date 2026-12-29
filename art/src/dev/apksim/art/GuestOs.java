@@ -125,6 +125,7 @@ final class GuestOs {
         }
         case "memory(" + FD + ")I" -> { ((Obj) a[0]).data = files.unnamed(); yield 0; }
         case "end(" + FD + ")I" -> {
+          if (a[0] instanceof Descriptors.Handle h) yield Descriptors.close(vm, h.owner) ? 0 : -BADF;
           Object fd = open(a[0]);
           if (fd == null) yield -BADF;
           if (fd instanceof java.io.Closeable c) c.close();

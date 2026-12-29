@@ -15,6 +15,25 @@ final class Control implements AutoCloseable {
     Request(String line, boolean window) { this(line, new CompletableFuture<>(), new CountDownLatch(1), window); }
   }
   final BlockingQueue<Request> requests = new ArrayBlockingQueue<>(64);
+  // A restart keeps the socket. End waits already removed from the queue, including settle
+  // and late accessibility trees, so a driver can send its next command to the new guest.
+  private final java.util.Set<Request> pending = ConcurrentHashMap.newKeySet();
+
+  Request poll(long nanos) throws InterruptedException {
+    Request request = requests.poll(nanos, TimeUnit.NANOSECONDS);
+    if (request == null || request.line == null) return null; // a wake from either generation
+    pending.add(request);
+    request.answer.whenComplete((answer, failure) -> pending.remove(request));
+    return request;
+  }
+
+  void restarted() {
+    for (Request request : pending) {
+      String prefix = request.line.startsWith("checked ") ? "failed " : "";
+      request.answer.complete(prefix + "error: app restarted");
+    }
+  }
+
   private final Semaphore slots = new Semaphore(16);
   private final ServerSocket server;
   private final byte[] token;

@@ -84,7 +84,7 @@ public final class StartupApiTest {
     Object context = vm.allocate("Landroid/content/Context;");
     Object displays = vm.call(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "display");
     Object display = vm.call(displays, "getDisplay", "(I)Landroid/view/Display;", 0);
-    expect(Float.floatToIntBits(60f), vm.call(display, "getRefreshRate", "()F"));
+    expect(Float.floatToIntBits(120f), vm.call(display, "getRefreshRate", "()F"));
     expect(null, vm.call(displays, "getDisplay", "(I)Landroid/view/Display;", 1));
     Object scoped = vm.call(context, "createConfigurationContext",
         "(" + configType + ")Landroid/content/Context;", config);

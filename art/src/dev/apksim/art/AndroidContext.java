@@ -221,6 +221,17 @@ final class AndroidContext {
     });
   }
 
+  /** Materialize in-memory preferences only when the guest actually restarts. */
+  synchronized void savePreferences() throws java.io.IOException {
+    synchronized (preferences) {
+      for (var entry : preferences.entrySet()) {
+        PreferenceFile file = (PreferenceFile) entry.getValue().data;
+        if (file.path == null && !PreferenceFiles.save(vm.storage, PreferenceFiles.path(pkg, entry.getKey()), file.values))
+          throw new java.io.IOException("could not save guest preferences for restart");
+      }
+    }
+  }
+
   private int commit(Edit edit) {
     PreferenceFile file = (PreferenceFile) edit.preferences.data;
     int saved = 1;

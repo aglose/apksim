@@ -231,7 +231,7 @@ final class InstrumentationApi {
       if (!app.pending.isEmpty()) Launches.run(app, app.pending.remove());
       else if (!app.loopers.dispatch(app.now())) break;
     }
-    if (!app.finished()) app.tick();
+    if (!app.finished()) app.idleTurn(vm.instrumentation == null || vm.instrumentation.tests == null);
     vm.threads.checkFailure();
   }
 

@@ -1,0 +1,205 @@
+package dev.apksim.art;
+
+import dev.apksim.art.Vm.Obj;
+import dev.apksim.dex.DexFile;
+import dev.apksim.net.BrowserJson;
+import java.lang.reflect.Modifier;
+import java.util.*;
+
+/**
+ * Guest {@code WebView.addJavascriptInterface} bridge for ART.
+ *
+ * <p>Uses the same synchronous {@code prompt(bridgePrefix + JSON)} protocol as Robolectric's {@code JsBridge}
+ * so JavaScript calls into guest {@code @JavascriptInterface} methods return values directly while executing
+ * on a dedicated guest HandlerThread with its own Looper.
+ */
+final class ArtJsBridge {
+  private static final String JS_IFACE = "Landroid/webkit/JavascriptInterface;";
+
+  private record ObjClass(DexFile dex, int index) {}
+
+  private final Vm vm;
+  private final Map<String, Obj> objects = new LinkedHashMap<>();
+  private Map<String, Obj> loaded = Map.of();
+  private int loadSerial;
+
+  ArtJsBridge(Vm vm) {
+    this.vm = vm;
+  }
+
+  synchronized void add(String name, Obj object) {
+    if (name == null) return;
+    if (object == null) objects.remove(name);
+    else objects.put(name, object);
+  }
+
+  synchronized void remove(String name) {
+    if (name != null) objects.remove(name);
+  }
+
+  synchronized void clear() {
+    objects.clear();
+    loaded = Map.of();
+  }
+
+  /** Builds the document-start JS script defining all registered bridge objects, or null if none. */
+  synchronized String script(String bridgePrefix, boolean enabled) {
+    loaded = enabled ? new LinkedHashMap<>(objects) : Map.of();
+    loadSerial++;
+    if (loaded.isEmpty()) return null;
+    StringBuilder b = new StringBuilder(
+        "(function(){var p=window.prompt,S=JSON.stringify,P=JSON.parse;"
+            + "function call(o,m,a){var r=p.call(window,")
+        .append(BrowserJson.quote(bridgePrefix))
+        .append("+S({l:").append(loadSerial).append(",o:o,m:m,a:Array.prototype.slice.call(a)}));"
+            + "if(!r)return undefined;r=P(r);if(r.e)throw new Error(r.e);return r.v;}");
+    for (Map.Entry<String, Obj> e : loaded.entrySet()) {
+      Set<String> names = new LinkedHashSet<>();
+      for (MethodKey m : exposedMethods(e.getValue())) names.add(m.name);
+      String objName = BrowserJson.quote(e.getKey());
+      b.append("var o={};");
+      for (String methodName : names) {
+        String quoted = BrowserJson.quote(methodName);
+        b.append("o[").append(quoted).append("]=function(){return call(")
+            .append(objName).append(',').append(quoted).append(",arguments);};");
+      }
+      b.append("window[").append(objName).append("]=o;");
+    }
+    return b.append("})();").toString();
+  }
+
+  /** Invokes the named guest @JavascriptInterface method from the bridge thread and returns JSON. */
+  String call(String json) {
+    try {
+      Map<String, Object> req = BrowserJson.parseObject(json);
+      if (req.isEmpty()) return error("Invalid bridge call");
+      int reqLoad = req.get("l") instanceof Number n ? n.intValue() : -1;
+      String objName = req.get("o") instanceof String s ? s : "";
+      String methodName = req.get("m") instanceof String s ? s : "";
+      List<?> args = req.get("a") instanceof List<?> l ? l : List.of();
+      Obj target;
+      synchronized (this) {
+        target = reqLoad == loadSerial ? loaded.get(objName) : null;
+      }
+      if (target == null) return error("Java bridge object is gone");
+      MethodKey chosen = null;
+      for (MethodKey m : exposedMethods(target)) {
+        if (m.name.equals(methodName) && m.params.length == args.size()) {
+          chosen = m;
+          break;
+        }
+      }
+      if (chosen == null) return error("Method not found: " + methodName);
+      Object[] guestArgs = new Object[args.size()];
+      for (int i = 0; i < args.size(); i++) guestArgs[i] = toGuest(args.get(i), chosen.params[i]);
+      Object result = vm.call(target, chosen.name, chosen.descriptor, guestArgs);
+      if (chosen.ret.equals("V")) return "{}";
+      return "{\"v\":" + toJson(result, chosen.ret) + "}";
+    } catch (Vm.Thrown t) {
+      System.err.println("[apksim] art webview: exception in @JavascriptInterface: " + t.getMessage());
+      return error("Java exception was raised during method invocation");
+    } catch (RuntimeException | LinkageError t) {
+      return error("Java bridge method cannot be invoked");
+    }
+  }
+
+  private List<MethodKey> exposedMethods(Obj target) {
+    List<MethodKey> out = new ArrayList<>();
+    List<ObjClass> children = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    Set<String> visited = new HashSet<>();
+    for (String type = target.type; type != null && type.startsWith("L") && !type.equals("Ljava/lang/Object;") && visited.add(type); ) {
+      DexFile f = vm.declaringDex(type);
+      if (f == null) break;
+      int idx = f.classDefIndex(type.substring(1, type.length() - 1));
+      if (idx < 0) break;
+      int defOff = f.classDefOffset(idx);
+      int dir = f.i32(defOff + 20);
+      if (dir != 0) {
+        int fields = f.i32(dir + 4);
+        int methods = f.i32(dir + 8);
+        for (int i = 0; i < methods; i++) {
+          int entry = dir + 16 + 8 * (fields + i);
+          int annSet = f.i32(entry + 4);
+          if (vm.reflection.annotations(f, annSet, 1, JS_IFACE).isEmpty()) continue;
+          DexFile.MethodRef ref = f.method(f.i32(entry));
+          int access = f.methodAccess(idx, ref.name(), ref.descriptor());
+          if (access < 0 || !Modifier.isPublic(access) || Modifier.isStatic(access)) continue;
+          // A subclass can override a public method without keeping its annotation.
+          if (children.stream().anyMatch(c -> c.dex.methodAccess(c.index, ref.name(), ref.descriptor()) >= 0)) continue;
+          String sig = ref.name() + ref.descriptor();
+          if (!seen.add(sig)) continue;
+          MethodKey key = vm.key(ref.name(), ref.descriptor());
+          if (!key.intrinsic) out.add(key);
+        }
+      }
+      children.add(new ObjClass(f, idx));
+      int superIdx = f.i32(defOff + 8);
+      type = superIdx == -1 ? null : f.type(superIdx);
+    }
+    return out;
+  }
+
+  private Object toGuest(Object v, String desc) {
+    return switch (desc) {
+      case "Ljava/lang/String;", "Ljava/lang/CharSequence;" -> {
+        if (v == null) yield null;
+        if (v instanceof Number n) yield formatNumber(n);
+        yield v.toString();
+      }
+      case "Z" -> (v instanceof Boolean b && b) ? 1 : 0;
+      case "Ljava/lang/Boolean;" -> v instanceof Boolean b ? b : null;
+      case "I" -> (int) toDouble(v);
+      case "J" -> (long) toDouble(v);
+      case "D" -> Double.doubleToRawLongBits(toDouble(v));
+      case "F" -> Float.floatToRawIntBits((float) toDouble(v));
+      case "S" -> (int) (short) toDouble(v);
+      case "B" -> (int) (byte) toDouble(v);
+      case "C" -> v instanceof String s && !s.isEmpty() ? (int) s.charAt(0) : (int) (char) toDouble(v);
+      case "Ljava/lang/Integer;" -> v == null ? null : Integer.valueOf((int) toDouble(v));
+      case "Ljava/lang/Long;" -> v == null ? null : Long.valueOf((long) toDouble(v));
+      case "Ljava/lang/Double;" -> v == null ? null : Double.valueOf(toDouble(v));
+      case "Ljava/lang/Float;" -> v == null ? null : Float.valueOf((float) toDouble(v));
+      default -> {
+        if (desc.startsWith("[")) {
+          if (!(v instanceof List<?> list)) yield null;
+          Object arr = Interpreter.newArray(vm, desc, list.size());
+          String elem = desc.substring(1);
+          for (int i = 0; i < list.size(); i++) Interpreter.arrayPut(vm, arr, i, toGuest(list.get(i), elem));
+          yield arr;
+        }
+        yield null;
+      }
+    };
+  }
+
+  private static double toDouble(Object v) {
+    if (v instanceof Number n) return n.doubleValue();
+    if (v instanceof Boolean b) return b ? 1 : 0;
+    if (v instanceof String s) {
+      try { return Double.parseDouble(s.trim()); } catch (NumberFormatException ignored) {}
+    }
+    return 0;
+  }
+
+  private static String formatNumber(Number n) {
+    double d = n.doubleValue();
+    return d == Math.rint(d) && Math.abs(d) < 1e15 ? Long.toString((long) d) : n.toString();
+  }
+
+  private static String toJson(Object value, String ret) {
+    if (value == null) return "null";
+    return switch (ret) {
+      case "Z" -> ((Number) value).intValue() != 0 ? "true" : "false";
+      case "B", "S", "I", "J" -> Long.toString(((Number) value).longValue());
+      case "C" -> BrowserJson.quote(Character.toString((char) ((Number) value).intValue()));
+      case "F" -> BrowserJson.stringify(Float.intBitsToFloat(((Number) value).intValue()));
+      case "D" -> BrowserJson.stringify(Double.longBitsToDouble(((Number) value).longValue()));
+      default -> BrowserJson.stringify(value);
+    };
+  }
+
+  private static String error(String msg) {
+    return "{\"e\":" + BrowserJson.quote(msg == null ? "error" : msg) + "}";
+  }
+}

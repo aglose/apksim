@@ -38,6 +38,9 @@ if [[ -d "$ROOT/experimental" ]]; then
     mv -f "$ROOT/work/experimental/$name.jar.new" "$ROOT/work/experimental/$name.jar"
   done
 fi
+if [[ -d "$ROOT/experimental/portable" ]]; then
+  APKSIM_JDK="$JDK" "$ROOT/scripts/build-portable-pilots.sh" work/plugin-api.jar
+fi
 # Offline framework-jar trampoline flattener (B2): builds work/runtime/android-all-flat.jar when shadows or the jar change.
 ALL_JAR="$(ls "$ROOT"/work/runtime/lib/android-all-instrumented-*.jar 2>/dev/null | sort -V | tail -1 || true)"
 if [[ -n "$ALL_JAR" && "${APKSIM_SKIP_FLATTEN:-0}" != 1 ]]; then

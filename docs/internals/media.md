@@ -22,7 +22,7 @@ index by counting samples with earlier timestamps. MediaSamplesTest covers descr
 replacement, track properties and time selection even without an external decoder.
 
 Only when the host sets APKSIM_ART_FFMPEG to an absolute executable path can FrameReader decode
-H.264 or HEVC pictures. Before the first decode, the engine checks whether the executable accepts
+H.264, HEVC, VP8 or VP9 pictures. WebM samples get an IVF header. Before the first decode, the engine checks whether the executable accepts
 `-fps_mode passthrough` or the older `-vsync passthrough` with `-version`. These probes have no
 media input and time out after five seconds each. A decode failure never retries the guest data.
 The engine sends parameter sets and whole groups of samples in decoding order through
@@ -34,6 +34,19 @@ of total output, with a 15-second process timeout. The helper gets no guest file
 Use only a trusted binary and media. Set the variable when running scripts/art-automation-check.py
 with --compose-apks to require three additional AndroidX tests, including a rotated sequence across
 two key frames. The class also has two tests restricted to Robolectric by their own assumptions.
+
+ART MediaPlayer presents local video to a Surface on a Handler, using the extractor's presentation
+index and batches of at most eight frames scaled to fit within 640 by 640. VideoView uses this player.
+Prepare checks the first frame, including when no Surface is attached. Playback is silent and decoding
+can block the looper. Seeking selects the nearest picture without distinguishing sync modes.
+
+With the decoder configured, MediaCodecList exposes the two synchronous Surface decoders that
+MediaCodec can create by name or MIME type (AVC and HEVC). Encoded samples are bounded to
+2 MiB per input buffer and 512 pictures or 32 MiB per group. A key frame or EOS closes a group.
+Dequeue decodes batches in presentation order, pairing sorted timestamps with reordered pixels.
+Flush drops outstanding buffers and queued pictures. No secure, async, encoder or raw output mode.
+Run MediaSamplesTest both with APKSIM_ART_FFMPEG unset and with a trusted FFmpeg path to check
+discovery, errors, playback pixels, seek and completion, extractor-to-codec output and buffer ownership.
 
 ## Video
 WebRTC (libwebrtc in the APK) works end to end: `bionic_net.c` translates sockets and emulates the netlink

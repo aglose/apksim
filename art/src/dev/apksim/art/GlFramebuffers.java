@@ -1,0 +1,279 @@
+package dev.apksim.art;
+
+import dev.apksim.art.SoftwareEgl.Context;
+import dev.apksim.art.SoftwareEgl.Surface;
+import java.nio.ByteBuffer;
+import java.util.HashMap;
+import java.util.Map;
+
+/** Offscreen color and depth attachments. Samples have independent coverage, color and depth.
+ * Resolving a buffer never consumes it: the next draw can still test against the same depth. */
+final class GlFramebuffers {
+  private static final int BOTH = 0x8d40, READ = 0x8ca8, DRAW = 0x8ca9, RENDERBUFFER = 0x8d41;
+  private static final int COLOR = 0x8ce0, DEPTH = 0x8d00, DEPTH_STENCIL = 0x821a, ARRAY = 0x8c1a;
+  private static final int ENUM = 0x500, VALUE = 0x501, OPERATION = 0x502, INCOMPLETE = 0x506;
+  private static final int COMPLETE = 0x8cd5;
+  private static final double[][] FOUR = {{.375, .125}, {.875, .375}, {.125, .625}, {.625, .875}};
+  private static final double[][] TWO = {{.25, .25}, {.75, .75}};
+
+  private static final class Storage {
+    int width, height, samples;
+    Surface[] colors;
+    float[][] depths;
+    void allocate(int w, int h, int n, boolean depth) {
+      width = w;
+      height = h;
+      samples = n;
+      int count = Math.max(1, n);
+      depths = depth ? new float[count][w * h] : null;
+      colors = depth ? null : new Surface[count];
+      for (int i = 0; i < count; i++) {
+        if (depth) {
+          java.util.Arrays.fill(depths[i], 1f);
+        } else {
+          Surface s = colors[i] = new Surface();
+          s.resize(w, h);
+          if (n > 1) {
+            double[] position = n == 4 ? FOUR[i] : TWO[i];
+            s.sampleX = position[0];
+            s.sampleY = position[1];
+          }
+        }
+      }
+    }
+  }
+
+  private static final class Frame {
+    Storage color, depth;
+    int status() {
+      if (color == null) return depth == null ? 0x8cd7 : 0x8cdd;
+      if (color.colors == null || color.width == 0 || color.height == 0) return 0x8cd6;
+      if (depth != null) {
+        if (depth.depths == null) return 0x8cd6;
+        if (depth.samples != color.samples) return 0x8d56;
+        if (depth.width != color.width || depth.height != color.height) return 0x8cd9;
+      }
+      return COMPLETE;
+    }
+  }
+
+  private final Map<Integer, Frame> frames = new HashMap<>();
+  private final Map<Integer, Storage> buffers = new HashMap<>();
+  private final Map<Integer, Storage[]> arrays = new HashMap<>();
+  private final Map<Integer, Integer> textures = new HashMap<>();
+  int read, draw, render;
+  private int serial;
+  private Frame target(int target) { return frames.get(target == READ ? read : draw); }
+  private boolean valid(int target) { return target == BOTH || target == DRAW || target == READ; }
+  int texture(Context c) { return textures.getOrDefault(c.triangles.activeTexture(), 0); }
+
+  private void delete(int id, boolean framebuffer) {
+    if (framebuffer) {
+      frames.remove(id);
+      if (id == read) read = 0;
+      if (id == draw) draw = 0;
+    } else {
+      Storage old = buffers.remove(id);
+      if (render == id) render = 0;
+      if (old != null) for (Frame f : frames.values()) {
+        if (f.color == old) f.color = null;
+        if (f.depth == old) f.depth = null;
+      }
+    }
+  }
+
+  Object command(Context c, Surface src, Surface dst, String name, Object[] a) {
+    int t = (int) a[0];
+    switch (name) {
+      case "glGenFramebuffers", "glGenRenderbuffers", "glDeleteFramebuffers", "glDeleteRenderbuffers" -> {
+        if (t < 0 || t > 1 << 20) { c.error(VALUE); break; }
+        if (name.startsWith("glGen")) {
+          int[] ids = new int[t];
+          for (int i = 0; i < t; i++) ids[i] = ++serial;
+          SoftwareTriangles.writeIds(a, t, ids);
+        } else for (int id : SoftwareTriangles.readIds(a, t)) delete(id, name.equals("glDeleteFramebuffers"));
+      }
+      case "glIsFramebuffer" -> { return frames.containsKey(t) ? 1 : 0; }
+      case "glIsRenderbuffer" -> { return buffers.containsKey(t) ? 1 : 0; }
+      case "glBindFramebuffer" -> {
+        if (!valid(t)) { c.error(ENUM); break; }
+        int id = (int) a[1];
+        if (id != 0) frames.computeIfAbsent(id, k -> new Frame());
+        if (t != READ) draw = id;
+        if (t != DRAW) read = id;
+      }
+      case "glBindRenderbuffer" -> {
+        if (t != RENDERBUFFER) { c.error(ENUM); break; }
+        render = (int) a[1];
+        if (render != 0) buffers.computeIfAbsent(render, k -> new Storage());
+      }
+      case "glRenderbufferStorage", "glRenderbufferStorageMultisample" -> {
+        if (t != RENDERBUFFER) { c.error(ENUM); break; }
+        if (render == 0) { c.error(OPERATION); break; }
+        int off = a.length - 3, n = off == 1 ? 0 : (int) a[1];
+        int format = (int) a[off], w = (int) a[off+1], h = (int) a[off+2];
+        if (n < 0 || n > 4 || w < 0 || h < 0 || w > 4096 || h > 4096) { c.error(VALUE); break; }
+        if (n == 3) n = 4;
+        if ((long) w * h * n > (1 << 24)) { c.error(0x505); break; }
+        if (format != 0x8058 && format != 0x88f0 && format != 0x81a5 && format != 0x81a6) return Platform.MISSING;
+        buffers.get(render).allocate(w, h, n, format != 0x8058);
+      }
+      case "glFramebufferRenderbuffer", "glFramebufferTextureLayer" -> {
+        if (!valid(t)) { c.error(ENUM); break; }
+        Frame f = target(t);
+        if (f == null) { c.error(OPERATION); break; }
+        Storage storage;
+        if (name.equals("glFramebufferTextureLayer")) {
+          Storage[] layers = arrays.get((int) a[2]);
+          int layer = (int) a[4];
+          if ((int) a[2] == 0) storage = null;
+          else if (layers == null || (int) a[3] != 0 || layer < 0 || layer >= layers.length) { c.error(VALUE); break; }
+          else storage = layers[layer];
+        } else {
+          if ((int) a[2] != RENDERBUFFER) { c.error(ENUM); break; }
+          storage = buffers.get((int) a[3]);
+          if (storage == null && (int) a[3] != 0) { c.error(OPERATION); break; }
+        }
+        switch ((int) a[1]) {
+          case COLOR -> f.color = storage;
+          case DEPTH, DEPTH_STENCIL -> f.depth = storage;
+          default -> c.error(ENUM);
+        }
+      }
+      case "glCheckFramebufferStatus" -> {
+        if (!valid(t)) { c.error(ENUM); return 0; }
+        return target(t) == null ? COMPLETE : target(t).status();
+      }
+      case "glInvalidateFramebuffer" -> { // Invalidation is a hint. Retaining the backing store is legal.
+        if (!valid(t)) c.error(ENUM);
+        if ((int) a[1] < 0) c.error(VALUE);
+      }
+      case "glBlitFramebuffer" -> {
+        if ((int) a[8] != 0x4000 || (int) a[9] != 0x2600) return Platform.MISSING;
+        blit(c, src, dst, a);
+      }
+      case "glBindTexture" -> textures.put(c.triangles.activeTexture(), (int) a[1]);
+      case "glTexParameteri" -> {
+        // Only level-zero framebuffer access is implemented for array textures.
+        if (texture(c) == 0) c.error(OPERATION);
+      }
+      case "glTexImage3D", "glTexSubImage3D" -> { return upload(c, a); }
+      default -> { return Platform.MISSING; }
+    }
+    return null;
+  }
+
+  private Object upload(Context c, Object[] a) {
+    int id = texture(c);
+    if ((int) a[0] != ARRAY || (int) a[1] != 0) return Platform.MISSING;
+    if (id == 0) { c.error(OPERATION); return null; }
+    boolean allocate = a.length == 10;
+    int x = allocate ? 0 : (int) a[2], y = allocate ? 0 : (int) a[3], z = allocate ? 0 : (int) a[4];
+    int off = allocate ? 3 : 5;
+    int w = (int) a[off], h = (int) a[off+1], n = (int) a[off+2];
+    if ((int) a[a.length-3] != 0x1908 || (int) a[a.length-2] != 0x1401) return Platform.MISSING;
+    if (w < 0 || h < 0 || n < 0 || w > 4096 || h > 4096 || n > 256 || (long) w*h*n > (1 << 24)) {
+      c.error(VALUE);
+      return null;
+    }
+    Storage[] layers = arrays.get(id);
+    if (allocate) {
+      if ((int) a[6] != 0 || ((int) a[2] != 0x8058 && (int) a[2] != 0x1908)) return Platform.MISSING;
+      layers = new Storage[n];
+      for (int i = 0; i < n; i++) {
+        layers[i] = new Storage();
+        layers[i].allocate(w, h, 0, false);
+      }
+      arrays.put(id, layers);
+      if (a[9] == null) return null;
+    }
+    if (layers == null || x < 0 || y < 0 || z < 0 || z > layers.length - n ||
+        n > 0 && (x > layers[z].width - w || y > layers[z].height - h)) { c.error(VALUE); return null; }
+    Object data = a[a.length-1];
+    ByteBuffer bytes;
+    if (data instanceof byte[] raw) bytes = ByteBuffer.wrap(raw);
+    else if (data instanceof ByteBuffer b) bytes = b.slice();
+    else return Platform.MISSING;
+    int stride = (4*w + c.unpackAlignment - 1) / c.unpackAlignment * c.unpackAlignment;
+    if ((long) stride * (h*n - 1) + 4*w > bytes.remaining())
+      throw new Vm.Thrown(new IllegalArgumentException("short texture array"));
+    for (int k = 0; k < n; k++) {
+      Surface s = layers[z+k].colors[0];
+      for (int j = 0; j < h; j++) {
+        int base = (s.height - 1 - y - j) * s.width + x;
+        for (int i = 0; i < w; i++)
+          s.pixels[base+i] = Integer.rotateRight(bytes.getInt((k*h+j)*stride + i*4), 8);
+      }
+    }
+    return null;
+  }
+
+  void forgetTextures(Object[] a) {
+    int count = (int) a[0];
+    if (arrays.isEmpty() && textures.isEmpty() || count < 0 || count > 1 << 20) return;
+    for (int id : SoftwareTriangles.readIds(a, count)) {
+      arrays.remove(id);
+      textures.values().removeIf(v -> v == id);
+    }
+  }
+
+  Surface read(Context c) {
+    Frame f = frames.get(read);
+    if (f.status() != COMPLETE) c.error(INCOMPLETE);
+    else if (f.color.samples != 0) c.error(OPERATION);
+    else return f.color.colors[0];
+    return null;
+  }
+
+  Object draw(Context c, String name, Object[] a) {
+    Frame f = frames.get(draw);
+    if (f.status() != COMPLETE) { c.error(INCOMPLETE); return null; }
+    for (int i = 0; i < f.color.colors.length; i++) {
+      Surface s = f.color.colors[i];
+      s.depth = f.depth == null ? null : f.depth.depths[i];
+      s.hasDepth = f.depth != null;
+      Object result = SoftwareEgl.draw(c, s, name, a);
+      if (result != null) return result;
+    }
+    return null;
+  }
+
+  private void blit(Context c, Surface src, Surface dst, Object[] a) {
+    Frame from = frames.get(read), to = frames.get(draw);
+    if (from != null && from.status() != COMPLETE || to != null && to.status() != COMPLETE) {
+      c.error(INCOMPLETE);
+      return;
+    }
+    if (to != null && to.color.samples != 0) { c.error(OPERATION); return; }
+    if (to != null) dst = to.color.colors[0];
+    Surface[] samples = from == null ? new Surface[]{src} : from.color.colors;
+    src = samples[0];
+    int x0 = (int) a[0], y0 = (int) a[1], x1 = (int) a[2], y1 = (int) a[3];
+    int u0 = (int) a[4], v0 = (int) a[5], u1 = (int) a[6], v1 = (int) a[7];
+    if (src == dst || samples.length > 1 && (x0 != u0 || y0 != v0 || x1 != u1 || y1 != v1)) {
+      c.error(OPERATION);
+      return;
+    }
+    if (x0 == x1 || y0 == y1 || u0 == u1 || v0 == v1) return;
+    double dx = ((double) x1-x0) / ((double) u1-u0), dy = ((double) y1-y0) / ((double) v1-v0);
+    for (int v = Math.max(0, Math.min(v0,v1)); v < Math.min(dst.height, Math.max(v0,v1)); v++) {
+      int y = (int) Math.floor(y0 + (v+0.5-v0)*dy);
+      if (y < 0 || y >= src.height || c.scissor && (v < c.y || v >= (long)c.y+c.h)) continue;
+      for (int u = Math.max(0, Math.min(u0,u1)); u < Math.min(dst.width, Math.max(u0,u1)); u++) {
+        int x = (int) Math.floor(x0 + (u+0.5-u0)*dx);
+        if (x < 0 || x >= src.width || c.scissor && (u < c.x || u >= (long)c.x+c.w)) continue;
+        int index = (src.height-1-y)*src.width+x;
+        int color = src.pixels[index];
+        if (samples.length > 1) {
+          color = 0;
+          for (int shift = 0; shift < 32; shift += 8) {
+            int sum = samples.length / 2;
+            for (Surface sample : samples) sum += sample.pixels[index] >>> shift & 255;
+            color |= (sum / samples.length) << shift;
+          }
+        }
+        dst.pixels[(dst.height-1-v)*dst.width+u] = color;
+      }
+    }
+  }
+}

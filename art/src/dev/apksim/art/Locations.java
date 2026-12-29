@@ -12,7 +12,7 @@ final class Locations {
   private static final List<String> PHONE = List.of("gps", "network", "passive");
   private static final List<String> START_ENABLED = List.of("gps", "passive");
   private static final List<String> INJECTED = List.of("gps", "network", "passive", "fused");
-  private record Point(double latitude, double longitude, long time, long elapsed, long epoch) {
+  record Point(double latitude, double longitude, long time, long elapsed, long epoch) {
     Obj location(Vm vm, String provider) {
       Obj value = vm.construct(LOCATION, "(Ljava/lang/String;)V", provider);
       vm.call(value, "setLatitude", "(D)V", Double.doubleToLongBits(latitude));
@@ -77,11 +77,32 @@ final class Locations {
   }
 
   private final List<Subscription> subscriptions = new java.util.ArrayList<>();
+  private volatile java.util.List<java.util.function.Consumer<Point>> observers;
   private volatile Point point;
   private long generation;
   private volatile boolean injected;
   private volatile long epoch; // Incremented by "none", including before the first fix.
   private static Locations of(Vm vm) { return vm.state(Locations.class, ignored -> new Locations()); }
+
+  static Point current(Vm vm) { return of(vm).point; }
+
+  static AutoCloseable observe(Vm vm, java.util.function.Consumer<Point> listener) {
+    Locations state = of(vm);
+    synchronized (state) {
+      if (state.observers == null) state.observers = new java.util.concurrent.CopyOnWriteArrayList<>();
+      state.observers.add(listener);
+    }
+    return () -> {
+      synchronized (state) {
+        if (state.observers != null) state.observers.remove(listener);
+      }
+    };
+  }
+
+  private void notifyObservers(Point fix) {
+    var list = observers;
+    if (list != null) for (var obs : list) obs.accept(fix);
+  }
   // Hardware, provider availability and the last fix are distinct. Phones start with GPS on but no fix.
   static boolean configured(Vm vm) { return !vm.framework.tv || of(vm).injected; }
   static boolean enabled(Vm vm) { return configured(vm) && (of(vm).epoch == 0 || of(vm).point != null); }
@@ -123,6 +144,7 @@ final class Locations {
       state.point = null;
       state.epoch++;
       state.complete(vm, null);
+      state.notifyObservers(null);
       return "ok";
     }
     String[] parts = args.split("[,\\s]+", -1);
@@ -146,6 +168,7 @@ final class Locations {
     Point next = new Point(lat + radius * Math.cos(angle) / 111320,
         lng + radius * Math.sin(angle) / (111320 * Math.cos(Math.toRadians(lat))), System.currentTimeMillis(), now * 1_000_000, epoch);
     point = next;
+    notifyObservers(next);
     List<Subscription> snapshot;
     synchronized (subscriptions) { snapshot = java.util.List.copyOf(subscriptions); }
     complete(vm, next);

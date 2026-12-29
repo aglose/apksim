@@ -9,6 +9,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
+import android.content.pm.Signature;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
@@ -21,6 +22,8 @@ import dev.apksim.art.ServicePlugins.Service;
 import dev.apksim.plugin.ApksimPlugin;
 import dev.apksim.plugin.BoundServiceHandler;
 import dev.apksim.plugin.PluginContext;
+import dev.apksim.plugin.PortablePlugin;
+import dev.apksim.plugin.internal.EndpointBindings;
 import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -37,6 +40,7 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.jar.JarFile;
 
@@ -47,7 +51,16 @@ import java.util.jar.JarFile;
 public final class PluginAdapter implements ServicePlugins.Adapter {
   private static final String DESCRIPTOR = "META-INF/apksim-plugin.properties";
   private record Spec(String id, String entry, URL jar, boolean lasting) {}
-  private record Entry(String owner, ComponentName name, Predicate<Intent> matches, BoundServiceHandler handler, boolean lasting) {}
+  record Entry(
+      String owner,
+      ComponentName name,
+      String permission,
+      Predicate<Intent> matches,
+      BoundServiceHandler handler,
+      Function<Request, ServicePlugins.Endpoint> portableHandler,
+      boolean lasting) {}
+
+  private ServicePlugins host;
   private final List<Spec> specs = new ArrayList<>();
   private final Map<String, Loader> lasting = new HashMap<>();
   private final List<AutoCloseable> active = new ArrayList<>();
@@ -57,6 +70,7 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
   private final Manager manager = new Manager();
 
   @Override public void configure(ServicePlugins host, List<Path> paths) throws IOException {
+    this.host = host;
     Set<String> ids = new HashSet<>();
     for (Path path : paths) {
       if (!Files.isRegularFile(path) || !Files.isReadable(path)) throw new IOException("--plugin cannot read " + path);
@@ -109,7 +123,6 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
           plugin.onInstall(registration);
         } finally {
           registration.installing = false;
-          // Only an earlier service whose owner has yet to install can still be awaited.
           synchronized (clients) {
             previous.values().removeIf(entry -> entry.owner.equals(spec.id));
           }
@@ -153,16 +166,21 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
     Looper.attach(null);
   }
 
-  private final class Registration implements PluginContext {
+  final class Registration implements PluginContext {
     private final Application app;
     private final Spec spec;
     private final Thread thread = Thread.currentThread();
     private boolean installing = true;
 
-    Registration(Application app, Spec spec) { this.app = app; this.spec = spec; }
+    final EndpointBindings bindings = new EndpointBindings();
+    Registration(Application app, Spec spec) {
+      this.app = app;
+      this.spec = spec;
+      active.add(bindings);
+    }
     @Override public Application application() { return app; }
 
-    private void check() {
+    void check() {
       if (Thread.currentThread() != thread || !installing)
         throw new IllegalStateException("register services only during onInstall");
     }
@@ -172,9 +190,19 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
       Objects.requireNonNull(info.packageName);
       if (info.applicationInfo == null) info.applicationInfo = applicationInfo(info.packageName);
       PackageInfo old = packages.putIfAbsent(info.packageName, info);
-      if (old != null && info.getLongVersionCode() > old.getLongVersionCode()) {
-        old.setLongVersionCode(info.getLongVersionCode());
-        if (info.versionName != null) old.versionName = info.versionName;
+      if (old != null) {
+        if ((old.signatures == null || old.signatures.length == 0)
+            && info.signatures != null && info.signatures.length > 0) {
+          old.signatures = info.signatures;
+        }
+        if (info.getLongVersionCode() > old.getLongVersionCode()) {
+          old.setLongVersionCode(info.getLongVersionCode());
+          if (info.versionName != null) old.versionName = info.versionName;
+        }
+        if (old.applicationInfo.uid == 0 && info.applicationInfo.uid != 0) {
+          old.applicationInfo.uid = info.applicationInfo.uid;
+        }
+        old.applicationInfo.flags |= info.applicationInfo.flags;
       }
       if (info.services != null) for (ServiceInfo s : info.services) add(s);
       if (list != null) for (ResolveInfo r : list) if (r != null && r.serviceInfo != null) add(r.serviceInfo);
@@ -186,8 +214,19 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
     }
 
     @Override public void addBoundService(ComponentName name, Predicate<Intent> matches, BoundServiceHandler handler) {
+      addBoundServiceEntry(name, null, matches, Objects.requireNonNull(handler), null);
+    }
+
+    void addPortableService(ComponentName name, String permission, Predicate<Intent> matches,
+        Function<Request, ServicePlugins.Endpoint> portableHandler, BoundServiceHandler javaHandler) {
+      addBoundServiceEntry(name, permission, matches, javaHandler, Objects.requireNonNull(portableHandler));
+    }
+
+    private void addBoundServiceEntry(ComponentName name, String permission, Predicate<Intent> matches,
+        BoundServiceHandler handler, Function<Request, ServicePlugins.Endpoint> portableHandler) {
       check();
-      var entry = new Entry(spec.id, Objects.requireNonNull(name), Objects.requireNonNull(matches), Objects.requireNonNull(handler), spec.lasting);
+      var entry = new Entry(spec.id, Objects.requireNonNull(name), permission, Objects.requireNonNull(matches),
+          handler, portableHandler, spec.lasting);
       List<Call> reconnect = new ArrayList<>();
       synchronized (clients) {
         if (entries.putIfAbsent(name, entry) != null) throw new IllegalArgumentException("duplicate plugin service " + name);
@@ -199,7 +238,15 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
           });
         }
       }
+      if (permission != null) {
+        ServiceInfo si = serviceInfo(name);
+        if (si != null && si.permission == null) si.permission = permission;
+      }
       for (Call c : reconnect) bindClient(c.intent, c.executor, c.client);
+    }
+
+    @Override public PortablePlugin.Registry portable() {
+      return new PortableArtRegistry(host, this);
     }
   }
 
@@ -213,10 +260,12 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
 
   private ServiceInfo serviceInfo(ComponentName n) {
     ServiceInfo info = services.get(n);
-    if (info == null && entries.containsKey(n)) {
+    Entry entry = entries.get(n);
+    if (info == null && entry != null) {
       info = new ServiceInfo();
       info.name = n.getClassName();
       info.packageName = n.getPackageName();
+      info.permission = entry.permission;
       info.applicationInfo = applicationInfo(info.packageName);
       info.exported = true;
     }
@@ -259,19 +308,20 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
       return bindClient(i, Objects.requireNonNull(executor), Objects.requireNonNull(client));
     }
     @Override public void unbindService(ServiceConnection client) {
+      List<Runnable> releases;
       synchronized (clients) {
         queued.removeIf(c -> c.client == client);
         boolean pending = waiting.removeIf(c -> c.client == client);
-        if (clients.remove(client) == null && !pending)
+        releases = clients.remove(client);
+        if (releases == null && !pending)
           throw new IllegalArgumentException("Service not registered: " + client);
       }
+      if (releases != null) releases.forEach(Runnable::run);
     }
   }
 
-  // Re-submit undelivered binds to lasting services on the next install. A connection's token
-  // lives only until unbind, even if the same ServiceConnection is immediately bound again.
   private record Call(ComponentName name, Intent intent, Executor executor, ServiceConnection client) {}
-  private final Map<ServiceConnection, Object> clients = new IdentityHashMap<>();
+  private final Map<ServiceConnection, List<Runnable>> clients = new IdentityHashMap<>();
   private final Map<ComponentName, Entry> previous = new LinkedHashMap<>();
   private final List<Call> waiting = new ArrayList<>(), queued = new ArrayList<>();
 
@@ -286,12 +336,16 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
         return true;
       }
     }
-    IBinder binder = entry.handler.onBind(intent);
+    if (entry.permission != null && !host.checkPermission(entry.permission)) {
+      throw new SecurityException("Not allowed to bind to service " + entry.name + ": requires " + entry.permission);
+    }
+    IBinder binder = entry.handler != null ? entry.handler.onBind(intent) : null;
     if (binder == null) return false;
     Call call = new Call(entry.name, new Intent(intent), executor, client);
-    Object token;
+    List<Runnable> token;
     synchronized (clients) {
-      token = clients.computeIfAbsent(client, key -> new Object());
+      token = clients.computeIfAbsent(client, key -> new ArrayList<>());
+      if (binder instanceof EndpointBindings.BoundBinder b) token.add(b.release);
       if (entry.lasting) queued.add(call);
     }
     executor.execute(() -> {
@@ -318,7 +372,17 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
     PackageInfo p = packages.get(pkg);
     if (p == null) return null;
     ApplicationInfo a = p.applicationInfo;
-    return new ServicePlugins.Package(pkg, p.getLongVersionCode(), p.versionName, a.uid, a.targetSdkVersion, a.enabled);
+    List<byte[]> certs = List.of();
+    if (p.signatures != null && p.signatures.length > 0) {
+      certs = new ArrayList<>(p.signatures.length);
+      for (Signature s : p.signatures) if (s != null) certs.add(s.toByteArray());
+    }
+    return new ServicePlugins.Package(pkg, p.getLongVersionCode(), p.versionName, a.uid, a.targetSdkVersion,
+        a.enabled, a.flags, certs);
+  }
+
+  @Override public List<Service> services(String pkg) {
+    return services.values().stream().filter(s -> pkg.equals(s.packageName)).map(PluginAdapter::describe).toList();
   }
 
   @Override public Service serviceInfo(Name name) {
@@ -337,9 +401,18 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
     Intent intent = Intent.fromGuest(request);
     Entry entry = match(entries, intent);
     if (entry == null) return null;
-    IBinder binder = entry.handler.onBind(intent);
     Name name = new Name(entry.name.getPackageName(), entry.name.getClassName());
-    return new Binding(name, binder == null ? null : new Endpoint(binder));
+    if (entry.permission != null && !host.checkPermission(entry.permission)) {
+      return new Binding(name, null, entry.permission);
+    }
+    ServicePlugins.Endpoint endpoint;
+    if (entry.portableHandler != null) {
+      endpoint = entry.portableHandler.apply(request);
+    } else {
+      IBinder binder = entry.handler.onBind(intent);
+      endpoint = binder == null ? null : new Endpoint(binder);
+    }
+    return new Binding(name, endpoint, entry.permission);
   }
 
   private record Endpoint(IBinder binder) implements ServicePlugins.Endpoint {

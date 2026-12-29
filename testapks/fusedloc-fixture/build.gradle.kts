@@ -22,7 +22,8 @@ android {
 }
 
 dependencies {
-  implementation("com.google.android.gms:play-services-location:21.3.0")
+  val client = providers.gradleProperty("locationClient").getOrElse("21.3.0")
+  implementation("com.google.android.gms:play-services-location:$client")
   androidTestImplementation("junit:junit:4.13.2")
   androidTestImplementation("androidx.test:runner:1.6.2")
   androidTestImplementation("androidx.test.ext:junit:1.2.1")

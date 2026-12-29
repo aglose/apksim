@@ -11,6 +11,7 @@ import java.util.concurrent.locks.LockSupport;
 /** Guest Thread identities never expose a host Thread. Workers are real, daemon host threads and the
  * limit is shared by application threads, loopers and pool workers belonging to this VM. */
 final class GuestThreads implements AutoCloseable {
+  private static final String TIMER = "Ljava/util/Timer;";
   private static final String PARK = "Ljava/util/concurrent/locks/LockSupport;";
   static final String THREAD = "Ljava/lang/Thread;";
   // A phone's limit is far higher (tens of thousands). This one stops a runaway app from exhausting the host.
@@ -24,6 +25,9 @@ final class GuestThreads implements AutoCloseable {
   private Obj group;
   private final Map<Thread, Obj> attached = new IdentityHashMap<>();
   private final Set<Thread> live = new HashSet<>();
+  // Guarded by live. A Timer starts its own thread outside our thread factory.
+  private final Set<Timer> timers = new HashSet<>();
+  private final Set<Thread> timerCalls = new HashSet<>();
   private final Set<ExecutorService> pools = Collections.newSetFromMap(new WeakHashMap<>());
   private final AtomicReference<Throwable> failure = new AtomicReference<>();
   private final AtomicInteger sequence = new AtomicInteger();
@@ -109,7 +113,7 @@ final class GuestThreads implements AutoCloseable {
     }
   }
 
-  boolean active() { synchronized (live) { return !live.isEmpty(); } }
+  boolean active() { synchronized (live) { return !live.isEmpty() || !timerCalls.isEmpty(); } }
   void checkFailure() {
     Throwable t = failure.get();
     if (t instanceof RuntimeException r) throw r;
@@ -133,7 +137,12 @@ final class GuestThreads implements AutoCloseable {
     synchronized (pools) { snapshot = List.copyOf(pools); }
     for (var pool : snapshot) pool.shutdownNow();
     List<Thread> threads;
-    synchronized (live) { threads = List.copyOf(live); }
+    synchronized (live) {
+      for (Timer timer : timers) timer.cancel();
+      timers.clear();
+      threads = new ArrayList<>(live);
+      threads.addAll(timerCalls);
+    }
     for (Thread thread : threads) thread.interrupt();
     // Let interrupted calls unwind before closing per-VM resources. A blocked native
     // call or a guest lock cycle must not prevent the host from shutting down.
@@ -156,7 +165,7 @@ final class GuestThreads implements AutoCloseable {
   }
 
   static boolean handles(String type) {
-    return type.equals(PARK) || type.equals(THREAD) || type.equals(GROUP) || type.equals("Ljava/lang/ThreadLocal;")
+    return type.equals(TIMER) || type.equals(PARK) || type.equals(THREAD) || type.equals(GROUP) || type.equals("Ljava/lang/ThreadLocal;")
         || type.equals("Ljava/lang/InheritableThreadLocal;");
   }
 
@@ -280,7 +289,7 @@ final class GuestThreads implements AutoCloseable {
         @Override public synchronized void start() {
           synchronized (live) {
             if (closed) throw new RejectedExecutionException("guest VM has closed");
-            if (live.size() >= MAX_WORKERS) throw new OutOfMemoryError("pthread_create failed: apksim runs at most " + MAX_WORKERS + " app threads");
+            if (live.size() + timers.size() >= MAX_WORKERS) throw new OutOfMemoryError("pthread_create failed: apksim runs at most " + MAX_WORKERS + " app threads");
             if (getState() != Thread.State.NEW) throw new IllegalThreadStateException();
             live.add(this);
             try { super.start(); }
@@ -321,8 +330,61 @@ final class GuestThreads implements AutoCloseable {
     Local(Obj peer, boolean inherit, Object supplier) { this.peer = peer; this.inherit = inherit; this.supplier = supplier; }
   }
 
+  // A task can already have left the JDK queue when cancel() runs. Admit its callback
+  // under the same lock as shutdown, or let shutdown interrupt and join it.
+  boolean enterTimer() {
+    synchronized (live) {
+      if (closed) return false;
+      timerCalls.add(Thread.currentThread());
+      return true;
+    }
+  }
+
+  void leaveTimer() {
+    synchronized (live) { timerCalls.remove(Thread.currentThread()); }
+  }
+
+  private TimerTask task(Object[] args) { return (TimerTask) vm.bridge.toHost(args[0], TimerTask.class); }
+  private Date date(Object[] args) { return (Date) vm.bridge.toHost(args[1], Date.class); }
+
+  private Object timer(Obj self, String key, Object[] args) {
+    if (key.startsWith("<init>")) {
+      synchronized (live) {
+        if (closed) throw new RejectedExecutionException("guest VM has closed");
+        if (live.size() + timers.size() >= MAX_WORKERS) throw new OutOfMemoryError("too many guest threads");
+        String name = key.startsWith("<init>(Ljava/lang/String;") ? (String) args[0]
+            : "apksim-art-timer-" + sequence.incrementAndGet();
+        Timer timer = new Timer(name, true);
+        timers.add(timer);
+        self.data = timer;
+      }
+      return null;
+    }
+    Timer timer = (Timer) self.data;
+    if (key.equals("cancel()V")) {
+      timer.cancel();
+      synchronized (live) { timers.remove(timer); }
+      return null;
+    }
+    if (key.equals("purge()I")) return timer.purge();
+    switch (key) {
+      case "schedule(Ljava/util/TimerTask;J)V" -> timer.schedule(task(args), (long) args[1]);
+      case "schedule(Ljava/util/TimerTask;JJ)V" -> timer.schedule(task(args), (long) args[1], (long) args[2]);
+      case "scheduleAtFixedRate(Ljava/util/TimerTask;JJ)V" -> timer.scheduleAtFixedRate(task(args), (long) args[1], (long) args[2]);
+      case "schedule(Ljava/util/TimerTask;Ljava/util/Date;)V" -> timer.schedule(task(args), date(args));
+      case "schedule(Ljava/util/TimerTask;Ljava/util/Date;J)V" -> timer.schedule(task(args), date(args), (long) args[2]);
+      case "scheduleAtFixedRate(Ljava/util/TimerTask;Ljava/util/Date;J)V" -> timer.scheduleAtFixedRate(task(args), date(args), (long) args[2]);
+      default -> throw new UnsupportedOperationException(TIMER + "." + key);
+    }
+    return null;
+  }
+
   Object invoke(String owner, Object receiver, String key, Object[] args) {
+    if (owner.equals(TIMER)) return timer((Obj) receiver, key, args);
     if (owner.equals(PARK)) {
+      // Coroutine workers clear the shutdown interrupt and immediately park again.
+      // Stop before re-entering the host wait once this VM has been discarded.
+      if (closed && key.startsWith("park")) throw new UnsupportedOperationException("guest VM has closed");
       // Guest threads have one host thread each. Never give the guest a host Thread or blocker.
       switch (key) {
         case "unpark(Ljava/lang/Thread;)V":

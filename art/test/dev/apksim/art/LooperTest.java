@@ -110,7 +110,21 @@ public final class LooperTest {
     drain(vm);
     expect(3, times.size());
     long step = times.get(2) - times.get(1);
-    if (step < 16_000_000 || step > 17_000_000) throw new AssertionError("frames " + step + " ns apart");
+    expect(2 * vm.framework.frameNanos(), step); // A late callback skips a refresh.
+    vm.framework.setMaxFps(1);
+    vm.call(choreographer, "postFrameCallback", post, second);
+    now += 20;
+    drain(vm);
+    expect(3, times.size());
+    vm.framework.setMaxFps(120);
+    now += 9;
+    drain(vm);
+    expect(4, times.size()); // The previous one-second wait was replaced.
+    vm.call(choreographer, "postFrameCallbackDelayed", "(" + type + "J)V", never, Long.MAX_VALUE);
+    now += 20;
+    drain(vm);
+    expect(4, times.size());
+    vm.call(choreographer, "removeFrameCallback", post, never);
   }
 
   /** A view that describes three nodes of its own, as a toolkit that draws everything itself does. */

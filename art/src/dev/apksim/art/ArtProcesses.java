@@ -89,6 +89,7 @@ final class ArtProcesses implements AutoCloseable {
   // A lost Binder connection removes a process from 'others' before the OS has necessarily reaped it.
   private final Set<Process> children = ConcurrentHashMap.newKeySet();
   private final Object shutdown = new Object();
+  private final Thread shutdownHook;
   private final Object tellingLock = new Object();
   private int publishedState = -1;
   private volatile List<ProcessEntry> runningList;
@@ -149,13 +150,15 @@ final class ArtProcesses implements AutoCloseable {
     this.knownPids = Map.of(Processes.pid(), self);
     vm.framework.context.preferenceFiles = true;
     if (told != null) {
+      shutdownHook = null;
       vm.clockOffset = told.clockOffset;
       if (told.timezone != null && !told.timezone.isEmpty()) TimeZone.setDefault(TimeZone.getTimeZone(told.timezone));
       vm.framework.animScale = told.animScale;
       if (!told.settings.isEmpty()) DeviceSettings.putAll(vm, told.settings);
       vm.framework.context.permissions.setGranted(told.permissions);
     } else {
-      Runtime.getRuntime().addShutdownHook(new Thread(this::close, "apksim-processes-end")); // --timeout, a crash, a signal
+      shutdownHook = new Thread(this::close, "apksim-processes-end");
+      Runtime.getRuntime().addShutdownHook(shutdownHook); // --timeout, a crash, a signal
     }
   }
 
@@ -311,6 +314,7 @@ final class ArtProcesses implements AutoCloseable {
 
   private ExecutorService queue(String process) {
     synchronized (callQueues) {
+      if (closed) throw new RejectedExecutionException("process coordinator closed");
       return callQueues.computeIfAbsent(process, n -> Executors.newSingleThreadExecutor(r -> daemon(r, "apksim-to-" + n)));
     }
   }
@@ -346,8 +350,10 @@ final class ArtProcesses implements AutoCloseable {
       timer.shutdownNow();
       asking.shutdownNow();
       synchronized (callQueues) {
-        for (ExecutorService e : callQueues.values()) e.shutdownNow();
-        callQueues.clear();
+        // Keep the stopped queues for finishGuest, even if the watchdog closed us first.
+        for (ExecutorService e : callQueues.values()) {
+          for (Runnable pending : e.shutdownNow()) if (pending instanceof Future<?> f) f.cancel(false);
+        }
       }
       List<Process> ending;
       synchronized (others) { ending = List.copyOf(children); } // paired with the closed check in spawn
@@ -365,15 +371,43 @@ final class ArtProcesses implements AutoCloseable {
         }
         if (p.isAlive()) System.err.println("[apksim] child process " + p.pid() + " did not exit");
       }
+      // A test worker can run hundreds of independent guests in one JVM. A registered
+      // shutdown hook holds the entire guest alive after its last test.
+      if (shutdownHook != null) {
+        try { Runtime.getRuntime().removeShutdownHook(shutdownHook); }
+        catch (IllegalStateException ignored) {} // JVM shutdown already in progress
+      }
       if (interrupted) Thread.currentThread().interrupt();
     }
   }
 
   /** Never replace the saved slot while another JVM can still be writing its databases. */
-  void beforeSave() throws IOException {
+  void beforeSave() throws IOException { stopAndCheck("save ART slot"); }
+
+  /** Do not reuse a worker while a previous guest's child or callback can still run. */
+  void finishGuest() throws IOException {
+    binders.interruptCallbacks();
+    stopAndCheck("finish ART test");
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+    try {
+      if (!binders.awaitCallbacks(deadline)) throw new IOException("ART test Binder callbacks did not stop");
+      List<ExecutorService> queues = new ArrayList<>(callQueues.values()); // frozen by close()
+      queues.add(timer);
+      queues.add(asking);
+      for (ExecutorService queue : queues) {
+        if (!queue.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS))
+          throw new IOException("ART test process callbacks did not stop");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("interrupted while waiting for ART test callbacks", e);
+    }
+  }
+
+  private void stopAndCheck(String operation) throws IOException {
     close();
     for (Process p : children) if (p.isAlive())
-      throw new IOException("cannot save ART slot while child process " + p.pid() + " is running");
+      throw new IOException("cannot " + operation + " while child process " + p.pid() + " is running");
   }
 
   // ---------------------------------------------------------------- Parcel helpers
@@ -533,6 +567,12 @@ final class ArtProcesses implements AutoCloseable {
     if (o.jvm != null) o.jvm.destroyForcibly();
     if (o.jvm != null) files.gone((int) o.jvm.pid()); // it can open files before it attaches
     if (o.pid == 0 || closed) return;
+    // onExit can run on the common pool. Keep file cleanup above unconditional, but
+    // don't deliver any more guest notifications once the worker is retiring this guest.
+    binders.callback(() -> notifyGone(o));
+  }
+
+  private void notifyGone(Other o) {
     System.err.println("[apksim] process " + o.name + " ended, pid " + o.pid);
     // Clean up foreground notifications owned by this process.
     List<NotifChange> removed = new ArrayList<>();

@@ -24,7 +24,7 @@ final class ArmLibc {
   private final ArmTime time;
   final ArmAssets assets;
   private final ArmPosix posix;
-  private final ArmWindow windows;
+  final ArmWindow windows;
   private final ArmGl gl;
   private final ArmZlib zlib;
   private final ArmBitmaps bitmaps;
@@ -265,17 +265,46 @@ final class ArmLibc {
 
   // -- Descriptors, whatever is behind them
 
-  long read(ArmCpu cpu, int fd, long to, long count) {
-    if (files.regular(fd)) return files.transfer(cpu, fd, to, count, -1, true, false);
-    if (looper.socket(fd)) return looper.net.transfer(cpu, fd, to, count, true);
-    return looper.transfer(fd, to, count, true, cpu.tls);
+  /** A Java pipe may block. Never wait while holding the guest file or descriptor table lock. */
+  private long pipe(ArmCpu cpu, Descriptors.End end, long ptr, long length, boolean read) {
+    if (length < 0) return fail(cpu, 22);
+    int count = (int) Math.min(length, 65536);
+    try {
+      if (read && end instanceof Descriptors.Source source) {
+        byte[] buffer = new byte[count];
+        int n, depth = mem.idle.pause();
+        try { n = source.read(buffer, 0, count); }
+        finally { mem.idle.resume(depth); }
+        if (n <= 0) return 0;
+        mem.put(ptr, buffer, 0, n);
+        return n;
+      }
+      if (!read && end instanceof Descriptors.Sink sink) {
+        byte[] buffer = mem.get(ptr, count);
+        int depth = mem.idle.pause();
+        try { sink.write(buffer); }
+        finally { mem.idle.resume(depth); }
+        return count;
+      }
+      return fail(cpu, 9);
+    } catch (java.io.InterruptedIOException e) { return fail(cpu, 4); }
+    catch (java.io.IOException e) { return fail(cpu, read ? 5 : 32); }
   }
+
+  private long transfer(ArmCpu cpu, int fd, long ptr, long count, boolean read) {
+    files.descriptors.reap(rt.vm);
+    Descriptors.Fd guest = files.descriptors.get(fd);
+    if (guest != null && guest.input != null) return pipe(cpu, guest.input, ptr, count, read);
+    if (guest != null || files.regular(fd)) return files.transfer(cpu, fd, ptr, count, -1, read, false);
+    if (looper.socket(fd)) return looper.net.transfer(cpu, fd, ptr, count, read);
+    return looper.transfer(fd, ptr, count, read, cpu.tls);
+  }
+
+  long read(ArmCpu cpu, int fd, long to, long count) { return transfer(cpu, fd, to, count, true); }
 
   long write(ArmCpu cpu, int fd, long from, long count) {
     if (fd == 1 || fd == 2) { streams.output(fd, mem.get(from, size(count))); return count; }
-    if (files.regular(fd)) return files.transfer(cpu, fd, from, count, -1, false, false);
-    if (looper.socket(fd)) return looper.net.transfer(cpu, fd, from, count, false);
-    return looper.transfer(fd, from, count, false, cpu.tls);
+    return transfer(cpu, fd, from, count, false);
   }
 
   long seek(ArmCpu cpu, int fd, long offset, int whence) { return files.call("lseek", cpu, fd, offset, whence); }

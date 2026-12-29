@@ -16,7 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Map;
 
-/** A video in a surface, played by a MediaPlayer, whose failure it reports as a phone's does. */
+/** A video in a surface, played by a MediaPlayer over local containers. */
 public class VideoView extends SurfaceView implements MediaController.MediaPlayerControl {
   private static final int ERROR = -1, IDLE = 0, PREPARING = 1, PREPARED = 2, PLAYING = 3, PAUSED = 4, DONE = 5;
   private Uri uri;
@@ -38,7 +38,7 @@ public class VideoView extends SurfaceView implements MediaController.MediaPlaye
     super(context, attrs, style, res);
     getHolder().addCallback(new SurfaceHolder.Callback() {
       @Override public void surfaceCreated(SurfaceHolder h) { holder = h; open(); }
-      @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int height) { if (player != null && target == PLAYING && VideoView.this.width == w) { if (seek != 0) seekTo(seek); start(); } }
+      @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int height) { if (player != null && target == PLAYING && (VideoView.this.width == w || ready())) { if (seek != 0) seekTo(seek); start(); } }
       @Override public void surfaceDestroyed(SurfaceHolder h) { holder = null; if (controls != null) controls.hide(); release(true); }
     });
     setFocusable(true);

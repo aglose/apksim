@@ -8,8 +8,7 @@ import android.view.Surface;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 
-/** The frames drawn on a surface, one by one. A canvas draws RGBA, so a reader of another format gets none: nothing on this
- * device decodes or takes pictures. */
+/** The frames drawn on a surface, one by one, in the reader's pixel format. */
 public class ImageReader implements AutoCloseable {
   public interface OnImageAvailableListener { void onImageAvailable(ImageReader reader); }
 
@@ -53,16 +52,16 @@ public class ImageReader implements AutoCloseable {
 
   private native Surface open(int width, int height);
 
-  /** A frame of premultiplied RGBA. A phone makes who draws wait when nobody takes the frames. Here the oldest that waits is lost. */
-  void posted(byte[] rgba) {
-    if (format != PixelFormat.RGBA_8888 && format != PixelFormat.RGBX_8888)
-      throw new UnsupportedOperationException("ImageReader format " + format + " drawn on with a canvas");
+  /** A phone makes who draws wait when nobody takes the frames. Here the oldest that waits is lost. */
+  void posted(byte[] pixels, long timestamp) {
+    if (format != PixelFormat.RGBA_8888 && format != PixelFormat.RGBX_8888 && format != PixelFormat.RGB_565)
+      throw new UnsupportedOperationException("ImageReader format " + format + " drawn on with a surface");
     OnImageAvailableListener to;
     Handler on;
     synchronized (this) {
       if (closed) return;
       if (waiting.size() + taken > max) waiting.poll();
-      waiting.add(new Pixels(width, height, format, ByteBuffer.allocateDirect(rgba.length).put(rgba), System.nanoTime(), this));
+      waiting.add(new Pixels(width, height, format, ByteBuffer.allocateDirect(pixels.length).put(pixels), timestamp, this));
       to = listener;
       on = handler;
     }
@@ -149,8 +148,8 @@ public class ImageReader implements AutoCloseable {
     @Override public Plane[] getPlanes() {
       live();
       return new Plane[]{new Plane() {
-        @Override public int getRowStride() { live(); return width * 4; }
-        @Override public int getPixelStride() { live(); return 4; }
+        @Override public int getRowStride() { return width * getPixelStride(); }
+        @Override public int getPixelStride() { live(); return format == PixelFormat.RGB_565 ? 2 : 4; }
         @Override public ByteBuffer getBuffer() { live(); return rgba; }
       }};
     }

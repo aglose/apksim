@@ -13,7 +13,7 @@ public final class FrameworkCompatibilityTest {
     Obj listener = new Obj("Ljava/lang/Object;");
     listener.data = new Dynamic.Target() {
       public boolean matches(String key) { return key.startsWith(method + "("); }
-      public Object call(Vm vm, String key, Object[] words) { received.add(words[2]); return null; }
+      public Object call(Vm vm, String key, Object[] words) { received.add(words[words.length - 1]); return null; }
     };
     return listener;
   }
@@ -63,6 +63,65 @@ public final class FrameworkCompatibilityTest {
     vm.call(manager, "cancel", "()V");
     vm.call(manager, "unregisterCallback", "(" + observer + ")V", callback);
     expect(0, vm.call(manager, "isEnabled", "()Z"));
+  }
+
+  private static Obj service(Vm vm, Obj app, String name, String type) {
+    Obj manager = (Obj) vm.call(app, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", name);
+    expect(type, manager == null ? null : manager.type);
+    expect(manager, vm.call(app, "getSystemService", "(Ljava/lang/Class;)Ljava/lang/Object;", new Vm.Type(type)));
+    return manager;
+  }
+
+  private static void rejects(Class<?> error, Runnable action) {
+    try {
+      action.run();
+      throw new AssertionError("expected " + error);
+    } catch (Vm.Thrown e) {
+      if (!error.isInstance(e.value)) throw e;
+    }
+  }
+
+  private static void guestDevices(Vm vm, Obj app) {
+    Obj virtual = service(vm, app, "virtualdevice", "Landroid/companion/virtual/VirtualDeviceManager;");
+    expect(List.of(), vm.call(virtual, "getVirtualDevices", "()Ljava/util/List;"));
+    expect(null, vm.call(virtual, "getVirtualDevice", "(I)Landroid/companion/virtual/VirtualDevice;", 0));
+    Obj vpn = service(vm, app, "vpn_management", "Landroid/net/VpnManager;");
+    expect(null, vm.call(vpn, "getProvisionedVpnProfileState", "()Landroid/net/VpnProfileState;"));
+    rejects(SecurityException.class, () -> vm.call(vpn, "startProvisionedVpnProfileSession", "()Ljava/lang/String;"));
+
+    Obj serial = service(vm, app, "serial", "Landroid/hardware/serial/SerialManager;");
+    expect(List.of(), vm.call(serial, "getPorts", "()Ljava/util/List;"));
+    List<Object> work = new ArrayList<>(), results = new ArrayList<>();
+    Obj executor = callback("execute", work);
+    Obj port = vm.allocate("Ljava/lang/Object;");
+    String portType = "Landroid/hardware/serial/SerialPortListener;";
+    Runnable connect = () -> vm.call(serial, "registerSerialPortListener",
+        "(Ljava/util/concurrent/Executor;" + portType + ")V", executor, port);
+    connect.run();
+    rejects(IllegalStateException.class, connect);
+    vm.call(serial, "unregisterSerialPortListener", "(" + portType + ")V", port);
+    connect.run();
+    vm.call(serial, "unregisterSerialPortListener", "(" + portType + ")V", port);
+    expect(List.of(), work);
+
+    Obj vcn = service(vm, app, "vcn_management", "Landroid/net/vcn/VcnManager;");
+    expect(List.of(), vm.call(vcn, "getConfiguredSubscriptionGroups", "()Ljava/util/List;"));
+    Obj group = vm.construct("Landroid/os/ParcelUuid;", "(Ljava/util/UUID;)V", new UUID(100, 500));
+    rejects(SecurityException.class, () -> vm.call(vcn, "clearVcnConfig", "(Landroid/os/ParcelUuid;)V", group));
+    Obj status = callback("onStatusChanged", results);
+    String statusType = "Landroid/net/vcn/VcnManager$VcnStatusCallback;";
+    Runnable watch = () -> vm.call(vcn, "registerVcnStatusCallback",
+        "(Landroid/os/ParcelUuid;Ljava/util/concurrent/Executor;" + statusType + ")V", group, executor, status);
+    watch.run();
+    rejects(IllegalStateException.class, watch);
+    expect(List.of(), results);
+    expect(1, work.size());
+    vm.call(work.remove(0), "run", "()V");
+    expect(List.of(0), results);
+    vm.call(vcn, "unregisterVcnStatusCallback", "(" + statusType + ")V", status);
+    watch.run();
+    expect(1, work.size());
+    vm.call(vcn, "unregisterVcnStatusCallback", "(" + statusType + ")V", status);
   }
 
   private static void guestClipboard(Vm vm, Obj app) {
@@ -267,6 +326,7 @@ public final class FrameworkCompatibilityTest {
     dialogs(vm, (Obj) vm.framework.stack.element().activity);
     preferences(vm, app);
     disabledAutofill(vm, app);
+    guestDevices(vm, app);
     guestClipboard(vm, app);
     broadcasts(vm, app);
     channels(vm);

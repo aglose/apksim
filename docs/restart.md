@@ -13,7 +13,23 @@ settings. apksim does the same: the instance ends and the app is launched again,
 launch options, in the same data slot. This works for a plain launch, an `apksim serve` session and an `apksim beam`
 session (issue 658).
 
-## What counts as a restart
+## Opt-in ART engine
+
+For a managed app running in one process, ART recognizes a main-thread exit with a pending
+`NEW_TASK | CLEAR_TASK` start of its launcher. It also recognizes ProcessPhoenix 3 when the
+helper kills the caller with a restart intent for that launcher. A new guest VM runs the
+application and launcher inside the same host JVM. The host PID, control port and guest
+files survive. The app's classes, threads and activity stack start fresh. A pending control
+wait can return `error: app restarted`. Send the next command on the same connection.
+
+`--fresh`, launch extras, file seeds and broadcasts apply to the first guest only. The original
+timeout covers the entire run. ART allows three restarts in a minute. Use
+`--no-relaunch-on-exit` to let the original exit stand. Alarm restarts, arbitrary activity
+targets and worker-thread exits are outside this support. First-frame-only launches,
+instrumentation, secondary processes, adb, native code, plugins, offline WebKit and network
+replay also keep the original exit behavior.
+
+## What counts as a restart on the default engine
 
 A start of one of the app's own activities that has not landed yet (no activity resumed since), followed within one
 second of real time by `System.exit`, `Runtime.exit` or `Process.killProcess(Process.myPid())`

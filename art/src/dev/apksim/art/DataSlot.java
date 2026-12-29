@@ -22,7 +22,7 @@ import static java.nio.file.StandardOpenOption.*;
 final class DataSlot implements AutoCloseable {
   private static final int MAGIC = 0x41525401;
   private static final Set<Path> claimed = new HashSet<>();
-  private final Vm vm;
+  private Vm vm;
   private final Path path;
   private final FileLock lock;
   private boolean closed;
@@ -119,17 +119,38 @@ final class DataSlot implements AutoCloseable {
     }
   }
 
-  @Override public synchronized void close() throws IOException {
-    if (closed) return;
-    closed = true;
+  /** Keep the exact slot reserved until the next guest has restored it. */
+  void park() throws IOException {
     try {
       if (vm.processes != null) vm.processes.beforeSave();
       vm.framework.database.closeConnections();
       save();
     } finally {
-      try { lock.channel().close(); }
-      finally { synchronized (claimed) { claimed.remove(path); } }
+      // Never retry a failed checkpoint after the guest has removed its SQLite files.
+      vm = null;
     }
+  }
+
+  void resume(Vm next) throws IOException {
+    vm = next;
+    try { restore(); }
+    catch (Throwable failure) { vm = null; throw failure; }
+    vm.framework.context.preferenceFiles = true;
+  }
+
+  /** Release the reservation without touching guest files, including after a failed shutdown. */
+  synchronized void release() throws IOException {
+    if (closed) return;
+    closed = true;
+    vm = null;
+    try { lock.channel().close(); }
+    finally { synchronized (claimed) { claimed.remove(path); } }
+  }
+
+  @Override public synchronized void close() throws IOException {
+    if (closed) return;
+    try { if (vm != null) park(); }
+    finally { release(); }
   }
 
   /** Use the default engine's path validation, decoding and shared limits. Paths here are guest-only. */

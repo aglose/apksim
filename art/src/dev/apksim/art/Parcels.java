@@ -48,7 +48,7 @@ final class Parcels implements AutoCloseable {
     }
   }
 
-  /** A descriptor for another process. As Android's, the Parcel has a duplicate of its own, and each reader gets one. */
+  /** The Parcel and every reader each own a duplicate, including calls within one process. */
   record Held(Vm vm, Obj descriptor) {
     void release() { Descriptors.release(vm, descriptor); }
   }
@@ -178,13 +178,16 @@ final class Parcels implements AutoCloseable {
     return b;
   }
 
+  /** A synthetic Parcelable written by a plugin into a Bundle by class name and raw body writer. */
+  record Named(String className, java.util.function.Consumer<Obj> writer) {}
+
   /** An object by reference: the bytes hold a marker, the side table holds it. */
-  private void writeObject(Object value) {
+  void writeObject(Object value) {
     writeInt(value == null ? 0 : OBJECT);
     if (value != null) objects.put(position - 4, value);
   }
 
-  private Object readObject(Vm vm) {
+  Object readObject(Vm vm) {
     int at = position;
     if (readInt() != OBJECT) return null;
     Object value = objects.get(at);
@@ -475,7 +478,6 @@ final class Parcels implements AutoCloseable {
       }
       case Processes.USER -> p.writeInt(self.data instanceof Integer id ? id : 0);
       case Descriptors.PFD, Descriptors.ASSET -> {
-        if (vm.processes == null) { p.writeObject(self); break; }
         Held copy = new Held(vm, Descriptors.duplicate(vm, self));
         try { p.writeObject(copy); }
         catch (Throwable t) { copy.release(); throw t; }
@@ -730,6 +732,7 @@ final class Parcels implements AutoCloseable {
     return copy;
   }
 
+
   private Object read(Vm vm, String type) {
     return switch (type) {
       case Extras.BUNDLE, Extras.PERSISTABLE -> readBundle(vm, type, null);
@@ -800,7 +803,7 @@ final class Parcels implements AutoCloseable {
     return true;
   }
 
-  private void writeBundle(Vm vm, Obj bundle) {
+  void writeBundle(Vm vm, Obj bundle) {
     if (bundle == null) { writeInt(-1); return; }
     Map<String, Object> values = Extras.of(bundle).copy().values;
     if (values.isEmpty()) { writeInt(0); return; }
@@ -812,7 +815,7 @@ final class Parcels implements AutoCloseable {
     data.putInt(start, position - start - 8);
   }
 
-  private Obj readBundle(Vm vm, String type, Object loader) {
+  Obj readBundle(Vm vm, String type, Object loader) {
     int length = readInt();
     if (length < 0) return null;
     Extras extras = new Extras();
@@ -848,6 +851,14 @@ final class Parcels implements AutoCloseable {
     if (value instanceof short[] b) { writeInt(30); writeArray(b, 4); return; }
     if (value instanceof char[] b) { writeInt(31); writeArray(b, 4); return; }
     if (value instanceof float[] b) { writeInt(32); writeArray(b, 4); return; }
+    if (value instanceof Named named) {
+      writeInt(4);
+      int at = begin();
+      writeString(named.className());
+      named.writer().accept(peer(vm, this));
+      end(at);
+      return;
+    }
     String type = vm.type(value);
     if (type.equals("[Ljava/lang/String;")) { writeInt(14); writeArray(value, 4); }
     else if (value instanceof Object[] array) writeArrayValue(vm, array, type, flags);
@@ -1054,7 +1065,7 @@ final class Parcels implements AutoCloseable {
     switch (name) {
       case "recycle" -> {
         self.data = null;
-        if (vm.processes != null) p.close();
+        p.close();
       }
       case "dataPosition" -> { return p.position; }
       case "dataSize" -> { return Math.max(p.size, p.position); }

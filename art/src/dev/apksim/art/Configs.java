@@ -341,7 +341,8 @@ final class Configs {
 
   private Object display(String method, Object[] a) {
     int width = vm.framework.width, height = vm.framework.height;
-    int rate = Float.floatToIntBits(60);
+    float hz = vm.framework.displayHz;
+    int rate = Float.floatToIntBits(hz);
     return switch (method) {
       case "getDisplayId()I" -> 0;
       case "getRotation()I", "getOrientation()I" -> vm.framework.rotation;
@@ -363,7 +364,7 @@ final class Configs {
       case "getRectSize(" + RECT + ")V" -> vm.call(Objects.requireNonNull(a[0]), "set", "(IIII)V", 0, 0, width, height);
       case "getMetrics(" + METRICS + ")V", "getRealMetrics(" + METRICS + ")V" -> { setMetrics((Obj) Objects.requireNonNull(a[0])); yield null; }
       case "getRefreshRate()F", "getSuggestedFrameRate(I)F" -> rate;
-      case "getSupportedRefreshRates()[F" -> new float[]{60};
+      case "getSupportedRefreshRates()[F" -> new float[]{hz};
       case "getMode()" + MODE -> vm.framework.context.instance(MODE);
       case "getSupportedModes()[" + MODE -> {
         Object all = Interpreter.newArray(vm, "[" + MODE, 1);
@@ -371,7 +372,7 @@ final class Configs {
         yield all;
       }
       case "getAppVsyncOffsetNanos()J" -> 1_000_000L;
-      case "getPresentationDeadlineNanos()J" -> 11_600_000L;
+      case "getPresentationDeadlineNanos()J" -> vm.framework.displayFrameNanos() + 1_000_000L;
       case "getCutout()Landroid/view/DisplayCutout;", "getRoundedCorner(I)Landroid/view/RoundedCorner;",
            "getPreferredWideGamutColorSpace()Landroid/graphics/ColorSpace;", "getDeviceProductInfo()Landroid/hardware/display/DeviceProductInfo;" -> null;
       case "getOverlaySupport()Landroid/hardware/OverlayProperties;" -> vm.framework.context.instance("Landroid/hardware/OverlayProperties;");
@@ -381,18 +382,19 @@ final class Configs {
   }
 
   private Object mode(String method, Obj self, Object[] a) {
+    float hz = vm.framework.displayHz;
     return switch (method) {
       case "getModeId()I" -> 1;
       case "getPhysicalWidth()I" -> vm.framework.width;
       case "getPhysicalHeight()I" -> vm.framework.height;
-      case "getRefreshRate()F", "getVsyncRate()F" -> Float.floatToIntBits(60);
-      case "matches(IIF)Z" -> (int) a[0] == vm.framework.width && (int) a[1] == vm.framework.height && Float.intBitsToFloat((int) a[2]) == 60 ? 1 : 0;
+      case "getRefreshRate()F", "getVsyncRate()F" -> Float.floatToIntBits(hz);
+      case "matches(IIF)Z" -> (int) a[0] == vm.framework.width && (int) a[1] == vm.framework.height && Math.abs(Float.intBitsToFloat((int) a[2]) - hz) < 0.01f ? 1 : 0;
       case "getAlternativeRefreshRates()[F" -> new float[0];
       case "getSupportedHdrTypes()[I" -> new int[0];
       case "describeContents()I" -> 0;
       case "equals(Ljava/lang/Object;)Z" -> a[0] instanceof Obj o && o.type.equals(MODE) ? 1 : 0;
       case "hashCode()I" -> 1;
-      case "toString()" + S -> "{id=1, width=" + vm.framework.width + ", height=" + vm.framework.height + ", fps=60.0, alternativeRefreshRates=[]}";
+      case "toString()" + S -> "{id=1, width=" + vm.framework.width + ", height=" + vm.framework.height + ", fps=" + hz + ", alternativeRefreshRates=[]}";
       default -> Platform.MISSING;
     };
   }

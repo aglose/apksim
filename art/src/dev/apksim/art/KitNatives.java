@@ -71,6 +71,12 @@ final class KitNatives {
         out[times.length] = times;
         yield out;
       }
+      case "Landroid/media/MediaCodec;.available()Z" -> dev.apksim.video.FrameReader.available() ? 1 : 0;
+      case "Landroid/media/MediaCodec;.decode(Z[BIIII)[[I" -> {
+        try {
+          yield dev.apksim.video.FrameReader.group((int) a[0] != 0, (byte[]) a[1], (int) a[2], (int) a[3], (int) a[4], (int) a[5]);
+        } catch (java.io.IOException e) { throw new Vm.Thrown(new IllegalStateException("Video decode failed", e)); }
+      }
       case "Landroid/media/ImageReader;.open(II)Landroid/view/Surface;" -> Textures.reader(vm, a[0], (int) a[1], (int) a[2]);
       case "Landroid/media/ImageWriter;.size(Landroid/view/Surface;)J" -> a[0] instanceof Vm.Obj s && s.data instanceof GuestSurface to && to.valid() ? (long) to.width() << 32 | to.height() : 0L;
       case "Landroid/media/ImageWriter;.post(Landroid/view/Surface;[BII)V" -> { ((GuestSurface) ((Vm.Obj) a[0]).data).post((byte[]) a[1], (int) a[2], (int) a[3]); yield null; }

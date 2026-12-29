@@ -38,9 +38,14 @@ import org.robolectric.shadows.ShadowPackageManager;
 public final class ExternalBinders {
   private record Entry(
       ComponentName component,
+      String permission,
       Predicate<Intent> matcher,
       Function<Intent, IBinder> factory,
       boolean lasting) {}
+
+  private static final class BindingToken {
+    List<Runnable> calls;
+  }
 
   /** A bind of a lasting service whose onServiceConnected has not been called yet. */
   private record Undelivered(ComponentName component, Intent intent, Executor executor, ServiceConnection connection) {}
@@ -48,7 +53,7 @@ public final class ExternalBinders {
   private static final Object LOCK = new Object();
   private static volatile CopyOnWriteArrayList<Entry> entries;
   private static volatile ConcurrentHashMap<String, PackageInfo> syntheticPackages;
-  private static volatile ConcurrentHashMap<ServiceConnection, Object> activeBindings;
+  private static volatile ConcurrentHashMap<ServiceConnection, BindingToken> activeBindings;
   private static volatile boolean hasEntries;
   /** Set for good by the first lasting service: until then binding and unbinding take no lock. */
   private static volatile boolean lastingUsed;
@@ -89,8 +94,8 @@ public final class ExternalBinders {
     return map;
   }
 
-  private static ConcurrentHashMap<ServiceConnection, Object> activeBindingsForWrite() {
-    ConcurrentHashMap<ServiceConnection, Object> map = activeBindings;
+  private static ConcurrentHashMap<ServiceConnection, BindingToken> activeBindingsForWrite() {
+    ConcurrentHashMap<ServiceConnection, BindingToken> map = activeBindings;
     if (map == null) {
       synchronized (LOCK) {
         map = activeBindings;
@@ -129,27 +134,7 @@ public final class ExternalBinders {
    */
   public static void registerLasting(
       ComponentName component, Predicate<Intent> matcher, Function<Intent, IBinder> factory) {
-    if (component == null) throw new IllegalArgumentException("a lasting service needs a component");
-    lastingUsed = true;
-    List<Undelivered> again = new ArrayList<>();
-    synchronized (LOCK) {
-      register(component, matcher, factory, true);
-      if (away == null) return;
-      away.removeIf(e -> e.component.equals(component));
-      if (away.isEmpty()) away = null;
-      for (Undelivered u : cutOff) if (u.component.equals(component)) again.add(u);
-    }
-    for (Undelivered u : again) {
-      try {
-        bind(u.intent, u.executor, u.connection);
-      } catch (RuntimeException e) {
-        // Its executor may have been shut down with the test that made it.
-        System.err.println("[apksim] " + component.flattenToShortString() + " could not be bound again: " + e);
-        unbind(u.connection);
-      }
-      // Still kept meanwhile, so that an unbind on another thread is not missed.
-      if (!forget(cutOff, u)) unbind(u.connection);
-    }
+    register(component, matcher, factory, true);
   }
 
   /** The lasting services of COMPONENTS are not registered for this test, so a bind no longer waits for them. */
@@ -183,11 +168,45 @@ public final class ExternalBinders {
 
   private static void register(
       ComponentName component, Predicate<Intent> matcher, Function<Intent, IBinder> factory, boolean lasting) {
+    register(component, null, matcher, factory, lasting);
+  }
+
+  public static void register(
+      ComponentName component,
+      String permission,
+      Predicate<Intent> matcher,
+      Function<Intent, IBinder> factory,
+      boolean lasting) {
     if (matcher == null || factory == null) {
       throw new IllegalArgumentException("matcher and factory are required");
     }
-    entriesForWrite().add(new Entry(component, matcher, factory, lasting));
-    hasEntries = true;
+    if (lasting && component == null) {
+      throw new IllegalArgumentException("a lasting service needs a component");
+    }
+    if (!lasting) {
+      entriesForWrite().add(new Entry(component, permission, matcher, factory, false));
+      hasEntries = true;
+      return;
+    }
+    lastingUsed = true;
+    List<Undelivered> again = new ArrayList<>();
+    synchronized (LOCK) {
+      entriesForWrite().add(new Entry(component, permission, matcher, factory, true));
+      hasEntries = true;
+      if (away == null) return;
+      away.removeIf(e -> e.component.equals(component));
+      if (away.isEmpty()) away = null;
+      for (Undelivered u : cutOff) if (u.component.equals(component)) again.add(u);
+    }
+    for (Undelivered u : again) {
+      try {
+        bind(u.intent, u.executor, u.connection);
+      } catch (RuntimeException e) {
+        System.err.println("[apksim] " + component.flattenToShortString() + " could not be bound again: " + e);
+        unbind(u.connection);
+      }
+      if (!forget(cutOff, u)) unbind(u.connection);
+    }
   }
 
   /**
@@ -260,6 +279,13 @@ public final class ExternalBinders {
     if (list == null) return bindLater(intent, executor, connection);
     for (Entry e : list) {
       if (!e.matcher.test(intent)) continue;
+      if (e.permission != null) {
+        Application app = org.robolectric.RuntimeEnvironment.getApplication();
+        if (app == null || app.checkPermission(e.permission, android.os.Process.myPid(), android.os.Process.myUid())
+            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+          throw new SecurityException("Not allowed to bind to service " + e.component + ": requires " + e.permission);
+        }
+      }
       IBinder binder = e.factory.apply(intent);
       if (binder == null) return REFUSED;
       ComponentName cn = e.component != null ? e.component : intent.getComponent();
@@ -270,7 +296,13 @@ public final class ExternalBinders {
       final ComponentName boundComponent = cn;
       // Reuse the token while connection remains bound so binding A then B on one ServiceConnection
       // delivers both callbacks; unbindService removes the token so a later rebind gets a fresh one.
-      final Object bindingToken = activeBindingsForWrite().computeIfAbsent(connection, k -> new Object());
+      final BindingToken bindingToken = activeBindingsForWrite().computeIfAbsent(connection, k -> new BindingToken());
+      if (binder instanceof dev.apksim.plugin.internal.EndpointBindings.BoundBinder b && b.release != null) {
+        synchronized (bindingToken) {
+          if (bindingToken.calls == null) bindingToken.calls = new ArrayList<>(1);
+          bindingToken.calls.add(b.release);
+        }
+      }
       final Undelivered waiting = e.lasting ? new Undelivered(cn, intent, executor, connection) : null;
       if (waiting != null) {
         boolean cleared;
@@ -317,12 +349,26 @@ public final class ExternalBinders {
       }
     }
     if (!hasEntries) return waited;
-    ConcurrentHashMap<ServiceConnection, Object> active = activeBindings;
-    return waited | (active != null && active.remove(connection) != null);
+    ConcurrentHashMap<ServiceConnection, BindingToken> active = activeBindings;
+    Object removed = active != null ? active.remove(connection) : null;
+    if (removed instanceof BindingToken token) {
+      List<Runnable> calls;
+      synchronized (token) {
+        calls = token.calls == null ? null : List.copyOf(token.calls);
+        token.calls = null;
+      }
+      if (calls != null) {
+        for (Runnable call : calls) {
+          try { call.run(); }
+          catch (Throwable t) { System.err.println("[apksim] external binder onUnbind failed: " + t); }
+        }
+      }
+    }
+    return waited | (removed != null);
   }
 
   private static boolean isBound(ServiceConnection connection, Object bindingToken) {
-    ConcurrentHashMap<ServiceConnection, Object> active = activeBindings;
+    ConcurrentHashMap<ServiceConnection, BindingToken> active = activeBindings;
     return active != null && active.get(connection) == bindingToken;
   }
 
@@ -342,7 +388,7 @@ public final class ExternalBinders {
     if (list == null) return null;
     for (Entry e : list) {
       if (e.component != null && e.matcher.test(intent)) {
-        return toResolveInfo(e.component);
+        return toResolveInfo(e.component, e.permission);
       }
     }
     return null;
@@ -362,7 +408,7 @@ public final class ExternalBinders {
           seen = new LinkedHashSet<>();
         }
         if (seen.add(e.component)) {
-          out.add(toResolveInfo(e.component));
+          out.add(toResolveInfo(e.component, e.permission));
         }
       }
     }
@@ -402,11 +448,12 @@ public final class ExternalBinders {
     }
   }
 
-  private static ResolveInfo toResolveInfo(ComponentName component) {
+  private static ResolveInfo toResolveInfo(ComponentName component, String permission) {
     ResolveInfo ri = new ResolveInfo();
     ServiceInfo si = new ServiceInfo();
     si.packageName = component.getPackageName();
     si.name = component.getClassName();
+    si.permission = permission;
     si.exported = true;
     si.enabled = true;
     ConcurrentHashMap<String, PackageInfo> pkgs = syntheticPackages;
@@ -455,7 +502,7 @@ public final class ExternalBinders {
       ai1.packageName = pkg;
       ai1.enabled = true;
       p1.applicationInfo = ai1;
-      ResolveInfo riA = toResolveInfo(svcA);
+      ResolveInfo riA = toResolveInfo(svcA, null);
       riA.filter = new android.content.IntentFilter(actA);
       registerPackage(app, p1, List.of(), List.of(riA));
 
@@ -468,7 +515,7 @@ public final class ExternalBinders {
       ai2.packageName = pkg;
       ai2.enabled = true;
       p2.applicationInfo = ai2;
-      ResolveInfo riB = toResolveInfo(svcB);
+      ResolveInfo riB = toResolveInfo(svcB, null);
       riB.filter = new android.content.IntentFilter(actB);
       registerPackage(app, p2, List.of(), List.of(riB));
 

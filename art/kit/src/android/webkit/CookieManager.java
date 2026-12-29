@@ -1,23 +1,29 @@
 package android.webkit;
 
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.AtomicFile;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 
-/** The cookies of an app's WebViews, kept for this launch. */
+/** The app's CookieManager, scoped to the guest and its data slot. */
 public class CookieManager {
-  private static final CookieManager ONE = new CookieManager();
+  private static final class Holder { static final CookieManager ONE = new CookieManager(); }
   private static boolean files;
 
   private static final class Cookie {
-    String name, value, domain, path;
+    String name, value, domain, path, sameSite = "";
+    boolean httpOnly;
     boolean whole, secure; // whole: only the host that set it
     long until = Long.MAX_VALUE;
     boolean session = true;
@@ -26,8 +32,8 @@ public class CookieManager {
   private boolean accept = true;
   private final java.util.Map<WebView, Boolean> others = new java.util.WeakHashMap<>();
 
-  public CookieManager() {}
-  public static CookieManager getInstance() { return ONE; }
+  public CookieManager() { load(); }
+  public static CookieManager getInstance() { return Holder.ONE; }
   @Override protected Object clone() throws CloneNotSupportedException { throw new CloneNotSupportedException("doesn't implement Cloneable"); }
 
   public void setAcceptCookie(boolean value) { accept = value; }
@@ -37,8 +43,61 @@ public class CookieManager {
   public static boolean allowFileSchemeCookies() { return files; }
   public static void setAcceptFileSchemeCookies(boolean value) { files = value; }
 
-  private static Uri address(String url) { return Uri.parse(url.contains("://") ? url : "http://" + url); }
-  private static String host(Uri url) { return url.getHost() == null ? "" : url.getHost().toLowerCase(Locale.ROOT); }
+  // Parse the authority and path separately. Android accepts host names with underscores,
+  // unescaped query text and backslashes in web URLs. Never ask the network to resolve a host.
+  private static final class Address {
+    final String host, path;
+    final boolean secure;
+    Address(String host, String path, boolean tls) {
+      this.host = host;
+      this.path = path;
+      secure = tls || host.equals("localhost") || host.endsWith(".localhost") || host.equals("[::1]")
+          || host.matches("127(\\.[0-9]{1,3}){3}");
+    }
+  }
+
+  private static String canonicalHost(String host) {
+    if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
+    if (host.startsWith("[")) return host.matches("\\[[0-9a-fA-F:.]+\\]") ? host.toLowerCase(Locale.ROOT) : null;
+    // IDNA 2003 maps these into other sites' names. Refuse them rather than merge their cookie jars.
+    if (host.matches(".*[\u00df\u1e9e\u03c2\u200c\u200d].*")) return null;
+    try { host = java.net.IDN.toASCII(host, java.net.IDN.ALLOW_UNASSIGNED); }
+    catch (IllegalArgumentException e) { return null; }
+    return host.matches("[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*") ? host.toLowerCase(Locale.ROOT) : null;
+  }
+
+  private static Address address(String raw) {
+    if (raw == null) return null;
+    String s = raw.trim().replace('\\', '/');
+    int split = s.indexOf("://");
+    String scheme = split < 0 ? "http" : s.substring(0, split).toLowerCase(Locale.ROOT);
+    if (!scheme.equals("http") && !scheme.equals("https")) return null;
+    int start = split < 0 ? 0 : split + 3, end = start;
+    while (end < s.length() && "/?#".indexOf(s.charAt(end)) < 0) end++;
+    String host = s.substring(start, end);
+    host = host.substring(host.lastIndexOf('@') + 1);
+    int port = host.indexOf(':', host.startsWith("[") ? host.indexOf(']') + 1 : 0);
+    if (port >= 0) {
+      String number = host.substring(port + 1);
+      if (!number.isEmpty() && (!number.matches("[0-9]{1,5}") || Integer.parseInt(number) > 65535)) return null;
+      host = host.substring(0, port);
+    }
+    host = canonicalHost(host);
+    if (host == null) return null;
+    int to = end;
+    while (to < s.length() && "?#".indexOf(s.charAt(to)) < 0) to++;
+    return new Address(host, to == end ? "/" : s.substring(end, to), scheme.equals("https"));
+  }
+
+  private static boolean matches(String host, String domain) {
+    return host.equals(domain) || (!host.matches("[0-9.]+") && !host.startsWith("[") && host.endsWith("." + domain));
+  }
+
+  private static boolean valid(Cookie c) {
+    String pair = c.name + c.value;
+    return !pair.isEmpty() && pair.getBytes(StandardCharsets.UTF_8).length <= 4096
+        && pair.indexOf('\r') < 0 && pair.indexOf('\n') < 0 && pair.indexOf(';') < 0;
+  }
 
   public void setCookie(String url, String text) { put(url, text); }
   public void setCookie(String url, String text, ValueCallback<Boolean> done) { tell(done, put(url, text)); }
@@ -52,17 +111,19 @@ public class CookieManager {
 
   private synchronized boolean put(String url, String text) {
     if (url == null || text == null) return false;
-    Uri from = address(url);
-    String host = host(from);
+    Address from = address(url);
+    if (from == null) return false;
+    String host = from.host;
     String[] parts = text.split(";");
+    if (parts.length == 0) return false;
     Cookie c = new Cookie();
     int eq = parts[0].indexOf('=');
     c.name = eq < 0 ? "" : parts[0].substring(0, eq).trim();
     c.value = parts[0].substring(eq + 1).trim();
-    if (host.isEmpty() || c.name.isEmpty() && c.value.isEmpty()) return false;
+    if (!valid(c)) return false;
     c.domain = host;
     c.whole = true;
-    String path = from.getPath() == null ? "" : from.getPath();
+    String path = from.path;
     c.path = path.lastIndexOf('/') <= 0 ? "/" : path.substring(0, path.lastIndexOf('/'));
     boolean aged = false;
     for (int i = 1; i < parts.length; i++) {
@@ -73,12 +134,17 @@ public class CookieManager {
           String domain = value.toLowerCase(Locale.ROOT);
           if (domain.startsWith(".")) domain = domain.substring(1);
           if (domain.isEmpty()) break;
-          if (!host.equals(domain) && !host.endsWith("." + domain)) return false;
+          domain = canonicalHost(domain);
+          if (domain == null || !matches(host, domain)) return false;
           c.domain = domain;
           c.whole = false;
           break;
         case "path": if (value.startsWith("/")) c.path = value; break;
         case "secure": c.secure = true; break;
+        case "httponly": c.httpOnly = true; break;
+        case "samesite":
+          if (value.matches("(?i)lax|strict|none")) c.sameSite = value.toLowerCase(Locale.ROOT);
+          break;
         case "max-age":
           try {
             long seconds = Long.parseLong(value);
@@ -91,16 +157,23 @@ public class CookieManager {
           Date at = aged ? null : date(value);
           if (at != null) { c.until = at.getTime(); c.session = false; }
           break;
-        default: // HttpOnly and SameSite say who may read it, and here only the app does
+        default: break;
       }
     }
-    if (c.secure && !"https".equalsIgnoreCase(from.getScheme())) return false;
+    if (c.secure && !from.secure) return false;
     int at = all.size();
+    boolean replaced = false;
     for (int i = 0; i < all.size(); i++) {
       Cookie old = all.get(i);
-      if (old.name.equals(c.name) && old.domain.equals(c.domain) && old.whole == c.whole && old.path.equals(c.path)) { all.remove(i); at = i; break; }
+      if (old.name.equals(c.name) && old.domain.equals(c.domain) && old.whole == c.whole && old.path.equals(c.path)) {
+        all.remove(i);
+        at = i;
+        replaced = true;
+        break;
+      }
     }
     if (c.until > System.currentTimeMillis()) all.add(at, c);
+    else if (replaced) flush(); // Do not resurrect an explicitly deleted cookie on restart.
     return true;
   }
   private static Date date(String text) {
@@ -114,14 +187,15 @@ public class CookieManager {
   }
 
   public synchronized String getCookie(String url) {
-    Uri to = address(url);
-    String host = host(to), path = to.getPath() == null || to.getPath().isEmpty() ? "/" : to.getPath();
+    Address to = address(url);
+    if (to == null) return null;
+    String host = to.host, path = to.path;
     removeExpiredCookie();
     List<Cookie> found = new ArrayList<>();
     for (Cookie c : all) {
-      if (c.whole ? !host.equals(c.domain) : !host.equals(c.domain) && !host.endsWith("." + c.domain)) continue;
+      if (c.whole ? !host.equals(c.domain) : !matches(host, c.domain)) continue;
       if (!path.equals(c.path) && !path.startsWith(c.path.endsWith("/") ? c.path : c.path + "/")) continue;
-      if (c.secure && !"https".equalsIgnoreCase(to.getScheme())) continue;
+      if (c.secure && !to.secure) continue;
       int at = found.size();
       while (at > 0 && found.get(at - 1).path.length() < c.path.length()) at--; // the most specific first
       found.add(at, c);
@@ -131,21 +205,79 @@ public class CookieManager {
     for (Cookie c : found) out.append(out.length() == 0 ? "" : "; ").append(c.name.isEmpty() ? "" : c.name + "=").append(c.value);
     return out.toString();
   }
-  public synchronized boolean hasCookies() { return !all.isEmpty(); }
-  public synchronized void removeSessionCookie() { all.removeIf(c -> c.session); }
+  public synchronized boolean hasCookies() { removeExpiredCookie(); return !all.isEmpty(); }
+  public synchronized void removeSessionCookie() { removeSessionCookies(null); }
   public synchronized void removeSessionCookies(ValueCallback<Boolean> done) {
     boolean some = all.removeIf(c -> c.session);
+    if (some) flush();
     tell(done, some);
   }
-  public synchronized void removeAllCookie() { all.clear(); }
+  public synchronized void removeAllCookie() { removeAllCookies(null); }
   public synchronized void removeAllCookies(ValueCallback<Boolean> done) {
     boolean some = !all.isEmpty();
     all.clear();
+    flush();
     tell(done, some);
   }
   public synchronized void removeExpiredCookie() {
     long now = System.currentTimeMillis();
     all.removeIf(c -> c.until <= now);
   }
-  public void flush() {} // there is no file to write them to
+  // These files are in the virtual app data directory. Only a guest data slot can keep
+  // them between launches. WebKit's store and the host cookie jars stay separate.
+  private static AtomicFile store() {
+    android.app.Application app = android.app.ActivityThread.currentApplication();
+    return app == null || app.getDataDir() == null ? null : new AtomicFile(new File(app.getDataDir(), "apksim-cookies.tsv"));
+  }
+
+  private static String encode(String s) {
+    return Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8));
+  }
+  private static String decode(String s) {
+    return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8);
+  }
+
+  private void load() {
+    AtomicFile file = store();
+    if (file == null || !file.getBaseFile().isFile() || file.getBaseFile().length() > 16L * 1024 * 1024) return;
+    try {
+      String text = new String(file.readFully(), StandardCharsets.UTF_8);
+      for (String line : text.split("\n")) {
+        String[] col = line.split("\t", -1);
+        if (col.length < 8 || !col[1].matches("[01]") || !col[3].matches("[01]") || !col[4].matches("[01]")) continue;
+        try {
+          Cookie c = new Cookie();
+          c.domain = canonicalHost(col[0]);
+          c.whole = col[1].equals("1");
+          c.path = decode(col[2]);
+          c.secure = col[3].equals("1");
+          c.httpOnly = col[4].equals("1");
+          c.session = col[5].equals("session");
+          if (!c.session) c.until = Long.parseLong(col[5]);
+          c.name = decode(col[6]);
+          c.value = decode(col[7]);
+          if (col.length > 8 && col[8].matches("(?i)lax|strict|none")) c.sameSite = col[8];
+          if (c.domain != null && c.path.startsWith("/") && valid(c) && c.until > System.currentTimeMillis()) all.add(c);
+        } catch (IllegalArgumentException ignored) {} // Skip invalid dates or Base64 without losing the rest.
+      }
+    } catch (IOException ignored) {}
+  }
+
+  public synchronized void flush() {
+    AtomicFile file = store();
+    if (file == null) return;
+    removeExpiredCookie();
+    if (all.isEmpty()) { file.delete(); return; }
+    FileOutputStream out = null;
+    try {
+      out = file.startWrite();
+      for (Cookie c : all) {
+        String line = String.join("\t", c.domain, c.whole ? "1" : "0", encode(c.path),
+            c.secure ? "1" : "0", c.httpOnly ? "1" : "0", c.session ? "session" : Long.toString(c.until),
+            encode(c.name), encode(c.value), c.sameSite);
+        out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+      }
+      file.finishWrite(out);
+    } catch (IOException ignored) { file.failWrite(out); }
+  }
 }

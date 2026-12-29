@@ -30,7 +30,7 @@ final class HostApi {
       "java.lang.reflect.AccessibleObject", "java.lang.reflect.Executable", "java.lang.reflect.Method",
       "java.lang.reflect.Constructor", "java.lang.reflect.Field", "java.lang.reflect.Parameter",
       "java.lang.reflect.Proxy", "java.lang.reflect.Array", "java.net.URLClassLoader", "java.security.SecureClassLoader",
-      "java.util.ServiceLoader", "java.lang.ClassValue", "java.util.concurrent.locks.LockSupport", "java.util.zip.ZipFile",
+      "java.util.Timer", "java.util.ServiceLoader", "java.lang.ClassValue", "java.util.concurrent.locks.LockSupport", "java.util.zip.ZipFile",
       "java.util.jar.JarFile", "java.nio.file.FileSystems", "java.nio.file.Paths",
       "java.lang.invoke.MethodHandles", "java.lang.invoke.MethodHandles$Lookup",
       "java.lang.invoke.MethodHandle", "java.lang.invoke.MethodType", "java.lang.invoke.VarHandle",

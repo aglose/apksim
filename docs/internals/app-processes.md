@@ -127,6 +127,12 @@ dump and listening ports for both cases.
   checks the PID against the process it started. The main thread, watchdog and shutdown hook serialize on the shutdown
   lock. The parent tracks children until OS exit, even after Binder disconnects. If a child survives both waits,
   `DataSlot` refuses to overwrite the previous slot. `DataSlotTest` covers the race and the surviving child.
+- **Instrumentation.** With `--instrument --processes declared`, `InstrumentationRun` creates a hub after choosing
+  the manifest and before starting the application. The scanner and ignored tests start no processes. The hub and
+  the guest's private files last for one test method or for the class if it has shared fixtures. Children load only
+  the target APK. The last test closes the hub after its listener callbacks and before the guest threads and database.
+  A surviving child stops the run before a worker can accept another unit. Closing a hub unregisters its shutdown
+  hook so the worker can collect the old guest. The default engine's test restriction above still applies to it.
 - **Calls.** `ArtBinders` keeps guest handles and proxies over `BinderLink`. With nested calls enabled, a callback in a
   synchronous call chain runs on the waiting thread, so it can take a monitor that thread holds. `linkToDeath` connects
   even for a proxy that has never been called. The recipient gets the dead proxy if it implements `binderDied(IBinder)`.
@@ -188,11 +194,14 @@ It runs `app-processes-check.sh` on ART and checks adb and control with an empty
 a Messenger, death recipients, nested calls from worker and main threads, and pipes. The script checks that no children
 survive quit, SIGTERM, SIGKILL during or after launch, a crash or a timeout. It also checks that TCP endpoints listen only
 on loopback and reject connections without the key. On macOS the offline and replay cases exercise nested calls
-and pipes with no TCP listeners.
+and pipes with no TCP listeners. `process-fixture-test.apk` checks a provider at application startup, a bound
+service and a child writing the same files the test sees. The script checks two fresh guests, process-free listing,
+child shutdown between worker units and rejection of incomplete coverage or replay results.
 
 **Limits specific to ART.** The shared limits above apply except that ART supports nested Binder calls and pipes.
 - Its device has no fingerprint reader. The shared check expects an error for `biometrics`.
-- `--instrument` with `--processes declared` is refused.
+- Instrumentation refuses persistent slots. For an app with secondary processes, `--instrument --processes declared`
+  also refuses `--coverage` and `--network replay`. Children do not report hits or replay misses to the test runner.
 - `FileChannel.lock` does not hold between processes, and a FileObserver hears only its own process's changes.
 - A descriptor has an independent offset after transfer. A descriptor for a deleted file cannot be sent.
 - A Keystore key made in another process loses its creation details in `KeyInfo`. Files shared to `/sdcard` are visible

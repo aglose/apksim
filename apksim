@@ -307,7 +307,7 @@ Common options (each is listed with its values in the README, "Devices and launc
   --header "NAME: VALUE", --netrc   HTTP headers or ~/.netrc credentials for URL launches (Artifactory, private releases)
   --skip-library NAME           the app's System.loadLibrary(NAME) throws UnsatisfiedLinkError (repeatable)
   --move-shared-data            macOS: load 4 KB-aligned libraries with data on a code page (experimental)
-  --webview offline             ART on macOS: render local HTML with the installed WebKit adapter
+  --webview offline             ART: render local HTML with a trusted installed browser adapter
   --plugin FILE.jar             load a trusted local service plugin (experimental, repeatable, cold launch)
   --experimental-gms-location   opt-in source-checkout GMS Fused Location pilot (getLastLocation(), getCurrentLocation(),
                                 requestLocationUpdates() with a listener or callback; #1011)
@@ -901,7 +901,6 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --permissions) EXTRA+=("-Dapksim.permissions=$2"); shift 2 ;;
     --experimental-gms-wearable)
       EXP_JAR="$ROOT/work/experimental/gms-wearable.jar"
-      [[ -f "$EXP_JAR" ]] || { echo "[apksim] --experimental-gms-wearable: $EXP_JAR not built (run scripts/build.sh)" >&2; exit 2; }
       EXTRA+=("-Dapksim.experimental.gmsWearable=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; APK_AOT_OFF=1; shift ;;
     # Device identity (DeviceIdentity.java): Build.getSerial(), a system feature (repeatable; NAME=false removes one),
     # any Build or Build.VERSION field (repeatable: MODEL=..., VERSION.RELEASE=...).
@@ -979,7 +978,6 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # Opt-in GMS Fused Location pilot (issue #1011): outside work/apksim.jar, cold-only, never loaded into standbys.
     --experimental-gms-location)
       EXP_JAR="$ROOT/work/experimental/gms-location.jar"
-      [[ -f "$EXP_JAR" ]] || { echo "[apksim] --experimental-gms-location: $EXP_JAR not built (run scripts/build.sh)" >&2; exit 2; }
       EXTRA+=("-Dapksim.experimental.gmsLocation=true"); EXTRA_CP="${EXTRA_CP:+$EXTRA_CP:}$EXP_JAR"; APK_AOT_OFF=1; shift ;;
     # Scripted BLE peripherals (dev.apksim.ble, docs/ble.md): a JSON file or a preset (heart-rate, battery). Repeatable.
     --ble) EXTRA+=("-Dapksim.ble.${BLE_N:-0}=$2"); BLE_N=$((${BLE_N:-0} + 1)); shift 2 ;;
@@ -1241,6 +1239,16 @@ if [[ -n "${ENGINE:-}" ]]; then
   fi
   [[ -n "${DEFAULT_PROFILE:-}" && -r "$DEFAULT_PROFILE" ]] && echo "[apksim] the default device profile ($DEFAULT_PROFILE) is not supported by the droidsim engine: left out (--device names one of droidsim's)" >&2
   exec python3 -I "$ROOT/scripts/droidsim-engine.py" "$STATE" ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
+fi
+# Only the default engine uses the Android-specific pilot JARs. ART resolves its own portable plugins.
+if [[ -n "$EXTRA_CP" ]]; then
+  for PILOT in location wearable; do
+    EXP_JAR="$ROOT/work/experimental/gms-$PILOT.jar"
+    if [[ ":$EXTRA_CP:" == *":$EXP_JAR:"* && ! -f "$EXP_JAR" ]]; then
+      echo "[apksim] --experimental-gms-$PILOT: $EXP_JAR not built (run scripts/build.sh)" >&2
+      exit 2
+    fi
+  done
 fi
 if [[ -n "${PROFILE_STARTUP_FILE:-}${PROFILE_HOT:-}" && -z "${PROFILE_FILE:-}" ]]; then
   echo "--record-startup-profile and --profile-hot go with --record-profile FILE" >&2; exit 2

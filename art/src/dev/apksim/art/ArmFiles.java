@@ -18,16 +18,24 @@ final class ArmFiles {
     long length(); // -1 for a device
     int read(long position, byte[] into, int offset, int count) throws java.io.IOException;
   }
-  private static final class Open {
+  static final class Open {
     final Vm.Obj file;
     final Source source;
-    int flags, holders = 1;
+    volatile int flags;
     long position; // of a source
     Open(Vm.Obj file, Source source, int flags) { this.file = file; this.source = source; this.flags = flags; }
   }
   final ArmSystemFiles system;
-  private final Map<Integer, Open> regular = new ConcurrentHashMap<>();
+  private final Map<Integer, Open> sources = new ConcurrentHashMap<>();
+  final Descriptors descriptors;
   final FdNumbers numbers;
+
+  private Open opened(int number) {
+    Open source = sources.get(number);
+    if (source != null) return source;
+    Descriptors.Fd fd = descriptors.get(number);
+    return fd == null ? null : fd.description;
+  }
 
   private static final class Directory {
     final String path;
@@ -42,7 +50,7 @@ final class ArmFiles {
   /** getdents64: as many entries as fit. 0 at the end, a negative error otherwise. */
   long entries(int fd, long into, long size) {
     String path = dirFds.get(fd);
-    if (path == null) return regular.containsKey(fd) ? -20 : -9;
+    if (path == null) return regular(fd) ? -20 : -9;
     Directory at = reading.get(fd);
     if (at == null || at.path != path) {
       String[] names = (String[]) rt.vm.call(rt.vm.storage.file(path), "list", "()[Ljava/lang/String;");
@@ -77,43 +85,48 @@ final class ArmFiles {
     mem = rt.mem;
     system = new ArmSystemFiles(rt);
     numbers = FdNumbers.of(rt.vm);
+    descriptors = Descriptors.of(rt.vm);
   }
 
   boolean close(int fd) {
-    Open open = regular.remove(fd);
-    if (open == null && dirFds.remove(fd) == null) return Descriptors.close(rt.vm, fd);
+    if (sources.remove(fd) == null && dirFds.remove(fd) == null) return Descriptors.close(rt.vm, fd);
     numbers.free(fd);
-    if (open == null) return true;
-    if (--open.holders == 0 && open.file != null) rt.vm.call(open.file, "close", "()V");
     return true;
   }
 
-  boolean regular(int fd) { return regular.containsKey(fd); }
+  boolean regular(int fd) { return opened(fd) != null; }
   boolean directory(int fd) { return dirFds.containsKey(fd); }
 
   /** dup, dup2 to a number, and F_DUPFD from a number on, of a file. -1 if it is not one. */
   long duplicate(int fd, int to, int from) {
-    Open open = regular.get(fd);
+    Descriptors.Fd guest = descriptors.get(fd);
+    if (guest != null && guest.host == null) {
+      if (to == fd) return fd;
+      if (to >= FdNumbers.LIMIT || from >= FdNumbers.LIMIT) return -1;
+      if (to >= 0) rt.libc.closeQuietly(to);
+      return descriptors.duplicateNative(guest, to, from);
+    }
+    Open open = sources.get(fd);
     String dir = dirFds.get(fd);
     if (open == null && dir == null) return -1;
     if (to == fd) return fd;
     if (to < 0) to = numbers.take(from);
     else { rt.libc.closeQuietly(to); numbers.claim(to); }
-    if (open != null) { open.holders++; regular.put(to, open); }
+    if (open != null) sources.put(to, open);
     else dirFds.put(to, dir);
     return to;
   }
 
   private long add(Open open) {
-    if (regular.size() >= 4096) return -24;
+    if (sources.size() >= 4096) return -24;
     int fd = numbers.take();
-    regular.put(fd, open);
+    sources.put(fd, open);
     return fd;
   }
 
   Vm.Obj descriptor(int fd) {
-    Open open = regular.get(fd);
-    return open == null ? rt.vm.framework.context.descriptor(fd) : open.file;
+    Open open = opened(fd);
+    return open == null ? null : open.file;
   }
 
   long error(ArmCpu cpu, int errno) {
@@ -134,7 +147,7 @@ final class ArmFiles {
   long transfer(ArmCpu cpu, int fd, long ptr, long length, long offset, boolean read, boolean positioned) {
     if (length < 0 || positioned && offset < 0) return error(cpu, 22);
     synchronized (rt.vm.storage) {
-      Open open = regular.get(fd);
+      Open open = opened(fd);
       if (open != null && (open.flags & 3) == (read ? 1 : 0)) return error(cpu, 9);
       if (open != null && open.source != null) {
         if (!read) return length; // only /dev/null and its like open for writing
@@ -147,11 +160,9 @@ final class ArmFiles {
         if (!positioned) open.position += n;
         return n;
       }
-      Vm.Obj file = descriptor(fd);
+      Vm.Obj file = open == null ? null : open.file;
       if (file == null) return dirFds.containsKey(fd) ? error(cpu, 21) : error(cpu, 9);
       if (length == 0) return 0;
-      if (!read && !positioned && open != null && (open.flags & 0x400) != 0)
-        rt.vm.call(file, "seek", "(J)V", rt.vm.call(file, "length", "()J"));
       if (positioned && offset > GuestFiles.LIMIT) return read ? 0 : error(cpu, 28);
       if (!read && length > GuestFiles.LIMIT) return error(cpu, 28);
       int count = (int) Math.min(length, GuestFiles.LIMIT);
@@ -177,7 +188,7 @@ final class ArmFiles {
 
   /** One of the system's files, which never change. */
   ArmMemory.Backing fixed(int fd) {
-    Open open = regular.get(fd);
+    Open open = opened(fd);
     Source source = open == null ? null : open.source;
     if (source == null || source.length() <= 0) return null;
     return (position, into) -> {
@@ -191,7 +202,7 @@ final class ArmFiles {
   byte[] contents(int fd, long offset, long length) {
     if (offset < 0 || (offset & 4095) != 0 || length <= 0) return null;
     synchronized (rt.vm.storage) {
-      Open open = regular.get(fd);
+      Open open = opened(fd);
       if (open != null && open.source != null) try {
         long left = open.source.length() - offset;
         byte[] out = new byte[(int) Math.max(0, Math.min(left, Math.min(length, ArmMemory.LIMIT)))];
@@ -199,8 +210,8 @@ final class ArmFiles {
           if ((n = open.source.read(offset + at, out, at, out.length - at)) <= 0) return null;
         return out;
       } catch (java.io.IOException e) { return null; }
-      Vm.Obj file = descriptor(fd);
-      if (file == null || open != null && (open.flags & 3) == 1) return null;
+      Vm.Obj file = open == null ? null : open.file;
+      if (file == null || (open.flags & 3) == 1) return null;
       try {
         long prior = (long) rt.vm.call(file, "getFilePointer", "()J");
         long left = (long) rt.vm.call(file, "length", "()J") - offset;
@@ -222,23 +233,27 @@ final class ArmFiles {
     // O_CREAT, O_EXCL, O_NOCTTY, O_TRUNC, O_APPEND, O_NONBLOCK, O_SYNC, O_LARGEFILE, O_NOFOLLOW, O_CLOEXEC.
     if (mode == 3 || (flags & ~0x1a9fc3) != 0 || mode == 0 && (flags & 512) != 0) return error(cpu, 22);
     synchronized (rt.vm.storage) {
-      if (regular.size() >= 4096) return error(cpu, 24);
+      if (descriptors.nativeFull()) return error(cpu, 24);
       boolean exists = (int) rt.vm.call(path, "exists", "()Z") != 0;
       if (exists && (flags & 192) == 192) return error(cpu, 17);
       if (!exists && (flags & 64) == 0) return error(cpu, 2);
       Vm.Obj file = rt.vm.allocate("Ljava/io/RandomAccessFile;");
       try {
         if (!exists && mode == 0) rt.vm.call(path, "createNewFile", "()Z");
-        rt.vm.call(file, "<init>", "(Ljava/io/File;Ljava/lang/String;)V", path, mode == 0 ? "r" : "rw");
-        if ((flags & 512) != 0) rt.vm.call(file, "setLength", "(J)V", 0L);
-      } catch (Vm.Thrown e) { return error(cpu, 13); }
-      return add(new Open(file, null, flags));
+        file.data = rt.vm.storage.descriptor(rt.vm.storage.pathOf(path), mode != 1, mode != 0,
+            (flags & 0x400) != 0, (flags & 512) != 0, 0);
+      } catch (Vm.Thrown | java.io.IOException e) { return error(cpu, 13); }
+      int number = descriptors.addNative(file, flags);
+      if (number >= 0) return number;
+      ((GuestFiles.Cursor) file.data).close();
+      return error(cpu, 24);
     }
   }
 
   long call(String name, ArmCpu cpu) { return call(name, cpu, cpu.x[0], cpu.x[1], cpu.x[2]); }
 
   long call(String name, ArmCpu cpu, long a, long b, long c) {
+    descriptors.reap(rt.vm);
     long[] x = cpu.x;
     switch (name) {
       case "pread": case "pread64": case "pwrite": case "pwrite64":
@@ -253,12 +268,18 @@ final class ArmFiles {
         if (name.equals("fchmod")) return (b & 07777) == 0600 ? 0 : error(cpu, 1);
         return ((int) b == -1 || b == 10000) && ((int) c == -1 || c == 10000) ? 0 : error(cpu, 1);
       case "fcntl": {
-        Open open = regular.get((int) a);
+        Open open = opened((int) a);
         if (open == null) return error(cpu, 9);
         if (b == 1) return (open.flags & 0x80000) == 0 ? 0 : 1;
         if (b == 2) { open.flags = open.flags & ~0x80000 | ((c & 1) != 0 ? 0x80000 : 0); return 0; }
         if (b == 3) return open.flags & 0xc03;
-        if (b == 4) { open.flags = open.flags & ~0xc00 | (int) c & 0xc00; return 0; }
+        if (b == 4) {
+          synchronized (rt.vm.storage) {
+            open.flags = open.flags & ~0xc00 | (int) c & 0xc00;
+            if (open.file != null) ((GuestFiles.Cursor) open.file.data).append = (open.flags & 0x400) != 0;
+          }
+          return 0;
+        }
         // POSIX record locks are per process. No other process shares this VM's files.
         if (b == 5) { mem.write(c, 2, 2); return 0; } // F_GETLK: F_UNLCK
         if (b == 6 || b == 7) {
@@ -310,8 +331,8 @@ final class ArmFiles {
           }
           b = c;
         } else path = name.equals("fstat") ? dirFds.get((int) a) : mem.string(a, 1024);
-        Open opened = path == null ? regular.get((int) a) : null;
-        Source source = opened != null ? opened.source : path == null ? null : system.open(path);
+        Open open = path == null ? opened((int) a) : null;
+        Source source = open != null ? open.source : path == null ? null : system.open(path);
         if (source != null) {
           long size = Math.max(0, source.length());
           mem.put(b, new byte[128]);
@@ -332,8 +353,16 @@ final class ArmFiles {
           mem.write(b + 48, 8, EXECUTABLE.length);
           return 0;
         }
-        Vm.Obj handle = path == null ? descriptor((int) a) : null;
-        if (path == null && handle == null) return error(cpu, 9);
+        Vm.Obj handle = open == null ? null : open.file;
+        if (path == null && handle == null) {
+          long inode = rt.libc.looper.socketInode((int) a);
+          if (inode == 0) return error(cpu, 9);
+          mem.fill(b, 128, 0);
+          mem.write(b + 8, 8, inode);
+          mem.write(b + 16, 4, 0140777); // S_IFSOCK
+          mem.write(b + 20, 4, 1);
+          return 0;
+        }
         GuestFiles.Entry entry = rt.vm.storage.status(path, handle);
         if (entry == null) return error(cpu, path == null ? 9 : 2);
         boolean dir = path != null && (int) rt.vm.call(rt.vm.storage.file(path), "isDirectory", "()Z") != 0;
@@ -424,8 +453,8 @@ final class ArmFiles {
         mem.free(a);
         return 0;
       case "lseek": case "lseek64": {
-        Open open = regular.get((int) a);
-        Vm.Obj file = open != null && open.source != null ? null : descriptor((int) a);
+        Open open = opened((int) a);
+        Vm.Obj file = open == null ? null : open.file;
         if (file == null && (open == null || open.source == null)) {
           String dir = dirFds.get((int) a);
           if (dir != null && b == 0 && c == 0) { reading.remove((int) a); return 0; }
@@ -495,7 +524,7 @@ final class ArmFiles {
       case "truncate": {
         long fd = open(cpu, rt.vm.storage.file(mem.string(a, 1024)), 1);
         if (fd < 0) return -1;
-        try { rt.vm.call(regular.get((int) fd).file, "setLength", "(J)V", b); return 0; }
+        try { rt.vm.call(opened((int) fd).file, "setLength", "(J)V", b); return 0; }
         catch (Vm.Thrown e) { return error(cpu, 22); }
         finally { close((int) fd); }
       }

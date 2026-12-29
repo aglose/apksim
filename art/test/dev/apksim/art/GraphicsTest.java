@@ -122,6 +122,137 @@ public final class GraphicsTest {
     check((int) gl.call("glIsProgram", program) == 1, "current program remains live");
     gl.call("glUseProgram", 0);
     check((int) gl.call("glIsProgram", program) == 0 && (int) gl.call("glGetError") == 0, "program release");
+
+    // VBO + EBO + mat4 uniform + depth test + blending + culling + 2D texture sampling.
+    gl.call("glViewport", 0, 0, 4, 4);
+    gl.call("glClearColor", 0, 0, 0, one);
+    gl.call("glClearDepthf", one);
+    gl.call("glClear", 0x4100);
+    int vboVs = gl.compile(0x8b31, """
+        attribute vec3 aPos;
+        attribute vec2 aUv;
+        uniform mat4 uMvp;
+        varying vec2 vUv;
+        void main() {
+          vUv = aUv;
+          gl_Position = uMvp * vec4(aPos, 1.0);
+        }
+        """, true);
+    int vboFs = gl.compile(0x8b30, """
+        precision mediump float;
+        uniform sampler2D uTex;
+        uniform vec4 uTint;
+        varying vec2 vUv;
+        void main() {
+          gl_FragColor = texture2D(uTex, vUv) * uTint;
+        }
+        """, true);
+    int texProg = (int) gl.call("glCreateProgram");
+    gl.call("glAttachShader", texProg, vboVs);
+    gl.call("glAttachShader", texProg, vboFs);
+    gl.linked(texProg, true);
+    gl.call("glUseProgram", texProg);
+    int posLoc = (int) gl.call("glGetAttribLocation", texProg, "aPos");
+    int uvLoc = (int) gl.call("glGetAttribLocation", texProg, "aUv");
+    int mvpLoc = (int) gl.call("glGetUniformLocation", texProg, "uMvp");
+    int texLoc = (int) gl.call("glGetUniformLocation", texProg, "uTex");
+    int tintLoc = (int) gl.call("glGetUniformLocation", texProg, "uTint");
+    check(posLoc >= 0 && uvLoc >= 0 && mvpLoc >= 0 && texLoc >= 0 && tintLoc >= 0, "textured program locations");
+
+    int[] status = new int[1];
+    gl.call("glGetProgramiv", texProg, 0x8b89, status, 0);
+    check(status[0] == 2, "two active attributes");
+    gl.call("glGetProgramiv", texProg, 0x8b8a, status, 0);
+    check(status[0] == 5, "longest attribute includes its terminator");
+
+    // 2x1 RGBA texture on unit 1: left pixel red (255,0,0,255), right pixel blue (0,0,255,255).
+    int[] texIds = new int[1];
+    gl.call("glGenTextures", 1, texIds, 0);
+    gl.call("glActiveTexture", 0x84c1); // GL_TEXTURE1
+    gl.call("glBindTexture", 0xde1, texIds[0]);
+    gl.call("glTexParameteri", 0xde1, 0x2800, 0x2600); // GL_NEAREST
+    gl.call("glTexParameteri", 0xde1, 0x2801, 0x2600);
+    gl.call("glTexParameteri", 0xde1, 0x2802, 0x812f); // GL_CLAMP_TO_EDGE
+    gl.call("glTexParameteri", 0xde1, 0x2803, 0x812f);
+    var texData = java.nio.ByteBuffer.wrap(new byte[]{(byte) 255, 0, 0, (byte) 255, 0, 0, (byte) 255, (byte) 255});
+    gl.call("glTexImage2D", 0xde1, 0, 0x1908, 2, 1, 0, 0x1908, 0x1401, texData);
+    gl.call("glTexSubImage2D", 0xde1, 0, Integer.MAX_VALUE, 0, 2, 1, 0x1908, 0x1401, texData);
+    check((int) gl.call("glGetError") == 0x501, "texture offset overflow");
+    gl.call("glUniform1i", texLoc, 1);
+    gl.call("glUniform4f", tintLoc, one, one, one, one);
+    float[] identity = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    gl.call("glUniformMatrix4fv", mvpLoc, 1, 0, identity, 0);
+
+    // Interleaved VBO (x, y, z, u, v) + EBO (unsigned short indices) for a fullscreen CCW quad at z=0.0.
+    int[] bufs = new int[2];
+    gl.call("glGenBuffers", 2, bufs, 0);
+    gl.call("glBindBuffer", 0x8892, bufs[0]);
+    var verts = java.nio.FloatBuffer.wrap(new float[]{
+        -1f, -1f, 0f, 0f, 0f,
+         1f, -1f, 0f, 1f, 0f,
+         1f,  1f, 0f, 1f, 1f,
+        -1f,  1f, 0f, 0f, 1f
+    });
+    gl.call("glBufferData", 0x8892, 20 * 4, verts, 0x88e4);
+    gl.call("glBindBuffer", 0x8893, bufs[1]);
+    var idx = java.nio.ShortBuffer.wrap(new short[]{0, 1, 2, 0, 2, 3});
+    gl.call("glBufferData", 0x8893, 6 * 2, idx, 0x88e4);
+    gl.call("glEnableVertexAttribArray", posLoc);
+    gl.call("glVertexAttribPointer", posLoc, 3, 0x1406, 0, 20, 0);
+    gl.call("glEnableVertexAttribArray", uvLoc);
+    gl.call("glVertexAttribPointer", uvLoc, 2, 0x1406, 0, 20, 16);
+    gl.call("glDrawElements", 4, 6, 0x1403, 0);
+    check((int) gl.call("glGetError") == 0x502, "indexed draw exceeds the final UV, not the position");
+    gl.call("glDrawArrays", 4, 0, 4);
+    check((int) gl.call("glGetError") == 0x502, "array draw exceeds the final UV");
+    gl.call("glVertexAttribPointer", uvLoc, 2, 0x1406, 0, 20, 12);
+
+    gl.call("glEnable", 0xb71); // GL_DEPTH_TEST
+    gl.call("glDepthFunc", 0x201); // GL_LESS
+    gl.call("glEnable", 0xb44); // GL_CULL_FACE
+    gl.call("glCullFace", 0x405); // GL_BACK
+    gl.call("glFrontFace", 0x901); // GL_CCW
+    gl.call("glDrawElements", 4, 6, 0x1403, 0);
+    check(gl.rgba(0, 0) == 0xff0000ff && gl.rgba(3, 0) == 0x0000ffff, "VBO/EBO textured quad");
+
+    // A farther quad (translated to z = +0.5) must fail depth test against z = 0.0.
+    float[] pushFar = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0.5f,1};
+    gl.call("glUniformMatrix4fv", mvpLoc, 1, 0, pushFar, 0);
+    gl.call("glUniform4f", tintLoc, 0, one, 0, one);
+    gl.call("glDrawElements", 4, 6, 0x1403, 0);
+    check(gl.rgba(0, 0) == 0xff0000ff, "depth test rejects farther quad");
+
+    // Flip front face to CW: our CCW quad is now back-facing and must be culled even when nearer (z = -0.5).
+    float[] pullNear = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,-0.5f,1};
+    gl.call("glUniformMatrix4fv", mvpLoc, 1, 0, pullNear, 0);
+    gl.call("glFrontFace", 0x900); // GL_CW
+    gl.call("glDrawElements", 4, 6, 0x1403, 0);
+    check(gl.rgba(0, 0) == 0xff0000ff, "backface culling skips back-facing quad");
+
+    // Restore CCW, enable alpha blending (50% green tint over solid red/blue), draw nearer.
+    gl.call("glFrontFace", 0x901);
+    gl.call("glEnable", 0xbe2); // GL_BLEND
+    gl.call("glBlendFunc", 0x302, 0x303); // SRC_ALPHA, ONE_MINUS_SRC_ALPHA
+    int half = Float.floatToRawIntBits(0.5f);
+    // Tint white texture or modulate: on pixel (0,0) texture is red (1,0,0,1) * tint(0,1,1,0.5) -> (0,0,0,0.5) over (1,0,0,1) -> (0.5,0,0,0.75)
+    gl.call("glUniform4f", tintLoc, 0, one, one, half);
+    gl.call("glDrawElements", 4, 6, 0x1403, 0);
+    int blended = gl.rgba(0, 0);
+    int br = (blended >>> 24) & 255;
+    check(br >= 126 && br <= 129, "blended red channel=" + br);
+
+    gl.call("glDisable", 0xbe2);
+    gl.call("glDisable", 0xb44);
+    gl.call("glDisable", 0xb71);
+    gl.call("glBindBuffer", 0x8892, 0);
+    gl.call("glBindBuffer", 0x8893, 0);
+    gl.call("glDeleteBuffers", 2, bufs, 0);
+    gl.call("glDeleteTextures", 1, texIds, 0);
+    gl.call("glUseProgram", 0);
+    gl.call("glDeleteProgram", texProg);
+    gl.call("glDeleteShader", vboVs);
+    gl.call("glDeleteShader", vboFs);
+    check((int) gl.call("glGetError") == 0, "no GL errors after full ES2 pipeline");
   }
 
   private static void egl() throws Exception {
@@ -135,20 +266,72 @@ public final class GraphicsTest {
     var info = (Vm.Obj) Platform.invoke(vm, Processes.MANAGER, "getDeviceConfigurationInfo()Landroid/content/pm/ConfigurationInfo;",
         vm.framework.context.instance(Processes.MANAGER), new Object[0]);
     int version = (int) Beans.value(info, "reqGlEsVersion", "I");
-    check(version == 0x20000 && "2.0".equals(vm.call(info, "getGlEsVersion", "()Ljava/lang/String;")), "device GLES version");
+    check(version == 0x30000 && "3.0".equals(vm.call(info, "getGlEsVersion", "()Ljava/lang/String;")), "device GLES version");
     Calls gl = new Calls();
     int[] out = {-1, -1, -1};
     Object d = gl.call("eglGetDisplay", display, 0);
     check(d != vm.framework.context.instance(display), "default EGL display");
     check((int) gl.call("eglInitialize", "Z", d, out, 1, out, 2) == 1 && out[1] == 1 && out[2] == 4, "EGL version");
     Object[] configs = new Object[2];
-    int[] attrs = {0x3040, 4, 0x3033, 1, 0x3024, 8, 0x3038};
-    check((int) gl.call("eglChooseConfig", "Z", d, attrs, 0, configs, 1, 1, out, 0) == 1 && out[0] == 1, "ES2 config");
+    int[] attrs = {0x3040, 0x40, 0x3033, 1, 0x3024, 8, 0x3038}; // EGL_OPENGL_ES3_BIT
+    check((int) gl.call("eglChooseConfig", "Z", d, attrs, 0, configs, 1, 1, out, 0) == 1 && out[0] == 1, "ES3 config");
     Object empty = vm.framework.context.instance(context);
-    Object c = gl.call("eglCreateContext", context, d, configs[1], empty, new int[]{0x3098, version >>> 16, 0x3038}, 0);
-    check((int) gl.call("eglQueryContext", "Z", d, c, 0x3098, out, 0) == 1 && out[0] == 2, "advertised context version");
-    Object p = gl.call("eglCreatePbufferSurface", surface, d, configs[1], new int[]{0x3057, 3, 0x3056, 2, 0x3038}, 0);
+    Object c = gl.call("eglCreateContext", context, d, configs[1], empty, new int[]{0x3098, 2, 0x3038}, 0);
+    check((int) gl.call("eglQueryContext", "Z", d, c, 0x3098, out, 0) == 1 && out[0] == 2, "ES 2 context version");
+    Object c3 = gl.call("eglCreateContext", context, d, configs[1], empty, new int[]{0x3098, 3, 0x3038}, 0);
+    check((int) gl.call("eglQueryContext", "Z", d, c3, 0x3098, out, 0) == 1 && out[0] == 3, "ES 3 context version");
+    Object p = gl.call("eglCreatePbufferSurface", surface, d, configs[1], new int[]{0x3057, 4, 0x3056, 4, 0x3038}, 0);
+    check((int) gl.call("eglMakeCurrent", "Z", d, p, p, c3) == 1, "bind ES3");
+    check(gl.call("glGetString", "Ljava/lang/String;", 0x1f02).toString().startsWith("OpenGL ES 3.0"), "GL ES3 version string");
+    gl.call("glGetIntegerv", "V", 0x821b, out, 0);
+    check(out[0] == 3, "GL_MAJOR_VERSION=3");
+    // Exercise ES 3.0 shader (#version 300 es) + VAO.
+    int[] vaos = new int[1];
+    Platform.invoke(vm, "Landroid/opengl/GLES30;", "glGenVertexArrays(I[II)V", null, new Object[]{1, vaos, 0});
+    Platform.invoke(vm, "Landroid/opengl/GLES30;", "glBindVertexArray(I)V", null, new Object[]{vaos[0]});
+    int v3 = (int) gl.call("glCreateShader", "I", 0x8b31);
+    gl.call("glShaderSource", "V", v3, "#version 300 es\nlayout(location = 0) in vec2 aPos;\nvoid main(){ gl_Position = vec4(aPos, 0.0, 1.0); }");
+    gl.call("glCompileShader", "V", v3);
+    int f3 = (int) gl.call("glCreateShader", "I", 0x8b30);
+    gl.call("glShaderSource", "V", f3, "#version 300 es\nprecision mediump float;\nout vec4 fragColor;\nvoid main(){ fragColor = vec4(0.0, 1.0, 0.0, 1.0); }");
+    gl.call("glCompileShader", "V", f3);
+    int p3 = (int) gl.call("glCreateProgram", "I");
+    gl.call("glAttachShader", "V", p3, v3);
+    gl.call("glAttachShader", "V", p3, f3);
+    gl.call("glLinkProgram", "V", p3);
+    gl.call("glUseProgram", "V", p3);
+    var tri3 = java.nio.FloatBuffer.wrap(new float[]{-1f, -1f, 3f, -1f, -1f, 3f});
+    gl.call("glVertexAttribPointer", "V", 0, 2, 0x1406, 0, 0, tri3);
+    gl.call("glEnableVertexAttribArray", "V", 0);
+    gl.call("glDrawArrays", "V", 4, 0, 3);
+    var px3 = java.nio.ByteBuffer.allocateDirect(4);
+    gl.call("glReadPixels", "V", 1, 1, 1, 1, 0x1908, 0x1401, px3);
+    check(px3.getInt(0) == 0x00ff00ff, "ES3 #version 300 es VAO draw");
+    // A diagonal crosses exactly two of four samples at (0,0). A pixel-center-only
+    // implementation would give either all green or all black after the resolve.
+    int[] fb = new int[2];
+    gl.call("glGenFramebuffers", "V", 1, fb, 0);
+    gl.call("glGenRenderbuffers", "V", 1, fb, 1);
+    gl.call("glBindFramebuffer", "V", 0x8d40, fb[0]);
+    check((int) gl.call("glCheckFramebufferStatus", "I", 0x8d40) == 0x8cd7, "missing color attachment");
+    gl.call("glBindRenderbuffer", "V", 0x8d41, fb[1]);
+    gl.call("glRenderbufferStorageMultisample", "V", 0x8d41, 4, 0x8058, 4, 4);
+    gl.call("glFramebufferRenderbuffer", "V", 0x8d40, 0x8ce0, 0x8d41, fb[1]);
+    gl.call("glClearColor", "V", 0, 0, 0, Float.floatToIntBits(1));
+    gl.call("glClear", "V", 0x4000);
+    gl.call("glVertexAttribPointer", "V", 0, 2, 0x1406, 0, 0,
+        java.nio.FloatBuffer.wrap(new float[]{-1f, -1f, -.5f, -1f, -1f, -.5f}));
+    gl.call("glDrawArrays", "V", 4, 0, 3);
+    gl.call("glBindFramebuffer", "V", 0x8ca9, 0);
+    gl.call("glBlitFramebuffer", "V", 0, 0, 4, 4, 0, 0, 4, 4, 0x4000, 0x2600);
+    gl.call("glDeleteFramebuffers", "V", 1, fb, 0);
+    gl.call("glDeleteRenderbuffers", "V", 1, fb, 1);
+    gl.call("glReadPixels", "V", 0, 0, 1, 1, 0x1908, 0x1401, px3);
+    check(px3.getInt(0) == 0x008000ff && (int) gl.call("glGetError", "I") == 0, "four-sample diagonal");
+    Platform.invoke(vm, "Landroid/opengl/GLES30;", "glBindVertexArray(I)V", null, new Object[]{0});
+    Platform.invoke(vm, "Landroid/opengl/GLES30;", "glDeleteVertexArrays(I[II)V", null, new Object[]{1, vaos, 0});
     check((int) gl.call("eglMakeCurrent", "Z", d, p, p, c) == 1 && gl.call("eglGetCurrentContext", context) == c, "bind");
+    check((int) gl.call("eglDestroyContext", "Z", d, c3) == 1, "destroy ES3 context");
     var worker = new java.util.concurrent.FutureTask<>(() -> gl.call("eglGetCurrentContext", context) == empty
         && (int) gl.call("eglMakeCurrent", "Z", d, p, p, c) == 0 && (int) gl.call("eglGetError", "I") == 0x3002);
     new Thread(worker, "apksim-egl-test").start();
@@ -176,7 +359,9 @@ public final class GraphicsTest {
     check(gl.call("glGetString", "Ljava/lang/String;", 0x1f02).toString().startsWith("OpenGL ES 2.0"), "GL version");
     gl.call("glGetIntegerv", "V", 0xd33, out, 0);
     check(out[0] == 4096, "largest texture");
-    check(gl.call("glDrawArrays", "V", 4, 0, 3) == Platform.MISSING, "a depth-tested draw must be refused by name");
+    gl.call("glEnable", "V", 0xb90); // GL_STENCIL_TEST remains unsupported
+    check(gl.call("glDrawArrays", "V", 4, 0, 3) == Platform.MISSING, "a stencil-tested draw must be refused by name");
+    gl.call("glDisable", "V", 0xb90);
     triangles(vm.framework.graphics.egl);
     Object ten = Platform.invoke(vm, "Ljavax/microedition/khronos/egl/EGLContext;", "getGL()Ljavax/microedition/khronos/opengles/GL;", (Vm.Obj) c, new Object[0]);
     check(vm.isInstance(ten, "Ljavax/microedition/khronos/opengles/GL11;") && vm.isInstance(ten, "Ljavax/microedition/khronos/opengles/GL10Ext;"), "GL object");
@@ -225,8 +410,8 @@ public final class GraphicsTest {
       int half = Float.floatToIntBits(.5f), some = Float.floatToIntBits(.4f);
       egl.gl("glClearColor", new Object[]{some, 0, 0, half});
       long start = System.nanoTime();
-      for (int i = 0; i < 7; i++) { egl.gl("glClear", new Object[]{0x4000}); egl.call(vm, "eglSwapBuffers", "Z", new Object[]{d, s}); }
-      check(System.nanoTime() - start > 90_000_000, "swaps wait for the display");
+      for (int i = 0; i < 12; i++) { egl.gl("glClear", new Object[]{0x4000}); egl.call(vm, "eglSwapBuffers", "Z", new Object[]{d, s}); }
+      check(System.nanoTime() - start > 80_000_000, "swaps wait for the display");
       BufferedImage drawn = GuestCanvas.buffer(822, 1782);
       Vm.Obj canvas = new GuestCanvas(GuestCanvas.graphics(drawn), 822, 1782, null).peer;
       vm.call(view, "draw", "(Landroid/graphics/Canvas;)V", canvas);

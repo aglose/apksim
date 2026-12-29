@@ -1022,6 +1022,22 @@ The device-difference probe catches framework getters that answer null, a defaul
 
 ## ART test input
 
+With the debug Compose APKs built, `python3 scripts/art-guest-check.py` checks the identity and
+outcome of each selected AndroidX test and verifies a child process starts for the remote provider.
+On Apple Silicon use `--graphics --descriptors --webview` for translated GLES, file ownership and offline WebKit
+with the trusted sample. Each group runs headlessly with networking disabled.
+
+Small fixture suites sharing the UI thread wait at most one display interval for a pending
+traversal in `InstrumentationApi.idle`. A TextureView listener may otherwise never get the first surface
+before its caller waits for a render thread. A packaged JUnit runner has a separate test
+thread, so the main loop can draw at the next vsync. Run all five replaced-class fixture
+tests together to exercise the transition between views.
+
+At the end of a declared-process guest, stop admitting Binder callbacks, interrupt running
+calls and wait for them and the process queues to drain. If that fails, retire the worker
+even when a failing listener suppressed the shutdown exception. `ArtPipeTransferTest`
+covers callbacks after disconnection and `InstrumentationTest` checks the combined failure.
+
 TestInput hands input from the instrumentation thread to the UI queue. A synchronous injection
 from the main thread throws to avoid a self-wait. The focused window gets key events, the virtual
 keyboard maps strings, and screen coordinates pass through the same per-window touch dispatcher

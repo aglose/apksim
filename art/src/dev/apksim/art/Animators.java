@@ -11,11 +11,11 @@ import java.util.Map;
 final class Animators {
   private static final String PKG = "Landroid/animation/", ANIMATOR = PKG + "Animator;", VALUE = PKG + "ValueAnimator;", SET = PKG + "AnimatorSet;",
       OBJECT = PKG + "ObjectAnimator;", HOLDER = PKG + "PropertyValuesHolder;", KEYFRAME = PKG + "Keyframe;", STATES = PKG + "StateListAnimator;";
-  private static final int FRAME = 16;
+  private static final int FRAME = 8;
   private final Vm vm;
   private final List<Value> running = new ArrayList<>();
   private final List<Widget> moving = new ArrayList<>();
-  private long nextFrame;
+  private long nextFrameNs = Long.MIN_VALUE;
 
   Animators(Vm vm) { this.vm = vm; }
 
@@ -40,12 +40,24 @@ final class Animators {
 
   // ---- frames ----
 
-  long delay(long now) { return running.isEmpty() && moving.isEmpty() ? Long.MAX_VALUE : Math.max(0, nextFrame - now); }
+  void rateChanged() { nextFrameNs = Long.MIN_VALUE; }
+  long delayNanos(long nowNs) {
+    if (running.isEmpty() && moving.isEmpty()) return Long.MAX_VALUE;
+    return nextFrameNs <= nowNs ? 0 : nextFrameNs - nowNs;
+  }
+
+  long delay(long now) {
+    long ns = delayNanos(now * 1_000_000L);
+    return ns == Long.MAX_VALUE ? Long.MAX_VALUE : (ns + 999_999L) / 1_000_000L;
+  }
 
   /** Step everything that is due. True when an animation ran. */
-  boolean animate(long now) {
-    if (delay(now) > 0) return false;
-    nextFrame = now + FRAME;
+  boolean animateNanos(long nowNs) {
+    if (delayNanos(nowNs) > 0) return false;
+    long frameNs = vm.framework.frameNanos();
+    if (nextFrameNs == Long.MIN_VALUE || nowNs - nextFrameNs >= frameNs) nextFrameNs = nowNs + frameNs;
+    else nextFrameNs += frameNs;
+    long now = nowNs / 1_000_000L;
     for (Value v : running.toArray(Value[]::new)) if (running.contains(v)) v.frame(now);
     for (Widget w : List.copyOf(moving)) {
       if (w.animation == null || w.animation.ended || w.attachedWin() == null) moving.remove(w);
@@ -53,6 +65,7 @@ final class Animators {
     }
     return true;
   }
+  boolean animate(long now) { return animateNanos(now * 1_000_000L); }
   void run(Widget w) { if (!moving.contains(w)) moving.add(w); wake(); }
   private void wake() { vm.framework.invalidate(); vm.wakeMain(); }
 
@@ -258,7 +271,10 @@ final class Animators {
       Animators all = vm.framework.animators;
       if (worker) turn();
       else if (!all.running.contains(this)) all.running.add(this);
-      if (!worker && all.running.size() == 1) all.nextFrame = Math.min(Math.max(all.nextFrame, vm.framework.now()), vm.framework.now() + FRAME);
+      if (!worker && all.running.size() == 1) {
+        long nowNs = vm.framework.nowNanos(), frameNs = vm.framework.frameNanos();
+        all.nextFrameNs = Math.min(Math.max(all.nextFrameNs, nowNs), nowNs + frameNs);
+      }
       if (delay == 0 || seek >= 0 || reversing) {
         begin();
         if (seek == -1) setCurrentPlayTime(0); else setCurrentFraction(seek);
@@ -269,12 +285,12 @@ final class Animators {
     /** Frames of an animator that another looper's thread started, on that thread. */
     private void turn() {
       int mine = ++turns;
-      vm.framework.loopers.postHere(() -> {
+      vm.framework.loopers.postHereAtNanos(() -> {
         if (mine != turns) return;
         frame(vm.framework.now());
         vm.framework.invalidate();
         if (mine == turns) turn();
-      }, FRAME);
+      }, vm.framework.nowNanos() + vm.framework.frameNanos());
     }
     // The public duration and play time are in animation time. The frame clock is in wall time.
     private long scaledDuration() { return (long) (duration * (double) getDurationScale(vm)); }

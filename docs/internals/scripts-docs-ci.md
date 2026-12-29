@@ -1658,7 +1658,11 @@ On a Mac scripts/art-adb-install.py also uses the sandboxed launcher unless `--j
 
 On the Mac job, build both engines before running scripts/art_plugin_check.py. It compiles
 two service examples once and checks the same JARs on both runtimes, including a failed install
-and a client reconnecting between tests. scripts/art-automation-check.py compares JUnit XML
+and a client reconnecting between tests. The portable probe also checks shared endpoint
+lifetime and Parcel arrays. The optional `scripts/portable-pilot-check.py` runs the fusedloc,
+wearable and portable debug fixtures sequentially with networking disabled. See
+`examples/service-plugin/README.md` for offline builds and the client versions.
+scripts/art-automation-check.py compares JUnit XML
 test identities with the default engine for whole, isolated and sharded ART runs, then drives
 the offline MCP server over stdio. With --compose-apks pointing to the sample's outputs/apk
 directory, it also requires 26 named AndroidX tests to execute on both engines and pass in
@@ -1671,11 +1675,17 @@ require both HTTP clients to receive the recording, check airplane mode and hand
 For a trusted sample build, add --allow-native to --compose-apks DIR for four additional ART-only GLES
 tests. They check a triangle and JNI version query, a SurfaceTexture window, display lifetime and thread-local
 pbuffers. The check requires all four XML identities and rejects skips.
+`scripts/art-guest-check.py` runs the debug Compose instrumentation headless and offline.
+It checks every expected method and rejects missing, skipped, duplicate and unfinished tests.
+The provider check requires the second process to start. Add `--graphics` or `--descriptors`
+for the trusted sample's translated ARM64 code and `--webview` for local pages, guest cookies
+and provider APIs on a Mac with WebKit. The descriptor group exercises shared Java and
+ARM64 file offsets, adopt, detach, duplication and resource cleanup in a single VM.
 The standalone checks also exercise the media descriptor range, replay and traffic profiles. To verify
 signed instrumentation through an isolated adb server run scripts/art-adb-install.py with the Android SDK.
 The ART app and activity probe starts fresh with --permissions grant to match the reference
 capture. Keep emulator differences separate from the direct engine comparison.
 Run scripts/art-issues.py separately with --engine apksim
 and --engine art so a regression identifies its engine. scripts/art-check.py also runs ART's
-plugin checks on its own. APKSIM_TEST_ART_WEBVIEW=1 includes the native offline WebKit check
-on a Mac with work/runtime/libwebview.dylib.
+plugin checks on its own. BrowserProviderTest is portable. APKSIM_TEST_ART_WEBVIEW=1 adds
+the native offline WebViewTest on a Mac with work/runtime/libwebview.dylib.

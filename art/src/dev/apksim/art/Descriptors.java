@@ -5,6 +5,8 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
@@ -22,22 +24,51 @@ final class Descriptors {
   private static final String IN = "Ljava/io/FileInputStream;", OUT = "Ljava/io/FileOutputStream;";
   private static final int CREATE = 0x08000000, READ = 0x10000000, WRITE = 0x20000000, TRUNCATE = 0x04000000, APPEND = 0x02000000;
 
-  /** One open number: a guest file, a host-backed Test Storage file, or an end of a pipe. */
+  /** One open number for a guest file, Test Storage channel, pipe end or guest socket. */
   static final class Fd {
     final int number;
     final Obj file;
     final String path;
     final End input;
     final FileChannel host;
+    ArmLooper socket;
+    Fd(int number, ArmLooper socket) {
+      this(number, null, "socket:", null);
+      this.socket = socket;
+    }
     int mode;
-    boolean closed;
-    Object listener;
+    volatile boolean closed;
+    Object handler, listener;
+    boolean nativeFile;
+    ArmFiles.Open description; // shared file position and status flags, also for translated libc
+    private volatile Adoption owner;
+    private Handle handle;
+    void checkOpen() throws IOException { if (closed) throw new IOException("Stream Closed"); }
+    synchronized Handle handle() {
+      if (handle == null) handle = new Handle(this);
+      return handle;
+    }
+    synchronized void invalidate() {
+      closed = true;
+      owner = null;
+      if (handle != null) handle.data = "";
+    }
     int[] uses = {1}; // shared by duplicates, the last one closes the file
     Fd(int number, Obj file, String path, End end) { this(number, file, path, end, null); }
     Fd(int number, Obj file, String path, End end, FileChannel host) {
       this.number = number; this.file = file; this.path = path; this.input = end; this.host = host;
     }
   }
+  /** One Java FileDescriptor per number, even when two numbers have the same cursor. */
+  static final class Handle extends Obj {
+    final Fd owner;
+    Handle(Fd fd) {
+      super(FD);
+      owner = fd;
+      data = fd.closed ? "" : fd.file != null ? fd.file.data : fd.input != null ? fd.input : fd;
+    }
+  }
+
   /** An end of a pipe. */
   interface End extends java.io.Closeable {
     boolean open();
@@ -46,8 +77,26 @@ final class Descriptors {
   }
   private record Asset(Obj parcel, long start, long length, Obj extras) {}
 
+  /** A bare number lives until native close. Once adopted it lives only as long as its Java owner.
+   * Drain on guest calls so a host cleanup thread never calls into a VM. A stale reference cannot
+   * close a detached descriptor or a new file that reused its number. */
+  private static final class Adoption extends WeakReference<Obj> {
+    final Fd fd;
+    Adoption(Obj owner, Fd fd, ReferenceQueue<Obj> queue) {
+      super(owner, queue);
+      this.fd = fd;
+    }
+  }
+  private final ReferenceQueue<Obj> abandoned = new ReferenceQueue<>();
+
+  void reap(Vm vm) {
+    for (Adoption a; (a = (Adoption) abandoned.poll()) != null; )
+      if (a.fd.owner == a) close(vm, a.fd);
+  }
+
   private final Map<Integer, Fd> open = new LinkedHashMap<>();
   private final FdNumbers numbers;
+  private int nativeFiles;
   private Descriptors(Vm vm) { numbers = FdNumbers.of(vm); }
 
   static Descriptors of(Vm vm) { return vm.state(Descriptors.class, Descriptors::new); }
@@ -57,18 +106,23 @@ final class Descriptors {
   /** A test that leaks a descriptor cannot keep a host file open in the worker's next guest. */
   synchronized void closeTestFiles() {
     for (Fd fd : open.values()) if (fd.host != null) {
-      fd.closed = true;
+      fd.invalidate();
       try { fd.host.close(); } catch (IOException ignored) {}
     }
   }
 
-  private synchronized Fd add(Obj file, String path, End end) {
-    return add(file, path, end, null);
+  private int next() {
+    if (open.size() - nativeFiles >= 1024) throw new Vm.Thrown(new FileNotFoundException("open failed: EMFILE (Too many open files)"));
+    return numbers.take();
   }
 
-  private synchronized Fd add(Obj file, String path, End end, FileChannel host) {
-    if (open.size() >= 1024) throw new Vm.Thrown(new FileNotFoundException("open failed: EMFILE (Too many open files)"));
-    Fd fd = new Fd(numbers.take(), file, path, end, host);
+  private synchronized Fd add(Obj file, String path, End end, FileChannel host, int mode) {
+    Fd fd = new Fd(next(), file, path, end, host);
+    fd.mode = mode;
+    if (file != null) {
+      int flags = (mode & WRITE) == 0 ? 0 : (mode & READ) == 0 ? 1 : 2;
+      fd.description = new ArmFiles.Open(file, null, flags | ((mode & APPEND) != 0 ? 0x400 : 0) | 0x80000);
+    }
     open.put(fd.number, fd);
     return fd;
   }
@@ -92,7 +146,7 @@ final class Descriptors {
       }
       FileChannel channel = FileChannel.open(file, options);
       try {
-        return peer(of(vm).add(null, file.getFileName().toString(), null, channel));
+        return peer(of(vm).add(null, file.getFileName().toString(), null, channel, mode));
       } catch (RuntimeException failure) {
         channel.close();
         throw failure;
@@ -106,11 +160,67 @@ final class Descriptors {
     return stream(vm, peer(fd), write).data;
   }
 
-  private static Obj duplicateHost(Vm vm, Fd from) {
-    Fd copy = of(vm).add(null, from.path, null, from.host);
-    copy.uses = from.uses;
-    from.uses[0]++;
+  synchronized boolean nativeFull() { return nativeFiles >= 4096; }
+
+  /** Native opens use their own quota but install the very same guest descriptors as Java. */
+  synchronized int addNative(Obj file, int flags) {
+    if (nativeFull()) return -1;
+    GuestFiles.Cursor cursor = (GuestFiles.Cursor) file.data;
+    Fd fd = new Fd(numbers.take(), file, cursor.path, null);
+    fd.mode = (cursor.read ? READ : 0) | (cursor.write ? WRITE : 0) | (cursor.append ? APPEND : 0);
+    fd.description = new ArmFiles.Open(file, null, flags);
+    fd.nativeFile = true;
+    nativeFiles++;
+    open.put(fd.number, fd);
+    return fd.number;
+  }
+
+  private static Fd copy(Fd from, int number, boolean detach) {
+    Fd copy = new Fd(number, from.file, from.path, from.input == null || detach ? from.input : from.input.copy(), from.host);
+    copy.mode = from.mode;
+    copy.description = from.description;
+    if (from.input == null) {
+      copy.uses = from.uses;
+      if (!detach) copy.uses[0]++;
+    }
+    return copy;
+  }
+
+  private Obj duplicate(Fd from) {
+    if (from.socket != null) {
+      synchronized (from.socket) {
+        if (!from.closed) return peer(from.socket.socketDescriptor(from.number, true));
+        throw new Vm.Thrown(new IOException("dup failed: EBADF (Bad file descriptor)"));
+      }
+    }
+    return duplicateFile(from);
+  }
+
+  private synchronized Obj duplicateFile(Fd from) {
+    if (from.closed) throw new Vm.Thrown(new IOException("dup failed: EBADF (Bad file descriptor)"));
+    Fd copy = copy(from, next(), false);
+    open.put(copy.number, copy);
     return peer(copy);
+  }
+
+  synchronized int duplicateNative(Fd from, int to, int minimum) {
+    if (from.closed || nativeFull()) return -1;
+    if (to < 0) to = numbers.take(minimum);
+    else numbers.claim(to);
+    Fd copy = copy(from, to, false);
+    copy.nativeFile = true;
+    nativeFiles++;
+    open.put(to, copy);
+    return to;
+  }
+
+  /** Wrappers share their Java owner. Detach invalidates all of them, leaving the number open. */
+  private synchronized void detach(Fd from) {
+    if (from.closed) throw new Vm.Thrown(new IllegalStateException("Already closed"));
+    Fd bare = copy(from, from.number, true);
+    bare.nativeFile = from.nativeFile;
+    from.invalidate();
+    open.put(bare.number, bare);
   }
 
   private static Obj peer(Fd fd) {
@@ -146,13 +256,12 @@ final class Descriptors {
   private static Obj registerFile(Vm vm, Obj access, String path, int mode) {
     Fd fd;
     try {
-      fd = of(vm).add(access, path, null);
+      fd = of(vm).add(access, path, null, null, mode);
     } catch (RuntimeException | Error failure) {
       // No registered descriptor will close this cursor if the table is full.
       ((GuestFiles.Cursor) access.data).close();
       throw failure;
     }
-    fd.mode = mode;
     return peer(fd);
   }
 
@@ -252,13 +361,12 @@ final class Descriptors {
 
   private static void attach(Vm vm, Obj stream, Object parcel, boolean write, long start, long length) {
     Fd fd = fd(parcel);
+    if (fd.socket != null) throw new Vm.Thrown(new IOException("Socket streams are unsupported"));
+    Object host;
     if (fd.input != null) {
       if (write != fd.input instanceof Sink) throw new Vm.Thrown(new IllegalStateException(write ? "read end" : "write end"));
-      stream.data = fd.input;
-      return;
-    }
-    Object host;
-    if (fd.host != null) {
+      host = fd.input;
+    } else if (fd.host != null) {
       try {
         if (start > 0) fd.host.position(start);
       } catch (IOException e) { throw new Vm.Thrown(e); }
@@ -285,7 +393,8 @@ final class Descriptors {
       this.fd = fd;
       this.close = close;
     }
-    @Override public void write(byte[] b, int at, int n) throws IOException { out.write(b, at, n); }
+    @Override public void write(int value) throws IOException { fd.checkOpen(); out.write(value); }
+    @Override public void write(byte[] b, int at, int n) throws IOException { fd.checkOpen(); out.write(b, at, n); }
     @Override public void close() { close.run(); }
   }
 
@@ -300,19 +409,21 @@ final class Descriptors {
       left = length < 0 ? Long.MAX_VALUE : length;
     }
     @Override public int read() throws IOException {
+      fd.checkOpen();
       if (left <= 0) return -1;
       int value = in.read();
       if (value >= 0) left--;
       return value;
     }
     @Override public int read(byte[] b, int at, int n) throws IOException {
+      fd.checkOpen();
       if (left <= 0) return n == 0 ? 0 : -1;
       int count = in.read(b, at, (int) Math.min(n, left));
       if (count > 0) left -= count;
       return count;
     }
-    @Override public long skip(long n) throws IOException { long skipped = in.skip(Math.min(n, left)); left -= skipped; return skipped; }
-    @Override public int available() throws IOException { return (int) Math.min(left, in.available()); }
+    @Override public long skip(long n) throws IOException { fd.checkOpen(); long skipped = in.skip(Math.min(n, left)); left -= skipped; return skipped; }
+    @Override public int available() throws IOException { fd.checkOpen(); return (int) Math.min(left, in.available()); }
     @Override public void close() { close.run(); }
   }
 
@@ -320,23 +431,41 @@ final class Descriptors {
   static boolean close(Vm vm, int number) {
     Fd fd = of(vm).get(number);
     if (fd == null) return false;
-    close(vm, peer(fd));
-    return true;
+    return close(vm, fd);
   }
 
   static void close(Vm vm, Obj parcel) {
-    if (!(parcel.data instanceof Fd fd) || fd.closed) return;
-    fd.closed = true;
-    Descriptors table = of(vm);
-    synchronized (table) { if (table.open.remove(fd.number) != null) table.numbers.free(fd.number); }
-    if (fd.file != null) {
-      if (--fd.uses[0] == 0) vm.call(fd.file, "close", "()V");
-    } else if (fd.host != null) {
-      if (--fd.uses[0] == 0) try { fd.host.close(); } catch (IOException e) { throw new Vm.Thrown(e); }
-    } else {
-      try { fd.input.close(); } catch (IOException e) { throw new Vm.Thrown(e); }
+    if (parcel.data instanceof Fd fd) close(vm, fd);
+  }
+
+  static boolean close(Vm vm, Fd fd) {
+    if (fd.socket != null) {
+      if (!fd.socket.releaseSocket(fd, false)) return false;
+      notifyListener(vm, fd, false);
+      return true;
     }
-    if (fd.listener != null) vm.call(fd.listener, "onClose", "(Ljava/io/IOException;)V", (Object) null);
+    Descriptors table = of(vm);
+    boolean last;
+    synchronized (table) {
+      if (fd.closed || !table.open.remove(fd.number, fd)) return false;
+      fd.invalidate();
+      if (fd.nativeFile) table.nativeFiles--;
+      table.numbers.free(fd.number);
+      last = --fd.uses[0] == 0;
+    }
+    if (last) {
+      if (fd.file != null) vm.call(fd.file, "close", "()V");
+      else try { if (fd.host != null) fd.host.close(); else fd.input.close(); }
+      catch (IOException e) { throw new Vm.Thrown(e); }
+    }
+    notifyListener(vm, fd, false);
+    return true;
+  }
+
+  private static void notifyListener(Vm vm, Fd fd, boolean detached) {
+    if (fd.listener == null) return;
+    Object error = detached ? Platform.error(vm, "Landroid/os/ParcelFileDescriptor$FileDescriptorDetachedException;", "Already detached").value : null;
+    Tasks.post(vm, fd.handler, () -> vm.call(fd.listener, "onClose", "(Ljava/io/IOException;)V", error));
   }
 
   /** Completed guest shell output. Allow a large dump to be read without blocking its own producer. */
@@ -354,12 +483,31 @@ final class Descriptors {
 
   static Obj wrapEnd(Vm vm, End end) {
     try {
-      return peer(of(vm).add(null, "pipe:", end));
+      return peer(of(vm).add(null, "pipe:", end, null, 0));
     } catch (RuntimeException | Error failure) {
       // copy() already counts the endpoint. An unregistered writer would prevent EOF.
       try { end.close(); } catch (IOException e) { failure.addSuppressed(e); }
       throw failure;
     }
+  }
+
+  static Obj[] pipeObjects(Vm vm) {
+    Object ends = pipe(vm);
+    return new Obj[]{(Obj) Interpreter.arrayGet(ends, 0), (Obj) Interpreter.arrayGet(ends, 1)};
+  }
+
+  static InputStream hostInputStream(Vm vm, Obj parcel) {
+    Obj stream = stream(vm, parcel, false);
+    return (InputStream) stream.data;
+  }
+
+  static OutputStream hostOutputStream(Vm vm, Obj parcel) {
+    Obj stream = stream(vm, parcel, true);
+    return (OutputStream) stream.data;
+  }
+
+  static boolean isClosed(Obj parcel) {
+    return !(parcel.data instanceof Fd fd) || fd.closed;
   }
 
   private static Object pipe(Vm vm) {
@@ -390,25 +538,43 @@ final class Descriptors {
       int open = method.indexOf('(');
       return vm.callback(write ? OUT : IN, self, method.substring(0, open), method.substring(open), a);
     }
+    of(vm).reap(vm);
     switch (method) {
       case "open(" + FILE + "I)" + PFD -> { return open(vm, Objects.requireNonNull(a[0]), (int) a[1]); }
       case "open(" + FILE + "ILandroid/os/Handler;Landroid/os/ParcelFileDescriptor$OnCloseListener;)" + PFD -> {
         Obj made = open(vm, Objects.requireNonNull(a[0]), (int) a[1]);
-        Object listener = a[3];
-        ((Fd) made.data).listener = listener;
+        Fd fd = (Fd) made.data;
+        fd.handler = a[2];
+        fd.listener = a[3];
         return made;
+      }
+      case "wrap(" + PFD + "Landroid/os/Handler;Landroid/os/ParcelFileDescriptor$OnCloseListener;)" + PFD -> {
+        Fd fd = fd(a[0]);
+        fd.handler = a[1];
+        fd.listener = a[2];
+        Obj wrapper = peer(fd);
+        Beans.set(wrapper, "@wrapped", a[0]);
+        return wrapper;
       }
       case "parseMode(" + S + ")I" -> { return mode((String) a[0]); }
       case "createPipe()[" + PFD, "createReliablePipe()[" + PFD -> { return pipe(vm); }
       case "adoptFd(I)" + PFD, "fromFd(I)" + PFD -> {
-        Fd fd = of(vm).get((int) a[0]);
-        if (fd == null) throw new Vm.Thrown(new IOException("Bad file descriptor " + a[0]));
-        return peer(fd);
+        int number = (int) a[0];
+        boolean copy = method.startsWith("fromFd");
+        Fd fd = of(vm).get(number);
+        if (fd != null && copy) return of(vm).duplicate(fd);
+        if (fd == null && vm.natives.started() != null) fd = vm.natives.started().libc.looper.socketDescriptor(number, copy);
+        if (fd == null) throw new Vm.Thrown(new IOException("Bad file descriptor " + number));
+        Obj made = peer(fd);
+        if (!copy) fd.owner = new Adoption(made, fd, of(vm).abandoned);
+        return made;
       }
       case "dup(" + FD + ")" + PFD -> {
-        Object from = ((Obj) Objects.requireNonNull(a[0])).data;
+        Obj handle = (Obj) Objects.requireNonNull(a[0]);
+        if (handle instanceof Handle h) return of(vm).duplicate(h.owner);
+        Object from = handle.data;
         try {
-          if (from instanceof Fd f && f.host != null && !f.closed) return duplicateHost(vm, f);
+          if (from instanceof Fd f && f.host != null && !f.closed) return of(vm).duplicate(f);
           if (from instanceof End end && end.open()) return wrapEnd(vm, end.copy());
           if (from instanceof GuestFiles.Cursor c && c.open()) {
             Obj access = vm.allocate("Ljava/io/RandomAccessFile;");
@@ -419,12 +585,19 @@ final class Descriptors {
         } catch (IOException closed) { throw new Vm.Thrown(closed); }
         throw new Vm.Thrown(new IOException("dup failed: EBADF (Bad file descriptor)"));
       }
-      case "<init>(" + PFD + ")V" -> { self.data = fd(a[0]); return null; }
+      case "<init>(" + PFD + ")V" -> { self.data = fd(a[0]); Beans.set(self, "@wrapped", a[0]); return null; }
     }
     if (self == null) return Platform.MISSING;
     switch (method) {
       case "getFd()I" -> { return fd(self).number; }
-      case "detachFd()I" -> { int number = fd(self).number; self.data = null; return number; }
+      case "detachFd()I" -> {
+        Fd from = fd(self);
+        int number = from.number;
+        if (from.socket == null) of(vm).detach(from);
+        else if (!from.socket.releaseSocket(from, true)) throw new Vm.Thrown(new IllegalStateException("Already closed"));
+        notifyListener(vm, from, true);
+        return number;
+      }
       case "close()V" -> { close(vm, self); return null; }
       case "closeWithError(" + S + ")V" -> { close(vm, self); return null; }
       case "checkError()V" -> { return null; }
@@ -436,24 +609,8 @@ final class Descriptors {
         }
         return f.file == null ? -1L : vm.call(f.file, "length", "()J");
       }
-      case "getFileDescriptor()" + FD -> {
-        if (fd(self).file == null) {
-          Obj out = new Obj(FD);
-          out.data = fd(self).host == null ? fd(self).input : fd(self);
-          return out;
-        }
-        return vm.call(fd(self).file, "getFD", "()" + FD);
-      }
-      case "dup()" + PFD -> {
-        Fd from = fd(self);
-        if (from.host != null) return duplicateHost(vm, from);
-        if (from.file == null) return wrapEnd(vm, from.input.copy());
-        Fd copy = of(vm).add(from.file, from.path, null);
-        copy.mode = from.mode;
-        copy.uses = from.uses;
-        from.uses[0]++;
-        return peer(copy);
-      }
+      case "getFileDescriptor()" + FD -> { return ((Fd) self.data).handle(); }
+      case "dup()" + PFD -> { return of(vm).duplicate((Fd) self.data); }
       case "describeContents()I" -> { return 1; }
       case "toString()" + S -> { return "{ParcelFileDescriptor: " + (self.data instanceof Fd fd ? fd.path : "closed") + "}"; }
     }
@@ -510,6 +667,7 @@ final class Descriptors {
   static final String JAVA = "Ljava/io/FileDescriptor;";
   /** FileDescriptor.descriptor, a hidden field that native libraries read. */
   static int number(Vm vm, Obj descriptor) {
+    if (descriptor instanceof Handle h) return h.owner.closed ? -1 : h.owner.number;
     Object data = descriptor.data;
     if (data == null || data.equals("")) return -1;
     if (data instanceof Fd fd) return fd.closed ? -1 : fd.number;

@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 
 /**
@@ -34,6 +35,7 @@ final class ArtBinders implements AutoCloseable {
     @Override protected Answer serve(Obj b, int handle, int code, int flags, byte[] payload, Caller who) {
       return ArtBinders.this.serve(b, handle, code, flags, payload, who);
     }
+    @Override protected void dispatch(Runnable task) { callback(task); }
     @Override protected void died(int port) { ArtBinders.this.died(port); }
     @Override protected void stream(long token, Wire s, DataInputStream in) throws IOException {
       Descriptors.End end = pipes.remove(token);
@@ -155,10 +157,10 @@ final class ArtBinders implements AutoCloseable {
     }
 
     private void run(Runnable told) {
-      Thread t = new Thread(() -> {
+      Thread t = new Thread(() -> callback(() -> {
         try { told.run(); }
         catch (Throwable e) { if (!closed) System.err.println("[apksim] a death recipient threw: " + e); }
-      }, "apksim-binder-died"); // not the pool: at the end of a run it takes nothing more
+      }), "apksim-binder-died"); // not the pool: at the end of a run it takes nothing more
       t.setDaemon(true);
       t.start();
     }
@@ -228,6 +230,47 @@ final class ArtBinders implements AutoCloseable {
         return made;
       });
     }
+  }
+
+  // Tracking the live connections alone misses one-way work still draining after a disconnect,
+  // and a reentrant call may be running on its original caller instead of the pool.
+  private final Set<Thread> callbacks = new HashSet<>();
+  private boolean retiring;
+
+  void callback(Runnable task) {
+    Thread thread = Thread.currentThread();
+    boolean outer;
+    synchronized (callbacks) {
+      if (retiring) return;
+      outer = callbacks.add(thread);
+    }
+    try {
+      task.run();
+    } finally {
+      if (outer) synchronized (callbacks) {
+        callbacks.remove(thread);
+        if (callbacks.isEmpty()) callbacks.notifyAll();
+      }
+    }
+  }
+
+  void interruptCallbacks() {
+    synchronized (callbacks) {
+      retiring = true;
+      for (Thread thread : callbacks) thread.interrupt();
+    }
+  }
+
+  boolean awaitCallbacks(long deadline) throws InterruptedException {
+    link.pool.shutdownNow(); // close() has stopped admission and closed the connections
+    synchronized (callbacks) {
+      while (!callbacks.isEmpty()) {
+        long left = deadline - System.nanoTime();
+        if (left <= 0) return false;
+        TimeUnit.NANOSECONDS.timedWait(callbacks, left);
+      }
+    }
+    return link.pool.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
   }
 
   @Override public void close() {

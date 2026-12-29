@@ -254,6 +254,7 @@ final class Commands {
         if (!away) fw.behind.back();
       }
       case "sensor", "location", "network", "bluetooth" -> { return device(vm, verb, arg); }
+      case "push" -> { return Broadcasts.of(vm).push(arg); }
       case "ble" -> { return Bluetooth.ble(vm, arg); }
       case "timezone" -> {
         if (arg.isEmpty()) return TimeZone.getDefault().getID();
@@ -353,8 +354,17 @@ final class Commands {
             + " fontScale=" + fw.fontScale + " night=" + (fw.context.nightMode == 2) + " rotation=" + fw.rotation;
       }
       case "display" -> {
-        return "width=" + fw.width + " height=" + fw.height + " densityDpi=" + fw.dpi + " refreshHz="
-            + Math.round(1e9 / FrameCallbacks.FRAME_NS);
+        return "width=" + fw.width + " height=" + fw.height + " densityDpi=" + fw.dpi + " refreshHz=" + fw.displayHz;
+      }
+      case "maxfps" -> {
+        if (!arg.isEmpty()) {
+          try {
+            int fps = Integer.parseInt(arg.trim());
+            if (fps < 1 || fps > 120) return "error: maxfps takes 1-120";
+            fw.setMaxFps(fps);
+          } catch (NumberFormatException e) { return "error: maxfps takes 1-120"; }
+        }
+        return "maxfps " + fw.maxFps;
       }
       case "frames" -> { return "frames=" + fw.frames() + " (guest UI frames)"; }
       case "fps" -> {

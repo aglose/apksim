@@ -495,6 +495,28 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   process ends the helper too. `Host.start` calls `Restarts.beforeCreate` to record the first target it carries
   when the PID matches, even if the original start of the helper has expired. The test app's `apksim://exit?kind=phoenix`
   delays delivery past one second. The smoke test uses a marker file to check that the launcher came back.
+- ART guest timers use JDK queues and daemon threads owned by `GuestThreads`.
+  Shutdown cancels each timer and interrupts callbacks already running. `Bridge.fromHost`
+  registers a timer callback under the worker lock before it enters guest code, so a task
+  taken from the queue just before shutdown cannot slip into a replacement guest.
+  `ThreadTest` blocks inside a task and checks interruption, cancellation and late dispatch.
+- **ART app restart** (`AppRestarts`, `Main.launch`, [limits](../restart.md#opt-in-art-engine)). A main-thread
+  kill from ProcessPhoenix with the current PID and a launcher intent, or an exit after a pending explicit
+  launcher task reset, unwinds past the guest exception bridge. The main loop builds a fresh VM from the
+  original APK. A named `DataSlot` retains its lock across save and restore. For temporary data, materialize
+  in-memory preferences and stream the writable filesystem through a delete-on-close file before database
+  cleanup. Keep the control socket and watchdog. Complete already dispatched waits with an error and ignore
+  stale looper wakeups. A `FutureTask` can catch the restart signal, so the main thread checks it again
+  before dispatching more work. A late exit callback from a discarded guest has no effect. On failed
+  shutdown or a blocked WAL checkpoint, release the named slot and leave its last image untouched.
+  `DataSlotTest` checks both transfers, those failure paths and the loop guard.
+  `scripts/art-corpus.py --sample-activities` drives the real `apksim://exit?kind=phoenix` link so the helper
+  receives the caller PID and intents. It checks for a restart, launcher frame and activity on the original
+  connection. `--direct-activities` reproduces the missing-extras failure from launching that helper alone.
+  `--trusted-arm64` turns on offline translation for the ARM64, NativeActivity and sample native surface
+  fixtures only. `--require-all` still fails on code-free manifest input and guest exceptions, including the
+  library fixture's expectation of a default-engine provider setting. The interpreter leaves that setting
+  unchanged. `ResourcesTest` checks selection on the code-free launch-priority fixture.
 - **An app's restart** (`Restarts`, issue 658, docs/restart.md): `Restarts.started` (every `execStartActivity` of one
   of the app's activities) and `resumed` keep the last start that has not landed; `Exits.appExit`/`killed` call
   `Restarts.exiting(CALL)` before the exit line. Within 1 s of such a start (or with such an alarm, `Restarts.alarmLine`) it prints the restart line and, by

@@ -10,7 +10,6 @@ import dev.apksim.HostOs;
 import dev.apksim.ShadowSimCookieManager;
 import dev.apksim.ShadowSimCookieManager.Cookie;
 import dev.apksim.net.PageProxy;
-import java.lang.ref.Cleaner;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -34,12 +33,25 @@ public final class Mac {
   /** The version of the WebView package an app finds (InstallState), and pages in the user agent. */
   public static final String CHROMIUM = "130.0.6723.102";
 
-  static final int EV_STATE = 1, EV_STARTED = 2, EV_COMMITTED = 3, EV_FINISHED = 4, EV_ERROR = 5, EV_POLICY = 6, EV_BRIDGE = 7, EV_EVAL = 8,
-      EV_FRAME = 9, EV_SIZE = 10, EV_DIALOG = 11, EV_CRASHED = 12, EV_BLOCKED = 13, EV_STOPPED = 14, EV_INPUT = 15,
-      EV_PAGE = 16, EV_COPIED = 17, EV_SAME = 18, EV_TAKE_FOCUS = 19, EV_STILL = 20, EV_PLACE = 21, EV_RESOURCE = 22,
-      EV_HTTP_ERROR = 23, EV_FAILED_PART = 24, EV_DOWNLOAD = 25, EV_TASK = 26, EV_WEB_TASK = 27, EV_TASK_GONE = 28, EV_FETCH = 29;
+  static final int EV_STATE = BrowserProvider.EV_STATE, EV_STARTED = BrowserProvider.EV_STARTED,
+      EV_COMMITTED = BrowserProvider.EV_COMMITTED, EV_FINISHED = BrowserProvider.EV_FINISHED,
+      EV_ERROR = BrowserProvider.EV_ERROR, EV_POLICY = BrowserProvider.EV_POLICY,
+      EV_BRIDGE = BrowserProvider.EV_BRIDGE, EV_EVAL = BrowserProvider.EV_EVAL,
+      EV_FRAME = BrowserProvider.EV_FRAME, EV_SIZE = BrowserProvider.EV_SIZE,
+      EV_DIALOG = BrowserProvider.EV_DIALOG, EV_CRASHED = BrowserProvider.EV_CRASHED,
+      EV_BLOCKED = BrowserProvider.EV_BLOCKED, EV_STOPPED = BrowserProvider.EV_STOPPED,
+      EV_INPUT = BrowserProvider.EV_INPUT, EV_PAGE = BrowserProvider.EV_PAGE,
+      EV_COPIED = BrowserProvider.EV_COPIED, EV_SAME = BrowserProvider.EV_SAME,
+      EV_TAKE_FOCUS = BrowserProvider.EV_TAKE_FOCUS, EV_STILL = BrowserProvider.EV_STILL,
+      EV_PLACE = BrowserProvider.EV_PLACE, EV_RESOURCE = BrowserProvider.EV_RESOURCE,
+      EV_HTTP_ERROR = BrowserProvider.EV_HTTP_ERROR, EV_FAILED_PART = BrowserProvider.EV_FAILED_PART,
+      EV_DOWNLOAD = BrowserProvider.EV_DOWNLOAD, EV_TASK = BrowserProvider.EV_TASK,
+      EV_WEB_TASK = BrowserProvider.EV_WEB_TASK, EV_TASK_GONE = BrowserProvider.EV_TASK_GONE,
+      EV_FETCH = BrowserProvider.EV_FETCH;
 
-  static final int GOES_MAIN = 1, GOES_REDIRECT = 2, GOES_GESTURE = 4, GOES_HISTORY = 8, GOES_NEW_WINDOW = 16, GOES_FILE = 32;
+  static final int GOES_MAIN = BrowserProvider.GOES_MAIN, GOES_REDIRECT = BrowserProvider.GOES_REDIRECT,
+      GOES_GESTURE = BrowserProvider.GOES_GESTURE, GOES_HISTORY = BrowserProvider.GOES_HISTORY,
+      GOES_NEW_WINDOW = BrowserProvider.GOES_NEW_WINDOW, GOES_FILE = BrowserProvider.GOES_FILE;
 
   /** apksim-test: and apksim-test-hang: load, pages that take their time (webview.m, TestPages). For webview-check.py. */
   static final boolean TEST_PAGES = Boolean.getBoolean("apksim.webview.testPages");
@@ -55,7 +67,7 @@ public final class Mac {
   private static boolean opening;
 
   private static Boolean available;
-  private static Cleaner cleaner;
+  private static BrowserProvider provider;
   private static HandlerThread bridge;
   /** Weak: an app that drops a WebView without destroy() must not keep its page (the Cleaner ends that). */
   private static final Map<Long, WeakReference<SimWebView>> views = new ConcurrentHashMap<>();
@@ -101,8 +113,7 @@ public final class Mac {
       System.err.println("[apksim] webview: no page can be shown: " + e);
       return false;
     }
-    cleaner = Cleaner.create(r -> daemon(r, "apksim-webview-cleaner"));
-    daemon(Mac::events, "apksim-webview").start();
+    provider = new NativeBrowser(HostOs.MAC ? "webkit-macos" : "webkit-linux", BRIDGE, Mac::end);
     return available = true;
   }
 
@@ -256,18 +267,15 @@ public final class Mac {
     return t;
   }
 
-  /** A page for `v`: its id, and what ends it (once: from destroy(), or after the WebView was collected). */
-  record Page(long id, Cleaner.Cleanable end) {}
-
-  /** `handled`: the schemes of the web whose requests are PageHandled's. `before`: the page this one takes the place of, which ends next, or null. */
-  static Page create(SimWebView v, Object webView, int width, int height, int openWidth, boolean openHeight, float density, String userAgent, boolean dark,
-      java.util.Set<String> handled, Page before) {
-    long id = ids.getAndIncrement();
-    WebProfile profile = v.profile();
-    prepare(profile);
-    views.put(id, new WeakReference<>(v));
-    nativeCreate(id, width, height, openWidth, openHeight, density, userAgent, dark, handled.toArray(new String[0]), before == null ? 0 : before.id(), v.profileId());
-    return new Page(id, cleaner.register(webView, () -> end(id)));
+  /** The listener looks up its view weakly. An abandoned view must release its native page. */
+  static BrowserProvider.Page create(SimWebView v, int width, int height, int openWidth, boolean openHeight,
+      float density, String userAgent, boolean dark, java.util.Set<String> handled, BrowserProvider.Page before) {
+    prepare(v.profile());
+    var spec = new BrowserProvider.PageSpec(width, height, openWidth, openHeight, density, userAgent, dark,
+        handled, before == null ? 0 : before.id(), v.profileId());
+    BrowserProvider.Page page = provider.createPage(spec, EVENTS);
+    views.put(page.id(), new WeakReference<>(v));
+    return page;
   }
 
   /** Any page can use cookies, even a text whose script gives no hint that another profile has opened the web for it. */
@@ -290,7 +298,6 @@ public final class Mac {
     telling(id, false);
     evaluations.values().removeIf(e -> e.id() == id);  // unanswered, as on a device
     savedPosts.values().removeIf(sp -> sp.viewId() == id);
-    nativeDestroy(id);
   }
 
   /** The page is gone, not its WebView: nothing will answer what was asked of it, so each gets the answer of a failed script. */
@@ -350,15 +357,18 @@ public final class Mac {
   /** A script page `id` has not answered yet. */
   private record Evaluation(long id, ValueCallback<String> callback) {}
 
-  static void evaluate(long id, String script, ValueCallback<String> callback) {
-    evaluate(id, script, false, callback);
+  static void evaluate(BrowserProvider.Page page, String script, ValueCallback<String> callback) {
+    evaluate(page, script, false, callback);
   }
 
   /** `watch`: in PageScripts.WATCH's world, by a script that changes nothing the page shows. */
-  static void evaluate(long id, String script, boolean watch, ValueCallback<String> callback) {
-    long key = 0;
-    if (callback != null) evaluations.put(key = ids.getAndIncrement(), new Evaluation(id, callback));
-    nativeEvaluate(id, script, key, watch);
+  static void evaluate(BrowserProvider.Page page, String script, boolean watch, ValueCallback<String> callback) {
+    long id = page.id(), key = ids.getAndIncrement();
+    if (callback != null) evaluations.put(key, new Evaluation(id, callback));
+    page.evaluate(script, watch, callback == null ? null : json -> {
+      Evaluation ev = evaluations.remove(key);
+      if (ev != null && views.containsKey(id)) onMain(() -> ev.callback().onReceiveValue(json));
+    });
   }
 
   static void onMain(Runnable r) {
@@ -403,58 +413,51 @@ public final class Mac {
     throw new IllegalStateException("the bridge thread has ended");
   }
 
-  private static void events() {
-    for (;;) {
-      Object[] e = nativeNextEvent();
-      long[] n = (long[]) e[0];
-      String[] s = (String[]) e[1];
-      int type = (int) n[0];
-      long id = n[1], key = n[2];
-      WeakReference<SimWebView> r = views.get(id);
-      SimWebView v = r == null ? null : r.get();
-      try {
-        switch (type) {
-          case EV_FRAME -> {
-            try {
-              if (v != null) v.picture(id, (int) n[2], (int) n[3], n[4], (ByteBuffer) e[2], () -> nativeFrameDone(id));
-            } finally {
-              nativeFree(n[5], n[6]);
-            }
-          }
-          case EV_EVAL -> {
-            Evaluation ev = evaluations.remove(key);
-            if (ev != null && views.containsKey(id)) onMain(() -> ev.callback().onReceiveValue(s[0]));
-          }
-          case EV_TASK -> PageFiles.start(v, key, s[0], s[1], n[3] != 0);
-          case EV_WEB_TASK -> PageHandled.start(v, id, key, s, n[3] != 0, n[4] != 0);
-          case EV_TASK_GONE -> PageHandled.gone(key);
-          case EV_FETCH -> PageHandled.file(v, id, s);
-          case EV_STILL -> {
-            if (v != null) v.still();
-          }
-          case EV_BRIDGE -> onBridge(() -> {
-            String result = null;
-            try {
-              if (v != null) result = v.bridge.call(s[0]);
-            } finally {
-              nativeAnswer(key, result);
-            }
-          });
-          case EV_POLICY -> {
-            if (!dev.apksim.HostOs.MAC && s.length > 3) {
-              savePost(id, n[2], s[0], s[3].isEmpty() ? new byte[0] : java.util.Base64.getDecoder().decode(s[3]));
-            }
-            if (v != null) onMain(() -> v.event(type, n, s));
-          }
-          default -> {
-            if (v != null) onMain(() -> v.event(type, n, s));
-          }
+  static void taskGone(long key) { PageHandled.gone(key); }
+
+  private static final BrowserProvider.Listener EVENTS = new BrowserProvider.Listener() {
+    private SimWebView view(long id) {
+      WeakReference<SimWebView> ref = views.get(id);
+      return ref == null ? null : ref.get();
+    }
+
+    @Override public void onFrame(long id, int w, int h, long input, ByteBuffer pixels, Runnable done) {
+      SimWebView v = view(id);
+      if (v == null) done.run();
+      else v.picture(id, w, h, input, pixels, done);
+    }
+
+    @Override public void onEvent(long id, int type, long[] n, String[] s) {
+      long key = n[2];
+      SimWebView v = view(id);
+      switch (type) {
+        case EV_TASK -> PageFiles.start(v, key, s[0], s[1], n[3] != 0);
+        case EV_WEB_TASK -> PageHandled.start(v, id, key, s, n[3] != 0, n[4] != 0);
+        case EV_TASK_GONE -> PageHandled.gone(key);
+        case EV_FETCH -> PageHandled.file(v, id, s);
+        case EV_STILL -> {
+          if (v != null) v.still();
         }
-      } catch (Throwable t) {
-        System.err.println("[apksim] webview: event " + type + ": " + t);
+        case EV_BRIDGE -> onBridge(() -> {
+          String result = null;
+          try {
+            if (v != null) result = v.bridge.call(s[0]);
+          } finally {
+            nativeAnswer(key, result);
+          }
+        });
+        case EV_POLICY -> {
+          if (!dev.apksim.HostOs.MAC && s.length > 3) {
+            savePost(id, n[2], s[0], s[3].isEmpty() ? new byte[0] : java.util.Base64.getDecoder().decode(s[3]));
+          }
+          if (v != null) onMain(() -> v.event(type, n, s));
+        }
+        default -> {
+          if (v != null) onMain(() -> v.event(type, n, s));
+        }
       }
     }
-  }
+  };
 
   private static native boolean nativeInit(String bridgePrefix, String ruleDir, String pageKey, String pageScript, String watchScript, boolean testPages);
 
@@ -481,18 +484,18 @@ public final class Mac {
   /** name, value, domain, path, "1" if secure, "1" if HttpOnly, SameSite, milliseconds since 1970 or "", of each; null before nativeCookiesFilled is through, or after `ms`; one more, first: the process that had those of before has ended. */
   private static native String[] nativeCookies(int ms, long profile);
 
-  private static native Object[] nativeNextEvent();
+  static native Object[] nativeNextEvent();
 
-  private static native void nativeFree(long address, long length);
+  static native void nativeFree(long address, long length);
 
-  private static native void nativeFrameDone(long id);
+  static native void nativeFrameDone(long id);
 
   private static native void nativePrepareProfile(long profile);
 
   /** openWidth: pixels to lay the page out for where its view is as wide as the page, else 0. openHeight: as high as it. */
-  private static native void nativeCreate(long id, int width, int height, int openWidth, boolean openHeight, float density, String userAgent, boolean dark, String[] handled, long before, long profile);
+  static native void nativeCreate(long id, int width, int height, int openWidth, boolean openHeight, float density, String userAgent, boolean dark, String[] handled, long before, long profile);
 
-  private static native void nativeDestroy(long id);
+  static native void nativeDestroy(long id);
 
   static native void nativeResize(long id, int width, int height, int openWidth, boolean openHeight, float density);
 
@@ -522,7 +525,7 @@ public final class Mac {
   /** WebKit holds a navigation of the page's until this answers its EV_POLICY. Once is enough: a second answer, or one for a page that is gone, does nothing. */
   static native void nativeDecide(long id, long decision, boolean allow);
 
-  private static native void nativeEvaluate(long id, String script, long callback, boolean watch);
+  static native void nativeEvaluate(long id, String script, long callback, boolean watch);
 
   // Input. Each of these is done once the one before it has been, and answered with EV_INPUT and its token.
 
@@ -542,7 +545,7 @@ public final class Mac {
 
   static native void nativeFocus(long id, boolean focused);
 
-  private static native void nativeAnswer(long call, String result);
+  static native void nativeAnswer(long call, String result);
 
   // What answers EV_TASK (PageFiles), in this order. False: the page does not want it any more. Data waits until WebKit has taken most of what came before.
 

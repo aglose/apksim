@@ -270,6 +270,61 @@ final class ArmLibcTest {
     check(0, call("rmdir", dir));
   }
 
+  /** Java and translated libc share the guest's open file, including after unlink and detach. */
+  private void sharedDescriptors(long out) {
+    Vm vm = rt.vm;
+    String path = vm.storage.tempDir() + "/shared";
+    long name = text(path);
+    int fd = (int) call("open", name, 0x42, 0600);
+    check(6, call("write", fd, text("abcdef"), 6));
+    check(0, call("lseek", fd, 0, 0));
+    Vm.Obj copy = (Vm.Obj) vm.callStatic(Descriptors.PFD, "fromFd", "(I)" + Descriptors.PFD, fd);
+    int number = (int) vm.call(copy, "getFd", "()I");
+    if (number == fd) throw new AssertionError("fromFd adopted its argument");
+    Vm.Obj handle = (Vm.Obj) vm.call(copy, "getFileDescriptor", "()" + Descriptors.JAVA);
+    check(number, Descriptors.number(vm, handle));
+    check(0, call("unlink", name));
+    check(2, call("read", fd, out, 2));
+    check(0, call("close", fd));
+    check(6, (long) vm.call(copy, "getStatSize", "()J"));
+    check(number, (int) vm.call(copy, "detachFd", "()I"));
+    check(-1, Descriptors.number(vm, handle));
+    check(0, (int) vm.call(handle, "valid", "()Z"));
+    vm.call(copy, "close", "()V");
+    check(1, call("pread", number, out, 1, 0));
+    check('a', mem.read(out, 1));
+    check(4, call("read", number, out, 8));
+    check(0x66656463, mem.read(out, 4));
+    check(0, call("close", number));
+
+    Vm.Obj writer = Descriptors.open(vm, vm.storage.file(path), Descriptors.parse("w"));
+    int writeOnly = (int) vm.call(writer, "getFd", "()I");
+    check(-1, call("read", writeOnly, out, 1));
+    check(9, mem.read(call("__errno"), 4));
+    long second = call("dup", writeOnly);
+    vm.call(writer, "close", "()V");
+    check(2, call("write", second, text("ok"), 2));
+    check(0, call("close", second));
+    Vm.Obj reader = Descriptors.open(vm, vm.storage.file(path), Descriptors.parse("r"));
+    int readOnly = (int) vm.call(reader, "getFd", "()I");
+    check(-1, call("write", readOnly, out, 1));
+    check(9, mem.read(call("__errno"), 4));
+    check(2, call("read", readOnly, out, 8));
+    check(0x6b6f, mem.read(out, 2));
+    check(0, call("close", readOnly));
+    check(0, call("unlink", name));
+
+    Vm.Obj[] pipe = Descriptors.pipeObjects(vm);
+    int sink = (int) vm.call(pipe[1], "detachFd", "()I");
+    check(3, call("write", sink, text("abc"), 3));
+    check(0, call("close", sink));
+    int source = (int) vm.call(pipe[0], "detachFd", "()I");
+    check(3, call("read", source, out, 8));
+    check(0x636261, mem.read(out, 4) & 0xffffff);
+    check(0, call("read", source, out, 8));
+    check(0, call("close", source));
+  }
+
   private void events(long out) {
     long fd = call("eventfd", 0, 0x80800);
     long poll = call("epoll_create1", 0);
@@ -413,6 +468,7 @@ final class ArmLibcTest {
     process(out);
     masksAndLocks(out);
     nativeFiles(out);
+    sharedDescriptors(out);
     events(out);
     arithmetic();
     numbers();

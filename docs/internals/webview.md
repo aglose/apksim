@@ -11,31 +11,59 @@ what it was given and loaded nothing. `apksim beam`, Linux images built with `--
 **Pages have no dialogs yet, and `shouldInterceptRequest` is not called for this Mac's own addresses and sites WebKit takes only the real certificate for.** Each of these says so when an app meets it.
 Message ports are missing without a word ("Not done" below).
 
-## Standalone ART, offline pages on macOS
+## The shared browser provider and standalone ART
 
-A source build can opt into WebKit with `--engine art --webview offline`. This requires Apple Silicon,
-macOS 14 or newer, a logged-in session and the trusted `runtime/libwebview.dylib` beside the ART jar.
-The separate ART implementation of `dev.apksim.webview.Mac` uses that JNI interface and the shared
-`PageScripts`. It loads nothing native until explicitly requested. `Mac.require` checks the jar location
-and fails on unsupported hosts or missing libraries. Without the option ART keeps its portable text view.
+Both jars compile the JDK-only `BrowserProvider`, `NativeBrowser` and `PageScripts`. Each engine's `Mac`
+keeps the existing JNI symbols and loads the library. The shared provider owns page handles, the
+event thread and per-page script replies. It copies no frames. Listeners copy BGRA pixels before
+returning and acknowledge the frame after the app has taken it. A weak handle and Cleaner release a
+page even without destroy. The default engine keeps its own network, cookie, file and request policy.
+Its main looper, bridge thread and outstanding evaluation failure callbacks stay in its `Mac`.
 
-The guest's `Web` sends HTML bytes from loadData, loadDataWithBaseURL, data URLs and the guest's own
-readable HTML files to a fresh WKWebView. The document base for WebKit is always `about:blank`.
-The app's callbacks keep its requested address. The opt-in uses the native backend's closed network
-configuration throughout. There is no call to nativeOpen, no cookie import and no JavaScript interface.
-Navigation requests are refused. Requests reaching the file or content task handler are failed without
-opening a file. `--no-network` remains a separate switch for the rest of the APK.
+`--engine art --webview offline` requires macOS 14 or newer on Apple Silicon, a login session and
+`runtime/libwebview.dylib` beside the ART jar. No discovery from app classes, properties or PATH.
+The guest Web sends bytes from loadData, loadDataWithBaseURL, data URLs and guest-readable HTML
+files to a new page. An explicit HTTPS base with a valid host and no credentials on macOS gives the
+in-memory document its origin. Other bases use `about:blank`. The history address is independent.
+The bytes always go through WebKit's in-memory loader. The ART adapter has no nativeOpen binding.
+It refuses navigations and file and content tasks, and imports no cookies.
+Use `--no-network` for the rest of the APK. Without opt-in, ART keeps its portable WebText path.
 
-The event thread copies a BGRA snapshot before freeing the native buffer, then posts to the guest main
-looper. Only one picture per page can await that looper. Loading, the first visible picture and outstanding
-evaluateJavascript results count towards settle. A new document closes its predecessor. Destroy releases
-the page immediately and a Cleaner covers views the guest abandoned. The page supports initial script
-settings, evaluateJavascript, taps and resizing. No subresource requests to the app or internet,
-JavaScript interfaces, WebView text entry, page accessibility, scrolling, dialogs or browser navigation yet.
-For a headless check use `--headless --no-network --webview offline --activity dev.apksim.composeapp.WebViewActivity`
-with the Compose fixture. The title, progress, JavaScript dimensions and four corner colors were checked
-on macOS, with the unsupported bridge returning null. `WebViewTest` checks a scripted and a script-disabled
-page, JavaScript evaluation, a tap that changes the pixels, resizing and load completion.
+In offline mode `Packages` reports the adapter as `com.android.webview` version `1.0-apksim`.
+`WebControllers` keeps service worker settings and a client for each VM. Workers never run.
+Tracing records at most 1,024 local navigation timestamps, without URLs or page contents.
+There are no Chromium events. The plain markup renderer advertises no browser package.
+AndroidX loads the kit's `SupportLibReflectionUtil` in the guest. In offline mode the converter
+shares the algorithmic darkening preference with each view's framework settings. Like the
+default engine, it keeps the value without applying a filter to the page.
+
+The ART kit's `CookieManager` lives in each guest VM, separately from the page provider.
+`flush()` writes app cookies, including session cookies, through `AtomicFile` to the guest data
+directory in the same tab-separated format as the default runtime. They survive an orderly restart
+with a data slot, and `--fresh` clears that slot. Deleting cookies updates the file. Guest paths
+never refer to a host browser store. Setting a cookie on the manager does not set one in WebKit.
+`CookieManagerTest` covers host and path parsing, UTF-8 size, secure origins, callback delivery,
+expiration, loading and removal.
+
+The guest main looper handles input replies, client callbacks and pictures. Settle tracks loads,
+first visible paint, evaluations and input through the corresponding picture or unchanged frame.
+Each new document gets its own handle. Queued replies from an older one cannot update it.
+`ArtJsBridge` exposes public non-static annotated DEX methods on the next script-enabled document,
+checking the document number and method again on a per-view guest HandlerThread. Its Looper
+dispatches work posted by guest methods and quits on destroy. An override without the
+annotation hides the inherited method. Calls are synchronous from JavaScript. Trust the whole page
+and the app. A bridge method runs as the guest and can exercise the app's permissions. Browser
+navigation, subresources, dialogs, page accessibility and full IME and fling behavior remain open.
+
+`BrowserProviderTest` checks frame ownership and bridge filtering without native code. `WebViewTest`
+runs with `APKSIM_TEST_ART_WEBVIEW=1` in scripts/art-check.py. On Mac the guest page, input, script
+settings and loopback refusal were checked headless. Relative image, fetch and navigation attempts from
+a document given an HTTPS base must leave the local test listener untouched. An evaluation before
+navigation creates an empty document with no history entry or load callbacks. An explicit `about:blank`
+load gets ordinary page callbacks. With the Compose debug APK present the test also
+calls its annotated Bridge and checks removal on reload. For an app check on either engine use
+`--headless --no-network --activity dev.apksim.composeapp.WebViewActivity` and the Compose APK.
+ART also needs `--engine art --webview offline`.
 
 ## The parts
 - `SimRunner.addLazyShadows` replaces three shadows, named as strings: `WebViewShadows$ShadowSimWebSettings` (the user agent), `$ShadowSimWebView` (no methods of its

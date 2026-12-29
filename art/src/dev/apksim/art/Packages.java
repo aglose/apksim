@@ -25,17 +25,34 @@ final class Packages {
   private static final String NOT_FOUND = P + "PackageManager$NameNotFoundException;";
   private static final int META = 0x80, DISABLED = 0x200, DEFAULT_ONLY = 0x10000;
   private static final int UID = 10000;
+  private static final String WEBVIEW = "com.android.webview";
+  private static final int WEBVIEW_UID = 10001;
+
+  /** Identify our offline adapter without claiming a Chromium version or browser features. */
+  static Obj webView(Vm vm, boolean appOnly) {
+    Obj app = Beans.make(vm, P + "ApplicationInfo;", "packageName", WEBVIEW, "enabled", 1,
+        "uid", WEBVIEW_UID, "name", "apksim offline WebView", "flags", 1);
+    return appOnly ? app : Beans.make(vm, P + "PackageInfo;", "packageName", WEBVIEW,
+        "versionName", "1.0-apksim", "versionCode", 1, "longVersionCode", 1L, "applicationInfo", app);
+  }
 
   /** What this device has: a touch screen on a phone, a remote on a TV, and WebView's absence is not hidden. */
   static Set<String> features(Vm vm) {
-    Set<String> base = vm.framework.tv ? TV : PHONE;
-    Set<String> features = new java.util.HashSet<>(base);
+    Set<String> features = new java.util.HashSet<>(baseFeatures(vm));
     features.addAll(SensorControls.features(vm));
     features.addAll(Bluetooth.FEATURES);
     if (Locations.configured(vm)) features.addAll(LOCATION);
     return features;
   }
 
+  private static Set<String> baseFeatures(Vm vm) {
+    return vm.framework.tv ? TV : vm.framework.profile.watch() ? WATCH : PHONE;
+  }
+
+  private static final Set<String> WATCH = Set.of("android.hardware.type.watch", "android.hardware.touchscreen",
+      "android.hardware.screen.portrait", "android.hardware.screen.landscape", "android.hardware.audio.output",
+      "android.hardware.ram.normal", "android.hardware.wifi", "android.software.input_methods",
+      "android.software.secure_lock_screen", "android.software.credentials");
   private static final Set<String> LOCATION = Set.of("android.hardware.location", "android.hardware.location.gps", "android.hardware.location.network");
   private static final Set<String> PHONE = Set.of("android.hardware.touchscreen", "android.hardware.touchscreen.multitouch",
       "android.hardware.touchscreen.multitouch.distinct", "android.hardware.faketouch", "android.hardware.screen.portrait",
@@ -267,16 +284,26 @@ final class Packages {
     return certificates;
   }
 
-  private Object signatures() {
-    List<byte[]> all = certificates();
-    if (all.isEmpty()) return null;
+  static Object signatures(Vm vm, List<byte[]> all) {
+    if (all == null || all.isEmpty()) return null;
     Object array = Interpreter.newArray(vm, "[" + P + "Signature;", all.size());
     for (int i = 0; i < all.size(); i++) {
       Obj signature = vm.allocate(P + "Signature;");
-      signature.data = all.get(i);
+      signature.data = all.get(i).clone();
       Interpreter.arrayPut(vm, array, i, signature);
     }
     return array;
+  }
+
+  private List<byte[]> signers(Object name) {
+    if (pkg(vm).equals(name) || Integer.valueOf(UID).equals(name)) return certificates();
+    ServicePlugins plugins = vm.framework.plugins;
+    if (plugins == null) return null;
+    return name instanceof String pkg ? plugins.packageCertificates(pkg) : plugins.uidCertificates((int) name);
+  }
+
+  private Object signatures() {
+    return signatures(vm, certificates());
   }
 
   private Obj describe(int flags) {
@@ -376,16 +403,18 @@ final class Packages {
       }
       case "Signature" -> { return signature(method, self, a); }
       case "SigningInfo" -> {
+        @SuppressWarnings("unchecked")
+        List<byte[]> certs = self != null && self.data instanceof List<?> list ? (List<byte[]>) list : of(vm).certificates();
         return switch (method) {
-          case "getApkContentsSigners()[" + P + "Signature;",
-              "getSigningCertificateHistory()[" + P + "Signature;" -> of(vm).signatures();
-          case "hasMultipleSigners()Z" -> of(vm).certificates().size() > 1 ? 1 : 0;
+          case "getApkContentsSigners()[" + P + "Signature;" -> signatures(vm, certs);
+          case "getSigningCertificateHistory()[" + P + "Signature;" -> certs.size() > 1 ? null : signatures(vm, certs);
+          case "hasMultipleSigners()Z" -> certs.size() > 1 ? 1 : 0;
           case "hasPastSigningCertificates()Z" -> 0;
-          case "getSchemeVersion()I" -> vm.resources.apk() == null ? 0 : Signing.scheme(vm.resources.apk());
+          case "getSchemeVersion()I" -> self != null && self.data instanceof List<?> ? 2 : vm.resources.apk() == null ? 0 : Signing.scheme(vm.resources.apk());
           case "getPublicKeys()Ljava/util/Collection;" -> {
-            Object signers = of(vm).signatures();
+            Object signers = signatures(vm, certs);
             List<Object> keys = new ArrayList<>();
-            for (byte[] each : of(vm).certificates()) keys.add(Signing.key(each));
+            for (byte[] each : certs) keys.add(Signing.key(each));
             yield signers == null ? null : keys;
           }
           default -> Platform.MISSING;
@@ -516,14 +545,16 @@ final class Packages {
       }
       case "getApplicationInfo" -> {
         if (pkg(vm).equals(a[0])) return application(vm, flags);
-        Obj app = vm.framework.plugins == null ? null : vm.framework.plugins.packageInfo((String) a[0], true);
+        if (vm.offlineWebView && WEBVIEW.equals(a[0])) return webView(vm, true);
+        Obj app = vm.framework.plugins == null ? null : vm.framework.plugins.packageInfo((String) a[0], true, flags);
         if (app == null) throw missing(vm, a[0]);
         return app;
       }
       case "getPackageInfo" -> {
         String wanted = a[0] instanceof Obj versioned ? (String) vm.call(versioned, "getPackageName", "()" + S) : (String) a[0];
         if (pkg(vm).equals(wanted)) return packages.describe(flags);
-        Obj info = vm.framework.plugins == null ? null : vm.framework.plugins.packageInfo(wanted, false);
+        if (vm.offlineWebView && WEBVIEW.equals(wanted)) return webView(vm, false);
+        Obj info = vm.framework.plugins == null ? null : vm.framework.plugins.packageInfo(wanted, false, flags);
         if (info == null) throw missing(vm, wanted);
         return info;
       }
@@ -531,14 +562,18 @@ final class Packages {
         boolean app = name.equals("getInstalledApplications");
         ArrayList<Object> result = new ArrayList<>();
         result.add(app ? application(vm, flags) : packages.describe(flags));
-        if (vm.framework.plugins != null) vm.framework.plugins.installed(result, app);
+        if (vm.offlineWebView && !WEBVIEW.equals(pkg(vm))) result.add(webView(vm, app));
+        if (vm.framework.plugins != null) vm.framework.plugins.installed(result, app, flags);
         return result;
       }
       case "getPackagesHoldingPermissions" -> { return new ArrayList<>(List.of(packages.describe(flags))); }
       case "getInstalledModules" -> { return new ArrayList<>(); }
       case "getPackageUid" -> {
-        if (!pkg(vm).equals(a[0])) throw missing(vm, a[0]);
-        return UID;
+        if (pkg(vm).equals(a[0])) return UID;
+        if (vm.offlineWebView && WEBVIEW.equals(a[0])) return WEBVIEW_UID;
+        Integer pluginUid = vm.framework.plugins == null ? null : vm.framework.plugins.packageUid((String) a[0]);
+        if (pluginUid != null) return pluginUid;
+        throw missing(vm, a[0]);
       }
       case "getProperty" -> { return property(vm, (String) a[0], a[1]); }
       case "queryApplicationProperty", "queryActivityProperty", "queryServiceProperty", "queryReceiverProperty", "queryProviderProperty" -> {
@@ -562,7 +597,7 @@ final class Packages {
         if (feature.startsWith("android.hardware.sensor.")) return SensorControls.features(vm).contains(feature) ? 1 : 0;
         if (Bluetooth.FEATURES.contains(feature)) return 1;
         if (LOCATION.contains(feature)) return Locations.configured(vm) ? 1 : 0;
-        return (vm.framework.tv ? TV : PHONE).contains(feature) ? 1 : 0;
+        return baseFeatures(vm).contains(feature) ? 1 : 0;
       }
       case "getSystemAvailableFeatures()[" + P + "FeatureInfo;" -> {
         List<String> names = features(vm).stream().sorted().toList();
@@ -620,14 +655,33 @@ final class Packages {
         if (!pkg(vm).equals(wanted)) throw missing(vm, wanted);
         return vm.framework.context.instance("Landroid/content/res/Resources;");
       }
-      case "getPackagesForUid(I)[" + S -> { return (int) a[0] == UID ? new String[]{pkg(vm)} : null; }
-      case "getNameForUid(I)" + S -> { return (int) a[0] == UID ? pkg(vm) : null; }
+      case "getPackagesForUid(I)[" + S -> {
+        if ((int) a[0] == UID) return new String[]{pkg(vm)};
+        if (vm.offlineWebView && (int) a[0] == WEBVIEW_UID) return new String[]{WEBVIEW};
+        return vm.framework.plugins == null ? null : vm.framework.plugins.packagesForUid((int) a[0]);
+      }
+      case "getNameForUid(I)" + S -> {
+        if ((int) a[0] == UID) return pkg(vm);
+        if (vm.offlineWebView && (int) a[0] == WEBVIEW_UID) return WEBVIEW;
+        String[] names = vm.framework.plugins == null ? null : vm.framework.plugins.packagesForUid((int) a[0]);
+        return names != null && names.length > 0 ? names[0] : null;
+      }
       case "checkPermission(" + S + S + ")I" -> { return pkg(vm).equals(a[1]) ? vm.framework.context.permission((String) a[0]) : -1; }
-      case "checkSignatures(" + S + S + ")I" -> { return !pkg(vm).equals(a[0]) || !pkg(vm).equals(a[1]) ? -4 : packages.certificates().isEmpty() ? 1 : 0; }
-      case "checkSignatures(II)I" -> { return (int) a[0] != UID || (int) a[1] != UID ? -4 : packages.certificates().isEmpty() ? 1 : 0; }
+      case "checkSignatures(" + S + S + ")I", "checkSignatures(II)I" -> {
+        List<byte[]> c1 = packages.signers(a[0]), c2 = packages.signers(a[1]);
+        if (c1 == null || c2 == null) return -4;
+        if (c1.isEmpty() && c2.isEmpty()) return 1;
+        if (c1.isEmpty()) return -1;
+        if (c2.isEmpty()) return -2;
+        if (c1.size() != c2.size()) return -3;
+        for (byte[] signer : c1) if (c2.stream().noneMatch(other -> java.util.Arrays.equals(signer, other))) return -3;
+        return 0;
+      }
       case "hasSigningCertificate(" + S + "[BI)Z", "hasSigningCertificate(I[BI)Z" -> {
-        if (!pkg(vm).equals(a[0]) && !Integer.valueOf(UID).equals(a[0])) return 0;
-        for (byte[] certificate : packages.certificates()) {
+        if ((int) a[2] != 0 && (int) a[2] != 1) return 0;
+        List<byte[]> certs = packages.signers(a[0]);
+        if (certs == null) return 0;
+        for (byte[] certificate : certs) {
           byte[] held = certificate;
           if ((int) a[2] == 1) {
             try { held = java.security.MessageDigest.getInstance("SHA-256").digest(certificate); }

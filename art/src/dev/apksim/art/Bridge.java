@@ -220,6 +220,7 @@ final class Bridge {
   }
 
   RuntimeException toGuest(Throwable t) {
+    if (t instanceof AppRestarts.Restart restart) throw restart;
     if (t instanceof Vm.Thrown e) return e;
     // The engine's own limits are not app exceptions, wherever they come from.
     if (t instanceof UnsupportedOperationException e && engine(e)) return e;
@@ -247,6 +248,8 @@ final class Bridge {
     if (overridden(guest, e)) {
       Object[] own = new Object[args.length];
       for (int i = 0; i < args.length; i++) own[i] = toGuest(args[i], e.params[i]);
+      boolean timer = self instanceof TimerTask && e.key.equals("run()V");
+      if (timer && !vm.threads.enterTimer()) return null;
       try {
         Object result = vm.call(guest, e.name, e.descriptor, own);
         if (e.returns == void.class) return null;
@@ -258,6 +261,8 @@ final class Bridge {
         // A pool or future would keep this one to itself. The app cannot go on without the call.
         if (engine(t)) vm.threads.fail(t);
         throw t;
+      } finally {
+        if (timer) vm.threads.leaveTimer();
       }
     }
     return parent(self, type, e, args);

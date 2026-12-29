@@ -794,7 +794,8 @@ final class GuestFiles {
     final String path;
     private int remote; // the default process's number for it, when that keeps the file
     private int[] uses; // of that number, by duplicates
-    final boolean append, write;
+    final boolean write;
+    volatile boolean append; // F_SETFL on the same open file
     boolean read = true;
     private GuestChannel channel;
 
@@ -1057,7 +1058,7 @@ final class GuestFiles {
         return self.data instanceof Cursor c ? bit(c.open()) : self.data instanceof Descriptors.End e ? bit(e.open()) : bit(!self.data.equals(""));
       // Contents are in this process already, so there is no later write to wait for.
       case "sync()V":
-        if (self.data instanceof Descriptors.Fd fd && !fd.closed) { fd.host.force(true); return null; }
+        if (self.data instanceof Descriptors.Fd fd && !fd.closed && fd.host != null) { fd.host.force(true); return null; }
         if (self.data instanceof Cursor c && c.open()) return null;
         throw new SyncFailedException("sync failed");
       default: throw new UnsupportedOperationException(DESCRIPTOR + "." + key);
@@ -1069,9 +1070,10 @@ final class GuestFiles {
     if (owner.equals(DESCRIPTOR)) return descriptor(self, name + desc);
     if (name.equals("getChannel")) return Objects.requireNonNull(cursor(self.data)).channel(!owner.equals(OUT));
     if (name.equals("getFD")) {
-      Obj fd = new Obj(DESCRIPTOR);
       Descriptors.Fd parcel = Descriptors.descriptor(self.data);
-      fd.data = parcel != null && parcel.host != null ? parcel : Objects.requireNonNull(cursor(self.data));
+      if (parcel != null) return parcel.handle();
+      Obj fd = new Obj(DESCRIPTOR);
+      fd.data = Objects.requireNonNull(cursor(self.data));
       return fd;
     }
     if (owner.equals(FILE)) {
@@ -1114,9 +1116,10 @@ final class GuestFiles {
     Object in = null, out = null;
     if (params[0].equals(DESCRIPTOR)) {
       Object fd = ((Obj) Objects.requireNonNull(args[0])).data;
-      if (fd instanceof Descriptors.Fd host) {
-        if (write) out = Descriptors.hostStream(vm, host, true);
-        else in = Descriptors.hostStream(vm, host, false);
+      if (args[0] instanceof Descriptors.Handle handle && !handle.owner.closed) fd = handle.owner;
+      if (fd instanceof Descriptors.Fd ownerFd) {
+        if (write) out = Descriptors.hostStream(vm, ownerFd, true);
+        else in = Descriptors.hostStream(vm, ownerFd, false);
       } else if (fd instanceof Cursor c) { in = c.input; out = c.output; }
       else if (fd instanceof InputStream end) in = end; // a pipe's
       else if (fd instanceof OutputStream end) out = end;

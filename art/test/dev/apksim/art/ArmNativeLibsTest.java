@@ -26,6 +26,7 @@ final class ArmNativeLibsTest {
       test.zlib();
       test.bitmaps();
       test.buffers();
+      test.monotonic();
       test.gl();
       threads.checkFailure();
     }
@@ -202,9 +203,101 @@ final class ArmNativeLibsTest {
     check(-22, call("AHardwareBuffer_allocate", about, out));
   }
 
+  /** Java and translated frame consumers compare timestamps to the same monotonic clock. */
+  private void monotonic() {
+    long ptr = mem.allocate(16);
+    long before = (long) vm.callStatic("Ljava/lang/System;", "nanoTime", "()J");
+    check(0, call("clock_gettime", 1, ptr));
+    long nativeTime = mem.read(ptr, 8) * 1_000_000_000L + mem.read(ptr + 8, 8);
+    long uptime = (long) vm.callStatic("Landroid/os/SystemClock;", "elapsedRealtimeNanos", "()J");
+    if (nativeTime < before || uptime < nativeTime || uptime > System.nanoTime())
+      throw new AssertionError("monotonic clock mismatch");
+    long[] frame = {0};
+    Vm.Obj callback = new Vm.Obj("Landroid/view/Choreographer$FrameCallback;");
+    callback.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("doFrame(J)V"); }
+      public Object call(Vm vm, String key, Object[] words) { frame[0] = (long) words[1]; return null; }
+    };
+    Object choreographer = vm.callStatic(FrameCallbacks.CHOREOGRAPHER, "getInstance", "()" + FrameCallbacks.CHOREOGRAPHER);
+    vm.call(choreographer, "postFrameCallback", "(" + callback.type + ")V", callback);
+    while (frame[0] == 0) {
+      long now = System.nanoTime();
+      if (now - uptime > 5_000_000_000L) throw new AssertionError("no frame callback");
+      if (!vm.framework.loopers.dispatchNanos(now, false))
+        java.util.concurrent.locks.LockSupport.parkNanos(Math.min(10_000_000L, vm.framework.loopers.delayNanos(now)));
+    }
+    if (frame[0] < uptime || frame[0] > ArmLooper.clock(1)) throw new AssertionError("frame time outside monotonic interval");
+    mem.free(ptr);
+  }
+
+  private void sharedGlState(SoftwareEgl egl, long dpy, long surf, long ctx, long shared) {
+    long scratch = mem.allocate(20);
+    String[] extensions = ((String) egl.gl("glGetString", new Object[]{0x1f03})).split(" ");
+    call("glGetIntegerv", 0x821d, scratch);
+    check(extensions.length, mem.read(scratch, 4));
+    for (int i = 0; i < extensions.length; i++) {
+      String extension = mem.string(call("glGetStringi", 0x1f03, i), 128);
+      if (!extension.startsWith("GL_") || !extension.equals(extensions[i])) throw new AssertionError(extension);
+    }
+    check(0, call("glGetStringi", 0x1f03, extensions.length));
+    check(0x501, (int) egl.gl("glGetError", new Object[0]));
+    check(0, call("glGetError"));
+    check(0, rt.system("glUnknownExtensionEXT"));
+    check(rt.system("glGetStringi"), call("eglGetProcAddress", copy("glGetStringi\0".getBytes())));
+
+    // Query the original floats from C, before the clear gets rounded to eight bits.
+    int quarter = Float.floatToRawIntBits(.25f), one = Float.floatToRawIntBits(1f);
+    egl.gl("glClearColor", new Object[]{quarter, 0, one, quarter});
+    call("glGetFloatv", 0xc22, scratch);
+    check(quarter, mem.read(scratch, 4));
+    check(one, mem.read(scratch + 8, 4));
+    check(quarter, mem.read(scratch + 12, 4));
+    call("glDepthMask", 0xabcd00);
+    mem.write(scratch, 4, 0x76543211);
+    call("glGetBooleanv", 0xb72, scratch);
+    check(0x76543200, mem.read(scratch, 4)); // GLboolean occupies exactly one byte.
+    boolean[] mask = {true, true};
+    egl.gl("glGetBooleanv", new Object[]{0xb72, mask, 1});
+    if (!mask[0] || mask[1]) throw new AssertionError("wrong depth mask");
+    egl.gl("glDepthMask", new Object[]{1});
+
+    call("glGenBuffers", 1, scratch);
+    call("glBindBuffer", 0x8892, mem.read(scratch, 4));
+    call("glBufferData", 0x8892, 16, 0, 0x88e8);
+    int used = mem.used();
+    long ptr = call("glMapBufferRange", 0x8892, 4, 8, 2);
+    if (ptr == 0) throw new AssertionError("unmapped buffer");
+    mem.write(ptr + 3, 1, 37);
+    check(0, call("glMapBufferRange", 0x8892, 0, 1, 1));
+    check(0x502, call("glGetError"));
+    long fence = call("glFenceSync", 0x9117, 0);
+    check(1, call("eglMakeCurrent", dpy, surf, surf, shared));
+    call("glBindBuffer", 0x8892, mem.read(scratch, 4));
+    check(1, (int) egl.gl("glUnmapBuffer", new Object[]{0x8892}));
+    check(used, mem.used());
+    java.nio.ByteBuffer data = (java.nio.ByteBuffer) egl.gl("glMapBufferRange", new Object[]{0x8892, 6, 2, 3});
+    check(2, data.capacity());
+    check(37, data.get(1));
+    data.put(0, (byte) 91);
+    check(1, call("glUnmapBuffer", 0x8892));
+    check(0, call("glMapBufferRange", 0x8892, 0x100000000L, 1, 1));
+    check(0x501, call("glGetError"));
+    check(91, mem.read(call("glMapBufferRange", 0x8892, 6, 1, 1), 1));
+    call("glDeleteBuffers", 1, scratch); // deleting a mapped buffer releases the guest mapping
+    check(used, mem.used());
+    mem.free(scratch);
+
+    check(1, (int) egl.gl("glIsSync", new Object[]{fence}));
+    check(0x911a, call("glClientWaitSync", fence, 1, 5_000_000_000L));
+    egl.gl("glDeleteSync", new Object[]{fence});
+    check(1, call("eglMakeCurrent", dpy, surf, surf, ctx));
+    check(0, call("glIsSync", fence));
+    check(0x911d, call("glClientWaitSync", fence, 0, 0));
+    check(0x501, call("glGetError"));
+  }
+
   private void gl() {
-    check(0, call("eglGetDisplay", 0));
-    check(0x3000, call("eglGetError"));
+    // Error paths without a valid display or context.
     check(0, call("eglInitialize", 0, 0, 0));
     check(0x3008, call("eglGetError"));
     check(0x3000, call("eglGetError"));
@@ -214,5 +307,134 @@ final class ArmNativeLibsTest {
     if (draw == 0 || draw != rt.system("glDrawArrays")) throw new AssertionError("glDrawArrays at " + draw);
     check(0, call("eglGetProcAddress", copy("noSuchFunction\0".getBytes())));
     check(0, rt.system("noSuchFunction"));
+    check(0, call("eglGetProcAddress", copy("glUnknownExtensionEXT\0".getBytes())));
+
+    // Full native EGL + OpenGL ES 3.0 pbuffer pipeline.
+    long dpy = call("eglGetDisplay", 0);
+    if (dpy == 0) throw new AssertionError("native eglGetDisplay returned EGL_NO_DISPLAY");
+    long maj = mem.allocate(4), min = mem.allocate(4);
+    check(1, call("eglInitialize", dpy, maj, min));
+    check(1, mem.read(maj, 4));
+    check(4, mem.read(min, 4));
+    long cfgAttrs = mem.allocate(24);
+    mem.write(cfgAttrs, 4, 0x3040); mem.write(cfgAttrs + 4, 4, 0x40); // EGL_RENDERABLE_TYPE = ES3
+    mem.write(cfgAttrs + 8, 4, 0x3033); mem.write(cfgAttrs + 12, 4, 1); // PBUFFER
+    mem.write(cfgAttrs + 16, 4, 0x3038); // EGL_NONE
+    long cfgs = mem.allocate(8), numCfg = mem.allocate(4);
+    check(1, call("eglChooseConfig", dpy, cfgAttrs, cfgs, 1, numCfg));
+    check(1, mem.read(numCfg, 4));
+    check(1, call("eglGetConfigs", dpy, cfgs, 0, numCfg));
+    check(0, mem.read(numCfg, 4));
+    check(1, call("eglGetConfigs", dpy, cfgs, Integer.MAX_VALUE, numCfg));
+    check(1, mem.read(numCfg, 4)); // Caller capacity is not an allocation request.
+    long cfg = mem.read(cfgs, 8);
+    if (cfg == 0) throw new AssertionError("missing native EGLConfig");
+    long ctxAttrs = mem.allocate(12);
+    mem.write(ctxAttrs, 4, 0x3098); mem.write(ctxAttrs + 4, 4, 3); mem.write(ctxAttrs + 8, 4, 0x3038);
+    long ctx = call("eglCreateContext", dpy, cfg, 0, ctxAttrs);
+    if (ctx == 0) throw new AssertionError("native eglCreateContext failed");
+    long surfAttrs = mem.allocate(20);
+    mem.write(surfAttrs, 4, 0x3057); mem.write(surfAttrs + 4, 4, 4);
+    mem.write(surfAttrs + 8, 4, 0x3056); mem.write(surfAttrs + 12, 4, 4);
+    mem.write(surfAttrs + 16, 4, 0x3038);
+    long surf = call("eglCreatePbufferSurface", dpy, cfg, surfAttrs);
+    if (surf == 0) throw new AssertionError("native eglCreatePbufferSurface failed");
+    check(1, call("eglMakeCurrent", dpy, surf, surf, ctx));
+    check(ctx, call("eglGetCurrentContext"));
+    SoftwareEgl egl = vm.framework.graphics.egl;
+    Vm.Obj current = (Vm.Obj) egl.call(vm, "eglGetCurrentContext", "Landroid/opengl/EGLContext;", new Object[0]);
+    check(ctx, (long) vm.call(current, "getNativeHandle", "()J"));
+    Vm.Obj shared = (Vm.Obj) egl.call(vm, "eglCreateContext", current.type,
+        new Object[]{egl.fromNative(dpy), egl.fromNative(cfg), current, new int[]{0x3098, 3, 0x3038}, 0});
+    long exported = (long) vm.call(shared, "getNativeHandle", "()J");
+    sharedGlState(egl, dpy, surf, ctx, exported);
+    check(1, call("eglDestroyContext", dpy, exported));
+    if (egl.fromNative(exported) != null) throw new AssertionError("destroyed Java context still exported");
+    check(surf, call("eglGetCurrentSurface", 0x3059));
+    String ver = mem.string(call("glGetString", 0x1f02), 64);
+    if (!ver.startsWith("OpenGL ES 3.0")) throw new AssertionError("unexpected native GL_VERSION: " + ver);
+
+    // Clear with floats in v[0..3] and read back RGBA bytes into guest memory.
+    cpu.v[0] = Float.floatToRawIntBits(1f);
+    cpu.v[1] = 0;
+    cpu.v[2] = Float.floatToRawIntBits(0.5f);
+    cpu.v[3] = Float.floatToRawIntBits(1f);
+    call("glClearColor");
+    call("glClear", 0x4000);
+    long rgba = mem.allocate(16);
+    call("glReadPixels", 0, 0, 1, 1, 0x1908, 0x1401, rgba);
+    check(0xff, mem.read(rgba, 1));
+    check(0x00, mem.read(rgba + 1, 1));
+    check(0x80, mem.read(rgba + 2, 1));
+    check(0xff, mem.read(rgba + 3, 1));
+
+    mem.write(rgba + 4, 4, 0x11223344);
+    call("glPixelStorei", 0xd05, 8);
+    call("glReadPixels", 0, 0, 1, 2, 0x1908, 0x1401, rgba);
+    check(0x11223344, mem.read(rgba + 4, 4)); // GL_PACK_ALIGNMENT leaves padding alone.
+    check(0xff, mem.read(rgba + 8, 1));
+    call("glReadPixels", 0, 0, Integer.MAX_VALUE, 2, 0x1908, 0x1401, rgba);
+    check(0x501, call("glGetError"));
+    call("glGenBuffers", Integer.MAX_VALUE, rgba);
+    check(0x501, call("glGetError"));
+
+    // Compile ES 3.0 shaders from guest C strings, upload VBO, draw triangle, verify pixel.
+    long vsSrc = copy("#version 300 es\nlayout(location=0) in vec2 p;\nvoid main(){gl_Position=vec4(p,0.0,1.0);}\0".getBytes());
+    long fsSrc = copy("#version 300 es\nprecision mediump float;\nout vec4 c;\nvoid main(){c=vec4(0.0,1.0,0.0,1.0);}\0".getBytes());
+    long ptrArr = mem.allocate(8);
+    long vs = call("glCreateShader", 0x8b31);
+    mem.write(ptrArr, 8, vsSrc);
+    call("glShaderSource", vs, 1, ptrArr, 0);
+    call("glCompileShader", vs);
+    long fs = call("glCreateShader", 0x8b30);
+    mem.write(ptrArr, 8, fsSrc);
+    call("glShaderSource", fs, 1, ptrArr, 0);
+    call("glCompileShader", fs);
+    long prog = call("glCreateProgram");
+    call("glAttachShader", prog, vs);
+    call("glAttachShader", prog, fs);
+    call("glLinkProgram", prog);
+    call("glUseProgram", prog);
+    long vboId = mem.allocate(4);
+    call("glGenBuffers", 1, vboId);
+    long vbo = mem.read(vboId, 4);
+    call("glBindBuffer", 0x8892, vbo);
+    long verts = mem.allocate(24);
+    float[] tri = {-1f, -1f, 3f, -1f, -1f, 3f};
+    for (int i = 0; i < tri.length; i++) mem.write(verts + 4L * i, 4, Float.floatToRawIntBits(tri[i]));
+    call("glBufferData", 0x8892, 24, verts, 0x88e4);
+    call("glEnableVertexAttribArray", 0);
+    call("glVertexAttribPointer", 0, 2, 0x1406, 0, 0, 0);
+    call("glDrawArrays", 4, 0, 3);
+    call("glReadPixels", 1, 1, 1, 1, 0x1908, 0x1401, rgba);
+    check(0x00, mem.read(rgba, 1));
+    check(0xff, mem.read(rgba + 1, 1));
+    check(0x00, mem.read(rgba + 2, 1));
+    check(0xff, mem.read(rgba + 3, 1));
+    check(0, call("glGetError"));
+
+    // Native window surface via ANativeWindow_fromSurface -> eglCreateWindowSurface -> eglSwapBuffers.
+    int[] posted = new int[1];
+    GuestSurface gs = new GuestSurface(vm, 2, 2, img -> posted[0] = img.getRGB(0, 0), false);
+    long surfaceRef = state.refs.local(gs.surface);
+    long nativeWin = call("ANativeWindow_fromSurface", state.env, surfaceRef);
+    if (nativeWin == 0) throw new AssertionError("ANativeWindow_fromSurface failed");
+    long winSurf = call("eglCreateWindowSurface", dpy, cfg, nativeWin, 0);
+    if (winSurf == 0) throw new AssertionError("native eglCreateWindowSurface failed");
+    check(1, call("eglMakeCurrent", dpy, winSurf, winSurf, ctx));
+    cpu.v[0] = 0; cpu.v[1] = 0; cpu.v[2] = Float.floatToRawIntBits(1f); cpu.v[3] = Float.floatToRawIntBits(1f);
+    call("glClearColor");
+    call("glClear", 0x4000);
+    check(1, call("eglSwapBuffers", dpy, winSurf));
+    check(0xff0000ffL, posted[0] & 0xffffffffL);
+
+    check(1, call("eglMakeCurrent", dpy, 0, 0, 0));
+    check(1, call("eglDestroySurface", dpy, winSurf));
+    check(1, call("eglDestroySurface", dpy, surf));
+    check(1, call("eglDestroyContext", dpy, ctx));
+    check(1, call("eglTerminate", dpy));
+    if (egl.fromNative(cfg) != null) throw new AssertionError("terminated EGL config still exported");
+    check(1, call("eglReleaseThread"));
+    call("ANativeWindow_release", nativeWin);
   }
 }

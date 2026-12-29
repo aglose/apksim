@@ -23,6 +23,8 @@ final class ArmLooper {
     }
   }
   private final Map<Integer, Pipe> pipes = new HashMap<>();
+  // Only sockets handed to Java have a wrapper. The looper still owns the number and its only close.
+  private final Map<Integer, Descriptors.Fd> adopted = new HashMap<>();
   private final Map<Integer, Map<Integer, Watch>> polls = new HashMap<>();
   private static final class Watch {
     int events, seen;
@@ -158,6 +160,23 @@ final class ArmLooper {
 
   int newFd() { return rt.libc.files.numbers.take(); }
   synchronized boolean socket(int fd) { return net.sockets.containsKey(fd); }
+  synchronized long socketInode(int fd) {
+    ArmSockets.Socket socket = net.sockets.get(fd);
+    return socket == null ? 0 : 1L << 32 | Integer.toUnsignedLong(System.identityHashCode(socket));
+  }
+
+  synchronized Descriptors.Fd socketDescriptor(int fd, boolean copy) {
+    if (!socket(fd)) return null;
+    if (copy) fd = (int) duplicate(fd, -1, 0, 0);
+    return adopted.computeIfAbsent(fd, n -> new Descriptors.Fd(n, this));
+  }
+
+  synchronized boolean releaseSocket(Descriptors.Fd fd, boolean detach) {
+    if (!adopted.remove(fd.number, fd)) return false;
+    fd.invalidate();
+    return detach || close(fd.number);
+  }
+
   Pipe pipe(int fd) { return pipes.get(fd); }
 
   /** A wait on one of the engine's own threads. False once the VM has ended. */
@@ -566,7 +585,11 @@ final class ArmLooper {
     if (socket == null && end == null && t == null && !polls.containsKey(fd) && !counters.containsKey(fd)) return false;
     for (var watches : polls.values()) watches.remove(fd);
     notifyAll();
-    if (socket != null) net.close(fd);
+    if (socket != null) {
+      Descriptors.Fd owner = adopted.remove(fd);
+      if (owner != null) owner.invalidate();
+      net.close(fd);
+    }
     else if (end != null) { pipes.remove(fd); end.refs--; }
     else if (t != null) { timers.remove(fd); if (--t.refs == 0) { t.callback = 0; t.update(); } }
     else { polls.remove(fd); counters.remove(fd); }

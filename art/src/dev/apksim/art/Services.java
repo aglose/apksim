@@ -37,6 +37,7 @@ final class Services {
   private static final class Client {
     final List<Link> links = new ArrayList<>();
     final Map<String, Object> active = new LinkedHashMap<>();
+    List<ServicePlugins.Endpoint> external;
   }
 
   private final Vm vm;
@@ -211,11 +212,19 @@ final class Services {
     if (vm.framework.plugins != null) {
       var binding = vm.framework.plugins.bind(peer);
       if (binding != null) {
+        if (binding.permission() != null && vm.framework.context.permission(binding.permission()) != 0) {
+          throw new Vm.Thrown(new SecurityException("Not allowed to bind to service " + binding.name().pkg()
+              + "/" + binding.name().name() + ": requires " + binding.permission()));
+        }
         if (binding.binder() == null) return refused(connection);
         Obj binder = Binders.external(vm, binding.binder());
         Obj name = Component.peer(binding.name().component());
         Client client;
-        synchronized (this) { client = clients.computeIfAbsent(connection, k -> new Client()); }
+        synchronized (this) {
+          client = clients.computeIfAbsent(connection, k -> new Client());
+          if (client.external == null) client.external = new ArrayList<>(1);
+          client.external.add(binding.binder());
+        }
         Tasks.execute(vm, executor, () -> {
           synchronized (this) { if (clients.get(connection) != client) return; }
           vm.call(connection, "onServiceConnected", "(" + Component.TYPE + BINDER + ")V", name, binder);
@@ -325,6 +334,12 @@ final class Services {
   }
 
   private void unbindClient(Client client) {
+    if (client.external != null) {
+      for (ServicePlugins.Endpoint ext : List.copyOf(client.external)) {
+        try { ext.onUnbind(); }
+        catch (Throwable t) { System.err.println("[apksim] service plugin onUnbind failed: " + t); }
+      }
+    }
     vm.framework.loopers.postMain(() -> {
       for (Link link : List.copyOf(client.links)) {
         link.bound.links.remove(link);

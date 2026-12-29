@@ -326,6 +326,10 @@ public abstract class BinderLink<B> implements AutoCloseable {
         throw e;
       }
       out.put(port, c);
+      if (closed) { // close() may have taken its snapshot while we were dialing
+        c.close();
+        throw new IOException("closed");
+      }
       c.start();
       return c;
     }
@@ -391,12 +395,15 @@ public abstract class BinderLink<B> implements AutoCloseable {
     for (Object left; (left = w.inbox.poll()) != null; ) if (left instanceof Runnable task) pool.execute(task);
   }
 
+  /** Engines with short-lived guests may guard entry, including one-way and handed-back calls. */
+  protected void dispatch(Runnable task) { task.run(); }
+
   private void within(long id, Runnable task) {
     Long before = chain.get();
     if (id != 0) chain.set(id);
     else chain.remove();
     try {
-      task.run();
+      dispatch(task);
     } finally {
       if (before != null) chain.set(before);
       else chain.remove();

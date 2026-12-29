@@ -3,7 +3,7 @@ package dev.apksim.art;
 import dev.apksim.art.Vm.Obj;
 import dev.apksim.dex.DexFile.FieldRef;
 
-/** The Java EGL bindings have a software display. ARM native code has no GPU driver.
+/** Java EGL14 and translated ARM64 share a software display. EGL10 uses its own binding.
  * A GL call without a current context does nothing and is logged once per thread, as on a phone. */
 final class NoGpu {
   static final String KHRONOS = "Ljavax/microedition/khronos/";
@@ -35,10 +35,12 @@ final class NoGpu {
 
   static Object call(Vm vm, String owner, String method, Obj self, Object[] a) {
     String name = method.substring(0, method.indexOf('('));
-    if (owner.equals("Landroid/opengl/EGL14;") && name.startsWith("egl"))
+    if (owner.equals("Landroid/opengl/EGL14;") && name.startsWith("egl")
+        || owner.equals("Landroid/opengl/EGLExt;") && name.equals("eglPresentationTimeANDROID"))
       return vm.framework.graphics.egl.call(vm, name, method.substring(method.indexOf(')') + 1), a);
     if (name.equals("getNativeHandle") || name.equals("getHandle")) {
-      int id = self.data instanceof SoftwareEgl.Handle handle ? handle.id : 0;
+      int id = owner.startsWith(KHRONOS) ? (self.data instanceof SoftwareEgl.Handle h ? h.id : 0)
+          : vm.framework.graphics.egl.nativeHandle(self);
       return method.endsWith("J") ? (Object) (long) id : (Object) id;
     }
     if (owner.equals(CONTEXT) && name.equals("getEGL")) return none(vm, IMPL);

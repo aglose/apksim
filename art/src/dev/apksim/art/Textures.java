@@ -5,17 +5,21 @@ import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 
-/** SurfaceTexture, and Surfaces that an app makes itself. Frames reach a TextureView or the app's listener. Reading them
- * as an OpenGL texture needs a context, which this device cannot give, and fails as it does on a phone without one. */
+/** SurfaceTexture and the Surfaces an app makes itself. A standalone texture latches the latest
+ * posted frame when its consumer calls updateTexImage with the attached GL context current. */
 final class Textures {
   static final String TYPE = Surfaces.TEXTURE;
-  private static final String LISTENER = "Landroid/graphics/SurfaceTexture$OnFrameAvailableListener;";
+  record Frame(int width, int height, int[] pixels, long timestamp) {}
+  private record Listener(Object callback, Object handler) {}
 
   /** A texture that no view owns. */
   private static final class Queue {
     int width = 1, height = 1;
-    boolean released;
-    Object listener, handler;
+    volatile boolean released;
+    volatile Listener listener;
+    volatile Frame latest, current;
+    SoftwareTriangles context;
+    int texture;
     final List<GuestSurface> producers = new ArrayList<>();
   }
 
@@ -28,7 +32,9 @@ final class Textures {
     }
     String name = method.substring(0, method.indexOf('('));
     if (name.equals("<init>")) {
-      self.data = new Queue();
+      Queue created = new Queue();
+      if (method.startsWith("<init>(I")) created.texture = (int) a[0];
+      self.data = created;
       return null;
     }
     if (self == null || !(self.data instanceof Queue) && !(self.data instanceof Surfaces.Texture)) return Platform.MISSING;
@@ -44,63 +50,113 @@ final class Textures {
       }
       case "setOnFrameAvailableListener" -> {
         if (q == null) return Platform.MISSING; // the view listens, and tells through its own listener
-        q.handler = a.length > 1 ? a[1] : null;
-        q.listener = a[0];
+        q.listener = a[0] == null ? null : new Listener(a[0], a.length > 1 ? a[1] : null);
       }
       case "release" -> {
         if (q != null) synchronized (q) {
           q.released = true;
           for (GuestSurface s : q.producers) s.follow(0, 0);
           q.producers.clear();
+          q.latest = q.current = null;
+          q.context = null;
+          q.listener = null;
         }
       }
       case "isReleased" -> { return q != null && q.released ? 1 : 0; }
-      case "getTimestamp" -> { return 0L; } // of the frame in the texture: none was read
+      case "getTimestamp" -> {
+        Frame frame = q == null ? null : q.current;
+        return frame == null ? 0L : frame.timestamp;
+      }
       case "getTransformMatrix" -> {
         float[] m = (float[]) a[0];
         if (m.length != 16) throw new Vm.Thrown(new IllegalArgumentException());
         java.util.Arrays.fill(m, 0);
-        m[0] = m[5] = m[10] = m[15] = 1; // until a frame is read
+        m[0] = m[5] = m[10] = m[15] = 1;
+        // Producer rows run top to bottom. GL texture coordinates start at the bottom.
+        if (q != null && q.current != null) { m[5] = -1; m[13] = 1; }
       }
-      case "updateTexImage" -> throw new Vm.Thrown(new IllegalStateException("Unable to update texture contents (see logcat for details)"));
-      case "attachToGLContext", "detachFromGLContext" ->
-          throw new Vm.Thrown(new RuntimeException("Error during " + name + " (see logcat for details)"));
+      case "updateTexImage", "attachToGLContext", "detachFromGLContext" -> {
+        SoftwareEgl.Context c = vm.framework.graphics.egl.currentContext();
+        if (c == null) c = vm.framework.graphics.legacyEgl.currentContext();
+        if (q != null && c != null && bind(q, c.triangles, name, a)) return null;
+        if (name.equals("updateTexImage"))
+          throw new Vm.Thrown(new IllegalStateException("Unable to update texture contents (see logcat for details)"));
+        throw new Vm.Thrown(new RuntimeException("Error during " + name + " (see logcat for details)"));
+      }
       default -> { return Platform.MISSING; }
     }
     return null;
+  }
+
+  private static boolean bind(Queue q, SoftwareTriangles context, String name, Object[] args) {
+    synchronized (q) {
+      if (q.released || q.context != null && q.context != context) return false;
+      if (name.equals("attachToGLContext")) {
+        int id = (int) args[0];
+        if (q.texture != 0 || !context.external(id, q.current)) return false;
+        q.texture = id;
+      } else if (name.equals("detachFromGLContext")) {
+        if (q.texture == 0) return false;
+        context.deleteTexture(q.texture);
+        q.texture = 0;
+        q.context = null;
+        return true;
+      } else {
+        Frame frame = q.latest;
+        if (!context.external(q.texture, frame)) return false;
+        q.current = frame;
+      }
+      q.context = context;
+      return true;
+    }
   }
 
   private static Object surface(Vm vm, Obj self, Obj texture) {
     if (texture == null) throw new Vm.Thrown(new IllegalArgumentException("surfaceTexture must not be null"));
     if (texture.data instanceof Surfaces.Texture view) view.produce(self);
     else if (texture.data instanceof Queue q) synchronized (q) {
-      GuestSurface made = new GuestSurface(vm, q.released ? 0 : q.width, q.released ? 0 : q.height, frame -> arrived(vm, texture, q));
+      GuestSurface made = new GuestSurface(vm, q.released ? 0 : q.width, q.released ? 0 : q.height,
+          GuestSurface.ConsumerType.TEXTURE, (frame, time) -> arrived(vm, texture, q, frame, time));
       self.data = made;
       q.producers.add(made);
     } else throw new UnsupportedOperationException(GuestSurface.SURFACE + ".<init>(" + TYPE + ")V");
     return null;
   }
 
-  private static void arrived(Vm vm, Obj texture, Queue q) {
-    Object listener = q.listener;
+  private static void arrived(Vm vm, Obj texture, Queue q, BufferedImage frame, long time) {
+    // GuestSurface reuses this buffer. Publish an immutable snapshot before waking the consumer.
+    int[] pixels = ((java.awt.image.DataBufferInt) frame.getRaster().getDataBuffer()).getData();
+    q.latest = new Frame(frame.getWidth(), frame.getHeight(), pixels.clone(), time);
+    Listener listener = q.listener;
     if (listener == null) return;
-    Runnable tell = () -> vm.call(listener, "onFrameAvailable", "(" + TYPE + ")V", texture);
-    if (q.handler == null) vm.framework.loopers.postMain(tell);
-    else vm.call(q.handler, "post", "(Ljava/lang/Runnable;)Z", vm.framework.loopers.task(tell));
+    Runnable tell = () -> {
+      if (q.listener == listener) vm.call(listener.callback, "onFrameAvailable", "(" + TYPE + ")V", texture);
+    };
+    if (listener.handler == null) vm.framework.loopers.postMain(tell);
+    else vm.call(listener.handler, "post", "(Ljava/lang/Runnable;)Z", vm.framework.loopers.task(tell));
   }
 
-  /** The Surface an image reader hands to those who draw for it. Each frame reaches it as rows of RGBA bytes. */
+  /** The Surface an image reader hands to producers. Its planes are in Android byte order. */
   static Obj reader(Vm vm, Object reader, int width, int height) {
     Obj peer = vm.allocate(GuestSurface.SURFACE);
-    peer.data = new GuestSurface(vm, width, height, frame -> vm.call(reader, "posted", "([B)V", (Object) bytes(frame)));
+    int format = (int) vm.call(reader, "getImageFormat", "()I");
+    peer.data = new GuestSurface(vm, width, height, GuestSurface.ConsumerType.IMAGE_READER,
+        (frame, time) -> vm.call(reader, "posted", "([BJ)V", bytes(frame, format), time));
     return peer;
   }
 
-  private static byte[] bytes(BufferedImage frame) {
+  private static byte[] bytes(BufferedImage frame, int format) {
     int[] in = ((java.awt.image.DataBufferInt) frame.getRaster().getDataBuffer()).getData();
+    if (format == 4) { // RGB_565
+      byte[] out = new byte[in.length * 2];
+      var to = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+      for (int p : in) to.put((short) ((p >>> 8 & 0xf800) | (p >>> 5 & 0x7e0) | (p >>> 3 & 31)));
+      return out;
+    }
+    int opaque = format == 2 ? 0xff000000 : 0; // RGBX_8888
     byte[] out = new byte[in.length * 4];
     var to = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer();
-    for (int i = 0; i < in.length; i++) to.put(i, in[i] & 0xff00ff00 | (in[i] & 255) << 16 | in[i] >>> 16 & 255);
+    for (int i = 0; i < in.length; i++) to.put(i, opaque | in[i] & 0xff00ff00 | (in[i] & 255) << 16 | in[i] >>> 16 & 255);
     return out;
   }
 }

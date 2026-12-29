@@ -1,11 +1,15 @@
 package android.media;
 
 import android.os.Handler;
+import android.os.Looper;
 import android.view.Surface;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
+import java.util.Objects;
 
-/** This device has no codecs, so none can be made. The types that apps use to talk to one are here. */
+/** Synchronous Surface decoder for bounded, closed groups of H.264 and HEVC samples. */
 public final class MediaCodec {
   public static final int BUFFER_FLAG_CODEC_CONFIG = 2, BUFFER_FLAG_DECODE_ONLY = 32, BUFFER_FLAG_END_OF_STREAM = 4,
       BUFFER_FLAG_KEY_FRAME = 1, BUFFER_FLAG_PARTIAL_FRAME = 8, BUFFER_FLAG_SYNC_FRAME = 1,
@@ -21,15 +25,303 @@ public final class MediaCodec {
       PARAMETER_KEY_SUSPEND_TIME = "drop-start-time-us", PARAMETER_KEY_TUNNEL_PEEK = "tunnel-peek",
       PARAMETER_KEY_VIDEO_BITRATE = "video-bitrate";
 
-  private MediaCodec() {}
+  private static final int UNINITIALIZED = 0, CONFIGURED = 1, EXECUTING = 2, RELEASED = 3;
+  private static final int BUFFER_COUNT = 4;
+
+  static native boolean available();
+  private static native int[][] decode(boolean hevc, byte[] bytes, int width, int height, int start, int count);
+  private static final class OutputFrame {
+    final long ptsUs;
+    final int[] pixels;
+    OutputFrame(long ptsUs, int[] pixels) { this.ptsUs = ptsUs; this.pixels = pixels; }
+  }
+
+  private final String codecName, mimeType;
+  private int state, width, height, inputBufSize;
+  private MediaFormat inputFormat, outputFormat;
+  private Surface surface;
+  private final ByteBuffer[] inputBuffers = new ByteBuffer[BUFFER_COUNT];
+  private final boolean[] owned = new boolean[BUFFER_COUNT];
+  private final OutputFrame[] leased = new OutputFrame[BUFFER_COUNT];
+  // Keep completed groups compressed until the consumer asks for a picture. A 1080p
+  // stream can easily have hundreds of MiB of pixels between two key frames.
+  private final class Group {
+    final byte[] data;
+    final long[] times;
+    int next;
+    Group(byte[] data, long[] times) {
+      this.data = data;
+      this.times = times;
+    }
+    void read() {
+      int count = Math.min(times.length - next, (12 << 20) / (width * height));
+      int[][] frames = decode("video/hevc".equalsIgnoreCase(mimeType), data, width, height, next, count);
+      for (int[] pixels : frames) pending.add(new OutputFrame(times[next++], pixels));
+    }
+  }
+  private final ArrayDeque<Group> groups = new ArrayDeque<>();
+  private final ArrayDeque<OutputFrame> pending = new ArrayDeque<>();
+  private OutputFrame end;
+  private int generation;
+  private final long[] timestamps = new long[512];
+  private int samples;
+  private ByteArrayOutputStream group;
+  private boolean formatChanged, eos;
+  private OnFrameRenderedListener renderedListener;
+  private Handler renderedHandler;
+
+  private MediaCodec(String codecName, String mimeType) {
+    this.codecName = codecName;
+    this.mimeType = mimeType;
+  }
+
+  static String defaultName(String mime) {
+    if ("video/avc".equalsIgnoreCase(mime)) return "c2.apksim.avc.decoder";
+    if ("video/hevc".equalsIgnoreCase(mime)) return "c2.apksim.hevc.decoder";
+    return null;
+  }
 
   private static IllegalArgumentException none(String name) {
     return new IllegalArgumentException("Failed to initialize " + name + ", error 0xfffffffe (NAME_NOT_FOUND)");
   }
-  public static MediaCodec createDecoderByType(String type) throws IOException { throw none(type); }
+
+  public static MediaCodec createDecoderByType(String type) throws IOException {
+    String name = defaultName(type);
+    if (name == null || !available()) throw none(type);
+    return new MediaCodec(name, type.toLowerCase(java.util.Locale.ROOT));
+  }
   public static MediaCodec createEncoderByType(String type) throws IOException { throw none(type); }
-  public static MediaCodec createByCodecName(String name) throws IOException { throw none(name); }
+  public static MediaCodec createByCodecName(String name) throws IOException {
+    for (String mime : new String[]{"video/avc", "video/hevc"})
+      if (defaultName(mime).equals(name)) return createDecoderByType(mime);
+    throw none(name);
+  }
   public static Surface createPersistentInputSurface() { throw new IllegalStateException("this device has no encoder for a surface"); }
+
+  private void requireState(int expected) {
+    if (state != expected) throw new IllegalStateException("MediaCodec in wrong state " + state);
+  }
+
+  public String getName() { return codecName; }
+  public String getCanonicalName() { return codecName; }
+  public MediaCodecInfo getCodecInfo() { return new MediaCodecInfo(mimeType); }
+
+  public void setCallback(Callback cb) { setCallback(cb, null); }
+  public void setCallback(Callback cb, Handler handler) {
+    if (state == RELEASED || state == EXECUTING) throw new IllegalStateException();
+    if (cb != null) throw new UnsupportedOperationException("asynchronous decoding");
+  }
+
+  public void setOnFrameRenderedListener(OnFrameRenderedListener listener, Handler handler) {
+    if (state == RELEASED) throw new IllegalStateException();
+    renderedListener = listener;
+    renderedHandler = handler != null ? handler
+        : Looper.myLooper() != null ? new Handler(Looper.myLooper())
+        : Looper.getMainLooper() != null ? new Handler(Looper.getMainLooper()) : null;
+  }
+
+  public void setVideoScalingMode(int mode) {
+    if (state == RELEASED) throw new IllegalStateException();
+    if (mode != VIDEO_SCALING_MODE_SCALE_TO_FIT && mode != VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
+      throw new IllegalArgumentException("invalid scaling mode " + mode);
+  }
+
+  public void setOutputSurface(Surface surface) {
+    if (state != EXECUTING) throw new IllegalStateException();
+    this.surface = Objects.requireNonNull(surface);
+  }
+
+  public void configure(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {
+    requireState(UNINITIALIZED);
+    if (flags != 0 || crypto != null || surface == null || !surface.isValid()
+        || !getCodecInfo().getCapabilitiesForType(mimeType).isFormatSupported(format))
+      throw new IllegalArgumentException("Expected clear video and a valid output surface");
+    width = format.getInteger(MediaFormat.KEY_WIDTH);
+    height = format.getInteger(MediaFormat.KEY_HEIGHT);
+    if (width <= 0 || height <= 0 || (long) width * height > 4096 * 2160) throw new IllegalArgumentException("Video size");
+    inputFormat = new MediaFormat(format);
+    inputBufSize = Math.max(65536, Math.min(2 << 20, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 262144)));
+    outputFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_RAW, width, height);
+    this.surface = surface;
+    state = CONFIGURED;
+  }
+
+  public void start() {
+    requireState(CONFIGURED);
+    state = EXECUTING;
+    formatChanged = true;
+    flush();
+  }
+
+  public void flush() {
+    requireState(EXECUTING);
+    generation++;
+    end = null;
+    groups.clear();
+    pending.clear();
+    for (int i = 0; i < BUFFER_COUNT; i++) {
+      owned[i] = false;
+      leased[i] = null;
+    }
+    group = null;
+    samples = 0;
+    eos = false;
+  }
+
+  public void stop() { requireState(EXECUTING); reset(); }
+
+  public void reset() {
+    if (state == RELEASED) throw new IllegalStateException();
+    if (state == EXECUTING) flush();
+    for (int i = 0; i < BUFFER_COUNT; i++) inputBuffers[i] = null;
+    inputFormat = outputFormat = null;
+    surface = null;
+    state = UNINITIALIZED;
+  }
+
+  public void release() {
+    if (state == RELEASED) return;
+    reset();
+    renderedListener = null;
+    renderedHandler = null;
+    state = RELEASED;
+  }
+
+  public MediaFormat getInputFormat() {
+    if (inputFormat == null) throw new IllegalStateException();
+    return new MediaFormat(inputFormat);
+  }
+
+  public MediaFormat getOutputFormat() {
+    if (outputFormat == null) throw new IllegalStateException();
+    return new MediaFormat(outputFormat);
+  }
+
+  public MediaFormat getOutputFormat(int index) { output(index); return getOutputFormat(); }
+
+  public int dequeueInputBuffer(long timeoutUs) {
+    requireState(EXECUTING);
+    if (!eos && groups.isEmpty() && pending.isEmpty()) for (int i = 0; i < BUFFER_COUNT; i++) if (!owned[i]) {
+      owned[i] = true;
+      if (inputBuffers[i] != null) inputBuffers[i].clear();
+      return i;
+    }
+    return INFO_TRY_AGAIN_LATER;
+  }
+
+  private ByteBuffer input(int index) {
+    if (inputBuffers[index] == null) inputBuffers[index] = ByteBuffer.allocate(inputBufSize);
+    return inputBuffers[index];
+  }
+
+  public ByteBuffer getInputBuffer(int index) {
+    requireState(EXECUTING);
+    if (index < 0 || index >= BUFFER_COUNT || !owned[index]) throw new IllegalStateException("Input not dequeued");
+    return input(index);
+  }
+
+  @Deprecated public ByteBuffer[] getInputBuffers() {
+    requireState(EXECUTING);
+    for (int i = 0; i < BUFFER_COUNT; i++) input(i);
+    return inputBuffers.clone();
+  }
+
+  private void append(ByteBuffer source) {
+    if (source == null) return;
+    int size = source.remaining();
+    if (size > (32 << 20) - group.size()) throw new IllegalStateException("Video input too large");
+    byte[] bytes = new byte[size];
+    source.duplicate().get(bytes);
+    group.write(bytes, 0, size);
+  }
+
+  private void drain() {
+    if (samples == 0) return;
+    // Access units arrive in decode order. FFmpeg emits pictures in presentation order.
+    java.util.Arrays.sort(timestamps, 0, samples);
+    groups.add(new Group(group.toByteArray(), java.util.Arrays.copyOf(timestamps, samples)));
+    samples = 0;
+    group = null;
+  }
+
+  public void queueInputBuffer(int index, int offset, int size, long presentationTimeUs, int flags) {
+    ByteBuffer in = getInputBuffer(index).duplicate();
+    if (eos) throw new IllegalStateException("End of stream");
+    if (offset < 0 || size < 0 || offset > in.capacity() - size ||
+        (flags & ~(BUFFER_FLAG_KEY_FRAME | BUFFER_FLAG_CODEC_CONFIG | BUFFER_FLAG_END_OF_STREAM)) != 0)
+      throw new IllegalArgumentException("Invalid sample range or flags");
+    if ((flags & BUFFER_FLAG_KEY_FRAME) != 0) drain();
+    if (size > 0) {
+      if (group == null) {
+        group = new ByteArrayOutputStream();
+        append(inputFormat.getByteBuffer("csd-0"));
+        append(inputFormat.getByteBuffer("csd-1"));
+      }
+      if ((flags & BUFFER_FLAG_CODEC_CONFIG) == 0) {
+        if (samples >= timestamps.length)
+          throw new IllegalStateException("Too many pictures in a group");
+        timestamps[samples++] = presentationTimeUs;
+      }
+      in.clear();
+      in.position(offset);
+      in.limit(offset + size);
+      append(in);
+    }
+    if ((flags & BUFFER_FLAG_END_OF_STREAM) != 0) {
+      drain();
+      end = new OutputFrame(presentationTimeUs, null);
+      eos = true;
+    }
+    owned[index] = false;
+  }
+
+  public int dequeueOutputBuffer(BufferInfo info, long timeoutUs) {
+    requireState(EXECUTING);
+    if (formatChanged) { formatChanged = false; return INFO_OUTPUT_FORMAT_CHANGED; }
+    for (int i = 0; i < BUFFER_COUNT; i++) if (leased[i] == null) {
+      if (pending.isEmpty() && !groups.isEmpty()) {
+        Group first = groups.element();
+        first.read();
+        if (first.next == first.times.length) groups.remove();
+      }
+      if (pending.isEmpty() && end != null) { pending.add(end); end = null; }
+      if (pending.isEmpty()) break;
+      OutputFrame frame = leased[i] = pending.remove();
+      info.set(0, frame.pixels == null ? 0 : 1, frame.ptsUs, frame.pixels == null ? BUFFER_FLAG_END_OF_STREAM : 0);
+      return i;
+    }
+    return INFO_TRY_AGAIN_LATER;
+  }
+
+  private OutputFrame output(int index) {
+    requireState(EXECUTING);
+    if (index < 0 || index >= BUFFER_COUNT || leased[index] == null) throw new IllegalStateException("Output not dequeued");
+    return leased[index];
+  }
+
+  public ByteBuffer getOutputBuffer(int index) { output(index); return null; }
+  @Deprecated public ByteBuffer[] getOutputBuffers() { requireState(EXECUTING); return new ByteBuffer[BUFFER_COUNT]; }
+
+  public void releaseOutputBuffer(int index, boolean render) {
+    releaseOutputBuffer(index, render ? System.nanoTime() : -1L);
+  }
+
+  public void releaseOutputBuffer(int index, long renderTimestampNs) {
+    OutputFrame frame = output(index);
+    leased[index] = null;
+    if (frame.pixels == null || renderTimestampNs < 0 || !surface.isValid()
+        || !MediaPlayer.postFrame(surface, frame.pixels, width, height)) return;
+    OnFrameRenderedListener listener = renderedListener;
+    if (listener == null) return;
+    long pts = frame.ptsUs;
+    int turn = generation;
+    Runnable notify = () -> {
+      if (turn == generation && state == EXECUTING && listener == renderedListener)
+        listener.onFrameRendered(this, pts, renderTimestampNs);
+    };
+    if (renderedHandler != null) renderedHandler.post(notify);
+    else notify.run();
+  }
 
   public static final class BufferInfo {
     public int offset, size, flags;
@@ -99,7 +391,7 @@ public final class MediaCodec {
   public interface OnFrameRenderedListener { void onFrameRendered(MediaCodec codec, long presentationTimeUs, long nanoTime); }
   public interface OnFirstTunnelFrameReadyListener { void onFirstTunnelFrameReady(MediaCodec codec); }
 
-  /** Memory that codecs share with the app. No codec here works with it. */
+  /** Memory that codecs share with the app. */
   public static final class LinearBlock {
     private ByteBuffer buffer;
     private LinearBlock(int capacity) { buffer = ByteBuffer.allocateDirect(capacity); }

@@ -193,7 +193,6 @@ svc.ranging	app,activity	null	(b) a phone without this service, or with nothing 
 svc.sdk_sandbox	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.security_state.getGlobalSecurityState	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.sensor	app,activity	android.hardware.SensorManager	(b) the class's own name: the engine has no subclass behind the public type
-svc.serial	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.shortcut.isRequestPinShortcutSupported	app,activity	false	(b) a device as it comes out of the box, with no such service set up
 svc.sms.getCarrierConfigValues	app,activity	null	(b) no telephone
 svc.sms.getSmscAddress	app,activity	null	(b) no telephone
@@ -219,7 +218,6 @@ svc.topics_service	app,activity	null	(b) a phone without this service, or with n
 svc.translation.getOnDeviceTranslationSettingsActivityIntent	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.ui_translation	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.user.getUserRestrictions	app,activity	empty	(b) a device as it comes out of the box, with no such service set up
-svc.vcn_management	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.vibrator	app,activity	android.os.Vibrator	(b) the class's own name: the engine has no subclass behind the public type
 svc.vibrator.areEnvelopeEffectsSupported	app,activity	false	(b) no vibration motor
 svc.vibrator.getFrequencyProfile	app,activity	null	(b) no vibration motor
@@ -229,9 +227,7 @@ svc.vibrator.hasAmplitudeControl	app,activity	false	(b) no vibration motor
 svc.vibrator.hasVibrator	app,activity	false	(b) no vibration motor
 svc.vibrator_manager	app,activity	android.os.VibratorManager	(b) the class's own name: the engine has no subclass behind the public type
 svc.vibrator_manager.getVibratorIds	app,activity	empty	(b) no vibration motor
-svc.virtualdevice	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.voiceinteraction	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.vpn_management	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.wallpaper.getBuiltInDrawable	app,activity	null	(b) wallpapers are switched off, as on a device without the wallpaper service
 svc.wallpaper.getDesiredMinimumHeight	app,activity	0	(b) wallpapers are switched off, as on a device without the wallpaper service
 svc.wallpaper.getDesiredMinimumWidth	app,activity	0	(b) wallpapers are switched off, as on a device without the wallpaper service

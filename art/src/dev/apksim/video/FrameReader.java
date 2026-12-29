@@ -6,9 +6,24 @@ import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 
 /** Optional single-purpose decoder. Only a raw elementary stream crosses the pipe, never a guest path or URL. */
-final class FrameReader {
+public final class FrameReader {
   private static final int INPUT_LIMIT = 32 << 20, MAX_PIXELS = 4096 * 2160;
   private FrameReader() {}
+
+  public static boolean available() {
+    String exe = System.getenv("APKSIM_ART_FFMPEG");
+    return exe != null && Path.of(exe).isAbsolute() && java.nio.file.Files.isExecutable(Path.of(exe));
+  }
+
+  /** Decode a complete group of Annex B access units to presentation-order Surface pixels. */
+  public static int[][] group(boolean hevc, byte[] bytes, int w, int h, int start, int count) throws IOException {
+    long pixels = (long) w * h;
+    if (w < 1 || h < 1 || pixels > MAX_PIXELS || count < 1 || count > 512 || start < 0 || start > 512 - count ||
+        pixels * count > (12 << 20) || bytes.length > INPUT_LIMIT || !available())
+      throw new IOException("Unsupported decoder or group size");
+    return decode(System.getenv("APKSIM_ART_FFMPEG"), hevc ? "hevc" : "h264",
+        "trim=start_frame=" + start + ":end_frame=" + (start + count) + ",scale=" + w + ":" + h, out -> out.write(bytes), count, (int) pixels);
+  }
 
   static int[][] read(Mp4 file, int index, int count, int[] size) throws IOException {
     Mp4.Track t = file.first(true);
@@ -23,6 +38,7 @@ final class FrameReader {
     String format = switch (t.mime) {
       case "video/avc" -> "h264";
       case "video/hevc" -> "hevc";
+      case "video/x-vnd.on2.vp8", "video/x-vnd.on2.vp9" -> "ivf";
       default -> throw new IllegalStateException("Unsupported video track " + t.mime);
     };
     if (t.width <= 0 || t.height <= 0 || (long) t.width * t.height > MAX_PIXELS)
@@ -41,10 +57,31 @@ final class FrameReader {
     while (end < t.count && !t.sync[end]) end++;
     if (end - start > 4096) throw new IOException("Too many samples between sync points");
     ByteArrayOutputStream data = new ByteArrayOutputStream();
-    for (byte[] csd : t.csd) append(data, csd);
-    for (int i = start; i < end; i++) {
-      if (t.size[i] > INPUT_LIMIT - data.size()) throw new IOException("Encoded sample too large");
-      append(data, file.sample(t, i));
+    if ("ivf".equals(format)) {
+      byte[] header = new byte[32];
+      ByteBuffer hb = ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      hb.put((byte) 'D').put((byte) 'K').put((byte) 'I').put((byte) 'F');
+      hb.putShort((short) 0).putShort((short) 32);
+      String fourcc = "video/x-vnd.on2.vp8".equals(t.mime) ? "VP80" : "VP90";
+      for (int c = 0; c < 4; c++) hb.put((byte) fourcc.charAt(c));
+      hb.putShort((short) t.width).putShort((short) t.height);
+      hb.putInt(1000).putInt(1).putInt(end - start).putInt(0);
+      append(data, header);
+      byte[] frameHeader = new byte[12];
+      for (int i = start; i < end; i++) {
+        if (t.size[i] > INPUT_LIMIT - data.size() - 12) throw new IOException("Encoded sample too large");
+        byte[] sample = file.sample(t, i);
+        ByteBuffer fb = ByteBuffer.wrap(frameHeader).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        fb.putInt(sample.length).putLong(i - start);
+        append(data, frameHeader);
+        append(data, sample);
+      }
+    } else {
+      for (byte[] csd : t.csd) append(data, csd);
+      for (int i = start; i < end; i++) {
+        if (t.size[i] > INPUT_LIMIT - data.size()) throw new IOException("Encoded sample too large");
+        append(data, file.sample(t, i));
+      }
     }
     String rotate = switch (t.rotation) {
       case 90 -> "transpose=clock,";
@@ -54,7 +91,7 @@ final class FrameReader {
     };
     String filters = "trim=start_frame=" + (index - start) + ":end_frame=" + (index - start + count)
         + "," + rotate + "scale=" + size[0] + ":" + size[1];
-    return decode(exe, format, filters, data, count, (int) pixels);
+    return decode(exe, format, filters, data::writeTo, count, (int) pixels);
   }
 
   private static void append(ByteArrayOutputStream data, byte[] bytes) throws IOException {
@@ -93,7 +130,9 @@ final class FrameReader {
     throw new IOException("FFmpeg requires -fps_mode or -vsync passthrough");
   }
 
-  private static int[][] decode(String exe, String format, String filters, ByteArrayOutputStream data,
+  private interface Feed { void writeTo(OutputStream out) throws IOException; }
+
+  private static int[][] decode(String exe, String format, String filters, Feed data,
                                 int count, int pixels) throws IOException {
     ProcessBuilder builder = command(exe, "-nostdin", "-v", "error", "-xerror",
         "-protocol_whitelist", "pipe", "-max_alloc", "67108864", "-threads", "1", "-max_pixels", Integer.toString(MAX_PIXELS),

@@ -12,8 +12,10 @@ import os
 from pathlib import Path
 import re
 import runpy
+import socket
 import subprocess
 import tempfile
+import time
 import zipfile
 
 import art_jdk
@@ -21,6 +23,10 @@ import art_jdk
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk"
 JAR = ROOT / "work/art.jar"
+PHOENIX = "com.jakewharton.processphoenix.PhoenixActivity"
+ARM64 = {(ROOT / "testapks" / name / (name + ".apk"), None)
+         for name in ("arm64-fixture", "nativeactivity-fixture")}
+ARM64.add((SAMPLE, "dev.apksim.composeapp.NativeSurfaceActivity"))
 
 
 def activities():
@@ -31,9 +37,61 @@ def activities():
                                         "dev.apksim.art.CorpusActivities", SAMPLE], text=True).splitlines()
 
 
-def launch(java, apk, name):
+def phoenix(java):
+    # The helper needs the caller PID and a list of intents. Run the library's public
+    # entry point via ExitActivity, not a bare start of the helper with empty extras.
+    args = [java, "@art/jvm.options", "-jar", JAR, "--engine", "art", "--headless", "--no-network",
+            "--no-activity", "--control", "auto", "--timeout", "25", SAMPLE]
+    with tempfile.TemporaryDirectory() as folder:
+        log = Path(folder) / "restart.log"
+        with log.open("wb") as out:
+            app = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT)
+        try:
+            end = time.monotonic() + 30
+
+            def wait(pattern):
+                while time.monotonic() < end:
+                    lines = log.read_text(errors="replace")
+                    found = re.search(pattern, lines, re.M)
+                    if found:
+                        return found
+                    if app.poll() is not None:
+                        raise RuntimeError(lines[-400:])
+                    time.sleep(0.05)
+                raise TimeoutError()
+
+            port = int(wait(r"^\[apksim\] control port (\d+)$")[1])
+            with socket.create_connection(("127.0.0.1", port), 10) as sock, sock.makefile("rw", encoding="utf8") as stream:
+                def expect(command, answer):
+                    stream.write(command + "\n")
+                    stream.flush()
+                    line = stream.readline().strip()
+                    if line != answer:
+                        raise RuntimeError(f"{command}: {line!r}, expected {answer!r}")
+
+                expect("open apksim://exit?kind=phoenix", "ok")
+                wait(r"^\[apksim\] restart: launching the app again in a fresh ART guest$")
+                frame = wait(r"^\[apksim\] first-frame (\d+) ms$")
+                expect("activity", "dev.apksim.composeapp.MainActivity")
+                expect("quit", "ok")
+            if app.wait(10) != 0:
+                raise RuntimeError(log.read_text(errors="replace")[-400:])
+            return {"status": "frame", "ms": int(frame[1]), "via": "apksim://exit?kind=phoenix"}
+        except (TimeoutError, subprocess.TimeoutExpired):
+            return {"status": "timeout"}
+        except (OSError, RuntimeError) as error:
+            return {"status": "engine error", "detail": str(error), "exit": app.poll()}
+        finally:
+            if app.poll() is None:
+                app.kill()
+                app.wait()
+
+
+def launch(java, apk, name, arm64=False):
     args = [java, "@art/jvm.options", "-jar", JAR, "--engine", "art", "--headless", "--no-network",
             "--exit-after-first-frame", "--timeout", "25"]
+    if arm64:
+        args.extend(["--allow-native", "--translate-arm64"])
     if name:
         args.extend(["--activity", name])
     try:
@@ -46,6 +104,8 @@ def launch(java, apk, name):
         return {"status": "frame", "ms": int(frame[1])} if frame else {"status": "finished"}
     status = {2: "unsupported", 10: "guest exception", 124: "timeout"}.get(result.returncode, "engine error")
     detail = next((s for s in result.stderr.splitlines() if s.startswith("[apksim] art:")), result.stderr[-400:])
+    if result.returncode == 2 and detail.startswith("[apksim] art: no classes.dex in "):
+        status = "no DEX"
     return {"status": status, "exit": result.returncode, "detail": detail.strip()}
 
 
@@ -56,6 +116,8 @@ def main():
     parser.add_argument("--jobs", type=int, default=1, help="maximum simultaneous target JVMs")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--sample-activities", action="store_true")
+    parser.add_argument("--direct-activities", action="store_true", help="launch the ProcessPhoenix helper directly with empty extras")
+    parser.add_argument("--trusted-arm64", action="store_true", help="allow offline ARM64 translation only for the two native fixtures and sample NativeSurfaceActivity")
     parser.add_argument("--require-all", action="store_true", help="fail even on an unsupported API or guest exception")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
@@ -98,7 +160,15 @@ def main():
     # Keep all rounds for a given target together and report in a stable order.
     def repeat(case):
         apk, name = case
-        return [launch(art_jdk.tool("java"), apk, name) for _ in range(args.rounds)]
+        java = art_jdk.tool("java")
+        if apk == SAMPLE and name == PHOENIX and not args.direct_activities:
+            return [phoenix(java) for _ in range(args.rounds)]
+        arm64 = args.trusted_arm64 and (apk.absolute(), name) in ARM64 and apk.resolve() == apk.absolute()
+        runs = [launch(java, apk, name, arm64) for _ in range(args.rounds)]
+        if arm64:
+            for run in runs:
+                run["translateArm64"] = True
+        return runs
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for (apk, name), runs in zip(cases, pool.map(repeat, cases)):
