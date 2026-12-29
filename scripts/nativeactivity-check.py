@@ -137,7 +137,8 @@ else:
     code, lines = launch("java-egl", "--fresh", "--timeout", "60", "--activity", ".JavaEgl")
     events = [line[len(PREFIX):] for line in lines if line.startswith(PREFIX)]
     check("EGL14 and the NDK both report EGL_BAD_SURFACE once per late swap of a Java window",
-          code == 0 and events == ["live swap taken", "live Java swap taken", "late swap refused", "late Java swap refused"],
+          code == 0 and events == ["live swap taken", "live Java swap taken", "late swap refused", "late Java swap refused",
+                                  "Java read native error", "native read Java error", "one error"],
           "\n".join(events or lines[-20:]))
 
 
@@ -231,6 +232,8 @@ def window():
         check("no window callback came on another thread", not any("NOT ON" in e for e in events()), "\n".join(events()))
         time.sleep(max(0, collect_after - time.monotonic()))
         drive(port, "home")
+        check("the saved wrapper refuses software and hardware canvases after collection",
+              all(kind + "canvas refused" in events() for kind in ("", "hardware ", "wide ")), "\n".join(events()))
         check("a Java Surface alone cannot revive the old queue after collection",
               "wrapper disconnected" in events(), "\n".join(events()))
         drive(port, "quit")

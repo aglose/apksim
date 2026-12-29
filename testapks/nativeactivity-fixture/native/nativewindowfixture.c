@@ -284,6 +284,27 @@ static int disconnected(JNIEnv *env, jobject surface, ANativeWindow *old) {
   return ok;
 }
 
+// Test the wrapper itself before converting it back into an ANativeWindow. A disconnected window
+// must not fall back to a standalone texture's 1x1 canvas, even through HWUI.
+static int canvas_refused(JNIEnv *env, jobject surface, const char *hardware) {
+  jclass cls = (*env)->GetObjectClass(env, surface);
+  jmethodID lock = hardware ? (*env)->GetMethodID(env, cls, hardware, "()Landroid/graphics/Canvas;")
+      : (*env)->GetMethodID(env, cls, "lockCanvas", "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;");
+  if (!lock) return 0;
+  jobject canvas = hardware ? (*env)->CallObjectMethod(env, surface, lock)
+                            : (*env)->CallObjectMethod(env, surface, lock, NULL);
+  jthrowable error = (*env)->ExceptionOccurred(env);
+  if (error) {
+    (*env)->ExceptionClear(env);
+    return (*env)->IsInstanceOf(env, error, (*env)->FindClass(env, "java/lang/IllegalArgumentException"));
+  }
+  if (canvas) {
+    jmethodID post = (*env)->GetMethodID(env, cls, "unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V");
+    (*env)->CallVoidMethod(env, surface, post, canvas);
+  }
+  return 0;
+}
+
 static void drawer_created(ANativeActivity *activity, ANativeWindow *window) {
   say_window("window-created", window);
   JNIEnv *env = activity->env;
@@ -340,6 +361,10 @@ static void drawer_stop(ANativeActivity *activity) {
     JNIEnv *env = activity->env;
     jclass system = (*env)->FindClass(env, "java/lang/System");
     (*env)->CallStaticVoidMethod(env, system, (*env)->GetStaticMethodID(env, system, "gc", "()V"));
+    say(canvas_refused(env, saved_surface, NULL) ? "canvas refused" : "canvas taken");
+    say(canvas_refused(env, saved_surface, "lockHardwareCanvas") ? "hardware canvas refused" : "hardware canvas taken");
+    say(canvas_refused(env, saved_surface, "lockHardwareWideColorGamutCanvas")
+        ? "wide canvas refused" : "wide canvas taken");
     say(disconnected(env, saved_surface, NULL) ? "wrapper disconnected" : "wrapper revived");
     release_surface(env, saved_surface);
     (*env)->DeleteGlobalRef(env, saved_surface);
@@ -457,8 +482,25 @@ static void java_swap(JNIEnv *env, int live) {
   jboolean ok = (*env)->CallStaticBooleanMethod(env, egl, swap, java_display, java_surface);
   jint code = (*env)->CallStaticIntMethod(env, egl, error);
   if (live) say(ok && code == EGL_SUCCESS ? "live Java swap taken" : "live Java swap failed check");
-  else say(!ok && code == EGL_BAD_SURFACE && (*env)->CallStaticIntMethod(env, egl, error) == EGL_SUCCESS
-           ? "late Java swap refused" : "late Java swap failed check");
+  else {
+    say(!ok && code == EGL_BAD_SURFACE && (*env)->CallStaticIntMethod(env, egl, error) == EGL_SUCCESS
+        ? "late Java swap refused" : "late Java swap failed check");
+    // The first query consumes the thread's error, whichever API made the failing call.
+    ok = eglSwapBuffers(display, surface);
+    code = (*env)->CallStaticIntMethod(env, egl, error);
+    EGLint next = eglGetError();
+    say(!ok && code == EGL_BAD_SURFACE && next == EGL_SUCCESS ? "Java read native error" : "Java missed native error");
+    ok = (*env)->CallStaticBooleanMethod(env, egl, swap, java_display, java_surface);
+    code = eglGetError();
+    next = (*env)->CallStaticIntMethod(env, egl, error);
+    say(!ok && code == EGL_BAD_SURFACE && next == EGL_SUCCESS ? "native read Java error" : "native missed Java error");
+    // An unqueried driver error followed by a shim failure must not give two errors.
+    ok = (*env)->CallStaticBooleanMethod(env, egl, swap, java_display, java_surface);
+    EGLBoolean swapped = eglSwapBuffers(display, surface);
+    code = eglGetError();
+    next = (*env)->CallStaticIntMethod(env, egl, error);
+    say(!ok && !swapped && code == EGL_BAD_SURFACE && next == EGL_SUCCESS ? "one error" : "extra error");
+  }
 }
 
 static void egl_created(ANativeActivity *activity, ANativeWindow *window) {

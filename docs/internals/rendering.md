@@ -384,7 +384,10 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
 - *Taken windows* (issue 1144): after Home the pbuffer may still be current, but the original queue is gone.
   `beforeSwap` checks after pacing and `swapped` checks again after readback. Both return `EGL_NO_SURFACE`
   on detach. EGL14 lets the driver report `EGL_BAD_SURFACE` for that handle and native EGL sets the same error
-  for a Java handle. Other views, encoders, standalone consumers and plain pbuffers keep their swap behaviour.
+  for a Java handle. EGL14 (also EGL10) and native EGL read the driver's error and pass it through
+  `nativegl.c`'s `take_error` on the calling thread. A pending shim error takes precedence and both are cleared
+  on the first query, even if the other API made the swap. Other views, encoders, standalone consumers and
+  plain pbuffers keep their swap behaviour.
 - *eglTerminate* closes the display's windows only when its last user leaves (native.md: the count is Java's and native code's
   together), whichever side that is (`e_terminate`, `NativeWindows.displayEnded`). `GlesTest.aViewsWindowOutlivesAnotherUsersEglTerminate`,
   `NativeEglTest.javasWindowGoesWithTheDisplayNativeCodeEnds`.

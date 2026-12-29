@@ -146,10 +146,16 @@ public final class Gl {
     /** The function native/externaltex.c or native/msaaresolve.c has in the place of the library's [name], or 0. */
     static native long replacement(String name, long getString, long getProcAddress);
     static native void windows(Class<?> windows);
+    static native int takeEglError(int driver);
     static native void lock();
     static native void unlock();
     static native boolean initialize(long eglInitialize, long display, int[] version);
     static native int terminate(long eglTerminate, long display);
+  }
+
+  /** Consume native EGL's pending error too, without requiring native code to have loaded the driver. */
+  static int eglGetError() {
+    return Native.takeEglError((int) call("eglGetError", "I"));
   }
 
   /** Core EGL fences work with both ES 2 and ES 3. An older library may lack the entry points. */

@@ -774,13 +774,20 @@ static int ready(void) {
   return nativegl_load() || fail(EGL_NOT_INITIALIZED);
 }
 
+// EGL14 (also EGL10) and native EGL share one error per thread. Read and clear the driver's
+// state even when our own failure superseded it, so a second query through either API sees success.
+static EGLint take_error(EGLint driver) {
+  EGLint error = pending;
+  pending = 0;
+  return error ? error : driver;
+}
+
 static EGLint e_get_error(void) {
-  if (pending) {
-    EGLint e = pending;
-    pending = 0;
-    return e;
-  }
-  return nativegl_load() ? real.GetError() : EGL_NOT_INITIALIZED;
+  return take_error(nativegl_load() ? real.GetError() : EGL_NOT_INITIALIZED);
+}
+
+JNIEXPORT jint JNICALL Java_dev_apksim_gl_Gl_00024Native_takeEglError(JNIEnv *env, jclass c, jint driver) {
+  return take_error(driver);
 }
 
 // Android has one display. The library's default one on a Mac is desktop OpenGL (rendering.md "GLES"): its Metal one. On

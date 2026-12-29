@@ -51,6 +51,11 @@ public record SurfaceTarget(ImageReader reader, SurfaceTexture texture) {
     return reader != null ? ShadowSimImageReader.open(reader) : view() != null || ShadowSimSurfaceTexture.open(texture);
   }
 
+  /** A detached taken window must never acquire a standalone SurfaceTexture's default buffer. */
+  boolean disconnectedWindow() {
+    return ShadowSimSurfaceTexture.isWindow(texture) && view() == null;
+  }
+
   /** Whether a Canvas can draw into its buffers: not into a reader's YUV or JPEG ones. */
   boolean drawable() {
     return reader == null || ShadowSimImageReader.drawable(reader);

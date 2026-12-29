@@ -42,6 +42,7 @@ public class ShadowSimHardwareRenderer extends ShadowNativeHardwareRenderer {
       close();
       return;
     }
+    if (t.disconnectedWindow()) throw new IllegalArgumentException("HWUI on a disconnected window");
     if (!t.drawable()) throw new IllegalArgumentException("HWUI on an ImageReader's YUV or JPEG buffers");
     ImageReader old = raster;
     raster(t.size());
@@ -69,6 +70,7 @@ public class ShadowSimHardwareRenderer extends ShadowNativeHardwareRenderer {
   protected int syncAndDrawFrame(FrameInfo frameInfo) {
     SurfaceTarget t = target;
     if (t == null) return super.syncAndDrawFrame(frameInfo);
+    if (t.disconnectedWindow()) return HardwareRenderer.SYNC_LOST_SURFACE_REWARD_IF_FOUND;
     InputSurface input = InputSurface.of(t.texture());
     if (input != null) input.awaitRoom();
     ImageReader old = raster;

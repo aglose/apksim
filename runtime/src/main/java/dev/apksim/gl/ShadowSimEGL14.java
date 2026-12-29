@@ -79,7 +79,7 @@ public class ShadowSimEGL14 extends ShadowEGL14 {
   @Implementation
   protected static int eglGetError() {
     if (!on()) return ShadowEGL14.eglGetError();
-    return (int) Gl.call("eglGetError", "I");
+    return Gl.eglGetError();
   }
 
   @Implementation
