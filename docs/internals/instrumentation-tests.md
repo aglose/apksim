@@ -79,7 +79,10 @@ finishes with code -1.
 descending into it, including bundle class and method directories. File opens refuse symbolic links.
 Descriptors and streams use guest numbers. Duplicates share the open channel and its position, and guest
 shutdown closes any left open. FileInputStream and FileOutputStream channels over regular descriptors
-follow that same position. A Binder transfer snapshots the current append flag. Later changes are
+follow that same position. For Test Storage, `TestFileChannel` restricts access to both the stream
+direction and the descriptor mode. Close and detach invalidate only that number's views. Mapping
+takes a read-only snapshot and file locks are local to the open file and its duplicates.
+`DescriptorChannelTest` exercises these rules through the provider. A Binder transfer snapshots the current append flag. Later changes are
 local to each process. Transferring a native socket fails with IOException and leaves it open.
 The host must keep the output directories stable during the run.
 

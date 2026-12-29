@@ -69,7 +69,8 @@ def suite(args, check):
                 "aSocketsDescriptorIsCopied aWrappedDescriptorIsDetachedFromBoth "
                 "aWrappedDescriptorTellsItsListener adoptedDescriptorsNobodyHoldsAreClosed "
                 "anAdoptedSocketIsClosed anApksDescriptorIsDetachedForNativeCode theCloseListenerIsToldOfADetach "
-                "theOffsetGoesWithTheDescriptor"),
+                "appendedDescriptorOutlivesBothParcels discardedParcelDataReleasesUnreadWriters "
+                "theOffsetGoesWithTheDescriptor twoTransfersOfOneDescriptorAreIndependent"),
         }, flags=("--allow-native", "--translate-arm64"))
     if args.graphics:
         check("Java and ARM graphics", {

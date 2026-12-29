@@ -9,9 +9,9 @@ import java.io.OutputStream;
 final class GuestOs {
   static final String OS = "Landroid/system/Os;";
   private static final String S = "Ljava/lang/String;", FD = "Ljava/io/FileDescriptor;";
-  private static final int PERM = 1, NOENT = 2, SRCH = 3, INTR = 4, IO = 5, BADF = 9, ACCES = 13, EXIST = 17, NOTDIR = 20, ISDIR = 21, INVAL = 22,
+  private static final int PERM = 1, NOENT = 2, SRCH = 3, INTR = 4, IO = 5, BADF = 9, AGAIN = 11, ACCES = 13, EXIST = 17, NOTDIR = 20, ISDIR = 21, INVAL = 22,
       MFILE = 24, FBIG = 27, NOSPC = 28, SPIPE = 29, PIPE = 32, NOTEMPTY = 39;
-  private static final int WRONLY = 1, RDWR = 2, CREAT = 0100, EXCL = 0200, TRUNC = 01000, APPEND = 02000, DIRECTORY = 040000;
+  private static final int WRONLY = 1, RDWR = 2, CREAT = 0100, EXCL = 0200, TRUNC = 01000, APPEND = 02000, NONBLOCK = 04000, DIRECTORY = 040000;
   private int mask = 077;
 
   /** An open folder, which can be asked about and synced but not read. */
@@ -27,6 +27,7 @@ final class GuestOs {
 
   private static int number(IOException e) {
     String m = String.valueOf(e.getMessage());
+    if (e instanceof Descriptors.WouldBlock) return -AGAIN;
     if (e instanceof java.io.InterruptedIOException) return -INTR;
     if (m.contains("ENOSPC")) return -NOSPC;
     if (m.contains("EPIPE")) return -PIPE;
@@ -136,7 +137,19 @@ final class GuestOs {
           Object fd = open(a[0]);
           if (fd == null) yield -BADF;
           if (fd instanceof GuestFiles.Cursor c) yield (c.status.enabled ? APPEND : 0) | (c.write ? c.read ? RDWR : WRONLY : 0);
-          yield fd instanceof Descriptors.Sink || "out".equals(fd) || "err".equals(fd) ? WRONLY : 0;
+          if (fd instanceof Descriptors.Source source) yield source.nonblocking() ? NONBLOCK : 0;
+          if (fd instanceof Descriptors.Sink sink) yield WRONLY | (sink.nonblocking() ? NONBLOCK : 0);
+          yield "out".equals(fd) || "err".equals(fd) ? WRONLY : 0;
+        }
+        case "setFlags(" + FD + "I)I" -> {
+          Object fd = open(a[0]);
+          if (fd == null) yield -BADF;
+          int flags = (int) a[1];
+          if (fd instanceof Descriptors.Source source) source.nonblocking((flags & NONBLOCK) != 0);
+          else if (fd instanceof Descriptors.Sink sink) sink.nonblocking((flags & NONBLOCK) != 0);
+          else if (fd instanceof GuestFiles.Cursor c) c.status.enabled = (flags & APPEND) != 0;
+          else yield -INVAL;
+          yield 0;
         }
         case "link(" + S + ")" + S -> {
           String link = GuestFiles.real((String) a[0]);
@@ -257,6 +270,7 @@ final class GuestOs {
     }
     if (position >= 0) return -SPIPE;
     if (write) {
+      if (fd instanceof Descriptors.Sink sink) return sink.transfer(b, at, count);
       OutputStream out = fd instanceof OutputStream o ? o : "out".equals(fd) ? vm.system.out : "err".equals(fd) ? vm.system.err : null;
       if (out == null) return -BADF;
       out.write(b, at, count);

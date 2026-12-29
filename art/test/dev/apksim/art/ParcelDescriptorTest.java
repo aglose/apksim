@@ -282,8 +282,67 @@ public final class ParcelDescriptorTest {
     }
   }
 
+  private static int fcntl(Vm vm, Object fd, int command, int flags) {
+    return (int) vm.callStatic(GuestOs.OS, "fcntlInt", "(" + Descriptors.JAVA + "II)I", fd, command, flags);
+  }
+
+  private static int transfer(Vm vm, Object fd, String operation, int bytes) {
+    try {
+      return (int) vm.callStatic(GuestOs.OS, operation, "(" + Descriptors.JAVA + "[BII)I", fd, new byte[bytes], 0, bytes);
+    } catch (Vm.Thrown t) {
+      String type = "Landroid/system/ErrnoException;";
+      if (!vm.isInstance(t.value, type)) throw t;
+      return -(int) vm.get(dev.apksim.dex.DexFile.fieldRef(type, "I", "errno"), t.value);
+    }
+  }
+
+  private static void nonblockingPipe(Vm vm) {
+    final int get = 3, set = 4, nonblock = 04000, again = -11;
+    Obj[] ends = Descriptors.pipeObjects(vm);
+    Object reader = vm.call(ends[0], "getFileDescriptor", "()" + Descriptors.JAVA);
+    Object writer = vm.call(ends[1], "getFileDescriptor", "()" + Descriptors.JAVA);
+    Object dup = vm.callStatic(GuestOs.OS, "dup", "(" + Descriptors.JAVA + ")" + Descriptors.JAVA, reader);
+    try {
+      if (fcntl(vm, dup, set, nonblock) != 0 || fcntl(vm, reader, get, 0) != nonblock || fcntl(vm, writer, get, 0) != 1)
+        throw new AssertionError("only duplicates of the same end share flags");
+      if (transfer(vm, reader, "read", 0) != 0 || transfer(vm, reader, "read", 1) != again)
+        throw new AssertionError("empty pipe with an open writer");
+      fcntl(vm, writer, set, nonblock);
+      if (transfer(vm, writer, "write", 1) != 1
+          || (int) vm.callStatic(GuestOs.OS, "readv", "(" + Descriptors.JAVA + "[Ljava/lang/Object;[I[I)I",
+              reader, new Object[]{new byte[1], new byte[1]}, new int[2], new int[]{1, 1}) != 1)
+        throw new AssertionError("EAGAIN hid a completed vector element");
+      if (transfer(vm, writer, "write", 70000) != 65536 || transfer(vm, writer, "write", 1) != again)
+        throw new AssertionError("full pipe");
+      if (transfer(vm, reader, "read", 1) != 1 || transfer(vm, writer, "write", 2) != again)
+        throw new AssertionError("short writes must be atomic");
+      // sendfile can use the last free byte for a large write. The input advances by that byte alone.
+      Obj file = file(vm);
+      try {
+        Object input = vm.call(file, "getFileDescriptor", "()" + Descriptors.JAVA);
+        String seek = "(" + Descriptors.JAVA + "JI)J";
+        if (transfer(vm, input, "write", 5000) != 5000) throw new AssertionError("seed file");
+        vm.callStatic(GuestOs.OS, "lseek", seek, input, 0L, 0);
+        if ((long) vm.callStatic(GuestOs.OS, "sendfile", "(" + Descriptors.JAVA + Descriptors.JAVA
+            + "Landroid/system/Int64Ref;J)J", writer, input, null, 5000L) != 1
+            || (long) vm.callStatic(GuestOs.OS, "lseek", seek, input, 0L, 1) != 1)
+          throw new AssertionError("partial sendfile lost input");
+      } finally { Descriptors.release(vm, file); }
+      Descriptors.release(vm, ends[1]);
+      if (transfer(vm, dup, "read", 65536) + transfer(vm, reader, "read", 65536) != 65536
+          || transfer(vm, reader, "read", 1) != 0)
+        throw new AssertionError("EOF follows buffered data");
+      fcntl(vm, reader, set, 0);
+      if (fcntl(vm, dup, get, 0) != 0) throw new AssertionError("nonblocking flag not cleared");
+    } finally {
+      vm.callStatic(GuestOs.OS, "close", "(" + Descriptors.JAVA + ")V", dup);
+      for (Obj end : ends) Descriptors.release(vm, end);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     Vm client = new Vm(List.of(), "check.client"), server = new Vm(List.of(), "check.client");
+    nonblockingPipe(client);
     // A local parcel owns its copy just like one transferred to another process.
     Obj localFile = file(client);
     truncate(client, localFile);

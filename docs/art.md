@@ -618,7 +618,7 @@ that needs extras from its caller, and one from a library fixture that checks a 
 supplied only by the default runtime. The resource-only fixture now selects `.High` in the manifest check.
 In a separate offline run with `--allow-native --translate-arm64`, all three native targets drew a first
 frame. NativeSurfaceActivity's 32×24 software buffer filled the TextureView with the expected red and green
-quadrants. The native EGL half still has no display.
+quadrants. The native EGL producer now uses a software display and swaps a window surface.
 
 ## Recent issue reproductions
 
@@ -628,8 +628,8 @@ and `python3 scripts/art-issues.py --engine art`. They use reduced fixtures.
 With the debug Compose app and its test APK built, run
 `python3 scripts/art-guest-check.py --descriptors --graphics --webview` on macOS for offline
 instrumentation checks. Add `--art-install DIR` to run them against a macOS package in a fresh home
-using its bundled Java. The 24 descriptor cases cover Java and translated ARM64 ownership,
-shared offsets, duplication, pipes, parcels, socket adoption and close listeners. Java streams can read and write
+using its bundled Java. The 27 descriptor cases cover Java and translated ARM64 ownership,
+shared offsets, duplication, pipes, Parcel copies and truncation, socket adoption and close listeners. Java streams can read and write
 adopted, connected stream sockets. Datagram sockets, listeners and unconnected sockets
 cannot be opened as file streams. The Linux results below refer to the indicated earlier revision.
 

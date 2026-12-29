@@ -69,10 +69,10 @@ final class GuestChannel extends FileChannel {
   @Override public int write(ByteBuffer src) throws IOException {
     synchronized (file.lock()) {
       check(true);
-      if (file.status.enabled) file.place[0] = file.size();
-      int count = write(src, file.place[0]);
-      file.place[0] += count;
-      return count;
+      byte[] bytes = new byte[src.remaining()];
+      src.get(bytes);
+      file.output.write(bytes);
+      return bytes.length;
     }
   }
 
@@ -142,9 +142,13 @@ final class GuestChannel extends FileChannel {
   @Override public MappedByteBuffer map(MapMode mode, long position, long size) throws IOException {
     if (mode == MapMode.READ_WRITE) throw new UnsupportedOperationException("FileChannel.map READ_WRITE");
     check(false);
+    return snapshot(this, mode, position, size);
+  }
+
+  static MappedByteBuffer snapshot(FileChannel source, MapMode mode, long position, long size) throws IOException {
     java.nio.file.Path temp = java.nio.file.Files.createTempFile("apksim-art-", ".map");
     try (FileChannel copy = FileChannel.open(temp, java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)) {
-      transferTo(position, size, copy);
+      source.transferTo(position, size, copy);
       if (copy.size() < size) throw new IOException("Channel not open for writing - cannot extend file to required size");
       return copy.map(mode, 0, size);
     } finally {

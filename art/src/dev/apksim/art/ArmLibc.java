@@ -282,12 +282,12 @@ final class ArmLibc {
       if (!read && end instanceof Descriptors.Sink sink) {
         byte[] buffer = mem.get(ptr, count);
         int depth = mem.idle.pause();
-        try { sink.write(buffer); }
+        try { return sink.transfer(buffer, 0, count); }
         finally { mem.idle.resume(depth); }
-        return count;
       }
       return fail(cpu, 9);
-    } catch (java.io.InterruptedIOException e) { return fail(cpu, 4); }
+    } catch (Descriptors.WouldBlock e) { return fail(cpu, 11); }
+    catch (java.io.InterruptedIOException e) { return fail(cpu, 4); }
     catch (java.io.IOException e) { return fail(cpu, read ? 5 : 32); }
   }
 

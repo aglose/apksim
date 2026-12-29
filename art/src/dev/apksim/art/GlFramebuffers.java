@@ -233,7 +233,7 @@ final class GlFramebuffers {
 
   void forgetTextures(Object[] a) {
     int count = (int) a[0];
-    if (arrays.isEmpty() && textures.isEmpty() || count < 0 || count > 1 << 20) return;
+    if (arrays.isEmpty() && textures.isEmpty() || count < 0 || count > SoftwareTriangles.MAX_IDS) return;
     for (int id : SoftwareTriangles.readIds(a, count)) {
       ArrayTexture texture = arrays.remove(id);
       if (texture != null) {

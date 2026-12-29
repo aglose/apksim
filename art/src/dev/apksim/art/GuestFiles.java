@@ -980,22 +980,26 @@ final class GuestFiles {
       }
     }
 
-    void write(int at, byte[] buf, int off, int len) throws IOException {
+    // Return the end chosen by the file owner. Only sequential callers advance
+    // the shared position. An append may race other processes before this write.
+    int write(int at, byte[] buf, int off, int len) throws IOException {
       synchronized (GuestFiles.this) {
         Objects.checkFromIndexSize(off, len, buf.length);
         Node n = current();
         if (!write) throw new IOException("Read only");
-        if (len == 0) return;
+        if (len == 0) return at;
         if (remote != 0) {
-          vm.processes.files.write(remote, at, buf, off, len, status.enabled);
+          int end = vm.processes.files.write(remote, at, buf, off, len, status.enabled);
           tell(FileWatch.MODIFY, path);
-          return;
+          return end;
         }
+        if (status.enabled) at = n.size;
         long end = (long) at + len;
         if (end > n.size) resize(end);
         n.write(at, buf, off, len);
         n.modified = System.currentTimeMillis();
         tell(FileWatch.MODIFY, path);
+        return (int) end;
       }
     }
 
@@ -1032,9 +1036,7 @@ final class GuestFiles {
       @Override public void write(int value) throws IOException { write(new byte[]{(byte) value}, 0, 1); }
       @Override public void write(byte[] buf, int off, int len) throws IOException {
         synchronized (GuestFiles.this) {
-          if (status.enabled) place[0] = size();
-          Cursor.this.write(place[0], buf, off, len);
-          place[0] += len;
+          place[0] = Cursor.this.write(place[0], buf, off, len);
         }
       }
       @Override public void close() { Cursor.this.close(); }
@@ -1093,6 +1095,18 @@ final class GuestFiles {
   /** Called after close or detach, outside the descriptor table lock. Never take the channel's
    * close lock under the filesystem lock: a concurrent channel.close() takes them in reverse. */
   static void invalidateChannels(Descriptors.Fd fd) {
+    if (fd.host != null) {
+      List<TestFileChannel> closing;
+      synchronized (fd) {
+        if (fd.testViews == null) return;
+        closing = new ArrayList<>(fd.testViews);
+        fd.testViews = null;
+      }
+      for (TestFileChannel channel : closing) {
+        try { channel.close(); } catch (IOException e) { throw new UncheckedIOException(e); }
+      }
+      return;
+    }
     if (fd.file == null) return;
     Cursor c = (Cursor) fd.file.data;
     List<GuestChannel> closing;
@@ -1136,6 +1150,17 @@ final class GuestFiles {
       boolean input = !owner.equals(OUT);
       Descriptors.Fd fd = Descriptors.descriptor(self.data);
       if (fd != null && fd.file != null) return ((Cursor) fd.file.data).streamChannel(self, fd, input);
+      if (fd != null && fd.host != null) synchronized (fd) {
+        if (Beans.value(self, "@channel", CHANNEL) instanceof TestFileChannel cached) return cached;
+        TestFileChannel view = new TestFileChannel(fd, (Closeable) self.data, input);
+        if (fd.closed) view.close();
+        else {
+          if (fd.testViews == null) fd.testViews = Collections.newSetFromMap(new WeakHashMap<>());
+          fd.testViews.add(view);
+        }
+        Beans.set(self, "@channel", view);
+        return view;
+      }
       Cursor c = cursor(self.data);
       if (c == null) throw new UnsupportedOperationException("getChannel on a stream without a guest file");
       return c.channel(input);

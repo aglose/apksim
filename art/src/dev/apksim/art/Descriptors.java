@@ -31,6 +31,8 @@ final class Descriptors {
     final String path;
     final End input;
     final FileChannel host;
+    TestFileChannel.File testFile; // shared by duplicates
+    java.util.Set<TestFileChannel> testViews; // owned by this number, guarded by the descriptor
     ArmLooper socket;
     Fd(int number, ArmLooper socket) {
       this(number, null, "socket:", null);
@@ -103,9 +105,14 @@ final class Descriptors {
   synchronized Fd get(int number) { return open.get(number); }
 
   /** A test that leaks a descriptor cannot keep a host file open in the worker's next guest. */
-  synchronized void closeTestFiles() {
-    for (Fd fd : open.values()) if (fd.host != null) {
-      fd.invalidate();
+  void closeTestFiles() {
+    java.util.List<Fd> files;
+    synchronized (this) {
+      files = open.values().stream().filter(fd -> fd.host != null).toList();
+      for (Fd fd : files) fd.invalidate();
+    }
+    for (Fd fd : files) {
+      GuestFiles.invalidateChannels(fd);
       try { fd.host.close(); } catch (IOException ignored) {}
     }
   }
@@ -117,6 +124,7 @@ final class Descriptors {
 
   private synchronized Fd add(Obj file, String path, End end, FileChannel host, int mode) {
     Fd fd = new Fd(next(), file, path, end, host);
+    if (host != null) fd.testFile = new TestFileChannel.File((mode & READ) != 0, (mode & WRITE) != 0);
     if (file != null) {
       int flags = (mode & WRITE) == 0 ? 0 : (mode & READ) == 0 ? 1 : 2;
       fd.description = new ArmFiles.Open(file, null, flags | ((mode & APPEND) != 0 ? 0x400 : 0) | 0x80000);
@@ -178,6 +186,7 @@ final class Descriptors {
   private static Fd copy(Fd from, int number, boolean detach) {
     Fd copy = new Fd(number, from.file, from.path, from.input == null || detach ? from.input : from.input.copy(), from.host);
     copy.description = from.description;
+    copy.testFile = from.testFile;
     if (from.input == null) {
       copy.uses = from.uses;
       if (!detach) copy.uses[0]++;
@@ -282,6 +291,10 @@ final class Descriptors {
 
   static int parse(String mode) { return mode(mode); }
 
+  static final class WouldBlock extends IOException {
+    WouldBlock() { super("EAGAIN (Resource temporarily unavailable)"); }
+  }
+
   /** Bytes written at one end and read at the other, in the guest only. */
   private static final class Pipe {
     private final byte[] buffer;
@@ -290,9 +303,12 @@ final class Descriptors {
     private int from, size;
     private boolean writerClosed, readerClosed;
     private int readers, writers;
+    // The two ends have distinct open file descriptions. Duplicates of one end share its flags.
+    private volatile boolean nonblockingRead, nonblockingWrite;
 
     synchronized int read(byte[] to, int at, int count) throws IOException {
       if (count == 0) return 0;
+      if (nonblockingRead && size == 0 && !writerClosed) throw new WouldBlock();
       try { while (size == 0 && !writerClosed) wait(); }
       catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
       if (size == 0) return -1;
@@ -304,7 +320,14 @@ final class Descriptors {
       return n;
     }
 
-    synchronized void write(byte[] bytes, int at, int count) throws IOException {
+    synchronized int write(byte[] bytes, int at, int count) throws IOException {
+      if (nonblockingWrite && count > 0 && !readerClosed) {
+        int room = buffer.length - size;
+        // Linux PIPE_BUF is 4096. A short nonblocking write either fits in full or writes nothing.
+        if (room == 0 || count <= 4096 && count > room) throw new WouldBlock();
+        count = Math.min(room, count);
+      }
+      int total = count;
       while (count > 0) {
         try { while (size == buffer.length && !readerClosed) wait(); }
         catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
@@ -316,6 +339,7 @@ final class Descriptors {
         count -= n;
         notifyAll();
       }
+      return total;
     }
 
     synchronized void close(boolean reader) {
@@ -332,6 +356,8 @@ final class Descriptors {
     Source(Pipe pipe) { this.pipe = pipe; synchronized (pipe) { pipe.readers++; } }
     @Override public boolean open() { return !closed; }
     @Override public End copy() { return new Source(pipe); }
+    boolean nonblocking() { return pipe.nonblockingRead; }
+    void nonblocking(boolean enabled) { pipe.nonblockingRead = enabled; }
     @Override public int read() throws IOException { byte[] one = new byte[1]; return read(one, 0, 1) < 0 ? -1 : one[0] & 255; }
     @Override public int read(byte[] to, int at, int count) throws IOException { return pipe.read(to, at, count); }
     @Override public int available() { return Math.max(0, pipe.available()); }
@@ -345,9 +371,14 @@ final class Descriptors {
     Sink(Pipe pipe) { this.pipe = pipe; synchronized (pipe) { pipe.writers++; } }
     @Override public boolean open() { return !closed; }
     @Override public End copy() { return new Sink(pipe); }
+    boolean nonblocking() { return pipe.nonblockingWrite; }
+    void nonblocking(boolean enabled) { pipe.nonblockingWrite = enabled; }
     @Override public int available() { synchronized (pipe) { return pipe.readerClosed ? -1 : pipe.buffer.length - pipe.size; } }
     @Override public void write(int value) throws IOException { write(new byte[]{(byte) value}, 0, 1); }
-    @Override public void write(byte[] from, int at, int count) throws IOException { pipe.write(from, at, count); }
+    int transfer(byte[] from, int at, int count) throws IOException { return pipe.write(from, at, count); }
+    @Override public void write(byte[] from, int at, int count) throws IOException {
+      if (transfer(from, at, count) != count) throw new WouldBlock();
+    }
     @Override public void close() { if (!closed) { closed = true; pipe.close(false); } }
   }
 

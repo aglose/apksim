@@ -199,9 +199,16 @@ final class SoftwareEgl {
   Context currentContext() { Binding b = binding(); return b == null ? null : (Context) b.context.data; }
   void setError(int code) { errors.get()[0] = code; }
 
+  synchronized void releaseThread() {
+    bindings.remove(Thread.currentThread());
+    errors.remove();
+    if (!pending.isEmpty()) collectContexts();
+  }
+
   private record Post(int[] pixels, int width, int height, long time) {}
 
   Object call(Vm vm, String name, String type, Object[] a) {
+    if (name.equals("eglReleaseThread")) { releaseThread(); return 1; }
     Object out = locked(vm, name, type, a);
     if (out instanceof Post post) {
       // A listener may destroy this very surface. Notify it outside the display lock.
@@ -239,7 +246,6 @@ final class SoftwareEgl {
           if (which != 0x3059 && which != 0x305a) return fail(vm, type, BAD_PARAMETER);
           return active == null ? vm.framework.context.instance(surfaceType) : which == 0x3059 ? active.draw : active.read;
         }
-        case "eglReleaseThread" -> { bindings.remove(me); errors.remove(); return 1; }
         case "eglWaitGL", "eglWaitNative", "eglWaitClient" -> { return 1; } // all colour operations are synchronous
         case "eglBindAPI" -> { return (int) a[0] == 0x30a0 ? 1 : fail(vm, type, BAD_PARAMETER); }
         case "eglQueryAPI" -> { return 0x30a0; }

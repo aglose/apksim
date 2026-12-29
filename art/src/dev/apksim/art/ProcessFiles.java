@@ -75,15 +75,17 @@ final class ProcessFiles {
     System.arraycopy(got, 0, to, off, got.length);
     return got.length;
   }
-  void write(int file, int at, byte[] from, int off, int len, boolean append) throws IOException {
+  int write(int file, int at, byte[] from, int off, int len, boolean append) throws IOException {
+    int end = at;
     for (int done = 0; done < len; done += CHUNK) {
       int start = done, count = Math.min(CHUNK, len - done);
-      ask(WRITE, p -> {
+      end = ask(WRITE, p -> {
         p.writeInt(file);
         p.writeInt(append ? -1 : at + start); // F_SETFL can change append after OPEN
         p.writeRawBytes(Arrays.copyOfRange(from, off + start, off + start + count));
-      });
+      }).readInt();
     }
+    return end;
   }
   void resize(int file, long size) throws IOException { ask(RESIZE, p -> { p.writeInt(file); p.writeLong(size); }); }
   void close(int file) {
@@ -164,7 +166,7 @@ final class ProcessFiles {
         GuestFiles.Cursor c = cursor(in.readInt());
         int at = in.readInt();
         byte[] from = in.readRawBytes();
-        synchronized (files) { c.write(at == -1 ? c.size() : at, from, 0, from.length); } // O_APPEND: whoever else writes
+        synchronized (files) { out.writeInt(c.write(at == -1 ? c.size() : at, from, 0, from.length)); } // O_APPEND: whoever else writes
       }
       case RESIZE -> cursor(in.readInt()).resize(in.readLong());
       case CLOSE -> {

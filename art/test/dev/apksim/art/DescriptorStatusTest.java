@@ -69,8 +69,15 @@ public final class DescriptorStatusTest {
       if (binder) {
         owner.processes.binders.decode(vm.processes.binders.encode(sent), received);
         Obj copy = (Obj) received.readPlatform(owner, Descriptors.PFD);
-        try { owner.call(Descriptors.stream(owner, copy, true), "write", "(I)V", 3); }
-        finally { Descriptors.release(owner, copy); }
+        try {
+          Object handle = owner.call(copy, "getFileDescriptor", "()" + Descriptors.JAVA);
+          owner.callStatic(GuestOs.OS, "pwrite", "(" + Descriptors.JAVA + "[BIIJ)I", handle, new byte[]{3}, 0, 1, 0L);
+          expect(owner, append ? new byte[]{1, 2, 3} : new byte[]{3, 2});
+          // pwrite must leave the sequential position at zero, even with append.
+          owner.call(Descriptors.stream(owner, copy, true), "write", "(I)V", 4);
+          expect(owner, append ? new byte[]{1, 2, 3, 4} : new byte[]{4, 2});
+          return;
+        } finally { Descriptors.release(owner, copy); }
       } else {
         // A positioned request deliberately supplies zero. The file owner chooses EOF under its lock.
         Object handle = vm.call(file, "getFileDescriptor", "()" + Descriptors.JAVA);

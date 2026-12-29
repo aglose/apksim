@@ -6,15 +6,21 @@ import java.util.concurrent.FutureTask;
 
 /** A native GL mapping lives as long as its share group, including destroyed contexts still current. */
 public final class EglMappingTest {
-  private static final String EGL = "Landroid/opengl/EGL";
   private static final int ARRAY_BUFFER = 0x8892;
   private final Vm vm = new Vm(List.of(), "fixture");
-  private final SoftwareEgl egl = vm.framework.graphics.egl;
+  private final SoftwareEgl egl;
+  private final String prefix;
   private final ArmMemory memory = new ArmMemory();
-  private final Object display = egl.call(vm, "eglGetDisplay", EGL + "Display;", new Object[]{0});
-  private final Object none = vm.framework.context.instance(EGL + "Context;");
-  private final Object noSurface = vm.framework.context.instance(EGL + "Surface;");
+  private final Object display, none, noSurface;
   private Object config, surface;
+
+  private EglMappingTest(boolean legacy) {
+    egl = legacy ? vm.framework.graphics.legacyEgl : vm.framework.graphics.egl;
+    prefix = legacy ? NoGpu.KHRONOS + "egl/EGL" : "Landroid/opengl/EGL";
+    display = egl.call(vm, "eglGetDisplay", prefix + "Display;", new Object[]{0});
+    none = vm.framework.context.instance(prefix + "Context;");
+    noSurface = vm.framework.context.instance(prefix + "Surface;");
+  }
 
   private void ok(String name, Object... args) {
     if ((int) egl.call(vm, name, "Z", args) != 1) throw new AssertionError(name);
@@ -25,12 +31,12 @@ public final class EglMappingTest {
     Object[] configs = new Object[1];
     ok("eglGetConfigs", display, configs, 0, 1, null, 0);
     config = configs[0];
-    surface = egl.call(vm, "eglCreatePbufferSurface", EGL + "Surface;",
+    surface = egl.call(vm, "eglCreatePbufferSurface", prefix + "Surface;",
         new Object[]{display, config, new int[]{0x3057, 1, 0x3056, 1, 0x3038}, 0});
   }
 
   private Object context(Object share) {
-    return egl.call(vm, "eglCreateContext", EGL + "Context;",
+    return egl.call(vm, "eglCreateContext", prefix + "Context;",
         new Object[]{display, config, share, new int[]{0x3098, 3, 0x3038}, 0});
   }
 
@@ -110,8 +116,21 @@ public final class EglMappingTest {
     ok("eglDestroyContext", display, remote);
     released(a);
 
+    var task = new FutureTask<>(() -> {
+      Object dying = context(none);
+      bind(dying);
+      long address = map(7);
+      ok("eglDestroyContext", display, dying);
+      if (!memory.mapped(address)) throw new AssertionError("mapping released before worker exit");
+      return address;
+    });
+    Thread worker = vm.threads.factory().newThread(task);
+    worker.start();
+    worker.join();
+    released(task.get()); // no further EGL call to collect the dead thread's context
+
     bind(context(none));
-    a = map(7);
+    a = map(8);
     ok("eglTerminate", display);
     if (!memory.mapped(a)) throw new AssertionError("current mapping lost on terminate");
     ok("eglReleaseThread");
@@ -119,7 +138,8 @@ public final class EglMappingTest {
   }
 
   public static void main(String[] args) throws Exception {
-    new EglMappingTest().run();
+    new EglMappingTest(false).run();
+    new EglMappingTest(true).run();
     System.out.println("EGL mapping lifetime checks passed");
   }
 }

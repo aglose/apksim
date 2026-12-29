@@ -280,10 +280,15 @@ final class GuestThreads implements AutoCloseable {
         finally {
           state.target = null;
           state.locals = null;
-          vm.natives.detach();
-          current.remove();
-          synchronized (live) { live.remove(Thread.currentThread()); }
-          ended(self, state);
+          try { vm.natives.detach(); }
+          finally {
+            // Native thread destructors can still use EGL. Drop both bindings before join returns.
+            vm.framework.graphics.egl.releaseThread();
+            vm.framework.graphics.legacyEgl.releaseThread();
+            current.remove();
+            synchronized (live) { live.remove(Thread.currentThread()); }
+            ended(self, state);
+          }
         }
       }, "apksim-art-worker-" + sequence.incrementAndGet()) {
         @Override public synchronized void start() {

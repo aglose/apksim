@@ -353,6 +353,11 @@ public final class GraphicsTest {
     gl.call("glClear", "V", 0x4000);
     gl.call("glReadPixels", "V", 0, 0, 1, 1, 0x1908, 0x1401, px3);
     check(px3.getInt(0) == 0x000000ff, "clear through restored layer");
+    int[] oversized = new int[SoftwareTriangles.MAX_IDS + 1];
+    oversized[0] = arrayTexture[0];
+    gl.call("glDeleteTextures", "V", oversized.length, oversized, 0);
+    check((int) gl.call("glGetError", "I") == 0x501, "invalid delete count");
+    check((int) gl.call("glCheckFramebufferStatus", "I", 0x8ca8) == 0x8cd5, "failed delete detached layer");
     gl.call("glDeleteTextures", "V", 1, arrayTexture, 0);
     for (int target : new int[]{0x8ca8, 0x8ca9})
       check((int) gl.call("glCheckFramebufferStatus", "I", target) == 0x8cd7, "deleted array detached");

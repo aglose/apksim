@@ -31,6 +31,7 @@ public final class Os {
   private static native int memory(FileDescriptor into);
   private static native int end(FileDescriptor fd);
   private static native int flags(FileDescriptor fd);
+  private static native int setFlags(FileDescriptor fd, int flags);
   private static native String link(String path);
   private static native String variable(String name, String value, boolean change);
   private static native String[] variables();
@@ -142,11 +143,16 @@ public final class Os {
     int all = 0;
     for (int i = 0; i < buffers.length; i++) {
       int done;
-      if (buffers[i] instanceof byte[]) done = move(function, fd, (byte[]) buffers[i], offsets[i], counts[i], -1, write);
-      else {
-        ByteBuffer part = ((ByteBuffer) buffers[i]).duplicate();
-        part.limit(offsets[i] + counts[i]).position(offsets[i]);
-        done = move(function, fd, part, -1, write);
+      try {
+        if (buffers[i] instanceof byte[]) done = move(function, fd, (byte[]) buffers[i], offsets[i], counts[i], -1, write);
+        else {
+          ByteBuffer part = ((ByteBuffer) buffers[i]).duplicate();
+          part.limit(offsets[i] + counts[i]).position(offsets[i]);
+          done = move(function, fd, part, -1, write);
+        }
+      } catch (ErrnoException e) {
+        if (all > 0 && e.errno == OsConstants.EAGAIN) break;
+        throw e;
       }
       all += done;
       if (done < counts[i]) break;
@@ -161,9 +167,13 @@ public final class Os {
       if (got < 0 && done > 0) break;
       check("sendfile", got);
       if (got == 0) break;
-      check("sendfile", transfer(out, part, 0, got, -1, true));
-      if (offset != null) offset.value += got;
-      done += got;
+      int sent = transfer(out, part, 0, got, -1, true);
+      if (sent < got && offset == null) seek(in, Math.max(0, sent) - got, OsConstants.SEEK_CUR);
+      if (sent < 0 && done > 0) break;
+      check("sendfile", sent);
+      if (offset != null) offset.value += sent;
+      done += sent;
+      if (sent < got) break;
     }
     return done;
   }
@@ -194,6 +204,7 @@ public final class Os {
     return fd;
   }
   public static int fcntlInt(FileDescriptor fd, int command, int argument) throws ErrnoException {
+    if (command == OsConstants.F_SETFL) return (int) check("fcntl", setFlags(fd, argument));
     int flags = (int) check("fcntl", flags(fd));
     if (command == OsConstants.F_GETFL) return flags;
     if (command == OsConstants.F_GETFD) return OsConstants.FD_CLOEXEC;

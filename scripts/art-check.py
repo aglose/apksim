@@ -630,7 +630,7 @@ def main():
             with zipfile.ZipFile(COMPOSE) as apk:
                 if "lib/arm64-v8a/libeglfixture.so" in apk.namelist():
                     from png_pixels import read_png
-                    # Native EGL has no display. The independent software producer draws a 32x24
+                    # The software EGL producer uses the upper half. The canvas producer draws a 32x24
                     # buffer into the TextureView in the lower half of the screen.
                     shot = tmp / "native surface.png"
                     result = subprocess.run([*cmd, "--headless", "--allow-native", "--translate-arm64", "--no-network",
