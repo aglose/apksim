@@ -132,15 +132,15 @@ class MediaPlayerParamsTest {
   }
 
   @Test fun seekAndReprepareKeepTheRate() {
-    prepared(10000)
+    prepared(20000)
     player.playbackParams = speed(2f)
     val sought = CountDownLatch(1)
     player.setOnSeekCompleteListener { sought.countDown() }
     player.seekTo(5000)
     assertTrue(sought.await(5, TimeUnit.SECONDS))
-    pass(500)
+    pass(2000)
     val at = player.currentPosition
-    assertTrue("after seeking to 5 s and playing 500 ms at 2x, got $at", at in 5100..6600)
+    assertTrue("after seeking to 5 s and playing 2 s at 2x, got $at", at in 7600..11000)  // about 7000 at 1x
     player.stop()
     val stopped = player.currentPosition
     assertTrue("stopping keeps the position: $at, then $stopped", stopped in at - 100..at + 600)
