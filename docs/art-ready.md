@@ -84,6 +84,14 @@ when the content above was there.
 
 `scripts/art-ready-dev.json` holds 12 pinned public apps.
 
+## Check an installed macOS package
+
+Add `--art-install DIR` to the ART run, where `DIR` contains the installed `apksim` launcher
+and `work/jre`. The launcher selects ART explicitly and runs headless with networking disabled.
+Each invocation gets a temporary state directory. The runner moves the screenshots from that
+directory into the usual report before removing it. Use the same set and recorded reference
+as for the source build. The default engine still records the reference separately.
+
 ## The reference
 
 ```bash

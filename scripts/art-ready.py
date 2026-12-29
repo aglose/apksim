@@ -24,6 +24,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import unicodedata
 import zipfile
@@ -477,6 +478,13 @@ class Engine:
     def __init__(self, name="art", command=None, checkout=ROOT, home=None):
         self.name, self.command, self.checkout, self.home = name, command, Path(checkout), home
 
+    @classmethod
+    def installed(cls, directory, home):
+        launcher = directory.resolve() / "apksim"
+        if not launcher.is_file() or not os.access(launcher, os.X_OK) or not (launcher.parent / "work/jre/bin/java").is_file():
+            raise SetupError(f"expected a macOS installation in {directory}")
+        return cls(command=[str(launcher), "--engine", "art", "--no-defaults"], home=home)
+
     def argv(self, app, apk, limit):
         options = ["--headless", "--no-network", "--control", "auto", "--timeout", str(limit)]
         if self.name == "default":
@@ -486,7 +494,7 @@ class Engine:
             native = any(n.startswith("lib/arm64-v8a/") and n.endswith(".so") for n in z.namelist())
         if native:
             options += ["--allow-native", "--translate-arm64"]
-        # Direct Java command on every host. Include the same heap and compiler options as both launchers.
+        # Source builds use Java directly with the same heap and compiler options as both launchers.
         command = self.command or art_jdk.windows_launcher(native=native, apk=apk)
         return [*command, *options, *app.get("flags", []), str(apk)]
 
@@ -496,6 +504,9 @@ class Engine:
             env.setdefault("MallocSpaceEfficient", "1")  # match the Bash launcher for JIT allocations
         if self.home:
             env["APKSIM_HOME"] = str(self.home)
+            if self.name == "art":
+                env.pop("APKSIM_JDK", None)
+                env["APKSIM_NO_TRAIN"] = "1"
         return env
 
     def prepare(self, apk):
@@ -509,7 +520,9 @@ class App:
     """One launch and its control connection."""
     def __init__(self, engine, app, apk, folder, limit=300):
         self.engine, self.folder = engine, folder
-        self.shots = Path(engine.home) / "shots" / app["name"] if engine.home else folder
+        # The two launcher sandboxes grant writes to different screenshot directories.
+        shots = "screenshots" if engine.name == "art" else "shots"
+        self.shots = Path(engine.home) / shots / app["name"] if engine.home else folder
         self.shots.mkdir(parents=True, exist_ok=True)
         self.log_path = folder / "log.txt"
         self.socket = self.stream = None
@@ -941,6 +954,7 @@ def parse_args(argv):
     p.add_argument("--set", required=True, type=Path)
     p.add_argument("--reference", type=Path, help="compare with this recording of the default engine")
     p.add_argument("--record-reference", type=Path, metavar="REF", help="record the default engine instead (Mac)")
+    p.add_argument("--art-install", type=Path, metavar="DIR", help="test an installed macOS package through its ART launcher")
     p.add_argument("--default-checkout", type=Path, default=ROOT, help="the apksim folder that runs the default engine")
     p.add_argument("--engine", choices=("art", "default"), default="art",
                    help="default: judge the default engine by its own recording, which finds scripts that do not repeat")
@@ -956,11 +970,25 @@ def parse_args(argv):
     a = p.parse_args(argv)
     if a.record_reference and a.reference:
         p.error("--record-reference and --reference exclude each other")
+    if a.art_install and (a.record_reference or a.engine != "art" or platform.system() != "Darwin"):
+        p.error("--art-install requires the ART engine on macOS")
     return a
 
 
 def main(argv=None, engine=None):
     a = parse_args(argv)
+    if a.art_install:
+        with tempfile.TemporaryDirectory(prefix="art-ready-") as home:
+            try:
+                engine = Engine.installed(a.art_install, home)
+            except SetupError as e:
+                print("art-ready:", e, file=sys.stderr)
+                return 2
+            return evaluate(a, engine)
+    return evaluate(a, engine)
+
+
+def evaluate(a, engine):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a Windows console's code page lacks most labels
     recording = a.record_reference is not None

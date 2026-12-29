@@ -162,6 +162,25 @@ class Checker(unittest.TestCase):
                 self.assertEqual("--translate-arm64" in args, apk == native)
                 self.assertIn("--no-network", args)
 
+    def test_installed_engine_uses_its_launcher_and_writable_state(self):
+        prefix = self.dir / "installed package"
+        home = self.dir / "fresh state"
+        with self.assertRaises(ready.SetupError):
+            ready.Engine.installed(prefix, home)
+        (prefix / "work/jre/bin").mkdir(parents=True)
+        (prefix / "work/jre/bin/java").touch()
+        launcher = prefix / "apksim"
+        launcher.touch()
+        launcher.chmod(0o755)
+        engine = ready.Engine.installed(prefix, home)
+        args = engine.argv(self.app, self.apk, 30)
+        self.assertEqual(args[:4], [str(launcher.resolve()), "--engine", "art", "--no-defaults"])
+        self.assertIn("--headless", args)
+        self.assertIn("--no-network", args)
+        with patch.dict(os.environ, {"APKSIM_JDK": "developer-kit"}):
+            self.assertNotIn("APKSIM_JDK", engine.env())
+            self.assertEqual(engine.env()["APKSIM_HOME"], str(home))
+
     def test_optimizing_compiler_is_for_flutter_and_plain_javascript(self):
         plain, flutter, bytecode, script = (self.dir / (n + ".apk") for n in ("plain", "flutter", "bytecode", "script"))
         for path, name, bundle in ((plain, "libreactnative.so", None), (flutter, "libflutter.so", None),
