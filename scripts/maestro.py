@@ -10,7 +10,6 @@ import signal
 import subprocess
 from pathlib import Path
 import re
-import shlex
 import shutil
 import struct
 import sys
@@ -72,6 +71,21 @@ class Answer(bytes):
 # init's rules, as PropSpec.java has them for a running app's setprop.
 PROP_NAME = re.compile(r"(?!\.)(?!.*\.\.)[A-Za-z0-9_.@:-]+(?<!\.)")
 PROP_VALUE_MAX = 91
+
+# One plain command, its quotes read as AdbShell.parse reads them (shlex keeps the backslash of "\$" in double quotes).
+PIECE = r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\;&|<>()]"""
+PLAIN_COMMAND = re.compile(rf"(?:{PIECE}|[ \t])*", re.S)
+
+
+def plain_words(line):
+    """The words of a line that is one command; None for one with an operator, a redirection or an open quote."""
+    if not PLAIN_COMMAND.fullmatch(line):
+        return None
+
+    def unquoted(piece):
+        text = piece[0]
+        return text[1:-1] if text[0] == "'" else re.sub(r"\\(.)", r"\1", text[1:-1] if text[0] == '"' else text, flags=re.S)
+    return [re.sub(PIECE, unquoted, word[0], flags=re.S) for word in re.finditer(rf"(?:{PIECE})+", line, re.S)]
 
 
 class Device(grpc.GenericRpcHandler if grpc else object):
@@ -387,17 +401,17 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             return dict(prop.split("=", 1) for prop in f.read().split("\0") if prop)
 
     def stopped_prop(self, line):
-        """The Answer to a plain `setprop NAME VALUE`, or `getprop NAME` of one that was set or that only somebody sets
-        (debug., log.tag.), while no process runs: on a device neither needs the app. None for any other line, which does."""
-        words = shlex.shlex(line, posix=True, punctuation_chars=True)
-        words.whitespace_split, words.commenters = True, ""
-        try:
-            words = list(words)
-            props = self.read_props()
-        except (ValueError, OSError):  # an open quote, or no process has run yet
+        """The Answer to a plain `setprop NAME VALUE`, or `getprop NAME [DEFAULT]` of one that was set or that only
+        somebody sets (debug., log.tag.), while no process runs: on a device neither needs the app. None for any other line, which does."""
+        words = plain_words(line)
+        if words is None:
             return None
-        if len(words) == 2 and words[0] == "getprop" and (words[1] in props or words[1].startswith(("debug.", "log.tag."))):
-            return Answer(props.get(words[1], "").encode() + b"\n")
+        try:
+            props = self.read_props()
+        except (ValueError, OSError):  # no process has run yet
+            return None
+        if len(words) in (2, 3) and words[0] == "getprop" and (words[1] in props or words[1].startswith(("debug.", "log.tag."))):
+            return Answer(props.get(words[1], words[2] if len(words) == 3 else "").encode() + b"\n")
         if len(words) != 3 or words[0] != "setprop":
             return None
         name, value = words[1:]

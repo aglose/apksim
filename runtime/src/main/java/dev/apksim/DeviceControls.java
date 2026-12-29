@@ -1063,9 +1063,9 @@ final class DeviceControls {
         if (a.length >= 2 && a[1].equals("taps")) return showTaps(a.length > 2 ? a[2] : null);
         // debug layout on|off: Developer options' "Show layout bounds" (views and Compose).
         if (a.length < 3 || !a[1].equals("layout") || !a[2].matches("on|off|toggle")) return Answers.failed("usage: debug layout on|off|toggle, debug taps [on|off|toggle]");
-        boolean on = a[2].equals("toggle") ? !"true".equals(SysProps.get("debug.layout")) : a[2].equals("on");
-        SimWindow.setMenuState(TAG_LAYOUT_BOUNDS, on);
+        boolean on = a[2].equals("toggle") ? !layoutBounds() : a[2].equals("on");
         SysProps.set("debug.layout", String.valueOf(on));
+        showLayoutBounds();
         int compose = 0;
         int missed = 0;
         for (android.view.View root : rootViews()) {
@@ -1731,6 +1731,16 @@ final class DeviceControls {
     SimWindow.setMenuState(TAG_CELLULAR, Radios.cellular);
   }
 
+  /** Whether new windows show layout bounds: debug.layout as Android reads it for views ("1" and "true"), whoever set it. */
+  private static boolean layoutBounds() {
+    return android.sysprop.DisplayProperties.debug_layout().orElse(false);
+  }
+
+  /** Debug > Show Layout Bounds' check mark. */
+  static void showLayoutBounds() {
+    SimWindow.setMenuState(TAG_LAYOUT_BOUNDS, layoutBounds());
+  }
+
   /** The window's title: the APK and the device it runs on, with the display's size while it is being resized. */
   void showTitle() {
     Device d = Device.current();
@@ -1745,6 +1755,7 @@ final class DeviceControls {
     SimWindow.setMenuState(TAG_STATUS_BAR, SystemBars.statusBar(d));
     SimWindow.setMenuState(TAG_NAV_BAR, SystemBars.navBar(d));
     SimWindow.setMenuState(TAG_SLOW_ANIMATIONS, ValueAnimator.getDurationScale() > 1f);  // --anim-scale 10
+    showLayoutBounds();  // --prop debug.layout=true, or one kept from the process before
     showRadios();
     String skin = Skinning.name();
     SimWindow.setMenuState(SimWindow.TAG_SKIN_FIRST, skin == null);

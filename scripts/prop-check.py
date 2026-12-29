@@ -161,6 +161,11 @@ def main():
         app.say("debug layout on")
         check(app.shell("getprop debug.layout") == ("true\n", 0), "`debug layout` sets the property that getprop reads")
         app.say("debug layout off")
+        for value, then in (("1", "false"), ("true", "false"), ("0", "true"), ("''", "true")):  # as Android reads debug.layout
+            app.shell("setprop debug.layout " + value)
+            app.say("debug layout toggle")
+            check(app.shell("getprop debug.layout") == (then + "\n", 0), f"`debug layout toggle` after setprop debug.layout {value}: {then}")
+        app.say("debug layout off")
         app.shell("am force-stop dev.apksim.other")  # (nothing: another app's)
         app.quit()
         app = Instance(args, out, *options, *run)

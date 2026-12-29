@@ -469,6 +469,7 @@ final class AdbShell {
         if (args.size() != 2) return usage("setprop NAME VALUE");  // a value with a space is quoted, as on a device
         try {
           SysProps.set(args.get(0), args.get(1));
+          if (args.get(0).equals("debug.layout")) DeviceControls.showLayoutBounds();
           return 0;
         } catch (IllegalArgumentException e) {
           print("Failed to set property '" + args.get(0) + "' to '" + args.get(1) + "': " + e.getMessage() + "\n");

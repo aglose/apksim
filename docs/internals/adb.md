@@ -238,7 +238,8 @@ setprop` set since. What reads it:
 - the `Build` fields Android fills from a property (`SysProps.buildField`: `ro.product.model` is `Build.MODEL`), as `DeviceIdentity` sets them.
   `--build` and `--serial` win for the field, being about the field; the property reads as given. A later `setprop` changes no field, as on a device.
   The fields are set just before `Application.attachBaseContext`, as `--build`'s are: a static initializer still sees the framework's.
-- `debug layout` (Show layout bounds) sets `debug.layout` through it.
+- `debug layout` (Show layout bounds) sets `debug.layout` through it. The menu's check mark follows the property as `DisplayProperties` reads it ("1", "true"), whoever set
+  it: `--prop`, the process before, `setprop`. As on a device, a `setprop` alone changes only windows made after it.
 
 The rules are init's (`PropSpec`, no Android types, so that `serve` checks a catalogue's options with it): a name of
 `[A-Za-z0-9_.@:-]` with single dots inside, a value of at most 91 bytes unless the name starts with `ro.`, and a `ro.`
@@ -564,7 +565,7 @@ asked of the new process; any other call (a tap, text, a swipe) fails with the d
 System properties are the device's, so they outlive its processes (issue 1627). Each worker gets the run's `--prop` options and
 `-Dapksim.propsFile=HOME/system-properties`: the first one writes the options there, `setprop` rewrites the file (by rename), and a process that finds it
 starts from it in place of its options. `pm clear` leaves it. With no worker running, maestro.py answers a plain `setprop NAME VALUE` and `getprop NAME` from the file itself
-(`stopped_prop`; a `debug.` or `log.tag.` name nobody set is empty, any other unset one needs the app, which may have a default; `setprop` refuses `ro.` names, whose write-once rule needs those defaults). The app can write the file, as it can call setprop, so the host does not follow a
+(`stopped_prop`, with `getprop`'s default too, and `AdbShell`'s quoting; a line with an operator or a redirection needs the app; a `debug.` or `log.tag.` name nobody set is empty, any other unset one needs the app, which may have a default; `setprop` refuses `ro.` names, whose write-once rule needs those defaults). The app can write the file, as it can call setprop, so the host does not follow a
 link there. maestro.py prints the run's `adb -s localhost:PORT`, whose proxy stays when a worker is replaced (a worker's own port does not). ART has no `--prop`:
 `apksim maestro --engine art --prop ...` is refused, as the engine's own option parser refuses it. By hand with Maestro: `scripts/maestro-prop-check.py`.
 The restart count starts again at `am force-stop` and `pm clear`, and a loop (a fourth restart within 60 s) is said on stdout. `scripts/maestro-link-check.py` (quick check, against a stand-in worker); the real thing by hand with

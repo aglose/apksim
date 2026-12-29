@@ -406,7 +406,16 @@ async def run(tmp):
         await shell(port, "am force-stop " + PKG)
         check(await shell(port, "getprop debug.live") == ("x=y\nz\n", 0), "getprop after stopApp reads what the app's process left")
         check(await shell(port, "getprop debug.unknown") == ("\n", 0), "a debug. one that nobody set is empty")
-        check((await shell(port, "getprop ro.product.model"))[1] == 1, "one that apksim may give a value still needs the app")
+        for line, wants in (("getprop debug.live other", "x=y\nz"), ("getprop ro.once other", "1"), ("getprop debug.unknown other", "other"),
+                            ("getprop log.tag.Unknown 'a  \"b\"; c'", 'a  "b"; c'), ("getprop debug.unknown ';'", ";"),
+                            ('getprop debug.unknown "it\'s \\$5"', "it's $5"), ("getprop debug.unknown two\\ words", "two words"),
+                            ("getprop debug.unknown ''", "")):
+            check(await shell(port, line) == (wants + "\n", 0), f"{line}: the value, else the default as the shell reads it")
+        for line in ("getprop ro.product.model", "getprop ro.product.model other"):
+            check((await shell(port, line))[1] == 1, f"{line}: apksim may give it a value, so it still needs the app")
+        for line in ("getprop debug.unknown ;", "getprop debug.unknown &", "getprop debug.unknown; id", "getprop debug.unknown a;id", "getprop debug.unknown a|id",
+                     "getprop debug.unknown a&&id", "getprop debug.unknown >/sdcard/x", "getprop debug.unknown a\nid", "getprop debug.unknown 'open", "getprop debug.unknown a b"):
+            check("App stopped" in (await shell(port, line))[0], f"{line!r} needs a shell, so the app")
         check(await shell(port, "setprop debug.stopped \"it's \\\"1\\\" & 2\"") == ("", 0) and await shell(port, "getprop debug.stopped") == ("it's \"1\" & 2\n", 0),
               "setprop after stopApp sets one, read as a shell reads the line")
         check(await shell(port, "setprop debug.first ''") == ("", 0) and "debug.first" not in file.read_text() and await shell(port, "getprop debug.first") == ("\n", 0),
@@ -416,7 +425,7 @@ async def run(tmp):
                          ("ro.x 1", "ro. property")):
             out, status = await shell(port, "setprop " + bad)
             check(status == 1 and why in out, f"setprop {bad[:20]} is refused: {out!r}")
-        for other in ("setprop debug.x 1; id", "setprop debug.x 1 2", "setprop debug.x", "setprop debug.x 'open", "setprop debug.x 1 > /sdcard/x"):
+        for other in ("setprop debug.x ;", "setprop debug.x &", "setprop debug.x 1; id", "setprop debug.x 1 2", "setprop debug.x", "setprop debug.x 'open", "setprop debug.x 1 > /sdcard/x"):
             check("App stopped" in (await shell(port, other))[0], f"{other!r} needs a shell, so the app")
         check(file.read_text() == before, "none of which changes the file")
         await shell(port, "pm clear " + PKG)
