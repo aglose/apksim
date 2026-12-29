@@ -1023,6 +1023,21 @@ final class GuestFiles {
   synchronized Cursor unnamed() { return new Cursor(); }
   synchronized Cursor cursor(String path, boolean write, boolean append, boolean truncate) throws IOException { return new Cursor(path, write, append, truncate); }
   synchronized Cursor cursor(Cursor from) throws IOException { return new Cursor(from); }
+
+  /** Give the hub the append flag too, so it chooses EOF under its file lock on each write. */
+  synchronized Cursor descriptor(String path, boolean read, boolean write, boolean append, boolean truncate, int offset)
+      throws IOException {
+    Cursor c = new Cursor(path, write, append, truncate);
+    try {
+      c.read = read;
+      c.place[0] = offset >= 0 ? offset : append ? c.size() : 0;
+      return c;
+    } catch (Throwable failure) {
+      c.close();
+      throw failure;
+    }
+  }
+
   synchronized Info info(Cursor c) { return c.node == null ? null : describe(null, c.remote == 0 ? c.node : c.stat()); }
   synchronized boolean mode(Cursor c, int mode) {
     if (c.node == null || c.node.fixed) return false;

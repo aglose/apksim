@@ -509,18 +509,7 @@ final class ArtBinders implements AutoCloseable {
         String path = dis.readUTF();
         int mode = dis.readInt();
         long offset = dis.readLong();
-        Obj file = vm.storage.file(path);
-        // Open without truncating or re-seeking to end on existing file hand-off.
-        int openMode = mode & ~(0x04000000 | 0x02000000);
-        if ((openMode & (0x10000000 | 0x20000000)) == 0) openMode |= 0x10000000;
-        Obj pfd = Descriptors.open(vm, file, openMode);
-        try {
-          if (offset > 0) vm.call(((Descriptors.Fd) pfd.data).file, "seek", "(J)V", offset);
-          yield pfd;
-        } catch (Throwable t) {
-          Descriptors.release(vm, pfd);
-          throw t;
-        }
+        yield Descriptors.reopen(vm, vm.storage.file(path), mode, offset);
       }
       case TAG_PFD_PIPE -> {
         int remotePort = dis.readInt();

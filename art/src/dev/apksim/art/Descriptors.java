@@ -120,17 +120,26 @@ final class Descriptors {
   }
 
   static Obj open(Vm vm, Object file, int mode) {
+    return open(vm, file, mode, -1);
+  }
+
+  /** Reopen an existing file without repeating creation or truncation. Append is a property of every
+   * write, independent of the sender's current offset. */
+  static Obj reopen(Vm vm, Object file, int mode, long offset) throws IOException {
+    if (offset < 0 || offset > Integer.MAX_VALUE) throw new IOException("Invalid seek");
+    return open(vm, file, mode & (READ | WRITE | APPEND), (int) offset);
+  }
+
+  private static Obj open(Vm vm, Object file, int mode, int offset) {
     String path = vm.storage.pathOf(file);
     boolean write = (mode & WRITE) != 0;
     if (!write && (mode & READ) == 0) throw new Vm.Thrown(new IllegalArgumentException("Must specify MODE_READ_ONLY, MODE_WRITE_ONLY, or MODE_READ_WRITE"));
     if ((!write || (mode & CREATE) == 0) && (int) vm.call(file, "exists", "()Z") == 0)
       throw new Vm.Thrown(new FileNotFoundException(path + ": open failed: ENOENT (No such file or directory)"));
     Obj access = vm.allocate("Ljava/io/RandomAccessFile;");
-    vm.call(access, "<init>", "(" + FILE + S + ")V", file, write ? "rw" : "r");
-    if ((mode & TRUNCATE) != 0) vm.call(access, "setLength", "(J)V", 0L);
-    if ((mode & APPEND) != 0) vm.call(access, "seek", "(J)V", vm.call(access, "length", "()J"));
-    // RandomAccessFile uses "rw" even for a write-only descriptor.
-    ((GuestFiles.Cursor) access.data).read = (mode & READ) != 0;
+    try {
+      access.data = vm.storage.descriptor(path, (mode & READ) != 0, write, (mode & APPEND) != 0, (mode & TRUNCATE) != 0, offset);
+    } catch (IOException e) { throw new Vm.Thrown(e); }
     return registerFile(vm, access, path, mode);
   }
 

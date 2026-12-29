@@ -121,6 +121,43 @@ public final class ParcelDescriptorTest {
     }
   }
 
+  /** An append descriptor can have position zero before its first write. Another writer may extend the
+   * file after delivery, so a one-time seek to EOF on receipt would still overwrite data. */
+  private static void appendDuplicate(Vm client, Vm server) throws Exception {
+    String path = "/sdcard/append";
+    try (var out = client.storage.create(path)) { out.write(11); }
+    try (var out = server.storage.create(path)) { out.write(new byte[]{21, 22, 23}); }
+    Obj stream = client.allocate("Ljava/io/FileOutputStream;");
+    client.call(stream, "<init>", "(Ljava/lang/String;Z)V", path, 1);
+    Object handle = client.call(stream, "getFD", "()" + Descriptors.JAVA);
+    Obj copy = (Obj) client.callStatic(Descriptors.PFD, "dup", "(" + Descriptors.JAVA + ")" + Descriptors.PFD, handle);
+    client.call(stream, "close", "()V");
+    Obj received;
+    try (Parcels sent = new Parcels(); Parcels reply = new Parcels()) {
+      Parcels.write(client, Descriptors.PFD, copy, sent, 1);
+      server.processes.binders.decode(client.processes.binders.encode(sent), reply);
+      received = (Obj) reply.readPlatform(server, Descriptors.PFD);
+    }
+    Obj other = Descriptors.open(server, server.storage.file(path), Descriptors.parse("wa"));
+    try {
+      Obj out = Descriptors.stream(server, received, true);
+      server.call(out, "write", "(I)V", 42);
+      server.call(Descriptors.stream(server, other, true), "write", "(I)V", 43);
+      server.call(out, "write", "(I)V", 44);
+      try (var in = server.storage.open(path)) {
+        byte[] got = in.readAllBytes();
+        if (!Arrays.equals(got, new byte[]{21, 22, 23, 42, 43, 44}))
+          throw new AssertionError("append overwrote data: " + Arrays.toString(got));
+      }
+      Object fd = server.call(received, "getFileDescriptor", "()" + Descriptors.JAVA);
+      int flags = (int) server.callStatic(GuestOs.OS, "fcntlInt", "(" + Descriptors.JAVA + "II)I", fd, F_GETFL, 0);
+      if (flags != (O_WRONLY | 02000)) throw new AssertionError("received append flags " + flags);
+    } finally {
+      Descriptors.release(server, other);
+      Descriptors.release(server, received);
+    }
+  }
+
   private static void calls(Vm client, Vm server, Obj original) throws Exception {
     Obj provider = server.allocate(Binders.BINDER);
     provider.data = new Dynamic.Target() {
@@ -254,6 +291,7 @@ public final class ParcelDescriptorTest {
       streamDuplicate(client, server, "Ljava/io/FileInputStream;", O_RDONLY);
       streamDuplicate(client, server, "Ljava/io/FileOutputStream;", O_WRONLY);
       streamDuplicate(client, server, "Ljava/io/RandomAccessFile;", O_RDWR);
+      appendDuplicate(client, server);
       Obj original = file(client);
       server.call(file(server), "close", "()V");
       calls(client, server, original);
