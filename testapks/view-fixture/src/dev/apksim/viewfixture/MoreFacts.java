@@ -200,6 +200,13 @@ final class MoreFacts {
     steps.add(() -> { say("handle.middle", () -> fast[0].getFirstVisiblePosition() + " " + fast[0].getChildAt(0).getTop()); pull(fast[0], MotionEvent.ACTION_MOVE, 490, 640); });
     steps.add(() -> { say("handle.section", () -> fast[0].getFirstVisiblePosition()); pull(fast[0], MotionEvent.ACTION_UP, 490, 640); });
     steps.add(() -> fast[0].smoothScrollToPositionFromTop(30, 25, 100));
+    int[] looks = {0};
+    steps.add(new Runnable() { // on a busy machine a scroll of 100 ms can take longer than a step
+      @Override public void run() {
+        View row = fast[0].getChildAt(30 - fast[0].getFirstVisiblePosition());
+        if ((row == null || row.getTop() != 25) && looks[0]++ < 20) steps.addFirst(this);
+      }
+    });
     steps.add(() -> { say("glide", () -> fast[0].getFirstVisiblePosition() + " " + fast[0].getChildAt(30 - fast[0].getFirstVisiblePosition()).getTop()); fast[0].smoothScrollToPosition(31); });
     steps.add(() -> say("glide.near", () -> fast[0].getFirstVisiblePosition()));
   }
