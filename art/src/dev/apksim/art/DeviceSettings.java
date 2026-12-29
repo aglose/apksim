@@ -1,6 +1,7 @@
 package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
@@ -16,6 +17,8 @@ final class DeviceSettings {
 
   private String androidId;
   private final Map<String, String> overrides = new HashMap<>();
+  private int storedCount, storedBytes;
+  private static final int MAX_KEY_BYTES = 65535; // DataOutput.writeUTF includes a two-byte length.
   private static final String ANIM = "global.animator_duration_scale", FONT = "system.font_scale";
   private static final Set<String> LIVE = Set.of(ANIM, FONT, "global.bluetooth_on", "global.airplane_mode_on",
       "global.wifi_on", "global.mobile_data", "global.zen_mode", "global.adb_enabled", "secure.ui_night_mode",
@@ -32,13 +35,34 @@ final class DeviceSettings {
     throw new IllegalArgumentException("invalid scale for " + key);
   }
 
-  static void validateSetting(String setting) {
+  private static int rowBytes(String key, String value) {
+    // The key alphabet is ASCII, so its characters each cost one byte even in modified UTF-8.
+    if (key == null || key.length() > MAX_KEY_BYTES || !key.matches("(global|secure|system)\\.[A-Za-z0-9_.-]+"))
+      throw new IllegalArgumentException("invalid ART setting key");
+    if (value == null || value.length() > DataSlot.MAX_SETTING_BYTES - key.length())
+      throw new IllegalArgumentException("ART setting too large");
+    int bytes = key.length() + value.getBytes(StandardCharsets.UTF_8).length;
+    if (bytes > DataSlot.MAX_SETTING_BYTES) throw new IllegalArgumentException("ART setting too large");
+    return bytes;
+  }
+
+  private static String settingKey(String setting) {
     int eq = setting == null ? -1 : setting.indexOf('=');
-    if (eq < 0 || !setting.substring(0, eq).matches("(global|secure|system):[A-Za-z0-9_.-]+"))
+    if (eq < 0 || eq > MAX_KEY_BYTES || !setting.substring(0, eq).matches("(global|secure|system):[A-Za-z0-9_.-]+"))
       throw new IllegalArgumentException("--setting takes global|secure|system:KEY=VALUE");
     String key = setting.substring(0, eq).replace(':', '.');
     if (key.equals("global.bluetooth_on")) throw new IllegalArgumentException("use --bluetooth on|off instead of --setting global:bluetooth_on");
-    if (key.equals(ANIM) || key.equals(FONT)) scale(key, setting.substring(eq + 1));
+    String value = setting.substring(eq + 1);
+    rowBytes(key, value);
+    if (key.equals(ANIM) || key.equals(FONT)) scale(key, value);
+    return key;
+  }
+
+  static void validateSetting(String setting) { settingKey(setting); }
+
+  /** A restart restores ordinary rows from the previous VM, even ones changed since launch. */
+  static List<String> liveSeeds(List<String> settings) {
+    return settings.stream().filter(seed -> LIVE.contains(settingKey(seed))).toList();
   }
 
   /** A launch applies all seeds after slot restore. Explicit scale flags win, regardless of argument order. */
@@ -46,17 +70,16 @@ final class DeviceSettings {
     if (settings.isEmpty()) return;
     Map<String, String> values = new HashMap<>();
     for (String setting : settings) {
-      validateSetting(setting);
-      int eq = setting.indexOf('=');
-      values.put(setting.substring(0, eq).replace(':', '.'), setting.substring(eq + 1));
+      String key = settingKey(setting);
+      values.put(key, setting.substring(key.length() + 1));
     }
     String font = values.remove(FONT), anim = values.remove(ANIM);
+    putAll(vm, values); // Check the whole batch against the restored slot before touching the controls.
     if (font != null) {
       if (!explicitFontScale) vm.framework.fontScale = scale(FONT, font);
       Configs.of(vm).refresh();
     }
     if (anim != null && !explicitAnimScale) vm.framework.animScale = scale(ANIM, anim);
-    putAll(vm, values);
   }
 
   /** A child process inherits even temporary settings. A future launch must use its own device state. */
@@ -66,12 +89,43 @@ final class DeviceSettings {
     return values;
   }
 
-  static void restore(Vm vm, Map<String, String> values) {
-    DeviceSettings state = of(vm);
-    synchronized (state) {
-      values.forEach((key, value) -> {
-        if (!LIVE.contains(key) && key.matches("(global|secure|system)\\.[A-Za-z0-9_.-]+")) state.overrides.put(key, value);
-      });
+  static void restore(Vm vm, Map<String, String> values) throws IOException {
+    try { of(vm).merge(values, true); }
+    catch (IllegalArgumentException bad) { throw new IOException(bad.getMessage(), bad); }
+  }
+
+  // Validate the final batch, not intermediate sizes: one replacement can make room for another.
+  // A single shell put only examines its own row. Live settings never occupy slot space.
+  private synchronized void merge(Map<String, String> values, boolean restore) {
+    Map<String, String> pending = new HashMap<>();
+    int count = storedCount, added = 0, replaced = 0;
+    for (var row : values.entrySet()) {
+      String key = row.getKey(), value = row.getValue();
+      int bytes = rowBytes(key, value);
+      if (LIVE.contains(key)) {
+        if (restore) continue;
+      } else {
+        String old = overrides.get(key);
+        if (old == null) count++;
+        else replaced += rowBytes(key, old);
+        added += bytes;
+        if (count > DataSlot.MAX_SETTINGS) throw new IllegalArgumentException("too many ART slot settings");
+        if (added > DataSlot.MAX_SETTING_BYTES) throw new IllegalArgumentException("ART slot settings too large");
+      }
+      pending.put(key, value);
+    }
+    int total = storedBytes - replaced + added;
+    if (total > DataSlot.MAX_SETTING_BYTES) throw new IllegalArgumentException("ART slot settings too large");
+    overrides.putAll(pending);
+    storedCount = count;
+    storedBytes = total;
+  }
+
+  private synchronized void remove(String key) {
+    String old = overrides.remove(key);
+    if (old != null && !LIVE.contains(key)) {
+      storedCount--;
+      storedBytes -= rowBytes(key, old);
     }
   }
 
@@ -83,8 +137,7 @@ final class DeviceSettings {
   }
 
   static void liveChanged(Vm vm, String table, String name) {
-    DeviceSettings state = of(vm);
-    synchronized (state) { state.overrides.remove(table + "." + name); }
+    of(vm).remove(table + "." + name);
     changed(vm, table, name);
   }
 
@@ -94,37 +147,37 @@ final class DeviceSettings {
   }
 
   static void putAll(Vm vm, Map<String, String> values) {
-    DeviceSettings state = of(vm);
-    synchronized (state) { state.overrides.putAll(values); }
+    of(vm).merge(values, false);
   }
 
   /** Settings changed through the simulated shell, separate from an app's own write permissions. */
-  static String shell(Vm vm, List<String> words) throws java.io.IOException {
+  static String shell(Vm vm, List<String> words) throws IOException {
     if (words.size() < 4 || !Set.of("system", "secure", "global").contains(words.get(2))
-        || !words.get(3).matches("[A-Za-z0-9_.-]+")) throw new java.io.IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
+        || !words.get(3).matches("[A-Za-z0-9_.-]+")) throw new IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
     String table = words.get(2), name = words.get(3), key = table + "." + name, op = words.get(1);
+    if (key.length() > MAX_KEY_BYTES) throw new IOException("invalid ART setting key");
     DeviceSettings state = of(vm);
     if (op.equals("get") && words.size() == 4) return state.text(vm, table, name) + "\n";
     if (key.equals("global.bluetooth_on") && !op.equals("get")) {
       if (!op.equals("put") || words.size() != 5 || !words.get(4).matches("[01]"))
-        throw new java.io.IOException("usage: settings put global bluetooth_on 0|1");
+        throw new IOException("usage: settings put global bluetooth_on 0|1");
       Commands.device(vm, "bluetooth", words.get(4));
       return "";
     }
     if (op.equals("put") && words.size() == 5 && (key.equals(ANIM) || key.equals(FONT))) {
       float value;
       try { value = scale(key, words.get(4)); }
-      catch (IllegalArgumentException bad) { throw new java.io.IOException(bad.getMessage(), bad); }
+      catch (IllegalArgumentException bad) { throw new IOException(bad.getMessage(), bad); }
       if (key.equals(ANIM)) vm.framework.animScale = value;
       else if (vm.instrumentation != null) InstrumentationApi.main(vm,
           () -> DisplayControls.command(vm.framework, "fontscale", Float.toString(value)));
       else DisplayControls.command(vm.framework, "fontscale", Float.toString(value));
     } else {
-      synchronized (state) {
-        if (op.equals("put") && words.size() == 5) state.overrides.put(key, words.get(4));
-        else if (op.equals("delete") && words.size() == 4) state.overrides.remove(key);
-        else throw new java.io.IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
-      }
+      if (op.equals("put") && words.size() == 5) {
+        try { state.merge(Map.of(key, words.get(4)), false); }
+        catch (IllegalArgumentException bad) { throw new IOException(bad.getMessage(), bad); }
+      } else if (op.equals("delete") && words.size() == 4) state.remove(key);
+      else throw new IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
     }
     if (vm.processes != null) vm.processes.settingChanged(words);
     changed(vm, table, name);

@@ -98,6 +98,32 @@ public final class WindowsTest {
     frame();
   }
 
+  private static void transformAtLayout() {
+    List<Integer> sizes = new ArrayList<>(), layouts = new ArrayList<>();
+    Obj peer = vm.allocate(VIEW);
+    Widget child = new Widget(vm, peer) {
+      private int hint() { return (int) vm.call(control(peer), "getBufferTransformHint", "()I"); }
+      @Override void onSizeChanged(int w, int h, int oldW, int oldH) { sizes.add(hint()); }
+      @Override void onLayout(boolean changed, int l, int t, int r, int b) { layouts.add(hint()); }
+    };
+    peer.data = child;
+    child.init(activity);
+    Screen owner = vm.framework.stack.element();
+    Lp.Window params = (Lp.Window) panel(100, 100, 1000, 8, owner.window.win.token(), 0, 0).data;
+    Win window = vm.framework.windows.add(child, params, owner);
+    vm.framework.rotation = 1;
+    frame();
+    vm.framework.rotation = 2;
+    params.width = 120;
+    window.requestLayout();
+    frame();
+    expect(List.of(4, 3), sizes);
+    expect(sizes, layouts);
+    vm.framework.windows.remove(window);
+    vm.framework.rotation = 0;
+    frame();
+  }
+
   private static void windows() {
     Object manager = vm.call(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "window");
     Obj content = text("behind");
@@ -121,6 +147,28 @@ public final class WindowsTest {
     frame();
     expect(floating, vm.framework.windows.at(69, 309).root.peer);
     expect(control(content), vm.framework.windows.at(99, 309).rootPeer());
+    // A non-modal window still watches the first down outside its custom region.
+    List<Integer> outside = new ArrayList<>();
+    Obj watch = new Obj("Landroid/view/View$OnTouchListener;");
+    watch.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onTouch("); }
+      public Object call(Vm vm, String key, Object[] words) {
+        outside.add((int) vm.call(words[2], "getActionMasked", "()I"));
+        return 1;
+      }
+    };
+    vm.call(floating, "setOnTouchListener", "(Landroid/view/View$OnTouchListener;)V", watch);
+    ((Lp.Window) at.data).flags |= 0x40000 | 32; // WATCH_OUTSIDE_TOUCH | NOT_TOUCH_MODAL
+    vm.call(manager, "updateViewLayout", add, floating, at);
+    frame();
+    Windows windows = vm.framework.windows;
+    for (int x : new int[]{99, 280}) { // in the hole, then beyond the panel bounds
+      for (int action : new int[]{0, 2, 1})
+        windows.touch(action, 10, 11, new int[]{0}, new float[]{x}, new float[]{309});
+    }
+    expect(List.of(4, 4), outside);
+    windows.hover(99, 309);
+    expect(List.of(4, 4), outside);
     vm.call(root, "setTouchableRegion", "(Landroid/graphics/Region;)V", (Object) null);
     frame();
     expect(floating, vm.framework.windows.at(99, 309).root.peer);
@@ -359,6 +407,20 @@ public final class WindowsTest {
     vm.call(activity, "setVisible", "(Z)V", 1);
     expect(true, top.window.win.visible);
     expect(0, top.window.win.root.visibility);
+
+    // A failure bundle may see through framework hiding only. Returning to INVISIBLE
+    // via GONE is still the app's choice and must survive a subsequent show.
+    Win win = top.window.win;
+    vm.call(activity, "setVisible", "(Z)V", 0);
+    expect(true, win.hiddenByWindow());
+    expect(false, Nodes.read(win.root, win.hiddenByWindow()).isEmpty());
+    vm.call(win.root.peer, "setVisibility", "(I)V", 8);
+    vm.call(win.root.peer, "setVisibility", "(I)V", 4);
+    expect(false, win.hiddenByWindow());
+    expect(true, Nodes.read(win.root, win.hiddenByWindow()).isEmpty());
+    vm.call(activity, "setVisible", "(Z)V", 1);
+    expect(4, win.root.visibility);
+    vm.call(win.root.peer, "setVisibility", "(I)V", 0);
   }
 
   private static void initiallyHidden() {
@@ -389,6 +451,7 @@ public final class WindowsTest {
     activity = vm.framework.stack.element().activity;
     windows();
     surfaceControl();
+    transformAtLayout();
     hiddenBars();
     hover();
     keys();

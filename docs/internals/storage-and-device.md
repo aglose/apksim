@@ -11,7 +11,9 @@ current snapshot, including live overrides. Its own launch must not replay stale
 A named slot saves ordinary settings after the GuestFiles stream in image version 2. The checksum
 covers both sections and must match before any settings are applied. Images with no settings use
 version 1. Older builds cannot open version 2. An unslotted app restart carries just a map of
-strings with its transient file image. DeviceSettingsTest checks scale precedence, observers and
+strings with its transient file image. AppRestarts distinguishes a restart from a new launch
+so Main reapplies only live settings to the restored VM. DeviceSettings checks each update
+against the slot row and byte limits before publishing the batch. DeviceSettingsTest checks scale precedence, observers and
 live changes. DataSlotTest covers both restarts, repeated opens, corrupt images and fresh slots.
 
 ## Code notes

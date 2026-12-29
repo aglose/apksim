@@ -915,7 +915,6 @@ isPccModeSupported()Z 0
 isSetVendorElementsSupported()Z 0
 isWiFiDirectR2Supported()Z 0
 [android/os/Build]
-getRadioVersion()Ljava/lang/String; null
 getFingerprintedPartitions()Ljava/util/List; []
 [android/os/Process]
 getExclusiveCores()[I []

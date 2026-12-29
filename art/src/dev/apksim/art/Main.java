@@ -299,7 +299,9 @@ public final class Main {
       }
     }
 
-    void apply(Vm vm) throws IOException {
+    void apply(Vm vm) throws IOException { apply(vm, false); }
+
+    void apply(Vm vm, boolean restarting) throws IOException {
       for (String spec : health) HealthConnect.of(vm).add(vm, spec);
       if (location != null && (!location.contains(",") || !Commands.device(vm, "location", location).equals("ok")))
         throw new IllegalArgumentException("--location takes LAT,LNG");
@@ -311,7 +313,8 @@ public final class Main {
       vm.framework.soft = soft;
       vm.framework.context.nightMode = nightMode;
       vm.framework.fontScale = fontScale;
-      DeviceSettings.applySettings(vm, settings, explicitFontScale, explicitAnimScale);
+      // Ordinary settings have already been restored, including shell writes and deletions.
+      DeviceSettings.applySettings(vm, restarting ? DeviceSettings.liveSeeds(settings) : settings, explicitFontScale, explicitAnimScale);
       if (!data.isEmpty() || !sdcard.isEmpty()) DataSlot.seed(vm, data, sdcard);
     }
   }
@@ -404,6 +407,8 @@ public final class Main {
       watchdog.start();
     }
     System.err.println("[apksim] experimental art engine: local DEX interpreter, trusted APKs only");
+    if (testApk != null && Boolean.getBoolean(AdbTests.SETTINGS_PROPERTY))
+      settings.addAll(AdbTests.readSettings(System.in));
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
         bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
         java.util.List.copyOf(settings), explicitFontScale, explicitAnimScale);
@@ -475,10 +480,7 @@ public final class Main {
     vm.threads.fatal = t -> die(vm, t);
     vm.resources.configure(apk, locale);
     environment.initialize(vm, profile);
-    if (adbPort >= 0) {
-      AdbListeners.enable(vm);
-      AdbTests.configure(vm, apk, locale, device, permissions);
-    }
+    if (adbPort >= 0) AdbListeners.enable(vm);
     // One process runs one app. Its library formats and compares with the app's locale.
     java.util.Locale.setDefault(vm.resources.locale());
     // Threads the library starts for the app (Timer, executors) report like the app's own.
@@ -509,7 +511,8 @@ public final class Main {
           System.err.println("[apksim] --allow-native: APK native code has " +
               (Boolean.getBoolean("apksim.sandbox") ? "this account's access to the host, inside the sandbox" : "unrestricted access to this host"));
       }
-      environment.apply(vm);
+      environment.apply(vm, restarts.restarted());
+      if (adbPort >= 0) AdbTests.configure(vm, apk, locale, device, permissions, environment.settings());
       app.application(manifest.application());
       AppRestarts.check(vm);
       if (!noActivity) app.launch(target, launchFlags);

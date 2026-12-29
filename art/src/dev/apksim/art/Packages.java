@@ -624,7 +624,8 @@ final class Packages {
     }
     switch (method) {
       case "hasSystemFeature(" + S + ")Z", "hasSystemFeature(" + S + "I)Z" -> {
-        return hasFeature(vm, (String) a[0]) ? 1 : 0;
+        // Every declared FeatureInfo has version zero.
+        return (a.length == 1 || (int) a[1] <= 0) && hasFeature(vm, (String) a[0]) ? 1 : 0;
       }
       case "getSystemAvailableFeatures()[" + P + "FeatureInfo;" -> {
         List<String> names = features(vm).stream().sorted().toList();

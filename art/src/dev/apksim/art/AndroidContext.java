@@ -456,6 +456,7 @@ final class AndroidContext {
         if (method.startsWith("has")) return extension == null ? 0 : 1;
         return extension;
       }
+      case "Landroid/os/Build;.getRadioVersion()Ljava/lang/String;" -> { return buildFields.get("RADIO"); }
       case "Landroid/os/Build;.getSerial()Ljava/lang/String;" -> {
         if (identity.serial() != null) return identity.serial();
         throw new Vm.Thrown(new SecurityException("no privileged phone state permission"));

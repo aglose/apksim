@@ -41,6 +41,7 @@ public final class WifiTest {
     Object pm = vm.framework.context.instance(Packages.PM);
     expect(expected ? 1 : 0, vm.call(pm, "hasSystemFeature", "(Ljava/lang/String;)Z", name));
     expect(expected ? 1 : 0, vm.call(pm, "hasSystemFeature", "(Ljava/lang/String;I)Z", name, 0));
+    expect(0, vm.call(pm, "hasSystemFeature", "(Ljava/lang/String;I)Z", name, 999));
     Object[] list = (Object[]) vm.call(pm, "getSystemAvailableFeatures", "()[Landroid/content/pm/FeatureInfo;");
     var field = DexFile.fieldRef("Landroid/content/pm/FeatureInfo;", "Ljava/lang/String;", "name");
     expect(expected, java.util.Arrays.stream(list).anyMatch(info -> name.equals(vm.get(field, info))));

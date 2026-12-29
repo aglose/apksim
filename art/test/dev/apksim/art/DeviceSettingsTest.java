@@ -1,6 +1,7 @@
 package dev.apksim.art;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -108,9 +109,81 @@ public final class DeviceSettingsTest {
     scales(vm, 1.5f, 0);
   }
 
+  @FunctionalInterface
+  private interface Attempt { void run() throws IOException; }
+
+  private static void rejected(Attempt attempt) {
+    try { attempt.run(); throw new AssertionError("accepted an invalid setting"); }
+    catch (IOException | IllegalArgumentException expected) { }
+  }
+
+  private static void limits() throws IOException {
+    Vm vm = new Vm(List.of(), "fixture");
+    var rows = new HashMap<String, String>();
+    for (int i = 0; i < DataSlot.MAX_SETTINGS; i++) rows.put("global.k" + i, "x");
+    DeviceSettings.restore(vm, rows);
+    rejected(() -> DeviceSettings.shell(vm, List.of("settings", "put", "secure", "extra", "1")));
+    rejected(() -> DeviceSettings.applySettings(vm, List.of("system:font_scale=2", "global:animator_duration_scale=0",
+        "global:k0=changed", "secure:extra=1"), false, false));
+    rejected(() -> DeviceSettings.putAll(vm, Map.of("secure.extra", "two", "global.k0", "changed")));
+    rejected(() -> DeviceSettings.restore(vm, Map.of("secure.extra", "three", "global.k0", "changed")));
+    expect(rows, DeviceSettings.snapshot(vm));
+    scales(vm, 1, 1);
+    DeviceSettings.applySettings(vm, List.of("global:k0=first", "global:k0=last", "global:wifi_on=7"), false, false);
+    expect("last", read(vm, "global", "k0"));
+    expect(DataSlot.MAX_SETTINGS, DeviceSettings.persistent(vm).size());
+    DeviceSettings.shell(vm, List.of("settings", "delete", "global", "k0"));
+    DeviceSettings.shell(vm, List.of("settings", "put", "secure", "extra", "ok"));
+    expect(DataSlot.MAX_SETTINGS, DeviceSettings.persistent(vm).size());
+
+    Vm bytes = new Vm(List.of(), "fixture");
+    // The dotted key costs eight bytes. Each non-ASCII character here needs two UTF-8 bytes.
+    String full = "é".repeat((DataSlot.MAX_SETTING_BYTES - "global.a".length()) / 2);
+    DeviceSettings.restore(bytes, Map.of("global.a", full));
+    rejected(() -> DeviceSettings.validateSetting("global:a=" + full + "x"));
+    rejected(() -> DeviceSettings.shell(bytes, List.of("settings", "put", "global", "a", full + "x")));
+    rejected(() -> DeviceSettings.shell(bytes, List.of("settings", "put", "global", "b", "")));
+    rejected(() -> DeviceSettings.putAll(bytes, Map.of("global.b", "")));
+    rejected(() -> DeviceSettings.restore(bytes, Map.of("global.b", "")));
+    expect(Map.of("global.a", full), DeviceSettings.snapshot(bytes));
+    // Validate both replacements together, whichever key is visited first.
+    DeviceSettings.putAll(bytes, Map.of("global.b", full.substring(4), "global.a", ""));
+    expect(2, DeviceSettings.persistent(bytes).size());
+    DeviceSettings.shell(bytes, List.of("settings", "delete", "global", "b"));
+    DeviceSettings.shell(bytes, List.of("settings", "put", "global", "a", full));
+    expect(Map.of("global.a", full), DeviceSettings.snapshot(bytes));
+
+    Vm keys = new Vm(List.of(), "fixture");
+    String longest = "k".repeat(65535 - "system.".length());
+    DeviceSettings.applySettings(keys, List.of("system:" + longest + "=valid"), false, false);
+    rejected(() -> DeviceSettings.validateSetting("system:" + longest + "x=1"));
+    rejected(() -> DeviceSettings.shell(keys, List.of("settings", "put", "system", longest + "x", "1")));
+    rejected(() -> DeviceSettings.putAll(keys, Map.of("system." + longest + "x", "")));
+    rejected(() -> DeviceSettings.restore(keys, Map.of("system." + longest + "x", "")));
+    expect(Map.of("system." + longest, "valid"), DeviceSettings.persistent(keys));
+  }
+
+  private static void restart() throws IOException {
+    var seeds = List.of("secure:example=a=b", "global:wifi_on=0", "system:font_scale=1.3",
+        "global:animator_duration_scale=0.5", "global:wifi_on=1", "system:show_touches=1");
+    Vm first = new Vm(List.of(), "fixture");
+    DeviceSettings.applySettings(first, seeds, false, false);
+    DeviceSettings.shell(first, List.of("settings", "put", "secure", "example", "changed"));
+    Vm next = new Vm(List.of(), "fixture");
+    DeviceSettings.restore(next, DeviceSettings.persistent(first));
+    expect(seeds.subList(1, seeds.size()), DeviceSettings.liveSeeds(seeds));
+    DeviceSettings.applySettings(next, DeviceSettings.liveSeeds(seeds), false, false);
+    expect("changed", read(next, "secure", "example"));
+    expect("1", read(next, "global", "wifi_on"));
+    expect("1", read(next, "system", "show_touches"));
+    scales(next, 1.3f, 0.5f);
+  }
+
   public static void main(String[] args) throws IOException {
     launch();
     shell();
+    limits();
+    restart();
     System.out.println("ART Settings launch, slot, live values, scales and observers passed");
   }
 }

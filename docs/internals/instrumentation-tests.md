@@ -5,6 +5,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Standalone ART instrumentation
 
+AdbTests passes the launch settings, effective scales and simulated adb state to an isolated
+instrumentation child over its standard input. The child validates the entire bounded message
+before applying seeds. The parent does not send saved slot settings or subsequent guest writes.
+AdbTest covers the protocol. On a Mac a signed test APK installed through adb passed the startup
+identity and settings checks via am instrument.
+
 The ART branches of `instrument.py` and `maestro.py` set `APKSIM_NO_DEFAULTS=1` for their children.
 This keeps options such as `--anim-scale` in the user's defaults from breaking a headless ART run.
 

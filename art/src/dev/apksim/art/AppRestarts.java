@@ -18,8 +18,12 @@ final class AppRestarts implements AutoCloseable {
   private DataSlot slot;
   private FileChannel image;
   private java.util.Map<String, String> settings;
+  private boolean restarted;
+
+  boolean restarted() { return restarted; }
 
   AutoCloseable enter(Vm vm, String slots, boolean fresh, boolean enabled) throws IOException {
+    restarted = slot != null || image != null;
     if (slot != null) slot.resume(vm);
     else if (slots != null) slot = DataSlot.open(vm, slots, fresh);
     else if (image != null) {

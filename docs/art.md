@@ -112,7 +112,10 @@ Settings before the application starts. Repeat the option for more keys. Explici
 `--font-scale` and `--anim-scale` take precedence over scale settings. Use `--bluetooth`
 to set Bluetooth state. Named slots retain ordinary settings across launches. Live values
 such as radio state and display scales follow the current device. Test runs get their own
-settings. Use the simulated shell for privileged writes.
+settings. Use the simulated shell for privileged writes. An app-requested restart preserves
+ordinary settings changed or deleted through the shell. A slot stores up to 4,096 settings
+and 4 MiB of combined key and value bytes. Older ART builds cannot open a slot saved with
+settings.
 
 Use `--location LAT,LNG` for a simulated fix before application startup. Over control, use
 `location LAT LNG`, `location run`, `location bike`, `location drive`, `location` or `location none`.
@@ -161,7 +164,8 @@ can install one instrumentation package up to 128 MiB. The SDK's `lib/apksigner.
 packages with the same signers and the test manifest must target the running package.
 `adb install --no-streaming -t TEST.apk` stages the same verified install in `/data/local/tmp`.
 `adb shell am instrument -w [-r] [-e KEY VALUE] PACKAGE[/RUNNER]` runs a separate guest with
-a 90 second timeout. It inherits the simulated radio state while host network access stays blocked.
+a 90 second timeout. It inherits the simulated radio state, device identity, launch settings and initial scales.
+Settings written later by the app or shell stay with the running device. Host network access stays blocked.
 The original activity stays open. The runner starts with fresh data and has
 no native access or plugins. Ordinary app installs and split packages are unsupported.
 

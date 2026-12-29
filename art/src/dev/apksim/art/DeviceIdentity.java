@@ -11,7 +11,11 @@ record DeviceIdentity(List<String> features, List<String> build, String serial) 
 
   DeviceIdentity {
     features = List.copyOf(features);
-    build = List.copyOf(build);
+    build = build.stream().map(spec -> {
+      int eq = spec.indexOf('=');
+      if (eq < 1) throw new IllegalArgumentException("--build takes FIELD=VALUE");
+      return spec.substring(0, eq).toUpperCase(java.util.Locale.ROOT) + spec.substring(eq);
+    }).toList();
     for (String feature : features) Packages.validateFeature(feature);
     for (String field : build) parse(field);
     if (serial != null && serial.isBlank()) throw new IllegalArgumentException("--serial takes a nonempty value");
@@ -38,7 +42,6 @@ record DeviceIdentity(List<String> features, List<String> build, String serial) 
 
   private static Object parse(String spec) {
     int eq = spec.indexOf('=');
-    if (eq < 1) throw new IllegalArgumentException("--build takes FIELD=VALUE");
     String name = spec.substring(0, eq), value = spec.substring(eq + 1);
     try {
       return switch (name) {

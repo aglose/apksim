@@ -5,7 +5,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Optional DEX interpreter
 
-The attached `WinRoot` also implements AttachedSurfaceControl. Rotation hints change at layout.
+The attached `WinRoot` also implements AttachedSurfaceControl. Rotation hints update before layout
+callbacks read the new dimensions. A non-modal panel watching outside touches gets one event on
+the initial press, even for a hole in its custom region.
 WindowsTest covers attachment, transform listeners, input token lifetime and touch regions.
 SurfaceMovieTest checks child clipping. The software compositor declines arbitrary layer transactions.
 

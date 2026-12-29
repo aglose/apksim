@@ -151,7 +151,10 @@ public class PhoneNumberUtils {
     String typed = normalizeNumber(number);
     return typed.startsWith("+") ? "+1 " + local : typed.length() == 11 ? "1 " + local : "(" + d.substring(0, 3) + ") " + local.substring(4);
   }
-  private static String abroad(String number) { throw new UnsupportedOperationException("PhoneNumberUtils number plan of " + normalizeNumber(number).substring(0, 3) + "..."); }
+  private static String abroad(String number) {
+    String digits = normalizeNumber(number);
+    throw new UnsupportedOperationException("PhoneNumberUtils number plan of " + digits.substring(0, Math.min(3, digits.length())) + "...");
+  }
   public static String formatNumber(String number, String e164, String country) {
     if (number == null) return null;
     for (char c : number.toCharArray()) if (!isDialable(c)) return number;

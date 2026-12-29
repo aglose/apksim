@@ -303,6 +303,9 @@ public final class DataSlotTest {
   }
 
   private static void restart(String slots) throws Exception {
+    var environment = new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of(), true,
+        List.of(), List.of(), null, null, null, 1, List.of(), 120, DeviceIdentity.DEFAULT,
+        List.of("secure:after_restart=initial", "global:deleted=yes", "system:font_scale=1.25"), false, false);
     try (AppRestarts restarts = new AppRestarts()) {
       Vm vm = guest();
       try (var zip = new java.util.zip.ZipFile("testapks/launch-priority/launch-priority.apk")) {
@@ -317,6 +320,9 @@ public final class DataSlotTest {
         vm.system.exit.accept(3); // NEW_TASK alone isn't a restart
         expect(last[0], 3);
         DataSlot.seed(vm, List.of("files/marker=text:kept"), List.of());
+        environment.apply(vm, restarts.restarted());
+        expect(DeviceSettings.snapshot(vm).get("secure.after_restart"), "initial");
+        DeviceSettings.shell(vm, List.of("settings", "delete", "global", "deleted"));
         DeviceSettings.shell(vm, List.of("settings", "put", "secure", "after_restart", "kept"));
         String editor = "Landroid/content/SharedPreferences$Editor;";
         Object edit = vm.call(prefs(vm), "edit", "()" + editor);
@@ -343,6 +349,9 @@ public final class DataSlotTest {
         vm.system.exit.accept(7); // late callback from the previous generation
         expect(last[0], 3);
         expect(next.storage.present(ROOT + "files/marker"), true);
+        environment.apply(next, restarts.restarted());
+        expect(DeviceSettings.snapshot(next).containsKey("global.deleted"), false);
+        expect(next.framework.fontScale, 1.25f);
         expect(DeviceSettings.shell(next, List.of("settings", "get", "secure", "after_restart")), "kept\n");
         expect(next.framework.pending.isEmpty(), true);
         expect(next.call(prefs(next), "getInt", "(Ljava/lang/String;I)I", "answer", 0), 42);

@@ -279,6 +279,53 @@ public final class AdbTest {
     expect(raw.getInt() == 0x88112244);
   }
 
+  private static void badSettings(byte[] bytes) {
+    try {
+      AdbTests.readSettings(new ByteArrayInputStream(bytes));
+      throw new AssertionError("accepted invalid adb settings");
+    } catch (IOException | IllegalArgumentException expected) { }
+  }
+
+  private static void settings() throws IOException {
+    Vm vm = new Vm(List.of(), "test"), child = new Vm(List.of(), "test");
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads;
+         Database db2 = child.framework.database; GuestThreads threads2 = child.threads) {
+      String adb = "global.adb_enabled";
+      expect(!ArtProcesses.childSettings(vm).containsKey(adb));
+      AdbListeners.enable(vm);
+      expect("1".equals(ArtProcesses.childSettings(vm).get(adb)));
+      expect(!DeviceSettings.snapshot(vm).containsKey(adb));
+      DeviceSettings.restore(vm, Map.of("system.slot", "restored"));
+      List<String> seeds = List.of("system:font_scale=1.2", "global:animator_duration_scale=0.5",
+          "global:adb_enabled=0", "secure:empty=", "system:example=first", "system:example=two=ü\nthree");
+      vm.framework.fontScale = 1.5f;
+      DeviceSettings.applySettings(vm, seeds, true, false);
+      expect("0".equals(ArtProcesses.childSettings(vm).get(adb)));
+      var apk = java.nio.file.Path.of("unused");
+      AdbTests.configure(vm, apk, "en-US", "phone", "ask", seeds);
+      DeviceSettings.shell(vm, List.of("settings", "delete", "global", "adb_enabled"));
+      DeviceSettings.shell(vm, List.of("settings", "put", "system", "example", "later"));
+      vm.framework.fontScale = vm.framework.animScale = 2;
+      expect("1".equals(ArtProcesses.childSettings(vm).get(adb)));
+      ByteArrayOutputStream pipe = new ByteArrayOutputStream();
+      AdbTests.of(vm).writeSettings(pipe);
+      byte[] bytes = pipe.toByteArray();
+      DeviceSettings.applySettings(child, AdbTests.readSettings(new ByteArrayInputStream(bytes)), false, false);
+      expect(DeviceSettings.snapshot(child).equals(Map.of(adb, "0", "secure.empty", "", "system.example", "two=ü\nthree")));
+      expect(child.framework.fontScale == 1.5f && child.framework.animScale == 0.5f);
+      expect(!AdbListeners.enabled(child));
+      badSettings(Arrays.copyOf(bytes, bytes.length - 1));
+      badSettings(Arrays.copyOf(bytes, bytes.length + 1));
+      badSettings(ByteBuffer.allocate(4).putInt(-1).array());
+      badSettings(ByteBuffer.allocate(8).putInt(1).putInt(Integer.MAX_VALUE).array());
+      badSettings(ByteBuffer.allocate(9).putInt(1).putInt(1).put((byte) 'x').array());
+      pipe.reset();
+      AdbTests.configure(vm, apk, "en-US", "phone", "ask", List.of());
+      AdbTests.of(vm).writeSettings(pipe);
+      expect(AdbTests.readSettings(new ByteArrayInputStream(pipe.toByteArray())).contains("global:adb_enabled=1"));
+    }
+  }
+
   private static void radios() throws Exception {
     for (var radio : List.of(new Connectivity.Radios(false, true, false, -76),
         new Connectivity.Radios(true, true, false, -67), new Connectivity.Radios(false, false, false, -95),
@@ -393,6 +440,7 @@ public final class AdbTest {
   }
 
   public static void main(String[] args) throws Exception {
+    settings();
     radios();
     launcher();
     commands();

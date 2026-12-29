@@ -14,7 +14,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  * can install or run one. All files and the child runtime belong to this device instance. */
 final class AdbTests {
   private static final long MAX = 128L << 20;
-  private record Launch(Path apk, String locale, String device, String permissions) {}
+  private record Launch(Path apk, String locale, String device, String permissions, List<String> settings) {}
   private record Installed(Path file, String pkg, String runner) {}
   private final Vm vm;
   private Launch launch;
@@ -25,8 +25,60 @@ final class AdbTests {
 
   private AdbTests(Vm vm) { this.vm = vm; }
   static AdbTests of(Vm vm) { return vm.state(AdbTests.class, AdbTests::new); }
-  static void configure(Vm vm, Path apk, String locale, String device, String permissions) {
-    of(vm).launch = new Launch(apk.toAbsolutePath(), locale, device, permissions);
+  // Called after applying the launch flags and before guest code. An isolated instrumentation must
+  // not inherit the slot, later Settings writes or changes the app makes to its own configuration.
+  static void configure(Vm vm, Path apk, String locale, String device, String permissions, List<String> seeds) {
+    Map<String, String> settings = new LinkedHashMap<>();
+    if (AdbListeners.enabled(vm)) settings.put("global:adb_enabled", "1");
+    for (String seed : seeds) {
+      int eq = seed.indexOf('=');
+      settings.put(seed.substring(0, eq), seed.substring(eq + 1));
+    }
+    // The explicit scale flags win over --setting, including when set to their default values.
+    settings.put("system:font_scale", Float.toString(vm.framework.fontScale));
+    settings.put("global:animator_duration_scale", Float.toString(vm.framework.animScale));
+    List<String> snapshot = settings.entrySet().stream().map(e -> e.getKey() + "=" + e.getValue()).toList();
+    of(vm).launch = new Launch(apk.toAbsolutePath(), locale, device, permissions, snapshot);
+  }
+
+  // Keep settings off the command line and out of the environment. Each value may contain
+  // whitespace, equals signs or line breaks. Reject truncated frames before applying any seed.
+  static final String SETTINGS_PROPERTY = "apksim.art.adbSettings";
+  // Room for live settings and the '=' separators in addition to a full set of slot-sized seeds.
+  private static final int MAX_SETTINGS = DataSlot.MAX_SETTINGS + 16, MAX_BYTES = 2 * DataSlot.MAX_SETTING_BYTES;
+
+  void writeSettings(OutputStream stream) throws IOException {
+    if (launch.settings.size() > MAX_SETTINGS) throw new IOException("too many adb settings");
+    DataOutputStream out = new DataOutputStream(new BufferedOutputStream(stream));
+    int remaining = MAX_BYTES;
+    out.writeInt(launch.settings.size());
+    for (String seed : launch.settings) {
+      byte[] bytes = seed.getBytes(UTF_8);
+      if (bytes.length > remaining) throw new IOException("adb settings too large");
+      remaining -= bytes.length;
+      out.writeInt(bytes.length);
+      out.write(bytes);
+    }
+    out.flush();
+  }
+
+  static List<String> readSettings(InputStream stream) throws IOException {
+    DataInputStream in = new DataInputStream(new BufferedInputStream(stream));
+    int count = in.readInt(), remaining = MAX_BYTES;
+    if (count < 0 || count > MAX_SETTINGS) throw new IOException("invalid adb settings count");
+    List<String> settings = new ArrayList<>(count);
+    for (int i = 0; i < count; ++i) {
+      int length = in.readInt();
+      if (length < 0 || length > remaining) throw new IOException("invalid adb settings length");
+      remaining -= length;
+      byte[] bytes = new byte[length];
+      in.readFully(bytes);
+      String seed = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+      DeviceSettings.validateSetting(seed);
+      settings.add(seed);
+    }
+    if (in.read() != -1) throw new IOException("unexpected data after adb settings");
+    return settings;
   }
 
   /** Resolve only the host's trusted SDK. Never search the working directory or an APK. */
@@ -145,7 +197,7 @@ final class AdbTests {
     String profile = radios.online() ? Connectivity.profile(vm).spec() : "offline";
     List<String> cmd = new ArrayList<>(List.of(java.toString(), "-Xmx512m", "-XX:TieredStopAtLevel=1",
         "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"), "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
-        "-D" + RADIO_PROPERTY + "=" + radios.snapshot(),
+        "-D" + RADIO_PROPERTY + "=" + radios.snapshot(), "-D" + SETTINGS_PROPERTY + "=true",
         "-jar", jar.toString(), "--headless", "--timeout", "90", "--no-network", "--network-profile", profile,
         "--permissions", launch.permissions,
         "--device", launch.device, "--locale", launch.locale, "--instrument", test.file.toString()));
@@ -176,7 +228,7 @@ final class AdbTests {
         shell.instrumentation = child;
         if (shell.closed) throw new IOException("device disconnected");
       }
-      child.getOutputStream().close();
+      try (OutputStream input = child.getOutputStream()) { writeSettings(input); }
       // The test runner exits 1 for a failed assertion. A VM crash can exit 1 too. Require the
       // runner's final record while forwarding status and stack traces without buffering the run.
       byte[] buffer = new byte[16384];

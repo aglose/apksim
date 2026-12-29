@@ -214,16 +214,18 @@ final class Windows {
     }
   }
 
-  Win at(double x, double y) {
+  Win at(double x, double y) { return at(x, y, false); }
+
+  private Win at(double x, double y, boolean down) {
     List<Win> shown = shown();
     for (int i = shown.size() - 1; i >= 0; i--) {
       Win w = shown.get(i);
       if ((w.params.flags & 16) != 0) continue; // not touchable
-      if (w.touchable != null && !w.touchable.contains(x - w.x, y - w.y)) continue;
-      if (w.contains(x, y)) return w;
       boolean modal = (w.params.flags & (8 | 32)) == 0;
-      if (modal) return w;
-      if ((w.params.flags & 0x40000) != 0) {
+      boolean inRegion = w.touchable == null || w.touchable.contains(x - w.x, y - w.y);
+      if (inRegion && (modal || w.contains(x, y))) return w;
+      // WATCH_OUTSIDE_TOUCH sees just the initial down, including a hole in the touch region.
+      if (down && !modal && (w.params.flags & 0x40000) != 0) {
         Motion m = Motion.make(vm, 4, fw.now(), fw.now(), (float) x - w.x, (float) y - w.y);
         m.rawX = w.x;
         m.rawY = w.y;
@@ -245,7 +247,7 @@ final class Windows {
     lastDown = down;
     if ((action & 255) == 0) {
       touchMode(true);
-      touched = at(xs[0], ys[0]);
+      touched = at(xs[0], ys[0], true);
     }
     Win win = touched;
     if (win == null || win.removed) return false;

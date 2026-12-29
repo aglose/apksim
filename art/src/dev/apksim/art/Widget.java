@@ -701,6 +701,10 @@ class Widget extends Traits implements Hosts.Peer {
 
   int getVisibility() { return visibility; }
   void setVisibility(int v) {
+    if (attachedTo != null) attachedTo.rootVisibilitySet();
+    applyVisibility(v);
+  }
+  @Hosts.Internal final void applyVisibility(int v) {
     if (v == visibility) return;
     int old = visibility;
     visibility = v;
@@ -718,7 +722,11 @@ class Widget extends Traits implements Hosts.Peer {
     vm.framework.invalidate();
     if (v == 0) tellParents(this);
   }
-  void setTransitionVisibility(int v) { visibility = v; vm.framework.invalidate(); }
+  void setTransitionVisibility(int v) {
+    if (attachedTo != null) attachedTo.rootVisibilitySet();
+    visibility = v;
+    vm.framework.invalidate();
+  }
   void dispatchVisibilityChanged(Widget changed, int v) {
     vVisibility(changed, v);
     for (View c : List.copyOf(children)) if (c instanceof Widget w) w.dispatchVisibilityChanged(changed, v);

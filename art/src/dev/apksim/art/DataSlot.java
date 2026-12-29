@@ -21,7 +21,7 @@ import static java.nio.file.StandardOpenOption.*;
  * Take it before application startup. Close after guest threads stop and before database file cleanup. */
 final class DataSlot implements AutoCloseable {
   private static final int MAGIC = 0x41525401, WITH_SETTINGS = 0x41525402;
-  private static final int MAX_SETTINGS = 4096, MAX_SETTING_BYTES = 4 << 20;
+  static final int MAX_SETTINGS = 4096, MAX_SETTING_BYTES = 4 << 20;
   private static final Set<Path> claimed = new HashSet<>();
   private Vm vm;
   private final Path path;

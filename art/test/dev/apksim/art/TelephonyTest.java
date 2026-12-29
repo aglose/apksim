@@ -191,7 +191,7 @@ public final class TelephonyTest {
       if (!vm.isInstance(t.value, "Ljava/lang/IllegalStateException;")) throw t;
     }
     Object valid = vm.call(service, "parsePhoneNumber", signature,
-        List.of(GuestUri.parse("tel:12"), GuestUri.parse("tel:202-555-0100"), GuestUri.parse("tel:202-555-0101")), "US");
+        List.of(GuestUri.parse("tel:+2"), GuestUri.parse("tel:12"), GuestUri.parse("tel:202-555-0100"), GuestUri.parse("tel:202-555-0101")), "US");
     expect(1, vm.call(valid, "isValidPhoneNumber", "()Z"));
     expect(0, vm.call(valid, "getErrorCode", "()I"));
     expect("+12025550100", vm.call(valid, "getParsedPhoneNumber", "()" + STRING));

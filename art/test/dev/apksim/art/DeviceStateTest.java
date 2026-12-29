@@ -290,10 +290,12 @@ public final class DeviceStateTest {
   private static void launchIdentity() {
     String build = "Landroid/os/Build;", version = "Landroid/os/Build$VERSION;";
     var identity = new DeviceIdentity(List.of("example.camera=false", "example.camera"),
-        List.of("MODEL=first", "MODEL=second=value", "TIME=1704106800123", "VERSION.MEDIA_PERFORMANCE_CLASS=33",
+        List.of("MODEL=first", "model=second=value", "RADIO=fixture", "TIME=1704106800123", "VERSION.MEDIA_PERFORMANCE_CLASS=33",
             "SUPPORTED_ABIS=arm64-v8a, x86_64"), "R5TEST123");
     Vm first = new Vm(List.of(), "fixture"), next = new Vm(List.of(), "fixture");
     identity.initialize(first);
+    expect("fixture", first.callStatic(build, "getRadioVersion", "()" + TEXT));
+    expect(null, next.callStatic(build, "getRadioVersion", "()" + TEXT));
     expect("second=value", first.callField(build, "MODEL", TEXT));
     expect(1704106800123L, first.callField(build, "TIME", "J"));
     expect(33, first.callField(version, "MEDIA_PERFORMANCE_CLASS", "I"));

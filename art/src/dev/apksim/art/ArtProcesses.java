@@ -488,6 +488,13 @@ final class ArtProcesses implements AutoCloseable {
     }
   }
 
+  // The listener belongs to the hub. Children inherit the setting without opening an adb transport.
+  static Map<String, String> childSettings(Vm vm) {
+    Map<String, String> settings = DeviceSettings.snapshot(vm);
+    if (AdbListeners.enabled(vm)) settings.putIfAbsent("global.adb_enabled", "1");
+    return settings;
+  }
+
   private void spawn(Other o) throws IOException {
     long t0 = System.nanoTime();
     Properties p = new Properties();
@@ -503,7 +510,7 @@ final class ArtProcesses implements AutoCloseable {
     p.setProperty("nightMode", Integer.toString(vm.framework.context.nightMode));
     p.setProperty("fontScale", Float.toString(vm.framework.fontScale));
     p.setProperty("networkProfile", currentNetworkProfile());
-    for (var e : DeviceSettings.snapshot(vm).entrySet()) {
+    for (var e : childSettings(vm).entrySet()) {
       p.setProperty("setting." + e.getKey(), e.getValue());
     }
     p.setProperty("parent", Long.toString(ProcessHandle.current().pid()));
@@ -1898,7 +1905,13 @@ final class ArtProcesses implements AutoCloseable {
   }
 
   /** WORDS as {@link DeviceSettings#shell} took them. */
-  void settingChanged(List<String> words) { if (told == null && !closed) deviceChanged(words.toArray(String[]::new)); }
+  void settingChanged(List<String> words) {
+    if (told != null || closed) return;
+    // A delete restores the hub's default, including when this command is replayed at child startup.
+    if (words.equals(List.of("settings", "delete", "global", "adb_enabled")) && AdbListeners.enabled(vm))
+      deviceChanged(new String[]{"settings", "put", "global", "adb_enabled", "1"});
+    else deviceChanged(words.toArray(String[]::new));
+  }
 
   private void deviceChanged(String[] c) {
     synchronized (deviceLock) {

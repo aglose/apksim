@@ -79,7 +79,7 @@ final class Win {
     visible = on;
     onOwner(() -> {
       if (owner != null && params.type < 2000) {
-        if (!on && root.visibility == 0) { hiddenRoot = true; root.setVisibility(4); }
+        if (!on && root.visibility == 0) { hiddenRoot = true; root.applyVisibility(4); }
         else if (on && hiddenRoot) {
           hiddenRoot = false;
           if (root.visibility == 4) root.setVisibility(0);
@@ -91,6 +91,9 @@ final class Win {
     fw.windows.refocus();
     fw.invalidate();
   }
+  // An explicit visibility request transfers ownership back to the app even if it
+  // requests the same INVISIBLE state we applied while hiding the window.
+  void rootVisibilitySet() { hiddenRoot = false; }
   boolean hiddenByWindow() { return hiddenRoot && root.visibility == 4 && attached(); }
   boolean attached() { return !first && !removed; }
   void requestLayout() { layoutRequested = true; fw.invalidate(); }
@@ -175,6 +178,14 @@ final class Win {
       root.resolveRtl();
       insetsDirty = true;
     }
+    // The display's installation orientation is natural. Hints are buffer transform
+    // bits, not Surface.ROTATION_* ordinals, and must be current before onSizeChanged and onLayout.
+    int hint = switch (fw.rotation) { case 1 -> 4; case 2 -> 3; case 3 -> 7; default -> 0; };
+    if (hint != transformHint) {
+      transformHint = hint;
+      if (rootImpl != null) rootImpl.transformChanged();
+      if (removed) return;
+    }
     int ime = focused ? fw.imeInset() : 0;
     if (ime != lastIme) { lastIme = ime; insetsDirty = true; layoutRequested = true; }
     boolean laid = false;
@@ -194,14 +205,6 @@ final class Win {
       laid = true;
       first = false;
       if (root.forceLayout) layoutRequested = true;
-    }
-    // The display's installation orientation is natural. Hints are buffer transform
-    // bits, not Surface.ROTATION_* ordinals, and change at layout.
-    int hint = switch (fw.rotation) { case 1 -> 4; case 2 -> 3; case 3 -> 7; default -> 0; };
-    if (hint != transformHint) {
-      transformHint = hint;
-      if (rootImpl != null) rootImpl.transformChanged();
-      if (removed) return;
     }
     root.locate(x, y);
     if (laid) {
