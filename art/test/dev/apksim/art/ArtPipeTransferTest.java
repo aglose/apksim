@@ -14,7 +14,7 @@ public final class ArtPipeTransferTest {
   private static final int MESSAGE = 1, REPLY = 2, TOO_LARGE = 3, BLOCK = 4;
   private final Vm client = new Vm(List.of(), "check.client"), server = new Vm(List.of(), "check.client");
   private final CountDownLatch blocked = new CountDownLatch(1), resume = new CountDownLatch(1);
-  private Obj replyWriter;
+  private Obj replyEnd;
 
   private static void await(CountDownLatch latch) {
     try {
@@ -39,7 +39,7 @@ public final class ArtPipeTransferTest {
           await(resume);
         } else {
           Parcels reply = Parcels.of(words[3]);
-          Parcels.write(vm, Descriptors.PFD, replyWriter, reply, 0);
+          Parcels.write(vm, Descriptors.PFD, replyEnd, reply, 0);
           if (code == TOO_LARGE) reply.setPosition(BinderLink.MAX_FRAME);
         }
         return 1;
@@ -131,21 +131,40 @@ public final class ArtPipeTransferTest {
         }
       });
       pipe(server, "large reply", false, writer -> {
-        replyWriter = writer;
+        replyEnd = writer;
         fails(() -> proxy.transact(TOO_LARGE, new Parcels(), null, 0));
       });
       pipe(server, "discarded reply", false, writer -> {
-        replyWriter = writer;
+        replyEnd = writer;
         proxy.transact(REPLY, new Parcels(), null, 0);
       });
       pipe(server, "reply", true, writer -> {
-        replyWriter = writer;
+        replyEnd = writer;
         try (Parcels reply = new Parcels()) {
           proxy.transact(REPLY, new Parcels(), reply, 0);
           Obj copy = (Obj) reply.readPlatform(client, Descriptors.PFD);
           try { write(copy); } finally { Descriptors.release(client, copy); }
         }
       });
+      // Binder must keep pumping an empty nonblocking reader until a later write.
+      Obj[] ends = Descriptors.pipeObjects(server);
+      try (Parcels reply = new Parcels()) {
+        replyEnd = ends[0];
+        var original = (Descriptors.Source) ((Descriptors.Fd) replyEnd.data).input;
+        original.nonblocking(true);
+        proxy.transact(REPLY, new Parcels(), reply, 0);
+        Obj copy = (Obj) reply.readPlatform(client, Descriptors.PFD);
+        try {
+          if (!original.nonblocking()) throw new AssertionError("relay changed guest flags");
+          Descriptors.release(server, ends[0]);
+          write(ends[1]);
+          Descriptors.release(server, ends[1]);
+          var source = (Descriptors.Source) ((Descriptors.Fd) copy.data).input;
+          long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+          while (source.available() == 0 && !source.ended() && System.nanoTime() < deadline) Thread.sleep(1);
+          if (source.available() != 1 || source.read() != 42) throw new AssertionError("lost delayed write");
+        } finally { Descriptors.release(client, copy); }
+      } finally { for (Obj end : ends) Descriptors.release(server, end); }
       // Leave one one-way transfer in the queue, then drop the connection before it can be decoded.
       proxy.transact(BLOCK, new Parcels(), null, BinderLink.ONEWAY);
       await(blocked);

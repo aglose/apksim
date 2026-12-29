@@ -940,7 +940,9 @@ final class GuestFiles {
 
     int size() throws IOException { synchronized (GuestFiles.this) { return remote == 0 ? current().size : Objects.requireNonNullElse(stat(), current()).size; } }
 
-    void resize(long requested) throws IOException {
+    void resize(long requested) throws IOException { resize(requested, true); }
+
+    private void resize(long requested, boolean clampPosition) throws IOException {
       synchronized (GuestFiles.this) {
         Node n = current();
         if (!write) throw new IOException("Read only");
@@ -948,7 +950,7 @@ final class GuestFiles {
         if (remote != 0) {
           vm.processes.files.resize(remote, requested);
           tell(FileWatch.MODIFY, path);
-          if (place[0] > requested) place[0] = (int) requested;
+          if (clampPosition && place[0] > requested) place[0] = (int) requested;
           return;
         }
         if (requested > n.size && requested > LIMIT - used(n)) throw new IOException("write failed: ENOSPC (No space left on device)");
@@ -958,7 +960,7 @@ final class GuestFiles {
         n.size = size;
         n.modified = System.currentTimeMillis();
         tell(FileWatch.MODIFY, path);
-        if (place[0] > size) place[0] = size;
+        if (clampPosition && place[0] > size) place[0] = size;
       }
     }
 
@@ -995,7 +997,7 @@ final class GuestFiles {
         }
         if (status.enabled) at = n.size;
         long end = (long) at + len;
-        if (end > n.size) resize(end);
+        if (end > n.size) resize(end, false);
         n.write(at, buf, off, len);
         n.modified = System.currentTimeMillis();
         tell(FileWatch.MODIFY, path);

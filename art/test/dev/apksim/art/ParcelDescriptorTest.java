@@ -316,6 +316,15 @@ public final class ParcelDescriptorTest {
         throw new AssertionError("full pipe");
       if (transfer(vm, reader, "read", 1) != 1 || transfer(vm, writer, "write", 2) != again)
         throw new AssertionError("short writes must be atomic");
+      try {
+        vm.callStatic(GuestOs.OS, "writev", "(" + Descriptors.JAVA + "[Ljava/lang/Object;[I[I)I",
+            writer, new Object[]{new byte[1], java.nio.ByteBuffer.allocate(1)}, new int[2], new int[]{1, 1});
+        throw new AssertionError("short writev must be atomic");
+      } catch (Vm.Thrown t) {
+        String type = "Landroid/system/ErrnoException;";
+        if (!vm.isInstance(t.value, type)
+            || (int) vm.get(dev.apksim.dex.DexFile.fieldRef(type, "I", "errno"), t.value) != -again) throw t;
+      }
       // sendfile can use the last free byte for a large write. The input advances by that byte alone.
       Obj file = file(vm);
       try {

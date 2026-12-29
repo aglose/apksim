@@ -71,9 +71,13 @@ public final class DescriptorStatusTest {
         Obj copy = (Obj) received.readPlatform(owner, Descriptors.PFD);
         try {
           Object handle = owner.call(copy, "getFileDescriptor", "()" + Descriptors.JAVA);
+          String seek = "(" + Descriptors.JAVA + "JI)J";
+          long position = append ? 100 : 0;
+          owner.callStatic(GuestOs.OS, "lseek", seek, handle, position, 0);
           owner.callStatic(GuestOs.OS, "pwrite", "(" + Descriptors.JAVA + "[BIIJ)I", handle, new byte[]{3}, 0, 1, 0L);
           expect(owner, append ? new byte[]{1, 2, 3} : new byte[]{3, 2});
-          // pwrite must leave the sequential position at zero, even with append.
+          if ((long) owner.callStatic(GuestOs.OS, "lseek", seek, handle, 0L, 1) != position)
+            throw new AssertionError("pwrite changed the sequential position");
           owner.call(Descriptors.stream(owner, copy, true), "write", "(I)V", 4);
           expect(owner, append ? new byte[]{1, 2, 3, 4} : new byte[]{4, 2});
           return;

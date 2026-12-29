@@ -336,9 +336,15 @@ final class ArtBinders implements AutoCloseable {
   /** Carries a pipe's bytes between its end here and the socket to the process that has the other, until one closes. */
   private static void pump(Wire s, Descriptors.End end) {
     try (s; end) {
-      InputStream from = end instanceof InputStream in ? in : s.getInputStream();
-      OutputStream to = end instanceof OutputStream out ? out : s.getOutputStream();
-      from.transferTo(to);
+      // The transport waits for data and space even when a guest duplicate has O_NONBLOCK.
+      byte[] bytes = new byte[8192];
+      if (end instanceof Descriptors.Source source) {
+        OutputStream out = s.getOutputStream();
+        for (int n; (n = source.relayRead(bytes)) >= 0;) out.write(bytes, 0, n);
+      } else if (end instanceof Descriptors.Sink sink) {
+        InputStream in = s.getInputStream();
+        for (int n; (n = in.read(bytes)) >= 0;) sink.relayWrite(bytes, n);
+      }
     } catch (IOException ignored) {
       // Nobody reads any more: the end closes, and who writes to it is told.
     }

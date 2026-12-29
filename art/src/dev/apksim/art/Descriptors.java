@@ -306,9 +306,9 @@ final class Descriptors {
     // The two ends have distinct open file descriptions. Duplicates of one end share its flags.
     private volatile boolean nonblockingRead, nonblockingWrite;
 
-    synchronized int read(byte[] to, int at, int count) throws IOException {
+    synchronized int read(byte[] to, int at, int count, boolean relay) throws IOException {
       if (count == 0) return 0;
-      if (nonblockingRead && size == 0 && !writerClosed) throw new WouldBlock();
+      if (!relay && nonblockingRead && size == 0 && !writerClosed) throw new WouldBlock();
       try { while (size == 0 && !writerClosed) wait(); }
       catch (InterruptedException e) { throw new java.io.InterruptedIOException(); }
       if (size == 0) return -1;
@@ -320,8 +320,8 @@ final class Descriptors {
       return n;
     }
 
-    synchronized int write(byte[] bytes, int at, int count) throws IOException {
-      if (nonblockingWrite && count > 0 && !readerClosed) {
+    synchronized int write(byte[] bytes, int at, int count, boolean relay) throws IOException {
+      if (!relay && nonblockingWrite && count > 0 && !readerClosed) {
         int room = buffer.length - size;
         // Linux PIPE_BUF is 4096. A short nonblocking write either fits in full or writes nothing.
         if (room == 0 || count <= 4096 && count > room) throw new WouldBlock();
@@ -359,7 +359,8 @@ final class Descriptors {
     boolean nonblocking() { return pipe.nonblockingRead; }
     void nonblocking(boolean enabled) { pipe.nonblockingRead = enabled; }
     @Override public int read() throws IOException { byte[] one = new byte[1]; return read(one, 0, 1) < 0 ? -1 : one[0] & 255; }
-    @Override public int read(byte[] to, int at, int count) throws IOException { return pipe.read(to, at, count); }
+    @Override public int read(byte[] to, int at, int count) throws IOException { return pipe.read(to, at, count, false); }
+    int relayRead(byte[] bytes) throws IOException { return pipe.read(bytes, 0, bytes.length, true); }
     @Override public int available() { return Math.max(0, pipe.available()); }
     boolean ended() { return pipe.available() < 0; }
     @Override public void close() { if (!closed) { closed = true; pipe.close(true); } }
@@ -375,7 +376,8 @@ final class Descriptors {
     void nonblocking(boolean enabled) { pipe.nonblockingWrite = enabled; }
     @Override public int available() { synchronized (pipe) { return pipe.readerClosed ? -1 : pipe.buffer.length - pipe.size; } }
     @Override public void write(int value) throws IOException { write(new byte[]{(byte) value}, 0, 1); }
-    int transfer(byte[] from, int at, int count) throws IOException { return pipe.write(from, at, count); }
+    int transfer(byte[] from, int at, int count) throws IOException { return pipe.write(from, at, count, false); }
+    void relayWrite(byte[] bytes, int count) throws IOException { pipe.write(bytes, 0, count, true); }
     @Override public void write(byte[] from, int at, int count) throws IOException {
       if (transfer(from, at, count) != count) throw new WouldBlock();
     }

@@ -140,6 +140,28 @@ public final class Os {
   public static int readv(FileDescriptor fd, Object[] buffers, int[] offsets, int[] counts) throws ErrnoException, InterruptedIOException { return vector("readv", fd, buffers, offsets, counts, false); }
   public static int writev(FileDescriptor fd, Object[] buffers, int[] offsets, int[] counts) throws ErrnoException, InterruptedIOException { return vector("writev", fd, buffers, offsets, counts, true); }
   private static int vector(String function, FileDescriptor fd, Object[] buffers, int[] offsets, int[] counts, boolean write) throws ErrnoException, InterruptedIOException {
+    // PIPE_BUF applies to the complete writev, including mixed byte arrays and direct buffers.
+    if (write && buffers.length > 1) {
+      long length = 0;
+      for (int i = 0; i < buffers.length; i++) {
+        if (counts[i] < 0) throw new ArrayIndexOutOfBoundsException(counts[i]);
+        length += counts[i];
+      }
+      if (length <= 4096) {
+        byte[] bytes = new byte[(int) length];
+        int at = 0;
+        for (int i = 0; i < buffers.length; i++) {
+          if (buffers[i] instanceof byte[] b) System.arraycopy(b, offsets[i], bytes, at, counts[i]);
+          else {
+            ByteBuffer part = ((ByteBuffer) buffers[i]).duplicate();
+            part.limit(offsets[i] + counts[i]).position(offsets[i]);
+            part.get(bytes, at, counts[i]);
+          }
+          at += counts[i];
+        }
+        return move(function, fd, bytes, 0, bytes.length, -1, true);
+      }
+    }
     int all = 0;
     for (int i = 0; i < buffers.length; i++) {
       int done;

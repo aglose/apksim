@@ -144,7 +144,10 @@ dump and listening ports for both cases.
   immediately so the last writer can still signal EOF. Replacing or truncating parcel data
   closes the discarded descriptors and leaves the reader's copy open (`ParcelDescriptorTest`).
   A duplicate made from a file stream keeps its guest path and access mode when it crosses Binder.
-  The file owner applies append on every write, even if the sender's offset was zero. Stopping a remote
+  The file owner applies append on every write, even if the sender's offset was zero. A positioned write
+  keeps the shared position even beyond EOF (`DescriptorStatusTest`). The Binder pipe relay waits for
+  space or data independently of guest nonblocking flags. Short nonblocking `writev` calls up to 4096
+  bytes must fit in full (`ParcelDescriptorTest`). Stopping a remote
   service sends only its resolved class name so no unused descriptor from its intent reaches the receiver.
   Each frame carrying pipe ends owns them until the receiver claims them on its stream sockets.
   The receiver acknowledges delivery after decoding, including one-way calls and discarded replies.
