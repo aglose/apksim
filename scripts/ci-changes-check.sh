@@ -38,6 +38,7 @@ for f in scripts/{art-release-check.py,maestro.py,ArtMaestro.java,mcp.py}; do
   exists "$f"
   want "$f" "code loader package"
 done
+want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/LinkedSandboxActivity.kt" "code loader app"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/HomeScreenTest.kt" "code loader affected"
 want "native/linux/bionic_linux.c" "code arm64 flutter"
 want "runtime/src/main/java/dev/apksim/Libc.java" "code startup arm64 loader flutter"

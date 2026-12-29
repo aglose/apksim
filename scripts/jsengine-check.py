@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """androidx.javascriptengine's sandbox on a Mac (dev.apksim.webview.JsSandbox, native/jsengine.c; docs/internals/webview.md
 "androidx.javascriptengine"), headless:
-    scripts/jsengine-check.py [--only engine,cost,tests] [--out DIR]
+    scripts/jsengine-check.py [--only engine,cost,linked,tests] [--out DIR]
 engine   the engine's process alone: answers, and its end in the middle of scripts that only a process's end stops, when
          the other side of its pipe is gone (closed, unbound, or the app killed), and past the memory limit
-cost     a launch of the test app's home screen loads no class of the sandbox and starts no engine
+cost     a launch of the test app's home screen loads no class of the simulator's sandbox service
+linked   asynchronous script and result pipes beside another app (--peer)
 tests    JavaScriptSandboxTest in the test app, with the library itself: in the ordinary sandbox, offline, and as beamed
-Needs work/ built and the test app and its androidTest APK. Exits 1 if any check fails, 0 with `skipped` off a Mac."""
+Needs work/ built and the test app and its androidTest and peer APKs. Exits 1 if any check fails, 0 with `skipped` off a Mac."""
 import argparse
 import os
 from pathlib import Path
@@ -23,7 +24,8 @@ ENGINE = ROOT / "work/runtime/apksim-jsengine"
 APKS = ROOT / "testapks/composeapp/app/build/outputs/apk"
 APP, TEST = APKS / "debug/app-debug.apk", APKS / "androidTest/debug/app-debug-androidTest.apk"
 CASES = len(re.findall(r"@Test fun", (ROOT / "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/JavaScriptSandboxTest.kt").read_text()))
-PARTS = ["engine", "cost", "tests"]
+PEER = ROOT / "testapks/composeapp/peer/build/outputs/apk/debug/peer-debug.apk"
+PARTS = ["engine", "cost", "linked", "tests"]
 WASM_LOOP = ("const b = new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,7,5,1,1,102,0,0,10,9,1,7,0,3,64,12,0,11,11]);"
              "new WebAssembly.Instance(new WebAssembly.Module(b)).exports.f()")
 failures = 0
@@ -104,8 +106,20 @@ def cost(out):
     r = subprocess.run([ROOT / "apksim", "--headless", "--no-autofill", "--exit-after-first-frame", "--jvm", f"-Xlog:class+load:file={log}", APP],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
     text = log.read_text(errors="replace") if log.is_file() else ""
-    check("a launch that binds no sandbox loads none of it", r.returncode == 0 and "dev.apksim.Host " in text and "JsSandbox" not in text,
+    # A previous linked launch can leave load-ahead hints for the APK's own IJsSandboxService and its proxies.
+    check("a launch that binds no sandbox loads no sandbox service", r.returncode == 0 and "dev.apksim.Host " in text
+          and "dev.apksim.webview.JsSandbox" not in text,
           f"exit {r.returncode}\n{r.stdout[-600:]}")
+
+
+def linked(out):
+    if not PEER.is_file():
+        sys.exit(f"jsengine-check: no {PEER} (cd testapks/composeapp && ./gradlew :peer:assembleDebug)")
+    r = subprocess.run([ROOT / "apksim", "--headless", "--no-autofill", "--peer", PEER, "--activity", ".LinkedSandboxActivity",
+                        "--timeout", "60", APP], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
+    (out / "linked.log").write_text(r.stdout)
+    check("linked: a delayed script and large answer", r.returncode == 0 and "linked sandbox passed" in r.stdout.splitlines(),
+          f"exit {r.returncode}\n{r.stdout[-2000:]}")
 
 
 def tests(out):

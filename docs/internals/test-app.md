@@ -94,7 +94,8 @@ folder and a one-byte `b2.bin` in another folder intact. The test cleans up by i
 without the INTERNET permission; the check makes one of the test app by changing that name in its binary manifest.
 
 `JavaScriptSandboxTest` (androidx.javascriptengine, no page) runs one test everywhere: it connects, or on Linux is refused at once. The others need `-e jsengine true`,
-which `scripts/jsengine-check.py` gives.
+which `scripts/jsengine-check.py` gives. That check also launches `LinkedSandboxActivity` with `--peer` (ignored
+under instrumentation) to test delayed script input and a large result with another app installed.
 
 ## The Android upgrade suite
 `src/androidTest/kotlin/dev/apksim/composeapp/upgrade/` (and its `upg_*` resources) is for moving the runtime to

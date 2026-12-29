@@ -12,6 +12,7 @@ import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import dev.apksim.HostOs;
+import dev.apksim.LocalSockets;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.EOFException;
@@ -114,10 +115,35 @@ public final class JsSandbox {
   }
 
   /** A desktop app went away without unbinding. Leave the other apps' engines running. */
-  public static void teardown(String pkg) {
+  public static List<ServiceConnection> teardown(String pkg) {
+    List<ServiceConnection> gone = new ArrayList<>();
     BINDINGS.forEach((connection, b) -> {
-      if (pkg.equals(b.owner) && BINDINGS.remove(connection, b)) b.service.end();
+      if (!pkg.equals(b.owner)) return;
+      b.service.end();
+      // Keep the binding through close(): AndroidX unbinds synchronously.
+      releaseClient(connection, b.component);
+      BINDINGS.remove(connection, b);
+      gone.add(connection);
     });
+    return gone;
+  }
+
+  /**
+   * The desktop keeps the guest loader. AndroidX's one-sandbox guard therefore lives on until close(), even
+   * after onServiceDisconnected. Close only its own client, via the connection that owns it. If still connecting,
+   * AndroidX releases the guard and fails the pending future on disconnect.
+   */
+  private static void releaseClient(ServiceConnection connection, ComponentName component) {
+    if (!connection.getClass().getName().equals("androidx.javascriptengine.JavaScriptSandbox$ConnectionSetup")) return;
+    try {
+      var field = connection.getClass().getDeclaredField("mJsSandbox");
+      field.setAccessible(true);
+      AutoCloseable client = (AutoCloseable) field.get(connection);
+      if (client != null) client.close();
+      else connection.onServiceDisconnected(component);
+    } catch (Exception | LinkageError e) {
+      System.err.println("[apksim] JavaScriptSandbox: could not release desktop client: " + e);
+    }
   }
 
   /** Between tests: nothing of one runs on into the next. */
@@ -235,9 +261,6 @@ public final class JsSandbox {
           data.enforceInterface(ISOLATE);
           AssetFileDescriptor file = data.readTypedObject(AssetFileDescriptor.CREATOR);  // a duplicate, closed here
           if (file == null) throw new NullPointerException("no file");
-          // Claim the duplicate before returning. RemoteFds.send reuses an unclaimed one if the caller sends
-          // the same descriptor again while this evaluation is still queued.
-          file.getFileDescriptor();
           add(new Evaluation(null, file, data.readStrongBinder()));
         }
         case CLOSE -> {
@@ -476,7 +499,7 @@ public final class JsSandbox {
       // The library drops the last character of an error it reads from a file: a line end, for it to drop.
       byte[] bytes = (error < 0 ? text : text + "\n").getBytes(StandardCharsets.UTF_8);
       reply = Parcel.obtain();
-      pipe = ParcelFileDescriptor.createPipe();
+      pipe = LocalSockets.localPipe();
       OutputStream to = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]);
       // On a thread of its own: the client may read in the call below, or never.
       daemon("apksim-js-result", () -> {
@@ -487,8 +510,19 @@ public final class JsSandbox {
         }
       }).start();
       writerStarted = true;
+      int start = data.dataPosition();
       data.writeTypedObject(new AssetFileDescriptor(pipe[0], 0, bytes.length), 0);
-      callback(e.callback, error < 0 ? REPORT_RESULT_WITH_FD : REPORT_ERROR_WITH_FD, data, reply);
+      boolean accepted = false;
+      try {
+        accepted = callback(e.callback, error < 0 ? REPORT_RESULT_WITH_FD : REPORT_ERROR_WITH_FD, data, reply);
+      } finally {
+        // A rejected transaction has no reader to take the Parcel's duplicate. Reclaim it before recycling,
+        // or a large result keeps its writer blocked even after the service ends.
+        if (!accepted) {
+          data.setDataPosition(start);
+          closeQuietly(data.readTypedObject(AssetFileDescriptor.CREATOR));
+        }
+      }
     } finally {
       if (pipe != null) {
         closeQuietly(pipe[0]);
@@ -499,15 +533,17 @@ public final class JsSandbox {
     }
   }
 
-  private static void callback(IBinder client, int code, Parcel data, Parcel reply) throws IOException {
+  private static boolean callback(IBinder client, int code, Parcel data, Parcel reply) throws IOException {
     try {
       if (!client.transact(code, data, reply, reply == null ? IBinder.FLAG_ONEWAY : 0)) {
         throw new IOException("the callback did not accept transaction " + code);
       }
       if (reply != null) reply.readException();
+      return true;
     } catch (RemoteException | RuntimeException x) {
       // As from another process: what a callback throws does not reach the service, nor stop the next evaluation.
       System.err.println("[apksim] JavaScriptSandbox: the app's callback failed: " + x);
+      return false;
     }
   }
 

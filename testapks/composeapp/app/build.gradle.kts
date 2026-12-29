@@ -164,6 +164,8 @@ dependencies {
   // Time zones: Joda-Time up to 2.10 reads user.timezone before the JDK's default (apksim://timezone, WallClockTest;
   // issue 91). 2.12 reads a property of its own instead, so this stays on 2.10.
   implementation(libs.joda.time)
+  // LinkedSandboxActivity and JavaScriptSandboxTest: scripts in the WebView package's sandbox (issue 1378).
+  implementation(libs.androidx.javascriptengine)
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
   // Instrumented tests
@@ -183,8 +185,6 @@ dependencies {
   androidTestUtil(libs.androidx.test.services)
   androidTestImplementation(libs.androidx.test.espresso.core)
   androidTestImplementation(libs.androidx.test.uiautomator)
-  // JavaScriptSandboxTest: scripts in the WebView package's sandbox service (issue 1378).
-  androidTestImplementation(libs.androidx.javascriptengine)
   androidTestImplementation(libs.mockito.android)
   // MockK: inline, object, static and constructor mocks, which on the JVM need Byte Buddy's agent (MockkTest).
   androidTestImplementation(libs.mockk.android)

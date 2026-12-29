@@ -760,6 +760,8 @@
                 <data android:scheme="apksim" android:host="uimode" />
             </intent-filter>
         </activity>
+        <!-- scripts/jsengine-check.py starts this with the peer installed. -->
+        <activity android:name=".LinkedSandboxActivity" android:exported="false" />
         <!-- apksim://faults: deliberate faults for scripts/crawl.py's resilience sweep (docs/crawl.md). -->
         <activity android:name=".FaultsActivity" android:exported="true">
             <intent-filter>

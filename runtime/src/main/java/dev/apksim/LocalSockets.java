@@ -53,6 +53,11 @@ public final class LocalSockets {
 
   private LocalSockets() {}
 
+  /** For services in this JVM, even when other apps run beside it. */
+  public static android.os.ParcelFileDescriptor[] localPipe() throws IOException {
+    return RemoteFds.pipe();
+  }
+
   /** A bound name: a non-blocking loopback channel, with a selector for polling it. */
   static final class Server {
     final String name;
@@ -1063,8 +1068,12 @@ public final class LocalSockets {
      */
     @Implementation
     protected static android.os.ParcelFileDescriptor[] createPipe() throws IOException {
-      if (SystemLink.linked()) return org.robolectric.shadows.ShadowParcelFileDescriptor.createPipe();
-      return RemoteFds.pipe();
+      // AndroidX writes scripts asynchronously to a service in this JVM. Only other apps need a path.
+      if (SystemLink.linked() && !StackWalker.getInstance().walk(frames ->
+          frames.anyMatch(f -> f.getClassName().equals("androidx.javascriptengine.common.Utils")))) {
+        return org.robolectric.shadows.ShadowParcelFileDescriptor.createPipe();
+      }
+      return localPipe();
     }
 
     /** The same: the other end is not told of a closeWithError, only that the content ended. */
@@ -1135,8 +1144,6 @@ public final class LocalSockets {
       return adoptFd(Descriptors.dup(fd));
     }
 
-    private int inTransit;
-
     /**
      * The Parcel gets a duplicate, as on a device. Robolectric hands over this one's own file, and only once this one is
      * closed: until then its reader threw. One made from a descriptor or its number had no file to hand over.
@@ -1145,9 +1152,7 @@ public final class LocalSockets {
     @Override
     protected void writeToParcel(android.os.Parcel out, int flags) {
       try {
-        int id = RemoteFds.send(this, getFileDescriptor(), inTransit);
-        inTransit = id;
-        out.writeInt(id);
+        out.writeInt(RemoteFds.send(this, getFileDescriptor()));
         if ((flags & android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE) != 0) close();
       } catch (IOException e) {
         throw new IllegalStateException(e);

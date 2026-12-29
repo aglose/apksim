@@ -5,8 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.res.AssetFileDescriptor
+import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
@@ -29,9 +31,12 @@ import java.lang.invoke.MethodHandle
 import java.lang.invoke.MethodHandles
 import java.util.TimeZone
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import org.chromium.android_webview.js_sandbox.common.IJsSandboxIsolateCallback
+import org.chromium.android_webview.js_sandbox.common.IJsSandboxIsolateSyncCallback
 import org.chromium.android_webview.js_sandbox.common.IJsSandboxService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -209,6 +214,31 @@ class JavaScriptSandboxTest {
     }
   }
 
+  @Test fun concurrentSubmissionsOfOneDescriptor() {
+    needsAnEngine()
+    val file = File(context.cacheDir, "concurrent.js").apply { writeText("'both'") }
+    val first = CountDownLatch(1)
+    val written = CyclicBarrier(2)
+    // Keep both calls between writeToParcel and transact at once, as two caller threads can be.
+    val script = object : AssetFileDescriptor(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), 0, 6) {
+      override fun writeToParcel(out: Parcel, flags: Int) {
+        super.writeToParcel(out, flags)
+        first.countDown()
+        written.await(5, TimeUnit.SECONDS)
+      }
+    }
+    script.use {
+      connect().use { s ->
+        val calls = List(2) {
+          if (it == 1) assertTrue(first.await(5, TimeUnit.SECONDS))
+          val isolate = s.createIsolate()
+          CompletableFuture.supplyAsync { isolate.evaluateJavaScriptAsync(script) }
+        }
+        for (call in calls) assertEquals("both", call.get(10, TimeUnit.SECONDS).value())
+      }
+    }
+  }
+
   @Test fun noResultPipeEndsTheSandbox() {
     needsAnEngine()
     assumeTrue("apksim's pipe implementation", simulated)
@@ -360,16 +390,69 @@ class JavaScriptSandboxTest {
     }
   }
 
-  private fun bindSandbox(): CompletableFuture<IBinder> {
+  private fun bindSandbox(disconnected: CompletableFuture<Unit>? = null): CompletableFuture<IBinder> {
     val bound = CompletableFuture<IBinder>()
     val connection = object : ServiceConnection {
       override fun onServiceConnected(name: ComponentName, service: IBinder) { bound.complete(service) }
-      override fun onServiceDisconnected(name: ComponentName) = Unit
+      override fun onServiceDisconnected(name: ComponentName) { disconnected?.complete(Unit) }
     }
     val intent = Intent().setClassName(WebView.getCurrentWebViewPackage()!!.packageName,
       "org.chromium.android_webview.js_sandbox.service.JsSandboxService0")
     assertTrue(context.bindService(intent, connection, Context.BIND_AUTO_CREATE or Context.BIND_EXTERNAL_SERVICE))
     return bound
+  }
+
+  @Test fun rejectedResultReleasesThePipe() {
+    needsAnEngine()
+    assumeTrue("apksim's worker threads", simulated)
+    val disconnected = CompletableFuture<Unit>()
+    val bound = bindSandbox(disconnected)
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    val service = IJsSandboxService.Stub.asInterface(bound.get(10, TimeUnit.SECONDS))
+    val reject = object : Binder() {
+      override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int) = false
+    }
+    val file = File(context.cacheDir, "rejected.js").apply { writeText("'x'.repeat(3000000)") }
+    AssetFileDescriptor(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY), 0, file.length()).use {
+      service.createIsolate().evaluateJavascriptWithFd(it, IJsSandboxIsolateSyncCallback.Stub.asInterface(reject))
+    }
+    noWorkers()
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+    disconnected.get(5, TimeUnit.SECONDS)
+    val writers = Thread.getAllStackTraces().keys.filter { it.name == "apksim-js-result" }
+    for (writer in writers) writer.join(2000)
+    assertFalse(writers.any { it.isAlive })
+  }
+
+  private fun boundConnections(): List<*> {
+    val loader = WebView::class.java.classLoader
+    val shadow = Class.forName("org.robolectric.shadow.api.Shadow", true, loader)
+      .getMethod("extract", Any::class.java).invoke(null, context.applicationContext)
+    return shadow.javaClass.getMethod("getBoundServiceConnections").invoke(shadow) as List<*>
+  }
+
+  @Test fun desktopRevivalCanReconnect() {
+    needsAnEngine()
+    assumeTrue("apksim's desktop", simulated)
+    val ipc = Class.forName("dev.apksim.DesktopIpc", true, WebView::class.java.classLoader)
+    val guest = "dev.apksim.guest"
+    fun guestConnect(): JavaScriptSandbox {
+      lateinit var future: ListenableFuture<JavaScriptSandbox>
+      ipc.getMethod("withPackage", String::class.java, Runnable::class.java)
+        .invoke(null, guest, Runnable { future = JavaScriptSandbox.createConnectedInstanceAsync(context) })
+      return future.value()
+    }
+    val before = boundConnections().toList()
+    guestConnect().use { old ->
+      val isolate = old.createIsolate()
+      assertEquals("ready", isolate.run("'ready'"))
+      val pending = isolate.evaluateJavaScriptAsync("while (true) {}")
+      ipc.getMethod("teardown", String::class.java).invoke(null, guest)
+      guestConnect().use { again -> assertEquals("again", again.createIsolate().run("'again'")) }
+      pending.fails<SandboxDeadException>()
+      assertEquals(before, boundConnections())
+    }
+    noWorkers()
   }
 
   @Test fun desktopTeardownEndsOnlyTheOwnersScripts() {
@@ -381,6 +464,7 @@ class JavaScriptSandboxTest {
       s.createIsolate().use { survivor ->
         assertEquals("ready", survivor.run("'ready'"))
         val survivorThread = workers().single()
+        val before = boundConnections().toList()
         lateinit var bound: CompletableFuture<IBinder>
         ipc.getMethod("withPackage", String::class.java, Runnable::class.java)
           .invoke(null, guest, Runnable { bound = bindSandbox() })
@@ -400,6 +484,7 @@ class JavaScriptSandboxTest {
         ipc.getMethod("teardown", String::class.java).invoke(null, guest)
         worker.join(5000)
         assertFalse(worker.isAlive)
+        assertEquals(before, boundConnections())
         assertEquals("still here", survivor.run("'still here'"))
       }
     }

@@ -280,6 +280,18 @@ class DescriptorOwnershipTest {
     }
   }
 
+  @Test
+  fun twoTransfersOfOneDescriptorAreIndependent() {
+    readOnly(file("twice", "abcdef")).use { pfd ->
+      val first = sent(pfd)
+      sent(pfd).use { second ->
+        first.close()  // never opened, so it still owns a duplicate in transit
+        assertEquals("abc", read(second.fd, 3))
+        assertEquals("def", read(pfd.fd))
+      }
+    }
+  }
+
   /** A read waits for what is written, and the content ends when the last writer closes, not when it is caught up with. */
   @Test
   fun aPipesReaderWaitsForItsWriter() {

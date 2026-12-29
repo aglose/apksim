@@ -686,13 +686,21 @@ On Linux there is no engine: the bind is refused, with one line that says so, an
   every 20 ms while a script runs, ends itself. `destroyForcibly` is only quicker: a beamed app's sandbox denies signals to other processes.
   The library answers its waiting evaluations itself then, so the service calls nobody back, as a device's does.
   In a shared desktop each binding belongs to the caller. `DesktopIpc.teardown` ends that package's bindings even if a crash
-  prevented an unbind. The other guests keep theirs.
-- **Files.** Claim the descriptor in the Binder call, before `RemoteFds.send` can reuse the same unclaimed duplicate
-  for another evaluation. It shares its position with the app and other duplicates, so read each slice by position, even
+  prevented an unbind. The other guests keep theirs. The guest keeps its class loader for revival. AndroidX 1.1.1
+  resets its one-sandbox guard only on close (or a failed connection), so close the client held in
+  `JavaScriptSandbox$ConnectionSetup.mJsSandbox` before forgetting the instrumentation's connection. A pending bind
+  gets a disconnect instead. A raw service connection needs no library cleanup.
+- **Files.** `RemoteFds.send` makes one duplicate per write. Two submissions can write the very same descriptor
+  before either calls transact. The copies share their position with the app, so read each slice by position, even
   at offset zero. A pipe is read in order and can still be interrupted by closing the isolate. If the script ends before the declared length,
-  the library reports `DataInputException`.
+  the library reports `DataInputException`. Even with `--peer`, the library's asynchronous script writer
+  (`androidx.javascriptengine.common.Utils`) and the service's result writer (`LocalSockets.localPipe`) need real
+  pipes. A path another app can reopen would give EOF whenever a read caught up with a write. Recheck the writer
+  and connection names at library upgrades. R8 can rename them.
 - **Answers.** The service can ignore an exception thrown by the app's callback. If it cannot prepare the result pipe
   or send the answer, it disconnects the service so the library fails pending evaluations with `SandboxDeadException`.
+  On rejection, close the unread duplicate in the Parcel too. Otherwise the reader stays open in Robolectric's
+  transit map and a large answer leaves `apksim-js-result` blocked even after service death.
 - **Memory:** past 1 GB of its own footprint the engine ends with status 9, and what waited in that isolate gets
   `MEMORY_LIMIT_EXCEEDED`, on which the library ends the sandbox. A crash of the engine is `onServiceDisconnected`: the library fails
   every evaluation in every isolate with `SandboxDeadException`. The service is not started again by itself, as Android would for a bind that stays.
@@ -710,6 +718,8 @@ On Linux there is no engine: the bind is refused, with one line that says so, an
   and `sign-macos.py` keeps it.
 - Error texts begin as V8's do (`Uncaught Error: boom`), then have JavaScriptCore's stack. The wording after `Uncaught SyntaxError: ` is JavaScriptCore's.
 
-`scripts/jsengine-check.py` (a Mac; in CI's `mac-native`): the engine alone, a launch that loads none of this, and `JavaScriptSandboxTest` with the
-library itself in the ordinary sandbox, with `--no-network` and as beamed. It reuses one descriptor across isolates,
-makes the result pipe fail with `EMFILE` inside the test process and tears down one desktop package beside a live one.
+`scripts/jsengine-check.py` (a Mac; in CI's `mac-native`): the engine alone, a launch that loads no sandbox service, and `JavaScriptSandboxTest` with the
+library itself in the ordinary sandbox, with `--no-network` and as beamed. It submits one descriptor concurrently,
+forces `EMFILE`, rejects a large answer without reading its Parcel and reconnects after desktop teardown.
+`LinkedSandboxActivity` runs separately with `--peer` and delays the library's first write. It got 0 of 3,000,002
+script bytes before the fix and now reads the whole three-million-byte answer.

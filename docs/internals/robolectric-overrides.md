@@ -51,7 +51,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   mostly the JVM's jars and apksim's own files and sockets, and a device's `dup2` closes whatever is there. So a number only native code knows is refused too; onto 1 and 2 it does nothing (native.md).
   Who keeps the file once its sender closes it has a descriptor of its own: `ShadowSimParcel` writes the number of a duplicate, closed with the
   Parcel's data (recycle, a smaller data size; an `appendFrom` shares it), and gives each reader another; a `ParcelFileDescriptor` puts a duplicate
-  in Robolectric's transit (its reader threw before, for one with a file until the writer closed its own), which is closed again when the Parcel goes to another app (that app opens a file by its path).
+  in Robolectric's transit on every write, even when an earlier copy still waits there. Sharing an ID lost the second
+  transfer when two isolates got the same descriptor at once. A Parcel going to another app releases its duplicate
+  after encoding (that app opens a file by its path).
   For one made from a bare descriptor (`RemoteFds.NONE`), sending -1 made the peer's CREATOR construct a
   ParcelFileDescriptor with no file in transit. Opening the stream failed before it could close that wrapper.
   `RemoteBinders.encode` now releases the duplicates and refuses the call locally. The peer logged 50 CloseGuard
@@ -61,10 +63,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `ParcelFileDescriptor.createPipe` and `createReliablePipe` make a pipe of the host's (`RemoteFds.pipe`). Robolectric's was a file both
   ends had open, so a read that caught up with the writer, or came first, answered the end of the content: a service
   or provider that answers with a stream it is still writing was cut short. Beside other apps (`SystemLink.linked`) it
-  is still a file, because RemoteFds hands a file over by its path. Not done: the message of a `closeWithError` does not reach the other end;
+  is still a file, because RemoteFds hands a file over by its path, except for the local JavaScript sandbox's
+  own pipes (webview.md). Not done: the message of a `closeWithError` does not reach the other end;
   a thread that waits in a read of a pipe is not woken when another thread closes the reading end (a device throws InterruptedIOException there), only when the last writer closes;
   a `ParcelFileDescriptor`'s duplicate in a Parcel nobody reads stays open, so the reader of a pipe whose writing end is in one waits;
-  two read from the same place in one Parcel, or read after one was written twice with neither copy read yet, share a duplicate, so closing one unused closes the other's.
+  two read from the same place in one Parcel share a duplicate, so closing one unused closes the other's.
   A non-blocking descriptor with nothing to read or no room is EAGAIN (0, which is the end of a file); `sendfile` and `splice` stop there, with what had no room still in the input. `OsDescriptorsTest`; its last test has eight threads open, share and
   close at once. Not done: sockets (`Os.socket`), `Os.poll` of a pipe, fdsan's tags, `Parcel.hasFileDescriptors`; on a Mac `fcntl` has only the
   commands to duplicate and to get and set flags. A number closed behind its owner's back (by native code, or through a second FileDescriptor of the

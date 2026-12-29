@@ -2142,7 +2142,12 @@ public final class TestActivities {
     private static volatile boolean jsSandboxAsked;
 
     static void teardownJsSandbox(String pkg) {
-      if (jsSandboxAsked) dev.apksim.webview.JsSandbox.teardown(pkg);
+      if (!jsSandboxAsked) return;
+      ShadowSimInstrumentation instrumentation = Shadow.extract(ShadowInstrumentation.getInstrumentation());
+      for (android.content.ServiceConnection c : dev.apksim.webview.JsSandbox.teardown(pkg)) {
+        instrumentation.getBoundServiceConnections().removeIf(bound -> bound == c);
+        instrumentation.getUnboundServiceConnections().removeIf(unbound -> unbound == c);
+      }
     }
 
     @Override

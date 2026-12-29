@@ -162,14 +162,10 @@ final class RemoteFds {
     }
   }
 
-  /**
-   * Puts a duplicate of [fd], which is [s]'s, in transit for the reader of the number answered: [last], if it was not
-   * read yet.
-   */
-  static int send(ShadowParcelFileDescriptor s, FileDescriptor fd, int last) throws IOException {
+  /** Each write needs its own duplicate. Another thread may send the same descriptor before either call transacts. */
+  static int send(ShadowParcelFileDescriptor s, FileDescriptor fd) throws IOException {
     try {
       reflect();
-      if (last != 0 && transit().containsKey(last)) return last;
       RandomAccessFile copy = copy((RandomAccessFile) file.get(s), fd);
       int id = ((AtomicInteger) nextFileId.get(null)).incrementAndGet();
       transit().put(id, copy);

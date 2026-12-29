@@ -523,7 +523,8 @@ caller): the other app gets a working descriptor for the same file, in the same 
 descriptor returned with PARCELABLE_WRITE_RETURN_VALUE is closed in the app that returned it, as on a device.
 `RemoteFds` marks the Parcel item a ParcelFileDescriptor writes (a number only its own app can turn back
 into a file) with the file's path, mode and offset, and the other app opens the file again by path. That works because
-every app's sandbox may read the other apps' files, and beside other apps the pipes of `ParcelFileDescriptor.createPipe` are files. Unlike a device, the two
+every app's sandbox may read the other apps' files. Beside other apps, `ParcelFileDescriptor.createPipe` uses files
+for this hand-over. The JavaScript sandbox exchanges scripts and results locally through host pipes. Unlike a device, the two
 descriptors' offsets move apart after the hand-over, and a file deleted while open cannot cross (the call fails).
 
 Each side of a binder connection says who it is when it connects (its uid, pid and package), so a call runs in the

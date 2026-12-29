@@ -719,7 +719,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `xvfb-check.sh` (Linux, mounted as Xvfb only in the app leg's inspect container: one incomplete display
   number, then the real server's reply split before its newline. Check the diagnostic, stdout isolation and
   delivery of the newline, then the WebView callbacks and screenshot pixels as usual. The androidTest suites use Xvfb directly),
-  `jsengine-check.py` (on a Mac only, in `mac-native`: androidx.javascriptengine's scripts, runaway ones ended, nothing of it in a launch without; webview.md "androidx.javascriptengine"),
+  `jsengine-check.py` (on a Mac only, in `mac-native`: androidx.javascriptengine's scripts, runaway ones ended, a linked launch with the peer APK, no simulator sandbox class loaded on the home screen; webview.md "androidx.javascriptengine"),
   `webview-check.py` (on a Mac only, not in CI: a page from memory and from an address in a WebView (`webview-fixture.py`: the servers, on this machine), its callbacks, script, bridge and pixels,
   cold and warm, its memory, where a page goes and what the app is asked and answers itself, loads that hang or replace each other,
   touches, scrolling, keys and typing in it by control commands, with the Mac's clipboard and
