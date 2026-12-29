@@ -52,15 +52,13 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   private MediaInfo preparedInfo;
 
   /** A private snapshot. During a pause its speed is the one to resume at. */
-  private PlaybackParams rate = defaultRate();
+  private PlaybackParams rate = PlaybackRates.defaults();
   /** NuPlayer's mPaused: getPlaybackParams' speed reads 0. */
   private boolean paused;
   private SyncParams sync = defaultSync();
   private float syncFrameRate = -1;
   /** Started since the source was set: a device's player has its Renderer, which supports no sync settings. */
   private boolean rendering;
-  /** The playback event in the handler's queue. */
-  private MediaEvent queued;
 
   /** A source's duration, -1 when it cannot be read. */
   private interface Probe {
@@ -228,6 +226,7 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   @Implementation
   @Override
   protected void prepare() {
+    rewindStopped();
     if (remote != null) {
       try {
         loaded(fetch(remote));
@@ -246,6 +245,7 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   @Implementation
   @Override
   protected void prepareAsync() {
+    rewindStopped();
     Input source = remote;
     if (source == null) {
       super.prepareAsync();
@@ -286,13 +286,6 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   @Implementation @Override protected void _reset() { cancelDownload(); forgetParams(); super._reset(); }
   @Implementation @Override protected void _release() { cancelDownload(); forgetParams(); super._release(); }
 
-  /** AUDIO_PLAYBACK_RATE_DEFAULT: its fallback mode is FAIL, not the Java constant named DEFAULT. */
-  private static PlaybackParams defaultRate() {
-    return new PlaybackParams().setSpeed(1).setPitch(1)
-        .setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_FAIL)
-        .setAudioStretchMode(PlaybackParams.AUDIO_STRETCH_MODE_DEFAULT);
-  }
-
   /** AVSyncSettings' defaults. */
   private static SyncParams defaultSync() {
     return new SyncParams().setSyncSource(SyncParams.SYNC_SOURCE_DEFAULT)
@@ -300,16 +293,14 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   }
 
   private static PlaybackParams withSpeed(PlaybackParams p, float speed) {
-    return new PlaybackParams().setSpeed(speed).setPitch(p.getPitch())
-        .setAudioFallbackMode(p.getAudioFallbackMode()).setAudioStretchMode(p.getAudioStretchMode());
+    return PlaybackRates.merge(p, new PlaybackParams().setSpeed(speed));
   }
 
   private void forgetParams() {
-    rate = defaultRate();
+    rate = PlaybackRates.defaults();
     sync = defaultSync();
     syncFrameRate = -1;
     paused = rendering = false;
-    queued = null;
   }
 
   /** The native player exists from setDataSource to reset or release, in the error state too. */
@@ -323,16 +314,10 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
     return withSpeed(rate, paused ? 0 : rate.getSpeed());
   }
 
-  /** Both params classes use mSet to mark the fields supplied by the caller. Unset getters throw. */
   @Implementation
   protected void setPlaybackParams(PlaybackParams params) {
-    PlaybackParams next = getPlaybackParams();
-    int set = ReflectionHelpers.getField(params, "mSet");
-    if (set == 0) return;
-    if ((set & 1) != 0) next.setSpeed(params.getSpeed());
-    if ((set & 2) != 0) next.setPitch(params.getPitch());
-    if ((set & 4) != 0) next.setAudioFallbackMode(params.getAudioFallbackMode());
-    if ((set & 8) != 0) next.setAudioStretchMode(params.getAudioStretchMode());
+    PlaybackParams next = PlaybackRates.merge(getPlaybackParams(), params);
+    if (PlaybackRates.fields(params) == 0) return;
     float speed = next.getSpeed(), pitch = next.getPitch();
     if (getState() == State.STOPPED) throw new IllegalStateException();
     if ((speed != 0 && speed < 0.01f) || speed > 20 || pitch < 0.01f || pitch > 20) {
@@ -376,7 +361,7 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   @Implementation
   protected void setSyncParams(SyncParams params) {
     requireSource();
-    int set = ReflectionHelpers.getField(params, "mSet");
+    int set = ReflectionHelpers.getField(params, "mSet");  // the fields the caller set: the others' getters throw
     if (set == 0) return;
     int source = (set & 1) != 0 ? params.getSyncSource() : sync.getSyncSource();
     if (rendering) {
@@ -416,7 +401,11 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   protected void _stop() {
     if (getState() == State.STARTED) paused = true;
     super._stop();
-    if (getState() == State.STOPPED) setCurrentPosition(0);  // re-preparing seeks to the start
+  }
+
+  /** A stopped player keeps its position until it is prepared again, which seeks to the start. */
+  private void rewindStopped() {
+    if (getState() == State.STOPPED) setCurrentPosition(0);
   }
 
   @Override
@@ -439,14 +428,13 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
 
   /**
    * Robolectric's playback events (its RunList, a List) are due by the position: the wait is that much shorter or
-   * longer at another speed. One at a time is queued: Robolectric's handler queues the next one again after doStart()
-   * did, so a looping sound's completions doubled at every turn.
+   * longer at another speed. An event is queued once: Robolectric's handler queues the next one again after doStart()
+   * did, so a looping sound's completions doubled at every turn. Another event still in the queue is due and stays.
    */
   @Override
   public void postEventDelayed(MediaEvent e, long delay) {
     if (e instanceof List<?>) {
-      if (queued != null) getHandler().removeMessages(MEDIA_EVENT, queued);
-      queued = e;
+      getHandler().removeMessages(MEDIA_EVENT, e);
       delay = (long) Math.ceil(delay / (double) rate.getSpeed());
     }
     super.postEventDelayed(e, delay);

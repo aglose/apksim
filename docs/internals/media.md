@@ -247,7 +247,8 @@ and seek callbacks keep their own timing. Pitch and the audio modes are stored o
 `main` (`mediaplayer.cpp`, `android_media_MediaPlayer.cpp`, `NuPlayer`, `NuPlayerDriver` and `NuPlayerRenderer`).
 It has run on apksim only.
 - Reading or writing params before `setDataSource` or after `reset` or `release` throws IllegalStateException.
-  Setting a playback field while stopped also throws. Preparing after a stop rewinds and keeps the rate.
+  Setting a playback field while stopped also throws. A stop keeps the position. Preparing again rewinds and
+  keeps the rate.
   A reset forgets the params. Speed and pitch default to 1 and the fallback mode to `AUDIO_FALLBACK_MODE_FAIL`
   (AOSP's `AUDIO_PLAYBACK_RATE_DEFAULT`).
 - Before preparation the player stores the params. Once prepared, a nonzero speed starts playback, even when
@@ -255,15 +256,21 @@ It has run on apksim only.
   `start()` resumes at the previous speed.
 - Nonzero speeds and pitches outside 0.01 to 20 throw IllegalArgumentException. A device's audio track can impose
   tighter limits (speed / pitch of 0.1 to 6 in the default fallback mode, and its buffer size). The simulator
-  accepts 8 even when a device would refuse it. It also skips the preview when seeking a movie before the first
-  start, so the speed still reads 1 where the preview would leave it at 0.
+  accepts 8 even when a device would refuse it.
+- Not modelled: on a player never started, a device starts and pauses at once to seek a movie, to seek a sound to 0
+  or to prepare again after a stop. The speed then reads 0 and sync settings are refused. Here the speed still reads
+  1 and they are kept.
 - `getSyncParams` also returned null. Before the first start the player keeps the sync fields (default tolerance
   0.044) and the last call's optional frame rate hint. From the first start it reports defaults and rejects
   changes with IllegalArgumentException for a non-default sync source and IllegalStateException otherwise.
 
 Two Robolectric timing fixes matter here. Calling `start()` again while playing used to rewind to the last start.
 Each turn of a loop scheduled the next end twice, so a 100 ms loop occupied the main thread after about twenty
-turns. Only one playback event is now queued at a time.
+turns. Each event is now queued once. Another one that is overdue stays queued (`anOverdueEventStillRuns`).
+
+`AudioTrack.getPlaybackParams` had the same fault from another cause: Robolectric's shadow returned a field nothing
+had set, which the census cannot see. `ShadowSimAudioTrack` returns the same defaults and merges the same way
+(`PlaybackRates`). It keeps the values only: the sound still plays at normal speed, and no value or state throws.
 
 The framework's own reading and writing of movies: `MediaExtractor` (`ShadowSimMediaExtractor`), `MediaMuxer`
 (`ShadowSimMediaMuxer`) and `MediaMetadataRetriever` (`ShadowSimMediaMetadataRetriever`), in test runs and running

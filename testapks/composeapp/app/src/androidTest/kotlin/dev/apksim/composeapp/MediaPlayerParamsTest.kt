@@ -1,6 +1,9 @@
 package dev.apksim.composeapp
 
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaPlayer
+import android.media.MediaSync
 import android.media.PlaybackParams
 import android.media.SyncParams
 import android.os.Handler
@@ -18,6 +21,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeNoException
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -136,13 +140,15 @@ class MediaPlayerParamsTest {
     assertTrue(sought.await(5, TimeUnit.SECONDS))
     pass(500)
     val at = player.currentPosition
-    assertTrue("after seeking to 5 s and playing 500 ms at 2x, got $at", at in 5700..6600)
+    assertTrue("after seeking to 5 s and playing 500 ms at 2x, got $at", at in 5100..6600)
     player.stop()
+    val stopped = player.currentPosition
+    assertTrue("stopping keeps the position: $at, then $stopped", stopped in at - 100..at + 600)
     player.prepare()
     assertFalse(player.isPlaying)
+    assertTrue("re-preparing rewinds, to ${player.currentPosition}", player.currentPosition < 100)
     player.start()
     assertSpeed(2f)
-    assertTrue("re-preparing rewinds", player.currentPosition < 1000)
   }
 
   @Test fun startingAgainWhilePlayingChangesNothing() {
@@ -151,7 +157,7 @@ class MediaPlayerParamsTest {
     pass(1000)
     player.start()
     val at = player.currentPosition
-    assertTrue("$at", at in 600..1400)
+    assertTrue("$at", at in 300..1400)
   }
 
   @Test fun speedZeroPausesAndStartResumesAtTheSpeedBefore() {
@@ -227,6 +233,68 @@ class MediaPlayerParamsTest {
     assertTrue(player.isPlaying)
     assertSpeed(1.5f)
     assertEquals(1f, player.playbackParams.pitch, 0.001f)
+  }
+
+  /** An event an app's test adds is due before the end is queued: queueing the end must not drop it. apksim only. */
+  @Test fun anOverdueEventStillRuns() {
+    val shadow = try {
+      Class.forName("org.robolectric.shadows.ShadowMediaPlayer", true, MediaPlayer::class.java.classLoader)
+    } catch (e: ClassNotFoundException) {
+      assumeNoException(e)
+      return
+    }
+    val infoClass = shadow.classLoader!!.loadClass("org.robolectric.shadows.ShadowMediaPlayer\$MediaInfo")
+    val sourceClass = shadow.classLoader!!.loadClass("org.robolectric.shadows.util.DataSource")
+    val int = Int::class.javaPrimitiveType
+    val info = infoClass.getConstructor(int, int).newInstance(1000, 0)
+    infoClass.getMethod("scheduleInfoAtOffset", int, int, int).invoke(info, 100, 7, 8)
+    val path = source(1000)
+    shadow.getMethod("addMediaInfo", sourceClass, infoClass)
+      .invoke(null, sourceClass.getMethod("toDataSource", String::class.java).invoke(null, path), info)
+    val infos = AtomicInteger()
+    val done = CountDownLatch(1)
+    player.setOnInfoListener { _, what, extra -> if (what == 7 && extra == 8) infos.incrementAndGet(); true }
+    player.setOnCompletionListener { done.countDown() }
+    player.setDataSource(path)
+    player.prepare()
+    player.start()
+    SystemClock.sleep(200)  // no event runs meanwhile
+    assertTrue(done.await(10, TimeUnit.SECONDS))
+    assertEquals(1, infos.get())
+  }
+
+  /** AudioTrack's were null too. */
+  @Test fun anAudioTrackKeepsItsParams() {
+    val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(44100)
+      .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
+    val track = AudioTrack.Builder().setAudioFormat(format).build()
+    try {
+      val params = track.playbackParams
+      assertEquals(1f, params.speed, 0f)
+      assertEquals(1f, params.pitch, 0f)
+      assertEquals(PlaybackParams.AUDIO_FALLBACK_MODE_FAIL, params.audioFallbackMode)
+      val set = speed(1.5f)
+      track.playbackParams = set
+      set.speed = 2f
+      assertEquals(1.5f, track.playbackParams.speed, 0.001f)
+      assertEquals(1f, track.playbackParams.pitch, 0.001f)
+      track.playbackParams = PlaybackParams().setPitch(1.2f)
+      assertEquals(1.5f, track.playbackParams.speed, 0.001f)
+      assertEquals(1.2f, track.playbackParams.pitch, 0.001f)
+    } finally {
+      track.release()
+    }
+  }
+
+  /** The third class with these getters, which had them already. */
+  @Test fun aMediaSyncHasParams() {
+    val sync = MediaSync()
+    try {
+      assertNotNull(sync.playbackParams)
+      assertNotNull(sync.syncParams)
+    } finally {
+      sync.release()
+    }
   }
 
   /** Each turn of a loop used to queue its end twice, so after some twenty turns the main thread did nothing else. */

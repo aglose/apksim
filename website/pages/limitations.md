@@ -120,8 +120,10 @@ MediaPlayer downloads during preparation. Use `prepareAsync()` on the UI thread.
 Redirects with caller-supplied headers or cookies are unsupported. The same format limits as local files
 apply. Framework MediaPlayer reports size, duration and playback position without playing sound or
 drawing frames. Playback speed changes the position and completion time. Pitch and audio modes are
-stored only. A device's audio output can reject speeds that apksim accepts, such as 8×. Seeking a video
-before the first start skips the preview. Sync settings apply only until playback starts.
+stored only. A device's audio output can reject speeds that apksim accepts, such as 8×. Before the
+first start, a device can briefly start and pause the player to seek or to prepare it again, so its
+speed then reads 0. apksim skips this and reads 1. Sync settings apply only until playback starts.
+AudioTrack keeps its playback parameters but plays at normal speed.
 `MediaSync` supports normal speed and pause with an AudioTrack and timestamped video.
 
 For consecutive pictures from an MP4, use `MediaMetadataRetriever.getFramesAtIndex`. On a Mac it shares

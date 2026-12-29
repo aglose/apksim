@@ -2,6 +2,7 @@ package dev.apksim.video;
 
 import android.media.AudioFormat;
 import android.media.AudioTrack;
+import android.media.PlaybackParams;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import org.robolectric.annotation.Implementation;
@@ -308,6 +309,21 @@ public class ShadowSimAudioTrack extends ShadowAudioTrack {
     longArray[0] = played;
     longArray[1] = System.nanoTime();
     return AudioTrack.SUCCESS;
+  }
+
+  /** Robolectric's returned null until some were set, and then the app's own object (issue 1633). Kept only: the speed does not change the sound. */
+  @Implementation
+  @Override
+  protected PlaybackParams getPlaybackParams() {
+    PlaybackParams set = super.getPlaybackParams();
+    return set == null ? PlaybackRates.defaults() : PlaybackRates.merge(set, new PlaybackParams());
+  }
+
+  @Implementation
+  @Override
+  public void setPlaybackParams(PlaybackParams params) {
+    java.util.Objects.requireNonNull(params, "Illegal null params");
+    super.setPlaybackParams(PlaybackRates.merge(getPlaybackParams(), params));
   }
 
   /** Applies the mute state and stream volume in force to this track's output, if it has one. */
