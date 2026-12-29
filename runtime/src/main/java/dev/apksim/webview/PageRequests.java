@@ -81,7 +81,10 @@ final class PageRequests {
 
   /** WebKit omits the mark on a preflight. Only consider views of the store that made the connection. */
   private static SimWebView of(PageProxy.Ask a) {
-    if (a.view() != null) return Mac.marked(a.view());
+    if (a.view() != null) {
+      SimWebView v = Mac.marked(a.view());
+      return v != null && v.profileId() == a.profile() ? v : null;
+    }
     String origin = a.headers().get("Origin");
     if (origin == null || !a.method().equals("OPTIONS")) return null;  // of a view whose client does not ask
     List<SimWebView> all = Mac.views(a.profile());

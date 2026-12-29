@@ -11,6 +11,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
@@ -181,6 +183,8 @@ class WebViewLocalhostTest {
         else -> text("", status = 404, reason = "Not Found")
       }
     }
+    // The localhost scheme handler builds its own requests. They must carry this view's profile too.
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) onMain { WebViewCompat.setProfile(web, "local") }
     for (scheme in listOf("https", "http")) {
       val at = "$scheme://localhost"
       loads(web, "$at/")

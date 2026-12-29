@@ -495,6 +495,8 @@ Each profile has one set of cookies: what it gives `CookieManager` is in its pag
 (network.md "Read, once somebody asks"), from the first page of a client whose class has such a method of its own (`asks`) until the test's reset. An app without one is as before: a pipe, HTTP/2.
 - **Whose request it is:** all pages share the one proxy, so each view's rule list has one more rule, which puts the header `X-Apksim-View` with the view's random number on every request
   (`modify-headers`, whose patterns `_setActiveContentRuleListActionPatterns:` allows; private). Workers, `srcdoc` frames and synchronous requests have it as well. The proxy takes it out again.
+  `PageRequests` checks that the marked view belongs to the connection's profile before calling its client.
+  For localhost, `PageHandled` takes the profile from the view and keeps it on redirects and downloads.
   Two kinds have none: a WebSocket, which is not asked about, and the `OPTIONS` before a request to another site. The latter goes to the only
   view in the connection's profile, or one in that profile that asks and is at that `Origin`. Two views of one origin in the same profile
   are still indistinguishable for that preflight. `WebViewInterceptTest.eachViewAsksItsOwnClient` gives two profiles different allowed headers.

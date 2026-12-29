@@ -150,7 +150,7 @@ On an Apple Silicon Mac (macOS 14 or later, backed by WKWebView) and in the Linu
   Views with the same name share cookies and local storage. Profile names and cookies last across launches. Local storage and cache last for the run.
   To [delete a profile](https://developer.android.com/reference/androidx/webkit/ProfileStore#deleteProfile(java.lang.String)), do so before opening it in that run.
   Linux, ART and beam do not support profiles. `PROXY_OVERRIDE` remains unavailable. All profiles use the same network options.
-  WebKit identifies the profile for a CORS preflight (`OPTIONS`). If several views in that profile show the same origin,
+  Request interception, including redirects and retries, stays within the profile. WebKit identifies the profile for a CORS preflight (`OPTIONS`). If several views in that profile show the same origin,
   `shouldInterceptRequest` may receive the preflight on another one of those views.
 - Taps, long presses, drags, flings and the mouse wheel reach the page, from the window, control commands and tests alike. The page and the lists inside it scroll, and `getScrollY` and `scrollTo` agree with `window.scrollY`.
 - Keys and text go to the page's focused field. The on-screen keyboard (`keyboard soft on`) comes and goes with it, and suits the field's type. A `<select>` opens a dialog.

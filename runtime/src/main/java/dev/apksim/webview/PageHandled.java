@@ -62,7 +62,7 @@ final class PageHandled {
     PageFiles.pool.execute(() -> {
       int failed = UNKNOWN;
       try {
-        if (v != null) failed = answer(v, key, call, ask(id, asked, main), main, led);
+        if (v != null) failed = answer(v, key, call, ask(v, id, asked, main), main, led);
       } catch (IOException e) {
         failed = LOST;
       } catch (Throwable e) {
@@ -79,11 +79,11 @@ final class PageHandled {
     if (call != null) PageFiles.pool.execute(call::end);  // not on the thread all events come by
   }
 
-  private static PageProxy.Ask ask(long id, String[] asked, boolean main) {
+  private static PageProxy.Ask ask(SimWebView v, long id, String[] asked, boolean main) {
     Map<String, String> headers = new LinkedHashMap<>();
     for (int i = 2; i + 1 < asked.length; i += 2) if (!asked[i].equalsIgnoreCase("X-Apksim-View")) headers.put(asked[i], asked[i + 1]);  // PageReader.TAG
     int hash = asked[0].indexOf('#');
-    return new PageProxy.Ask(asked[1], hash < 0 ? asked[0] : asked[0].substring(0, hash), Mac.mark(id, main), headers);
+    return new PageProxy.Ask(asked[1], hash < 0 ? asked[0] : asked[0].substring(0, hash), Mac.mark(id, main), headers, v.profileId());
   }
 
   /** The app's answer, or null; it hears of what it leaves. */
@@ -126,7 +126,7 @@ final class PageHandled {
     if (!value(ask.headers(), "Accept-Language").isEmpty()) return ask;
     Map<String, String> headers = new LinkedHashMap<>(ask.headers());
     headers.put("Accept-Language", languages());
-    return new PageProxy.Ask(ask.method(), ask.url(), ask.view(), headers);
+    return new PageProxy.Ask(ask.method(), ask.url(), ask.view(), headers, ask.profile());
   }
 
   /** The device's, as Chromium says them: en-US,en;q=0.9. */
@@ -184,7 +184,7 @@ final class PageHandled {
   static void file(SimWebView v, long id, String[] asked) {
     if (v == null) return;
     PageFiles.pool.execute(() -> {
-      PageProxy.Ask ask = ask(id, asked, false);
+      PageProxy.Ask ask = ask(v, id, asked, false);
       try {
         for (int led = 0; led <= 20; led++) {
           PageProxy.Answer a = led > 0 ? null : theApps(v, ask);
@@ -199,7 +199,7 @@ final class PageHandled {
               return;
             }
             if (!to.matches("(?i)https?:.*")) return;
-            ask = new PageProxy.Ask("GET", to, ask.view(), Map.of("User-Agent", value(ask.headers(), "User-Agent")));
+            ask = new PageProxy.Ask("GET", to, ask.view(), Map.of("User-Agent", value(ask.headers(), "User-Agent")), ask.profile());
           }
         }
       } catch (IOException e) {

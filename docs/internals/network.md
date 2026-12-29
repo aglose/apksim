@@ -354,13 +354,13 @@ looking no name up itself in either case.
   - The header `X-Apksim-View` says which view asks, is handed to the `Asker` and taken out before anything goes on.
     WKWebView omits it on CORS preflights. For a named store, `useProxy` prefixes the CONNECT username with the numeric store id
     and a dash. `PageProxy.admitted` still requires the full random username and password. `Conn.profile` identifies the store even
-    on a reused connection. Unmarked retries and redirects are tracked per store. Default and SOCKS5 have id zero.
+    on a reused connection. The view mark must belong to that store. Retry and redirect records include the store even when a mark is present. Default and SOCKS5 have id zero.
   - On Linux SOCKS5 connections, `X-Apksim-Post` carries `<proxy_password>:<form_id>` for `postUrl` and form resubmissions
     (since WebKitGTK's `webkit_web_view_load_request` sends GET): `PageReader` always strips the header, validates the
     128-bit proxy password and normalized origin, consumes the armed body once (`takePost`), and rewrites the request to `POST`;
     `webview_ext_linux.c` also strips `X-Apksim-Post` on redirects and non-document requests, and `Mac.reset()` clears armed posts.
   - Where a redirect of the server's leads is not asked about, as on a device, once per redirect; nor is the second try WebKit makes by itself of a request that failed, unless the page itself had given it up (`Memory`).
-    `anew(url)` says that the app itself wants that address again.
+    `anew(profile, url)` clears that profile’s redirects to the address and its pending retries. Other profiles keep theirs.
   - A connection from before is read from the next request on it (`Conn.over`), with a server connection of its own. Each direction sets `pageLast` before writing, as a reply can arrive before the write returns.
     On an HTTP/2 one the page is told to begin nothing more (`Frames`: a GOAWAY for the
     highest number there is, between two frames of the server's), so it opens another, and what is on its way there ends in peace.

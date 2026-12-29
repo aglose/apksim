@@ -182,8 +182,8 @@ public final class PageProxy {
   }
 
   /** The app asks for this address itself: not where a redirect leads, or what just failed. */
-  public void anew(String url) {
-    memory.anew(url);
+  public void anew(long profile, String url) {
+    memory.anew(profile, url);
   }
 
   /** {@link PageFetch}'s answer to `from` leads to `to`, which the app is not asked about. */

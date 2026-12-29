@@ -871,7 +871,27 @@ final class PageProxyCheck {
     check(sent.toString().equals("first") && !c.closed(), "after a fast reply only the first request went to the server: " + sent);
   }
 
+  private static void profileMemory() {
+    String url = "https://example.test/target";
+    for (String mark : new String[] {null, "view.0"}) {
+      PageReader.Memory memory = new PageReader.Memory();
+      PageProxy.Ask first = new PageProxy.Ask("GET", url, mark, Map.of(), 0);
+      PageProxy.Ask other = new PageProxy.Ask("GET", url, mark, Map.of(), 7);
+      memory.leads(other, url + "#part");
+      memory.failed(other);
+      check(!memory.ledTo(first) && !memory.justLeft(first), "another profile cannot consume a redirect or retry");
+      memory.leads(other, url);
+      memory.failed(other);
+      memory.leads(first, url + "#part");
+      memory.failed(first);
+      memory.anew(0, url);
+      check(!memory.ledTo(first) && !memory.justLeft(first), "an explicit load clears its own redirect and retry");
+      check(memory.ledTo(other) && memory.justLeft(other), "another profile keeps its redirect and retry");
+    }
+  }
+
   private static void asked() throws Exception {
+    profileMemory();
     Net.configure();
     proxy = PageProxy.start(false, false, h -> h.equals("hsts.localhost"));
     int h1 = tls(servers, "h1.localhost", null, PageProxyCheck::http1), h2 = tls(servers, "h2.localhost", "h2", (s, in, out) -> H2RuleCheck.serve(s));

@@ -709,7 +709,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     if (needsWeb || asks()) openWeb();  // where the app may answer, before the page is there: its requests say whose they are from then on
     if (Mac.proxy != null) {
       Mac.proxy.forgetFailures();
-      Mac.proxy.anew(written(base == null ? shownUrl : base));
+      Mac.proxy.anew(profileId(), written(base == null ? shownUrl : base));
     }
     touched = false;
     since = System.nanoTime();
@@ -857,7 +857,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     if (goesOn && fetched(scheme)) openWeb();
     if (goesOn && main) {
       if (redirect && !dev.apksim.HostOs.MAC && Mac.proxy != null) {
-        Mac.proxy.leads(new dev.apksim.net.PageProxy.Ask("GET", pageAt != null ? pageAt : "", Mac.mark(of, true), java.util.Map.of()), to);
+        Mac.proxy.leads(new dev.apksim.net.PageProxy.Ask("GET", pageAt != null ? pageAt : "", Mac.mark(of, true), java.util.Map.of(), profileId()), to);
       }
       loading = undrawn = started = true;  // `settle` waits from here on
       coming = to;

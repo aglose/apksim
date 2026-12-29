@@ -37,9 +37,10 @@ final class PageReader {
 
   /** Where redirects have led: a device does not ask about those. And what the app left to a server that then was not there. */
   static final class Memory {
-    private final Map<String, Long> led = new LinkedHashMap<>(), left = new LinkedHashMap<>();
+    private record Key(long profile, String view, String url) {}
+    private final Map<Key, Long> led = new LinkedHashMap<>(), left = new LinkedHashMap<>();
 
-    private static synchronized void put(Map<String, Long> in, String key) {
+    private static void put(Map<Key, Long> in, Key key) {
       in.remove(key);
       in.put(key, System.nanoTime());
       if (in.size() > 200) in.remove(in.keySet().iterator().next());
@@ -64,16 +65,16 @@ final class PageReader {
     }
 
     /** The app asks for `url` itself: it is asked about that, wherever a redirect was about to lead. */
-    synchronized void anew(String url) {
-      led.keySet().removeIf(k -> k.endsWith(" " + plain(url)));
-      left.clear();
+    synchronized void anew(long profile, String url) {
+      String address = plain(url);
+      led.keySet().removeIf(k -> k.profile == profile && k.url.equals(address));
+      left.keySet().removeIf(k -> k.profile == profile);
     }
 
-    private static String key(PageProxy.Ask ask, String url) {
+    private static Key key(PageProxy.Ask ask, String url) {
       String view = ask.view();
-      if (view == null) return "profile-" + ask.profile() + " " + plain(url);
-      int dot = view.lastIndexOf('.');  // after it: whether it is the page itself
-      return (dot < 0 ? view : view.substring(0, dot)) + " " + plain(url);
+      int dot = view == null ? -1 : view.lastIndexOf('.');  // after it: whether it is the page itself
+      return new Key(ask.profile(), dot < 0 ? view : view.substring(0, dot), plain(url));
     }
 
     private static String plain(String url) {
