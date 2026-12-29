@@ -157,6 +157,19 @@ those files back into place. A partially deleted AVD can look like a Wipe Data r
 Checked with Android Studio 2026.2.2: Start and Stop clicked in its Device Manager, and Studio's own classes run
 against the AVD (`scripts/avd-check.py`).
 
+## ARTEMIS accessibility helper
+
+With the default runtime, start the APK with `--headless --adb auto` and connect adb to the printed port.
+Point the [ARTEMIS](https://github.com/google/artemis) helper backend at that serial. Its installer can send
+the helper APK and enable its entry in secure settings. apksim reads its manifest and serves the v2 HTTP calls
+directly over `adb forward tcp:0 tcp:18888`. It runs no code from the helper APK and opens no extra listener.
+
+Only `/ping` works without the session token. The helper supports XML and JSON dumps, a combined XML and
+JPEG snapshot, taps, double taps, long presses, swipes, typing and clearing the focused editor, setting the
+clipboard, Back and Home. Appending to password fields and opening Recents, notifications or quick settings
+return failure. The phone has no system UI for those panels. Reinstalling or removing the helper invalidates
+the token. The adb device itself still trusts every connected adb client.
+
 ## Maestro
 
 Use `apksim maestro` for flows that stop the app, launch it cold or clear its data. Put `adb` and the Maestro CLI

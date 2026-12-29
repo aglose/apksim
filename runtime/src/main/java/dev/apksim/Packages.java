@@ -40,7 +40,7 @@ public final class Packages {
   }
 
   /** An installed package: its APK (copied into this instance's scratch folder) and its first instrumentation. */
-  record Installed(String pkg, Path apk, String instrumentation, String target) {}
+  record Installed(String pkg, Path apk, String instrumentation, String target, long versionCode, String versionName) {}
 
   private static final Map<String, Installed> INSTALLED = new ConcurrentHashMap<>();
 
@@ -57,6 +57,7 @@ public final class Packages {
   static boolean uninstall(String pkg) {
     Installed i = INSTALLED.remove(pkg);
     if (i == null) return false;
+    if (pkg.equals(ArtemisHelper.PACKAGE)) ArtemisHelper.removed(i);
     try {
       Files.deleteIfExists(i.apk);
     } catch (IOException e) {
@@ -71,7 +72,7 @@ public final class Packages {
    * null when they are another build of the running app, which takes a restart (Updates), or the same one that is to
    * [startOver].
    */
-  static String install(List<Path> apks, boolean partial, boolean startOver) {
+  static String install(List<Path> apks, boolean partial, boolean startOver, boolean adb) {
     if (apks.isEmpty()) return "Failure [INSTALL_FAILED_INVALID_APK: no APKs in the session]";
     String pkg = null;
     Path base = null;
@@ -109,7 +110,11 @@ public final class Packages {
     } catch (Exception e) {
       return "Failure [INSTALL_PARSE_FAILED_NOT_APK: " + e.getMessage() + "]";
     }
-    if (info[1] == null && !pkg.equals(MAESTRO)) {
+    // The helper is metadata only. It can never contribute an instrumentation or load code.
+    if (pkg.equals(ArtemisHelper.PACKAGE) && (!adb || info[1] != null)) {
+      return "Failure [INSTALL_FAILED_INVALID_APK: expected an adb helper without instrumentation]";
+    }
+    if (info[1] == null && !pkg.equals(MAESTRO) && !pkg.equals(ArtemisHelper.PACKAGE)) {
       return "Failure [INSTALL_FAILED_INTERNAL_ERROR: apksim runs one app per instance (" + running
           + "); beside it, it installs only APKs that bring an instrumentation]";
     }
@@ -130,7 +135,14 @@ public final class Packages {
     Files.createDirectories(dir);
     Path to = dir.resolve(pkg + "-" + System.nanoTime() + ".apk");
     Files.copy(apk, to, StandardCopyOption.REPLACE_EXISTING);
-    Installed old = INSTALLED.put(pkg, new Installed(pkg, to, info[1], info[2]));
+    long code;
+    try {
+      code = Long.decode(info[3]);
+    } catch (NumberFormatException e) {
+      code = 0;
+    }
+    Installed old = INSTALLED.put(pkg, new Installed(pkg, to, info[1], info[2], code, info[4]));
+    if (pkg.equals(ArtemisHelper.PACKAGE)) ArtemisHelper.installed();
     if (old != null && LiveInstrumentation.running(pkg) == null) Files.deleteIfExists(old.apk);
     System.err.println("[apksim] adb: installed " + pkg + " (instrumentation " + info[1] + ")");
   }
@@ -140,7 +152,7 @@ public final class Packages {
     add(apk, manifest(apk));
   }
 
-  /** {package, instrumentation class or null, its target package or null}. */
+  /** {package, instrumentation class or null, its target package or null, version code, version name}. */
   private static String[] manifest(Path apk) throws Exception {
     String xml;
     try (ZipFile zip = new ZipFile(apk.toFile())) {
@@ -154,11 +166,13 @@ public final class Packages {
         .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))).getDocumentElement();
     String pkg = root.getAttribute("package");
     NodeList list = root.getElementsByTagName("instrumentation");
-    if (list.getLength() == 0) return new String[] {pkg, null, null};
+    String code = root.getAttribute("android:versionCode");
+    String version = root.getAttribute("android:versionName");
+    if (list.getLength() == 0) return new String[] {pkg, null, null, code, version};
     Element e = (Element) list.item(0);
     String name = e.getAttribute("android:name");
     if (name.startsWith(".")) name = pkg + name;
     else if (!name.contains(".")) name = pkg + "." + name;
-    return new String[] {pkg, name, e.getAttribute("android:targetPackage")};
+    return new String[] {pkg, name, e.getAttribute("android:targetPackage"), code, version};
   }
 }

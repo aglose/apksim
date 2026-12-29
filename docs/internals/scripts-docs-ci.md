@@ -4,6 +4,9 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Layout notes
+- `scripts/artemis-helper-check.py APP.apk` launches the Compose test app headless with `--adb auto`.
+  The Linux app leg passes `--serial SERIAL` on the existing adb session after `adb-check.py`. A generated
+  binary manifest exercises companion installation, authentication and replacement. See adb.md.
 - `scripts/check-temp-cleanup.py` (CI quick check) checks the EXIT traps in `check-train-status.sh`,
   `check-state-folders.sh`, `check-migrate-state.sh`, `check-sandbox-writes.sh`, `check-avd.sh` and
   `standby-folder-check.sh`. Keep `mktemp -d` in its own assignment under `set -e` and reject an empty

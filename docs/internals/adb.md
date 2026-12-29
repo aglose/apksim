@@ -231,6 +231,27 @@ starts one. The command returns once that process has loaded the app, and the re
 - Checked: `scripts/adb-check.py --update`, on a build that was launched and on one adb installed; without SERIAL (so not in CI)
   also an archive and a folder of splits, a build with no launcher activity, and where it is refused.
 
+## ARTEMIS helper v2
+
+On a real adb stream only, `Packages` accepts a single `com.artemis.helper` APK without an instrumentation.
+Only its package metadata is used. Named `dumpsys package` queries also return the version of other installed
+companions. Existing secure Settings storage handles the service list. `ps -A -o PID,ARGS` lists the running app,
+and only the exact `pkill -f screenrecord` advances a stop counter checked by the recording shells.
+It never signals a host process. Only an explicit SET_TOKEN broadcast to the helper from adb sets the token.
+
+`AdbServer` routes device `tcp:18888` to `ArtemisHelper` on the forward's own stream. After the first installation
+the port stays reserved for the process, including after uninstall, so a stale forward cannot leak a token to a
+host listener. One bounded HTTP request per stream, no new listener. Except for `/ping`, requests need the
+broadcast token in the header or query. It belongs to one installation and is checked after reading the body.
+`UiDump.xml` and `Host.runningScreen` run on one main-loop turn, then the helper thread encodes and recycles
+the private bitmap. Gesture replies use adb input's delivery wait. The settings switches don't bind a service.
+No phone recents or shade, raw JSON-RPC, invisible nodes or accessibility event stream. The protocol check
+uses a manifest fixture and stdlib HTTP. It runs without the upstream CLI or an LLM.
+
+On macOS with the headless Compose test app, the first XML and JPEG snapshot took 81.2 ms and the median
+of the next five took 25.7 ms over adb. Running after `adb-check.py` on the same instance as that check gave
+20.4 ms and 15.9 ms respectively. These include the forward and JSON decode. The 20 ms goal varies by run.
+
 ## Code notes
 - `AdbServer`, `AdbShell`, `AdbLog`, `UiDump`: the adb device (`--adb PORT`, see "adb device").
 - Raw `screencap` used to write a temporary PNG, read it with ImageIO and copy every pixel back to RGBA.

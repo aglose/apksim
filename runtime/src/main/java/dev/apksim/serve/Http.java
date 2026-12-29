@@ -11,12 +11,12 @@ import java.util.Locale;
 import java.util.Map;
 
 /** Just enough HTTP/1.1: one request per connection, then `Connection: close`. */
-final class Http {
+public final class Http {
   private static final int MAX_HEAD = 16 * 1024;
 
   private Http() {}
 
-  record Request(String method, String path, Map<String, String> query, Map<String, String> headers, InputStream body) {
+  public record Request(String method, String path, Map<String, String> query, Map<String, String> headers, InputStream body) {
     String header(String name) {
       return headers.get(name.toLowerCase(Locale.ROOT));
     }
@@ -25,7 +25,7 @@ final class Http {
       return query.get(name);
     }
 
-    long contentLength() {
+    public long contentLength() {
       String v = header("content-length");
       try {
         return v == null ? -1 : Long.parseLong(v.trim());
@@ -59,7 +59,7 @@ final class Http {
    * The request's head, or null if the client closed, sent something that is not HTTP, or had not finished by the
    * deadline (System.nanoTime()).
    */
-  static Request read(InputStream in, long deadlineNanos) throws IOException {
+  public static Request read(InputStream in, long deadlineNanos) throws IOException {
     ByteArrayOutputStream head = new ByteArrayOutputStream(512);
     int last4 = 0;
     while (last4 != 0x0d0a0d0a) {
@@ -158,7 +158,7 @@ final class Http {
    */
   static final ThreadLocal<String> CORS_ORIGIN = new ThreadLocal<>();
 
-  static void respond(OutputStream out, int status, String type, byte[] body, String... extraHeaders) throws IOException {
+  public static void respond(OutputStream out, int status, String type, byte[] body, String... extraHeaders) throws IOException {
     StringBuilder h = new StringBuilder("HTTP/1.1 ").append(status).append(' ').append(reason(status)).append("\r\n");
     h.append("Content-Type: ").append(type).append("\r\n");
     h.append("Content-Length: ").append(body.length).append("\r\n");

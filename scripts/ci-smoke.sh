@@ -967,6 +967,7 @@ if [[ -n "$UISERVER" ]]; then
   python3 "$ROOT/scripts/adb-check.py" "localhost:$ADB_PORT" "$UISERVER" "$APK"
   docker logs "$NAME" > "$OUT/adb-check.log" 2>&1
   python3 "$ROOT/scripts/adb-check.py" --log "$OUT/adb-check.log"
+  python3 "$ROOT/scripts/artemis-helper-check.py" --serial "localhost:$ADB_PORT"
   adb disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
 fi
 # cmd connectivity airplane-mode (AdbShell, the path Maestro's airplane steps take): enable takes the network offline and

@@ -166,10 +166,15 @@ final class Dumpsys {
     return b.toString();
   }
 
-  /** dumpsys package [PKG]: the app's package record; any other name is "Unable to find package". */
+  /** dumpsys package [PKG]: the app or an installed adb companion. */
   static String pkg(String name, Application app) {
     String pkg = app.getPackageName();
-    if (name != null && !name.equals(pkg)) return "Unable to find package: " + name + "\n";
+    if (name != null && !name.equals(pkg)) {
+      Packages.Installed p = Packages.get(name);
+      if (p == null) return "Unable to find package: " + name + "\n";
+      return "  Package [" + name + "] (" + hash(name) + "):\n    versionCode=" + p.versionCode()
+          + "\n    versionName=" + p.versionName() + "\n";
+    }
     PackageManager pm = app.getPackageManager();
     PackageInfo pi;
     try {

@@ -584,7 +584,17 @@ final class AdbShell {
         }
         return 1;
       }
+      case "pkill" -> {
+        if (stream == null || !args.equals(List.of("-f", "screenrecord"))) return 1;
+        RECORD_STOP.incrementAndGet();
+        return 0;
+      }
       case "ps" -> {
+        if (args.equals(List.of("-A", "-o", "PID,ARGS")) || args.equals(List.of("-o", "PID,ARGS"))) {
+          print("PID ARGS\n");
+          if (!stopped()) print(ProcessHandle.current().pid() + " " + pkg() + "\n");
+          return 0;
+        }
         print("USER            PID   PPID     VSZ    RSS WCHAN            ADDR S NAME\n");
         if (stopped()) return 0;
         long rss = Runtime.getRuntime().totalMemory() >> 10;
@@ -774,7 +784,7 @@ final class AdbShell {
    * As a device's `input tap|swipe` returns once its events are injected (a swipe after its duration): waits until the
    * Host has dispatched all queued input, so a tool that takes a screenshot or reads the UI next sees the finger lifted.
    */
-  private static String delivered(String reply, long ms) throws Exception {
+  static String delivered(String reply, long ms) throws Exception {
     if (!reply.equals("ok") || Looper.getMainLooper().isCurrentThread()) return reply;
     long end = System.nanoTime() + (ms + 10_000L) * 1_000_000L;
     while (Boolean.TRUE.equals(onMain(Host::inputQueued))) {
@@ -854,6 +864,8 @@ final class AdbShell {
 
   /** pm install sessions: id -> the folder their APK is written into. */
   private static final Map<Integer, Path> SESSIONS = new ConcurrentHashMap<>();
+  // Only screenrecord shells observe this request. Never signal a host process or stop a control recording.
+  private static final AtomicInteger RECORD_STOP = new AtomicInteger();
   private static final AtomicInteger SESSION_IDS = new AtomicInteger(1000);
 
   /** What each was made with (`-g`, `-d`, `-p PKG`). */
@@ -866,7 +878,7 @@ final class AdbShell {
    * the instance (Updates), which answers for this one and goes on with the command line after it.
    */
   private String install(List<Path> apks, List<String> a) throws Exception {
-    String r = Packages.install(apks, a.contains("-p"), stream != null && Updates.startsOver());
+    String r = Packages.install(apks, a.contains("-p"), stream != null && Updates.startsOver(), stream != null);
     if (r != null) return r;
     if (stream == null) return Updates.failure("only adb puts another build in place, not a shell in the app or a page");
     return restart("Success\n", leaving -> Updates.install(apks, a, leaving));
@@ -1015,6 +1027,11 @@ final class AdbShell {
         Parsed p = intent(a.subList(1, a.size()));
         if (p == null) return 1;
         Intent in = p.intent;
+        if (ArtemisHelper.receiver(in)) {
+          if (stream == null || !ArtemisHelper.setToken(in.getStringExtra("token"))) return 1;
+          print("Broadcast completed: result=0\n");
+          return 0;
+        }
         // From the main thread (UiAutomation.executeShellCommand in a test), the receivers and the result come on this
         // thread's own queue, so it is run while waiting; inside a message's dispatch it cannot be, and nothing is sent.
         boolean main = Looper.getMainLooper().isCurrentThread();
@@ -1489,6 +1506,7 @@ final class AdbShell {
           print("Failure [DELETE_FAILED_INTERNAL_ERROR: " + which + " is running its instrumentation]\n");
           return 1;
         }
+        if (stream == null && which.equals(ArtemisHelper.PACKAGE)) return 1;
         boolean removed = Packages.uninstall(which);
         if (removed) AppLinks.forget(which);
         print(removed ? "Success\n" : "Failure [DELETE_FAILED_INTERNAL_ERROR]\n");
@@ -2070,6 +2088,7 @@ final class AdbShell {
    * (the app's own executeShellCommand): the wait would stop the app it records.
    */
   private int screenrecord(List<String> opts) throws Exception {
+    int generation = RECORD_STOP.get();
     List<String> a = new ArrayList<>(opts);
     long limit = 180;
     String file = null;
@@ -2127,7 +2146,7 @@ final class AdbShell {
     long end = System.nanoTime() + limit * 1_000_000_000L;
     try {
       boolean interrupted = false;
-      while (!interrupted && System.nanoTime() < end && !gone.getAsBoolean()) {
+      while (!interrupted && generation == RECORD_STOP.get() && System.nanoTime() < end && !gone.getAsBoolean()) {
         Thread.sleep(50);
         while (keys != null && !interrupted && keys.available() > 0) interrupted = keys.read() == 0x03;
       }
