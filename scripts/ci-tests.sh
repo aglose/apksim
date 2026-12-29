@@ -375,7 +375,7 @@ EOF
   # The stand-in without pages, as `apksim beam` and images without WebKitGTK have it: what androidx.webkit asks answers there too
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-webview-standin.xml -e class $wvp.WebViewProviderTest -- --jvm -Dapksim.webview=false
-  python3 scripts/ci-no-skips.py tests/junit-webview-standin.xml 8
+  python3 scripts/ci-no-skips.py tests/junit-webview-standin.xml 10
 }
 
 # instrument.py's tools, in working folders of their own.

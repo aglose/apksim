@@ -203,7 +203,27 @@ static NSString *featureLeftOn(WKPreferences *p) {
   return left.anyObject;
 }
 
-static WKWebsiteDataStore *dataStore;
+// All access on the AppKit thread. A late cookie callback belongs to the old store even across a test reset.
+@interface PageStore : NSObject {
+@public
+  WKWebsiteDataStore *data;
+  int fills;
+  BOOL filled;
+  pid_t filledIn;
+}
+@end
+@implementation PageStore
+- (instancetype)init {
+  if ((self = [super init])) data = [WKWebsiteDataStore nonPersistentDataStore];
+  return self;
+}
+@end
+
+static PageStore *defaultStore;
+static NSMutableDictionary<NSNumber *, PageStore *> *profiles;
+static PageStore *storeFor(jlong profile) {
+  return profile ? profiles[@(profile)] : defaultStore;
+}
 static id proxy;                          // the store's (nw_proxy_config_t)
 static WKContentRuleList *ruleList;
 static NSString *rulesFolder;
@@ -216,9 +236,6 @@ static NSArray<NSString *> *testSchemes;  // TestPages', or nil
 static NSString *whyNot;  // no page can be made: the reason, said once by Java
 static BOOL ready;
 static NSMutableArray<dispatch_block_t> *waiting;
-static _Atomic int fills;
-static _Atomic BOOL filled;  // pages have the cookies nativeCookiesFilled came after
-static pid_t filledIn;       // in this process of WebKit's, which has them in memory alone
 
 // Runs `block`, after those that came before it, once pages have the network they are to have: none (closeNetwork), or
 // the web's (nativeOpen).
@@ -242,7 +259,7 @@ static void pagesAreReady(void) {
 // is, in place of the switch: no page is made unless it says that names cannot be looked up. WebKit's network process
 // answers, and when that ends first every question still open is answered NO. So a store without a proxy is asked right
 // after, of the same process: its YES says that the NO before it was an answer.
-static void namesAreKept(dispatch_block_t then) {
+static void namesAreKept(WKWebsiteDataStore *dataStore, dispatch_block_t then) {
   for (id f in webkitFeatures()) {
     if (dnsPrefetchFeature([f valueForKey:@"key"])) {
       then();
@@ -272,7 +289,7 @@ static void namesAreKept(dispatch_block_t then) {
 }
 
 // The data store with `proxy` and no way round it, or `whyNot`.
-static void useProxy(void) {
+static void useProxy(WKWebsiteDataStore *dataStore) {
   if (@available(macOS 14.0, *)) {
     nw_proxy_config_set_failover_allowed(proxy, false);
     dataStore.proxyConfigurations = @[proxy];
@@ -303,13 +320,13 @@ static void useRules(NSString *name, NSArray<NSString *> *schemes, NSString *res
 static void closeNetwork(void) {
   if (@available(macOS 14.0, *)) {
     proxy = nw_proxy_config_create_socksv5(nw_endpoint_create_host("127.0.0.1", "1"));
-    useProxy();
+    useProxy(defaultStore->data);
   } else {
     whyNot = @"pages need macOS 14 or later";
   }
   useRules(@"apksim-no-network", @[@"data", @"blob", @"about", @"file", @"content"], @"", ^{
     if (whyNot) pagesAreReady();
-    else namesAreKept(^{ pagesAreReady(); });
+    else namesAreKept(defaultStore->data, ^{ pagesAreReady(); });
   });
 }
 
@@ -991,10 +1008,11 @@ typedef void (^Answer)(NSString *answer);
 }
 
 // The reason no page can be made, or nil.
-- (NSString *)create {
+- (NSString *)create:(PageStore *)store {
   if (whyNot) return whyNot;
   WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
-  cfg.websiteDataStore = dataStore;
+  if (!store || !store->data) return @"no WebKit data store for this profile";
+  cfg.websiteDataStore = store->data;
   cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeAll;
   cfg.preferences.fraudulentWebsiteWarningEnabled = NO;  // it asks a service of the Mac's about each address, even a base URL
   PageTasks *files = [PageTasks new];
@@ -2071,7 +2089,7 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeInit(JNIEnv *env, j
     callOwner = [NSMutableDictionary dictionary];
     waiting = [NSMutableArray array];
     bridgePrefix = prefix;
-    dataStore = [WKWebsiteDataStore nonPersistentDataStore];  // nothing of a page is left in the user's ~/Library
+    defaultStore = [PageStore new];  // nothing of a page is left in the user's ~/Library
     rulesFolder = dir;
     closeNetwork();
   });
@@ -2090,6 +2108,15 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpening(JNIEnv *env, jc
       if (openNow) openNow();
     });
   });
+}
+
+// A store made while the network was closed must pass the same checks again before any page gets the open rules.
+static void checkProfiles(NSEnumerator<PageStore *> *stores, dispatch_block_t done) {
+  PageStore *store = stores.nextObject;
+  if (!store || whyNot) { done(); return; }
+  useProxy(store->data);
+  if (whyNot) { done(); return; }
+  namesAreKept(store->data, ^{ checkProfiles(stores, done); });
 }
 
 // The way to the web: PageProxy at this port, for whoever has the password, with certificates for `key`. `why`: there is none.
@@ -2125,16 +2152,18 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclas
         answered = digits(addresses);
         proxy = nw_proxy_config_create_http_connect(nw_endpoint_create_host("127.0.0.1", @(port).stringValue.UTF8String), NULL);
         nw_proxy_config_set_username_and_password(proxy, user.UTF8String, password.UTF8String);
-        useProxy();
+        useProxy(defaultStore->data);
       }
     }
     if (whyNot) {
       done();
       return;
     }
-    namesAreKept(^{
-      if (whyNot) done();
-      else useRules(@"apksim-web", @[@"data", @"blob", @"about", @"file", @"content", @"http", @"https", @"ws", @"wss"], noNetwork ? closedAddresses() : @"", done);
+    namesAreKept(defaultStore->data, ^{
+      checkProfiles(profiles.objectEnumerator, ^{
+        if (whyNot) done();
+        else useRules(@"apksim-web", @[@"data", @"blob", @"about", @"file", @"content", @"http", @"https", @"ws", @"wss"], noNetwork ? closedAddresses() : @"", done);
+      });
     });
   };
   onMain(^{
@@ -2200,16 +2229,32 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeMark(JNIEnv *env, jclas
   });
 }
 
-// Between two tests: nothing a page has left (cookies, cache, storage) is there for the next.
-JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeReset(JNIEnv *env, jclass c) {
-  filled = NO;
+// Queue ahead of the first cookie and page of a named profile. Never inherit WebKit's default proxy settings.
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativePrepareProfile(JNIEnv *env, jclass c, jlong profile) {
   onMain(^{
     whenReady(^{
+      if (whyNot || storeFor(profile)) return;
+      if (!profiles) profiles = [NSMutableDictionary dictionary];
+      PageStore *store = [PageStore new];
+      profiles[@(profile)] = store;
+      ready = NO;
+      useProxy(store->data);
+      if (whyNot) pagesAreReady();
+      else namesAreKept(store->data, ^{ pagesAreReady(); });
+    });
+  });
+}
+
+// Between two tests: nothing a page has left (cookies, cache, storage) is there for the next.
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeReset(JNIEnv *env, jclass c) {
+  onMain(^{
+    whenReady(^{
+      profiles = nil;
       if (whyNot) return;
       ready = NO;
-      dataStore = [WKWebsiteDataStore nonPersistentDataStore];
-      useProxy();
-      namesAreKept(^{ pagesAreReady(); });
+      defaultStore = [PageStore new];
+      useProxy(defaultStore->data);
+      namesAreKept(defaultStore->data, ^{ pagesAreReady(); });
     });
   });
 }
@@ -2217,12 +2262,17 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeReset(JNIEnv *env, jcla
 // CookieManager's cookies, which pages have too (ShadowSimCookieManager.Pages). Nothing of WebKit's says when a page has changed them
 // (an observer of the store hears of one change and never again), so they are read when asked for: WebKit answers in the order it
 // was asked, for loads too.
-static void withCookies(void (^block)(WKHTTPCookieStore *cookies)) {
-  onMain(^{ whenReady(^{ block(dataStore.httpCookieStore); }); });
+static void withCookies(jlong profile, void (^block)(PageStore *store, WKHTTPCookieStore *cookies)) {
+  onMain(^{
+    whenReady(^{
+      PageStore *store = storeFor(profile);
+      if (store) block(store, store->data.httpCookieStore);
+    });
+  });
 }
 
 // WebKit's network process, or 0 where it does not say (private).
-static pid_t networkProcess(void) {
+static pid_t networkProcess(WKWebsiteDataStore *dataStore) {
   SEL ask = NSSelectorFromString(@"_networkProcessIdentifier");
   return [dataStore respondsToSelector:ask] ? ((pid_t (*)(id, SEL))objc_msgSend)(dataStore, ask) : 0;
 }
@@ -2238,11 +2288,11 @@ static NSHTTPCookie *cookie(NSString *name, NSString *value, NSString *domain, N
 
 // `gone`: it goes instead, for which WebKit wants all of it, HttpOnly too.
 JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeCookie(JNIEnv *env, jclass c, jboolean gone, jstring jname, jstring jvalue, jstring jdomain, jstring jpath,
-                                                                     jboolean secure, jboolean httpOnly, jstring jsameSite, jdouble expires) {
+                                                                     jboolean secure, jboolean httpOnly, jstring jsameSite, jdouble expires, jlong profile) {
   @autoreleasepool {
     NSHTTPCookie *made = cookie(str(env, jname), str(env, jvalue), str(env, jdomain), str(env, jpath), secure, httpOnly, str(env, jsameSite), expires);
     if (!made) return JNI_FALSE;
-    withCookies(^(WKHTTPCookieStore *cookies) {
+    withCookies(profile, ^(PageStore *store, WKHTTPCookieStore *cookies) {
       if (gone) [cookies deleteCookie:made completionHandler:nil];
       else [cookies setCookie:made completionHandler:nil];
     });
@@ -2250,33 +2300,41 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_webview_Mac_nativeCookie(JNIEnv *env,
   }
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeAcceptCookies(JNIEnv *env, jclass c, jboolean accept) {
-  if (!accept) filled = NO;
-  withCookies(^(WKHTTPCookieStore *cookies) {
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeAcceptCookies(JNIEnv *env, jclass c, jboolean accept, jlong profile) {
+  withCookies(profile, ^(PageStore *store, WKHTTPCookieStore *cookies) {
+    if (!accept) {
+      store->filled = NO;
+      store->fills++;
+    }
     if (@available(macOS 14.0, *)) [cookies setCookiePolicy:accept ? WKCookiePolicyAllow : WKCookiePolicyDisallow completionHandler:^{}];
   });
 }
 
-JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeCookiesFilled(JNIEnv *env, jclass c) {
-  filled = NO;
-  int fill = ++fills;
-  withCookies(^(WKHTTPCookieStore *cookies) {
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeCookiesFilled(JNIEnv *env, jclass c, jlong profile) {
+  withCookies(profile, ^(PageStore *store, WKHTTPCookieStore *cookies) {
+    store->filled = NO;
+    int fill = ++store->fills;
     [cookies getAllCookies:^(NSArray<NSHTTPCookie *> *all) {
-      if (fill != fills) return;
-      filledIn = networkProcess();
-      filled = YES;
+      if (fill != store->fills) return;
+      store->filledIn = networkProcess(store->data);
+      store->filled = YES;
     }];
   });
 }
 
-JNIEXPORT jobjectArray JNICALL Java_dev_apksim_webview_Mac_nativeCookies(JNIEnv *env, jclass c, jint ms) {
-  if (!filled) return NULL;
+JNIEXPORT jobjectArray JNICALL Java_dev_apksim_webview_Mac_nativeCookies(JNIEnv *env, jclass c, jint ms, jlong profile) {
   @autoreleasepool {
     dispatch_semaphore_t answered = dispatch_semaphore_create(0);
-    NSMutableArray<NSString *> *fields = [NSMutableArray array];
-    withCookies(^(WKHTTPCookieStore *cookies) {
-      [cookies getAllCookies:^(NSArray<NSHTTPCookie *> *all) {
-        if (networkProcess() != filledIn) {  // another one answers, or none: that there are no cookies is not the pages' doing
+    __block NSMutableArray<NSString *> *fields;
+    onMain(^{
+      PageStore *store = storeFor(profile);
+      if (!ready || !store || !store->filled) {
+        dispatch_semaphore_signal(answered);
+        return;
+      }
+      [store->data.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *all) {
+        fields = [NSMutableArray array];
+        if (networkProcess(store->data) != store->filledIn) {  // another one answers, or none: that there are no cookies is not the pages' doing
           [fields addObject:@"lost"];
         }
         for (NSHTTPCookie *k in all) {
@@ -2292,6 +2350,7 @@ JNIEXPORT jobjectArray JNICALL Java_dev_apksim_webview_Mac_nativeCookies(JNIEnv 
       dispatch_once(&once, ^{ fprintf(stderr, "[apksim] webview: WebKit did not say within %d ms which cookies there are: CookieManager answers with those it saw last\n", ms); });
       return NULL;
     }
+    if (!fields) return NULL;
     jobjectArray out = (*env)->NewObjectArray(env, (jsize)fields.count, (*env)->FindClass(env, "java/lang/String"), NULL);
     for (jsize i = 0; out && i < (jsize)fields.count; i++) {
       NSString *f = fields[i];
@@ -2359,7 +2418,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeFrameDone(JNIEnv *env, 
 }
 
 JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeCreate(JNIEnv *env, jclass c, jlong ident, jint w, jint h, jint openWidth, jboolean openHeight, jfloat density,
-                                                                 jstring juserAgent, jboolean dark, jobjectArray jhandled, jlong before) {
+                                                                 jstring juserAgent, jboolean dark, jobjectArray jhandled, jlong before, jlong profile) {
   NSString *userAgent = str(env, juserAgent);
   NSArray<NSString *> *handled = strings(env, jhandled);
   onMain(^{
@@ -2372,7 +2431,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeCreate(JNIEnv *env, jcl
       v->openHeight = openHeight;
       v->density = density;
       v->handled = handled;
-      NSString *why = [v create];
+      NSString *why = [v create:storeFor(profile)];
       if (why) {
         emit(EV_CRASHED, ident, 1, 0, 0, @[why]);
         return;

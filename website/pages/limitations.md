@@ -146,6 +146,10 @@ On an Apple Silicon Mac (macOS 14 or later, backed by WKWebView) and in the Linu
 - Pages use the network as the app does: `--network record`, `replay`, conditions, `--network-host` and `--network-trust` hold for them, and `--no-network` too. The app needs the `INTERNET` permission.
 - Going back and forward works, over the pages' own `history` too: `canGoBack`, `goBack`, `copyBackForwardList`, `clearHistory`, `saveState` and `restoreState`.
 - Cookies are the app's: pages have those set with `CookieManager`, and `getCookie` has those of pages, `HttpOnly` ones too. They last for the next launch.
+- On macOS the JVM runtime supports AndroidX WebKit `MULTI_PROFILE`. Call [`WebViewCompat.setProfile`](https://developer.android.com/reference/androidx/webkit/WebViewCompat#setProfile(android.webkit.WebView,java.lang.String)) before the first load, script evaluation or profile query.
+  Views with the same name share cookies and local storage. Profile names and cookies last across launches. Local storage and cache last for the run.
+  To [delete a profile](https://developer.android.com/reference/androidx/webkit/ProfileStore#deleteProfile(java.lang.String)), do so before opening it in that run.
+  Linux, ART and beam do not support profiles. `PROXY_OVERRIDE` remains unavailable. All profiles use the same network options.
 - Taps, long presses, drags, flings and the mouse wheel reach the page, from the window, control commands and tests alike. The page and the lists inside it scroll, and `getScrollY` and `scrollTo` agree with `window.scrollY`.
 - Keys and text go to the page's focused field. The on-screen keyboard (`keyboard soft on`) comes and goes with it, and suits the field's type. A `<select>` opens a dialog.
 - `postUrl` works, and headers passed to `loadUrl` are sent, to that address and its site only.

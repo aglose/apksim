@@ -60,7 +60,7 @@ page, JavaScript evaluation, a tap that changes the pixels, resizing and load co
 **What androidx.webkit asks** (issue 1326). The library counts a feature as supported when the framework or the WebView has it, then
 calls the one that has it. Three things behind that were null, so an app that asked first still ended:
 - `WebView.getWebViewClassLoader()`. The library loads `org.chromium.support_lib_glue.SupportLibReflectionUtil` from it, the way into the WebView's half
-  (`SupportLibGlue`): handlers it casts to its own copies of Chromium's boundary interfaces, so methods go by name. Listed is `ALGORITHMIC_DARKENING` alone: "there" from Android 13 on, but
+  (`SupportLibGlue`): handlers it casts to its own copies of Chromium's boundary interfaces, so methods go by name. All providers list `ALGORITHMIC_DARKENING`: "there" from Android 13 on, but
   called only in the WebView's half. A feature is added to `SupportLibGlue.FEATURES` with its methods, never by itself. The class is in the runtime's jar under Chromium's name, so an app that looks for it in its
   own loader finds it, which on a device it does not.
 - `ServiceWorkerController.getInstance()` (`SimServiceWorkers`): the settings are kept, nothing goes by them.
@@ -402,8 +402,32 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
   restored or failed, has no item and starts at the top.
 - `saveState` writes addresses, titles and texts, not what forms had sent. `restoreState` loads the current entry. 50 entries at most, Chromium's number.
 
+## AndroidX profiles
+On the Mac's JVM provider `SupportLibGlue` lists `MULTI_PROFILE` and `MULTI_PROCESS_QUERY` together (issue 1524).
+AndroidX checks the latter before accepting the former. WKWebView renders in another process. Linux and the
+stand-in (including beam) list neither. `PROXY_OVERRIDE` and reverse bypass remain unsupported everywhere.
+
+- `WebProfile` answers the store and profile boundaries. Only requesting profiles reads the app's
+  `apksim-web-profiles` preferences. They map names to UUIDs for the cookie files. Default has no entry and
+  uses the ordinary managers. A loaded profile cannot be deleted, even after its views are destroyed. A name
+  from an earlier launch can be deleted before opening it. The library can keep its store handler across tests,
+  so that handler resolves the app each time.
+- `SimWebView.boundary` binds once, before a load, evaluation or profile query. Every replacement page uses
+  the same profile. `Mac.prepare` queues a new non-persistent WKWebsiteDataStore and fills its cookies only
+  at the first page. The native id is unique for the life of the process. An unknown id fails the page.
+- Each store takes the current proxy, including the closed one, with failover off and the same DNS check.
+  Opening the web checks every existing store again before changing the rules. No profile chooses its own
+  route. `PageProxy` and its restrictions are shared. Cookie policy, fill completion and the network process
+  identifier used to detect a lost jar belong to one store. Reset drops all of them.
+- As for Default, cache and DOM storage are in WebKit for the run. A second view of the same profile can fetch
+  a response that the first still has cached. WebStorage's management methods remain
+  stand-ins. Geolocation grants and service worker settings are separate but do not control pages.
+- `WebViewProviderTest` checks the boundaries and binding errors. `WebViewNetworkTest.profilesIsolateCookiesAndStorage`
+  checks cookie headers, script and server changes, local storage and cache between four views of one mapped
+  HTTPS origin, including a run with `--no-network` and an unmapped address (`webview-check.py` part `web`).
+
 ## Cookies
-An app has one set of cookies: what it gives `CookieManager` is in its pages' requests, and a sign-in on a page is there for `getCookie`.
+Each profile has one set of cookies: what it gives `CookieManager` is in its pages' requests, and a sign-in on a page is there for `getCookie`.
 - **Before the first web page** they are `ShadowSimCookieManager`'s list, so an app that only sets cookies starts no WebKit. `Mac.open` gives that list to
   WebKit (`share`), ahead of what is loaded next. From then on a change goes to both, and what is read is read from WebKit first (`look`).
 - **They are read each time**, as nothing in WebKit says that a page has changed them: an observer of its store hears of one change and never again. A read takes under
@@ -415,7 +439,7 @@ An app has one set of cookies: what it gives `CookieManager` is in its pages' re
 - To remove a cookie WebKit wants all of it: without `HttpOnly` it leaves such a one in place.
 - **`setAcceptCookie(false)`** is about pages, as in Chromium: they send none and set none, while `setCookie` and `getCookie` go on. With WebKit's policy "disallow" those
   there are would still be sent, so they are taken out, and given back with `true`.
-- **They last:** `flush()`, a page that has loaded and the app's end (`SlotDevice.flush`, not its check every 250 ms) write them to `apksim-cookies.tsv` in its data folder, those without a date too, as Android's
+- **They last:** `flush()`, a page that has loaded and the app's end (`SlotDevice.flush`, not its check every 250 ms) write them to `apksim-cookies.tsv` (named profiles: `apksim-cookies-UUID.tsv`) in its data folder, those without a date too, as Android's
   WebView does.
 - Callbacks come later, on the Looper of the thread that asked; without one it is an `IllegalStateException`.
 

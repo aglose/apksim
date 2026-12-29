@@ -305,6 +305,8 @@ def web(out, port):
         said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView does not call")
         check(f"and the log says once that shouldInterceptRequest is not called for this machine's own servers ({said})", said == 1)
         check("and once that a page from a file has read what its server does not allow", log.count("which does not allow it (no Access-Control-Allow-Origin)") == 1)
+        suite(out, "web-profiles-offline", "--no-network", *options, tests=f"{NETWORK_TEST}#profilesIsolateCookiesAndStorage",
+              least=1, skips=0, extras=("-e", "webviewWeb", str(ports["http"]), "-e", "profilesOffline", "true"))
         for case in ("aTextMayNameTheWeb", "aTextMayNameWhatIsBesideIt", "aScriptMayNameWhatIsBesideIt", "aTextMayHaveAFileToFetch"):  # each the first to need the web
             log = suite(out, f"web-{case}", *options, tests=f"{NETWORK_TEST}#{case}", least=1, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
             said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView does not call")

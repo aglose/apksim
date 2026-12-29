@@ -64,9 +64,33 @@ import org.robolectric.util.ReflectionHelpers;
  * <p>Touches, the wheel and scrolling are {@link PageInput}'s; keys and the focused field {@link PageField}'s.
  *
  * <p>The public methods are those of WebViewProvider, its ViewDelegate and its ScrollDelegate that do something;
- * {@link #call} answers the others.
+ * {@link #invoke} answers the others.
  */
-final class SimWebView {
+final class SimWebView implements java.lang.reflect.InvocationHandler {
+  private WebProfile profile;
+  private boolean evaluated;
+
+  /** WebViewProviderBoundaryInterface. Reading the profile fixes the choice too, even before a page exists. */
+  java.lang.reflect.InvocationHandler boundary() {
+    return (self, method, args) -> {
+      if (destroyed) throw new IllegalStateException("WebView has been destroyed");
+      return switch (method.getName()) {
+        case "getProfile" -> {
+          if (profile == null) profile = WebProfile.get(WebProfile.DEFAULT, true);
+          yield profile;
+        }
+        case "setProfile" -> {
+          if (profile != null || evaluated || loads != 0 || page != null) throw new IllegalStateException("WebView already has a profile");
+          profile = WebProfile.get((String) args[0], true);
+          yield null;
+        }
+        default -> throw SupportLibGlue.missing(method.getName());
+      };
+    };
+  }
+
+  WebProfile profile() { return profile; }
+
   private static final WebViewClient NO_CLIENT = new WebViewClient();
 
   private final WebView webView;
@@ -187,11 +211,12 @@ final class SimWebView {
     SimWebView v = new SimWebView(webView, view);
     return (WebViewProvider) Proxy.newProxyInstance(SimWebView.class.getClassLoader(),
         new Class<?>[] {WebViewProvider.class, WebViewProvider.ViewDelegate.class, WebViewProvider.ScrollDelegate.class},
-        (self, method, args) -> v.call(self, method, args == null ? new Object[0] : args));
+        v);
   }
 
   /** This class's method of that name, else the View's own behaviour (PrivateAccess.super_NAME), else an empty answer. */
-  private Object call(Object self, Method m, Object[] args) throws Throwable {
+  @Override public Object invoke(Object self, Method m, Object[] args) throws Throwable {
+    if (args == null) args = new Object[0];
     String name = m.getName();
     if (name.equals("getViewDelegate") || name.equals("getScrollDelegate")) return self;
     Method mine = MINE.computeIfAbsent(m, k -> {
@@ -471,8 +496,8 @@ final class SimWebView {
 
   /** The page's way to the web, before what may need it. */
   private void openWeb() {
-    if (reaches()) Mac.open(internet());
-    else Mac.shareCookies();
+    if (reaches()) Mac.open(internet(), profile);
+    else Mac.shareCookies(profile);
     if (asks() && page != null) Mac.ask(page.id());
     if (asks() && arriving != null) Mac.ask(arriving.id());
   }
@@ -856,6 +881,7 @@ final class SimWebView {
 
   public void evaluateJavaScript(String script, ValueCallback<String> callback) {
     if (script == null || destroyed) return;
+    evaluated = true;
     if (!settings.getJavaScriptEnabled() || page("evaluateJavascript") == null) {
       if (callback != null) Mac.onMain(() -> callback.onReceiveValue("null"));
       return;
@@ -1067,7 +1093,7 @@ final class SimWebView {
         if (client != null) client.onPageCommitVisible(webView, s[0]);
       }
       case Mac.EV_FINISHED -> {
-        if (web(scheme(s[0]))) Mac.saveCookies();
+        if (web(scheme(s[0]))) Mac.saveCookies(profile);
         if (started && coming == null) loading = stopping = false;  // else the page is on its way elsewhere by now
         size((int) n[2], (int) n[3]);
         if (unfinished) {  // or the app has heard an error in its place (`refuse`)
@@ -1174,7 +1200,7 @@ final class SimWebView {
             new WebResourceResponse(true, s[2], s[3], (int) n[2], reason((int) n[2]), headers, null));  // the public one throws for a status like 999
       }
       case Mac.EV_DOWNLOAD -> {
-        if (web(scheme(s[0]))) Mac.saveCookies();
+        if (web(scheme(s[0]))) Mac.saveCookies(profile);
         if (n[3] == 0) downloads(s[0], s[1], s[2], n[2]);
         else file = () -> downloads(s[0], s[1], s[2], n[2]);
       }

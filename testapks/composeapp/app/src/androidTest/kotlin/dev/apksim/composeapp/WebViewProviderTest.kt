@@ -10,6 +10,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.ProfileStore
 import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebMessagePortCompat
@@ -100,6 +101,8 @@ class WebViewProviderTest {
     val workers = { ServiceWorkerControllerCompat.getInstance().serviceWorkerWebSettings }
     val port = { WebViewCompat.createWebMessageChannel(web)[0] }
     val calls = mapOf<String, () -> Any?>(
+      WebViewFeature.MULTI_PROCESS to { WebViewCompat.isMultiProcessEnabled() },
+      WebViewFeature.MULTI_PROFILE to { WebViewCompat.getProfile(web).name },
       WebViewFeature.ALGORITHMIC_DARKENING to { WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true) },
       WebViewFeature.OFF_SCREEN_PRERASTER to { WebSettingsCompat.setOffscreenPreRaster(settings, true) },
       WebViewFeature.SAFE_BROWSING_ENABLE to { WebSettingsCompat.setSafeBrowsingEnabled(settings, true) },
@@ -137,6 +140,70 @@ class WebViewProviderTest {
     assertEquals(emptyList<String>(), supported.filter { it !in calls && it !in told })
     val failed = supported.mapNotNull { f -> runCatching { calls[f]?.invoke() }.exceptionOrNull()?.let { "$f: $it" } }
     assertEquals(emptyList<String>(), failed)
+  }
+
+  @Test fun profilesAreChosenOnceAndOwnTheirManagers() = onMain {
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+      assertThrows(UnsupportedOperationException::class.java) { ProfileStore.getInstance() }
+      return@onMain
+    }
+    assertTrue(WebViewCompat.isMultiProcessEnabled())
+    val store = ProfileStore.getInstance()
+    assertTrue("Default" in store.allProfileNames)
+    assertEquals(null, store.getProfile("absent"))
+    assertFalse(store.deleteProfile("absent"))
+    assertThrows(IllegalArgumentException::class.java) { store.deleteProfile("Default") }
+    val default = store.getOrCreateProfile("Default")
+    val work = store.getOrCreateProfile("work")
+    val other = store.getOrCreateProfile("other")
+    assertTrue("work" in store.allProfileNames)
+    assertThrows(IllegalStateException::class.java) { store.deleteProfile("work") }
+    assertTrue(default.cookieManager === android.webkit.CookieManager.getInstance())
+    assertTrue(default.serviceWorkerController === ServiceWorkerController.getInstance())
+    assertTrue(work.cookieManager === store.getProfile("work")!!.cookieManager)
+    assertTrue(work.webStorage !== other.webStorage)
+    assertTrue(work.geolocationPermissions !== other.geolocationPermissions)
+    work.serviceWorkerController.serviceWorkerWebSettings.cacheMode = WebSettings.LOAD_NO_CACHE
+    assertEquals(WebSettings.LOAD_DEFAULT, other.serviceWorkerController.serviceWorkerWebSettings.cacheMode)
+    val web = view()
+    WebViewCompat.setProfile(web, "created-by-view")
+    assertEquals("created-by-view", WebViewCompat.getProfile(web).name)
+    assertTrue("created-by-view" in store.allProfileNames)
+    assertThrows(IllegalStateException::class.java) { WebViewCompat.setProfile(web, "other") }
+    web.destroy()
+    for (v in listOf(view().also { assertEquals("Default", WebViewCompat.getProfile(it).name) },
+        view().also { it.loadUrl("about:blank") }, view().also { it.evaluateJavascript("1", null) }, view().also { it.destroy() })) {
+      assertThrows(IllegalStateException::class.java) { WebViewCompat.setProfile(v, "work") }
+      v.destroy()
+    }
+  }
+
+  /** Profiles on disk are deletable until opened. A reused name must never recover a deleted jar. */
+  @Test fun profilesFromAnEarlierLaunch() = onMain {
+    if (!simulated || !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return@onMain
+    val app = instrumentation.targetContext
+    val prefs = app.getSharedPreferences("apksim-web-profiles", 0)
+    val store = ProfileStore.getInstance()
+    val url = "https://example.com/"
+    val work = store.getOrCreateProfile("work/one").cookieManager
+    work.setCookie(url, "account=work")
+    work.flush()
+    val saved = java.io.File(app.dataDir, "apksim-cookies-${prefs.getString("work/one", null)}.tsv")
+    assertTrue(saved.isFile)
+    fun seed(name: String): java.io.File {
+      val key = java.util.UUID.randomUUID().toString()
+      prefs.edit().putString(name, key).commit()
+      return saved.copyTo(java.io.File(app.dataDir, "apksim-cookies-$key.tsv"))
+    }
+    val removed = seed("remove")
+    seed("keep")
+    assertTrue("remove" in store.allProfileNames)
+    assertTrue(store.deleteProfile("remove"))
+    assertFalse(removed.exists())
+    assertEquals(null, store.getProfile("remove"))
+    assertEquals(null, store.getOrCreateProfile("remove").cookieManager.getCookie(url))
+    assertEquals("account=work", store.getProfile("keep")!!.cookieManager.getCookie(url))
+    assertEquals(null, android.webkit.CookieManager.getInstance().getCookie(url))
   }
 
   private fun workerSettings() = onMain {

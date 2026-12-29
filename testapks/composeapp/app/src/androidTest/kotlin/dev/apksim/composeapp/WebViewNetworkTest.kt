@@ -18,6 +18,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.CopyOnWriteArrayList
@@ -103,9 +106,10 @@ class WebViewNetworkTest {
     }
   }
 
-  private fun web(client: WebViewClient = Client()): WebView = onMain {
+  private fun web(client: WebViewClient = Client(), profile: String? = null): WebView = onMain {
     WebView(context).also { web ->
       views += web
+      if (profile != null) WebViewCompat.setProfile(web, profile)
       web.settings.javaScriptEnabled = true
       web.webViewClient = client
       web.webChromeClient = object : WebChromeClient() {
@@ -660,6 +664,47 @@ class WebViewNetworkTest {
 
   private fun split(web: WebView, script: String) =
     URLDecoder.decode(evaluate(web, "encodeURIComponent($script)"), "utf-8").split("; ").filter { it.isNotEmpty() }.toSet()
+
+  /** The same HTTPS origin, reached through the mapped loopback fixture and PageProxy, in three stores. */
+  @Test fun profilesIsolateCookiesAndStorage() {
+    assertTrue(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+    val work = onMain { ProfileStore.getInstance().getOrCreateProfile("work").cookieManager }
+    cookies.setCookie(WEB, "account=default; Path=/")
+    work.setCookie(WEB, "account=work; Path=/")
+    val first = web(profile = "work")
+    assertEquals(setOf("account=work"), sent(first, "$WEB/headers"))
+    evaluate(first, "localStorage.setItem('which','work'); document.cookie='page=one; path=/'")
+    waitFor("the work page's cookie") { work.getCookie(WEB)?.contains("page=one") == true }
+    val normal = web()
+    assertEquals(setOf("account=default"), sent(normal, "$WEB/headers"))
+    assertEquals("null", evaluate(normal, "localStorage.getItem('which')"))
+    val second = web(profile = "other")
+    assertEquals(emptySet<String>(), sent(second, "$WEB/headers"))
+    assertEquals("null", evaluate(second, "localStorage.getItem('which')"))
+    load(second, "$WEB/set?cookie=${enc("account=other; HttpOnly; Path=/")}")
+    val other = onMain { WebViewCompat.getProfile(second).cookieManager }
+    waitFor("the other server cookie") { other.getCookie(WEB) == "account=other" }
+    val again = web(profile = "work")
+    assertEquals(setOf("account=work", "page=one"), sent(again, "$WEB/headers"))
+    assertEquals("work", evaluate(again, "localStorage.getItem('which')"))
+    load(first, "$WEB/cached")
+    val cachedInWork = text(first)
+    load(first, "$WEB/ok")
+    load(normal, "$WEB/cached")
+    assertNotEquals(cachedInWork, text(normal))
+    // WKWebView can keep a response in the view's own memory cache.
+    load(first, "$WEB/cached")
+    assertEquals(cachedInWork, text(first))
+    work.removeAllCookies(null)
+    assertEquals(emptySet<String>(), sent(first, "$WEB/headers"))
+    assertEquals(setOf("account=other"), sent(second, "$WEB/headers"))
+    assertEquals(setOf("account=default"), sent(normal, "$WEB/headers"))
+    if (InstrumentationRegistry.getArguments().getString("profilesOffline") == "true") {
+      val blocked = "https://unmapped.invalid/"
+      val events = load(again, blocked)
+      assertTrue("$events", events.any { it.startsWith("error $blocked -2 net::ERR_INTERNET_DISCONNECTED") })
+    }
+  }
 
   /** An app that signed in by itself opens its site: the first page has the cookies, whatever is in them. */
   @Test fun theAppsCookiesAreThePages() {

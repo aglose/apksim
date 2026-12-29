@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.WeakHashMap;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
@@ -36,13 +37,45 @@ import org.robolectric.shadows.ShadowCookieManager;
 @Implements(CookieManager.class)
 public class ShadowSimCookieManager extends ShadowCookieManager {
   private static SimCookieManager instance;
+  private static List<SimCookieManager> named;
+
+  private static String namedFile(UUID file) {
+    return "apksim-cookies-" + file + ".tsv";
+  }
+
+  /** A separate jar for each loaded AndroidX profile. The app can supply a name but never a path. */
+  public static synchronized CookieManager named(UUID file) {
+    SimCookieManager m = new SimCookieManager(namedFile(file));
+    m.load();
+    if (named == null) named = new ArrayList<>();
+    named.add(m);
+    SlotDevice.cookies = ShadowSimCookieManager::flushAll;
+    return m;
+  }
+
+  public static void deleteNamed(UUID file) {
+    try {
+      Files.deleteIfExists(RuntimeEnvironment.getApplication().getDataDir().toPath().resolve(namedFile(file)));
+    } catch (IOException e) {
+      System.err.println("[apksim] webview: could not remove the deleted profile's cookies: " + e);
+    }
+  }
+
+  private static void flushAll() {
+    List<SimCookieManager> others;
+    synchronized (ShadowSimCookieManager.class) {
+      others = named == null ? List.of() : List.copyOf(named);
+    }
+    pageLoaded();
+    for (SimCookieManager m : others) m.flush();
+  }
 
   @Implementation
   protected static synchronized CookieManager getInstance() {
     if (instance == null) {
-      instance = new SimCookieManager();
+      instance = new SimCookieManager("apksim-cookies.tsv");
       instance.load();
-      SlotDevice.cookies = ShadowSimCookieManager::pageLoaded;
+      SlotDevice.cookies = ShadowSimCookieManager::flushAll;
     }
     return instance;
   }
@@ -50,6 +83,7 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
   @Resetter
   public static synchronized void reset() {
     instance = null;
+    named = null;
     ShadowCookieManager.resetCookies();
   }
 
@@ -73,12 +107,13 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
     record All(List<Cookie> cookies, boolean lost) {}
   }
 
-  private static volatile Pages pages;
-
   /** Before a web page loads: it finds the app's cookies. Again for the first page after a test's reset. */
-  public static void share(Pages with) {
-    pages = with;
-    ((SimCookieManager) getInstance()).fill();
+  public static void share(CookieManager manager, Pages with) {
+    SimCookieManager m = (SimCookieManager) (manager == null ? getInstance() : manager);
+    synchronized (m.store) {
+      m.pages = with;
+      m.fill();
+    }
   }
 
   /** A web page has loaded, or the app ends: its cookies are to last if the app never asks for them. Waits for WebKit. */
@@ -111,7 +146,13 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
 
   private static final class SimCookieManager extends android.webkit.RoboCookieManager {
     private static final long SESSION = Cookie.SESSION;
-    private static final String STORE_FILE = "apksim-cookies.tsv";
+    private final String fileName;
+    private Pages pages;
+
+    SimCookieManager(String fileName) {
+      this.fileName = fileName;
+    }
+
     private static final String[] MONTHS = {
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"
     };
@@ -484,7 +525,7 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
         } else {
           Path parent = file.getParent();
           if (parent != null) Files.createDirectories(parent);
-          Path tmp = file.resolveSibling(STORE_FILE + ".tmp");
+          Path tmp = file.resolveSibling(fileName + ".tmp");
           Files.write(tmp, lines, StandardCharsets.UTF_8);
           Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         }
@@ -539,10 +580,10 @@ public class ShadowSimCookieManager extends ShadowCookieManager {
       }
     }
 
-    private static Path storeFile() {
+    private Path storeFile() {
       Application app = RuntimeEnvironment.getApplication();
       if (app == null || app.getDataDir() == null) return null;
-      return app.getDataDir().toPath().resolve(STORE_FILE);
+      return app.getDataDir().toPath().resolve(fileName);
     }
 
     /** By hand, as pages have addresses java.net.URI does not take: {@code a_b.example.com}, {@code ?state=a|b}. */

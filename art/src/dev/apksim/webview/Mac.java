@@ -61,7 +61,7 @@ public final class Mac implements AutoCloseable {
       }, "apksim-art-webview-cleanup"));
       if (!nativeInit(UUID.randomUUID().toString(), rules.toString(), PageScripts.KEY, PageScripts.PAGE, PageScripts.WATCH, false))
         throw new IOException("offline WebView needs a logged-in macOS session");
-      nativeCookiesFilled();
+      nativeCookiesFilled(0);
       cleaner = Cleaner.create(r -> daemon(r, "apksim-art-webview-cleaner"));
       daemon(Mac::events, "apksim-art-webview").start();
     } catch (LinkageError | java.net.URISyntaxException e) {
@@ -80,7 +80,7 @@ public final class Mac implements AutoCloseable {
     long key = id;
     clean = cleaner.register(this, () -> { pages.remove(key); nativeDestroy(key); });
     pages.put(id, new WeakReference<>(this));
-    nativeCreate(id, side(width), side(height), 0, false, 2, agent, false, new String[0], 0);
+    nativeCreate(id, side(width), side(height), 0, false, 2, agent, false, new String[0], 0, 0);
     nativeShown(id, true);
     nativeLoad(id, 1, html.getBytes(java.nio.charset.StandardCharsets.UTF_8), "text/html", "about:blank", agent,
         null, js, false, 0, 0, false, null, "utf-8");
@@ -153,9 +153,9 @@ public final class Mac implements AutoCloseable {
   }
 
   private static native boolean nativeInit(String prefix, String rules, String key, String page, String watch, boolean test);
-  private static native void nativeCookiesFilled();
+  private static native void nativeCookiesFilled(long profile);
   private static native void nativeCreate(long id, int w, int h, int openWidth, boolean openHeight, float density,
-      String agent, boolean dark, String[] handled, long before);
+      String agent, boolean dark, String[] handled, long before, long profile);
   private static native void nativeResize(long id, int w, int h, int openWidth, boolean openHeight, float density);
   private static native void nativeShown(long id, boolean shown);
   private static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String agent, String script,
