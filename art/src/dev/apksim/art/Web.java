@@ -39,6 +39,21 @@ final class Web extends Box.Absolute {
   static final class Settings implements Hosts.Attached {
     private final Vm vm;
     private final Obj peer;
+    private java.lang.ref.WeakReference<Web> view;
+    private volatile boolean darkeningAllowed;
+    boolean isAlgorithmicDarkeningAllowed() { return darkeningAllowed; }
+    void setAlgorithmicDarkeningAllowed(boolean allowed) {
+      darkeningAllowed = allowed;
+      Web web = view == null ? null : view.get();
+      // A guest worker may change the preference. Only the main looper owns the
+      // input queue, and the next document reads its own preference on finish.
+      BrowserProvider.Page owner = web == null ? null : web.browser;
+      if (owner == null) return;
+      if (vm.threads.isMain()) web.updateDarkening();
+      else vm.framework.loopers.postMain(() -> {
+        if (web.browser == owner) web.updateDarkening();
+      });
+    }
     Settings(Vm vm, Obj peer) { this.vm = vm; this.peer = peer; }
     @Override public Obj peer() { return peer; }
     static String getDefaultUserAgent(Vm vm, Obj context) { return "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Mobile Safari/537.36"; }
@@ -130,7 +145,12 @@ final class Web extends Box.Absolute {
   static Obj getCurrentWebViewPackage(Vm vm) { return vm.offlineWebView ? Packages.webView(vm, false) : null; }
 
   Obj getSettings() {
-    if (settings == null) { settings = vm.allocate("Landroid/webkit/WebSettings;"); settings.data = new Settings(vm, settings); }
+    if (settings == null) {
+      settings = vm.allocate("Landroid/webkit/WebSettings;");
+      Settings data = new Settings(vm, settings);
+      data.view = new java.lang.ref.WeakReference<>(this);
+      settings.data = data;
+    }
     return settings;
   }
   /** Any setter and getter of WebSettings. */
@@ -193,6 +213,7 @@ final class Web extends Box.Absolute {
     if (old != null) old.close();
     for (Script script : initialScripts) answerNull(script.callback);
     initialScripts.clear();
+    darkTheme = darkening = false;
     picture = null;
     loading = painted = fingerDown = false;
     expectedPicture = receivedPicture = 0;
@@ -222,6 +243,52 @@ final class Web extends Box.Absolute {
     return "about:blank";
   }
 
+  // Let WebKit choose its own dark canvas, text, link and control colors for unstyled
+  // documents. Leave authored palettes alone. The isolated world keeps page scripts
+  // disabled when requested, and the adopted sheet adds no elements to the document.
+  private boolean darkTheme, darkening;
+  private static final String LIGHT = "window.apksimUndoDark?.();0";
+  private static final String DARK = """
+      (() => {
+        const attrs = ['style','color','bgcolor','background','text','link','vlink','alink','is'];
+        const styled = 'style,link[rel~="stylesheet"],meta[name="color-scheme" i],svg,canvas,' +
+            attrs.map(a => '[' + a + ']').join(',');
+        // Component sheets are invisible to document.styleSheets. A custom element
+        // may have a closed root or acquire one when it upgrades.
+        const component = e => e.shadowRoot || e.localName.includes('-');
+        const authored = root => {
+          if (root.matches(styled) || root.querySelector(styled) || component(root)) return true;
+          for (const e of root.getElementsByTagName('*')) if (component(e)) return true;
+          return false;
+        };
+        if (document.styleSheets.length || document.adoptedStyleSheets.length || authored(document.documentElement)) return;
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(':root { color-scheme: dark }');
+        document.adoptedStyleSheets = [sheet];
+        const observer = new MutationObserver(records => {
+          for (const m of records) {
+            if (m.type === 'attributes' && m.target.matches(styled)) return window.apksimUndoDark();
+            for (const n of m.addedNodes)
+              if (n.nodeType === 1 && authored(n)) return window.apksimUndoDark();
+          }
+        });
+        window.apksimUndoDark = () => {
+          observer.disconnect();
+          document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
+          delete window.apksimUndoDark;
+        };
+        observer.observe(document, {subtree:true, childList:true, attributes:true, attributeFilter:[...attrs,'name','rel']});
+      })();0
+      """;
+
+  private void updateDarkening() {
+    if (browser == null || loading || !darkTheme) return;
+    boolean allowed = ((Settings) settings.data).isAlgorithmicDarkeningAllowed();
+    if (allowed == darkening) return;
+    darkening = allowed;
+    callPage(allowed ? DARK : LIGHT, true, false, null);
+  }
+
   private void showHtml(String address, String html, String base) {
     boolean initial = address == null;
     if (!initial) title = address;
@@ -230,10 +297,14 @@ final class Web extends Box.Absolute {
     empty = false;
     String agent = (String) setting(vm, getSettings(), "getUserAgentString", "()" + S, new Object[0]);
     scriptEnabled = (int) Beans.value(settings, "JavaScriptEnabled", "Z") != 0;
-    boolean dark = (vm.framework.context.nightMode & 0x30) == 0x20;
+    boolean night = (vm.framework.context.nightMode & 0x30) == 0x20;
     BrowserProvider provider;
     try { provider = Mac.require(); }
     catch (java.io.IOException e) { throw new IllegalStateException(e); }
+    // As in SimWebView, require an explicit false for android.R.attr.isLightTheme.
+    boolean mac = provider.name().equals("webkit-macos");
+    boolean dark = mac ? vm.framework.targetSdk() >= 33 && !new Attrs(vm, (Obj) context, null, 0, 0).b(0x01010590, true) : night;
+    darkTheme = mac && dark && !initial;
     // A fresh handle per document keeps old frames, prompts and callbacks out of the next document.
     int w = side(width > 0 ? width : vm.framework.width), h = side(height > 0 ? height : vm.framework.height);
     PageListener listener = new PageListener(address);
@@ -250,7 +321,7 @@ final class Web extends Box.Absolute {
     String script = initial ? null : bridge.script(provider.bridgePrefix(), scriptEnabled);
     if (script != null) startBridge();
     browser.load(new BrowserProvider.LoadRequest(++token, html.getBytes(StandardCharsets.UTF_8), "text/html",
-        provider.name().equals("webkit-macos") ? documentBase(base) : "about:blank",
+        mac ? documentBase(base) : "about:blank",
         agent, script, scriptEnabled, dark, 0, 0, true, null, "utf-8"));
     invalidate();
   }
@@ -330,6 +401,7 @@ final class Web extends Box.Absolute {
           updateScrollBounds();
           if (type == BrowserProvider.EV_FINISHED) {
             loading = false;
+            updateDarkening();
             title = s.length > 1 && !s[1].isEmpty() ? s[1] : address;
             progress = 100;
             if (chrome != null) vm.call(chrome, "onProgressChanged", "(" + WEB + "I)V", peer, progress);

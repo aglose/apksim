@@ -34,8 +34,14 @@ In offline mode `Packages` reports the adapter as `com.android.webview` version 
 Tracing records at most 1,024 local navigation timestamps, without URLs or page contents.
 There are no Chromium events. The plain markup renderer advertises no browser package.
 AndroidX loads the kit's `SupportLibReflectionUtil` in the guest. In offline mode the converter
-shares the algorithmic darkening preference with each view's framework settings. Like the
-default engine, it keeps the value without applying a filter to the page.
+shares the algorithmic darkening preference with each view's framework settings.
+For apps targeting API 33 or later, an explicitly dark view theme and opt-in let WebKit
+apply its native dark palette to unstyled HTML. The isolated script runs after loading,
+so the first paint may be light. Authored styles and color schemes take precedence.
+An unresolved theme is light. Custom elements and visible shadow roots suppress the
+override, including when added later. Changes made only through CSSOM or a closed
+shadow root attached to an existing ordinary element can go undetected.
+This does not implement Chromium's general recoloring of styled pages.
 
 The ART kit's `CookieManager` lives in each guest VM, separately from the page provider.
 `flush()` writes app cookies, including session cookies, through `AtomicFile` to the guest data

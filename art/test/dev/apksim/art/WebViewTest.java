@@ -55,10 +55,92 @@ public final class WebViewTest {
     if (!expected.equals(actual)) throw new AssertionError("Expected " + expected + ", got " + actual);
   }
 
-  private boolean center(int color) {
+  private int centerPixel() {
     var image = vm.framework.render();
-    try { return image.getRGB(image.getWidth() / 2, image.getHeight() / 2) == color; }
+    try { return image.getRGB(image.getWidth() / 2, image.getHeight() / 2); }
     finally { image.flush(); }
+  }
+
+  private boolean center(int color) { return centerPixel() == color; }
+
+  private boolean darkCenter() {
+    int c = centerPixel();
+    return (c >>> 24) == 255 && (c >> 16 & 255) < 80 && (c >> 8 & 255) < 80 && (c & 255) < 80;
+  }
+
+  private void darkening() throws Exception {
+    vm.framework.context.nightMode = 0x10;
+    Themes.set((Obj) web.context, A.Theme_DeviceDefault);
+    vm.call(web.getSettings(), "setJavaScriptEnabled", "(Z)V", 1);
+    web.loadData("<!doctype html><p>Plain text</p>", "text/html", null);
+    settle();
+    expect("true", eval("matchMedia('(prefers-color-scheme: dark)').matches"));
+    expect("\"rgb(0, 0, 0)\"", eval("getComputedStyle(document.body).color"));
+    until(() -> center(0xffffffff), "plain page");
+    vm.call(web.getSettings(), "setAlgorithmicDarkeningAllowed", "(Z)V", 1);
+    if (!Integer.valueOf(1).equals(vm.call(web.getSettings(), "isAlgorithmicDarkeningAllowed", "()Z")))
+      throw new AssertionError("darkening setting was not retained");
+    settle();
+    expect("\"dark\"", eval("getComputedStyle(document.documentElement).colorScheme"));
+    expect("\"rgb(255, 255, 255)\"", eval("getComputedStyle(document.body).color"));
+    until(this::darkCenter, "dark plain page");
+    vm.call(web.getSettings(), "setAlgorithmicDarkeningAllowed", "(Z)V", 0);
+    settle();
+    until(() -> center(0xffffffff), "plain page after opt-out");
+
+    var settings = (Web.Settings) web.getSettings().data;
+    Thread worker = new Thread(() -> settings.setAlgorithmicDarkeningAllowed(true), "apksim-test-web-settings");
+    worker.start();
+    worker.join();
+    if (!settings.isAlgorithmicDarkeningAllowed() || Mac.loading())
+      throw new AssertionError("worker must defer page work to the main looper");
+    vm.framework.tick();
+    settle();
+    expect("\"dark\"", eval("getComputedStyle(document.documentElement).colorScheme"));
+    eval("document.body.style.backgroundColor='#abcdef';0");
+    expect("\"normal\"", eval("getComputedStyle(document.documentElement).colorScheme"));
+    until(() -> center(0xffabcdef), "late author background");
+
+    web.loadData("<div id='host'></div><script>document.getElementById('host').attachShadow({mode:'open'})"
+        + ".innerHTML='<style>p{background:white}</style><p>Label</p>'</script>", "text/html", null);
+    settle();
+    expect("\"rgb(0, 0, 0)\"", eval("getComputedStyle(document.getElementById('host').shadowRoot.querySelector('p')).color"));
+    web.loadData("<p>Plain before insertion</p>", "text/html", null);
+    settle();
+    expect("\"dark\"", eval("getComputedStyle(document.documentElement).colorScheme"));
+    eval("document.body.insertAdjacentHTML('beforeend','<section><app-label></app-label></section>');0");
+    expect("\"normal\"", eval("getComputedStyle(document.documentElement).colorScheme"));
+
+    web.loadData("<style>body{background:#123456}</style><p>Styled</p>", "text/html", null);
+    settle();
+    expect("\"normal\"", eval("getComputedStyle(document.documentElement).colorScheme"));
+    until(() -> center(0xff123456), "author background");
+    web.loadData("<meta name='color-scheme' content='only light'><p>Light only</p>", "text/html", null);
+    settle();
+    until(() -> center(0xffffffff), "author opted out");
+
+    vm.call(web.getSettings(), "setJavaScriptEnabled", "(Z)V", 0);
+    web.loadData("<title>plain</title><script>document.title='ran'</script>", "text/html", null);
+    settle();
+    expect("plain", web.getTitle());
+    until(this::darkCenter, "dark with page scripts disabled");
+
+    vm.framework.context.nightMode = 0x20;
+    Themes.set((Obj) web.context, A.Theme_DeviceDefault_Light_DarkActionBar);
+    vm.call(web.getSettings(), "setJavaScriptEnabled", "(Z)V", 1);
+    web.loadData("<p>Light context</p>", "text/html", null);
+    settle();
+    expect("false", eval("matchMedia('(prefers-color-scheme: dark)').matches"));
+    until(() -> center(0xffffffff), "light view in night mode");
+
+    // An overlay alone has no isLightTheme value. Night mode is not a dark theme declaration.
+    vm.call(Themes.of(vm, (Obj) web.context).peer(), "setTo", "(" + Themes.THEME + ")V", new Themes().peer());
+    Themes.set((Obj) web.context, A.Widget_Material_Toolbar_Button_Navigation);
+    if (new Attrs(vm, (Obj) web.context, null, 0, 0).has(0x01010590)) throw new AssertionError("expected no isLightTheme");
+    web.loadData("<p>Unspecified theme</p>", "text/html", null);
+    settle();
+    expect("false", eval("matchMedia('(prefers-color-scheme: dark)').matches"));
+    until(() -> center(0xffffffff), "unresolved isLightTheme");
   }
 
   private void check(boolean compose) throws Exception {
@@ -166,6 +248,7 @@ public final class WebViewTest {
       settle();
       expect("\"undefined\"", eval("typeof app"));
     }
+    if (Mac.require().name().equals("webkit-macos")) darkening();
     web.destroy();
     if (Mac.loading()) throw new AssertionError("still busy after destroy");
   }
