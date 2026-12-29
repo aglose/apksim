@@ -456,6 +456,7 @@ public class SimRunner extends RobolectricTestRunner {
       // SystemClock's shadow reads it; super publishes it again.
       org.robolectric.config.ConfigurationRegistry.instance = new org.robolectric.config.ConfigurationRegistry(config.map());
       ShadowSimProcess.starting(manifest);
+      SysProps.publish();  // --prop and setprop: before the static initializer of the app's Application
       Device.configured = false;
       DeviceSettings.seed();
       AdbServer.loaded();  // `adb install` of this build over another one: its answer, before the app's own code

@@ -12,7 +12,7 @@ import org.robolectric.shadows.ShadowSystemProperties;
 
 /**
  * The Android system properties somebody set: {@code --prop NAME=VALUE} at the launch, {@code adb shell setprop} since.
- * They are read by {@code android.os.SystemProperties} (from before Application.attachBaseContext), {@code getprop}, the
+ * They are read by {@code android.os.SystemProperties} (from before the first code of the app's), {@code getprop}, the
  * app's native code ({@code __system_property_get}, native/bionic_common.c), {@code Log.isLoggable} ({@link LogTags}) and,
  * for those Android makes a Build field of, {@link DeviceIdentity}. As on a device they outlive the app's process: over
  * {@code adb install} and {@code am force-stop} ({@link Updates}), and over the processes of an {@code apksim maestro}
@@ -100,7 +100,7 @@ final class SysProps {
     else SET.put(name, value);
   }
 
-  /** Before each Application is attached (no lambda: it runs in every launch): Robolectric's shadow, which android.os.SystemProperties reads, starts afresh in each test. */
+  /** Before each Application's class is loaded (no lambda: it runs in every launch): Robolectric's shadow, which android.os.SystemProperties reads, starts afresh in each test. */
   static void publish() {
     synchronized (SET) {
       for (Map.Entry<String, String> e : SET.entrySet()) ShadowSystemProperties.override(e.getKey(), e.getValue());

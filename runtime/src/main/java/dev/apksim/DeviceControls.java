@@ -111,7 +111,6 @@ final class DeviceControls {
   private static final int TAG_STATUS_BAR = 40;
   private static final int TAG_NAV_BAR = 41;
   private static final int TAG_LAYOUT_BOUNDS = 28;
-  private boolean layoutBounds;
   private static final int TAG_SHOW_TAPS = 58;
   private static final int TAG_BIOMETRICS_ENROLLED = 25;
   private static final int TAG_APPEARANCE = 8;
@@ -1064,10 +1063,9 @@ final class DeviceControls {
         if (a.length >= 2 && a[1].equals("taps")) return showTaps(a.length > 2 ? a[2] : null);
         // debug layout on|off: Developer options' "Show layout bounds" (views and Compose).
         if (a.length < 3 || !a[1].equals("layout") || !a[2].matches("on|off|toggle")) return Answers.failed("usage: debug layout on|off|toggle, debug taps [on|off|toggle]");
-        boolean on = a[2].equals("toggle") ? !layoutBounds : a[2].equals("on");
-        layoutBounds = on;
+        boolean on = a[2].equals("toggle") ? !"true".equals(SysProps.get("debug.layout")) : a[2].equals("on");
         SimWindow.setMenuState(TAG_LAYOUT_BOUNDS, on);
-        org.robolectric.shadows.ShadowSystemProperties.override("debug.layout", String.valueOf(on));
+        SysProps.set("debug.layout", String.valueOf(on));
         int compose = 0;
         int missed = 0;
         for (android.view.View root : rootViews()) {

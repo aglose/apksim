@@ -4,7 +4,7 @@
 Usage: prop-check.py APK [--apksim COMMAND] [--ports FIRST]
 
 Headless, on a Mac or in the Linux image, with no adb needed (it speaks to the --adb port itself):
-- a cold launch and a warm one, which a standby takes: Application.onCreate reads each value from Java and from native code,
+- a cold launch and a warm one, which a standby takes: the Application's static initializer and onCreate read each value from Java, and onCreate from native code,
   whole, with quotes, commas, `=`, a line break and what looks like an option of apksim's in it; `getprop` prints it; the
   last of two options for one name wins, an empty one takes it back; and Build.BRAND comes from ro.product.brand;
 - `setprop` changes one, keeps to Android's limits, and gives a ro. property a value once;
@@ -104,8 +104,9 @@ class Instance:
 
 
 def created(app):
-    """What Application.onCreate read (ComposeApp.kt): (from Java, from native code, Build.BRAND)."""
-    m = re.search(r"property: java=\[(.*?)\] native=\[(.*?)\] brand=(\S+)", app.log(), re.S)
+    """What Application.onCreate read (ComposeApp.kt): (from Java, from native code, Build.BRAND, whether its class's static
+    initializer had read the same)."""
+    m = re.search(r"property: java=\[(.*?)\] native=\[(.*?)\] brand=(\S+) init=(\S+)", app.log(), re.S)
     return m and m.groups()
 
 
@@ -138,7 +139,7 @@ def main():
             app = Instance(args, out, *options, warm=how == "warm")
             pid = re.search(r"\bpid[= ](\d+)", app.say("stats"))
             check(pid and (int(pid[1]) == app.proc.pid) == (how == "cold"), f"the launch is {how}: {pid and pid[0]}, launched as {app.proc.pid}")
-            check(created(app) == (TRICKY, TRICKY, "PropBrand"), f"{how}: Application.onCreate reads the values in Java and native code: {created(app)}")
+            check(created(app) == (TRICKY, TRICKY, "PropBrand", "true"), f"{how}: Application.onCreate reads the values in Java and native code, and its class's initializer did: {created(app)}")
             check(app.shell("getprop " + NAME) == (TRICKY + "\n", 0), f"{how}: getprop prints it")
             check(app.shell("getprop debug.apksim.gone unset") == ("unset\n", 0), f"{how}: an empty value takes an earlier option back")
             app.quit()
@@ -157,10 +158,13 @@ def main():
         kept = {"debug.apksim.gone": "back", NAME: "set \"live\", a=b", "debug.apksim.long": "é" * 45 + "x", "ro.apksim.long": "x" * 300,
                 "ro.product.brand": "PropBrand", "log.tag.PropCheck": ""}
         check(all(app.shell("getprop " + n) == (v + "\n", 0) for n, v in kept.items()), "getprop has what was set, and nothing of what was refused")
+        app.say("debug layout on")
+        check(app.shell("getprop debug.layout") == ("true\n", 0), "`debug layout` sets the property that getprop reads")
+        app.say("debug layout off")
         app.shell("am force-stop dev.apksim.other")  # (nothing: another app's)
         app.quit()
         app = Instance(args, out, *options, *run)
-        check(created(app) == ("set \"live\", a=b",) * 2 + ("PropBrand",), f"the next process of a maestro run starts with what setprop set: {created(app)}")
+        check(created(app) == ("set \"live\", a=b",) * 2 + ("PropBrand", "true"), f"the next process of a maestro run starts with what setprop set: {created(app)}")
         check(all(app.shell("getprop " + n) == (v + "\n", 0) for n, v in kept.items()), "and has all of it, though its launch options are the first one's")
         app.quit()
 

@@ -90,6 +90,7 @@ class DeviceIdentityTest {
   fun aSystemPropertyGivenAtLaunchIsThereBeforeTheApplicationStarts() {
     val prop = args.getString("prop")
     assumeTrue("run with -e prop P and the --prop options above", prop != null)
+    assertEquals(prop, ComposeApp.propAtInit)
     assertEquals(prop, ComposeApp.propAtCreate)
     assertEquals(prop, systemProperty("debug.apksim.launch"))
     assertArrayEquals(arrayOf(prop!!, "${prop.toByteArray().size}", "debug.apksim.launch=$prop"), PropertyFixture.read("debug.apksim.launch"))

@@ -403,7 +403,7 @@ its input. Your Mac's microphone is never used.
 is API 37. In test runs leave `FINGERPRINT` alone: with a device's, Compose's test rule waits for draw passes that
 never come.
 
-With the default engine, **`--prop`** sets a property before `Application.onCreate` on cold and warm launches.
+With the default engine, **`--prop`** sets a property before the app's first code runs, on cold and warm launches.
 The app can read it through `android.os.SystemProperties` or native code. You can read it with `adb shell getprop`.
 
 - **Names and values** follow Android's rules: letters, digits and `_ - . @ :` in a name, and at most 91 bytes in a
@@ -411,6 +411,7 @@ The app can read it through `android.os.SystemProperties` or native code. You ca
 - **Several for one name:** the last one wins. `--prop NAME=` takes away one that a saved configuration sets.
 - **`Build` fields** follow their property: `--prop "ro.product.model=Pixel 9"` changes `Build.MODEL` too. If `--build` (or
     `--serial`, for `ro.serialno`) sets the same field, it wins for the field.
+    They are set just before `Application.attachBaseContext`; the property itself is there earlier.
 - **Limits:** `ro.build.version.sdk` cannot be changed. `persist.sys.timezone` and `persist.sys.locale` change only the
     property: use `--timezone` and `--locale` for the device's.
 - **While the app runs**, `adb shell setprop` changes a property, except a `ro.` one that has a value. See

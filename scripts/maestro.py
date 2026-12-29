@@ -387,8 +387,8 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             return dict(prop.split("=", 1) for prop in f.read().split("\0") if prop)
 
     def stopped_prop(self, line):
-        """The Answer to a plain `setprop NAME VALUE`, or `getprop NAME` of one that was set, while no process runs: on a
-        device neither needs the app. None for any other line, which does."""
+        """The Answer to a plain `setprop NAME VALUE`, or `getprop NAME` of one that was set or that only somebody sets
+        (debug., log.tag.), while no process runs: on a device neither needs the app. None for any other line, which does."""
         words = shlex.shlex(line, posix=True, punctuation_chars=True)
         words.whitespace_split, words.commenters = True, ""
         try:
@@ -396,8 +396,8 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             props = self.read_props()
         except (ValueError, OSError):  # an open quote, or no process has run yet
             return None
-        if len(words) == 2 and words[0] == "getprop" and words[1] in props:
-            return Answer(props[words[1]].encode() + b"\n")
+        if len(words) == 2 and words[0] == "getprop" and (words[1] in props or words[1].startswith(("debug.", "log.tag."))):
+            return Answer(props.get(words[1], "").encode() + b"\n")
         if len(words) != 3 or words[0] != "setprop":
             return None
         name, value = words[1:]

@@ -405,10 +405,12 @@ async def run(tmp):
         check(device.ran[ran:] == ("shell,v2,raw:setprop debug.live 'it runs'",), "a running app's setprop is its adb shell's, unchanged")
         await shell(port, "am force-stop " + PKG)
         check(await shell(port, "getprop debug.live") == ("x=y\nz\n", 0), "getprop after stopApp reads what the app's process left")
-        check((await shell(port, "getprop debug.unknown"))[1] == 1, "one that nobody set still needs the app")
+        check(await shell(port, "getprop debug.unknown") == ("\n", 0), "a debug. one that nobody set is empty")
+        check((await shell(port, "getprop ro.product.model"))[1] == 1, "one that apksim may give a value still needs the app")
         check(await shell(port, "setprop debug.stopped \"it's \\\"1\\\" & 2\"") == ("", 0) and await shell(port, "getprop debug.stopped") == ("it's \"1\" & 2\n", 0),
               "setprop after stopApp sets one, read as a shell reads the line")
-        check(await shell(port, "setprop debug.first ''") == ("", 0) and "debug.first" not in file.read_text(), "and an empty value clears one")
+        check(await shell(port, "setprop debug.first ''") == ("", 0) and "debug.first" not in file.read_text() and await shell(port, "getprop debug.first") == ("\n", 0),
+              "and an empty value clears one")
         before = file.read_text()
         for bad, why in (("debug..x 1", "not a property name"), (".x 1", "not a property name"), ("a/b 1", "not a property name"), ("debug.x " + "é" * 46, "longer than 91 bytes"),
                          ("ro.x 1", "ro. property")):

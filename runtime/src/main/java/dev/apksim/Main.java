@@ -105,7 +105,7 @@ public final class Main {
       Standby.halt(2);
       return;
     }
-    if (!SysProps.launch()) {  // --prop: before the app's attachBaseContext (SysProps.publish)
+    if (!SysProps.launch()) {  // --prop: before the app's first code (SysProps.publish)
       Standby.halt(2);
       return;
     }

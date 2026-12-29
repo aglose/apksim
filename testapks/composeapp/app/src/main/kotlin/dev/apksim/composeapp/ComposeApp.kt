@@ -87,9 +87,9 @@ open class ComposeApp : Application() {
         "model=$modelAtCreate release=${Build.VERSION.RELEASE} bluetooth=$bluetoothOnAtCreate")
     // apksim's `--prop debug.apksim.launch=VALUE` (scripts/prop-check.py reads the line); native code sees the same.
     // Only in apksim's default engine: the ART one has no --prop, nor native code without --allow-native.
-    propAtCreate = if (Build.FINGERPRINT == "robolectric") systemProperty("debug.apksim.launch") else ""
+    propAtCreate = launchProperty()
     if (propAtCreate != "") {
-      Log.i("ComposeApp", "property: java=[$propAtCreate] native=[${PropertyFixture.read("debug.apksim.launch")?.get(0)}] brand=${Build.BRAND}")
+      Log.i("ComposeApp", "property: java=[$propAtCreate] native=[${PropertyFixture.read("debug.apksim.launch")?.get(0)}] brand=${Build.BRAND} init=${propAtInit == propAtCreate}")
     }
     uiAtCreate = describeUi(this)
     Log.i("ComposeApp", "ui: $uiAtCreate")
@@ -262,6 +262,9 @@ open class ComposeApp : Application() {
     @Volatile var modelAtCreate: String? = null
     /** The system property debug.apksim.launch in onCreate, "" without one (apksim's --prop; DeviceIdentityTest). */
     @Volatile var propAtCreate = ""
+    /** The same in this class's static initializer, before there is an Application. */
+    val propAtInit = launchProperty()
+    private fun launchProperty() = if (Build.FINGERPRINT == "robolectric") systemProperty("debug.apksim.launch") else ""
     /** "available" once the callback listenForTheNetwork registered heard of a network. */
     val startupNetwork = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** What a default callback and a connectivity/Wi-Fi receiver registered in onCreate heard, in order. */

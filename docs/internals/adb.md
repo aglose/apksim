@@ -231,11 +231,14 @@ starts one. The command returns once that process has loaded the app, and the re
 
 **System properties** (`SysProps`, issue 1627). One map holds what `--prop NAME=VALUE` gave the launch and `adb shell
 setprop` set since. What reads it:
-- `android.os.SystemProperties`: `SysProps.publish` puts them into Robolectric's shadow before `Application.attachBaseContext`, and again for each test
+- `android.os.SystemProperties`: `SysProps.publish` puts them into Robolectric's shadow before the app's `Application` class is loaded (`SimTestEnvironment.setUpApplicationState`),
+  so its static initializer, constructor and `AppComponentFactory` read them, and again for each test
   (a non-numeric value read as a number gives the default: `ShadowSimSystemProperties`).
 - `getprop`, `Log.isLoggable` (`log.tag.*`, `LogTags`), and the app's native code (`__system_property_get` and its siblings: native.md).
 - the `Build` fields Android fills from a property (`SysProps.buildField`: `ro.product.model` is `Build.MODEL`), as `DeviceIdentity` sets them.
   `--build` and `--serial` win for the field, being about the field; the property reads as given. A later `setprop` changes no field, as on a device.
+  The fields are set just before `Application.attachBaseContext`, as `--build`'s are: a static initializer still sees the framework's.
+- `debug layout` (Show layout bounds) sets `debug.layout` through it.
 
 The rules are init's (`PropSpec`, no Android types, so that `serve` checks a catalogue's options with it): a name of
 `[A-Za-z0-9_.@:-]` with single dots inside, a value of at most 91 bytes unless the name starts with `ro.`, and a `ro.`
@@ -253,7 +256,7 @@ What keeps them: `Updates` (install, force-stop) hands the map on, and the next 
 `--prop`, which are in the map or were changed since. A secondary process of `--processes declared` starts with
 what is set then. The processes of an `apksim maestro` run share a file ("Maestro" below). *Not done*: a restart of the app's own (`Restarts`)
 starts from the command line, so `--prop` is there and `setprop` values are not; a `setprop` does not reach a secondary process that already runs; native
-code has no `__system_property_set`, `_foreach` or `_wait`.
+code has no `__system_property_set`, `_foreach` or `_wait`, and `_serial` and `_area_serial` stay 0, so code that caches a value by its serial misses a later `setprop`.
 
 Checked: `scripts/prop-check.py` (cold and warm, Java and native code, a value made of what shells and the launcher treat specially, the refusals, the maestro
 file; also in the image), `DeviceIdentityTest` with options (CI), `LogTagTest`, `HostAllowCheck` (serve yes, a page no), `maestro-link-check.py`, `adb-check.py --update`.
@@ -561,7 +564,7 @@ asked of the new process; any other call (a tap, text, a swipe) fails with the d
 System properties are the device's, so they outlive its processes (issue 1627). Each worker gets the run's `--prop` options and
 `-Dapksim.propsFile=HOME/system-properties`: the first one writes the options there, `setprop` rewrites the file (by rename), and a process that finds it
 starts from it in place of its options. `pm clear` leaves it. With no worker running, maestro.py answers a plain `setprop NAME VALUE` and `getprop NAME` from the file itself
-(`stopped_prop`; not `ro.` names, whose write-once rule needs the framework's defaults). The app can write the file, as it can call setprop, so the host does not follow a
+(`stopped_prop`; a `debug.` or `log.tag.` name nobody set is empty, any other unset one needs the app, which may have a default; `setprop` refuses `ro.` names, whose write-once rule needs those defaults). The app can write the file, as it can call setprop, so the host does not follow a
 link there. maestro.py prints the run's `adb -s localhost:PORT`, whose proxy stays when a worker is replaced (a worker's own port does not). ART has no `--prop`:
 `apksim maestro --engine art --prop ...` is refused, as the engine's own option parser refuses it. By hand with Maestro: `scripts/maestro-prop-check.py`.
 The restart count starts again at `am force-stop` and `pm clear`, and a loop (a fourth restart within 60 s) is said on stdout. `scripts/maestro-link-check.py` (quick check, against a stand-in worker); the real thing by hand with
