@@ -190,6 +190,8 @@ a("back")
 until(b, "nodes", "Behind the dialogs")
 a("back")
 until(b, "nodes", "Activity bottom 1734")
+# The nodes are there before the window has the focus back, and a show request made meanwhile is ignored.
+assert a("settle 10000 300").startswith("settled")
 # A new activity without an editor must not inherit the previous one's request.
 a("tap-text Show insets")
 until(b, "nodes", "Activity bottom 1140")
