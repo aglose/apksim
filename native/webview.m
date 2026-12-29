@@ -207,6 +207,7 @@ static NSString *featureLeftOn(WKPreferences *p) {
 @interface PageStore : NSObject {
 @public
   WKWebsiteDataStore *data;
+  jlong profile;
   int fills;
   BOOL filled;
   pid_t filledIn;
@@ -224,7 +225,7 @@ static NSMutableDictionary<NSNumber *, PageStore *> *profiles;
 static PageStore *storeFor(jlong profile) {
   return profile ? profiles[@(profile)] : defaultStore;
 }
-static id proxy;                          // the store's (nw_proxy_config_t)
+static NSString *proxyPort, *proxyUser, *proxyPassword;  // nil while the network is closed
 static WKContentRuleList *ruleList;
 static NSString *rulesFolder;
 static BOOL webOpen;                      // pages reach the web, by PageProxy
@@ -288,9 +289,19 @@ static void namesAreKept(WKWebsiteDataStore *dataStore, dispatch_block_t then) {
   onMainAfter(20, ^{ say(@"WebKit did not say within 20 s whether it looks up names"); });  // no answer is not a no
 }
 
-// The data store with `proxy` and no way round it, or `whyNot`.
-static void useProxy(WKWebsiteDataStore *dataStore) {
+// A CONNECT identifies the store even for a CORS preflight, where WebKit omits the view's mark.
+// The same PageProxy and password for every store. No profile name or id goes to the server.
+static void useProxy(PageStore *store) {
   if (@available(macOS 14.0, *)) {
+    WKWebsiteDataStore *dataStore = store->data;
+    nw_proxy_config_t proxy;
+    if (proxyPort) {
+      NSString *user = store->profile ? [NSString stringWithFormat:@"%@-%@", @(store->profile), proxyUser] : proxyUser;
+      proxy = nw_proxy_config_create_http_connect(nw_endpoint_create_host("127.0.0.1", proxyPort.UTF8String), NULL);
+      nw_proxy_config_set_username_and_password(proxy, user.UTF8String, proxyPassword.UTF8String);
+    } else {
+      proxy = nw_proxy_config_create_socksv5(nw_endpoint_create_host("127.0.0.1", "1"));
+    }
     nw_proxy_config_set_failover_allowed(proxy, false);
     dataStore.proxyConfigurations = @[proxy];
     if (dataStore.proxyConfigurations.count == 1 && !nw_proxy_config_get_failover_allowed(dataStore.proxyConfigurations[0])) return;
@@ -319,8 +330,7 @@ static void useRules(NSString *name, NSArray<NSString *> *schemes, NSString *res
 // addresses, so it is not enough). Where WebKit has no feature for DNS prefetching (macOS 27.2), the proxy stands in for it.
 static void closeNetwork(void) {
   if (@available(macOS 14.0, *)) {
-    proxy = nw_proxy_config_create_socksv5(nw_endpoint_create_host("127.0.0.1", "1"));
-    useProxy(defaultStore->data);
+    useProxy(defaultStore);
   } else {
     whyNot = @"pages need macOS 14 or later";
   }
@@ -2114,7 +2124,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpening(JNIEnv *env, jc
 static void checkProfiles(NSEnumerator<PageStore *> *stores, dispatch_block_t done) {
   PageStore *store = stores.nextObject;
   if (!store || whyNot) { done(); return; }
-  useProxy(store->data);
+  useProxy(store);
   if (whyNot) { done(); return; }
   namesAreKept(store->data, ^{ checkProfiles(stores, done); });
 }
@@ -2150,9 +2160,10 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeOpen(JNIEnv *env, jclas
         noNetwork = reach != 0;  // Mac.WEB
         namesAlone = reach == 2;  // Mac.ASKED
         answered = digits(addresses);
-        proxy = nw_proxy_config_create_http_connect(nw_endpoint_create_host("127.0.0.1", @(port).stringValue.UTF8String), NULL);
-        nw_proxy_config_set_username_and_password(proxy, user.UTF8String, password.UTF8String);
-        useProxy(defaultStore->data);
+        proxyPort = @(port).stringValue;
+        proxyUser = user;
+        proxyPassword = password;
+        useProxy(defaultStore);
       }
     }
     if (whyNot) {
@@ -2236,9 +2247,10 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativePrepareProfile(JNIEnv *
       if (whyNot || storeFor(profile)) return;
       if (!profiles) profiles = [NSMutableDictionary dictionary];
       PageStore *store = [PageStore new];
+      store->profile = profile;
       profiles[@(profile)] = store;
       ready = NO;
-      useProxy(store->data);
+      useProxy(store);
       if (whyNot) pagesAreReady();
       else namesAreKept(store->data, ^{ pagesAreReady(); });
     });
@@ -2253,7 +2265,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeReset(JNIEnv *env, jcla
       if (whyNot) return;
       ready = NO;
       defaultStore = [PageStore new];
-      useProxy(defaultStore->data);
+      useProxy(defaultStore);
       namesAreKept(defaultStore->data, ^{ pagesAreReady(); });
     });
   });
@@ -2327,23 +2339,32 @@ JNIEXPORT jobjectArray JNICALL Java_dev_apksim_webview_Mac_nativeCookies(JNIEnv 
     dispatch_semaphore_t answered = dispatch_semaphore_create(0);
     __block NSMutableArray<NSString *> *fields;
     onMain(^{
+      // A different view may be compiling rules or preparing its store. Wait in order with writes and loads.
+      // Reset reuses id zero, so check the actual store both when starting the read and when WebKit answers.
       PageStore *store = storeFor(profile);
-      if (!ready || !store || !store->filled) {
-        dispatch_semaphore_signal(answered);
-        return;
-      }
-      [store->data.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *all) {
-        fields = [NSMutableArray array];
-        if (networkProcess(store->data) != store->filledIn) {  // another one answers, or none: that there are no cookies is not the pages' doing
-          [fields addObject:@"lost"];
+      whenReady(^{
+        if (!store || store != storeFor(profile) || !store->filled) {
+          dispatch_semaphore_signal(answered);
+          return;
         }
-        for (NSHTTPCookie *k in all) {
-          NSString *site = [k.sameSitePolicy isEqual:NSHTTPCookieSameSiteLax] ? @"lax" : [k.sameSitePolicy isEqual:NSHTTPCookieSameSiteStrict] ? @"strict" : @"";
-          [fields addObjectsFromArray:@[k.name, k.value, k.domain, k.path, k.secure ? @"1" : @"", k.HTTPOnly ? @"1" : @"", site,
-                                        k.expiresDate ? [NSString stringWithFormat:@"%lld", (long long)floor(k.expiresDate.timeIntervalSince1970 * 1000)] : @""]];
-        }
-        dispatch_semaphore_signal(answered);
-      }];
+        int fill = store->fills;
+        [store->data.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *all) {
+          if (store != storeFor(profile) || fill != store->fills) {
+            dispatch_semaphore_signal(answered);
+            return;
+          }
+          fields = [NSMutableArray array];
+          if (networkProcess(store->data) != store->filledIn) {  // another one answers, or none: that there are no cookies is not the pages' doing
+            [fields addObject:@"lost"];
+          }
+          for (NSHTTPCookie *k in all) {
+            NSString *site = [k.sameSitePolicy isEqual:NSHTTPCookieSameSiteLax] ? @"lax" : [k.sameSitePolicy isEqual:NSHTTPCookieSameSiteStrict] ? @"strict" : @"";
+            [fields addObjectsFromArray:@[k.name, k.value, k.domain, k.path, k.secure ? @"1" : @"", k.HTTPOnly ? @"1" : @"", site,
+                                          k.expiresDate ? [NSString stringWithFormat:@"%lld", (long long)floor(k.expiresDate.timeIntervalSince1970 * 1000)] : @""]];
+          }
+          dispatch_semaphore_signal(answered);
+        }];
+      });
     });
     if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC))) {
       static dispatch_once_t once;

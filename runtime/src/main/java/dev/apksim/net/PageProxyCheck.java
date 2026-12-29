@@ -164,6 +164,14 @@ final class PageProxyCheck {
       same("HTTP/1.1 405 Method Not Allowed", () -> ask(s, "GET http://h1.localhost:" + plain + "/a HTTP/1.1\r\nProxy-Authorization: Basic " + basic(proxy.password()) + "\r\n"), "anything but CONNECT");
     }
 
+    try (Socket s = new Socket(InetAddress.getLoopbackAddress(), proxy.port())) {
+      s.setSoTimeout(5000);
+      String target = "h1.localhost:" + plain;
+      same("HTTP/1.1 407 Proxy Authentication Required", () -> ask(s, connect(target, "7-" + proxy.user(), "wrong")), "a profile still needs the password");
+      same("HTTP/1.1 200 Connection established", () -> ask(s, connect(target, "7-" + proxy.user(), proxy.password())), "a named store on the same proxy");
+      same("200 /named", () -> http(s, "/named"), "the named store reaches the server");
+    }
+
     System.out.println("== protocols");
     same("200 HTTP_1_1 /a", () -> get(page, "https://h1.localhost:" + h1 + "/a"), "https, a server without h2");
     same("200 HTTP_2 /b", () -> get(page, "https://h2.localhost:" + h2 + "/b"), "https, a server with h2");
@@ -1136,7 +1144,12 @@ final class PageProxyCheck {
   }
 
   private static String connect(String target, String password) {
-    return "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\nProxy-Authorization: Basic " + basic(password) + "\r\n";
+    return connect(target, proxy.user(), password);
+  }
+
+  private static String connect(String target, String user, String password) {
+    String encoded = Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.US_ASCII));
+    return "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\nProxy-Authorization: Basic " + encoded + "\r\n";
   }
 
   /** Sends a head (without its empty line) and reads one; the status line. */

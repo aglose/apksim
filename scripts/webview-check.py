@@ -287,6 +287,27 @@ def app(log, port, *options):
             proc.terminate()  # this script's own instance
 
 
+def profile_relaunch(out, port, options):
+    """Ordinary launches share a private data slot. Each profile should recover just its own server cookie."""
+    site = "https://web.apksim.test"
+    for launch in ("first", "second"):
+        fresh = ["--fresh"] if launch == "first" else []
+        with app(out / f"profiles-{launch}.log", port, "--no-autofill", "--no-network", "--data-slots", "webprofiles", *options, *fresh) as (say, proc):
+            for name in ("work", "other", "Default"):
+                prefix = "apksim://webview?" + ("" if name == "Default" else f"profile={name}&")
+                cookie = f"account={name}"
+                if launch == "first":
+                    url = site + "/set?cookie=" + urllib.parse.quote(cookie + "; Path=/; HttpOnly", safe="")
+                    say("open " + prefix + "url=" + urllib.parse.quote(url, safe=""))
+                    say("settle 15000")
+                    say("back")
+                say("open " + prefix + "url=" + urllib.parse.quote(site + "/sent", safe=""))
+                say("settle 15000")
+                nodes = say("nodes")
+                check(f"{name} has its own cookie on the {launch} launch", f'text="title: sent {cookie}, progress 100"' in nodes, nodes[:800])
+                say("back")
+
+
 def web(out, port):
     out = out / "web"
     out.mkdir(exist_ok=True)
@@ -301,13 +322,14 @@ def web(out, port):
         return settled, " ".join(lines[:2])
 
     with servers(out) as (ports, options, asked):
-        log = suite(out, "web", *options, tests=NETWORK_TEST, least=58, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
+        log = suite(out, "web", *options, tests=NETWORK_TEST, least=63, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
         said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView does not call")
         check(f"and the log says once that shouldInterceptRequest is not called for this machine's own servers ({said})", said == 1)
         check("and once that a page from a file has read what its server does not allow", log.count("which does not allow it (no Access-Control-Allow-Origin)") == 1)
         suite(out, "web-profiles-offline", "--no-network", *options, tests=f"{NETWORK_TEST}#profilesIsolateCookiesAndStorage",
               least=1, skips=0, extras=("-e", "webviewWeb", str(ports["http"]), "-e", "profilesOffline", "true"))
-        for case in ("aTextMayNameTheWeb", "aTextMayNameWhatIsBesideIt", "aScriptMayNameWhatIsBesideIt", "aTextMayHaveAFileToFetch"):  # each the first to need the web
+        profile_relaunch(out, port, options)
+        for case in ("defaultHasCookiesAfterANamedPage", "aTextMayNameTheWeb", "aTextMayNameWhatIsBesideIt", "aScriptMayNameWhatIsBesideIt", "aTextMayHaveAFileToFetch"):  # each the first to need the web
             log = suite(out, f"web-{case}", *options, tests=f"{NETWORK_TEST}#{case}", least=1, skips=0, extras=("-e", "webviewWeb", str(ports["http"])))
             said = log.count("known gaps: the app called WebViewClient.shouldInterceptRequest. WebView does not call")
             check(f"and the log does not say that shouldInterceptRequest is not called ({said})", said == 0)

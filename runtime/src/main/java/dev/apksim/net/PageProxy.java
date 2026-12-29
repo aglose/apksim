@@ -75,7 +75,11 @@ public final class PageProxy {
   private record Failed(Failure failure, Net.Route route) {}
 
   /** A request of a page's. `view`: what webview.m put on it to tell whose it is, or null. The headers are as WebKit sent them. */
-  public record Ask(String method, String url, String view, Map<String, String> headers) {}
+  public record Ask(String method, String url, String view, Map<String, String> headers, long profile) {
+    public Ask(String method, String url, String view, Map<String, String> headers) {
+      this(method, url, view, headers, 0);
+    }
+  }
 
   /** What the app has for it. `body` null: nothing. */
   public record Answer(int status, String reason, Map<String, String> headers, InputStream body) {}
@@ -105,7 +109,7 @@ public final class PageProxy {
   private final Predicate<String> untouched;
   private final ServerSocket server;
   private final String user = random(), password = random();
-  private final byte[] basic = Base64.getEncoder().encode((user + ":" + password).getBytes(StandardCharsets.US_ASCII));
+  private final byte[] basic = (user + ":" + password).getBytes(StandardCharsets.US_ASCII);
   private final Set<Conn> open = ConcurrentHashMap.newKeySet();
   private final Map<Socket, String> names = new ConcurrentHashMap<>();
   private DeviceCa ca;
@@ -379,6 +383,8 @@ public final class PageProxy {
     boolean here;
     /** Connected through SOCKS5 (Linux WebKitGTK) rather than HTTP CONNECT (macOS WKWebView). */
     boolean socks;
+    /** The store that made this CONNECT. Default and SOCKS5 use zero. */
+    long profile;
     final long began = System.nanoTime();
     private Socket up;
     private boolean closed;
@@ -523,7 +529,7 @@ public final class PageProxy {
         reply(out, "405 Method Not Allowed", "Allow: CONNECT\r\nConnection: close");
         return null;
       }
-      if (admitted(DeviceProxy.headers(in))) return p[1];
+      if (admitted(c, DeviceProxy.headers(in))) return p[1];
       reply(out, "407 Proxy Authentication Required", "Proxy-Authenticate: Basic realm=\"apksim\"" + (again ? "\r\nConnection: close" : ""));
       if (again) return null;
     }
@@ -596,11 +602,25 @@ public final class PageProxy {
     return host + ":" + port;
   }
 
-  private boolean admitted(List<String> headers) {
+  private boolean admitted(Conn c, List<String> headers) {
     for (String h : headers) {
       if (!h.regionMatches(true, 0, "Proxy-Authorization:", 0, 20)) continue;
       String v = h.substring(20).strip();
-      if (v.regionMatches(true, 0, "Basic ", 0, 6) && MessageDigest.isEqual(v.substring(6).strip().getBytes(StandardCharsets.ISO_8859_1), basic)) return true;
+      if (!v.regionMatches(true, 0, "Basic ", 0, 6)) continue;
+      try {
+        byte[] given = Base64.getDecoder().decode(v.substring(6).strip());
+        if (MessageDigest.isEqual(given, basic)) return true;
+        // webview.m prefixes a named store's numeric id and a dash to the full username.
+        int prefix = given.length - basic.length;
+        if (prefix < 2 || prefix > 20 || given[prefix - 1] != '-') continue;
+        if (!MessageDigest.isEqual(Arrays.copyOfRange(given, prefix, given.length), basic)) continue;
+        long id = Long.parseLong(new String(given, 0, prefix - 1, StandardCharsets.US_ASCII));
+        if (id <= 0) continue;
+        c.profile = id;
+        return true;
+      } catch (IllegalArgumentException ignored) {
+        // Invalid Base64 or store id.
+      }
     }
     return false;
   }

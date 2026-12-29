@@ -79,12 +79,12 @@ final class PageRequests {
     return r == null ? null : part(a, answer(r));
   }
 
-  /** The view the request says. WebKit's question before a request to another site does not: it is of the only view, or of one with a page of the site that asks. */
+  /** WebKit omits the mark on a preflight. Only consider views of the store that made the connection. */
   private static SimWebView of(PageProxy.Ask a) {
     if (a.view() != null) return Mac.marked(a.view());
     String origin = a.headers().get("Origin");
     if (origin == null || !a.method().equals("OPTIONS")) return null;  // of a view whose client does not ask
-    List<SimWebView> all = Mac.views();
+    List<SimWebView> all = Mac.views(a.profile());
     if (all.size() == 1) return all.get(0);
     for (SimWebView v : all) if (v.asks() && v.isAt(origin)) return v;
     return null;

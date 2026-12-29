@@ -424,15 +424,21 @@ stand-in (including beam) list neither. `PROXY_OVERRIDE` and reverse bypass rema
   stand-ins. Geolocation grants and service worker settings are separate but do not control pages.
 - `WebViewProviderTest` checks the boundaries and binding errors. `WebViewNetworkTest.profilesIsolateCookiesAndStorage`
   checks cookie headers, script and server changes, local storage and cache between four views of one mapped
-  HTTPS origin, including a run with `--no-network` and an unmapped address (`webview-check.py` part `web`).
+  HTTPS origin. It skips providers without the feature. The Mac driver requires it and repeats the test with
+  `--no-network` and an unmapped address. The two reset tests reuse a profile name and origin in one JVM.
+  `webview-check.py` part `web` also opens the test app twice in one slot, checking different server cookies
+  for Default and two named profiles after the process ends.
 
 ## Cookies
 Each profile has one set of cookies: what it gives `CookieManager` is in its pages' requests, and a sign-in on a page is there for `getCookie`.
-- **Before the first web page** they are `ShadowSimCookieManager`'s list, so an app that only sets cookies starts no WebKit. `Mac.open` gives that list to
-  WebKit (`share`), ahead of what is loaded next. From then on a change goes to both, and what is read is read from WebKit first (`look`).
+- **Before the first page** they are `ShadowSimCookieManager`'s list, so an app that only sets cookies starts no WebKit. `Mac.prepare` gives WebKit
+  that list and the acceptance policy before creating a page, including Default. Another profile may already have opened the network, and
+  even a text where `needsWeb` sees no request can send one. From then on a change goes to both, and reads ask WebKit first (`look`).
 - **They are read each time**, as nothing in WebKit says that a page has changed them: an observer of its store hears of one change and never again. A read takes under
   1 ms and waits for 250 ms at most (`COOKIES_MS`), then the list as last seen answers and stderr says so. WebKit answers in the order it was asked, loads
-  included, and its thread never calls into Java, so the app's main thread can wait for it.
+  included, and its thread never calls into Java, so the app's main thread can wait for it. The same limit includes waiting for other views'
+  rule lists or store setup (`whenReady`). Otherwise removal could miss a cookie set by a page. A read checks the store object before
+  querying and again at completion, since reset reuses id zero for a new Default store.
 - WebKit's network process has them in memory alone. When it has ended (`_networkProcessIdentifier`, private, is another), an empty answer is not taken for a
   sign-out: pages get the list as last seen, but for what they have set since. The first page after that may have gone without.
 - A cookie WebKit does not take, one without a name, stays the app's alone (`notInPages`).
@@ -489,7 +495,9 @@ Each profile has one set of cookies: what it gives `CookieManager` is in its pag
 (network.md "Read, once somebody asks"), from the first page of a client whose class has such a method of its own (`asks`) until the test's reset. An app without one is as before: a pipe, HTTP/2.
 - **Whose request it is:** all pages share the one proxy, so each view's rule list has one more rule, which puts the header `X-Apksim-View` with the view's random number on every request
   (`modify-headers`, whose patterns `_setActiveContentRuleListActionPatterns:` allows; private). Workers, `srcdoc` frames and synchronous requests have it as well. The proxy takes it out again.
-  Two kinds have none: a WebSocket, which is not asked about, and the `OPTIONS` before a request to another site, which goes to the only view there is, or one that asks and is at that `Origin`.
+  Two kinds have none: a WebSocket, which is not asked about, and the `OPTIONS` before a request to another site. The latter goes to the only
+  view in the connection's profile, or one in that profile that asks and is at that `Origin`. Two views of one origin in the same profile
+  are still indistinguishable for that preflight. `WebViewInterceptTest.eachViewAsksItsOwnClient` gives two profiles different allowed headers.
   The compile costs 7 to 14 ms, once a view that asks. A client that comes when its page is there already gets the mark into that page (`_updateWebpagePreferences:`, private). So that no page is without one, a view
   that asks opens the web with its first load, whatever that is.
 - **Who else sees the mark:** a host whose TLS is relayed because it is on WebKit's https-only list, as nobody can take it out there: a random number of this run and the view's. Not localhost, this Mac's own addresses,
@@ -637,7 +645,7 @@ In the Linux Docker image (`docker/Dockerfile`, `ARG ENABLE_WEBVIEW=1`), `SimRun
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (28 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewInterceptTest` (17, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (58, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewInterceptTest` (17, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (63, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

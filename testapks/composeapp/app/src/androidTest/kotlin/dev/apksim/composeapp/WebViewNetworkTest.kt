@@ -667,7 +667,11 @@ class WebViewNetworkTest {
 
   /** The same HTTPS origin, reached through the mapped loopback fixture and PageProxy, in three stores. */
   @Test fun profilesIsolateCookiesAndStorage() {
-    assertTrue(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+    val supported = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    if (InstrumentationRegistry.getArguments().getString("profilesOffline") == "true") {
+      assertTrue("The Mac WebView must support MULTI_PROFILE", supported)
+    }
+    assumeTrue(supported)
     val work = onMain { ProfileStore.getInstance().getOrCreateProfile("work").cookieManager }
     cookies.setCookie(WEB, "account=default; Path=/")
     work.setCookie(WEB, "account=work; Path=/")
@@ -704,6 +708,62 @@ class WebViewNetworkTest {
       val events = load(again, blocked)
       assertTrue("$events", events.any { it.startsWith("error $blocked -2 net::ERR_INTERNET_DISCONNECTED") })
     }
+  }
+
+  /** A page writes the only cookie. Another view starts compiling its request rules just as the app clears it. */
+  @Test fun clearingCookiesWaitsForAnotherViewsRules() {
+    for (name in listOf(null, "work")) {
+      if (name != null && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) continue
+      val page = web(profile = name)
+      val jar = if (name == null) cookies else onMain { WebViewCompat.getProfile(page).cookieManager }
+      load(page, "$WEB/ok")
+      assertEquals("only=1", evaluate(page, "document.cookie='only=1; path=/'; document.cookie"))
+      val other = web(Asking())
+      val removed = AtomicReference<Boolean>()
+      onMain {
+        other.loadUrl("$WEB/ok?rules")
+        jar.removeAllCookies { removed.set(it) }
+      }
+      waitFor("removal") { removed.get() != null }
+      assertEquals("cookie removed from $name", true, removed.get())
+      assertEquals(emptySet<String>(), sent(page, "$WEB/headers"))
+      assertEquals(null, jar.getCookie(WEB))
+    }
+  }
+
+  /** A named page opened the network. The text gives no hint that it will use Default's cookies. */
+  private fun defaultAfterNamed(accept: Boolean) {
+    assumeTrue(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+    cookies.setAcceptCookie(accept)
+    cookies.setCookie(WEB, "account=default; Path=/")
+    load(web(profile = "work"), "$WEB/ok")
+    val normal = web()
+    val html = """<script>
+      fetch ('/headers').then(r => r.text()).then(t => {
+        document.title = t.includes('account=default') ? 'sent' : 'empty'
+      })
+    </script>"""
+    onMain { normal.loadDataWithBaseURL("$WEB/", html, "text/html", "utf-8", null) }
+    waitFor("the first fetch") { onMain { normal.title in listOf("sent", "empty") } }
+    assertEquals(if (accept) "sent" else "empty", onMain { normal.title })
+    if (!accept) evaluate(normal, "document['coo'+'kie']='refused=1; path=/'")
+    assertEquals(if (accept) "account=default" else "", evaluate(normal, "document['coo'+'kie']"))
+    assertEquals("account=default", cookies.getCookie(WEB))
+  }
+
+  @Test fun defaultHasCookiesAfterANamedPage() = defaultAfterNamed(true)
+
+  @Test fun defaultCanRefuseCookiesAfterANamedPage() = defaultAfterNamed(false)
+
+  /** A preflight without a view mark must never be handed to a different profile's client. */
+  @Test fun aProfileWithoutAnInterceptorDoesNotBorrowOne() {
+    assumeTrue(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+    load(web(Asking()), "$WEB/ok")
+    val other = web(profile = "other")
+    load(other, "$WEB/ok")
+    asked.clear()
+    assertEquals("failed TypeError", later(other, "fetch('$OTHER/ok', {headers: {'X-Ask': '1'}})"))
+    assertEquals(emptyList<String>(), asked.toList())
   }
 
   /** An app that signed in by itself opens its site: the first page has the cookies, whatever is in them. */
@@ -1509,6 +1569,15 @@ class WebViewNetworkTest {
     assertEquals("from the cache", got, text(web))
     assertNotEquals(cached, got)
     cached = got
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+      assertEquals(null, onMain { ProfileStore.getInstance().getProfile("reset") })
+      val named = web(profile = "reset")
+      assertEquals(emptySet<String>(), sent(named, "$WEB/headers"))
+      assertEquals("null", evaluate(named, "localStorage.getItem('reset')"))
+      evaluate(named, "localStorage.setItem('reset','yes'); document.cookie='reset=1; path=/'")
+      assertEquals(setOf("reset=1"), sent(named, "$WEB/headers"))
+      assertEquals("yes", evaluate(named, "localStorage.getItem('reset')"))
+    }
   }
 
   private companion object {

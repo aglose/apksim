@@ -91,6 +91,8 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
 
   WebProfile profile() { return profile; }
 
+  long profileId() { return profile == null ? 0 : profile.id; }
+
   private static final WebViewClient NO_CLIENT = new WebViewClient();
 
   private final WebView webView;
@@ -496,8 +498,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
 
   /** The page's way to the web, before what may need it. */
   private void openWeb() {
-    if (reaches()) Mac.open(internet(), profile);
-    else Mac.shareCookies(profile);
+    if (reaches()) Mac.open(internet());
     if (asks() && page != null) Mac.ask(page.id());
     if (asks() && arriving != null) Mac.ask(arriving.id());
   }

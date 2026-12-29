@@ -46,20 +46,20 @@ final class PageReader {
     }
 
     synchronized void leads(PageProxy.Ask from, String to) {
-      put(led, key(from.view(), to));
+      put(led, key(from, to));
     }
 
     synchronized boolean ledTo(PageProxy.Ask a) {
-      Long at = led.remove(key(a.view(), a.url()));
+      Long at = led.remove(key(a, a.url()));
       return at != null && System.nanoTime() - at < NOT_AGAIN;
     }
 
     synchronized void failed(PageProxy.Ask a) {
-      put(left, key(a.view(), a.url()));
+      put(left, key(a, a.url()));
     }
 
     synchronized boolean justLeft(PageProxy.Ask a) {
-      Long at = left.remove(key(a.view(), a.url()));
+      Long at = left.remove(key(a, a.url()));
       return at != null && System.nanoTime() - at < PageProxy.sameFailureMs * 1_000_000L;
     }
 
@@ -69,8 +69,10 @@ final class PageReader {
       left.clear();
     }
 
-    private static String key(String view, String url) {
-      int dot = view == null ? -1 : view.lastIndexOf('.');  // after it: whether it is the page itself
+    private static String key(PageProxy.Ask ask, String url) {
+      String view = ask.view();
+      if (view == null) return "profile-" + ask.profile() + " " + plain(url);
+      int dot = view.lastIndexOf('.');  // after it: whether it is the page itself
       return (dot < 0 ? view : view.substring(0, dot)) + " " + plain(url);
     }
 
@@ -226,7 +228,7 @@ final class PageReader {
     if (body == -1) body = 0;
     PageProxy.Ask ask = null;
     if (!socket) {
-      ask = new PageProxy.Ask(p[0], origin + p[1], view, headers(head));
+      ask = new PageProxy.Ask(p[0], origin + p[1], view, headers(head), c.profile);
       boolean askHere = proxy.asks(way.host(), way.tls()) || (c.socks && way.host().equals("localhost"));
       PageProxy.Asker asker = askHere ? proxy.asker() : null;
       boolean again = proxy.memory.justLeft(ask);  // WebKit's own second try

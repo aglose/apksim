@@ -352,6 +352,9 @@ looking no name up itself in either case.
   connected to only then. A kept server connection that turns out to be closed is tried anew for a request without a body that is not a POST. An answer of the server's that is
   cut short, in its headers too, is a reset for the page here too. 256 KB of headers at most.
   - The header `X-Apksim-View` says which view asks, is handed to the `Asker` and taken out before anything goes on.
+    WKWebView omits it on CORS preflights. For a named store, `useProxy` prefixes the CONNECT username with the numeric store id
+    and a dash. `PageProxy.admitted` still requires the full random username and password. `Conn.profile` identifies the store even
+    on a reused connection. Unmarked retries and redirects are tracked per store. Default and SOCKS5 have id zero.
   - On Linux SOCKS5 connections, `X-Apksim-Post` carries `<proxy_password>:<form_id>` for `postUrl` and form resubmissions
     (since WebKitGTK's `webkit_web_view_load_request` sends GET): `PageReader` always strips the header, validates the
     128-bit proxy password and normalized origin, consumes the armed body once (`takePost`), and rewrites the request to `POST`;

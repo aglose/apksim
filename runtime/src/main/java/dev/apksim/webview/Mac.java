@@ -113,12 +113,10 @@ public final class Mac {
    * Before the first thing of an app's pages that may need the web: they have no network until then, and an app that never
    * gets here has neither the proxy's threads nor its keys. What is asked of pages after this waits until they have it.
    */
-  static synchronized void open(boolean internet, WebProfile profile) {
-    boolean first = !opening;
+  static synchronized void open(boolean internet) {
+    if (opening) return;
     opening = true;
-    if (first) nativeOpening();
-    shareCookies(profile);  // after nativeOpening, before what is loaded next
-    if (!first) return;
+    nativeOpening();
     daemon(() -> {
       try {
         PageProxy p = PageProxy.start(NO_NETWORK, !internet, Mac::nativeOnlyItsOwn);
@@ -182,19 +180,13 @@ public final class Mac {
     return r == null ? null : r.get();
   }
 
-  static List<SimWebView> views() {
+  static List<SimWebView> views(long profile) {
     List<SimWebView> all = new ArrayList<>();
     for (WeakReference<SimWebView> r : views.values()) {
       SimWebView v = r.get();
-      if (v != null && !all.contains(v)) all.add(v);  // it has two pages while one is arriving
+      if (v != null && v.profileId() == profile && !all.contains(v)) all.add(v);  // it has two pages while one is arriving
     }
     return all;
-  }
-
-  /** Before a page that may have cookies, which it can without a network too. */
-  static synchronized void shareCookies(WebProfile profile) {
-    left = true;
-    if (profile == null || profile.id == 0) ShadowSimCookieManager.share(null, COOKIES);
   }
 
   /** WebKit's cookies, for CookieManager, which has the same. */
@@ -272,20 +264,21 @@ public final class Mac {
       java.util.Set<String> handled, Page before) {
     long id = ids.getAndIncrement();
     WebProfile profile = v.profile();
-    long store = profile == null ? 0 : profile.id;
-    if (store != 0) prepare(profile);
+    prepare(profile);
     views.put(id, new WeakReference<>(v));
-    nativeCreate(id, width, height, openWidth, openHeight, density, userAgent, dark, handled.toArray(new String[0]), before == null ? 0 : before.id(), store);
+    nativeCreate(id, width, height, openWidth, openHeight, density, userAgent, dark, handled.toArray(new String[0]), before == null ? 0 : before.id(), v.profileId());
     return new Page(id, cleaner.register(webView, () -> end(id)));
   }
 
-  /** A named profile starts WebKit only at its first page, including pages made before the web opens. */
+  /** Any page can use cookies, even a text whose script gives no hint that another profile has opened the web for it. */
   private static synchronized void prepare(WebProfile profile) {
-    if (!profile.prepared) {
+    left = true;
+    if (profile == null || profile.id == 0) {
+      ShadowSimCookieManager.share(null, COOKIES);
+    } else if (!profile.prepared) {
       long store = profile.id;
       nativePrepareProfile(store);
       profile.prepared = true;
-      left = true;
       ShadowSimCookieManager.share(profile.cookies, new Cookies(store));
     }
   }
