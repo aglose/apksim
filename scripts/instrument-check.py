@@ -196,6 +196,28 @@ def movie_stem(root, c, m):
     return Path(root, c, m + "-" + hashlib.sha256(f"{c}#{m}".encode()).hexdigest()[:8])
 
 
+def fake_bundle(args, state, c, m):
+    """One failed group, then isolated retries. Death can precede capture or interrupt it."""
+    bundle = movie_stem(args[args.index("--bundles") + 1], c, m)
+    attempts = Path(state, m)
+    with attempts.open("a") as f:
+        f.write("x")
+    attempt = attempts.stat().st_size
+    if attempt > 1:
+        if m == "m1":
+            return False  # passing retry without a bundle
+        if m == "m2" or m == "m4" and attempt == 3:
+            if m == "m4":
+                bundle.mkdir(parents=True, exist_ok=True)
+                (bundle / "failure.txt").write_text("parts: (capturing)\n")
+            print("died during retry", file=sys.stderr)
+            sys.exit(134)
+    bundle.mkdir(parents=True, exist_ok=True)
+    for name in ("failure.txt", "screen.png", "logcat.txt", "threads.txt", "nodes.txt"):
+        (bundle / name).write_text(f"{m} attempt {attempt}")
+    return m != "m0" or attempt == 1  # --bundles-on all can capture the passing retry
+
+
 def fake_movie(args, sc, state, c, m):
     """Return whether the test fails. Like TestMovies, create each file exclusively."""
     movies = Path(args[args.index("--record-dir") + 1])
@@ -264,7 +286,7 @@ def fake_run(args, e, sc, state, worker=False):
     if sc == "non-ascii":  # 200 CJK characters a class name: ~60k characters for 299 classes, but ~180k bytes
         pre = "p." + "測試" * 100
     universe = [(f"{pre}C{c:03d}", f"m{m}") for c in range(300 if big else 3) for m in range(10 if big else 3)]
-    if sc.startswith("art-movie"):
+    if sc.startswith(("art-movie", "art-bundle")):
         universe = [("p.C000", f"m{i}") for i in range(5)]
         if sc == "art-movie-links":
             universe += [("../outside", "escape"), ("p.Linked", "linked")]
@@ -386,6 +408,10 @@ def fake_run(args, e, sc, state, worker=False):
             print("dies between tests", file=sys.stderr)
             sys.exit(134)
         block(c, m, n + 1, 1)
+        if sc.startswith("art-bundle"):
+            failed = fake_bundle(args, state, c, m)
+            block(c, m, n + 1, -2 if failed else 0, "java.lang.AssertionError: bundle" if failed else None)
+            continue
         if sc.startswith("art-movie"):
             failed = fake_movie(args, sc, state, c, m)
             block(c, m, n + 1, -2 if failed else 0, "java.lang.AssertionError: movie" if failed else None)
@@ -627,6 +653,7 @@ def ran_before(state, test):
 # scenario: (exit status, apksim processes, entries, failed entries)
 SCENARIOS = {
     "art-movie-links": (1, 1, 7, [f"p.C000#m{i}" for i in range(5)] + ["../outside#escape", "p.Linked#linked"]),
+    "art-bundle-retry": (1, 10, 5, ["p.C000#m2", "p.C000#m3", "p.C000#m4"]),
     "art-movie-retry": (1, 9, 5, ["p.C000#m2", "p.C000#m3"]),
     "art-movie-failed": (1, 9, 5, ["p.C000#m2", "p.C000#m3"]),
     "startup": (1, 1, 1, ["(run)#incomplete"]),
@@ -840,6 +867,7 @@ FILL_COSTS = ("prepare-shards", "prepare-workers", "prepare-isolate")  # the fil
 # --workers 2 (docs/workers.md), each class cut at 2 tests unless said: scenario: (exit status, processes, units run,
 # entries, failed entries). One process lists the suite and goes on to run it.
 WORKERS = {
+    "art-bundle-workers": (1, 9, 9, 5, ["p.C000#m2", "p.C000#m3", "p.C000#m4"]),
     "art-movie-workers": (1, 8, 8, 5, ["p.C000#m2", "p.C000#m3"]),
     "workers-unknown": (1, 2, 2, 5, ["p.C001#no", "p.Nope#initializationError"]),
     "workers-unknown-only": (1, (1, 2), 0, 1, ["p.Nope#initializationError"]),
@@ -979,6 +1007,10 @@ LONG_MESSAGE = ("java.lang.VerifyError: Bad type on operand stack\nException Det
 
 def extra_args(sc, d):
     """Scenario arguments that need files: timings XML, a deps file."""
+    if sc.startswith("art-bundle"):
+        mode = ["--workers", "1"] if sc in WORKERS else ["--isolate", "-j", "1", "--prewarm", "off"]
+        return mode + ["--engine", "art", "--timings", "off", "--group-size", "5", "--retry-isolated", "2",
+                       "--bundles", os.path.join(d, "bundles"), "--", "--bundles-on", "all"]
     if sc.startswith("art-movie"):
         out = ["--engine", "art", "--timings", "off", "--record", "failed" if sc.endswith("failed") else "all",
                "--record-dir", os.path.join(d, "movies"), "--bundles", os.path.join(d, "bundles")]
@@ -1303,6 +1335,33 @@ def interrupt_pool(p, d):
             p.send_signal(signal.SIGINT)
             return None
         time.sleep(0.02)
+
+
+def check_retry_bundles(d, values):
+    root = Path(d, "bundles")
+    problems = []
+    index = {t["test"]: t for t in json.loads(read(root / "index.json") or '{"tests":[]}')["tests"]}
+    if not (root / ".apksim-instrument").exists():
+        problems.append("bundle directory cannot be reused after retries")
+    for m, kept in (("m0", 2), ("m1", None), ("m2", 1), ("m3", 3), ("m4", 2)):
+        test = "p.C000#" + m
+        bundle = movie_stem(root, "p.C000", m)
+        if kept is None:
+            if bundle.exists() or test in index or "apksim.bundle" in values.get(test, {}):
+                problems.append(f"kept a stale bundle for {test} after a pass")
+            continue
+        entry = index.get(test, {})
+        files = entry.get("files", {})
+        if not values.get(test, {}).get("apksim.bundle") or entry.get("attempt") != (2 if m == "m0" else 3):
+            problems.append(f"wrong retry links or attempt for {test}")
+        for key in ("failure", "screen", "log", "threads", "ui_tree"):
+            if key not in files or read(root / files[key]) != f"{m} attempt {kept}":
+                problems.append(f"lost {key} from attempt {kept} of {test}")
+        if m in ("m2", "m4"):
+            process = read(root / files["process"]) if "process" in files else ""
+            if "died during retry" not in process or "earlier attempt" not in process:
+                problems.append(f"missing final crash report or capture history for {test}")
+    return problems
 
 
 def check_movies(sc, d, values):
@@ -1648,6 +1707,8 @@ def run_scenario(item):
             ("the failure text lacks the timeout", sc == "pool-hangs-waiting"
              and not any("timed out after 2 s" in t for t in texts.values())),
         ] if bad]
+        if sc.startswith("art-bundle"):
+            problems += check_retry_bundles(d, values)
         if sc.startswith("art-movie"):
             problems += check_movies(sc, d, values)
         if sc in WORKERS:

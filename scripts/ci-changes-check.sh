@@ -34,6 +34,8 @@ for f in testapks/{arm64-fixture/arm64-fixture,keyboard-fixture/keyboard-fixture
 done
 want "testapks/nativeinput-fixture/nativeinput-fixture.apk" "code loader package"
 want "testapks/process-fixture/process-fixture.apk" "code loader"
+want "testapks/java-core-fixture/java-core.dex" "code loader"
+want "testapks/java-core-fixture/src/fixture/Net.java" "code loader"
 want "testapks/launch-priority/res/values/bools.xml" "code loader"
 for f in testapks/framework-activity/{AndroidManifest.xml,build.sh,framework-activity.apk,res/values/styles.xml}; do
   exists "$f"

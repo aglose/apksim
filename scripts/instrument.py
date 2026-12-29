@@ -180,6 +180,7 @@ PHASES = {}  # --isolate: (class, method) -> (start-up, test, exit) seconds of i
 CPU = {}  # --isolate, --workers: (class, method) -> [([CPU seconds, peak MB] or Nones, how many tests share them)]: parts to add up
 GROUPED = {}  # --isolate --group-size: (class, method) -> how many tests ran in its process
 RETRIED = {}  # --retry-isolated: (class, method) -> (attempts, the first failure's message)
+RETRY_BUNDLES = {}  # ART: the last capture set aside while an isolated retry writes its own
 STALE_RECORDINGS = set()  # ART could not clear the previous attempt's movie or sidecar
 POOLED = set()  # --isolate: (class, method) of the tests a pre-warmed process (--prewarm) ran
 EXIT_MARKS = False  # --exit-marks: apksim reports where its exit time goes (stderr, shown per test)
@@ -1374,9 +1375,60 @@ def owned_file(parent, name):
         return False
 
 
+def retry_files(bundle):
+    """Only remove ordinary files written by the runner, as when reusing a completed output directory."""
+    names = os.listdir(bundle)
+    if any((name not in INDEX_KEYS and name != "worker.txt") or not owned_file(bundle, name) for name in names):
+        raise ValueError("unexpected file in retry bundle")
+    return names
+
+
+def captured(bundle, names):
+    # TestBundles writes a placeholder before reading the screen, log and threads, then replaces it.
+    if "failure.txt" not in names:
+        return False
+    marker = b"parts: (capturing)\n"
+    with os.fdopen(os.open("failure.txt", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=bundle), "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        f.seek(max(0, size - len(marker)))
+        return size > 0 and f.read(len(marker)) != marker
+
+
+def finish_art_bundle(parent, stem, test, failed):
+    """Restore the previous capture if this retry failed to write one. Called before the next retry or the report."""
+    previous = RETRY_BUNDLES.get(test)
+    if previous is None:
+        return False
+    saved, identity = previous
+    with output_directory(saved, parent) as bundle:
+        if not os.path.samestat(os.fstat(bundle), identity):
+            raise ValueError("retry bundle changed")
+        names = retry_files(bundle)
+        if failed:
+            try:
+                with output_directory(stem, parent) as current:
+                    files = retry_files(current)
+                    restore = not captured(current, files)
+                    if restore:
+                        for name in files:
+                            os.unlink(name, dir_fd=current)
+                        os.rmdir(stem, dir_fd=parent)
+            except FileNotFoundError:
+                restore = True
+            if restore:
+                os.rename(saved, stem, src_dir_fd=parent, dst_dir_fd=parent)
+                del RETRY_BUNDLES[test]
+                return True
+        for name in names:
+            os.unlink(name, dir_fd=bundle)
+    os.rmdir(saved, dir_fd=parent)
+    del RETRY_BUNDLES[test]
+    return False
+
+
 def prepare_art_retry(a, c, m):
-    """TestMovies uses CREATE_NEW. Remove only this test's previous outputs before each attempt,
-    so even a retry without frames cannot inherit a movie, and --record all keeps a passing retry."""
+    """Keep the last bundle until a replacement or a pass. TestMovies uses CREATE_NEW, so remove the
+    previous movie first, even for a retry that shows no frames or passes with --record all."""
     if not valid_output_class(c):
         return
     stem = os.path.basename(bundle_folder(c, m))
@@ -1395,18 +1447,16 @@ def prepare_art_retry(a, c, m):
     if a.bundles:
         try:
             with output_class(a.bundles_local or a.bundles, c) as parent:
+                finish_art_bundle(parent, stem, (c, m), True)
                 with output_directory(stem, parent) as bundle:
-                    names = os.listdir(bundle)
-                    if any((name not in INDEX_KEYS and name != "worker.txt") or not owned_file(bundle, name)
-                           for name in names):
-                        return
-                    for name in names:
-                        os.unlink(name, dir_fd=bundle)
-                os.rmdir(stem, dir_fd=parent)
+                    retry_files(bundle)
+                    saved = stem + ".retry-" + os.urandom(8).hex()
+                    os.rename(stem, saved, src_dir_fd=parent, dst_dir_fd=parent)
+                    RETRY_BUNDLES[c, m] = saved, os.fstat(bundle)
         except FileNotFoundError:
             pass
-        except OSError as e:
-            warn(f"could not clear bundle for {c}#{m}: {e}")
+        except (OSError, ValueError) as e:
+            warn(f"could not save bundle for {c}#{m}: {e}")
 
 
 def collect_recordings(local, results):
@@ -1479,13 +1529,22 @@ def collect_bundles(local, results, redact=()):
     for c, m, s, st, _ in results:
         if c in ("(run)", "(listing)"):
             continue
+        restored = False
+        if (c, m) in RETRY_BUNDLES:
+            try:
+                with output_class(local, c) as parent:
+                    restored = finish_art_bundle(parent, os.path.basename(bundle_folder(c, m)), (c, m), s == "failed")
+            except (OSError, ValueError) as e:
+                warn(f"could not finish retry bundle for {c}#{m}: {e}")
         path = bundle_path(local, c, m)
         if path is None:
             continue
-        if s == "failed" and died(st or ""):
+        if s == "failed" and (restored or died(st or "")):
             os.makedirs(path, exist_ok=True)
             with open(os.path.join(path, "process.txt"), "w") as f:
-                f.write(clean(st))
+                if restored:
+                    f.write(clean("The retry left no complete capture. The saved bundle is from an earlier attempt.\n\n"))
+                f.write(clean(st or ""))
             if not os.path.exists(os.path.join(path, "failure.txt")):
                 with open(os.path.join(path, "failure.txt"), "w") as f:
                     f.write(clean(f"test: {c}#{m}\nstatus: failed\ncaptured by: instrument.py (the process gave no result "
