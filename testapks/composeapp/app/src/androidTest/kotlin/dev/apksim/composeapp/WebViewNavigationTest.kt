@@ -718,6 +718,23 @@ class WebViewNavigationTest {
     assertTrue("none waited for a load that was gone: the slowest took ${slow.takeLast(5)} ms", slow.last() < 1900)
   }
 
+  /** The app loads as an earlier load of its own is about to be there: that one's end must not make this one the page's. */
+  @Test fun aLoadAsAnotherEndsIsStillTheAppsOwn() {
+    val web = web()
+    for (i in 1..300) {
+      val base = "https://site${i % 7}.invalid/again$i"
+      heard.clear()
+      onMain {
+        web.put("<p>first</p>", base)
+        web.loadUrl("about:blank")
+      }
+      Thread.sleep(8L + i % 24)
+      onMain { web.put("<p>$i</p>", base) }
+      waitFor("page $i") { heard.contains("finished $base") }
+      assertEquals("page $i: $heard", emptyList<String>(), heard.filter { it.startsWith("asked") })
+    }
+  }
+
   // ---------------------------------------------------------------- pages that take their time
 
   private fun onScreen(block: (WebView) -> Unit) {
