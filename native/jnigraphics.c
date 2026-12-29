@@ -382,7 +382,8 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_gl_Gl_00024Native_replacement(JNIEnv *en
   const char *chars = (*env)->GetStringUTFChars(env, name, NULL);
   if (!chars) return 0;
   gles_library((GlesProc)(uintptr_t)proc, (GlesString)(uintptr_t)string);
-  void *ours = externaltex_function(chars);
+  void *ours = is_egl(chars) ? nativegl_java_binding(chars) : NULL;
+  if (!ours) ours = externaltex_function(chars);
   if (!ours) ours = msaaresolve_function(chars);
   jlong fn = (jlong)(uintptr_t)ours;
   (*env)->ReleaseStringUTFChars(env, name, chars);

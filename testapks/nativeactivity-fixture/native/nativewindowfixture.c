@@ -482,6 +482,22 @@ static EGLSurface java_window(JNIEnv *env, jobject wrapper, int live) {
   return java_handle(env, result);
 }
 
+static int java_bind(JNIEnv *env, jobject read) {
+  jclass egl = (*env)->FindClass(env, "android/opengl/EGL14");
+  jmethodID get = (*env)->GetStaticMethodID(env, egl, "eglGetCurrentContext", "()Landroid/opengl/EGLContext;");
+  jobject ctx = (*env)->CallStaticObjectMethod(env, egl, get);
+  jmethodID bind = (*env)->GetStaticMethodID(env, egl, "eglMakeCurrent",
+      "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;Landroid/opengl/EGLSurface;Landroid/opengl/EGLContext;)Z");
+  return (*env)->CallStaticBooleanMethod(env, egl, bind, java_display, java_surface, read, ctx);
+}
+
+static int java_destroy(JNIEnv *env, jobject target) {
+  jclass egl = (*env)->FindClass(env, "android/opengl/EGL14");
+  jmethodID destroy = (*env)->GetStaticMethodID(env, egl, "eglDestroySurface",
+      "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;)Z");
+  return (*env)->CallStaticBooleanMethod(env, egl, destroy, java_display, target);
+}
+
 // Look up the native window through the Java APIs, without passing either one the NDK handle.
 static void current_window(JNIEnv *env) {
   jclass egl = (*env)->FindClass(env, "android/opengl/EGL14");
@@ -492,12 +508,7 @@ static void current_window(JNIEnv *env) {
   jobject read = (*env)->CallStaticObjectMethod(env, egl, get, EGL_READ);
   say(java_handle(env, java_surface) == surface && java_handle(env, read) == surface
       ? "same current window" : "different current window");
-  get = (*env)->GetStaticMethodID(env, egl, "eglGetCurrentContext", "()Landroid/opengl/EGLContext;");
-  jobject ctx = (*env)->CallStaticObjectMethod(env, egl, get);
-  jmethodID bind = (*env)->GetStaticMethodID(env, egl, "eglMakeCurrent",
-      "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;Landroid/opengl/EGLSurface;Landroid/opengl/EGLContext;)Z");
-  say((*env)->CallStaticBooleanMethod(env, egl, bind, java_display, java_surface, read, ctx)
-          && eglGetCurrentSurface(EGL_DRAW) == surface ? "Java bound window" : "Java bind failed");
+  say(java_bind(env, read) && eglGetCurrentSurface(EGL_DRAW) == surface ? "Java bound window" : "Java bind failed");
 }
 
 #define LEGACY "Ljavax/microedition/khronos/egl/"
@@ -618,14 +629,58 @@ static void egl_created(ANativeActivity *activity, ANativeWindow *window) {
         if (!java_egl) {
           say(read && eglGetCurrentSurface(EGL_READ) == read && eglGetCurrentSurface(EGL_DRAW) == surface
               ? "separate read restored" : "wrong read surface");
-          eglMakeCurrent(display, surface, surface, context);
-          if (read) eglDestroySurface(display, read);
-          return;  // the driver checks the pixels and sends Home
+          return;  // the driver checks the pixels before asking for another frame
         }
       }
     }
   }
   ANativeActivity_finish(activity);
+}
+
+static void *destroy_read(void *read) {
+  if (eglDestroySurface(display, read)) say("read destroyed");
+  return NULL;
+}
+
+// Reverse the APIs. Java binds and destroys the pbuffer, the NDK swaps and releases it.
+static void java_low_memory(ANativeActivity *activity) {
+  JNIEnv *env = activity->env;
+  EGLint width;
+  const EGLint size[] = {EGL_WIDTH, 8, EGL_HEIGHT, 8, EGL_NONE};
+  EGLSurface read = eglCreatePbufferSurface(display, config, size);
+  if (!read || !eglMakeCurrent(display, read, read, context)) return;
+  jclass egl = (*env)->FindClass(env, "android/opengl/EGL14");
+  jmethodID get = (*env)->GetStaticMethodID(env, egl, "eglGetCurrentSurface", "(I)Landroid/opengl/EGLSurface;");
+  jobject target = (*env)->CallStaticObjectMethod(env, egl, get, EGL_READ);
+  if (!java_bind(env, target) || !java_destroy(env, target)) return;
+  glClearColor(1, 1, 0, 1);
+  glClear(GL_COLOR_BUFFER_BIT);
+  if (!eglDestroySurface(display, read) && eglGetError() == EGL_BAD_SURFACE
+      && !eglMakeCurrent(display, surface, read, context) && eglGetError() == EGL_BAD_SURFACE
+      && eglSwapBuffers(display, surface) && eglGetError() == EGL_SUCCESS
+      && eglGetCurrentSurface(EGL_READ) == read && eglGetCurrentSurface(EGL_DRAW) == surface
+      && eglReleaseThread() && !eglQuerySurface(display, read, EGL_WIDTH, &width)
+      && eglGetError() == EGL_BAD_SURFACE) say("Java read released");
+  eglMakeCurrent(display, surface, surface, context);
+}
+
+// The driver has checked the green frame. Destroy the red pbuffer on another thread
+// while it is still current here, then present a new colour through EGL14.
+static void egl_low_memory(ANativeActivity *activity) {
+  EGLSurface read = eglGetCurrentSurface(EGL_READ);
+  pthread_t thread;
+  if (!read || read == surface || pthread_create(&thread, NULL, destroy_read, read)) return;
+  pthread_join(thread, NULL);
+  glClearColor(0, 0, 1, 1);
+  glClear(GL_COLOR_BUFFER_BIT);
+  java_swap(activity->env, 1);
+  say(eglGetCurrentSurface(EGL_READ) == read && eglGetCurrentSurface(EGL_DRAW) == surface
+      && eglGetCurrentContext() == context ? "destroyed read still current" : "lost binding");
+  EGLint width;
+  JNIEnv *env = activity->env;
+  if (java_bind(env, java_surface) && !eglQuerySurface(display, read, EGL_WIDTH, &width)
+      && eglGetError() == EGL_BAD_SURFACE) say("read released");
+  activity->callbacks->onLowMemory = java_low_memory;
 }
 
 static void egl_stopped(ANativeActivity *activity) {
@@ -646,11 +701,7 @@ static void egl_stopped(ANativeActivity *activity) {
   eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   if (java_egl) eglDestroySurface(display, surface);
   else {
-    jclass egl = (*env)->FindClass(env, "android/opengl/EGL14");
-    jmethodID destroy = (*env)->GetStaticMethodID(env, egl, "eglDestroySurface",
-        "(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;)Z");
-    say((*env)->CallStaticBooleanMethod(env, egl, destroy, java_display, java_surface)
-        && eglGetError() == EGL_SUCCESS ? "Java destroyed window" : "Java destroy failed");
+    say(java_destroy(env, java_surface) && eglGetError() == EGL_SUCCESS ? "Java destroyed window" : "Java destroy failed");
   }
   eglDestroyContext(display, context);
   eglTerminate(display);
@@ -665,6 +716,7 @@ static void egl_stopped(ANativeActivity *activity) {
 void Egl_onCreate(ANativeActivity *activity, void *saved_state, size_t saved_state_size) {
   activity->callbacks->onNativeWindowCreated = egl_created;
   activity->callbacks->onStop = egl_stopped;
+  if (!java_egl) activity->callbacks->onLowMemory = egl_low_memory;
 }
 
 void JavaEgl_onCreate(ANativeActivity *activity, void *saved_state, size_t saved_state_size) {

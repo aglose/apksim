@@ -383,6 +383,9 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
   resolve the current pbuffer, and `eglGetCurrentSurface` translates it back. In the other direction, EGL14
   (also EGL10) asks `Gl.windowHandle` for the native window behind a current pbuffer. A bind or query resolves
   that handle back to its pbuffer, while a swap or destroy goes to the window's owner in `nativegl.c`.
+  For a native draw window with a separate read pbuffer, the driver's destroy waits until the app
+  releases the binding. `Gl.Native.replacement` routes Java's bind, destroy and thread release through
+  the same bookkeeping as native EGL (native.md, "Native EGL").
   Neither lock is held across Java calls.
 - *Taken windows* (issue 1144): after Home the pbuffer may still be current, but the original queue is gone.
   A new `eglCreateWindowSurface` on a retained wrapper returns `EGL_NO_SURFACE` and sets `EGL_BAD_NATIVE_WINDOW`

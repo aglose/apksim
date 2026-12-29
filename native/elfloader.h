@@ -266,6 +266,7 @@ void *assets_lookup(const char *name);
 // name is the library's, through missing_stub.
 void nativegl_init(void *env);
 void *nativegl_lookup(const char *name);
+void *nativegl_java_binding(const char *name);  // Java shares native windows' split EGL bindings
 void *nativegl_env_for_call(void);         // ANativeActivity_* uses the same attachment as ANativeWindow_*
 // The NDK's ANativeWindow_fromSurface, _release, _getWidth and _getHeight, for nativeactivity.c.
 void *nativegl_window_from_surface(void *env, void *surface);

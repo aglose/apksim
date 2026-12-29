@@ -12,7 +12,7 @@
   Home and back (another window), and turned to landscape (the same one). A pending post, a new lock and a round trip
   through a Java Surface cannot draw after Home. The soft keyboard follows ANativeActivity_showSoftInput and hideSoftInput.
 - egl and java-egl: a current EGL surface can swap before the activity finishes, then fails once its window is gone,
-  through the NDK, EGL14 and EGL10. Only EGL14 swaps the green frame on the NDK window.
+  through the NDK, EGL14 and EGL10. A split read binding survives a swap even after destruction.
 - load-error: a skipped library reports getDlError's message instead of "null".
 
 No input queue, AConfiguration_* or Vulkan is involved.
@@ -173,8 +173,8 @@ def window(egl=False):
             time.sleep(0.1)
         return False
 
-    def shows(name, width, height, green=False):
-        """A green EGL frame, or a red top-left quarter on green (blue in landscape), within 10 s."""
+    def shows(name, width, height, solid=None):
+        """A solid EGL frame, or a red top-left quarter on green (blue in landscape), within 10 s."""
         folder = "/work" if os.environ.get("APKSIM") else str(OUT)
         seen = "no screenshot"
         for _ in range(20):
@@ -186,7 +186,7 @@ def window(egl=False):
                                                     (w // 2 - 9, h // 2 + 9), (w - 9, h - 9))]
                 seen = f"{w}x{h} {at}"
                 red, background = (255, 0, 0), (0, 0, 255) if width > height else (0, 255, 0)
-                expected = [background] * 5 if green else [red, red, background, background, background]
+                expected = [solid] * 5 if solid else [red, red, background, background, background]
                 if (w, h) == (width, height) and at == expected:
                     return True, seen
         return False, seen
@@ -209,9 +209,21 @@ def window(egl=False):
             if not started:
                 return
             port = asked if asked != "auto" else re.search(r"control port (\d+)", log.read_text())[1]
-            check("a Java swap of the NDK window delivers the drawn pixels despite a separate red read surface", *shows("egl.png", 822, 1782, green=True))
+            check("a Java swap of the NDK window delivers the drawn pixels despite a separate red read surface",
+                  *shows("egl.png", 822, 1782, solid=(0, 255, 0)))
+            drive(port, "memory critical")
+            pending = ["read destroyed", "live Java swap taken", "destroyed read still current", "read released"]
+            check("a Java swap preserves both bindings after another thread destroys the current read pbuffer",
+                  events()[len(live):] == pending, "\n".join(events()))
+            check("the swap with a destroyed read pbuffer delivers a new blue frame",
+                  *shows("egl-pending.png", 822, 1782, solid=(0, 0, 255)))
+            drive(port, "memory critical")
+            pending.append("Java read released")
+            check("the NDK can swap after Java destroys the read pbuffer, which expires at thread release",
+                  events()[len(live):] == pending, "\n".join(events()))
+            check("the native swap delivers a new yellow frame", *shows("egl-native.png", 822, 1782, solid=(255, 255, 0)))
             drive(port, "home")
-            late = events()[len(live):]
+            late = events()[len(live) + len(pending):]
             check("NDK, EGL14 and EGL10 swaps of the current NDK window fail once each after Home",
                   late[:3] == ["late swap refused", "late Java swap refused", "late EGL10 swap refused"], "\n".join(late))
             check("after Home Java refuses a new window on the wrapper and can destroy the NDK window",

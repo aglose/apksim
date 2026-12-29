@@ -187,9 +187,12 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   the keyboard and keeps a window, a locked buffer and a Java Surface across Home. Its green background turns
   blue for a landscape buffer. On a second Home it requests collection and tries the saved Java Surface
   alone, including its software, hardware and wide-gamut Canvas locks. `.Egl` makes a native window current.
-  Java gets and binds it, swaps a green frame while a different red pbuffer is bound for reading,
-  then destroys it after Home. `.JavaEgl` starts EGL from Java before a native extension fails, creates
-  its window with EGL14 through JNI and tries two failures with different errors in both orders. Both aliases swap
+  Java gets and binds it, then swaps a green frame with a red pbuffer bound for reading. Two
+  `memory critical` commands trigger the next frames. A worker destroys the current read pbuffer before
+  Java swaps blue. Java binds and destroys another before the NDK swaps yellow. Each checks the bindings
+  and that the pbuffer is gone after rebind or thread release. Java destroys the window after Home.
+  `.JavaEgl` starts EGL from Java before a native extension fails, creates its window with EGL14 through JNI
+  and tries two failures with different errors in both orders. Both aliases swap
   through the NDK, EGL14 and EGL10 before and after teardown and try creating a new window on a retained
   wrapper. Built by its `build.sh`, the APK committed.
   `scripts/nativeactivity-check.py` (native.md "nativeactivity.c").

@@ -1117,6 +1117,15 @@ native code (issues 899 and 1010), which makes its context and draws into a view
   binds the draw pbuffer for reading and restores the original read surface before posting. A failure of
   either bind aborts the swap with the driver's error. A Java destroy unlinks the window and drops its reference as the NDK does
   (rendering.md, "Window surfaces").
+- *A read pbuffer destroyed while current* must survive that temporary bind. Otherwise the driver frees it
+  when the swap changes to the draw pbuffer and rejects the restore. For a split binding drawing to a native
+  window, `bind_buffers` records the read handle under the shared GL lock. `destroy_buffer` defers the driver's
+  destroy even when another thread asks. A second destroy or an app bind using that handle fails with
+  `EGL_BAD_SURFACE`. A successful app rebind, `eglReleaseThread` or thread exit finishes the destroy. The last
+  `eglTerminate` clears the handles and leaves disposal to the driver. Each thread that used such a binding
+  keeps one record until exit. Java's calls use the same functions through `nativegl_java_binding`.
+  This covers native draw windows. Java-created draw windows have their own readback in `EglWindow`, and
+  other operations on the retired pbuffer, such as a query before unbinding, still reach the driver.
 - *Opaque means opaque*: an RGBX buffer, and any frame for an opaque SurfaceView or TextureView (the default for both), is handed over with its alpha
   set to 255 (`covers`), as players leave X at 0 and a game may clear to alpha 0. `Bitmap.setHasAlpha(false)` alone did not do: the pixels were copied
   with the alpha they had. It is done in the loop that turns the frame over, which takes no longer for it (0.24 ms for 822x1782).

@@ -15,7 +15,7 @@
 // - An ANativeWindow is a reference-counted handle on a Java NativeWindows.Window. ANativeWindow_lock gives memory of
 //   ours, and unlockAndPost posts it the same way.
 // - Calls into the library hold gles_lock (but those that only read the thread's own state), calls into Java never do: a
-//   Java thread may hold it for a collection to wait for. `lock` guards the two lists here, over neither.
+//   Java thread may hold it for a collection to wait for. `lock` guards the lists here, over neither.
 // What is not done is listed in docs/internals/native.md "Native EGL".
 #include <dlfcn.h>
 #include <errno.h>
@@ -188,6 +188,10 @@ int nativegl_available(void) {
 }
 const char *nativegl_problem(void) { return problem; }
 
+static pthread_key_t read_key;
+static int have_read_key;
+static void read_thread_ended(void *value);
+
 static _Atomic int loaded;  // 1 once `real` is filled
 static struct {
 #ifdef __APPLE__
@@ -308,6 +312,7 @@ static void load_library(void) {
   java_string(m_shaders, shader_cache, sizeof shader_cache);
   if (shader_cache[0] && pthread_create(&shader_thread, NULL, start_shader_cache, NULL)) shader_cache[0] = 0;
 #endif
+  have_read_key = pthread_key_create(&read_key, read_thread_ended) == 0;
   atomic_store(&loaded, 1);
 }
 
@@ -1023,6 +1028,119 @@ static void surface_buffers_free(JNIEnv *env, WinSurface *ws) {
   ws->buffer_w = ws->buffer_h = 0;
 }
 
+// read_frame temporarily releases EGL_READ. If the app has already destroyed that
+// surface, the driver would free it there and reject the restore. Keep the driver's
+// handle until the app changes bindings. A destroy can come from another thread.
+// Only a split binding drawing to a native window needs this, at most one per thread.
+typedef struct SplitRead {
+  struct SplitRead *next;
+  EGLDisplay display;
+  EGLSurface read;
+  int destroyed;
+} SplitRead;
+static SplitRead *reads;
+
+// Under gles_lock. Only successful app binds and releases change this record.
+static void set_read(SplitRead *binding, EGLDisplay display, EGLSurface read) {
+  if (!binding) return;
+  pthread_mutex_lock(&lock);
+  EGLSurface dead = binding->destroyed ? binding->read : NULL;
+  EGLDisplay previous = binding->display;
+  binding->display = display;
+  binding->read = read;
+  binding->destroyed = 0;
+  pthread_mutex_unlock(&lock);
+  if (dead) real.DestroySurface(previous, dead);
+}
+
+static void read_thread_ended(void *value) {
+  SplitRead *binding = value;
+  gles_lock();
+  set_read(binding, NULL, NULL);
+  pthread_mutex_lock(&lock);
+  SplitRead **link = &reads;
+  while (*link != binding) link = &(*link)->next;
+  *link = binding->next;
+  pthread_mutex_unlock(&lock);
+  gles_unlock();
+  free(binding);
+}
+
+static EGLBoolean destroy_buffer(EGLDisplay display, EGLSurface surface) {
+  pthread_mutex_lock(&lock);
+  for (SplitRead *b = reads; b; b = b->next) {
+    if (surface && b->read == surface && b->display == display) {
+      int already = b->destroyed;
+      b->destroyed = 1;
+      pthread_mutex_unlock(&lock);
+      return already ? fail(EGL_BAD_SURFACE) : EGL_TRUE;
+    }
+  }
+  pthread_mutex_unlock(&lock);
+  return real.DestroySurface(display, surface);
+}
+
+// Both APIs come here with driver handles. The temporary binds in read_frame
+// and follow_window use real.MakeCurrent directly, keeping the app's binding.
+static EGLBoolean bind_buffers(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLContext context) {
+  SplitRead *binding = have_read_key ? pthread_getspecific(read_key) : NULL;
+  pthread_mutex_lock(&lock);
+  for (SplitRead *b = reads; b; b = b->next) {
+    if (b->destroyed && b->display == display && (b->read == draw || b->read == read)) {
+      pthread_mutex_unlock(&lock);
+      return fail(EGL_BAD_SURFACE);
+    }
+  }
+  WinSurface *ws = draw && read && draw != read ? surfaces : NULL;
+  while (ws && ws->pbuffer != draw) ws = ws->next;
+  int split = ws != NULL;
+  pthread_mutex_unlock(&lock);
+  if (split && !binding) {
+    if (!have_read_key || !(binding = calloc(1, sizeof *binding))) return fail(EGL_BAD_ALLOC);
+    if (pthread_setspecific(read_key, binding)) {
+      free(binding);
+      return fail(EGL_BAD_ALLOC);
+    }
+    pthread_mutex_lock(&lock);
+    binding->next = reads;
+    reads = binding;
+    pthread_mutex_unlock(&lock);
+  }
+  EGLBoolean ok = real.MakeCurrent(display, draw, read, context);
+  if (ok) set_read(binding, display, split ? read : NULL);
+  return ok;
+}
+
+static EGLBoolean release_buffers(void) {
+  EGLBoolean ok = real.ReleaseThread();
+  if (ok && have_read_key) set_read(pthread_getspecific(read_key), NULL, NULL);
+  return ok;
+}
+
+// Java may resolve these functions before native EGL loads, or never use native EGL.
+static EGLBoolean java_bind(EGLDisplay d, EGLSurface draw, EGLSurface read, EGLContext c) {
+  if (!atomic_load(&loaded)) return ((__typeof__(real.MakeCurrent))gles_library_function("eglMakeCurrent"))(d, draw, read, c);
+  return LOCKED(bind_buffers(d, draw, read, c));
+}
+
+static EGLBoolean java_destroy(EGLDisplay d, EGLSurface s) {
+  if (!atomic_load(&loaded)) return ((__typeof__(real.DestroySurface))gles_library_function("eglDestroySurface"))(d, s);
+  return LOCKED(destroy_buffer(d, s));
+}
+
+static EGLBoolean java_release(void) {
+  if (!atomic_load(&loaded)) return ((__typeof__(real.ReleaseThread))gles_library_function("eglReleaseThread"))();
+  return LOCKED(release_buffers());
+}
+
+void *nativegl_java_binding(const char *name) {
+  void *fn = NULL;
+  if (!strcmp(name, "eglMakeCurrent")) fn = java_bind;
+  else if (!strcmp(name, "eglDestroySurface")) fn = java_destroy;
+  else if (!strcmp(name, "eglReleaseThread")) fn = java_release;
+  return fn && gles_library_function(name) ? fn : NULL;
+}
+
 // The end of one use of [ws]. The last one frees it, whichever thread's it is, and its pbuffer with it: a swap may have
 // put a new one there since eglDestroySurface (follow_window). The library keeps a surface that is current somewhere until
 // it is not. A window with no other EGL surface then has its own size and format again, as AOSP's Surface::disconnect
@@ -1034,7 +1152,7 @@ static EGLBoolean surface_done(WinSurface *ws) {
   if (!left && !--w->surfaces) w->fixed_w = w->fixed_h = w->format = 0;
   pthread_mutex_unlock(&lock);
   if (left) return EGL_TRUE;
-  EGLBoolean r = ws->pbuffer ? LOCKED(real.DestroySurface(ws->display, ws->pbuffer)) : EGL_TRUE;
+  EGLBoolean r = ws->pbuffer ? LOCKED(destroy_buffer(ws->display, ws->pbuffer)) : EGL_TRUE;
   surface_buffers_free(env_for_call(), ws);
   w_release(w);
   free(ws);
@@ -1044,6 +1162,10 @@ static EGLBoolean surface_done(WinSurface *ws) {
 // The library destroys the pbuffers with the display, under gles_lock. What is ours goes when no call uses it.
 void *nativegl_surfaces_end(void) {
   pthread_mutex_lock(&lock);
+  for (SplitRead *b = reads; b; b = b->next) {
+    b->read = NULL;
+    b->destroyed = 0;
+  }
   WinSurface *all = surfaces;
   for (WinSurface *ws = all; ws; ws = ws->next) ws->pbuffer = NULL;
   surfaces = NULL;
@@ -1078,7 +1200,7 @@ static EGLBoolean e_destroy_surface(EGLDisplay display, EGLSurface surface) {
   if (ws) return surface_done(ws);
   // Forget the handle before the library can reuse its address for a new window.
   java_window(surface, &m_destroy, (jlong)(uintptr_t)display);
-  return LOCKED(real.DestroySurface(display, surface));
+  return LOCKED(destroy_buffer(display, surface));
 }
 
 static EGLBoolean e_query_surface(EGLDisplay display, EGLSurface surface, EGLint attribute, EGLint *value) {
@@ -1123,14 +1245,14 @@ static EGLBoolean e_copy_buffers(EGLDisplay display, EGLSurface surface, void *t
 static EGLBoolean e_make_current(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLContext context) {
   if (!ready()) return EGL_FALSE;
   EGLSurface draw_buffer = inner(draw), read_buffer = read == draw ? draw_buffer : inner(read);
-  EGLBoolean r = LOCKED(real.MakeCurrent(display, draw_buffer, read_buffer, context));
+  EGLBoolean r = LOCKED(bind_buffers(display, draw_buffer, read_buffer, context));
   if (r) gles_set_current(context ? real.glGetString : NULL);
   return r;
 }
 
 static EGLBoolean e_release_thread(void) {
   if (!atomic_load(&loaded)) return EGL_TRUE;
-  EGLBoolean r = LOCKED(real.ReleaseThread());
+  EGLBoolean r = LOCKED(release_buffers());
   if (!real.GetCurrentContext()) gles_set_current(NULL);
   return r;
 }
