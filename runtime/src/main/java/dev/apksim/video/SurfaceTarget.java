@@ -52,7 +52,7 @@ public record SurfaceTarget(ImageReader reader, SurfaceTexture texture) {
   }
 
   /** A detached taken window must never acquire a standalone SurfaceTexture's default buffer. */
-  boolean disconnectedWindow() {
+  public boolean disconnectedWindow() {
     return ShadowSimSurfaceTexture.isWindow(texture) && view() == null;
   }
 

@@ -18,7 +18,7 @@ for pair in arm64-v8a:aarch64 x86_64:x86_64; do
   # 16 KB pages and no build paths inside.
   for name in nativeactivityfixture nativewindowfixture; do
     libs=()
-    [ "$name" = nativewindowfixture ] && libs=(-landroid -lEGL)
+    [ "$name" = nativewindowfixture ] && libs=(-landroid -lEGL -lGLESv2)
     "$CLANG/clang" --target="$arch-linux-android29" -O2 -fPIC -shared -Wall -Werror \
       -Wl,-z,max-page-size=16384 -Wl,--build-id=none \
       -o "$OUT/lib/$abi/lib$name.so" "$HERE/native/$name.c" ${libs[@]+"${libs[@]}"}

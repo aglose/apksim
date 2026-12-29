@@ -186,9 +186,11 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   redraw, changes format and flags, recreates and finishes from a worker. `.Window` draws on a worker, toggles
   the keyboard and keeps a window, a locked buffer and a Java Surface across Home. Its green background turns
   blue for a landscape buffer. On a second Home it requests collection and tries the saved Java Surface
-  alone, including its software, hardware and wide-gamut Canvas locks. `.Egl` swaps a current window surface
-  before and after teardown. `.JavaEgl` makes one with EGL14 through JNI and swaps it through both APIs,
-  reading the error from each side in turn. Built by its `build.sh`, the APK committed.
+  alone, including its software, hardware and wide-gamut Canvas locks. `.Egl` makes a native window current.
+  Java gets and binds it, swaps a green frame, then destroys it after Home. `.JavaEgl` creates its window
+  with EGL14 through JNI and tries two failures with different errors in both orders. Both aliases swap
+  through the NDK, EGL14 and EGL10 before and after teardown and try creating a new window on a retained
+  wrapper. Built by its `build.sh`, the APK committed.
   `scripts/nativeactivity-check.py` (native.md "nativeactivity.c").
 - `testapks/gaps-fixture`: an app that declares what apksim ignores (other processes, an isolated service, a shared user
   id) and does one thing apksim lacks per `gapsfixture://NAME` link or `--feature gapsfixture.NAME`: `web-url`, `web-file`,

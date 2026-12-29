@@ -1111,6 +1111,10 @@ native code (issues 899 and 1010), which makes its context and draws into a view
   A disconnected queue has size zero. `unlockAndPost` checks before converting even a buffer locked while live,
   and `eglSwapBuffers` before reading back even a still-current pbuffer (`EGL_BAD_SURFACE`). Both also check
   `NativeWindows.post`'s result in case the queue closed since, including while waiting for a vsync.
+  Java's `eglGetCurrentSurface` and the NDK's both use `window_handle` to recover the native window from
+  the driver's pbuffer. Both APIs hold the same counted reference through `swap_window`, so Java can deliver
+  a native window's frame too. A Java destroy unlinks the window and drops its reference as the NDK does
+  (rendering.md, "Window surfaces").
 - *Opaque means opaque*: an RGBX buffer, and any frame for an opaque SurfaceView or TextureView (the default for both), is handed over with its alpha
   set to 255 (`covers`), as players leave X at 0 and a game may clear to alpha 0. `Bitmap.setHasAlpha(false)` alone did not do: the pixels were copied
   with the alpha they had. It is done in the loop that turns the frame over, which takes no longer for it (0.24 ms for 822x1782).

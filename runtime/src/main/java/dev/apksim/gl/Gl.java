@@ -147,6 +147,11 @@ public final class Gl {
     static native long replacement(String name, long getString, long getProcAddress);
     static native void windows(Class<?> windows);
     static native int takeEglError(int driver);
+    static native void setEglError(int error);
+    static native long windowHandle(long buffer);
+    static native long windowBuffer(long handle);
+    static native int swapWindow(long display, long handle);
+    static native int destroyWindow(long display, long handle);
     static native void lock();
     static native void unlock();
     static native boolean initialize(long eglInitialize, long display, int[] version);
@@ -156,6 +161,29 @@ public final class Gl {
   /** Consume native EGL's pending error too, without requiring native code to have loaded the driver. */
   static int eglGetError() {
     return Native.takeEglError((int) call("eglGetError", "I"));
+  }
+
+  static void eglError(int error) {
+    call("eglGetError", "I");  // discard a driver failure older than this one
+    Native.setEglError(error);
+  }
+
+  /** A native window keeps its handle as its pbuffer changes. Other handles pass through. */
+  static long windowHandle(long buffer) {
+    return nativeGl ? Native.windowHandle(buffer) : buffer;
+  }
+
+  static long windowBuffer(long handle) {
+    return nativeGl ? Native.windowBuffer(handle) : handle;
+  }
+
+  /** EGL_TRUE or EGL_FALSE for a native window, -1 to leave a Java surface to its own path. */
+  static int swapWindow(long display, long handle) {
+    return nativeGl ? Native.swapWindow(display, handle) : -1;
+  }
+
+  static int destroyWindow(long display, long handle) {
+    return nativeGl ? Native.destroyWindow(display, handle) : -1;
   }
 
   /** Core EGL fences work with both ES 2 and ES 3. An older library may lack the entry points. */

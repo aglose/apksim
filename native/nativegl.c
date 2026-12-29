@@ -34,7 +34,7 @@ typedef unsigned EGLBoolean;
 typedef int EGLint;
 enum {
   EGL_FALSE = 0, EGL_TRUE = 1, EGL_PBUFFER_BIT = 1, EGL_WINDOW_BIT = 4, EGL_DONT_CARE = -1, EGL_SUCCESS = 0x3000, EGL_NOT_INITIALIZED = 0x3001, EGL_BAD_ALLOC = 0x3003,
-  EGL_BAD_NATIVE_WINDOW = 0x300B, EGL_BAD_SURFACE = 0x300D, EGL_ALPHA_SIZE = 0x3021, EGL_RED_SIZE = 0x3024,
+  EGL_BAD_DISPLAY = 0x3008, EGL_BAD_NATIVE_WINDOW = 0x300B, EGL_BAD_SURFACE = 0x300D, EGL_ALPHA_SIZE = 0x3021, EGL_RED_SIZE = 0x3024,
   EGL_NATIVE_VISUAL_ID = 0x302E, EGL_SAMPLES = 0x3031, EGL_SURFACE_TYPE = 0x3033, EGL_NONE = 0x3038, EGL_HEIGHT = 0x3056, EGL_WIDTH = 0x3057, EGL_DRAW = 0x3059,
   EGL_READ = 0x305A, EGL_CONTEXT_PRIORITY_LEVEL_IMG = 0x3100, EGL_RECORDABLE_ANDROID = 0x3142,
   EGL_FRAMEBUFFER_TARGET_ANDROID = 0x3147, EGL_PLATFORM_ANGLE_ANGLE = 0x3202, EGL_PLATFORM_ANGLE_TYPE_ANGLE = 0x3203,
@@ -465,13 +465,22 @@ static void java_window(EGLSurface surface, jmethodID *method, jlong argument) {
 }
 
 // The library's surface for one of the app's: a window surface's pbuffer.
-static EGLSurface inner(EGLSurface s) {
+static EGLSurface window_buffer(EGLSurface s) {
   pthread_mutex_lock(&lock);
   WinSurface *ws = s ? surfaces : NULL;
   while (ws && ws != s) ws = ws->next;
   EGLSurface r = ws ? ws->pbuffer : s;
   pthread_mutex_unlock(&lock);
-  return ws ? r : java_surface(s, &m_pbuffer);
+  return r;
+}
+
+static EGLSurface inner(EGLSurface s) {
+  EGLSurface buffer = window_buffer(s);
+  return buffer != s ? buffer : java_surface(s, &m_pbuffer);
+}
+
+JNIEXPORT jlong JNICALL Java_dev_apksim_gl_Gl_00024Native_windowBuffer(JNIEnv *env, jclass c, jlong handle) {
+  return (jlong)(uintptr_t)window_buffer((EGLSurface)(uintptr_t)handle);
 }
 
 static int bgra(JNIEnv *env) {
@@ -761,12 +770,17 @@ static void w_nothing(void) {}
 // An error of ours, for the eglGetError after a call that failed here and not in the library.
 static __thread EGLint pending;
 static EGLBoolean fail(EGLint error) {
+  // Discard any older driver failure now. A driver error still present at the query came later.
+  if (atomic_load(&loaded)) real.GetError();
   pending = error;
   return EGL_FALSE;
 }
 
 // The same for externaltex.c's EGL calls; 0 as each starts.
-void nativegl_error(int error) { pending = error; }
+void nativegl_error(int error) {
+  if (error) fail(error);
+  else pending = 0;
+}
 
 // What each EGL call here starts with: the library is there, and an error of ours that nobody asked about is over.
 static int ready(void) {
@@ -774,12 +788,15 @@ static int ready(void) {
   return nativegl_load() || fail(EGL_NOT_INITIALIZED);
 }
 
-// EGL14 (also EGL10) and native EGL share one error per thread. Read and clear the driver's
-// state even when our own failure superseded it, so a second query through either API sees success.
+// EGL14 (also EGL10) and native EGL consume the newest failure once, on the calling thread.
 static EGLint take_error(EGLint driver) {
   EGLint error = pending;
   pending = 0;
-  return error ? error : driver;
+  return driver == EGL_SUCCESS && error ? error : driver;
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_gl_Gl_00024Native_setEglError(JNIEnv *env, jclass c, jint error) {
+  pending = error;  // Java has drained its driver, even if native EGL has never loaded it.
 }
 
 static EGLint e_get_error(void) {
@@ -1039,14 +1056,24 @@ void nativegl_surfaces_free(void *all) {
   }
 }
 
-static EGLBoolean e_destroy_surface(EGLDisplay display, EGLSurface surface) {
-  if (!ready()) return EGL_FALSE;
+static WinSurface *unlink_window(EGLDisplay display, EGLSurface surface) {
   pthread_mutex_lock(&lock);
   WinSurface **l = &surfaces;
   while (*l && *l != surface) l = &(*l)->next;
   WinSurface *ws = surface && *l && (*l)->display == display ? *l : NULL;  // another display's answer is the library's
   if (ws) *l = ws->next;
   pthread_mutex_unlock(&lock);
+  return ws;
+}
+
+JNIEXPORT jint JNICALL Java_dev_apksim_gl_Gl_00024Native_destroyWindow(JNIEnv *env, jclass c, jlong display, jlong surface) {
+  WinSurface *ws = unlink_window((EGLDisplay)(uintptr_t)display, (EGLSurface)(uintptr_t)surface);
+  return ws ? (jint)surface_done(ws) : -1;
+}
+
+static EGLBoolean e_destroy_surface(EGLDisplay display, EGLSurface surface) {
+  if (!ready()) return EGL_FALSE;
+  WinSurface *ws = unlink_window(display, surface);
   if (ws) return surface_done(ws);
   // Forget the handle before the library can reuse its address for a new window.
   java_window(surface, &m_destroy, (jlong)(uintptr_t)display);
@@ -1107,15 +1134,24 @@ static EGLBoolean e_release_thread(void) {
   return r;
 }
 
-static EGLSurface e_get_current_surface(EGLint which) {
-  if (!gles_current() || !nativegl_load()) return NULL;
-  EGLSurface s = real.GetCurrentSurface(which);
+static EGLSurface window_handle(EGLSurface s) {
   if (!s) return NULL;
   pthread_mutex_lock(&lock);
   WinSurface *ws = surfaces;
   while (ws && ws->pbuffer != s) ws = ws->next;
   pthread_mutex_unlock(&lock);
-  return ws ? (EGLSurface)ws : java_surface(s, &m_handle);
+  return ws ? (EGLSurface)ws : s;
+}
+
+JNIEXPORT jlong JNICALL Java_dev_apksim_gl_Gl_00024Native_windowHandle(JNIEnv *env, jclass c, jlong buffer) {
+  return (jlong)(uintptr_t)window_handle((EGLSurface)(uintptr_t)buffer);
+}
+
+static EGLSurface e_get_current_surface(EGLint which) {
+  if (!gles_current() || !nativegl_load()) return NULL;
+  EGLSurface s = real.GetCurrentSurface(which);
+  EGLSurface handle = window_handle(s);
+  return handle != s ? handle : java_surface(s, &m_handle);
 }
 
 // Asks for no library: code calls it to see whether it may use GL at all.
@@ -1212,19 +1248,12 @@ static void follow_window(WinSurface *ws, int width, int height) {
   gles_unlock();
 }
 
-static EGLBoolean e_swap_buffers(EGLDisplay display, EGLSurface surface) {
-  if (!ready()) return EGL_FALSE;
-  WinSurface *ws = surface_use(surface);
-  if (!ws) {
-    EGLSurface pbuffer = java_surface(surface, &m_before_swap);
-    // Java's window may have lost its queue before the swap or during readback.
-    if (surface && !pbuffer) return fail(EGL_BAD_SURFACE);
-    EGLBoolean r = LOCKED(real.SwapBuffers(display, pbuffer));
-    if (r && surface && !java_surface(surface, &m_swapped)) return fail(EGL_BAD_SURFACE);
-    return r;
-  }
+// Both APIs hold a reference across readback and delivery. No lock is held across Java calls.
+static EGLBoolean swap_window(EGLDisplay display, WinSurface *ws) {
   EGLBoolean r = EGL_TRUE;
-  if (!gles_current() || !ws->pbuffer || real.GetCurrentSurface(EGL_DRAW) != ws->pbuffer) {
+  if (display != ws->display) {
+    r = fail(EGL_BAD_DISPLAY);
+  } else if (!gles_current() || !ws->pbuffer || real.GetCurrentSurface(EGL_DRAW) != ws->pbuffer) {
     r = fail(EGL_BAD_SURFACE);
   } else {
     JNIEnv *env = env_for_call();
@@ -1239,6 +1268,23 @@ static EGLBoolean e_swap_buffers(EGLDisplay display, EGLSurface surface) {
     if (r) follow_window(ws, width, height);
   }
   surface_done(ws);
+  return r;
+}
+
+JNIEXPORT jint JNICALL Java_dev_apksim_gl_Gl_00024Native_swapWindow(JNIEnv *env, jclass c, jlong display, jlong surface) {
+  WinSurface *ws = surface_use((EGLSurface)(uintptr_t)surface);
+  return ws ? (jint)swap_window((EGLDisplay)(uintptr_t)display, ws) : -1;
+}
+
+static EGLBoolean e_swap_buffers(EGLDisplay display, EGLSurface surface) {
+  if (!ready()) return EGL_FALSE;
+  WinSurface *ws = surface_use(surface);
+  if (ws) return swap_window(display, ws);
+  EGLSurface pbuffer = java_surface(surface, &m_before_swap);
+  // Java's window may have lost its queue before the swap or during readback.
+  if (surface && !pbuffer) return fail(EGL_BAD_SURFACE);
+  EGLBoolean r = LOCKED(real.SwapBuffers(display, pbuffer));
+  if (r && surface && !java_surface(surface, &m_swapped)) return fail(EGL_BAD_SURFACE);
   return r;
 }
 

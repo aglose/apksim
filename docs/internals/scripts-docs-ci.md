@@ -762,8 +762,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   content-rect, configuration, low-memory and saved state across a recreate), the window callbacks run on the
   main thread, the five activity helpers work, resize and redraw give the landscape dimensions and the pixels
   change with them. Home retires a window even through a Java Surface round trip, a pending post or collection
-  with only the Java wrapper left. Its Canvas locks fail too. EGL14 and native EGL report `EGL_BAD_SURFACE`
-  once after teardown even when one swaps and the other reads the error on the same thread (skipped on a Mac without EGL), and `--skip-library` reports
+  with only the Java wrapper left. Its Canvas locks fail too. EGL14 delivers a green frame to a native window.
+  EGL14, EGL10 and native EGL report `EGL_BAD_SURFACE` once per late swap. Creating a window on the old
+  wrapper reports `EGL_BAD_NATIVE_WINDOW`. With both failures on one thread, only the newest error is returned.
+  The 38 checks include eight EGL checks skipped on a Mac without EGL. `--skip-library` reports
   `getDlError`'s message instead of null; native.md),
   `api-refs.py` (which framework classes, methods and fields apksim.jar uses that another level's android-all jar lacks,
   and which shadow methods stop binding there; docs/api-levels.md),

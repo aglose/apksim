@@ -380,14 +380,18 @@ way to swap (a library's own `eglSwapBuffers`) can end there too. Windows native
   and with the library's own framebuffer left bound. When the native thread itself calls `eglSwapBuffers`,
   `nativegl.c` calls the same `EglWindow.beforeSwap` and, on success, `swapped` on that thread. The first Java window
   registers those callbacks. Its first pbuffer remains the app's handle through resizes. Native binds and queries
-  resolve the current pbuffer, and `eglGetCurrentSurface` translates it back. Neither lock is held across Java calls.
+  resolve the current pbuffer, and `eglGetCurrentSurface` translates it back. In the other direction, EGL14
+  (also EGL10) asks `Gl.windowHandle` for the native window behind a current pbuffer. A bind or query resolves
+  that handle back to its pbuffer, while a swap or destroy goes to the window's owner in `nativegl.c`.
+  Neither lock is held across Java calls.
 - *Taken windows* (issue 1144): after Home the pbuffer may still be current, but the original queue is gone.
+  A new `eglCreateWindowSurface` on a retained wrapper returns `EGL_NO_SURFACE` and sets `EGL_BAD_NATIVE_WINDOW`
+  before a pbuffer can be allocated. The 1x1 default is only for a standalone texture. On a Java window
   `beforeSwap` checks after pacing and `swapped` checks again after readback. Both return `EGL_NO_SURFACE`
   on detach. EGL14 lets the driver report `EGL_BAD_SURFACE` for that handle and native EGL sets the same error
-  for a Java handle. EGL14 (also EGL10) and native EGL read the driver's error and pass it through
-  `nativegl.c`'s `take_error` on the calling thread. A pending shim error takes precedence and both are cleared
-  on the first query, even if the other API made the swap. Other views, encoders, standalone consumers and
-  plain pbuffers keep their swap behaviour.
+  for a Java handle. A shim failure clears any older driver error when it happens. At `eglGetError`, a driver
+  failure therefore came later. `nativegl.c`'s `take_error` consumes both on that thread and reports only
+  the latest failure, whichever of EGL14, EGL10 or native EGL asks first.
 - *eglTerminate* closes the display's windows only when its last user leaves (native.md: the count is Java's and native code's
   together), whichever side that is (`e_terminate`, `NativeWindows.displayEnded`). `GlesTest.aViewsWindowOutlivesAnotherUsersEglTerminate`,
   `NativeEglTest.javasWindowGoesWithTheDisplayNativeCodeEnds`.

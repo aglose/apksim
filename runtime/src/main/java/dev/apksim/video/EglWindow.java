@@ -125,6 +125,8 @@ public final class EglWindow {
       if (size == null) size = VideoSurfaces.viewSize(target.texture());
       return size == null || size[1] <= 0 ? null : size;
     }
+    // A detached window has no buffers, even if its texture used to have a default size.
+    if (ShadowSimSurfaceTexture.isWindow(target.texture())) return null;
     int[] size = target.size();
     return size[0] <= 0 || size[1] <= 0 ? null : size;
   }

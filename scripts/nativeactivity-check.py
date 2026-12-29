@@ -12,7 +12,7 @@
   Home and back (another window), and turned to landscape (the same one). A pending post, a new lock and a round trip
   through a Java Surface cannot draw after Home. The soft keyboard follows ANativeActivity_showSoftInput and hideSoftInput.
 - egl and java-egl: a current EGL surface can swap before the activity finishes, then fails once its window is gone,
-  through both the NDK and EGL14.
+  through the NDK, EGL14 and EGL10. Only EGL14 swaps the green frame on the NDK window.
 - load-error: a skipped library reports getDlError's message instead of "null".
 
 No input queue, AConfiguration_* or Vulkan is involved.
@@ -127,19 +127,21 @@ check("ANativeActivity_finish, called on a thread of the app's, ends it",
       code == 0 and "FATAL EXCEPTION" not in "\n".join(lines),
       f"exit {code}\n" + "\n".join(lines[-20:]))
 
-code, lines = launch("egl", "--fresh", "--timeout", "60", "--activity", ".Egl")
+code, lines = launch("java-egl", "--fresh", "--timeout", "60", "--activity", ".JavaEgl")
 events = [line[len(PREFIX):] for line in lines if line.startswith(PREFIX)]
-if code == 0 and events == ["no EGL display"] and sys.platform == "darwin" and not os.environ.get("APKSIM"):
+skip_egl = code == 0 and events == ["no EGL display"] and sys.platform == "darwin" and not os.environ.get("APKSIM")
+if skip_egl:
     print("skip no EGL display on this Mac")
 else:
-    check("a current EGL surface swaps before teardown and reports EGL_BAD_SURFACE after it",
-          code == 0 and events == ["live swap taken", "late swap refused"], "\n".join(events or lines[-20:]))
-    code, lines = launch("java-egl", "--fresh", "--timeout", "60", "--activity", ".JavaEgl")
-    events = [line[len(PREFIX):] for line in lines if line.startswith(PREFIX)]
-    check("EGL14 and the NDK both report EGL_BAD_SURFACE once per late swap of a Java window",
-          code == 0 and events == ["live swap taken", "live Java swap taken", "late swap refused", "late Java swap refused",
-                                  "Java read native error", "native read Java error", "one error"],
+    swaps = ["live swap taken", "live EGL10 swap taken", "live Java swap taken", "late swap refused",
+             "late Java swap refused", "Java read native error", "native read Java error", "one error"]
+    check("EGL14, EGL10 and the NDK report EGL_BAD_SURFACE once per late swap of a Java window",
+          code == 0 and events[:len(swaps)] == swaps and events[-2:-1] == ["late EGL10 swap refused"],
           "\n".join(events or lines[-20:]))
+    check("only the newest of EGL_BAD_NATIVE_WINDOW and EGL_BAD_SURFACE is reported, in either order",
+          events[len(swaps):-2] == ["swap error last", "window error last"], "\n".join(events))
+    check("EGL14 refuses a new window on the disconnected Java Surface with EGL_BAD_NATIVE_WINDOW",
+          events[-1:] == ["late create refused"], "\n".join(events))
 
 
 def drive(port, *commands):
@@ -148,13 +150,13 @@ def drive(port, *commands):
     return r.stdout
 
 
-def window():
-    log = OUT / "window.log"
+def window(egl=False):
+    log = OUT / ("egl.log" if egl else "window.log")
     asked = os.environ.get("PORT", "") if os.environ.get("APKSIM") else "auto"
     bind = ["--control-bind", "0.0.0.0"] if os.environ.get("APKSIM") else []
     with log.open("w") as f:
         app = subprocess.Popen(command("--fresh", "--timeout", "110", "--soft-keyboard", "--control", asked, *bind,
-                                       "--activity", ".Window"), stdout=f, stderr=subprocess.STDOUT, env=ENV)
+                                       "--activity", ".Egl" if egl else ".Window"), stdout=f, stderr=subprocess.STDOUT, env=ENV)
 
     def events():
         return [line[len(PREFIX):] for line in log.read_text(errors="replace").splitlines() if line.startswith(PREFIX)]
@@ -168,8 +170,8 @@ def window():
             time.sleep(0.1)
         return False
 
-    def shows(name, width, height):
-        """Whether the screen is this size, with a red top-left quarter and the rest green (blue in landscape), within 10 s."""
+    def shows(name, width, height, green=False):
+        """A green EGL frame, or a red top-left quarter on green (blue in landscape), within 10 s."""
         folder = "/work" if os.environ.get("APKSIM") else str(OUT)
         seen = "no screenshot"
         for _ in range(20):
@@ -181,7 +183,8 @@ def window():
                                                     (w // 2 - 9, h // 2 + 9), (w - 9, h - 9))]
                 seen = f"{w}x{h} {at}"
                 red, background = (255, 0, 0), (0, 0, 255) if width > height else (0, 255, 0)
-                if (w, h) == (width, height) and at == [red, red, background, background, background]:
+                expected = [background] * 5 if green else [red, red, background, background, background]
+                if (w, h) == (width, height) and at == expected:
                     return True, seen
         return False, seen
 
@@ -194,6 +197,24 @@ def window():
         return False, "\n".join(answer)
 
     try:
+        if egl:
+            started = wait("live Java swap taken", 1)
+            live = ["live swap taken", "same current window", "Java bound window", "live EGL10 swap taken", "live Java swap taken"]
+            check("Java can get and bind the NDK window as the current EGL draw and read surface",
+                  started and events() == live, "\n".join(events() or log.read_text().splitlines()[-20:]))
+            if not started:
+                return
+            port = asked if asked != "auto" else re.search(r"control port (\d+)", log.read_text())[1]
+            check("a Java swap of the NDK window delivers the drawn pixels", *shows("egl.png", 822, 1782, green=True))
+            drive(port, "home")
+            late = events()[len(live):]
+            check("NDK, EGL14 and EGL10 swaps of the current NDK window fail once each after Home",
+                  late[:3] == ["late swap refused", "late Java swap refused", "late EGL10 swap refused"], "\n".join(late))
+            check("after Home Java refuses a new window on the wrapper and can destroy the NDK window",
+                  late[3:] == ["late create refused", "Java destroyed window"], "\n".join(late))
+            drive(port, "quit")
+            check("the EGL run ends cleanly", app.wait(20) == 0, log.read_text(errors="replace")[-2000:])
+            return
         started = wait("frames 2", 1)
         check("a thread of the app draws into the ANativeWindow", started, log.read_text(errors="replace")[-2000:])
         if not started:
@@ -248,6 +269,8 @@ def window():
             app.wait(20)
 
 
+if not skip_egl:
+    window(egl=True)
 window()
 
 code, lines = launch("load-error", "--fresh", "--timeout", "60", "--skip-library", "nativeactivityfixture")
