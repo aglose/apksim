@@ -10,9 +10,10 @@ This keeps options such as `--anim-scale` in the user's defaults from breaking a
 
 For grouped and worker retries, instrument.py renames the previous ART failure bundle
 within its class directory. A complete replacement or a passing retry retires the old
-capture. If the retry fails without finishing its capture, process.txt identifies the
-earlier evidence and records the new failure. The two art-bundle scenarios in
-instrument-check.py cover both paths.
+capture. TestBundles adds a fixed completion line after redaction. A placeholder or
+truncated report cannot replace a complete capture. If the retry fails before the final
+line, process.txt identifies the earlier evidence and records the new failure. The two
+art-bundle scenarios in instrument-check.py cover both paths.
 
 `--engine art --headless --instrument TEST.apk [-e KEY VALUE]... APP.apk` uses `InstrumentationRun` in
 `art/src/dev/apksim/art`. It checks the test manifest's target package and searches the app's DEX before the

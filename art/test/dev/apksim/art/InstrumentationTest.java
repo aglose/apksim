@@ -116,7 +116,7 @@ public final class InstrumentationTest {
   private static void observed(Map<String, String> only) throws Exception {
     Path dir = java.nio.file.Files.createTempDirectory("art-observed"), bundles = dir.resolve("bundles"), coverage = dir.resolve("coverage");
     try {
-      var options = new InstrumentationRun.Options(new TestBundles.Config(bundles, false, 50, List.of(java.util.regex.Pattern.compile("AssertionError")), List.of("-e", "marker", "AssertionError", "APP.apk")),
+      var options = new InstrumentationRun.Options(new TestBundles.Config(bundles, false, 50, List.of(java.util.regex.Pattern.compile("AssertionError|capture complete")), List.of("-e", "marker", "AssertionError", "APP.apk")),
           coverage, null, false, false, null);
       String output = run(1, apk("manifest", "-process"), TEST, only, options);
       results(output, -2, 1);
@@ -127,6 +127,7 @@ public final class InstrumentationTest {
           throw new AssertionError(names);
       }
       String failure = java.nio.file.Files.readString(bundle.resolve("failure.txt"));
+      if (!failure.endsWith("\n  capture complete\n")) throw new AssertionError("missing complete capture marker");
       if (!failure.contains("test: " + CLASS + "#" + METHOD) || !failure.contains("[redacted]") || failure.contains("AssertionError")) throw new AssertionError(failure);
       String repro = Files.readString(bundle.resolve("repro.sh"));
       if (repro.contains("AssertionError") || !repro.contains("[redacted]") || repro.contains("exec ")) throw new AssertionError(repro);

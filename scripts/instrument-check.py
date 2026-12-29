@@ -207,14 +207,17 @@ def fake_bundle(args, state, c, m):
         if m == "m1":
             return False  # passing retry without a bundle
         if m == "m2" or m == "m4" and attempt == 3:
-            if m == "m4":
+            if m == "m4" or attempt == 2:
                 bundle.mkdir(parents=True, exist_ok=True)
-                (bundle / "failure.txt").write_text("parts: (capturing)\n")
+                # A redacted placeholder and a truncated final write are both incomplete.
+                partial = "parts: ([redacted])\n" if m == "m4" else "test: p.C000#m2\nparts:\n  scr"
+                (bundle / "failure.txt").write_text(partial)
             print("died during retry", file=sys.stderr)
             sys.exit(134)
     bundle.mkdir(parents=True, exist_ok=True)
     for name in ("failure.txt", "screen.png", "logcat.txt", "threads.txt", "nodes.txt"):
-        (bundle / name).write_text(f"{m} attempt {attempt}")
+        suffix = "\n  capture complete\n" if name == "failure.txt" else ""
+        (bundle / name).write_text(f"{m} attempt {attempt}" + suffix)
     return m != "m0" or attempt == 1  # --bundles-on all can capture the passing retry
 
 
@@ -1355,7 +1358,8 @@ def check_retry_bundles(d, values):
         if not values.get(test, {}).get("apksim.bundle") or entry.get("attempt") != (2 if m == "m0" else 3):
             problems.append(f"wrong retry links or attempt for {test}")
         for key in ("failure", "screen", "log", "threads", "ui_tree"):
-            if key not in files or read(root / files[key]) != f"{m} attempt {kept}":
+            suffix = "\n  capture complete\n" if key == "failure" else ""
+            if key not in files or read(root / files[key]) != f"{m} attempt {kept}" + suffix:
                 problems.append(f"lost {key} from attempt {kept} of {test}")
         if m in ("m2", "m4"):
             process = read(root / files["process"]) if "process" in files else ""

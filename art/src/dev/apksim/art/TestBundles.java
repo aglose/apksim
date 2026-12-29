@@ -34,6 +34,9 @@ import java.util.regex.Pattern;
  */
 final class TestBundles {
   private static final int LOG_LINES = 5000;
+  // instrument.py checks this fixed suffix after a failed retry. A redacted placeholder
+  // or a partial write must never retire the previous attempt's completed capture.
+  private static final String COMPLETE = "\n  capture complete\n";
 
   record Config(Path dir, boolean all, int max, List<Pattern> redact, List<String> reproArgs) {}
 
@@ -334,7 +337,7 @@ final class TestBundles {
         part(parts, "repro.sh", () -> writeRepro(dir.resolve("repro.sh"), currentClass, currentMethod));
       }
       parts.append("  total ").append((System.nanoTime() - t0) / 1_000_000).append(" ms\n");
-      write(dir.resolve("failure.txt"), redact(head + "parts:\n" + parts));
+      write(dir.resolve("failure.txt"), redact(head + "parts:\n" + parts) + COMPLETE);
     } catch (Throwable e) {
       System.err.println("[apksim] failure bundle for " + currentClass + "#" + currentMethod + " not written: " + e);
     }
@@ -378,7 +381,7 @@ final class TestBundles {
         if (append) Files.writeString(file, "\n" + text, StandardCharsets.UTF_8, APPEND, NOFOLLOW_LINKS);
         else write(file, text);
       });
-      Files.writeString(dir.resolve("failure.txt"), redact("  (read " + when + ")\n" + parts),
+      Files.writeString(dir.resolve("failure.txt"), redact("  (read " + when + ")\n" + parts) + COMPLETE,
           StandardCharsets.UTF_8, APPEND, NOFOLLOW_LINKS);
     } catch (Throwable e) {
       System.err.println("[apksim] failure bundle: nodes.txt not written: " + e);

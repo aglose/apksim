@@ -1384,14 +1384,14 @@ def retry_files(bundle):
 
 
 def captured(bundle, names):
-    # TestBundles writes a placeholder before reading the screen, log and threads, then replaces it.
+    # TestBundles appends this only after writing the redacted report. A crash may truncate either write.
     if "failure.txt" not in names:
         return False
-    marker = b"parts: (capturing)\n"
+    marker = b"\n  capture complete\n"
     with os.fdopen(os.open("failure.txt", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=bundle), "rb") as f:
         size = os.fstat(f.fileno()).st_size
         f.seek(max(0, size - len(marker)))
-        return size > 0 and f.read(len(marker)) != marker
+        return f.read(len(marker)) == marker
 
 
 def finish_art_bundle(parent, stem, test, failed):
