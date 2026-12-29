@@ -27,13 +27,19 @@ public final class InstrumentationTest {
 
   private static String run(int expected, Path app, Path tests, Map<String, String> args, InstrumentationRun.Options options,
       int instrumentationCode) throws Exception {
+    return run(expected, app, tests, args, options, instrumentationCode, null);
+  }
+
+  private static String run(int expected, Path app, Path tests, Map<String, String> args, InstrumentationRun.Options options,
+      int instrumentationCode, HarReplay replay) throws Exception {
     PrintStream original = System.out;
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     int code;
     try (PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
       System.setOut(out);
-      code = InstrumentationRun.run(app, tests, args, "en-US", "phone", "ask", Connectivity.Profile.BLOCKED, false, false, List.of(),
-          new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of()), options);
+      var profile = replay == null ? Connectivity.Profile.BLOCKED : Connectivity.Profile.ONLINE;
+      code = InstrumentationRun.run(app, tests, args, "en-US", "phone", "ask", profile, false, false, List.of(),
+          new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of(), true, List.of(), replay, null, null, 1, List.of()), options);
     } finally {
       System.setOut(original);
     }
@@ -313,6 +319,17 @@ public final class InstrumentationTest {
         for (Path file : runs.toList())
           if (!java.nio.file.Files.readString(file).equals("started\nfinished\n")) throw new AssertionError(file);
       }
+
+      // The body accepts the 599. Only the runner can tell JUnit this request failed the test.
+      String method = "z_anUnmatchedRequestLeftUnclearedFailsItsTest";
+      String missed = "no recorded response for POST https://api.apksim.test/v1/elsewhere";
+      HarReplay replay = HarReplay.load(Path.of("testapks/composeapp/app/src/androidTest/network/greeting.har"));
+      String output = run(1, app, tests, Map.of("class", pkg + "NetworkReplayTest#" + method, "networkReplay", "true",
+          "unmatchedOnPurpose", "true", "listener", pkg + "ReplayListener"), options, -1, replay);
+      if (!results(output, -2, 1).equals(List.of(method)) || !output.contains(missed)) throw new AssertionError(output);
+      String events = Files.readString(files.resolve("replay-listener.txt"));
+      if (!events.startsWith("failure " + method + " ") || !events.endsWith(missed + "\nfinished " + method + "\nrun 1 failed 1\n"))
+        throw new AssertionError(events);
     } finally {
       try (var all = java.nio.file.Files.walk(outputs)) {
         for (Path file : all.sorted(Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(file);

@@ -44,8 +44,8 @@ stands for the listener. The tree is read late for a handled failure, as an acti
 deadline per part, `looper.txt` has no queued messages, and `logcat.txt` has no times or thread IDs.
 During Activity.finish the main thread tries the capture lock once. If the Espresso handler holds it while
 waiting for main, the body or teardown handles any pending tree. `InstrumentationTest` bounds this path at two
-seconds with another thread holding the lock. An unmatched replay request becomes a failure before the final bundle decision. If a redaction would
-alter `repro.sh`, the file contains only a notice and exits 1. Never run a partly redacted shell command.
+seconds with another thread holding the lock. If a redaction would alter `repro.sh`, the file contains only a notice
+and exits 1. Never run a partly redacted shell command.
 ART records whole options and their values during parsing. Replay skips saved defaults and keeps option-shaped
 values in place so that removing worker and reporting options cannot turn a value into a sandbox opt-out.
 
@@ -59,10 +59,15 @@ line in the debug info.
 `TestListeners` makes the listeners in the test's guest after the runner's onCreate, on the instrumentation thread.
 Their descriptions carry the method's annotations. JUnit's own Result listener counts the events before
 other listeners read the result. Its class initialization needs ObjectStreamClass.getFields in `GuestSerial`.
-JUnit 4.13 also gets suite callbacks. An ignored test starts no guest, so the next guest's listeners hear of
-it, or the last one's. A unit with only ignored tests starts no listeners. A listener that throws or cannot
-be made fails the run. A broken listener cancels instrumentation (shortMsg and INSTRUMENTATION_CODE 0),
-leaving the tests' own statuses intact. The worker carries that count across units and reports it at EOF.
+After teardown, the runner checks for unmatched replay requests before it sends the final callbacks and decides
+whether to keep a bundle. With both Compose APKs built, `InstrumentationTest` checks a test that accepts HTTP 599.
+`ReplayListener` must hear testFailure before testFinished and count one failure in Result for the same test that
+the raw stream reports as failed. JUnit 4.13 also gets suite callbacks.
+
+An ignored test starts no guest, so the next guest's listeners hear of it, or the last one's. A unit with only
+ignored tests starts no listeners. A listener that throws or cannot be made fails the run. A broken listener
+cancels instrumentation (shortMsg and INSTRUMENTATION_CODE 0), leaving the tests' own statuses intact.
+The worker carries that count across units and reports it at EOF.
 `instrument.py` reports a run failure even when a test also failed. A normal assertion failure alone still
 finishes with code -1.
 

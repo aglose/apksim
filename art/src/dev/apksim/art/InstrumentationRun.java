@@ -521,6 +521,7 @@ final class InstrumentationRun {
         int code = 0;
         boolean ready = !first, classStarted = !first;
         String trace = null;
+        Throwable failure = null;
         TestListeners.Test described = method.described(suite);
         boolean started = false;
         if (bundles != null) {
@@ -574,11 +575,6 @@ final class InstrumentationRun {
           InstrumentationApi.test(guest, () -> suite.test(guest, method));
         } catch (GuestJUnit.Ignored ignored) {
           code = -3;
-          report.executed--;
-          if (listeners != null) {
-            TestListeners told = listeners;
-            InstrumentationApi.test(guest, () -> told.ignored(described));
-          }
         } catch (RuntimeException | AssertionError e) {
           boolean assumption = e instanceof InstrumentationApi.Assumption || e instanceof Vm.Thrown t &&
               vm.isInstance(t.value, "Lorg/junit/internal/AssumptionViolatedException;");
@@ -597,45 +593,57 @@ final class InstrumentationRun {
             }
             if (bundles != null) bundles.listenerFailure(guest, e);
           }
-          if (listeners != null) {
-            TestListeners told = listeners;
-            InstrumentationApi.test(guest, () -> told.failed(described, e, assumption));
-          }
+          failure = e;
           if (!ready && suite.shared()) {
             setupFailure = trace;
             last = true;
           }
         } finally {
-          if (started && code != -3) {
-            TestListeners told = listeners;
-            InstrumentationApi.test(guest, () -> told.finished(described));
-          }
-          if (last) {
-            try (Database databases = vm.framework.database; GuestThreads threads = vm.threads) {
+          // Teardown can still fail or leave an unmatched request. Settle the outcome while the
+          // guest can still deliver testFailure before testFinished and JUnit's final Result.
+          try (Database databases = last ? guest.framework.database : null; GuestThreads threads = last ? guest.threads : null) {
+            if (last) {
               try {
                 if (classStarted) InstrumentationApi.test(guest, () -> suite.finishClass(guest));
+                threads.checkFailure();
               } catch (RuntimeException | AssertionError e) {
-                if (listeners != null) {
-                  TestListeners told = listeners;
-                  InstrumentationApi.test(guest, () -> told.failed(described, e, false));
-                }
-                throw e;
-              } finally {
-                if (listeners != null) {
-                  TestListeners told = listeners;
-                  boolean over = method == end;
-                  InstrumentationApi.test(guest, () -> {
-                    if (over) trailing.forEach(told::ignored);
-                    told.runFinished();
-                  });
-                }
+                if (code != -2) failure = e;
+                code = -2;
+                trace = (trace == null ? "" : trace) + trace(guest, e);
+                if (bundles != null) bundles.listenerFailure(guest, e);
               }
-              threads.checkFailure();
-            } catch (RuntimeException | AssertionError e) {
+            }
+            String missed = HarReplay.takeUnmatched(guest);
+            if (missed != null) {
+              if (code != -2) {
+                failure = new AssertionError(missed);
+                if (bundles != null) bundles.listenerFailure(guest, failure);
+              }
               code = -2;
-              trace = (trace == null ? "" : trace) + trace(vm, e);
-              if (bundles != null) bundles.listenerFailure(guest, e);
-            } finally {
+              trace = (trace == null ? "" : trace + "\n") + missed;
+            }
+            if (listeners != null) {
+              TestListeners told = listeners;
+              Throwable cause = failure;
+              boolean ignored = code == -3, assumption = code == -4, finish = started, close = last;
+              InstrumentationApi.test(guest, () -> {
+                if (ignored) told.ignored(described);
+                else {
+                  if (cause != null) told.failed(described, cause, assumption);
+                  if (finish) told.finished(described);
+                }
+                if (close) {
+                  if (method == end) trailing.forEach(told::ignored);
+                  told.runFinished();
+                }
+              });
+            }
+          } catch (RuntimeException | AssertionError e) {
+            code = -2;
+            trace = (trace == null ? "" : trace) + trace(guest, e);
+            if (bundles != null) bundles.listenerFailure(guest, e);
+          } finally {
+            if (last) {
               if (options.activeVm != null && options.activeVm[0] == guest) options.activeVm[0] = null;
               if (manager != null) manager.reset();
               vm = null;
@@ -643,13 +651,7 @@ final class InstrumentationRun {
               listeners = null;
             }
           }
-          String missed = HarReplay.takeUnmatched(guest);
-          if (missed != null) {
-            if (code == -3) report.executed++;
-            if (bundles != null && code != -2) bundles.listenerFailure(guest, new AssertionError(missed));
-            code = -2;
-            trace = (trace == null ? "" : trace + "\n") + missed;
-          }
+          if (code == -3) report.executed--;
           if (bundles != null) bundles.testFinished(guest, code == 0, code == -2);
         }
         if (code == -2) report.failures++;
