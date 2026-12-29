@@ -118,6 +118,40 @@ public final class FramePacingTest {
     check(app.frames() == before + 2, "lost the pending traversal");
   }
 
+  /** A draw that came after the next vsync leaves that vsync its frame: callbacks, then a draw. */
+  private static void late(Framework app) {
+    Vm vm = app.vm;
+    now = 20_031;
+    app.invalidate();
+    app.tick();
+    Object clock = vm.callStatic(FrameCallbacks.CHOREOGRAPHER, "getInstance", "()" + FrameCallbacks.CHOREOGRAPHER);
+    Obj callback = new Obj("Landroid/view/Choreographer$FrameCallback;");
+    int[] called = {0};
+    callback.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("doFrame(J)V"); }
+      public Object call(Vm ignored, String key, Object[] words) {
+        if (called[0]++ > 0) {
+          app.invalidate();
+          return null;
+        }
+        vm.call(clock, "postFrameCallback", "(" + callback.type + ")V", callback);
+        app.loopers.postMain(() -> {
+          now = 20_068;
+          app.invalidate();
+        });
+        return null;
+      }
+    };
+    vm.call(clock, "postFrameCallback", "(" + callback.type + ")V", callback);
+    now = 20_034;
+    int before = app.frames();
+    app.turn();
+    check(called[0] == 1 && app.frames() == before + 1, "the late frame was not drawn");
+    app.turn();
+    check(called[0] == 2, "the frame after a late one did not run");
+    check(app.frames() == before + 2, "the frame after a late one was not drawn");
+  }
+
   /** Setting the value a second time must not ask for a frame, and a new value must. */
   private static void once(Framework app, Obj target, String name, String type, Object value, Object other) {
     Vm vm = app.vm;
@@ -174,6 +208,7 @@ public final class FramePacingTest {
     vm.framework.launch("Landroid/app/Activity;");
     pacing(vm.framework);
     order(vm.framework);
+    late(vm.framework);
     unchanged(vm.framework);
     System.out.println("frame pacing checks passed");
     // A real-time benchmark is informative locally, but cannot gate CI on host load.

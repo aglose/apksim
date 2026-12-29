@@ -540,7 +540,8 @@ final class Framework {
     }
     nowNs = nowNanos();
     if (!finished()) dirty |= animators.animateNanos(nowNs);
-    if (dirty && (!stack.isEmpty() || launcher.isShown()) && (drawNow || frameDue(nowNs))) {
+    // Callbacks have their own vsync: nextFrameNs is past it when the last draw came late.
+    if (dirty && (!stack.isEmpty() || launcher.isShown()) && (drawNow || frameCallbacks.ran || frameDue(nowNs))) {
       frames++;
       dirty = false;
       held = false;

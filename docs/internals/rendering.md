@@ -226,7 +226,8 @@ Until then `ArmGl` answers `vkCreateInstance` with `VK_ERROR_INCOMPATIBLE_DRIVER
 as guest System.nanoTime and ARM64 CLOCK_MONOTONIC. Ordinary Handler deadlines stay in uptime
 milliseconds. The display reports 120 Hz even when `--max-fps` or `maxfps` caps redraws.
 Rate changes reschedule pending Choreographer and animator ticks. Traversal follows the same
-grid as Choreographer. Waiting for instrumentation idle processes due work without forcing another
+grid as Choreographer, and always follows a frame's callbacks, also when the draw before came late.
+Waiting for instrumentation idle processes due work without forcing another
 draw in the same frame. A held pre-draw waits for
 the next frame. Interactive control can still redraw immediately. Only watched EGL windows
 wait for the swap interval, outside the EGL lock. `FramePacingTest` and `LooperTest` exercise
