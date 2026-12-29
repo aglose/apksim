@@ -71,6 +71,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   own pipes. `LocalSockets.LinkedPipe` tracks local readers and writers of those files for script input (webview.md).
   For `fromFd`, `Descriptors.holder` recovers the live FileDescriptor that supplied the number to `getFd`.
   Duplicating it preserves the pipe end even after the original closes. A closed holder cannot identify a reused number.
+  `Os.dup` also copies the end. On a successful `Os.dup2` over a live holder, `copyPipeEnd` removes that holder
+  from its old pipe and writer set before copying the source's role, if any. A failed call or a copy onto itself changes nothing.
   Not done: the message of a `closeWithError` does not reach the other end;
   a thread that waits in a read of a pipe is not woken when another thread closes the reading end (a device throws InterruptedIOException there), only when the last writer closes;
   the same `ParcelFileDescriptor` item can be read only once, including across copies of that Parcel.

@@ -96,7 +96,8 @@ without the INTERNET permission; the check makes one of the test app by changing
 `JavaScriptSandboxTest` (androidx.javascriptengine, no page) runs one test everywhere: it connects, or on Linux is refused at once. The others need `-e jsengine true`,
 which `scripts/jsengine-check.py` gives. That check also launches `LinkedSandboxActivity` with `--peer` (ignored
 under instrumentation) to test delayed script input and a large result with another app installed. A caller
-also duplicates both ends by number and submits a fixed-length script after consuming a header.
+also duplicates both ends by number, replaces readers and writers with `Os.dup2` and submits a fixed-length
+script after consuming a header.
 
 ## The Android upgrade suite
 `src/androidTest/kotlin/dev/apksim/composeapp/upgrade/` (and its `upg_*` resources) is for moving the runtime to

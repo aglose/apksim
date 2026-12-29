@@ -71,6 +71,12 @@ public final class LocalSockets {
   static void copyPipeEnd(FileDescriptor from, FileDescriptor to) {
     if (!hasLinkedPipes) return;
     synchronized (LinkedPipe.ENDS) {
+      // Os.dup2 returns an alias, while the original FileDescriptor still owns the number.
+      FileDescriptor owner = Descriptors.holder(Descriptors.number(from));
+      if (owner != null) from = owner;
+      if (from == to) return;
+      LinkedPipe previous = LinkedPipe.ENDS.remove(to);
+      if (previous != null) previous.writers.remove(to);
       LinkedPipe pipe = LinkedPipe.ENDS.get(from);
       if (pipe == null) return;
       LinkedPipe.ENDS.put(to, pipe);

@@ -730,4 +730,5 @@ library itself in the ordinary sandbox, with `--no-network` and as beamed. It su
 and reconnects after desktop teardown both before and after service death. `LinkedSandboxActivity` runs
 separately with `--peer`. It delays the library's first write, reads the three-million-byte answer and submits
 a caller's pipe before writing its script in two parts. It repeats with both ends copied by number,
-then reads a four-byte header before submitting a four-byte script while the writer stays open. `crossapp-check.py` also sends a pipe to the peer.
+replaces each end using `Os.dup2`, then reads a four-byte header before submitting a four-byte script
+while the writer stays open. `crossapp-check.py` also sends a pipe to the peer.

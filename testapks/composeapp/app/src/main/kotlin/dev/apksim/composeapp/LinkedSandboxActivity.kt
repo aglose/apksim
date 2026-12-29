@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.res.AssetFileDescriptor
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.system.Os
 import androidx.javascriptengine.JavaScriptSandbox
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -48,6 +49,45 @@ class LinkedSandboxActivity : Activity() {
           }
           val copied = delayed.get(10, TimeUnit.SECONDS)
           check(copied == "copy") { "fromFd pipe returned '$copied'" }
+
+          // dup2 keeps the destination number but changes what its owner and fromFd should see.
+          val (target, oldWriter) = ParcelFileDescriptor.createPipe()
+          val script = cacheDir.resolve("replacement.js").apply { writeText("'file'") }
+          oldWriter.use {
+            target.use {
+              script.inputStream().use { file -> Os.dup2(file.fd, target.fd) }
+              ParcelFileDescriptor.fromFd(target.fd).use { regular ->
+                check(regular.statSize == script.length()) { "replaced reader still looks like a pipe" }
+                check(isolate.evaluateJavaScriptAsync(regular).get(10, TimeUnit.SECONDS) == "file")
+              }
+              val (next, producer) = ParcelFileDescriptor.createPipe()
+              next.use { Os.dup2(it.fileDescriptor, target.fd) }
+              Os.dup2(target.fileDescriptor, target.fd)  // replacing itself preserves the pipe
+              val fromPipe = ParcelFileDescriptor.fromFd(target.fd).use { isolate.evaluateJavaScriptAsync(it) }
+              ParcelFileDescriptor.AutoCloseOutputStream(producer).use {
+                Thread.sleep(150)
+                it.write("'new'".toByteArray())
+              }
+              check(fromPipe.get(10, TimeUnit.SECONDS) == "new")
+            }
+          }
+          // A replaced writer no longer holds the pipe open. Its earlier duplicate still does.
+          val (inbox, original) = ParcelFileDescriptor.createPipe()
+          original.use {
+            val spare = Os.dup(original.fileDescriptor)
+            try {
+              script.inputStream().use { file -> Os.dup2(file.fd, original.fd) }
+              val last = inbox.use { isolate.evaluateJavaScriptAsync(it) }
+              Thread.sleep(150)
+              val bytes = "'last'".toByteArray()
+              check(Os.write(spare, bytes, 0, bytes.size) == bytes.size)
+              Os.close(spare)
+              check(last.get(10, TimeUnit.SECONDS) == "last")
+            } finally {
+              if (spare.valid()) Os.close(spare)
+            }
+          }
+          script.delete()
 
           // The header has already been consumed. Wait for four more bytes, without requiring EOF.
           val (framed, send) = ParcelFileDescriptor.createPipe()
