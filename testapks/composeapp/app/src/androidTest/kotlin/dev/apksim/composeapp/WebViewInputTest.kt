@@ -1273,4 +1273,28 @@ class WebViewInputTest {
     assertTrue("settle gave up first: ${(System.nanoTime() - at) / 1_000_000} ms", System.nanoTime() - at < 8_500_000_000)
     assertEquals("and the page still answers after it", 2.0, number("1 + 1"), 0.0)
   }
+
+  /** As high as its page, as far as there is room, or always as high as the room: what is drawn is where the page has scrolled to. */
+  @Test fun aViewWithThePagesSizeShowsWhereItIs() {
+    for (weight in listOf(0f, 1f)) page("", setUp = {
+      (it.web.parent as ViewGroup).removeView(it.web)
+      it.setContentView(LinearLayout(it).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(it.web, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, weight))
+      })
+    }) {
+      load("<body style='margin:0'><div style='width:200px;height:1000px;background:#f00'></div><div style='width:200px;height:2000px;background:#00f'></div>")
+      fun colour() = onMain {
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        web.draw(Canvas(bitmap).apply { translate(-web.scrollX - 20f, -web.scrollY - 200f) })
+        bitmap.getPixel(0, 0).also { bitmap.recycle() }
+      }
+      waitFor("the top, weight $weight") { colour() == Color.RED }
+      val room = onMain { web.height }
+      onMain { web.scrollTo(0, (1500 * density).toInt()) }
+      waitFor("further down, weight $weight") { colour() == Color.BLUE }
+      load("<p>short</p>")
+      if (weight == 0f) waitFor("as high as a short page after a long one") { onMain { web.height } < room / 2 }
+    }
+  }
 }
