@@ -56,7 +56,26 @@ def device(apk, serial, folder):
                                  "--control", "auto", "--adb", "auto", apk], stdout=out, stderr=out,
                                 env=dict(os.environ, APKSIM_STANDBY="0", APKSIM_NO_DEFAULTS="1"))
     control = None
-    try:
+
+    def stop():
+        # Only this Popen child is ours. A port can already belong to a different instance.
+        if proc.poll() is not None:
+            return
+        try:
+            if control:
+                subprocess.run([sys.executable, ROOT / "scripts/drive.py", control[1], "quit"], timeout=30, check=True)
+                proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=10)
+
+    with contextlib.ExitStack() as cleanup:
+        cleanup.callback(stop)
         end = time.monotonic() + 90
         while time.monotonic() < end and proc.poll() is None:
             text = log.read_text(errors="replace")
@@ -68,14 +87,9 @@ def device(apk, serial, folder):
         else:
             raise RuntimeError("headless instance did not start: " + log.read_text(errors="replace")[-1000:])
         serial = "localhost:" + port[1]
+        cleanup.callback(subprocess.run, [ADB, "disconnect", serial], timeout=30, check=True)
         subprocess.run([ADB, "connect", serial], check=True, timeout=30)
         yield serial
-    finally:
-        if serial:
-            subprocess.run([ADB, "disconnect", serial], timeout=30)
-        if control and proc.poll() is None:
-            subprocess.run([sys.executable, ROOT / "scripts/drive.py", control[1], "quit"], timeout=30, check=True)
-        proc.wait(timeout=30)
 
 
 def check(serial, folder):
@@ -112,13 +126,32 @@ def check(serial, folder):
     shell("pkill", "-f", "screenrecord")
     apk = folder / "helper.apk"
     stub(apk, 37)
-    assert "Success" in adb("install", "-r", "-g", str(apk))
-    old = {k: shell("settings", "get", "secure", k) for k in ("enabled_accessibility_services", "accessibility_enabled")}
+
+    def restore(k, v):
+        if not v or v == "null":
+            shell("settings", "delete", "secure", k)
+        else:
+            shell("settings", "put", "secure", k, v)
+
+    def uninstall():
+        assert "Success" in shell("pm", "uninstall", PACKAGE)
+        if port:
+            try:
+                request("/ping")
+            except (ConnectionError, http.client.RemoteDisconnected):
+                return
+            raise AssertionError("helper still answering after uninstall")
+
     port = None
-    try:
+    with contextlib.ExitStack() as cleanup:
+        # Keep the forward through the uninstall probe, even if a settings restore fails.
+        cleanup.callback(lambda: port and adb("forward", "--remove", "tcp:" + port))
+        assert "Success" in adb("install", "-r", "-g", str(apk))
+        cleanup.callback(uninstall)
         assert "versionCode=37" in shell("dumpsys", "package", PACKAGE)
-        shell("settings", "put", "secure", "enabled_accessibility_services", SERVICE)
-        shell("settings", "put", "secure", "accessibility_enabled", "1")
+        for k, v in (("enabled_accessibility_services", SERVICE), ("accessibility_enabled", "1")):
+            cleanup.callback(restore, k, shell("settings", "get", "secure", k))
+            shell("settings", "put", "secure", k, v)
         assert SERVICE in shell("settings", "get", "secure", "enabled_accessibility_services").split(":")
         port = adb("forward", "tcp:0", "tcp:18888")
         ping = request("/ping")
@@ -167,23 +200,43 @@ def check(serial, folder):
         assert "Success" in adb("install", "-r", "-g", str(apk))
         ping = request("/ping")
         assert ping["version_code"] == 38 and not ping["token_set"]
-    finally:
-        for k, v in old.items():
-            if not v or v == "null":
-                shell("settings", "delete", "secure", k)
-            else:
-                shell("settings", "put", "secure", k, v)
-        assert "Success" in shell("pm", "uninstall", PACKAGE)
-        if port:
-            try:
-                request("/ping")
-            except (ConnectionError, http.client.RemoteDisconnected):
-                pass
-            else:
-                raise AssertionError("helper still answering after uninstall")
-            finally:
-                adb("forward", "--remove", "tcp:" + port)
     print("ARTEMIS helper v2 passed (first snapshot %.1f ms, warm median %.1f ms)" % (elapsed, statistics.median(warm)))
+
+
+def cleanup_check():
+    """A broken check, restore, uninstall, disconnect and quit still release the forward and owned child."""
+    from unittest.mock import Mock, patch
+
+    calls = []
+
+    def answer(argv, **kwargs):
+        args = tuple(argv[3:])
+        calls.append(args)
+        if args[:3] in (("shell", "settings", "delete"), ("shell", "pm", "uninstall")):
+            raise OSError("cleanup failed")
+        return {("shell", "dumpsys", "window", "windows"): "mCurrentFocus=Window{1 dev.apksim.composeapp/.MainActivity}",
+                ("shell", "ps", "-A", "-o", "PID,ARGS"): "1 dev.apksim.composeapp",
+                ("shell", "dumpsys", "package", PACKAGE): "versionCode=37",
+                ("shell", "settings", "get", "secure", "enabled_accessibility_services"): SERVICE,
+                ("forward", "tcp:0", "tcp:18888"): "1234"}.get(args, "Success" if args[0] == "install" else "null")
+
+    def run(argv, **kwargs):
+        if argv[1] != "connect":
+            raise OSError("disconnected")
+
+    proc = Mock()
+    proc.poll.return_value = None
+    with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, "Popen", return_value=proc), \
+            patch.object(subprocess, "run", side_effect=run), patch.object(subprocess, "check_output", side_effect=answer), \
+            patch.object(Path, "read_text", return_value="control port 1 adb device on localhost:2 first-frame"), \
+            patch.object(http.client, "HTTPConnection", side_effect=OSError("failed ping")):
+        with contextlib.suppress(OSError), device("test.apk", None, Path(tmp)) as serial:
+            check(serial, Path(tmp))
+    assert ("shell", "settings", "delete", "secure", "accessibility_enabled") in calls
+    assert calls[-3:] == [("shell", "settings", "put", "secure", "enabled_accessibility_services", SERVICE),
+                          ("shell", "pm", "uninstall", PACKAGE), ("forward", "--remove", "tcp:1234")]
+    proc.terminate.assert_called_once()
+    proc.wait.assert_called_once()
 
 
 if __name__ == "__main__":
@@ -193,5 +246,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if bool(args.apk) == bool(args.serial):
         parser.error("give APP.apk or --serial SERIAL")
+    cleanup_check()
     with tempfile.TemporaryDirectory() as tmp, device(args.apk, args.serial, Path(tmp)) as serial:
         check(serial, Path(tmp))
