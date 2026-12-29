@@ -87,10 +87,10 @@ enum {
 static const char *WATCH_WORLD = "apksim";
 
 static const char *PAGE_FACTS_FMT =
-    "(function(){var d=document.documentElement,b=document.body;if(!d)return'0\\n0\\n'+(document.title||'');"
+    "(function(){var d=document.documentElement,b=document.body;if(!d)return'0\\n0\\n0\\n'+(document.title||'');"
     "var y=window.scrollY,h=d.scrollHeight;if(h<=%s)h=Math.max(d.getBoundingClientRect().bottom,"
     "b?b.getBoundingClientRect().bottom:0)+y;if(window.apksimScrolled)apksimScrolled();"
-    "return d.scrollWidth+'\\n'+Math.ceil(h)+'\\n'+(document.title||'')})()";
+    "return d.scrollWidth+'\\n'+Math.ceil(h)+'\\n'+window.innerHeight+'\\n'+(document.title||'')})()";
 
 // ---------------------------------------------------------------- event queue
 
@@ -527,6 +527,7 @@ struct SimView {
   uint64_t look_turn;
   uint64_t frames;
   int64_t content_w, content_h;
+  gboolean remeasure;  // it was laid out for the view's height, and is measured once it no longer is
 };
 
 static SimView *view_find(int64_t id) {
@@ -797,11 +798,26 @@ static void view_changed(SimView *v) {
 
 // ---------------------------------------------------------------- page facts (title, content size)
 
+static void apply_size(SimView *v);
+static void measure_cb(SimView *v, const char *title, int64_t cw, int64_t ch, void *arg);
+
 typedef struct FactsCtx {
   int64_t view_id;
   void (*cb)(SimView *v, const char *title, int64_t w, int64_t h, void *arg);
   void *arg;
+  uint64_t doc_gen;
+  int tries;
 } FactsCtx;
+
+static void facts_send(SimView *v, FactsCtx *ctx);
+
+static gboolean facts_again_cb(gpointer data) {
+  FactsCtx *ctx = (FactsCtx *)data;
+  SimView *v = view_find(ctx->view_id);
+  if (v && !v->destroyed) facts_send(v, ctx);
+  else free(ctx);
+  return FALSE;
+}
 
 static void on_facts_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
   FactsCtx *ctx = (FactsCtx *)data;
@@ -811,7 +827,7 @@ static void on_facts_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
   SimView *v = view_find(ctx->view_id);
   if (v && !v->destroyed) {
     char *title = strdup("");
-    int64_t cw = 0, ch = 0;
+    int64_t cw = 0, ch = 0, inner = 0;
     if (reply) {
       const char *s = "";
       GVariant *params = webkit_user_message_get_parameters(reply);
@@ -819,33 +835,48 @@ static void on_facts_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
       if (s && s[0]) {
         const char *nl1 = strchr(s, '\n');
         const char *nl2 = nl1 ? strchr(nl1 + 1, '\n') : NULL;
-        if (nl1 && nl2) {
+        const char *nl3 = nl2 ? strchr(nl2 + 1, '\n') : NULL;
+        if (nl3) {
           cw = strtoll(s, NULL, 10);
           ch = strtoll(nl1 + 1, NULL, 10);
           free(title);
-          title = strdup(nl2 + 1);
+          inner = strtoll(nl2 + 1, NULL, 10);
+          title = strdup(nl3 + 1);
         }
       }
     }
-    ctx->cb(v, title, cw, ch, ctx->arg);
+    gboolean here = ctx->doc_gen == v->doc_gen;
+    // The window's new size reaches the page in its own time: until then this is the height at the size it had.
+    if (here && v->remeasure && v->open_height && inner > 2 && ctx->tries++ < 100) {
+      free(title);
+      if (reply) g_object_unref(reply);
+      g_timeout_add(10, facts_again_cb, ctx);
+      return;
+    }
+    if (here) v->remeasure = FALSE;
+    if (here || ctx->cb != measure_cb) ctx->cb(v, title, cw, ch, ctx->arg);  // else the size of the page before
     free(title);
   }
   if (reply) g_object_unref(reply);
   free(ctx);
 }
 
-static void view_facts(SimView *v, void (*cb)(SimView *, const char *, int64_t, int64_t, void *), void *arg) {
+static void facts_send(SimView *v, FactsCtx *ctx) {
   char *script = g_strdup_printf(PAGE_FACTS_FMT, v->open_height ? "0" : "window.innerHeight");
-  FactsCtx *ctx = malloc(sizeof(FactsCtx));
-  ctx->view_id = v->ident;
-  ctx->cb = cb;
-  ctx->arg = arg;
   WebKitUserMessage *msg = webkit_user_message_new("eval", g_variant_new("(ssb)", WATCH_WORLD, script, FALSE));
   webkit_web_view_send_message_to_page(v->web, msg, NULL, on_facts_msg_done, ctx);
   g_free(script);
 }
 
-static void apply_size(SimView *v);
+static void view_facts(SimView *v, void (*cb)(SimView *, const char *, int64_t, int64_t, void *), void *arg) {
+  FactsCtx *ctx = calloc(1, sizeof(FactsCtx));
+  ctx->view_id = v->ident;
+  ctx->cb = cb;
+  ctx->doc_gen = v->doc_gen;
+  ctx->arg = arg;
+  facts_send(v, ctx);
+}
+
 static void view_measure(SimView *v);
 
 /** The page's size. What it was laid out for changes with view_is_giant, and after a view's height it is asked once more. */
@@ -856,7 +887,10 @@ static void view_content(SimView *v, int64_t cw, int64_t ch) {
   gboolean is_giant = view_is_giant(v);
   if (was_giant == is_giant) return;
   apply_size(v);
-  if (was_giant) view_measure(v);
+  if (was_giant) {
+    v->remeasure = TRUE;
+    view_measure(v);
+  }
 }
 
 static void measure_cb(SimView *v, const char *title, int64_t cw, int64_t ch, void *arg) {
@@ -1431,6 +1465,12 @@ static void on_load_changed(WebKitWebView *wv, WebKitLoadEvent ev, gpointer data
     WebKitBackForwardList *bfl = webkit_web_view_get_back_forward_list(wv);
     v->last_bfl_item = webkit_back_forward_list_get_current_item(bfl);
     v->doc_gen++;
+    // The next page is measured as a first one is: at the view's height, 100vh and a footer would stay longer than the view.
+    if (view_is_giant(v)) {
+      v->content_w = v->content_h = 0;
+      v->remeasure = TRUE;
+      apply_size(v);
+    }
     tag_item_doc_gen(v->last_bfl_item, v->doc_gen);
     if (v->place_active) {
       v->place_active = FALSE;

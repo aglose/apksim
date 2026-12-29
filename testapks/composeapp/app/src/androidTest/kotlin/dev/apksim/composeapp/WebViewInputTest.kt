@@ -1297,4 +1297,22 @@ class WebViewInputTest {
       if (weight == 0f) waitFor("as high as a short page after a long one") { onMain { web.height } < room / 2 }
     }
   }
+
+  /** A page is as high as it would be as the first one, whatever was there before: 100vh is next to nothing in both. */
+  @Test fun aPageAfterALongOneIsAsHighAsAFirstOne() {
+    val page = "<div style='height:100vh'></div><div style='height:50px'></div>"
+    page(page, setUp = {
+      (it.web.parent as ViewGroup).removeView(it.web)
+      it.setContentView(FrameLayout(it).apply { addView(it.web, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) })
+    }) {
+      waitFor("a small view") { onMain { web.height } in 1..(100 * density).toInt() }
+      val first = onMain { web.height }
+      repeat(10) {
+        load("<div style='height:3000px'></div>")
+        waitFor("a view as high as there is room, round $it") { onMain { web.height } > 300 * density }
+        load(page)
+        waitFor("as high as at first ($first), round $it") { onMain { web.height } == first }
+      }
+    }
+  }
 }
