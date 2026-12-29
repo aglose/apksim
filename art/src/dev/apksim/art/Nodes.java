@@ -33,18 +33,23 @@ final class Nodes {
 
   /** What the views of a subtree say about themselves, with the nodes a toolkit draws inside one of them. */
   static java.util.List<AccessNodes.Node> read(Widget root) {
+    return read(root, false);
+  }
+
+  /** A deferred failure capture can outlive the window's visibility, but never its attachment. */
+  static java.util.List<AccessNodes.Node> read(Widget root, boolean hiddenByWindow) {
     java.util.List<AccessNodes.Node> out = new java.util.ArrayList<>();
-    read(root, out);
+    read(root, out, hiddenByWindow);
     return out;
   }
-  private static void read(Widget w, java.util.List<AccessNodes.Node> out) {
-    if (w.visibility != 0) return; // what an open drawer hides from a screen reader is on the screen all the same
+  private static void read(Widget w, java.util.List<AccessNodes.Node> out, boolean hiddenByWindow) {
+    if (w.visibility != 0 && !hiddenByWindow) return; // what an open drawer hides from a screen reader is on the screen all the same
     Vm vm = w.vm;
     Object provider = AccessNodes.provider(vm, w.peer, w.accessibilityDelegate);
     if (provider != null) { out.addAll(AccessNodes.read(vm, w.peer, provider)); }
     else if (w.accessibility != 2) out.add(AccessNodes.node(vm, w.peer, null, -1, (Obj) vm.call(w.peer, "createAccessibilityNodeInfo", "()" + INFO)));
     for (View c : w instanceof Group g ? g.order() : w.children)
-      read((Widget) c, out);
+      read((Widget) c, out, false);
   }
 
   /** A view's edges on the screen, cut to those of its parents. One out of sight ends before it starts, as on Android. */

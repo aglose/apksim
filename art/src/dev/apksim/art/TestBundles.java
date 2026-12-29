@@ -318,7 +318,7 @@ final class TestBundles {
             if (tree) {
               nodesPending = false;
               pendingWins.clear();
-              part(parts, "nodes.txt", () -> write(dir.resolve("nodes.txt"), redact(captureNodes(vm, safeReported(vm)))));
+              part(parts, "nodes.txt", () -> write(dir.resolve("nodes.txt"), redact(captureNodes(vm, safeReported(vm), false))));
             } else {
               pendingWins.clear();
               pendingWins.addAll(safeReported(vm));
@@ -377,7 +377,7 @@ final class TestBundles {
       StringBuilder parts = new StringBuilder();
       part(parts, "nodes.txt", () -> {
         String text = redact("read " + when + ", after the capture (Espresso's failure handler), from " + what + "\n"
-            + captureNodes(vm, toRead));
+            + captureNodes(vm, toRead, finishing != null));
         if (append) Files.writeString(file, "\n" + text, StandardCharsets.UTF_8, APPEND, NOFOLLOW_LINKS);
         else write(file, text);
       });
@@ -451,12 +451,14 @@ final class TestBundles {
     });
   }
 
-  private static String captureNodes(Vm vm, List<Win> wins) {
+  private static String captureNodes(Vm vm, List<Win> wins, boolean finishing) {
     return (String) InstrumentationApi.main(vm, () -> {
       StringBuilder out = new StringBuilder();
       for (Win w : wins) {
         if (w.removed) continue;
-        for (AccessNodes.Node n : Nodes.read(w.root)) View.node(out, n);
+        // ActivityScenario can hide the decor before finish(). Only this previously reported
+        // window may be read through that change. Leave app visibility and all children alone.
+        for (AccessNodes.Node n : Nodes.read(w.root, finishing && w.hiddenByWindow())) View.node(out, n);
       }
       String text = out.toString().replace("; ", "\n");
       return text.isEmpty() ? "no nodes with text, a description or an action\n" : text + (text.endsWith("\n") ? "" : "\n");

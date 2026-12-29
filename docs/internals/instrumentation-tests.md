@@ -49,6 +49,9 @@ execution parity across the suite.
 method (`GuestMember`), the Espresso handler is wrapped through `Espresso.BASE.failureHolder()`, and the runner's report
 stands for the listener. The tree is read late for a handled failure, as an activity finishes. ART's bundle has no
 deadline per part, `looper.txt` has no queued messages, and `logcat.txt` has no times or thread IDs.
+If ActivityScenario has already hidden the decor, the deferred read traverses that still-attached
+root only when the window itself hid it. Child visibility and the set of windows reported at failure
+still apply. The two Espresso cases in bundle-check.py check the Compose text and the covered window.
 During Activity.finish the main thread tries the capture lock once. If the Espresso handler holds it while
 waiting for main, the body or teardown handles any pending tree. `InstrumentationTest` bounds this path at two
 seconds with another thread holding the lock. If a redaction would alter `repro.sh`, the file contains only a notice

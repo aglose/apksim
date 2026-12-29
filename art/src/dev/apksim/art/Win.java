@@ -88,6 +88,7 @@ final class Win {
     fw.windows.refocus();
     fw.invalidate();
   }
+  boolean hiddenByWindow() { return hiddenRoot && root.visibility == 4 && attached(); }
   boolean attached() { return !first && !removed; }
   void requestLayout() { layoutRequested = true; fw.invalidate(); }
   /** The layout parameters are new. */
