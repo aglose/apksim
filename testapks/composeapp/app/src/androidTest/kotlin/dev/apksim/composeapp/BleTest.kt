@@ -264,7 +264,14 @@ class BleTest : BleScanFixture() {
     scanner.stopScan(scan)
     assertTrue("only the battery: ${scan.results.map { it.second.device.address }}",
       scan.results.all { it.second.device.address == "C0:FF:EE:00:18:0F" })
-    assertTrue("a result per advertising interval: ${scan.results.size}", scan.results.size in 3..5)
+    // Idle waits can extend the scan on a busy host. Check the first three seconds of
+    // sightings and reject early repeats even when stopScan runs late.
+    val times = scan.results.map { it.second.timestampNanos / 1_000_000L }
+    assertTrue("expected at least three battery reports in 3 s: $times",
+      times.size >= 3 && times[2] - times[0] <= 3_000)
+    for (i in 1 until times.size) {
+      assertTrue("battery advertised before its 1 s interval: $times", times[i] - times[i - 1] >= 1_000)
+    }
   }
 
   @Test

@@ -327,8 +327,14 @@ public final class BluetoothTest {
     expect(ADDRESS, vm.call(vm.call(result, "getDevice", "()" + DEVICE), "getAddress", "()" + STRING));
     expect("apksim HR", vm.call(vm.call(result, "getScanRecord", "()" + BleScanner.RECORD), "getDeviceName", "()" + STRING));
     expect("ok", ble(vm, "rssi " + ADDRESS + " -78"));
-    now += 1000;
+    expect(now * 1_000_000L, vm.call(result, "getTimestampNanos", "()J"));
+    now += 999;
     drain(vm);
+    expect(1, cb.results.size());
+    now++;
+    drain(vm);
+    expect(2, cb.results.size());
+    expect(now * 1_000_000L, vm.call(cb.results.get(1), "getTimestampNanos", "()J"));
     expect(-58, vm.call(result, "getRssi", "()I"));
     expect(-78, vm.call(cb.results.get(1), "getRssi", "()I"));
     vm.call(scanner, "startScan", SINGLE, cb.peer);
