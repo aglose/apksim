@@ -808,4 +808,6 @@ The server owner opts in with `apksim mcp --engine art --apps DIR`. The launcher
 guest networking. The client cannot select another engine, pass plugins or opt into native code.
 art_tools filters discovery and the handlers also check requests. Cursor, write claims, event
 history, recordings and Compose internals are unavailable. The server still uses a separate
-control token and a private output directory. This does not enable ART in serve or beam.
+control token and a private output directory. ART takes the remainder of a `shot` command
+as its path, so screenshots also work under `Library/Application Support`. The default
+engine still requires a path without whitespace. This does not enable ART in serve or beam.

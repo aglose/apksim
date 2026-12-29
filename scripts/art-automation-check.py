@@ -130,8 +130,11 @@ def mcp(folder):
     data = "".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/list" if i == 1 else "tools/call",
                                "params": {"name": name, "arguments": args}}) + "\n"
                    for i, (name, args) in enumerate(requests, 1))
+    # The installed Mac state folder is under Library/Application Support.
+    state = folder / "Application Support" / "apksim"
+    state.mkdir(parents=True, exist_ok=True)
     run = subprocess.run(["./apksim", "mcp", "--engine", "art", "--apps", KEYBOARD.parent],
-                         env=dict(os.environ, APKSIM_HOME=str(folder)), text=True, input=data, stdout=subprocess.PIPE,
+                         env=dict(os.environ, APKSIM_HOME=str(state)), text=True, input=data, stdout=subprocess.PIPE,
                          timeout=90, check=True)
     replies = [json.loads(row) for row in run.stdout.splitlines()]
     if len(replies) != len(requests):

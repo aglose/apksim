@@ -615,8 +615,9 @@ class Server:
         # The app is sandboxed and may write under the state folder only: an output folder elsewhere is filled by copies
         # from a scratch folder there.
         # ART's sandbox allows the MCP server to save pictures in mcp-out and mcp-tmp.
-        writable = os.path.join(STATE, "mcp-out") if getattr(args, "engine", "apksim") == "art" else STATE
-        inside = (self.out == writable or self.out.startswith(writable + os.sep)) and not re.search(r"\s", self.out)
+        self.engine = getattr(args, "engine", "apksim")
+        writable = os.path.join(STATE, "mcp-out") if self.engine == "art" else STATE
+        inside = (self.out == writable or self.out.startswith(writable + os.sep)) and self.shot_path(self.out)
         self.scratch = self.out if inside else os.path.join(STATE, "mcp-tmp", str(os.getpid()))
         self.scratchdir = self.outdir if self.scratch == self.out else Dir(self.scratch)
         self.shotdir = None  # where the flight recorder saves by default, opened when first needed
@@ -624,7 +625,6 @@ class Server:
         self.apksim = args.apksim or os.path.join(ROOT, "apksim")
         self.inst = {}
         self.n = 0
-        self.engine = getattr(args, "engine", "apksim")
         self.tools = art_tools() if self.engine == "art" else TOOLS
 
     # --- helpers
@@ -1212,10 +1212,14 @@ class Server:
             head += "\n%d of %d lines: narrow with under=ID, depth or text" % (len(lines), total[0])
         return head + "\n" + "\n".join(lines)
 
+    def shot_path(self, path):
+        # ART takes the rest of the control line as the path. The default engine splits words.
+        return self.engine == "art" or not re.search(r"\s", path)
+
     def t_screenshot(self, a):
         i = self.get(a)
         self.settle(i)
-        if re.search(r"\s", self.scratch):
+        if not self.shot_path(self.scratch):
             raise Fail("screenshot needs a state folder path without spaces")
         name = "shot-%s-%d.png" % (i.id, int(time.time() * 1000))
         raw = os.path.join(self.scratch, name)
