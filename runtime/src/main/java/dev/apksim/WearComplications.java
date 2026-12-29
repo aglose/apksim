@@ -29,7 +29,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
+import java.util.stream.Collectors;
 
 /**
  * Wear OS complications: the `complication` control command. On a watch the system binds an app's
@@ -94,6 +96,14 @@ final class WearComplications {
   private static Active current;
   /** Every active one: that, and those on the watch face ({@link WearWatchFaces}). Main thread. */
   private static final List<Active> ACTIVE = new ArrayList<>();
+
+  /**
+   * What each of the app's managers was told is active, by id. An update has the id only, which is the slot's: this says which source it is for.
+   * Main thread.
+   */
+  private static final Map<ComplicationsManager, Map<Integer, Told>> TOLD = new WeakHashMap<>();
+
+  private record Told(ComponentName source, String type) {}
 
   private WearComplications() {}
 
@@ -170,8 +180,9 @@ final class WearComplications {
     };
     ComplicationsManager.setHost(new ComplicationsManager.Host() {
       @Override
-      public void active(Executor executor, OutcomeReceiver<List<ActiveComplicationConfig>, Throwable> receiver) {
+      public void active(ComplicationsManager by, Executor executor, OutcomeReceiver<List<ActiveComplicationConfig>, Throwable> receiver) {
         main.post(() -> {
+          TOLD.put(by, ACTIVE.stream().collect(Collectors.toMap(a -> a.id, a -> new Told(a.name, a.type))));
           List<ActiveComplicationConfig> active = ACTIVE.stream()
               .map(a -> new ActiveComplicationConfig(new ComplicationSlotConfig(a.id, a.name, TYPES.get(a.type)))).toList();
           executor.execute(() -> receiver.onResult(active));
@@ -179,10 +190,13 @@ final class WearComplications {
       }
 
       @Override
-      public void update(int id, ComplicationData data, Executor executor, OutcomeReceiver<Void, Throwable> receiver) {
+      public void update(ComplicationsManager by, int id, ComplicationData data, Executor executor, OutcomeReceiver<Void, Throwable> receiver) {
         main.post(() -> {
           Active to = null;
           for (Active a : ACTIVE) if (a.id == id) to = a;
+          // The answer of a source that was replaced meanwhile is not for the one that has the slot now. A manager that was not told of the id names no source.
+          Told told = TOLD.getOrDefault(by, Map.of()).get(id);
+          if (told != null && to != null && !told.equals(new Told(to.name, to.type))) to = null;
           Throwable refused = to == null ? ComplicationsManager.notActive(id) : to.updated(data);
           executor.execute(() -> {
             if (refused == null) receiver.onResult(null);

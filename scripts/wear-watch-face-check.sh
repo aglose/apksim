@@ -91,6 +91,16 @@ looks() {
   printf 'wear-watch-face-check: %s: %s\n' "$what" "$got" >&2
   exit 1
 }
+# says TEXT: the app prints it, within 15 s.
+says() {
+  for _ in $(seq 1 60); do
+    logged
+    if grep -Fq -- "$1" "$out/runtime.log"; then return; fi
+    sleep 0.25
+  done
+  echo "wear-watch-face-check: the app never said \"$1\"" >&2
+  exit 1
+}
 
 # Built again with another colour, and with the size and the time of the file before.
 rebuild() {
@@ -340,6 +350,17 @@ expect 'burn-in' '-> ok' 'ambient on burnin'
 looks burnin 000000 FFFFFF left right bottom
 expect 'and back' '-> ok' 'ambient off'
 looks after 004000 004000 left right bottom
+# A source that is replaced while it still has to answer: its late update is for its other slot, and not for the source that has its place.
+expect 'one source in two slots' '-> ok' 'watchface set 101 CountComplication'
+until_it 'shown in both' '; slot 101 [250,295][363,386] LONG_TEXT,SHORT_TEXT: dev.apksim.watchface/.CountComplication SHORT_TEXT shown' watchface
+touch "$out/late"
+expect 'one more, late' '-> ok' 'tap 150 340'
+says 'CountComplication: asked, and is late'
+expect 'another in one of them' '-> ok' 'watchface set 101 ClockComplication'
+until_it 'its data' '.ClockComplication LONG_TEXT shown requests=1 answers=1 text="in ' watchface
+rm "$out/late"
+until_it 'the late update' '.CountComplication SHORT_TEXT shown requests=1 answers=2 text="2"' watchface
+expect 'not in the other slot' '.ClockComplication LONG_TEXT shown requests=1 answers=1 text="in ' 'wait 500' watchface
 expect 'an emptied slot' '-> ok' 'watchface set 101'
 looks emptied 004000 004000 left bottom
 # A command that is handled in the same turn as `remove`, before the face's activity is destroyed: both wait behind the screenshots.
@@ -358,16 +379,6 @@ PY
 [[ "$got" == *$'\nok\nerror: no watch face is shown'* || "$got" == *$'\nok\nok' ]] || { printf 'wear-watch-face-check: a style right after remove:\n%s\n' "$got" >&2; exit 1; }
 expect 'taking it away' 'watchface -> no watch face' 'wait 500' watchface
 # A face that tells of itself only once it was taken away: it is released all the same.
-# says TEXT: the app prints it, within 15 s.
-says() {
-  for _ in $(seq 1 60); do
-    logged
-    if grep -Fq -- "$1" "$out/runtime.log"; then return; fi
-    sleep 0.25
-  done
-  echo "wear-watch-face-check: the app never said \"$1\"" >&2
-  exit 1
-}
 touch "$out/late"
 expect 'one that is late' '-> ok' 'watchface show PlainFace'
 says 'late face: made'

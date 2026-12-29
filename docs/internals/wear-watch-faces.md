@@ -79,6 +79,7 @@ python3 scripts/drive.py 7400 "watchface show $PWD/testapks/wearapp/formatface/b
   The app's `LateControl` holds a face back until it was taken away, and the check wants it asked to be released: its engine is gone by then and has
   dropped it anyway. That a face which takes longer than the 20 s, whose engine stays, is let go was read in androidx's code.
   `BareFace`, a wallpaper without androidx, prints what the engine is told, and `CountComplication` the ids it is told.
+  That one also answers late while another source takes its place in one of two slots: the update reaches the other only.
 - By hand: the ambient time moves on after a minute (that needs the tick), a face that throws as it is made (exit 10), and a small `CanvasWatchFaceService`
   of the older library: drawn, and again after `home`.
 - By hand: a debug build of Google's `WatchFaceKotlin` sample, unmodified (its last version before it was removed from wear-os-samples): it is drawn,
