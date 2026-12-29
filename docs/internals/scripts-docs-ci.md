@@ -706,6 +706,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   LOCAL_DIR]` (an instance's still frames: one after each settled screen, the PNG equal to `shot`, H.264 deltas after
   it, none for a stream that did not ask; ci-smoke's app part), `still-page-check.py URL [--no-shot]` (the page's
   still frames in Chrome: the canvas equal to `shot`, the H.264 page's PSNR beside it; Mac, by hand),
+  `sound-check.py [LAUNCHER]` (MediaPlayer's tones in every format, heard through `audiowatch`: pitch, length and level;
+  media.md "Sound of MediaPlayer"; ci-smoke's app part),
   `serve-audio-check.py URL APP_ID [--opus required] [--decode-exec CMD]` (a tab's sound, docs/serve.md "Sound": `u`
   messages for a tab that did not ask for Opus, `o` messages for one that did, their TOC bytes and 20 ms steps, the
   packets decoded with libopus, here or in the image through `--decode-exec "docker exec -i NAME"`, into the test app's

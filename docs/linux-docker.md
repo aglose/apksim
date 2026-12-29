@@ -283,6 +283,9 @@ empty leaves it out and MediaCodec lists none); the build stage encodes a tone a
 (`avaudio_check --encode`, `--opus`). The H.264 encoder (`apksim.avc.encoder`) is the one serve's stream uses: OpenH264, so
 baseline profile only, or x264's High in an image built with it. All three do what the Mac's do otherwise (docs/internals/media.md "Encoders").
 
+The framework's MediaPlayer is heard the same way, Ogg Vorbis included (docs/internals/media.md "Sound of MediaPlayer");
+`scripts/sound-check.py` listens to each format.
+
 A serve tab whose browser decodes Opus gets the sound as Opus packets, about 140 kbit/s as sent for stereo where PCM is
 1.9 Mbit/s (docs/serve.md "Sound"): the image encodes with libopus (BSD-3-Clause; Ubuntu's `libopus0`, opened at run
 time by `libaudioenc.so`, `native/linux/opusenc_linux.c`, under 1% of a core per playing track). Without `libopus0` a

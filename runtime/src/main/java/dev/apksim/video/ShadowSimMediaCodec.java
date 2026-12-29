@@ -1099,7 +1099,7 @@ public class ShadowSimMediaCodec extends ShadowMediaCodec {
   }
 
   /** One codec's decoder (AudioToolbox's converter on a Mac, libavcodec on Linux): an access unit in, 16-bit interleaved PCM out. */
-  private static final class AudioDecoder implements CodecConfig.Codec {
+  static final class AudioDecoder implements CodecConfig.Codec {
     private final int kind;
     final String name;
     private final ShadowSimMediaCodec codec;

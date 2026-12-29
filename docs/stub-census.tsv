@@ -2093,7 +2093,7 @@ android.media.MediaPlayer	native_setOutputDevice	(I)Z	shadowed-by dev.apksim.vid
 android.media.MediaPlayer	native_setRetransmitEndpoint	(Ljava/lang/String;I)I	unshadowed	internal
 android.media.MediaPlayer	native_setup	(Ljava/lang/Object;Landroid/os/Parcel;I)V	unshadowed	internal
 android.media.MediaPlayer	setLooping	(Z)V	shadowed-by dev.apksim.video.ShadowSimMediaPlayer	public
-android.media.MediaPlayer	setNextMediaPlayer	(Landroid/media/MediaPlayer;)V	unshadowed	public
+android.media.MediaPlayer	setNextMediaPlayer	(Landroid/media/MediaPlayer;)V	shadowed-by dev.apksim.video.ShadowSimMediaPlayer	public
 android.media.MediaPlayer	setParameter	(ILandroid/os/Parcel;)Z	unshadowed	internal
 android.media.MediaPlayer	setPlaybackParams	(Landroid/media/PlaybackParams;)V	shadowed-by dev.apksim.video.ShadowSimMediaPlayer	public
 android.media.MediaPlayer	setSyncParams	(Landroid/media/SyncParams;)V	shadowed-by dev.apksim.video.ShadowSimMediaPlayer	public

@@ -25,6 +25,9 @@ final class WebM {
     long delayNs, preRollNs;
     /** Compressed or encrypted: its blocks are not what the codec takes. */
     boolean encoded;
+    /** What the block that ended with sample [padAt] leaves out at its end. */
+    long padNs;
+    int padAt;
   }
 
   private static final int TRACKS_MAX = 128;
@@ -41,6 +44,8 @@ final class WebM {
   private Mp4.Track grouped;
   private int groupedFrom;
   private boolean refers;
+  private Entry padded;
+  private long padNs;
 
   private WebM(MediaProbe.Source file) {
     this.file = file;
@@ -53,11 +58,17 @@ final class WebM {
 
   /** The file's tracks, or null when it has none this class knows. */
   static Mp4 read(MediaProbe.Source file) throws IOException {
-    Mp4.Track[] tracks = new WebM(file).tracks();
+    Mp4.Track[] tracks = new WebM(file).tracks(false);
     return tracks.length == 0 ? null : Mp4.of(file, tracks);
   }
 
-  private Mp4.Track[] tracks() throws IOException {
+  /** As {@link #read}, but without the samples of a file that says its length before them: a player asks on the app's main thread. */
+  static Mp4 header(MediaProbe.Source file) throws IOException {
+    Mp4.Track[] tracks = new WebM(file).tracks(true);
+    return tracks.length == 0 ? null : Mp4.of(file, tracks);
+  }
+
+  private Mp4.Track[] tracks(boolean header) throws IOException {
     long end = file.length();
     double duration = 0;
     Entry e = new Entry();  // what a file that is not one says of a track before any begins goes nowhere
@@ -71,6 +82,7 @@ final class WebM {
       long size = vint(h, idBytes, n);
       if (width == 0) break;
       p += idBytes + width;
+      if (id == MASTER_CLUSTER && header && duration > 0 && !entries.isEmpty()) break;
       switch (id) {
         case MASTER_SEGMENT, MASTER_INFO, MASTER_TRACKS, MASTER_CLUSTER, MASTER_VIDEO, MASTER_AUDIO -> {
           continue;
@@ -83,6 +95,8 @@ final class WebM {
         case BLOCK_GROUP -> {
           grouped = null;
           refers = false;
+          padded = null;
+          padNs = 0;
           continue;
         }
         default -> {
@@ -107,6 +121,11 @@ final class WebM {
         case 0xe7 -> clusterTime = number(p, size);
         case 0xa3 -> block(p, size, true);  // SimpleBlock
         case 0xa1 -> block(p, size, false);
+        case 0x75a2 -> {  // DiscardPadding, signed; below 0 it is of the block's beginning
+          int shift = 64 - 8 * (int) Math.min(size, 8);
+          padNs = size == 0 ? 0 : number(p, size) << shift >> shift;
+          pad();
+        }
         case 0xfb -> {  // ReferenceBlock, before the group's block or after it
           refers = true;
           if (grouped != null) for (int i = groupedFrom; i < grouped.count; i++) grouped.sync[i] = false;
@@ -122,9 +141,25 @@ final class WebM {
     for (Entry entry : entries) {
       if (!known(entry)) continue;
       entry.track.durationUs = Math.max(0, Math.round(duration * scaleNs / 1000));
+      end(entry);
       known.add(entry.track);
     }
     return known.toArray(new Mp4.Track[0]);
+  }
+
+  private void pad() {
+    if (padded == null || padNs <= 0) return;
+    padded.padNs = padNs;
+    padded.padAt = padded.track.count;
+  }
+
+  /** An encoder's last packet holds more than the sound: the file's last block says how much. */
+  private void end(Entry e) throws IOException {
+    Mp4.Track t = e.track;
+    if (e.padNs == 0 || e.padAt != t.count || t.count == 0 || !t.mime.equals("audio/opus")) return;
+    long last = t.pts[t.count - 1], samples = 0;
+    for (int i = t.count - 1; i >= 0 && t.pts[i] == last; i--) samples += OggOpus.samples(bytes(t.offset[i], Math.min(t.size[i], 2)));
+    t.endUs = Math.max(1, last + Math.round(samples * 1000 / 48.0 - e.padNs / 1000.0));
   }
 
   /** Names an entry's codec as Android does; false for one that is left out. */
@@ -159,9 +194,10 @@ final class WebM {
     long number = vint(h, 0, h.length);
     int head = width + 3;
     if (width == 0 || head > h.length) return;
-    Mp4.Track t = null;
-    for (Entry e : entries) if (e.track.id == number) t = e.track;
-    if (t == null) return;
+    Entry entry = null;
+    for (Entry e : entries) if (e.track.id == number) entry = e;
+    if (entry == null) return;
+    Mp4.Track t = entry.track;
     int flags = h[head - 1];
     boolean key = simple ? (flags & 0x80) != 0 : !refers;
     long us = ((clusterTime + (short) big(h, width, 2)) * scaleNs + 500) / 1000;
@@ -184,6 +220,10 @@ final class WebM {
     for (int s : sizes) {
       t.add(from, s, us, key);  // all at the block's time, as the platform has them
       from += s;
+    }
+    if (!simple) {
+      padded = entry;
+      pad();
     }
   }
 

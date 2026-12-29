@@ -49,7 +49,7 @@ STATUS = {
     'biometrics': ('simulated', 'biometrics, --biometrics', 'BiometricPrompt and FingerprintManager answered by `biometrics`'),
     'keystore': ('partial', '', 'test keystore: keys persist in the clear, no use restrictions enforced'),
     'mediacodec': ('partial', '--video, --audio', 'MediaCodec: H.264, HEVC, VP9, AAC, MP3, Opus decoders, AAC and H.264 encoders, H.264 from a Surface too with --gles on; no AV1/VP8/Vorbis/FLAC'),
-    'media-other': ('partial', '', 'MediaExtractor, MediaMuxer and MediaMetadataRetriever on MP4 files, MediaExtractor on Ogg Opus too; MediaPlayer keeps time without sound or picture; no MediaDrm or MediaCrypto (ExoPlayer is the path that is checked)'),
+    'media-other': ('partial', '', 'MediaExtractor, MediaMuxer and MediaMetadataRetriever on MP4 files, MediaExtractor on Ogg Opus too; MediaPlayer plays sound without a picture; no MediaDrm or MediaCrypto (ExoPlayer is the path that is checked)'),
     'mediastore': ('partial', '--sdcard-file', 'MediaStore over /sdcard: insert, query, update, delete, pending items, observers; no confirmation dialogs, albums or playlists'),
     'documents': ('partial', 'pick', 'files, folders and new files from the system documents app: a folder or a new file on /sdcard only, opened files read-only; grants are not enforced or kept'),
     'webview': ('partial', '', 'pages from memory and from the web, from assets and files, with cookies, history, downloads and shouldInterceptRequest (WKWebView on Apple Silicon Mac, WebKitGTK in the Linux image); no dialogs; beam and ENABLE_WEBVIEW=0 stay blank'),

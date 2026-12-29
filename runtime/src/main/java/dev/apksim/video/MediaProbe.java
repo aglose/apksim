@@ -1,6 +1,8 @@
 package dev.apksim.video;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /**
  * The duration of a sound file read from its container, for {@link ShadowSimMediaPlayer}: WAV, MP3 (Xing/Info or CBR
@@ -35,6 +37,7 @@ final class MediaProbe {
       else if (eq(h, 0, "fLaC")) ms = flac(s);
       else if (eq(h, 0, "OggS")) ms = ogg(s);
       else if (eq(h, 4, "ftyp")) ms = mp4(s);
+      else if (WebM.looksLike(s)) ms = webm(s);
       else if ((h[0] & 0xff) == 0xff && (h[1] & 0xf6) == 0xf0) ms = adts(s);
       else ms = mp3(s);
       return ms > 0 && ms < Integer.MAX_VALUE ? (int) ms : -1;
@@ -96,6 +99,30 @@ final class MediaProbe {
     long rate = (be(b, 18, 3) >> 4);
     long total = ((b[21] & 0x0fL) << 32) | be(b, 22, 4);
     return rate > 0 ? total * 1000 / rate : -1;
+  }
+
+  private static long webm(Source s) throws IOException {
+    Mp4 file = WebM.header(s);
+    if (file == null) return -1;
+    long us = 0;
+    for (Mp4.Track t : file.tracks) us = Math.max(us, t.durationUs > 0 ? t.durationUs : t.count == 0 ? 0 : end(file, t));
+    return us / 1000;
+  }
+
+  /** Where a track ends whose file says no length: after its last block, all of whose frames have the block's time. */
+  private static long end(Mp4 file, Mp4.Track t) throws IOException {
+    long last = t.pts[t.count - 1];
+    if (!t.mime.equals("audio/opus")) return last;
+    long samples = 0;
+    if (t.endUs > 0) return Math.max(0, t.endUs - opusLead(t) * 1000L / 48);
+    for (int i = t.count - 1; i >= 0 && t.pts[i] == last; i--) samples += OggOpus.samples(file.sample(t, i));
+    return Math.max(0, last + (samples - opusLead(t)) * 1000 / 48);
+  }
+
+  /** The samples in front that are not heard: what the container says (a WebM's CodecDelay), as MediaCodec has it, else the codec's header. */
+  static int opusLead(Mp4.Track t) {
+    long ns = t.csd.size() < 2 ? 0 : ByteBuffer.wrap(t.csd.get(1)).order(ByteOrder.nativeOrder()).getLong();
+    return (int) (ns > 0 ? Math.min(Integer.MAX_VALUE, Math.round(ns * 48 / 1e6)) : le(t.csd.get(0), 10, 2));
   }
 
   private static long mp4(Source s) throws IOException {
@@ -225,5 +252,115 @@ final class MediaProbe {
       return (len - pos - i) * 8L / kbps;  // CBR estimate: bytes * 8 / (kbps * 1000) s
     }
     return -1;
+  }
+
+  /**
+   * An MP3's or an ADTS file's frames as a track's packets, for {@link SoundReader}, or null for neither. [lead] gets the
+   * samples a channel in front of an MP3's sound (its encoder's delay, where a LAME tag says it, and the decoder's own
+   * 529) and those the encoder added at its end, and [config] an ADTS stream's AudioSpecificConfig. An MP3's first frame is left out when it is only the tag.
+   */
+  static Mp4.Track frames(Source file, int[] lead, byte[][] config) throws IOException {
+    Window s = new Window(file);
+    long len = s.length(), pos = 0;
+    byte[] id = new byte[10];
+    if (fill(s, 0, id) == 10 && eq(id, 0, "ID3")) {
+      pos = 10 + ((id[6] & 0x7fL) << 21 | (id[7] & 0x7fL) << 14 | (id[8] & 0x7fL) << 7 | (id[9] & 0x7fL));
+    }
+    Mp4.Track t = new Mp4.Track();
+    t.id = 1;
+    byte[] h = new byte[7];
+    if (fill(s, pos, h) == 7 && (h[0] & 0xff) == 0xff && (h[1] & 0xf6) == 0xf0) {
+      int index = h[2] >> 2 & 15;
+      if (index >= ADTS_RATES.length) return null;
+      int count = (h[2] & 1) << 2 | (h[3] & 0xff) >> 6;
+      int type = (h[2] >> 6 & 3) + 1;
+      config[0] = new byte[] {(byte) (type << 3 | index >> 1), (byte) (index << 7 | count << 3)};
+      t.mime = "audio/mp4a-latm";
+      t.rate = ADTS_RATES[index];
+      t.channels = count == 7 ? 8 : Math.max(1, count);
+      long samples = 0;
+      while (t.count < Mp4.SAMPLES_MAX && pos + 7 <= len && fill(s, pos, h) == 7 && (h[0] & 0xff) == 0xff && (h[1] & 0xf6) == 0xf0) {
+        int length = (h[3] & 3) << 11 | (h[4] & 0xff) << 3 | (h[5] & 0xe0) >> 5, head = (h[1] & 1) == 0 ? 9 : 7;
+        if (length <= head || pos + length > len) break;
+        t.add(pos + head, length - head, samples * 1_000_000 / t.rate, true);
+        samples += 1024L * (1 + (h[6] & 3));
+        pos += length;
+      }
+      return t.count == 0 ? null : t;
+    }
+    // The first frame that another follows; then from one to the next, looking again after bytes that are no frame.
+    byte[] b = new byte[4];
+    long samples = 0;
+    int lost = 0;
+    while (t.count < Mp4.SAMPLES_MAX && pos + 4 <= len && lost < 1 << 16) {
+      int[] f = fill(s, pos, b) == 4 ? frame(b, 0) : null;
+      boolean good = f != null && f[4] == 3 && (t.mime == null || f[1] == t.rate);
+      if (good && (lost > 0 || t.mime == null) && pos + f[3] + 4 <= len) good = fill(s, pos + f[3], b) == 4 && frame(b, 0) != null;
+      if (!good) {
+        pos++;
+        lost++;
+        continue;
+      }
+      lost = 0;
+      if (pos + f[3] > len) break;
+      if (t.mime == null) {
+        t.mime = "audio/mpeg";
+        t.rate = f[1];
+        fill(s, pos, b);
+        t.channels = (b[3] >> 6 & 3) == 3 ? 1 : 2;
+        if (tag(s, pos, f[3], lead)) {
+          pos += f[3];
+          continue;
+        }
+      }
+      t.add(pos, f[3], samples * 1_000_000 / t.rate, true);
+      samples += f[2];
+      pos += f[3];
+    }
+    if (lead[1] > 0) t.endUs = (samples - lead[1] + 529) * 1_000_000 / t.rate;
+    return t.count == 0 ? null : t;
+  }
+
+  /** Whether the frame at [pos] is a Xing or Info tag, which holds no sound; [lead] as in {@link #frames}. */
+  private static boolean tag(Source s, long pos, int length, int[] lead) throws IOException {
+    byte[] b = new byte[Math.min(length, 4096)];
+    if (fill(s, pos, b) < b.length) return false;
+    boolean v1 = (b[1] >> 3 & 3) == 3, mono = (b[3] >> 6 & 3) == 3;
+    int at = 4 + (v1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+    if (!eq(b, at, "Xing") && !eq(b, at, "Info")) return false;
+    int flags = b[at + 7], off = at + 8 + ((flags & 1) != 0 ? 4 : 0) + ((flags & 2) != 0 ? 4 : 0) + ((flags & 4) != 0 ? 100 : 0) + ((flags & 8) != 0 ? 4 : 0);
+    if (off + 24 <= b.length && (eq(b, off, "LAME") || eq(b, off, "Lavc") || eq(b, off, "Lavf"))) {
+      lead[0] = ((b[off + 21] & 0xff) << 4 | (b[off + 22] & 0xf0) >> 4) + 529;
+      lead[1] = (b[off + 22] & 0x0f) << 8 | (b[off + 23] & 0xff);
+    }
+    return true;
+  }
+
+  /** The source read 64 KB at a time, for a walk through its small headers. */
+  private static final class Window implements Source {
+    private final Source s;
+    private final long length;
+    private final byte[] b = new byte[1 << 16];
+    private long from;
+    private int n;
+
+    Window(Source s) throws IOException {
+      this.s = s;
+      length = s.length();
+    }
+
+    @Override public long length() { return length; }
+
+    @Override
+    public int read(long pos, byte[] out, int off, int len) throws IOException {
+      if (pos < from || pos >= from + n) {
+        from = pos;
+        n = Math.max(0, s.read(pos, b, 0, b.length));
+        if (n == 0) return -1;
+      }
+      int take = (int) Math.min(len, from + n - pos);
+      System.arraycopy(b, (int) (pos - from), out, off, take);
+      return take;
+    }
   }
 }

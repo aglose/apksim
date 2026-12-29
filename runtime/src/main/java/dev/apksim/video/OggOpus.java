@@ -105,7 +105,7 @@ final class OggOpus implements MediaProbe.Source {
       }
     }
     if (t.mime == null) return null;
-    if (last > skip) t.durationUs = (last - skip) * 1_000_000 / RATE;
+    if (last > skip) t.endUs = t.durationUs = (last - skip) * 1_000_000 / RATE;
     return Mp4.of(this, t);
   }
 

@@ -164,6 +164,9 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   `~/.config/apksim/NOTES.md`.
 - An app whose native libraries are 4 KB-aligned (a debug build with Flipper): libflipper and libc++_shared load, but
   libevent_core/extra need `--move-shared-data`; without it Flipper's uncaught UnsatisfiedLinkError ends the app (exit 10).
+- `testapks/sound-fixture`: a button for each way to play a sound with MediaPlayer (by format, a loop, seek, speed and next
+  player), each format's tone of its own pitch; the `do` extra of an intent does the same. `make-sounds.sh` makes the
+  tones with FFmpeg, `build.sh` the APK; both are committed. `scripts/sound-check.py`.
 - `testapks/library-fixture`: an app that brings its own `com.google.common.base.Joiner`, with a `(String, int)`
   constructor the runtime's Guava lacks (the shape R8 left in a Media3 player), and its own small
   `org.bouncycastle.jce.provider.BouncyCastleProvider`, which it puts in the place of the platform's; built by its `build.sh` (D8, aapt2,

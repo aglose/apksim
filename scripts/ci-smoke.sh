@@ -782,7 +782,7 @@ echo "Fragment replace with animations settled in ${ms:-?} ms"
 [[ -n "$ms" ]] && (( ms < 2000 )) && grep -q 'fragment: 2' <<<"$out" \
   || { echo "an animated fragment replace did not settle in time: $out" >&2; exit 1; }
 # The framework MediaPlayer over an asset's descriptor, as an app plays a sound effect (issue 488): a source nobody
-# registered plays silently for its file's own duration (MediaProbe) rather than ending the app.
+# registered plays for its file's own duration (MediaProbe) rather than ending the app.
 out=$(drive 'open apksim://mediaplayer?src=mp3.mp3' 'wait 3000' 'nodes')
 done_ms=$(grep -oE 'mp3.mp3 duration 1000 ms, completed after [0-9]+' <<<"$out" | grep -oE '[0-9]+$')
 echo "MediaPlayer: mp3.mp3 completed after ${done_ms:-?} ms"
@@ -1437,6 +1437,10 @@ device_net_cache_crossapp() {
   cp "$ROOT/testapks/process-fixture/process-fixture.apk" "$OUT/process-fixture.apk"
   docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint bash -e APKSIM=apksim "$IMAGE" \
     /checks/app-processes-check.sh process-fixture.apk
+  # MediaPlayer is heard, each format at its own pitch (issue 1665).
+  cp "$ROOT/testapks/sound-fixture/sound-fixture.apk" "$OUT/sound-fixture.apk"
+  docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
+    /checks/sound-check.py apksim
   # Cross-app activities and services (docs/multi-app.md phases 3 and 4): the test app and the peer fixture, each in an
   # instance of its own, with crossapp-check.py as their system process: package visibility, a result across apps, a
   # refused activity, a pending result across a task switch that must arrive once; the peer's AIDL service bound and

@@ -923,7 +923,7 @@ distribute apksim another way (an internal mirror, a pinned version: `apksim use
 ### Sound
 
 `/ws?audio=stream` (the page's "Sound" box) asks for the app's sound (issue 532). The instance's AudioTracks, which
-play on the Mac's output (`ShadowSimAudioTrack`), are also copied by `AudioTap` while a session listens (the
+play on the Mac's output (`ShadowSimAudioTrack`), and the sound of its MediaPlayers (`SoundOut`) are also copied by `AudioTap` while a session listens (the
 instance's `audiowatch` control connection; nothing is copied otherwise, and a slow tab loses chunks, never the app's
 output) and sent to that tab alone as text messages `u PRESENTED_US TRACK RATE CHANNELS BASE64`: 16-bit little-endian
 PCM, at most 20 ms each, per AudioTrack. `PRESENTED_US` is epoch microseconds, the clock of the screen frames' header:
