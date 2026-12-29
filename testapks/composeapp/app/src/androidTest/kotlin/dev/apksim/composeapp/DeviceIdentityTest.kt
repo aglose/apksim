@@ -21,7 +21,7 @@ private fun onApksim() = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT
 
 /**
  * The device's serial, system features and Build fields, set before Application.onCreate (apksim's --serial,
- * --feature, --build). Without them the serial is a device-like default; with them (CI runs this class with
+ * --feature, --build, --prop). Without them the serial is a device-like default; with them (CI runs this class with
  * `-e serial S -e feature F -e model M` and the same launch options) the app sees exactly what was given. apksim
  * only: a device or emulator refuses Build.getSerial() to an app without privileged access.
  * ART keeps the same access check unless a simulated serial is supplied explicitly.
