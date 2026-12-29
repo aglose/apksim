@@ -172,6 +172,8 @@ network cellular [on|off|toggle]  mobile data's switch (`mobile` and `data` work
 ```
 
 `network save` reports how many entries it wrote to the HAR, including unfinished requests in that snapshot.
+When reusing entries from a previous save, apksim checks their bytes as it copies them. If the file
+changed or a checksum differs, it writes the full recording from memory.
 If the write or rename fails, it returns an error and keeps the recording for the next save or exit.
 
 The status line (`network` alone) ends with the radios: `wifi on, connected, -50 dBm (level 4 of 4); mobile data off`.

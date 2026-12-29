@@ -1,8 +1,10 @@
 package dev.apksim.net;
 
+import java.io.BufferedInputStream;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.RandomAccessFile;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.ByteBuffer;
@@ -25,6 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.zip.CRC32C;
 
 /** A HAR 1.2 file of HTTP exchanges: what record mode writes and replay mode answers from (docs/network.md). */
 final class Recording {
@@ -882,7 +885,7 @@ final class Recording {
   }
 
   /** Where an entry stands in the file saved last: its bytes with the line break and indent before them, no comma. */
-  private record Range(long at, long end) {}
+  private record Range(long at, long end, long checksum) {}
 
   /** The entries that never change again and are in the file saved last, and what that file was then ({@link #stamp}). */
   private Map<Entry, Range> written = Map.of();
@@ -921,7 +924,7 @@ final class Recording {
     Path tmp = path.resolveSibling(path.getFileName() + ".apksim-tmp");
     Map<Entry, Range> ranges = null;
     if (!written.isEmpty() && writtenStamp.equals(stamp(path))) {
-      try (RandomAccessFile last = new RandomAccessFile(path.toFile(), "r")) {
+      try (InputStream last = new BufferedInputStream(new FileInputStream(path.toFile()), 128 << 10)) {
         ranges = write(tmp, all, frame, last);
       } catch (IOException e) {
         // cut short meanwhile, or the disk is full: all of it anew, which fails again if it must
@@ -940,7 +943,7 @@ final class Recording {
     return all.size();
   }
 
-  /** What tells whether a file is the one it was: any write, truncation or replacement changes one of these. Null: unreadable. */
+  /** Fast rejection before copying. A same-size replacement can reuse an inode within one clock tick. */
   private static Map<String, Object> stamp(Path p) {
     try {
       return Files.readAttributes(p, "unix:dev,ino,size,lastModifiedTime,ctime");
@@ -950,43 +953,42 @@ final class Recording {
   }
 
   /** Writes the entries into `frame` at `tmp`, those `written` names copied from `last` (null: none); where each came to stand. */
-  private Map<Entry, Range> write(Path tmp, List<Entry> all, String frame, RandomAccessFile last) throws IOException {
+  private Map<Entry, Range> write(Path tmp, List<Entry> all, String frame, InputStream last) throws IOException {
     Map<Entry, Range> ranges = new java.util.IdentityHashMap<>();
     String list = "\"entries\": [";
     int split = frame.indexOf(list) + list.length();
     try (Out out = new Out(Files.newOutputStream(tmp))) {
       long at = out.put(frame.substring(0, split));
-      long from = 0, to = -1;  // what is to be copied next: entries that follow each other there too go in one piece
+      long position = 0;
       for (int i = 0; i < all.size(); i++) {
         Entry e = all.get(i);
+        if (i > 0) at += out.put(",");
         Range r = last == null ? null : written.get(e);
-        if (r != null && r.at == to + 1) {  // the comma between them comes along
-          to = r.end;
+        long end;
+        if (r == null) {
+          end = at + out.put("\n      " + Json.write(toHar(e, null), 3));
         } else {
-          out.copy(last, from, to);
-          to = -1;
-          if (i > 0) out.put(",");
-          if (r != null) {
-            from = r.at;
-            to = r.end;
-          }
+          // The stable sort preserves the order of retained entries. Skip over removed or
+          // mutable entries and regenerate the commas, even between adjacent copies.
+          if (r.at < position) throw new IOException("recording entries reordered");
+          last.skipNBytes(r.at - position);
+          out.copy(last, r);
+          position = r.end;
+          end = at + (r.end - r.at);
         }
-        if (i > 0) at++;
-        long end = at + (r != null ? r.end - r.at : out.put("\n      " + Json.write(toHar(e, null), 3)));
-        // Not one that will be written differently next time: WebSocket messages still come, and an unfinished one is a
-        // copy made for this save alone.
-        if (e.ws == null && !e.unfinished) ranges.put(e, new Range(at, end));
+        // WebSocket messages still come, and an unfinished entry is a copy made for this save alone.
+        if (e.ws == null && !e.unfinished) ranges.put(e, new Range(at, end, out.checksum.getValue()));
         at = end;
       }
-      out.copy(last, from, to);
       out.put((all.isEmpty() ? "" : "\n    ") + frame.substring(split));
     }
     return ranges;
   }
 
-  /** A file being written through one small buffer. */
+  /** A buffered file writer. The checksum covers only the most recent put or copy. */
   private static final class Out implements java.io.Closeable {
     private final OutputStream file;
+    private final CRC32C checksum = new CRC32C();
     private final byte[] buf = new byte[128 << 10];
     private int used;
 
@@ -997,6 +999,8 @@ final class Recording {
     /** Adds the text; how many bytes it is. */
     int put(String s) throws IOException {
       byte[] b = s.getBytes(StandardCharsets.UTF_8);
+      checksum.reset();
+      checksum.update(b);
       for (int off = 0; off < b.length; ) {
         if (used == buf.length) flush();
         int n = Math.min(buf.length - used, b.length - off);
@@ -1007,16 +1011,20 @@ final class Recording {
       return b.length;
     }
 
-    /** Adds in[from, to). Read, not mapped (as transferTo does): a mapped file somebody truncates is a fault, not an exception. */
-    void copy(RandomAccessFile in, long from, long to) throws IOException {
-      if (from < to) in.seek(from);
-      while (from < to) {
+    /** Check the bytes actually copied, including a range spanning several buffer fills.
+     * A mismatch takes the same whole-file fallback as a short read. */
+    void copy(InputStream in, Range range) throws IOException {
+      checksum.reset();
+      long left = range.end - range.at;
+      while (left > 0) {
         if (used == buf.length) flush();
-        int n = in.read(buf, used, (int) Math.min(buf.length - used, to - from));
+        int n = in.read(buf, used, (int) Math.min(buf.length - used, left));
         if (n <= 0) throw new java.io.EOFException();
+        checksum.update(buf, used, n);
         used += n;
-        from += n;
+        left -= n;
       }
+      if (checksum.getValue() != range.checksum) throw new IOException("saved HAR entry changed");
     }
 
     private void flush() throws IOException {

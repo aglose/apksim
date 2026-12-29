@@ -206,6 +206,19 @@ public final class HarSaveCheck {
       r.save();
       check(same(r), "with its file deleted, a save encodes all of it");
 
+      // Two same-size replacements in one filesystem tick can reuse the original inode
+      // and both times. Model the matching stamp without depending on filesystem timing.
+      Path other = dir.resolve("replacement");
+      byte[] changed = Files.readAllBytes(r.path);
+      java.util.Arrays.fill(changed, (byte) 'X');
+      Files.write(other, changed);
+      Files.move(other, r.path, StandardCopyOption.REPLACE_EXISTING);
+      var stamp = Recording.class.getDeclaredField("writtenStamp");
+      stamp.setAccessible(true);
+      stamp.set(r, Files.readAttributes(r.path, "unix:dev,ino,size,lastModifiedTime,ctime"));
+      r.save();
+      check(same(r), "a same-size replacement with matching metadata cannot supply stale entries");
+
       // ---- a thread the app interrupted (a crash on it saves on the way out) writes the file, whole and copied
       Recording cut = recording(dir.resolve("interrupted.har"), true);
       for (int i = 0; i < 3; i++) {

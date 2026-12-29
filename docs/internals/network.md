@@ -253,16 +253,20 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   JVM's heap also grew by 526 MB for a moment and now by 2).
   A range is kept only for an entry that can no longer change: not one with WebSocket messages, which still come,
   nor an unfinished one, which is made anew for each save. Nothing else of an entry may change once `add` has it. The
-  file is trusted only while its device, inode, size and both times are what they were after the rename, looked at
-  before the copy and after it: cut short, written over, replaced or deleted, everything is encoded again, as it is
-  when a copy fails. It is opened for the copy alone, so no descriptor stays open, and read rather than mapped
+  device, inode, size and both times are checked before and after the copy. Two same-size replacements within
+  a filesystem clock tick can reuse even the original inode. Each range therefore keeps the CRC32C of the bytes
+  encoded for it. The next save verifies each range while copying through a buffered stream and writes its own
+  commas. The stable sort preserves the relative order of retained entries. A changed stamp, checksum mismatch,
+  read failure or range out of order makes the save encode everything again. The file is opened for the copy
+  alone, so no descriptor stays open, and read rather than mapped
   (`transferTo` maps on the Mac, where a file cut short meanwhile is a fault), and not through a `FileChannel`, which an
   interrupted thread closes: an app that crashes on one still has its last exchanges saved. The recording's lock is held for the list
   of entries and the parts around them, not for the encoding, so the tap's `add` does not wait for a save. In a folder
   the sandbox lets no app read (Documents, Desktop) the file cannot be copied from, and each save encodes all of it. A
-  write of the same length within the file system's clock tick after a save (a few ms on Linux) would go unseen.
-  `scripts/check-har-save.sh` (`HarSaveCheck`, CI quick checks): random runs against the whole encoding, with the file
-  spoiled between saves and during them, and saves that fail.
+  checksum catches accidental changes and does not authenticate a recording.
+  `scripts/check-har-save.sh` (`HarSaveCheck`, CI quick checks) compares random runs with the whole encoding,
+  including failed saves and changes between saves and during the copy. It also simulates a same-size replacement
+  with matching metadata independently of the filesystem's timing. The original CI seed was `182674732706`.
 - `--network-unmatched fetch:OUT` (with `--network replay IN`; docs/network.md "Fetching what a recording lacks"): a
   request IN lacks is sent to the real server by the engine (`NetEngine.fetch`: its own connection, the system's DNS via
   `NetResolver.systemLookup`, `--network-host` honoured, the app's TLS factory), answered with `X-Apksim-Replay: fetched`
