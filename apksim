@@ -1497,7 +1497,8 @@ if [[ -n "${REPLAY:-}" ]]; then
   mkdir -p "$STATE/tmp"
   # The plan goes through a variable, not a file: its first line is the passwords to type, if any, and a file in STATE
   # could be read by any running app. printf is a builtin, so they are in no process's arguments either.
-  PLAN="$("$JAVA" -XX:+UseSerialGC -Xmx512m -XX:TieredStopAtLevel=1 -Djava.awt.headless=true -Dapksim.state="$STATE" \
+  # (A warning of Java's own goes to standard output, unless told otherwise: it would be taken for the plan's first line.)
+  PLAN="$("$JAVA" -Xlog:disable -Xlog:all=warning:stderr -XX:+UseSerialGC -Xmx512m -XX:TieredStopAtLevel=1 -Djava.awt.headless=true -Dapksim.state="$STATE" \
     -cp "$ROOT/work/apksim.jar" dev.apksim.ReplayPlan "$@")" || exit $?
   # (Taken apart with expansions: a here-string is a file in the temp folder.)
   TYPED="${PLAN%%$'\n'*}"; PLAN="${PLAN#*$'\n'}"

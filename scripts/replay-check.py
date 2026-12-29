@@ -10,7 +10,7 @@ with the fixture server stopped, so every answer must come from the bundle's HAR
   1. replays it with --control: the replay must match at every compared point, and once it is done the app must be
      on the Trips tab with the renamed trip, and still answer (a person can take over);
      also stop on the final touch down, cancel it, then rename the trip with a live tap;
-  2. replays it without --control: exit 0;
+  2. replays it without --control, and with Java saying something of its own: exit 0;
   3. replays it as a changed build (`--feature dev.apksim.testapp.rename_v2`: the rename writes "Roman holiday"):
      exit 3, the first divergence at the end (after the rename) and none before it, with the difference map written;
      with --changed APK, also that build (`--apk`, same signer) must diverge;
@@ -333,12 +333,15 @@ def replay_control(bundle, until=None):
     return r
 
 
-def replay_exit(name, bundle, extra, want, what, env=None):
+def replay_exit(name, bundle, extra, want, what, env=None, java=None):
+    """JAVA: options for every JVM of the launch (JAVA_TOOL_OPTIONS)."""
     print(f"== {what}")
+    if java:
+        env = dict(env or dict(os.environ, APKSIM_STANDBY="0"), JAVA_TOOL_OPTIONS=java)
     t0 = time.time()
     p, _ = launch(f"replaycheck-{name}", ["replay", "--out", wpath(os.path.join(a.out, name)), "--headless",
                                           "--network-trust", wpath(os.path.join(a.out, "fixture/cert.pem"))] + extra + [wpath(bundle)],
-                  f"{name}.log", detach=False, env=env)
+                  f"{name}.log", pre=f"export JAVA_TOOL_OPTIONS='{java}'; " if java else "", detach=False, env=env)
     code = finish(p)
     if a.image and code is not None:
         subprocess.run(["docker", "rm", "-f", f"replaycheck-{name}"], capture_output=True)
@@ -887,7 +890,8 @@ def basic_checks(fport, stop):
           and all(e["matched"] == ["exact"] for e in qa.get("entries", []) if e["asked"]),
           f"the report lists the recorded requests, each asked again: {qa.get('asked')} of {qa.get('recorded')}, {qa.get('unmatched')} unmatched")
     cutoff_checks(bundle)
-    replay_exit("replay-b", bundle, [], 0, "replay without --control")
+    # With a line of Java's own on standard output, as a warning is: the launcher reads the replay's plan from there.
+    replay_exit("replay-b", bundle, [], 0, "replay without --control", java="-Xlog:gc+init=info")
     line = requests_line("replay-b")
     check(line is not None and line[0] == line[1] >= 1 and line[2] == 0, f"stderr's summary counts them: {line}")
     rc = replay_exit("replay-c", bundle, ["--feature", "dev.apksim.testapp.rename_v2"], 3, "replay as a changed build (rename_v2)")
