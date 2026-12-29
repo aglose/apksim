@@ -41,8 +41,8 @@ DOCS = re.compile(r"(README\.md|docs/.+\.md|website/(docs|pages)/.+\.md)")
 QUERY = """query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){
 pullRequests(states:OPEN,first:20,after:$after){pageInfo{hasNextPage endCursor} nodes{
 number title body url isDraft mergeable baseRefName headRefOid createdAt changedFiles author{login}
-files(first:100){nodes{path}}
-commits(last:1){nodes{commit{committedDate statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename
+files(first:100){nodes{path changeType}}
+commits(last:1){nodes{commit{committedDate checkSuites(first:20){nodes{createdAt}} statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename
 ... on CheckRun{databaseId name status conclusion completedAt} ... on StatusContext{context state description createdAt}}}}}}}
 timelineItems(last:1,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{createdAt}}}
 comments(last:50){nodes{body createdAt author{login}}}
@@ -57,12 +57,37 @@ def login(node):
     return (node.get("author") or {}).get("login")
 
 
+def visible(text):
+    """Text of somebody else's for a terminal: what would move the cursor, colour or reorder it is spelled out."""
+    return re.sub(r"[^\n\t\x20-\x7e\xa0-\U0010ffff]|[\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]",
+                  lambda m: f"<U+{ord(m[0]):04X}>", text)
+
+
+def seen_by_github(commit):
+    """When GitHub first saw the commit as somebody's head, or None. A commit's own dates are whatever its author wrote."""
+    return min((n["createdAt"] for n in commit["checkSuites"]["nodes"]), default=None)
+
+
+def contexts_of(pr):
+    commit = pr["commits"]["nodes"][0]["commit"]
+    return (commit["statusCheckRollup"] or {}).get("contexts") or {"nodes": [], "pageInfo": {"hasNextPage": False}}
+
+
+def all_passed(pr):
+    """Did everything that ran on the head pass, required or not? By run, not by name: two workflows have a job `build`."""
+    found = contexts_of(pr)
+    return bool(found["nodes"]) and not found["pageInfo"]["hasNextPage"] and all(
+        (c["status"] == "COMPLETED" and c["conclusion"] in PASSED) if c["__typename"] == "CheckRun" else c["state"] == "SUCCESS"
+        for c in found["nodes"])
+
+
 def checks_of(pr):
     """({name: (state, when it ended, description)}, does any still run) of the head commit; of several runs with a name, the newest."""
-    commit = pr["commits"]["nodes"][0]["commit"]
     found, order, running = {}, {}, False
-    for c in ((commit["statusCheckRollup"] or {}).get("contexts") or {"nodes": []})["nodes"]:
+    for c in contexts_of(pr)["nodes"]:
         if c["__typename"] == "CheckRun":
+            if c["name"] in ("outside-approval", review.CONTEXT):    # these are statuses: a pull request can name a job so
+                continue
             done = c["status"] == "COMPLETED"
             name, state, at = c["name"], c["conclusion"] if done else "PENDING", c["completedAt"] if done else None
             running = running or not done
@@ -88,9 +113,9 @@ def turn(pr, required, policy, now, default="main"):
     ours = author in owners
     fixer = "agent" if ours else "author"
     checks, running = checks_of(pr)
-    pushed = max([when(pr["commits"]["nodes"][0]["commit"]["committedDate"])] +
-                 [when(e["createdAt"]) for e in pr["timelineItems"]["nodes"]])
-    pushed = max(pushed, when(pr["createdAt"]))
+    commit = pr["commits"]["nodes"][0]["commit"]
+    pushed = max([when(seen_by_github(commit)) if seen_by_github(commit) else min(when(commit["committedDate"]), now),
+                  when(pr["createdAt"])] + [when(e["createdAt"]) for e in pr["timelineItems"]["nodes"]])
     # An owner's receipt is a review for the status, not a question to the author.
     said = [(when(c["createdAt"]), login(c)) for c in pr["comments"]["nodes"] if not review.RECEIPT.search(c["body"])]
     said += [(when(r["submittedAt"]), login(r)) for r in pr["reviews"]["nodes"]
@@ -178,17 +203,17 @@ def rows_of(repo):
     for pr in open_pulls(repo):
         whose, what, since = turn(pr, required, policy, now)
         paths = [f["path"] for f in pr["files"]["nodes"]]
-        docs = len(paths) == pr["changedFiles"] and docs_only(paths, policy)
+        docs = len(paths) == pr["changedFiles"] and docs_only(paths, policy) and \
+            not any(f["changeType"] == "RENAMED" for f in pr["files"]["nodes"])    # from where, this query cannot say
         notes = ["docs only"] if docs else []
         if unanswered(pr, policy["owners"]):
             notes.append("no owner has answered it yet")
         if whose == "you" and not docs and not re.search(r"\bbefore\b", pr["body"] or "", re.I):
             notes.append("shows no before and after")
-        if pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"] and \
-                pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["pageInfo"]["hasNextPage"]:
+        if contexts_of(pr)["pageInfo"]["hasNextPage"]:
             notes.append("has more than 100 checks, not all read")
         rows.append({"number": pr["number"], "turn": whose, "do": what, "hours": round((now - since).total_seconds() / 3600, 1),
-                     "author": login(pr), "title": pr["title"], "url": pr["url"], "head": pr["headRefOid"], "docs": docs, "notes": notes})
+                     "author": login(pr), "title": pr["title"], "url": pr["url"], "head": pr["headRefOid"], "docs": docs, "all_passed": all_passed(pr), "notes": notes})
     order = list(TURNS)
     return sorted(rows, key=lambda r: (order.index(r["turn"]), -r["hours"]))
 
@@ -201,7 +226,7 @@ def show(rows):
         for r in mine:
             waited = f"{r['hours']:.0f} h" if r["hours"] < 72 else f"{r['hours'] / 24:.0f} d"
             print(f"  #{r['number']:<5} {waited:>5}  {r['do']}{''.join(f' [{n}]' for n in r['notes'])}\n"
-                  f"                {r['author']}: {r['title'][:90]}")
+                  f"                {r['author']}: {visible(r['title'][:90])}")
     return 0
 
 
@@ -213,35 +238,44 @@ def git(folder, *args, ok=(0,)):
 
 
 def changed_since(folder, main, old, head):
-    """The diff from `old`, brought by git to the main that `head` starts from, to `head`. Where that needed somebody to
-    resolve a conflict, the diff takes out git's conflict markers: the resolution is what to look at."""
+    """What was done to `old` to make `head`, apart from main's changes: the diff to `head` from what git makes of `old` and
+    the main that `head` starts from. Where git found a conflict that diff can be empty (the author took git's side), so
+    those files are named, with their whole diff from `old`."""
     base = git(folder, "merge-base", main, head)
-    tree = git(folder, "merge-tree", "--write-tree", base, old, ok=(0, 1)).split("\n")[0]
-    return git(folder, "diff", "--no-ext-diff", "--no-textconv", "--stat", "--patch", tree, head)
+    tree, *clashes = git(folder, "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", base, old,
+                         ok=(0, 1)).split("\n")
+    clashes = [c for c in clashes if c]
+    diff = ["diff", "--no-ext-diff", "--no-textconv", "--stat", "--patch"]
+    out = git(folder, *diff, tree, head, *(["--", ".", *(f":(exclude,literal){c}" for c in clashes)] if clashes else []))
+    if clashes:
+        out += "\n\nConflicts were resolved in these files. Their diffs hold main's changes too:\n" + "".join(f"  {c}\n" for c in clashes)
+        out += git(folder, *diff, old, head, "--", *(f":(literal){c}" for c in clashes))
+    return out.strip()
 
 
 def head_at(moment, pushes, commits):
     """The head when an owner wrote a comment, which names no commit; None when it cannot be told. `pushes`: the force pushes
-    as (when, head before, that commit's date), `commits`: the ones there now as (sha, date), both oldest first."""
-    later = [p for p in pushes if p[0] > moment]
-    if later:    # a newer date: pushed after the comment and replaced since, so what was there at the comment is unknown
-        return later[0][1] if later[0][2] and later[0][2] <= moment else None
-    earlier = [sha for sha, date in commits if date <= moment]
-    return earlier[-1] if earlier else None
+    as (when, head before), `commits`: the ones there now, both oldest first; a head and a commit are (sha, when GitHub saw it)."""
+    later = [before for at, before in pushes if at > moment]
+    seen = [sha for sha, at in (later[:1] or commits) if at and at <= moment]
+    return seen[-1] if seen else None
 
 
 def commented(repo, number, owners):
     """The last plain comment of an owner as a look at the pull request: [(when, commit, what)]."""
     owner, name = repo.split("/")
     pr = review.query("""query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
-comments(last:100){nodes{body createdAt author{login}}} commits(last:100){nodes{commit{oid committedDate}}}
-timelineItems(last:100,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{createdAt beforeCommit{oid committedDate}}}}}}}""",
-                      owner=owner, name=name, number=number)["pullRequest"]
+comments(last:100){nodes{body createdAt author{login}}} commits(last:100){nodes{commit{oid checkSuites(first:20){nodes{createdAt}}}}}
+timelineItems(last:100,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{createdAt
+beforeCommit{oid checkSuites(first:20){nodes{createdAt}}}}}}}}}""", owner=owner, name=name, number=number)["pullRequest"]
+
+    def head(commit):
+        return (commit["oid"], seen_by_github(commit)) if commit else (None, None)
+
     times = [c["createdAt"] for c in pr["comments"]["nodes"] if login(c) in owners and not review.RECEIPT.search(c["body"])]
-    pushes = [(e["createdAt"], (e["beforeCommit"] or {}).get("oid"), (e["beforeCommit"] or {}).get("committedDate"))
-              for e in pr["timelineItems"]["nodes"]]
-    sha = head_at(max(times), pushes, [(c["commit"]["oid"], c["commit"]["committedDate"]) for c in pr["commits"]["nodes"]]) if times else None
-    return [(max(times), sha, "commented on (the commit told by its date)")] if sha else []
+    sha = head_at(max(times), [(e["createdAt"], head(e["beforeCommit"])) for e in pr["timelineItems"]["nodes"]],
+                  [head(c["commit"]) for c in pr["commits"]["nodes"]]) if times else None
+    return [(max(times), sha, "commented on, as far as the times tell,")] if sha else []
 
 
 def since(repo, number):
@@ -257,9 +291,11 @@ def since(repo, number):
         receipt = review.parsed(review.RECEIPT, c["body"]) if (c.get("user") or {}).get("login") in owners else None
         if receipt and review.SHA.fullmatch(str(receipt.get("commit"))):
             looks.append((c["created_at"], receipt["commit"], "review posted"))
-    looks += commented(repo, number, owners) if pr["user"] and pr["user"]["login"] not in owners else []
+    # A look that names its commit is worth more than a later comment.
+    if not looks and (pr["user"] or {}).get("login") not in owners:
+        looks = commented(repo, number, owners)
     if not looks:
-        sys.exit(f"#{number}: no owner's look at it names or dates a commit: read the whole diff (gh pr diff {number})")
+        sys.exit(f"#{number}: no owner's look at it can be tied to a commit: read the whole diff (gh pr diff {number})")
     at, old, what = max(looks)
     print(f"#{number}: {what} at {old[:8]} on {at[:10]}, now {head[:8]}")
     if old == head:
@@ -270,7 +306,7 @@ def since(repo, number):
         for key, value in (("url", f"https://github.com/{repo}"), ("promisor", "true"), ("partialclonefilter", "blob:none")):
             git(folder, "config", f"remote.origin.{key}", value)
         git(folder, "fetch", "-q", "--filter=blob:none", "origin", "+refs/heads/main:refs/heads/main", old, head)
-        print(changed_since(folder, "refs/heads/main", old, head) or "Only rebased: the change is the same.")
+        print(visible(changed_since(folder, "refs/heads/main", old, head)) or "Only rebased: the change is the same.")
     return 0
 
 
@@ -310,11 +346,11 @@ def self_test():
 
     good, waits, passes = reviewed([receipt()]), approval("guest"), approval("owner")
 
-    def pr(checks, author="guest", pushed=2, comments=(), reviews=(), **more):
+    def pr(checks, author="guest", pushed=2, comments=(), reviews=(), dated=None, **more):
         return {"author": {"login": author}, "isDraft": False, "mergeable": "MERGEABLE", "baseRefName": "main", "createdAt": at(50),
                 "timelineItems": {"nodes": []}, "comments": {"nodes": list(comments)}, "reviews": {"nodes": list(reviews)},
-                "commits": {"nodes": [{"commit": {"committedDate": at(pushed), "statusCheckRollup":
-                                                  {"contexts": {"nodes": checks}} if checks else None}}]}, **more}
+                "commits": {"nodes": [{"commit": {"committedDate": at(dated or pushed), "checkSuites": {"nodes": [{"createdAt": at(pushed)}]}, "statusCheckRollup":
+                                                  {"contexts": {"nodes": checks, "pageInfo": {"hasNextPage": False}}} if checks else None}}]}, **more}
 
     def says(who, hours):
         return {"author": {"login": who}, "createdAt": at(hours), "body": "text"}
@@ -357,6 +393,8 @@ def self_test():
         ("GitHub does not know yet", pr([run(), good, passes], mergeable="UNKNOWN"), "ci", "GitHub"),
         ("a draft", pr([run()], isDraft=True), "parked", "draft"),
         ("stacked", pr([run()], baseRefName="topic"), "parked", "topic"),
+        ("a commit dated in the future", pr([run(), good, waits], dated=-99, comments=[says("owner", 1)]), "author", "unanswered"),
+        ("a job named as the approval", pr([run(), good, run(name="outside-approval")]), "agent", "outside-approval.yml"),
         ("a deleted account", {**pr([run(), good, waits]), "author": None}, "you", "approve"),
         ("no checks at all", pr([], pushed=9), "agent", "review it"),
     ]
@@ -371,11 +409,21 @@ def self_test():
             ("a page elsewhere", ["skills/x/README.md"], False)]:
         results.append((f"docs only: {name}", paths, docs_only(paths, policy) == want))
 
+    commits = [("a", "1"), ("b", "4"), ("unseen", None)]
     for name, moment, pushes, want in [
-            ("after the last push", "5", [("3", "x", "1")], "b"), ("before a force push", "2", [("3", "x", "1"), ("4", "y", "3")], "x"),
-            ("before a push that was replaced", "2", [("4", "y", "3")], None), ("before every commit", "0", [], None)]:
-        got = head_at(moment, pushes, [("a", "1"), ("b", "4")])
+            ("after the last push", "5", [("3", ("x", "1"))], "b"), ("before a push", "3", [], "a"),
+            ("before a force push", "2", [("3", ("x", "1")), ("4", ("y", "3"))], "x"),
+            ("before a push that was replaced", "2", [("4", ("y", "3"))], None),
+            ("before a push of a commit GitHub never ran", "2", [("4", ("y", None))], None), ("before every commit", "0", [], None)]:
+        got = head_at(moment, pushes, commits)
         results.append((f"commented {name}", got, got == want))
+    for name, checks, want in [
+            ("all", [run(), good], True), ("none", [], False), ("one runs", [run(), run("PENDING", name="x")], False),
+            ("a failed job with the name of a skipped one", [run("SKIPPED", 2, "build"), run("FAILURE", 1, "build")], False),
+            ("a waiting status", [run(), waits], False)]:
+        results.append((f"all passed: {name}", "", all_passed(pr(checks)) == want))
+    shown = visible("evil()\x1b[2K\r+# fine\u202e\x9b\tok é\n")
+    results.append(("control characters", shown, shown == "evil()<U+001B>[2K<U+000D>+# fine<U+202E><U+009B>\tok é\n"))
     results.append(("nobody answered", "", unanswered(pr([]), ["owner"]) and not unanswered(pr([], comments=[says("owner", 1)]), ["owner"])
                     and not unanswered(pr([], "owner"), ["owner"])))
 
@@ -383,6 +431,9 @@ def self_test():
         def commit(on, **files):
             git(d, "checkout", "-q", "--detach", on)
             for name, text in files.items():
+                if text is None:
+                    os.remove(os.path.join(d, name))
+                    continue
                 with open(os.path.join(d, name), "w") as f:
                     f.write(text)
             git(d, "add", "-A")
@@ -400,7 +451,12 @@ def self_test():
         results.append(("since: only rebased", "", changed_since(d, main, old, rebased) == ""))
         diff = changed_since(d, main, old, edited)
         results.append(("since: an edit, without main's", "", "+new" in diff and "a/a" not in diff and "a/b" not in diff))
-        results.append(("since: a resolved conflict", "", "-<<<<<<<" in changed_since(d, main, clash, commit(main, a="both\n"))))
+        results.append(("since: a resolved conflict", "", "+both" in changed_since(d, main, clash, commit(main, a="both\n"))))
+        gone, main2 = commit(first, a=None), commit(first, a=None)
+        for name, got in [("main's side taken", changed_since(d, main, clash, commit(main, b="2\n"))),
+                          ("a removal dropped", changed_since(d, main, gone, commit(main, b="2\n"))),
+                          ("a file main removed kept", changed_since(d, main2, clash, commit(main2, a="mine\n", b="2\n")))]:
+            results.append((f"since: {name}", "", "Conflicts were resolved" in got and "\n  a\n" in got + "\n"))
     for name, got, ok in results:
         print(f"{'ok' if ok else 'FAIL'}: {name}: {got}")
     return 0 if all(ok for _, _, ok in results) else 1

@@ -1321,13 +1321,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   required check missing 3 hours after the push counts as stuck.
   `pr-turns.py since N` is for the second look: git brings the commit an owner last approved, reviewed or commented on to
   the main the branch starts from now (`git merge-tree`, in a folder of its own, no checkout), and the diff from there to
-  the head is what the author did, conflicts resolved included. A plain comment names no commit, so that one is told by
-  dates: a commit made before the comment and pushed after it is taken for seen. **An approval is not carried over a
+  the head is what the author did. Files whose conflicts somebody resolved are named and shown whole, main's changes included,
+  as git's own side taken would leave no difference. A plain comment names no commit, so it counts only when no approval,
+  review or receipt does, and the head it was about is told by when GitHub first ran something on it: a commit's own dates
+  are its author's word. Control characters in a title or diff are spelled out (`<U+001B>`), as they could hide a line. **An approval is not carried over a
   rebase**, on purpose: in 13 pairs of an approved commit and the head that was merged, 12 had conflicts to resolve and
   the other an edit, so neither this comparison nor `agent-review.py`'s would have kept one.
 
   `scripts/pr-merge-docs.py` says which of the owners' pull requests are ready and change only documentation pages, and
-  with `--merge` merges them, as the project squashes and only at the commit it looked at. Nothing runs it by itself.
+  with `--merge` merges them, as the project squashes and only at the commit it looked at. It asks for more than the ruleset: every job on the head passed (`docs.yml`'s build is not
+  required), and an owner's receipt, evaluated then and not read from the status; a review by Codex alone is not enough.
+  Nothing runs it by itself.
   `.github/workflows/visual-diff.yml` (`goldens`) holds only the guard for committed goldens, which labelling a pull
   request runs again; the screens are drawn by `ci.yml`'s `visual-diff` (docs/visual-diff.md, `scripts/ci-visual-diff.sh`).
   `.github/actions/linux-build` keeps two things in Actions' cache, whole, under a hash of what they are made of: the
