@@ -461,6 +461,19 @@ final class InstrumentationRun {
     out.flush();
   }
 
+  private static void finishCallbacks(Vm guest, TestListeners listeners, Runnable callbacks) {
+    try {
+      InstrumentationApi.test(guest, callbacks);
+    } finally {
+      // JUnit already has this test's outcome. Drain new misses before a shared guest starts its next test.
+      String missed = HarReplay.takeUnmatched(guest);
+      if (missed != null) {
+        listeners.failures++;
+        System.err.println("[apksim] listener failed during network replay: " + missed);
+      }
+    }
+  }
+
   private static Outcome runOnce(Path apk, Path testApk, Apk archive, Apk tests, ArtManifest manifest, String runner,
       List<DexFile> files, Map<String, String> args, String locale, String device, String permissions,
       Connectivity.Profile profile, boolean allowNative, boolean translateArm, ServicePlugins manager,
@@ -501,7 +514,7 @@ final class InstrumentationRun {
           if (listeners == null) unheard.add(method.described(suite));
           else {
             TestListeners told = listeners;
-            InstrumentationApi.test(vm, () -> told.ignored(method.described(suite)));
+            finishCallbacks(vm, told, () -> told.ignored(method.described(suite)));
           }
           report.status(suite, method, (!list || listIgnored) && !runnable.contains(method) ? -3 : 0, null);
           continue;
@@ -626,7 +639,7 @@ final class InstrumentationRun {
               TestListeners told = listeners;
               Throwable cause = failure;
               boolean ignored = code == -3, assumption = code == -4, finish = started, close = last;
-              InstrumentationApi.test(guest, () -> {
+              finishCallbacks(guest, told, () -> {
                 if (ignored) told.ignored(described);
                 else {
                   if (cause != null) told.failed(described, cause, assumption);

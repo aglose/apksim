@@ -63,6 +63,9 @@ After teardown, the runner checks for unmatched replay requests before it sends 
 whether to keep a bundle. With both Compose APKs built, `InstrumentationTest` checks a test that accepts HTTP 599.
 `ReplayListener` must hear testFailure before testFinished and count one failure in Result for the same test that
 the raw stream reports as failed. JUnit 4.13 also gets suite callbacks.
+After the final callbacks for each test, the runner drains any new misses as listener failures. JUnit has
+already counted that test, and the next test can share its guest. With two tests in one guest, the check
+makes a request in the first testFinished or in testRunFinished. Both tests pass and the run fails in each case.
 
 An ignored test starts no guest, so the next guest's listeners hear of it, or the last one's. A unit with only
 ignored tests starts no listeners. A listener that throws or cannot be made fails the run. A broken listener

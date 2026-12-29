@@ -330,6 +330,18 @@ public final class InstrumentationTest {
       String events = Files.readString(files.resolve("replay-listener.txt"));
       if (!events.startsWith("failure " + method + " ") || !events.endsWith(missed + "\nfinished " + method + "\nrun 1 failed 1\n"))
         throw new AssertionError(events);
+
+      // @BeforeClass keeps both tests in one guest. A miss in the first testFinished must not fail the second.
+      for (String callback : List.of("testFinished", "testRunFinished")) {
+        output = run(1, app, tests, Map.of("class", pkg + "FlakyClassOrderTest", "flakyOnPurpose", "true",
+            "listener", pkg + "ReplayListener", "replayMissIn", callback), options, 0, replay);
+        results(output, 0, 2);
+        if (output.contains("OK (") || !output.contains("INSTRUMENTATION_RESULT: shortMsg=1 runner or listener failure"))
+          throw new AssertionError(output);
+        events = Files.readString(files.resolve("replay-listener.txt"));
+        if (!events.contains(callback + " 599\n") || !events.endsWith("run 2 failed 0\n"))
+          throw new AssertionError(events);
+      }
     } finally {
       try (var all = java.nio.file.Files.walk(outputs)) {
         for (Path file : all.sorted(Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(file);
