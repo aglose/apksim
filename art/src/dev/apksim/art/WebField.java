@@ -63,7 +63,7 @@ final class WebField {
     if (other) {
       connection = null;
       vm.framework.input.call("restartInput(Landroid/view/View;)V", new Object[]{web.peer});
-      if (now == null) hide();
+      if (now == null && !elsewhere) hide();
     }
     if (now == null) return;
     if ((another || bool(m, "tap")) && (bool(m, "user") || (apart && hadUserInput)) && !str(now, "m").equals("none")) show();
