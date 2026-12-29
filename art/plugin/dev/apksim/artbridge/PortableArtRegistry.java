@@ -94,7 +94,10 @@ final class PortableArtRegistry implements Registry {
     Objects.requireNonNull(matches, "matches");
     Objects.requireNonNull(handler, "handler");
     ComponentName cn = new ComponentName(spec.component().packageName(), spec.component().className());
-    if (!spec.enabled() || !spec.exported()) return;
+    if (!spec.enabled() || !spec.exported()) {
+      registration.reserve(cn);
+      return;
+    }
     registration.addPortableService(
         cn,
         spec.permission(),

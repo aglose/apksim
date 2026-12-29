@@ -187,8 +187,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   use the same scroll position as the text. Icons tinted from a color selector use its themed default color
   when the app requests a single color.
 - The [device probe](conformance.md) checks 4,105 answers from the app and activity against
-  an API 37 emulator. On the Mac, 3,558 matched exactly, up from 3,542. Differences fell from
-  511 to 503. There were 44 missing and 36 extra child getters because the parent object
+  an API 37 emulator. On the Mac, 3,580 matched exactly, up from 3,558 with the addition of
+  built-in display product metadata. Differences fell from 503 to 499.
+  There were 26 missing and 36 extra child getters because the parent object
   was unavailable on one side. These count toward neither matches nor differences. The reasons are in
   `testapks/composeapp/device-probe-art-known.tsv`. This is a separate comparison from
   `scripts/art-parity.py`, which compares ART directly with the default engine. Run the comparison
@@ -623,9 +624,11 @@ Ids, Cursor and Keyboard. The commands are `python3 scripts/art-issues.py --engi
 and `python3 scripts/art-issues.py --engine art`. They use reduced fixtures.
 With the debug Compose app and its test APK built, run
 `python3 scripts/art-guest-check.py --descriptors --graphics --webview` on macOS for offline
-instrumentation checks. The 24 descriptor cases cover Java and translated ARM64 ownership,
-shared offsets, duplication, pipes, parcels, socket adoption and close listeners. Java streams
-over adopted sockets remain unsupported. The Linux results below refer to the indicated earlier revision.
+instrumentation checks. Add `--art-install DIR` to run them against a macOS package in a fresh home
+using its bundled Java. The 24 descriptor cases cover Java and translated ARM64 ownership,
+shared offsets, duplication, pipes, parcels, socket adoption and close listeners. Java streams can read and write
+adopted, connected stream sockets. Datagram sockets, listeners and unconnected sockets
+cannot be opened as file streams. The Linux results below refer to the indicated earlier revision.
 
 These headless checks compare a source build at `218cc95b` with the optional engine on Linux x86-64
 and JDK 24. The tests exercise the reported operations in small APKs. They do not establish that

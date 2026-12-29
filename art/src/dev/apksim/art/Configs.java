@@ -15,7 +15,9 @@ final class Configs {
   static final String CONFIG = "Landroid/content/res/Configuration;", METRICS = "Landroid/util/DisplayMetrics;", DISPLAY = "Landroid/view/Display;",
       MODE = "Landroid/view/Display$Mode;", MANAGER = "Landroid/hardware/display/DisplayManager;", WINDOW = "Landroid/view/WindowManager;",
       BOUNDS = "Landroid/view/WindowMetrics;", UI = "Landroid/app/UiModeManager;", LOCALES = "Landroid/app/LocaleManager;",
-      HDR = "Landroid/view/Display$HdrCapabilities;";
+      HDR = "Landroid/view/Display$HdrCapabilities;", PRODUCT = "Landroid/hardware/display/DeviceProductInfo;",
+      EDID = "Landroid/hardware/display/DeviceProductInfo$EdidStructureMetadata;";
+  private static final String SCREEN_NAME = "Built-in Screen";
   private static final String S = "Ljava/lang/String;", LOCALE = "Ljava/util/Locale;", RES = "Landroid/content/res/Resources;",
       POINT = "Landroid/graphics/Point;", RECT = "Landroid/graphics/Rect;", LISTENER = "Landroid/hardware/display/DisplayManager$DisplayListener;";
   static final int DPI = 320, UNSET_WEIGHT = Integer.MAX_VALUE;
@@ -346,7 +348,8 @@ final class Configs {
     return switch (method) {
       case "getDisplayId()I" -> 0;
       case "getRotation()I", "getOrientation()I" -> vm.framework.rotation;
-      case "getName()" + S -> "Built-in Screen";
+      case "getName()" + S -> SCREEN_NAME;
+      case "getDeviceProductInfo()" + PRODUCT -> vm.framework.context.instance(PRODUCT);
       case "getFlags()I" -> 2 | 1 | 128; // secure, supports protected buffers, trusted
       case "getState()I" -> 2; // on
       case "isValid()Z", "isInternal()Z" -> 1;
@@ -374,9 +377,35 @@ final class Configs {
       case "getAppVsyncOffsetNanos()J" -> 1_000_000L;
       case "getPresentationDeadlineNanos()J" -> vm.framework.displayFrameNanos() + 1_000_000L;
       case "getCutout()Landroid/view/DisplayCutout;", "getRoundedCorner(I)Landroid/view/RoundedCorner;",
-           "getPreferredWideGamutColorSpace()Landroid/graphics/ColorSpace;", "getDeviceProductInfo()Landroid/hardware/display/DeviceProductInfo;" -> null;
+           "getPreferredWideGamutColorSpace()Landroid/graphics/ColorSpace;" -> null;
       case "getOverlaySupport()Landroid/hardware/OverlayProperties;" -> vm.framework.context.instance("Landroid/hardware/OverlayProperties;");
-      case "toString()" + S -> "Display id 0: DisplayInfo{\"Built-in Screen\", displayId 0, real " + width + " x " + height + ", rotation " + vm.framework.rotation + ", density " + vm.framework.dpi + "}";
+      case "toString()" + S -> "Display id 0: DisplayInfo{\"" + SCREEN_NAME + "\", displayId 0, real " + width + " x " + height + ", rotation " + vm.framework.rotation + ", density " + vm.framework.dpi + "}";
+      default -> Platform.MISSING;
+    };
+  }
+
+  /** The simulated panel's EDID, independent of the host monitor and of changes to the guest's resolution. */
+  private Object product(String method) {
+    return switch (method) {
+      case "getName()" + S -> SCREEN_NAME;
+      case "getManufacturerPnpId()" + S -> "APK";
+      case "getProductId()" + S -> "1";
+      case "getConnectionToSinkType()I" -> 1; // CONNECTION_TO_SINK_BUILT_IN
+      case "getManufactureYear()I" -> 2023;
+      case "getManufactureWeek()I" -> 1;
+      case "getModelYear()I" -> -1; // EDID specifies either the manufacture date or the model year
+      case "getVideoInputType()I" -> 0; // VIDEO_INPUT_TYPE_ANALOG
+      case "getEdidStructureMetadata()" + EDID -> vm.framework.context.instance(EDID);
+      case "describeContents()I" -> 0;
+      default -> Platform.MISSING;
+    };
+  }
+
+  private static Object edid(String method) {
+    return switch (method) {
+      case "getVersion()I" -> 1;
+      case "getRevision()I" -> 4;
+      case "describeContents()I" -> 0;
       default -> Platform.MISSING;
     };
   }
@@ -519,6 +548,8 @@ final class Configs {
       case DISPLAY -> configs.display(method, a);
       case MODE -> configs.mode(method, self, a);
       case HDR -> configs.capabilities(method);
+      case PRODUCT -> self == vm.framework.context.instance(PRODUCT) ? configs.product(method) : Platform.MISSING;
+      case EDID -> self == vm.framework.context.instance(EDID) ? edid(method) : Platform.MISSING;
       case MANAGER -> configs.displays(method, a);
       case WINDOW -> configs.windows(method, a);
       case BOUNDS -> configs.windowMetrics(method, self, a);

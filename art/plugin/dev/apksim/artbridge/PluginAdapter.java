@@ -66,6 +66,8 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
   private final List<AutoCloseable> active = new ArrayList<>();
   private final Map<String, PackageInfo> packages = new LinkedHashMap<>();
   private final Map<ComponentName, ServiceInfo> services = new LinkedHashMap<>();
+  // Disabled and non-exported services reserve their component too, but cannot answer a bind.
+  private final Set<ComponentName> components = new HashSet<>();
   private final Map<ComponentName, Entry> entries = new LinkedHashMap<>();
   private final Manager manager = new Manager();
 
@@ -152,6 +154,7 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
       waiting.clear();
       waiting.addAll(queued);
       queued.clear();
+      components.clear();
       entries.clear();
       services.clear();
       packages.clear();
@@ -171,6 +174,7 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
     private final Spec spec;
     private final Thread thread = Thread.currentThread();
     private boolean installing = true;
+    private PortableArtRegistry portable;
 
     final EndpointBindings bindings = new EndpointBindings();
     Registration(Application app, Spec spec) {
@@ -213,6 +217,12 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
       services.put(new ComponentName(service.packageName, service.name), service);
     }
 
+    void reserve(ComponentName name) {
+      check();
+      if (!components.add(Objects.requireNonNull(name)))
+        throw new IllegalArgumentException("duplicate plugin service " + name);
+    }
+
     @Override public void addBoundService(ComponentName name, Predicate<Intent> matches, BoundServiceHandler handler) {
       addBoundServiceEntry(name, null, matches, Objects.requireNonNull(handler), null);
     }
@@ -224,12 +234,13 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
 
     private void addBoundServiceEntry(ComponentName name, String permission, Predicate<Intent> matches,
         BoundServiceHandler handler, Function<Request, ServicePlugins.Endpoint> portableHandler) {
-      check();
-      var entry = new Entry(spec.id, Objects.requireNonNull(name), permission, Objects.requireNonNull(matches),
+      Objects.requireNonNull(matches);
+      reserve(name);
+      var entry = new Entry(spec.id, name, permission, matches,
           handler, portableHandler, spec.lasting);
       List<Call> reconnect = new ArrayList<>();
       synchronized (clients) {
-        if (entries.putIfAbsent(name, entry) != null) throw new IllegalArgumentException("duplicate plugin service " + name);
+        entries.put(name, entry);
         if (spec.lasting) {
           waiting.removeIf(call -> {
             if (!name.equals(call.name)) return false;
@@ -246,7 +257,9 @@ public final class PluginAdapter implements ServicePlugins.Adapter {
     }
 
     @Override public PortablePlugin.Registry portable() {
-      return new PortableArtRegistry(host, this);
+      check();
+      if (portable == null) portable = new PortableArtRegistry(host, this);
+      return portable;
     }
   }
 

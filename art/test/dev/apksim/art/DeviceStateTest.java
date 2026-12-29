@@ -170,10 +170,33 @@ public final class DeviceStateTest {
     Object wifi = vm.call(manager, "getNetworkInfo", "(I)Landroid/net/NetworkInfo;", 1);
     expect(1, vm.call(wifi, "getType", "()I"));
     expect(-1, vm.call(wifi, "getSubtype", "()I")); // TYPE_NONE, as NetworkAgentConfig has it for all but cellular networks
-    Object overlay = vm.call(vm.call(activity, "getDisplay", "()Landroid/view/Display;"), "getOverlaySupport", "()Landroid/hardware/OverlayProperties;");
+  }
+
+  private static void display() {
+    Object screen = vm.call(activity, "getDisplay", "()Landroid/view/Display;");
+    Object overlay = vm.call(screen, "getOverlaySupport", "()Landroid/hardware/OverlayProperties;");
     expect(0, vm.call(overlay, "isMixedColorSpacesSupported", "()Z"));
     expect(0, vm.call(overlay, "isCombinationSupported", "(II)Z", 1, 0));
     expect(0, ((Object[]) vm.call(overlay, "getLutProperties", "()[Landroid/hardware/LutProperties;")).length);
+
+    String product = "()Landroid/hardware/display/DeviceProductInfo;";
+    Object info = vm.call(screen, "getDeviceProductInfo", product);
+    if (info == null) throw new AssertionError("missing built-in display product information");
+    Object manager = vm.call(vm.framework.app, "getSystemService", "(" + TEXT + ")Ljava/lang/Object;", "display");
+    Object primary = vm.call(manager, "getDisplay", "(I)Landroid/view/Display;", 0);
+    expect(info, vm.call(primary, "getDeviceProductInfo", product));
+    expect(null, vm.call(manager, "getDisplay", "(I)Landroid/view/Display;", 1));
+    expect(vm.call(screen, "getName", "()" + TEXT), vm.call(info, "getName", "()" + TEXT));
+    expect("APK", vm.call(info, "getManufacturerPnpId", "()" + TEXT));
+    expect("1", vm.call(info, "getProductId", "()" + TEXT));
+    expect(1, vm.call(info, "getConnectionToSinkType", "()I")); // built in
+    expect(-1, vm.call(info, "getModelYear", "()I")); // the EDID gives a manufacture date instead
+    expect(2023, vm.call(info, "getManufactureYear", "()I"));
+    expect(1, vm.call(info, "getManufactureWeek", "()I"));
+    expect(0, vm.call(info, "getVideoInputType", "()I"));
+    Object edid = vm.call(info, "getEdidStructureMetadata", "()Landroid/hardware/display/DeviceProductInfo$EdidStructureMetadata;");
+    expect(1, vm.call(edid, "getVersion", "()I"));
+    expect(4, vm.call(edid, "getRevision", "()I"));
   }
 
   /** A guest's system properties do not change those of the host. */
@@ -219,7 +242,7 @@ public final class DeviceStateTest {
     activity = vm.framework.stack.element().activity;
     Object window = vm.call(activity, "getWindow", "()Landroid/view/Window;");
     for (Runnable part : new Runnable[] {() -> windows(window), () -> bars(window), DeviceStateTest::keyboard, DeviceStateTest::dialogKeyboard, DeviceStateTest::overlay, DeviceStateTest::missingProperty,
-        DeviceStateTest::animationScale, DeviceStateTest::battery, DeviceStateTest::network, DeviceStateTest::properties}) {
+        DeviceStateTest::animationScale, DeviceStateTest::battery, DeviceStateTest::network, DeviceStateTest::display, DeviceStateTest::properties}) {
       try { part.run(); }
       catch (Throwable e) { failed++; e.printStackTrace(); }
     }

@@ -110,6 +110,9 @@ checks their fields and the following word. The offline Messaging pilot also exe
 to the guest's Messenger through this path.
 
 `PortableRuntimeRegistry` and `PortableArtRegistry` translate the same `PortablePlugin` API.
+A portable plugin receives one registry for the duration of installation. ART closes
+registration even on failure. A disabled or private service reserves its component name
+without becoming available to clients. `scripts/art_plugin_check.py` checks both paths.
 `EndpointBindings` counts by endpoint identity per installation. Connections keep individual
 release callbacks, including when one ServiceConnection has several binds. The DEX side passes
 data through `ServicePlugins.GuestParcel` and maps callbacks back to guest binders. Synthetic

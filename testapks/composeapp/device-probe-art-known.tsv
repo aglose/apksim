@@ -45,8 +45,6 @@ obj.context.isLocalVoiceInteractionSupported	activity	false	(b) no voice interac
 obj.deviceConfigurationInfo.reqInputFeatures	app,activity	0	(b) no hardware keyboard on the simulated device
 obj.dhcpInfo.dns1	app,activity	0	(b) the computer's name servers stay private, and lookups through the system work
 obj.dhcpInfo.dns2	app,activity	0	(b) the computer's name servers stay private, and lookups through the system work
-obj.display.deviceProductInfo	app,activity	null	(b) one plain screen without HDR
-obj.display.getDeviceProductInfo	app,activity	null	(b) one plain screen without HDR
 obj.display.hdrCapabilities.getDesiredMaxAverageLuminance	app,activity	<0	(b) one plain screen without HDR
 obj.display.hdrCapabilities.getDesiredMaxLuminance	app,activity	<0	(b) one plain screen without HDR
 obj.display.hdrCapabilities.getDesiredMinLuminance	app,activity	<0	(b) one plain screen without HDR

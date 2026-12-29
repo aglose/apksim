@@ -21,6 +21,44 @@ def build_plugin(tmp, source, name, portable=False, lasting=False):
     return path
 
 
+def registration_probe(tmp):
+    source = tmp / "RegistrationProbe.java"
+    source.write_text("""package check;
+
+import dev.apksim.plugin.ApksimPlugin;
+import dev.apksim.plugin.PluginContext;
+import dev.apksim.plugin.PortablePlugin.*;
+
+public final class RegistrationProbe implements ApksimPlugin {
+  private PluginContext context;
+
+  @Override public void onInstall(PluginContext context) {
+    this.context = context;
+    Registry registry = context.portable();
+    if (registry != context.portable()) throw new AssertionError("registry changed during install");
+    for (String name : new String[]{"Disabled", "Private"}) {
+      Component service = new Component("check.hidden", "check.hidden." + name);
+      ServiceSpec spec = new ServiceSpec(service, null, name.equals("Disabled"), name.equals("Private"));
+      registry.addBoundService(spec, r -> false, r -> null);
+      try {
+        registry.addBoundService(service, r -> false, r -> null);
+        throw new AssertionError("duplicate service accepted " + name);
+      } catch (IllegalArgumentException expected) {}
+    }
+  }
+
+  @Override public void close() {
+    try {
+      context.portable();
+      throw new AssertionError("registration still open at teardown");
+    } catch (IllegalStateException expected) {}
+    System.err.println("registration closed");
+  }
+}
+""", encoding="utf-8")
+    return build_plugin(tmp, source, "check.RegistrationProbe", portable=True)
+
+
 def check_plugins(tmp, launchers, test_classes=None):
     java = art_jdk.tool("java")
     service = Path("examples/service-plugin")
@@ -29,17 +67,18 @@ def check_plugins(tmp, launchers, test_classes=None):
     tests = app.with_name("manifest-fixture-test.apk")
 
     client = build_plugin(tmp, probe / "Probe.java", "check.Probe")
+    registration = registration_probe(tmp)
     lifecycle = build_plugin(tmp, probe / "PortableProbe.java", "check.PortableProbe")
     lasting = [build_plugin(tmp, probe / (name + ".java"), "check." + name, lasting=True)
                for name in ("LastingService", "LastingClient")]
     broken = build_plugin(tmp, probe / "LastingBroken.java", "check.LastingBroken", lasting=True)
     for command in launchers:
-        result = subprocess.run([*command, "--headless", "--no-network", "--timeout", "40", "--plugin", broken,
-                                 "--instrument", tests, "-e", "notClass",
+        result = subprocess.run([*command, "--headless", "--no-network", "--timeout", "40",
+                                 "--plugin", registration, "--plugin", broken, "--instrument", tests, "-e", "notClass",
                                  "dev.apksim.manifestfixture.ClassRuleArgumentsTest", app], capture_output=True, text=True, timeout=60)
         log = result.stdout + result.stderr
         if (not result.returncode or "Tests run: 4,  Failures: 1" not in log or
-                log.count("lasting broken: refused") != 3):
+                log.count("registration closed") != 4 or log.count("lasting broken: refused") != 3):
             raise AssertionError((command, "failed install leaked registrations", log[-2500:]))
     for name in ("Greeting", "PortableGreeting"):
         jar = build_plugin(tmp, service / (name + ".java"), "example." + name, name == "PortableGreeting")
@@ -47,13 +86,14 @@ def check_plugins(tmp, launchers, test_classes=None):
             subprocess.run([java, "@art/jvm.options", "-Djava.awt.headless=true", "-cp", test_classes,
                             "dev.apksim.art.ServicePluginTest", jar, client], check=True, timeout=50)
         for command in launchers:
-            plugins = [jar, client, lifecycle, *lasting]
+            plugins = [jar, client, registration, lifecycle, *lasting]
             flags = [part for plugin in plugins for part in ("--plugin", plugin)]
             for mode, count in [(["--exit-after-first-frame"], 1), (["--instrument", tests, "-e", "fixture", "given"], 5)]:
                 result = subprocess.run([*command, "--headless", "--no-network", "--timeout", "40",
                                          *flags, *mode, app], capture_output=True, text=True, timeout=60)
                 log = result.stdout + result.stderr
                 if (result.returncode or log.count("probe received greeting") != count or
+                        log.count("registration closed") != count or "service plugin cleanup failed" in log or
                         log.count("portable lifecycle and parcels passed") != count or
                         log.count("probe closed") != count or (count > 1 and
                         ("OK (5 tests)" not in log or log.count("lasting client: connected again") != 4))):
