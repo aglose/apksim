@@ -9,7 +9,8 @@ bin="$(ls -d "$ndk"/toolchains/llvm/prebuilt/*/bin | head -1)"
 src=testapks/loader-fixture
 out="$(mktemp -d work/irelative.XXXXXX)"
 trap 'rm -rf "$out"' EXIT
-clang -Inative "$src/irelativecheck.c" -o "$out/check"
+clang -Inative -dynamiclib "$src/refuseprotect.c" -o "$out/refuse.dylib"
+clang -Inative "$src/irelativecheck.c" "$out/refuse.dylib" -o "$out/check"
 for mode in indirect packed; do
   flags=(-Wl,--build-id=none)
   if [[ $mode == packed ]]; then flags+=(-Wl,--pack-dyn-relocs=android); fi
@@ -18,6 +19,10 @@ for mode in indirect packed; do
   "$out/check" work/runtime/libelfloader.dylib "$out/$mode.so"
   echo "ok: $mode relocations"
 done
+
+# A failed protection must leave no published library and allow another load of the same file.
+"$out/check" work/runtime/libelfloader.dylib "$out/indirect.so" refuse-read-only
+echo "ok: read-only protection failure and retry"
 
 # On a 16 KB Mac, a GOT slot in the code page must be refused before any resolver runs.
 # NDK 29 at -O2 folds the constant IFUNC call to "return 23", leaving no relocation to reject.

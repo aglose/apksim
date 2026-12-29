@@ -1699,6 +1699,22 @@ const char *check_proc_maps(const char *folder, int named) {
   }
   close(self);
 
+  // Reuse an ordinary stream with unread buffered input. Both bionic entry points must open a fresh snapshot.
+  for (int i = 0; i < 4; i++) {
+    const char *file = i & 1 ? "/proc/self/smaps" : "/proc/self/maps";
+    FILE *stream = fopen("/proc/self/stat", "r");
+    if (!stream || fgetc(stream) == EOF) FAIL("maps: initial stream: errno %d", errno);
+    FILE *again = i < 2 ? freopen(file, "re", stream) : freopen64(file, "re", stream);
+    if (!again || again != stream) FAIL("maps: reopen %d: errno %d", i, errno);
+    int fd = fileno(again);
+    if ((fcntl(fd, F_GETFL) & O_ACCMODE) != O_RDONLY || !(fcntl(fd, F_GETFD) & FD_CLOEXEC) ||
+        fread(text, 1, sizeof text, again) != sizeof text || !memchr(text, '-', 32))
+      FAIL("maps: reopened stream %d: errno %d", i, errno);
+    rewind(again);
+    if (fgetc(again) != text[0]) FAIL("maps: rewind %d", i);
+    fclose(again);
+  }
+
   // Memory as it is mapped and unmapped.
   char *own = mmap(NULL, page * 3, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   char *shared = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);

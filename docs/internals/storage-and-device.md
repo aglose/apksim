@@ -154,24 +154,32 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `libcfixture.c` `deviceFiles`, `ProcFilesTest.exeLeadsToAppProcess`, `aLinkToAProgramSaysWhatItWasGiven`. A link an app makes to a program keeps the target it was given (`map_target`), so on the Mac it leads nowhere, as it did before the folder was there. Not done: other programs of a device (`/system/bin/sh`), and starting this one; no app with Swift's Foundation was run.
   - `limits` (issue 1095) is Linux's table with the numbers native code's `getrlimit` gives (`bionic_sys.c`), so the six macOS has no such limit for are "unlimited".
     `io` has the bytes macOS counted to and from the disk (`proc_pid_rusage`); it does not count calls or the bytes they moved, so `rchar`, `wchar`, `syscr` and `syscw` are 0.
-  - `maps` and `smaps` (issue 1095; `maps_open` in `devicepaths.c`) are the process's real memory regions, asked of the kernel at each open for reading (`open`, `openat`, `fopen`, a raw `openat`,
-    Java's file calls, a name relative to `/proc/self`) and written to an unlinked file of that open's own through a 16 KB buffer, so they are never cut short, and a reader that seeks back finds the same text.
-    Nothing is made or kept before the first open. No lock is held during the walk, as other threads map and unmap: like Linux's, each line is true of the moment it was read, and lines are in order and never overlap.
-    An app found no file there and gave the NULL of `fopen` to `fgets`.
-    - Addresses and permissions are the kernel's (`mach_vm_region_recurse`). A mapped file's path, device, inode and offset come from `proc_pidinfo(PROC_PIDREGIONPATHINFO)`, taken only when it describes the same region as
-      the first answer; after 16 tries the region is written without a name. A path the app knows by a device name has that name (`unmap`, `own_now`).
+  - `maps` and `smaps` (issue 1095, `maps_open` in `devicepaths.c`) list this process's memory regions. Each read-only open
+    (`open`, `openat`, `fopen`, raw `openat`, Java's file calls, names relative to `/proc/self`) takes a fresh snapshot.
+    `freopen` and bionic's `freopen64` on ordinary streams reopen the snapshot through Darwin's `/dev/fd/N` so libc resets the stream.
+    A 16 KB buffer feeds an unlinked file, so a reader can seek back to the same text however long it is. The walk skips the pages
+    allocated for this open's buffers, preserving any adjoining pages the kernel put in the same region.
+    Other threads can map and unmap during the walk. The lines stay in order without overlaps but the snapshots are not atomic.
+    - Addresses and permissions come from `mach_vm_region_recurse`. For a file's direct offset to count, that answer and
+      `proc_pidinfo(PROC_PIDREGIONPATHINFO)` must agree on bounds, protections, inheritance, offset and file object, with no shadow
+      in either answer. A clean mapping at offset zero and a different mapping after a write can otherwise look alike.
+      After 16 retries a region with inconsistent answers has no name. Paths the app knows by device names have those names (`unmap`, `own_now`).
     - The first write to a private file mapping (`MAP_PRIVATE`) puts an object for the changed pages before the file, and the region's offset is then one in that object, counted from 0: a mapping from 0x4000 said 0.
       `maps_place` asks for a page nobody wrote to (`mach_vm_page_range_query`, `EXTERNAL`), in memory or not, whose offset (`mach_vm_page_info`) is the file's. Where every page of a region was written to, a neighbour with the
       same object has it (`mprotect` split them after the write; 64 regions on at most). Not so: a private mapping every page of which was written to, a one-page one after its first write among them, or such a part of one that was split
       before the write. No question to the kernel answers with its offset, so it is a line without a file (offset, device and inode 0), where a device keeps the name: a wrong offset would be believed.
-      Another thread can map another file there between two of these questions. The answer with the file's name and a page's answer both have the number of the file's object (`pri_obj_id`, `object_id`), so a page counts only for its own file. Apple does not document that the two are the same number: seen on macOS 26.1; where they are not, a private mapping has no file.
-    - They can be opened in a signal handler, whose thread may have been stopped in `malloc` (whose lock taken twice ends the process) or with any lock held, as crash reporters do. An app's own handlers do not run here but for those of a library like Go's
-      (native.md "Signals"); a handler of the host's in the process has the same path. So nothing from `proc_open` to `maps_open`'s end
-      takes a lock or calls `malloc`, stdio, `realpath` or `mkstemp` (its random numbers have a lock): the buffers are in memory mapped for that open, numbers are written by `digits`, links are followed by `getattrlist`,
-      the file is `open.PID.N`, and the app's folders are read from two copies of which one is always whole (`own_set`). That is for `open` and `openat` of an absolute path: `fopen` allocates, here as on a device, and the other files of `/proc` still take `proc_lock`.
+      The page's `object_id` must match the file's `pri_obj_id`. This works on macOS 26.1 but is undocumented.
+      After the page query, `maps_place` checks the bounds, object and offset again for both the original region and any neighbour
+      that supplied the offset. A different part of the same file can replace the neighbour while the original stays put.
+    - The path for **read-only `open` and `openat` with an absolute path** avoids locks and allocation through malloc so it can run
+      when a signal interrupts a holder of `proc_lock` or a call to malloc. This is tested in a host signal handler. Most handlers
+      installed by an app do not run here (native.md "Signals"). Relative paths can use `getcwd` and stdio can allocate.
+      The buffers are mapped for this open, numbers written by `digits`, links followed by `getattrlist` and the file named
+      `open.PID.N` without `mkstemp`. The two copies of the app's folder names have lock-free atomic bytes and a generation
+      count. Readers can take the previous copy while a writer is interrupted and retry if another thread reuses that copy (`own_set`, `own_now`).
     - An Android library is mostly in the loader's anonymous memory, so `elfloader.c` publishes each one (`ElfMap`, `native/elfmaps.h`: an atomic list, read without a lock, as a library is never unloaded) before its
       constructors run. Its lines have the library's path under `nativeLibraryDir` and the offsets of its program headers, at the new address for data `--move-shared-data` moved. With 4 KB segments one Mac page can be on several lines.
-      Permissions stay the kernel's. For them to be a device's, the loader takes write access from pages that only read-only segments use (`protect_read_only`), so writing to a library's constants now faults here too.
+      Permissions stay the kernel's. For them to be a device's, the loader takes write access from pages that only read-only segments use (`protect_read_only`), and fails the load before publication if that protection fails.
     - `smaps` adds sizes from the kernel's page counts, and page by page for a part of a region. `Pss` divides by the kernel's reference count, and `Referenced` is `Rss`: estimates, both.
     - Not so: a library's code in memory is not its file's, as the loader rewrites some of it (native.md), and macOS refuses to make it writable, so a library that finds code here in order to patch it still fails (issue 1289 has one such app).
       The Mac's shared cache has no names, there are no `[heap]`, `[stack]` or `[anon:...]` names, and `smaps_rollup`, `map_files` and `task/TID/maps` are not there. The Linux image has the kernel's own files, where a loaded library has no name.
@@ -221,7 +229,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     A path relative to a folder's descriptor (`unlinkat` after `opendir`) is not refused, here and in `/proc`: it changes the instance's own copy.
   - Checked by `ProcFilesTest`, `NativeLoaderTest#aLibraryReadsItsOwnProcessInProc`, `#aLibraryReadsItsLimitsOpenFilesAndThreadsInProc`, and `#aLibraryFindsItsMemoryInProc`, the two page fixtures' tests (`hostfixture.c` `proc`, `procLists`, `procMaps`, `maps4k`, `mapsMoved`) and the "proc:" and "open files:" lines of `apksim://slot`
     (`slot-check.sh`: a running instance's static initializer and `attachBaseContext`; `restart-check.py`: after a restart in place); on a Mac in CI by `native-loader-check.sh` (`mac-native`). Not compared with a device.
-    Private writes, the remapping and the signal handlers: `scripts/native-maps-check.c`, a program with `devicepaths.c` in it, which `native-loader-check.sh` runs.
+    `scripts/native-maps-check.c` exercises private writes, remapping between kernel questions, scratch pages, concurrent folder changes
+    and absolute opens in host signal handlers. On a device the library tests require a separate file only when the library was extracted.
+    An uncompressed library can be mapped directly from its APK.
 - `MediaStoreProvider`: MediaStore, the content provider `media`, over the files of `/sdcard` (in a test run,
   Robolectric's temp folder for it). Robolectric puts its `FakeMediaProvider` there (`robolectric.installFakeMediaProvider`,
   which `SimRunner` now turns off): random file names, a video refused in Downloads, no IS_PENDING, sizes or owners, so

@@ -816,7 +816,10 @@ class NativeLoaderTest {
   // image the list is the kernel's, for which a library is the loader's anonymous memory.
   @Test fun aLibraryFindsItsMemoryInProc() {
     val apksim = System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }
-    assertEquals("ok", libc(if (mac || !apksim) "procMapsNamed" else "procMaps"))
+    // With extractNativeLibs=false a device maps the APK itself. Still check the addresses and all the file operations.
+    val dir = InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo.nativeLibraryDir
+    val named = mac || (!apksim && java.io.File(dir, "libloaderfixture.so").isFile)
+    assertEquals("ok", libc(if (named) "procMapsNamed" else "procMaps"))
   }
 
   // A thread that native code named from another, which macOS cannot do itself, and that Java's setName then names.

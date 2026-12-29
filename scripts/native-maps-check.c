@@ -1,17 +1,58 @@
 // /proc/self/maps and smaps (native/devicepaths.c), what the test app's native code cannot check:
 // - a private mapping of a file has its path, inode and offset after it was written to, split and forked, page by page;
 //   where macOS no longer tells the offset it has no file, and never a wrong offset;
-// - opens in a signal handler that interrupted malloc or a holder of devicepaths.c's lock. apksim does not run an app's
-//   own handlers but for Go's (native.md "Signals"), so this is a program of its own, with that file in it.
+// - absolute open and openat in a handler that interrupted malloc or a holder of devicepaths.c's lock. Most app
+//   handlers do not run in apksim (native.md "Signals"), so this is a separate host program.
 //   native-maps-check FOLDER   (native-loader-check.sh)
-#include "../native/devicepaths.c"
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <libproc.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <sys/mman.h>
 #include <signal.h>
 #include <sys/wait.h>
 #define PAGE 16384L
 
+// Force the races between kernel calls. These hooks are idle during the threaded tests.
+static char *scratch, *replace_page, *replace_region;
+static int file_fd;
+static void remap_page(void);
+static void *scratch_map(void *addr, size_t len, int prot, int flags, int fd, off_t offset) {
+  return scratch ? scratch : mmap(addr, len, prot, flags, fd, offset);
+}
+static kern_return_t page_answer(vm_map_read_t task, mach_vm_address_t at, vm_page_info_flavor_t flavor,
+                                 vm_page_info_t info, mach_msg_type_number_t *count) {
+  if (replace_page && at == (uintptr_t)replace_page) remap_page();
+  return mach_vm_page_info(task, at, flavor, info, count);
+}
+static kern_return_t region_answer(vm_map_read_t task, mach_vm_address_t *at, mach_vm_size_t *size, natural_t *depth,
+                                   vm_region_recurse_info_t info, mach_msg_type_number_t *count) {
+  kern_return_t k = mach_vm_region_recurse(task, at, size, depth, info, count);
+  if (k == KERN_SUCCESS && replace_region && *at == (uintptr_t)replace_region) {
+    // Some Macs put even a clean mapping behind a shadow. Model the direct answer, then really
+    // replace it before the path question. The file object stays the same, only the shadow changes.
+    struct proc_regionwithpathinfo path;
+    if (proc_pidinfo(getpid(), PROC_PIDREGIONPATHINFO, *at, &path, sizeof path) != sizeof path) exit(2);
+    vm_region_submap_short_info_data_64_t *i = (void *)info;
+    i->shadow_depth = 0;
+    i->object_id = path.prp_prinfo.pri_obj_id;
+    if (mmap(replace_region, *size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, file_fd, PAGE * 9) == MAP_FAILED) exit(2);
+    replace_region[0] = 1;
+    replace_region = NULL;
+  }
+  return k;
+}
+#define mmap scratch_map
+#define mach_vm_page_info page_answer
+#define mach_vm_region_recurse region_answer
+#include "../native/devicepaths.c"
+#undef mach_vm_region_recurse
+#undef mach_vm_page_info
+#undef mmap
+
 static int failed;
 static const char *const FILES[] = {"/proc/self/maps", "/proc/self/smaps"};
-static int file_fd;
 static struct stat file_stat;
 
 static void check(int ok, const char *what, const char *detail) {
@@ -111,27 +152,78 @@ static void private_writes(const char *folder) {
   shape("a deleted file", p, "nn");
 }
 
-// Two private mappings in turns at one address, both written to, as the list is read.
+static void direct_replaced(void) {
+  char *p = mmap(NULL, PAGE * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE, file_fd, 0);
+  if (p == MAP_FAILED) exit(2);
+  replace_region = p;
+  char got[3];
+  pages(FILES[0], p, 2, PAGE * 9, file_stat.st_ino, got);
+  check(!replace_region && !strcmp(got, "nn"), "direct zero replaced by written nonzero before path lookup", got);
+  replace_region = NULL;
+  munmap(p, 2 * PAGE);
+}
+
+// Replace the split neighbour just before its page answers. Its new offset must not be used to name the written page.
+static long replacement;
+static void remap_page(void) {
+  if (mmap(replace_page, PAGE, PROT_READ, MAP_PRIVATE | MAP_FIXED, file_fd, replacement) == MAP_FAILED) perror("replace"), exit(2);
+  replace_page = NULL;
+}
+static void split_neighbour(void) {
+  for (int i = 0; i < 2; i++) {
+    char *p = map_private(2);
+    p[0] = 1;
+    if (mprotect(p, PAGE, PROT_READ)) perror("split"), exit(2);
+    replacement = i ? 0 : 12 * PAGE;  // the smaller offset used to wrap the shift
+    replace_page = p + PAGE;
+    char got[2];
+    pages(FILES[i], p, 1, OFFSET, file_stat.st_ino, got);
+    check(!replace_page && got[0] == 'u', "same file remapped over the split neighbour", got);
+    replace_page = NULL;
+    munmap(p, 2 * PAGE);
+  }
+}
+
+// Supply maps_open the middle of a single region. Only the page on either side should survive the snapshot.
+static void scratch_pages(void) {
+  size_t len = (sizeof(Maps) + PAGE - 1) & ~(PAGE - 1);
+  for (int i = 0; i < 2; i++) {
+    char *p = mmap(NULL, len + PAGE * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (p == MAP_FAILED) perror("scratch"), exit(2);
+    scratch = p + PAGE;
+    char got[sizeof(Maps) / PAGE + 4];
+    pages(FILES[i], p, 2 + (int)(len / PAGE), 0, 0, got);
+    scratch = NULL;
+    check(got[0] == 'u' && strspn(got + 1, "?") == len / PAGE && got[1 + len / PAGE] == 'u', "only the scratch pages left out", got);
+    munmap(p, PAGE);
+    munmap(p + PAGE + len, PAGE);
+  }
+}
+
+// Two private mappings in turns at one address, one clean at offset zero or both written to, as the list is read.
 static atomic_int stop;
 static char *turns_at;
-static int turns_fd;
+static int turns_fd, clean_zero;
 static void *take_turns(void *unused) {
   (void)unused;
   while (!stop) {
-    mmap(turns_at, PAGE * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, file_fd, OFFSET);
-    turns_at[0] = 1;
+    mmap(turns_at, PAGE * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, file_fd, clean_zero ? 0 : OFFSET);
+    if (!clean_zero) turns_at[0] = 1;
     mmap(turns_at, PAGE * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, turns_fd, PAGE * 9);
     turns_at[0] = 1;
   }
   return NULL;
 }
-static void remapped(const char *folder) {
+static void remapped(const char *folder, int clean) {
+  clean_zero = clean;
+  stop = 0;
   char name[PATH_MAX], detail[96];
   struct stat other;
   snprintf(name, sizeof name, "%s/turns.bin", folder);
   turns_fd = open(name, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   if (turns_fd < 0 || ftruncate(turns_fd, PAGE * 20) || fstat(turns_fd, &other)) perror(name), exit(2);
-  turns_at = map_private(2);
+  turns_at = mmap(NULL, PAGE * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE, file_fd, clean ? 0 : OFFSET);
+  if (turns_at == MAP_FAILED) perror("turns"), exit(2);
   pthread_t t;
   pthread_create(&t, NULL, take_turns, NULL);
   int wrong = 0, named = 0, reads = 1500;
@@ -144,15 +236,46 @@ static void remapped(const char *folder) {
       if (sscanf(line, "%lx-%lx %*s %lx %*s %lu", &lo, &hi, &off, &inode) != 4 || (unsigned long)turns_at < lo || (unsigned long)turns_at >= hi || !inode) continue;
       off += (unsigned long)turns_at - lo;
       named++;
-      wrong += inode == file_stat.st_ino ? off != (unsigned long)OFFSET : inode == other.st_ino ? off != (unsigned long)PAGE * 9 : 1;
+      wrong += inode == file_stat.st_ino ? off != (unsigned long)(clean ? 0 : OFFSET) : inode == other.st_ino ? off != (unsigned long)PAGE * 9 : 1;
     }
     if (f) fclose(f);
   }
   stop = 1;
   pthread_join(t, NULL);
+  munmap(turns_at, PAGE * 2);
+  close(turns_fd);
   unlink(name);
   snprintf(detail, sizeof detail, "%d wrong of %d with a file, in %d reads", wrong, named, reads);
-  check(!wrong && named, "two files mapped in turns at one address", detail);
+  check(!wrong && named, clean ? "clean zero and written nonzero offsets in turns" : "two written files mapped in turns", detail);
+}
+
+// Three sets cycle through two buffers, so a reader overtaken twice would see parts of different names.
+static char names[3][PATH_MAX];
+static void *rename_folders(void *unused) {
+  (void)unused;
+  for (unsigned k = 0; !stop; k++) {
+    char *set[OWN_MAX] = {names[k % 3], names[k % 3]};
+    pthread_mutex_lock(&proc_lock);
+    own_set(set);
+    pthread_mutex_unlock(&proc_lock);
+  }
+  return NULL;
+}
+static void folder_reads(void) {
+  for (int i = 0; i < 3; i++) memset(names[i], 'a' + i, PATH_MAX - 1);
+  own_set((char *[OWN_MAX]){names[0], names[0]});
+  stop = 0;
+  pthread_t t;
+  if (pthread_create(&t, NULL, rename_folders, NULL)) exit(2);
+  int mixed = 0;
+  for (int j = 0; j < 2000; j++) {
+    Folders w;
+    own_now(&w);
+    mixed += strcmp(w.shown[0], w.shown[1]) || (strcmp(w.shown[0], names[0]) && strcmp(w.shown[0], names[1]) && strcmp(w.shown[0], names[2]));
+  }
+  stop = 1;
+  pthread_join(t, NULL);
+  check(!mixed, "whole folder names during concurrent publication", "");
 }
 
 static const char *volatile handler_file;
@@ -160,7 +283,7 @@ static atomic_int opened, bad, done;
 static int interrupted;
 static int look(void) {
   char text[256];
-  int fd = dp_open(handler_file, O_RDONLY | O_CLOEXEC);
+  int fd = opened & 1 ? dp_openat(AT_FDCWD, handler_file, O_RDONLY | O_CLOEXEC) : dp_open(handler_file, O_RDONLY | O_CLOEXEC);
   ssize_t n = fd < 0 ? -1 : read(fd, text, sizeof text);
   if (fd >= 0) close(fd);
   return n > 32 && memchr(text, '-', 32);
@@ -220,7 +343,12 @@ int main(int argc, char **argv) {
   proc_root_len = strlen(proc_root);
   proc_on = 1;
   private_writes(folder);
-  remapped(folder);
+  direct_replaced();
+  split_neighbour();
+  scratch_pages();
+  remapped(folder, 0);
+  remapped(folder, 1);
+  folder_reads();
   handlers(folder);
   DIR *d = opendir(proc_root);
   int left = 0;

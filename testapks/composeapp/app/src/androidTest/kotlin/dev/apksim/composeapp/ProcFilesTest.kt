@@ -500,6 +500,9 @@ class ProcFilesTest {
   @Test
   fun mapsAndSmapsDescribeTheLoadedLibrary() {
     assertEquals("ok", LoaderFixture.check("table"))  // which loads the library
+    // A device can load an uncompressed entry straight from the APK. The Mac always extracts it.
+    val extracted = File(context.applicationInfo.nativeLibraryDir, "libloaderfixture.so")
+    val named = mac || (!apksim && extracted.isFile)
     val form = Regex("([0-9a-f]{8,})-([0-9a-f]{8,}) ([r-][w-][x-][ps]) [0-9a-f]{8,} [0-9a-f]{2,}:[0-9a-f]{2,} [0-9]+(?: +(\\S.*))?")
     val metric = Regex("[A-Z][A-Za-z_0-9]+:.*")
     for (name in listOf("maps", "smaps")) {
@@ -519,7 +522,7 @@ class ProcFilesTest {
       }
       // Both lists must extend well past the 32 KB buffer used for the other proc files.
       if (mac) assertTrue("${lines.size} lines", lines.sumOf { it.length + 1 } > 65536)
-      if (mac || !apksim) {  // in the Linux image a library is in the loader's anonymous memory
+      if (named) {  // in the Linux image a library is in the loader's anonymous memory
         assertEquals(name, setOf("r--p", "r-xp", "rw-p"), library.map { it.substringBefore(' ') }.toSet())
         val path = library.map { it.substringAfter(' ') }.distinct().single()
         assertTrue(path, path.startsWith(context.applicationInfo.nativeLibraryDir))

@@ -1275,7 +1275,7 @@ static void free_module(Module *m) {
 #ifdef __APPLE__
 // A segment that is only to be read is not writable, as on a device, where the library's constants fault when written to
 // and /proc/self/maps says r--p. The pages it has in common with another segment (4 KB alignment) stay as that one needs.
-static void protect_read_only(const Module *m, size_t page) {
+static int protect_read_only(const Module *m, size_t page) {
   const Phdr *ph = m->phdr;
   for (int i = 0; i < m->phnum; i++) {
     if (ph[i].type != PT_LOAD || (ph[i].flags & 7) != 4) continue;
@@ -1286,8 +1286,9 @@ static void protect_read_only(const Module *m, size_t page) {
       if (s <= from && e > from) from = e;
       else if (s > from && s < to) to = s;
     }
-    if (from < to) mprotect((void *)from, to - from, PROT_READ);
+    if (from < to && mprotect((void *)from, to - from, PROT_READ)) return -1;
   }
+  return 0;
 }
 
 // Tells /proc/self/maps (devicepaths.c) of a library, before any of its code runs: from here on it is never unloaded.
@@ -1721,11 +1722,14 @@ protection_failed:
       }
     }
   }
-  munmap(file, st.st_size);
 #ifdef __APPLE__
-  protect_read_only(m, page);
+  if (protect_read_only(m, page)) {
+    snprintf(err, errlen, "cannot make " APK_ENTRY " constants read-only", base_name);
+    goto protection_failed;
+  }
   publish_map(m);
 #endif
+  munmap(file, st.st_size);
 
   // What these open (dlopen) is a load of its own, not a part of the one that brought this library.
   Module *outer = loading;
