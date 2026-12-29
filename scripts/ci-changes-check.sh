@@ -79,7 +79,7 @@ PYTHON
 )"
 while read -r f; do
   case "${f##*/}" in
-    CaFolderTest.kt|DescriptorOwnershipTest.kt|GlesTest.kt|HomeScreenTest.kt|InstrumentationInputTest.kt|MediaCodecsTest.kt|NativeEglTest.kt|NetworkReplayTest.kt|NoSimTelephonyTest.kt|PermissionGuardsTest.kt|SensorsTest.kt)
+    CaFolderTest.kt|DescriptorOwnershipTest.kt|GlesTest.kt|HomeScreenTest.kt|InstrumentationInputTest.kt|MediaCodecsTest.kt|MediaFilesTest.kt|NativeEglTest.kt|NetworkReplayTest.kt|NoSimTelephonyTest.kt|PermissionGuardsTest.kt|SensorsTest.kt)
       want "$f" "code loader affected package" ;;
     *) want "$f" "code affected package" ;;
   esac
@@ -122,7 +122,7 @@ for f in runtime/src/main/java/dev/apksim/video/{Frames,MediaFacts,MediaInput,Sh
   exists "$f"
   want "$f" "code startup loader flutter"
 done
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/MediaFilesTest.kt" "code loader affected"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/MediaFilesTest.kt" "code loader affected package"
 # (The commands its cases use: `open`, `rotate`, `fontscale`, `clipboard`, `keyboard`; `ui tree`.)
 want "runtime/src/main/java/dev/apksim/DeviceControls.java" "code startup flutter"
 want "runtime/src/main/java/dev/apksim/Control.java" "code startup flutter"

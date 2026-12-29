@@ -252,6 +252,7 @@ final class Commands {
         if (!away) fw.behind.back();
       }
       case "camera" -> { return Camera.of(vm).command(arg); }
+      case "mic" -> { return Microphone.of(vm).command(arg); }
       case "sensor", "thermal", "location", "network", "bluetooth", "biometrics" -> { return device(vm, verb, arg); }
       case "push" -> { return Broadcasts.of(vm).push(arg); }
       case "ble" -> { return Bluetooth.ble(vm, arg); }

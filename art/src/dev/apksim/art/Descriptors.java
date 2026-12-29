@@ -22,7 +22,7 @@ final class Descriptors {
   static final String PFD = "Landroid/os/ParcelFileDescriptor;", ASSET = "Landroid/content/res/AssetFileDescriptor;";
   private static final String S = "Ljava/lang/String;", FD = "Ljava/io/FileDescriptor;", FILE = "Ljava/io/File;";
   private static final String IN = "Ljava/io/FileInputStream;", OUT = "Ljava/io/FileOutputStream;";
-  private static final int CREATE = 0x08000000, READ = 0x10000000, WRITE = 0x20000000, TRUNCATE = 0x04000000, APPEND = 0x02000000;
+  static final int CREATE = 0x08000000, READ = 0x10000000, WRITE = 0x20000000, TRUNCATE = 0x04000000, APPEND = 0x02000000;
 
   /** One open number for a guest file, Test Storage channel, pipe end or guest socket. */
   static final class Fd {
@@ -239,6 +239,12 @@ final class Descriptors {
 
   static Obj open(Vm vm, Object file, int mode) {
     return open(vm, file, mode, -1);
+  }
+
+  static void onClose(Obj parcel, Runnable hook) {
+    if (parcel != null && parcel.data instanceof Fd fd && fd.file != null && fd.file.data instanceof GuestFiles.Cursor c) {
+      c.onClose = hook;
+    }
   }
 
   /** Reopen an existing file without repeating creation or truncation. Append is a property of every

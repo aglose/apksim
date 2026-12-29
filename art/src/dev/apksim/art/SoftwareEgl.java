@@ -556,7 +556,7 @@ final class SoftwareEgl {
             if (!s.window.valid()) return s.window.imageReader() ? 1
                 : fail(vm, type, s.window.activityWindow() ? BAD_SURFACE : BAD_NATIVE_WINDOW);
             Post post = new Post(s.pixels, s.width, s.height, s.fixed,
-                s.presentationTime == null ? vm.framework.nowNanos() : s.presentationTime);
+                s.presentationTime == null ? (s.window.isEncoder() ? System.nanoTime() : vm.framework.nowNanos()) : s.presentationTime);
             if (!s.resizeWindow()) return fail(vm, type, BAD_ALLOC);
             return post;
           }

@@ -18,9 +18,15 @@ final class GuestContent {
 
   private final Map<String, Obj> constants = new HashMap<>();
   record Registration(GuestUri address, boolean descendants, Obj observer) {
+    private static String normalize(String authority, String p) {
+      if ("media".equals(authority) && p != null && p.startsWith("/external_primary/"))
+        return "/external/" + p.substring("/external_primary/".length());
+      return p;
+    }
     boolean matches(GuestUri uri) {
       if (!Objects.equals(uri.authority(), address.authority())) return false;
-      String target = uri.encodedPath(), path = address.encodedPath();
+      String target = normalize(uri.authority(), uri.encodedPath());
+      String path = normalize(address.authority(), address.encodedPath());
       return path.equals(target) || path.startsWith(target + "/") || descendants && target.startsWith(path + "/");
     }
   }
@@ -92,6 +98,29 @@ final class GuestContent {
       }
     } else if (method.equals("getContentUri(Ljava/lang/String;)" + Extras.URI_TYPE)) {
       return collection(owner, (String) a[0]);
+    } else if (method.equals("getContentUri(Ljava/lang/String;J)" + Extras.URI_TYPE)) {
+      return GuestUri.parse(GuestUri.of(collection(owner, (String) a[0])).text() + "/" + (long) a[1]);
+    } else if (owner.equals(MEDIA + "Images$Media;") && method.equals("getBitmap(" + RESOLVER + Extras.URI_TYPE + ")Landroid/graphics/Bitmap;")) {
+      Object in = vm.call(a[0], "openInputStream", "(" + Extras.URI_TYPE + ")Ljava/io/InputStream;", a[1]);
+      try {
+        return vm.callStatic("Landroid/graphics/BitmapFactory;", "decodeStream", "(Ljava/io/InputStream;)Landroid/graphics/Bitmap;", in);
+      } finally {
+        if (in != null) vm.call(in, "close", "()V");
+      }
+    } else if (owner.equals(MEDIA + "Images$Media;") && method.equals("insertImage(" + RESOLVER + "Landroid/graphics/Bitmap;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;")) {
+      Obj imagesUri = collection(MEDIA + "Images$Media;", "external_primary");
+      String title = a[2] != null && !a[2].toString().isEmpty() ? a[2].toString() : "IMG_" + System.currentTimeMillis();
+      Obj values = GuestValues.make(vm, Map.of("_display_name", title + ".jpg", "title", title, "mime_type", "image/jpeg"));
+      Obj inserted = (Obj) vm.call(a[0], "insert", "(" + Extras.URI_TYPE + "Landroid/content/ContentValues;)" + Extras.URI_TYPE, imagesUri, values);
+      if (inserted == null) return null;
+      Object out = vm.call(a[0], "openOutputStream", "(" + Extras.URI_TYPE + ")Ljava/io/OutputStream;", inserted);
+      try {
+        Object jpeg = vm.callStatic("Landroid/graphics/Bitmap$CompressFormat;", "valueOf", "(Ljava/lang/String;)Landroid/graphics/Bitmap$CompressFormat;", "JPEG");
+        vm.call(a[1], "compress", "(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z", jpeg, 90, out);
+      } finally {
+        if (out != null) vm.call(out, "close", "()V");
+      }
+      return GuestUri.of(inserted).text();
     } else throw new UnsupportedOperationException(owner + "." + method);
     return null;
   }

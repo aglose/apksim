@@ -18,17 +18,22 @@ public final class MediaExtractor {
   private native void open(FileDescriptor fd, long offset, long length, MediaDataSource data) throws IOException;
 
   public void setDataSource(Context context, Uri uri, Map<String, String> headers) throws IOException {
-    if ("file".equals(DataSources.scheme(uri))) { setDataSource(uri.getPath()); return; }
+    String scheme = DataSources.scheme(uri);
+    if ("file".equals(scheme)) { setDataSource(uri.getPath()); return; }
+    if ("http".equals(scheme) || "https".equals(scheme)) { setDataSource(DataSources.download(uri.toString(), headers)); return; }
     try (AssetFileDescriptor fd = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
       if (fd == null) throw new IOException("Cannot open media source");
       setDataSource(fd);
     }
   }
   public void setDataSource(String path) throws IOException {
+    setDataSource(path, null);
+  }
+  public void setDataSource(String path, Map<String, String> headers) throws IOException {
+    if (DataSources.isHttp(path)) { setDataSource(DataSources.download(path, headers)); return; }
     if (path.startsWith("file://")) path = Uri.parse(path).getPath();
     try (FileInputStream file = new FileInputStream(path)) { setDataSource(file.getFD()); }
   }
-  public void setDataSource(String path, Map<String, String> headers) throws IOException { setDataSource(path); }
   public void setDataSource(AssetFileDescriptor afd) throws IOException {
     long length = afd.getDeclaredLength();
     setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), length < 0 ? Long.MAX_VALUE : length);

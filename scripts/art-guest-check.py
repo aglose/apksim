@@ -357,7 +357,7 @@ def suite(args, check):
     check("Simulated camera disabled", {
         "CameraTest": "theCameraFeaturesFollowTheOption aCameraAppIsThereOnlyWithACamera cameraManagerListsABackAndAFrontCameraOrNone",
     }, flags=("--camera", "off", "-e", "camera", "off"))
-    # Recorder surface test depends on MediaRecorder; encoder surface runs on macOS ARM64 below.
+    # Recorder and encoder surface tests run on macOS ARM64 below.
     check("Simulated camera", {
         "CameraTest": (
             "recordingProfilesMatchTheFakeCameras theCameraFeaturesFollowTheOption "
@@ -448,6 +448,52 @@ def suite(args, check):
             "p_sessionDurationsLeaveOutAwakeAndPauses h_theSeededWeek "
             "r_seedOwnershipAndShellEdits q_preexistingUnrelatedRecordsSurviveSetupSkipAndTeardown"),
     }, flags=("--health", "week", "-e", "healthSeed", "week"))
+    check("Simulated microphone and audio capture", {
+        "MicrophoneTest": (
+            "aFileIsHeardOnceThenSilence channelsAreMixedAndCopied aFileIsResampledToTheRecordersRate "
+            "floatsBytesAndDirectBuffersHoldTheSameSound readsKeepTheMicrophonesPace "
+            "stopEndsABlockedReadAndStartBeginsAgain startRightAfterStopDoesNotKeepABlockedRead "
+            "aBufferThatIsNotDirectGetsNothing offIsSilenceAndABadFileChangesNothing"),
+        "AudioRecordProbeTest": (
+            "syntheticPatternAssertionRejectsSilenceAndWrongPatterns "
+            "syntheticMicrophoneEndToEndAcceptance"),
+        "VisualizerTest": "captureSizeRangeIsNeverNull maxCaptureRateIsPositive captureSizeIsValidatedAndReadBack",
+    }, flags=("--mic", "synthetic", "-e", "mic", "synthetic"))
+    check("Media playback, files, and capture", {
+        "MediaPlayerParamsTest": (
+            "anAppReadsAndSetsTheSpeedInOnPrepared theSpeedMovesThePositionAndTheEnd "
+            "aNewSpeedGoesOnFromThePositionReached seekAndReprepareKeepTheRate "
+            "startingAgainWhilePlayingChangesNothing speedZeroPausesAndStartResumesAtTheSpeedBefore "
+            "fieldsNotSetKeepTheirValue statesWithoutAPlayerThrowAndResetForgets "
+            "unsupportedValuesThrowAndChangeNothing anAudioTrackKeepsItsParams "
+            "aMediaSyncHasParams aShortLoopKeepsPlaying syncParamsAreKeptUntilPlaybackStarts"),
+        "MediaFilesTest": (
+            "anExtractorGivesAnMp4sTracksAndSamples aSourceThatIsNotThereThrows "
+            "countsAndLengthsAFileCannotHoldAreNotBelieved whatAMuxerWritesComesBackAsItWentIn"),
+        "MediaCaptureTest": (
+            "microphoneWritesTimedAacToAnMp4 syncReturnsAudioAndAnchorsTimeAtItsPresentationTimestamp"),
+    })
+    check("Media HTTP sources", {
+        "MediaCaptureTest": (
+            "httpHeadersAndMovieBytesReachAllThreeReaders prepareAsyncWaitsForTheServerOffTheCallingThread "
+            "failedHttpDownloadReportsAnErrorDuringPreparation"),
+    }, network=True)
+    check("Writable MediaStore", {
+        "MediaStoreTest": (
+            "aPendingDownloadIsHiddenUntilItIsPublished aNameThatIsTakenGetsANumberAndAMissingExtensionItsTypes "
+            "renamingAndMovingTakeTheFileAlong selectionsSortOrdersAndLimits eachCollectionTakesItsOwnTypesAndFolders "
+            "aRewrittenItemIsOfALaterGeneration aSavedPictureHasItsSizeAndAThumbnail "
+            "observersHearOfAnItemFromInsertToDelete aFileWrittenWithoutMediaStoreIsListedOnceScanned "
+            "anItemWhoseFileWasRewrittenByPathIsReadAgain anItemWhoseFileWasRenamedInCaseByPathHasTheNewName "
+            "anItemWhoseFileWasDeletedByPathIsGone aFileAddedByPathIsListedAlsoAfterAnotherItemWasOpened "
+            "aTrashedItemIsHiddenButNotGone namesThatDifferOnlyInCaseAreTheSameName "
+            "filesThatDifferOnlyInCaseAreListedOnce aBrokenVideoIsListedAndHoldsUpNothing "
+            "theSharedStorageIsMounted"),
+        "MediaStoreTargetTest": (
+            "invalidItemQuery invalidItemUpdate invalidItemUpdateWithBundle invalidItemDelete "
+            "invalidItemDeleteWithBundle downloadsWithSlash imagesWithSlash validItemsAndCollectionsKeepTheirScope "
+            "internalRead internalWrite internalThumbnail internalMutationsIgnoreOwnershipOfAnExternalPicture"),
+    })
     if platform.system() == "Darwin" and platform.machine().lower() in ("arm64", "aarch64"):
         check("Media codecs", {
             "MediaCodecsTest": (
@@ -461,10 +507,19 @@ def suite(args, check):
                 "everyPictureSettingListedOpensAndTheOthersDoNot anEncoderCanBeStoppedAndUsedAgain "
                 "whatACanvasDrawsInAnEncodersSurfaceIsEncoded aDrawingThreadWaitsForAnEncoderNobodyEmpties "
                 "anInputSurfaceIsForAnEncoderConfiguredForOne aDecodersPicturesGoIntoAnEncodersSurface "
-                "aViewShowsAPictureWithoutARotationAsItIs"),
+                "aViewShowsAPictureWithoutARotationAsItIs "
+                "whatOpenGlDrawsInAnEncodersSurfaceIsEncodedAtItsTimes "
+                "aPersistentSurfaceGoesFromOneEncoderToTheNext "
+                "aWindowMadeBeforeAnEncoderHasItsSurfaceDrawsWholePictures "
+                "whatOpenGlDrawsForAMediaRecorderIsInItsMovie"),
+            "MediaCaptureTest": "surfaceFramesMakeADecodableMovie",
+            "MediaFilesTest": (
+                "indexedPicturesAreInPresentationOrder indexedPicturesAcrossAKeyFrameMatchSeparateReads "
+                "aRetrieverReadsAMoviesFactsAndAPicture"),
+            "MediaStoreTest": "aVideoSavedToDownloadsHasItsFactsAndPlaysFromItsUri theOldCallsGiveTheSavedPicture",
         })
-        check("Simulated camera encoder", {
-            "CameraTest": "aCameraSessionWritesToAnEncodersSurface",
+        check("Simulated camera encoder and recorder", {
+            "CameraTest": "aCameraSessionWritesToAnEncodersSurface aCameraSessionWritesToTheRecorderSurface",
         }, flags=("--camera", "fake", "-e", "camera", "fake"))
     if args.descriptors:
         check("Guest descriptor ownership", {

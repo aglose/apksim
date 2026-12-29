@@ -42,9 +42,12 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
   }
 
   private final Handler handler;
-  private int state, session;
-  private boolean looping;
-  private float speed = 1f;
+  private int state, session, generation;
+  private boolean looping, paused, rendering, remoteSource;
+  private PlaybackParams rate = defaultParams();
+  private SyncParams sync = defaultSync();
+  private float syncFrameRate = -1f;
+  private Thread downloadThread;
   private SourceOpener opener;
   private MediaExtractor extractor;
   private int durationMs, videoWidth, videoHeight, videoFrames, videoTrack = -1, frameIntervalMs = 33;
@@ -124,10 +127,21 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     }, this, SystemClock.uptimeMillis());
   }
   private void wrong() { alive(); Log.e("MediaPlayer", "called in a wrong state"); error(WRONG_STATE, 0); }
-  private void source(SourceOpener src) {
+  private static PlaybackParams defaultParams() {
+    return new PlaybackParams().setSpeed(1f).setPitch(1f)
+        .setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_FAIL);
+  }
+
+  private static SyncParams defaultSync() {
+    return new SyncParams().setSyncSource(SyncParams.SYNC_SOURCE_DEFAULT)
+        .setAudioAdjustMode(SyncParams.AUDIO_ADJUST_MODE_DEFAULT).setTolerance(0.044f);
+  }
+
+  private void source(SourceOpener src, boolean remote) {
     alive();
     if (state != IDLE) throw new IllegalStateException();
     opener = src;
+    remoteSource = remote;
     state = INITIALIZED;
   }
 
@@ -138,12 +152,14 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     if (uri == null) throw new NullPointerException("uri param can not be null.");
     if (state == IDLE) DataSources.open(context, uri);
     final Context appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-    source(ex -> ex.setDataSource(appContext, uri, headers));
+    String scheme = DataSources.scheme(uri);
+    boolean remote = "http".equals(scheme) || "https".equals(scheme);
+    source(ex -> ex.setDataSource(appContext, uri, headers), remote);
   }
   public void setDataSource(String path) throws IOException, IllegalArgumentException, SecurityException, IllegalStateException {
     if (path == null) throw new IllegalArgumentException();
     if (state == IDLE) DataSources.path(path);
-    source(ex -> ex.setDataSource(path));
+    source(ex -> ex.setDataSource(path), DataSources.isHttp(path));
   }
   public void setDataSource(AssetFileDescriptor afd) throws IOException, IllegalArgumentException, IllegalStateException {
     Objects.requireNonNull(afd);
@@ -170,7 +186,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
   }
   public void setDataSource(MediaDataSource dataSource) throws IllegalArgumentException, IllegalStateException {
     if (dataSource == null) throw new IllegalArgumentException();
-    source(ex -> ex.setDataSource(dataSource));
+    source(ex -> ex.setDataSource(dataSource), false);
   }
 
   private void openSource() throws IOException {
@@ -233,6 +249,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
       throw new IOException("Unsupported or undecodable media");
     }
     positionMs = 0;
+    paused = false;
     lastRenderedFrame = -1;
     firstFrameReported = false;
   }
@@ -256,20 +273,46 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     alive();
     if (state != INITIALIZED && state != STOPPED) throw new IllegalStateException();
     state = PREPARING;
+    final int gen = ++generation;
+    Runnable finishPrepared = () -> {
+      if (gen != generation || state != PREPARING) return;
+      state = PREPARED;
+      if (onBufferingUpdate != null) onBufferingUpdate.onBufferingUpdate(this, 100);
+      if (videoWidth > 0 && videoHeight > 0 && onVideoSizeChanged != null) {
+        onVideoSizeChanged.onVideoSizeChanged(this, videoWidth, videoHeight);
+      }
+      if (gen == generation && state == PREPARED && onPrepared != null) onPrepared.onPrepared(this);
+    };
+    if (remoteSource) {
+      Thread t = new Thread(() -> {
+        try {
+          openSource();
+        } catch (IOException e) {
+          Runnable fail = () -> {
+            if (gen != generation || state != PREPARING) return;
+            error(MEDIA_ERROR_UNKNOWN, MEDIA_ERROR_IO);
+          };
+          if (handler != null) handler.postAtTime(fail, this, SystemClock.uptimeMillis());
+          else fail.run();
+          return;
+        }
+        if (handler != null) handler.postAtTime(finishPrepared, this, SystemClock.uptimeMillis());
+        else finishPrepared.run();
+      }, "apksim-media-download");
+      t.setDaemon(true);
+      downloadThread = t;
+      t.start();
+      return;
+    }
     Runnable job = () -> {
-      if (state != PREPARING) return;
+      if (gen != generation || state != PREPARING) return;
       try {
         openSource();
       } catch (IOException e) {
         error(MEDIA_ERROR_UNKNOWN, MEDIA_ERROR_UNSUPPORTED);
         return;
       }
-      state = PREPARED;
-      if (onBufferingUpdate != null) onBufferingUpdate.onBufferingUpdate(this, 100);
-      if (videoWidth > 0 && videoHeight > 0 && onVideoSizeChanged != null) {
-        onVideoSizeChanged.onVideoSizeChanged(this, videoWidth, videoHeight);
-      }
-      if (state == PREPARED && onPrepared != null) onPrepared.onPrepared(this);
+      finishPrepared.run();
     };
     if (handler != null) handler.postAtTime(job, this, SystemClock.uptimeMillis());
     else job.run();
@@ -283,6 +326,12 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
       positionMs = 0;
       lastRenderedFrame = -1;
     }
+    paused = false;
+    if (!rendering) {
+      rendering = true;
+      sync = defaultSync();
+      syncFrameRate = -1f;
+    }
     state = STARTED;
     startClockMs = SystemClock.uptimeMillis();
     renderCurrentFrame();
@@ -294,6 +343,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     if (state == PAUSED) return;
     if (state != STARTED && state != COMPLETED) { wrong(); return; }
     positionMs = currentPositionLocked();
+    paused = true;
     state = PAUSED;
     stopLoop();
   }
@@ -302,8 +352,9 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     alive();
     if (state == STOPPED) return;
     if (state != PREPARED && state != STARTED && state != PAUSED && state != COMPLETED) { wrong(); return; }
+    positionMs = currentPositionLocked();
+    paused = true;
     stopLoop();
-    positionMs = 0;
     lastRenderedFrame = -1;
     cachedBatch = null;
     cachedBatchStart = -1;
@@ -331,7 +382,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
   private int currentPositionLocked() {
     if (state == STARTED) {
       long elapsed = Math.max(0, SystemClock.uptimeMillis() - startClockMs);
-      long pos = positionMs + Math.round(elapsed * (double) speed);
+      long pos = positionMs + Math.round(elapsed * (double) rate.getSpeed());
       return durationMs > 0 ? (int) Math.min(durationMs, pos) : (int) pos;
     }
     return positionMs;
@@ -345,7 +396,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
 
   public int getCurrentPosition() {
     alive();
-    if (state == IDLE || state == INITIALIZED || state == STOPPED || state == FAILED) return 0;
+    if (state == IDLE || state == INITIALIZED || state == FAILED) return 0;
     return currentPositionLocked();
   }
 
@@ -437,6 +488,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
         return;
       }
       positionMs = durationMs;
+      paused = true;
       state = COMPLETED;
       stopLoop();
       if (nextPlayer != null) {
@@ -453,7 +505,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     handler.removeCallbacks(tick);
     int remaining = Math.max(1, durationMs - currentPositionLocked());
     int mediaDelay = videoTrack < 0 ? remaining : Math.min(frameIntervalMs, remaining);
-    long delay = Math.max(1, Math.round(mediaDelay / speed));
+    long delay = Math.max(1, Math.round(mediaDelay / rate.getSpeed()));
     handler.postAtTime(tick, this, SystemClock.uptimeMillis() + delay);
   }
 
@@ -462,6 +514,10 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
   }
 
   private void closeExtractor() {
+    generation++;
+    Thread t = downloadThread;
+    downloadThread = null;
+    if (t != null) t.interrupt();
     if (extractor != null) {
       extractor.release();
       extractor = null;
@@ -475,7 +531,12 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     stopLoop();
     closeExtractor();
     opener = null;
-    speed = 1f;
+    remoteSource = false;
+    rate = defaultParams();
+    sync = defaultSync();
+    syncFrameRate = -1f;
+    paused = false;
+    rendering = false;
     looping = false;
     nextPlayer = null;
     durationMs = videoWidth = videoHeight = videoFrames = 0;
@@ -491,6 +552,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     stopLoop();
     closeExtractor();
     opener = null;
+    remoteSource = false;
     holder = null;
     surface = null;
     nextPlayer = null;
@@ -510,26 +572,87 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     return tracks.clone();
   }
 
+  public MediaTimestamp getTimestamp() {
+    alive();
+    if (state == STARTED || state == PAUSED || state == PREPARED || state == COMPLETED) {
+      float clockRate = state == STARTED ? rate.getSpeed() : 0f;
+      return new MediaTimestamp(currentPositionLocked() * 1000L, System.nanoTime(), clockRate);
+    }
+    return null;
+  }
+
   public PlaybackParams getPlaybackParams() {
     alive();
     if (state == IDLE) throw new IllegalStateException();
-    return new PlaybackParams().allowDefaults().setSpeed(speed);
+    float s = (paused || state == COMPLETED || state == STOPPED) ? 0f : rate.getSpeed();
+    return new PlaybackParams().setSpeed(s).setPitch(rate.getPitch())
+        .setAudioFallbackMode(rate.getAudioFallbackMode());
   }
 
   public void setPlaybackParams(PlaybackParams params) {
     Objects.requireNonNull(params);
     alive();
-    if (state == IDLE || state == FAILED) throw new IllegalStateException();
-    float s = params.getSpeed();
-    if (!Float.isFinite(s) || s < 0f) throw new IllegalArgumentException("negative playback speed");
-    if (s == 0f) {
+    if (state == IDLE) throw new IllegalStateException();
+    int set = params.fields();
+    if (set == 0) return;
+    if (state == STOPPED) throw new IllegalStateException();
+    PlaybackParams current = getPlaybackParams();
+    float nextSpeed = (set & PlaybackParams.SPEED) != 0 ? params.getSpeed() : current.getSpeed();
+    float nextPitch = (set & PlaybackParams.PITCH) != 0 ? params.getPitch() : current.getPitch();
+    int nextFallback = (set & PlaybackParams.FALLBACK) != 0 ? params.getAudioFallbackMode() : current.getAudioFallbackMode();
+    if (!Float.isFinite(nextSpeed) || !Float.isFinite(nextPitch)
+        || nextSpeed < 0f || (nextSpeed != 0f && nextSpeed < 0.01f) || nextSpeed > 20f
+        || nextPitch < 0.01f || nextPitch > 20f) {
+      throw new IllegalArgumentException("speed " + nextSpeed + ", pitch " + nextPitch);
+    }
+    if (nextSpeed == 0f) {
+      rate = new PlaybackParams().setSpeed(rate.getSpeed()).setPitch(nextPitch).setAudioFallbackMode(nextFallback);
       if (state == STARTED) pause();
-    } else {
+      paused = true;
+      return;
+    }
+    float oldSpeed = rate.getSpeed();
+    if (state == STARTED && nextSpeed != oldSpeed) {
       positionMs = currentPositionLocked();
       startClockMs = SystemClock.uptimeMillis();
-      speed = s;
+    }
+    rate = new PlaybackParams().setSpeed(nextSpeed).setPitch(nextPitch).setAudioFallbackMode(nextFallback);
+    if (state == PREPARED || state == PAUSED || state == COMPLETED) {
+      start();
+    } else if (state == STARTED) {
       scheduleTick();
     }
+  }
+
+  public SyncParams getSyncParams() {
+    alive();
+    if (state == IDLE) throw new IllegalStateException();
+    int src = sync.getSyncSource(), adj = sync.getAudioAdjustMode();
+    float tol = sync.getTolerance();
+    if (src < 0 || src > SyncParams.SYNC_SOURCE_VSYNC || adj < 0
+        || adj > SyncParams.AUDIO_ADJUST_MODE_RESAMPLE || tol < 0f || tol >= 1f) {
+      throw new IllegalStateException();
+    }
+    SyncParams copy = new SyncParams().setSyncSource(src).setAudioAdjustMode(adj).setTolerance(tol);
+    if (syncFrameRate >= 0f) copy.setFrameRate(syncFrameRate);
+    return copy;
+  }
+
+  public void setSyncParams(SyncParams params) {
+    Objects.requireNonNull(params);
+    alive();
+    if (state == IDLE) throw new IllegalStateException();
+    int set = params.fields();
+    if (set == 0) return;
+    int src = (set & SyncParams.SET_SYNC_SOURCE) != 0 ? params.getSyncSource() : sync.getSyncSource();
+    if (rendering) {
+      if (src != SyncParams.SYNC_SOURCE_DEFAULT) throw new IllegalArgumentException();
+      throw new IllegalStateException();
+    }
+    int adj = (set & SyncParams.SET_AUDIO_ADJUST_MODE) != 0 ? params.getAudioAdjustMode() : sync.getAudioAdjustMode();
+    float tol = (set & SyncParams.SET_TOLERANCE) != 0 ? params.getTolerance() : sync.getTolerance();
+    sync = new SyncParams().setSyncSource(src).setAudioAdjustMode(adj).setTolerance(tol);
+    syncFrameRate = (set & SyncParams.SET_FRAME_RATE) != 0 ? params.getFrameRate() : -1f;
   }
 
   public void setLooping(boolean looping) { alive(); this.looping = looping; }

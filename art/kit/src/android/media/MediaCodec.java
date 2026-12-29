@@ -33,6 +33,8 @@ public final class MediaCodec {
   private static final int INPUT_COUNT = 4, OUTPUT_COUNT = 8;
 
   static native int backend(String mime, boolean encoder);
+  private static native Surface persistentInputSurface();
+  private static native boolean isPersistentSurface(Surface surface);
   private static native int[][] decode(boolean hevc, byte[] bytes, int width, int height, int start, int count);
   private native void open(MediaFormat format, String mime, boolean encoder, int color);
   private native void dispose();
@@ -44,6 +46,8 @@ public final class MediaCodec {
   private native int channelCount();
   private native Object receive(long[] info, long timeoutUs);
   private native Surface inputSurface();
+  private native void attachInputSurface(Surface surface);
+  private native void inputFilter(boolean suspended, long startNano, long startElapsed, long elapsed);
   private native void callbackTarget(Handler handler);
 
   private static final class OutputFrame {
@@ -66,7 +70,7 @@ public final class MediaCodec {
   private final String codecName, mimeType;
   private final boolean encoder, nativeCodec;
   private int state, width, height, colorFormat, inputBufSize;
-  private boolean usesInputSurface, asyncFlushed;
+  private boolean usesInputSurface, detachedSurface, asyncFlushed;
   private MediaFormat inputFormat, outputFormat;
   private Surface surface, inputSurf;
   private final ByteBuffer[] inputBuffers = new ByteBuffer[INPUT_COUNT];
@@ -96,7 +100,8 @@ public final class MediaCodec {
   private final long[] timestamps = new long[512];
   private int samples;
   private ByteArrayOutputStream group;
-  private boolean formatChanged, eos, pumpScheduled;
+  private boolean formatChanged, eos, pumpScheduled, pumpAgain;
+  private final Object pumpLock = new Object();
   private Callback callback;
   private Handler callbackHandler;
   private OnFrameRenderedListener renderedListener;
@@ -136,7 +141,7 @@ public final class MediaCodec {
   }
 
   public static Surface createPersistentInputSurface() {
-    throw new IllegalStateException("this device has no persistent input surface");
+    return persistentInputSurface();
   }
 
   private void requireState(int expected) {
@@ -182,11 +187,19 @@ public final class MediaCodec {
   }
 
   public void setOutputSurface(Surface surface) {
-    if (state != EXECUTING || encoder || !mimeType.startsWith("video/") || this.surface == null)
+    if (state != EXECUTING || encoder || !mimeType.startsWith("video/") || (this.surface == null && !this.detachedSurface))
       throw new IllegalStateException();
     Surface next = Objects.requireNonNull(surface);
     if (!next.isValid()) throw new IllegalArgumentException("Invalid output surface");
     this.surface = next;
+    this.detachedSurface = false;
+  }
+
+  public void detachOutputSurface() {
+    if (state != EXECUTING || encoder || !mimeType.startsWith("video/") || (this.surface == null && !this.detachedSurface))
+      throw new IllegalStateException();
+    this.surface = null;
+    this.detachedSurface = true;
   }
 
   public void setParameters(Bundle params) {
@@ -205,6 +218,20 @@ public final class MediaCodec {
     return inputSurf;
   }
 
+  public void setInputSurface(Surface surface) {
+    if (surface == null) throw new NullPointerException("surface is null");
+    if (!isPersistentSurface(surface)) throw new IllegalArgumentException("not a persistent input surface");
+    requireState(CONFIGURED);
+    if (!encoder || !usesInputSurface || inputSurf != null)
+      throw new IllegalStateException("Input surface requires a configured surface encoder");
+    attachInputSurface(surface);
+    inputSurf = surface;
+  }
+
+  void setInputFilter(boolean suspended, long startNano, long startElapsed, long elapsed) {
+    if (nativeCodec) inputFilter(suspended, startNano, startElapsed, elapsed);
+  }
+
   public void signalEndOfInputStream() {
     requireState(EXECUTING);
     if (!encoder || !usesInputSurface || eos) throw new IllegalStateException("No active input surface");
@@ -221,11 +248,14 @@ public final class MediaCodec {
 
   public void configure(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {
     requireState(UNINITIALIZED);
-    if (format == null || crypto != null || (flags & ~CONFIGURE_FLAG_ENCODE) != 0)
+    boolean detached = (flags & CONFIGURE_FLAG_DETACHED_SURFACE) != 0;
+    if (format == null || crypto != null || (flags & ~(CONFIGURE_FLAG_ENCODE | CONFIGURE_FLAG_DETACHED_SURFACE | CONFIGURE_FLAG_USE_CRYPTO_ASYNC)) != 0)
       throw new IllegalArgumentException("Expected clear format and supported flags");
     boolean wantEncode = (flags & CONFIGURE_FLAG_ENCODE) != 0;
     if (wantEncode != encoder)
       throw new IllegalArgumentException(encoder ? "Encoder requires CONFIGURE_FLAG_ENCODE" : "Decoder does not take CONFIGURE_FLAG_ENCODE");
+    if (detached && (encoder || !mimeType.startsWith("video/") || surface != null))
+      throw new IllegalArgumentException("CONFIGURE_FLAG_DETACHED_SURFACE requires a video decoder with null surface");
     MediaCodecInfo.CodecCapabilities caps = info.getCapabilitiesForType(mimeType);
     if (mimeType.startsWith("audio/")) {
       if (surface != null || !caps.isFormatSupported(format))
@@ -293,8 +323,9 @@ public final class MediaCodec {
       return;
     }
     // Video decoder
+    boolean surfaceMode = surface != null || detached;
     if (!nativeCodec) {
-      if (surface == null || !surface.isValid() || !caps.isFormatSupported(format))
+      if ((!detached && (surface == null || !surface.isValid())) || !caps.isFormatSupported(format))
         throw new IllegalArgumentException("Expected clear video and a valid output surface");
       width = requireInt(format, MediaFormat.KEY_WIDTH);
       height = requireInt(format, MediaFormat.KEY_HEIGHT);
@@ -302,6 +333,7 @@ public final class MediaCodec {
         throw new IllegalArgumentException("Video size");
       colorFormat = MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface;
       usesInputSurface = false;
+      detachedSurface = detached;
       inputFormat = copyFormat(format);
       inputBufSize = Math.max(65536, Math.min(2 << 20, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 262144)));
       outputFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_RAW, width, height);
@@ -313,7 +345,7 @@ public final class MediaCodec {
       throw new IllegalArgumentException("Unsupported video decoder format or invalid surface");
     int w = requireInt(format, MediaFormat.KEY_WIDTH);
     int h = requireInt(format, MediaFormat.KEY_HEIGHT);
-    int color = surface != null
+    int color = surfaceMode
         ? MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
         : MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar;
     MediaFormat inFmt = copyFormat(format);
@@ -322,11 +354,12 @@ public final class MediaCodec {
     height = h;
     colorFormat = color;
     usesInputSurface = false;
+    detachedSurface = detached;
     inputFormat = inFmt;
     inputBufSize = Math.max(65536, Math.min(2 << 20, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 262144)));
     outputFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_RAW, w, h);
     outputFormat.setInteger(MediaFormat.KEY_COLOR_FORMAT, color);
-    if (surface == null) {
+    if (!surfaceMode) {
       outputFormat.setInteger(MediaFormat.KEY_STRIDE, w);
       outputFormat.setInteger(MediaFormat.KEY_SLICE_HEIGHT, h);
     }
@@ -361,7 +394,10 @@ public final class MediaCodec {
     for (int i = 0; i < INPUT_COUNT; i++) owned[i] = false;
     for (int i = 0; i < OUTPUT_COUNT; i++) leased[i] = null;
     eos = false;
-    pumpScheduled = false;
+    synchronized (pumpLock) {
+      pumpScheduled = false;
+      pumpAgain = false;
+    }
   }
 
   public void flush() {
@@ -396,6 +432,7 @@ public final class MediaCodec {
     inputFormat = outputFormat = null;
     surface = inputSurf = null;
     usesInputSurface = false;
+    detachedSurface = false;
     asyncFlushed = false;
     formatChanged = false;
     state = UNINITIALIZED;
@@ -667,19 +704,32 @@ public final class MediaCodec {
   }
 
   private void schedulePump() {
-    if (callback == null || state != EXECUTING || asyncFlushed || pumpScheduled) return;
-    pumpScheduled = true;
-    int turn = generation;
-    Callback cb = callback;
+    int turn;
+    Callback cb;
+    Handler h;
+    synchronized (pumpLock) {
+      if (callback == null || state != EXECUTING || asyncFlushed) return;
+      if (pumpScheduled) {
+        pumpAgain = true;
+        return;
+      }
+      pumpScheduled = true;
+      turn = generation;
+      cb = callback;
+      h = callbackHandler;
+    }
+    postPump(turn, cb, h);
+  }
+
+  private void postPump(int turn, Callback cb, Handler h) {
     Runnable task = () -> pump(turn, cb);
-    if (callbackHandler != null) callbackHandler.post(task);
+    if (h != null) h.post(task);
     else task.run();
   }
 
   private void pump(int turn, Callback cb) {
-    pumpScheduled = false;
-    if (turn != generation || state != EXECUTING || asyncFlushed || callback != cb) return;
     try {
+      if (turn != generation || state != EXECUTING || asyncFlushed || callback != cb) return;
       while (nativeCodec && pending.size() < OUTPUT_COUNT) {
         int before = pending.size();
         pullNative(0L);
@@ -719,6 +769,20 @@ public final class MediaCodec {
       if (turn == generation && state == EXECUTING && callback == cb) {
         cb.onError(this, e instanceof CodecException ? (CodecException) e : new CodecException(-1, 0, e.getMessage()));
       }
+    } finally {
+      boolean again = false;
+      Handler h = null;
+      synchronized (pumpLock) {
+        if (pumpAgain && turn == generation && state == EXECUTING && !asyncFlushed && callback == cb) {
+          pumpAgain = false;
+          again = true;
+          h = callbackHandler;
+        } else {
+          pumpAgain = false;
+          pumpScheduled = false;
+        }
+      }
+      if (again) postPump(turn, cb, h);
     }
   }
 

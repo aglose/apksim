@@ -17,6 +17,7 @@ final class KitNatives {
     if (owner.equals("Landroid/media/MediaCodec;")) return MediaCodecPeer.call(vm, key, a);
     if (owner.equals("Landroid/media/MediaMuxer;")) return MediaOutput.call(vm, key, a);
     if (owner.equals("Landroid/media/MediaExtractor;")) return MediaSamples.call(vm, key, a);
+    if (owner.equals("Landroid/media/AudioRecord;")) return Microphone.call(vm, key, a);
     if (owner.equals(MEMORY)) {
       ArmMemory mem = memory(vm, a[0]);
       synchronized (mem) { return access(mem, key, a); }
@@ -75,6 +76,7 @@ final class KitNatives {
         yield null;
       }
       case "Landroid/provider/MediaStore;.canManageMedia(Landroid/content/Context;)Z" -> vm.framework.context.permission("android.permission.MANAGE_MEDIA") == 0 ? 1 : 0;
+      case "Landroid/provider/MediaStore;.generation(Ljava/lang/String;)J" -> GuestMedia.generation(vm, (String) Interpreter.identity(a[0]));
       case Jobs.ENGINE + ".finished(" + Jobs.PARAMS + "Z)V" -> { Jobs.of(vm).finished((Vm.Obj) a[0], (int) a[1] != 0); yield null; }
       case Connectivity.MANAGER + ".wifiConnected()Z", Connectivity.WIFI + ".online()Z" ->
           Connectivity.radios(vm).wifiConnected() ? 1 : 0;

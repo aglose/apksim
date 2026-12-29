@@ -35,7 +35,7 @@ public class AudioTrack implements AudioRouting, VolumeAutomation {
   private int capacity, limit, state, playing = PLAYSTATE_STOPPED, rate, underruns, threshold;
   private long written, base, start; // frames written, frames played before the current start, when that was
   private float speed = 1, volume = 1;
-  private PlaybackParams params = new PlaybackParams().allowDefaults();
+  private PlaybackParams params = new PlaybackParams().setSpeed(1f).setPitch(1f).setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_FAIL);
   private AudioDeviceInfo preferred;
   private LogSessionId logSession = LogSessionId.LOG_SESSION_ID_NONE;
   private OnPlaybackPositionUpdateListener listener;
@@ -274,16 +274,21 @@ public class AudioTrack implements AudioRouting, VolumeAutomation {
     rate = sampleRateInHz;
     return SUCCESS;
   }
-  public PlaybackParams getPlaybackParams() { return params; }
+  public synchronized PlaybackParams getPlaybackParams() {
+    return new PlaybackParams().setSpeed(params.getSpeed()).setPitch(params.getPitch())
+        .setAudioFallbackMode(params.getAudioFallbackMode());
+  }
   public synchronized void setPlaybackParams(PlaybackParams params) {
     if (params == null) throw new IllegalArgumentException("params is null");
-    PlaybackParams all = new PlaybackParams().allowDefaults();
-    try { all.setSpeed(params.getSpeed()); } catch (IllegalStateException unset) { all.setSpeed(speed); }
-    try { all.setPitch(params.getPitch()); } catch (IllegalStateException unset) { all.setPitch(this.params.getPitch()); }
-    if (all.getSpeed() <= 0 || all.getSpeed() > 20) throw new IllegalArgumentException("unsupported speed " + all.getSpeed());
+    int set = params.fields();
+    float nextSpeed = (set & PlaybackParams.SPEED) != 0 ? params.getSpeed() : speed;
+    float nextPitch = (set & PlaybackParams.PITCH) != 0 ? params.getPitch() : this.params.getPitch();
+    int nextFallback = (set & PlaybackParams.FALLBACK) != 0 ? params.getAudioFallbackMode() : this.params.getAudioFallbackMode();
+    if (!Float.isFinite(nextSpeed) || nextSpeed <= 0 || nextSpeed > 20 || !Float.isFinite(nextPitch) || nextPitch <= 0 || nextPitch > 20)
+      throw new IllegalArgumentException("unsupported playback params: speed=" + nextSpeed + ", pitch=" + nextPitch);
     hold();
-    speed = all.getSpeed();
-    this.params = all;
+    speed = nextSpeed;
+    this.params = new PlaybackParams().setSpeed(nextSpeed).setPitch(nextPitch).setAudioFallbackMode(nextFallback);
   }
   public int setVolume(float gain) { if (state == STATE_UNINITIALIZED) return ERROR_INVALID_OPERATION; volume = Math.max(0, Math.min(1, gain)); return SUCCESS; }
   public int setStereoVolume(float leftGain, float rightGain) { return setVolume(Math.max(leftGain, rightGain)); }

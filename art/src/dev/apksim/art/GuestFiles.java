@@ -155,6 +155,7 @@ final class GuestFiles {
     java.nio.file.Path host; // spill is this SQLite file, which the library opens by name
     boolean fixed; // part of the installation, not of the app's quota
     int mode; // who may do what, as chmod sets it
+    Map<String, byte[]> xattrs;
     Node(boolean folder) { bytes = folder ? null : EMPTY; mode = folder ? 0700 : 0600; }
     boolean folder() { return bytes == null && spill == null; }
 
@@ -534,15 +535,88 @@ final class GuestFiles {
   }
 
   synchronized List<Entry> sharedFiles() {
+    return sharedFiles(false);
+  }
+
+  synchronized List<Entry> sharedFilesIncludingHidden() {
+    return sharedFiles(true);
+  }
+
+  private List<Entry> sharedFiles(boolean includeHidden) {
     List<Entry> result = new ArrayList<>();
     tree.forEach((path, node) -> {
       if (node.folder() || !path.startsWith(EXTERNAL + "/") || path.startsWith(EXTERNAL + "/Android/data/")
-          || path.startsWith(EXTERNAL + "/Android/obb/") || path.contains("/.")) return;
+          || path.startsWith(EXTERNAL + "/Android/obb/")) return;
+      if (!includeHidden && path.contains("/.")) return;
+      if (includeHidden) {
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        String dirPart = path.substring(EXTERNAL.length() + 1, path.lastIndexOf('/') + 1);
+        if (dirPart.contains("/.") || dirPart.startsWith(".")) return;
+        if (name.startsWith(".") && !name.startsWith(".pending-") && !name.startsWith(".trashed-")) return;
+      }
       for (String dir = parent(path); dir != null; dir = parent(dir))
         if (tree.containsKey(dir + "/.nomedia")) return;
       result.add(new Entry(node.id, path, node.size, node.modified));
     });
     return result;
+  }
+
+  synchronized boolean removeFile(String path) {
+    return delete(canonical(name(path).path));
+  }
+
+  synchronized boolean ensureDirs(String path) {
+    String key = canonical(name(path).path);
+    return isDir(key) || make(key, true, true);
+  }
+
+  synchronized String resolveRelativeCase(String relative) {
+    String[] parts = relative.split("/");
+    String cur = EXTERNAL;
+    StringBuilder out = new StringBuilder();
+    for (String part : parts) {
+      if (part.isEmpty()) continue;
+      String matched = part;
+      String[] existing = list(cur);
+      if (existing != null) {
+        for (String name : existing) {
+          if (name.equalsIgnoreCase(part)) { matched = name; break; }
+        }
+      }
+      cur = cur + "/" + matched;
+      out.append(matched).append('/');
+    }
+    return out.toString();
+  }
+
+  synchronized byte[] readBytes(String path) throws IOException {
+    Node n = node(canonical(name(path).path));
+    if (n == null || n.folder()) throw new FileNotFoundException(path);
+    byte[] out = new byte[n.size];
+    if (n.size > 0) n.read(0, out, 0, n.size);
+    return out;
+  }
+
+  synchronized byte[] getAttr(String path, String attr) {
+    Node n = node(canonical(name(path).path));
+    if (n == null || n.xattrs == null) return null;
+    byte[] v = n.xattrs.get(attr);
+    return v == null ? null : v.clone();
+  }
+
+  synchronized boolean setAttr(String path, String attr, byte[] value) {
+    Node n = node(canonical(name(path).path));
+    if (n == null) return false;
+    if (n.xattrs == null) n.xattrs = new HashMap<>();
+    if (value == null) n.xattrs.remove(attr);
+    else n.xattrs.put(attr, value.clone());
+    return true;
+  }
+
+  synchronized List<String> listAttrs(String path) {
+    Node n = node(canonical(name(path).path));
+    if (n == null || n.xattrs == null) return List.of();
+    return new ArrayList<>(n.xattrs.keySet());
   }
 
   private boolean isDir(String path) {
@@ -928,6 +1002,7 @@ final class GuestFiles {
     private GuestChannel channel;
     private Closeable stream; // only for a channel borrowing a parcel stream's descriptor
     private Set<Cursor> views; // such channels on this open file, possibly through different duplicates
+    Runnable onClose;
 
     Cursor(String raw, boolean write, boolean append, boolean truncate) throws IOException {
       path = canonical(name(raw).path);
@@ -1052,6 +1127,7 @@ final class GuestFiles {
         if (!fd.closed) Descriptors.close(vm, fd);
         return;
       }
+      Runnable hook;
       synchronized (GuestFiles.this) {
         if (node == null) return;
         node.locks.removeIf(lock -> lock.channel() == channel);
@@ -1062,8 +1138,11 @@ final class GuestFiles {
           node.release();
         }
         node = null;
+        hook = onClose;
+        onClose = null;
         tell(write ? FileWatch.CLOSE_WRITE : FileWatch.CLOSE_NOWRITE, path);
       }
+      if (hook != null) hook.run();
     }
 
     int size() throws IOException { synchronized (GuestFiles.this) { return remote == 0 ? current().size : Objects.requireNonNullElse(stat(), current()).size; } }

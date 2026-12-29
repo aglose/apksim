@@ -360,8 +360,10 @@ public final class FrameworkTest {
 
     vm.storage.directory("/sdcard/Pictures");
     vm.storage.directory("/sdcard/Android/data/test/files");
-    for (String path : new String[]{"Pictures/a.jpg", "Pictures/b.png", "Pictures/c.mp4", "Android/data/test/files/private.jpg"})
+    for (String path : new String[]{"Pictures/a.jpg", "Pictures/b.png", "Pictures/c.mp4", "Android/data/test/files/private.jpg"}) {
       vm.call(vm.storage.file("/sdcard/" + path), "createNewFile", "()Z");
+      vm.storage.setAttr("/sdcard/" + path, "apksim.pushed", new byte[]{1});
+    }
     Object resolver = vm.call(activity, "getContentResolver", "()Landroid/content/ContentResolver;");
     Object uri = vm.callStatic("Landroid/provider/MediaStore$Files;", "getContentUri",
         "(Ljava/lang/String;)Landroid/net/Uri;", "external");

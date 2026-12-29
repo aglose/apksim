@@ -208,7 +208,11 @@ final class DataSlot implements AutoCloseable {
       write(vm, base + file.path(), file.bytes());
       if (file.path().startsWith("shared_prefs/")) vm.framework.context.preferenceFiles = true;
     }
-    for (var file : external) write(vm, "/storage/emulated/0/" + file.path(), file.bytes());
+    for (var file : external) {
+      String target = "/storage/emulated/0/" + file.path();
+      write(vm, target, file.bytes());
+      vm.storage.setAttr(target, "apksim.pushed", new byte[]{1});
+    }
   }
 
   private static void write(Vm vm, String path, byte[] bytes) throws IOException {

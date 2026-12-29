@@ -270,8 +270,7 @@ final class Providers {
         if (provider != null)
           return (Obj) vm.call(provider, "openAssetFile", "(" + U + S + SIGNAL + ")" + ASSET, peer, mode, null);
         if ("media".equals(uri.authority())) {
-          String path = GuestMedia.path(vm, uri);
-          if (path != null) return Descriptors.asset(Descriptors.open(vm, vm.storage.file(path), Descriptors.parse(mode)), 0, -1);
+          return GuestMedia.openAsset(vm, uri, mode);
         }
         throw absent("No content provider: " + uri.text());
       }
@@ -323,7 +322,20 @@ final class Providers {
         if (remote != null) return vm.processes.invokeRemoteProvider(remote, name, a);
         Obj provider = find(vm, uri.authority());
         if (provider != null) return vm.call(provider, name, signature, a);
-        if ("media".equals(uri.authority())) return Platform.MISSING;
+        if ("media".equals(uri.authority())) {
+          return switch (name) {
+            case "insert" -> GuestMedia.insert(vm, a);
+            case "update" -> GuestMedia.update(vm, a);
+            case "delete" -> GuestMedia.delete(vm, a);
+            case "bulkInsert" -> {
+              Object[] values = (Object[]) a[1];
+              int n = 0;
+              for (Object v : values) { if (GuestMedia.insert(vm, new Object[]{a[0], v}) != null) n++; }
+              yield n;
+            }
+            default -> Platform.MISSING;
+          };
+        }
         throw new Vm.Thrown(new IllegalArgumentException("Unknown URL " + uri.text()));
       }
       case "getType" -> { return "android.resource".equals(uri.scheme()) || !"content".equals(uri.scheme()) ? null : type(vm, uri); }
@@ -345,7 +357,10 @@ final class Providers {
         Obj remote = remote(vm, authority);
         if (remote != null) return vm.processes.invokeRemoteProvider(remote, "call", a);
         Obj provider = find(vm, authority);
-        if (provider == null) throw new Vm.Thrown(new IllegalArgumentException("Unknown authority " + authority));
+        if (provider == null) {
+          if ("media".equals(authority)) return GuestMedia.call(vm, (String) a[1], (String) a[2], (Obj) a[3]);
+          throw new Vm.Thrown(new IllegalArgumentException("Unknown authority " + authority));
+        }
         return vm.call(provider, "call", "(" + S + S + S + B + ")" + B, authority, a[1], a[2], a[3]);
       }
       case "applyBatch" -> {
@@ -357,11 +372,30 @@ final class Providers {
       }
       case "openInputStream" -> { return input(vm, a[0]); }
       case "loadThumbnail" -> {
-        Obj full = (Obj) vm.callStatic("Landroid/graphics/BitmapFactory;", "decodeStream", "(Ljava/io/InputStream;)Landroid/graphics/Bitmap;", input(vm, a[0]));
+        Obj full = null;
+        GuestUri thumbUri = GuestUri.of(Objects.requireNonNull(a[0], "uri"));
+        String mime = "content".equals(thumbUri.scheme()) && "media".equals(thumbUri.authority()) ? GuestMedia.type(vm, thumbUri) : null;
+        if (mime != null && mime.startsWith("video/")) {
+          String videoPath = GuestMedia.path(vm, thumbUri);
+          if (videoPath == null) throw new Vm.Thrown(new java.io.FileNotFoundException("No video at " + thumbUri.text()));
+          Obj mmr = vm.construct("Landroid/media/MediaMetadataRetriever;");
+          try {
+            vm.call(mmr, "setDataSource", "(Ljava/lang/String;)V", videoPath);
+            full = (Obj) vm.call(mmr, "getFrameAtTime", "(J)Landroid/graphics/Bitmap;", 0L);
+          } finally {
+            vm.call(mmr, "release", "()V");
+          }
+        } else {
+          full = (Obj) vm.callStatic("Landroid/graphics/BitmapFactory;", "decodeStream", "(Ljava/io/InputStream;)Landroid/graphics/Bitmap;", input(vm, a[0]));
+        }
         if (full == null) throw new Vm.Thrown(new java.io.IOException("Failed to create image decoder: " + a[0]));
         var image = Bitmaps.image(full);
-        int by = Math.max(image.getWidth() / (int) vm.call(a[1], "getWidth", "()I"), image.getHeight() / (int) vm.call(a[1], "getHeight", "()I"));
-        return by <= 1 ? full : Bitmaps.peer(vm, Bitmaps.scaled(image, Math.max(1, image.getWidth() / by), Math.max(1, image.getHeight() / by), true));
+        int reqW = Math.max(1, (int) vm.call(a[1], "getWidth", "()I"));
+        int reqH = Math.max(1, (int) vm.call(a[1], "getHeight", "()I"));
+        double scale = Math.min(1.0, Math.min((double) reqW / image.getWidth(), (double) reqH / image.getHeight()));
+        int tw = Math.max(1, (int) Math.round(image.getWidth() * scale));
+        int th = Math.max(1, (int) Math.round(image.getHeight() * scale));
+        return scale >= 1.0 ? full : Bitmaps.peer(vm, Bitmaps.scaled(image, tw, th, true));
       }
       case "openOutputStream" -> {
         Obj asset = asset(vm, a[0], a.length > 1 ? (String) a[1] : "w");

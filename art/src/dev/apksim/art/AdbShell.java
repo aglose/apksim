@@ -235,6 +235,20 @@ final class AdbShell {
             return Camera.of(app.vm).command(trimmed) + "\n";
           }
           case "network" -> { return dispatch(String.join(" ", a.subList(1, n))) + "\n"; }
+          case "mic" -> {
+            String trimmed = args.trim();
+            if (trimmed.equals("file") || trimmed.startsWith("file ")) {
+              String path = trimmed.length() > 4 ? trimmed.substring(5).trim() : "";
+              if (path.isEmpty()) return "error: usage: mic file PATH\n";
+              try (InputStream in = control == null ? app.vm.storage.contents(path) : location(path).open()) {
+                String err = Microphone.of(app.vm).file(path, in);
+                return (err != null ? err : Microphone.of(app.vm).command("")) + "\n";
+              } catch (IOException e) {
+                return "error: " + path + ": " + e.getMessage() + "\n";
+              }
+            }
+            return Microphone.of(app.vm).command(trimmed) + "\n";
+          }
           case "ping", "quit", "device", "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",

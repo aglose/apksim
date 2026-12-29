@@ -30,7 +30,7 @@ public final class Main {
   private final java.util.List<String> health = new java.util.ArrayList<>();
   private final java.util.List<String> peripherals = new java.util.ArrayList<>();
   private final java.util.List<String> peripheralArgs = new java.util.ArrayList<>();
-  private String serial, biometrics, camera = "off", cameraSizes;
+  private String serial, biometrics, camera = "off", cameraSizes, mic = "off", audio = "on";
   private boolean explicitFontScale, explicitAnimScale;
   private final java.util.List<String> settings = new java.util.ArrayList<>();
   private final java.util.List<String> build = new java.util.ArrayList<>();
@@ -265,6 +265,12 @@ public final class Main {
           case "--network-profile" -> profile = Connectivity.Profile.parse(value);
           case "--camera" -> camera = value;
           case "--camera-sizes" -> cameraSizes = value;
+          case "--mic" -> mic = value;
+          case "--audio" -> {
+            if (!value.equals("on") && !value.equals("mute") && !value.equals("off"))
+              throw new IllegalArgumentException("--audio takes on, mute or off");
+            audio = value;
+          }
           case "--feature" -> features.add(value);
           case "--build" -> build.add(value);
           case "--serial" -> serial = value;
@@ -322,7 +328,8 @@ public final class Main {
       }
     }
     reproArgs = java.util.List.copyOf(replayArgs);
-    identity = new DeviceIdentity(features, build, serial, biometrics, new Camera.Options(camera, cameraSizes));
+    identity = new DeviceIdentity(features, build, serial, biometrics, new Camera.Options(camera, cameraSizes),
+        new Microphone.Options(mic), audio);
     if (!engine.equals("art")) throw new IllegalArgumentException("expected --engine art");
     if (translateArm && !allowNative) throw new IllegalArgumentException("--translate-arm64 requires --allow-native");
     if (wifiOpt != null || cellularOpt != null || wifiSignalOpt != null) {

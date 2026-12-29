@@ -42,7 +42,7 @@ class MediaStoreTargetTest {
     putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, folder)
   }
 
-  @Before fun simulatorOnly() = assumeTrue(Build.FINGERPRINT == "robolectric")
+  @Before fun simulatorOnly() = assumeTrue(Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/"))
 
   private fun download(name: String): Uri {
     val uri = resolver.insert(downloads, ContentValues().apply {

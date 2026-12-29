@@ -45,6 +45,7 @@ class AudioRecordProbeTest {
   private val context = instrumentation.targetContext
   private val am = context.getSystemService(AudioManager::class.java)
   private val onApksim = Build.FINGERPRINT == "robolectric"
+  private val onSimulator = onApksim || Build.FINGERPRINT.startsWith("apksim/standalone/")
   private val micMode = InstrumentationRegistry.getArguments().getString("mic")
   private var recordAudioGrantedInitially = false
   private var installedRobolectricSource = false
@@ -273,7 +274,7 @@ class AudioRecordProbeTest {
    */
   @Test
   fun syntheticMicrophoneEndToEndAcceptance() {
-    assumeTrue("run with -e mic synthetic once simulated microphone input exists", onApksim && micMode == "synthetic")
+    assumeTrue("run with -e mic synthetic once simulated microphone input exists", onSimulator && micMode == "synthetic")
 
     assertTrue(
       "FEATURE_MICROPHONE should be true when synthetic mic is enabled",

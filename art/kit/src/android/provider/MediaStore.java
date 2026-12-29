@@ -91,8 +91,9 @@ public final class MediaStore {
     throw new IllegalArgumentException("Missing volume name: " + uri);
   }
   public static String getVersion(Context context) { return getVersion(context, VOLUME_EXTERNAL_PRIMARY); }
-  public static String getVersion(Context context, String volume) { return known(volume) + ":1"; }
-  public static long getGeneration(Context context, String volume) { known(volume); return 1; }
+  public static String getVersion(Context context, String volume) { return known(volume) + ":" + generation(volume); }
+  public static long getGeneration(Context context, String volume) { known(volume); return generation(volume); }
+  private static native long generation(String volume);
   private static String known(String volume) {
     if (volume.equals(VOLUME_INTERNAL) || volume.equals(VOLUME_EXTERNAL) || volume.equals(VOLUME_EXTERNAL_PRIMARY)) return volume;
     throw new IllegalArgumentException("Volume " + volume + " not found");

@@ -6,20 +6,28 @@ import java.util.List;
 import java.util.Map;
 
 /** Launch declarations for the simulated device. No values come from the host. */
-record DeviceIdentity(List<String> features, List<String> build, String serial, String biometrics, Camera.Options camera) {
+record DeviceIdentity(List<String> features, List<String> build, String serial, String biometrics,
+                      Camera.Options camera, Microphone.Options mic, String audio) {
   DeviceIdentity(List<String> features, List<String> build, String serial) {
-    this(features, build, serial, null, new Camera.Options("off", null));
+    this(features, build, serial, null, new Camera.Options("off", null), new Microphone.Options("off"), "on");
   }
   DeviceIdentity(List<String> features, List<String> build, String serial, String biometrics) {
-    this(features, build, serial, biometrics, new Camera.Options("off", null));
+    this(features, build, serial, biometrics, new Camera.Options("off", null), new Microphone.Options("off"), "on");
   }
   DeviceIdentity(List<String> features, List<String> build, String serial, Camera.Options camera) {
-    this(features, build, serial, null, camera);
+    this(features, build, serial, null, camera, new Microphone.Options("off"), "on");
+  }
+  DeviceIdentity(List<String> features, List<String> build, String serial, String biometrics, Camera.Options camera) {
+    this(features, build, serial, biometrics, camera, new Microphone.Options("off"), "on");
   }
   static final DeviceIdentity DEFAULT = new DeviceIdentity(List.of(), List.of(), null);
 
   DeviceIdentity {
     features = List.copyOf(features);
+    if (mic == null) mic = new Microphone.Options("off");
+    if (audio == null) audio = "on";
+    if (!audio.equals("on") && !audio.equals("mute") && !audio.equals("off"))
+      throw new IllegalArgumentException("--audio takes on, mute or off");
     build = build.stream().map(spec -> {
       int eq = spec.indexOf('=');
       if (eq < 1) throw new IllegalArgumentException("--build takes FIELD=VALUE");
@@ -46,6 +54,8 @@ record DeviceIdentity(List<String> features, List<String> build, String serial, 
 
   void appendTo(List<String> args) {
     camera.appendTo(args);
+    mic.appendTo(args);
+    if (!"on".equals(audio)) { args.add("--audio"); args.add(audio); }
     if (serial != null) { args.add("--serial"); args.add(serial); }
     for (String feature : features) { args.add("--feature"); args.add(feature); }
     for (String spec : build) { args.add("--build"); args.add(spec); }

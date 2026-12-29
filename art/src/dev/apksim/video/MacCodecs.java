@@ -273,7 +273,8 @@ public abstract class MacCodecs implements AutoCloseable {
         try { wait(); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); return; }
       }
       if (handle == 0) return;
-      long pts = Math.max(last + 1, nanos / 1000);
+      long pts = nanos / 1000;
+      if (last != Long.MIN_VALUE && pts <= last) return;
       int[] pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
       byte[] bytes = new byte[w * h * 4];
       ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(pixels, 0, w * h);

@@ -347,6 +347,37 @@ final class GuestNio extends FileSystem {
       return out;
     }
     @Override public <V extends FileAttributeView> V getFileAttributeView(Path p, Class<V> type, LinkOption... options) {
+      if (type == UserDefinedFileAttributeView.class) {
+        String path = text(p);
+        return type.cast(new UserDefinedFileAttributeView() {
+          @Override public String name() { return "user"; }
+          @Override public List<String> list() throws IOException {
+            if (!vm.storage.present(path)) throw new NoSuchFileException(path);
+            return vm.storage.listAttrs(path);
+          }
+          @Override public int size(String name) throws IOException {
+            byte[] v = vm.storage.getAttr(path, name);
+            if (v == null) throw new NoSuchFileException(name);
+            return v.length;
+          }
+          @Override public int read(String name, java.nio.ByteBuffer dst) throws IOException {
+            byte[] v = vm.storage.getAttr(path, name);
+            if (v == null) throw new NoSuchFileException(name);
+            if (dst.remaining() < v.length) throw new IOException("Buffer too small");
+            dst.put(v);
+            return v.length;
+          }
+          @Override public int write(String name, java.nio.ByteBuffer src) throws IOException {
+            byte[] v = new byte[src.remaining()];
+            src.get(v);
+            if (!vm.storage.setAttr(path, name, v)) throw new NoSuchFileException(path);
+            return v.length;
+          }
+          @Override public void delete(String name) throws IOException {
+            if (!vm.storage.setAttr(path, name, null)) throw new NoSuchFileException(path);
+          }
+        });
+      }
       if (type != BasicFileAttributeView.class) return null; // what the API says for a view this file system lacks
       return type.cast(new BasicFileAttributeView() {
         @Override public String name() { return "basic"; }

@@ -50,6 +50,17 @@ Flush drops outstanding buffers and queued pictures. No secure, async, encoder o
 Run MediaSamplesTest both with APKSIM_ART_FFMPEG unset and with a trusted FFmpeg path to check
 discovery, errors, playback pixels, seek and completion, extractor-to-codec output and buffer ownership.
 
+On macOS ARM64, ART also exposes `MediaCodec` video/audio encoders and decoders (`MacCodecs` / `MediaCodecPeer`),
+persistent encoder input surfaces (`MediaCodec.createPersistentInputSurface`, `setInputSurface`), and `MediaRecorder`
+(MP4/3GP muxing of surface video via H.264 `MediaCodec` + timed AAC-LC audio via `MediaMuxer`, plus Camera2 recorder
+surfaces). Across platforms, ART implements the simulated microphone (`--mic off|synthetic|FILE.wav`, `mic` control
+and `adb shell apksim mic` commands, `AudioRecord`, `PackageManager.FEATURE_MICROPHONE`), `--audio on|mute|off`,
+`android.media.audiofx.Visualizer`, `MediaSync` / `SyncParams` / `MediaTimestamp` / `MediaPlayer` `PlaybackParams`
+and HTTP/WAV data sources, and writable `GuestMedia` (`MediaStore` insert/query/update/delete/scan/generation and
+`apksim.pushed` xattr ownership). Checked by `AudioMediaParityTest` and the `Media*`, `MicrophoneTest`,
+`AudioRecordProbeTest`, `VisualizerTest`, and `CameraTest#aCameraSessionWritesToTheRecorderSurface` suites in
+`scripts/art-guest-check.py`.
+
 ## Video
 WebRTC (libwebrtc in the APK) works end to end: `bionic_net.c` translates sockets and emulates the netlink
 interface dump; `HostNetworks` shows the host's interfaces to ConnectivityManager (libwebrtc ignores unnamed ones);

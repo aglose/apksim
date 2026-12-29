@@ -9,11 +9,93 @@ import java.util.Map;
 public final class ContainerReader {
   public interface Input extends MediaProbe.Source {}
   private final Mp4 file;
+  private final WavTrack wav;
   private final String mime;
   private final boolean[] selected;
   private final int[] next;
 
+  private static final class WavTrack {
+    final Input input;
+    final int rate, channels, bits, blockAlign;
+    final long dataOffset, dataSize, durationUs;
+    final int sampleCount;
+    static final int CHUNK = 4096;
+
+    WavTrack(Input input, int rate, int channels, int bits, long dataOffset, long dataSize) {
+      this.input = input;
+      this.rate = rate;
+      this.channels = channels;
+      this.bits = bits;
+      this.blockAlign = Math.max(1, channels * (bits / 8));
+      this.dataOffset = dataOffset;
+      this.dataSize = dataSize;
+      long frames = dataSize / blockAlign;
+      this.durationUs = rate > 0 ? frames * 1_000_000L / rate : 0;
+      this.sampleCount = (int) Math.max(1, (dataSize + CHUNK - 1) / CHUNK);
+    }
+
+    int chunkSize(int i) {
+      long pos = (long) i * CHUNK;
+      return (int) Math.max(0, Math.min(CHUNK, dataSize - pos));
+    }
+
+    long chunkTimeUs(int i) {
+      long frames = ((long) i * CHUNK) / blockAlign;
+      return rate > 0 ? frames * 1_000_000L / rate : 0;
+    }
+  }
+
+  private static WavTrack readWav(Input input) throws IOException {
+    long len = input.length();
+    if (len < 12) return null;
+    byte[] head = new byte[12];
+    if (readFully(input, 0, head, 12) < 12) return null;
+    if (head[0] != 'R' || head[1] != 'I' || head[2] != 'F' || head[3] != 'F'
+        || head[8] != 'W' || head[9] != 'A' || head[10] != 'V' || head[11] != 'E') return null;
+    int rate = 0, channels = 0, bits = 16;
+    byte[] chunk = new byte[8];
+    byte[] fmt = new byte[16];
+    for (long at = 12; at + 8 <= len; ) {
+      if (readFully(input, at, chunk, 8) < 8) break;
+      long size = Integer.toUnsignedLong(ByteBuffer.wrap(chunk, 4, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt());
+      long start = at + 8;
+      if (chunk[0] == 'f' && chunk[1] == 'm' && chunk[2] == 't' && chunk[3] == ' ' && size >= 16 && start + 16 <= len) {
+        if (readFully(input, start, fmt, 16) < 16) break;
+        ByteBuffer fb = ByteBuffer.wrap(fmt).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        channels = fb.getShort(2) & 0xffff;
+        rate = fb.getInt(4);
+        bits = fb.getShort(14) & 0xffff;
+      } else if (chunk[0] == 'd' && chunk[1] == 'a' && chunk[2] == 't' && chunk[3] == 'a') {
+        if (rate <= 0 || channels <= 0 || bits <= 0) return null;
+        long avail = Math.min(size, len - start);
+        return new WavTrack(input, rate, channels, bits, start, avail);
+      }
+      at = start + size + (size & 1);
+    }
+    return null;
+  }
+
+  private static int readFully(Input input, long pos, byte[] out, int len) throws IOException {
+    int total = 0;
+    while (total < len) {
+      int n = input.read(pos + total, out, total, len - total);
+      if (n <= 0) break;
+      total += n;
+    }
+    return total;
+  }
+
   public ContainerReader(Input input) throws IOException {
+    WavTrack w = readWav(input);
+    if (w != null) {
+      wav = w;
+      file = null;
+      mime = "audio/wav";
+      selected = new boolean[1];
+      next = new int[1];
+      return;
+    }
+    wav = null;
     if (Mp4.looksLike(input)) {
       file = Mp4.read(input);
       mime = file.first(true) == null ? "audio/mp4" : "video/mp4";
@@ -31,6 +113,17 @@ public final class ContainerReader {
 
   /** Android's MediaMetadataRetriever keys, independent of track selection and decoder availability. */
   public String metadata(int key) {
+    if (wav != null) {
+      return switch (key) {
+        case 9 -> Long.toString(wav.durationUs / 1000);
+        case 10 -> "1";
+        case 12 -> mime;
+        case 16 -> "yes";
+        case 20 -> wav.durationUs <= 0 ? null : Long.toString(wav.dataSize * 8_000_000L / wav.durationUs);
+        case 38 -> Integer.toString(wav.rate);
+        default -> null;
+      };
+    }
     Mp4.Track video = file.first(true), audio = file.first(false);
     long us = file.durationUs();
     return switch (key) {
@@ -57,6 +150,7 @@ public final class ContainerReader {
   }
 
   public int frameIndex(long time, int option) {
+    if (wav != null) return -1;
     Mp4.Track t = file.first(true);
     if (t == null || t.count == 0) return -1;
     if (time < 0) return 0;
@@ -81,6 +175,7 @@ public final class ContainerReader {
   }
 
   public int[][] frames(int index, int count, int[] dimensions) {
+    if (wav != null) throw new IllegalStateException("No video track");
     try { return FrameReader.read(file, index, count, dimensions); }
     catch (IOException e) { throw new IllegalStateException("Cannot decode frame " + index, e); }
   }
@@ -93,6 +188,17 @@ public final class ContainerReader {
   }
 
   public Map<String, Object> format(int index) {
+    if (wav != null) {
+      if (index != 0) throw new IllegalArgumentException("track " + index + " of 1");
+      var fields = new LinkedHashMap<String, Object>();
+      fields.put("mime", "audio/raw");
+      fields.put("track-id", 1);
+      fields.put("durationUs", wav.durationUs);
+      fields.put("sample-rate", wav.rate);
+      fields.put("channel-count", wav.channels);
+      fields.put("max-input-size", WavTrack.CHUNK);
+      return fields;
+    }
     Mp4.Track t = track(index);
     var fields = new LinkedHashMap<String, Object>();
     fields.put("mime", t.mime == null ? "application/octet-stream" : t.mime);
@@ -114,6 +220,7 @@ public final class ContainerReader {
   }
 
   public int current() {
+    if (wav != null) return selected[0] && next[0] < wav.sampleCount ? 0 : -1;
     int best = -1;
     for (int i = 0; i < count(); i++) {
       if (!selected[i] || next[i] >= track(i).count) continue;
@@ -123,6 +230,12 @@ public final class ContainerReader {
   }
 
   public void select(int i, boolean enable) {
+    if (wav != null) {
+      if (i != 0) throw new IllegalArgumentException("track " + i + " of 1");
+      if (enable && !selected[0]) next[0] = 0;
+      selected[0] = enable;
+      return;
+    }
     Mp4.Track t = track(i);
     if (enable && !selected[i]) {
       int at = current();
@@ -133,6 +246,11 @@ public final class ContainerReader {
 
   public void seek(long time, int mode) {
     if (mode < 0 || mode > 2) throw new IllegalArgumentException("seek mode " + mode);
+    if (wav != null) {
+      long bytePos = Math.max(0, Math.min(wav.dataSize, (time * wav.rate / 1_000_000L) * wav.blockAlign));
+      next[0] = (int) Math.min(wav.sampleCount, bytePos / WavTrack.CHUNK);
+      return;
+    }
     for (int i = 0; i < count(); i++) {
       Mp4.Track t = track(i);
       if (t.count == 0) continue;
@@ -145,8 +263,16 @@ public final class ContainerReader {
     }
   }
 
-  public long time() { int i = current(); return i < 0 ? -1 : track(i).pts[next[i]]; }
-  public int flags() { int i = current(); return i < 0 ? -1 : track(i).sync[next[i]] ? 1 : 0; }
+  public long time() {
+    int i = current();
+    if (i < 0) return -1;
+    return wav != null ? wav.chunkTimeUs(next[0]) : track(i).pts[next[i]];
+  }
+  public int flags() {
+    int i = current();
+    if (i < 0) return -1;
+    return wav != null ? 1 : (track(i).sync[next[i]] ? 1 : 0);
+  }
   public boolean advance() {
     int i = current();
     if (i < 0) return false;
@@ -156,12 +282,23 @@ public final class ContainerReader {
 
   public long size() throws IOException {
     int i = current();
-    return i < 0 ? -1 : file.sampleSize(track(i), next[i]);
+    if (i < 0) return -1;
+    return wav != null ? wav.chunkSize(next[0]) : file.sampleSize(track(i), next[i]);
   }
 
   public int read(ByteBuffer out, int offset) throws IOException {
     int i = current();
     if (i < 0) return -1;
+    if (wav != null) {
+      int bytes = wav.chunkSize(next[0]);
+      if (offset < 0 || offset > out.capacity() || bytes > out.capacity() - offset)
+        throw new IllegalArgumentException("Not enough room for the sample");
+      byte[] buf = new byte[bytes];
+      int n = readFully(wav.input, wav.dataOffset + (long) next[0] * WavTrack.CHUNK, buf, bytes);
+      if (n <= 0) return -1;
+      out.clear().position(offset).put(buf, 0, n).limit(offset + n).position(offset);
+      return n;
+    }
     int bytes = track(i).size[next[i]];
     if (offset < 0 || offset > out.capacity() || bytes > out.capacity() - offset)
       throw new IllegalArgumentException("Not enough room for the sample");

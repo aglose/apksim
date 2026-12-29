@@ -29,10 +29,12 @@ final class GuestSurface {
   private volatile FrameSink sink;
   private Runnable unregister;
   private boolean released;
+  private final boolean persistent;
   enum ConsumerType { TEXTURE, IMAGE_READER, ACTIVITY, ENCODER }
   private final ConsumerType consumer;
   private GuestCanvas locked;
   private BufferedImage back;
+  private long lastUnlockNs = Long.MIN_VALUE;
 
   /** A surface whose frames go to an image reader or a texture. */
   GuestSurface(Vm vm, int width, int height, Consumer<BufferedImage> sink) {
@@ -69,7 +71,12 @@ final class GuestSurface {
   GuestSurface(Vm vm) { this(vm, true, null); }
 
   private GuestSurface(Vm vm, boolean watched, ConsumerType consumer) {
+    this(vm, watched, consumer, false);
+  }
+
+  private GuestSurface(Vm vm, boolean watched, ConsumerType consumer, boolean persistent) {
     this.consumer = consumer;
+    this.persistent = persistent;
     this.vm = vm;
     this.watched = watched;
     holder = vm.allocate(HOLDER);
@@ -77,7 +84,25 @@ final class GuestSurface {
     holder.data = surface.data = this;
   }
 
+  static GuestSurface persistent(Vm vm) {
+    GuestSurface s = new GuestSurface(vm, false, ConsumerType.ENCODER, true);
+    s.follow(1, 1);
+    return s;
+  }
+
   boolean valid() { return valid; }
+  boolean isPersistent() { return persistent; }
+  boolean isEncoder() { return consumer == ConsumerType.ENCODER; }
+
+  synchronized void attach(int w, int h, FrameSink next) {
+    if (released || !valid) throw new IllegalArgumentException("Surface has already been released");
+    sink = next;
+    follow(w, h);
+  }
+
+  synchronized void detach(FrameSink current) {
+    if (sink == current) sink = null;
+  }
   static GuestSurface activity(Vm vm) { return new GuestSurface(vm, true, ConsumerType.ACTIVITY); }
   boolean activityWindow() { return consumer == ConsumerType.ACTIVITY; }
   boolean imageReader() { return consumer == ConsumerType.IMAGE_READER; }
@@ -285,7 +310,17 @@ final class GuestSurface {
         if (canvas == null && self == surface) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
         return canvas;
       }
-      case "unlockCanvasAndPost(Landroid/graphics/Canvas;)V" -> unlock(a[0], vm.framework.nowNanos());
+      case "unlockCanvasAndPost(Landroid/graphics/Canvas;)V" -> {
+        long ts;
+        if (consumer == ConsumerType.ENCODER) {
+          long now = System.nanoTime();
+          ts = lastUnlockNs == Long.MIN_VALUE ? now : Math.max(lastUnlockNs + 1000L, now);
+          lastUnlockNs = ts;
+        } else {
+          ts = vm.framework.nowNanos();
+        }
+        unlock(a[0], ts);
+      }
       // The app's say in the display's rate and its frame queue: this display keeps its own rate.
       case "setFrameRate(FI)V", "setFrameRate(FII)V", "clearFrameRate()V", "setProducerThrottlingEnabled(Z)V" -> {}
       case "setKeepScreenOn(Z)V", "setType(I)V" -> {} // the screen never sleeps, and a type has meant nothing since Android 3

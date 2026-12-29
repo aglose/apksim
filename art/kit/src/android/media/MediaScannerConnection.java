@@ -29,6 +29,11 @@ public class MediaScannerConnection implements ServiceConnection {
   }
   private static Uri find(Context context, String path) {
     Uri files = Uri.parse("content://media/external/file");
+    android.os.Bundle res = context.getContentResolver().call(files, "scan_file", path, null);
+    if (res != null) {
+      Uri scanned = res.getParcelable(android.content.Intent.EXTRA_STREAM);
+      if (scanned != null) return scanned;
+    }
     try (Cursor c = context.getContentResolver().query(files, new String[]{"_id"}, "_data=?", new String[]{path}, null)) {
       return c != null && c.moveToFirst() ? ContentUris.withAppendedId(files, c.getLong(0)) : null;
     }

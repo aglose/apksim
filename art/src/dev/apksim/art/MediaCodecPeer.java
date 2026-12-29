@@ -12,7 +12,12 @@ final class MediaCodecPeer {
   private final Object format;
   private volatile MacCodecs session;
   private GuestSurface input;
+  private GuestSurface.FrameSink inputSink;
+  private boolean persistentInput;
   private volatile Vm.Obj callbackHandler;
+  private volatile boolean suspended;
+  private volatile boolean timeAnchor;
+  private volatile long startNanoTime, startElapsedNanos, elapsedNanos;
 
   private MediaCodecPeer(Vm vm, Object format) {
     this.vm = vm;
@@ -63,7 +68,38 @@ final class MediaCodecPeer {
 
   private void close() {
     if (session != null) session.close();
-    if (input != null) input.follow(0, 0);
+    if (input != null) {
+      if (persistentInput) input.detach(inputSink);
+      else input.follow(0, 0);
+      input = null;
+      inputSink = null;
+      persistentInput = false;
+    }
+    suspended = false;
+    timeAnchor = false;
+  }
+
+  private GuestSurface.FrameSink makeSink(Vm.Obj codec) {
+    MediaCodecPeer owner = this;
+    return (frame, time) -> {
+      if (owner.suspended) return;
+      long adjusted = time;
+      if (owner.timeAnchor) {
+        boolean useNanos = Math.abs(time - System.nanoTime()) < Math.abs(time - vm.framework.nowNanos());
+        long since = time - (useNanos ? owner.startNanoTime : owner.startElapsedNanos);
+        if (since < 0) return;
+        adjusted = owner.elapsedNanos + since;
+      }
+      MacCodecs s = owner.session;
+      if (s == null) return;
+      s.surface(frame, adjusted);
+      Vm.Obj h = owner.callbackHandler;
+      if (h != null) {
+        vm.framework.loopers.post(h, Loopers.task(() -> {
+          if (codec.data == owner) vm.call(codec, "onNativeOutput", "()V");
+        }), 0);
+      }
+    };
   }
 
   static Object call(Vm vm, String key, Object[] a) {
@@ -71,11 +107,16 @@ final class MediaCodecPeer {
       if (key.startsWith("backend(")) {
         String mime = (String) Interpreter.identity(a[0]);
         boolean encoder = (int) a[1] != 0;
+        if (mime != null && mime.startsWith("audio/") && "off".equals(vm.framework.context.identity.audio())) return 0;
         if (MacCodecs.supported(mime, encoder)) return 2;
         return !encoder && ("video/avc".equals(mime) || "video/hevc".equals(mime)) && FrameReader.available() ? 1 : 0;
       }
       if (key.startsWith("decode("))
         return FrameReader.group((int) a[0] != 0, (byte[]) a[1], (int) a[2], (int) a[3], (int) a[4], (int) a[5]);
+      if (key.equals("persistentInputSurface()Landroid/view/Surface;"))
+        return GuestSurface.persistent(vm).surface;
+      if (key.equals("isPersistentSurface(Landroid/view/Surface;)Z"))
+        return (a[0] instanceof Vm.Obj o && o.data instanceof GuestSurface gs && gs.isPersistent() && gs.valid()) ? 1 : 0;
       Vm.Obj self = (Vm.Obj) a[0];
       MediaCodecPeer peer = (MediaCodecPeer) self.data;
       switch (key.substring(0, key.indexOf('('))) {
@@ -100,20 +141,35 @@ final class MediaCodecPeer {
           return packet.bytes() == null ? packet.pixels() : packet.bytes();
         }
         case "callbackTarget" -> { if (peer != null) peer.callbackHandler = a[1] instanceof Vm.Obj h ? h : null; }
+        case "inputFilter" -> {
+          if (peer != null) {
+            peer.suspended = (int) a[1] != 0;
+            long startNano = (long) a[2];
+            long startElapsed = (long) a[4];
+            long elapsed = (long) a[6];
+            peer.timeAnchor = startNano > 0;
+            peer.startNanoTime = startNano;
+            peer.startElapsedNanos = startElapsed;
+            peer.elapsedNanos = elapsed;
+          }
+        }
         case "inputSurface" -> {
-          MediaCodecPeer owner = peer;
-          Vm.Obj codec = self;
+          GuestSurface.FrameSink sink = peer.makeSink(self);
+          peer.inputSink = sink;
+          peer.persistentInput = false;
           peer.input = new GuestSurface(vm, peer.number("width", 0), peer.number("height", 0),
-              GuestSurface.ConsumerType.ENCODER, (frame, time) -> {
-                owner.session.surface(frame, time);
-                Vm.Obj h = owner.callbackHandler;
-                if (h != null) {
-                  vm.framework.loopers.post(h, Loopers.task(() -> {
-                    if (codec.data == owner) vm.call(codec, "onNativeOutput", "()V");
-                  }), 0);
-                }
-              });
+              GuestSurface.ConsumerType.ENCODER, sink);
           return peer.input.surface;
+        }
+        case "attachInputSurface" -> {
+          if (!(a[1] instanceof Vm.Obj surfObj) || !(surfObj.data instanceof GuestSurface gs)
+              || !gs.isPersistent() || !gs.valid())
+            throw new IllegalArgumentException("Surface is not a valid persistent input surface");
+          GuestSurface.FrameSink sink = peer.makeSink(self);
+          gs.attach(peer.number("width", 0), peer.number("height", 0), sink);
+          peer.input = gs;
+          peer.inputSink = sink;
+          peer.persistentInput = true;
         }
         default -> throw new UnsupportedOperationException("MediaCodec." + key);
       }

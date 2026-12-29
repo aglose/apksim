@@ -124,6 +124,9 @@ public final class MediaCodecInfo {
     public boolean areSizeAndRateSupported(int width, int height, double fps) {
       return isSizeSupported(width, height) && fps >= 1 && fps <= 120;
     }
+    public java.util.List<MediaCodecInfo$VideoCapabilities$PerformancePoint> getSupportedPerformancePoints() {
+      return java.util.Collections.singletonList(new MediaCodecInfo$VideoCapabilities$PerformancePoint(4096, 2160, 120));
+    }
   }
 
   public static final class CodecProfileLevel {

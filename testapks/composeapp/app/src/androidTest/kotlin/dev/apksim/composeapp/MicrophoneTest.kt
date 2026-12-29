@@ -35,7 +35,8 @@ class MicrophoneTest {
 
   @Before
   fun microphone() {
-    assumeTrue(Build.FINGERPRINT == "robolectric" && InstrumentationRegistry.getArguments().getString("mic") == "synthetic")
+    val onApksim = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
+    assumeTrue(onApksim && InstrumentationRegistry.getArguments().getString("mic") == "synthetic")
     shell("pm grant ${context.packageName} ${Manifest.permission.RECORD_AUDIO}")
   }
 

@@ -44,7 +44,10 @@ public class MediaMetadataRetriever implements AutoCloseable {
     if (path == null) throw new IllegalArgumentException("null path");
     replace(input -> input.setDataSource(path));
   }
-  public void setDataSource(String uri, Map<String, String> headers) { setDataSource(uri); }
+  public void setDataSource(String uri, Map<String, String> headers) {
+    if (uri == null) throw new IllegalArgumentException("null uri");
+    replace(input -> input.setDataSource(uri, headers));
+  }
   public void setDataSource(FileDescriptor fd) { setDataSource(fd, 0, Long.MAX_VALUE); }
   public void setDataSource(FileDescriptor fd, long offset, long length) {
     if (fd == null || offset < 0 || length < 0) throw new IllegalArgumentException();

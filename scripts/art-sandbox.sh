@@ -62,6 +62,11 @@ art_sandbox() {
       -Dapksim.networkUnmatched=fetch:*) fetch_out="${e#*=fetch:}" ;;
       -Dapksim.downloadNetrc=true) [[ -f "$HOME/.netrc" ]] && files+=("$HOME/.netrc") ;;
       -Dapksim.camera=fake=*) files+=("${e#*=fake=}") ;;
+      -Dapksim.mic=*)
+        case "${e#*=}" in
+          off|synthetic) ;;
+          *) files+=("${e#*=}") ;;
+        esac ;;
       -Dapksim.networkTrust=*) [[ "${e#*=}" == inline:* ]] || files+=("${e#*=}") ;;
       -Dapksim.experimental.gmsLocation=true) files+=("$ROOT/work/experimental/portable-fused.jar") ;;
       -Dapksim.experimental.gmsWearable=true) files+=("$ROOT/work/experimental/portable-wearable.jar") ;;

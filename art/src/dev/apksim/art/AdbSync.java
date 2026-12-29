@@ -138,6 +138,7 @@ final class AdbSync {
                 }
               }
               if (!files.move(tmp, path)) throw new IOException("cannot replace destination");
+              if (files == vm.storage) files.setAttr(path, "apksim.pushed", new byte[]{1});
             } finally { files.remove(tmp); }
             out.write(message("OKAY", 0));
           }
