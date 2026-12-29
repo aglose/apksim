@@ -14,7 +14,7 @@ final class WebField {
   private final Web web;
   private final Vm vm;
   private Map<String, Object> field, reported;
-  private boolean apart, unknown;
+  private boolean apart, unknown, hadUserInput;
   private long awaitingFrameUntil;
   private Connection connection;
 
@@ -30,11 +30,12 @@ final class WebField {
     if (field != null && web.focused) hide();
     field = reported = null;
     connection = null;
-    apart = unknown = false;
+    apart = unknown = hadUserInput = false;
     awaitingFrameUntil = 0;
   }
 
   void report(Map<String, Object> m, boolean settled) {
+    if (bool(m, "user") || bool(m, "tap")) hadUserInput = true;
     boolean elsewhere = bool(m, "elsewhere");
     if (bool(m, "left")) {
       apart = false;
@@ -65,7 +66,7 @@ final class WebField {
       if (now == null) hide();
     }
     if (now == null) return;
-    if ((another || bool(m, "tap")) && bool(m, "user") && !str(now, "m").equals("none")) show();
+    if ((another || bool(m, "tap")) && (bool(m, "user") || (apart && hadUserInput)) && !str(now, "m").equals("none")) show();
     reported = now;
     if (settled) settled();
   }
