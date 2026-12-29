@@ -149,11 +149,13 @@ On Linux a page longer than its `wrap_content` view (there is no more room), or 
 height, 4096 pixels at most, and scrolls in it (`view_is_giant`). A picture is of the part it has scrolled to; one of the
 whole document only ever showed its top (`aViewWithThePagesSizeShowsWhereItIs`). So `100vh` is the view's height in such a
 page, not next to nothing. The next page that is committed is measured at 1 CSS pixel again (`remeasure`), or a `100vh` part
-and a footer would stay longer than the view for good (`aPageAfterALongOneIsAsHighAsAFirstOne`). Not done: a page wider than
-the display in a HorizontalScrollView is still one picture from its top, as its right side would be missing otherwise
-(`aWideAndLongPageKeepsItsRightSide`); a page that loses its long part by script, without a load, and keeps such a `100vh`
-part stays as long as that; a `wrap_content` page that fits in height but is wider than its view is still drawn from its left
-edge.
+and a footer would stay longer than the view for good (`aPageAfterALongOneIsAsHighAsAFirstOne`). A page that is longer than
+the view in the one layout and fits in the other (`@media (min-height)`) keeps the view's height, or it would switch with
+every picture (`stays_giant`, `aPageThatFitsAtOneHeightOnlyKeepsItsLayout`), until the next page or another size of the view.
+Not done: a page wider than the display in a HorizontalScrollView is still one picture from its top up to 16000 pixels, as its
+right side would be missing otherwise (`aWideAndLongPageKeepsItsRightSide`); a page that loses its long part by script,
+without a load, and keeps such a `100vh` part stays as long as that; a `wrap_content` page that fits in height but is wider
+than its view is still drawn from its left edge.
 
 ## Input
 What a view gets as a MotionEvent or KeyEvent goes to the page, so control commands, the window, Espresso, UiAutomator and

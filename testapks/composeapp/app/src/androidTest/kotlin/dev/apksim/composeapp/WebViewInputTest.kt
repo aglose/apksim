@@ -1336,4 +1336,25 @@ class WebViewInputTest {
       }
     }
   }
+
+  /** Longer than the view at one height of the layout and not at another: it settles on one, also while something on it moves. */
+  @Test fun aPageThatFitsAtOneHeightOnlyKeepsItsLayout() {
+    for ((weight, inset) in listOf(1f to 0, 0f to 0, 0f to 1)) page("", setUp = {
+      (it.web.parent as ViewGroup).removeView(it.web)
+      it.setContentView(LinearLayout(it).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, inset, 0, 0)  // a room of odd height too
+        addView(it.web, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, weight))
+      })
+    }) {
+      load("""<style>
+          #tall { height: 3000px; animation: colours 1s infinite } @media (min-height: 300px) { #tall { height: 100px } }
+          @keyframes colours { from { background: #f00 } to { background: #00f } }
+        </style><div id=tall></div>""", "resize")
+      Thread.sleep(1500)
+      val before = number("lines.length")
+      Thread.sleep(1500)
+      assertEquals("resized again and again, weight $weight, inset $inset", before, number("lines.length"), 0.0)
+    }
+  }
 }

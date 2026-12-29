@@ -187,6 +187,9 @@ What does not work yet:
 - **Pinch to zoom, and selecting text** with a long press. A double tap is two clicks.
 - **Frames from other sites** are empty in `nodes` and for UiAutomator: tap in them by coordinates.
 - **Very long pages.** A `WebView` as high as its page, in a `ScrollView` for example, is drawn for its first 16,384 pixels at most.
+- **Pages longer than a `wrap_content` view, on Linux.** When the view has no room to be as high as its page, the page is laid out for the view's height and scrolls in it.
+  `100vh` is then the view's height; in a view that is as high as its page it is next to nothing. A page that a script makes short again, without a new load, can keep the view too high if its height depends on the view's (`100vh`, `@media (min-height)`).
+  In a `HorizontalScrollView`, a page wider than the display and longer than the view shows only its top (above 16,000 pixels it scrolls, and its right side is missing). A page that fits in height but is wider than its view is drawn from its left edge, wherever it has scrolled to.
 - **Drawing a page that is in no window** (to make an image of it) works a moment after `onPageFinished`, not within it.
 - **`alert`, `confirm` and `prompt`** are dismissed at once.
 - **Algorithmic darkening, service worker settings and tracing.** `WebSettingsCompat.setAlgorithmicDarkeningAllowed`, `ServiceWorkerController` and `TracingController` can be called and keep what they are given, but a page without a dark theme of its own stays light, service workers do not follow their settings, and a trace has no events.

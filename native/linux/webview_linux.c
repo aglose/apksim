@@ -527,6 +527,9 @@ struct SimView {
   uint64_t look_turn;
   uint64_t frames;
   int64_t content_w, content_h;
+  gboolean old_facts;  // what is being told is of the page before
+  gboolean leaving;  // it just fitted at the view's height: the next height is the one without it
+  gboolean stays_giant;  // that one is longer than the view again, so its height depends on the view's: no more switching
   gboolean remeasure;  // it was laid out for the view's height, and is measured once it no longer is
 };
 
@@ -613,7 +616,7 @@ static gboolean view_is_giant(SimView *v) {
   double d = v->density > 0 ? v->density : 1.0f;
   double h = v->content_h * d;
   if (!v->open_height) return FALSE;
-  if (h > 16000.0) return TRUE;
+  if (h > 16000.0 || v->stays_giant) return TRUE;
   if (v->open_width > 0 && v->content_w * d > v->open_width + d) return FALSE;
   int drawn = MIN(16384, (16 << 20) / CLAMP(v->width_px, 1, 16384));
   return v->height_px > 0 && v->height_px < drawn && h > v->height_px + d;
@@ -819,7 +822,10 @@ static gboolean facts_again_cb(gpointer data) {
   FactsCtx *ctx = (FactsCtx *)data;
   SimView *v = view_find(ctx->view_id);
   if (v && !v->destroyed) facts_send(v, ctx);
-  else free(ctx);
+  else {
+    free(ctx->arg);
+    free(ctx);
+  }
   return FALSE;
 }
 
@@ -857,7 +863,8 @@ static void on_facts_msg_done(GObject *obj, GAsyncResult *res, gpointer data) {
       g_timeout_add(10, facts_again_cb, ctx);
       return;
     }
-    if (here) v->remeasure = FALSE;
+    if (here && inner > 0) v->remeasure = FALSE;
+    v->old_facts = !here;
     if (here || ctx->cb != measure_cb) ctx->cb(v, title, cw, ch, ctx->arg);  // else the size of the page before
     free(title);
   }
@@ -885,10 +892,13 @@ static void view_measure(SimView *v);
 
 /** The page's size. What it was laid out for changes with view_is_giant, and after a view's height it is asked once more. */
 static void view_content(SimView *v, int64_t cw, int64_t ch) {
+  if (v->old_facts) return;
   gboolean was_giant = view_is_giant(v);
   v->content_w = cw;
   v->content_h = ch;
   gboolean is_giant = view_is_giant(v);
+  if (v->leaving && is_giant) v->stays_giant = TRUE;
+  v->leaving = was_giant && !is_giant;
   if (was_giant == is_giant) return;
   apply_size(v);
   if (was_giant) {
@@ -900,7 +910,10 @@ static void view_content(SimView *v, int64_t cw, int64_t ch) {
 static void measure_cb(SimView *v, const char *title, int64_t cw, int64_t ch, void *arg) {
   (void)title;
   (void)arg;
-  if (cw == v->content_w && ch == v->content_h) return;
+  if (cw == v->content_w && ch == v->content_h) {
+    v->leaving = FALSE;
+    return;
+  }
   view_content(v, cw, ch);
   emit0(EV_SIZE, v->ident, cw, ch, 0);
 }
@@ -1470,7 +1483,9 @@ static void on_load_changed(WebKitWebView *wv, WebKitLoadEvent ev, gpointer data
     v->last_bfl_item = webkit_back_forward_list_get_current_item(bfl);
     v->doc_gen++;
     // The next page is measured as a first one is: at the view's height, 100vh and a footer would stay longer than the view.
-    if (view_is_giant(v)) {
+    gboolean was_giant = view_is_giant(v);
+    v->leaving = v->stays_giant = FALSE;
+    if (was_giant) {
       v->content_w = v->content_h = 0;
       v->remeasure = TRUE;
       apply_size(v);
@@ -3163,12 +3178,15 @@ static void do_resize_ready(void *arg) {
   ResizeArg *a = (ResizeArg *)arg;
   SimView *v = view_find(a->ident);
   if (v && !v->destroyed) {
+    // (The page's height comes back as the view's, a pixel or two off by rounding: that is no new size.)
+    if (v->width_px != MAX(a->w, 1) || abs(v->height_px - MAX(a->h, 1)) > ceilf(v->density)) v->leaving = v->stays_giant = FALSE;
     v->width_px = a->w > 0 ? a->w : 1;
     v->height_px = a->h > 0 ? a->h : 1;
     v->open_width = a->open_width;
     v->open_height = a->open_height;
     if (a->density > 0) v->density = a->density;
     apply_size(v);
+    if (view_is_giant(v)) v->remeasure = FALSE;
     v->force_frame = TRUE;
     view_measure(v);
     view_changed(v);
