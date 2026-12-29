@@ -381,7 +381,11 @@ final class GuestFiles {
   private boolean has(String path) { return away(path) == null ? tree.containsKey(path) : node(path) != null; }
 
   private Node node(String path) {
-    path = resolvePath(path);
+    Resolved r = resolvePath(path, true);
+    return r.errno == 0 ? r.node : null;
+  }
+
+  private Node rawNode(String path) {
     install(path);
     cacerts(path);
     ProcessFiles there = away(path);
@@ -715,7 +719,7 @@ final class GuestFiles {
         continue;
       }
       String next = cur.equals("/") ? "/" + part : cur + "/" + part;
-      Node n = node(next);
+      Node n = rawNode(next);
       boolean last = remaining.isEmpty();
       if (n == null) {
         if (last) return new Resolved(next, null, 2);
@@ -746,7 +750,7 @@ final class GuestFiles {
       if (!last && !n.folder()) return new Resolved(next, null, 20); // ENOTDIR
       cur = next;
     }
-    Node found = node(cur);
+    Node found = rawNode(cur);
     return new Resolved(cur, found, found == null ? 2 : 0);
   }
 
@@ -1064,7 +1068,10 @@ final class GuestFiles {
   }
 
   private Info describe(String path, Node n) {
-    boolean own = path == null || writable(path) || path.equals(data), shared = path != null && (path.equals(EXTERNAL) || path.startsWith(EXTERNAL + "/"));
+    boolean own = path == null || writable(path) || path.equals(data)
+        || path.equals("/proc/self") || path.startsWith("/proc/self/")
+        || path.equals("/proc/" + Processes.pid()) || path.startsWith("/proc/" + Processes.pid() + "/");
+    boolean shared = path != null && (path.equals(EXTERNAL) || path.startsWith(EXTERNAL + "/"));
     int mode = shared ? n.folder() ? 0770 : 0660 : own ? n.mode : n.folder() ? 0755 : path.endsWith(".so") ? 0755 : 0644;
     int kind = n.target != null ? 0120000 : n.fifo ? 0010000 : n.folder() ? 0040000 : 0100000;
     int links = n.links == 0 ? 0 : n.folder() ? 2 : n.links;

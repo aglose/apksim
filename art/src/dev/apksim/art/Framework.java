@@ -87,7 +87,7 @@ final class Framework {
   int rotation, dpi = Configs.DPI;
   float fontScale = 1, animScale = 1;
   int modeType() { return tv ? 4 : profile.watch() ? 6 : profile.auto() ? 3 : 1; }
-  boolean tv, noActivity, snapshot, recordAttributes;
+  boolean tv, noActivity, snapshot, recordAttributes, realtimeClock;
   String launchDescriptor;
   java.util.Map<String, Boolean> launchFlags = java.util.Map.of();
   int width = 822, height = 1782;

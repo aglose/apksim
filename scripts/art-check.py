@@ -544,7 +544,7 @@ def bad_inputs(cmd, tmp):
                   ["--ez", "flag"], ["--instrument", FOCUS], ["--activity", "Missing"], ["--device", "unsupported"],
                   ["--control-token-file", tmp / "test token"], ["--timeout", "0"], ["--max-fps", "0"], ["--max-fps", "121"], ["-e", "class", "Missing"],
                   ["--bluetooth", "maybe"], ["--biometrics", "maybe"], ["--ble", "invalid-peripheral"], ["--health", "unknown"],
-                  ["--network", "record", tmp / "unsupported.har"],
+                  ["--network", "bogus", tmp / "unsupported.har"],
                   ["--network", "replay", tmp / "missing.har"], ["--network-profile", "bandwidth:-1"], ["--permissions", "all"], ["--adb", "65536"], ["--adb", "auto", "--control", "auto", "--control-token-file", tmp / "test token"]):
         result = subprocess.run([*cmd, "--headless", *flags, FOCUS], capture_output=True, timeout=30)
         check(result.returncode == 2, (flags, result.stderr))

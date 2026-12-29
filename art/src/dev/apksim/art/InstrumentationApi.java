@@ -297,13 +297,16 @@ final class InstrumentationApi {
     }
     if (!app.finished()) {
       boolean shared = vm.instrumentation == null || vm.instrumentation.tests == null;
-      long deadline = System.nanoTime() + 5_000_000_000L;
-      for (int pass = 0; pass < 64 && !app.finished(); pass++) {
+      if (app.realtimeClock) {
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        for (int pass = 0; pass < 64 && !app.finished(); pass++) {
+          app.idleTurn(shared);
+          for (int j = 0; j < 64 && !app.finished() && app.loopers.dispatch(app.now()); j++) {}
+          boolean more = !app.pending.isEmpty() || !app.closing.isEmpty() || app.awaitsTraversal();
+          if (!more || System.nanoTime() >= deadline) break;
+        }
+      } else {
         app.idleTurn(shared);
-        boolean more = !app.pending.isEmpty() || !app.closing.isEmpty()
-            || app.loopers.delayNanos(app.nowNanos()) <= 0
-            || app.awaitsTraversal();
-        if (!more || System.nanoTime() >= deadline) break;
       }
     }
     vm.threads.checkFailure();

@@ -249,7 +249,7 @@ final class GuestNio extends FileSystem {
     @Override public void createSymbolicLink(Path link, Path target, FileAttribute<?>... attrs) throws IOException {
       if (info(link, LinkOption.NOFOLLOW_LINKS) != null) throw new FileAlreadyExistsException(link.toString());
       parent(link);
-      if (!vm.storage.symlink(target.toString(), text(link))) throw new AccessDeniedException(link.toString());
+      if (vm.storage.symlink(target.toString(), text(link)) != 0) throw new AccessDeniedException(link.toString());
     }
     @Override public Path readSymbolicLink(Path link) throws IOException {
       String target = vm.storage.readlink(text(link));

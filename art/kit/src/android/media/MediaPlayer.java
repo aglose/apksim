@@ -55,7 +55,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
   private SurfaceHolder holder;
   private Surface surface;
   private MediaPlayer nextPlayer;
-  private long startClockMs;
+  private long startClockNs;
   private int positionMs;
   private int lastRenderedFrame = -1;
   private boolean firstFrameReported;
@@ -333,8 +333,8 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
       syncFrameRate = -1f;
     }
     state = STARTED;
-    startClockMs = SystemClock.uptimeMillis();
     renderCurrentFrame();
+    startClockNs = SystemClock.elapsedRealtimeNanos();
     scheduleTick();
   }
 
@@ -368,7 +368,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     if (state != PREPARED && state != STARTED && state != PAUSED && state != COMPLETED) { wrong(); return; }
     if (state == COMPLETED) state = PAUSED;
     positionMs = (int) Math.max(0, Math.min(durationMs, msec));
-    startClockMs = SystemClock.uptimeMillis();
+    startClockNs = SystemClock.elapsedRealtimeNanos();
     lastRenderedFrame = -1;
     renderCurrentFrame();
     if (state == STARTED) scheduleTick();
@@ -381,8 +381,8 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
 
   private int currentPositionLocked() {
     if (state == STARTED) {
-      long elapsed = Math.max(0, SystemClock.uptimeMillis() - startClockMs);
-      long pos = positionMs + Math.round(elapsed * (double) rate.getSpeed());
+      long elapsedNs = Math.max(0, SystemClock.elapsedRealtimeNanos() - startClockNs);
+      long pos = positionMs + (long) Math.floor((elapsedNs / 1_000_000.0) * (double) rate.getSpeed());
       return durationMs > 0 ? (int) Math.min(durationMs, pos) : (int) pos;
     }
     return positionMs;
@@ -481,7 +481,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     if (pos >= durationMs) {
       if (looping) {
         positionMs = 0;
-        startClockMs = SystemClock.uptimeMillis();
+        startClockNs = SystemClock.elapsedRealtimeNanos();
         lastRenderedFrame = -1;
         renderCurrentFrame();
         scheduleTick();
@@ -614,7 +614,7 @@ public class MediaPlayer implements AudioRouting, VolumeAutomation {
     float oldSpeed = rate.getSpeed();
     if (state == STARTED && nextSpeed != oldSpeed) {
       positionMs = currentPositionLocked();
-      startClockMs = SystemClock.uptimeMillis();
+      startClockNs = SystemClock.elapsedRealtimeNanos();
     }
     rate = new PlaybackParams().setSpeed(nextSpeed).setPitch(nextPitch).setAudioFallbackMode(nextFallback);
     if (state == PREPARED || state == PAUSED || state == COMPLETED) {

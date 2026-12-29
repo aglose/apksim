@@ -102,7 +102,7 @@ public class VideoView extends SurfaceView implements MediaController.MediaPlaye
       width = p.getVideoWidth();
       height = p.getVideoHeight();
       if (seek != 0) seekTo(seek);
-      requestLayout();
+      if (width != 0 && height != 0) requestLayout();
       if (target == PLAYING) { start(); if (controls != null) controls.show(); }
     });
     mp.setOnVideoSizeChangedListener((p, w, h) -> { width = w; height = h; if (w != 0 && h != 0) requestLayout(); });
