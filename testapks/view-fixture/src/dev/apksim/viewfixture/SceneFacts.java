@@ -239,7 +239,7 @@ final class SceneFacts {
     say("scene.begun", () -> Facts.box(box) + told);
     pixels(c, h, where, 500, "scene.half", new int[][] {{5, 5}, {95, 15}, {190, 5}, {5, 90}, {190, 90}}, () -> {
       say("scene.half.views", () -> Facts.box(box) + " " + come.getAlpha() + come.getTransitionAlpha() + told);
-      pixels(c, h, where, 1200, "scene.after", new int[][] {{5, 5}, {95, 15}, {190, 5}, {5, 90}, {190, 90}}, () -> {
+      ended(h, told, 0, () -> pixels(c, h, where, 200, "scene.after", new int[][] {{5, 5}, {95, 15}, {190, 5}, {5, 90}, {190, 90}}, () -> {
         say("scene.after.views", () -> Facts.box(box) + " " + come.getTransitionAlpha() + told + box.getTranslationX());
         List<Object> noted = new ArrayList<>();
         Transition watch = new Transition() {
@@ -253,8 +253,13 @@ final class SceneFacts {
           say("scene.cut", () -> { TransitionManager.endTransitions(scene); return Facts.box(box) + noted; });
           control(c, then);
         }, 200);
-      });
+      }));
     });
+  }
+  /** Goes on once the transition has said that it ended (its views start after one another, so not after its duration), or after 10 s. */
+  private static void ended(Handler h, List<String> told, int looks, Runnable then) {
+    if (told.contains("end") || looks == 100) then.run();
+    else h.postDelayed(() -> ended(h, told, looks + 1, then), 100);
   }
   private static void control(Main c, Runnable then) {
     List<String> told = new ArrayList<>();
