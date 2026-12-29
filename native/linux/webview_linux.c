@@ -1825,6 +1825,7 @@ static gboolean on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decisi
 
     if (!is_new_win && v->loading_file_bytes && starts_ci(url, "file://")) {
       v->loading_file_bytes = FALSE;
+      v->app_undecided = FALSE;  // the latest load is the app's file, asked about here
       g_free(url);
       webkit_policy_decision_use(decision);
       return TRUE;
@@ -1873,8 +1874,9 @@ static gboolean on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decisi
       }
     }
 
-    // Only its own address ends the wait: an earlier load's question may still arrive, and is the app's too.
-    if (is_mine && url_matches_app) v->app_undecided = FALSE;
+    // Only its own address ends the wait: an earlier load's question may still arrive, and is the app's too. A reload
+    // may be of another address than the one kept (after pushState).
+    if (is_mine && (url_matches_app || nav_type == WEBKIT_NAVIGATION_TYPE_RELOAD)) v->app_undecided = FALSE;
 
     if (!is_new_win && (is_mine || is_in_page || is_script)) {
       free(sch);

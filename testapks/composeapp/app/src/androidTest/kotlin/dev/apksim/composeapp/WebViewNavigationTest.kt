@@ -735,6 +735,29 @@ class WebViewNavigationTest {
     }
   }
 
+  /** A page that reloads itself after the app loaded or reloaded it is the page's own navigation, and asked about. */
+  @Test fun aPagesOwnReloadOfWhatTheAppLoadedIsAsked() {
+    val web = web()
+    onMain { web.settings.allowFileAccess = true }
+    val file = "file:///android_asset/web/next.html"
+    onMain { web.loadUrl(file) }
+    waitFor("the file") { heard.contains("finished $file") }
+    heard.clear()
+    evaluate(web, "location.reload(); 0")
+    waitFor("the file again") { heard.contains("finished $file") }
+    assertEquals("$heard", listOf("asked $file"), heard.filter { it.startsWith("asked") })
+
+    load(web, start)
+    evaluate(web, "history.pushState(null, '', 'b.html'); 0")
+    heard.clear()
+    val pushed = BASE.replace("page.html", "b.html")
+    onMain { web.reload() }
+    waitFor("the reload") { heard.any { it.startsWith("finished") } }
+    heard.clear()
+    evaluate(web, "location.href = '$BASE'; 0")
+    waitFor("the page's own navigation from $pushed") { heard.any { it.startsWith("asked") } }
+  }
+
   // ---------------------------------------------------------------- pages that take their time
 
   private fun onScreen(block: (WebView) -> Unit) {
