@@ -1372,6 +1372,23 @@ class WebViewInputTest {
       val before = number("lines.length")
       Thread.sleep(1500)
       assertEquals("resized again and again", before, number("lines.length"), 0.0)
+      val right = (number("document.getElementById('tall').offsetWidth") - 10).toFloat() * density
+      val colour = onMain {
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        web.draw(Canvas(bitmap).apply { translate(-right, -20f) })
+        bitmap.getPixel(0, 0).also { bitmap.recycle() }
+      }
+      assertEquals("its right side at $right is drawn: ${Integer.toHexString(colour)}", 0, Color.green(colour))
     }
+  }
+
+  /** Made as high as its page once that is there: as high as if it had been so from the start. */
+  @Test fun aViewThatTakesThePagesHeightLater() = page("<div style='height:100vh'></div><div style='height:50px'></div>", setUp = {
+    (it.web.parent as ViewGroup).removeView(it.web)
+    it.setContentView(FrameLayout(it).apply { addView(it.web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) })
+  }) {
+    settled()
+    onMain { web.layoutParams = web.layoutParams.apply { height = WRAP_CONTENT } }
+    waitFor("a small view") { onMain { web.height } in 1..(100 * density).toInt() }
   }
 }

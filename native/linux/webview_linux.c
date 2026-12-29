@@ -616,7 +616,8 @@ static gboolean view_is_giant(SimView *v) {
   double d = v->density > 0 ? v->density : 1.0f;
   double h = v->content_h * d;
   if (!v->open_height) return FALSE;
-  if (h > 16000.0 || v->stays_giant) return TRUE;
+  if (h > 16000.0) return TRUE;
+  if (v->stays_giant) return v->open_width <= 0;  // (at open width: pictured whole, as below)
   if (v->open_width > 0 && v->content_w * d > v->open_width + d) return FALSE;
   int drawn = MIN(16384, (16 << 20) / CLAMP(v->width_px, 1, 16384));
   return v->height_px > 0 && v->height_px < drawn && h > v->height_px + d;
@@ -897,7 +898,10 @@ static void view_content(SimView *v, int64_t cw, int64_t ch) {
   v->content_w = cw;
   v->content_h = ch;
   gboolean is_giant = view_is_giant(v);
-  if (v->leaving && is_giant) v->stays_giant = TRUE;
+  if (v->leaving && is_giant) {
+    v->stays_giant = TRUE;
+    is_giant = view_is_giant(v);
+  }
   v->leaving = was_giant && !is_giant;
   if (was_giant == is_giant) return;
   apply_size(v);
@@ -3184,8 +3188,13 @@ static void do_resize_ready(void *arg) {
     v->width_px = a->w > 0 ? a->w : 1;
     v->height_px = a->h > 0 ? a->h : 1;
     v->open_width = a->open_width;
+    gboolean opened = a->open_height && !v->open_height;
     v->open_height = a->open_height;
     if (a->density > 0) v->density = a->density;
+    if (opened) {  // as for a page's first measurement: what is known is its height at the view's
+      v->content_w = v->content_h = 0;
+      v->remeasure = TRUE;
+    }
     apply_size(v);
     if (view_is_giant(v)) v->remeasure = FALSE;
     v->force_frame = TRUE;
