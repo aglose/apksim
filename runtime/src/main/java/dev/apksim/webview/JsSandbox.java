@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -81,6 +82,9 @@ public final class JsSandbox {
   private record Binding(String owner, ComponentName component, Executor executor, Service service) {}
 
   private static final Map<ServiceConnection, Binding> BINDINGS = new ConcurrentHashMap<>();
+  // AndroidX unbinds on death without closing. Instrumentation still knows the unbound connection.
+  // Keep its owner until desktop teardown, without extending the lifetime of ordinary clients.
+  private static final Map<ServiceConnection, String> CLIENTS = java.util.Collections.synchronizedMap(new WeakHashMap<>());
   private static final AtomicLong COUNT = new AtomicLong();
   private static volatile boolean toldWhy;
 
@@ -100,6 +104,7 @@ public final class JsSandbox {
     Binding b = new Binding(owner, component, executor, new Service(engine));
     // Bound already by this connection: as on a device, it is not called again.
     if (BINDINGS.putIfAbsent(connection, b) != null) return true;
+    if (owner != null && isClient(connection)) CLIENTS.put(connection, owner);
     post(b, () -> {
       if (BINDINGS.get(connection) == b) connection.onServiceConnected(component, b.service);
     });
@@ -114,18 +119,34 @@ public final class JsSandbox {
     return true;
   }
 
-  /** A desktop app went away without unbinding. Leave the other apps' engines running. */
+  /** A desktop app went away. Release its clients even if service death already unbound them. */
   public static List<ServiceConnection> teardown(String pkg) {
     List<ServiceConnection> gone = new ArrayList<>();
     BINDINGS.forEach((connection, b) -> {
       if (!pkg.equals(b.owner)) return;
       b.service.end();
       // Keep the binding through close(): AndroidX unbinds synchronously.
-      releaseClient(connection, b.component);
+      CLIENTS.remove(connection);
+      if (isClient(connection)) releaseClient(connection, b.component);
       BINDINGS.remove(connection, b);
       gone.add(connection);
     });
+    List<ServiceConnection> unbound = new ArrayList<>();
+    synchronized (CLIENTS) {
+      CLIENTS.entrySet().removeIf(entry -> {
+        if (!pkg.equals(entry.getValue())) return false;
+        unbound.add(entry.getKey());
+        return true;
+      });
+    }
+    // close() can itself call unbindService. Never hold the clients lock across the call.
+    for (ServiceConnection connection : unbound) releaseClient(connection, null);
+    gone.addAll(unbound);
     return gone;
+  }
+
+  private static boolean isClient(ServiceConnection connection) {
+    return connection.getClass().getName().equals("androidx.javascriptengine.JavaScriptSandbox$ConnectionSetup");
   }
 
   /**
@@ -134,13 +155,12 @@ public final class JsSandbox {
    * AndroidX releases the guard and fails the pending future on disconnect.
    */
   private static void releaseClient(ServiceConnection connection, ComponentName component) {
-    if (!connection.getClass().getName().equals("androidx.javascriptengine.JavaScriptSandbox$ConnectionSetup")) return;
     try {
       var field = connection.getClass().getDeclaredField("mJsSandbox");
       field.setAccessible(true);
       AutoCloseable client = (AutoCloseable) field.get(connection);
       if (client != null) client.close();
-      else connection.onServiceDisconnected(component);
+      else if (component != null) connection.onServiceDisconnected(component);
     } catch (Exception | LinkageError e) {
       System.err.println("[apksim] JavaScriptSandbox: could not release desktop client: " + e);
     }
@@ -148,6 +168,7 @@ public final class JsSandbox {
 
   /** Between tests: nothing of one runs on into the next. */
   public static void reset() {
+    CLIENTS.clear();
     List<Isolate> ended = new ArrayList<>();
     for (ServiceConnection c : BINDINGS.keySet()) {
       Binding b = BINDINGS.remove(c);
@@ -452,7 +473,7 @@ public final class JsSandbox {
   }
 
   /** A script in a file or a pipe, by the rules the library states for it. */
-  private static String read(AssetFileDescriptor file) throws IOException {
+  private static String read(AssetFileDescriptor file) throws IOException, InterruptedException {
     long start = file.getStartOffset(), length = file.getLength();
     if (start < 0) throw new IllegalArgumentException("AssetFileDescriptor offset should be >= 0");
     if (length == AssetFileDescriptor.UNKNOWN_LENGTH && start != 0) {
@@ -467,6 +488,7 @@ public final class JsSandbox {
       FileChannel channel = stream.getChannel();
       boolean seekable = file.getParcelFileDescriptor().getStatSize() >= 0;
       if (!seekable && start != 0) throw new IOException("cannot seek in a pipe");
+      if (!seekable) LocalSockets.awaitScript(file.getFileDescriptor(), channel, length);
       int limit = length == AssetFileDescriptor.UNKNOWN_LENGTH ? Integer.MAX_VALUE : (int) length;
       ByteArrayOutputStream script = new ByteArrayOutputStream();
       ByteBuffer chunk = ByteBuffer.allocate(Math.min(limit, 8192));
@@ -510,19 +532,8 @@ public final class JsSandbox {
         }
       }).start();
       writerStarted = true;
-      int start = data.dataPosition();
       data.writeTypedObject(new AssetFileDescriptor(pipe[0], 0, bytes.length), 0);
-      boolean accepted = false;
-      try {
-        accepted = callback(e.callback, error < 0 ? REPORT_RESULT_WITH_FD : REPORT_ERROR_WITH_FD, data, reply);
-      } finally {
-        // A rejected transaction has no reader to take the Parcel's duplicate. Reclaim it before recycling,
-        // or a large result keeps its writer blocked even after the service ends.
-        if (!accepted) {
-          data.setDataPosition(start);
-          closeQuietly(data.readTypedObject(AssetFileDescriptor.CREATOR));
-        }
-      }
+      callback(e.callback, error < 0 ? REPORT_RESULT_WITH_FD : REPORT_ERROR_WITH_FD, data, reply);
     } finally {
       if (pipe != null) {
         closeQuietly(pipe[0]);
@@ -533,17 +544,15 @@ public final class JsSandbox {
     }
   }
 
-  private static boolean callback(IBinder client, int code, Parcel data, Parcel reply) throws IOException {
+  private static void callback(IBinder client, int code, Parcel data, Parcel reply) throws IOException {
     try {
       if (!client.transact(code, data, reply, reply == null ? IBinder.FLAG_ONEWAY : 0)) {
         throw new IOException("the callback did not accept transaction " + code);
       }
       if (reply != null) reply.readException();
-      return true;
     } catch (RemoteException | RuntimeException x) {
       // As from another process: what a callback throws does not reach the service, nor stop the next evaluation.
       System.err.println("[apksim] JavaScriptSandbox: the app's callback failed: " + x);
-      return false;
     }
   }
 

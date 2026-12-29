@@ -187,6 +187,9 @@ class CrossAppActivity : androidx.activity.ComponentActivity() {
           pfd.use(p::readFile)
         }
         val noteCopy = p.openNote().use { it.dup().use(p::readFile) }
+        val (reader, writer) = ParcelFileDescriptor.createPipe()
+        ParcelFileDescriptor.AutoCloseOutputStream(writer).use { it.write("from a pipe".toByteArray()) }
+        check(reader.use(p::readFile) == "from a pipe")
         val before = openFiles()
         repeat(50) {
           val bare = ParcelFileDescriptor.open(mine, ParcelFileDescriptor.MODE_READ_ONLY).use { ParcelFileDescriptor.dup(it.fileDescriptor) }

@@ -20,16 +20,42 @@ public class ShadowSimParcel extends ShadowParcel {
   /** A duplicate, and the Parcels that hold it (appendFrom). */
   private static final class Held {
     final FileDescriptor fd;
+    final int transitId;  // a ParcelFileDescriptor instead of a bare descriptor
     int parcels = 1;
 
-    Held(FileDescriptor fd) {
+    Held(FileDescriptor fd, int transitId) {
       this.fd = fd;
+      this.transitId = transitId;
     }
   }
 
   /** What each Parcel holds, by its native pointer and then by position. Nearly always empty. */
   private static final Map<Long, TreeMap<Integer, Held>> HELD = new HashMap<>();
   private static volatile boolean any;
+
+  /** A Parcel owns this duplicate until CREATOR takes it out of transit, or its last copy goes away. */
+  static void holdTransit(Parcel parcel, int at, int id) {
+    long ptr = org.robolectric.util.ReflectionHelpers.getField(parcel, "mNativePtr");
+    hold(ptr, at, new Held(null, id));
+  }
+
+  /** DesktopBinders copies items itself. Share transit IDs as appendFrom does, and let it dup bare fds. */
+  static Map<Integer, FileDescriptor> copyDescriptors(long from, long to) {
+    if (!any) return Map.of();
+    synchronized (HELD) {
+      TreeMap<Integer, Held> source = HELD.get(from);
+      if (source == null) return Map.of();
+      Map<Integer, FileDescriptor> bare = new HashMap<>();
+      source.forEach((at, h) -> {
+        if (h.fd != null) bare.put(at, h.fd);
+        else {
+          h.parcels++;
+          hold(to, at, h);
+        }
+      });
+      return bare;
+    }
+  }
 
   @Implementation
   protected static long nativeWriteFileDescriptor(long parcel, FileDescriptor fd) {
@@ -41,7 +67,7 @@ public class ShadowSimParcel extends ShadowParcel {
     }
     int at = nativeDataPosition(parcel);
     long answer = ShadowParcel.nativeWriteFileDescriptor(parcel, copy);
-    hold(parcel, at, new Held(copy));
+    hold(parcel, at, new Held(copy, 0));
     return answer;
   }
 
@@ -53,7 +79,7 @@ public class ShadowSimParcel extends ShadowParcel {
     synchronized (HELD) {
       TreeMap<Integer, Held> here = HELD.get(parcel);
       Held h = here == null ? null : here.get(at);
-      if (h == null || Descriptors.number(h.fd) != number) return null;
+      if (h == null || h.fd == null || Descriptors.number(h.fd) != number) return null;
       try {
         return Descriptors.owning(Descriptors.dup(h.fd));
       } catch (IOException e) {
@@ -124,7 +150,7 @@ public class ShadowSimParcel extends ShadowParcel {
     synchronized (HELD) {
       TreeMap<Integer, Held> here = HELD.get(parcel);
       if (here == null) return;
-      Map<Integer, Held> gone = here.tailMap(size);
+      Map<Integer, Held> gone = here.tailMap(Math.max(0, size - Integer.BYTES + 1));
       gone.values().forEach(ShadowSimParcel::letGo);
       gone.clear();
       if (here.isEmpty()) HELD.remove(parcel);
@@ -134,6 +160,10 @@ public class ShadowSimParcel extends ShadowParcel {
 
   private static void letGo(Held h) {
     if (h == null || --h.parcels > 0) return;
+    if (h.fd == null) {
+      RemoteFds.sent(h.transitId);
+      return;
+    }
     try {
       Descriptors.close(h.fd);
     } catch (IOException ignored) {

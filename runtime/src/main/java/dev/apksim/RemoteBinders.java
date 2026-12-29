@@ -509,7 +509,7 @@ final class RemoteBinders {
           for (int i = 0; i < n; i++) writeItem.invoke(buf, newItem.newInstance(4, in.readInt()));
           continue;
         }
-        Object v = kind == T_GAP ? new byte[n] : read(in);
+        Object v = kind == T_GAP ? new byte[n] : read(in, p);
         writeItem.invoke(buf, newItem.newInstance(n, v));
       }
       p.setDataPosition(0);
@@ -518,7 +518,7 @@ final class RemoteBinders {
     }
   }
 
-  private static Object read(DataInputStream in) throws IOException {
+  private static Object read(DataInputStream in, Parcel parcel) throws IOException {
     byte t = in.readByte();
     switch (t) {
       case T_NULL:
@@ -550,7 +550,9 @@ final class RemoteBinders {
         return b;
       }
       case T_FILE:
-        return RemoteFds.open(in.readUTF(), in.readUTF(), in.readLong());
+        int id = RemoteFds.open(in.readUTF(), in.readUTF(), in.readLong());
+        ShadowSimParcel.holdTransit(parcel, parcel.dataPosition(), id);
+        return id;
       case T_BINDER:
         return get(in.readInt(), in.readLong(), in.readInt());
       case T_OBJECT: {

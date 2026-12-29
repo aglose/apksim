@@ -285,7 +285,7 @@ class DescriptorOwnershipTest {
     readOnly(file("twice", "abcdef")).use { pfd ->
       val first = sent(pfd)
       sent(pfd).use { second ->
-        first.close()  // never opened, so it still owns a duplicate in transit
+        first.close()  // never used by the recipient
         assertEquals("abc", read(second.fd, 3))
         assertEquals("def", read(pfd.fd))
       }
@@ -324,6 +324,54 @@ class DescriptorOwnershipTest {
     ParcelFileDescriptor.AutoCloseOutputStream(writes).use { it.write("abc".toByteArray()) }
     ParcelFileDescriptor.AutoCloseOutputStream(second).use { it.write("def".toByteArray()) }
     assertEquals("abcdef", input.use { String(it.readBytes()) })  // ends, so no descriptor was left open
+  }
+
+  @Test
+  fun discardedParcelDataReleasesUnreadWriters() {
+    for (truncate in listOf(false, true)) {
+      val (reads, writes) = ParcelFileDescriptor.createPipe()
+      reads.use {
+        val parcel = Parcel.obtain()
+        try {
+          parcel.writeInt(42)
+          val start = parcel.dataPosition()
+          writes.use { repeat(20) { writes.writeToParcel(parcel, 0) } }
+          if (truncate) parcel.setDataSize(start) else parcel.recycle()
+          // A leaked writer would block a normal read forever. A nonblocking one gets EAGAIN.
+          Os.fcntlInt(reads.fileDescriptor, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+          assertEquals(0, Os.read(reads.fileDescriptor, ByteArray(1), 0, 1))
+        } finally {
+          if (truncate) parcel.recycle()
+        }
+      }
+    }
+  }
+
+  @Test
+  fun appendedDescriptorOutlivesBothParcels() {
+    copiedDescriptor { source, copy -> copy.appendFrom(source, 0, source.dataSize()) }
+  }
+
+  @Test
+  fun desktopDescriptorOutlivesBothParcels() {
+    org.junit.Assume.assumeTrue(android.os.Build.FINGERPRINT == "robolectric")
+    val binders = Class.forName("dev.apksim.DesktopBinders", true, Parcel::class.java.classLoader)
+    val transfer = binders.getDeclaredMethod("copyParcel", Parcel::class.java, Parcel::class.java,
+      String::class.java, String::class.java).apply { isAccessible = true }
+    copiedDescriptor { source, copy -> transfer.invoke(null, source, copy, context.packageName, "dev.apksim.guest") }
+  }
+
+  private fun copiedDescriptor(transfer: (Parcel, Parcel) -> Unit) {
+    val source = Parcel.obtain()
+    val copy = Parcel.obtain()
+    readOnly(file("append", "abcdef")).use { it.writeToParcel(source, 0) }
+    transfer(source, copy)
+    source.recycle()
+    copy.setDataPosition(0)
+    val received = ParcelFileDescriptor.CREATOR.createFromParcel(copy)
+    copy.setDataSize(0)
+    copy.recycle()
+    received.use { assertEquals("abcdef", read(it.fd)) }
   }
 
   @Test

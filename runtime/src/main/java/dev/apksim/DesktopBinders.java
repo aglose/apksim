@@ -29,7 +29,6 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -373,7 +372,6 @@ final class DesktopBinders {
   // ---------------------------------------------------------------- in-JVM Parcel copying
 
   private static Field nativePtr, registry, dataField, dataSizeField, itemSizeField, itemValueField;
-  private static Field shadowSimParcelAny, shadowSimParcelHeld, heldFdField;
   private static Method getNativeObject, writeItem;
   private static Constructor<?> newItem;
 
@@ -400,14 +398,6 @@ final class DesktopBinders {
     writeItem.setAccessible(true);
     Object reg = registry.get(null);
     getNativeObject = reg.getClass().getMethod("getNativeObject", long.class);
-
-    shadowSimParcelAny = ShadowSimParcel.class.getDeclaredField("any");
-    shadowSimParcelAny.setAccessible(true);
-    shadowSimParcelHeld = ShadowSimParcel.class.getDeclaredField("HELD");
-    shadowSimParcelHeld.setAccessible(true);
-    Class<?> heldCls = Class.forName("dev.apksim.ShadowSimParcel$Held", true, ShadowSimParcel.class.getClassLoader());
-    heldFdField = heldCls.getDeclaredField("fd");
-    heldFdField.setAccessible(true);
   }
 
   private static Object buffer(Parcel p) throws ReflectiveOperationException {
@@ -433,7 +423,7 @@ final class DesktopBinders {
       dst.setDataPosition(0);
       Object dstBuf = buffer(dst);
 
-      Map<Integer, FileDescriptor> bareFds = heldBareFds(srcPtr);
+      Map<Integer, FileDescriptor> bareFds = ShadowSimParcel.copyDescriptors(srcPtr, nativePtr.getLong(dst));
       int pos = 0;
       while (pos < size) {
         Object it = Array.get(items, pos);
@@ -445,7 +435,7 @@ final class DesktopBinders {
           continue;
         }
         int n = itemSizeField.getInt(it);
-        if (bareFds != null && bareFds.containsKey(pos)) {
+        if (bareFds.containsKey(pos)) {
           dst.setDataPosition(pos);
           dst.writeFileDescriptor(bareFds.get(pos));
           pos += Math.max(n, 1);
@@ -462,21 +452,6 @@ final class DesktopBinders {
       dst.setDataPosition(0);
     } catch (IOException | ReflectiveOperationException e) {
       throw new IllegalStateException("cannot copy desktop Parcel from " + senderPkg + " to " + receiverPkg + ": " + e, e);
-    }
-  }
-
-  @SuppressWarnings("unchecked")
-  private static Map<Integer, FileDescriptor> heldBareFds(long srcPtr) throws IllegalAccessException {
-    if (!shadowSimParcelAny.getBoolean(null)) return null;
-    Map<Long, TreeMap<Integer, Object>> held = (Map<Long, TreeMap<Integer, Object>>) shadowSimParcelHeld.get(null);
-    synchronized (held) {
-      TreeMap<Integer, Object> map = held.get(srcPtr);
-      if (map == null || map.isEmpty()) return null;
-      Map<Integer, FileDescriptor> copy = new HashMap<>(map.size());
-      for (Map.Entry<Integer, Object> e : map.entrySet()) {
-        copy.put(e.getKey(), (FileDescriptor) heldFdField.get(e.getValue()));
-      }
-      return copy;
     }
   }
 

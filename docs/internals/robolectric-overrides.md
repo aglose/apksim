@@ -20,7 +20,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `writeItem`, and `FakeEncodedItem(int, Object)` with its `sizeBytes` and `value`. Re-check them at every Robolectric
   upgrade: only `scripts/crossapp-check.py` (ci-smoke's device leg) would catch a break. ShadowParcel stores a file
   descriptor as its int, so a bare descriptor cannot cross (the other app reads null). `RemoteFds` subclasses `ShadowParcelFileDescriptor`
-  (running instances; SimRunner adds it) and reads its private `file`, `origFile`, `origMode`, `lazyFileId`,
+  (running instances; SimRunner adds it) and reads its private `file`, `origFile`, `origMode`,
   `filesInTransitById` and `NEXT_FILE_ID`, and for `LocalSockets.ShadowSimParcelFileDescriptor`
   `closed`, `handler` and `onCloseListener`: the same rule applies to them (`DescriptorOwnershipTest` reads those).
 - ART's own methods of `java.io.FileDescriptor` (`getInt$`, `setInt$`, `release$`, `getOwnerId$`, `setOwnerId$`,
@@ -52,8 +52,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Who keeps the file once its sender closes it has a descriptor of its own: `ShadowSimParcel` writes the number of a duplicate, closed with the
   Parcel's data (recycle, a smaller data size; an `appendFrom` shares it), and gives each reader another; a `ParcelFileDescriptor` puts a duplicate
   in Robolectric's transit on every write, even when an earlier copy still waits there. Sharing an ID lost the second
-  transfer when two isolates got the same descriptor at once. A Parcel going to another app releases its duplicate
-  after encoding (that app opens a file by its path).
+  transfer when two isolates got the same descriptor at once. `ShadowSimParcel.HELD` counts each transit ID
+  across `appendFrom` and `DesktopBinders.copyParcel`. Recycling, destroying or shortening the last Parcel closes
+  an unread duplicate, including one decoded from another app. The shadow wraps Robolectric's `CREATOR` to
+  claim the file before returning the descriptor. It then belongs to the reader even when the Parcel goes away,
+  and concurrent first uses cannot race to remove the same ID. A Parcel going to another app releases its
+  duplicate after encoding (that app opens a file by its path).
   For one made from a bare descriptor (`RemoteFds.NONE`), sending -1 made the peer's CREATOR construct a
   ParcelFileDescriptor with no file in transit. Opening the stream failed before it could close that wrapper.
   `RemoteBinders.encode` now releases the duplicates and refuses the call locally. The peer logged 50 CloseGuard
@@ -64,10 +68,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ends had open, so a read that caught up with the writer, or came first, answered the end of the content: a service
   or provider that answers with a stream it is still writing was cut short. Beside other apps (`SystemLink.linked`) it
   is still a file, because RemoteFds hands a file over by its path, except for the local JavaScript sandbox's
-  own pipes (webview.md). Not done: the message of a `closeWithError` does not reach the other end;
+  own pipes. `LocalSockets.LinkedPipe` tracks local readers and writers of those files for script input (webview.md).
+  Not done: the message of a `closeWithError` does not reach the other end;
   a thread that waits in a read of a pipe is not woken when another thread closes the reading end (a device throws InterruptedIOException there), only when the last writer closes;
-  a `ParcelFileDescriptor`'s duplicate in a Parcel nobody reads stays open, so the reader of a pipe whose writing end is in one waits;
-  two read from the same place in one Parcel share a duplicate, so closing one unused closes the other's.
+  the same `ParcelFileDescriptor` item can be read only once, including across copies of that Parcel.
   A non-blocking descriptor with nothing to read or no room is EAGAIN (0, which is the end of a file); `sendfile` and `splice` stop there, with what had no room still in the input. `OsDescriptorsTest`; its last test has eight threads open, share and
   close at once. Not done: sockets (`Os.socket`), `Os.poll` of a pipe, fdsan's tags, `Parcel.hasFileDescriptors`; on a Mac `fcntl` has only the
   commands to duplicate and to get and set flags. A number closed behind its owner's back (by native code, or through a second FileDescriptor of the

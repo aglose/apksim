@@ -239,10 +239,36 @@ class JavaScriptSandboxTest {
     }
   }
 
+  @Test fun concurrentSubmissionsAfterUnparceling() {
+    needsAnEngine()
+    val file = File(context.cacheDir, "unopened.js").apply { writeText("'shared'") }
+    connect().use { s ->
+      val isolates = List(2) { s.createIsolate() }
+      val start = CyclicBarrier(2)
+      repeat(40) {
+        val parcel = Parcel.obtain()
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { it.writeToParcel(parcel, 0) }
+        parcel.setDataPosition(0)
+        val pfd = ParcelFileDescriptor.CREATOR.createFromParcel(parcel)
+        parcel.recycle()
+        pfd.use {
+          val calls = isolates.map { isolate ->
+            CompletableFuture.supplyAsync {
+              start.await(5, TimeUnit.SECONDS)
+              isolate.evaluateJavaScriptAsync(pfd)
+            }
+          }
+          for (call in calls) assertEquals("shared", call.get(10, TimeUnit.SECONDS).value())
+        }
+      }
+    }
+  }
+
   @Test fun noResultPipeEndsTheSandbox() {
     needsAnEngine()
     assumeTrue("apksim's pipe implementation", simulated)
-    connect().use { s ->
+    val before = boundConnections().toList()
+    guestConnect().use { s ->
       val i = s.createIsolate()
       assertEquals("ready", i.run("'ready'"))
       val other = s.createIsolate().evaluateJavaScriptAsync("while (true) {}")
@@ -263,6 +289,10 @@ class JavaScriptSandboxTest {
           functions["pipe"] = pipe
         }
       }
+      // AndroidX has unbound after service death but the guest never called close().
+      assertEquals(before, boundConnections())
+      ipc.getMethod("teardown", String::class.java).invoke(null, guest)
+      guestConnect().use { again -> assertEquals("revived", again.createIsolate().run("'revived'")) }
     }
     noWorkers()
   }
@@ -431,17 +461,18 @@ class JavaScriptSandboxTest {
     return shadow.javaClass.getMethod("getBoundServiceConnections").invoke(shadow) as List<*>
   }
 
+  private val ipc get() = Class.forName("dev.apksim.DesktopIpc", true, WebView::class.java.classLoader)
+  private val guest = "dev.apksim.guest"
+  private fun guestConnect(): JavaScriptSandbox {
+    lateinit var future: ListenableFuture<JavaScriptSandbox>
+    ipc.getMethod("withPackage", String::class.java, Runnable::class.java)
+      .invoke(null, guest, Runnable { future = JavaScriptSandbox.createConnectedInstanceAsync(context) })
+    return future.value()
+  }
+
   @Test fun desktopRevivalCanReconnect() {
     needsAnEngine()
     assumeTrue("apksim's desktop", simulated)
-    val ipc = Class.forName("dev.apksim.DesktopIpc", true, WebView::class.java.classLoader)
-    val guest = "dev.apksim.guest"
-    fun guestConnect(): JavaScriptSandbox {
-      lateinit var future: ListenableFuture<JavaScriptSandbox>
-      ipc.getMethod("withPackage", String::class.java, Runnable::class.java)
-        .invoke(null, guest, Runnable { future = JavaScriptSandbox.createConnectedInstanceAsync(context) })
-      return future.value()
-    }
     val before = boundConnections().toList()
     guestConnect().use { old ->
       val isolate = old.createIsolate()
@@ -458,8 +489,6 @@ class JavaScriptSandboxTest {
   @Test fun desktopTeardownEndsOnlyTheOwnersScripts() {
     needsAnEngine()
     assumeTrue("apksim's desktop", simulated)
-    val ipc = Class.forName("dev.apksim.DesktopIpc", true, WebView::class.java.classLoader)
-    val guest = "dev.apksim.guest"
     connect().use { s ->
       s.createIsolate().use { survivor ->
         assertEquals("ready", survivor.run("'ready'"))

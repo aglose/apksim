@@ -4,6 +4,8 @@ import android.net.Credentials;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.os.ParcelFileDescriptor;
+import android.os.Parcelable;
 import android.system.OsConstants;
 import android.system.StructPollfd;
 import java.io.FileDescriptor;
@@ -56,6 +58,45 @@ public final class LocalSockets {
   /** For services in this JVM, even when other apps run beside it. */
   public static android.os.ParcelFileDescriptor[] localPipe() throws IOException {
     return RemoteFds.pipe();
+  }
+
+  // A linked app may hand either end to another app by path. For a local script, remember which
+  // descriptors belong to that file-backed pipe so the service can wait for its last writer.
+  private static volatile boolean hasLinkedPipes;
+  private static final class LinkedPipe {
+    static final Map<FileDescriptor, LinkedPipe> ENDS = new java.util.WeakHashMap<>();
+    final Set<FileDescriptor> writers = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+  }
+
+  static void copyPipeEnd(FileDescriptor from, FileDescriptor to) {
+    if (!hasLinkedPipes) return;
+    synchronized (LinkedPipe.ENDS) {
+      LinkedPipe pipe = LinkedPipe.ENDS.get(from);
+      if (pipe == null) return;
+      LinkedPipe.ENDS.put(to, pipe);
+      if (pipe.writers.contains(from)) pipe.writers.add(to);
+    }
+  }
+
+  private static boolean linkedReader(FileDescriptor fd) {
+    if (!hasLinkedPipes) return false;
+    synchronized (LinkedPipe.ENDS) {
+      LinkedPipe pipe = LinkedPipe.ENDS.get(fd);
+      return pipe != null && !pipe.writers.contains(fd);
+    }
+  }
+
+  /** A file-backed pipe has no blocking read. Wait interruptibly for the requested bytes or EOF.
+   * The writer may close through a stream, without going through the ParcelFileDescriptor shadow. */
+  public static void awaitScript(FileDescriptor fd, java.nio.channels.FileChannel channel, long length)
+      throws IOException, InterruptedException {
+    if (!linkedReader(fd)) return;
+    while (length < 0 || channel.size() < length) {
+      synchronized (LinkedPipe.ENDS) {
+        if (LinkedPipe.ENDS.get(fd).writers.stream().noneMatch(FileDescriptor::valid)) return;
+      }
+      Thread.sleep(10);
+    }
   }
 
   /** A bound name: a non-blocking loopback channel, with a selector for polling it. */
@@ -1040,6 +1081,28 @@ public final class LocalSockets {
   public static class ShadowSimParcelFileDescriptor extends org.robolectric.shadows.ShadowParcelFileDescriptor {
     @org.robolectric.annotation.RealObject private android.os.ParcelFileDescriptor pfd;
 
+    /** Claim the duplicate once, before recycling the Parcel or sharing the result with other threads.
+     * Robolectric otherwise races two unsynchronized removals from its transit map on first use. */
+    @Implementation
+    protected static void __staticInitializer__() {
+      org.robolectric.shadows.ShadowParcelFileDescriptor.__staticInitializer__();
+      Parcelable.Creator<ParcelFileDescriptor> creator = ParcelFileDescriptor.CREATOR;
+      org.robolectric.util.ReflectionHelpers.setStaticField(ParcelFileDescriptor.class, "CREATOR",
+          new Parcelable.Creator<ParcelFileDescriptor>() {
+            @Override
+            public ParcelFileDescriptor createFromParcel(android.os.Parcel in) {
+              ParcelFileDescriptor received = creator.createFromParcel(in);
+              received.getFileDescriptor();
+              return received;
+            }
+
+            @Override
+            public ParcelFileDescriptor[] newArray(int size) {
+              return creator.newArray(size);
+            }
+          });
+    }
+
     @Implementation
     protected long seekTo(long pos) throws IOException {
       try {
@@ -1071,7 +1134,16 @@ public final class LocalSockets {
       // AndroidX writes scripts asynchronously to a service in this JVM. Only other apps need a path.
       if (SystemLink.linked() && !StackWalker.getInstance().walk(frames ->
           frames.anyMatch(f -> f.getClassName().equals("androidx.javascriptengine.common.Utils")))) {
-        return org.robolectric.shadows.ShadowParcelFileDescriptor.createPipe();
+        ParcelFileDescriptor[] pair = org.robolectric.shadows.ShadowParcelFileDescriptor.createPipe();
+        LinkedPipe pipe = new LinkedPipe();
+        FileDescriptor read = pair[0].getFileDescriptor(), write = pair[1].getFileDescriptor();
+        pipe.writers.add(write);
+        synchronized (LinkedPipe.ENDS) {
+          LinkedPipe.ENDS.put(read, pipe);
+          LinkedPipe.ENDS.put(write, pipe);
+          hasLinkedPipes = true;
+        }
+        return pair;
       }
       return localPipe();
     }
@@ -1116,6 +1188,8 @@ public final class LocalSockets {
       android.os.ParcelFileDescriptor inner = wrapped();
       if (inner != null) return inner.getStatSize();
       FileDescriptor fd = getFileDescriptor();
+      // AndroidX snapshots this size before submitting a script. A pipe has no final size yet.
+      if (linkedReader(fd)) return -1;
       try {
         java.nio.channels.FileChannel ch = Descriptors.reads(fd);
         ch.position();  // fails for a pipe or a socket, which has no size
@@ -1141,7 +1215,9 @@ public final class LocalSockets {
     /** Robolectric's gives a descriptor of a copy of the file's content, so what was written to it was lost. */
     @Implementation
     protected static android.os.ParcelFileDescriptor dup(FileDescriptor fd) throws IOException {
-      return adoptFd(Descriptors.dup(fd));
+      ParcelFileDescriptor copy = adoptFd(Descriptors.dup(fd));
+      if (hasLinkedPipes) copyPipeEnd(fd, copy.getFileDescriptor());
+      return copy;
     }
 
     /**
@@ -1152,19 +1228,19 @@ public final class LocalSockets {
     @Override
     protected void writeToParcel(android.os.Parcel out, int flags) {
       try {
-        out.writeInt(RemoteFds.send(this, getFileDescriptor()));
+        int at = out.dataPosition();
+        int id = RemoteFds.send(this, getFileDescriptor());
+        try {
+          out.writeInt(id);
+          ShadowSimParcel.holdTransit(out, at, id);
+        } catch (RuntimeException | Error e) {
+          RemoteFds.sent(id);
+          throw e;
+        }
         if ((flags & android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE) != 0) close();
       } catch (IOException e) {
         throw new IllegalStateException(e);
       }
-    }
-
-    /** One read from a Parcel and never used closes its duplicate too, which Robolectric leaves in transit. */
-    @Implementation
-    @Override
-    protected void close() throws IOException {
-      RemoteFds.closeUnread(this);
-      super.close();
     }
 
     /** The framework's closes its own FileDescriptor, which is empty for one with a file: that stayed open. */
