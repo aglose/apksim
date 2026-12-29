@@ -45,6 +45,7 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
   private final int layout, viewId;
   private int light;
   private boolean darkText;
+  private long bitmapBytes;
   private final List<Action> actions = new ArrayList<>();
   private RemoteViews landscape, portrait;
   private Map<SizeF, RemoteViews> sizes;
@@ -76,6 +77,7 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
     this(src.pkg, src.layout, src.viewId);
     light = src.light;
     darkText = src.darkText;
+    bitmapBytes = src.bitmapBytes;
     actions.addAll(src.actions);
     landscape = src.landscape;
     portrait = src.portrait;
@@ -95,6 +97,12 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
   public int getLayoutId() { return darkText && light != 0 ? light : layout; }
   public int getViewId() { return viewId; }
   public void setLightBackgroundLayoutId(int id) { light = id; }
+  public void mergeRemoteViews(RemoteViews other) {
+    if (other == null) return;
+    actions.addAll(other.actions);
+    bitmapBytes += other.bitmapBytes;
+  }
+  public int estimateMemoryUsage() { return (int) Math.min(Integer.MAX_VALUE, bitmapBytes); }
   @Override public boolean onLoadClass(Class type) { return type.isAnnotationPresent(RemoteView.class) || type.getName().startsWith("android."); }
 
   // ---- showing ----
@@ -126,7 +134,10 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
       catch (InvocationTargetException | IllegalAccessException e) { throw new ActionException(e); }
     });
   }
-  public void setBitmap(int id, String method, android.graphics.Bitmap v) { set(id, method, android.graphics.Bitmap.class, c -> v); }
+  public void setBitmap(int id, String method, android.graphics.Bitmap v) {
+    if (v != null) bitmapBytes += v.getAllocationByteCount();
+    set(id, method, android.graphics.Bitmap.class, c -> v);
+  }
   public void setBlendMode(int id, String method, android.graphics.BlendMode v) { set(id, method, android.graphics.BlendMode.class, c -> v); }
   public void setBoolean(int id, String method, boolean v) { set(id, method, boolean.class, c -> v); }
   public void setBundle(int id, String method, android.os.Bundle v) { set(id, method, android.os.Bundle.class, c -> v); }
@@ -170,7 +181,11 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
 
   // ---- by name of what is set ----
 
-  public void addView(int id, RemoteViews nested) { RemoteViews copy = nested == null ? null : new RemoteViews(nested); at(id, v -> { if (copy == null) ((ViewGroup) v).removeAllViews(); else ((ViewGroup) v).addView(copy.apply(v.getContext(), (ViewGroup) v)); }); }
+  public void addView(int id, RemoteViews nested) {
+    RemoteViews copy = nested == null ? null : new RemoteViews(nested);
+    if (copy != null) bitmapBytes += copy.bitmapBytes;
+    at(id, v -> { if (copy == null) ((ViewGroup) v).removeAllViews(); else ((ViewGroup) v).addView(copy.apply(v.getContext(), (ViewGroup) v)); });
+  }
   public void addStableView(int id, RemoteViews nested, int stableId) { addView(id, nested); } // stable ids only save work when a widget is shown again
   public void removeAllViews(int id) { at(id, v -> ((ViewGroup) v).removeAllViews()); }
   public void showNext(int id) { at(id, v -> { if (v instanceof ViewAnimator) ((ViewAnimator) v).showNext(); else set(v, "showNext"); }); }
@@ -321,6 +336,74 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
       if (v instanceof ListView) ((ListView) v).setAdapter(adapter); else if (v instanceof GridView) ((GridView) v).setAdapter(adapter); else throw new ActionException("Cannot call setRemoteAdapter on a view which is not an AdapterView");
     });
   }
-  @Deprecated public void setRemoteAdapter(int id, Intent intent) { throw new UnsupportedOperationException("RemoteViews.setRemoteAdapter(int, Intent): a RemoteViewsService"); }
+  private static final int ADAPTER_REFRESH_KEY = 0x7f7a5002;
+  @Deprecated public void setRemoteAdapter(int id, Intent intent) {
+    Intent copy = intent == null ? null : new Intent(intent);
+    at(id, v -> {
+      if (!(v instanceof ListView) && !(v instanceof GridView))
+        throw new ActionException("Cannot call setRemoteAdapter on a view which is not an AdapterView");
+      if (copy == null) return;
+      Context app = v.getContext().getApplicationContext();
+      final RemoteViewsService.RemoteViewsFactory[] holder = new RemoteViewsService.RemoteViewsFactory[1];
+      final BaseAdapter[] adapterHolder = new BaseAdapter[1];
+      final boolean[] pendingRefresh = new boolean[1];
+      final boolean[] unbound = new boolean[1];
+      Runnable refresh = () -> {
+        if (holder[0] != null && adapterHolder[0] != null) {
+          holder[0].onDataSetChanged();
+          adapterHolder[0].notifyDataSetChanged();
+        } else {
+          pendingRefresh[0] = true;
+        }
+      };
+      v.setTag(ADAPTER_REFRESH_KEY, refresh);
+      android.content.ServiceConnection conn = new android.content.ServiceConnection() {
+        @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder service) {
+          if (unbound[0] || !(service instanceof RemoteViewsService.Local)) return;
+          RemoteViewsService.RemoteViewsFactory factory = ((RemoteViewsService.Local) service).factory;
+          if (factory == null) return;
+          factory.onCreate();
+          factory.onDataSetChanged();
+          holder[0] = factory;
+          BaseAdapter adapter = new BaseAdapter() {
+            @Override public int getCount() { return factory.getCount(); }
+            @Override public Object getItem(int i) { return null; }
+            @Override public long getItemId(int i) { return factory.getItemId(i); }
+            @Override public boolean hasStableIds() { return factory.hasStableIds(); }
+            @Override public int getViewTypeCount() { return Math.max(1, factory.getViewTypeCount()); }
+            @Override public View getView(int i, View old, ViewGroup parent) {
+              RemoteViews rv = factory.getViewAt(i);
+              if (rv == null) rv = factory.getLoadingView();
+              return rv != null ? rv.apply(parent.getContext(), parent) : new View(parent.getContext());
+            }
+          };
+          adapterHolder[0] = adapter;
+          if (v instanceof ListView) ((ListView) v).setAdapter(adapter);
+          else ((GridView) v).setAdapter(adapter);
+          if (pendingRefresh[0]) {
+            pendingRefresh[0] = false;
+            factory.onDataSetChanged();
+            adapter.notifyDataSetChanged();
+          }
+        }
+        @Override public void onServiceDisconnected(android.content.ComponentName name) {
+          holder[0] = null;
+        }
+      };
+      v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View view) {}
+        @Override public void onViewDetachedFromWindow(View view) {
+          if (unbound[0]) return;
+          unbound[0] = true;
+          if (holder[0] != null) {
+            holder[0].onDestroy();
+            holder[0] = null;
+          }
+          try { app.unbindService(conn); } catch (IllegalArgumentException ignored) {}
+        }
+      });
+      app.bindService(copy, conn, Context.BIND_AUTO_CREATE);
+    });
+  }
   @Deprecated public void setRemoteAdapter(int widget, int id, Intent intent) { setRemoteAdapter(id, intent); }
 }

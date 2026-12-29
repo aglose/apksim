@@ -431,7 +431,8 @@ final class Configs {
   private Object capabilities(String method) {
     return switch (method) {
       case "getSupportedHdrTypes()[I" -> new int[0];
-      case "getDesiredMaxLuminance()F", "getDesiredMaxAverageLuminance()F", "getDesiredMinLuminance()F" -> Float.floatToIntBits(-1); // unknown
+      case "getDesiredMaxLuminance()F", "getDesiredMaxAverageLuminance()F" -> Float.floatToIntBits(500);
+      case "getDesiredMinLuminance()F" -> 0;
       case "describeContents()I" -> 0;
       default -> Platform.MISSING;
     };

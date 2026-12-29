@@ -39,6 +39,7 @@ final class LocalActivities implements Hosts.Peer {
     if (child == null) {
       Obj activity = Factory.make(vm, Kind.ACTIVITY, info.target() == null ? info.name() : info.target(), intent);
       child = new Screen(vm.framework, activity, intent);
+      child.task = ((Screen) parent.data).task;
       child.info = info;
       child.parent = (Screen) parent.data;
       children.put(id, child);

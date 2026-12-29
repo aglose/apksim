@@ -29,6 +29,7 @@ final class DeviceFacts {
       case "getProfiles()" + LIST, "getUserProfiles()" + LIST -> { return new ArrayList<>(List.of(vm.framework.context.instance(Processes.USER))); }
       case "getGlEsVersion()Ljava/lang/String;" -> { int gl = (int) Beans.value(self, "reqGlEsVersion", "I"); return (gl >> 16 & 0xffff) + "." + (gl & 0xffff); }
       case "getNextAutofillId()Landroid/view/autofill/AutofillId;" -> {
+        if (vm.framework.stack.isEmpty()) return null; // no activity autofill client
         return vm.call(vm.construct("Landroid/view/View;", "(Landroid/content/Context;)V", vm.framework.app), "getAutofillId", "()Landroid/view/autofill/AutofillId;");
       }
       case "getShape()Landroid/view/DisplayShape;" -> { return shape(vm); }

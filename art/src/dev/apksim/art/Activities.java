@@ -42,9 +42,10 @@ final class Activities {
         return 0;
       }
       case "finishActivity(I)V" -> { for (Screen s : List.copyOf(fw.stack)) if (s.caller == screen && s.request == (int) a[0]) s.finish(); }
-      case "finishAffinity()V", "finishAndRemoveTask()V" -> {
+      case "finishAndRemoveTask()V" -> screen.task.remove(fw);
+      case "finishAffinity()V" -> {
         boolean below = false;
-        for (Screen s : List.copyOf(fw.stack)) if ((below |= s == screen) || name.equals("finishAndRemoveTask")) s.finish();
+        for (Screen s : List.copyOf(fw.stack)) if (below |= s == screen) s.finish();
       }
       case "finishAfterTransition()V" -> vm.call(self, "finish", "()V");
       case "createPendingResult(I" + INTENT + "I)Landroid/app/PendingIntent;" -> { return PendingIntents.of(vm).result(screen, (int) a[0], (Obj) a[1], (int) a[2]); }
@@ -66,7 +67,7 @@ final class Activities {
         return c.name().startsWith(c.pkg() + ".") ? c.name().substring(c.pkg().length() + 1) : c.name();
       }
       case "isTaskRoot()Z" -> { return fw.stack.peekLast() == screen ? 1 : 0; }
-      case "getTaskId()I" -> { return 1; }
+      case "getTaskId()I" -> { return screen.task == null ? -1 : screen.task.id; }
       case "getParent()" + TYPE -> { return screen.parent == null ? null : screen.parent.activity; }
       case "isChild()Z" -> { return screen.parent == null ? 0 : 1; }
       case "isVoiceInteraction()Z", "isVoiceInteractionRoot()Z", "isLocalVoiceInteractionSupported()Z", "isImmersive()Z",

@@ -91,6 +91,7 @@ public final class TelephonyTest {
     guarded(vm, phone, Map.of(), "getEmergencyNumberList", "()Ljava/util/Map;");
     guarded(vm, phone, Map.of(), "getEmergencyNumberList", "(I)Ljava/util/Map;", 1);
     guarded(vm, phone, List.of(), "getUiccCardsInfo", "()Ljava/util/List;");
+    guarded(vm, phone, List.of(), "getEquivalentHomePlmns", "()Ljava/util/List;");
   }
 
   private static Object service(Vm vm, Object app, String name) {
@@ -255,7 +256,6 @@ public final class TelephonyTest {
       hardware(vm, app, phone, 1);
       expect("-1", vm.call(phone, "getNetworkSpecifier", "()" + STRING));
       expect(-1, vm.call(phone, "getCarrierIdFromSimMccMnc", "()I"));
-      expect(List.of(), vm.call(phone, "getEquivalentHomePlmns", "()Ljava/util/List;"));
       phoneState(vm, phone);
       services(vm, app);
       carrier(vm, app, phone);

@@ -257,7 +257,11 @@ final class AdbShell {
         String answer = command(request);
         return request.equals("network wifi") ? answer + "\n" : "";
       }
+      case "appwidget" -> {
+        if (verb.equals("grantbind")) return "";
+      }
       case "pm" -> {
+        if (verb.equals("set-app-links") && AppLinks.set(app.vm, a)) return "";
         if (verb.equals("list") && n >= 3 && a.get(2).equals("instrumentation"))
           return AdbTests.of(app.vm).list(a.subList(3, n));
         if (verb.equals("grant") || verb.equals("revoke") || verb.equals("path")) {

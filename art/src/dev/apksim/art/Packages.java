@@ -86,7 +86,7 @@ final class Packages {
       "android.hardware.ram.normal", "android.hardware.wifi", "android.software.input_methods",
       "android.software.secure_lock_screen", "android.software.credentials");
   private static final Set<String> LOCATION = Set.of("android.hardware.location", "android.hardware.location.gps", "android.hardware.location.network");
-  private static final Set<String> PHONE = Set.of("android.hardware.touchscreen", "android.hardware.touchscreen.multitouch",
+  private static final Set<String> PHONE = Set.of("android.software.midi", "android.hardware.touchscreen", "android.hardware.touchscreen.multitouch",
       "android.hardware.touchscreen.multitouch.distinct", "android.hardware.faketouch", "android.hardware.screen.portrait",
       "android.hardware.ram.normal", "android.hardware.wifi", "android.software.input_methods", "android.software.activities_on_secondary_displays",
       "android.software.credentials");
@@ -350,6 +350,16 @@ final class Packages {
     list(out, "receivers", Kind.RECEIVER, "ActivityInfo", flags, 2);
     list(out, "services", Kind.SERVICE, "ServiceInfo", flags, 4);
     list(out, "providers", Kind.PROVIDER, "ProviderInfo", flags, 8);
+    if ((flags & 0x1000) != 0 && !manifest.definedPermissions().isEmpty()) {
+      Object array = Interpreter.newArray(vm, "[" + P + "PermissionInfo;", manifest.definedPermissions().size());
+      int index = 0;
+      for (var permission : manifest.definedPermissions().entrySet()) {
+        int level = permission.getValue();
+        Interpreter.arrayPut(vm, array, index++, Beans.make(vm, P + "PermissionInfo;", "name", permission.getKey(),
+            "packageName", pkg(vm), "protectionLevel", level, "protection", level & 15, "protectionFlags", level & ~15));
+      }
+      Beans.set(out, "permissions", array);
+    }
     if ((flags & 0x1000) != 0 && !manifest.permissions().isEmpty()) {
       String[] names = manifest.permissions().toArray(String[]::new);
       int[] states = new int[names.length];

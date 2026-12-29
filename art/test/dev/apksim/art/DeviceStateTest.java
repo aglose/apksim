@@ -189,7 +189,7 @@ public final class DeviceStateTest {
     java.util.function.ToIntFunction<String> extra = key -> (int) vm.call(sticky, "getIntExtra", "(" + TEXT + "I)I", key, -1);
     expect(5, extra.applyAsInt("status"));
     expect(1, extra.applyAsInt("plugged"));
-    expect(1, extra.applyAsInt("android.os.extra.CHARGING_STATUS")); // normal charging state
+    expect(0, extra.applyAsInt("android.os.extra.CHARGING_STATUS")); // unspecified on the emulator
     expect(5, extra.applyAsInt("android.os.extra.CAPACITY_LEVEL"));
     Object resources = vm.call(activity, "getResources", "()Landroid/content/res/Resources;");
     int icon = extra.applyAsInt("icon-small");
@@ -199,8 +199,8 @@ public final class DeviceStateTest {
     expect(extra.applyAsInt("status"), vm.call(manager, "getIntProperty", "(I)I", 6));
     expect(extra.applyAsInt("charge_counter"), vm.call(manager, "getIntProperty", "(I)I", 1));
     expect(100L * extra.applyAsInt("level") / extra.applyAsInt("scale"), vm.call(manager, "getLongProperty", "(I)J", 4));
-    expect(0, vm.call(manager, "getIntProperty", "(I)I", 2)); // no current into a full battery
-    expect(0L, vm.call(manager, "getLongProperty", "(I)J", 3));
+    expect(10_000, vm.call(manager, "getIntProperty", "(I)I", 2)); // maintenance current, in microamps
+    expect(10_000L, vm.call(manager, "getLongProperty", "(I)J", 3));
     expect(Integer.MIN_VALUE, vm.call(manager, "getIntProperty", "(I)I", 5)); // energy counter unavailable
     expect(Long.MIN_VALUE, vm.call(manager, "getLongProperty", "(I)J", 5));
 

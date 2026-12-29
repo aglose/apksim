@@ -75,12 +75,12 @@ final class Broadcasts {
     Map<String, Object> extras = battery.extras().values;
     extras.putAll(Map.of("status", 5, "health", 2, "present", true, "level", 100, "scale", 100, "plugged", 1,
         "voltage", 4300, "temperature", 250, "technology", "Li-ion", "battery_low", false));
-    // BatteryService uses the charging icon while full on mains. The HAL's charging state is NORMAL (1),
+    // BatteryService uses the charging icon while full on mains. The emulator reports an unspecified charging state,
     // independent of the battery's STATUS_FULL and whether current is flowing.
     int icon = vm.resources.identifier("stat_sys_battery_charge", "drawable", "android");
     extras.putAll(Map.of("icon-small", icon, "seq", 1, "invalid_charger", 0, "charge_counter", 4_000_000,
         "max_charging_current", 2_000_000, "max_charging_voltage", 5_000_000,
-        "android.os.extra.CYCLE_COUNT", 1, "android.os.extra.CHARGING_STATUS", 1, "android.os.extra.CAPACITY_LEVEL", 5));
+        "android.os.extra.CYCLE_COUNT", 1, "android.os.extra.CHARGING_STATUS", 0, "android.os.extra.CAPACITY_LEVEL", 5));
     sticky.put(battery.action, Intents.peer(battery));
   }
 
@@ -140,6 +140,10 @@ final class Broadcasts {
 
   /** Unlike the battery and Wi-Fi state, adapter transitions are not sticky. */
   synchronized void bluetooth(String action, Map<String, Object> extras) {
+    registered(action, extras);
+  }
+
+  synchronized void registered(String action, Map<String, Object> extras) {
     Intents event = new Intents();
     event.action = action;
     event.flags = 0x40000000; // registered receivers only

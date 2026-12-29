@@ -325,7 +325,8 @@ final class Vm {
     }
     if (descriptor.startsWith("Ljava/") && !HostApi.onAndroid(descriptor))
       throw new Thrown(new NoClassDefFoundError(binaryName(descriptor)));
-    return descriptor.startsWith("Landroid/") || descriptor.startsWith(XML) || descriptor.startsWith(NoGpu.KHRONOS) ? new Peer(this, descriptor) : new Obj(descriptor);
+    return descriptor.startsWith("Landroid/") || descriptor.startsWith(XML) || descriptor.startsWith(NoGpu.KHRONOS)
+        || descriptor.equals(SystemManagers.INFLATER) ? new Peer(this, descriptor) : new Obj(descriptor);
   }
 
   Obj construct(String descriptor) {
@@ -356,7 +357,8 @@ final class Vm {
 
   static boolean platform(String type) {
     return type.startsWith("Landroid/") && !type.startsWith("Landroid/support/") && !Kit.has(type)
-        || type.startsWith(XML) && !Kit.has(type) || type.startsWith(NoGpu.KHRONOS);
+        || type.startsWith(XML) && !Kit.has(type) || type.startsWith(NoGpu.KHRONOS)
+        || type.equals(SystemManagers.INFLATER);
   }
 
   private static final Map<String, Boolean> LIBRARY = new ConcurrentHashMap<>();
@@ -627,6 +629,7 @@ final class Vm {
       if (args[i] instanceof Obj o && o.data instanceof String text && o.type.equals("Ljava/lang/String;")) args[i] = text;
       p += wide(k.params[i]) ? 2 : 1;
     }
+    if (owner.equals(SystemManagers.INFLATER)) owner = Layouts.INFLATER;
     if (instrumentation != null && InstrumentationApi.handles(owner))
       return instrumentation.invoke(this, owner, k, receiver, args);
     if (receiver instanceof Obj obj && obj.data instanceof Dynamic.Proto && Handles.object(key)) owner = obj.type; // a MethodType is a value

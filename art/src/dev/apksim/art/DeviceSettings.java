@@ -256,7 +256,8 @@ final class DeviceSettings {
     if (name.equals("isLocationProviderEnabled")) return Locations.provider(vm, a[1]) ? 1 : 0;
     if (!name.startsWith("get") || !args.startsWith("(" + CR + S)) return Platform.MISSING;
     String text = of(vm).text(vm, table, (String) a[1]);
-    if (table.equals("secure") && String.valueOf(a[1]).startsWith("bluetooth_"))
+    if (table.equals("secure") && String.valueOf(a[1]).startsWith("bluetooth_")
+        || table.equals("global") && "data_roaming".equals(a[1]) && vm.framework.targetSdk() >= 31)
       throw new Vm.Thrown(new SecurityException("Settings key: <" + a[1] + "> is not readable. From S+, settings keys annotated with @hide are restricted to system_server and system apps only, unless they are annotated with @Readable."));
     if (name.equals("getString")) return text;
     try {

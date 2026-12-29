@@ -109,7 +109,17 @@ final class Platform {
       case HardwareBuffers.TYPE -> HardwareBuffers.call(vm, owner, method, self, args);
       case VoiceInteraction.TYPE -> VoiceInteraction.call(vm, method);
       case WebApps.TYPE, WebApps.INSTALL, WebApps.BUILDER, WebApps.QUERY -> WebApps.call(vm, owner, method, self, args);
-      case AdServices.SELECTION, AdServices.AUDIENCE, AdServices.TEST_SELECTION, AdServices.TEST_AUDIENCE ->
+      case SystemManagers.HINT, SystemManagers.SESSION, SystemManagers.ADVANCED, SystemManagers.HASH,
+          SystemManagers.SECURITY, SystemManagers.LOCK, SystemManagers.MIDI, SystemManagers.PCC, SystemManagers.KEYSTORE,
+          SystemManagers.TETHER, SystemManagers.TRANSLATION, SystemManagers.RANGING, SystemManagers.IPSEC,
+          SystemManagers.BUG, SystemManagers.CHOOSER, SystemManagers.PEOPLE -> SystemManagers.call(vm, owner, method, self, args);
+      case FileOperations.MANAGER -> FileOperations.call(vm, method, args);
+      case AppLinks.MANAGER -> AppLinks.call(vm, method, args);
+      case "Landroid/adservices/adid/AdIdManager;", "Landroid/adservices/appsetid/AppSetIdManager;",
+          "Landroid/adservices/topics/TopicsManager;", "Landroid/adservices/signals/ProtectedSignalsManager;",
+          "Landroid/adservices/measurement/MeasurementManager;",
+          "Landroid/adservices/ondevicepersonalization/OnDevicePersonalizationManager;",
+          AdServices.SELECTION, AdServices.AUDIENCE, AdServices.TEST_SELECTION, AdServices.TEST_AUDIENCE ->
           AdServices.call(vm, owner, method, self, args);
       case Blobs.MANAGER, Blobs.HANDLE, Blobs.SESSION -> Blobs.call(vm, owner, method, self, args);
       case ContactKeys.TYPE, ContactKeys.SELF, ContactKeys.CONTACT -> ContactKeys.call(vm, owner, method, self, args);
@@ -121,6 +131,7 @@ final class Platform {
       case Telephony.IMS, Telephony.RCS, Telephony.MMTEL, Telephony.PROVISION -> Telephony.ims(vm, owner, method, args);
       case Telephony.NUMBER, Telephony.PARSED -> Telephony.number(vm, owner, method, self, args);
       case Telephony.CARRIER, Telephony.SUBSCRIPTIONS -> Telephony.service(vm, owner, method, args);
+      case Telephony.ACCOUNT -> Telephony.account(vm, method, self, args);
       case DevicePolicy.TYPE -> DevicePolicy.call(vm, method);
       case DeviceListeners.SERIAL, DeviceListeners.VCN -> DeviceListeners.call(vm, owner, method, self, args);
       case GuestUri.TYPE, GuestUri.BUILDER, GuestUri.MATCHER, GuestUri.IDS -> GuestUri.call(vm, owner, method, self, args);

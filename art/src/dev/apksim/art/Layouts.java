@@ -45,7 +45,7 @@ final class Layouts implements Hosts.Attached {
     }
   }
   private static Obj make(Vm vm, Obj context, Layouts from) {
-    Obj out = vm.allocate(INFLATER);
+    Obj out = new Peer(vm, SystemManagers.INFLATER);
     Layouts made = new Layouts(vm, out);
     out.data = made;
     if (from != null) made.init(from, context); else made.init(context);

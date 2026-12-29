@@ -152,7 +152,34 @@ final class GuestSecurity {
     GuestProviders.service(t, ks, stores, stores);
     t.on(ks, "getDefaultType()" + STRING, (vm, self, a) -> "BKS");
     // Conscrypt and Bouncy Castle know PKCS#5 padding of 16-byte blocks by its proper name too.
-    Core.Op ciphers = (vm, self, a) -> Cipher.getInstance(((String) Objects.requireNonNull(a[0])).replaceFirst("(?i)PKCS7Padding$", "PKCS5Padding"));
+    Core.Op ciphers = (vm, self, a) -> {
+      String name = ((String) Objects.requireNonNull(a[0])).replaceFirst("(?i)PKCS7Padding$", "PKCS5Padding");
+      if (a.length == 2 && "AndroidKeyStoreBCWorkaround".equals(a[1])) {
+        if (!name.matches("(?i)AES/((ECB|CBC)/(NoPadding|PKCS5Padding)|(CTR|GCM)/NoPadding)|RSA/(ECB|None)/(NoPadding|PKCS1Padding|OAEP(WithSHA-(1|224|256|384|512)AndMGF1)?Padding)"))
+          throw new NoSuchAlgorithmException(name);
+        return Cipher.getInstance(name.replaceFirst("(?i)^RSA/None/", "RSA/ECB/"), device().get(a[1]));
+      }
+      return Cipher.getInstance(name);
+    };
+    // Android accepts raw output from a key derivation as AES material. The JDK
+    // additionally requires the key algorithm label to match the cipher.
+    for (String extra : new String[]{"", "Ljava/security/spec/AlgorithmParameterSpec;", "Ljava/security/AlgorithmParameters;"})
+      for (String random : new String[]{"", "Ljava/security/SecureRandom;"}) {
+        String signature = "(ILjava/security/Key;" + extra + random + ")V";
+        Core.Op init = Core.library(Cipher.class, cipher, "init", signature);
+        t.on(cipher, "init" + signature, (vm, self, a) -> {
+          if (self instanceof Cipher c && c.getAlgorithm().regionMatches(true, 0, "AES/", 0, 4)
+              && vm.bridge.toHost(a[1], Key.class) instanceof SecretKey key
+              && "RAW".equalsIgnoreCase(key.getFormat()) && !"AES".equalsIgnoreCase(key.getAlgorithm())) {
+            byte[] encoded = key.getEncoded();
+            if (encoded != null) {
+              a = a.clone();
+              a[1] = new javax.crypto.spec.SecretKeySpec(encoded, "AES");
+            }
+          }
+          return init.call(vm, self, a);
+        });
+      }
     GuestProviders.service(t, cipher, ciphers, ciphers);
     // The JDK names other providers. Android's own names must resolve to an equivalent algorithm.
     for (String type : new String[]{"Ljava/security/MessageDigest;", "Ljava/security/Signature;", "Ljava/security/KeyFactory;", "Ljava/security/SecureRandom;",

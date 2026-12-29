@@ -20,6 +20,7 @@ final class Screen {
   final PhoneWindow window;
   Obj intent;
   final Obj launched; // what started it, which starts it again whatever setIntent said since
+  AppTask task;
   boolean dockOverlays;
   Obj backDispatcher, component, taskDescription, mediaController;
   Object title;
@@ -62,6 +63,11 @@ final class Screen {
     if (finishing) return;
     if (vm.bundles != null) vm.bundles.finishing(vm, this);
     resultData = Intents.copy(resultData);
+    if (result == -1 && intent != null && "android.appwidget.action.APPWIDGET_CONFIGURE".equals(Intents.of(intent).action)) {
+      Obj source = resultData != null ? resultData : intent;
+      int id = (int) vm.call(source, "getIntExtra", "(Ljava/lang/String;I)I", "appWidgetId", 0);
+      if (id != 0) vm.callStatic("Landroid/appwidget/AppWidgetManager;", "configured", "(I)V", id);
+    }
     finishing = true;
     if (parent != null) parent.finish();
     else fw.closing.add(this);

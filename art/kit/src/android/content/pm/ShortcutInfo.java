@@ -123,6 +123,7 @@ public final class ShortcutInfo implements Parcelable {
   public boolean isDeclaredInManifest() { return (flags & MANIFEST) != 0; }
   public boolean isImmutable() { return isDeclaredInManifest(); }
   public boolean isCached() { return (flags & CACHED) != 0; }
+  public boolean isLongLived() { return (flags & LONG_LIVED) != 0; }
   public boolean isEnabled() { return enabled; }
   public boolean hasKeyFieldsOnly() { return false; }
   public int getExcludedFromSurfaces() { return surfaces; }

@@ -1,5 +1,8 @@
 package dev.apksim.art;
 
+import dev.apksim.art.Vm.Obj;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -7,6 +10,7 @@ import java.util.Set;
  * on a previously acquired manager. No getter may grant another thread temporary access. */
 final class Telephony {
   static final String PHONE = "Landroid/telephony/TelephonyManager;", TELECOM = "Landroid/telecom/TelecomManager;";
+  static final String ACCOUNT = "Landroid/telecom/PhoneAccount;", ACCOUNT_BUILDER = "Landroid/telecom/PhoneAccount$Builder;";
   static final String CARRIER = "Landroid/telephony/CarrierConfigManager;", SUBSCRIPTIONS = "Landroid/telephony/SubscriptionManager;";
   static final String EUICC = "Landroid/telephony/euicc/EuiccManager;";
   static final String NUMBER = "Landroid/telephony/PhoneNumberManager;", PARSED = "Landroid/telephony/ParsedPhoneNumber;";
@@ -210,17 +214,112 @@ final class Telephony {
     };
   }
 
+  private static final int CAPABILITY_SELF_MANAGED = 0x800;
+
+  private static final class Accounts {
+    final Map<String, Obj> byHandle = new LinkedHashMap<>();
+  }
+
+  private static Accounts accounts(Vm vm) { return vm.state(Accounts.class, ignored -> new Accounts()); }
+
+  private static String handleKey(Vm vm, Object handle) {
+    if (handle == null) return null;
+    Object component = vm.call(handle, "getComponentName", "()Landroid/content/ComponentName;");
+    if (component == null) return null;
+    Component c = Component.of(component);
+    String id = (String) vm.call(handle, "getId", "()Ljava/lang/String;");
+    return c.pkg() + "/" + c.name() + "#" + id;
+  }
+
+  static Object account(Vm vm, String key, Obj self, Object[] args) {
+    return switch (key) {
+      case "builder(Landroid/telecom/PhoneAccountHandle;Ljava/lang/CharSequence;)" + ACCOUNT_BUILDER ->
+          vm.construct(ACCOUNT_BUILDER, "(Landroid/telecom/PhoneAccountHandle;Ljava/lang/CharSequence;)V", args[0], args[1]);
+      case "hasCapabilities(I)Z" -> {
+        int mask = (int) args[0];
+        yield (((int) Beans.value(self, "capabilities", "I")) & mask) == mask ? 1 : 0;
+      }
+      default -> Platform.MISSING;
+    };
+  }
+
+  private static boolean isOwnSelfManagedCall(Vm vm, Object extras) {
+    if (extras == null) return false;
+    Object handle = Extras.of(extras).values.get("android.telecom.extra.PHONE_ACCOUNT_HANDLE");
+    if (handle == null) return false;
+    Object component = vm.call(handle, "getComponentName", "()Landroid/content/ComponentName;");
+    if (component == null || !vm.framework.context.pkg.equals(Component.of(component).pkg())) return false;
+    Accounts store = accounts(vm);
+    Obj account;
+    synchronized (store) { account = store.byHandle.get(handleKey(vm, handle)); }
+    return account != null && (((int) Beans.value(account, "capabilities", "I")) & CAPABILITY_SELF_MANAGED) != 0;
+  }
+
+  private static Object selfManagedHandles(Vm vm, boolean ownOnly) {
+    Accounts store = accounts(vm);
+    var out = new ArrayList<Object>();
+    synchronized (store) {
+      for (Obj account : store.byHandle.values()) {
+        if ((((int) Beans.value(account, "capabilities", "I")) & CAPABILITY_SELF_MANAGED) == 0) continue;
+        Object handle = Beans.value(account, "accountHandle", "Landroid/telecom/PhoneAccountHandle;");
+        if (handle == null) continue;
+        if (ownOnly) {
+          Object component = vm.call(handle, "getComponentName", "()Landroid/content/ComponentName;");
+          if (component == null || !vm.framework.context.pkg.equals(Component.of(component).pkg())) continue;
+        }
+        out.add(handle);
+      }
+    }
+    return out;
+  }
+
   static Object call(Vm vm, String owner, String key, Object[] args) {
     int target = vm.framework.targetSdk();
     if (owner.equals(TELECOM)) {
-      if (key.equals("getPhoneAccount(Landroid/telecom/PhoneAccountHandle;)Landroid/telecom/PhoneAccount;")) {
-        if (target >= 31) need(vm, "READ_PHONE_NUMBERS");
-        return null; // no registered accounts
-      }
       switch (key) {
+        case "registerPhoneAccount(" + ACCOUNT + ")V" -> {
+          Obj account = (Obj) args[0];
+          if (account == null) throw new Vm.Thrown(new NullPointerException("account"));
+          String id = handleKey(vm, Beans.value(account, "accountHandle", "Landroid/telecom/PhoneAccountHandle;"));
+          if (id != null) {
+            Accounts store = accounts(vm);
+            synchronized (store) { store.byHandle.put(id, account); }
+          }
+          return null;
+        }
+        case "unregisterPhoneAccount(Landroid/telecom/PhoneAccountHandle;)V" -> {
+          String id = handleKey(vm, args[0]);
+          if (id != null) {
+            Accounts store = accounts(vm);
+            synchronized (store) { store.byHandle.remove(id); }
+          }
+          return null;
+        }
+        case "getPhoneAccount(Landroid/telecom/PhoneAccountHandle;)" + ACCOUNT -> {
+          if (target >= 31) need(vm, "READ_PHONE_NUMBERS");
+          String id = handleKey(vm, args[0]);
+          if (id == null) return null;
+          Accounts store = accounts(vm);
+          synchronized (store) { return store.byHandle.get(id); }
+        }
+        case "placeCall(Landroid/net/Uri;Landroid/os/Bundle;)V" -> {
+          if (isOwnSelfManagedCall(vm, args[1])) {
+            if (!holds(vm, "CALL_PHONE")) need(vm, "MANAGE_OWN_CALLS");
+          } else {
+            need(vm, "CALL_PHONE");
+          }
+          return null;
+        }
+        case "getOwnSelfManagedPhoneAccounts()Ljava/util/List;" -> {
+          need(vm, "MANAGE_OWN_CALLS");
+          return selfManagedHandles(vm, true);
+        }
+        case "getSelfManagedPhoneAccounts()Ljava/util/List;" -> {
+          need(vm, STATE);
+          return selfManagedHandles(vm, false);
+        }
         case "isInCall()Z", "isInManagedCall()Z", "isInExternalCall()Z", "isTtySupported()Z",
-             "getCallCapablePhoneAccounts()Ljava/util/List;", "getSelfManagedPhoneAccounts()Ljava/util/List;" -> need(vm, STATE);
-        case "getOwnSelfManagedPhoneAccounts()Ljava/util/List;" -> need(vm, "MANAGE_OWN_CALLS");
+             "getCallCapablePhoneAccounts()Ljava/util/List;" -> need(vm, STATE);
       }
       return Platform.MISSING;
     }
@@ -258,7 +357,7 @@ final class Telephony {
         need(vm, STATE);
         return new java.util.HashMap<>();
       }
-      case "getUiccCardsInfo()Ljava/util/List;" -> {
+      case "getUiccCardsInfo()Ljava/util/List;", "getEquivalentHomePlmns()Ljava/util/List;" -> {
         need(vm, STATE);
         return new java.util.ArrayList<>();
       }

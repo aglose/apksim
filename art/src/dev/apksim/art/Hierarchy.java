@@ -31,6 +31,7 @@ final class Hierarchy {
       TYPES.put(Popups.DECOR, "|android/widget/FrameLayout||");
       TYPES.put(Compat.CHANGES, "|java/lang/Object||");
       TYPES.put(Compat.COMPAT, "|java/lang/Object||");
+      SystemManagers.register(TYPES);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }

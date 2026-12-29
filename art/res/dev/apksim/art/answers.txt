@@ -93,41 +93,41 @@
 @vpn_management android/net/VpnManager
 # Additional service names. A leading dash means this device has no corresponding manager.
 @ad_selection_service android/adservices/adselection/AdSelectionManager
--adid_service android/adservices/adid/AdIdManager
+@adid_service android/adservices/adid/AdIdManager
 -app_function android/app/appfunctions/AppFunctionManager
--appsetid_service android/adservices/appsetid/AppSetIdManager
+@appsetid_service android/adservices/appsetid/AppSetIdManager
 @blob_store android/app/blob/BlobStoreManager
--bugreport android/os/BugreportManager
--chooser android/service/chooser/ChooserManager
+@bugreport android/os/BugreportManager
+@chooser android/service/chooser/ChooserManager
 -consumer_ir android/hardware/ConsumerIrManager
 @contact_keys android/provider/E2eeContactKeysManager
 -content_capture android/view/contentcapture/ContentCaptureManager
 @custom_audience_service android/adservices/customaudience/CustomAudienceManager
--device_lock android/devicelock/DeviceLockManager
+@device_lock android/devicelock/DeviceLockManager
 @euicc android/telephony/euicc/EuiccManager
--file android/os/storage/FileManager
+@file android/os/storage/FileManager
 @healthconnect android/health/connect/HealthConnectManager
--ipsec android/net/IpSecManager
--keystore android/security/keystore/KeyStoreManager
+@ipsec android/net/IpSecManager
+@keystore android/security/keystore/KeyStoreManager
 -clipboard android/text/ClipboardManager
 -layout_inflater android/view/LayoutInflater
--measurement_service android/adservices/measurement/MeasurementManager
+@measurement_service android/adservices/measurement/MeasurementManager
 -media_quality android/media/quality/MediaQualityManager
--on_device_personalization_service android/adservices/ondevicepersonalization/OnDevicePersonalizationManager
--pcc_sandbox android/app/privatecompute/PccSandboxManager
+@on_device_personalization_service android/adservices/ondevicepersonalization/OnDevicePersonalizationManager
+@pcc_sandbox android/app/privatecompute/PccSandboxManager
 -persistent_data_block android/service/persistentdata/PersistentDataBlockManager
--protected_signals_service android/adservices/signals/ProtectedSignalsManager
--ranging android/ranging/RangingManager
+@protected_signals_service android/adservices/signals/ProtectedSignalsManager
+@ranging android/ranging/RangingManager
 -satellite android/telephony/satellite/SatelliteManager
 @sdk_sandbox android/app/sdksandbox/SdkSandboxManager
 @telephony_ims android/telephony/ims/ImsManager
 @telephony_phone_number android/telephony/PhoneNumberManager
--tethering android/net/TetheringManager
--topics_service android/adservices/topics/TopicsManager
+@tethering android/net/TetheringManager
+@topics_service android/adservices/topics/TopicsManager
 -tv_ad android/media/tv/ad/TvAdManager
 -tv_input android/media/tv/TvInputManager
 -tv_interactive_app android/media/tv/interactive/TvInteractiveAppManager
--ui_translation android/view/translation/UiTranslationManager
+@ui_translation android/view/translation/UiTranslationManager
 @voiceinteraction android/app/voiceinteraction/VoiceInteractionManager
 @web_app android/content/pm/webapp/WebAppManager
 @wifiaware android/net/wifi/aware/WifiAwareManager
@@ -172,7 +172,6 @@ registerTelephonyCallback(ILjava/util/concurrent/Executor;Landroid/telephony/Tel
 unregisterTelephonyCallback(Landroid/telephony/TelephonyCallback;)V ok
 canChangeDtmfToneLength()Z 0
 getCardIdForDefaultEuicc()I -1
-getEquivalentHomePlmns()Ljava/util/List; []
 getManufacturerCode()Ljava/lang/String; null
 getMmsUAProfUrl()Ljava/lang/String; null
 getMmsUserAgent()Ljava/lang/String; null
@@ -404,9 +403,6 @@ isRebootingUserspaceSupported()Z 0
 [android/os/BatteryManager]
 isCharging()Z 1
 computeChargeTimeRemaining()J -1
-[android/os/PerformanceHintManager]
-getPreferredUpdateRateNanos()J -1
-createHintSession([IJ)Landroid/os/PerformanceHintManager$Session; null
 
 # No text classifier, printer service or screen casting on this device.
 [android/print/PrintManager]
@@ -414,6 +410,7 @@ getPrintJobs()Ljava/util/List; []
 isPrintServiceEnabled(Landroid/content/ComponentName;)Z 0
 [android/app/GameManager]
 getGameMode()I 0
+setGameState(Landroid/app/GameState;)V ok
 [android/app/SearchManager]
 getGlobalSearchActivity()Landroid/content/ComponentName; null
 getSearchableInfo(Landroid/content/ComponentName;)Landroid/app/SearchableInfo; null
@@ -486,21 +483,6 @@ endAsyncSection(Ljava/lang/String;I)V ok
 setCounter(Ljava/lang/String;J)V ok
 
 # The home screen shows no widget of this app.
-[android/appwidget/AppWidgetManager]
-getAppWidgetOptions(I)Landroid/os/Bundle; new
-getInstance(Landroid/content/Context;)Landroid/appwidget/AppWidgetManager; one
-getAppWidgetIds(Landroid/content/ComponentName;)[I []
-getInstalledProviders()Ljava/util/List; []
-getAppWidgetInfo(I)Landroid/appwidget/AppWidgetProviderInfo; null
-isRequestPinAppWidgetSupported()Z 0
-requestPinAppWidget(Landroid/content/ComponentName;Landroid/os/Bundle;Landroid/app/PendingIntent;)Z 0
-updateAppWidget(Landroid/content/ComponentName;Landroid/widget/RemoteViews;)V ok
-updateAppWidget(ILandroid/widget/RemoteViews;)V ok
-updateAppWidget([ILandroid/widget/RemoteViews;)V ok
-partiallyUpdateAppWidget(ILandroid/widget/RemoteViews;)V ok
-partiallyUpdateAppWidget([ILandroid/widget/RemoteViews;)V ok
-notifyAppWidgetViewDataChanged(II)V ok
-notifyAppWidgetViewDataChanged([II)V ok
 [android/app/usage/UsageEvents]
 hasNextEvent()Z 0
 getNextEvent(Landroid/app/usage/UsageEvents$Event;)Z 0
@@ -965,18 +947,12 @@ getCpuUsages()[Landroid/os/CpuUsageInfo; !java/lang/SecurityException The caller
 getDeviceTemperatures(II)[F !java/lang/SecurityException The caller is neither a device owner, nor holding the DEVICE_POWER permission, nor the current VrListener.
 getFanSpeeds()[F !java/lang/SecurityException The caller is neither a device owner, nor holding the DEVICE_POWER permission, nor the current VrListener.
 [android/security/FileIntegrityManager]
-isApkVeritySupported()Z 0
+isApkVeritySupported()Z 1
 isAppSourceCertificateTrusted(Ljava/security/cert/X509Certificate;)Z 0
-[android/security/advancedprotection/AdvancedProtectionManager]
-isAdvancedProtectionEnabled()Z 0
-[android/os/SecurityStateManager]
-getGlobalSecurityState()Landroid/os/Bundle; new
 # The one network never fails a check, so nothing is reported.
 [android/net/ConnectivityDiagnosticsManager]
 registerConnectivityDiagnosticsCallback(Landroid/net/NetworkRequest;Ljava/util/concurrent/Executor;Landroid/net/ConnectivityDiagnosticsManager$ConnectivityDiagnosticsCallback;)V ok
 unregisterConnectivityDiagnosticsCallback(Landroid/net/ConnectivityDiagnosticsManager$ConnectivityDiagnosticsCallback;)V ok
-[android/view/displayhash/DisplayHashManager]
-getSupportedHashAlgorithms()Ljava/util/Set; []
 [android/content/om/OverlayManager]
 getOverlayInfosForTarget(Ljava/lang/String;)Ljava/util/List; []
 [android/app/slice/SliceManager]
@@ -987,8 +963,6 @@ supportsSensorToggle(II)Z 0
 [android/media/MediaCommunicationManager]
 getSession2Tokens()Ljava/util/List; []
 getVersion()I 1
-[android/app/people/PeopleManager]
-getStatuses(Ljava/lang/String;)Ljava/util/List; []
 [android/view/translation/TranslationManager]
 getOnDeviceTranslationCapabilities(II)Ljava/util/Set; []
 getOnDeviceTranslationSettingsActivityIntent()Landroid/app/PendingIntent; null

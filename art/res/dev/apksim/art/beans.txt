@@ -168,3 +168,16 @@ android/health/connect/datatypes/units/Mass ~ inGrams
 android/health/connect/datatypes/BodyFatRecord$Builder metadata time zoneOffset percentage : (Landroid/health/connect/datatypes/Metadata;Ljava/time/Instant;Landroid/health/connect/datatypes/units/Percentage;)=metadata,time,percentage >android/health/connect/datatypes/BodyFatRecord
 android/health/connect/datatypes/BodyFatRecord ~ metadata time zoneOffset percentage
 android/health/connect/datatypes/units/Percentage ~ value
+
+android/content/pm/verify/domain/DomainVerificationUserState packageName user linkHandlingAllowed hostToStateMap
+android/app/GameState loading mode label quality : (ZI)=loading,mode (ZIII)=loading,mode,label,quality
+android/app/people/ConversationStatus$Builder id activity availability=-1 description icon startTimeMillis=-1L endTimeMillis=-1L : (Ljava/lang/String;I)=id,activity >android/app/people/ConversationStatus
+android/app/people/ConversationStatus ~ id activity availability=-1 description icon startTimeMillis=-1L endTimeMillis=-1L
+android/os/storage/operations/FileOperationRequest$Builder mode source target registerCompletionListener : (I)=mode >android/os/storage/operations/FileOperationRequest
+android/os/storage/operations/FileOperationRequest mode source target registerCompletionListener
+android/os/storage/operations/sources/AppDataFileSource file : (Ljava/io/File;)=file
+android/os/storage/operations/targets/PccTarget name : (Ljava/lang/String;)=name
+android/os/storage/operations/FileOperationEnqueueResult successful errorCode requestId
+android/os/storage/operations/FileOperationResult status errorCode errorMessage requestId source target failedPaths*
+android/telecom/PhoneAccount$Builder accountHandle label capabilities address extras shortDescription icon : (Landroid/telecom/PhoneAccountHandle;Ljava/lang/CharSequence;)=accountHandle,label >android/telecom/PhoneAccount
+android/telecom/PhoneAccount accountHandle label capabilities address extras shortDescription icon

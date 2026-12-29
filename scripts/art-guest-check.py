@@ -230,12 +230,48 @@ def suite(args, check):
         "SlotStateTest": "f_aShellFontScaleUpdatesTheSettingAndObservers",
     })
     check("Guest system services", {
-        "SystemServiceManagersTest": "aBlobIsWrittenFromAnOffset aCommittedBlobIsReadAndLeased "
-                                     "aBlobWithAnotherDigestIsRefused theSdkSandboxLoadsNothingAndKeepsTheAppsInterfaces",
-        "PermissionGuardsTest": "contactKeysNeedReadContacts telecomAndSubscriptionsFollowReadPhoneState",
+        "SystemServiceManagersTest": (
+            "theGameServiceTakesAnAppsState appLinksListTheManifestsWebHosts appLinksTakeTheShellsVerification "
+            "midiHasNoDevicesAndTakesCallbacks aConversationKeepsItsStatusesWhileItsShortcutLasts "
+            "lightsAreNotAnAppsToSet aBlobIsWrittenFromAnOffset aCommittedBlobIsReadAndLeased "
+            "aBlobWithAnotherDigestIsRefused theSecurityStateIsTheBuilds "
+            "theSdkSandboxLoadsNothingAndKeepsTheAppsInterfaces theDeviceLockAnswersOnlyItsOwnApp "
+            "aFileOperationWithoutPrivateComputeStorageFails aHintSessionTakesReportsUntilClosed"),
+        "PermissionGuardsTest": (
+            "telephonyAnswersFollowReadPhoneState line1NumberFollowsReadPhoneNumbers "
+            "overlappingTelephonyCallsDoNotLeakAGrant networkTypesAcceptReadBasicPhoneState "
+            "phoneAccountFollowsReadPhoneNumbersFromTarget31 placeCallAcceptsManageOwnCallsOnly "
+            "telephonyFollowsInstallAndMaestroRestart telecomAndSubscriptionsFollowReadPhoneState "
+            "ownSelfManagedPhoneAccountsNeedManageOwnCalls bluetoothAdapterGettersNeedConnectOrScan "
+            "passwordComplexityNeedsItsPermission contactKeysNeedReadContacts "
+            "advancedProtectionNeedsItsPermission"),
         "NoSimTelephonyTest": "noSimAnswersAreConsistentAndNonNull",
         "BleAdvertisingTest": "extendedAdvertisingLoopsBackToExtendedScans",
     })
+    check("App tasks, widgets, keystore, and display details", {
+        "AppTaskTest": (
+            "theTaskIsTheActivitys theTaskIsThereInOnCreate excludeFromRecentsIsInTheTasksIntent "
+            "finishAndRemoveTaskDestroysTheActivities taskRemovalGivesNewTaskId appTaskRemovalGivesNewTaskId "
+            "aLaunchAfterTheLastActivityFinishedIsANewTask aLaunchRightAfterTheLastActivityFinishedIsANewTask "
+            "recreateKeepsTheTask"),
+        "AppWidgetTest": (
+            "theManifestsWidgetsAreInstalled aBoundWidgetIsUpdatedDrawnClickedAndDeleted "
+            "aHostHearsWhatItMissedWhileItDidNotListen allHostsAreDeletedAtOnce "
+            "aWidgetIsUpdatedOnceItsSettingsAreDone aListsRowsComeFromItsServiceAndChange "
+            "bitmapsOverTheLimitAreRefused aDisabledProviderIsNotInstalledUntilItIsEnabled "
+            "aProviderChangesItsInfoWhileItRuns aPreviewIsKeptUntilItIsRemoved"),
+        "KeyStoreTest": (
+            "theDefaultKeyStoreTypeIsBksAndLoads androidKeyStoreSecretKeyEntryRoundTripsWithoutPassword "
+            "androidKeyStorePrivateKeyEntryRoundTripsWithoutPassword "
+            "androidKeyStoreSetEntryImportsSecretKeyAndTrustedCertificate "
+            "androidKeyStorePrivateKeyKeepsItsCertificateChainAndIsFoundByIt "
+            "keystoreKeysWorkWithTheWorkaroundProvidersCiphers "
+            "aKeyNoCipherTakesIsRefusedAndAKeyOneTakesWorks"),
+        "DisplayDetailsTest": "theModeCanBeNamed theShapeCoversTheDisplay",
+    })
+    check("Watch display details", {
+        "DisplayDetailsTest": "aSquareDisplayStartsUpright",
+    }, flags=("--device", "watch"))
     check("Simulated location", {
         "LocationUpdatesTest": "movingFixHasSpeedAndBearing requestUpdatesAndFlushOnExecutor",
     })

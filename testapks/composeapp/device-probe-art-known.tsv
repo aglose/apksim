@@ -18,9 +18,6 @@ feature.software.device_admin	app,activity	false	(b) not listed: no WebView, pri
 feature.software.picture_in_picture	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.print	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.webview	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
-obj.audioInput.getSpeakerLayoutChannelMask	app,activity	0	(b) the engine's own sound devices, one speaker and one microphone kind
-obj.battery.currentAverage	app,activity	0	(b) a full battery on mains: no current flows, and nothing measures it
-obj.battery.currentNow	app,activity	0	(b) a full battery on mains: no current flows, and nothing measures it
 obj.bluetoothAdapter.getDiscoverableTimeout	app,activity	null	(b) the simulated controller is not discoverable, matching the default runtime
 obj.bluetoothAdapter.getMaxConnectedAudioDevices	app,activity	<0	(b) the simulated controller has no audio profiles, matching the default runtime
 obj.bluetoothAdapter.isLePeriodicAdvertisingSupported	app,activity	false	(b) the simulated BLE scanner receives regular advertisements without periodic synchronization
@@ -30,9 +27,6 @@ obj.configuration.mnc	app,activity	0	(b) no SIM and no telephony service: the em
 obj.context.isLocalVoiceInteractionSupported	activity	false	(b) no voice interaction service
 obj.deviceConfigurationInfo.reqInputFeatures	app,activity	0	(b) no hardware keyboard on the simulated device
 obj.dhcpInfo.dns2	app,activity	0	(b) one simulated DNS server, as in the default engine
-obj.display.hdrCapabilities.getDesiredMaxAverageLuminance	app,activity	<0	(b) one plain screen without HDR
-obj.display.hdrCapabilities.getDesiredMaxLuminance	app,activity	<0	(b) one plain screen without HDR
-obj.display.hdrCapabilities.getDesiredMinLuminance	app,activity	<0	(b) one plain screen without HDR
 obj.location.gps.hasNetworkRequirement	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
 obj.location.network.hasBearingSupport	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
 obj.location.network.hasNetworkRequirement	app,activity	false	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
@@ -51,7 +45,6 @@ obj.signalStrength.getLevel	app,activity	0	(b) no SIM or serving cell on the sim
 obj.window.rootInsets.getPrivacyIndicatorBounds	activity	null	(b) there is no window server, so no surface control or privacy dot
 obj.windowMetrics.insets.getPrivacyIndicatorBounds	app,activity	null	(b) there is no window server, so no surface control or privacy dot
 settings.global.animator_duration_scale	app,activity	non-null	(b) the setting has its default written down and may be read
-settings.global.data_roaming	app,activity	non-null	(b) the setting has its default written down and may be read
 static.ActivityManager.isLowMemoryKillReportSupported	app,activity	false	(b) no low-memory kill reports
 static.Build.getFingerprintedPartitions	app,activity	empty	(b) by design: this device's own Build values
 static.Build.getRadioVersion	app,activity	null	(b) no SIM or connected phone service
@@ -74,43 +67,26 @@ static.TrafficStats.getTotalTxBytes	app,activity	0	(b) guest traffic only, no ba
 static.TrafficStats.getTotalTxPackets	app,activity	0	(b) guest traffic only, no background system traffic
 static.UserManager.supportsMultipleUsers	app,activity	false	(b) a property of the device's build
 static.WebView.getCurrentWebViewPackage	app,activity	null	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
-sticky.battery.extra.android.os.extra.CHARGING_STATUS	app,activity	>0	(b) the battery charges normally (1); the emulator reports no charging state
 svc.accessibility.getAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.accessibility.getInstalledAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.account.getAuthenticatorTypes	app,activity	empty	(b) a phone without this service, or with nothing installed for it
-svc.adid_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.app_function	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.appsetid_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.appwidget.getInstalledProviders	app,activity	empty	(b) a phone without this service, or with nothing installed for it
-svc.appwidget.isRequestPinAppWidgetSupported	app,activity	false	(b) a phone without this service, or with nothing installed for it
+svc.appwidget.getInstalledProviders	app,activity	empty	(b) by design: the probe app has no widget, and no other app is installed
+svc.appwidget.isRequestPinAppWidgetSupported	app,activity	false	(b) no launcher to pin widgets
 svc.audio.getMicrophones	app,activity	empty	(b) the engine's own sound devices describe no microphone's place
 svc.audio.isBluetoothScoAvailableOffCall	app,activity	false	(b) no Bluetooth headset or SCO audio path
 svc.autofill.getAutofillServiceComponentName	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.autofill.isAutofillSupported	app,activity	false	(b) a device as it comes out of the box, with no such service set up
 svc.autofill.isEnabled	app,activity	false	(b) a device as it comes out of the box, with no such service set up
-svc.bugreport	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.camera.getCameraIdList	app,activity	empty	(b) no camera
 svc.camera.getConcurrentCameraIds	app,activity	empty	(b) no camera
 svc.captioning.isCallCaptioningEnabled	app,activity	false	(b) a phone without this service, or with nothing installed for it
-svc.chooser	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.device_lock	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.device_policy.getDevicePolicyManagementRoleHolderPackage	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.display.getDisplayTopology	app,activity	null	(b) one plain screen without HDR
-svc.display_hash.getSupportedHashAlgorithms	app,activity	empty	(b) one plain screen without HDR
-svc.file	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.file_integrity.isApkVeritySupported	app,activity	false	(b) a phone without this service, or with nothing installed for it
-svc.ipsec	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.jobscheduler	app,activity	android.app.job.JobScheduler	(b) the class's own name: the engine has no subclass behind the public type
-svc.keystore	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.layout_inflater	app,activity	android.view.LayoutInflater	(b) the class's own name: the engine has no subclass behind the public type
 svc.location.getGnssHardwareModelName	app,activity	null	(b) simulated GPS has no hardware identifiers
 svc.location.getGnssYearOfHardware	app,activity	0	(b) simulated GPS has no hardware identifiers
-svc.measurement_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.notification.areBubblesEnabled	app,activity	false	(b) the table was made with every permission granted: here nobody allowed notifications or access to their policy
 svc.notification.shouldHideSilentStatusBarIcons	app,activity	false	(b) the table was made with every permission granted: here nobody allowed notifications or access to their policy
-svc.on_device_personalization_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.pcc_sandbox	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.performance_hint.getPreferredUpdateRateNanos	app,activity	<0	(b) a device as it comes out of the box, with no such service set up
 svc.phone.getAllCellInfo	app,activity	empty	(b) no SIM or serving cell on the simulated phone
 svc.phone.getCarrierIdFromSimMccMnc	app,activity	<0	(b) no SIM or connected phone service
 svc.phone.getCellLocation	app,activity	null	(b) no SIM or connected phone service
@@ -146,9 +122,6 @@ svc.phone.isDataConnectionAllowed	app,activity	false	(b) no SIM or connected pho
 svc.phone.isDataEnabled	app,activity	false	(b) no SIM or connected phone service
 svc.phone.isDataRoamingEnabled	app,activity	false	(b) no SIM or connected phone service
 svc.phone.isTtyModeSupported	app,activity	false	(b) no SIM or connected phone service
-svc.protected_signals_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.ranging	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.security_state.getGlobalSecurityState	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.sms.getCarrierConfigValues	app,activity	empty	(b) no SIM or connected phone service
 svc.sms.getSmscAddress	app,activity	null	(b) no SIM or connected phone service
 svc.sms.getSubscriptionId	app,activity	<0	(b) no SIM or connected phone service
@@ -162,13 +135,10 @@ svc.telephony_subscription_service.getActiveSubscriptionInfoCount	app,activity	0
 svc.telephony_subscription_service.getActiveSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
 svc.telephony_subscription_service.getAllSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
 svc.telephony_subscription_service.getCompleteActiveSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
-svc.tethering	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.textservices.getCurrentSpellCheckerInfo	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.textservices.getEnabledSpellCheckerInfos	app,activity	empty	(b) a device as it comes out of the box, with no such service set up
 svc.textservices.isSpellCheckerEnabled	app,activity	false	(b) a device as it comes out of the box, with no such service set up
-svc.topics_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.translation.getOnDeviceTranslationSettingsActivityIntent	app,activity	null	(b) a device as it comes out of the box, with no such service set up
-svc.ui_translation	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.user.getUserRestrictions	app,activity	empty	(b) a device as it comes out of the box, with no such service set up
 svc.vibrator.areEnvelopeEffectsSupported	app,activity	false	(b) one on/off vibrator without separate motor IDs or advanced controls
 svc.vibrator.getFrequencyProfile	app,activity	null	(b) one on/off vibrator without separate motor IDs or advanced controls
@@ -181,7 +151,6 @@ svc.wifip2p.isChannelConstrainedDiscoverySupported	app,activity	false	(b) Wi-Fi 
 svc.wifip2p.isGroupClientRemovalSupported	app,activity	false	(b) Wi-Fi Direct is unavailable
 svc.wifip2p.isGroupOwnerIPv6LinkLocalAddressProvided	app,activity	false	(b) Wi-Fi Direct is unavailable
 svc.wifip2p.isSetVendorElementsSupported	app,activity	false	(b) Wi-Fi Direct is unavailable
-svc.window	app,activity	android.view.WindowManager	(b) the class's own name: the engine has no subclass behind the public type
 svc.window.isCrossWindowBlurEnabled	app,activity	false	(b) windows behind are not blurred
 tel.dataState	app,activity	0	(b) no SIM or connected phone service
 tel.hasIccCard	app,activity	false	(b) no SIM or connected phone service

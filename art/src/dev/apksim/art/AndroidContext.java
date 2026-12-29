@@ -73,7 +73,7 @@ final class AndroidContext {
       objects.put(descriptor, known);
       return known;
     }
-    objects.put(descriptor, known = vm.allocate(Vibrations.implementation(descriptor)));
+    objects.put(descriptor, known = vm.allocate(SystemManagers.implementation(descriptor)));
     if (Kit.has(descriptor) && known.type.equals(descriptor)) { // DEX code, made with the application or with nothing
       if (vm.definition(descriptor).methods.containsKey(vm.key("<init>", CONTEXT_ONLY)))
         vm.call(known, "<init>", CONTEXT_ONLY, vm.framework.app != null ? vm.framework.app : vm.allocate("Landroid/content/Context;"));

@@ -34,6 +34,7 @@ final class Framework {
 
   /** What to start: null info for a system screen, or without a manifest. */
   record Start(Obj intent, ArtManifest.Info info, int request, Screen from) {}
+  int lastTaskId;
   final ArrayDeque<Start> pending = new ArrayDeque<>();
   final ArrayDeque<Screen> closing = new ArrayDeque<>();
   final Loopers loopers;
@@ -238,6 +239,7 @@ final class Framework {
     Obj activity = Factory.make(vm, ArtManifest.Kind.ACTIVITY, name, launch.intent);
     if (!vm.isInstance(activity, ACTIVITY)) throw new IllegalArgumentException("Not an Activity: " + target);
     Screen screen = new Screen(this, activity, launch.intent);
+    screen.task = replaced == null ? AppTask.join(this, screen) : replaced.task;
     screen.info = info;
     screen.request = launch.request;
     screen.caller = launch.from;

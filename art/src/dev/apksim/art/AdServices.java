@@ -12,7 +12,7 @@ final class AdServices {
   private AdServices() {}
 
   static Object call(Vm vm, String owner, String method, Obj self, Object[] a) {
-    if (owner.equals(SELECTION) || owner.equals(AUDIENCE)) {
+    if (!owner.equals(TEST_SELECTION) && !owner.equals(TEST_AUDIENCE)) {
       if (method.equals("get(" + Contexts.TYPE + ")" + owner)) {
         if (a[0] == null) throw new Vm.Thrown(new NullPointerException("context"));
         return vm.call(a[0], "getSystemService", "(Ljava/lang/Class;)Ljava/lang/Object;", new Vm.Type(owner));
@@ -26,9 +26,16 @@ final class AdServices {
     // and receiver. Even reset operations have no service to acknowledge them.
     if (self == null || !(method.endsWith(EXECUTOR + "Landroid/os/OutcomeReceiver;)V")
         || method.endsWith(EXECUTOR + "Landroid/adservices/common/AdServicesOutcomeReceiver;)V"))) return Platform.MISSING;
-    for (Object arg : a) if (arg == null) throw new Vm.Thrown(new NullPointerException());
+    for (int i = 0; i < a.length; i++)
+      if (a[i] == null && !(i == 1 && method.startsWith("registerSource(Landroid/net/Uri;")))
+        throw new Vm.Thrown(new NullPointerException());
     Object receiver = a[a.length - 1];
-    var error = new UnsupportedOperationException("Protected Audience is unavailable on this device");
+    if (method.startsWith("getMeasurementApiStatus(") || method.startsWith("queryFeatureAvailability(")) {
+      int status = method.startsWith("getMeasurement") ? 0 : 2; // disabled or unsupported
+      Tasks.execute(vm, a[a.length - 2], () -> vm.call(receiver, "onResult", "(Ljava/lang/Object;)V", status));
+      return null;
+    }
+    var error = new UnsupportedOperationException("Ad services are unavailable on this device");
     Tasks.execute(vm, a[a.length - 2], () -> vm.call(receiver, "onError", "(Ljava/lang/Throwable;)V", error));
     return null;
   }

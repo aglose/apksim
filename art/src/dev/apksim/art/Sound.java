@@ -115,7 +115,7 @@ final class Sound {
       case "getSampleRates()[I" -> d.sink ? new int[0] : new int[]{SAMPLE_RATE};
       case "getChannelCounts()[I" -> d.sink ? new int[0] : new int[]{1};
       case "getChannelMasks()[I" -> d.sink ? new int[0] : new int[]{16};
-      case "getSpeakerLayoutChannelMask()I" -> d.type == 2 ? 12 : 0;
+      case "getSpeakerLayoutChannelMask()I" -> !d.sink ? 16 : d.type == 2 ? 12 : 0;
       case "getChannelIndexMasks()[I", "getEncapsulationModes()[I", "getEncapsulationMetadataTypes()[I" -> new int[0];
       case "getEncodings()[I" -> d.sink ? new int[0] : new int[]{2, 4};
       case "getAudioProfiles()Ljava/util/List;" -> {
