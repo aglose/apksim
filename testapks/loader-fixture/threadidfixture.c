@@ -266,12 +266,19 @@ static void child_with_locks(void) {
   usleep(300000);  // from the bit to asleep, on a busy machine too
   _exit(0);
 }
+// FUTEX_LOCK_PI for the lock of one that has ended while another waits. From its end until that one has run, which puts its
+// number in the word, the kernel has no owner to wait for and says EINVAL: then again.
+static long lock_late(Lock *l, const struct timespec *until) {
+  long r = -EINVAL;
+  for (int i = 0; i < 10000 && (r = futex_by(SYSCALL, l, FUTEX_LOCK_PI, 0, until, NULL, 0)) == -EINVAL; i++) usleep(500);
+  return r;
+}
 // Comes for the lock of a child that has ended while another still waits for it: the lock is that one's, then this one's.
 static void *come_late(void *child) {
   siginfo_t info;
   while (waitid(P_PID, (id_t)(intptr_t)child, &info, WEXITED | WNOWAIT) == -1 && errno == EINTR) {}
   // Without a time to give up at, as most wait.
-  long r = futex_by(SYSCALL, &shared->lock, FUTEX_LOCK_PI, 0, NULL, NULL, 0);
+  long r = lock_late(&shared->lock, NULL);
   return (void *)(r ? r : futex_by(SYSCALL, &shared->lock, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0));
 }
 static const char *with_child(void) {
@@ -489,6 +496,192 @@ static const char *pi_requeue(void) {
   return "ok";
 }
 
+// ---------------------------------------------------------------- owners that end while others come and wait
+
+// A child has the lock and ends while another waits, which gets it and ends with it as well, once the main thread has come:
+// that one waits behind it for the kernel, so the lock is its own then. [short_first]: it comes with little time before.
+static const char *late_round(int short_first) {
+  const char *no = share();
+  if (no) return no;
+  Lock *l = &shared->lock;
+  pid_t first = fork();
+  if (!first) {
+    if (!futex_by(SYSCALL, l, FUTEX_LOCK_PI, 0, NULL, NULL, 0)) atomic_store(&shared->ready, 1), wait_for(&shared->step, 1);
+    _exit(0);
+  }
+  int held = first > 0 && wait_for(&shared->ready, 1);
+  pid_t second = held ? fork() : -1;
+  if (!second) {
+    struct timespec far = in_ms(CLOCK_REALTIME, 10000);
+    atomic_store(&shared->had, futex_by(SYSCALL, l, FUTEX_LOCK_PI, 0, &far, NULL, 0) ? -1 : 1);
+    wait_for(&shared->step, 2);
+    usleep(150000);
+    _exit(0);
+  }
+  for (int i = 0; second > 0 && i < 10000 && !(atomic_load(l) & FUTEX_WAITERS); i++) usleep(1000);
+  usleep(200000);  // asleep by now, and not about to wake: it looks twice a second
+  atomic_store(&shared->step, 1);
+  siginfo_t info;
+  while (first > 0 && waitid(P_PID, (id_t)first, &info, WEXITED | WNOWAIT) == -1 && errno == EINTR) {}
+  long r = 0, quick = 0;
+  if (short_first) {
+    struct timespec soon = in_ms(CLOCK_REALTIME, 20);
+    quick = lock_late(l, &soon);
+    if (!quick) r = futex_by(SYSCALL, l, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0);
+  }
+  atomic_store(&shared->step, 2);
+  struct timespec far = in_ms(CLOCK_REALTIME, 10000);
+  if (!r) r = lock_late(l, &far);
+  if (!r) r = futex_by(SYSCALL, l, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0);
+  while (first > 0 && waitpid(first, NULL, 0) == -1 && errno == EINTR) {}
+  while (second > 0 && waitpid(second, NULL, 0) == -1 && errno == EINTR) {}
+  if (!held || second < 0) return "the children did not come";
+  if (quick && quick != -ETIMEDOUT) FAIL("20 ms for a lock that a waiter is to have after its owner ended: %ld", quick);
+  if (r) FAIL("behind a waiter that got the lock of an owner that ended, and ended too: %ld, the word is %#x", r, atomic_load(l));
+  if (atomic_load(&shared->had) != 1) return "the one that waited first did not get the lock";
+  return NULL;
+}
+
+// The teller ends with the lock right after FUTEX_CMP_REQUEUE_PI. Both are on one processor, where the waiter's turn comes
+// once the teller is gone.
+static struct { Lock *seq, *lock; int flag, cpu; } end;
+enum { SCHED_AT_ONCE = 0, SCHED_WHEN_IDLE = 5 };
+static void on_one_cpu(void) {
+  unsigned long mask[16] = {0};
+  mask[end.cpu / 64] = 1ul << end.cpu % 64;
+  syscall(__NR_sched_setaffinity, 0, sizeof mask, mask);
+}
+static void *end_waiter(void *arg) {
+  uint32_t seq = atomic_load(end.seq);
+  int none = 0;
+  on_one_cpu();
+  atomic_store(&shared->step, gettid());
+  syscall(__NR_sched_setscheduler, 0, SCHED_WHEN_IDLE, &none);
+  atomic_store(&shared->ready, 1);
+  struct timespec far = in_ms(CLOCK_MONOTONIC, 20000);
+  long r = futex_by(SYSCALL, end.seq, FUTEX_WAIT_REQUEUE_PI | end.flag, seq, &far, end.lock, 0);
+  if (!r) r = futex_by(SYSCALL, end.lock, FUTEX_UNLOCK_PI | end.flag, 0, NULL, NULL, 0) ? -1000 : 0;
+  shared->count = r;
+  atomic_store(&shared->had, 1);
+  return arg;
+}
+static void *end_teller(void *arg) {
+  on_one_cpu();
+  if (futex_by(SYSCALL, end.lock, FUTEX_LOCK_PI | end.flag, 0, NULL, NULL, 0)) return arg;
+  uint32_t seq = atomic_fetch_add(end.seq, 1) + 1;
+  futex_by(SYSCALL, end.seq, FUTEX_CMP_REQUEUE_PI | end.flag, 1, (void *)(intptr_t)INT_MAX, end.lock, seq);
+  return arg;
+}
+static const char *teller_ends(int flag) {
+  static Lock mine[2];
+  const char *no = share();
+  if (no) return no;
+  atomic_store(&mine[0], 7), atomic_store(&mine[1], 0), atomic_store(&shared->seq, 7);
+  end.seq = flag ? &mine[0] : &shared->seq, end.lock = flag ? &mine[1] : &shared->lock, end.flag = flag;
+  unsigned long mask[16] = {0};
+  if (syscall(__NR_sched_getaffinity, 0, sizeof mask, mask) < 0) return "sched_getaffinity failed";
+  for (end.cpu = 0; end.cpu < 1023 && !(mask[end.cpu / 64] >> end.cpu % 64 & 1);) end.cpu++;
+  pthread_t waiter, teller;  // threads for a shared lock too: a process takes longer to end, and the waiter runs before
+  int others = 0;
+  CHECK(!pthread_create(&waiter, NULL, end_waiter, NULL));
+  if (!wait_for(&shared->ready, 1)) return "the waiter did not come";
+  usleep(30000);
+  int made = !pthread_create(&teller, NULL, end_teller, NULL);
+  if (made) pthread_join(teller, NULL);
+  syscall(__NR_sched_setscheduler, atomic_load(&shared->step), SCHED_AT_ONCE, &others);
+  pthread_join(waiter, NULL);
+  if (!made) return "the teller did not come";
+  if (shared->count == -EAGAIN) return NULL;  // told before it slept
+  if (!atomic_load(&shared->had) || shared->count)
+    FAIL("FUTEX_WAIT_REQUEUE_PI, a %s lock, its owner ended after FUTEX_CMP_REQUEUE_PI: %ld", flag ? "private" : "shared", shared->count);
+  return NULL;
+}
+static const char *pi_owners_end(void) {
+  CHECK(gettid() == getpid());
+  const char *no;
+  if ((no = late_round(0)) || (no = late_round(1))) return no;
+  for (int i = 0; i < 16; i++) if ((no = teller_ends(i % 2 ? FUTEX_PRIVATE_FLAG : 0))) return no;
+  return "ok";
+}
+
+// ---------------------------------------------------------------- /proc by a call of one's own
+
+// What a handler on an alternate signal stack of [size] gets; the stack ends in a page nobody may touch.
+static struct { char link[64]; long dir, comm, n; } by_handler;
+static void on_proc(int s) {
+  (void)s;
+  by_handler.dir = answer(syscall(__NR_openat, AT_FDCWD, "/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  by_handler.comm = answer(syscall(__NR_openat, AT_FDCWD, "/proc/thread-self/comm", O_RDONLY | O_CLOEXEC));
+  by_handler.n = answer(syscall(__NR_readlinkat, AT_FDCWD, "/proc/thread-self", by_handler.link, sizeof by_handler.link - 1));
+}
+static const char *proc_in_handler(size_t size, const char *thread_self) {
+  enum { GUARD = 65536 };
+  char *map = mmap(NULL, GUARD + size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  CHECK(map != MAP_FAILED && !mprotect(map, GUARD, PROT_NONE));
+  uint64_t urg = 1ull << (SIGURG - 1), mask = 0;
+  stack_t ss = {.ss_sp = map + GUARD, .ss_size = size}, old_ss;
+  Action old = {0};
+  memset(&by_handler, 0, sizeof by_handler);
+  int bad = RAW(__NR_rt_sigprocmask, SIG_UNBLOCK, &urg, &mask, 8) || RAW(__NR_sigaltstack, &ss, &old_ss) || set_handler(SIGURG, on_proc, SA_ONSTACK | SA_RESTART, &old);
+  if (!bad) tgkill(getpid(), gettid(), SIGURG);
+  RAW(__NR_rt_sigaction, SIGURG, &old, 0, 8);
+  RAW(__NR_sigaltstack, &old_ss, NULL);
+  RAW(__NR_rt_sigprocmask, SIG_SETMASK, &mask, 0, 8);
+  munmap(map, GUARD + size);
+  if (by_handler.dir >= 0) close((int)by_handler.dir);
+  if (by_handler.comm >= 0) close((int)by_handler.comm);
+  CHECK(!bad);
+  if (by_handler.dir < 0 || by_handler.comm < 0 || by_handler.n <= 0)
+    FAIL("a handler with %zu bytes of stack: /proc/self/task %ld, /proc/thread-self/comm %ld, the link %ld", size, by_handler.dir, by_handler.comm, by_handler.n);
+  if (thread_self && strcmp(by_handler.link, thread_self)) FAIL("/proc/thread-self is %s in a handler with %zu bytes of stack, not %s", by_handler.link, size, thread_self);
+  return NULL;
+}
+static const char *proc_paths(void) {
+  CHECK(gettid() == getpid());
+  char want[64], comm_path[96], comm[64], text[64];
+  snprintf(want, sizeof want, "%d/task/%d", getpid(), getpid());
+  snprintf(comm_path, sizeof comm_path, "/proc/self/task/%d/comm", getpid());
+  CHECK(slurp(FUNCTION, comm_path, comm, sizeof comm) > 0);
+  long page = sysconf(_SC_PAGESIZE);
+  char *map = mmap(NULL, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  CHECK(map != MAP_FAILED && !munmap(map + page, page));
+  char *gone = map + page, *cut = gone - strlen(comm_path), *whole = cut - 1;
+  for (int way = SYSCALL; way < WAYS; way++) {
+    memset(text, 0, sizeof text);
+    CHECK(CALL(way, __NR_readlinkat, AT_FDCWD, "/proc/thread-self", text, sizeof text - 1) == (long)strlen(want) && !strcmp(text, want));
+    CHECK(slurp(way, comm_path, text, sizeof text) > 0 && !strcmp(text, comm));
+    // A path that cannot be read, or whose end cannot, and a place for the answer that cannot be written.
+    const char *bad_paths[] = {NULL, (const char *)3, gone, cut};
+    memcpy(cut, comm_path, strlen(comm_path));
+    for (int i = 0; i < 4; i++) {
+      long opened = CALL(way, __NR_openat, AT_FDCWD, bad_paths[i], O_RDONLY | O_CLOEXEC), read = CALL(way, __NR_readlinkat, AT_FDCWD, bad_paths[i], text, sizeof text);
+      if (opened != -EFAULT || read != -EFAULT) FAIL("path %d that cannot be read, by %s: openat %ld, readlinkat %ld", i, ways[way], opened, read);
+    }
+    CHECK(CALL(way, __NR_readlinkat, AT_FDCWD, "/proc/thread-self", gone, 64) == -EFAULT);
+    CHECK(CALL(way, __NR_readlinkat, AT_FDCWD, "/proc/thread-self", text, 0) == -EINVAL);
+    // One that ends with the last byte that can be read.
+    strcpy(whole, comm_path);
+    CHECK(slurp(way, whole, text, sizeof text) > 0 && !strcmp(text, comm));
+  }
+#ifdef __NR_open
+  long fd = answer(syscall(__NR_open, comm_path, O_RDONLY | O_CLOEXEC));
+  CHECK(fd >= 0);
+  long n = read((int)fd, text, sizeof text - 1);
+  close((int)fd);
+  CHECK(n > 0 && (text[n] = 0, !strcmp(text, comm)));
+  CHECK(answer(syscall(__NR_open, gone, O_RDONLY | O_CLOEXEC)) == -EFAULT);
+#endif
+#ifdef __NR_readlink
+  memset(text, 0, sizeof text);
+  CHECK(answer(syscall(__NR_readlink, "/proc/thread-self", text, sizeof text - 1)) == (long)strlen(want) && !strcmp(text, want));
+  CHECK(answer(syscall(__NR_readlink, "/proc/thread-self", gone, 64)) == -EFAULT);
+#endif
+  munmap(map, page);
+  const char *no;
+  if ((no = proc_in_handler(128 * 1024, want)) || (no = proc_in_handler(16384, NULL))) return no;
+  return "ok";
+}
+
 // ---------------------------------------------------------------- the clock of a thread's CPU time
 
 static long clock_by(int way, long n, clockid_t clock, struct timespec *t) {
@@ -659,6 +852,8 @@ const char *check_thread_ids(const char *name) {
   return !strcmp(name, "childAndParent") ? child_and_parent()
          : !strcmp(name, "piProcesses")  ? pi_processes()
          : !strcmp(name, "piRequeue")    ? pi_requeue()
+         : !strcmp(name, "piOwnersEnd")  ? pi_owners_end()
+         : !strcmp(name, "procPaths")    ? proc_paths()
          : !strcmp(name, "threadClock")  ? thread_clock()
          : !strcmp(name, "signalStack")  ? signal_stack()
                                          : "no such check";

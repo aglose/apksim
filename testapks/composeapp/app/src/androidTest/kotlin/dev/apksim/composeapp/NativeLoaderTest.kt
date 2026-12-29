@@ -1295,6 +1295,13 @@ class NativeLoaderTest {
   // FUTEX_WAIT_REQUEUE_PI and FUTEX_CMP_REQUEUE_PI, a condition variable's: the kernel wrote its own number of the thread.
   @Test fun aRequeuedWaiterHasThePiFutex() = rawOnMain("piRequeue")
 
+  // Locks whose owner ends as others come or are moved to it: who waited, or came behind one that did, got ESRCH.
+  @Test fun aPiFutexOutlivesItsOwners() = rawOnMain("piOwnersEnd")
+
+  // /proc by syscall() and svc: the main thread's own link, EFAULT for a path or a place that is not there, and a handler
+  // with little stack, whose call must not need more than the kernel's.
+  @Test fun procCallsOfOnesOwnFindTheMainThread() = rawOnMain("procPaths")
+
   // ~tid << 3 | 6, the clock of a thread's CPU time, was the JVM's first thread's.
   @Test fun aThreadsCpuClockIsMadeFromItsNumber() = rawOnMain("threadClock")
 

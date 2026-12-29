@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <link.h>
 #include <linux/futex.h>
+#include <limits.h>
 #include <locale.h>
 #include <netdb.h>
 #include <poll.h>
@@ -33,6 +34,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -386,7 +388,8 @@ static int pi_thread_lives(uint32_t tid) {
   errno = saved;
   return alive;
 }
-static long pi_lock(_Atomic uint32_t *word, uint32_t me, int try_only, const struct timespec *until, clockid_t clock) {
+// [waited]: stood in line for the owner before, as FUTEX_WAIT_REQUEUE_PI's have: one that has ended leaves it the lock.
+static long pi_lock(_Atomic uint32_t *word, uint32_t me, int try_only, int waited, const struct timespec *until, clockid_t clock) {
   PiWaiters *q = pi_queue(word);
   PiWaiter w = {.word = word, .tid = me}, **top;
   pthread_mutex_lock(&q->lock);
@@ -402,7 +405,9 @@ static long pi_lock(_Atomic uint32_t *word, uint32_t me, int try_only, const str
     } else if (atomic_compare_exchange_strong(word, &v, v | FUTEX_WAITERS)) {
       if (pi_thread_lives(w.owner)) break;
       uint32_t was = v | FUTEX_WAITERS;
-      if ((v = atomic_load(word)) == was) r = -ESRCH;
+      if ((v = atomic_load(word)) != was) continue;
+      if (!waited) r = -ESRCH;
+      else if (atomic_compare_exchange_strong(word, &v, me | FUTEX_WAITERS | FUTEX_OWNER_DIED)) r = 0;
     }
   }
   if (r == 1 && try_only) r = -EAGAIN;
@@ -490,19 +495,27 @@ static int pi_lives_anywhere(uint32_t tid) {
   errno = saved;
   return lives;
 }
-static long pi_lock_shared(_Atomic uint32_t *word, uint32_t me, int try_only, const struct timespec *until, clockid_t clock) {
-  int waited = 0;  // for an owner that lived: one that dies then leaves the lock to who waits, as in the kernel
-  int marked = 0;  // FUTEX_WAITERS is from here
-  int late = 0;    // for a lock whose owner had ended already, until [patience]
-  struct timespec patience;
+// How many sleep on [word] while it has [v], in every process, or an error: a requeue from the word to itself, which wakes
+// and moves nobody.
+static long pi_asleep(_Atomic uint32_t *word, uint32_t v) {
+  return pi_kernel(word, FUTEX_CMP_REQUEUE, 0, (void *)(intptr_t)INT32_MAX, word, v);
+}
+// [waited]: for an owner that lived. When one ends, the kernel leaves its lock to the first that waits, and the others wait
+// for that one: here to whichever of them finds out.
+static long pi_lock_shared(_Atomic uint32_t *word, uint32_t me, int try_only, int waited, const struct timespec *until, clockid_t clock) {
+  int marked = 0;     // FUTEX_WAITERS is from here
+  uint32_t dead = 0;  // an owner that had ended already, looked at again for a while after [since]
+  int behind = 0;     // somebody slept for that one's lock, and is to have it first
+  struct timespec since;
   for (uint32_t v = atomic_load(word);;) {
     uint32_t owner = v & FUTEX_TID_MASK;
     if (owner == me) return -EDEADLK;
     if (!owner) {
       // One that slept keeps FUTEX_WAITERS for the others that may, so that its unlock is a call too and wakes the next.
-      if (atomic_compare_exchange_strong(word, &v, v | me | (waited || marked || late ? FUTEX_WAITERS : 0))) return 0;
+      if (atomic_compare_exchange_strong(word, &v, v | me | (waited || marked || dead ? FUTEX_WAITERS : 0))) return 0;
       continue;
     }
+    if (dead && owner != dead) waited = 1;  // left to another, behind which this one stood
     // Before giving up as well: this one may have been woken in place of another that sleeps on.
     if (!(v & FUTEX_WAITERS)) {
       if (!atomic_compare_exchange_strong(word, &v, v | FUTEX_WAITERS)) continue;
@@ -515,20 +528,31 @@ static long pi_lock_shared(_Atomic uint32_t *word, uint32_t me, int try_only, co
         if (atomic_compare_exchange_strong(word, &v, me | FUTEX_WAITERS | FUTEX_OWNER_DIED)) return 0;
         continue;
       }
-      uint32_t was = v;
-      if ((v = atomic_load(word)) != was) continue;
-      // Another that waited may be about to take it, once its sleep of a slice is over: the kernel would have handed it on.
-      if (marked || try_only) return -ESRCH;
-      if (!late) {
-        late = 1;
-        clock_gettime(CLOCK_MONOTONIC, &patience);
-        patience.tv_nsec += 750000000;
-        if (patience.tv_nsec >= 1000000000) patience.tv_nsec -= 1000000000, patience.tv_sec++;
+      long asleep = pi_asleep(word, v);
+      if (asleep == -EAGAIN) {
+        v = atomic_load(word);
+        continue;
       }
-      slice = pi_nanos_until(&patience, CLOCK_MONOTONIC);
-      if (until && left < slice) slice = left;
-      if (slice <= 0) return -ESRCH;
-      pi_kernel(word, FUTEX_WAIT, v, &(struct timespec){.tv_nsec = slice}, NULL, 0);
+      if (try_only && asleep > 0) return -EAGAIN;  // the lock is one of theirs for the kernel
+      if (asleep <= 0 && !behind && (marked || try_only)) return -ESRCH;
+      if (asleep > 0 && !behind) {  // the first of them takes it now, not at the end of its sleep
+        behind = 1;
+        pi_kernel(word, FUTEX_WAKE, 1, NULL, NULL, 0);
+      }
+      if (!dead) {
+        dead = owner;
+        clock_gettime(CLOCK_MONOTONIC, &since);
+      }
+      if (until && left <= 0) return behind ? -ETIMEDOUT : -ESRCH;
+      // Nobody asleep, though somebody set FUTEX_WAITERS: long gone, or awake just now to take the lock.
+      if (-pi_nanos_until(&since, CLOCK_MONOTONIC) >= (behind ? 1000000000 : 250000000)) {
+        if (!behind) return -ESRCH;
+        waited = 1;  // who slept has not come for it
+        continue;
+      }
+      // Not on the lock's word, where another that came late would take this one for a waiter.
+      uint32_t none = 0;
+      pi_kernel(&none, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, 0, &(struct timespec){.tv_nsec = until && left < 5000000 ? left : 5000000}, NULL, 0);
       v = atomic_load(word);
       continue;
     }
@@ -557,7 +581,7 @@ static long pi_wait_requeue(uint32_t *addr, int operation, uint32_t val, const s
   while ((r = pi_kernel(addr, FUTEX_WAIT_BITSET | flags, val, until, NULL, FUTEX_BITSET_MATCH_ANY)) == -EINTR) {}
   if (r) return r;
   clockid_t clock = flags & FUTEX_CLOCK_REALTIME ? CLOCK_REALTIME : CLOCK_MONOTONIC;
-  return (flags & FUTEX_PRIVATE_FLAG ? pi_lock : pi_lock_shared)((_Atomic uint32_t *)lock, me, 0, until, clock);
+  return (flags & FUTEX_PRIVATE_FLAG ? pi_lock : pi_lock_shared)((_Atomic uint32_t *)lock, me, 0, 1, until, clock);
 }
 // A futex call with the kernel's arguments (val2: a time, or FUTEX_CMP_REQUEUE_PI's second number): 1 when it is
 // answered here, in [answer], minus the error's number for one; 0 when it is the kernel's to answer.
@@ -583,7 +607,7 @@ __attribute__((visibility("hidden"))) int bionic_linux_futex(uint32_t *addr, int
     *answer = val != 1 || more < 0 ? -EINVAL
               : pi_kernel(addr, FUTEX_CMP_REQUEUE | (operation & FUTEX_PRIVATE_FLAG), more == INT32_MAX ? (uint32_t)more : (uint32_t)more + 1, NULL, addr2, val3);
   else if (op == FUTEX_UNLOCK_PI) *answer = (shared ? pi_unlock_shared : pi_unlock)(word, me);
-  else *answer = (shared ? pi_lock_shared : pi_lock)(word, me, op == FUTEX_TRYLOCK_PI, until, clock);
+  else *answer = (shared ? pi_lock_shared : pi_lock)(word, me, op == FUTEX_TRYLOCK_PI, 0, until, clock);
   return 1;
 }
 
@@ -609,9 +633,24 @@ static int s_fcntl(int fd, int cmd, long arg) {
   }
   return r;
 }
+// Whether all of [p] can be read, up to PATH_MAX: a call with a path that cannot is the kernel's, which answers EFAULT.
+// rt_sigprocmask reads its 8 bytes before it refuses the first argument, and changes nothing.
+static int is_readable_path(const char *p) {
+  int saved = errno, readable = 0;
+  for (size_t n = 0; n < PATH_MAX; n++) {
+    uintptr_t at = (uintptr_t)(p + n);
+    if (at < 8 || ((!n || !(at & 4095)) && syscall(SYS_rt_sigprocmask, -1, at & ~(uintptr_t)7, NULL, 8) && errno == EFAULT)) break;
+    if (!p[n]) {
+      readable = 1;
+      break;
+    }
+  }
+  errno = saved;
+  return readable;
+}
 // Whether [p] is in /proc, by its name, or from the folder it starts at.
 int bionic_is_proc_path(int dirfd, const char *p) {
-  if (!p || !*p) return 0;
+  if (!is_readable_path(p) || !*p) return 0;
   char at[256];
   if (p[0] == '/') {
     return !strncmp(p, "/proc", 5) && (p[5] == 0 || p[5] == '/');
@@ -630,6 +669,30 @@ int bionic_is_proc_path(int dirfd, const char *p) {
     return n > 0 && !strncmp(at, "/proc", 5) && (at[5] == 0 || at[5] == '/');
   }
 }
+// readlinkat of a link in /proc: the answer or minus the error's number. The kernel copies it to [out], which may not be
+// there (EFAULT), and touches nothing behind it.
+long bionic_proc_readlinkat(int dirfd, const char *p, char *out, size_t size) {
+  int saved = errno;
+  char link[PATH_MAX];
+  if ((int)size <= 0) return -EINVAL;
+  long r = readlinkat(dirfd, p, link, size < sizeof link ? size : sizeof link);
+  if (r < 0) r = -errno;
+  if (r > 0) {
+    struct iovec from = {link, (size_t)r}, to = {out, (size_t)r};
+    long n = syscall(SYS_process_vm_writev, (long)getpid(), &from, 1, &to, 1, 0);
+    if (n < 0 && errno != EFAULT) memcpy(out, link, (size_t)r);  // a kernel or a sandbox without the call
+    else if (n != r) r = -EFAULT;
+  }
+  errno = saved;
+  return r;
+}
+// Whether libdevicepaths.so's functions, with some 20 KB of paths in their frames, have room where this runs: a handler on a
+// small alternate signal stack has not, where the kernel's call needs next to nothing.
+static int has_room_for_paths(void) {
+  stack_t s;
+  char here;
+  return sigaltstack(NULL, &s) || !(s.ss_flags & SS_ONSTACK) || (uintptr_t)&here - (uintptr_t)s.ss_sp >= 40 * 1024;
+}
 // The kernel's, but for signals and masks (../bionic_signals.c), tid-aligned calls, /proc's files (opened and links read),
 // and F_GET_SEALS.
 static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
@@ -642,8 +705,12 @@ static long s_syscall(long n, long a, long b, long c, long d, long e, long f) {
   }
   if (n == SYS_fcntl && (b == 1034 /* F_GET_SEALS */ || b == F_SETOWN_EX || b == F_GETOWN_EX)) return s_fcntl((int)a, (int)b, c);
   if (n == SYS_clock_gettime || n == SYS_clock_getres || n == SYS_clock_nanosleep || n == SYS_timer_create) a = bionic_clock_swap((clockid_t)a);
-  if ((n == SYS_openat || n == SYS_readlinkat) && bionic_tid_swap(own_pid) != own_pid && bionic_is_proc_path((int)a, (const char *)b)) {
-    return n == SYS_openat ? openat((int)a, (const char *)b, (int)c, (mode_t)d) : readlinkat((int)a, (const char *)b, (char *)c, (size_t)d);
+  if ((n == SYS_openat || n == SYS_readlinkat) && bionic_tid_swap(own_pid) != own_pid && has_room_for_paths() && bionic_is_proc_path((int)a, (const char *)b)) {
+    if (n == SYS_openat) return openat((int)a, (const char *)b, (int)c, (mode_t)d);
+    r = bionic_proc_readlinkat((int)a, (const char *)b, (char *)c, (size_t)d);
+    if (r >= 0) return r;
+    errno = (int)-r;
+    return -1;
   }
 #ifdef SYS_open  // x86_64's
   if (n == SYS_open || n == SYS_readlink) return s_syscall(n == SYS_open ? SYS_openat : SYS_readlinkat, AT_FDCWD, a, b, c, 0, 0);

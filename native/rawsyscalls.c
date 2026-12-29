@@ -215,8 +215,7 @@ static long proc_openat(uint64_t *x) {
   return fd < 0 ? -errno : fd;
 }
 static long proc_readlinkat(uint64_t *x) {
-  ssize_t n = readlinkat((int)x[0], (const char *)x[1], (char *)x[2], (size_t)x[3]);
-  return n < 0 ? -errno : n;
+  return bionic_proc_readlinkat((int)x[0], (const char *)x[1], (char *)x[2], (size_t)x[3]);
 }
 long raw_call_on(uint64_t *x, uint64_t stack, long (*fn)(uint64_t *));
 __asm__(".text\n.globl raw_call_on\n.hidden raw_call_on\n.type raw_call_on, %function\n.p2align 2\nraw_call_on:\n"

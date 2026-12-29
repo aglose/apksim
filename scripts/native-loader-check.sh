@@ -104,6 +104,8 @@ never = {name(c) for c in cases} - ran - {
     "NativeLoaderTest.aForkedChildReachesItsParentsMainThread",
     "NativeLoaderTest.aPiFutexIsHeldAcrossProcesses",
     "NativeLoaderTest.aRequeuedWaiterHasThePiFutex",
+    "NativeLoaderTest.aPiFutexOutlivesItsOwners",
+    "NativeLoaderTest.procCallsOfOnesOwnFindTheMainThread",
     "NativeLoaderTest.aThreadsCpuClockIsMadeFromItsNumber",
     "NativeLoaderTest.aHandlersRawCallKeepsTheSignalStack",
 }

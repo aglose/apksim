@@ -136,6 +136,7 @@ pid_t bionic_tid_swap(pid_t tid);      // involution swapping the Android main t
 int bionic_clock_swap(int clock);      // the same in a thread's CPU clock
 int bionic_ptrace_is_ignored(int request);
 int bionic_is_proc_path(int dirfd, const char *p);  // whether a call that opens it is libdevicepaths.so's to answer
+long bionic_proc_readlinkat(int dirfd, const char *p, char *out, size_t size);
 int bionic_linux_futex(uint32_t *addr, int operation, uint32_t val, const void *val2, uint32_t *addr2, uint32_t val3, long *answer);
 #endif
 void bionic_pthread_exit(void *value);  // runs what the thread has pushed
