@@ -7,12 +7,21 @@ import java.util.concurrent.TimeUnit;
 /** Entry point of the optional standalone interpreter. Native APK libraries require explicit consent. */
 public final class Main {
   private Path apk, token, shot, testApk, bundlesDir, coverageDir, testOutputs;
+  private String apkSpec;
   private boolean bundlesAll, testWorker, pooled;
   private int bundlesMax = 50;
   private final java.util.List<java.util.regex.Pattern> bundlesRedact = new java.util.ArrayList<>();
   private java.util.List<String> reproArgs = java.util.List.of();
   private String slots, location, clockSpec, timezone;
-  private Path recording;
+  private Path recording, recordFile;
+  private boolean networkInspect, networkLoose, networkReplayMark = true, networkReplayTiming;
+  private int networkInspectRules = 32;
+  private String networkRedact, networkMatch, networkUnmatched, networkIgnoreHeader, networkIgnoreQuery;
+  private Boolean wifiOpt, cellularOpt;
+  private Integer wifiSignalOpt;
+  private final java.util.Map<String, String> downloadHeaders = new java.util.LinkedHashMap<>();
+  private Path headerFile;
+  private boolean downloadNetrc;
   private Path movieDir;
   private String movieMode, movieFormat;
   private int movieWidth = 1280, movieHeight = 720, movieFps = 15;
@@ -76,6 +85,10 @@ public final class Main {
       else if (arg.equals("--translate-arm64")) translateArm = true;
       else if (arg.equals("--allow-native")) allowNative = true;
       else if (arg.equals("--no-network")) noNetwork = true;
+      else if (arg.equals("--network-inspect")) networkInspect = true;
+      else if (arg.equals("--no-network-inspect")) networkInspect = false;
+      else if (arg.equals("--network-loose")) networkLoose = true;
+      else if (arg.equals("--netrc")) downloadNetrc = true;
       else if (arg.equals("--soft-keyboard")) soft = true;
       else if (arg.equals("--fresh")) fresh = true;
       else if (arg.equals("--test-worker")) testWorker = true;
@@ -90,7 +103,8 @@ public final class Main {
         if (Boolean.getBoolean("apksim.sandbox")) continue;
       } else if (!arg.startsWith("-")) {
         if (i != args.length - 1) throw new IllegalArgumentException("put options before the single APK");
-        apk = Path.of(arg).toAbsolutePath(); // java.io ignores user.dir, which the Mac sandbox needs
+        apkSpec = arg;
+        apk = ArtDownloader.isUrl(arg) ? null : Path.of(arg).toAbsolutePath(); // java.io ignores user.dir, which the Mac sandbox needs
       } else {
         if (++i == args.length) throw new IllegalArgumentException("missing value for " + arg);
         String value = args[i];
@@ -128,6 +142,39 @@ public final class Main {
           }
           case "--network-host" -> networkHosts.add(value);
           case "--network-trust" -> networkTrust = value.startsWith("inline:") ? value : Path.of(value).toAbsolutePath().toString();
+          case "--network-inspect-rules" -> networkInspectRules = number(value, 256);
+          case "--network-redact" -> networkRedact = networkRedact == null ? value : networkRedact + "," + value;
+          case "--network-match" -> networkMatch = value;
+          case "--network-unmatched" -> {
+            if (!value.equals("fail") && !value.equals("respond") && !(value.startsWith("fetch:") && value.length() > 6))
+              throw new IllegalArgumentException("--network-unmatched takes fail, respond or fetch:OUT");
+            networkUnmatched = value;
+          }
+          case "--network-ignore-header" -> networkIgnoreHeader = networkIgnoreHeader == null ? value : networkIgnoreHeader + "," + value;
+          case "--network-ignore-query" -> networkIgnoreQuery = networkIgnoreQuery == null ? value : networkIgnoreQuery + "," + value;
+          case "--network-replay-mark" -> networkReplayMark = switch (value) {
+            case "on" -> true;
+            case "off" -> false;
+            default -> throw new IllegalArgumentException("--network-replay-mark takes on or off");
+          };
+          case "--network-replay-timing" -> networkReplayTiming = switch (value) {
+            case "none" -> false;
+            case "recorded" -> true;
+            default -> throw new IllegalArgumentException("--network-replay-timing takes none or recorded");
+          };
+          case "--wifi" -> wifiOpt = switch (value) {
+            case "on" -> true;
+            case "off" -> false;
+            default -> throw new IllegalArgumentException("--wifi takes on or off");
+          };
+          case "--cellular" -> cellularOpt = switch (value) {
+            case "on" -> true;
+            case "off" -> false;
+            default -> throw new IllegalArgumentException("--cellular takes on or off");
+          };
+          case "--wifi-signal" -> wifiSignalOpt = Connectivity.Profile.parseSignal(value);
+          case "--header" -> ArtDownloader.parseHeader(value, downloadHeaders);
+          case "--header-file" -> headerFile = Path.of(value).toAbsolutePath();
           case "--plugin" -> plugins.add(Path.of(value).toAbsolutePath());
           case "--adb" -> adbPort = value.equals("auto") ? 0 : number(value, 65535);
           case "--instrument" -> {
@@ -199,9 +246,21 @@ public final class Main {
             health.add(value);
           }
           case "--network" -> {
-            if (!value.equals("replay") || ++i == args.length || recording != null)
-              throw new IllegalArgumentException("ART supports one --network replay FILE");
-            recording = Path.of(args[i]).toAbsolutePath();
+            if ((!value.equals("replay") && !value.equals("record")) || ++i == args.length || recording != null || recordFile != null)
+              throw new IllegalArgumentException("expected at most one --network record FILE or --network replay FILE");
+            Path path = Path.of(args[i]).toAbsolutePath();
+            if (value.equals("replay")) recording = path;
+            else recordFile = path;
+          }
+          case "--network-replay" -> {
+            if (recording != null || recordFile != null)
+              throw new IllegalArgumentException("expected at most one --network record|replay FILE");
+            recording = Path.of(value).toAbsolutePath();
+          }
+          case "--network-record" -> {
+            if (recording != null || recordFile != null)
+              throw new IllegalArgumentException("expected at most one --network record|replay FILE");
+            recordFile = Path.of(value).toAbsolutePath();
           }
           case "--network-profile" -> profile = Connectivity.Profile.parse(value);
           case "--camera" -> camera = value;
@@ -250,18 +309,42 @@ public final class Main {
         };
         default -> false;
       }) continue;
-      for (int j = first; j <= i; j++) replayArgs.add(args[j]);
+      if (arg.equals("--header")) {
+        String raw = args[first + 1];
+        int colon = raw.indexOf(':');
+        replayArgs.add("--header");
+        replayArgs.add(colon > 0 ? raw.substring(0, colon) + ": REDACTED" : "REDACTED");
+      } else if (arg.equals("--header-file")) {
+        replayArgs.add("--header-file");
+        replayArgs.add("REDACTED");
+      } else {
+        for (int j = first; j <= i; j++) replayArgs.add(args[j]);
+      }
     }
     reproArgs = java.util.List.copyOf(replayArgs);
     identity = new DeviceIdentity(features, build, serial, biometrics, new Camera.Options(camera, cameraSizes));
     if (!engine.equals("art")) throw new IllegalArgumentException("expected --engine art");
     if (translateArm && !allowNative) throw new IllegalArgumentException("--translate-arm64 requires --allow-native");
+    if (wifiOpt != null || cellularOpt != null || wifiSignalOpt != null) {
+      boolean w = wifiOpt != null ? wifiOpt : profile.initial().wifi();
+      boolean c = cellularOpt != null ? cellularOpt : profile.initial().mobile();
+      int sig = wifiSignalOpt != null ? wifiSignalOpt : profile.initial().signal();
+      profile = profile.withRadios(w, c, sig);
+    }
     if (noNetwork) profile = profile.blockedLaunch(testApk == null ? null : System.getProperty(AdbTests.RADIO_PROPERTY));
+    buildMatchConfig(); // validate --network-match / --network-redact early
+    if (networkUnmatched != null && networkUnmatched.startsWith("fetch:")) {
+      if (recording == null) throw new IllegalArgumentException("--network-unmatched fetch: requires --network replay FILE");
+      Path out = Path.of(networkUnmatched.substring(6)).toAbsolutePath().normalize();
+      if (out.equals(recording.toAbsolutePath().normalize()))
+        throw new IllegalArgumentException("--network-unmatched fetch: output must differ from replay file");
+    }
     if (recording != null && allowNative && !translateArm)
       throw new IllegalArgumentException("--network replay cannot control host native code");
     if (allowNative && noNetwork && !translateArm)
       throw new IllegalArgumentException("--allow-native grants host access and cannot enforce --no-network");
-    if (apk == null || !Files.isRegularFile(apk)) throw new IllegalArgumentException("expected a local APK, got " + apk);
+    if (apkSpec == null || (!ArtDownloader.isUrl(apkSpec) && (apk == null || !Files.isRegularFile(apk))))
+      throw new IllegalArgumentException("expected a local APK, got " + apkSpec);
     if (!arguments.isEmpty() && testApk == null) throw new IllegalArgumentException("-e needs --instrument TEST.apk");
     if ((bundlesDir != null || coverageDir != null || testOutputs != null || testWorker || pooled) && testApk == null)
       throw new IllegalArgumentException("--bundles, --coverage, --test-outputs, --test-worker and --pooled need --instrument TEST.apk");
@@ -281,10 +364,46 @@ public final class Main {
     if (testApk != null && (!Files.isRegularFile(testApk) || port >= 0 || adbPort >= 0 || shot != null ||
         activity != null || once || !launchFlags.isEmpty()))
       throw new IllegalArgumentException("--instrument needs a local test APK and cannot be combined with interactive or first-frame options");
-    if (!onlineWebView && (!networkHosts.isEmpty() || networkTrust != null))
-      throw new IllegalArgumentException("--network-host and --network-trust require --webview on in the art engine");
     if (token != null && adbPort >= 0) throw new IllegalArgumentException("--adb cannot enforce --control-token-file");
     if (token != null && port < 0) throw new IllegalArgumentException("--control-token-file needs --control");
+  }
+
+  private dev.apksim.net.HarFile.MatchConfig buildMatchConfig() {
+    java.util.Set<String> fields = dev.apksim.net.HarFile.MatchConfig.DEFAULT.fields();
+    if (networkMatch != null) {
+      java.util.Set<String> parsed = new java.util.LinkedHashSet<>();
+      for (String raw : networkMatch.split(",")) {
+        String s = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.isEmpty()) continue;
+        if (!java.util.Set.of("method", "url", "body", "headers").contains(s))
+          throw new IllegalArgumentException("--network-match takes method,url,body,headers");
+        parsed.add(s);
+      }
+      if (parsed.isEmpty()) throw new IllegalArgumentException("--network-match cannot be empty");
+      fields = java.util.Set.copyOf(parsed);
+    }
+    return new dev.apksim.net.HarFile.MatchConfig(
+        fields,
+        dev.apksim.net.HarFile.MatchConfig.parseNames(networkIgnoreQuery),
+        dev.apksim.net.HarFile.MatchConfig.parseListLower(networkIgnoreHeader),
+        dev.apksim.net.HarFile.MatchConfig.parseRedact(networkRedact),
+        networkLoose, networkReplayMark, networkReplayTiming);
+  }
+
+  private HarReplay.UnmatchedPolicy unmatchedPolicy() {
+    if (networkUnmatched == null || networkUnmatched.equals("fail")) return HarReplay.UnmatchedPolicy.FAIL;
+    if (networkUnmatched.equals("respond")) return HarReplay.UnmatchedPolicy.RESPOND;
+    if (networkUnmatched.startsWith("fetch:")) return HarReplay.UnmatchedPolicy.FETCH;
+    throw new IllegalArgumentException("--network-unmatched takes fail, respond or fetch:OUT");
+  }
+
+  private Path unmatchedFetchOut() {
+    return networkUnmatched != null && networkUnmatched.startsWith("fetch:")
+        ? Path.of(networkUnmatched.substring(6)).toAbsolutePath() : null;
+  }
+
+  private HarReplay loadReplay(dev.apksim.net.HarFile.MatchConfig config) throws IOException {
+    return recording == null ? null : HarReplay.load(recording, config, unmatchedPolicy(), unmatchedFetchOut());
   }
 
   /** The same initial display and private files for a launch or for each fresh instrumentation VM. */
@@ -293,10 +412,11 @@ public final class Main {
                      java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
                      float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
                      java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale,
-                     java.util.List<String> networkHosts, String networkTrust) {
+                     java.util.List<String> networkHosts, String networkTrust,
+                     Path recordFile, dev.apksim.net.HarFile.MatchConfig matchConfig, boolean networkInspect, int networkInspectRules) {
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                 java.util.List<String> data, java.util.List<String> sdcard) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false, java.util.List.of(), null);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32);
     }
 
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
@@ -304,7 +424,16 @@ public final class Main {
                 java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
                 float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
                 java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, java.util.List.of(), null);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32);
+    }
+
+    Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
+                java.util.List<String> data, java.util.List<String> sdcard, boolean bluetooth,
+                java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
+                float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
+                java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale,
+                java.util.List<String> networkHosts, String networkTrust) {
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, networkHosts, networkTrust, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32);
     }
 
     void initialize(Vm vm, Connectivity.Profile profile) {
@@ -313,12 +442,15 @@ public final class Main {
       vm.framework.setMaxFps(maxFps);
       identity.initialize(vm);
       profile.initialize(vm);
-      HarReplay.install(vm, replay);
-      for (String host : networkHosts) vm.webTransport.map(host);
+      vm.net.setMatchConfig(matchConfig);
+      vm.net.inspector.configure(networkInspect, networkInspectRules);
+      for (String host : networkHosts) vm.net.map(host);
       if (networkTrust != null) {
-        try { vm.webTransport.trust(networkTrust); }
+        try { vm.net.trust(networkTrust); }
         catch (Exception e) { throw new IllegalArgumentException("--network-trust: " + e.getMessage(), e); }
       }
+      if (recordFile != null) vm.net.startRecord(recordFile, matchConfig);
+      HarReplay.install(vm, replay);
       Bluetooth.initial(vm, bluetooth);
       for (String device : peripherals) {
         String result = Bluetooth.ble(vm, "add " + device);
@@ -436,10 +568,16 @@ public final class Main {
     System.err.println("[apksim] experimental art engine: local DEX interpreter, trusted APKs only");
     if (testApk != null && Boolean.getBoolean(AdbTests.SETTINGS_PROPERTY))
       settings.addAll(AdbTests.readSettings(System.in));
+    if (headerFile != null) ArtDownloader.readHeaderFile(headerFile, downloadHeaders);
+    if (ArtDownloader.isUrl(apkSpec)) {
+      apk = ArtDownloader.download(apkSpec, downloadHeaders, downloadNetrc, networkTrust);
+    }
+    dev.apksim.net.HarFile.MatchConfig matchConfig = buildMatchConfig();
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
-        bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
-        java.util.List.copyOf(settings), explicitFontScale, explicitAnimScale, java.util.List.copyOf(networkHosts), networkTrust);
-    boolean allowWebNet = onlineWebView && !noNetwork && recording == null;
+        bluetooth, peripherals, health, loadReplay(matchConfig), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
+        java.util.List.copyOf(settings), explicitFontScale, explicitAnimScale, java.util.List.copyOf(networkHosts), networkTrust,
+        recordFile, matchConfig, networkInspect, networkInspectRules);
+    boolean allowWebNet = onlineWebView && !noNetwork && (recording == null || unmatchedPolicy() == HarReplay.UnmatchedPolicy.FETCH);
     if (testApk != null) {
       if (nativeWebView) dev.apksim.webview.Mac.require(onlineWebView, allowWebNet);
       TestBundles.Config bundleConfig = bundlesDir == null ? null
@@ -494,14 +632,16 @@ public final class Main {
         try { profile = Connectivity.Profile.parse(t.networkProfile()); }
         catch (IllegalArgumentException ignored) {}
       }
+      dev.apksim.net.HarFile.MatchConfig childConfig = buildMatchConfig();
       environment = new Environment(soft, nightMode, fontScale, location, sensors, java.util.List.of(), java.util.List.of(),
-          bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
-          java.util.List.of(), true, true, java.util.List.copyOf(networkHosts), networkTrust);
+          bluetooth, peripherals, health, loadReplay(childConfig), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
+          java.util.List.of(), true, true, java.util.List.copyOf(networkHosts), networkTrust,
+          recordFile, childConfig, networkInspect, networkInspectRules);
     } else {
       if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
     }
     if (nativeWebView) {
-      dev.apksim.webview.Mac.require(onlineWebView, onlineWebView && !noNetwork && recording == null);
+      dev.apksim.webview.Mac.require(onlineWebView, onlineWebView && !noNetwork && (recording == null || unmatchedPolicy() == HarReplay.UnmatchedPolicy.FETCH));
       vm.nativeWebView = true;
     }
     // A thread's failure ends the app also while its main thread waits for something, perhaps for that thread.
@@ -635,6 +775,7 @@ public final class Main {
         }
       }
     } finally {
+      vm.net.flush();
       if (nativeWebView) dev.apksim.webview.Mac.reset();
       if (Boolean.getBoolean("apksim.art.exitStats"))
         System.err.println("[apksim] exit-stats " + answer(vm, "stats"));
@@ -685,6 +826,19 @@ public final class Main {
     for (String spec : health) { flags.add("--health"); flags.add(spec); }
     for (String p : peripheralArgs) { flags.add("--ble"); flags.add(p); }
     if (recording != null) { flags.add("--network"); flags.add("replay"); flags.add(recording.toAbsolutePath().toString()); }
+    if (recordFile != null) { flags.add("--network"); flags.add("record"); flags.add(recordFile.toAbsolutePath().toString()); }
+    if (networkInspect) { flags.add("--network-inspect"); flags.add("--network-inspect-rules"); flags.add(Integer.toString(networkInspectRules)); }
+    if (networkRedact != null) { flags.add("--network-redact"); flags.add(networkRedact); }
+    if (networkMatch != null) { flags.add("--network-match"); flags.add(networkMatch); }
+    if (networkLoose) flags.add("--network-loose");
+    if (networkUnmatched != null) { flags.add("--network-unmatched"); flags.add(networkUnmatched); }
+    if (networkIgnoreHeader != null) { flags.add("--network-ignore-header"); flags.add(networkIgnoreHeader); }
+    if (networkIgnoreQuery != null) { flags.add("--network-ignore-query"); flags.add(networkIgnoreQuery); }
+    if (!networkReplayMark) { flags.add("--network-replay-mark"); flags.add("off"); }
+    if (networkReplayTiming) { flags.add("--network-replay-timing"); flags.add("recorded"); }
+    if (wifiOpt != null) { flags.add("--wifi"); flags.add(wifiOpt ? "on" : "off"); }
+    if (cellularOpt != null) { flags.add("--cellular"); flags.add(cellularOpt ? "on" : "off"); }
+    if (wifiSignalOpt != null) { flags.add("--wifi-signal"); flags.add(Integer.toString(wifiSignalOpt)); }
     return flags;
   }
 }

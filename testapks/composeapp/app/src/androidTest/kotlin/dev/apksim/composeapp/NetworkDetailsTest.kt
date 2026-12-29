@@ -38,15 +38,17 @@ class NetworkDetailsTest {
   private val cm = context.getSystemService(ConnectivityManager::class.java)
   private val wm = context.getSystemService(WifiManager::class.java)
 
+  private val onApksim = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
+
   @Before
   fun onApksim() {
-    assumeTrue("apksim's network commands", Build.FINGERPRINT == "robolectric")
+    assumeTrue("apksim's network commands", onApksim)
     assumeTrue("launched with the default radios", InstrumentationRegistry.getArguments().getString("radios") != "launch")
   }
 
   @After
   fun online() {
-    if (Build.FINGERPRINT == "robolectric") shell("apksim network online")
+    if (onApksim) shell("apksim network online")
   }
 
   private fun shell(command: String): String {
@@ -140,13 +142,15 @@ class NetworkDetailsTest {
       shell("pm revoke ${context.packageName} ${Manifest.permission.ACCESS_FINE_LOCATION}")
     }
     assertEquals(emptyList<ScanResult>(), wm.scanResults)
-    val shadow = Class.forName("org.robolectric.shadow.api.Shadow").getMethod("extract", Any::class.java).invoke(null, wm)!!
-    val mine = listOf(ScanResult().apply { BSSID = "02:00:00:00:00:07" })
-    shadow.javaClass.getMethod("setScanResults", List::class.java).invoke(shadow, mine)
-    try {
-      assertEquals(mine, wm.scanResults)
-    } finally {
-      shadow.javaClass.getMethod("setScanResults", List::class.java).invoke(shadow, null)
+    if (Build.FINGERPRINT == "robolectric") {
+      val shadow = Class.forName("org.robolectric.shadow.api.Shadow").getMethod("extract", Any::class.java).invoke(null, wm)!!
+      val mine = listOf(ScanResult().apply { BSSID = "02:00:00:00:00:07" })
+      shadow.javaClass.getMethod("setScanResults", List::class.java).invoke(shadow, mine)
+      try {
+        assertEquals(mine, wm.scanResults)
+      } finally {
+        shadow.javaClass.getMethod("setScanResults", List::class.java).invoke(shadow, null)
+      }
     }
   }
 }

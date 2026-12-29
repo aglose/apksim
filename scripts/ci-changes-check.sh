@@ -79,7 +79,7 @@ PYTHON
 )"
 while read -r f; do
   case "${f##*/}" in
-    DescriptorOwnershipTest.kt|GlesTest.kt|HomeScreenTest.kt|InstrumentationInputTest.kt|MediaCodecsTest.kt|NativeEglTest.kt|NoSimTelephonyTest.kt|PermissionGuardsTest.kt|SensorsTest.kt)
+    CaFolderTest.kt|DescriptorOwnershipTest.kt|GlesTest.kt|HomeScreenTest.kt|InstrumentationInputTest.kt|MediaCodecsTest.kt|NativeEglTest.kt|NetworkReplayTest.kt|NoSimTelephonyTest.kt|PermissionGuardsTest.kt|SensorsTest.kt)
       want "$f" "code loader affected package" ;;
     *) want "$f" "code affected package" ;;
   esac

@@ -21,12 +21,16 @@ final class ReplayTls extends SSLSocket {
   private SSLSession session;
 
   ReplayTls(Vm vm, GuestSocket raw, String host, int port, boolean autoClose) throws IOException {
+    this(vm, raw, host, port, autoClose, null);
+  }
+
+  ReplayTls(Vm vm, GuestSocket raw, String host, int port, boolean autoClose, SSLSocketFactory factory) throws IOException {
     this.vm = vm;
     this.raw = raw;
     this.host = host;
     this.port = port;
     this.autoClose = autoClose;
-    raw.wire.secure();
+    raw.wire.secure(factory);
     config = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
   }
 
@@ -35,7 +39,13 @@ final class ReplayTls extends SSLSocket {
     if (raw.isClosed() || !Connectivity.online(vm)) throw new SocketException("network unavailable");
     if (getEnabledCipherSuites().length == 0 || getEnabledProtocols().length == 0)
       throw new SSLHandshakeException("no enabled TLS suite or protocol");
-    Certificate[] chain = vm.replay.certificates(host);
+    Certificate[] chain;
+    if (raw.wire.liveRules || vm.replay == null) {
+      chain = new Certificate[]{new Placeholder(host)};
+    } else {
+      try { chain = vm.replay.certificates(host); }
+      catch (SSLPeerUnverifiedException missing) { chain = new Certificate[]{new Placeholder(host)}; }
+    }
     session = new Recorded(chain, getEnabledCipherSuites()[0], getEnabledProtocols()[0]);
     HandshakeCompletedEvent event = new HandshakeCompletedEvent(this, session);
     for (HandshakeCompletedListener l : List.copyOf(listeners)) l.handshakeCompleted(event);
@@ -93,9 +103,15 @@ final class ReplayTls extends SSLSocket {
     public String getProtocol() { return protocol; }
     public String getPeerHost() { return host; }
     public int getPeerPort() { return port; }
-    public Certificate[] getPeerCertificates() { return chain.clone(); }
+    public Certificate[] getPeerCertificates() throws SSLPeerUnverifiedException {
+      if (chain == null || chain.length == 0) throw new SSLPeerUnverifiedException("peer not authenticated");
+      return chain.clone();
+    }
     public Certificate[] getLocalCertificates() { return null; }
-    public Principal getPeerPrincipal() { return ((X509Certificate) chain[0]).getSubjectX500Principal(); }
+    public Principal getPeerPrincipal() throws SSLPeerUnverifiedException {
+      if (chain == null || chain.length == 0) throw new SSLPeerUnverifiedException("peer not authenticated");
+      return ((X509Certificate) chain[0]).getSubjectX500Principal();
+    }
     public Principal getLocalPrincipal() { return null; }
     public byte[] getId() { return new byte[0]; }
     public SSLSessionContext getSessionContext() { return null; }
@@ -109,5 +125,61 @@ final class ReplayTls extends SSLSocket {
     public String[] getValueNames() { return values.keySet().toArray(String[]::new); }
     public void putValue(String key, Object value) { values.put(key, value); }
     public void removeValue(String key) { values.remove(key); }
+  }
+
+  /** Placeholder certificate naming host so hostname verification passes for hand-written HARs and mock rules. */
+  private static final class Placeholder extends X509Certificate {
+    private static java.security.PublicKey sharedKey;
+    private final String host;
+    private final javax.security.auth.x500.X500Principal subject;
+
+    Placeholder(String host) {
+      this.host = host;
+      this.subject = new javax.security.auth.x500.X500Principal("CN=" + host.replace(",", "") + ", O=apksim network replay");
+    }
+
+    private static synchronized java.security.PublicKey key() {
+      if (sharedKey == null) {
+        try {
+          java.security.KeyPairGenerator g = java.security.KeyPairGenerator.getInstance("EC");
+          g.initialize(256);
+          sharedKey = g.generateKeyPair().getPublic();
+        } catch (Exception e) { throw new IllegalStateException(e); }
+      }
+      return sharedKey;
+    }
+
+    @Override public Collection<List<?>> getSubjectAlternativeNames() {
+      boolean ip = host.matches("[0-9.]+") || host.contains(":");
+      return List.of(List.of(ip ? 7 : 2, host));
+    }
+    @Override public void checkValidity() {}
+    @Override public void checkValidity(Date date) {}
+    @Override public int getVersion() { return 3; }
+    @Override public java.math.BigInteger getSerialNumber() { return java.math.BigInteger.ONE; }
+    @Override public Principal getIssuerDN() { return subject; }
+    @Override public javax.security.auth.x500.X500Principal getIssuerX500Principal() { return subject; }
+    @Override public Principal getSubjectDN() { return subject; }
+    @Override public javax.security.auth.x500.X500Principal getSubjectX500Principal() { return subject; }
+    @Override public Date getNotBefore() { return new Date(0); }
+    @Override public Date getNotAfter() { return new Date(4102444800000L); }
+    @Override public byte[] getTBSCertificate() throws java.security.cert.CertificateEncodingException { throw new java.security.cert.CertificateEncodingException("placeholder"); }
+    @Override public byte[] getSignature() { return new byte[0]; }
+    @Override public String getSigAlgName() { return "NONE"; }
+    @Override public String getSigAlgOID() { return "0.0"; }
+    @Override public byte[] getSigAlgParams() { return null; }
+    @Override public boolean[] getIssuerUniqueID() { return null; }
+    @Override public boolean[] getSubjectUniqueID() { return null; }
+    @Override public boolean[] getKeyUsage() { return null; }
+    @Override public int getBasicConstraints() { return -1; }
+    @Override public Set<String> getCriticalExtensionOIDs() { return null; }
+    @Override public Set<String> getNonCriticalExtensionOIDs() { return null; }
+    @Override public byte[] getExtensionValue(String oid) { return null; }
+    @Override public boolean hasUnsupportedCriticalExtension() { return false; }
+    @Override public byte[] getEncoded() { return ("apksim placeholder certificate for " + host).getBytes(java.nio.charset.StandardCharsets.UTF_8); }
+    @Override public void verify(java.security.PublicKey k) {}
+    @Override public void verify(java.security.PublicKey k, String provider) {}
+    @Override public java.security.PublicKey getPublicKey() { return key(); }
+    @Override public String toString() { return "Placeholder[" + subject + "]"; }
   }
 }

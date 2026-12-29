@@ -6,6 +6,9 @@ import java.util.*;
 public final class BrowserJson {
   private BrowserJson() {}
 
+  public static Object parse(String text) { return Json.parse(text); }
+  public static String write(Object value) { return Json.write(value); }
+
   @SuppressWarnings("unchecked")
   public static Map<String, Object> parseObject(String text) {
     try {

@@ -130,12 +130,35 @@ final class Connectivity {
       return new Profile(shape, true, radios);
     }
 
+    static int parseSignal(String spec) {
+      if (spec == null || spec.isEmpty()) throw new IllegalArgumentException("--wifi-signal takes dBm (-126..-1) or level:N (0-4)");
+      if (spec.startsWith("level:")) {
+        try {
+          int level = Integer.parseInt(spec.substring(6));
+          if (level < 0 || level >= LEVELS.length) throw new IllegalArgumentException("--wifi-signal level takes 0-4");
+          return LEVELS[level];
+        } catch (NumberFormatException e) {
+          throw new IllegalArgumentException("--wifi-signal level takes 0-4");
+        }
+      }
+      try {
+        int dbm = Integer.parseInt(spec);
+        if (dbm < -126 || dbm > -1) throw new IllegalArgumentException("--wifi-signal takes dBm (-126..-1) or level:N (0-4)");
+        return dbm;
+      } catch (NumberFormatException e) {
+        throw new IllegalArgumentException("--wifi-signal takes dBm (-126..-1) or level:N (0-4)");
+      }
+    }
+
+    Profile withRadios(boolean wifi, boolean mobile, int signal) {
+      return new Profile(shape, blocked, new Radios(wifi, mobile, shape == TrafficProfile.OFFLINE, signal));
+    }
+
     void initialize(Vm vm) {
       vm.networkAllowed = !blocked;
-      boolean airplane = shape == TrafficProfile.OFFLINE;
-      vm.network = !blocked && !airplane;
-      if (blocked) state(vm).current = initial;
-      if (!airplane && shape != TrafficProfile.ONLINE) state(vm).selected = shape;
+      state(vm).current = initial;
+      vm.network = !blocked && initial.online();
+      if (shape != TrafficProfile.OFFLINE && shape != TrafficProfile.ONLINE) state(vm).selected = shape;
     }
   }
 
@@ -153,6 +176,7 @@ final class Connectivity {
     String result = current.status();
     if (!vm.networkAllowed) result += "; --no-network blocks traffic";
     if (current.online() && selected != TrafficProfile.ONLINE) result += "; " + selected.describe();
+    result += vm.net.statusSuffix();
     return vm.replay == null ? result : result + "; " + vm.replay.status();
   }
 
@@ -164,16 +188,34 @@ final class Connectivity {
   static boolean online(Vm vm) { return vm.networkAllowed && (vm.replay == null ? vm.network : radios(vm).online()); }
   static Obj active(Vm vm) { return (Obj) vm.callStatic(MANAGER, "active", "()" + NETWORK); }
 
+  static void reconnect(Vm vm) {
+    var state = state(vm);
+    state.change(vm, state.current, true);
+  }
+
+  static boolean setWifiFromApp(Vm vm, boolean on) {
+    if (on && !vm.networkAllowed) return false;
+    Tasks.post(vm, null, () -> command(vm, on ? "wifi on" : "wifi off"));
+    return true;
+  }
+
   static String command(Vm vm, String args) {
     var state = vm.state(Connectivity.class, Connectivity::new);
     Radios old = state.current;
-    if (args.equals("unmatched") || args.equals("unmatched clear"))
-      return vm.replay == null ? "error: no replay" : vm.replay.unmatched(args.endsWith(" clear"));
+    String trimmed = args.trim();
+    if (trimmed.equals("unmatched") || trimmed.equals("unmatched clear"))
+      return vm.replay == null ? "error: no replay" : vm.replay.unmatched(trimmed.endsWith(" clear"));
+    if (trimmed.equals("failures") || trimmed.equals("failures clear"))
+      return vm.net.failuresCommand(trimmed.endsWith(" clear"));
+    if (trimmed.equals("save"))
+      return vm.net.saveCommand();
     TrafficProfile before = state.selected, profile = before;
-    String[] words = args.trim().split("\\s+");
+    String[] words = trimmed.split("\\s+");
+    if (words[0].equals("rule")) return vm.net.inspector.ruleCommand(vm, words);
+    if (words[0].equals("detail")) return vm.net.inspector.detailCommand(words);
     boolean wifi = old.wifi, mobile = old.mobile, airplane = old.airplane;
     int signal = old.signal;
-    String usage = "error: usage: network [online|offline|airplane-off|3g|lossy|latency MS|bandwidth KBPS|reconnect|wifi [on|off|toggle|signal DBM|signal level N]|cellular [on|off|toggle]]";
+    String usage = "error: usage: network [online|offline|airplane-off|3g|lossy|latency MS|bandwidth KBPS|reconnect|unmatched [clear]|failures [clear]|save|rule ...|detail ID|wifi [on|off|toggle|signal DBM|signal level N]|cellular [on|off|toggle]]";
     switch (words[0]) {
       case "", "status" -> { return words.length == 1 ? state.status(vm) : usage; }
       case "reconnect" -> {

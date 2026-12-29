@@ -34,11 +34,11 @@ art_real() {
 }
 
 art_sandbox() {
-  local apk="$1" e shot="" shot_name="" slots="" adb="" control="" replay="" java="$JAVA" ro="" rw="" i sdk pkg
+  local apk="$1" e shot="" shot_name="" slots="" adb="" control="" replay="" record="" fetch_out="" java="$JAVA" ro="" rw="" i sdk pkg
   local -a files=()
   local processes="" binder="" storage="" instrument="" bundles="" coverage="" movies=""
   shift
-  [[ -z "$apk" || "$apk" == /* ]] || apk="$PWD/$apk"
+  [[ -z "$apk" || "$apk" == /* || "$apk" == http://* || "$apk" == https://* ]] || apk="$PWD/$apk"
   i=0
   for e in "$@"; do
     i=$((i + 1))
@@ -54,7 +54,13 @@ art_sandbox() {
       -Dapksim.testOutputs=*) storage="${e#*=}" ;;
       -Dapksim.adb=*) adb=1 ;;
       -Dapksim.control=*) control=1 ;;
-      -Dapksim.network=replay:*) replay=1; files+=("${e#*=replay:}") ;;
+      -Dapksim.network=replay:*)
+        replay=1
+        files+=("${e#*=replay:}")
+        [[ -f "${e#*=replay:}.secrets" ]] && files+=("${e#*=replay:}.secrets") ;;
+      -Dapksim.network=record:*) record="${e#*=record:}" ;;
+      -Dapksim.networkUnmatched=fetch:*) fetch_out="${e#*=fetch:}" ;;
+      -Dapksim.downloadNetrc=true) [[ -f "$HOME/.netrc" ]] && files+=("$HOME/.netrc") ;;
       -Dapksim.camera=fake=*) files+=("${e#*=fake=}") ;;
       -Dapksim.networkTrust=*) [[ "${e#*=}" == inline:* ]] || files+=("${e#*=}") ;;
       -Dapksim.experimental.gmsLocation=true) files+=("$ROOT/work/experimental/portable-fused.jar") ;;
@@ -69,7 +75,7 @@ art_sandbox() {
   done
   [[ "$java" == */* ]] || java="$(type -P "$java")" || art_sandbox_die "no java on PATH"
   # Input files, each readable by itself. What is missing is the engine's to report.
-  for e in "$apk" "${TEST_APK:-}" "${CONTROL_TOKEN_FILE:-}" "${APKSIM_ART_FFMPEG:-}"; do [[ -n "$e" ]] && files+=("$e"); done
+  for e in "$apk" "${TEST_APK:-}" "${CONTROL_TOKEN_FILE:-}" "${APKSIM_ART_FFMPEG:-}" "${HEADERS_FILE:-}"; do [[ -n "$e" ]] && files+=("$e"); done
   for i in "${!files[@]}"; do [[ -f "${files[i]}" ]] || unset "files[i]"; done
   # A new scratch folder: one that a killed launch with this PID left may hold links.
   [[ ! -L "$STATE/tmp" ]] || art_sandbox_die "$STATE/tmp is a link"
@@ -99,6 +105,30 @@ art_sandbox() {
     rw="(allow file-write* (require-all (literal \"$shot\") (vnode-type REGULAR-FILE)))"
   fi
   for ((; n < ${#ART_REAL[@]}; n++)); do ro="$ro (literal \"${ART_REAL[n]}\")"; done
+  # --network record FILE and --network-unmatched fetch:OUT write only the named file and its atomic temp (plus .secrets for fetch).
+  local out_kind out_path out_dir out_name out_real
+  for out_kind in record fetch; do
+    if [[ "$out_kind" == record ]]; then out_path="$record"; else out_path="$fetch_out"; fi
+    [[ -n "$out_path" ]] || continue
+    [[ "$out_path" == /* ]] || out_path="$cwd/$out_path"
+    [[ ! -L "$out_path" && ( ! -e "$out_path" || -f "$out_path" ) ]] || art_sandbox_die "--network $out_kind: cannot write $out_path"
+    out_name="${out_path##*/}"
+    [[ "$out_name" != *[\"\\]* && "$out_name" != *$'\n'* && "$out_name" != *$'\r'* ]] || art_sandbox_die "--network $out_kind: invalid filename: $out_name"
+    out_dir="${out_path%/*}"
+    [[ -d "$out_dir" ]] || art_sandbox_die "--network $out_kind: no folder $out_dir"
+    art_real "$out_dir"
+    out_real="${ART_REAL[0]}/$out_name"
+    if [[ "$out_real" == "$state/cache/"* || "$out_real" == "$work/runtime/"* || "$out_real" == "$work/lib/"* ||
+          "$out_real" == "$state/autofill/"* || ( "$out_real" == "$root/"* && "$out_real" != "$state/"* && -f "$root/work/release" ) ]]; then
+      art_sandbox_die "--network $out_kind: $out_real is among apksim's own files"
+    fi
+    rw="$rw
+(allow file-read* file-write* (require-all (vnode-type REGULAR-FILE) (require-any (literal \"$out_real\") (literal \"$out_real.apksim-tmp\"))))"
+    if [[ "$out_kind" == fetch ]]; then
+      rw="$rw
+(allow file-read* file-write* (require-all (vnode-type REGULAR-FILE) (require-any (literal \"$out_real.secrets\") (literal \"$out_real.secrets.apksim-tmp\"))))"
+    fi
+  done
   # Only the test invocation gets these grants. Resolve before cd /, and never grant a whole install,
   # state folder, checkout, home or filesystem because the output path names (or links to) one.
   if [[ -n "$instrument" ]]; then
@@ -149,7 +179,9 @@ art_sandbox() {
 (allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\") (path-literal \"/private/var/run/syslog\")))"
   # Loopback too: the control and adb ports only accept. Accepting stays allowed, since no rule for inbound can tell Java's
   # 127.0.0.1 (::ffff:127.0.0.1 on an IPv6 socket) from every address.
-  if [[ -n "${NO_NET:-}$replay" ]]; then
+  local net_off="${NO_NET:-}"
+  [[ -n "$replay" && -z "$fetch_out" ]] && net_off=1
+  if [[ -n "$net_off" ]]; then
     net="(deny network-outbound)"
     # nsurlsessiond makes connections for other processes. WebKit fails without it, and has a network process of its own.
     [[ -n "$ART_WEBVIEW" ]] || net="$net
@@ -157,7 +189,7 @@ art_sandbox() {
   fi
   # Binder normally uses loopback. Offline, permit only Unix domain sockets in this launch's private
   # folder. Keep names short even in deep checkouts (macOS sockaddr_un holds 104 bytes).
-  if [[ "$processes" == declared && -n "${NO_NET:-}$replay" ]]; then
+  if [[ "$processes" == declared && -n "$net_off" ]]; then
     binder="$(mktemp -d /private/tmp/apksim-binder.XXXXXXXX)" || art_sandbox_die "cannot create Binder directory"
     # Until exec, even a failed --data-slots manifest read must release this launch's directory.
     ART_BINDER="$binder"

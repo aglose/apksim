@@ -583,7 +583,16 @@ final class ArmSockets {
     int error = 0;
     try {
       host.setTcpNoDelay(true);
-      host.connect(new InetSocketAddress(InetAddress.getByAddress(to.ip), to.port), 75_000);
+      if (!Connectivity.track(rt.vm, host)) {
+        error = 101;
+      } else {
+        String mappedHost = rt.vm.net.hostForIpBytes(to.ip);
+        GuestNetwork.Route mapped = mappedHost == null ? null : rt.vm.net.routeForHost(mappedHost);
+        InetSocketAddress target = mapped != null
+            ? new InetSocketAddress(mapped.host(), mapped.port() > 0 ? mapped.port() : to.port)
+            : new InetSocketAddress(InetAddress.getByAddress(to.ip), to.port);
+        host.connect(target, 75_000);
+      }
     } catch (SocketTimeoutException e) {
       error = 110;
     } catch (NoRouteToHostException e) {
@@ -898,7 +907,17 @@ final class ArmSockets {
         if (family != V6) found.add(LOOPBACK);
         if (family != V4) found.add(loop6());
       } else if (!rt.vm.network) return 7;
-      else try {
+      else if (rt.vm.net.routeForHost(host) != null) {
+        byte[] synthetic = rt.vm.net.routeForHost(host).syntheticIp();
+        if (family == V6) {
+          byte[] mapped6 = new byte[16];
+          mapped6[10] = mapped6[11] = -1;
+          System.arraycopy(synthetic, 0, mapped6, 12, 4);
+          found.add(mapped6);
+        } else {
+          found.add(synthetic);
+        }
+      } else try {
         for (InetAddress a : InetAddress.getAllByName(host)) if (family == 0 || a.getAddress().length == (family == V4 ? 4 : 16)) found.add(a.getAddress());
       } catch (UnknownHostException e) { return 7; }
       if (found.isEmpty()) return 7;

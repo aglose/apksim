@@ -229,7 +229,8 @@ final class AdbShell {
             }
             return Camera.of(app.vm).command(trimmed) + "\n";
           }
-          case "ping", "quit", "device", "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "network", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
+          case "network" -> { return dispatch(String.join(" ", a.subList(1, n))) + "\n"; }
+          case "ping", "quit", "device", "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",
               "open", "logcat" -> { return command(String.join(" ", a.subList(1, n))) + "\n"; }

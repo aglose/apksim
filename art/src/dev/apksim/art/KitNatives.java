@@ -59,6 +59,7 @@ final class KitNatives {
       case Connectivity.MANAGER + ".mobileConnected()Z" -> Connectivity.radios(vm).mobileConnected() ? 1 : 0;
       case Connectivity.WIFI + ".enabled()Z" -> Connectivity.radios(vm).wifi() ? 1 : 0;
       case Connectivity.WIFI + ".signal()I" -> Connectivity.radios(vm).signal();
+      case Connectivity.WIFI + ".setEnabled(Z)Z" -> Connectivity.setWifiFromApp(vm, (int) a[0] != 0) ? 1 : 0;
       case Connectivity.MANAGER + ".permitted()V" -> { Connectivity.permitted(vm); yield null; }
       case "Landroid/icu/text/DateTimePatternGenerator;.pattern(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;" -> pattern(Locale.forLanguageTag((String) a[0]), (String) a[1]);
       case "Landroid/icu/text/CompactDecimalFormat;.compact(Ljava/lang/String;ZLjava/lang/String;I)Ljava/lang/String;" -> {

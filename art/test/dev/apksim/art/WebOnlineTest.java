@@ -139,15 +139,9 @@ public final class WebOnlineTest {
         "https://app.test", "UA", "a=1", List.of("chat", "superchat"));
   }
 
-  private static void checkNetworkHostRequiresOnlineWebView() {
-    boolean rejected = false;
-    try {
-      new Main().parse(new String[]{"--engine", "art", "--no-defaults", "--headless",
-          "--network-host", "api.example.test=127.0.0.1:8080", "testapks/keyboard-fixture/keyboard-fixture.apk"});
-    } catch (IllegalArgumentException expected) {
-      rejected = expected.getMessage() != null && expected.getMessage().contains("--webview on");
-    } catch (Throwable ignored) {}
-    if (!rejected) throw new AssertionError("expected --network-host without --webview on to be rejected");
+  private static void checkNetworkHostAllowedWithoutOnlineWebView() {
+    new Main().parse(new String[]{"--engine", "art", "--no-defaults", "--headless",
+        "--network-host", "api.example.test=127.0.0.1:8080", "testapks/keyboard-fixture/keyboard-fixture.apk"});
   }
 
   public static void main(String[] args) throws Exception {
@@ -158,7 +152,7 @@ public final class WebOnlineTest {
     checkErrors();
     checkHistory();
     checkWebSocketSecurityAndLifecycle();
-    checkNetworkHostRequiresOnlineWebView();
+    checkNetworkHostAllowedWithoutOnlineWebView();
     System.out.println("ART online WebView helpers passed");
   }
 }

@@ -15,6 +15,8 @@ final class GuestSocket extends Socket {
   private ArmSockets.Joined end;
   ReplayWire wire;
   private Traffic traffic;
+  private String logicalHost;
+  private int logicalPort;
   private volatile boolean closed;
   private boolean noInput, noOutput;
 
@@ -42,10 +44,29 @@ final class GuestSocket extends Socket {
       t.on(socket, "<init>(" + host + "I)V", (vm, self, a) -> { ((Vm.Obj) self).data = to(vm, a[0], (int) a[1]); return null; });
       t.on("Ljavax/net/SocketFactory;", "createSocket(" + host + "I)" + socket, (vm, self, a) -> {
         var factory = (javax.net.SocketFactory) vm.bridge.toHost(self, javax.net.SocketFactory.class);
+        if (factory instanceof javax.net.ssl.SSLSocketFactory ssl) return toSsl(vm, ssl, a[0], (int) a[1]);
         if (factory == javax.net.SocketFactory.getDefault()) return to(vm, a[0], (int) a[1]);
         if (!vm.network) throw GuestNet.unreachable(a[0]);
         return a[0] instanceof String name ? factory.createSocket(name, (int) a[1]) : factory.createSocket((InetAddress) vm.bridge.toHost(a[0], InetAddress.class), (int) a[1]);
       });
+      t.on("Ljavax/net/ssl/SSLSocketFactory;", "createSocket(" + host + "I)" + socket, (vm, self, a) -> {
+        var ssl = (javax.net.ssl.SSLSocketFactory) vm.bridge.toHost(self, javax.net.ssl.SSLSocketFactory.class);
+        return toSsl(vm, ssl, a[0], (int) a[1]);
+      });
+    }
+  }
+
+  private static Socket toSsl(Vm vm, javax.net.ssl.SSLSocketFactory factory, Object host, int port) throws IOException {
+    String name = host instanceof String s ? s : host == null ? "localhost" : ((InetAddress) vm.bridge.toHost(host, InetAddress.class)).getHostName();
+    GuestSocket raw = to(vm, host, port);
+    try {
+      if (raw.wire != null) return new ReplayTls(vm, raw, name, port, true, factory);
+      Socket ssl = factory.createSocket(raw, name, port, true);
+      if (vm.net.observing()) vm.net.registerTap(ssl, name, port, true);
+      return ssl;
+    } catch (IOException | RuntimeException e) {
+      try { raw.close(); } catch (IOException ignored) {}
+      throw e;
     }
   }
 
@@ -61,20 +82,70 @@ final class GuestSocket extends Socket {
     if (isConnected()) throw new SocketException("already connected");
     if (to instanceof InetSocketAddress at && (end = AdbListeners.join(vm, at)) != null) return;
     if (!inside(vm, to)) {
-      if (vm.replay != null && to instanceof InetSocketAddress at && Connectivity.track(vm, this)) {
-        shape(timeout);
-        wire = new ReplayWire(vm, at);
+      if (to instanceof InetSocketAddress at) {
+        String host = resolveLogicalHost(at);
+        int port = at.getPort();
+        if (vm.replay != null && Connectivity.track(vm, this)) {
+          IOException recordedFail = vm.replay.connectFailure(host, port);
+          if (recordedFail != null) {
+            vm.net.noteFailure(host + ":" + port + " connect failed: " + recordedFail);
+            throw recordedFail;
+          }
+          shape(timeout);
+          logicalHost = host;
+          logicalPort = port;
+          wire = new ReplayWire(vm, at, false);
+          return;
+        }
+        if (vm.network && vm.net.inspector.concerns(host) && Connectivity.track(vm, this)) {
+          shape(timeout);
+          logicalHost = host;
+          logicalPort = port;
+          wire = new ReplayWire(vm, at, true);
+          return;
+        }
+        if (!vm.network || !Connectivity.track(vm, this)) {
+          if (at.getAddress() != null && at.getAddress().isLoopbackAddress()) {
+            IOException err = new ConnectException("failed to connect to " + to + ": connect failed: ECONNREFUSED (Connection refused)");
+            vm.net.noteFailure(host + ":" + port + " connect failed: " + err);
+            throw err;
+          }
+          IOException err = GuestNet.unreachable(to);
+          vm.net.noteFailure(host + ":" + port + " connect failed: " + err);
+          throw err;
+        }
+        GuestNetwork.Route mapped = vm.net.routeForHost(host);
+        SocketAddress target = mapped != null
+            ? new InetSocketAddress(mapped.host(), mapped.port() > 0 ? mapped.port() : port) : to;
+        long startWall = System.currentTimeMillis(), t0 = System.nanoTime();
+        try {
+          super.connect(target, shape(timeout));
+        } catch (IOException e) {
+          vm.net.recordConnectFailure(host, port, e, startWall, (System.nanoTime() - t0) / 1_000_000L);
+          throw e;
+        }
+        logicalHost = host;
+        logicalPort = port;
+        if (vm.net.observing()) vm.net.registerTap(this, host, port, false);
         return;
       }
       if (!vm.network || !Connectivity.track(vm, this)) {
-        if (to instanceof InetSocketAddress at && at.getAddress() != null && at.getAddress().isLoopbackAddress())
-          throw new ConnectException("failed to connect to " + to + ": connect failed: ECONNREFUSED (Connection refused)");
-        throw GuestNet.unreachable(to);
+        IOException err = GuestNet.unreachable(to);
+        vm.net.noteFailure("connect failed: " + err);
+        throw err;
       }
       super.connect(to, shape(timeout));
       return;
     }
     end = vm.natives.armRuntime().libc.looper.net.join((InetSocketAddress) to);
+  }
+
+  private String resolveLogicalHost(InetSocketAddress at) {
+    if (at.getAddress() != null) {
+      String mapped = vm.net.hostForAddress(at.getAddress());
+      if (mapped != null) return mapped;
+    }
+    return at.getHostString();
   }
   @Override public void connect(SocketAddress to) throws IOException { connect(to, 0); }
 

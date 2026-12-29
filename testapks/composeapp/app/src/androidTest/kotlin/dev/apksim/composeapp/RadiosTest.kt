@@ -48,7 +48,8 @@ class RadiosTest {
   private val launched = InstrumentationRegistry.getArguments().getString("radios") == "launch"
 
   @Before
-  fun onApksim() = assumeTrue("apksim's radio commands", Build.FINGERPRINT == "robolectric")
+  fun onApksim() = assumeTrue("apksim's radio commands",
+    Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/"))
 
   private fun defaultLaunch() = assumeTrue("launched with the default radios", !launched)
 

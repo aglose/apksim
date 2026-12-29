@@ -708,6 +708,7 @@ final class InstrumentationRun {
             if (bundles != null) bundles.listenerFailure(guest, e);
           } finally {
             if (last) {
+              guest.net.flush();
               if (options.activeVm != null && options.activeVm[0] == guest) options.activeVm[0] = null;
               if (guest.nativeWebView) dev.apksim.webview.Mac.reset();
               if (manager != null) manager.reset();

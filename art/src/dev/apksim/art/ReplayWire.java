@@ -1,25 +1,38 @@
 package dev.apksim.art;
 
+import dev.apksim.net.HarFile.Header;
+import dev.apksim.net.HarFile.Reply;
 import java.io.*;
 import java.net.*;
 import java.util.*;
+import javax.net.ssl.SSLSocketFactory;
 import static java.nio.charset.StandardCharsets.ISO_8859_1;
 
-/** HTTP/1 over a guest socket. Reading after writing a request consumes its bytes and serves one
- * recorded answer. No listener, remote connection, or proxy thread is needed. */
+/** HTTP/1 over a guest socket for HAR replay or inspector rules. Reading after writing a request consumes
+ * its bytes and serves one recorded, mocked, or live-dispatched answer. */
 final class ReplayWire extends InputStream {
   private final Vm vm;
   final InetSocketAddress peer;
+  final boolean liveRules;
   final ByteArrayOutputStream request = new ByteArrayOutputStream();
   private InputStream response;
   private boolean secure;
+  private SSLSocketFactory sslFactory;
   private volatile boolean closed;
 
-  ReplayWire(Vm vm, InetSocketAddress peer) { this.vm = vm; this.peer = peer; }
+  ReplayWire(Vm vm, InetSocketAddress peer) { this(vm, peer, false); }
+  ReplayWire(Vm vm, InetSocketAddress peer, boolean liveRules) {
+    this.vm = vm;
+    this.peer = peer;
+    this.liveRules = liveRules;
+  }
 
-  void secure() throws IOException {
+  void secure() throws IOException { secure(null); }
+
+  void secure(SSLSocketFactory factory) throws IOException {
     if (request.size() != 0 || response != null) throw new ProtocolException("already speaking HTTP");
     secure = true;
+    sslFactory = factory;
   }
 
   @Override public void close() { closed = true; }
@@ -59,11 +72,14 @@ final class ReplayWire extends InputStream {
     String host = null;
     int length = 0;
     boolean chunked = false;
+    List<Header> reqHeaders = new ArrayList<>();
     for (String header; !(header = line(in)).isEmpty();) {
       int colon = header.indexOf(':');
       if (colon < 1) throw new ProtocolException("malformed HTTP header");
+      String name = header.substring(0, colon).trim();
       String value = header.substring(colon + 1).trim();
-      switch (header.substring(0, colon).toLowerCase(Locale.ROOT)) {
+      reqHeaders.add(new Header(name, value));
+      switch (name.toLowerCase(Locale.ROOT)) {
         case "host" -> host = value;
         case "content-length" -> length = size(value, 10);
         case "transfer-encoding" -> {
@@ -93,9 +109,14 @@ final class ReplayWire extends InputStream {
       body = in.readNBytes(length);
     }
     if (in.available() != 0) throw new ProtocolException("pipelined HTTP requests are unsupported");
-    var reply = vm.replay.request(words[0], url, body);
+    Reply reply = liveRules
+        ? GuestHttp.dispatchLive(vm, words[0], url, reqHeaders, body, sslFactory, null, 30_000, 30_000, false, null)
+        : vm.replay.request(vm, words[0], url, reqHeaders, body, sslFactory);
     StringBuilder out = new StringBuilder("HTTP/1.1 ").append(reply.status()).append(' ').append(reply.reason()).append("\r\n");
-    for (var h : reply.headers()) out.append(h.name()).append(": ").append(h.value()).append("\r\n");
+    for (var h : reply.headers()) {
+      if (h.name().equalsIgnoreCase("Connection")) continue;
+      out.append(h.name()).append(": ").append(h.value()).append("\r\n");
+    }
     out.append("Connection: close\r\n\r\n");
     return new SequenceInputStream(new ByteArrayInputStream(out.toString().getBytes(ISO_8859_1)),
         new ByteArrayInputStream(reply.body()));

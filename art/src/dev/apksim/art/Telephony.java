@@ -339,6 +339,7 @@ final class Telephony {
       case "getPhoneCount()I", "getActiveModemCount()I", "getSupportedModemCount()I" -> {
         return hasModem(vm) ? 1 : 0;
       }
+      case "getDataState()I" -> { return Connectivity.radios(vm).mobileConnected() ? 2 : 0; }
       case "getPhoneType()I" -> { return hasModem(vm) ? 1 : 0; } // PHONE_TYPE_GSM or PHONE_TYPE_NONE
       case "isDataCapable()Z", "isSmsCapable()Z", "isDeviceSmsCapable()Z",
            "isVoiceCapable()Z", "isDeviceVoiceCapable()Z" -> { return hasModem(vm) ? 1 : 0; }

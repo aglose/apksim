@@ -300,6 +300,42 @@ def suite(args, check):
     check("Simulated location", {
         "LocationUpdatesTest": "movingFixHasSpeedAndBearing requestUpdatesAndFlushOnExecutor",
     })
+    check("Network stack, TLS, and CA folders", {
+        "ConnectivityTest": "theActiveNetworkIsValidated",
+        "TlsAlpnTest": "platformTlsSocketsAreSupportedAndTakeAlpn",
+        "TrustManagerExtensionsTest": (
+            "wrapsTheDefaultTrustManagerAndReturnsTheChainToItsAnchor rejectsAnUntrustedChain "
+            "acceptsGenericTlsAuthTypeForDefaultTrustManager rejectsAnUntrustedChainWithGenericTlsAuthType "
+            "genericTlsAcceptsEcAndEnciphermentOnlyRsaLeaves aSigningOnlyLeafPassesWithTheRsaAuthType "
+            "callsATrustManagersOwnHostOverload callsATrustManagersOwnOcspOverload "
+            "passesOnTheExceptionsOfATrustManagersOwnOverload rejectsANullTrustManager"),
+        "CaFolderTest": "theSystemsFolderHasTheRoots theConscryptModulesFolderHasTheRoots neitherFolderCanBeChanged",
+    })
+    check("Network radios, details, and traffic stats", {
+        "TrafficStatsTest": "countersAreNonNegativeAndIncrementOnSocketTraffic",
+        "RadiosTest": (
+            "a_wifiOffWithoutMobileDataLeavesNoNetwork b_mobileDataTakesOverWhenWifiGoesOff "
+            "c_theWifiSignalReachesWifiInfoCapabilitiesAndRssiChanged d_wifiStateChangedSaysDisablingThenDisabled "
+            "e_svcAndCmdSwitchTheRadiosAsOnADevice f_theAppsOwnSetWifiEnabledSwitchesIt "
+            "z_eachTestStartsWithTheLaunchRadios"),
+        "NetworkDetailsTest": (
+            "a_theLeaseIsTheWifiNetworks b_bandwidthFollowsTheConditions "
+            "c_mobileDataHasItsOwnDetails d_scanResultsNeedLocationAndWifi"),
+    }, network=True)
+    check("Network launch radios", {
+        "RadiosTest": "y_theLaunchOptionsSetTheRadios",
+    }, flags=("--cellular", "on", "--wifi-signal", "level:1", "-e", "radios", "launch"), network=True)
+    check("Network replay", {
+        "NetworkReplayTest": (
+            "okHttpGetsTheRecordedAnswer httpUrlConnectionGetsTheRecordedAnswer "
+            "offlineFailsLookupsAndTakesTheNetworkAway p_aTestStartsOnline "
+            "anUnmatchedRequestIsAnswered599AndListed"),
+    }, flags=("--network", "replay", ROOT / "testapks/composeapp/app/src/androidTest/network/greeting.har",
+              "-e", "networkReplay", "true"), network=True)
+    check("Network replay offline start", {
+        "NetworkReplayTest": "startsOfflineWhenTheProfileSaysSo",
+    }, flags=("--network", "replay", ROOT / "testapks/composeapp/app/src/androidTest/network/greeting.har",
+              "--network-profile", "offline", "-e", "networkReplay", "true", "-e", "networkProfile", "offline"), network=True)
     check("Simulated camera disabled", {
         "CameraTest": "theCameraFeaturesFollowTheOption aCameraAppIsThereOnlyWithACamera cameraManagerListsABackAndAFrontCameraOrNone",
     }, flags=("--camera", "off", "-e", "camera", "off"))

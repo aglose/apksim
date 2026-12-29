@@ -47,10 +47,11 @@ public class WifiManager {
   static native boolean online();
   static native boolean enabled();
   static native int signal();
+  static native boolean setEnabled(boolean on);
 
   public boolean isWifiEnabled() { return enabled(); }
   public int getWifiState() { return enabled() ? WIFI_STATE_ENABLED : WIFI_STATE_DISABLED; }
-  @Deprecated public boolean setWifiEnabled(boolean on) { return false; } // apps may not since Android 10
+  @Deprecated public boolean setWifiEnabled(boolean on) { return setEnabled(on); }
   @Deprecated public WifiInfo getConnectionInfo() {
     boolean connected = online();
     return new WifiInfo(connected, connected && mayLocate());

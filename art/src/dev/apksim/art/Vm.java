@@ -108,6 +108,7 @@ final class Vm {
   volatile boolean network = true;
   boolean nativeWebView;
   boolean networkAllowed = true; // launch policy, independent of the radios a command can switch
+  final GuestNetwork net = new GuestNetwork(this);
   final WebTransport webTransport = new WebTransport();
   final GuestNio nio = new GuestNio(this);
   /** Classes made at run time (java.lang.reflect.Proxy) with their interfaces. */

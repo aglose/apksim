@@ -20,6 +20,10 @@ final class GuestSecurity {
 
   private static KeyStore store(Vm vm, Map<String, AndroidKeys.Entry> entries, String name, boolean fixed) { return new KeyStore(new AndroidKeys.Store(vm, entries, fixed), ANDROID, name) {}; }
 
+  static List<X509Certificate> extraTrustedCertificates(Vm vm) {
+    return vm == null ? List.of() : vm.net.trustedCerts();
+  }
+
   private static KeyStore keyStore(Vm vm, String type) throws GeneralSecurityException {
     return switch (type) {
       case STORE -> store(vm, AndroidKeys.of(vm).entries, STORE, false);
@@ -27,6 +31,8 @@ final class GuestSecurity {
         Map<String, AndroidKeys.Entry> roots = new TreeMap<>();
         for (X509Certificate c : systemTrust().getAcceptedIssuers())
           roots.put("system:" + Integer.toHexString(c.getSubjectX500Principal().hashCode()) + "." + c.getSerialNumber().toString(16), new AndroidKeys.Entry(null, null, c, c.getNotBefore(), null, 0));
+        for (X509Certificate c : extraTrustedCertificates(vm))
+          roots.put("user:" + Integer.toHexString(c.getSubjectX500Principal().hashCode()) + "." + c.getSerialNumber().toString(16), new AndroidKeys.Entry(null, null, c, c.getNotBefore(), null, 0));
         yield store(vm, roots, type, true);
       }
       // Bouncy Castle's own format is Android's default. An app that creates one only cares that it can read it back.
@@ -198,6 +204,31 @@ final class GuestSecurity {
     // Devices return the certificate algorithm names of their own provider.
     t.on("Ljavax/net/ssl/TrustManagerFactory;", "getDefaultAlgorithm()" + STRING, (vm, self, a) -> "PKIX");
     t.on("Ljavax/net/ssl/KeyManagerFactory;", "getDefaultAlgorithm()" + STRING, (vm, self, a) -> "PKIX");
+
+    // Per-VM --network-trust hooks: apply custom CA trust to TrustManagerFactory, SSLContext, SSLSocketFactory,
+    // and HttpsURLConnection without mutating process-wide JVM defaults.
+    t.on("Ljavax/net/ssl/TrustManagerFactory;", "init(Ljava/security/KeyStore;)V", (vm, self, a) -> {
+      TrustManagerFactory tmf = (TrustManagerFactory) vm.bridge.toHost(self, TrustManagerFactory.class);
+      KeyStore store = (KeyStore) vm.bridge.toHost(a[0], KeyStore.class);
+      if (store == null && vm.net.hasTrust()) tmf.init(vm.net.mergedTrustStore());
+      else tmf.init(store);
+      return null;
+    });
+    t.on("Ljavax/net/ssl/SSLContext;", "getDefault()Ljavax/net/ssl/SSLContext;", (vm, self, a) ->
+        vm.net.hasTrust() ? vm.net.defaultSslContext() : SSLContext.getDefault());
+    t.on("Ljavax/net/ssl/SSLContext;", "init([Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V", (vm, self, a) -> {
+      SSLContext ctx = (SSLContext) vm.bridge.toHost(self, SSLContext.class);
+      KeyManager[] kms = (KeyManager[]) vm.bridge.toHost(a[0], KeyManager[].class);
+      TrustManager[] tms = (TrustManager[]) vm.bridge.toHost(a[1], TrustManager[].class);
+      SecureRandom sr = (SecureRandom) vm.bridge.toHost(a[2], SecureRandom.class);
+      if (vm.net.hasTrust()) tms = vm.net.wrapTrustManagers(tms);
+      ctx.init(kms, tms, sr);
+      return null;
+    });
+    t.on("Ljavax/net/ssl/SSLSocketFactory;", "getDefault()Ljavax/net/SocketFactory;", (vm, self, a) ->
+        vm.net.hasTrust() ? vm.net.defaultSslSocketFactory() : SSLSocketFactory.getDefault());
+    t.on("Ljavax/net/ssl/HttpsURLConnection;", "getDefaultSSLSocketFactory()Ljavax/net/ssl/SSLSocketFactory;", (vm, self, a) ->
+        vm.net.hasTrust() ? vm.net.defaultSslSocketFactory() : HttpsURLConnection.getDefaultSSLSocketFactory());
   }
 
   private GuestSecurity() {}

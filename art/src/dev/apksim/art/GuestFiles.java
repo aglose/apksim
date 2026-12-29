@@ -202,7 +202,117 @@ final class GuestFiles {
   }
 
   /** The installed package can be read like any file. Its bytes come straight from the archive on the host. */
-  private boolean installed;
+  private boolean installed, caLoaded;
+  private static volatile Map<String, byte[]> systemCas;
+
+  private static String subjectHashOld(java.security.cert.X509Certificate cert) {
+    try {
+      byte[] d = java.security.MessageDigest.getInstance("MD5").digest(cert.getSubjectX500Principal().getEncoded());
+      return String.format(Locale.ROOT, "%02x%02x%02x%02x", d[3] & 0xff, d[2] & 0xff, d[1] & 0xff, d[0] & 0xff);
+    } catch (java.security.GeneralSecurityException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private static byte[] pemBytes(byte[] der) {
+    String text = "-----BEGIN CERTIFICATE-----\n"
+        + Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(der)
+        + "\n-----END CERTIFICATE-----\n";
+    return text.getBytes(StandardCharsets.US_ASCII);
+  }
+
+  private static Map<String, byte[]> systemCertificates() {
+    Map<String, byte[]> cached = systemCas;
+    if (cached != null) return cached;
+    synchronized (GuestFiles.class) {
+      if (systemCas != null) return systemCas;
+      Map<String, byte[]> out = new LinkedHashMap<>();
+      Set<java.nio.ByteBuffer> seen = new HashSet<>();
+      try {
+        java.nio.file.Path roots = java.nio.file.Path.of(System.getProperty("java.home"), "lib", "security", "cacerts").toRealPath();
+        java.security.KeyStore ks;
+        try { ks = java.security.KeyStore.getInstance("JKS", "SUN"); }
+        catch (java.security.GeneralSecurityException e) { ks = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType()); }
+        try (InputStream in = java.nio.file.Files.newInputStream(roots)) { ks.load(in, null); }
+        for (String alias : Collections.list(ks.aliases())) {
+          if (!ks.isCertificateEntry(alias)) continue;
+          if (!(ks.getCertificate(alias) instanceof java.security.cert.X509Certificate x)) continue;
+          byte[] der = x.getEncoded();
+          if (!seen.add(java.nio.ByteBuffer.wrap(der))) continue;
+          String hash = subjectHashOld(x);
+          int n = 0;
+          while (out.containsKey(hash + "." + n)) n++;
+          out.put(hash + "." + n, pemBytes(der));
+        }
+      } catch (Exception ignored) {
+        // Fallback to default TrustManagerFactory if cacerts path is unusual.
+        try {
+          javax.net.ssl.TrustManagerFactory tmf = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
+          tmf.init((java.security.KeyStore) null);
+          for (javax.net.ssl.TrustManager tm : tmf.getTrustManagers()) {
+            if (!(tm instanceof javax.net.ssl.X509TrustManager xtm)) continue;
+            for (java.security.cert.X509Certificate x : xtm.getAcceptedIssuers()) {
+              byte[] der = x.getEncoded();
+              if (!seen.add(java.nio.ByteBuffer.wrap(der))) continue;
+              String hash = subjectHashOld(x);
+              int n = 0;
+              while (out.containsKey(hash + "." + n)) n++;
+              out.put(hash + "." + n, pemBytes(der));
+            }
+          }
+        } catch (Exception alsoIgnored) {}
+      }
+      return systemCas = Collections.unmodifiableMap(out);
+    }
+  }
+
+  synchronized void refreshCacerts() { caLoaded = false; }
+
+  private void cacerts(String path) {
+    if (caLoaded || (!path.startsWith("/apex") && !path.startsWith("/system/etc"))) return;
+    caLoaded = true;
+    String[] dirs = {"/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"};
+    for (String dir : dirs) {
+      for (String p = dir; p != null; p = parent(p)) {
+        if (!tree.containsKey(p)) {
+          Node d = new Node(true);
+          d.fixed = true;
+          tree.put(p, d);
+        }
+      }
+    }
+    Map<String, byte[]> files = new LinkedHashMap<>(systemCertificates());
+    Set<java.nio.ByteBuffer> seen = new HashSet<>();
+    List<java.security.cert.X509Certificate> extra = GuestSecurity.extraTrustedCertificates(vm);
+    if (!extra.isEmpty()) {
+      for (byte[] pem : files.values()) {
+        try {
+          var cert = java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(pem));
+          seen.add(java.nio.ByteBuffer.wrap(cert.getEncoded()));
+        } catch (Exception ignored) {}
+      }
+      for (java.security.cert.X509Certificate x : extra) {
+        try {
+          byte[] der = x.getEncoded();
+          if (!seen.add(java.nio.ByteBuffer.wrap(der))) continue;
+          String hash = subjectHashOld(x);
+          int n = 0;
+          while (files.containsKey(hash + "." + n)) n++;
+          files.put(hash + "." + n, pemBytes(der));
+        } catch (Exception ignored) {}
+      }
+    }
+    for (var entry : files.entrySet()) {
+      byte[] data = entry.getValue();
+      for (String dir : dirs) {
+        Node f = new Node(false);
+        f.bytes = data;
+        f.size = data.length;
+        f.fixed = true;
+        tree.put(dir + "/" + entry.getKey(), f);
+      }
+    }
+  }
   /** The few kernel files apps read about themselves: their process name, and the processors and memory they have. */
   private Node kernel(String path) {
     int cores = Runtime.getRuntime().availableProcessors();
@@ -248,6 +358,7 @@ final class GuestFiles {
 
   private Node node(String path) {
     install(path);
+    cacerts(path);
     ProcessFiles there = away(path);
     if (there != null) {
       Info i = there.info(path);
@@ -436,6 +547,7 @@ final class GuestFiles {
 
   private boolean isDir(String path) {
     install(path);
+    cacerts(path);
     Node n = away(path) == null ? tree.get(path) : node(path);
     return n != null && n.folder();
   }
@@ -470,6 +582,7 @@ final class GuestFiles {
 
   private String[] list(String path) {
     install(path + "/");
+    cacerts(path + "/");
     if (!isDir(path)) return null;
     ProcessFiles there = away(path);
     if (there != null) return there.list(path);
