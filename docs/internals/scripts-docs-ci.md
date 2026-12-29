@@ -1680,7 +1680,9 @@ pbuffers. The check requires all four XML identities and rejects skips.
 It checks every expected method and rejects missing, skipped, duplicate and unfinished tests.
 The provider check requires the second process to start. Add `--graphics` or `--descriptors`
 for the trusted sample's translated ARM64 code and `--webview` for local pages, guest cookies
-and provider APIs on a Mac with WebKit. The descriptor group exercises shared Java and
+and provider APIs on a Mac with WebKit. The Mac package job adds `--art-install DIR`
+and runs all three groups with the bundled Java in an isolated home. Keep the test class
+names in `art_guest_re` in `scripts/ci-changes.sh` in sync. The descriptor group exercises shared Java and
 ARM64 file offsets, adopt, detach, duplication and resource cleanup in a single VM.
 The standalone checks also exercise the media descriptor range, replay and traffic profiles. To verify
 signed instrumentation through an isolated adb server run scripts/art-adb-install.py with the Android SDK.

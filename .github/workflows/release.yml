@@ -383,6 +383,7 @@ jobs:
           export APKSIM_HOME="$RUNNER_TEMP/state" APKSIM_STANDBY=0
           "$RUNNER_TEMP/bin/apksim" --version | grep -qx "apksim $VERSION"
           python3 scripts/art-release-check.py "$D"
+          python3 scripts/art-guest-check.py --art-install "$D" --descriptors --graphics --webview
           python3 "$D/scripts/throughput.py" --machine
           du -h "dist/apksim-$VERSION-macos-arm64.tar.gz"
           # The test app is not in the bundle: training downloads it and checks it against work/testapp.sha256.

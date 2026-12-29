@@ -416,7 +416,7 @@ ACTIONS = ("tap", "tapAt", "type", "back", "key", "drag", "wait")
 
 def check_app(app):
     name = app.get("name", "")
-    if not re.fullmatch(r"[\w.-]+", name):
+    if name in (".", "..") or not re.fullmatch(r"[\w.-]+", name):
         raise SetupError(f"bad app name {name!r}")
     if app.get("excluded"):
         return
@@ -428,6 +428,8 @@ def check_app(app):
     for step in steps:
         if sum(k in step for k in ACTIONS) != 1:
             raise SetupError(f"{name}: a step does exactly one of {', '.join(ACTIONS)}: {step}")
+        if "wait" in step and (step.get("shows") or step.get("gone") or step.get("moves")):
+            raise SetupError(f"{name}: put change assertions on the action, not a wait")
     if app.get("noInteraction"):
         if steps:
             raise SetupError(f"{name}: noInteraction gives the reason why there are no steps")
@@ -481,7 +483,10 @@ class Engine:
     @classmethod
     def installed(cls, directory, home):
         launcher = directory.resolve() / "apksim"
-        if not launcher.is_file() or not os.access(launcher, os.X_OK) or not (launcher.parent / "work/jre/bin/java").is_file():
+        # Without both the release marker and executable java, find_art_jdk can fall back to a host JDK.
+        java = launcher.parent / "work/jre/bin/java"
+        if not (launcher.parent / "work/release").is_file() or not all(
+                path.is_file() and os.access(path, os.X_OK) for path in (launcher, java)):
             raise SetupError(f"expected a macOS installation in {directory}")
         return cls(command=[str(launcher), "--engine", "art", "--no-defaults"], home=home)
 
@@ -499,14 +504,15 @@ class Engine:
         return [*command, *options, *app.get("flags", []), str(apk)]
 
     def env(self):
+        if self.name == "art" and self.home:
+            # Like art-release-check.py, keep host Java overrides, launcher settings and caches out.
+            return dict(HOME=str(self.home), PATH="/usr/bin:/bin:/usr/sbin:/sbin", APKSIM_HOME=str(self.home),
+                        APKSIM_STANDBY="0", APKSIM_NO_DEFAULTS="1", APKSIM_LOGCAT="1", APKSIM_NO_TRAIN="1")
         env = dict(os.environ, APKSIM_STANDBY="0", APKSIM_NO_DEFAULTS="1", APKSIM_DEVICE_PROFILE="", APKSIM_LOGCAT="1")
         if self.name == "art" and platform.system() == "Darwin":
             env.setdefault("MallocSpaceEfficient", "1")  # match the Bash launcher for JIT allocations
         if self.home:
             env["APKSIM_HOME"] = str(self.home)
-            if self.name == "art":
-                env.pop("APKSIM_JDK", None)
-                env["APKSIM_NO_TRAIN"] = "1"
         return env
 
     def prepare(self, apk):
@@ -553,6 +559,8 @@ class App:
             log = self.log()
             if re.search(r"^\[apksim\] first-frame\s+\d+ ms", log, re.M):
                 ms = round((time.monotonic() - self.started) * 1000)
+                if self.engine.name == "art" and not re.search(r"^\[apksim\] experimental art engine\b", log, re.M):
+                    raise Failure("wrong engine", "first frame without the ART startup message")
                 port = re.search(r"control port (\d+)", log)
                 if port:
                     try:
@@ -988,6 +996,43 @@ def main(argv=None, engine=None):
     return evaluate(a, engine)
 
 
+def protect_reference(reference, out, report, apps):
+    """run() replaces entire app directories. Reject aliases before starting any worker."""
+    def identity(path):
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            raise SetupError(f"cannot inspect {path}: {e}") from e
+        return info.st_dev, info.st_ino
+
+    def ancestors(path):
+        return {key for p in (path, *path.parents) if (key := identity(p)) is not None}
+
+    # Compare identities as well as resolving links, since a Mac volume may ignore case.
+    root = reference.resolve()
+    active = [app["name"] for app in apps if not app.get("excluded")]
+    refs = [(root / name).resolve() for name in active]
+    protected = {identity(path) for path in [root, *refs]} - {None}
+    parents = ancestors(root)
+    report_id = identity(report) if report else None
+    for ref in refs:
+        parents.update(ancestors(ref))
+        # A linked screenshot can point back into this run even if the folders are separate.
+        for file in (ref / "reference.json", *ref.glob("*.png")):
+            if file.is_symlink():
+                parents.update(ancestors(file.resolve()))
+            if report_id is not None and report_id == identity(file):
+                raise SetupError("--json must not replace a reference file")
+    for name in active:
+        dest = out / name
+        if dest.is_symlink() or identity(dest) in parents or protected & ancestors(dest.resolve()):
+            raise SetupError("--out app directories must be separate from --reference")
+    if report and protected & ancestors(report.resolve()):
+        raise SetupError("--json must be outside --reference")
+
+
 def evaluate(a, engine):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # a Windows console's code page lacks most labels
@@ -995,6 +1040,8 @@ def evaluate(a, engine):
     out = (a.record_reference or a.out).resolve()
     try:
         apps = load_set(a.set, a.only.split(",") if a.only else None)
+        if a.reference:
+            protect_reference(a.reference, out, a.json, apps)
         if recording or a.engine == "default":
             if platform.system() != "Darwin" and not engine:
                 raise SetupError("the default engine is recorded and checked on a Mac")

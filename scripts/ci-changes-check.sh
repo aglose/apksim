@@ -20,14 +20,18 @@ want "native/elfloader.c" "code startup arm64 loader flutter"
 want "scripts/native-tmpfile-check.c" "code loader"
 want "scripts/native-maps-check.c" "code loader"
 # Cross-engine checks and the installed Mac package.
-for f in art/src/dev/apksim/art/Main.java art/res/dev/apksim/art/kit.dex art/kit/build.sh art/jvm.options scripts/{art-jdk,build-art}.sh \
-         runtime/src/main/java/dev/apksim/{BinderLink,plugin/PortablePlugin,webview/PageScripts}.java; do
+for f in art/src/dev/apksim/art/Main.java art/res/dev/apksim/art/kit.dex art/kit/build.sh art/jvm.options scripts/{art-jdk,art-sandbox,build-art,build-native}.sh \
+         runtime/src/main/java/dev/apksim/{BinderLink,plugin/PortablePlugin,webview/{BrowserProvider,NativeBrowser,PageScripts}}.java; do
   exists "$f"
   want "$f" "code startup loader package"
 done
 want "art/res/dev/apksim/art/boot.txt" "code loader package"
 want "runtime/src/main/java/dev/apksim/video/Mp4.java" "code startup loader flutter package"
-want "testapks/keyboard-fixture/keyboard-fixture.apk" "code loader package"
+want "native/webview.m" "code startup arm64 loader package"
+for f in testapks/{arm64-fixture/arm64-fixture,keyboard-fixture/keyboard-fixture}.apk; do
+  exists "$f"
+  want "$f" "code loader package"
+done
 want "testapks/process-fixture/process-fixture.apk" "code loader"
 want "testapks/launch-priority/res/values/bools.xml" "code loader"
 want "testapks/manifest-fixture/expected.txt" "code loader"
@@ -35,12 +39,13 @@ for f in scripts/art{_plugin_check,-automation-check,-issues,-check,-processes-c
   exists "$f"
   want "$f" "code loader"
 done
-for f in scripts/{art-release-check.py,maestro.py,ArtMaestro.java,mcp.py}; do
+for f in scripts/{art-guest-check.py,art-release-check.py,art-ready.py,art_jdk.py,maestro.py,ArtMaestro.java,mcp.py}; do
   exists "$f"
   want "$f" "code loader package"
 done
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/DescriptorOwnershipTest.kt" "code loader affected package"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/HomeScreenTest.kt" "code loader affected package"
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/LinkedSandboxActivity.kt" "code loader app"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/HomeScreenTest.kt" "code loader affected"
 want "native/linux/bionic_linux.c" "code arm64 flutter"
 want "runtime/src/main/java/dev/apksim/Libc.java" "code startup arm64 loader flutter"
 want "runtime/src/main/java/dev/apksim/LinuxVpn.java" "code startup arm64"
@@ -50,7 +55,7 @@ want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/OsEnv
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt" "code app"
 # `affected` runs every device test, and instrument.py with all it imports.
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt" "code affected"
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/GlesTest.kt" "code loader affected"  # native-loader-check.sh runs one of it
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/GlesTest.kt" "code loader affected package"  # native-loader-check.sh runs one of it
 # The test app's fixtures that load a library of their own: native-loader-check.sh runs their tests.
 for f in $(grep -lE 'System\.load(Library)?\(' testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/*Fixture*.kt); do
   want "$f" "code loader app"

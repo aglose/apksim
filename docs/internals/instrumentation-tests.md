@@ -1026,6 +1026,9 @@ With the debug Compose APKs built, `python3 scripts/art-guest-check.py` checks t
 outcome of each selected AndroidX test and verifies a child process starts for the remote provider.
 On Apple Silicon use `--graphics --descriptors --webview` for translated GLES, file ownership and offline WebKit
 with the trusted sample. Each group runs headlessly with networking disabled.
+Add `--art-install DIR` to run the selection against a packaged launcher and bundled Java
+with a temporary home, outside the checkout. The runner checks ART's startup message
+as well as the identity of every passing test.
 
 Small fixture suites sharing the UI thread wait at most one display interval for a pending
 traversal in `InstrumentationApi.idle`. A TextureView listener may otherwise never get the first surface

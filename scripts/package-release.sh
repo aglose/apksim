@@ -124,6 +124,9 @@ MP=(); [[ -d "$JDK/jmods" ]] && MP=(--module-path "$JDK/jmods")
 mkdir "$D/art"
 cp "$ROOT"/art/{jvm,jvm-native,jvm-c2}.options "$D/art/"
 APKSIM_JDK="$JDK" "$ROOT/scripts/build-art.sh" --package "$D/work"
+# ClassArchive copies a private temporary file (0600). In a shared install every user needs
+# to read this list to build their own archive, just as they need to read the engine jar.
+chmod 644 "$D/work/art.classlist"
 python3 -I "$ROOT/scripts/notices.py" --package "$D" mac || fail "the package lacks a licence notice"
 # The launcher reads the JDK from work/jdk.path, relative to its folder.
 printf 'work/jre\n' > "$D/work/jdk.path"

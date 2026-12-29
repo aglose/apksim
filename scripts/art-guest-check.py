@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Additional ART AndroidX checks. Build the debug Compose app and its test APK first."""
 import argparse
+from functools import partial
+import platform
+import runpy
+import tempfile
 from pathlib import Path
 import subprocess
 
@@ -11,14 +15,16 @@ APKS = ROOT / "testapks/composeapp/app/build/outputs/apk"
 PACKAGE = "dev.apksim.composeapp."
 
 
-def check(name, methods, declared=False, flags=()):
+def run_group(command, cwd, env, name, methods, declared=False, flags=()):
     expected = {(PACKAGE + cls, method) for cls, tests in methods.items() for method in tests.split()}
     selector = ",".join(sorted(cls + "#" + method for cls, method in expected))
-    cmd = [ROOT / "apksim", "--engine", "art", "--headless", "--no-network", "--no-defaults", "--timeout", "120",
+    cmd = [*command, "--headless", "--no-network", "--timeout", "120",
            "--instrument", APKS / "androidTest/debug/app-debug-androidTest.apk", "-e", "class", selector]
     if declared:
         cmd.extend(["--processes", "declared"])
-    run = subprocess.run([*cmd, *flags, APKS / "debug/app-debug.apk"], cwd=ROOT, capture_output=True, text=True, timeout=135)
+    run = subprocess.run([*cmd, *flags, APKS / "debug/app-debug.apk"], cwd=cwd, env=env, capture_output=True, text=True, timeout=135)
+    if env is not None and "[apksim] experimental art engine" not in run.stderr:
+        raise AssertionError(f"{name}: installed ART did not start\n{run.stderr[-1000:]}")
     results, _, unfinished = instrument.parse_all(run.stdout)
     passed = {(cls, method) for cls, method, outcome, _ in results if outcome == "passed"}
     if run.returncode or unfinished or len(results) != len(expected) or passed != expected:
@@ -29,12 +35,7 @@ def check(name, methods, declared=False, flags=()):
     print(f"{name}: {len(passed)} passed", flush=True)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--descriptors", action="store_true", help="exercise guest Java and translated ARM64 file ownership")
-    parser.add_argument("--graphics", action="store_true", help="translate the trusted sample's ARM64 GLES library")
-    parser.add_argument("--webview", action="store_true", help="exercise local pages using the offline macOS adapter")
-    args = parser.parse_args()
+def suite(args, check):
     check("Rendering and input", {
         "ComposeEspressoIdleTest": "espressoWaitsForAComposeAnimation",
         "FrameOrderTest": "aTextSetInOneStepIsLaidOutBeforeItsEffectRuns aViewIsDrawnBeforeAMessageItsFramePosted "
@@ -97,3 +98,25 @@ if __name__ == "__main__":
             "WebViewProviderTest": "aTraceStartsAndEnds serviceWorkerSettingsAreKept currentProviderIsInstalled "
                                    "againAfterTheDeviceWasReset serviceWorkerSettingsStartAfresh darkeningIsKeptForEachView",
         }, flags=("--webview", "offline"))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--descriptors", action="store_true", help="exercise guest Java and translated ARM64 file ownership")
+    parser.add_argument("--graphics", action="store_true", help="translate the trusted sample's ARM64 GLES library")
+    parser.add_argument("--webview", action="store_true", help="exercise local pages using the offline macOS adapter")
+    parser.add_argument("--art-install", type=Path, metavar="DIR", help="run the installed macOS release in a fresh home")
+    args = parser.parse_args()
+    if args.art_install:
+        if platform.system() != "Darwin":
+            parser.error("--art-install requires macOS")
+        ready = runpy.run_path(str(ROOT / "scripts/art-ready.py"))
+        with tempfile.TemporaryDirectory(prefix="installed guest ") as directory:
+            home = Path(directory)
+            try:
+                engine = ready["Engine"].installed(args.art_install, home)
+            except ready["SetupError"] as error:
+                parser.error(str(error))
+            suite(args, partial(run_group, engine.command, home, engine.env()))
+    else:
+        suite(args, partial(run_group, [ROOT / "apksim", "--engine", "art", "--no-defaults"], ROOT, None))

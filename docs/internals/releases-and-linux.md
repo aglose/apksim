@@ -24,6 +24,12 @@ stamp. Each replacement uses a private temporary folder and a rename, so existin
 mappings. A failed dump costs memory and launch time but leaves the engine usable. A source build still
 produces its own `work/art.jsa` and `work/art.options`. `scripts/art-release-check.py` checks the read-only
 install with a relative APK path and verifies that the packaged interpreter loads from shared classes.
+The packaged class list is mode 0644 so each user can build a private archive. The check moves a
+copy between launches, checks archive reuse and replacement, loads the SQLite and WebView adapters
+through an offline plugin and verifies that the sandbox denies writes to the archive.
+The default engine still launches before and after ART. The Mac package job then runs
+`scripts/art-guest-check.py --art-install` on the read-only install with both Compose APKs.
+The checks include translated GLES, file descriptors, remote providers and offline WebKit.
 
 `scripts/package-release.sh VERSION` turns a built checkout (`scripts/setup.sh --no-train`) into
 `dist/apksim-VERSION-macos-arm64.tar.gz`: the launcher, `apksim.jar`, `work/runtime/lib` (the runtime's class path,

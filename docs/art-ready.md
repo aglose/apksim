@@ -87,7 +87,10 @@ when the content above was there.
 ## Check an installed macOS package
 
 Add `--art-install DIR` to the ART run, where `DIR` contains the installed `apksim` launcher
-and `work/jre`. The launcher selects ART explicitly and runs headless with networking disabled.
+and `work/jre`. The checker requires the release marker and executable bundled Java.
+It clears host Java overrides and checks the ART startup message. The launcher selects ART
+explicitly and runs headless with networking disabled. Keep each app's output directory
+and the JSON report separate from the reference recording.
 Each invocation gets a temporary state directory. The runner moves the screenshots from that
 directory into the usual report before removing it. Use the same set and recorded reference
 as for the source build. The default engine still records the reference separately.

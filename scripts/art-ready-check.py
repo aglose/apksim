@@ -47,7 +47,8 @@ def fake(mode, argv):
         print("[apksim] art: Landroid/view/Missing;.call()V\n  in LMain;.onCreate()V", file=sys.stderr)
         return 2
     server = socket.create_server(("127.0.0.1", 0))
-    print("[apksim] experimental art engine", f"[apksim] control port {server.getsockname()[1]}",
+    banner = "default engine" if mode == "wrong engine" else "experimental art engine"
+    print(f"[apksim] {banner}", f"[apksim] control port {server.getsockname()[1]}",
           "[apksim] first-frame 12 ms", sep="\n", file=sys.stderr, flush=True)
     if mode == "frame only":
         server.close()
@@ -168,18 +169,33 @@ class Checker(unittest.TestCase):
         with self.assertRaises(ready.SetupError):
             ready.Engine.installed(prefix, home)
         (prefix / "work/jre/bin").mkdir(parents=True)
-        (prefix / "work/jre/bin/java").touch()
+        java = prefix / "work/jre/bin/java"
+        java.touch()
         launcher = prefix / "apksim"
         launcher.touch()
         launcher.chmod(0o755)
+        with self.assertRaises(ready.SetupError):
+            ready.Engine.installed(prefix, home)
+        (prefix / "work/release").write_text("test")
+        if os.name != "nt":
+            with self.assertRaises(ready.SetupError):
+                ready.Engine.installed(prefix, home)
+        java.chmod(0o755)
         engine = ready.Engine.installed(prefix, home)
         args = engine.argv(self.app, self.apk, 30)
         self.assertEqual(args[:4], [str(launcher.resolve()), "--engine", "art", "--no-defaults"])
         self.assertIn("--headless", args)
         self.assertIn("--no-network", args)
-        with patch.dict(os.environ, {"APKSIM_JDK": "developer-kit"}):
-            self.assertNotIn("APKSIM_JDK", engine.env())
-            self.assertEqual(engine.env()["APKSIM_HOME"], str(home))
+        overrides = dict(APKSIM_JDK="developer-kit", APKSIM_JAVA="host-java", APKSIM_SANDBOX_TEST="exit",
+                         JAVA_TOOL_OPTIONS="-Xmx32m", JDK_JAVA_OPTIONS="-Xint", APKSIM_NOCACHE="1")
+        with patch.dict(os.environ, overrides):
+            env = engine.env()
+            self.assertFalse(overrides.keys() & env.keys())
+            self.assertEqual(env["HOME"], str(home))
+            self.assertEqual(env["APKSIM_HOME"], str(home))
+
+    def test_wrong_engine(self):
+        self.fails("wrong engine", "wrong engine")
 
     def test_optimizing_compiler_is_for_flutter_and_plain_javascript(self):
         plain, flutter, bytecode, script = (self.dir / (n + ".apk") for n in ("plain", "flutter", "bytecode", "script"))
@@ -291,6 +307,38 @@ class Checker(unittest.TestCase):
         path.write_text(json.dumps({**kept, "format": 1}), encoding="utf-8")
         with self.assertRaises(ready.SetupError):
             ready.load_reference(self.dir / "old", self.app, self.apk)
+
+    def test_reference_cannot_be_its_own_output(self):
+        path = self.dir / "same.json"
+        path.write_text(json.dumps({"apps": [self.app]}))
+        ref = self.dir / "ref"
+        for out in (ref / ".." / "ref", ref / "app" / "run"):
+            args = ["--set", str(path), "--out", str(out), "--reference", str(ref)]
+            self.assertEqual(ready.main(args, self.engine("good")), 2)
+            self.assertTrue((ref / "app/reference.json").is_file())
+        parent = self.dir / "nested"
+        nested = parent / "app" / "ref"
+        nested.mkdir(parents=True)
+        args = ["--set", str(path), "--out", str(parent), "--reference", str(nested)]
+        self.assertEqual(ready.main(args, self.engine("good")), 2)
+        self.assertTrue(nested.is_dir())
+
+    def test_protect_reference(self):
+        ref = self.dir / "ref"
+        with self.assertRaises(ready.SetupError):
+            ready.protect_reference(ref, self.dir / "results", ref / "app/reference.json", [self.app])
+        with self.assertRaises(ready.SetupError):
+            ready.protect_reference(ref, self.apk / "invalid", None, [self.app])
+        if os.name != "nt":
+            link = self.dir / "linked-report"
+            os.link(ref / "app/reference.json", link)
+            with self.assertRaises(ready.SetupError):
+                ready.protect_reference(ref, self.dir / "results", link, [self.app])
+            alias = self.dir / "alias"
+            alias.mkdir()
+            (alias / "app").symlink_to(ref / "app", target_is_directory=True)
+            with self.assertRaises(ready.SetupError):
+                ready.protect_reference(alias, ref, None, [self.app])
 
     def test_main(self):
         path = self.dir / "set.json"
@@ -427,7 +475,8 @@ class Parts(unittest.TestCase):
         good = {"name": "a", "stack": "view", "path": "a.apk", "steps": STEPS}
         ready.check_app(good)
         ready.check_app({**good, "steps": [], "noInteraction": "nothing to press"})
-        for bad in ({"steps": [{"tap": "x"}]}, {"stack": "web"}, {"pinned": "a"}, {"name": "../a"},
+        for bad in ({"name": "."}, {"name": ".."}, {"steps": [{"wait": 1, "moves": True}]},
+                    {"steps": [{"tap": "x"}]}, {"stack": "web"}, {"pinned": "a"}, {"name": "../a"},
                     {"steps": [{"tap": "x", "back": True, "gone": ["x"]}]}):
             with self.assertRaises(ready.SetupError):
                 ready.check_app({**good, **bad})
