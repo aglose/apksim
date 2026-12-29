@@ -174,6 +174,9 @@ clipboard, Back and Home. Appending to password fields and opening Recents, noti
 return failure. The phone has no system UI for those panels. Reinstalling or removing the helper invalidates
 the token. The adb device itself still trusts every connected adb client.
 
+Helper edits wait for earlier adb input. If another window has keyboard focus, the helper leaves the
+editor underneath unchanged and reports failure.
+
 The flight recorder logs a successful helper clear as `clear-text`. Helper typing uses accessibility
 and produces no keystrokes to replay. Password replacements use the same request redaction as autofill
 when the recorder saves a HAR.

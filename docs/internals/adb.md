@@ -250,7 +250,10 @@ XML and JSON dumps share `AdbShell.awaitTree` with uiautomator for providers tha
 bitmap unless Home or Lock hides the app. The helper thread encodes and recycles it. An empty View editor's
 hint is skipped on append. Password append is refused. Before a password replacement the helper calls
 `FlightRecorder.leftOutValue` for HAR redaction, since Compose exposes only bullets. A successful helper
-clear uses the same `Host.clearEditor` journal entry as control. Gesture replies use adb input's delivery wait. The settings switches don't bind a service.
+clear uses the same `Host.clearEditor` journal entry as control. Helper typing and clearing are `ArtemisHelper.Edit` commands in Host's input queue. The payload stays out of the
+command log. At dispatch the request still needs a live stream, an unexpired deadline, the same session and
+the same installation. An editor in a window covered by a focusable dialog cannot receive the edit.
+Gesture replies use adb input's delivery wait. The settings switches don't bind a service.
 No phone recents or shade, raw JSON-RPC, invisible nodes or accessibility event stream. The protocol check
 uses a manifest fixture and stdlib HTTP. It runs without the upstream CLI or an LLM.
 

@@ -184,7 +184,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   time, comes later by it). A DOWN is
   set back by 50 ms at most, or a tap that waited for longer than the long press timeout was one. What the window keeps for
   itself (a key of the software keyboard, a notification's banner) sends no MOVE and UP either (`pressKept`).
-  The same queue holds the place of an `open` behind the input sent before it (`AFTER_INPUT`), and Back, keys and text at
+  The same queue holds the place of an `open`, a clear, a replacement or an ARTEMIS edit behind earlier input (`AFTER_INPUT`), and Back, keys and text at
   its head wait for a new activity's first layout (`windowTakes`; issue 1178, control-commands.md).
   A burst sent with no time between its moves is therefore a down, a few moves (1-10 of 200 measured, whichever were queued at each dispatch) and an up, and its fling follows from those few, backwards when they bunch at the end: pace moves for a real drag. When nothing is wanted (no frame, no input for 100 ms, no command or `settle`), it sleeps in
   Robolectric's `ShadowPausedLooper.poll` until the next main-queue message is due, at most 250 ms (cold `-Dapksim.idleSleepMaxMs`, previously 40 ms; capped to 40 ms while `controls.busy()` has a permission/biometric/picker/sign-in prompt; waking catches up the clock before input/`stats` so idle CPU drops ~54%, 2.46% -> 1.05-1.22%, with no clock drift): a post to the main

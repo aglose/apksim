@@ -1,11 +1,14 @@
 package dev.apksim.composeapp
 
 import android.app.Activity
+import android.app.Dialog
 import android.graphics.Rect
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 
@@ -43,8 +46,18 @@ class EditTextActivity : Activity() {
       })
     }
     setContentView(parent)
+    if (intent.data?.getQueryParameter("window") == "dialog") {
+      // The editor keeps local focus but this non-modal window receives keys.
+      field.setText("Original")
+      dialog = Dialog(this).apply {
+        setContentView(Button(context).apply { text = "Overlay" })
+        window!!.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
+        show()
+      }
+    }
   }
 
+  private var dialog: Dialog? = null
   private var windowTaken = false
 
   override fun onAttachedToWindow() {
@@ -55,6 +68,7 @@ class EditTextActivity : Activity() {
   }
 
   override fun onDestroy() {
+    dialog?.dismiss()
     super.onDestroy()
     if (windowTaken) windowManager.addView(window.decorView, window.attributes)  // the framework removes it next
   }

@@ -760,7 +760,7 @@ public class Host {
           pendingScript.removeFirstOccurrence(new SimWindow.Event(AFTER_INPUT, 0, 0, 0));
           AfterInput late = afterInput.poll();
           System.err.println("[apksim] " + late.cmd.args[0] + ": the input queued before it was not done after " + AFTER_INPUT_NANOS / 1_000_000_000L + " s, not waiting longer");
-          if (editsText(late.cmd.args)) late.cmd.fail("error: earlier input did not finish");
+          if (editsText(late.cmd)) late.cmd.fail("error: earlier input did not finish");
           else answer(late.cmd);
         }
         if (LazySystemServices.isLoaded("alarm")) TimeZones.ShadowSimAlarmManager.fireWallClockAlarms();
@@ -813,7 +813,7 @@ public class Host {
             continue;
           }
           // Also behind an event this turn dispatched: what it posted runs below (Back on the root activity hides the app).
-          if ((startsActivity(cmd.args) || editsText(cmd.args)) && (!pendingScript.isEmpty() || drag != null || lastInput == start)) {
+          if ((startsActivity(cmd.args) || editsText(cmd)) && (!pendingScript.isEmpty() || drag != null || lastInput == start)) {
             afterInput.add(new AfterInput(cmd, System.nanoTime()));
             pendingScript.add(new SimWindow.Event(AFTER_INPUT, 0, 0, 0));
             continue;
@@ -1062,6 +1062,17 @@ public class Host {
     if (hostOwned) Watchdog.hold();
     if (startsActivity(cmd.args) || cmd.args[0].equals("restart")) Updates.stopAsked = false;
     try {
+      if (cmd instanceof ArtemisHelper.Edit edit) {
+        try {
+          if (edit.apply()) cmd.finish("ok");
+          else cmd.fail("error: cannot edit the focused editor");
+        } catch (Crashes.AppCrash crash) {
+          throw crash;
+        } catch (RuntimeException ex) {
+          cmd.fail("error: cannot edit the focused editor");  // a provider may include the text in its exception
+        }
+        return;
+      }
       if (cmd.args[0].equals("replace64")) {
         beginReplacement(cmd);  // answers after dispatch, or at the first change of editor
         return;
@@ -1915,8 +1926,8 @@ public class Host {
    */
   private final ArrayDeque<AfterInput> afterInput = new ArrayDeque<>();
 
-  private static boolean editsText(String[] a) {
-    return a[0].equals("clear-text") || a[0].equals("replace64");
+  private static boolean editsText(Control.Pending cmd) {
+    return cmd instanceof ArtemisHelper.Edit || cmd.args[0].equals("clear-text") || cmd.args[0].equals("replace64");
   }
 
   private static boolean startsActivity(String[] a) {
@@ -2169,8 +2180,7 @@ public class Host {
       endReplacement("error: cannot verify the focused editor");
       return null;
     }
-    if (current == null || current.host != replacement.host || current.virtualId != replacement.virtualId
-        || focusOf(keyTarget(rootViews())) != replacement.host) {
+    if (current == null || current.host != replacement.host || current.virtualId != replacement.virtualId) {
       endReplacement("error: editor changed during replacement");
       return null;
     }
@@ -3226,8 +3236,10 @@ public class Host {
   /** Resolve on the same turn as set-text, with the display size used by ui-tree mcp. */
   static Nodes.Node focusedEditor(String id) {
     Host h = current;
-    return h == null || h.controls.hidden() ? null
-        : Nodes.focusedEditor(AccessibleWindows.reported(rootViews()), h.w, h.h, id);
+    if (h == null || h.controls.hidden()) return null;
+    Nodes.Node editor = Nodes.focusedEditor(AccessibleWindows.reported(rootViews()), h.w, h.h, id);
+    // A non-modal dialog can leave the editor visible and locally focused in the window below it.
+    return editor != null && focusOf(keyTarget(rootViews())) == editor.host ? editor : null;
   }
 
   static Nodes.Node clearEditor(String id) {

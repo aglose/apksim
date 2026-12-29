@@ -246,6 +246,34 @@ def check(serial, folder, recording=False):
                 assert json.loads(signin["request"]["postData"]["text"])["password"] == "x" * len(password)
                 commands = [json.loads(line).get("cmd", []) for line in journal.splitlines()]
                 assert [cmd for cmd in commands if cmd[:1] == ["clear-text"]] == [["clear-text"]]
+        # adb answers once the keys are queued. Do not settle before the helper's edit.
+        shell("apksim", "open", "apksim://edittext")
+        shell("apksim", "settle")
+        failures = []
+        for cmd in ("clear", "type"):
+            shell("input", "text", "abc" * 16)
+            action(cmd, **({"text": "Done"} if cmd == "type" else {}))
+            shell("apksim", "settle", "8000")
+            xml = request("/dump_xml", token)
+            if "abc" in xml or (cmd == "type" and 'text="Done"' not in xml):
+                failures.append(cmd + " overtook queued text")
+
+        # The editor remains visible and locally focused behind a non-modal dialog.
+        shell("apksim", "open", "apksim://edittext?window=dialog")
+        shell("apksim", "settle")
+        before = shell("apksim", "nodes")
+        assert "Original" in before and "overlay" in before.lower(), before
+        edit = subprocess.run([ADB, "-s", serial, "shell", "apksim", "replace64", "Q2hhbmdlZA=="],
+                              text=True, capture_output=True, timeout=30)
+        # Legacy adb shell transports report zero even when the command returns an error.
+        if "error: cannot clear the focused editor" not in edit.stdout or "Original" not in shell("apksim", "nodes"):
+            failures.append("replacement behind dialog")
+        for cmd in ("clear", "type"):
+            if request("/action", token, dict(cmd=cmd, text="Changed"))["success"] or "Original" not in shell("apksim", "nodes"):
+                failures.append(cmd + " accepted behind dialog")
+        shell("apksim", "back")
+        shell("apksim", "settle")
+        assert not failures, failures
         for screen, package in (("home", "com.android.launcher3"), ("lock", "com.android.systemui")):
             shell("apksim", screen)
             try:

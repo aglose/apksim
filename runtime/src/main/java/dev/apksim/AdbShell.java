@@ -2656,7 +2656,7 @@ final class AdbShell {
     return control(new Control.Pending(args));
   }
 
-  private static String control(Control.Pending p) throws InterruptedException {
+  static String control(Control.Pending p) throws InterruptedException {
     String[] args = p.args;
     try {
       if (TestActivities.testRun()) return testRunControl(args);

@@ -6,7 +6,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 ## Layout notes
 - `scripts/artemis-helper-check.py APP.apk` launches the Compose test app headless with `--adb auto`.
   The Linux app leg passes `--serial SERIAL` on the existing adb session after `adb-check.py`. A generated
-  binary manifest exercises companion installation, authentication and replacement. The standalone run
+  binary manifest exercises companion installation, authentication and replacement. Both runs mix
+  adb typing with helper edits and check that a non-modal dialog protects the editor below it. The standalone run
   also checks password append refusal, sign-in HAR redaction against the local TLS fixture and a clear in
   the input journal. The shared serial has no fixture mapping. A stand-in fails
   cleanup commands to check the remaining restores, forward removal and shutdown of the owned child. See adb.md.

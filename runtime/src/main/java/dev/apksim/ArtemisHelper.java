@@ -84,7 +84,7 @@ final class ArtemisHelper {
         fail(s, 401);
       } else if (action) {
         JSONObject request = new JSONObject(new String(body, StandardCharsets.UTF_8));
-        boolean ok = dispatch(request);
+        boolean ok = dispatch(request, s, current);
         JSONObject result = new JSONObject().put("success", ok);
         if (!ok) result.put("error", "action unavailable");
         json(s, result);
@@ -186,7 +186,34 @@ final class ArtemisHelper {
     return Double.toString(v);
   }
 
-  private static boolean dispatch(JSONObject request) throws Exception {
+  /** Like a control edit, wait behind earlier input. Keep the payload out of command arguments and logs. */
+  static final class Edit extends Control.Pending {
+    private final AdbServer.Stream stream;
+    private final Session owner;
+    private final String text;  // null for clear
+    private final boolean append;
+
+    private Edit(AdbServer.Stream stream, Session owner, String text, boolean append) {
+      super(new String[] {"helper-edit"});
+      this.stream = stream;
+      this.owner = owner;
+      this.text = text;
+      this.append = append;
+    }
+
+    boolean apply() {
+      // The client may have disconnected or reinstalled the helper while the input drained.
+      if (stream.isClosed() || System.nanoTime() - stream.deadline >= 0 || owner != session
+          || owner.helper != Packages.get(PACKAGE)) return false;
+      if (text == null) return Host.clearEditor(null) != null;
+      Nodes.Node n = Host.focusedEditor(null);
+      if (n == null || append && n.info.isPassword()) return false;  // never write masking characters back
+      if (n.info.isPassword()) FlightRecorder.leftOutValue(text);  // Compose exposes only bullets to the recorder
+      return n.setText((append && !n.info.isShowingHintText() ? n.text() : "") + text);
+    }
+  }
+
+  private static boolean dispatch(JSONObject request, AdbServer.Stream stream, Session owner) throws Exception {
     String cmd = request.getString("cmd");
     return switch (cmd) {
       case "tap", "double_tap", "long_press", "swipe" -> {
@@ -204,16 +231,8 @@ final class ArtemisHelper {
         }
         yield ok;
       }
-      case "type", "clear" -> AdbShell.onMain(() -> {
-        if (cmd.equals("clear")) return Host.clearEditor(null) != null;
-        Nodes.Node n = Host.focusedEditor(null);
-        if (n == null) return false;
-        boolean append = request.optBoolean("append", false);
-        if (append && n.info.isPassword()) return false;  // never write masking characters back
-        String text = request.getString("text");
-        if (n.info.isPassword()) FlightRecorder.leftOutValue(text);  // Compose exposes only bullets to the recorder
-        return n.setText((append && !n.info.isShowingHintText() ? n.text() : "") + text);
-      });
+      case "type", "clear" -> "ok".equals(AdbShell.control(new Edit(stream, owner,
+          cmd.equals("clear") ? null : request.getString("text"), request.optBoolean("append", false))));
       case "clipboard" -> "ok".equals(AdbShell.control("clipboard", "set", request.getString("text")));
       case "global" -> switch (request.getString("action")) {
         case "back" -> "ok".equals(AdbShell.delivered(AdbShell.control("back"), 0));

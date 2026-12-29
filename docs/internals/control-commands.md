@@ -564,6 +564,7 @@ hashes and taps). `F` means input focus and `S` selected. The crawler ignores bo
 truncation checks. A record has depth, role, resource id or Compose test tag, flags, bounds, text, description, hint,
 UI id and, for a match, the selector result. Password text stays empty. `clear-text [UI_ID]` writes through
 ACTION_SET_TEXT only on the unique visible, enabled, focused editor and checks its id if supplied.
+The host View must own keyboard focus in the window receiving keys before any edit, including a helper edit.
 `replace64 BASE64 [UI_ID]` validates UTF-8 before clearing, then dispatches characters and Enter for LF.
 Host keeps its events behind a single queue marker. Before each it checks the focused editor's host View
 and virtual id and the key window's focus. A change drops only the remaining replacement and fails the

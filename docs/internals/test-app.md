@@ -7,7 +7,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `apksim://edittext?strip=N` reports an N-pixel scroll viewport above a focused field that still reports
   its full bounds. `mcp-check.py` checks reads, waits and clear at zero, four and five pixels. With
   `?move=clear|letter|line` a text watcher advances to a second editor on clear, the first character or
-  a line break. The rest of a replacement must never arrive in that editor.
+  a line break. The rest of a replacement must never arrive in that editor. With `?window=dialog`
+  the editor keeps local focus while a non-modal dialog receives keys. Clearing or replacing must leave the editor alone.
 - `testapks/arm64-fixture` uses two guest threads, two ARM64-only ELF libraries and a JNI callback.
   `scripts/art-arm64-check.py` checks the displayed total and ABI. Its `build.sh` uses SDK 36, a JDK
   and NDK clang targeting API 26. Linux can also use Zig 0.13 via `ZIG` and `JAVA_HOME`.
