@@ -164,15 +164,29 @@ static void private_writes(const char *folder) {
   shape("a deleted file", p, "nn");
 }
 
-// A library copied into anonymous memory, then a different page of that same file mapped over its middle.
+static ElfBacking library_backing(char *p) {
+  mach_vm_address_t start = (uintptr_t)p;
+  mach_vm_size_t size;
+  natural_t depth = 0;
+  vm_region_submap_short_info_data_64_t i;
+  if (maps_ask(&start, &size, &depth, &i) != KERN_SUCCESS || start > (uintptr_t)p || start + size < (uintptr_t)p + 3 * PAGE) exit(2);
+  return (ElfBacking){NULL, start, start + size, i.offset, i.object_id, !!i.external_pager};
+}
+
+// Replace the middle page of a library while the surrounding pages keep their names.
 static void elf_replaced(void) {
-  char *p = mmap(NULL, 3 * PAGE, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0);
+  char *p = mmap(NULL, 3 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
   if (p == MAP_FAILED) exit(2);
+  memset(p, 1, 3 * PAGE);  // the loader copies file bytes into its arena
+  if (mprotect(p, 3 * PAGE, PROT_READ)) exit(2);
   ElfPhdr ph = {.type = 1, .offset = OFFSET, .filesz = 3 * PAGE, .align = PAGE};
+  ElfBacking backing = library_backing(p);
   ElfMap library = {.base = (uintptr_t)p, .end = (uintptr_t)p + 3 * PAGE, .dev = file_stat.st_dev, .ino = file_stat.st_ino,
-                    .path = "/lib/fixture.so", .phdr = &ph, .phnum = 1};
+                    .path = "/lib/fixture.so", .phdr = &ph, .phnum = 1, .backings = &backing};
   apksim_elf_maps = &library;
   shape("anonymous library before replacement", p, "nnn");
+  if (mmap(p + PAGE, PAGE, PROT_READ, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) exit(2);
+  shape("anonymous replacement in a published library", p, "nun");
   if (mmap(p + PAGE, PAGE, PROT_READ, MAP_PRIVATE | MAP_FIXED, file_fd, 9 * PAGE) == MAP_FAILED) exit(2);
   for (int i = 0; i < 2; i++) {
     char got[4];
@@ -190,18 +204,16 @@ static void elf_replaced(void) {
   // The loader can itself patch every page. Those pages keep their offsets until replaced.
   p = map_private(3);
   p[0] = p[PAGE] = p[2 * PAGE] = 1;
-  mach_vm_address_t start = (uintptr_t)p;
-  mach_vm_size_t size;
-  natural_t depth = 0;
-  vm_region_submap_short_info_data_64_t i;
-  if (maps_ask(&start, &size, &depth, &i) != KERN_SUCCESS || start != (uintptr_t)p || size != 3 * PAGE) exit(2);
-  ElfShadow shadow = {NULL, start, start + size, i.offset, i.object_id};
-  library.base = start, library.end = start + size, library.shadows = &shadow;
+  backing = library_backing(p);
+  library.base = (uintptr_t)p, library.end = (uintptr_t)p + 3 * PAGE;
   apksim_elf_maps = &library;
   shape("code patched throughout by the loader", p, "nnn");
   if (mmap(p + PAGE, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, file_fd, 9 * PAGE) == MAP_FAILED) exit(2);
   p[PAGE] = 1;
   shape("dirty replacement between patched pages", p, "nun");
+  if (mmap(p + PAGE, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) == MAP_FAILED) exit(2);
+  p[PAGE] = 1;
+  shape("anonymous replacement between patched pages", p, "nun");
   apksim_elf_maps = NULL;
   munmap(p, 3 * PAGE);
 }

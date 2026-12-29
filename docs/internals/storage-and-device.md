@@ -182,9 +182,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
       release/acquire). A reader that interrupts setup skips that path, as it does after a failed setup.
     - An Android library is mostly in the loader's anonymous memory, so `elfloader.c` publishes each one (`ElfMap`, `native/elfmaps.h`: an atomic list, read without a lock, as a library is never unloaded) before its
       constructors run. Its lines have the library's path under `nativeLibraryDir` and the offsets of its program headers, at the new address for data `--move-shared-data` moved. With 4 KB segments one Mac page can be on several lines.
-      Anonymous copies use the header. For file mappings the kernel's offset wins. If the loader patched every page, it can have hidden the offset itself.
-      At publication the loader records the private objects of its patched code (`ElfShadow`). The header still gives the offset inside the same object at the same position.
-      A `MAP_FIXED` replacement with another page of the same file followed by a write loses its name if its offset is unknown.
+      The kernel's file offset wins where available. For anonymous copies and code the loader patched on every page it may have none.
+      At publication the loader records the VM objects behind both (`ElfBacking`). Only the same position in the same object still gets the header's offset,
+      even if protections split or join regions. A `MAP_FIXED` replacement with anonymous memory or a different page whose offset was lost to a write stays unnamed.
       Permissions stay the kernel's. For them to be a device's, the loader takes write access from pages that only read-only segments use (`protect_read_only`), and fails the load before publication if that protection fails.
     - `smaps` adds sizes from the kernel's page counts, and page by page for a part of a region. `Pss` divides by the kernel's reference count, and `Referenced` is `Rss`: estimates, both.
     - Not so: a library's code in memory is not its file's, as the loader rewrites some of it (native.md), and macOS refuses to make it writable, so a library that finds code here in order to patch it still fails (issue 1289 has one such app).

@@ -6,13 +6,14 @@
 /** A program header of a 64-bit ELF file. */
 typedef struct { uint32_t type, flags; uint64_t offset, vaddr, paddr, filesz, memsz, align; } ElfPhdr;
 
-/** A file mapping patched by the loader. The offset here is in its private VM object. */
-typedef struct ElfShadow {
-  const struct ElfShadow *next;
+/** An anonymous copy or privately patched file mapping. The offset is in its VM object. */
+typedef struct ElfBacking {
+  const struct ElfBacking *next;
   uintptr_t start, end;
   uint64_t offset;
   uint32_t object;
-} ElfShadow;
+  int file;
+} ElfBacking;
 
 /** One loaded library. Written before it is published and never changed or freed after, so it is read without a lock. */
 typedef struct ElfMap {
@@ -22,7 +23,7 @@ typedef struct ElfMap {
   const char *path;
   const ElfPhdr *phdr;  // where the loader put things: moved data at its new address
   int phnum;
-  const ElfShadow *shadows;
+  const ElfBacking *backings;
 } ElfMap;
 
 /** The newest loaded library: a variable of libdevicepaths.dylib, which the loader finds by its name ("apksim_elf_maps"). */

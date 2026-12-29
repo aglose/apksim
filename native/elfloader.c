@@ -1299,8 +1299,8 @@ static void publish_map(Module *m) {
   static ElfMaps *maps;
   if (!maps && !(maps = dlsym(RTLD_DEFAULT, "apksim_elf_maps"))) return;  // APKSIM_DEVICE_PATHS=0
   m->map = (ElfMap){atomic_load_explicit(maps, memory_order_relaxed), m->base, m->base + m->size, m->file_dev, m->file_ino, m->path, m->phdr, m->phnum, NULL};
-  // Patching every page of a file-backed code segment can hide its file offset. Remember
-  // which private object we patched so a later mapping over it cannot inherit that offset.
+  // The kernel cannot give file offsets for anonymous copies or code patched on every
+  // page. Record their backing objects before a library can map something over them.
   for (mach_vm_address_t at = m->base; at < m->map.end;) {
     vm_region_submap_short_info_data_64_t i;
     mach_msg_type_number_t n = VM_REGION_SUBMAP_SHORT_INFO_COUNT_64;
@@ -1308,11 +1308,11 @@ static void publish_map(Module *m) {
     natural_t depth = 0;
     if (mach_vm_region_recurse(mach_task_self(), &at, &size, &depth, (vm_region_recurse_info_t)&i, &n) != KERN_SUCCESS ||
         !size || at >= m->map.end) break;
-    if (!i.is_submap && i.external_pager && i.shadow_depth) {
-      ElfShadow *s = malloc(sizeof *s);
+    if (!i.is_submap && (!i.external_pager || i.shadow_depth)) {
+      ElfBacking *s = malloc(sizeof *s);
       if (!s) break;
-      *s = (ElfShadow){m->map.shadows, at, at + size, i.offset, i.object_id};
-      m->map.shadows = s;
+      *s = (ElfBacking){m->map.backings, at, at + size, i.offset, i.object_id, !!i.external_pager};
+      m->map.backings = s;
     }
     at += size;
   }

@@ -1287,7 +1287,7 @@ typedef struct {
 typedef struct {
   uint64_t start, end, offset;
   vm_prot_t prot, max_prot;
-  vm32_object_id_t shadow;  // a private mapping whose file was identified but offset was not
+  vm32_object_id_t backing;  // VM object when the kernel cannot supply a file offset
   int shared, file, placed;  // placed: [offset] is the file's
   uint64_t resident, dirty, swapped, copied;  // smaps: pages
   unsigned refs, wired;
@@ -1490,11 +1490,19 @@ static int maps_segment(const Maps *c, const ElfMap *m, uint64_t at, uint64_t *t
   return found;
 }
 
-static int maps_patched(const ElfMap *m, const Region *r) {
-  if (!r->shadow) return 0;
-  for (const ElfShadow *s = m->shadows; s; s = s->next)
-    if (s->object == r->shadow && s->start <= r->start && s->end >= r->end &&
-        s->offset + (r->start - s->start) == r->offset) return 1;
+// A protection change can split or join regions. Compare positions inside the object,
+// stopping at each original boundary even if the kernel no longer splits there.
+static int maps_original(const ElfMap *m, const Region *r, uint64_t from, uint64_t *to) {
+  if (!r->backing) return 0;
+  for (const ElfBacking *s = m->backings; s; s = s->next) {
+    if (from < s->start) {
+      if (s->start < *to) *to = s->start;
+    } else if (from < s->end) {
+      if (s->end < *to) *to = s->end;
+      return s->file == r->file && s->object == r->backing &&
+             s->offset + (from - s->start) == r->offset + (from - r->start);
+    }
+  }
   return 0;
 }
 
@@ -1512,11 +1520,10 @@ static void maps_region(Maps *c, const Region *r, uint64_t from, uint64_t end) {
     }
     uint64_t to = end < m->end ? end : m->end, offset;
     const struct vinfo_stat *s = &c->info.prp_vip.vip_vi.vi_stat;
-    // MAP_FIXED can replace a page with another of the same file. Trust the header for
-    // anonymous copies and for patched code still in the loader's own private object.
-    int same = (r->placed || r->shadow) && s->vst_ino == m->ino && s->vst_dev == (uint32_t)m->dev;
-    if ((!r->file || same) && maps_segment(c, m, from, &to, &offset) &&
-        (!r->file || (r->placed ? r->offset + (from - r->start) == offset : maps_patched(m, r)))) {
+    // MAP_FIXED can replace a page with another of the same file or a fresh anonymous page.
+    int same = !r->file || ((r->placed || r->backing) && s->vst_ino == m->ino && s->vst_dev == (uint32_t)m->dev);
+    if (same && maps_segment(c, m, from, &to, &offset) &&
+        (r->placed ? r->offset + (from - r->start) == offset : maps_original(m, r, from, &to))) {
       MapLine *e = maps_line(c, r, from, to);
       e->offset = offset, e->dev = (uint32_t)m->dev, e->ino = m->ino;
       maps_path(c, m->path, e->path);
@@ -1632,7 +1639,10 @@ static int maps_next(Maps *c, uint64_t at, Region *r) {
         continue;
       }
     }
-    if (!r->file) return 1;
+    if (!r->file) {
+      if (!depth) r->backing = i.object_id;
+      return 1;
+    }
     // Its file, from a question of its own, whose answer says which region it is about: another thread may have changed what is there.
     const struct proc_regioninfo *f = &c->info.prp_prinfo;
     if (proc_pidinfo(getpid(), PROC_PIDREGIONPATHINFO, start, &c->info, sizeof c->info) == sizeof c->info && f->pri_address == start &&
@@ -1642,7 +1652,7 @@ static int maps_next(Maps *c, uint64_t at, Region *r) {
       if (!i.shadow_depth) {
         if (!f->pri_shadow_depth && f->pri_obj_id == i.object_id) return r->placed = 1;
       } else if (maps_place(c, r, i.object_id)) {
-        if (!r->placed) r->shadow = i.object_id;
+        if (!r->placed) r->backing = i.object_id;
         return 1;
       }
     }
