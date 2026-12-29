@@ -4,8 +4,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * An output for sound that no AudioTrack of the app's carries, MediaPlayer's ({@link MediaSound}):
- * 16-bit stereo to the Mac's default output, or to a clock where there is no sound device
+ * An output for sound that no AudioTrack of the app's carries, MediaPlayer's ({@link MediaSound}) and SoundPool's
+ * ({@link ShadowSimSoundPool}): 16-bit stereo to the Mac's default output, or to a clock where there is no sound device
  * ({@link VirtualOut}), and to whoever listens ({@link AudioTap}), as {@link ShadowSimAudioTrack} does. It keeps little
  * ahead, so a pause is heard at once. One thread writes.
  *
@@ -78,7 +78,20 @@ final class SoundOut {
 
   /** Plays interleaved samples of one or two channels; false when [control] ended it, or there is no output. */
   boolean write(short[] pcm, int channels, Control control) throws InterruptedException {
-    int frames = pcm.length / channels, room = block.capacity() / 4;
+    return write(i -> pcm[i], pcm.length / channels, channels, control);
+  }
+
+  /** As above for a mix, which may be louder than 16 bits hold until the stream's volume is applied. */
+  boolean write(float[] mix, int channels, Control control) throws InterruptedException {
+    return write(i -> mix[i], mix.length / channels, channels, control);
+  }
+
+  private interface Samples {
+    float at(int i);
+  }
+
+  private boolean write(Samples pcm, int frames, int channels, Control control) throws InterruptedException {
+    int room = block.capacity() / 4;
     for (int from = 0; from < frames; ) {
       long wait;
       while (control.on() && (wait = pendingMs() - AHEAD_MS) > 0) Thread.sleep(Math.min(wait, 10));
@@ -88,8 +101,8 @@ final class SoundOut {
       float left = Math.max(0, Math.min(1, control.left())) * gain, right = Math.max(0, Math.min(1, control.right())) * gain;
       block.clear();
       for (int i = from; i < from + n; i++) {
-        block.putShort(SoundReader.clip(pcm[i * channels] * left));
-        block.putShort(SoundReader.clip(pcm[i * channels + channels - 1] * right));
+        block.putShort(SoundReader.clip(pcm.at(i * channels) * left));
+        block.putShort(SoundReader.clip(pcm.at(i * channels + channels - 1) * right));
       }
       block.flip();
       play(n);

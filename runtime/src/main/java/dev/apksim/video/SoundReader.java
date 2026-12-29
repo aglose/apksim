@@ -10,12 +10,14 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * A sound file, or a movie's sound, as 16-bit PCM from any place in it, for MediaPlayer ({@link MediaSound}):
- * WAV, MP3, ADTS, the AAC, MP3 or Opus of an MP4, M4A, 3GP or QuickTime file, Ogg Opus, a
+ * A sound file, or a movie's sound, as 16-bit PCM from any place in it, for MediaPlayer ({@link MediaSound}) and SoundPool
+ * ({@link ShadowSimSoundPool}): WAV, MP3, ADTS, the AAC, MP3 or Opus of an MP4, M4A, 3GP or QuickTime file, Ogg Opus, a
  * WebM's Opus, and Ogg Vorbis ({@link Vorbis}). The codecs are {@link SimAudio}'s, as MediaCodec's are. One thread at a time.
  */
 abstract class SoundReader implements Closeable {
   int rate, channels;
+  /** Set by SoundPool: packets follow one another whatever their times, with no silence for a late start or a hole. */
+  boolean packed;
 
   /** The next samples, interleaved, or null at the end. */
   abstract short[] next() throws IOException;
@@ -250,6 +252,7 @@ abstract class SoundReader implements Closeable {
     @Override
     short[] next() throws IOException {
       if (first == null) first = decode();
+      if (packed) gapUs = 0;
       if (first != null && gapUs > 0) {
         long us = Math.min(gapUs, 100_000);
         gapUs -= us;

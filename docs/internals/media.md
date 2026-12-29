@@ -269,8 +269,7 @@ reach PhoneWindow's default handling, which hands them to MediaSessionManager: `
 adjustSuggestedStreamVolume on the activity's volume control stream (STREAM_MUSIC when it set none), as a device's
 media session service does for a phone playing media. Not done: volumes start at max on every launch (a device keeps them), the default stream is always
 STREAM_MUSIC (a device picks by what is active), the scale is linear in the index (a device maps it through a dB curve), no
-volume panel is drawn, a remote session's VolumeProvider is not called, and SoundPool plays nothing
-anyway. Test runs keep Robolectric's volumes and its silent keys. `scripts/audio-tap-check.py` checks it: peak level
+volume panel is drawn, and a remote session's VolumeProvider is not called. Test runs keep Robolectric's volumes and its silent keys. `scripts/audio-tap-check.py` checks it: peak level
 at 15, 5 and 0 of 15, muted and unmuted. `--jvm -Dapksim.mute=true` keeps the timing
 and plays silence; `--audio off` turns sound and the audio decoders off (`--audio mute`, `--jvm -Dapksim.mute=true` and
 `-Dapksim.audio=false` still work). `--video blank|off` and `video on|blank`: see "Per-instance costs". Bitmaps here are BGRA in memory (Skia's macOS order),
@@ -279,7 +278,7 @@ The framework `MediaPlayer` (`ShadowSimMediaPlayer`, issue 488): a data source n
 with Robolectric's addMediaInfo() (path, Uri, fd + offset + length, AssetFileDescriptor, MediaDataSource) gets the
 duration its container gives (`MediaProbe`: WAV, MP3 by Xing/Info less the LAME delay and padding or by CBR, ADTS
 frames, MP4/M4A mvhd, Ogg Vorbis/Opus, FLAC, WebM; else 1 s; a MediaDataSource is read while preparing, unless it does
-not know its size) and plays, heard in a running instance ("Sound of MediaPlayer"), so onPrepared and onCompletion come on time; Robolectric threw "Don't know what to do
+not know its size) and plays, heard in a running instance ("Sound of MediaPlayer and SoundPool"), so onPrepared and onCompletion come on time; Robolectric threw "Don't know what to do
 with dataSource" and the app died. A local file that cannot be opened throws FileNotFoundException, as on a device.
 Sources this class registered are probed again at each call (Robolectric's keys are coarse), one registered by anyone
 else is left alone. The probe reads the app's descriptor in place, never closes it, and clears an interrupt flag for
@@ -287,8 +286,8 @@ the read (an interrupted channel read would close the app's descriptor). A movie
 its container once prepared, turned as it says. No picture. A `VideoView` runs its own code over it (issue
 898), so a video is prepared, reports its position and completes on time (`scripts/replaced-class-check.sh`).
 In test runs a local source the probe can read (a file, a content Uri of MediaStore or the app's own provider) plays the same way; one it cannot (a
-MediaDataSource, garbage) stays Robolectric's error, and `addMediaInfo`/`addException` still win; SoundPool is still
-Robolectric's. `apksim://mediaplayer?src=NAME` (`ci-smoke.sh`), `scripts/check-media-probe.sh` (CI, `MediaProbeCheck`).
+MediaDataSource, garbage) stays Robolectric's error, and `addMediaInfo`/`addException` still win.
+`apksim://mediaplayer?src=NAME` (`ci-smoke.sh`), `scripts/check-media-probe.sh` (CI, `MediaProbeCheck`).
 
 `getPlaybackParams` returned null and an app that read the speed crashed in `onPrepared` (issue 1633).
 `ShadowSimMediaPlayer` now returns a copy and merges just the fields set by `setPlaybackParams`. It counts the position
@@ -316,10 +315,11 @@ It has run on apksim only.
   0.044) and the last call's optional frame rate hint. From the first start it reports defaults and rejects
   changes with IllegalArgumentException for a non-default sync source and IllegalStateException otherwise.
 
-### Sound of MediaPlayer
+### Sound of MediaPlayer and SoundPool
 
-It kept time and made no sound (issue 1665). In a running instance it is now heard, on the Mac's output and by a listener of
-`audiowatch` (a serve tab), as an AudioTrack is:
+Both made no sound (issue 1665): Robolectric's MediaPlayer is a clock, and its SoundPool only notes what was played and never
+says that a sound has loaded, so a game that waits for `OnLoadCompleteListener` played none. In a running instance they are now
+heard, on the Mac's output and by a listener of `audiowatch` (a serve tab), as an AudioTrack is:
 
 - `SoundReader` gives a file as PCM from any place in it: WAV (8 to 32 bit, float), MP3 and ADTS (`MediaProbe.frames`; LAME's
   delay and padding are cut, as what an MP4, Ogg Opus or a WebM's Opus (`DiscardPadding`) holds after its own end is, and the lead-in an MP4's edit list leaves out), the AAC, MP3 or Opus of the MP4 family, Ogg Opus, a WebM's Opus, and Ogg Vorbis. The codecs are `SimAudio`'s, as
@@ -333,10 +333,14 @@ It kept time and made no sound (issue 1665). In a running instance it is now hea
   half a second at most. A track that begins later than its file, or has a hole in it, is silent there. One thread at a time reads an app's
   MediaDataSource. It keeps one track number for `audiowatch` until the player is released: a number released is never heard
   again by a listener of Opus (`OpusTap`).
-- `SoundOut` is its output, CoreAudio's or `VirtualOut`'s clock, with the stream's volume (`StreamGains`) and `--audio mute`.
+- `ShadowSimSoundPool` decodes each sound once (the first megabyte, as a device) and mixes the pool's streams at 48 kHz into one
+  output, on a thread that ends a second after the last stream. Its packets follow one another whatever their times, as in AOSP's
+  `Sound.cpp`: loops, rates, volumes, priorities, `maxStreams`, autoPause.
+- `SoundOut` is the output of both, CoreAudio's or `VirtualOut`'s clock, with the stream's volume (`StreamGains`) and `--audio mute`.
 
-Nothing is decoded while nobody could hear it: on Linux without a listener, or on a Mac under `--audio mute` without one, a player is the
-clock it was, and a listener that comes later hears it from where it then is. A test run and `--audio off` have no such sound.
+A pool decodes a sound when it is loaded. Otherwise nothing is decoded or mixed while nobody could hear it: on Linux without a
+listener, or on a Mac under `--audio mute` without one, a player and a pool are clocks, and a listener that comes later hears them from where they then are. A test run and `--audio off` have no such
+sound; a pool's listener is called there too, and `play` gives a stream.
 
 The sound follows the speed the player keeps (above), and its pitch rises with it. `setNextMediaPlayer` starts the next
 player at the end, and `MediaPlayer.create(context, R.raw.x)`, which comes as an `android.resource://` path, is opened with
@@ -344,7 +348,9 @@ the app's resolver.
 
 Checked by `scripts/sound-check.py` (`ci-smoke.sh`): `testapks/sound-fixture` plays a tone of another pitch in each format,
 and the pitch, length and level of what `audiowatch` gives are compared, for a loop, pause, seek, speed, volume, a next
-player, a voice call's stream, a loop's exact length, a late track, one with a hole, one that ends early and a slow MediaDataSource too. `MediaProbeCheck` has Vorbis's transform and seek, an Ogg Vorbis that was cropped, an MP4 cut to begin 13 hours in, a loop at 20 times the speed, where a
+player, a voice call's stream, a loop's exact length, a late track, one with a hole, one that ends early and a slow MediaDataSource too, and for a
+SoundPool's sound, its rate, loop and the loop's exact length, autoPause, autoResume, stop, priorities, a place that is held until its sound has played (with a listener, without, and when it leaves), and a mix louder than 16 bits hold until its volume is applied (`setVolume` and the calls for one stream's pause, rate
+and loop are not checked). `MediaProbeCheck` has Vorbis's transform and seek, an Ogg Vorbis that was cropped, an MP4 cut to begin 13 hours in, a loop at 20 times the speed, where a
 codec's sound begins and ends and where a seek lands (MP3 of a low bit rate, AAC, Opus in an MP4 and laced in a WebM), an Opus header's gain, an Ogg Opus shorter than its first packet, 25 minutes of AAC
 without a hole, a WebM's end and lead-in, and a hole after a late start, and that a WebM's
 length is read without its samples (unless its header has none, as in a live recording).
@@ -352,7 +358,7 @@ length is read without its samples (unless its header has none, as in a live rec
 Not done: FLAC, AMR, MIDI, MP1 and MP2, ADPCM, A-law and mu-law WAV, Opus of more than two channels and Vorbis in a WebM (silent, with a line in the log); a MediaDataSource of unknown
 size (silent, 1 s long); a speed changes the pitch too, whatever
 `PlaybackParams.setPitch` says, and one that leaves under 1000 samples a second plays faster than the clock; VolumeShaper, aux effects and equalizers.
-Each start and seek of an MP3 or ADTS file walks its frames again from the beginning. SoundPool is still silent. A MediaPlayer's first sound in a process begins up to 0.2 s late, as its classes load.
+Each start and seek of an MP3 or ADTS file walks its frames again from the beginning. A SoundPool resamples linearly, and a sound of a format not decoded plays silently, as loaded. A MediaPlayer's first sound in a process begins up to 0.2 s late, as its classes load.
 
 Two Robolectric timing fixes matter here. Calling `start()` again while playing used to rewind to the last start.
 Each turn of a loop scheduled the next end twice, so a 100 ms loop occupied the main thread after about twenty

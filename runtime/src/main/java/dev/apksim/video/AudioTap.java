@@ -9,7 +9,7 @@ import java.util.Base64;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * The app's audio for a browser tab (issue 532): what AudioTracks ({@link ShadowSimAudioTrack}) and MediaPlayers ({@link SoundOut}) play is copied, as 16-bit
+ * The app's audio for a browser tab (issue 532): what AudioTracks ({@link ShadowSimAudioTrack}) and MediaPlayers and SoundPools ({@link SoundOut}) play is copied, as 16-bit
  * little-endian PCM in chunks of at most 20 ms, to the control connections that sent `audiowatch` (`apksim serve`'s
  * session). Nothing is copied while no one listens, and a listener that cannot keep up loses chunks, never the app's
  * output. A line per chunk: {@code u PRESENTED_US TRACK RATE CHANNELS BASE64}; PRESENTED_US is epoch microseconds, the

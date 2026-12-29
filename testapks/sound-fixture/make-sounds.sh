@@ -11,8 +11,11 @@ tone 800 48000 3 -ac 1 -c:a libopus -b:a 32k -bitexact opus.opus
 tone 900 44100 3 -ac 2 -c:a aac -b:a 64k -bitexact aac.m4a
 tone 1000 48000 3 -f lavfi -i "color=c=navy:s=64x64:r=10:d=3" -c:v libx264 -preset veryslow -c:a aac -b:a 48k -bitexact movie.mp4
 tone 1100 22050 0.5 -ac 1 -c:a pcm_s16le -bitexact short_wav.wav
+tone 1200 32000 0.8 -ac 1 -c:a libvorbis -q:a 1 -bitexact effect_ogg.ogg
 # A beat of 0.1 s every half a second, for a loop's length, a track that begins 0.6 s into its file, and one with a hole from 0.5 to 1.1 s.
 ffmpeg -v error -y -f lavfi -i "sine=frequency=1100:sample_rate=44100:duration=0.5" -af "volume=enable='gt(t,0.1)':volume=0" -ac 1 -c:a libmp3lame -b:a 64k beat.mp3
+ffmpeg -v error -y -f lavfi -i "sine=frequency=1100:sample_rate=48000:duration=0.5" -af "volume=enable='gt(t,0.1)':volume=0" -ac 1 -c:a libopus -b:a 48k -bitexact beat_opus.opus
+ffmpeg -v error -y -f lavfi -i "sine=frequency=1100:sample_rate=44100:duration=0.5" -af "volume=enable='gt(t,0.1)':volume=0" -ac 1 -c:a libmp3lame -b:a 64k -map_metadata -1 -fflags +bitexact beat_mp4.mp4
 ffmpeg -v error -y -itsoffset 0.6 -i aac.m4a -t 1.6 -c:a copy -map_metadata -1 -fflags +bitexact late.m4a
 ffmpeg -v error -y -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=2,volume=3" -af "aselect='lt(t,0.5)+gte(t,1.1)'" -c:a aac -b:a 64k -map_metadata -1 -fflags +bitexact hole.m4a
 # And one of 1.5 s whose edit list says that 0.6 s are played.

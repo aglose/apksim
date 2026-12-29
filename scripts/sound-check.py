@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""What an app plays with MediaPlayer is heard, as `audiowatch` gives it (docs/internals/media.md).
+"""What an app plays with MediaPlayer and SoundPool is heard, as `audiowatch` gives it (docs/internals/media.md).
 
     scripts/sound-check.py [LAUNCHER]
 
-testapks/sound-fixture plays a steady tone in each format, and in each way of the player, each of its own pitch, so a wrong decoder, rate or
+testapks/sound-fixture plays a steady tone in each format, and in each way of the two, each of its own pitch, so a wrong decoder, rate or
 file is a wrong note. The sound comes from the control port, so no sound device is needed, and the Mac stays silent."""
 import base64
 import pathlib
@@ -48,9 +48,15 @@ class Device:
         opus = self.connect()
         self("audiowatch opus", opus)
         threading.Thread(target=lambda: [self.packets.append(time.time()) for _ in opus], daemon=True).start()
+        self.listeners = [self.feed, opus]
 
     def connect(self):
         return socket.create_connection(("127.0.0.1", self.port), 240).makefile("rw", encoding="utf-8", newline="\n")
+
+    def listening(self, on):
+        for lines in self.listeners:
+            lines.write(f"stream {'on' if on else 'off'}\n")
+            lines.flush()
 
     def __call__(self, command, lines=None):
         lines = lines or self.lines
@@ -98,7 +104,7 @@ class Device:
         check(what or way, good, f"{hz:.0f} Hz for {length:.2f} s, peak {peak} (should be {pitch} Hz for {seconds} s)")
 
     def said(self):
-        """The app's log from now on."""
+        """The app's log, what it said before included."""
         lines, log = self.connect(), []
         check("logwatch", self("logwatch", lines) == "ok logwatch")
         threading.Thread(target=lambda: log.extend(lines), daemon=True).start()
@@ -110,6 +116,21 @@ class Device:
             self.process.wait(20)
         except subprocess.TimeoutExpired:
             self.process.terminate()
+
+
+def beats(d):
+    """(seconds from beat to beat, beats), by the samples that were given, which no busy computer moves."""
+    found, quiet, given = [], 0, 0
+    for _, _, rate, samples in list(d.chunks):
+        for i, s in enumerate(samples):
+            if abs(s) < 1000:
+                quiet += 1
+            else:
+                if quiet > rate / 5 or not found:
+                    found.append((given + i) / rate)
+                quiet = 0
+        given += len(samples)
+    return (found[-1] - found[0]) / (len(found) - 1) if len(found) > 1 else 0, len(found)
 
 
 def ways(d):
@@ -170,19 +191,8 @@ def ways(d):
     check("a seek from the silent beginning to the end", begins < 0.45, f"heard after {begins:.2f} s")
     d.play("beat")
     d.heard(6)
-    beats, quiet = [], 0  # by the samples that were given, which no busy computer moves
-    given = 0
-    for _, _, rate, samples in list(d.chunks):
-        for i, s in enumerate(samples):
-            if abs(s) < 1000:
-                quiet += 1
-            else:
-                if quiet > rate / 5 or not beats:
-                    beats.append((given + i) / rate)
-                quiet = 0
-        given += len(samples)
-    turn = (beats[-1] - beats[0]) / (len(beats) - 1) if len(beats) > 1 else 0
-    check("a loop is as long as the player says", len(beats) >= 8 and abs(turn - 0.5) < 0.003, f"{turn * 1000:.1f} ms over {len(beats)} beats (should be 500)")
+    turn, count = beats(d)
+    check("a loop is as long as the player says", count >= 8 and abs(turn - 0.5) < 0.003, f"{turn * 1000:.1f} ms over {count} beats (should be 500)")
     d.play("call")
     peak = d.heard(1, 0.3)[1]
     check("setAudioStreamType(STREAM_VOICE_CALL) has the call's volume", 500 < peak < 6000, f"peak {peak} of 12285")
@@ -198,13 +208,83 @@ def ways(d):
     d.play("next")
     first, second = d.heard(0.5)[0], d.heard(3, 1.3)
     check("setNextMediaPlayer", abs(first - 1100) < 60 and abs(second[0] - 600) < 20 and second[1] > 5000, f"{first:.0f} Hz, then {second[0]:.0f} Hz")
+    d.heard(4.5)
+    d.tone("effect", 1200, 0.8, "SoundPool, Ogg Vorbis")
+    d.tone("effect-mp3", 600, 3, "SoundPool, MP3")
+    d.tone("fast", 2400, 0.4, "SoundPool at twice the rate")
+    d.play("effects-loop")
+    hz, _, length = d.heard(3, 1)
+    check("a sound that repeats", abs(hz - 1200) < 40 and length > 1.7, f"{hz:.0f} Hz for {length:.2f} of 2 s")
+    d.play("effects-pause")
+    check("autoPause", d.heard(1.2, 0.4)[2] == 0)
+    d.play("effects-resume")
+    check("autoResume", d.heard(1.5, 0.5)[2] > 0.8)
+    d.play("effects-stop")
+    check("stop", d.heard(1.2, 0.4)[2] == 0)
+    for way, what in ("effects-beat", "an MP3"), ("effects-opus", "an Opus file"), ("effects-mp4", "an MP3 inside an MP4"):
+        d.play(way)
+        d.heard(5)
+        turn, count = beats(d)
+        check(f"{what} repeats without its padding", count >= 7 and abs(turn - 0.5) < 0.003, f"{turn * 1000:.1f} ms over {count} beats (should be 500)")
+    d.tone("effects-hole", 1000, 1.4, "SoundPool closes a hole in a track")
+    log = d.said()
+    d.play("effects-steal")
+    first, second = d.heard(0.7)[0], d.heard(3, 1.5)
+    m = said(log, r"steal: (.*)", 3)
+    check("maxStreams and priority, and unload while it plays", abs(first - 600) < 40 and abs(second[0] - 1200) < 60 and second[2] < 1
+          and bool(m) and m.group(1) == "first true, refused true, second true, unloaded true",
+          f"{first:.0f} Hz, then {second[0]:.0f} Hz for {second[2]:.2f} s; {m and m.group(1)}")
+    d.heard(5)
+    d.play("effects-slot")
+    m = said(log, r"slot: free after (\d+) ms", 5)
+    check("a stream has its place until its sound has played", m and int(m[1]) >= 795, f"{m and m[1]} ms of 800")
+    d.heard(2.5)
+    for _ in range(4):  # a third stream just as the second ends; a busy computer may come too late for it
+        log = d.said()
+        d.play("effects-oldest")
+        rest = d.heard(2.9, 2)[2]
+        m = said(log, r"oldest: after (\d+) ms", 2)
+        if m and int(m[1]) < 795:
+            break
+        d.heard(4)
+    check("the oldest stream gives way, not one that is ending", m and rest == 0, f"{rest:.2f} s of it left, asked after {m and m[1]} ms")
+    d.play("effects-late")
+    m = said(log, r"late: (\d) of 4 go on", 5)
+    check("setLoop in a sound's last moments has it go on", m and int(m[1]) == 4, f"{m and m[1]} of 4")
+    d.play("effects-big")
+    m = said(log, r"big: (-?\d+) MB stay", 8)
+    check("a sound unloaded while it plays is let go of at its end", m and int(m[1]) < 6, f"{m and m[1]} MB of 16")
+    d.play("effects-mix")  # last: it turns the volume down. The tone has whole cycles in each block, so the four are in step
+    peak = d.heard(1.5, 0.5)[1]
+    m = said(log, r"mix: volume (\d+) of (\d+)", 3)
+    want = 4 * 12285 * int(m[1]) / int(m[2]) if m else 0
+    check("streams are mixed before the volume, and clipped after", m and abs(peak - want) < want * 0.03, f"peak {peak} (should be {want:.0f})")
+    d.heard(4)
+    least = 9999
+    for wait in 0.3, 0.312, 0.324, 0.336:  # the pool looks at the clock every 50 ms
+        log = d.said()
+        d.play("effects-slot")
+        while not d.chunks and time.time() < d.pressed + 5:
+            time.sleep(0.005)
+        time.sleep(wait)
+        d.listening(False)
+        m = said(log, r"slot: free after (\d+) ms", 5)
+        least = min(least, int(m[1]) if m else 0)
+        time.sleep(1)  # the one that took its place
+        d.listening(True)
+    check("as long when its listener leaves meanwhile", 795 <= least < 9999, f"{least} ms of 800")
+    d.listening(False)
+    d.play("effects-clock")
+    m = said(log, r"clock: free after (\d+) ms", 9)
+    check("and as long with nobody listening, beside another", m and int(m[1]) >= 764, f"{m and m[1]} ms of 769")
 
 
 def said(log, pattern, seconds):
+    """The first line since the button was pressed that has the pattern."""
     until = time.time() + seconds
     while True:
         for line in list(log):
-            if m := re.search(pattern, line):
+            if int(line.split()[1]) / 1e9 >= d.pressed and (m := re.search(pattern, line)):
                 return m
         if time.time() > until:
             return None

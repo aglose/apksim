@@ -2156,21 +2156,21 @@ android.media.RemoteDisplay	nativeListen	(Ljava/lang/String;Ljava/lang/String;)J
 android.media.RemoteDisplay	nativePause	(J)V	unshadowed	internal
 android.media.RemoteDisplay	nativeResume	(J)V	unshadowed	internal
 android.media.ResampleInputStream	fir21	([BI[BII)V	unshadowed	internal
-android.media.SoundPool	_load	(Ljava/io/FileDescriptor;JJI)I	unshadowed	internal
-android.media.SoundPool	_mute	(Z)V	unshadowed	internal
-android.media.SoundPool	_play	(IFFIIFI)I	shadowed-by org.robolectric.shadows.ShadowSoundPool	internal
-android.media.SoundPool	_setVolume	(IFF)V	unshadowed	internal
-android.media.SoundPool	autoPause	()V	unshadowed	public
-android.media.SoundPool	autoResume	()V	unshadowed	public
-android.media.SoundPool	native_release	()V	unshadowed	internal
-android.media.SoundPool	native_setup	(ILjava/lang/Object;Ljava/lang/String;)I	unshadowed	internal
-android.media.SoundPool	pause	(I)V	unshadowed	public
-android.media.SoundPool	resume	(I)V	unshadowed	public
-android.media.SoundPool	setLoop	(II)V	unshadowed	public
-android.media.SoundPool	setPriority	(II)V	unshadowed	public
-android.media.SoundPool	setRate	(IF)V	unshadowed	public
-android.media.SoundPool	stop	(I)V	unshadowed	public
-android.media.SoundPool	unload	(I)Z	unshadowed	public
+android.media.SoundPool	_load	(Ljava/io/FileDescriptor;JJI)I	shadowed-by dev.apksim.video.ShadowSimSoundPool	internal
+android.media.SoundPool	_mute	(Z)V	shadowed-by dev.apksim.video.ShadowSimSoundPool	internal
+android.media.SoundPool	_play	(IFFIIFI)I	shadowed-by dev.apksim.video.ShadowSimSoundPool	internal
+android.media.SoundPool	_setVolume	(IFF)V	shadowed-by dev.apksim.video.ShadowSimSoundPool	internal
+android.media.SoundPool	autoPause	()V	shadowed-by dev.apksim.video.ShadowSimSoundPool	public
+android.media.SoundPool	autoResume	()V	shadowed-by dev.apksim.video.ShadowSimSoundPool	public
+android.media.SoundPool	native_release	()V	shadowed-by dev.apksim.video.ShadowSimSoundPool	internal
+android.media.SoundPool	native_setup	(ILjava/lang/Object;Ljava/lang/String;)I	shadowed-by dev.apksim.video.ShadowSimSoundPool	internal
+android.media.SoundPool	pause	(I)V	shadowed-by dev.apksim.video.ShadowSimSoundPool	public
+android.media.SoundPool	resume	(I)V	shadowed-by dev.apksim.video.ShadowSimSoundPool	public
+android.media.SoundPool	setLoop	(II)V	shadowed-by dev.apksim.video.ShadowSimSoundPool	public
+android.media.SoundPool	setPriority	(II)V	shadowed-by dev.apksim.video.ShadowSimSoundPool	public
+android.media.SoundPool	setRate	(IF)V	shadowed-by dev.apksim.video.ShadowSimSoundPool	public
+android.media.SoundPool	stop	(I)V	shadowed-by dev.apksim.video.ShadowSimSoundPool	public
+android.media.SoundPool	unload	(I)Z	shadowed-by dev.apksim.video.ShadowSimSoundPool	public
 android.media.ToneGenerator	getAudioSessionId	()I	unshadowed	public
 android.media.ToneGenerator	native_finalize	()V	unshadowed	internal
 android.media.ToneGenerator	native_setup	(IILjava/lang/String;)V	unshadowed	internal
