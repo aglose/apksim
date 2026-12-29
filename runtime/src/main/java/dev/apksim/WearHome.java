@@ -160,6 +160,11 @@ final class WearHome {
     return live;
   }
 
+  /** FACE's package is installed: the picked face of an older build of it goes, as on a watch, and is made of the new one when it is next in front. */
+  static void installed(WearWatchFaces.Face face) {
+    if (live != null && live.face.name().equals(face.name()) && !live.face.equals(face)) dropFace();
+  }
+
   /** The user has taken the face away, on whatever screen that was. */
   static void takeAway() {
     dropFace();

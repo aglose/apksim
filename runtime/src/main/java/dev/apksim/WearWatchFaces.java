@@ -157,7 +157,9 @@ final class WearWatchFaces {
           return Answers.failed("error: no tile host at " + WearTiles.hostApk()
               + ": watch faces need a source checkout of apksim, where scripts/build-tile-host.sh builds it");
         }
-          start.accept(new Face(face, format, name));
+          Face asked = new Face(face, format, name);
+          if (format != null) WearHome.installed(asked);
+          start.accept(asked);
           return "ok " + name;
       }
       case "status" -> {
@@ -321,6 +323,18 @@ final class WearWatchFaces {
       throw new IllegalArgumentException("cannot compare " + apk + " with the app: " + e);
     }
     throw new IllegalArgumentException("another build of " + name + ", which is the app that runs: start apksim with this one");
+  }
+
+  /** The copy named APK or, once {@link #dropOlder} has deleted it, that of the build of its package that was installed after it. */
+  private static Path installed(String apk) {
+    Path copy = copies().resolve(apk);
+    if (Files.exists(copy)) return copy;
+    try (var all = Files.newDirectoryStream(copies(), apk.substring(0, apk.lastIndexOf('-') + 1) + "*")) {
+      for (Path p : all) return p;
+    } catch (IOException e) {
+      System.err.println("[apksim] no copy of the watch face: " + e);
+    }
+    return copy;
   }
 
   /** Makes the package manager know the face's APK, which has resources and no code: its package. */
@@ -492,7 +506,7 @@ final class WearWatchFaces {
       screen.accept(view);
       if (face.apk() != null) {
         try {
-          name = format = install(app, copies().resolve(face.apk()));
+          name = format = install(app, installed(face.apk()));
         } catch (IllegalArgumentException e) {
           fail(e.getMessage());
           return;

@@ -63,6 +63,7 @@ one in the Watch Face Format the watch's own, though the list, which has the app
 - The dot for notifications and the ongoing activity are drawn over the face, and only they are drawn again when the app posts something.
 - One that cannot be shown leaves the clock there. The log and `watchface` say why.
 - Behind the lock screen `watchface show` shows a face in an activity. `watchface remove` then ends that one only: the picked face stays, with its style and sources.
+  Another build of the picked face's APK shown there is the one that is installed, so the picked face is made again of it.
 - Without the tile host nothing can draw a face; the list has them all the same.
 
 ## Why a window and not an activity
