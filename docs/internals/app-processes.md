@@ -198,6 +198,14 @@ and pipes with no TCP listeners. `process-fixture-test.apk` checks a provider at
 service and a child writing the same files the test sees. The script checks two fresh guests, process-free listing,
 child shutdown between worker units and rejection of incomplete coverage or replay results.
 
+On macOS the launcher owns the private Binder directory up to exec. The owning JVM
+registers it for removal before parsing options. It passes the original PID and directory
+inode to its children. After a forced kill a surviving child reparented to launchd can
+remove numeric socket entries in that same directory. This is best effort. No process
+sweeps other launches' directories. SIGKILL bypasses JVM shutdown hooks.
+On timeout or SIGTERM, a shutdown hook removes temporary SQLite files after stopping
+children. It does not save the dying guest over a persistent slot.
+
 **Limits specific to ART.** The shared limits above apply except that ART supports nested Binder calls and pipes.
 - Its device has no fingerprint reader. The shared check expects an error for `biometrics`.
 - Instrumentation refuses persistent slots. For an app with secondary processes, `--instrument --processes declared`

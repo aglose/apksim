@@ -383,7 +383,7 @@ final class GuestFiles {
     if (n.folder() || n.fixed) return null;
     if (n.host != null) return n.host;
     try {
-      java.nio.file.Path host = vm.framework.database.file();
+      java.nio.file.Path host = vm.framework.database.file(vm.processes);
       byte[] all = new byte[n.size];
       n.read(0, all, 0, n.size);
       java.nio.file.Files.write(host, all);
@@ -1103,7 +1103,7 @@ final class GuestFiles {
     };
   }
 
-  private synchronized void open(String owner, Obj stream, String[] params, Object[] args) throws IOException {
+  private void open(String owner, Obj stream, String[] params, Object[] args) throws IOException {
     boolean write = owner.equals(OUT) || owner.equals(WRITER);
     if (params.length == 0) throw new UnsupportedOperationException(owner + ".<init>()V");
     java.nio.charset.Charset charset = StandardCharsets.UTF_8;
@@ -1114,6 +1114,8 @@ final class GuestFiles {
       else if (!owner.equals(RANDOM)) throw new UnsupportedOperationException(owner + ".<init>(" + String.join("", params) + ")V");
     }
     Object in = null, out = null;
+    // Only opening a path needs the filesystem lock. A descriptor may be a socket,
+    // whose looper can itself close a file under this lock during dup2.
     if (params[0].equals(DESCRIPTOR)) {
       Object fd = ((Obj) Objects.requireNonNull(args[0])).data;
       if (args[0] instanceof Descriptors.Handle handle && !handle.owner.closed) fd = handle.owner;
@@ -1127,7 +1129,7 @@ final class GuestFiles {
       else if (fd.equals("err")) out = vm.system.err;
       else if (fd.equals("in")) in = vm.system.in;
       if (write ? out == null : in == null) throw new UnsupportedOperationException("file stream over an unknown descriptor");
-    } else {
+    } else synchronized (this) {
       String path = params[0].equals(FILE) ? pathOf(Objects.requireNonNull(args[0])) : (String) Objects.requireNonNull(args[0]);
       if (owner.equals(RANDOM)) {
         String mode = (String) args[1];

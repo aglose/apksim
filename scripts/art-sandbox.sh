@@ -151,6 +151,9 @@ art_sandbox() {
   # folder. Keep names short even in deep checkouts (macOS sockaddr_un holds 104 bytes).
   if [[ "$processes" == declared && -n "${NO_NET:-}$replay" ]]; then
     binder="$(mktemp -d /private/tmp/apksim-binder.XXXXXXXX)" || art_sandbox_die "cannot create Binder directory"
+    # Until exec, even a failed --data-slots manifest read must release this launch's directory.
+    ART_BINDER="$binder"
+    trap 'rmdir "$ART_BINDER" "$STATE/tmp/$$" 2>/dev/null || true' EXIT
     rw="$rw
 (allow file-read* file-write* (subpath \"$binder\"))"
     net="$net
@@ -197,5 +200,10 @@ $net"
   unset APKSIM_SECRETS_KEY_FILE
   ART_SANDBOX=(/usr/bin/sandbox-exec -p "$profile")
   ART_PROPS=("-Djava.io.tmpdir=$TMPDIR" "-Duser.dir=$cwd" -Dapksim.sandbox=true "-XX:ErrorFile=$TMPDIR/hs_err_pid%p.log")
-  if [[ -n "$binder" ]]; then ART_PROPS+=("-Dapksim.art.binderDir=$binder"); fi
+  if [[ -n "$binder" ]]; then
+    # exec keeps our PID. Children inherit it, so a failed child cannot remove its parent's directory.
+    local inode
+    inode="$(/usr/bin/stat -f %i "$binder")" || art_sandbox_die "cannot identify Binder directory"
+    ART_PROPS+=("-Dapksim.art.binderDir=$binder" "-Dapksim.art.binderOwner=$$" "-Dapksim.art.binderInode=$inode")
+  fi
 }

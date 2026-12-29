@@ -317,7 +317,91 @@ public final class DataSlotTest {
     }
   }
 
+  /** Pause a slot save just before SQLite recovery. The channel can still read the main
+   * file after unlink, but without the WAL that snapshot must never replace the old one. */
+  private static void interruptedSave(Path folder) throws Exception {
+    Path image = folder.resolve("test-0.bin");
+    byte[] previous = Files.readAllBytes(image);
+    Vm vm = guest();
+    try (var db = vm.framework.database; var slot = DataSlot.open(vm, "test", false)) {
+      DataSlot.seed(vm, List.of("files/change=text:must not persist"), List.of());
+      Path host = vm.storage.database(ROOT + "databases/data.db", false);
+      Path pending = db.file(null); // allocated, not yet written by GuestFiles
+      var saving = new java.util.concurrent.FutureTask<Void>(() -> { slot.close(); return null; });
+      synchronized (vm.storage) {
+        new Thread(saving, "apksim-test-save").start();
+        long deadline = System.nanoTime() + 5_000_000_000L;
+        while (true) {
+          try (var files = Files.newDirectoryStream(folder, "test-0.bin-*.tmp")) {
+            if (files.iterator().hasNext()) break;
+          }
+          if (System.nanoTime() >= deadline) throw new AssertionError("slot save did not start");
+          Thread.sleep(5);
+        }
+        db.shutdown(null);
+        expect(Files.exists(host.getParent()), false);
+      }
+      try {
+        saving.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        throw new AssertionError("published a slot after shutdown");
+      } catch (java.util.concurrent.ExecutionException e) {
+        if (!(e.getCause() instanceof IOException)) throw e;
+      }
+      try { Files.write(pending, new byte[1]); throw new AssertionError("late file creation"); }
+      catch (java.nio.file.NoSuchFileException expected) {}
+      try { db.file(null); throw new AssertionError("allocated another folder during shutdown"); }
+      catch (IOException expected) {}
+    }
+    expect(Files.readAllBytes(image), previous);
+  }
+
+  /** Force a failed first scan. A late SQLite write must not be able to use the
+   * old pathname, and the next close must still know which directory it owns. */
+  private static void retryCleanup() throws Exception {
+    try (var db = new Database()) {
+      Path host = db.file(null);
+      Path folder = host.getParent();
+      Path retired = folder.resolveSibling(folder.getFileName() + ".closing");
+      Files.createDirectory(folder.resolve("busy"));
+      Files.createFile(folder.resolve("busy/marker"));
+      db.shutdown(null);
+      expect(Files.exists(folder), false);
+      try { Files.createFile(Path.of(host + "-wal")); throw new AssertionError("late WAL creation"); }
+      catch (java.nio.file.NoSuchFileException expected) {}
+      Files.delete(retired.resolve("busy/marker"));
+      db.close();
+      expect(Files.exists(retired), false);
+    }
+  }
+
+  /** System.exit (as in --timeout) skips close. Drop the live database, leave the last slot image alone. */
+  private static void timeout(Path tmp) throws Exception {
+    Path scratch = Files.createDirectory(tmp.resolve("timeout"));
+    Process child = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "@art/jvm.options", "-Djava.awt.headless=true", "-Dapksim.state=" + tmp, "-Djava.io.tmpdir=" + scratch,
+        "-cp", System.getProperty("java.class.path"), DataSlotTest.class.getName(), "timeout").inheritIO().start();
+    try {
+      expect(child.waitFor(30, java.util.concurrent.TimeUnit.SECONDS), true);
+      expect(child.exitValue(), 124);
+    } finally { child.destroyForcibly(); }
+    try (var files = Files.list(scratch)) {
+      expect(files.filter(p -> p.getFileName().toString().startsWith("apksim-art-db-")).toList(), List.of());
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    if (args.length == 1 && args[0].equals("timeout")) {
+      Vm vm = guest();
+      vm.processes = ArtProcesses.createHub(vm, Path.of("unused"), List.of());
+      try (var slot = DataSlot.open(vm, "test", false)) {
+        Object db = database(vm);
+        vm.call(db, "enableWriteAheadLogging", "()Z");
+        vm.call(db, "execSQL", "(Ljava/lang/String;)V", "insert into sample values (42)");
+        Path host = vm.storage.database(ROOT + "databases/data.db", false);
+        expect(Files.size(Path.of(host + "-wal")) > 0, true);
+        System.exit(124);
+      }
+    }
     if (args.length == 2) { spill(Path.of(args[0]), args[1]); return; }
     Path tmp = Files.createTempDirectory("art-slot-test");
     String old = System.setProperty("apksim.state", tmp.toString());
@@ -340,8 +424,13 @@ public final class DataSlotTest {
         expect(loop.permit(60_000_000_000L), true);
       }
       write(sql);
+      if (sql && !System.getProperty("os.name").startsWith("Windows")) timeout(tmp);
       read(sql);
       Path folder = tmp.resolve("cache/art-data/pkg-check.client");
+      if (!System.getProperty("os.name").startsWith("Windows")) {
+        retryCleanup();
+        if (sql) interruptedSave(folder);
+      }
       if (sql) for (String mode : List.of("delete", "wal")) {
         killedWriter(mode);
         blockedSave(folder, mode);

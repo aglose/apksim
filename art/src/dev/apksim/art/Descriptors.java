@@ -157,7 +157,10 @@ final class Descriptors {
   }
 
   static Object hostStream(Vm vm, Fd fd, boolean write) {
-    return stream(vm, peer(fd), write).data;
+    // Keep the adopting parcel alive while a stream opened through getFileDescriptor uses it.
+    Adoption owner = fd.owner;
+    Obj parcel = owner == null ? null : owner.get();
+    return stream(vm, parcel == null ? peer(fd) : parcel, write).data;
   }
 
   synchronized boolean nativeFull() { return nativeFiles >= 4096; }
@@ -361,9 +364,11 @@ final class Descriptors {
 
   private static void attach(Vm vm, Obj stream, Object parcel, boolean write, long start, long length) {
     Fd fd = fd(parcel);
-    if (fd.socket != null) throw new Vm.Thrown(new IOException("Socket streams are unsupported"));
     Object host;
-    if (fd.input != null) {
+    if (fd.socket != null) {
+      if (start > 0) throw new Vm.Thrown(new IOException("Cannot seek a socket"));
+      host = fd.socket.net.stream(fd, write);
+    } else if (fd.input != null) {
       if (write != fd.input instanceof Sink) throw new Vm.Thrown(new IllegalStateException(write ? "read end" : "write end"));
       host = fd.input;
     } else if (fd.host != null) {

@@ -216,14 +216,30 @@ def screens(tmp):
 
 def ends(tmp):
     """However the app's default process ends, its others do."""
+    # Observe only this launch's private directory, even if several suites are running.
+    env = {"JAVA_TOOL_OPTIONS": "-Xlog:arguments"} if sys.platform == "darwin" else {}
+
+    def binder_closed(app, name):
+        if sys.platform == "darwin":
+            directory = re.search(r"-Dapksim\.art\.binderDir=(\S+)", app.log())
+            report(f"Binder directory removed after {name}", directory and not os.path.lexists(directory[1]),
+                   directory[1] if directory else "no Binder directory")
+
+    if sys.platform == "darwin":
+        app = App(tmp, "--processes", "declared", "--no-network", "--no-activity", "--activity", ".Deep", env=env)
+        report("offline launch rejects incompatible options",
+               app.process.wait(30) == 2 and "--no-activity cannot" in app.log(), app.log()[-500:])
+        binder_closed(app, "rejected options")
+
     def check(name, end, *options):
-        app = App(tmp, "--processes", "declared", "--no-network", *options, "--activity", ".Deep")
+        app = App(tmp, "--processes", "declared", "--no-network", *options, "--activity", ".Deep", env=env)
         app.says("PASS and the process goes on")
         others = app.others()
         end(app)
         app.process.wait(60)
         ok = until(lambda: not any(map(alive, others)), 10)
         report(f"no process is left after {name}", others and ok, f"{others}, {app.log()[-1500:]}")
+        binder_closed(app, name)
 
     check("quit", App.quit, "--control", "auto")
     check("SIGTERM", lambda app: app.process.terminate())
@@ -232,13 +248,14 @@ def ends(tmp):
     check("--timeout", lambda app: None, "--timeout", "8")
     # While the other JVM starts, before it has connected: at different points of that.
     for delay in 0, 0.03, 0.08:
-        app = App(tmp, "--processes", "declared", "--no-network", "--activity", ".Deep")
+        app = App(tmp, "--processes", "declared", "--no-network", "--activity", ".Deep", env=env)
         started = until(lambda: children(app.jvm()), 40)
         time.sleep(delay)
         pids = children(app.jvm())
         app.process.kill()
         app.process.wait()
         report(f"nor after kill -9 {int(delay * 1000)} ms into another's start", started and pids and until(lambda: not any(map(alive, pids)), 15), pids)
+        binder_closed(app, f"kill -9 at {int(delay * 1000)} ms")
     secrets = list(tmp.glob("apksim-art-proc-*"))
     report("no launch files left after killing the parent", not secrets, secrets)
 

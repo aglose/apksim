@@ -135,6 +135,67 @@ final class ArmSockets {
     return s.type == DGRAM ? s.packets.isEmpty() ? 0 : s.packets.peek().data.length : s.end == null ? 0 : s.end.count;
   }
 
+  /** Borrow the guest queues. Only the parcel closes the number, including when duplicated. */
+  Object stream(Descriptors.Fd fd, boolean write) {
+    Socket s;
+    synchronized (looper) {
+      s = sockets.get(fd.number);
+      if (fd.closed || s == null || s.type != STREAM || s.end == null)
+        throw new Vm.Thrown(new SocketException("Expected a connected stream socket"));
+    }
+    if (write) return new java.io.OutputStream() {
+      @Override public void write(int value) throws IOException { write(new byte[]{(byte) value}, 0, 1); }
+      @Override public void write(byte[] bytes, int at, int length) throws IOException {
+        Objects.checkFromIndexSize(at, length, bytes.length);
+        synchronized (looper) {
+          for (int done = 0; done < length; ) {
+            fd.checkOpen(); // a wait may have let another thread close or detach this number
+            if (s.end.shut || s.end.peer.refs == 0) throw new SocketException("Broken pipe");
+            int n = s.end.peer.put(bytes, at + done, length - done);
+            done += n;
+            if (n != 0) looper.notifyAll();
+            else if (s.nonblocking) throw new SocketException("Write would block");
+            else if (!looper.idle()) throw new SocketException("Socket closed");
+          }
+        }
+      }
+    };
+    return new java.io.InputStream() {
+      @Override public int available() throws IOException {
+        synchronized (looper) { fd.checkOpen(); return s.end.count; }
+      }
+      @Override public int read() throws IOException {
+        byte[] one = new byte[1];
+        return read(one, 0, 1) < 0 ? -1 : one[0] & 255;
+      }
+      @Override public int read(byte[] bytes, int at, int length) throws IOException {
+        Objects.checkFromIndexSize(at, length, bytes.length);
+        if (length == 0) return 0;
+        synchronized (looper) {
+          long until = receiveDeadline(s);
+          while (true) {
+            fd.checkOpen();
+            if (s.end.count != 0) {
+              int n = s.end.take(bytes, at, length, false);
+              looper.notifyAll();
+              return n;
+            }
+            if (s.shutRead || s.end.peer.refs == 0 || s.end.peer.shut) return -1;
+            if (s.nonblocking) throw new SocketException("Read would block");
+            long left = until == 0 ? Long.MAX_VALUE : until - System.nanoTime();
+            if (left <= 0) throw new SocketTimeoutException("Read timed out");
+            if (rt.vm.threads.closed) throw new SocketException("Socket closed");
+            try { java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(looper, Math.min(left, 100_000_000)); }
+            catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new java.io.InterruptedIOException("Socket read interrupted");
+            }
+          }
+        }
+      }
+    };
+  }
+
   void close(int fd) {
     Socket s = sockets.remove(fd);
     if (--s.refs > 0) return;
@@ -663,6 +724,16 @@ final class ArmSockets {
     return n;
   }
 
+  private static long receiveDeadline(Socket s) {
+    byte[] timeout = s.options.get(1L << 32 | 20);
+    long until = 0;
+    if (timeout != null && timeout.length >= 16) {
+      long ns = long8(timeout, 0) * 1_000_000_000L + long8(timeout, 8) * 1000;
+      if (ns > 0) until = System.nanoTime() + ns;
+    }
+    return until;
+  }
+
   private long receive(ArmCpu cpu, int fd, Socket s, List<long[]> parts, int flags, long from, long fromLength, int[] out) {
     long room = 0;
     for (long[] part : parts) room += part[1];
@@ -670,12 +741,7 @@ final class ArmSockets {
     boolean peek = (flags & 2) != 0, wait = !s.nonblocking && (flags & 0x40) == 0;
     byte[] data;
     long result;
-    byte[] timeout = s.options.get(1L << 32 | 20);
-    long until = 0;
-    if (timeout != null && timeout.length >= 16) {
-      long ns = long8(timeout, 0) * 1_000_000_000L + long8(timeout, 8) * 1000;
-      if (ns > 0) until = System.nanoTime() + ns;
-    }
+    long until = receiveDeadline(s);
     if (s.type == STREAM) {
       if (s.error != 0) { int e = s.error; s.error = 0; return fail(cpu, e); }
       if (s.end == null) return fail(cpu, s.connecting ? 11 : 107);

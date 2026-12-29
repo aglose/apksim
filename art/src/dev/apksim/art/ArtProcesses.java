@@ -169,6 +169,9 @@ final class ArtProcesses implements AutoCloseable {
 
   /** The launcher's private pipe closes even if it dies during startup. No endpoint key goes on disk or in argv. */
   static ArtProcesses createChild(Vm vm, Path apkPath) throws IOException {
+    // A failed startup can exit before connecting, or race the parent's death callback.
+    if (System.getProperty("apksim.art.binderOwner") != null)
+      Runtime.getRuntime().addShutdownHook(new Thread(ArtBinders::parentLost, "apksim-binder-end"));
     Properties p = new Properties();
     try (var in = new BufferedInputStream(System.in)) { p.load(in); }
     if (ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(-1L) != Long.parseLong(p.getProperty("parent")))
@@ -223,7 +226,7 @@ final class ArtProcesses implements AutoCloseable {
       attachToHub();
     } catch (Throwable e) {
       System.err.println("[apksim] art process " + told.name + " could not attach to hub: " + e);
-      Runtime.getRuntime().halt(1);
+      haltChild(1);
     }
   }
 
@@ -269,12 +272,17 @@ final class ArtProcesses implements AutoCloseable {
     for (String[] cmd : replay) applyDeviceCommand(cmd);
   }
 
+  private static void haltChild(int status) {
+    try { ArtBinders.parentLost(); }
+    finally { Runtime.getRuntime().halt(status); }
+  }
+
   private synchronized Obj hub() {
     if (hubBinder != null) return hubBinder;
     try {
       Obj b = binders.get(told.endpoint, told.handle);
       if (b.data instanceof ArtBinders.Proxy proxy) {
-        proxy.linkHostDeath(() -> Runtime.getRuntime().halt(0));
+        proxy.linkHostDeath(() -> haltChild(0));
       }
       return hubBinder = b;
     } catch (IOException e) {

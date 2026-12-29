@@ -155,7 +155,7 @@ final class ArmCRuntimeTest {
     return at;
   }
 
-  private void streams() {
+  private void streams() throws Exception {
     long length = mem.allocate(4), at = mem.allocate(16), poll = mem.allocate(8);
     mem.write(length, 4, 16);
     long server = call("socket", 2, 1, 0);
@@ -177,7 +177,7 @@ final class ArmCRuntimeTest {
     check(5, call("read", client, out, 16));
     mem.write(out + 5, 1, 0);
     check("hello", mem.string(out, 16));
-    check(0, call("shutdown", peer, 1));
+    adoptedStreams((int) client, peer);
     check(0, call("recv", client, out, 16, 0));
     check(2, call("write", client, "ok", 2)); // the other direction is still open
     check(2, call("recv", peer, out, 16, 0));
@@ -190,6 +190,59 @@ final class ArmCRuntimeTest {
     long far = mem.allocate(16);
     mem.put(far, new byte[]{2, 0, 0, 80, 10, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0});
     fails(101, call("connect", call("socket", 2, 1, 0), far, 16)); // no network in this VM
+  }
+
+  /** Java and libc share a nonblocking stream. Detached wrappers must never follow the number. */
+  private void adoptedStreams(int client, long peer) throws Exception {
+    Vm vm = rt.vm;
+    String pfd = Descriptors.PFD;
+    Vm.Obj parcel = (Vm.Obj) vm.callStatic(pfd, "adoptFd", "(I)" + pfd, client);
+    Object handle = vm.call(parcel, "getFileDescriptor", "()Ljava/io/FileDescriptor;");
+    // dup2 may need the filesystem lock to close a file while holding the socket looper.
+    // A socket constructor must be able to take the looper without taking that lock first.
+    var open = new java.util.concurrent.FutureTask<>(() ->
+        vm.construct("Ljava/io/FileInputStream;", "(Ljava/io/FileDescriptor;)V", handle));
+    Object input;
+    synchronized (vm.storage) {
+      new Thread(open, "apksim-test-socket-open").start();
+      input = open.get(3, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    Object copy = vm.call(parcel, "dup", "()" + pfd);
+    Object output = vm.construct("Landroid/os/ParcelFileDescriptor$AutoCloseOutputStream;", "(" + pfd + ")V", copy);
+    check(0, vm.call(input, "read", "([B)I", new byte[0]));
+    expectReadError(input);
+    check(3, call("write", peer, "abc", 3));
+    check(3, vm.call(input, "available", "()I"));
+    check(97, vm.call(input, "read", "()I"));
+    byte[] bytes = new byte[4];
+    check(2, vm.call(input, "read", "([BII)I", bytes, 1, 3));
+    vm.call(output, "write", "([BII)V", bytes, 1, 2);
+    vm.call(output, "write", "(I)V", 255);
+    vm.call(output, "close", "()V");
+    check(3, call("read", peer, out, 3));
+    check(0x6362, mem.read(out, 2));
+    check(255, mem.read(out + 2, 1));
+    check(client, vm.call(parcel, "detachFd", "()I"));
+    check(1, call("write", peer, "x", 1));
+    expectReadError(input);
+    vm.call(input, "close", "()V");
+    check(1, call("read", client, out, 1));
+
+    Object second = vm.callStatic(pfd, "fromFd", "(I)" + pfd, client);
+    Object reader = vm.construct("Landroid/os/ParcelFileDescriptor$AutoCloseInputStream;", "(" + pfd + ")V", second);
+    check(1, call("write", peer, "y", 1));
+    check(0, call("shutdown", peer, 1));
+    check(121, vm.call(reader, "read", "()I"));
+    check(-1, vm.call(reader, "read", "()I"));
+    vm.call(reader, "close", "()V");
+    expectReadError(reader);
+  }
+
+  private void expectReadError(Object input) {
+    try { rt.vm.call(input, "read", "()I"); throw new AssertionError("unexpected socket read"); }
+    catch (Vm.Thrown failure) {
+      if (!rt.vm.isInstance(failure.value, "Ljava/io/IOException;")) throw failure;
+    }
   }
 
   /** The app's Java connects to the port on which its native code listens, also without a network. */

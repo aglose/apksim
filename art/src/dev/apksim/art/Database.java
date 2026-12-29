@@ -126,11 +126,38 @@ final class Database implements AutoCloseable {
 
   private final Set<Db> open = Collections.newSetFromMap(new IdentityHashMap<>());
   private Path folder;
+  private Thread cleanup;
+  private volatile boolean ending;
   private int serial;
 
+  // Only the final image rename shares this monitor with shutdown. Never wait for
+  // a SQLite lock or the guest filesystem while handling a signal.
+  private synchronized void beginShutdown() { ending = true; }
+
+  synchronized void checkActive() throws IOException {
+    if (ending) throw new IOException("guest database storage is shutting down");
+  }
+
+  void shutdown(ArtProcesses processes) {
+    beginShutdown();
+    try {
+      if (processes != null) processes.beforeSave();
+      removeFolder();
+    } catch (IOException e) { System.err.println("[apksim] keeping temporary databases: " + e.getMessage()); }
+  }
+
   /** A new host file for a guest database. The folder and its files go away with this launch. */
-  synchronized Path file() throws IOException {
-    if (folder == null) folder = Files.createTempDirectory("apksim-art-db-");
+  synchronized Path file(ArtProcesses processes) throws IOException {
+    checkActive();
+    if (folder == null) {
+      // SIGTERM and --timeout skip close(). Register before creating anything. A hook
+      // racing this call waits for the folder on this monitor, never for a SQLite lock.
+      cleanup = new Thread(() -> shutdown(processes), "apksim-database-end");
+      try { Runtime.getRuntime().addShutdownHook(cleanup); }
+      catch (IllegalStateException exiting) { throw new IOException("VM shutting down", exiting); }
+      try { folder = Files.createTempDirectory("apksim-art-db-"); }
+      catch (IOException e) { unregister(); throw e; }
+    }
     return folder.resolve(++serial + ".db");
   }
 
@@ -217,6 +244,7 @@ final class Database implements AutoCloseable {
     boolean readOnly() { return (flags & READONLY) != 0; }
 
     private Connection connection(boolean readOnly) {
+      if (ending) throw state("guest database storage is shutting down");
       Connection made = connect(host == null ? null : host.toString(), (readOnly ? 1 : 2 | ((flags & CREATE) != 0 || host == null ? 4 : 0)) | 0x10000);
       for (String sql : setup) made.execute(sql);
       return made;
@@ -861,14 +889,39 @@ final class Database implements AutoCloseable {
   }
 
   @Override public void close() {
+    beginShutdown();
     closeConnections();
-    synchronized (this) {
-      if (folder == null) return;
-      try (var files = Files.list(folder)) {
-        for (Path file : files.toList()) Files.deleteIfExists(file);
-        Files.deleteIfExists(folder);
-      } catch (IOException e) { System.err.println("[apksim] could not remove " + folder + ": " + e.getMessage()); }
-      folder = null;
+    removeFolder();
+  }
+
+  private void unregister() {
+    // A worker can run hundreds of guests. Never retain one for the lifetime of the JVM.
+    try { Runtime.getRuntime().removeShutdownHook(cleanup); }
+    catch (IllegalStateException ignored) {} // already shutting down
+    cleanup = null;
+  }
+
+  private synchronized void removeFolder() {
+    if (folder == null) return;
+    try {
+      // Pending GuestFiles writes and SQLite sidecar creation use the old path.
+      // Rename before listing so neither can add files after the scan. Windows
+      // cannot rename an open database directory.
+      if (!System.getProperty("os.name").startsWith("Windows") && !folder.getFileName().toString().endsWith(".closing")) {
+        Path retired = folder.resolveSibling(folder.getFileName() + ".closing");
+        folder = Files.move(folder, retired, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+      }
+      if (Files.isDirectory(folder, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        try (var files = Files.list(folder)) {
+          for (Path file : files.toList()) Files.deleteIfExists(file);
+        }
+      }
+      Files.deleteIfExists(folder);
+    } catch (IOException | java.io.UncheckedIOException e) {
+      System.err.println("[apksim] could not remove " + folder + ": " + e.getMessage());
+      return; // Keep the actual path for a retry at close or JVM shutdown.
     }
+    folder = null;
+    unregister();
   }
 }

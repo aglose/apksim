@@ -113,7 +113,12 @@ final class DataSlot implements AutoCloseable {
         out.flush();
         file.force(true);
       }
-      Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      // An open channel can read an unlinked database even after shutdown removed
+      // its WAL. Publish only if cleanup has not started, atomically with that check.
+      synchronized (vm.framework.database) {
+        vm.framework.database.checkActive();
+        Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      }
     } finally {
       Files.deleteIfExists(tmp);
     }

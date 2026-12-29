@@ -263,9 +263,11 @@ public final class Main {
     try {
       // Registered first, so removed after everything in it.
       if (Boolean.getBoolean("apksim.sandbox")) new File(System.getProperty("java.io.tmpdir")).deleteOnExit();
-      main.parse(args);
+      // Even invalid options must release the directory. Children inherit the launcher's PID.
       String binderDir = System.getProperty("apksim.art.binderDir");
-      if (binderDir != null && !main.child) new File(binderDir).deleteOnExit();
+      if (binderDir != null && Long.getLong("apksim.art.binderOwner", -1L) == ProcessHandle.current().pid())
+        new File(binderDir).deleteOnExit();
+      main.parse(args);
       if (main.headless || main.testApk != null) System.setProperty("java.awt.headless", "true");
       main.run();
     } catch (Throwable t) { die(running[0], t); }

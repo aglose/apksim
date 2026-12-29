@@ -5,7 +5,11 @@ import dev.apksim.BinderLink.Wire;
 import dev.apksim.art.Vm.Obj;
 import java.awt.image.BufferedImage;
 import java.io.*;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SecureDirectoryStream;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -278,16 +282,52 @@ final class ArtBinders implements AutoCloseable {
     link.close();
     for (long token : pipes.keySet()) discardPipe(token);
     // A child can die without closing its listener. The hub closes last, after stopping its children.
-    Path dir = binderDirectory();
-    if (dir != null && vm.processes != null && !vm.processes.isOther()) {
-      try (var files = java.nio.file.Files.newDirectoryStream(dir, "[0-9]*")) {
-        for (Path file : files) {
-          if (java.nio.file.Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class,
-              java.nio.file.LinkOption.NOFOLLOW_LINKS).isOther()) java.nio.file.Files.deleteIfExists(file);
-        }
-      } catch (IOException ignored) {
-        // Another process may already have removed its socket.
+    if (vm.processes != null && !vm.processes.isOther()) removeSockets(false);
+  }
+
+  /** If a killed hub cannot run its shutdown hook, a surviving Mac child gets one last chance. */
+  static void parentLost() {
+    long owner = Long.getLong("apksim.art.binderOwner", -1L);
+    if (owner <= 1 || owner == ProcessHandle.current().pid()) return;
+    // EOF can precede reparenting to launchd. A failed connection alone is not proof of death.
+    for (int attempt = 0; attempt < 10; attempt++) {
+      if (ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(-1L) == 1) {
+        removeSockets(true);
+        return;
       }
+      java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(2));
+    }
+  }
+
+  private static void removeSockets(boolean orphaned) {
+    Path dir = binderDirectory();
+    if (dir == null) return;
+    try {
+      // Only this launch's original directory, never a replacement or a link.
+      var attrs = Files.readAttributes(dir, "unix:ino,isDirectory,fileKey", LinkOption.NOFOLLOW_LINKS);
+      if (!Boolean.TRUE.equals(attrs.get("isDirectory"))
+          || !attrs.get("ino").equals(Long.getLong("apksim.art.binderInode"))) return;
+      try (var files = Files.newDirectoryStream(dir, "[0-9]*")) {
+        // Keep an orphan's unlinks relative to the open directory, even if the path changes.
+        // Older Mac JDKs lack this API. Leave recovery to the hub there.
+        SecureDirectoryStream<Path> opened = files instanceof SecureDirectoryStream<Path> s ? s : null;
+        if (opened == null && orphaned) return;
+        if (opened != null && !opened.getFileAttributeView(BasicFileAttributeView.class)
+            .readAttributes().fileKey().equals(attrs.get("fileKey"))) return;
+        for (Path file : files) {
+          if (!file.getFileName().toString().matches("[1-9][0-9]{0,9}")) continue;
+          try {
+            int mode = (int) Files.getAttribute(file, "unix:mode", LinkOption.NOFOLLOW_LINKS);
+            if ((mode & 0170000) != 0140000) continue; // S_IFSOCK
+            if (opened != null) opened.deleteFile(file.getFileName());
+            else Files.deleteIfExists(file);
+          } catch (java.nio.file.NoSuchFileException ignored) {} // a sibling got there first
+        }
+      }
+      if (orphaned && attrs.get("fileKey").equals(Files.getAttribute(dir, "basic:fileKey", LinkOption.NOFOLLOW_LINKS)))
+        Files.deleteIfExists(dir);
+    } catch (IOException ignored) {
+      // The directory may already be gone or still contain a file we must leave alone.
     }
   }
 
