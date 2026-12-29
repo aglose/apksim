@@ -706,13 +706,15 @@ def suite(args, check):
                                     "aClientThatComesLaterIsAsked thePageThereIsAskedAboutToo aTextsLinkIsAskedAbout "
                                     "filesAreAskedAbout",
         }, flags=("--webview", "on", "-e", "webview", "true"))
-        check("WebView input (touch and scroll)", {
+        check("WebView input (touch and frames)", {
             "WebViewInputTest": "aTapIsATouchAndAClick onlyATouchIsAUserActivation aPageThatTakesTheTouchHasNoClick "
                                 "aTapThatLeadsToAnotherPage aFieldWithoutItsPickerSaysSo aLinkAsksTheApp aTapInAFrame "
                                 "fieldsInAFrame fieldsInAFrameOfAnotherOrigin fieldsInAFrameOfAnotherOriginsFrame "
                                 "theKeyboardOfAFrameOfAnotherOrigin theFingerThatLiftsLast "
-                                "aLongPressIsTheAppsOrThePages twoFingers aDragScrollsThePage "
-                                "aFlingGoesOnAndATouchStopsIt aPageStillDrawsDuringFastScrolling "
+                                "aLongPressIsTheAppsOrThePages twoFingers aDragScrollsThePage",
+        }, flags=("--webview", "offline", "--soft-keyboard", "-e", "webview", "true"))
+        check("WebView input (scroll and gestures)", {
+            "WebViewInputTest": "aFlingGoesOnAndATouchStopsIt aPageStillDrawsDuringFastScrolling "
                                 "anElementOfThePageScrolls touchActionAndPreventDefaultKeepTheFinger "
                                 "theAppAndThePageScroll theWheel aViewWithThePagesHeightStopsAtTheEnd "
                                 "aViewWithThePagesHeightTakesTaps aPageThatLocksItsScrolling "
@@ -760,29 +762,33 @@ def suite(args, check):
                                     "twoLoadsInOneTurnEndWithTheSecond aClientAfterARefusedLoad "
                                     "whatIsTooMuchOrGivenUpIsSaid eachViewHasItsOwn",
         }, flags=("--webview", "on", "-e", "webview", "true"), network=True)
-        check("WebView network (requests, redirects, and cookies)", {
+        check("WebView network (requests and redirects)", {
             "WebViewNetworkTest": "aPageArrives aPageFromAssetsUsesTheWeb theWebIsNotLedToTheAppsFiles "
                                   "theAppIsAskedOnEveryHop anHttpErrorIsAPageToo anHttpStatusThatIsNoneIsHeard "
                                   "reloadTwiceStaysOnThePage aLoadFromWithinTheEndOfAnotherCanBeStopped "
                                   "nothingAndAFileLeaveThePageThere aPageThatGoesToAFileWhileItLoadsEnds "
                                   "reloadWithoutAPageLoadsAgain aFailureHasAndroidsNameForIt aPageThatBreaksOffStays "
-                                  "aServerThatNeverAnswersHoldsNobodyUp whatAPageAsksFor aFormIsPostedOnce "
-                                  "aFormThatFailsWasAPost aFormForANewWindowIsPosted anAddressIsSentAsABrowserSendsIt "
+                                  "aServerThatNeverAnswersHoldsNobodyUp whatAPageAsksFor aFormIsPostedOnce",
+        }, flags=("--webview", "on"), network=True, fixture=True)
+        check("WebView network (forms, moves, and cookies)", {
+            "WebViewNetworkTest": "aFormThatFailsWasAPost aFormForANewWindowIsPosted anAddressIsSentAsABrowserSendsIt "
                                   "aTextMayNameTheWeb aTextMayNameWhatIsBesideIt aScriptMayNameWhatIsBesideIt "
                                   "aPageMovesWhileALinkLoads aPageChangesItsAddress aNewWindowIsThisView "
                                   "reloadIsOfThePageThatIsThere theUserAgentIsAnAndroidWebViews "
                                   "profilesIsolateCookiesAndStorage clearingCookiesWaitsForAnotherViewsRules "
                                   "defaultHasCookiesAfterANamedPage defaultCanRefuseCookiesAfterANamedPage",
         }, flags=("--webview", "on"), network=True, fixture=True)
-        check("WebView network (history, headers, downloads, and intercept)", {
+        check("WebView network (cookies and history)", {
             "WebViewNetworkTest": "aProfileWithoutAnInterceptorDoesNotBorrowOne theAppsCookiesAreThePages "
                                   "aTextHasTheCookiesOfItsAddress aPagesCookiesAreTheApps removedCookiesAreGoneFromPages "
                                   "pagesHaveNoCookiesInAnAppThatAcceptsNone noneIsSentFromTheStartToo "
                                   "aScriptsCookieIsThereForTheCallAfterIt theAppGoesBackAndForward "
                                   "aPageGoneBackToIsWhereItWas textsAndFailuresHaveTheirPlace "
                                   "thePagesOwnHistoryIsTheApps aFormIsNotSentAgainByGoingBack "
-                                  "aFormsAnswerCanMoveInItself aFailureInTheFormsPlaceIsNoForm aTitleStaysWithItsEntry "
-                                  "aStoppedMoveLeavesTheListAlone backOverATextToAPlaceInOnePage "
+                                  "aFormsAnswerCanMoveInItself aFailureInTheFormsPlaceIsNoForm aTitleStaysWithItsEntry",
+        }, flags=("--webview", "on"), network=True, fixture=True)
+        check("WebView network (headers, downloads, and intercept)", {
+            "WebViewNetworkTest": "aStoppedMoveLeavesTheListAlone backOverATextToAPlaceInOnePage "
                                   "theListIsClearedSavedAndRestored theAppPosts theAppsHeadersGoWithItsPage "
                                   "theAppsHeadersStayOnItsSite aTextMayHaveAFileToFetch aFileIsTheAppsToFetch "
                                   "whatTheAppLeavesIsTheServers aRedirectIsAskedAboutOnce "

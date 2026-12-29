@@ -346,7 +346,7 @@ final class Web extends Box.Absolute {
         vm.call(bridgeThread, "getLooper", "()Landroid/os/Looper;"));
   }
 
-  private void updateBusy() {
+  void updateBusy() {
     if (browser == null) return;
     boolean drawn = drawPage();
     boolean hardBusy = loading && (drawn || !served) || !evaluations.isEmpty() || drawn && !painted;
@@ -355,7 +355,7 @@ final class Web extends Box.Absolute {
       return;
     }
     boolean inputPending = !inputCallbacks.isEmpty() || drawn && receivedPicture < expectedPicture;
-    long until = inputPending ? lastInputSentAt + LOST_NANOS : 0L;
+    long until = Math.max(inputPending ? lastInputSentAt + LOST_NANOS : 0L, webField.awaitingFrameUntil());
     Mac.busy(browser.id(), until > System.nanoTime() ? until : 0L);
   }
 

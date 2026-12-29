@@ -15,6 +15,7 @@ final class WebField {
   private final Vm vm;
   private Map<String, Object> field, reported;
   private boolean apart, unknown;
+  private long awaitingFrameUntil;
   private Connection connection;
 
   WebField(Web web) {
@@ -23,12 +24,14 @@ final class WebField {
   }
 
   boolean editable() { return field != null; }
+  long awaitingFrameUntil() { return awaitingFrameUntil; }
 
   void reset() {
     if (field != null && web.focused) hide();
     field = reported = null;
     connection = null;
     apart = unknown = false;
+    awaitingFrameUntil = 0;
   }
 
   void report(Map<String, Object> m, boolean settled) {
@@ -36,14 +39,21 @@ final class WebField {
     if (bool(m, "left")) {
       apart = false;
       unknown = true;
+      awaitingFrameUntil = 0;
+      web.updateBusy();
       return;
     }
     if (elsewhere && apart) {
+      awaitingFrameUntil = 0;
       if (bool(m, "tap") && field != null && web.focused && !str(field, "m").equals("none")) show();
       return;
     }
     apart = bool(m, "apart") && !elsewhere;
     unknown = elsewhere || bool(m, "unknown");
+    // When focus moves into a cross-origin iframe, the main frame reports `elsewhere` slightly
+    // before the iframe's own `focusin` message arrives under load; keep settle waiting briefly.
+    awaitingFrameUntil = elsewhere ? System.nanoTime() + 250_000_000L : 0L;
+    web.updateBusy();
     Map<String, Object> was = field, now = m.containsKey("t") ? m : null;
     boolean other = was == null || now == null ? was != now : !same(was, now, "i", "t", "m", "a", "c", "was");
     boolean another = was == null || now == null ? was != now : !same(was, now, "i") || bool(m, "focus");
