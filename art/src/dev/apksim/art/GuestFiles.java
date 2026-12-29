@@ -791,7 +791,7 @@ final class GuestFiles {
   final class Cursor implements Closeable, Bridge.Internal {
     private Node node;
     final int[] place; // the position, shared by duplicates of the descriptor
-    private final String path;
+    final String path;
     private int remote; // the default process's number for it, when that keeps the file
     private int[] uses; // of that number, by duplicates
     final boolean append, write;
@@ -921,6 +921,7 @@ final class GuestFiles {
     int read(int at, byte[] buf, int off, int len) throws IOException {
       synchronized (GuestFiles.this) {
         Objects.checkFromIndexSize(off, len, buf.length);
+        if (!read) throw new IOException("Write only");
         if (remote != 0) {
           current();
           return len == 0 ? 0 : vm.processes.files.read(remote, at, buf, off, len);
@@ -1121,6 +1122,7 @@ final class GuestFiles {
         out = OutputStream.nullOutputStream(); // seeding or discarding
       } else {
         Cursor c = new Cursor(path, write, append, write && !append);
+        c.read = !write;
         in = c.input;
         out = c.output;
       }

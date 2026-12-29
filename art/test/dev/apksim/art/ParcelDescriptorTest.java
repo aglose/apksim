@@ -70,6 +70,57 @@ public final class ParcelDescriptorTest {
     checkOpen(vm, original);
   }
 
+  private static final int O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, F_GETFL = 3;
+
+  /** The two hubs have separate file trees. Binder must reopen the receiver's file at the sender's offset. */
+  private static void streamDuplicate(Vm client, Vm server, String type, int access) throws Exception {
+    String path = "/sdcard/stream";
+    try (var out = client.storage.create(path)) { out.write(11); }
+    try (var out = server.storage.create(path)) { out.write(new byte[]{21, 22, 23}); }
+    Obj stream = client.allocate(type);
+    if (access == O_RDWR) client.call(stream, "<init>", "(Ljava/lang/String;Ljava/lang/String;)V", path, "rw");
+    else client.call(stream, "<init>", "(Ljava/lang/String;)V", path);
+    Object handle = client.call(stream, "getFD", "()" + Descriptors.JAVA);
+    Obj copy = (Obj) client.callStatic(Descriptors.PFD, "dup", "(" + Descriptors.JAVA + ")" + Descriptors.PFD, handle);
+    // Move the position after dup, then close the original before sending the copy.
+    if (access == O_WRONLY) client.call(stream, "write", "(I)V", 12);
+    else if ((int) client.call(stream, "read", "()I") != 11) throw new AssertionError("sender read");
+    client.call(stream, "close", "()V");
+    Obj received;
+    try (Parcels sent = new Parcels(); Parcels reply = new Parcels()) {
+      Parcels.write(client, Descriptors.PFD, copy, sent, 1);
+      server.processes.binders.decode(client.processes.binders.encode(sent), reply);
+      received = (Obj) reply.readPlatform(server, Descriptors.PFD);
+    }
+    try {
+      Object fd = server.call(received, "getFileDescriptor", "()" + Descriptors.JAVA);
+      int flags = (int) server.callStatic(GuestOs.OS, "fcntlInt", "(" + Descriptors.JAVA + "II)I", fd, F_GETFL, 0);
+      if (flags != access) throw new AssertionError(type + " received flags " + flags);
+      if (access != O_RDWR) {
+        boolean write = access == O_RDONLY;
+        try {
+          Obj denied = Descriptors.stream(server, received, write);
+          if (write) server.call(denied, "write", "(I)V", 42);
+          else server.call(denied, "read", "()I");
+          throw new AssertionError(type + " allowed the wrong access");
+        } catch (Vm.Thrown t) {
+          if (!(t.value instanceof java.io.IOException)) throw t;
+        }
+      }
+      if (access != O_WRONLY && (int) server.call(Descriptors.stream(server, received, false), "read", "()I") != 22)
+        throw new AssertionError("receiver read at wrong position");
+      if (access != O_RDONLY) {
+        server.call(Descriptors.stream(server, received, true), "write", "(I)V", 42);
+        try (var in = server.storage.open(path)) {
+          byte[] expected = access == O_WRONLY ? new byte[]{21, 42, 23} : new byte[]{21, 22, 42};
+          if (!Arrays.equals(in.readAllBytes(), expected)) throw new AssertionError("receiver write at wrong position");
+        }
+      }
+    } finally {
+      Descriptors.release(server, received);
+    }
+  }
+
   private static void calls(Vm client, Vm server, Obj original) throws Exception {
     Obj provider = server.allocate(Binders.BINDER);
     provider.data = new Dynamic.Target() {
@@ -200,6 +251,9 @@ public final class ParcelDescriptorTest {
          ArtProcesses remote = ArtProcesses.createHub(server, Path.of("unused"), List.of())) {
       client.processes = local;
       server.processes = remote;
+      streamDuplicate(client, server, "Ljava/io/FileInputStream;", O_RDONLY);
+      streamDuplicate(client, server, "Ljava/io/FileOutputStream;", O_WRONLY);
+      streamDuplicate(client, server, "Ljava/io/RandomAccessFile;", O_RDWR);
       Obj original = file(client);
       server.call(file(server), "close", "()V");
       calls(client, server, original);

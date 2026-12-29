@@ -197,10 +197,11 @@ final class Binders {
       case "describeContents()I" -> { return 0; }
       case "send(Landroid/os/Message;)V" -> {
         if (vm.processes != null && self.data instanceof Obj binder && binder.data instanceof ArtBinders.Proxy proxy) {
-          Parcels data = new Parcels();
-          Parcels.write(vm, Loopers.MESSAGE, (Obj) a[0], data, 0);
-          proxy.transact(IMESSENGER_SEND, data, null, 1);
-          return null;
+          try (Parcels data = new Parcels()) {
+            Parcels.write(vm, Loopers.MESSAGE, (Obj) a[0], data, 0);
+            proxy.transact(IMESSENGER_SEND, data, null, 1);
+            return null;
+          }
         }
         Obj handler = self.data instanceof Obj binder ? local(binder).handler : null;
         if (handler == null) throw new UnsupportedOperationException("Messenger to a binder of another kind");

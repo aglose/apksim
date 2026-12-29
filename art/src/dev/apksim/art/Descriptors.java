@@ -129,7 +129,20 @@ final class Descriptors {
     vm.call(access, "<init>", "(" + FILE + S + ")V", file, write ? "rw" : "r");
     if ((mode & TRUNCATE) != 0) vm.call(access, "setLength", "(J)V", 0L);
     if ((mode & APPEND) != 0) vm.call(access, "seek", "(J)V", vm.call(access, "length", "()J"));
-    Fd fd = of(vm).add(access, path, null);
+    // RandomAccessFile uses "rw" even for a write-only descriptor.
+    ((GuestFiles.Cursor) access.data).read = (mode & READ) != 0;
+    return registerFile(vm, access, path, mode);
+  }
+
+  private static Obj registerFile(Vm vm, Obj access, String path, int mode) {
+    Fd fd;
+    try {
+      fd = of(vm).add(access, path, null);
+    } catch (RuntimeException | Error failure) {
+      // No registered descriptor will close this cursor if the table is full.
+      ((GuestFiles.Cursor) access.data).close();
+      throw failure;
+    }
     fd.mode = mode;
     return peer(fd);
   }
@@ -391,7 +404,8 @@ final class Descriptors {
           if (from instanceof GuestFiles.Cursor c && c.open()) {
             Obj access = vm.allocate("Ljava/io/RandomAccessFile;");
             access.data = vm.storage.cursor(c);
-            return peer(of(vm).add(access, "", null));
+            int mode = (c.read ? READ : 0) | (c.write ? WRITE : 0) | (c.append ? APPEND : 0);
+            return registerFile(vm, access, c.path, mode);
           }
         } catch (IOException closed) { throw new Vm.Thrown(closed); }
         throw new Vm.Thrown(new IOException("dup failed: EBADF (Bad file descriptor)"));

@@ -50,7 +50,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * use of an endpoint.
  */
 public abstract class BinderLink<B> implements AutoCloseable {
-  private static final int TX = 1, REPLY = 2;
+  private static final int TX = 1, REPLY = 2, RECEIVED = 3, WITH_STREAMS = 4;
+  // A request and a reply in opposite directions can share a transaction number.
+  private record Transfer(int type, int tx) {}
   /** How a call went, in an {@link Answer}. */
   public static final int OK = 0, FAILED = 1, NO_HANDLE = 2, EXCEPTION = 3;
   /** The largest frame read: past it the connection is closed (a stray client's bytes, not a transaction). */
@@ -69,7 +71,11 @@ public abstract class BinderLink<B> implements AutoCloseable {
     }
   }
 
-  public record Answer(int status, byte[] data) {}
+  /** A reply carrying streams is closed after decoding, even if its caller discards it. */
+  public record Answer(int status, byte[] data, Runnable release) implements AutoCloseable {
+    public Answer(int status, byte[] data) { this(status, data, null); }
+    @Override public void close() { if (release != null) release.run(); }
+  }
 
   private static final Answer GONE = new Answer(NO_HANDLE, null);
 
@@ -278,7 +284,19 @@ public abstract class BinderLink<B> implements AutoCloseable {
   /** Calls a binder of another process. An IOException: that process is gone. */
   public final Answer call(int port, long key, int handle, int code, int flags, byte[] payload)
       throws IOException, InterruptedException {
-    return reach(port, key).call(handle, code, flags, payload);
+    return call(port, key, handle, code, flags, payload, null);
+  }
+
+  /** RELEASE drops unclaimed streams after delivery (also one-way), or when this connection dies. */
+  public final Answer call(int port, long key, int handle, int code, int flags, byte[] payload, Runnable release)
+      throws IOException, InterruptedException {
+    Conn conn;
+    try { conn = reach(port, key); }
+    catch (Throwable t) {
+      if (release != null) release.run();
+      throw t;
+    }
+    return conn.call(handle, code, flags, payload, release);
   }
 
   /** A connection of its own for the bytes of the stream that PORT's process knows as TOKEN. */
@@ -394,6 +412,7 @@ public abstract class BinderLink<B> implements AutoCloseable {
     final DataOutputStream os;
     final DataInputStream is;
     final Map<Integer, Waiter> waiting = new ConcurrentHashMap<>();
+    final Map<Transfer, Runnable> transfers = new ConcurrentHashMap<>();
     final AtomicInteger nextTx = new AtomicInteger(1);
     /** One-way calls run one at a time, in the order they came, as a device runs them per binder node. */
     final ExecutorService oneway = Executors.newSingleThreadExecutor(r -> daemon(r, "apksim-binder-oneway"));
@@ -430,6 +449,30 @@ public abstract class BinderLink<B> implements AutoCloseable {
       }
     }
 
+    // Stream sockets are separate from this connection. Keep unclaimed ends alive until the peer
+    // has finished decoding the frame, not just until it has read the frame's bytes.
+    private void transfer(int type, int tx, int a, int b, int c, long chain, byte[] payload, Runnable release) throws IOException {
+      if (release != null) transfers.put(new Transfer(type, tx), release);
+      try {
+        if (closed) throw new IOException("closed");
+        send(release == null ? type : type | WITH_STREAMS, tx, a, b, c, chain, payload);
+      } catch (IOException e) {
+        if (release != null) release(new Transfer(type, tx));
+        close();
+        throw e;
+      }
+    }
+
+    private void release(Transfer key) {
+      Runnable drop = transfers.remove(key);
+      if (drop != null) drop.run();
+    }
+
+    private void received(int type, int tx) {
+      try { send(RECEIVED, tx, type, 0, 0, 0, new byte[0]); }
+      catch (IOException e) { close(); }
+    }
+
     private void read() {
       try {
         if (peer == null) {
@@ -445,14 +488,21 @@ public abstract class BinderLink<B> implements AutoCloseable {
           if (length < 0 || length > MAX_FRAME) throw new IOException("a frame of " + length + " bytes");
           byte[] payload = new byte[length];
           is.readFully(payload);
-          if (type == REPLY) {
+          if (type == RECEIVED) {
+            release(new Transfer(a, tx));
+          } else if (type == REPLY || type == (REPLY | WITH_STREAMS)) {
             Waiter w = waiting.remove(tx);
-            if (w != null) w.inbox.add(new Answer(a, payload));
-          } else {
-            Runnable call = () -> within(id, () -> answer(tx, a, b, c, payload));
+            Answer answer = new Answer(a, payload, type == REPLY ? null : () -> received(REPLY, tx));
+            if (w != null) w.inbox.add(answer);
+            else answer.close();
+          } else if (type == TX || type == (TX | WITH_STREAMS)) {
+            Runnable call = () -> within(id, () -> {
+              try { answer(tx, a, b, c, payload); }
+              finally { if (type != TX) received(TX, tx); }
+            });
             if ((c & ONEWAY) != 0) oneway.execute(call);
             else if (!handBack(id, call)) pool.execute(call);
-          }
+          } else throw new IOException("unknown binder frame type");
         }
       } catch (IOException | RuntimeException | OutOfMemoryError e) {
         close();  // (a waiting call is then told its other side is gone, not left waiting)
@@ -464,24 +514,24 @@ public abstract class BinderLink<B> implements AutoCloseable {
       Answer answer = b == null ? GONE : serve(b, handle, code, flags, payload, peer);
       if ((flags & ONEWAY) != 0) return;
       try {
-        send(REPLY, tx, answer.status, 0, 0, 0, answer.data == null ? new byte[0] : answer.data);
+        transfer(REPLY, tx, answer.status, 0, 0, 0, answer.data == null ? new byte[0] : answer.data, answer.release);
       } catch (IOException e) {
         close();
       }
     }
 
     /** A call out: its reply, or a dead connection. */
-    Answer call(int handle, int code, int flags, byte[] payload) throws IOException, InterruptedException {
+    Answer call(int handle, int code, int flags, byte[] payload, Runnable release) throws IOException, InterruptedException {
       int tx = nextTx.getAndIncrement();
       if ((flags & ONEWAY) != 0) {
-        transmit(tx, handle, code, flags, 0, payload);
+        transfer(TX, tx, handle, code, flags, 0, payload, release);
         return new Answer(OK, null);
       }
       Waiter w = enter();
       boolean interrupted = false;
       try {
         waiting.put(tx, w);
-        transmit(tx, handle, code, flags, w.chain, payload);
+        transfer(TX, tx, handle, code, flags, w.chain, payload, release);
         while (true) {
           Object next;
           try {
@@ -502,16 +552,6 @@ public abstract class BinderLink<B> implements AutoCloseable {
       }
     }
 
-    private void transmit(int tx, int handle, int code, int flags, long chain, byte[] payload) throws IOException {
-      try {
-        if (closed) throw new IOException("closed");
-        send(TX, tx, handle, code, flags, chain, payload);
-      } catch (IOException e) {
-        close();
-        throw e;
-      }
-    }
-
     void close() {
       synchronized (this) {
         if (closed) return;
@@ -523,6 +563,7 @@ public abstract class BinderLink<B> implements AutoCloseable {
         // Already closed.
       }
       oneway.shutdown();
+      for (Transfer key : transfers.keySet()) release(key);
       accepted.remove(this);
       for (Integer tx : waiting.keySet()) {
         Waiter w = waiting.remove(tx);

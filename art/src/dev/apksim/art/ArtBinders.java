@@ -38,7 +38,11 @@ final class ArtBinders implements AutoCloseable {
     @Override protected void stream(long token, Wire s, DataInputStream in) throws IOException {
       Descriptors.End end = pipes.remove(token);
       if (end == null) throw new IOException("no such pipe");
-      pump(s, end);
+      try (end) {
+        // The frame receipt must not overtake this claim on the separate stream socket.
+        s.getOutputStream().write(1);
+        pump(s, end);
+      }
     }
   };
   private volatile boolean closed;
@@ -90,24 +94,21 @@ final class ArtBinders implements AutoCloseable {
 
     boolean transact(int code, Parcels data, Parcels reply, int flags) {
       if (!ping()) throw deadError();
-      byte[] payload;
-      try { payload = encode(data); }
+      Frame frame;
+      try { frame = frame(data); }
       catch (IOException e) { throw Platform.error(vm, "Landroid/os/RemoteException;", e.getMessage()); }
-      if (payload.length > BinderLink.MAX_FRAME)
-        throw Platform.error(vm, "Landroid/os/TransactionTooLargeException;", "data parcel size " + payload.length + " bytes");
-      BinderLink.Answer r;
-      try { r = link.call(port, remoteKey, handle, code, flags, payload); }
-      catch (IOException e) { throw deadError(); }
+      try (BinderLink.Answer r = link.call(port, remoteKey, handle, code, flags, frame.bytes, frame.release)) {
+        if ((flags & BinderLink.ONEWAY) != 0) return true;
+        if (r.status() == BinderLink.NO_HANDLE) throw deadError();
+        if (r.status() == BinderLink.EXCEPTION)
+          throw Platform.error(vm, "Landroid/os/RemoteException;", "the call " + code + " failed in the other process");
+        if (reply != null && r.data().length > 0) {
+          try { decode(r.data(), reply); }
+          catch (IOException e) { throw Platform.error(vm, "Landroid/os/RemoteException;", e.getMessage()); }
+        }
+        return r.status() == BinderLink.OK;
+      } catch (IOException e) { throw deadError(); }
       catch (InterruptedException e) { throw new AssertionError(e); } // a nested link waits on
-      if ((flags & BinderLink.ONEWAY) != 0) return true;
-      if (r.status() == BinderLink.NO_HANDLE) throw deadError();
-      if (r.status() == BinderLink.EXCEPTION)
-        throw Platform.error(vm, "Landroid/os/RemoteException;", "the call " + code + " failed in the other process");
-      if (reply != null && r.data().length > 0) {
-        try { decode(r.data(), reply); }
-        catch (IOException e) { throw Platform.error(vm, "Landroid/os/RemoteException;", e.getMessage()); }
-      }
-      return r.status() == BinderLink.OK;
     }
 
     void linkToDeath(Object recipient) {
@@ -195,9 +196,10 @@ final class ArtBinders implements AutoCloseable {
         reply.writeExceptionObj(vm, thrown.value);
         ok = true;
       }
-      byte[] answer = reply == null ? null : encode(reply);
-      if (answer != null && answer.length > BinderLink.MAX_FRAME) throw new IOException("a reply of " + answer.length + " bytes");
-      return new BinderLink.Answer(ok ? BinderLink.OK : BinderLink.FAILED, answer);
+      int status = ok ? BinderLink.OK : BinderLink.FAILED;
+      if (reply == null) return new BinderLink.Answer(status, null);
+      Frame frame = frame(reply);
+      return new BinderLink.Answer(status, frame.bytes, frame.release);
     } catch (Throwable e) {
       if (!closed) System.err.println("[apksim] binder call " + code + " to handle " + handle + " threw: " + e);
       return new BinderLink.Answer(BinderLink.EXCEPTION, null);
@@ -231,6 +233,7 @@ final class ArtBinders implements AutoCloseable {
   @Override public void close() {
     closed = true;
     link.close();
+    for (long token : pipes.keySet()) discardPipe(token);
     // A child can die without closing its listener. The hub closes last, after stopping its children.
     Path dir = binderDirectory();
     if (dir != null && vm.processes != null && !vm.processes.isOther()) {
@@ -265,10 +268,11 @@ final class ArtBinders implements AutoCloseable {
     Descriptors.End relay = ends[reads ? 1 : 0];
     Obj local = null;
     try {
+      if (s.getInputStream().read() != 1) throw new IOException("pipe was not claimed");
       local = Descriptors.wrapEnd(vm, ends[reads ? 0 : 1]);
       link.pool.execute(() -> pump(s, relay));
       return local;
-    } catch (RuntimeException | Error failure) {
+    } catch (IOException | RuntimeException | Error failure) {
       if (local != null) Descriptors.release(vm, local);
       try (s; relay) { throw failure; }
     }
@@ -276,7 +280,32 @@ final class ArtBinders implements AutoCloseable {
 
   // ---------------------------------------------------------------- Parcel wire encoding
 
-  byte[] encode(Parcels p) throws IOException {
+  private record Frame(byte[] bytes, Runnable release) {}
+
+  /** The stream handler takes ownership by removing its token. All other copies belong to this frame,
+   * including descriptors inside a pending intent. BinderLink retires them on receipt or disconnect. */
+  private Frame frame(Parcels p) throws IOException {
+    List<Long> tokens = new ArrayList<>();
+    try {
+      byte[] bytes = encode(p, tokens);
+      if (bytes.length > BinderLink.MAX_FRAME)
+        throw Platform.error(vm, "Landroid/os/TransactionTooLargeException;", "data parcel size " + bytes.length + " bytes");
+      return new Frame(bytes, tokens.isEmpty() ? null : () -> tokens.forEach(this::discardPipe));
+    } catch (Throwable failure) {
+      tokens.forEach(this::discardPipe);
+      throw failure;
+    }
+  }
+
+  private void discardPipe(long token) {
+    Descriptors.End end = pipes.remove(token);
+    if (end != null) try { end.close(); } catch (IOException ignored) {}
+  }
+
+  /** Standalone parcel bytes have no connection to own a stream. */
+  byte[] encode(Parcels p) throws IOException { return encode(p, null); }
+
+  private byte[] encode(Parcels p, List<Long> tokens) throws IOException {
     ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.max(64, p.rawSize() + 16));
     DataOutputStream dos = new DataOutputStream(baos);
     byte[] raw = p.rawBytes();
@@ -286,13 +315,13 @@ final class ArtBinders implements AutoCloseable {
     dos.writeInt(objs.size());
     for (var entry : objs.entrySet()) {
       dos.writeInt(entry.getKey());
-      encodeSideObject(dos, entry.getValue());
+      encodeSideObject(dos, entry.getValue(), tokens);
     }
     dos.flush();
     return baos.toByteArray();
   }
 
-  private void encodeSideObject(DataOutputStream dos, Object value) throws IOException {
+  private void encodeSideObject(DataOutputStream dos, Object value, List<Long> tokens) throws IOException {
     if (value instanceof Parcels.Held h) value = h.descriptor();
     if (value instanceof Obj obj) {
       if (obj.type.equals(PendingIntents.TYPE)) {
@@ -305,7 +334,7 @@ final class ArtBinders implements AutoCloseable {
         for (Obj intent : t.intents) {
           try (Parcels ip = new Parcels()) {
             Parcels.write(vm, Intents.TYPE, intent, ip, 0);
-            byte[] ib = encode(ip);
+            byte[] ib = encode(ip, tokens);
             dos.writeInt(ib.length);
             dos.write(ib);
           }
@@ -323,13 +352,13 @@ final class ArtBinders implements AutoCloseable {
         return;
       }
       if (obj.type.equals(Descriptors.PFD)) {
-        encodePfd(dos, obj);
+        encodePfd(dos, obj, tokens);
         return;
       }
       if (obj.type.equals(Descriptors.ASSET)) {
         dos.writeByte(TAG_ASSET_FD);
         Obj innerPfd = (Obj) vm.call(obj, "getParcelFileDescriptor", "()" + Descriptors.PFD);
-        encodePfd(dos, innerPfd);
+        encodePfd(dos, innerPfd, tokens);
         dos.writeLong((long) vm.call(obj, "getStartOffset", "()J"));
         dos.writeLong((long) vm.call(obj, "getDeclaredLength", "()J"));
         return;
@@ -395,12 +424,14 @@ final class ArtBinders implements AutoCloseable {
     }
   }
 
-  private void encodePfd(DataOutputStream dos, Obj pfdObj) throws IOException {
+  private void encodePfd(DataOutputStream dos, Obj pfdObj, List<Long> tokens) throws IOException {
     if (!(pfdObj.data instanceof Descriptors.Fd fd) || fd.closed)
       throw new IOException("closed ParcelFileDescriptor");
     if (fd.input != null) {
       boolean readEnd = fd.input instanceof Descriptors.Source;
       long token = random.nextLong();
+      if (tokens == null) throw new IOException("pipe needs a Binder transaction");
+      tokens.add(token);
       pipes.put(token, fd.input.copy());
       dos.writeByte(TAG_PFD_PIPE);
       dos.writeInt(link.port());
