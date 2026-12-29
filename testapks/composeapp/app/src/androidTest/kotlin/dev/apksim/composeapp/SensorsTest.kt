@@ -82,14 +82,24 @@ class SensorsTest {
 
     fun await(timeoutMs: Long = 5000) = first.await(timeoutMs, TimeUnit.MILLISECONDS)
 
-    /** Waits until an event satisfies [p], or the time is up. */
-    fun until(timeoutMs: Long = 5000, p: (FloatArray) -> Boolean): Boolean {
-      val end = System.nanoTime() + timeoutMs * 1_000_000
-      while (System.nanoTime() < end) {
-        if (events.any(p)) return true
-        Thread.sleep(20)
+    /** Ignore earlier readings when a command restores a value seen at registration. */
+    fun expectReading(command: String, matches: (FloatArray) -> Boolean) {
+      val firstNew = events.size
+      shell("apksim sensor $command")
+      if (!until(from = firstNew, p = matches)) {
+        org.junit.Assert.fail("$command: no matching reading, last was ${events.lastOrNull()?.toList()}")
       }
-      return events.any(p)
+    }
+
+    fun until(timeoutMs: Long = 5000, from: Int = 0, p: (FloatArray) -> Boolean): Boolean {
+      val end = System.nanoTime() + timeoutMs * 1_000_000
+      var next = from
+      while (true) {
+        val size = events.size
+        while (next < size) if (p(events[next++])) return true
+        if (System.nanoTime() >= end) return false
+        pause(20)
+      }
     }
   }
 
@@ -234,12 +244,9 @@ class SensorsTest {
     val light = Collector(sm.getDefaultSensor(Sensor.TYPE_LIGHT)!!, SensorManager.SENSOR_DELAY_NORMAL)
     val prox = Collector(sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)!!, SensorManager.SENSOR_DELAY_NORMAL)
     assertTrue(light.await() && prox.await())
-    shell("apksim sensor light 300")
-    assertTrue("light 300: ${light.events.map { it[0] }}", light.until { it[0] == 300f })
-    shell("apksim sensor proximity near")
-    assertTrue("near", prox.until { it[0] == 0f })
-    shell("apksim sensor proximity far")
-    assertTrue("far", prox.until { it[0] == prox.sensor.maximumRange })
+    light.expectReading("light 300") { it[0] == 300f }
+    prox.expectReading("proximity near") { it[0] == 0f }
+    prox.expectReading("proximity far") { it[0] == prox.sensor.maximumRange }
     val n = light.events.size
     shell("apksim sensor light 300")  // unchanged: no event
     pause(300)
@@ -251,18 +258,10 @@ class SensorsTest {
     assumeTrue("the sensor shell command is apksim's", onApksim)
     val c = Collector(sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)!!, SensorManager.SENSOR_DELAY_GAME)
     assertTrue(c.await())
-    shell("apksim sensor accel 1 2 3")
-    pause(100)
-    assertEquals(listOf(1f, 2f, 3f), c.events.last().toList())
-    shell("apksim sensor tilt 0 0")  // flat on a table
-    pause(100)
-    assertEquals(9.81f, c.events.last()[2], 0.02f)
-    shell("apksim sensor shake 500")
-    pause(400)
-    assertTrue("a shake is large", c.events.maxOf { abs(it[0]) } > 5f)
-    shell("apksim sensor reset")
-    pause(700)
-    assertEquals(9.81f, c.events.last()[1], 0.02f)
+    c.expectReading("accel 1 2 3") { it.contentEquals(floatArrayOf(1f, 2f, 3f)) }
+    c.expectReading("tilt 0 0") { abs(it[2] - 9.81f) <= 0.02f }
+    c.expectReading("shake 500") { abs(it[0]) > 5f }
+    c.expectReading("reset") { abs(it[0]) <= 0.02f && abs(it[1] - 9.81f) <= 0.02f && abs(it[2]) <= 0.02f }
   }
 
   @Test
