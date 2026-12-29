@@ -3178,8 +3178,9 @@ static void do_resize_ready(void *arg) {
   ResizeArg *a = (ResizeArg *)arg;
   SimView *v = view_find(a->ident);
   if (v && !v->destroyed) {
-    // (The page's height comes back as the view's, a pixel or two off by rounding: that is no new size.)
-    if (v->width_px != MAX(a->w, 1) || abs(v->height_px - MAX(a->h, 1)) > ceilf(v->density)) v->leaving = v->stays_giant = FALSE;
+    // The page's own size comes back as the view's: its width in a view of open width, its height a pixel or two off by rounding.
+    gboolean wider = a->open_width > 0 ? v->open_width != a->open_width : v->open_width > 0 || v->width_px != MAX(a->w, 1);
+    if (wider || abs(v->height_px - MAX(a->h, 1)) > ceilf(v->density)) v->leaving = v->stays_giant = FALSE;
     v->width_px = a->w > 0 ? a->w : 1;
     v->height_px = a->h > 0 ? a->h : 1;
     v->open_width = a->open_width;

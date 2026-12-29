@@ -1357,4 +1357,21 @@ class WebViewInputTest {
       assertEquals("resized again and again, weight $weight, inset $inset", before, number("lines.length"), 0.0)
     }
   }
+
+  /** The same where the page decides the view's width as well, and has another one at each height. */
+  @Test fun aPageOfTwoWidthsKeepsItsLayout() {
+    page("", setUp = {
+      (it.web.parent as ViewGroup).removeView(it.web)
+      it.setContentView(HorizontalScrollView(it).apply { addView(it.web, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)) })
+    }) {
+      load("""<style>
+          #tall { width: 200px; height: 3000px; animation: colours 1s infinite } @media (min-height: 300px) { #tall { width: 1000px; height: 100px } }
+          @keyframes colours { from { background: #f00 } to { background: #00f } }
+        </style><div id=tall></div>""", "resize")
+      Thread.sleep(1500)
+      val before = number("lines.length")
+      Thread.sleep(1500)
+      assertEquals("resized again and again", before, number("lines.length"), 0.0)
+    }
+  }
 }
