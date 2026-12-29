@@ -60,7 +60,7 @@ public final class HostLinksCheck {
   private static void refused() throws Exception {
     String tooLong = "https://long.example.invalid/?t=long-secret" + "x".repeat(HostLinks.MAX);
     for (String url : new String[] {tooLong, "https://space.example.invalid/a b", "https://line.example.invalid/\no https://other.example.invalid/",
-        "https:opaque", "https://", ""}) {
+        "https:opaque", "https:/login?token=path-secret&next=https://x.example.invalid", "https:x\n[apksim] fake-secret://h", "https://", ""}) {
       String what = url.length() > 60 ? "a link too long" : "\"" + url.replace('\n', '|') + "\"";
       expect(what + " is not handled", handOver(url, null), false);
       expect(what + " is not said to wait", log.contains("waiting") || log.contains("handed"), false);
@@ -90,7 +90,7 @@ public final class HostLinksCheck {
     expect("a told link does not wait too", watch(), List.of());
   }
 
-  /** A watcher whose connection broke, which its thread has not noticed: the link is not lost with it. */
+  /** A watcher whose connection fails the write, which its thread has not noticed: the link is not lost with it. */
   private static void watcherGone() throws Exception {
     java.io.PipedWriter end = new java.io.PipedWriter();
     BufferedReader in = new BufferedReader(new java.io.PipedReader(end));
@@ -113,7 +113,7 @@ public final class HostLinksCheck {
     Thread watcher = new Thread(() -> HostLinks.serve(in, new PrintWriter(broken, true)), "apksim-host-links-check");
     watcher.start();
     for (int i = 0; i < 500 && watcher.getState() != Thread.State.WAITING && watcher.getState() != Thread.State.TIMED_WAITING; i++) Thread.sleep(10);
-    expect("a link whose watcher has gone waits", HostLinks.offer("https://gone.example.invalid/", null), HostLinks.Offer.WAITING);
+    expect("a link whose write fails waits", HostLinks.offer("https://gone.example.invalid/", null), HostLinks.Offer.WAITING);
     expect("and reaches the next", watch(), List.of("o https://gone.example.invalid/"));
     end.close();
     watcher.join(5000);

@@ -79,7 +79,7 @@ final class HostLinks {
         }
       }
       if (told) return Offer.TOLD;
-      // Every watcher had gone, and none is left: the link waits like one nobody watched for.
+      // No watcher took it (each write failed, and they are removed): the link waits like one nobody watched for.
     }
   }
 
@@ -109,8 +109,9 @@ final class HostLinks {
 
   /** A link's scheme, host and port, for the log: never its user part, path or query, nor what could break the line. */
   static String site(String url) {
-    int from = url.indexOf("://");
-    if (from < 0) return "(no address)";
+    // Right after the scheme: a "://" further on is in a path or a query (https:/login?next=https://...).
+    int from = url.indexOf(':');
+    if (from < 0 || !url.startsWith("://", from)) return "(no address)";
     int to = from + 3;
     while (to < url.length() && "/?#\\".indexOf(url.charAt(to)) < 0) to++;
     String host = url.substring(from + 3, to);
