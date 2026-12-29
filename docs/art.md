@@ -394,10 +394,15 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `IllegalStateException`. Video preparation also fails without a decoder.
   `MediaPlayer` and `VideoView` play local video silently. Playback decodes batches scaled to
   fit within 640 by 640 pixels. Seeking and frame timing are approximate. Slow decoding can skip frames.
-  With FFmpeg enabled, `MediaCodecList` lists software H.264 and HEVC decoders. Synchronous
-  `MediaCodec` sends pictures to a Surface once it receives the next key frame or end of stream.
-  It needs closed groups of pictures. There is no encoder, DRM, asynchronous codec or raw output buffer support.
-  The device has no camera, microphone, sound output or NFC.
+  On Apple Silicon Macs, `MediaCodecList` and `MediaCodec` use VideoToolbox and AudioToolbox directly
+  (no FFmpeg required) for H.264 decode and encode (buffer and `Surface` input, sync and async callbacks),
+  HEVC decode, VP9 decode, AAC decode and encode, and Opus decode. On Linux and Windows, optional FFmpeg
+  enables software H.264 and HEVC `Surface` decoding. Persistent input surfaces, `MediaRecorder` encoding
+  and DRM remain unavailable.
+  Pass `--camera fake` or `--camera fake=IMAGE` (with optional `--camera-sizes`) for simulated back and
+  front Camera2 devices (30 fps frames to `ImageReader`, `SurfaceTexture`, previews and encoder surfaces,
+  controlled with `camera` commands; under the macOS sandbox `camera image PATH` only reads files allowed
+  by the launch profile). The device has no microphone, sound output or NFC.
   A phone includes one simulated strong fingerprint reader (`PackageManager.FEATURE_FINGERPRINT`)
   backed by `BiometricManager`, `BiometricPrompt`, `FingerprintManager` and `KeyguardManager`,
   configured with `--biometrics enrolled|auto` and driven with `biometrics` control or adb commands.
@@ -456,23 +461,26 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   reaches the view with focus, the screen and then the options menu. `viewtree`
   prints the views with their sizes in the default engine's format. A web page or a contact that an app hands to another
   app gets a notice on the screen, since no such app is installed.
-- The APK stays open while the app runs, and can still be replaced or deleted, on Windows too. Layouts, drawables and
-  assets read after a rebuild come from the new file, as code and the resource table do not: start the app again.
+- The APK stays open while the app runs; replacing it by rename (atomic swap) keeps mapped `STORED` DEX
+  and `resources.arsc` intact, while modifying or truncating the file in place can affect running reads
+  (matching the default engine). Layouts, drawables and assets read after a rebuild come from the new file.
 - By default a `WebView` shows plain local markup, links and pictures. On an Apple Silicon Mac with
   macOS 14 or newer and a login session, `--webview offline` uses the installed WebKit adapter for
-  local HTML, including in instrumentation. It supports taps, scrolling, basic keyboard and input
-  method editing, script evaluation and public guest methods annotated with `@JavascriptInterface`.
+  local HTML, and `--webview on` enables online HTTP/HTTPS and WebSocket pages routed through the
+  JVM's transport (keeping WebKit's direct network proxy closed and honoring `--no-network`,
+  `--network-host`, `--network-trust` and `INTERNET`; `--network-host` and `--network-trust` on ART
+  require `--webview on` and apply to WebView traffic only). Both modes support taps, scrolling,
+  keyboard and input method editing, virtual page accessibility nodes, script evaluation,
+  `shouldInterceptRequest` and public guest methods annotated with `@JavascriptInterface`.
   Use trusted APKs and trusted page content. Any script in the document can call those methods.
   On commit, the client receives the history address in `doUpdateVisitedHistory` and the page address
   in `onPageCommitVisible`. `createWebMessageChannel()` connects two ports inside the app only.
   Sending messages or transferring ports to JavaScript remains unsupported.
-  Main-frame links can be handled by the app. Unknown schemes report an error when left unhandled.
-  This callback supplies no request headers and does not handle subframes, downloads or new windows.
-  An explicit HTTPS base with a valid host and no credentials gives in-memory HTML its origin on macOS.
-  Other bases use `about:blank`. The page cannot fetch web or file resources. Add `--no-network` to also
-  restrict the APK's own network access. Remote browsing, page accessibility, printing and PDF
-  viewing remain unsupported. The offline adapter reports its own version under
-  `com.android.webview`. It remembers service worker settings without running workers.
+  In `--webview offline`, an explicit HTTPS base with a valid host and no credentials gives in-memory
+  HTML its origin on macOS, other bases use `about:blank`, and the page cannot fetch web resources.
+  Add `--no-network` to also restrict the APK's own network access. Printing and PDF viewing remain
+  unsupported. When the macOS WebKit adapter is installed, `Packages` reports `com.android.webview`
+  and `android.software.webview`. It remembers service worker settings without running workers.
   Traces include local navigation times only. Pages with an HTTPS base share cookies with the guest's
   `CookieManager`. A change may take a moment to appear in an open page. HttpOnly values stay in
   the guest. Script can briefly see its own write under the same name until the manager next reads

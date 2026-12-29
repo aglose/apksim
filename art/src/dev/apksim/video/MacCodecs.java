@@ -105,7 +105,11 @@ public abstract class MacCodecs implements AutoCloseable {
   public synchronized boolean room() { return !ended && ready.size() < 16; }
   public synchronized Packet poll() { return poll(0); }
   public synchronized Packet poll(long timeoutUs) {
-    if (ready.isEmpty() && timeoutUs > 0 && handle != 0 && !ended) {
+    if (timeoutUs < 0) {
+      while (ready.isEmpty() && handle != 0 && !ended) {
+        try { wait(50); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); break; }
+      }
+    } else if (ready.isEmpty() && timeoutUs > 0 && handle != 0 && !ended) {
       long ms = Math.min(timeoutUs / 1000, 50);
       int ns = timeoutUs < 1000 ? (int) (timeoutUs * 1000) : 0;
       try { wait(ms, ns); } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }

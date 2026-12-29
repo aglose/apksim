@@ -43,8 +43,10 @@ final class AppTask {
 
   void remove(Framework fw) {
     removed = true;
-    fw.loopers.postMain(() -> {
+    Runnable close = () -> {
       for (Screen s : List.copyOf(fw.stack)) if (s.task == this) s.finish();
-    });
+    };
+    if (fw.vm.threads.isMain()) close.run();
+    else fw.loopers.postMain(close);
   }
 }

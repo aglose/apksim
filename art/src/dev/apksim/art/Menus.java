@@ -122,20 +122,28 @@ final class Menus implements Hosts.Attached {
   /** What a tap on an item does. The anchor places a submenu. */
   boolean pick(Item i, View anchor) { return pick(i, anchor, () -> {}); }
   boolean pick(Item i, View anchor, Runnable closed) {
-    if (!i.enabled) return false;
-    if (i.click != null && (int) vm.call(i.click, "onMenuItemClick", "(" + ITEM + ")Z", i.peer) != 0) return true;
+    if (!i.enabled) { closed.run(); return false; }
+    if (i.click != null && (int) vm.call(i.click, "onMenuItemClick", "(" + ITEM + ")Z", i.peer) != 0) {
+      closed.run();
+      return true;
+    }
     if (i.provider != null) {
-      if ((int) vm.call(i.provider, "onPerformDefaultAction", "()Z") != 0) return true;
+      if ((int) vm.call(i.provider, "onPerformDefaultAction", "()Z") != 0) {
+        closed.run();
+        return true;
+      }
       if ((int) vm.call(i.provider, "hasSubMenu", "()Z") != 0) {
         if (i.sub == null) { i.sub = (Menus) make(vm, SUB, context, chosen).data; i.sub.from = i; i.sub.header = i.title; }
         vm.call(i.provider, "onPrepareSubMenu", "(" + SUB + ")V", i.sub.peer);
       }
     }
     if (i.sub != null) {
+      chosen.test(i.peer);
       if (anchor != null && i.sub.hasVisibleItems()) show(vm, context, i.sub, anchor, 0x800003, 0, closed);
       else closed.run();
       return true;
     }
+    closed.run();
     if (chosen.test(i.peer)) return true;
     if (i.intent != null) { vm.call(context, "startActivity", "(Landroid/content/Intent;)V", i.intent); return true; }
     return false;
@@ -270,7 +278,7 @@ final class Menus implements Hosts.Attached {
       if (!i.enabled) return;
       into[0] = i.sub != null;
       rows.dismiss();
-      menu.pick(i, anchor, closed);
+      menu.pick(i, anchor, into[0] ? closed : () -> {});
     };
     rows.setOnDismissListener(Guest.callback("Landroid/widget/PopupWindow$OnDismissListener;", (n, a) -> { menu.open = null; if (!into[0]) closed.run(); return null; }));
     menu.open = rows;

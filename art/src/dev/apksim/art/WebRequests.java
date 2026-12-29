@@ -311,6 +311,12 @@ final class WebRequests {
     if (status < 200 || status >= 300) return false;
     String acao = value(respHeaders, "Access-Control-Allow-Origin");
     if (!acao.equals("*") && !acao.equalsIgnoreCase(origin)) return false;
+    if (!simpleMethod) {
+      String acam = value(respHeaders, "Access-Control-Allow-Methods");
+      Set<String> allowedMethods = new HashSet<>();
+      for (String part : acam.split(",")) allowedMethods.add(part.strip().toUpperCase(Locale.ROOT));
+      if (!allowedMethods.contains("*") && !allowedMethods.contains(upper)) return false;
+    }
     if (!unsafe.isEmpty()) {
       String acah = value(respHeaders, "Access-Control-Allow-Headers");
       Set<String> allowed = new HashSet<>();

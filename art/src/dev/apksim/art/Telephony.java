@@ -280,7 +280,14 @@ final class Telephony {
         case "registerPhoneAccount(" + ACCOUNT + ")V" -> {
           Obj account = (Obj) args[0];
           if (account == null) throw new Vm.Thrown(new NullPointerException("account"));
-          String id = handleKey(vm, Beans.value(account, "accountHandle", "Landroid/telecom/PhoneAccountHandle;"));
+          Object handle = Beans.value(account, "accountHandle", "Landroid/telecom/PhoneAccountHandle;");
+          if (handle != null) {
+            Object component = vm.call(handle, "getComponentName", "()Landroid/content/ComponentName;");
+            if (component != null && !vm.framework.context.pkg.equals(Component.of(component).pkg()))
+              throw new Vm.Thrown(new SecurityException("PhoneAccountHandle package does not match caller"));
+          }
+          if (((int) vm.call(account, "getCapabilities", "()I") & 0x800) != 0) need(vm, "MANAGE_OWN_CALLS");
+          String id = handleKey(vm, handle);
           if (id != null) {
             Accounts store = accounts(vm);
             synchronized (store) { store.byHandle.put(id, account); }

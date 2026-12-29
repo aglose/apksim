@@ -36,9 +36,15 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
 
   public static final String EXTRA_CHECKED = "android.widget.extra.CHECKED", EXTRA_SHARED_ELEMENT_BOUNDS = "android.widget.extra.SHARED_ELEMENT_BOUNDS";
   public static final int MARGIN_LEFT = 0, MARGIN_TOP = 1, MARGIN_RIGHT = 2, MARGIN_BOTTOM = 3, MARGIN_START = 4, MARGIN_END = 5;
-  private static final int FILL_IN = -0x7a5000, TEMPLATE = -0x7a5001;
+  private static final int FILL_IN = -0x7a5000, TEMPLATE = -0x7a5001, ADAPTER_BOUND_KEY = -0x7a5003;
 
   private interface Action { void to(View root); }
+  private static final class Entry {
+    final String key;
+    final long bytes;
+    final Action action;
+    Entry(String key, long bytes, Action action) { this.key = key; this.bytes = bytes; this.action = action; }
+  }
   private interface At { void to(View v); }
   private interface Value { Object in(Context c); }
   private final String pkg;
@@ -46,7 +52,7 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
   private int light;
   private boolean darkText;
   private long bitmapBytes;
-  private final List<Action> actions = new ArrayList<>();
+  private final List<Entry> actions = new ArrayList<>();
   private RemoteViews landscape, portrait;
   private Map<SizeF, RemoteViews> sizes;
 
@@ -99,8 +105,22 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
   public void setLightBackgroundLayoutId(int id) { light = id; }
   public void mergeRemoteViews(RemoteViews other) {
     if (other == null) return;
-    actions.addAll(other.actions);
-    bitmapBytes += other.bitmapBytes;
+    for (Entry incoming : other.actions) {
+      if (incoming.key != null) {
+        int replaced = -1;
+        for (int i = 0; i < actions.size(); i++) {
+          if (incoming.key.equals(actions.get(i).key)) { replaced = i; break; }
+        }
+        if (replaced >= 0) {
+          actions.set(replaced, incoming);
+          continue;
+        }
+      }
+      actions.add(incoming);
+    }
+    long total = 0;
+    for (Entry e : actions) total += e.bytes;
+    bitmapBytes = total;
   }
   public int estimateMemoryUsage() { return (int) Math.min(Integer.MAX_VALUE, bitmapBytes); }
   @Override public boolean onLoadClass(Class type) { return type.isAnnotationPresent(RemoteView.class) || type.getName().startsWith("android."); }
@@ -121,22 +141,30 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
     RemoteViews r = chosen(context);
     View v = LayoutInflater.from(context).cloneInContext(r.context(context)).inflate(r.getLayoutId(), parent, false);
     if (r.viewId != View.NO_ID) v.setId(r.viewId);
-    for (Action a : r.actions) a.to(v);
+    for (Entry a : r.actions) a.action.to(v);
     return v;
   }
-  public void reapply(Context context, View v) { for (Action a : chosen(context).actions) a.to(v); }
+  public void reapply(Context context, View v) { for (Entry a : chosen(context).actions) a.action.to(v); }
 
-  private void at(int id, At what) { actions.add(root -> { View v = root.findViewById(id); if (v != null) what.to(v); }); }
-  private void set(int id, String method, Class<?> type, Value value) {
-    at(id, v -> {
+  private void addAction(String key, long bytes, Action action) {
+    actions.add(new Entry(key, bytes, action));
+    bitmapBytes += bytes;
+  }
+  private void at(int id, At what) { at(id, null, 0L, what); }
+  private void at(int id, String key, long bytes, At what) {
+    addAction(key, bytes, root -> { View v = root.findViewById(id); if (v != null) what.to(v); });
+  }
+  private void set(int id, String method, Class<?> type, Value value) { set(id, method, 0L, type, value); }
+  private void set(int id, String method, long bytes, Class<?> type, Value value) {
+    at(id, id + ":" + method, bytes, v -> {
       try { v.getClass().getMethod(method, type).invoke(v, value.in(v.getContext())); }
       catch (NoSuchMethodException e) { throw new ActionException("view: " + v.getClass().getName() + " doesn't have method: " + method + "(" + type.getName() + ")"); }
       catch (InvocationTargetException | IllegalAccessException e) { throw new ActionException(e); }
     });
   }
   public void setBitmap(int id, String method, android.graphics.Bitmap v) {
-    if (v != null) bitmapBytes += v.getAllocationByteCount();
-    set(id, method, android.graphics.Bitmap.class, c -> v);
+    long bytes = v != null ? v.getAllocationByteCount() : 0L;
+    set(id, method, bytes, android.graphics.Bitmap.class, c -> v);
   }
   public void setBlendMode(int id, String method, android.graphics.BlendMode v) { set(id, method, android.graphics.BlendMode.class, c -> v); }
   public void setBoolean(int id, String method, boolean v) { set(id, method, boolean.class, c -> v); }
@@ -183,8 +211,8 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
 
   public void addView(int id, RemoteViews nested) {
     RemoteViews copy = nested == null ? null : new RemoteViews(nested);
-    if (copy != null) bitmapBytes += copy.bitmapBytes;
-    at(id, v -> { if (copy == null) ((ViewGroup) v).removeAllViews(); else ((ViewGroup) v).addView(copy.apply(v.getContext(), (ViewGroup) v)); });
+    long bytes = copy != null ? copy.bitmapBytes : 0L;
+    at(id, null, bytes, v -> { if (copy == null) ((ViewGroup) v).removeAllViews(); else ((ViewGroup) v).addView(copy.apply(v.getContext(), (ViewGroup) v)); });
   }
   public void addStableView(int id, RemoteViews nested, int stableId) { addView(id, nested); } // stable ids only save work when a widget is shown again
   public void removeAllViews(int id) { at(id, v -> ((ViewGroup) v).removeAllViews()); }
@@ -201,7 +229,7 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
   public void setImageViewUri(int id, android.net.Uri uri) { setUri(id, "setImageURI", uri); }
   public void setImageViewBitmap(int id, android.graphics.Bitmap b) { setBitmap(id, "setImageBitmap", b); }
   public void setImageViewIcon(int id, Icon icon) { setIcon(id, "setImageIcon", icon); }
-  public void setEmptyView(int id, int emptyId) { actions.add(root -> { View v = root.findViewById(id); if (v instanceof AdapterView) ((AdapterView<?>) v).setEmptyView(root.findViewById(emptyId)); }); }
+  public void setEmptyView(int id, int emptyId) { addAction(id + ":setEmptyView", 0L, root -> { View v = root.findViewById(id); if (v instanceof AdapterView) ((AdapterView<?>) v).setEmptyView(root.findViewById(emptyId)); }); }
   public void setChronometer(int id, long base, String format, boolean started) {
     setLong(id, "setBase", base);
     setString(id, "setFormat", format);
@@ -337,12 +365,16 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
     });
   }
   private static final int ADAPTER_REFRESH_KEY = 0x7f7a5002;
+  private static final int ADAPTER_INTENT_KEY = 0x7f7a5003;
   @Deprecated public void setRemoteAdapter(int id, Intent intent) {
     Intent copy = intent == null ? null : new Intent(intent);
-    at(id, v -> {
+    at(id, id + ":setRemoteAdapter", 0L, v -> {
       if (!(v instanceof ListView) && !(v instanceof GridView))
         throw new ActionException("Cannot call setRemoteAdapter on a view which is not an AdapterView");
       if (copy == null) return;
+      Object prev = v.getTag(ADAPTER_INTENT_KEY);
+      if (prev instanceof Intent && ((Intent) prev).filterEquals(copy)) return;
+      v.setTag(ADAPTER_INTENT_KEY, copy);
       Context app = v.getContext().getApplicationContext();
       final RemoteViewsService.RemoteViewsFactory[] holder = new RemoteViewsService.RemoteViewsFactory[1];
       final BaseAdapter[] adapterHolder = new BaseAdapter[1];
@@ -395,6 +427,7 @@ public class RemoteViews implements Parcelable, LayoutInflater.Filter {
         @Override public void onViewDetachedFromWindow(View view) {
           if (unbound[0]) return;
           unbound[0] = true;
+          v.setTag(ADAPTER_INTENT_KEY, null);
           if (holder[0] != null) {
             holder[0].onDestroy();
             holder[0] = null;

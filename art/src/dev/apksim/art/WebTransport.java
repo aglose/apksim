@@ -164,6 +164,7 @@ final class WebTransport {
       }
       OutputStream out = socket.getOutputStream();
       String path = url.getFile();
+      validateWebSocketHead(path, url.getHost(), wsKey, origin, userAgent, cookie, protocols);
       StringBuilder head = new StringBuilder("GET ").append(path.startsWith("/") ? path : "/" + path)
           .append(" HTTP/1.1\r\nHost: ").append(url.getHost());
       if (port != url.getDefaultPort()) head.append(':').append(port);
@@ -205,9 +206,32 @@ final class WebTransport {
     TransportException(int nsError, String msg) { super(msg); this.nsError = nsError; }
   }
 
+  static void validateWebSocketHead(String path, String host, String wsKey, String origin, String userAgent,
+      String cookie, List<String> protocols) throws IOException {
+    if (!safeHeaderValue(path) || !safeHeaderValue(host) || !safeHeaderValue(wsKey))
+      throw new IOException("invalid WebSocket request target");
+    if (origin != null && !origin.isEmpty() && !origin.equals("null") && !safeHeaderValue(origin))
+      throw new IOException("invalid WebSocket Origin");
+    if (userAgent != null && !userAgent.isEmpty() && !safeHeaderValue(userAgent))
+      throw new IOException("invalid WebSocket User-Agent");
+    if (cookie != null && !cookie.isEmpty() && !safeHeaderValue(cookie))
+      throw new IOException("invalid WebSocket Cookie");
+    if (protocols != null && !protocols.isEmpty()) {
+      Set<String> seen = new HashSet<>();
+      for (String p : protocols) {
+        if (p == null || !p.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+") || !seen.add(p))
+          throw new IOException("invalid WebSocket subprotocol");
+      }
+    }
+  }
+
+  private static boolean safeHeaderValue(String value) {
+    return value != null && value.chars().allMatch(c -> c == 9 || c >= 32 && c <= 255 && c != 127);
+  }
+
   static boolean header(String name, String value) {
     return name.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+") && !CONNECTION.contains(name.toLowerCase(Locale.ROOT))
-        && value.chars().allMatch(c -> c == 9 || c >= 32 && c <= 255 && c != 127);
+        && safeHeaderValue(value);
   }
 
   Response fetch(Vm vm, String address, String method, Map<String, String> headers, byte[] body,

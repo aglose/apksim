@@ -366,6 +366,9 @@ final class Camera {
   private void openCamera(String id, Object callback, Dispatcher dispatcher) {
     if (vm.framework.context.permission("android.permission.CAMERA") != 0)
       throw new Vm.Thrown(new SecurityException("validateClientPermissionsLocked: Permission Denial: can't use the camera"));
+    Device previous;
+    synchronized (availability) { previous = open.get(id); }
+    if (previous != null && !previous.closed) closeDevice(previous, true);
     Obj peer = vm.allocate(DEVICE);
     Device device = new Device(id, peer, callback, dispatcher);
     peer.data = device;

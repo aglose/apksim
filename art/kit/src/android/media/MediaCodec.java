@@ -44,6 +44,7 @@ public final class MediaCodec {
   private native int channelCount();
   private native Object receive(long[] info, long timeoutUs);
   private native Surface inputSurface();
+  private native void callbackTarget(Handler handler);
 
   private static final class OutputFrame {
     final long ptsUs;
@@ -89,6 +90,7 @@ public final class MediaCodec {
   }
   private final ArrayDeque<Group> groups = new ArrayDeque<>();
   private final ArrayDeque<OutputFrame> pending = new ArrayDeque<>();
+  private final java.util.ArrayList<byte[]> queuedConfigs = new java.util.ArrayList<>();
   private OutputFrame end;
   private int generation;
   private final long[] timestamps = new long[512];
@@ -343,6 +345,7 @@ public final class MediaCodec {
     asyncFlushed = false;
     formatChanged = true;
     clearBuffers();
+    if (nativeCodec) callbackTarget(callbackHandler);
     if (!nativeCodec) {
       groups.clear();
       group = null;
@@ -366,6 +369,7 @@ public final class MediaCodec {
     clearBuffers();
     if (nativeCodec) {
       open(inputFormat, mimeType, encoder, colorFormat);
+      for (int i = 0; i < queuedConfigs.size(); i++) submit(queuedConfigs.get(i), 0L, BUFFER_FLAG_CODEC_CONFIG);
       if (callback != null) asyncFlushed = true;
     } else {
       end = null;
@@ -388,6 +392,7 @@ public final class MediaCodec {
       samples = 0;
     }
     for (int i = 0; i < INPUT_COUNT; i++) inputBuffers[i] = null;
+    queuedConfigs.clear();
     inputFormat = outputFormat = null;
     surface = inputSurf = null;
     usesInputSurface = false;
@@ -498,6 +503,7 @@ public final class MediaCodec {
       boolean audioDecoder = !encoder && mimeType.startsWith("audio/");
       int prevRate = audioDecoder ? sampleRate() : 0;
       int prevChannels = audioDecoder ? channelCount() : 0;
+      if ((flags & BUFFER_FLAG_CODEC_CONFIG) != 0 && size > 0) queuedConfigs.add(data.clone());
       submit(data, presentationTimeUs, flags);
       if (audioDecoder && (flags & BUFFER_FLAG_CODEC_CONFIG) != 0) {
         int nextRate = sampleRate(), nextChannels = channelCount();
@@ -653,6 +659,10 @@ public final class MediaCodec {
         }
       }
     }
+    schedulePump();
+  }
+
+  void onNativeOutput() {
     schedulePump();
   }
 

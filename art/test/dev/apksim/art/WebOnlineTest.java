@@ -109,6 +109,47 @@ public final class WebOnlineTest {
     expect(false, restored.restore(new byte[]{0, 0, 0, 1, 0}));
   }
 
+  private static void checkWebSocketSecurityAndLifecycle() throws Exception {
+    // Reject CRLF header injection in subprotocol, duplicate protocols, and CRLF in Origin.
+    boolean rejected = false;
+    try {
+      WebTransport.validateWebSocketHead("/ws", "127.0.0.1", "dGhlIHNhbXBsZSBub25jZQ==",
+          "https://app.test", "UA", null, List.of("chat\r\nOrigin: https://evil.test"));
+    } catch (IOException expected) {
+      rejected = true;
+    }
+    if (!rejected) throw new AssertionError("expected CRLF subprotocol injection to be rejected");
+    boolean dupRejected = false;
+    try {
+      WebTransport.validateWebSocketHead("/ws", "127.0.0.1", "dGhlIHNhbXBsZSBub25jZQ==",
+          "https://app.test", "UA", null, List.of("chat", "chat"));
+    } catch (IOException expected) {
+      dupRejected = true;
+    }
+    if (!dupRejected) throw new AssertionError("expected duplicate subprotocols to be rejected");
+    boolean originRejected = false;
+    try {
+      WebTransport.validateWebSocketHead("/ws", "127.0.0.1", "dGhlIHNhbXBsZSBub25jZQ==",
+          "https://app.test\r\nX-Inject: 1", "UA", null, List.of("chat"));
+    } catch (IOException expected) {
+      originRejected = true;
+    }
+    if (!originRejected) throw new AssertionError("expected CRLF Origin injection to be rejected");
+    WebTransport.validateWebSocketHead("/ws?q=1", "127.0.0.1", "dGhlIHNhbXBsZSBub25jZQ==",
+        "https://app.test", "UA", "a=1", List.of("chat", "superchat"));
+  }
+
+  private static void checkNetworkHostRequiresOnlineWebView() {
+    boolean rejected = false;
+    try {
+      new Main().parse(new String[]{"--engine", "art", "--no-defaults", "--headless",
+          "--network-host", "api.example.test=127.0.0.1:8080", "testapks/keyboard-fixture/keyboard-fixture.apk"});
+    } catch (IllegalArgumentException expected) {
+      rejected = expected.getMessage() != null && expected.getMessage().contains("--webview on");
+    } catch (Throwable ignored) {}
+    if (!rejected) throw new AssertionError("expected --network-host without --webview on to be rejected");
+  }
+
   public static void main(String[] args) throws Exception {
     checkLocations();
     checkHosts();
@@ -116,6 +157,8 @@ public final class WebOnlineTest {
     checkOfflineGating();
     checkErrors();
     checkHistory();
+    checkWebSocketSecurityAndLifecycle();
+    checkNetworkHostRequiresOnlineWebView();
     System.out.println("ART online WebView helpers passed");
   }
 }

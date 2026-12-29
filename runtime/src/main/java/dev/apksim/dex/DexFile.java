@@ -179,6 +179,17 @@ public final class DexFile {
     if (all == null) shared.strings = all = new String[stringIdsSize];
     String s = all[idx];
     if (s != null) return s;
+    s = readString(idx);
+    all[idx] = s;
+    return s;
+  }
+
+  private String readString(int idx) {
+    String[] all = shared.strings;
+    if (all != null) {
+      String cached = all[idx];
+      if (cached != null) return cached;
+    }
     int p = i32(stringIds + idx * 4);
     int chars = 0;
     int shift = 0;
@@ -188,9 +199,7 @@ public final class DexFile {
       chars |= (b & 0x7f) << shift;
       shift += 7;
     } while (b < 0);
-    s = decodeMutf8(p, chars);
-    all[idx] = s;
-    return s;
+    return decodeMutf8(p, chars);
   }
 
   private String decodeMutf8(int p, int chars) {
@@ -376,12 +385,12 @@ public final class DexFile {
     String[] names = new String[pivots];
     if (pivots == 1) {
       indices[0] = lo;
-      names[0] = string(i32(typeIds + lo * 4));
+      names[0] = readString(i32(typeIds + lo * 4));
     } else {
       for (int i = 0; i < pivots; i++) {
         int idx = lo + (int) ((long) i * (span - 1) / (pivots - 1));
         indices[i] = idx;
-        names[i] = string(i32(typeIds + idx * 4));
+        names[i] = readString(i32(typeIds + idx * 4));
       }
     }
     return new TypeIndex(lo, hi, indices, names);

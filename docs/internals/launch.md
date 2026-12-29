@@ -193,8 +193,11 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   Headless mode draws the first frame and screenshots. Before reporting the frame, Main checks again
   for worker failures during rasterization. The EGL fixture exposed a race in one-shot launches when a
   surface callback failed after the initial check. Frame counts include layout updates without pixels.
-- `art/jvm.options` starts at 16 MiB with an 8 MiB young generation, serial GC and C1. The heap limit is
-  512 MiB. Native launches add `art/jvm-native.options` for a 1 GiB heap limit and a larger code cache.
+- `art/jvm.options` starts at 16 MiB with `-XX:NewRatio=2 -XX:MaxNewSize=24m` (replacing `-Xmn8m` to cut
+  startup minor GCs while shrinking idle footprint after `IdleTrim` by 1–5 MiB), serial GC, C1, and
+  `-XX:ReservedCodeCacheSize=128m` (virtual reservation so long multi-test Compose runs do not exhaust the
+  code cache). The heap limit is 512 MiB, and `Jit` uses up to 2 background compiler threads. Native
+  launches add `art/jvm-native.options` for a 1 GiB heap limit and a larger code cache.
   An APK with `libflutter.so` also gets `art/jvm-c2.options`, the JVM's optimizing compiler (`ART_C2` in the launcher,
   `art_jdk.computes_natively`), and so does one whose `assets/index.android.bundle` does not start with Hermes' magic number:
   its engine compiles all that JavaScript as guest code. With 11 MB of it the content came after 16 s instead of 22 s, for

@@ -680,11 +680,60 @@ public final class MediaCodecParityTest {
     vm.call(aacEnc, "release", "()V");
   }
 
+  private static void asyncSurfaceEncode(Vm vm) throws Exception {
+    if (!MacCodecs.supported("video/avc", true)) return;
+    Object enc = vm.callStatic(CODEC, "createEncoderByType", "(Ljava/lang/String;)" + CODEC, "video/avc");
+    Object fmt = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, "video/avc", 64, 64);
+    vm.call(fmt, "setInteger", "(Ljava/lang/String;I)V", "bitrate", 500_000);
+    vm.call(fmt, "setInteger", "(Ljava/lang/String;I)V", "frame-rate", 30);
+    vm.call(fmt, "setInteger", "(Ljava/lang/String;I)V", "i-frame-interval", 1);
+    vm.call(fmt, "setInteger", "(Ljava/lang/String;I)V", "color-format", 0x7f000789);
+    int[] frames = {0};
+    boolean[] sawEos = {false};
+    boolean[] sawFmt = {false};
+    var done = new java.util.concurrent.CountDownLatch(1);
+    Vm.Obj ht = vm.construct("Landroid/os/HandlerThread;", "(Ljava/lang/String;)V", "apksim-codec-cb");
+    vm.call(ht, "start", "()V");
+    Object looper = vm.call(ht, "getLooper", "()Landroid/os/Looper;");
+    Vm.Obj handler = vm.construct("Landroid/os/Handler;", "(Landroid/os/Looper;)V", looper);
+    Vm.Obj cb = Guest.callback("Landroid/media/MediaCodec$Callback;", (name, a) -> {
+      if (name.startsWith("onOutputFormatChanged")) sawFmt[0] = true;
+      else if (name.startsWith("onOutputBufferAvailable")) {
+        int idx = (int) a[1];
+        Object info = a[2];
+        int sz = (int) vm.get(INFO_SIZE, info);
+        int fl = (int) vm.get(INFO_FLAGS, info);
+        if (sz > 0 && (fl & 2) == 0) frames[0]++;
+        vm.call(enc, "releaseOutputBuffer", "(IZ)V", idx, 0);
+        if ((fl & 4) != 0) { sawEos[0] = true; done.countDown(); }
+      }
+      return null;
+    });
+    vm.call(enc, "setCallback", "(Landroid/media/MediaCodec$Callback;Landroid/os/Handler;)V", cb, handler);
+    vm.call(enc, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", fmt, null, null, 1);
+    Object surface = vm.call(enc, "createInputSurface", "()Landroid/view/Surface;");
+    vm.call(enc, "start", "()V");
+    // Draw 20 frames (exceeding the 16-packet surface queue cap) to verify async draining never stalls.
+    for (int i = 0; i < 20; i++) {
+      Object canvas = vm.call(surface, "lockCanvas", "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", (Object) null);
+      vm.call(canvas, "drawColor", "(I)V", 0xff000000 | (i * 12 << 16) | 0x4080);
+      vm.call(surface, "unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", canvas);
+    }
+    vm.call(enc, "signalEndOfInputStream", "()V");
+    check(done.await(5, java.util.concurrent.TimeUnit.SECONDS), "async surface encoder timed out before EOS");
+    check(sawFmt[0], "async surface encoder must report output format");
+    check(sawEos[0] && frames[0] >= 20, "expected >=20 async surface frames, got " + frames[0]);
+    vm.call(enc, "release", "()V");
+    vm.call(surface, "release", "()V");
+    vm.call(ht, "quit", "()Z");
+  }
+
   public static void main(String[] args) throws Exception {
     Vm vm = new Vm(List.of(), "media-parity");
     vm.networkAllowed = vm.network = false;
     discovery(vm);
     h264RoundTrip(vm);
+    asyncSurfaceEncode(vm);
     aacRoundTrip(vm);
     hevcVp9OpusDecode(vm);
     errorPaths(vm);

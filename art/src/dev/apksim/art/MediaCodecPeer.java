@@ -12,6 +12,7 @@ final class MediaCodecPeer {
   private final Object format;
   private volatile MacCodecs session;
   private GuestSurface input;
+  private volatile Vm.Obj callbackHandler;
 
   private MediaCodecPeer(Vm vm, Object format) {
     this.vm = vm;
@@ -98,10 +99,20 @@ final class MediaCodecPeer {
           info[1] = packet.flags();
           return packet.bytes() == null ? packet.pixels() : packet.bytes();
         }
+        case "callbackTarget" -> { if (peer != null) peer.callbackHandler = a[1] instanceof Vm.Obj h ? h : null; }
         case "inputSurface" -> {
           MediaCodecPeer owner = peer;
+          Vm.Obj codec = self;
           peer.input = new GuestSurface(vm, peer.number("width", 0), peer.number("height", 0),
-              GuestSurface.ConsumerType.ENCODER, (frame, time) -> owner.session.surface(frame, time));
+              GuestSurface.ConsumerType.ENCODER, (frame, time) -> {
+                owner.session.surface(frame, time);
+                Vm.Obj h = owner.callbackHandler;
+                if (h != null) {
+                  vm.framework.loopers.post(h, Loopers.task(() -> {
+                    if (codec.data == owner) vm.call(codec, "onNativeOutput", "()V");
+                  }), 0);
+                }
+              });
           return peer.input.surface;
         }
         default -> throw new UnsupportedOperationException("MediaCodec." + key);

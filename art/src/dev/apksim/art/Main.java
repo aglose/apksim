@@ -53,7 +53,7 @@ public final class Main {
     return n;
   }
 
-  private void parse(String[] args) {
+  void parse(String[] args) {
     // The launcher has expanded defaults. Replaying them a second time could change the test or turn an
     // ignored, saved --no-sandbox into an explicit opt-out. Keep option values verbatim, even lookalikes.
     var replayArgs = new java.util.ArrayList<String>();
@@ -281,6 +281,8 @@ public final class Main {
     if (testApk != null && (!Files.isRegularFile(testApk) || port >= 0 || adbPort >= 0 || shot != null ||
         activity != null || once || !launchFlags.isEmpty()))
       throw new IllegalArgumentException("--instrument needs a local test APK and cannot be combined with interactive or first-frame options");
+    if (!onlineWebView && (!networkHosts.isEmpty() || networkTrust != null))
+      throw new IllegalArgumentException("--network-host and --network-trust require --webview on in the art engine");
     if (token != null && adbPort >= 0) throw new IllegalArgumentException("--adb cannot enforce --control-token-file");
     if (token != null && port < 0) throw new IllegalArgumentException("--control-token-file needs --control");
   }

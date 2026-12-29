@@ -91,7 +91,7 @@ final class WebSockets {
         c.send(bin ? 2 : 1, payload);
       }
       case "close" -> {
-        Conn c = conns.remove(k);
+        Conn c = conns.get(k);
         if (c != null) c.closeClient(Web.intVal(m, "code", 1000), m.get("reason") instanceof String s ? s : "");
       }
       default -> {}
@@ -99,7 +99,7 @@ final class WebSockets {
   }
 
   void closeAll() {
-    for (Conn c : conns.values()) c.closeQuietly();
+    for (Conn c : conns.values()) c.teardown();
     conns.clear();
   }
 
@@ -119,7 +119,9 @@ final class WebSockets {
     final int gen, id;
     volatile Socket socket;
     volatile OutputStream out;
-    volatile boolean closed;
+    volatile boolean closed, clientClosing, tornDown;
+    volatile int clientCode = 1000;
+    volatile String clientReason = "";
 
     Conn(int gen, int id) { this.gen = gen; this.id = id; }
 
@@ -138,7 +140,11 @@ final class WebSockets {
         for (Object p : protocols) if (p != null) protoNames.add(p.toString());
         WebTransport.Opened opened = web.vm.webTransport.openSocket(web.vm, httpUrl, origin, cookie,
             web.userAgent(), key, protoNames, s -> this.socket = s);
-        if (closed) { opened.socket().close(); return; }
+        if (closed || clientClosing) {
+          opened.socket().close();
+          if (clientClosing) { closeCode = clientCode; closeReason = clientReason; }
+          return;
+        }
         this.socket = opened.socket();
         this.out = opened.out();
         String expected = Base64.getEncoder().encodeToString(
@@ -171,12 +177,12 @@ final class WebSockets {
             } else {
               closeCode = 1005;
             }
-            send(8, payload.length >= 2 ? Arrays.copyOf(payload, 2) : new byte[0]);
+            if (!clientClosing) send(8, payload.length >= 2 ? Arrays.copyOf(payload, 2) : new byte[0]);
             break;
           } else if (op == 9) { // ping -> pong
             send(10, payload);
           } else if (op == 10) { // pong
-          } else {
+          } else if (!clientClosing) {
             if (op != 0) { frag.reset(); fragOp = op; }
             frag.write(payload);
             if (fin) {
@@ -191,12 +197,12 @@ final class WebSockets {
           }
         }
       } catch (Throwable e) {
-        if (!closed) fire(gen, id, "err", "null", null);
+        if (!closed && !clientClosing && !tornDown) fire(gen, id, "err", "null", null);
       } finally {
-        boolean wasClosed = closed;
+        if (clientClosing && closeCode == 1006) { closeCode = clientCode; closeReason = clientReason; }
         conns.remove(key(gen, id), this);
         closeQuietly();
-        if (!wasClosed) fire(gen, id, "close", Integer.toString(closeCode), BrowserJson.quote(closeReason));
+        if (!tornDown) fire(gen, id, "close", Integer.toString(closeCode), BrowserJson.quote(closeReason));
       }
     }
 
@@ -228,12 +234,28 @@ final class WebSockets {
     }
 
     void closeClient(int code, String reason) {
-      byte[] r = reason.getBytes(StandardCharsets.UTF_8);
-      byte[] p = new byte[2 + r.length];
-      p[0] = (byte) ((code >> 8) & 0xff);
-      p[1] = (byte) (code & 0xff);
-      System.arraycopy(r, 0, p, 2, r.length);
-      send(8, p);
+      if (clientClosing || closed) return;
+      clientClosing = true;
+      clientCode = code;
+      clientReason = reason;
+      if (out != null) {
+        byte[] r = reason.getBytes(StandardCharsets.UTF_8);
+        byte[] p = new byte[2 + r.length];
+        p[0] = (byte) ((code >> 8) & 0xff);
+        p[1] = (byte) (code & 0xff);
+        System.arraycopy(r, 0, p, 2, r.length);
+        send(8, p);
+        Socket s = socket;
+        if (s != null) {
+          try { s.setSoTimeout(500); } catch (IOException ignored) {}
+        }
+      } else {
+        closeQuietly();
+      }
+    }
+
+    void teardown() {
+      tornDown = true;
       closeQuietly();
     }
 

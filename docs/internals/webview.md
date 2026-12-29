@@ -35,7 +35,10 @@ For a page replacement, pending script callbacks receive JSON null once. Destroy
 discards them. `WebViewTest` exercises reentrant loads and late script replies. It never uses the host browser’s cookie store.
 Use `--no-network` for the rest of the APK. Without opt-in, ART keeps its portable WebText path.
 
-In offline mode `Packages` reports the adapter as `com.android.webview` version `1.0-apksim`.
+When `runtime/libwebview.dylib` is installed on macOS (or `--webview offline|on` is active), `Packages`
+reports the adapter as `com.android.webview` version `1.0-apksim` and `android.software.webview`.
+`--webview on` routes `http`/`https` `WKURLSchemeTask` requests and RFC 6455 WebSockets through
+`WebTransport`/`WebRequests`/`WebSockets` while keeping WebKit's direct network proxy closed.
 `WebControllers` keeps service worker settings and a client for each VM. Workers never run.
 Tracing records at most 1,024 local navigation timestamps, without URLs or page contents.
 There are no Chromium events. The plain markup renderer advertises no browser package.
