@@ -22,6 +22,8 @@ public final class Main {
   private final java.util.List<String> peripherals = new java.util.ArrayList<>();
   private final java.util.List<String> peripheralArgs = new java.util.ArrayList<>();
   private String serial;
+  private boolean explicitFontScale, explicitAnimScale;
+  private final java.util.List<String> settings = new java.util.ArrayList<>();
   private final java.util.List<String> build = new java.util.ArrayList<>();
   private DeviceIdentity identity;
   private final java.util.List<String> features = new java.util.ArrayList<>();
@@ -170,7 +172,8 @@ public final class Main {
             permissions = value;
           }
           case "--appearance" -> nightMode = DisplayControls.appearance(value);
-          case "--font-scale" -> fontScale = DisplayControls.scale(value);
+          case "--font-scale" -> { fontScale = DisplayControls.scale(value); explicitFontScale = true; }
+          case "--setting" -> { DeviceSettings.validateSetting(value); settings.add(value); }
           case "--location" -> location = value;
           case "--bluetooth" -> bluetooth = switch (value) {
             case "on" -> true;
@@ -202,7 +205,7 @@ public final class Main {
           case "--locale" -> locale = value;
           case "--timezone" -> timezone = value;
           case "--clock" -> clockSpec = value;
-          case "--anim-scale" -> animScale = Float.parseFloat(value);
+          case "--anim-scale" -> { animScale = Float.parseFloat(value); explicitAnimScale = true; }
           case "--broadcast" -> broadcasts.add(value);
           case "--processes" -> {
             if (!value.equals("one") && !value.equals("declared"))
@@ -275,10 +278,11 @@ public final class Main {
   record Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                      java.util.List<String> data, java.util.List<String> sdcard, boolean bluetooth,
                      java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
-                     float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity) {
+                     float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
+                     java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale) {
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                 java.util.List<String> data, java.util.List<String> sdcard) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false);
     }
 
     void initialize(Vm vm, Connectivity.Profile profile) {
@@ -307,6 +311,7 @@ public final class Main {
       vm.framework.soft = soft;
       vm.framework.context.nightMode = nightMode;
       vm.framework.fontScale = fontScale;
+      DeviceSettings.applySettings(vm, settings, explicitFontScale, explicitAnimScale);
       if (!data.isEmpty() || !sdcard.isEmpty()) DataSlot.seed(vm, data, sdcard);
     }
   }
@@ -400,7 +405,8 @@ public final class Main {
     }
     System.err.println("[apksim] experimental art engine: local DEX interpreter, trusted APKs only");
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
-        bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity);
+        bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
+        java.util.List.copyOf(settings), explicitFontScale, explicitAnimScale);
     if (testApk != null) {
       if (offlineWebView) dev.apksim.webview.Mac.require();
       TestBundles.Config bundleConfig = bundlesDir == null ? null
@@ -456,7 +462,8 @@ public final class Main {
         catch (IllegalArgumentException ignored) {}
       }
       environment = new Environment(soft, nightMode, fontScale, location, sensors, java.util.List.of(), java.util.List.of(),
-          bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity);
+          bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
+          java.util.List.of(), true, true);
     } else {
       if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
     }

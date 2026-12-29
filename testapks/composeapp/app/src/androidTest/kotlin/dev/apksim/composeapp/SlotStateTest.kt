@@ -30,7 +30,7 @@ class SlotStateTest {
 
   @Before
   fun onApksimOnly() {
-    assumeTrue("apksim's data slots", Build.FINGERPRINT == "robolectric")
+    assumeTrue("apksim's data slots", Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/"))
   }
 
   @Test
@@ -51,6 +51,7 @@ class SlotStateTest {
     val anim = args.getString("animSeed")?.toFloat()
     assumeTrue("run with -e animSeed V and --setting global:animator_duration_scale=V", anim != null)
     val cr = InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+    assertEquals("animator scale in Application.onCreate", anim, ComposeApp.animScaleAtCreate)
     assertEquals(anim!!, android.animation.ValueAnimator.getDurationScale(), 0f)
     assertEquals(anim, Settings.Global.getFloat(cr, Settings.Global.ANIMATOR_DURATION_SCALE), 0f)
   }
@@ -74,7 +75,14 @@ class SlotStateTest {
   fun a_whatATestWritesIsGoneForTheNext() {
     // Written here; the next test (b_) must not see it.
     val context = InstrumentationRegistry.getInstrumentation().targetContext
-    Settings.Global.putString(context.contentResolver, SlotStateActivity.SETTING, "written")
+    if (Build.FINGERPRINT == "robolectric") {
+      Settings.Global.putString(context.contentResolver, SlotStateActivity.SETTING, "written")
+    } else {
+      // ART enforces WRITE_SECURE_SETTINGS for guest apps. Seed the same change through the shell.
+      val shell = InstrumentationRegistry.getInstrumentation().uiAutomation
+      val pfd = shell.executeShellCommand("settings put global ${SlotStateActivity.SETTING} written")
+      android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes() }
+    }
     java.io.File(android.os.Environment.getExternalStorageDirectory(), SlotStateActivity.FILE).writeText("written")
     assertEquals("setting=written seed=$seed sdcard=written", SlotStateActivity.describe(context))
   }
@@ -83,7 +91,6 @@ class SlotStateTest {
   fun f_aShellFontScaleUpdatesTheSettingAndObservers() {
     // `settings put system font_scale V` through the test run's shell does what `fontscale V` does: the configuration,
     // Settings.System.FONT_SCALE and that setting's observers (DeviceControls.setFontScale).
-    assumeTrue("apksim's shell and font_scale control", Build.FINGERPRINT == "robolectric")
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val context = instrumentation.targetContext
     val resolver = context.contentResolver

@@ -103,7 +103,16 @@ Set device declarations before app startup with `--feature NAME`, `--feature NAM
 `--build MODEL=SimPhone`. Repeat options to set other fields, including `TIME` in milliseconds
 and `VERSION.SECURITY_PATCH`. The last value wins. The API level stays fixed. Use `--serial VALUE`
 for a simulated serial. Without it, unprivileged calls to `Build.getSerial()` raise a security
-exception. Declaring a feature does not provide physical hardware.
+exception. Declaring a feature does not provide physical hardware. Explicit identity values
+also feed guest system property reads and `adb shell getprop`. Native property reads and
+the adb connection banner keep their defaults.
+
+Use `--setting global:KEY=VALUE`, `secure:KEY=VALUE` or `system:KEY=VALUE` to initialize
+Settings before the application starts. Repeat the option for more keys. Explicit
+`--font-scale` and `--anim-scale` take precedence over scale settings. Use `--bluetooth`
+to set Bluetooth state. Named slots retain ordinary settings across launches. Live values
+such as radio state and display scales follow the current device. Test runs get their own
+settings. Use the simulated shell for privileged writes.
 
 Use `--location LAT,LNG` for a simulated fix before application startup. Over control, use
 `location LAT LNG`, `location run`, `location bike`, `location drive`, `location` or `location none`.
@@ -473,6 +482,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   access to the host, on a Mac less what the sandbox denies.
   The control client can write a screenshot to a path on the host. Use a token on a shared machine.
 - Supported launch options include `--activity NAME`, `--ez KEY true|false`, `--device NAME`, `--appearance light|dark`, `--font-scale FACTOR`, `--soft-keyboard`, `--permissions ask|screen|grant|deny`, `--headless`, `--shot FILE`,
+  `--build FIELD=VALUE`, `--serial VALUE`, `--feature NAME[=false]`, `--setting TABLE:KEY=VALUE`,
   `--max-fps N`, `--processes one|declared`, `--timezone ZONE`, `--clock TIME`, `--anim-scale N`, `--no-activity`, `--broadcast INTENT`,
   `--exit-after-first-frame`, `--control PORT|auto`, `--control-token-file FILE`, `--no-sandbox` and `--timeout SEC`.
   `--no-activity` starts the application headlessly, with adb and control available on request. Commands such as `back`

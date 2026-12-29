@@ -22,6 +22,7 @@ final class AdbListeners {
 
   private static AdbListeners of(Vm vm) { return vm.state(AdbListeners.class, unused -> new AdbListeners()); }
   static void enable(Vm vm) { of(vm).enabled = true; }
+  static boolean enabled(Vm vm) { return of(vm).enabled; }
 
   /** Retain GuestNet's checks for any host socket. Resolve this only if an app uses a listener. */
   static Core.Op server(String name, String desc, Core.Op guarded) {

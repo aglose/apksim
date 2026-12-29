@@ -271,6 +271,37 @@ public final class DataSlotTest {
     }
   }
 
+  private static void settings(Path folder) throws Exception {
+    String longValue = "á=".repeat(40000);
+    Vm first = guest();
+    try (var slot = DataSlot.open(first, "settings", true)) {
+      DeviceSettings.applySettings(first, List.of("global:marker=" + longValue, "secure:empty=", "global:wifi_on=0"), false, false);
+    }
+    Path path = folder.resolve("settings-0.bin");
+    byte[] saved = Files.readAllBytes(path);
+    Vm next = guest();
+    try (var slot = DataSlot.open(next, "settings", false)) {
+      expect(DeviceSettings.snapshot(next), java.util.Map.of("global.marker", longValue, "secure.empty", ""));
+      DeviceSettings.applySettings(next, List.of("global:marker=replaced"), false, false);
+    }
+    Vm third = guest();
+    try (var slot = DataSlot.open(third, "settings", false)) {
+      expect(DeviceSettings.snapshot(third).get("global.marker"), "replaced");
+    }
+    saved[saved.length - 1] ^= 1;
+    Files.write(path, saved);
+    Vm bad = guest();
+    reject(bad, "settings");
+    expect(DeviceSettings.snapshot(bad).isEmpty(), true);
+    Files.write(path, java.util.Arrays.copyOf(saved, saved.length / 2));
+    reject(guest(), "settings");
+    Vm clean = guest();
+    try (var slot = DataSlot.open(clean, "settings", true)) {
+      expect(DeviceSettings.snapshot(clean).isEmpty(), true);
+    }
+    try (var slot = DataSlot.open(guest(), "settings", false)) { /* old format without settings */ }
+  }
+
   private static void restart(String slots) throws Exception {
     try (AppRestarts restarts = new AppRestarts()) {
       Vm vm = guest();
@@ -286,6 +317,7 @@ public final class DataSlotTest {
         vm.system.exit.accept(3); // NEW_TASK alone isn't a restart
         expect(last[0], 3);
         DataSlot.seed(vm, List.of("files/marker=text:kept"), List.of());
+        DeviceSettings.shell(vm, List.of("settings", "put", "secure", "after_restart", "kept"));
         String editor = "Landroid/content/SharedPreferences$Editor;";
         Object edit = vm.call(prefs(vm), "edit", "()" + editor);
         vm.call(edit, "putInt", "(Ljava/lang/String;I)" + editor, "answer", 42);
@@ -311,6 +343,7 @@ public final class DataSlotTest {
         vm.system.exit.accept(7); // late callback from the previous generation
         expect(last[0], 3);
         expect(next.storage.present(ROOT + "files/marker"), true);
+        expect(DeviceSettings.shell(next, List.of("settings", "get", "secure", "after_restart")), "kept\n");
         expect(next.framework.pending.isEmpty(), true);
         expect(next.call(prefs(next), "getInt", "(Ljava/lang/String;I)I", "answer", 0), 42);
       }
@@ -417,6 +450,7 @@ public final class DataSlotTest {
         expect(wait.answer().getNow(null), "failed error: app restarted");
         expect(control.poll(0), null);
       }
+      settings(tmp.resolve("cache/art-data/pkg-check.client"));
       restart(null);
       restart("relaunch");
       try (AppRestarts loop = new AppRestarts()) {

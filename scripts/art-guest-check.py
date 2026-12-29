@@ -85,6 +85,32 @@ def suite(args, check):
         "OnceOnlyProviderTest": "theProviderIsInstalledForTheFirstTest theProviderIsStillInstalledForTheNextTest",
     }, declared=True)
 
+    check("Device identity at launch", {
+        "DeviceIdentityTest": (
+            "theSerialLooksLikeADevicesAndIsThereBeforeTheApplicationStarts "
+            "aFeatureGivenAtLaunchIsThereBeforeTheApplicationStarts "
+            "aDefaultFeatureTakenAwayAtLaunchIsGone bluetoothOffAtLaunchIsOffBeforeTheApplicationStarts "
+            "aBuildFieldGivenAtLaunchIsThereBeforeTheApplicationStarts"),
+        "BuildOverridesTest": "buildTimeAndSecurityPatchHaveTheirDeclaredTypes",
+    }, flags=("--serial", "R5CT20ABCDE", "--feature", "android.hardware.camera.any",
+              "--feature", "android.hardware.wifi=false", "--bluetooth", "off",
+              "--build", "MODEL=SimPhone9", "--build", "TIME=1704106800123",
+              "--build", "VERSION.SECURITY_PATCH=2024-01-05",
+              "-e", "serial", "R5CT20ABCDE", "-e", "feature", "android.hardware.camera.any",
+              "-e", "absentFeature", "android.hardware.wifi", "-e", "bluetooth", "off",
+              "-e", "model", "SimPhone9", "-e", "buildTime", "1704106800123",
+              "-e", "securityPatch", "2024-01-05"))
+    check("Settings at launch and test isolation", {
+        "SlotStateTest": (
+            "a_whatATestWritesIsGoneForTheNext b_aTestStartsWithNothingInSdcardOrTheSettingsButTheSeed "
+            "c_aSeededSettingIsThereForEveryTest d_aSeedForADeviceControlsKeyGoesThroughThatControl "
+            "e_aSeededFontScaleReachesTheTestsActivities"),
+    }, flags=("--setting", "global:apksim_slot_seed=seeded", "--setting", "global:animator_duration_scale=0.5",
+              "--setting", "system:font_scale=1.15", "--setting", "system:font_scale=1.3",
+              "-e", "settingSeed", "seeded", "-e", "animSeed", "0.5", "-e", "fontSeed", "1.3"))
+    check("Settings changes from the shell", {
+        "SlotStateTest": "f_aShellFontScaleUpdatesTheSettingAndObservers",
+    })
     check("Guest system services", {
         "SystemServiceManagersTest": "aBlobIsWrittenFromAnOffset aCommittedBlobIsReadAndLeased "
                                      "aBlobWithAnotherDigestIsRefused theSdkSandboxLoadsNothingAndKeepsTheAppsInterfaces",

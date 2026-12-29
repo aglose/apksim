@@ -3,6 +3,17 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## ART settings
+
+DeviceSettings applies validated launch seeds after slot restoration and before application startup.
+Each instrumentation VM starts from the launch seeds. A secondary process receives the parent's
+current snapshot, including live overrides. Its own launch must not replay stale seeds.
+A named slot saves ordinary settings after the GuestFiles stream in image version 2. The checksum
+covers both sections and must match before any settings are applied. Images with no settings use
+version 1. Older builds cannot open version 2. An unslotted app restart carries just a map of
+strings with its transient file image. DeviceSettingsTest checks scale precedence, observers and
+live changes. DataSlotTest covers both restarts, repeated opens, corrupt images and fresh slots.
+
 ## Code notes
 - `Storage`: per-PID scratch under `work/tmp` (swept on next launch) and persistent app data under
   `work/cache/data/<pkg>/default` (or `instance-N` when several run); `--fresh` empties the slot it takes first.

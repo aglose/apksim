@@ -2,7 +2,11 @@ package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /** android.provider.Settings: the values of a phone as it comes out of the box. An app may read them and not change them. */
@@ -11,24 +15,95 @@ final class DeviceSettings {
   private static final String S = "Ljava/lang/String;", CR = "Landroid/content/ContentResolver;", URI = Extras.URI_TYPE;
 
   private String androidId;
-  private final java.util.Map<String, String> overrides = new java.util.HashMap<>();
+  private final Map<String, String> overrides = new HashMap<>();
+  private static final String ANIM = "global.animator_duration_scale", FONT = "system.font_scale";
+  private static final Set<String> LIVE = Set.of(ANIM, FONT, "global.bluetooth_on", "global.airplane_mode_on",
+      "global.wifi_on", "global.mobile_data", "global.zen_mode", "global.adb_enabled", "secure.ui_night_mode",
+      "system.show_touches");
 
-  static java.util.Map<String, String> snapshot(Vm vm) {
-    DeviceSettings state = vm.state(DeviceSettings.class, v -> new DeviceSettings());
+  private static DeviceSettings of(Vm vm) { return vm.state(DeviceSettings.class, ignored -> new DeviceSettings()); }
+
+  private static float scale(String key, String value) {
+    try {
+      if (key.equals(FONT)) return DisplayControls.scale(value);
+      float f = Float.parseFloat(value);
+      if (Float.isFinite(f) && f >= 0) return f;
+    } catch (NumberFormatException ignored) { }
+    throw new IllegalArgumentException("invalid scale for " + key);
+  }
+
+  static void validateSetting(String setting) {
+    int eq = setting == null ? -1 : setting.indexOf('=');
+    if (eq < 0 || !setting.substring(0, eq).matches("(global|secure|system):[A-Za-z0-9_.-]+"))
+      throw new IllegalArgumentException("--setting takes global|secure|system:KEY=VALUE");
+    String key = setting.substring(0, eq).replace(':', '.');
+    if (key.equals("global.bluetooth_on")) throw new IllegalArgumentException("use --bluetooth on|off instead of --setting global:bluetooth_on");
+    if (key.equals(ANIM) || key.equals(FONT)) scale(key, setting.substring(eq + 1));
+  }
+
+  /** A launch applies all seeds after slot restore. Explicit scale flags win, regardless of argument order. */
+  static void applySettings(Vm vm, List<String> settings, boolean explicitFontScale, boolean explicitAnimScale) {
+    if (settings.isEmpty()) return;
+    Map<String, String> values = new HashMap<>();
+    for (String setting : settings) {
+      validateSetting(setting);
+      int eq = setting.indexOf('=');
+      values.put(setting.substring(0, eq).replace(':', '.'), setting.substring(eq + 1));
+    }
+    String font = values.remove(FONT), anim = values.remove(ANIM);
+    if (font != null) {
+      if (!explicitFontScale) vm.framework.fontScale = scale(FONT, font);
+      Configs.of(vm).refresh();
+    }
+    if (anim != null && !explicitAnimScale) vm.framework.animScale = scale(ANIM, anim);
+    putAll(vm, values);
+  }
+
+  /** A child process inherits even temporary settings. A future launch must use its own device state. */
+  static Map<String, String> persistent(Vm vm) {
+    Map<String, String> values = snapshot(vm);
+    values.keySet().removeAll(LIVE);
+    return values;
+  }
+
+  static void restore(Vm vm, Map<String, String> values) {
+    DeviceSettings state = of(vm);
+    synchronized (state) {
+      values.forEach((key, value) -> {
+        if (!LIVE.contains(key) && key.matches("(global|secure|system)\\.[A-Za-z0-9_.-]+")) state.overrides.put(key, value);
+      });
+    }
+  }
+
+  // Writing a setting does not operate a radio. Only a change to the corresponding control replaces it.
+  static void radiosChanged(Vm vm, Connectivity.Radios old, Connectivity.Radios next) {
+    if (old.wifi() != next.wifi()) liveChanged(vm, "global", "wifi_on");
+    if (old.mobile() != next.mobile()) liveChanged(vm, "global", "mobile_data");
+    if (old.airplane() != next.airplane()) liveChanged(vm, "global", "airplane_mode_on");
+  }
+
+  static void liveChanged(Vm vm, String table, String name) {
+    DeviceSettings state = of(vm);
+    synchronized (state) { state.overrides.remove(table + "." + name); }
+    changed(vm, table, name);
+  }
+
+  static Map<String, String> snapshot(Vm vm) {
+    DeviceSettings state = of(vm);
     synchronized (state) { return new java.util.LinkedHashMap<>(state.overrides); }
   }
 
-  static void putAll(Vm vm, java.util.Map<String, String> values) {
-    DeviceSettings state = vm.state(DeviceSettings.class, v -> new DeviceSettings());
+  static void putAll(Vm vm, Map<String, String> values) {
+    DeviceSettings state = of(vm);
     synchronized (state) { state.overrides.putAll(values); }
   }
 
   /** Settings changed through the simulated shell, separate from an app's own write permissions. */
-  static String shell(Vm vm, java.util.List<String> words) throws java.io.IOException {
-    if (words.size() < 4 || !java.util.Set.of("system", "secure", "global").contains(words.get(2))
+  static String shell(Vm vm, List<String> words) throws java.io.IOException {
+    if (words.size() < 4 || !Set.of("system", "secure", "global").contains(words.get(2))
         || !words.get(3).matches("[A-Za-z0-9_.-]+")) throw new java.io.IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
     String table = words.get(2), name = words.get(3), key = table + "." + name, op = words.get(1);
-    DeviceSettings state = vm.state(DeviceSettings.class, v -> new DeviceSettings());
+    DeviceSettings state = of(vm);
     if (op.equals("get") && words.size() == 4) return state.text(vm, table, name) + "\n";
     if (key.equals("global.bluetooth_on") && !op.equals("get")) {
       if (!op.equals("put") || words.size() != 5 || !words.get(4).matches("[01]"))
@@ -36,10 +111,20 @@ final class DeviceSettings {
       Commands.device(vm, "bluetooth", words.get(4));
       return "";
     }
-    synchronized (state) {
-      if (op.equals("put") && words.size() == 5) state.overrides.put(key, words.get(4));
-      else if (op.equals("delete") && words.size() == 4) state.overrides.remove(key);
-      else throw new java.io.IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
+    if (op.equals("put") && words.size() == 5 && (key.equals(ANIM) || key.equals(FONT))) {
+      float value;
+      try { value = scale(key, words.get(4)); }
+      catch (IllegalArgumentException bad) { throw new java.io.IOException(bad.getMessage(), bad); }
+      if (key.equals(ANIM)) vm.framework.animScale = value;
+      else if (vm.instrumentation != null) InstrumentationApi.main(vm,
+          () -> DisplayControls.command(vm.framework, "fontscale", Float.toString(value)));
+      else DisplayControls.command(vm.framework, "fontscale", Float.toString(value));
+    } else {
+      synchronized (state) {
+        if (op.equals("put") && words.size() == 5) state.overrides.put(key, words.get(4));
+        else if (op.equals("delete") && words.size() == 4) state.overrides.remove(key);
+        else throw new java.io.IOException("usage: settings get|put|delete TABLE KEY [VALUE]");
+      }
     }
     if (vm.processes != null) vm.processes.settingChanged(words);
     changed(vm, table, name);
@@ -89,7 +174,8 @@ final class DeviceSettings {
       case "global.mobile_data" -> Connectivity.radios(vm).mobile() ? "1" : "0";
       case "global.airplane_mode_on" -> Connectivity.radios(vm).airplane() ? "1" : "0";
       case "global.bluetooth_on" -> Bluetooth.enabled(vm) ? "1" : "0";
-      case "global.adb_enabled", "global.data_roaming", "global.mode_ringer_streams_affected",
+      case "global.adb_enabled" -> AdbListeners.enabled(vm) ? "1" : "0";
+      case "global.data_roaming", "global.mode_ringer_streams_affected",
            "global.stay_on_while_plugged_in", "global.debug_view_attributes", "global.zen_mode", "global.low_power", "global.http_proxy_on" -> "0";
       case "global.auto_time", "global.auto_time_zone", "global.device_provisioned", "global.boot_count", "global.usb_mass_storage_enabled", "global.install_non_market_apps" -> "1";
       case "global.mode_ringer" -> "2";
@@ -116,7 +202,7 @@ final class DeviceSettings {
         : "Permission denial: writing to settings requires:android.permission.WRITE_SECURE_SETTINGS"));
     if (name.equals("isLocationProviderEnabled")) return Locations.provider(vm, a[1]) ? 1 : 0;
     if (!name.startsWith("get") || !args.startsWith("(" + CR + S)) return Platform.MISSING;
-    String text = vm.state(DeviceSettings.class, v -> new DeviceSettings()).text(vm, table, (String) a[1]);
+    String text = of(vm).text(vm, table, (String) a[1]);
     if (table.equals("secure") && String.valueOf(a[1]).startsWith("bluetooth_"))
       throw new Vm.Thrown(new SecurityException("Settings key: <" + a[1] + "> is not readable. From S+, settings keys annotated with @hide are restricted to system_server and system apps only, unless they are annotated with @Readable."));
     if (name.equals("getString")) return text;

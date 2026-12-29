@@ -27,6 +27,7 @@ record DeviceIdentity(List<String> features, List<String> build, String serial) 
       for (String spec : build) fields.put(spec.substring(0, spec.indexOf('=')), parse(spec));
       context.buildFields = Map.copyOf(fields);
     }
+    context.buildProperties = BuildProperties.snapshot(context.buildFields, serial);
   }
 
   void appendTo(List<String> args) {

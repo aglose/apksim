@@ -20,7 +20,8 @@ import static java.nio.file.StandardOpenOption.*;
 /** An opt-in ART slot is one atomically replaced image, never a directory tree supplied by the guest.
  * Take it before application startup. Close after guest threads stop and before database file cleanup. */
 final class DataSlot implements AutoCloseable {
-  private static final int MAGIC = 0x41525401;
+  private static final int MAGIC = 0x41525401, WITH_SETTINGS = 0x41525402;
+  private static final int MAX_SETTINGS = 4096, MAX_SETTING_BYTES = 4 << 20;
   private static final Set<Path> claimed = new HashSet<>();
   private Vm vm;
   private final Path path;
@@ -92,10 +93,28 @@ final class DataSlot implements AutoCloseable {
     CRC32C checksum = new CRC32C();
     try (DataInputStream in = new DataInputStream(new CheckedInputStream(
         new BufferedInputStream(Files.newInputStream(path, READ, NOFOLLOW_LINKS)), checksum))) {
-      if (in.readInt() != MAGIC) throw new IOException("unknown ART data slot format");
+      int format = in.readInt();
+      if (format != MAGIC && format != WITH_SETTINGS) throw new IOException("unknown ART data slot format");
       vm.storage.restore(in);
+      var settings = new java.util.HashMap<String, String>();
+      if (format == WITH_SETTINGS) {
+        int count = in.readInt(), remaining = MAX_SETTING_BYTES;
+        if (count < 0 || count > MAX_SETTINGS) throw new IOException("invalid ART slot settings count");
+        for (int i = 0; i < count; i++) {
+          String key = in.readUTF();
+          int length = in.readInt();
+          remaining -= key.length();
+          if (length < 0 || length > remaining) throw new IOException("invalid ART slot setting");
+          remaining -= length;
+          byte[] bytes = new byte[length];
+          in.readFully(bytes);
+          if (settings.put(key, new String(bytes, java.nio.charset.StandardCharsets.UTF_8)) != null)
+            throw new IOException("duplicate ART slot setting");
+        }
+      }
       long expected = checksum.getValue();
       if (in.readLong() != expected || in.read() != -1) throw new IOException("corrupt ART data slot");
+      DeviceSettings.restore(vm, settings);
     }
   }
 
@@ -107,8 +126,24 @@ final class DataSlot implements AutoCloseable {
       try (FileChannel file = FileChannel.open(tmp, WRITE, NOFOLLOW_LINKS);
            DataOutputStream out = new DataOutputStream(new CheckedOutputStream(
                new BufferedOutputStream(Channels.newOutputStream(file)), checksum))) {
-        out.writeInt(MAGIC);
+        var settings = DeviceSettings.persistent(vm);
+        // Keep the original image format for slots without saved settings.
+        out.writeInt(settings.isEmpty() ? MAGIC : WITH_SETTINGS);
         vm.storage.save(out);
+        if (!settings.isEmpty()) {
+          if (settings.size() > MAX_SETTINGS) throw new IOException("too many ART slot settings");
+          out.writeInt(settings.size());
+          int remaining = MAX_SETTING_BYTES;
+          for (var entry : settings.entrySet()) {
+            byte[] bytes = entry.getValue().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            remaining -= entry.getKey().length();
+            if (bytes.length > remaining) throw new IOException("ART slot settings too large");
+            remaining -= bytes.length;
+            out.writeUTF(entry.getKey());
+            out.writeInt(bytes.length);
+            out.write(bytes);
+          }
+        }
         out.writeLong(checksum.getValue());
         out.flush();
         file.force(true);

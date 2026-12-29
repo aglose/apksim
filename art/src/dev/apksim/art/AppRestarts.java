@@ -17,6 +17,7 @@ final class AppRestarts implements AutoCloseable {
   private final ArrayDeque<Long> times = new ArrayDeque<>();
   private DataSlot slot;
   private FileChannel image;
+  private java.util.Map<String, String> settings;
 
   AutoCloseable enter(Vm vm, String slots, boolean fresh, boolean enabled) throws IOException {
     if (slot != null) slot.resume(vm);
@@ -26,6 +27,8 @@ final class AppRestarts implements AutoCloseable {
         vm.storage.restore(in);
       }
       image = null;
+      DeviceSettings.restore(vm, settings);
+      settings = null;
       vm.framework.context.preferenceFiles = true;
     }
     Exit exit = enabled ? new Exit(vm) : null;
@@ -116,6 +119,7 @@ final class AppRestarts implements AutoCloseable {
     image = FileChannel.open(Files.createTempFile("apksim-art-restart-", ".tmp"),
         READ, WRITE, DELETE_ON_CLOSE, LinkOption.NOFOLLOW_LINKS);
     var out = new DataOutputStream(new BufferedOutputStream(Channels.newOutputStream(image)));
+    settings = DeviceSettings.persistent(vm);
     vm.storage.save(out);
     out.flush();
     image.position(0);

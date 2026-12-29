@@ -45,6 +45,7 @@ final class DisplayControls {
 
   static String command(Framework app, String verb, String arg) {
     Configs configs = Configs.of(app.vm);
+    int beforeNight = app.context.nightMode;
     try {
       switch (verb) {
         case "device" -> {
@@ -84,6 +85,7 @@ final class DisplayControls {
       return "error: " + e.getMessage();
     }
     int mask = configs.refresh();
+    if (beforeNight != app.context.nightMode) DeviceSettings.liveChanged(app.vm, "secure", "ui_night_mode");
     for (Win win : app.windows.shown()) {
       win.insetsDirty = true;
       win.requestLayout();

@@ -229,7 +229,11 @@ final class AdbShell {
             "ro.build.version.release", "17", "ro.product.cpu.abi", "arm64-v8a", "ro.product.cpu.abilist", "arm64-v8a",
             "ro.product.cpu.abilist64", "arm64-v8a", "ro.sf.lcd_density", Integer.toString(app.dpi), "sys.boot_completed", "1"));
         props.put("apksim.package", pkg);
-        if (n > 1) return props.getOrDefault(verb, args) + "\n";
+        props.putAll(app.vm.framework.context.buildProperties);
+        if (n > 1) {
+          String value = props.getOrDefault(verb, "");
+          return (value.isEmpty() ? args : value) + "\n";
+        }
         StringBuilder out = new StringBuilder();
         props.forEach((key, value) -> out.append("[").append(key).append("]: [").append(value).append("]\n"));
         return out.toString();

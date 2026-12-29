@@ -10,6 +10,8 @@ The launch, test discovery and each test VM share the declarations. They parse s
 Declared secondary processes and adb instrumentation inherit the options. Packages applies feature
 overrides after the device defaults. The device identity group in art-guest-check.py checks the
 startup values and typed Build fields. The serial stays unavailable unless explicitly set.
+BuildProperties snapshots the corresponding system properties before an app can mutate ABI arrays.
+The kit's SystemProperties and AdbShell share that snapshot. BuildPropertiesTest covers both paths.
 
 ## The launcher
 - `--plugin FILE.jar` is a local option, repeated in order. The launcher gives each absolute path its own

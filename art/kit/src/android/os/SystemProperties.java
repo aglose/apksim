@@ -4,7 +4,12 @@ package android.os;
 public final class SystemProperties {
   private SystemProperties() {}
 
+  // Explicit launch identity, shared with adb shell getprop. null keeps this device's usual defaults.
+  private static native String configured(String key);
+
   private static String known(String key) {
+    String value = configured(key);
+    if (value != null) return value;
     switch (key) {
       case "ro.build.version.sdk": return String.valueOf(Build.VERSION.SDK_INT);
       case "ro.build.version.release": return Build.VERSION.RELEASE;
@@ -31,7 +36,9 @@ public final class SystemProperties {
 
   public static String get(String key) { return known(key); }
   public static String get(String key, String otherwise) { String v = known(key); return v.isEmpty() ? otherwise : v; }
-  public static int getInt(String key, int otherwise) { return (int) getLong(key, otherwise); }
+  public static int getInt(String key, int otherwise) {
+    try { return Integer.decode(known(key)); } catch (NumberFormatException e) { return otherwise; }
+  }
   public static long getLong(String key, long otherwise) {
     try { return Long.decode(known(key)); } catch (NumberFormatException e) { return otherwise; }
   }

@@ -218,6 +218,7 @@ final class Connectivity {
     state.selected = profile;
     boolean rates = profile.rate(true) != before.rate(true) || profile.rate(false) != before.rate(false);
     state.change(vm, next, before == TrafficProfile.ONLINE && profile != TrafficProfile.ONLINE);
+    DeviceSettings.radiosChanged(vm, old, next);
     if (next.equals(old) && !rates) return state.status(vm);
     Object manager = vm.framework.context.instance(MANAGER);
     vm.call(manager, "radiosChanged", "(ZZZ)V", old.signal != signal ? 1 : 0, !old.online() && next.online() ? 1 : 0, rates ? 1 : 0);

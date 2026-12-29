@@ -30,6 +30,7 @@ final class AndroidContext {
   private final Vm vm;
   DeviceIdentity identity = DeviceIdentity.DEFAULT;
   Map<String, Object> buildFields = Map.of();
+  Map<String, String> buildProperties = Map.of();
   final GuestContent content = new GuestContent();
   final String pkg;
   final Permissions permissions;

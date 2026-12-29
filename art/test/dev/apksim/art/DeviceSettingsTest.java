@@ -1,0 +1,116 @@
+package dev.apksim.art;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/** Launch seeds, live device state and the Settings view of each guest. */
+public final class DeviceSettingsTest {
+  private static final String GLOBAL = DeviceSettings.OWNER + "$Global;", SYSTEM = DeviceSettings.OWNER + "$System;";
+  private static final String GET = "(Landroid/content/ContentResolver;Ljava/lang/String;)";
+
+  private static void expect(Object want, Object got) {
+    if (!Objects.equals(want, got)) throw new AssertionError("expected " + want + ", got " + got);
+  }
+
+  private static String read(Vm vm, String table, String name) throws IOException {
+    String result = DeviceSettings.shell(vm, List.of("settings", "get", table, name));
+    return result.substring(0, result.length() - 1);
+  }
+
+  private static void scales(Vm vm, float font, float anim) {
+    expect(font, vm.framework.fontScale);
+    expect(Float.floatToIntBits(font), Beans.value(Configs.of(vm).shared(), "fontScale", "F"));
+    expect(Float.floatToIntBits(font), vm.callStatic(SYSTEM, "getFloat", GET + "F", null, "font_scale"));
+    expect(Float.floatToIntBits(anim), vm.callStatic(GLOBAL, "getFloat", GET + "F", null, "animator_duration_scale"));
+    expect(Float.floatToIntBits(anim), vm.callStatic("Landroid/animation/ValueAnimator;", "getDurationScale", "()F"));
+  }
+
+  private static void launch() throws IOException {
+    Vm vm = new Vm(List.of(), "fixture");
+    Connectivity.Profile.ONLINE.blockedLaunch().initialize(vm);
+    DeviceSettings.restore(vm, Map.of("global.example", "old", "system.persisted", "yes",
+        "global.wifi_on", "0", "global.bluetooth_on", "0", "system.font_scale", "2"));
+    expect(Map.of("global.example", "old", "system.persisted", "yes"), DeviceSettings.snapshot(vm));
+    scales(vm, 1, 1);
+    for (String bad : List.of("", "system:", "secure:=value", "system:abc", "system: =3", "other:key=value",
+        "global:bluetooth_on=1", "global:animator_duration_scale=-1", "global:animator_duration_scale=NaN",
+        "system:font_scale=", "system:font_scale=0", "system:font_scale=Infinity", "system:font_scale=1=2")) {
+      try {
+        DeviceSettings.applySettings(vm, List.of("global:example=partial", bad), false, false);
+        throw new AssertionError("accepted " + bad);
+      } catch (IllegalArgumentException expected) { }
+      expect("old", read(vm, "global", "example"));
+    }
+    DeviceSettings.applySettings(vm, List.of("global:example=one", "global:example=two=three: four", "secure:empty=",
+        "system:font_scale=1.15", "system:font_scale=1.3", "global:animator_duration_scale=0.5",
+        "global:wifi_on=7", "global:mobile_data=8", "global:airplane_mode_on=9", "secure:ui_night_mode=3",
+        "global:zen_mode=1", "system:show_touches=1"), false, false);
+    scales(vm, 1.3f, 0.5f);
+    expect("two=three: four", vm.callStatic(GLOBAL, "getString", GET + "Ljava/lang/String;", null, "example"));
+    expect("", read(vm, "secure", "empty"));
+    expect(Map.of("global.example", "two=three: four", "secure.empty", "", "system.persisted", "yes"),
+        DeviceSettings.persistent(vm));
+    expect(true, Connectivity.radios(vm).wifiConnected());
+    Connectivity.command(vm, "wifi signal -70");
+    expect("7", read(vm, "global", "wifi_on"));
+    Connectivity.command(vm, "wifi off");
+    expect("0", read(vm, "global", "wifi_on"));
+    expect("8", read(vm, "global", "mobile_data"));
+    expect("9", read(vm, "global", "airplane_mode_on"));
+    Connectivity.command(vm, "offline");
+    expect("1", read(vm, "global", "airplane_mode_on"));
+    DisplayControls.command(vm.framework, "appearance", "light");
+    expect("3", read(vm, "secure", "ui_night_mode"));
+    DisplayControls.command(vm.framework, "appearance", "dark");
+    expect("2", read(vm, "secure", "ui_night_mode"));
+    expect("0", read(vm, "global", "adb_enabled"));
+    AdbListeners.enable(vm);
+    expect("1", read(vm, "global", "adb_enabled"));
+
+    Vm fresh = new Vm(List.of(), "fixture");
+    DeviceSettings.applySettings(fresh, List.of("system:font_scale=2", "global:animator_duration_scale=0"), true, true);
+    scales(fresh, 1, 1);
+    expect("null", read(fresh, "global", "example"));
+    DeviceSettings.restore(fresh, DeviceSettings.persistent(vm));
+    expect("two=three: four", read(fresh, "global", "example"));
+    expect("0", read(fresh, "global", "mobile_data"));
+    expect("0", read(fresh, "global", "adb_enabled"));
+  }
+
+  private static void shell() throws IOException {
+    Vm vm = new Vm(List.of(), "fixture");
+    vm.framework.launch("Landroid/app/Activity;");
+    var observer = new Vm.Obj(GuestContent.OBSERVER);
+    int[] calls = {0};
+    observer.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("onChange(Z)V"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        scales(guest, 1.5f, 1);
+        calls[0]++;
+        return null;
+      }
+    };
+    Object uri = vm.callStatic(SYSTEM, "getUriFor", "(Ljava/lang/String;)" + Extras.URI_TYPE, "font_scale");
+    vm.call(vm.framework.context.instance(GuestContent.RESOLVER), "registerContentObserver",
+        "(" + Extras.URI_TYPE + "Z" + GuestContent.OBSERVER + ")V", uri, 0, observer);
+    DeviceSettings.shell(vm, List.of("settings", "put", "system", "font_scale", "1.5"));
+    expect(1, calls[0]);
+    DeviceSettings.shell(vm, List.of("settings", "put", "global", "animator_duration_scale", "0"));
+    scales(vm, 1.5f, 0);
+    expect(Map.of(), DeviceSettings.snapshot(vm));
+    try {
+      DeviceSettings.shell(vm, List.of("settings", "put", "system", "font_scale", "-1"));
+      throw new AssertionError("invalid font scale");
+    } catch (IOException expected) { }
+    expect(1, calls[0]);
+    scales(vm, 1.5f, 0);
+  }
+
+  public static void main(String[] args) throws IOException {
+    launch();
+    shell();
+    System.out.println("ART Settings launch, slot, live values, scales and observers passed");
+  }
+}

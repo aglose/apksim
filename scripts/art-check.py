@@ -77,7 +77,7 @@ def test_jar(tmp):
     tests += ["MediaSessionTest", "MediaSamplesTest"]
     tests.append("LooperTest")
     tests.append("FramePacingTest")
-    tests += ["WindowsTest", "InputEventTest", "DeviceStateTest", "BrowserProviderTest", "WebControllersTest"]
+    tests += ["WindowsTest", "InputEventTest", "DeviceStateTest", "DeviceSettingsTest", "BuildPropertiesTest", "BrowserProviderTest", "WebControllersTest"]
     if os.environ.get("APKSIM_TEST_ART_WEBVIEW") == "1":
         tests.append("WebViewTest")
     tests.append("StatesTest")
