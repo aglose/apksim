@@ -36,6 +36,11 @@ scripts/instrument.py app.apk app-androidTest.apk --affected-by deps.json.gz --d
 - `scripts/affected.py show FILE [--changed PATH... | --diff REV]` prints what a deps file holds and which recorded
   tests a change selects, without running anything.
 
+Both commands accept `--engine art`. Record a map with the same engine that will use it.
+ART observes DEX method entry for the selected packages, including calls on guest worker threads.
+Shared class setup and teardown count for every test of that class. Use a separate run for coverage
+and keep `--processes one` when the app declares secondary processes.
+
 ## In CI
 
 [`examples/affected-tests.yml`](examples/affected-tests.yml) is a GitHub Actions workflow to copy, with

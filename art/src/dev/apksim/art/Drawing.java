@@ -24,7 +24,10 @@ final class Drawing {
   }
 
   static void draw(Vm vm, Obj d, GuestCanvas c) {
-    if (c.dry && d.type.startsWith("Landroid/")) return; // platform drawables only leave pixels
+    if (c.dry && d.type.startsWith("Landroid/")) {
+      if (c.recordingView()) MovieFrames.drawable(d, c);
+      return;
+    }
     vm.call(d, "draw", Widget.CANVAS, c.peer);
   }
 
@@ -36,28 +39,30 @@ final class Drawing {
     try { run.run(); } finally { while (c.saveCount() > count) c.restore(); }
   }
 
-  /** Run the drawing callbacks of views that asked for it, on a canvas that keeps nothing. */
-  static void refresh(Widget w) {
+  /** Run the drawing callbacks of views that asked for it, without rasterizing. */
+  static void refresh(Widget w, MovieFrames movie) {
     if (w.visibility != 0 || w.width == 0 || w.height == 0) return;
     if (!w.drawDirty && !w.childDirty) return;
     w.vComputeScroll();
     if (w.drawDirty) {
-      GuestCanvas c = new GuestCanvas(RenderNodes.CANVAS, w.width, w.height, new java.util.ArrayList<>() {
-        @Override public boolean add(java.util.function.Consumer<GuestCanvas> op) { return false; }
-      });
-      c.dry = true;
-      try {
+      try (GuestCanvas c = GuestCanvas.traversal(w.width, w.height, movie)) {
         if ((w.scrollX | w.scrollY) != 0) c.concat(AffineTransform.getTranslateInstance(-w.scrollX, -w.scrollY));
-        w.vRender(c.peer);
-      } finally { c.close(); }
+        c.render(w, null);
+      }
       return;
     }
     w.childDirty = false;
-    for (View c : java.util.List.copyOf(w.children)) if (c instanceof Widget k && (k.drawDirty || k.childDirty)) refresh(k);
+    for (View c : java.util.List.copyOf(w.children)) if (c instanceof Widget k && (k.drawDirty || k.childDirty)) refresh(k, movie);
   }
 
   /** Paint a child with its transform, alpha, shadow and clip. The canvas is in its parent's coordinates. */
   static boolean child(Widget w, GuestCanvas c) {
+    MovieFrames.Picture parent = c.beginChild(w);
+    try { return drawChild(w, c); }
+    finally { c.endChild(parent); }
+  }
+
+  private static boolean drawChild(Widget w, GuestCanvas c) {
     Vm vm = w.vm;
     boolean dry = c.dry;
     if (dry && !w.drawDirty && !w.childDirty && w.animation == null) return false; // a hidden one still ends its animation
@@ -75,8 +80,22 @@ final class Drawing {
       }
     }
     if (w.visibility != 0 && moving == null && !w.fading || w.width <= 0 || w.height <= 0) { w.drawDirty = w.childDirty = false; return more; }
+    if (paint(w, c, moving, null) && more && !dry) vm.framework.invalidate();
+    return more;
+  }
+
+  /** Playback never computes a scroll, advances an animation or asks a guest for an outline. */
+  static void replay(Widget w, GuestCanvas c, MovieFrames movie) {
+    MovieFrames.Picture picture = movie.get(w);
+    if (picture == null || w.visibility != 0 && picture.moving == null && !w.fading || w.width <= 0 || w.height <= 0) return;
+    paint(w, c, picture.moving, picture);
+  }
+
+  private static boolean paint(Widget w, GuestCanvas c, Animations.Transform moving, MovieFrames.Picture replay) {
+    Vm vm = w.vm;
+    boolean dry = c.dry;
     float alpha = Math.max(0, Math.min(1, w.alphaF * w.transitionAlpha * (moving == null ? 1 : moving.alpha)));
-    if (alpha <= 0 && !dry) return more;
+    if (alpha <= 0 && !dry) return false;
     int count = c.save();
     try {
       AffineTransform place = AffineTransform.getTranslateInstance(w.l, w.t);
@@ -85,10 +104,10 @@ final class Drawing {
       c.concat(place);
       Rectangle bounds = new Rectangle(0, 0, w.width, w.height);
       boolean clip = !(w.parent instanceof Group p) || p.clipChildren;
-      if (!dry && clip && c.rejects(bounds) && w.getZ() == 0) return more;
+      if (!dry && clip && c.rejects(bounds) && w.getZ() == 0) return false;
       Shape outline = null;
       float solid = 1;
-      if (w.outlineProvider != null && (w.clipOutline || w.getZ() > 0) && !dry) {
+      if (replay == null && w.outlineProvider != null && (w.clipOutline || w.getZ() > 0) && !dry) {
         Obj edge = vm.construct(Paths.OUTLINE);
         vm.call(w.outlineProvider, "getOutline", "(Landroid/view/View;" + Paths.OUTLINE + ")V", w.peer, edge);
         outline = edge.data instanceof Shape s ? s : null;
@@ -109,10 +128,10 @@ final class Drawing {
         c.saveLayer(clip || w.layerType != 0 ? bounds : null, ink, w.renderEffect == null ? null : Effects.effect(w.renderEffect));
       }
       if ((w.scrollX | w.scrollY) != 0) c.concat(AffineTransform.getTranslateInstance(-w.scrollX, -w.scrollY));
-      c.nested(w.width, w.height, () -> w.vRender(c.peer));
+      if (replay != null) replay.play(c);
+      else c.nested(w.width, w.height, () -> c.render(w, moving));
     } finally { while (c.saveCount() > count) c.restore(); }
-    if (more && !dry) vm.framework.invalidate();
-    return more;
+    return true;
   }
 
   private static int scale(int argb, float by) { return Math.round((argb >>> 24) * by) << 24 | argb & 0xffffff; }

@@ -17,6 +17,7 @@ final class AdbServer implements AutoCloseable {
   private final Set<Socket> peers = ConcurrentHashMap.newKeySet();
   private final Vm vm;
   private final Control control;
+  private final AdbSync storage;
 
   static AdbServer listen(int port, Vm vm, Control control) throws IOException {
     if (port < 0) return null;
@@ -44,6 +45,7 @@ final class AdbServer implements AutoCloseable {
 
   private AdbServer(int port, Vm vm, Control control) throws IOException {
     this.vm = vm;
+    storage = new AdbSync(vm);
     AdbListeners.enable(vm);
     this.control = control;
     server = new ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"));
@@ -78,7 +80,8 @@ final class AdbServer implements AutoCloseable {
   @Override public void close() throws IOException {
     server.close();
     for (Socket peer : peers) peer.close();
-    AdbTests.of(vm).close();
+    try { AdbTests.of(vm).close(); }
+    finally { storage.close(); }
   }
 
   private static int checksum(byte[] bytes, int off, int len) {
@@ -172,7 +175,7 @@ final class AdbServer implements AutoCloseable {
     final class Stream extends OutputStream {
       final int local, remote;
       final boolean sync, readsInput;
-      final AdbShell shell = new AdbShell(vm, control);
+      final AdbShell shell = new AdbShell(vm, control, storage);
       final Socket target;
       final BlockingQueue<Boolean> ack = new ArrayBlockingQueue<>(1);
       final BlockingQueue<byte[]> incoming = new ArrayBlockingQueue<>(1);
@@ -267,7 +270,7 @@ final class AdbServer implements AutoCloseable {
         try {
           if (closed) return;
           if (target != null) forward();
-          else if (sync) AdbSync.serve(vm.storage, input, this);
+          else if (sync) storage.serve(input, this);
           else {
             boolean v2 = service.startsWith("shell,v2");
             byte[] answer;

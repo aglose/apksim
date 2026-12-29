@@ -13,6 +13,7 @@ final class ArmLibc {
   private final ArmRuntime rt;
   private final ArmMemory mem;
   final ArmLooper looper;
+  final ArmInput input;
   final ArmSync sync;
   private final ArmThreads threads;
   private final ArmMaps maps;
@@ -25,9 +26,10 @@ final class ArmLibc {
   final ArmAssets assets;
   private final ArmPosix posix;
   final ArmWindow windows;
+  final Map<Long, NativeActivity> activities = new ConcurrentHashMap<>();
   private final ArmGl gl;
   private final ArmZlib zlib;
-  private final ArmBitmaps bitmaps;
+  final ArmBitmaps bitmaps;
   private final Map<String, Long> strings = new HashMap<>();
   private final Set<Long> locales = ConcurrentHashMap.newKeySet();
   private final Random random = new Random(1);
@@ -37,6 +39,7 @@ final class ArmLibc {
     this.rt = rt;
     mem = rt.mem;
     looper = new ArmLooper(rt);
+    input = new ArmInput(mem, looper);
     sync = new ArmSync(rt);
     threads = new ArmThreads(rt);
     maps = new ArmMaps(mem);
@@ -520,6 +523,7 @@ final class ArmLibc {
     if (f == null) f = ArmMath.bind(name);
     if (f == null) f = time.bind(name);
     if (f == null) f = ArmJump.bind(name);
+    if (f == null) f = input.bind(name);
     if (f == null) f = gl.bind(name);
     if (f == null) f = zlib.bind(name);
     if (f == null) f = bitmaps.bind(name);
@@ -869,7 +873,7 @@ final class ArmLibc {
           "futimens", "utime", "truncate", "mkstemp", "mkstemps", "mkostemp", "statvfs", "fstatvfs", "statvfs64", "statfs",
           "statfs64", "fstatfs", "fstatfs64", "flock", "posix_fadvise", "posix_fadvise64" -> (cpu, s) -> files.call(name, cpu);
 
-      case "ALooper_pollOnce" -> (cpu, s) -> looper.poll((int) cpu.x[0], cpu.tls);
+      case "ALooper_pollOnce" -> (cpu, s) -> looper.poll((int) cpu.x[0], cpu.tls, cpu.x[1], cpu.x[2], cpu.x[3]);
       case "ALooper_forThread", "ALooper_prepare", "ALooper_acquire", "ALooper_release", "ALooper_wake", "ALooper_addFd",
           "ALooper_removeFd", "socketpair", "eventfd", "epoll_create", "epoll_create1", "epoll_ctl", "epoll_wait", "epoll_pwait",
           "pipe", "pipe2", "poll", "ppoll", "__poll_chk", "clock_gettime", "clock_getres", "timerfd_create", "timerfd_settime",
@@ -885,7 +889,13 @@ final class ArmLibc {
         try { m.write(at, 8, cpu.x[1]); return write(cpu, (int) cpu.x[0], at, 8) == 8 ? 0 : -1; } finally { m.free(at); }
       };
 
-      case "ANativeWindow_fromSurface", "ANativeWindow_acquire", "ANativeWindow_release", "ANativeWindow_getWidth",
+      case "ANativeActivity_finish", "ANativeActivity_setWindowFlags", "ANativeActivity_setWindowFormat",
+          "ANativeActivity_showSoftInput", "ANativeActivity_hideSoftInput" -> (cpu, s) -> {
+        NativeActivity activity = activities.get(cpu.x[0]);
+        if (activity != null) activity.post(name, (int) cpu.x[1], (int) cpu.x[2]);
+        return 0;
+      };
+      case "ANativeWindow_toSurface", "ANativeWindow_fromSurface", "ANativeWindow_acquire", "ANativeWindow_release", "ANativeWindow_getWidth",
           "ANativeWindow_getHeight", "ANativeWindow_getFormat", "ANativeWindow_setBuffersGeometry", "ANativeWindow_lock",
           "ANativeWindow_unlockAndPost" -> (cpu, s) -> windows.call(name, cpu.x, s);
       case "AAssetManager_fromJava", "AAssetManager_open", "AAsset_getLength", "AAsset_getLength64", "AAsset_getBuffer",

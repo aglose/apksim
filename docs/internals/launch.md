@@ -129,7 +129,11 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   integer or boolean. For `--activity`, keep the default values of `android:enabled` references on activities and
   aliases, even those without filters. `Main` selects the component after closing the APK and before installing the
   device resolver. `ResourcesTest` checks both launch paths and the switch to device resources on the code-free
-  launch-priority fixture.
+  launch-priority fixture. Its selected `.High` class is absent, so launching still fails. For a package
+  declaring `android:hasCode="false"`, `Apk.launchTarget` allows the framework's Activity and NativeActivity.
+  An alias keeps its component name while the check uses the target class. `ResourcesTest` launches the
+  no-DEX `testapks/framework-activity` alias, checks the themed background pixel and rejects a missing class.
+  Rebuild its APK with `testapks/framework-activity/build.sh` and build-tools 36.0.0.
   `Apk` reads small DEX entries directly and streams larger
   ones to temporary delete-on-close mappings. `Vm` resolves guest classes on demand, owns static initialization
   state and dispatches methods across DEX files. `Interpreter` executes code units in register frames with

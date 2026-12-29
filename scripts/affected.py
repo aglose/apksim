@@ -27,10 +27,33 @@ NO_INDEX = 0xFFFFFFFF
 class Dex:
     """Just enough of a DEX file for class names, source files and Kotlin's SMAP."""
 
-    def __init__(self, data):
+    def __init__(self, data, base=0):
         self.d = data
-        (self.string_ids_size, self.string_ids_off, self.type_ids_size, self.type_ids_off) = struct.unpack_from("<4I", data, 0x38)
-        (self.class_defs_size, self.class_defs_off) = struct.unpack_from("<2I", data, 0x60)
+        magic = data[base:base + 8]
+        self.size, header, endian = struct.unpack_from("<3I", data, base + 0x20)
+        if magic == b"dex\n041\0":
+            if header != 0x78 or struct.unpack_from("<2I", data, base + 0x70) != (len(data), base):
+                raise ValueError("bad DEX 041 container header")
+        elif not base and re.fullmatch(rb"dex\n0(35|3[7-9]|40)\0", magic):
+            if header != 0x70 or self.size != len(data):
+                raise ValueError("bad standalone DEX header")
+        else:
+            raise ValueError(f"unsupported DEX header {magic!r}")
+        if not header <= self.size <= len(data) - base or endian != 0x12345678:
+            raise ValueError("bad DEX size or byte order")
+
+        # Only the header fields move with base. Tables and shared data can extend past the next header.
+        def table(field, width):
+            count, start = struct.unpack_from("<2I", data, base + field)
+            if not count and not start:
+                return count, start
+            if not count or start < base + header or start % 4 or start + count * width > len(data):
+                raise ValueError(f"bad DEX table at {start}")
+            return count, start
+
+        self.string_ids_size, self.string_ids_off = table(0x38, 4)
+        self.type_ids_size, self.type_ids_off = table(0x40, 4)
+        self.class_defs_size, self.class_defs_off = table(0x60, 32)
         self._strings = {}
 
     def uleb(self, off):
@@ -44,6 +67,8 @@ class Dex:
             shift += 7
 
     def string(self, idx):
+        if idx >= self.string_ids_size:
+            raise ValueError("bad DEX string index")
         s = self._strings.get(idx)
         if s is None:
             off = struct.unpack_from("<I", self.d, self.string_ids_off + idx * 4)[0]
@@ -55,6 +80,8 @@ class Dex:
         return s
 
     def type(self, idx):
+        if idx >= self.type_ids_size:
+            raise ValueError("bad DEX type index")
         return self.string(struct.unpack_from("<I", self.d, self.type_ids_off + idx * 4)[0])
 
     def classes(self):
@@ -89,6 +116,20 @@ class Dex:
         return None
 
 
+def dex_classes(data, entry):
+    """Visit every logical DEX in the ZIP entry. A partial map could silently select no tests."""
+    base = 0
+    while True:
+        try:
+            dex = Dex(data, base)
+            yield from dex.classes()
+        except (ValueError, IndexError, struct.error) as e:
+            raise SystemExit(f"cannot map sources in {entry} at offset {base}: {e}") from e
+        base += dex.size
+        if base == len(data):
+            return
+
+
 def smap_files(smap):
     """The source files an SMAP names, as package paths (`com/example/Util.kt`): Kotlin lists each file a class's code
     came from (its own, and every file whose inline functions were inlined into it) as `+ id Name.kt` followed by the
@@ -116,8 +157,7 @@ def source_map(apks, packages):
             for name in z.namelist():
                 if not re.fullmatch(r"classes\d*\.dex", name):
                     continue
-                dex = Dex(z.read(name))
-                for cls, source, smap in dex.classes():
+                for cls, source, smap in dex_classes(z.read(name), f"{apk}!{name}"):
                     if not any(cls.startswith(p) for p in packages):
                         continue
                     keys = out.setdefault(cls, set())

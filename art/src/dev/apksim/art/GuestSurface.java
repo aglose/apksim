@@ -22,8 +22,10 @@ final class GuestSurface {
   final boolean watched; // a view shows it, so its producer goes at the display's rate
   private BufferedImage image;
   interface FrameSink { void accept(BufferedImage frame, long timestamp); }
-  private FrameSink sink;
-  enum ConsumerType { TEXTURE, IMAGE_READER }
+  private volatile FrameSink sink;
+  private Runnable unregister;
+  private boolean released;
+  enum ConsumerType { TEXTURE, IMAGE_READER, ACTIVITY }
   private final ConsumerType consumer;
   private GuestCanvas locked;
   private BufferedImage back;
@@ -34,7 +36,7 @@ final class GuestSurface {
   }
 
   GuestSurface(Vm vm, int width, int height, Consumer<BufferedImage> sink, boolean watched) {
-    this(vm, watched, null);
+    this(vm, watched, ConsumerType.TEXTURE);
     this.sink = (frame, time) -> sink.accept(frame);
     follow(width, height);
   }
@@ -45,9 +47,15 @@ final class GuestSurface {
     follow(width, height);
   }
 
+  GuestSurface(Vm vm, int width, int height, Surfaces.Texture view) {
+    this(vm, true, ConsumerType.TEXTURE);
+    sink = view;
+    follow(width, height);
+  }
+
   synchronized void follow(int w, int h) {
-    if (w == width && h == height) return;
-    image = null;
+    if (released || w == width && h == height) return;
+    image = back = null;
     width = w;
     height = h;
     activeFormat = format;
@@ -66,7 +74,10 @@ final class GuestSurface {
   }
 
   boolean valid() { return valid; }
+  static GuestSurface activity(Vm vm) { return new GuestSurface(vm, true, ConsumerType.ACTIVITY); }
+  boolean activityWindow() { return consumer == ConsumerType.ACTIVITY; }
   boolean imageReader() { return consumer == ConsumerType.IMAGE_READER; }
+  boolean textureView() { return sink instanceof Surfaces.Texture; }
   boolean painted() { return image != null; }
   int width() { return width; }
   int height() { return height; }
@@ -76,7 +87,11 @@ final class GuestSurface {
     post(argb, w, h, stride, vm.framework.nowNanos());
   }
 
-  synchronized void post(int[] argb, int w, int h, int stride, long timestamp) {
+  void post(int[] argb, int w, int h, int stride, long timestamp) {
+    post(argb, w, h, stride, timestamp, null);
+  }
+
+  synchronized void post(int[] argb, int w, int h, int stride, long timestamp, SoftwareEgl.Pictures pictures) {
     if (!valid) return;
     boolean resized = width != w || height != h;
     if (resized && consumer != ConsumerType.TEXTURE) return;
@@ -86,25 +101,34 @@ final class GuestSurface {
     BufferedImage frame = resized || image == null ? new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE) : image;
     for (int y = 0; y < h; y++) System.arraycopy(argb, y * stride, pixels(frame), y * w, w);
     if (!resized) image = frame;
-    posted(frame, timestamp);
+    if (sink instanceof Surfaces.Texture view) view.posted(frame, pictures);
+    else posted(frame, timestamp);
   }
 
-  void post(byte[] rgba, int w, int h) { post(rgba, w, h, false, false); }
+  void post(byte[] rgba, int w, int h) { post(rgba, w, h, false, 1); }
 
   /** A native producer may choose its own buffer size. Keep the surface at the consumer's resolution
    * so the next canvas can pick up these pixels. Drop a stale frame from a producer following a resize. */
-  synchronized void post(byte[] rgba, int w, int h, boolean fixed, boolean rgbx) {
+  synchronized void post(byte[] rgba, int w, int h, boolean fixed, int format) {
     boolean scale = width != w || height != h;
     if (!valid || scale && !fixed) return;
     if (image == null) image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB_PRE);
     int[] out = pixels(image);
-    var from = java.nio.ByteBuffer.wrap(rgba).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer();
-    int opaque = rgbx ? 0xff000000 : 0;
+    var bytes = java.nio.ByteBuffer.wrap(rgba).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    var from = bytes.asIntBuffer();
+    var shorts = format == 4 ? bytes.asShortBuffer() : null;
+    int opaque = format == 2 ? 0xff000000 : 0;
     for (int y = 0, i = 0; y < height; y++) {
       int row = scale ? (int) ((long) y * h / height) * w : i;
       for (int x = 0; x < width; x++) {
-        int p = from.get(scale ? row + (int) ((long) x * w / width) : i); // ABGR to ARGB
-        out[i++] = opaque | p & 0xff00ff00 | (p & 255) << 16 | p >>> 16 & 255;
+        int at = scale ? row + (int) ((long) x * w / width) : i;
+        if (shorts != null) {
+          int p = shorts.get(at) & 65535;
+          out[i++] = 0xff000000 | (p >>> 11) * 255 / 31 << 16 | (p >> 5 & 63) * 255 / 63 << 8 | (p & 31) * 255 / 31;
+        } else {
+          int p = from.get(at); // ABGR to ARGB
+          out[i++] = opaque | p & 0xff00ff00 | (p & 255) << 16 | p >>> 16 & 255;
+        }
       }
     }
     posted(image, vm.framework.nowNanos());
@@ -117,6 +141,7 @@ final class GuestSurface {
 
   /** The next frame to draw on, which starts as the last one, or empty for a canvas that records. Null without a surface. */
   private synchronized Object lock(Obj dirty, boolean hardware) {
+    if (!valid && activityWindow()) throw new Vm.Thrown(new IllegalArgumentException("Window disconnected"));
     if (!valid) return null;
     if (locked != null) throw new Vm.Thrown(new IllegalArgumentException("Surface was already locked"));
     if (back == null || back.getWidth() != width || back.getHeight() != height) back = GuestCanvas.buffer(width, height);
@@ -138,7 +163,8 @@ final class GuestSurface {
     locked.close();
     locked = null;
     BufferedImage drawn = back;
-    if (!valid || drawn.getWidth() != width || drawn.getHeight() != height) return; // resized or gone while it was drawn on
+    // follow() retires both buffers on resize, even if a canvas is still locked.
+    if (!valid || drawn == null || drawn.getWidth() != width || drawn.getHeight() != height) return;
     back = image;
     image = drawn;
     posted(image, timestamp);
@@ -202,6 +228,32 @@ final class GuestSurface {
     width = height = 0;
   }
 
+  /** A Surface constructed from a texture owns its producer, even when the framework
+   * allocated its Java peer separately. A native toSurface wrapper only borrows it. */
+  void producer(Obj peer, Runnable unregister) {
+    this.unregister = unregister;
+    peer.data = this;
+  }
+
+  private static final class Wrapper extends Obj {
+    Wrapper(GuestSurface owner) { super(SURFACE); data = owner; }
+  }
+
+  Obj wrapper() { return new Wrapper(this); }
+
+  private void releaseProducer() {
+    Runnable remove;
+    synchronized (this) {
+      released = true;
+      release();
+      remove = unregister;
+      unregister = null;
+      sink = null;
+    }
+    // A texture resize takes the queue lock before the producer lock.
+    if (remove != null) remove.run();
+  }
+
   Object invoke(Obj self, String method, Object[] a) {
     switch (method) {
       case "addCallback(Landroid/view/SurfaceHolder$Callback;)V" -> {
@@ -209,7 +261,8 @@ final class GuestSurface {
       }
       case "removeCallback(Landroid/view/SurfaceHolder$Callback;)V" -> callbacks.remove(a[0]);
       case "lockCanvas()Landroid/graphics/Canvas;" -> { return lock(null, false); }
-      case "lockCanvas(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", "lockHardwareCanvas()Landroid/graphics/Canvas;" -> {
+      case "lockCanvas(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", "lockHardwareCanvas()Landroid/graphics/Canvas;",
+          "lockHardwareWideColorGamutCanvas()Landroid/graphics/Canvas;" -> {
         Object canvas = lock(a.length == 0 ? null : (Obj) a[0], a.length == 0);
         if (canvas == null && self == surface) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
         return canvas;
@@ -232,7 +285,10 @@ final class GuestSurface {
       }
       case "isCreating()Z" -> { return creating ? 1 : 0; }
       case "isValid()Z" -> { return valid ? 1 : 0; }
-      case "release()V" -> release();
+      case "release()V" -> {
+        if (self instanceof Wrapper) self.data = null;
+        else releaseProducer();
+      }
       default -> throw new UnsupportedOperationException("Surface." + method);
     }
     return null;

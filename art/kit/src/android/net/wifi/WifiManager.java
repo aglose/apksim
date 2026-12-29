@@ -1,13 +1,13 @@
 package android.net.wifi;
 
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.location.LocationManager;
 import android.net.DhcpInfo;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * The Wi-Fi of ConnectivityManager. Without the location permission, which the user would have to grant with a real
- * network to name, a device hides the network's name and address, and so does this one always.
- */
+/** The simulated Wi-Fi radio and the access point it is connected to. */
 public class WifiManager {
   @Deprecated public static final String ACTION_PICK_WIFI_NETWORK = "android.net.wifi.PICK_WIFI_NETWORK";
   @Deprecated public static final int ERROR_AUTHENTICATING = 1;
@@ -35,7 +35,15 @@ public class WifiManager {
   public static final int WIFI_STATE_ENABLED = 3;
   public static final int WIFI_STATE_UNKNOWN = 4;
 
-  WifiManager() {}
+  private final Context context;
+  WifiManager(Context context) { this.context = context; }
+
+  private boolean mayLocate() {
+    if (context.checkSelfPermission(android.Manifest.permission.ACCESS_WIFI_STATE) != PackageManager.PERMISSION_GRANTED
+        || context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return false;
+    LocationManager location = context.getSystemService(LocationManager.class);
+    return location != null && location.isLocationEnabled();
+  }
   static native boolean online();
   static native boolean enabled();
   static native int signal();
@@ -43,18 +51,29 @@ public class WifiManager {
   public boolean isWifiEnabled() { return enabled(); }
   public int getWifiState() { return enabled() ? WIFI_STATE_ENABLED : WIFI_STATE_DISABLED; }
   @Deprecated public boolean setWifiEnabled(boolean on) { return false; } // apps may not since Android 10
-  @Deprecated public WifiInfo getConnectionInfo() { return new WifiInfo(online()); }
+  @Deprecated public WifiInfo getConnectionInfo() {
+    boolean connected = online();
+    return new WifiInfo(connected, connected && mayLocate());
+  }
   @Deprecated public DhcpInfo getDhcpInfo() {
     DhcpInfo d = new DhcpInfo();
     if (online()) { d.ipAddress = 0x1002000a; d.gateway = d.serverAddress = 0x0202000a; d.leaseDuration = 86400; }
     return d;
   }
-  public List<ScanResult> getScanResults() { return new ArrayList<>(); }
+  public List<ScanResult> getScanResults() {
+    List<ScanResult> found = new ArrayList<>();
+    WifiInfo current = getConnectionInfo();
+    if (current.getNetworkId() >= 0) found.add(new ScanResult(current));
+    return found;
+  }
   @Deprecated public boolean startScan() { return false; } // refused, as when an app scans too often
   @Deprecated public static int calculateSignalLevel(int rssi, int levels) {
     return rssi <= -100 ? 0 : rssi >= -55 ? levels - 1 : (int) ((float) (rssi + 100) * (levels - 1) / 45);
   }
-  public int calculateSignalLevel(int rssi) { return calculateSignalLevel(rssi, getMaxSignalLevel() + 1); }
+  // The instance API uses the platform thresholds, matching the radio control.
+  public int calculateSignalLevel(int rssi) {
+    return rssi < -88 ? 0 : rssi < -77 ? 1 : rssi < -66 ? 2 : rssi < -55 ? 3 : 4;
+  }
   public int getMaxSignalLevel() { return 4; }
   public boolean is5GHzBandSupported() { return true; }
   public boolean is6GHzBandSupported() { return false; }

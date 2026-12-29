@@ -6,21 +6,53 @@ import java.util.UUID;
 import static java.nio.ByteOrder.LITTLE_ENDIAN;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** The v1 adb sync service, confined to the simulated shared volume. No translation to host paths. */
+/** The v1 adb sync service. All paths are guest keys, never host paths. */
 final class AdbSync {
   private static final int MAX = 64 << 10;
-  private AdbSync() {}
+  private static final String TMP = "/data/local/tmp", ROOT = "/data/user/0/adb";
+  // A separate map keeps adb's staging area out of the app's view, its file observers and saved slots.
+  private final GuestFiles scratch;
+  private final Vm vm;
+  AdbSync(Vm vm) {
+    this.vm = vm;
+    scratch = new GuestFiles(vm, "adb");
+  }
 
-  static String shared(String raw) throws IOException {
+  // Release spilled files on shutdown, even if the VM is retained. Parents follow their children.
+  void close() {
+    synchronized (scratch) {
+      var paths = new java.util.ArrayList<String>();
+      paths.add(ROOT);
+      for (int i = 0; i < paths.size(); i++) {
+        String parent = paths.get(i);
+        String[] children = scratch.children(parent);
+        if (children != null) for (String name : children) paths.add(parent + "/" + name);
+      }
+      for (int i = paths.size() - 1; i > 0; i--) scratch.remove(paths.get(i));
+    }
+  }
+
+  record Location(GuestFiles files, String path) {
+    GuestFiles.Info info() { return files.info(path); }
+    InputStream open() throws IOException { return files.open(path); }
+    OutputStream create() throws IOException { return files.create(path); }
+    String[] children() { return files.children(path); }
+    boolean mkdir(boolean parents) { return files.create(path, true, parents); }
+    boolean remove() { return files.remove(path); }
+  }
+
+  static Location resolve(Vm vm, String raw, AdbSync transport) throws IOException {
     if (raw.length() > 1024 || raw.indexOf(0) >= 0) throw new IOException("invalid path");
     String path = raw.replaceAll("/+", "/");
     if (path.endsWith("/")) path = path.substring(0, path.length() - 1);
-    if (!path.equals("/sdcard") && !path.startsWith("/sdcard/")
-        && !path.equals("/storage/emulated/0") && !path.startsWith("/storage/emulated/0/"))
-      throw new IOException("only /sdcard is shared");
     for (String part : path.split("/"))
       if (part.equals("..") || part.equals(".")) throw new IOException("invalid path component");
-    return path;
+    if (path.equals("/sdcard") || path.startsWith("/sdcard/")
+        || path.equals("/storage/emulated/0") || path.startsWith("/storage/emulated/0/"))
+      return new Location(vm.storage, path);
+    if (transport != null && (path.equals(TMP) || path.startsWith(TMP + "/")))
+      return new Location(transport.scratch, ROOT + path.substring(TMP.length()));
+    throw new IOException("path outside adb storage");
   }
 
   private static byte[] message(String id, int... fields) {
@@ -38,7 +70,7 @@ final class AdbSync {
     return new String(id, UTF_8);
   }
 
-  static void serve(GuestFiles files, InputStream input, OutputStream out) throws IOException {
+  void serve(InputStream input, OutputStream out) throws IOException {
     DataInputStream in = new DataInputStream(input);
     byte[] bytes = new byte[MAX];
     try {
@@ -48,16 +80,20 @@ final class AdbSync {
         if (cmd.equals("QUIT")) return;
         if (length < 0 || length > 1024) throw new IOException("invalid sync path length");
         in.readFully(bytes, 0, length);
-        String arg = new String(bytes, 0, length, UTF_8);
+        String arg = UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, length)).toString();
+        int comma = cmd.equals("SEND") ? arg.lastIndexOf(',') : -1;
+        if (comma >= 0 && !arg.substring(comma + 1).matches("[0-9]+")) throw new IOException("invalid sync mode");
+        Location location = resolve(vm, comma == -1 ? arg : arg.substring(0, comma), this);
+        GuestFiles files = location.files;
+        String path = location.path;
         switch (cmd) {
           case "STAT" -> {
-            GuestFiles.Info info = files.info(shared(arg));
+            GuestFiles.Info info = location.info();
             out.write(info == null ? message("STAT", 0, 0, 0)
                 : message("STAT", mode(info), (int) info.size(), time(info)));
           }
           case "LIST" -> {
-            String path = shared(arg);
-            String[] names = files.children(path);
+            String[] names = location.children();
             if (names == null) throw new IOException("not a directory");
             for (String name : names) {
               GuestFiles.Info info = files.info(path + "/" + name);
@@ -69,7 +105,7 @@ final class AdbSync {
             out.write(message("DONE", 0, 0, 0, 0));
           }
           case "RECV" -> {
-            try (InputStream from = files.open(shared(arg))) {
+            try (InputStream from = location.open()) {
               int n;
               while ((n = from.readNBytes(bytes, 0, bytes.length)) > 0) {
                 out.write(message("DATA", n));
@@ -79,15 +115,13 @@ final class AdbSync {
             out.write(message("DONE", 0));
           }
           case "SEND" -> {
-            int comma = arg.lastIndexOf(',');
-            String path = shared(comma == -1 ? arg : arg.substring(0, comma));
             if (!files.mayWrite(path)) throw new IOException("read-only path");
             for (int i = path.indexOf('/', 1); i >= 0; i = path.indexOf('/', i + 1)) {
               String dir = path.substring(0, i);
               if (files.info(dir) == null && !files.create(dir, true)) throw new IOException("cannot create directory");
             }
             // Interrupted or malformed pushes leave the old contents intact.
-            String tmp = "/sdcard/." + UUID.randomUUID() + ".adbpush";
+            String tmp = path.substring(0, path.lastIndexOf('/') + 1) + "." + UUID.randomUUID() + ".adbpush";
             if (!files.create(tmp, false)) throw new IOException("cannot create temporary file");
             try {
               try (OutputStream file = files.create(tmp)) {

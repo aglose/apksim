@@ -9,7 +9,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 /** Software display for the two Java EGL bindings and translated ARM64 EGL/GLES. Buffers use the same top-down ARGB rows as GuestSurface.
- * ES 2.0/3.0 supports color, depth, blending, culling, VBO/EBO/VAO, 2D textures and a strict shader subset. */
+ * ES 2.0/3.0 supports color, depth, stencil, blending, culling, VBO/EBO/VAO, 2D textures and a strict shader subset. */
 final class SoftwareEgl {
   private static final int BAD_ACCESS = 0x3002, BAD_ALLOC = 0x3003, BAD_ATTRIBUTE = 0x3004,
       BAD_CONFIG = 0x3005, BAD_MATCH = 0x3009, BAD_NATIVE_WINDOW = 0x300b, BAD_SURFACE = 0x300d;
@@ -17,13 +17,15 @@ final class SoftwareEgl {
   static final int ES_MAJOR = 3;
   private static final int MAX_SIDE = 4096;
   private final String displayType, contextType, surfaceType, configType;
-  SoftwareEgl(String prefix) {
+  SoftwareEgl(String prefix) { this(prefix, null); }
+  SoftwareEgl(String prefix, SoftwareEgl shared) {
+    errors = shared == null ? ThreadLocal.withInitial(() -> new int[]{SUCCESS}) : shared.errors;
     displayType = prefix + "EGLDisplay;";
     contextType = prefix + "EGLContext;";
     surfaceType = prefix + "EGLSurface;";
     configType = prefix + "EGLConfig;";
   }
-  private final ThreadLocal<int[]> errors = ThreadLocal.withInitial(() -> new int[]{SUCCESS});
+  private final ThreadLocal<int[]> errors;
   private final WeakHashMap<Thread, Binding> bindings = new WeakHashMap<>();
   // A Java context can own native mappings without ever exporting its EGL handle.
   private final Set<Context> contexts = new HashSet<>(), pending = new HashSet<>();
@@ -50,6 +52,53 @@ final class SoftwareEgl {
   // exported object alive until destruction, even if Java drops its last reference.
   private final java.util.Map<Integer, Obj> exported = new java.util.HashMap<>();
 
+  /** Each native EGLImage retains one guest buffer. Texture binding snapshots its current pixels. */
+  private record Image(ArmBitmaps buffers, long handle) {
+    void release() { buffers.release(handle); }
+  }
+  private final java.util.Map<Long, Image> images = new java.util.HashMap<>();
+
+  synchronized long createImage(Obj dpy, long context, int target, ArmBitmaps buffers, long handle, int[] attrs) {
+    if (display == null || display != dpy) { setError(BAD_DISPLAY); return 0; }
+    if (config == null) { setError(NOT_INITIALIZED); return 0; }
+    if (context != 0) { setError(BAD_CONTEXT); return 0; }
+    if (target != 0x3140) { setError(BAD_PARAMETER); return 0; } // EGL_NATIVE_BUFFER_ANDROID
+    if (attrs != null) for (int i = 0; i < attrs.length && attrs[i] != NONE; i += 2) {
+      if (attrs[i] != 0x30d2 || i + 1 >= attrs.length || (attrs[i+1] & ~1) != 0) {
+        setError(BAD_PARAMETER);
+        return 0;
+      }
+    }
+    if (!buffers.retain(handle)) { setError(BAD_PARAMETER); return 0; }
+    long id = ++serial;
+    images.put(id, new Image(buffers, handle));
+    setError(SUCCESS);
+    return id;
+  }
+
+  synchronized int destroyImage(Obj dpy, long id) {
+    if (display == null || display != dpy) { setError(BAD_DISPLAY); return 0; }
+    if (config == null) { setError(NOT_INITIALIZED); return 0; }
+    Image image = images.remove(id);
+    if (image == null) { setError(BAD_PARAMETER); return 0; }
+    image.release();
+    setError(SUCCESS);
+    return 1;
+  }
+
+  void targetImage(Context c, int target, long id) {
+    if (target != 0x8d65 && target != 0xde1) { c.error(0x500); return; }
+    Image image;
+    synchronized (this) {
+      image = images.get(id);
+      if (image == null || !image.buffers.retain(image.handle)) { c.error(0x501); return; }
+    }
+    try {
+      Textures.Frame frame = image.buffers.frame(image.handle);
+      if (frame == null || !c.triangles.image(target, frame)) c.error(0x502);
+    } finally { image.release(); }
+  }
+
   synchronized int nativeHandle(Object value) {
     if (!(value instanceof Obj obj) || !(obj.data instanceof Handle h)) return 0;
     if (obj == display || config != null && h.generation == generation) exported.put(h.id, obj);
@@ -61,6 +110,7 @@ final class SoftwareEgl {
   }
 
   static class Handle {
+    Obj legacy;
     int id, generation;
   }
   static final class Context extends Handle {
@@ -79,6 +129,8 @@ final class SoftwareEgl {
     float clearDepth = 1f, depthNear = 0f, depthFar = 1f;
     int depthFunc = 0x201; // GL_LESS
     boolean depthMask = true;
+    int clearStencil;
+    final Stencil front = new Stencil(), back = new Stencil();
     int blendSrcRgb = 1, blendDstRgb = 0, blendSrcAlpha = 1, blendDstAlpha = 0; // GL_ONE, GL_ZERO
     int blendEqRgb = 0x8006, blendEqAlpha = 0x8006; // GL_FUNC_ADD
     float blendR, blendG, blendB, blendA;
@@ -88,12 +140,97 @@ final class SoftwareEgl {
     final int[] viewport = new int[4];
     void error(int code) { if (error == 0) error = code; }
   }
+  /** Front and back faces have separate state and share one 8-bit stencil plane. */
+  static final class Stencil {
+    int func = 0x207, ref, mask = -1, write = -1;
+    int fail = 0x1e00, depthFail = 0x1e00, pass = 0x1e00;
+
+    private static boolean valid(int op) {
+      return op == 0 || op == 0x150a || op >= 0x1e00 && op <= 0x1e03 || op == 0x8507 || op == 0x8508;
+    }
+
+    void set(Context c, String name, Object[] a, int i) {
+      int first = (int) a[i];
+      if (name.startsWith("glStencilMask")) write = first;
+      else if (name.startsWith("glStencilFunc")) {
+        if (first < 0x200 || first > 0x207) { c.error(0x500); return; }
+        func = first;
+        ref = Math.max(0, Math.min(255, (int) a[i + 1]));
+        mask = (int) a[i + 2];
+      } else {
+        int second = (int) a[i + 1], third = (int) a[i + 2];
+        if (!valid(first) || !valid(second) || !valid(third)) { c.error(0x500); return; }
+        fail = first;
+        depthFail = second;
+        pass = third;
+      }
+    }
+
+    void apply(byte[] plane, int i, int op) {
+      if (op == 0x1e00) return; // KEEP
+      int old = plane[i] & 255;
+      int value = switch (op) {
+        case 0 -> 0;
+        case 0x1e01 -> ref;
+        case 0x1e02 -> Math.min(255, old + 1);
+        case 0x1e03 -> Math.max(0, old - 1);
+        case 0x150a -> ~old;
+        case 0x8507 -> old + 1;
+        case 0x8508 -> old - 1;
+        default -> throw new AssertionError(op);
+      };
+      plane[i] = (byte) (old & ~write | value & write);
+    }
+  }
+
+  // Keep a window's recycling policy until the final terminate, even if its Java handle
+  // went away. Neither its framebuffer nor the guest's discarded snapshots need to stay live.
+  private final java.util.Set<Pictures> windows = new java.util.HashSet<>();
+
+  static final class Pictures {
+    private java.util.WeakHashMap<Obj, Boolean> retired;
+    private boolean closed;
+
+    synchronized void retire(Obj bitmap) {
+      if (closed) recycle(bitmap);
+      else {
+        if (retired == null) retired = new java.util.WeakHashMap<>();
+        retired.put(bitmap, true);
+      }
+    }
+
+    synchronized void close() {
+      closed = true;
+      if (retired != null) retired.keySet().forEach(Pictures::recycle);
+      retired = null;
+    }
+
+    static void recycle(Obj bitmap) {
+      if (bitmap.data instanceof java.awt.image.BufferedImage image) {
+        bitmap.data = new Bitmaps.Gone(image.getWidth(), image.getHeight());
+        image.flush();
+      }
+    }
+  }
+
   static final class Surface extends Handle {
+    Pictures pictures;
     GuestSurface window;
+    ArmWindow.Producer producer;
+    boolean resizeWindow() { return producer == null ? resize(window.width(), window.height()) : producer.resize(this); }
+    void disconnect() {
+      if (producer != null) producer.disconnect();
+      producer = null;
+    }
     int width, height, swap = 0x3095; // EGL_BUFFER_DESTROYED
     int[] pixels;
     float[] depth;
-    boolean hasDepth = true;
+    boolean hasDepth = true, hasStencil = true;
+    byte[] stencil;
+    byte[] stencilBuffer() {
+      if (stencil == null) stencil = new byte[width * height];
+      return stencil;
+    }
     double sampleX = .5, sampleY = .5;
     int interval = 1;
     long shown;
@@ -102,7 +239,8 @@ final class SoftwareEgl {
       if (w < 0 || h < 0 || w > MAX_SIDE || h > MAX_SIDE) return false;
       if (w != width || h != height || pixels == null) {
         pixels = new int[w * h];
-        depth = null; // lazy-allocated only when depth is cleared or tested
+        depth = null; // allocate only on clear or test
+        stencil = null;
       }
       width = w;
       height = h;
@@ -153,7 +291,7 @@ final class SoftwareEgl {
       case 0x3020 -> 32; // buffer size
       case 0x3021, 0x3022, 0x3023, 0x3024 -> 8; // RGBA
       case 0x3025 -> 24; // depth
-      case 0x3026 -> 0; // stencil tests are not implemented
+      case 0x3026 -> 8; // stencil
       case 0x3031, 0x3032, 0x303d -> 0; // samples, luminance
       case 0x3028 -> 1; // ID
       case 0x302a, 0x302c -> MAX_SIDE;
@@ -208,12 +346,13 @@ final class SoftwareEgl {
   private record Post(int[] pixels, int width, int height, long time) {}
 
   Object call(Vm vm, String name, String type, Object[] a) {
+    if (!name.equals("eglGetError")) errors.get()[0] = SUCCESS;
     if (name.equals("eglReleaseThread")) { releaseThread(); return 1; }
     Object out = locked(vm, name, type, a);
     if (out instanceof Post post) {
       // A listener may destroy this very surface. Notify it outside the display lock.
       Surface s = (Surface) ((Obj) a[1]).data;
-      s.window.post(post.pixels, post.width, post.height, post.width, post.time);
+      s.window.post(post.pixels, post.width, post.height, post.width, post.time, s.pictures);
       pace(vm, s);
       return 1;
     }
@@ -263,7 +402,12 @@ final class SoftwareEgl {
           pending.addAll(contexts);
           contexts.clear();
           config = null;
+          for (Obj obj : exported.values()) if (obj.data instanceof Surface s) s.disconnect();
+          windows.forEach(Pictures::close);
+          windows.clear();
           exported.clear();
+          for (Image image : images.values()) image.release();
+          images.clear();
           nativeHandle(display);
         }
         return 1;
@@ -274,7 +418,8 @@ final class SoftwareEgl {
           return switch ((int) a[1]) {
             case 0x3053 -> "apksim";
             case 0x3054 -> "1.4";
-            case 0x3055 -> "EGL_KHR_create_context EGL_ANDROID_recordable EGL_ANDROID_presentation_time";
+            case 0x3055 -> "EGL_KHR_create_context EGL_ANDROID_recordable EGL_ANDROID_presentation_time " +
+                "EGL_KHR_image_base EGL_ANDROID_image_native_buffer EGL_ANDROID_get_native_client_buffer";
             case 0x308d -> "OpenGL_ES";
             default -> fail(vm, type, BAD_PARAMETER);
           };
@@ -310,18 +455,36 @@ final class SoftwareEgl {
           if (name.equals("eglCreatePbufferSurface")) {
             if (!s.resize(attr(a, 2, WIDTH, 0), attr(a, 2, HEIGHT, 0))) return fail(vm, type, BAD_ALLOC);
           } else {
-            if (!(a[2] instanceof Obj target)) return fail(vm, type, BAD_NATIVE_WINDOW);
-            GuestSurface window = window(vm, target);
-            if (window == null || !window.valid()) return fail(vm, type, BAD_NATIVE_WINDOW);
-            s.window = window;
-            if (!s.resize(window.width(), window.height())) return fail(vm, type, BAD_ALLOC);
+            if (a[2] instanceof ArmWindow windows) {
+              s.producer = windows.connect((long) a[5]);
+              if (s.producer != null) s.window = s.producer.surface();
+            } else if (a[2] instanceof Obj target) s.window = window(vm, target);
+            if (s.window == null || !s.window.valid()) {
+              s.disconnect();
+              return fail(vm, type, BAD_NATIVE_WINDOW);
+            }
+            if (!s.resizeWindow()) {
+              s.disconnect();
+              return fail(vm, type, BAD_ALLOC);
+            }
           }
-          return make(vm, surfaceType, s);
+          if (s.window != null && s.window.textureView()) {
+            s.pictures = new Pictures();
+            windows.add(s.pictures);
+          }
+          Obj obj = make(vm, surfaceType, s);
+          // Publish the native producer under the same lock as eglTerminate, which must disconnect it.
+          if (s.producer != null) nativeHandle(obj);
+          return obj;
         }
         case "eglDestroyContext", "eglDestroySurface" -> {
           boolean context = name.equals("eglDestroyContext");
           if (!live(a[1], context ? Context.class : Surface.class)) return fail(vm, type, context ? BAD_CONTEXT : BAD_SURFACE);
           Handle h = (Handle) ((Obj) a[1]).data;
+          if (h instanceof Surface s) {
+            s.disconnect();
+            if (windows.remove(s.pictures)) s.pictures.close();
+          }
           exported.remove(h.id);
           if (h instanceof Context c && contexts.remove(c)) pending.add(c);
           h.generation = -1; // a current binding keeps its storage until unbound
@@ -378,14 +541,22 @@ final class SoftwareEgl {
           Surface s = (Surface) ((Obj) a[1]).data;
           if (name.equals("eglQuerySurface")) {
             int key = (int) a[2];
-            if (key != WIDTH && key != HEIGHT && key != 0x3093) return fail(vm, type, BAD_ATTRIBUTE);
-            put(a, 3, key == WIDTH ? s.width : key == HEIGHT ? s.height : s.swap);
+            int value = switch (key) {
+              case WIDTH -> s.width;
+              case HEIGHT -> s.height;
+              case 0x3028 -> configValue(key);
+              case 0x3093 -> s.swap;
+              default -> -1;
+            };
+            if (value < 0) return fail(vm, type, BAD_ATTRIBUTE);
+            put(a, 3, value);
           } else if (s.window != null) {
             // Closing an ImageReader abandons its queue. The EGL producer can still finish its swaps.
-            if (!s.window.valid()) return s.window.imageReader() ? 1 : fail(vm, type, BAD_NATIVE_WINDOW);
+            if (!s.window.valid()) return s.window.imageReader() ? 1
+                : fail(vm, type, s.window.activityWindow() ? BAD_SURFACE : BAD_NATIVE_WINDOW);
             Post post = new Post(s.pixels, s.width, s.height,
                 s.presentationTime == null ? vm.framework.nowNanos() : s.presentationTime);
-            if (!s.resize(s.window.width(), s.window.height())) return fail(vm, type, BAD_ALLOC);
+            if (!s.resizeWindow()) return fail(vm, type, BAD_ALLOC);
             return post;
           }
           return 1;
@@ -399,7 +570,7 @@ final class SoftwareEgl {
     }
   }
 
-  private static final String[] EXTENSIONS = {"GL_OES_element_index_uint", "GL_OES_EGL_image_external"};
+  private static final String[] EXTENSIONS = {"GL_OES_element_index_uint", "GL_OES_EGL_image_external", "GL_OES_EGL_image_external_essl3"};
   private static final String EXTENSION_STRING = String.join(" ", EXTENSIONS);
 
   static float[] floatState(Context c, int key) {
@@ -471,7 +642,7 @@ final class SoftwareEgl {
     Binding b = binding();
     Context c = (Context) b.context.data;
     Surface s = (Surface) b.draw.data;
-    if (name.equals("glDeleteTextures")) c.fb.forgetTextures(a);
+    if (name.equals("glDeleteTextures")) c.fb.forgetTextures(c, a);
     if (name.contains("Framebuffer") || name.contains("Renderbuffer") ||
         (name.equals("glBindTexture") || name.equals("glTexParameteri") ||
          name.equals("glTexImage3D") || name.equals("glTexSubImage3D")) && (int) a[0] == 0x8c1a)
@@ -552,8 +723,14 @@ final class SoftwareEgl {
         else if (pname == 0xcf5) c.unpackAlignment = param;
         else c.packAlignment = param;
       }
-      case "glClearStencil", "glStencilFunc", "glStencilMask", "glStencilOp",
-          "glLineWidth", "glPolygonOffset", "glHint" -> {}
+      case "glClearStencil" -> c.clearStencil = (int) a[0];
+      case "glStencilFunc", "glStencilMask", "glStencilOp", "glStencilFuncSeparate", "glStencilMaskSeparate", "glStencilOpSeparate" -> {
+        int i = name.endsWith("Separate") ? 1 : 0, face = i == 0 ? 0x408 : (int) a[0];
+        if (face != 0x404 && face != 0x405 && face != 0x408) { c.error(0x500); break; }
+        if (face != 0x405) c.front.set(c, name, a, i);
+        if (face != 0x404) c.back.set(c, name, a, i);
+      }
+      case "glLineWidth", "glPolygonOffset", "glHint" -> {}
       case "glGetString" -> {
         switch ((int) a[0]) {
           case 0x1f00 -> { return "apksim"; }
@@ -608,6 +785,7 @@ final class SoftwareEgl {
           case 0x8b8d -> new int[]{c.triangles.current()};
           case 0x8ca6 -> new int[]{c.fb.draw};
           case 0x8caa -> new int[]{c.fb.read};
+          case 0xc02 -> new int[]{c.fb.read == 0 ? 0x405 : 0x8ce0}; // GL_READ_BUFFER
           case 0x8ca7 -> new int[]{c.fb.render};
           case 0x8d57 -> new int[]{4}; // GL_MAX_SAMPLES
           case 0x8c1d -> new int[]{c.fb.texture(c)};
@@ -615,6 +793,7 @@ final class SoftwareEgl {
           case 0x8872, 0x8b4d -> new int[]{16}; // GL_MAX_TEXTURE_IMAGE_UNITS / COMBINED
           case 0x821b -> new int[]{c.major}; // GL_MAJOR_VERSION
           case 0x821c -> new int[]{0}; // GL_MINOR_VERSION
+          case 0x87fe -> new int[]{0}; // GL_NUM_PROGRAM_BINARY_FORMATS
           case 0x821d -> new int[]{EXTENSIONS.length}; // GL_NUM_EXTENSIONS
           case 0x8d67 -> new int[]{c.triangles.boundExternalTexture()};
           case 0x84e0 -> new int[]{0x84c0 + c.triangles.activeTexture()}; // GL_ACTIVE_TEXTURE
@@ -624,6 +803,22 @@ final class SoftwareEgl {
           case 0xcf5 -> new int[]{c.unpackAlignment};
           case 0xd05 -> new int[]{c.packAlignment};
           case 0xb74 -> new int[]{c.depthFunc};
+          case 0xd57 -> new int[]{c.fb.stencilBits()};
+          case 0xb91 -> new int[]{c.clearStencil};
+          case 0xb92 -> new int[]{c.front.func};
+          case 0xb93 -> new int[]{c.front.mask};
+          case 0xb94 -> new int[]{c.front.fail};
+          case 0xb95 -> new int[]{c.front.depthFail};
+          case 0xb96 -> new int[]{c.front.pass};
+          case 0xb97 -> new int[]{c.front.ref};
+          case 0xb98 -> new int[]{c.front.write};
+          case 0x8800 -> new int[]{c.back.func};
+          case 0x8801 -> new int[]{c.back.fail};
+          case 0x8802 -> new int[]{c.back.depthFail};
+          case 0x8803 -> new int[]{c.back.pass};
+          case 0x8ca3 -> new int[]{c.back.ref};
+          case 0x8ca4 -> new int[]{c.back.mask};
+          case 0x8ca5 -> new int[]{c.back.write};
           case 0xb45 -> new int[]{c.cullFace};
           case 0xb46 -> new int[]{c.frontFace};
           case 0x80c9 -> new int[]{c.blendSrcRgb};
@@ -657,6 +852,19 @@ final class SoftwareEgl {
                 int row = (s.height - 1 - y) * s.width;
                 fill(s.pixels, row + x, row + right, c);
               }
+            }
+          }
+          if ((mask & 0x0400) != 0 && s.hasStencil && (c.front.write & 255) != 0) {
+            byte[] stencil = s.stencilBuffer();
+            int write = c.front.write & 255;
+            int left = c.scissor ? Math.max(0, c.x) : 0, bottom = c.scissor ? Math.max(0, c.y) : 0;
+            int right = c.scissor ? (int) Math.min(s.width, (long) c.x + c.w) : s.width;
+            int top = c.scissor ? (int) Math.min(s.height, (long) c.y + c.h) : s.height;
+            if (right > left) for (int y = bottom; y < top; y++) {
+              int row = (s.height - 1 - y) * s.width;
+              if (write == 255) Arrays.fill(stencil, row + left, row + right, (byte) c.clearStencil);
+              else for (int i = row + left; i < row + right; i++)
+                stencil[i] = (byte) (stencil[i] & ~write | c.clearStencil & write);
             }
           }
           if ((mask & 0x0100) != 0 && c.depthMask && s.hasDepth) {

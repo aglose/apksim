@@ -13,6 +13,10 @@ public final class Main {
   private java.util.List<String> reproArgs = java.util.List.of();
   private String slots, location, clockSpec, timezone;
   private Path recording;
+  private Path movieDir;
+  private String movieMode, movieFormat;
+  private int movieWidth = 1280, movieHeight = 720, movieFps = 15;
+  private boolean movieOptions;
   private boolean bluetooth = true, declaredProcesses, noActivity, child;
   private final java.util.List<String> peripherals = new java.util.ArrayList<>();
   private final java.util.List<String> sensors = new java.util.ArrayList<>();
@@ -23,6 +27,7 @@ public final class Main {
   private float fontScale = 1, animScale = 1;
   private final java.util.List<String> dataFiles = new java.util.ArrayList<>(), sdcardFiles = new java.util.ArrayList<>();
   private int adbPort = -1;
+  private String exitTag = "";
   private final java.util.List<Path> plugins = new java.util.ArrayList<>();
   private final java.util.Map<String, String> arguments = new java.util.LinkedHashMap<>();
   private final java.util.Map<String, Boolean> launchFlags = new java.util.HashMap<>();
@@ -85,6 +90,12 @@ public final class Main {
             // instrument.py needs to distinguish runner results from a test's own sendStatus, and coverage may name packages.
             if (value.equals("-Dapksim.runnerStatusOnly=true")) {
               System.setProperty("apksim.runnerStatusOnly", "true");
+            } else if (value.equals("-Dapksim.exitMarks=true")) {
+              System.setProperty("apksim.exitMarks", "true");
+            } else if (value.matches("-Dapksim\\.exitTag=[0-9a-f]{32}") && exitTag.isEmpty()) {
+              exitTag = value.substring("-Dapksim.exitTag=".length()) + " ";
+            } else if (value.equals("-Dapksim.deps=true")) {
+              System.setProperty("apksim.deps", "true");
             } else if (value.startsWith("-Dapksim.deps.packages=")) {
               System.setProperty("apksim.deps.packages", value.substring("-Dapksim.deps.packages=".length()));
             } else {
@@ -123,6 +134,22 @@ public final class Main {
           case "--bundles-redact" -> {
             try { bundlesRedact.add(java.util.regex.Pattern.compile(value)); }
             catch (java.util.regex.PatternSyntaxException e) { throw new IllegalArgumentException("--bundles-redact: " + e.getMessage()); }
+          }
+          case "--record" -> {
+            if (!value.equals("failed") && !value.equals("all")) throw new IllegalArgumentException("--record takes failed or all");
+            movieMode = value;
+          }
+          case "--record-dir" -> movieDir = Path.of(value).toAbsolutePath();
+          case "--record-size" -> {
+            if (!value.matches("[0-9]+x[0-9]+")) throw new IllegalArgumentException("--record-size needs WxH");
+            movieOptions = true;
+            movieWidth = number(value.substring(0, value.indexOf('x')), 4096);
+            movieHeight = number(value.substring(value.indexOf('x') + 1), 4096);
+          }
+          case "--record-fps" -> { movieOptions = true; movieFps = number(value, 30); }
+          case "--record-format" -> {
+            if (!value.equals("avi") && !value.equals("mp4")) throw new IllegalArgumentException("--record-format takes avi or mp4");
+            movieFormat = value;
           }
           case "--coverage" -> coverageDir = Path.of(value).toAbsolutePath();
           case "--test-outputs" -> testOutputs = Path.of(value).toAbsolutePath();
@@ -184,6 +211,8 @@ public final class Main {
       if (switch (arg) {
         case "--engine", "--no-defaults", "--test-worker", "--pooled", "--coverage",
              "--bundles", "--bundles-on", "--bundles-max", "--bundles-redact" -> true;
+        case "--record", "--record-dir", "--record-size", "--record-fps", "--record-format" -> true;
+        case "--jvm" -> args[first + 1].startsWith("-Dapksim.exitTag=");
         case "-e" -> switch (args[first + 1]) {
           case "class", "notClass", "package", "notPackage", "numShards", "shardIndex", "log" -> true;
           default -> false;
@@ -195,7 +224,7 @@ public final class Main {
     reproArgs = java.util.List.copyOf(replayArgs);
     if (!engine.equals("art")) throw new IllegalArgumentException("expected --engine art");
     if (translateArm && !allowNative) throw new IllegalArgumentException("--translate-arm64 requires --allow-native");
-    if (noNetwork) profile = Connectivity.Profile.BLOCKED;
+    if (noNetwork) profile = profile.blockedLaunch(testApk == null ? null : System.getProperty(AdbTests.RADIO_PROPERTY));
     if (recording != null && allowNative && !translateArm)
       throw new IllegalArgumentException("--network replay cannot control host native code");
     if (allowNative && noNetwork && !translateArm)
@@ -204,6 +233,11 @@ public final class Main {
     if (!arguments.isEmpty() && testApk == null) throw new IllegalArgumentException("-e needs --instrument TEST.apk");
     if ((bundlesDir != null || coverageDir != null || testOutputs != null || testWorker || pooled) && testApk == null)
       throw new IllegalArgumentException("--bundles, --coverage, --test-outputs, --test-worker and --pooled need --instrument TEST.apk");
+    if (movieMode != null || movieDir != null || movieOptions || movieFormat != null) {
+      if (testApk == null || movieMode == null || movieDir == null)
+        throw new IllegalArgumentException("test movies need --instrument TEST.apk --record failed|all --record-dir DIR");
+      if ("mp4".equals(movieFormat)) System.err.println("[apksim] ART has no H.264 encoder, recording AVI instead");
+    }
     if (testWorker && pooled) throw new IllegalArgumentException("--test-worker and --pooled cannot be combined");
     if (noActivity && (activity != null || !launchFlags.isEmpty() || shot != null || once || testApk != null))
       throw new IllegalArgumentException("--no-activity cannot be combined with --activity, --ez, --shot, --exit-after-first-frame or --instrument");
@@ -296,11 +330,40 @@ public final class Main {
     System.exit(1);
   }
 
+  // instrument.py may kill this process as soon as it sees APKSIM_EXIT. Wait for run() to return
+  // (coverage is written after INSTRUMENTATION_CODE) and retire the watchdog before reporting a status.
+  private void exitMarks(int code, Thread watchdog) {
+    long start = System.nanoTime();
+    if (watchdog != null) {
+      watchdog.interrupt();
+      boolean interrupted = false;
+      while (watchdog.isAlive()) {
+        try { watchdog.join(); }
+        catch (InterruptedException e) { interrupted = true; }
+      }
+      if (interrupted) Thread.currentThread().interrupt();
+    }
+    long stopped = System.nanoTime();
+    System.out.flush();
+    System.err.flush();
+    long flushed = System.nanoTime();
+    StringBuilder live = new StringBuilder();
+    for (Thread thread : Thread.getAllStackTraces().keySet()) {
+      if (thread != Thread.currentThread() && thread.isAlive() && !thread.isDaemon()) live.append(' ').append(thread.getName());
+    }
+    System.err.printf(java.util.Locale.ROOT, "[apksim] exit marks: ART watchdog %.3f ms, output flush %.3f ms; non-daemon threads:%s%n",
+        (stopped - start) / 1_000_000.0, (flushed - stopped) / 1_000_000.0, live.length() == 0 ? " none" : live);
+    System.err.flush();
+    System.out.println("APKSIM_EXIT: " + exitTag + code);
+    System.out.flush();
+  }
+
   private void run() throws Exception {
     long start = ProcessHandle.current().info().startInstant().orElseGet(java.time.Instant::now).toEpochMilli();
     if (System.getenv("APKSIM_T0") != null) start = Long.parseLong(System.getenv("APKSIM_T0"));
+    Thread watchdog = null;
     if (timeout > 0) {
-      Thread watchdog = new Thread(() -> {
+      watchdog = new Thread(() -> {
         try { TimeUnit.SECONDS.sleep(timeout); }
         catch (InterruptedException e) { return; }
         System.err.println("[apksim] art: --timeout " + timeout);
@@ -323,8 +386,12 @@ public final class Main {
       TestBundles.Config bundleConfig = bundlesDir == null ? null
           : new TestBundles.Config(bundlesDir, bundlesAll, bundlesMax, java.util.List.copyOf(bundlesRedact), reproArgs);
       var options = new InstrumentationRun.Options(bundleConfig, coverageDir, testOutputs, testWorker, pooled, running, offlineWebView,
-          declaredProcesses ? childBaseFlags() : null);
-      System.exit(InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, allowNative, translateArm, plugins, environment, options));
+          declaredProcesses ? childBaseFlags() : null, movieDir == null ? null
+              : new TestMovies.Config(movieDir, movieMode.equals("all"), movieWidth, movieHeight, movieFps));
+      int code = InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, allowNative,
+          translateArm, plugins, environment, options);
+      if (Boolean.getBoolean("apksim.exitMarks")) exitMarks(code, watchdog);
+      System.exit(code);
       return;
     }
     Apk archive = Apk.read(apk);
@@ -353,7 +420,7 @@ public final class Main {
 
   private void launch(Apk archive, long start, Environment environment, Control control, AppRestarts restarts) throws Exception {
     var manifest = archive.manifest();
-    String target = noActivity ? null : "L" + manifest.activityName(activity).replace('.', '/') + ";";
+    String target = noActivity ? null : archive.launchTarget(activity);
     Vm vm = new Vm(archive.files(), manifest.packageName());
     vm.framework.manifest = manifest;
     running[0] = vm;
@@ -536,12 +603,17 @@ public final class Main {
     if (line.startsWith("settings ")) return DeviceSettings.shell(vm, AdbShell.words(line)).stripTrailing();
     if (line.equals("screencap -p")) return AdbShell.capture(vm.framework);
     if (line.startsWith("am start -n ")) return AdbShell.start(vm.framework, line.substring(12));
+    if (line.startsWith("am start -d ")) return AdbShell.view(vm.framework, line.substring(12));
     return vm.framework.command(line);
   }
 
   private java.util.List<String> childBaseFlags() {
     java.util.List<String> flags = new java.util.ArrayList<>();
-    if (noNetwork) flags.add("--no-network");
+    if (noNetwork) {
+      flags.add("--no-network");
+      flags.add("--network-profile");
+      flags.add(profile.shape().spec());
+    }
     if (offlineWebView) { flags.add("--webview"); flags.add("offline"); }
     flags.add("--max-fps");
     flags.add(Integer.toString(maxFps));

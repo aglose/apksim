@@ -58,7 +58,14 @@ final class AndroidContext {
   synchronized Obj instance(String descriptor) {
     Obj known = objects.get(descriptor);
     if (known != null) return known;
-    objects.put(descriptor, known = vm.allocate(descriptor));
+    if (descriptor.equals("Landroid/hardware/lights/LightsManager;")) {
+      // Use a framework context for the privileged device-light service, independent of
+      // the app's ContextWrapper overrides and the unprivileged input-device manager.
+      known = vm.construct("Landroid/hardware/lights/SystemLightsManager;", CONTEXT_ONLY, vm.allocate(Contexts.TYPE));
+      objects.put(descriptor, known);
+      return known;
+    }
+    objects.put(descriptor, known = vm.allocate(Vibrations.implementation(descriptor)));
     if (Kit.has(descriptor) && known.type.equals(descriptor)) { // DEX code, made with the application or with nothing
       if (vm.definition(descriptor).methods.containsKey(vm.key("<init>", CONTEXT_ONLY)))
         vm.call(known, "<init>", CONTEXT_ONLY, vm.framework.app != null ? vm.framework.app : vm.allocate("Landroid/content/Context;"));

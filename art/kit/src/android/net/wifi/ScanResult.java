@@ -9,7 +9,27 @@ public final class ScanResult {
   public String BSSID, capabilities;
   public int level, frequency, channelWidth, centerFreq0, centerFreq1;
   public long timestamp;
+  public static final int CHANNEL_WIDTH_80MHZ = 2;
+  private int standard = WIFI_STANDARD_UNKNOWN;
+  private java.util.List<InformationElement> elements = java.util.List.of();
   public ScanResult() {}
+  ScanResult(WifiInfo info) {
+    SSID = WifiInfo.SSID;
+    BSSID = info.getBSSID();
+    capabilities = "[ESS]";
+    level = info.getRssi();
+    frequency = info.getFrequency();
+    channelWidth = CHANNEL_WIDTH_80MHZ;
+    centerFreq0 = frequency + 30; // Primary channel 36 in the 80 MHz block centered on 42.
+    timestamp = android.os.SystemClock.elapsedRealtime() * 1000;
+    standard = info.getWifiStandard();
+    elements = info.getInformationElements();
+  }
+  public int getWifiStandard() { return standard; }
+  public java.util.List<InformationElement> getInformationElements() { return elements; }
+  public int[] getSecurityTypes() {
+    return "[ESS]".equals(capabilities) ? new int[]{WifiInfo.SECURITY_TYPE_OPEN} : new int[0];
+  }
   @Override public String toString() { return "SSID: " + SSID + ", BSSID: " + BSSID + ", capabilities: " + capabilities + ", level: " + level + ", frequency: " + frequency; }
 
   /** One entry of what an access point tells about itself. */

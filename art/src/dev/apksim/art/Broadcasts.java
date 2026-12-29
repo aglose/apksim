@@ -367,7 +367,11 @@ final class Broadcasts {
         return all.register(self, (Obj) a[0], (Obj) a[1], (String) a[2], a[3], a.length == 5 ? (int) a[4] : 0);
       }
       case "unregisterReceiver" -> all.unregister((Obj) a[0]);
-      case "sendBroadcast", "sendBroadcastAsUser" -> all.send((Obj) a[0], a.length > 1 && a[a.length > 2 ? 1 : a.length - 1] instanceof String p ? p : null, false, null, null, null);
+      case "sendBroadcast", "sendBroadcastAsUser" -> {
+        all.send((Obj) a[0], a.length > 1 && a[a.length > 2 ? 1 : a.length - 1] instanceof String p ? p : null, false, null, null, null);
+        if (vm.instrumentation != null && method.equals("sendBroadcast(Landroid/content/Intent;)V"))
+          vm.instrumentation.scenarioBroadcast(vm, Intents.of((Obj) a[0]));
+      }
       case "sendBroadcastWithMultiplePermissions" -> {
         for (String permission : (String[]) a[1]) if (vm.framework.context.permission(permission) != 0) return null;
         all.send((Obj) a[0], null, false, null, null, null);

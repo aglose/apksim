@@ -38,7 +38,7 @@ final class Jit {
   }
 
   void hot(DexMethod m) {
-    if (m.limit < 0) { ((TestCoverage.Covered) m).left(); return; }
+    if (m.limit < 0) { ((DexMethod.Observed) m).left(); return; }
     synchronized (m) {
       if (m.limit == Long.MAX_VALUE) return;
       m.limit = Long.MAX_VALUE;

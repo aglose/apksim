@@ -4,7 +4,7 @@ import dev.apksim.ArtManifest;
 import dev.apksim.art.Vm.Obj;
 import java.nio.charset.StandardCharsets;
 
-/** Non-graphics NativeActivity. The NDK struct, callback table, paths and saved-state buffers
+/** NativeActivity. The NDK struct, callback table, paths and saved-state buffers
  * are all in the interpreter's guest address space. No host native library is ever loaded here. */
 final class NativeActivity {
   static final String TYPE = "Landroid/app/NativeActivity;";
@@ -15,10 +15,18 @@ final class NativeActivity {
   private final Screen screen;
   private final long activity, global;
   private int width, height;
+  private GuestSurface surface;
+  private long window;
+  private ArmInput.Queue input;
+  private int format = 4; // RGB_565
 
   private static String metadata(Screen s, String key, String otherwise) {
-    var info = s.fw.manifest.component(false, s.name());
-    Object value = info == null ? null : info.metadata().get(key);
+    // An alias may override just the library or just the entry point.
+    Object value = s.info == null ? null : s.info.metadata().get(key);
+    if (value == null) {
+      var target = s.fw.manifest.component(false, s.name());
+      if (target != null) value = target.metadata().get(key);
+    }
     if (value instanceof ArtManifest.Reference ref) value = s.vm.resources.text(ref.id());
     return value == null ? otherwise : value.toString();
   }
@@ -86,7 +94,7 @@ final class NativeActivity {
   }
 
   private void create(long entry, Obj saved) {
-    System.err.println("[apksim] known gap: NativeActivity receives no ANativeWindow or input queue");
+    arm.libc.activities.put(activity, this);
     byte[] bytes = saved == null ? null : (byte[]) screen.vm.call(saved, "getByteArray", "(Ljava/lang/String;)[B", SAVED);
     if (bytes == null || bytes.length == 0) arm.function(entry, activity, 0, 0);
     else {
@@ -131,7 +139,67 @@ final class NativeActivity {
     } finally { mem.free(rect); }
   }
 
+  void post(String name, int a, int b) {
+    screen.fw.loopers.postMain(() -> {
+      if (screen.nativeActivity != this) return;
+      switch (name) {
+        case "ANativeActivity_finish" -> screen.finish();
+        case "ANativeActivity_setWindowFlags" -> screen.window.setFlags(a, a | b);
+        case "ANativeActivity_setWindowFormat" -> {
+          screen.window.setFormat(a);
+          screen.fw.invalidate();
+        }
+        case "ANativeActivity_showSoftInput" -> screen.fw.keyboard(true);
+        case "ANativeActivity_hideSoftInput" -> screen.fw.keyboard(false);
+      }
+    });
+  }
+
+  void layout(int w, int h) {
+    if (w <= 0 || h <= 0 || !screen.started) return;
+    int requested = screen.window.params.format;
+    int next = requested == 1 || requested == 2 ? requested : 4;
+    boolean creating = surface == null;
+    if (!creating && surface.width() == w && surface.height() == h && format == next) return;
+    mem.idle.enter();
+    try {
+      format = next;
+      if (input == null && mem.read(activity + SIZE + 8L * 11, 8) != 0) {
+        input = arm.libc.input.create(screen);
+        call(11, input.handle);
+      }
+      if (creating) surface = GuestSurface.activity(screen.vm);
+      surface.follow(w, h);
+      if (creating) window = arm.libc.windows.acquire(surface);
+      arm.libc.windows.format(window, format);
+      if (creating) call(7, window);
+      call(8, window);
+      content();
+      call(9, window);
+    } finally { mem.idle.leave(); }
+  }
+
+  boolean input(Object event) {
+    return input != null && screen.resumed && input.offer(event);
+  }
+
+  void draw(GuestCanvas c, int w, int h) {
+    if (surface != null) c.host(g -> surface.draw(g, w, h));
+  }
+
+  private void disconnect() {
+    if (surface == null) return;
+    try { call(10, window); }
+    finally {
+      surface.detach();
+      arm.libc.windows.release(window);
+      surface = null;
+      window = 0;
+    }
+  }
+
   private void release() {
+    arm.libc.activities.remove(activity);
     screen.nativeActivity = null;
     arm.jni.releaseGlobal(global);
     mem.free(activity);
@@ -145,9 +213,19 @@ final class NativeActivity {
         case "onResume()V" -> call(1, 0);
         case "onSaveInstanceState(Landroid/os/Bundle;)V" -> save((Obj) args[0]);
         case "onPause()V" -> call(3, 0);
-        case "onStop()V" -> call(4, 0);
+        case "onStop()V" -> { disconnect(); call(4, 0); }
         case "onDestroy()V" -> {
-          try { call(5, 0); } finally { release(); }
+          try {
+            disconnect();
+            if (input != null) {
+              try { call(12, input.handle); }
+              finally { input.close(); input = null; }
+            }
+            call(5, 0);
+          } finally {
+            if (input != null) input.close();
+            release();
+          }
         }
         case "onWindowFocusChanged(Z)V" -> {
           if ((int) args[0] != 0) content();

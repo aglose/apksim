@@ -149,7 +149,9 @@ final class Bluetooth {
           need(vm, false);
           int profile = (int) args[method.startsWith("getConnectionState") ? 1 : 0];
           if (profile != 7 && profile != 8) throw new Vm.Thrown(new IllegalArgumentException("Unsupported profile " + profile));
-          return method.startsWith("getConnectionState") ? 0 : new ArrayList<>();
+          int[] states = method.startsWith("getDevicesMatching") ? (int[]) args[1] : new int[]{2};
+          var devices = profile == 7 ? of(vm).le.gatt.matching(states) : new ArrayList<>();
+          return method.startsWith("getConnectionState") ? (devices.contains(args[0]) ? 2 : 0) : devices;
         }
       }
     }
@@ -164,6 +166,7 @@ final class Bluetooth {
       }
     }
     if (owner.equals(DEVICE) && self != null && self.data instanceof Remote r) {
+      if (method.startsWith("connectGatt(")) return of(vm).le.gatt.call(owner, method, self, args);
       switch (method) {
         case "getAddress()" + STRING, "toString()" + STRING -> { return r.address; }
         case "hashCode()I" -> { return r.hashCode(); }
@@ -173,6 +176,7 @@ final class Bluetooth {
         case "getBondState()I" -> { need(vm, false); return 10; } // BOND_NONE
       }
     }
+    if (owner.startsWith("Landroid/bluetooth/BluetoothGatt")) return of(vm).le.gatt.call(owner, method, self, args);
     if (owner.startsWith("Landroid/bluetooth/le/")) return of(vm).le.call(owner, method, self, args);
     return Platform.MISSING;
   }
@@ -210,7 +214,10 @@ final class Bluetooth {
         synchronized (this) { audio.remove(args[args.length - 1]); }
         return null;
       }
-      case "getProfileConnectionState(I)I" -> { need(vm, false); return 0; }
+      case "getProfileConnectionState(I)I" -> {
+        need(vm, false);
+        return (int) args[0] == 7 && !le.gatt.matching(new int[]{2}).isEmpty() ? 2 : 0;
+      }
       case "checkBluetoothAddress(" + STRING + ")Z" -> { return address((String) args[0]) ? 1 : 0; }
       case "getRemoteDevice(" + STRING + ")" + DEVICE -> { return device(vm, (String) args[0]); }
       case "getRemoteDevice([B)" + DEVICE -> {
@@ -223,7 +230,8 @@ final class Bluetooth {
         return on ? vm.framework.context.instance(BleAdvertising.ADVERTISER) : null;
       }
       case "isMultipleAdvertisementSupported()Z", "isOffloadedFilteringSupported()Z", "isOffloadedScanBatchingSupported()Z" -> { return 1; }
-      case "isLe2MPhySupported()Z", "isLeCodedPhySupported()Z", "isLeExtendedAdvertisingSupported()Z",
+      case "isLe2MPhySupported()Z", "isLeCodedPhySupported()Z" -> { return 1; }
+      case "isLeExtendedAdvertisingSupported()Z",
           "isLePeriodicAdvertisingSupported()Z", "getLeMaximumAdvertisingDataLength()I" -> { return 0; }
       case "isLeAudioBroadcastAssistantSupported()I", "isLeAudioBroadcastSourceSupported()I", "isLeAudioSupported()I",
           "isLeHighDataThroughputPhySupported()I" -> { return 11; } // BluetoothStatusCodes.FEATURE_NOT_SUPPORTED

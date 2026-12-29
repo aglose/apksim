@@ -243,17 +243,19 @@ def check_shell(b):
         judge("offline child processes", b.shell({**tcp, "unix-other": f"nc -z -w 2 -U {q(b.link / 's')}"},
                                                  "--processes", "declared", *flags), None)
 
-    outputs = {"bundle": appends(home / "reports/b"), "coverage": appends(home / "cov/c"),
+    outputs = {"movie": appends(home / "movies/test.avi"), "bundle": appends(home / "reports/b"), "coverage": appends(home / "cov/c"),
                "test": appends(home / "results/googletest/x"), "sibling": appends(home / "results/sibling"),
                "home": denied["w-home"], "state": denied["w-state"]}
-    opts = ("--instrument", KEYBOARD, "--bundles", "reports", "--coverage", "cov", "--test-outputs", "results")
-    judge("instrumentation outputs", b.shell(outputs, *opts), None, {"bundle", "coverage", "test"})
+    opts = ("--instrument", KEYBOARD, "--bundles", "reports", "--record", "all", "--record-dir", "movies",
+            "--coverage", "cov", "--test-outputs", "results")
+    judge("instrumentation outputs", b.shell(outputs, *opts), None, {"bundle", "coverage", "test", "movie"})
     storage = {"test": appends(state / "cache/test-outputs/googletest/x"), "slot": denied["w-slot"]}
     judge("default test storage", b.shell(storage, "--instrument", KEYBOARD), None, {"test"})
     judge("outside instrumentation", b.shell(storage), None)
     judge("raw JVM properties grant no file access",
-          b.shell({"bundle": outputs["bundle"], "reports": outputs["coverage"], "file": denied["ssh"]},
+          b.shell({"movie": outputs["movie"], "bundle": outputs["bundle"], "reports": outputs["coverage"], "file": denied["ssh"]},
                   "--instrument", KEYBOARD, "--jvm", f"-Dapksim.bundles={home / 'reports'}",
+                  "--jvm", f"-Dapksim.record.dir={home / 'movies'}",
                   "--jvm", f"-Dapksim.coverage.dir={home / 'cov'}", "--jvm", f"-Dapksim.plugin.1={home / '.ssh/id'}"), None)
     for path in (home, state, ROOT, state / "cache", state / "autofill", ROOT / "work"):
         run = b.run("--instrument", KEYBOARD, "--bundles", path, env={"APKSIM_SANDBOX_TEST": "echo started"})

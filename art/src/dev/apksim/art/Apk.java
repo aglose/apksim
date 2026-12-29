@@ -39,10 +39,27 @@ record Apk(ArtManifest manifest, List<DexFile> files) {
         }
       }
       if (files.isEmpty() && ((manifest.appFlags() & 4) != 0 || manifest.components(ArtManifest.Kind.ACTIVITY).stream()
-          .noneMatch(info -> "android.app.NativeActivity".equals(info.name()))))
-        throw new IOException("no classes.dex in " + path);
+          .noneMatch(info -> frameworkActivity(manifest.activityTarget(info.name()))))) {
+        String launcher = manifest.launcherName();
+        throw new IOException("no classes.dex in " + path + (launcher == null ? "" : " (launcher " + launcher + ")"));
+      }
       return new Apk(manifest, files);
     }
+  }
+
+  private static boolean frameworkActivity(String descriptor) {
+    return descriptor.equals(Framework.ACTIVITY) || descriptor.equals(NativeActivity.TYPE);
+  }
+
+  /** Check the selected class, but keep the alias as the Intent component and metadata source. */
+  String launchTarget(String requested) {
+    String name = manifest.activityName(requested);
+    if (files.isEmpty()) {
+      String type = manifest.activityTarget(name);
+      if (!frameworkActivity(type))
+        throw new IllegalArgumentException("no classes.dex for activity " + type.substring(1, type.length() - 1).replace('/', '.'));
+    }
+    return "L" + name.replace('.', '/') + ";";
   }
 
   /** Resolve manifest integers before a device is configured, opening the table only on a reference. */

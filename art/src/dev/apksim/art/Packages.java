@@ -41,6 +41,7 @@ final class Packages {
     Set<String> features = new java.util.HashSet<>(baseFeatures(vm));
     features.addAll(SensorControls.features(vm));
     features.addAll(Bluetooth.FEATURES);
+    if (Telephony.hasModem(vm)) features.add("android.hardware.telephony");
     if (Locations.configured(vm)) features.addAll(LOCATION);
     return features;
   }
@@ -596,6 +597,7 @@ final class Packages {
         if (feature == null) return 0;
         if (feature.startsWith("android.hardware.sensor.")) return SensorControls.features(vm).contains(feature) ? 1 : 0;
         if (Bluetooth.FEATURES.contains(feature)) return 1;
+        if (feature.equals("android.hardware.telephony")) return Telephony.hasModem(vm) ? 1 : 0;
         if (LOCATION.contains(feature)) return Locations.configured(vm) ? 1 : 0;
         return baseFeatures(vm).contains(feature) ? 1 : 0;
       }

@@ -69,7 +69,7 @@ final class BleAdvertising {
   static Peripheral preset(String address, boolean hr) {
     int uuid = hr ? 0x180D : 0x180F;
     String name = hr ? "apksim HR" : "apksim Battery";
-    Data data = new Data(List.of(new UUID(((long) uuid << 32) | 0x1000L, 0x800000805f9b34fbL)), true, false);
+    Data data = new Data(List.of(BleGatt.uuid(uuid)), true, false);
     return new Peripheral(address, name, hr ? -58 : -70, data.services, true, Integer.MIN_VALUE, data.encode(true, name, 0));
   }
 

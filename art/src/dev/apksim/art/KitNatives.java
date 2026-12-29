@@ -1,5 +1,6 @@
 package dev.apksim.art;
 
+import dev.apksim.webview.Mac;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -22,6 +23,18 @@ final class KitNatives {
     if (owner.equals(SensorControls.MANAGER)) return SensorControls.call(vm, key, a);
     if (owner.equals(GuestOs.OS)) return GuestOs.call(vm, key, a);
     return switch (owner + "." + key) {
+      case Web.GLUE + ".profiles()Z" -> vm.offlineWebView && Mac.profiles() ? 1 : 0;
+      case Web.GLUE + ".managers(Ljava/lang/String;)[Ljava/lang/Object;" -> Web.managers(vm, (String) Interpreter.identity(a[0]));
+      case Web.GLUE + ".profile(Landroid/webkit/WebView;Ljava/lang/String;)Ljava/lang/reflect/InvocationHandler;" ->
+          ((Web) ((Vm.Obj) a[0]).data).profile((String) Interpreter.identity(a[1]));
+      case "Landroid/webkit/CookieManager;.policy(Z)V" -> { Mac.accept(vm, Web.store(a[0]), (int) a[1] != 0); yield null; }
+      case "Landroid/webkit/CookieManager;.filled()V" -> { Mac.filled(vm, Web.store(a[0])); yield null; }
+      case "Landroid/webkit/CookieManager;.snapshot()[Ljava/lang/String;" -> Mac.cookies(vm, Web.store(a[0]));
+      case "Landroid/webkit/CookieManager;.send(ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;J)Z" ->
+          Mac.cookie(vm, Web.store(a[0]), (int) a[1] != 0,
+              (String) Interpreter.identity(a[2]), (String) Interpreter.identity(a[3]),
+              (String) Interpreter.identity(a[4]), (String) Interpreter.identity(a[5]),
+              (int) a[6] != 0, (String) Interpreter.identity(a[7]), (long) a[8]) ? 1 : 0;
       case "Landroid/content/MutableContextWrapper;.rebase(Landroid/content/ContextWrapper;Landroid/content/Context;)V" -> { ((Vm.Obj) a[0]).data = a[1]; yield null; }
       case "Landroid/app/Fragment;.privately(Landroid/view/LayoutInflater;Landroid/view/LayoutInflater$Factory2;)V" -> { ((Layouts) ((Vm.Obj) a[0]).data).owner = a[1]; yield null; }
       case TestInput.MANAGER + ".injectInputEvent(Landroid/view/InputEvent;I)Z" -> TestInput.manager(vm, (Vm.Obj) a[1], (int) a[2]);
@@ -37,9 +50,9 @@ final class KitNatives {
       case "Landroid/provider/MediaStore;.canManageMedia(Landroid/content/Context;)Z" -> vm.framework.context.permission("android.permission.MANAGE_MEDIA") == 0 ? 1 : 0;
       case Jobs.ENGINE + ".finished(" + Jobs.PARAMS + "Z)V" -> { Jobs.of(vm).finished((Vm.Obj) a[0], (int) a[1] != 0); yield null; }
       case Connectivity.MANAGER + ".wifiConnected()Z", Connectivity.WIFI + ".online()Z" ->
-          Connectivity.online(vm) && Connectivity.radios(vm).wifi() ? 1 : 0;
+          Connectivity.radios(vm).wifiConnected() ? 1 : 0;
       case Connectivity.MANAGER + ".bandwidth(ZI)I" -> Connectivity.bandwidth(vm, (int) a[0] != 0, (int) a[1]);
-      case Connectivity.MANAGER + ".mobileConnected()Z" -> Connectivity.online(vm) && Connectivity.radios(vm).mobile() ? 1 : 0;
+      case Connectivity.MANAGER + ".mobileConnected()Z" -> Connectivity.radios(vm).mobileConnected() ? 1 : 0;
       case Connectivity.WIFI + ".enabled()Z" -> Connectivity.radios(vm).wifi() ? 1 : 0;
       case Connectivity.WIFI + ".signal()I" -> Connectivity.radios(vm).signal();
       case Connectivity.MANAGER + ".permitted()V" -> { Connectivity.permitted(vm); yield null; }
@@ -81,6 +94,7 @@ final class KitNatives {
         ((GuestSurface) ((Vm.Obj) a[0]).data).unlock(a[1], (long) a[2]);
         yield null;
       }
+      case "Landroid/media/ImageReader$Pixels;.buffer(Ljava/nio/ByteBuffer;IIIJ)Landroid/hardware/HardwareBuffer;" -> HardwareBuffers.image(vm, a);
       case "Landroid/media/ImageReader;.open(II)Landroid/view/Surface;" -> Textures.reader(vm, a[0], (int) a[1], (int) a[2]);
       case "Landroid/media/ImageWriter;.size(Landroid/view/Surface;)J" -> a[0] instanceof Vm.Obj s && s.data instanceof GuestSurface to && to.valid() ? (long) to.width() << 32 | to.height() : 0L;
       case "Landroid/media/ImageWriter;.post(Landroid/view/Surface;[BII)V" -> { ((GuestSurface) ((Vm.Obj) a[0]).data).post((byte[]) a[1], (int) a[2], (int) a[3]); yield null; }

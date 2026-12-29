@@ -23,7 +23,8 @@ public class CookieManager {
 
   private static final class Cookie {
     String name, value, domain, path, sameSite = "";
-    boolean httpOnly;
+    boolean httpOnly, local;
+    String key() { return (whole ? "" : ".") + domain + ":" + path.length() + ":" + path + name; }
     boolean whole, secure; // whole: only the host that set it
     long until = Long.MAX_VALUE;
     boolean session = true;
@@ -32,12 +33,92 @@ public class CookieManager {
   private boolean accept = true;
   private final java.util.Map<WebView, Boolean> others = new java.util.WeakHashMap<>();
 
-  public CookieManager() { load(); }
+  private final String filename;
+  public CookieManager() { this(null); }
+  private CookieManager(String key) {
+    filename = key == null ? "apksim-cookies.tsv" : "apksim-cookies-" + java.util.UUID.fromString(key) + ".tsv";
+    load();
+  }
   public static CookieManager getInstance() { return Holder.ONE; }
   @Override protected Object clone() throws CloneNotSupportedException { throw new CloneNotSupportedException("doesn't implement Cloneable"); }
 
-  public void setAcceptCookie(boolean value) { accept = value; }
-  public boolean acceptCookie() { return accept; }
+  // The VM attaches each profile once, before it queues its first offline page.
+  // WebKit handles document.cookie itself, including domain, path and origin checks.
+  private boolean attached;
+  private native void policy(boolean enabled);
+  private native boolean send(boolean delete, String name, String value, String domain, String path,
+      boolean secure, String sameSite, long expires);
+  private native void filled();
+  private native String[] snapshot();
+
+  private synchronized void attachPages() {
+    if (attached) return;
+    attached = true;
+    fill();
+  }
+
+  private void share(Cookie c, boolean delete) {
+    // No requests leave this store. Keep HttpOnly only in the guest: WebKit
+    // hides such cookies from reads but allows script to replace one here.
+    c.local = c.httpOnly || !send(delete, c.name, c.value, c.whole ? c.domain : "." + c.domain, c.path, c.secure,
+        c.sameSite, c.session ? 0 : c.until);
+  }
+
+  private void fill() {
+    policy(accept);
+    if (!accept) return;
+    removeExpiredCookie();
+    for (Cookie c : all) share(c, false);
+    filled();
+  }
+
+  private void refresh() {
+    if (!attached || !accept) return;
+    String[] fields = snapshot();
+    if (fields == null) return; // Initial fill pending or WebKit timed out.
+    boolean lost = fields.length % 8 == 1;
+    java.util.Map<String, Cookie> incoming = new java.util.LinkedHashMap<>();
+    for (int i = lost ? 1 : 0; i < fields.length; i += 8) {
+      Cookie c = new Cookie();
+      c.name = fields[i];
+      c.value = fields[i + 1];
+      c.whole = !fields[i + 2].startsWith(".");
+      c.domain = (c.whole ? fields[i + 2] : fields[i + 2].substring(1)).toLowerCase(Locale.ROOT);
+      c.path = fields[i + 3];
+      c.secure = !fields[i + 4].isEmpty();
+      c.httpOnly = !fields[i + 5].isEmpty();
+      c.sameSite = fields[i + 6];
+      c.session = fields[i + 7].isEmpty();
+      if (!c.session) c.until = Long.parseLong(fields[i + 7]);
+      incoming.put(c.key(), c);
+    }
+    // Preserve creation order and cookies Foundation declined (e.g. nameless).
+    // A new WebKit network process cannot tell which cookies the old one deleted.
+    List<Cookie> merged = new ArrayList<>();
+    for (Cookie c : all) {
+      Cookie page = incoming.remove(c.key());
+      if (c.httpOnly && page != null && c.until > System.currentTimeMillis()) {
+        share(page, true);
+        merged.add(c);
+      } else if (page != null) merged.add(page);
+      else if (lost || c.local) merged.add(c);
+    }
+    all.clear();
+    all.addAll(merged);
+    all.addAll(incoming.values());
+    if (lost) fill();
+  }
+
+  public synchronized void setAcceptCookie(boolean value) {
+    if (accept == value) return;
+    if (attached && !value) {
+      refresh();
+      for (Cookie c : all) if (!c.local) share(c, true);
+    }
+    accept = value;
+    if (attached) fill();
+  }
+  public synchronized boolean acceptCookie() { return accept; }
   public void setAcceptThirdPartyCookies(WebView view, boolean value) { others.put(view, value); }
   public boolean acceptThirdPartyCookies(WebView view) { return Boolean.TRUE.equals(others.get(view)); }
   public static boolean allowFileSchemeCookies() { return files; }
@@ -161,19 +242,24 @@ public class CookieManager {
       }
     }
     if (c.secure && !from.secure) return false;
+    refresh();
+    boolean expired = c.until <= System.currentTimeMillis();
     int at = all.size();
     boolean replaced = false;
     for (int i = 0; i < all.size(); i++) {
       Cookie old = all.get(i);
       if (old.name.equals(c.name) && old.domain.equals(c.domain) && old.whole == c.whole && old.path.equals(c.path)) {
+        if (attached && accept && !old.local && (c.httpOnly || expired)) share(old, true);
         all.remove(i);
         at = i;
         replaced = true;
         break;
       }
     }
-    if (c.until > System.currentTimeMillis()) all.add(at, c);
-    else if (replaced) flush(); // Do not resurrect an explicitly deleted cookie on restart.
+    if (!expired) {
+      all.add(at, c);
+      if (attached && accept) share(c, false);
+    } else if (replaced) save(); // Do not resurrect an explicitly deleted cookie on restart.
     return true;
   }
   private static Date date(String text) {
@@ -189,6 +275,7 @@ public class CookieManager {
   public synchronized String getCookie(String url) {
     Address to = address(url);
     if (to == null) return null;
+    refresh();
     String host = to.host, path = to.path;
     removeExpiredCookie();
     List<Cookie> found = new ArrayList<>();
@@ -205,18 +292,22 @@ public class CookieManager {
     for (Cookie c : found) out.append(out.length() == 0 ? "" : "; ").append(c.name.isEmpty() ? "" : c.name + "=").append(c.value);
     return out.toString();
   }
-  public synchronized boolean hasCookies() { removeExpiredCookie(); return !all.isEmpty(); }
+  public synchronized boolean hasCookies() { refresh(); removeExpiredCookie(); return !all.isEmpty(); }
   public synchronized void removeSessionCookie() { removeSessionCookies(null); }
   public synchronized void removeSessionCookies(ValueCallback<Boolean> done) {
+    refresh();
+    if (attached && accept) for (Cookie c : all) if (c.session && !c.local) share(c, true);
     boolean some = all.removeIf(c -> c.session);
-    if (some) flush();
+    if (some) save();
     tell(done, some);
   }
   public synchronized void removeAllCookie() { removeAllCookies(null); }
   public synchronized void removeAllCookies(ValueCallback<Boolean> done) {
+    refresh();
+    if (attached && accept) for (Cookie c : all) if (!c.local) share(c, true);
     boolean some = !all.isEmpty();
     all.clear();
-    flush();
+    save();
     tell(done, some);
   }
   public synchronized void removeExpiredCookie() {
@@ -224,10 +315,10 @@ public class CookieManager {
     all.removeIf(c -> c.until <= now);
   }
   // These files are in the virtual app data directory. Only a guest data slot can keep
-  // them between launches. WebKit's store and the host cookie jars stay separate.
-  private static AtomicFile store() {
+  // them between launches. The temporary WebKit store never uses a host browser profile.
+  private AtomicFile store() {
     android.app.Application app = android.app.ActivityThread.currentApplication();
-    return app == null || app.getDataDir() == null ? null : new AtomicFile(new File(app.getDataDir(), "apksim-cookies.tsv"));
+    return app == null || app.getDataDir() == null ? null : new AtomicFile(new File(app.getDataDir(), filename));
   }
 
   private static String encode(String s) {
@@ -263,7 +354,9 @@ public class CookieManager {
     } catch (IOException ignored) {}
   }
 
-  public synchronized void flush() {
+  public synchronized void flush() { refresh(); save(); }
+
+  private void save() {
     AtomicFile file = store();
     if (file == null) return;
     removeExpiredCookie();

@@ -46,6 +46,35 @@ def suite(args, check):
                                     "sendStringSyncTypesIntoTheFocusedEditText backKeyGoesToTheFocusedFrameworkDialog "
                                     "sendCharacterSyncAndKeyDownUpEditTheFocusedEditText",
     })
+    check("UI Automation and windows", {
+        "conformance.UiAutomatorConformanceTest": "setTextFillsAField aScrollEventsSourceIsTheScrolledView pressBackClosesADialog",
+        "CoveredWindowsTest": "withNoDialogTheActivityIsReported aFullScreenDialogHidesTheActivity "
+                              "aPopupOpenedBeforeAFullScreenDialogIsCoveredToo aPopupOpenedAfterAFullScreenDialogStaysUnderIt "
+                              "aSmallModalDialogHidesTheActivity aNonModalDialogLeavesTheActivityReported "
+                              "aCentredDialogsNodesAreOnTheScreenWhereItIs aComposeDialogsButtonTakesAClick",
+        "ToastListenerTest": "a_aToastReachesTheListenerOfTheTestsUiAutomation "
+                             "b_aLaterTestThatNeverUsedUiAutomationDoesNotFeedThatListener",
+        "UiaEngineTest": "accessibilityIsOnOnceUiAutomationIsUsed aFilterGetsTheClicksOwnEvent "
+                         "aFilterGetsAnEventThatComesLater aWaitGivesAWorkerTheTimeItNeeds "
+                         "aTapOnAViewStillSlidingInLandsOnIt looksAtAScreenThatNeverStopsAnimating",
+    }, flags=("-e", "uiaEngine", "true"))
+    check("Activity stack", {
+        "StackWindowsTest": "aTaskSentToTheBackShowsNoWindow aTaskBroughtBackShowsItsWindow "
+                            "aStoppedActivityRotatedAndResumedShowsItsWindow onlyTheTopActivitysWindowIsShown "
+                            "aTopThatHidItselfStillUncoversTheOneBelow aStoppedActivitysDialogIsHiddenWithIt "
+                            "secondaryWindowFollowsActivityOnItsOwnLooper aFloatingActivityLeavesTheOneBelowVisible "
+                            "aRotationKeepsTheStackOrder aStoppedActivityFollowsARotation",
+    }, flags=("-e", "startActivities", "true"))
+    check("UI Automator app journeys", {
+        "upgrade.AppUiAutomatorUpgradeTest": (
+            "aBookingIsMadeThroughTheAccessibilityTree aDeepLinkOpensItsTab signingInIsRememberedUntilSigningOut "
+            "theAccountScreenCoversTheSignedInOneUntilBack aPasswordIsDotsToAccessibility "
+            "aFocusedEditTextTakesAKeyboardsEditing keysInjectedWithoutWaitingForAnimationsAreTyped "
+            "aDrawerTakesItsItemsTheScrimAndASwipe aPropertyChangeAloneReachesTheScreen aProgressBarTurnsBetweenScreenshots"),
+    }, flags=("-e", "startActivities", "true"))
+    check("UI Automator list scrolling", {
+        "upgrade.AppUiAutomatorUpgradeTest": "theLongListScrollsByAccessibilityActions",
+    }, flags=("-e", "startActivities", "true"))
     check("Providers and services", {
         "BindServiceTest": "bindingAServiceThatIsNotInstalledReturnsFalse bindingThisAppsOwnServiceStillWorks "
                            "aServiceIsBoundWithBindServiceFlags unbindingARefusedConnectionCallsNothing "
@@ -56,6 +85,11 @@ def suite(args, check):
         "OnceOnlyProviderTest": "theProviderIsInstalledForTheFirstTest theProviderIsStillInstalledForTheNextTest",
     }, declared=True)
 
+    check("Guest system services", {
+        "SystemServiceManagersTest": "aBlobIsWrittenFromAnOffset aCommittedBlobIsReadAndLeased "
+                                     "aBlobWithAnotherDigestIsRefused theSdkSandboxLoadsNothingAndKeepsTheAppsInterfaces",
+        "PermissionGuardsTest": "contactKeysNeedReadContacts",
+    })
     if args.descriptors:
         check("Guest descriptor ownership", {
             "DescriptorOwnershipTest": (
@@ -74,6 +108,20 @@ def suite(args, check):
         }, flags=("--allow-native", "--translate-arm64"))
     if args.graphics:
         check("Java and ARM graphics", {
+            "SurfaceProducerTest": "aCanvasDrawsIntoAReader aReaderNothingDrewIntoHasNoImage aClosedReaderHasNoImage "
+                                   "aHardwareCanvasDrawsIntoAReader aCanvasDrawsIntoASurfaceTexture "
+                                   "anOpaqueReadersImagesAreHardwareBuffers aHardwareBufferIsWhatItWasCreatedAs",
+            "NativeEglTest": "aNativeContextDrawsIntoAPbuffer aMultisampledFramebufferKeepsWhatIsDrawn "
+                             "aWindowSurfacesFramesReachTheTextureView aWindowAskedForFourSamplesIsDrawn "
+                             "aFixedOddSizeKeepsItsRows aLockedWindowsPixelsReachTheTextureView "
+                             "anRgbxBufferIsOpaque anOpaqueTextureViewIgnoresAlpha aTextureViewsWindowIsRgba "
+                             "aSurfaceAskedForTwiceIsOneWindow aWindowKeepsItsSizeForTheSurfaceThatIsLeft "
+                             "aCanvasDrawsIntoTheTextureView aTerminateLeavesTheOthersDrawing "
+                             "aWindowIsSharedByThreads aRenderThreadDrawsUntilItIsStopped "
+                             "multisampledFramebuffersOnSeveralThreads aPendingExceptionIsTheCallers "
+                             "aSurfaceDestroyedDuringASwapLeavesNoError javasGlesSamplesAnExternalTexture "
+                             "aProgramSamplesTheTextureItDeclares aSurfaceTexturesFrameIsAnExternalTexture "
+                             "aHardwareBufferIsAnExternalTexture",
             "GlesTest": "aConfigWithoutASurfaceTypeIsFound aMultisampledFramebufferKeepsWhatIsDrawn "
                         "drawsATriangleIntoAPbuffer egl10RendersIntoAWindowSurfaceOfASurfaceTexture "
                         "javaEglDrawsIntoAStandaloneSurfaceTexture javaEglDrawsIntoAnImageReader "
@@ -82,10 +130,15 @@ def suite(args, check):
         }, flags=("--allow-native", "--translate-arm64"))
     if args.webview:
         check("Offline WebView", {
-            "WebViewPageTest": "aJavascriptInterfaceAnswersTheScriptThatWaits aLoadRightAfterAnotherTakesItsPlace "
-                               "aPageMovesInItself aScriptNamesAPageNothingWasLoadedInto aboutBlankIsAPage "
-                               "callbacksComeInOrder evaluateJavascriptAnswersJson loadDataTakesTextAsItIs "
-                               "reloadAndStop withoutJavaScriptNoneRuns",
+            "WebViewPageTest": "aDownloadIsNoFailedPage aJavascriptInterfaceAnswersTheScriptThatWaits "
+                               "aLoadRightAfterAnotherTakesItsPlace aLoadThatIsStoppedOrReplacedSettles "
+                               "anUnknownSchemeIsAnErrorUnlessTheAppTakesIt theAddressAndTitleAreTheLastPages "
+                               "aPageMovesInItself aPageStoppedAsItEndsFinishesOnce aPageThatChangesEverySecondIsDrawn "
+                               "aScriptIsNotATouch aScriptNamesAPageNothingWasLoadedInto "
+                               "aTextLeavesNoCookies aTextLeavesNoCookiesEither aTextSharesItsCookiesWithTheApp "
+                               "aVeryLongPageIsDrawnFromItsTop aViewAsHighAsItsPage aViewAsHighAsItsPageStopsGrowing "
+                               "aViewInNoWindowIsDrawn aboutBlankIsAPage callbacksComeInOrder evaluateJavascriptAnswersJson "
+                               "loadDataTakesTextAsItIs reloadAndStop thePageFillsTheViewAndIsDrawn withoutJavaScriptNoneRuns",
         }, flags=("--webview", "offline", "-e", "webview", "true"))
         check("Guest cookie storage", {
             "CookieManagerTest": "aCallbackNeedsALooper aCookieThatIsTooLongIsRefused "
@@ -97,7 +150,8 @@ def suite(args, check):
         }, flags=("--webview", "offline", "-e", "webview", "true"))
         check("Offline provider", {
             "WebViewProviderTest": "aTraceStartsAndEnds serviceWorkerSettingsAreKept currentProviderIsInstalled "
-                                   "againAfterTheDeviceWasReset serviceWorkerSettingsStartAfresh darkeningIsKeptForEachView",
+                                   "againAfterTheDeviceWasReset serviceWorkerSettingsStartAfresh darkeningIsKeptForEachView "
+                                   "profilesAreChosenOnceAndOwnTheirManagers",
         }, flags=("--webview", "offline"))
 
 

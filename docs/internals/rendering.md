@@ -29,34 +29,53 @@ property logs a warning. Changing the name, target class or value type requires 
 ### Software ES 2 and 3
 
 The ART engine reports ES 3.0 and accepts ES 2 and 3 contexts. Its single EGL config reports
-zero conformant bits and no stencil. Each side of a surface is limited to 4096 pixels.
+zero conformant bits and eight stencil bits. Each side of a surface is limited to 4096 pixels.
 `SoftwareEgl` keeps per-thread bindings. Java EGL14 and `ArmGl` use the same display and
 exported IDs. Destroying an object drops its native reference, and the last terminate clears
-the remaining exports except the display. EGL10 has its own display. Window surfaces can
-post to a TextureView, standalone SurfaceTexture, ImageReader or ANativeWindow through `GuestSurface`.
+the remaining exports except the display. EGL10 has its own display but shares the thread's error.
+Its current-object queries wrap native and EGL14 bindings so a swap goes to the original display.
+On that display, EGL10's no-context and no-surface handles translate to their EGL14 equivalents for unbinding.
+A window surface retains its native window. The last disconnect restores its default geometry.
+Window surfaces can post to a TextureView, standalone SurfaceTexture, ImageReader or ANativeWindow through `GuestSurface`.
 The recordable window config matches even when the app omits the surface type. Java
 `EGLExt.eglPresentationTimeANDROID` sets the window's timestamp in nanoseconds until changed.
 Swaps deliver outside the display lock. `Textures` converts reader planes to RGBA, opaque RGBX
 or RGB565 and snapshots the latest standalone texture frame. `updateTexImage` latches that
 frame and timestamp on the attached context, with a vertical flip in the texture matrix.
-`GlesTest` checks the config, reader formats, callbacks and external sampling across a resize.
+Releasing a Surface created from a texture removes its producer from the resize list and frees its
+buffers. Releasing a borrowed `ANativeWindow_toSurface` wrapper leaves the producer alive.
+A resize retires a locked canvas's buffer. Unlock discards that frame and the next lock uses the new size.
+An opaque TextureView reads the raw RGB channels even when the producer wrote zero alpha.
 
-`SimpleShader` parses a subset of GLSL ES 1.00 and 3.00. Positions may be multiplied by
-mat4 uniforms. Fragment colors combine literals, uniforms, interpolated vertex colors and one
-2D or external texture. Texture coordinates can use a mat4 transform. Unsupported expressions
-fail compilation. `SoftwareTriangles` keeps programs,
-buffers and textures in a share group and vertex array state per context. It clips triangles,
+`ImageReader` exposes a PRIVATE frame as an RGBA hardware buffer with no CPU planes. Closing the
+reader invalidates its acquired images. Each Java `HardwareBuffer` wrapper has an independent lifetime.
+`HardwareBuffers` and `ArmBitmaps` share the guest allocation across JNI. Wrapping a sampled,
+unprotected buffer in a bitmap takes an immutable copy. A native EGL image retains the buffer until
+destroyed or the last display user terminates. `glEGLImageTargetTexture2DOES` snapshots the pixels
+at bind time. Subsequent writes need a new bind. The copy accepts unprotected RGBA8, RGBX8, RGB8
+and RGB565 up to 4096 pixels per side. Binding YUV gives `GL_INVALID_OPERATION` and preserves
+the previous texture.
+
+`ShaderDirectives` handles object macros and simple conditions on integers and defined names.
+`SimpleShader` parses a subset of GLSL ES 1.00 and 3.00. Positions may be multiplied by mat4 uniforms.
+The single vec2 texture coordinate can be scaled, offset and transformed by a mat4. Fragment colors
+are sums of products of literals, uniforms, interpolated colors and texture samples. The parser caps
+expressions at 64 terms including additions. Sampler arrays have up to 16 entries with constant indices.
+`glGetActiveUniform` reports each array once. Its elements have consecutive locations. A draw selects
+the 2D or external binding from each sampler's type and rejects conflicting types on one texture unit.
+Unsupported expressions fail compilation. `SoftwareTriangles` keeps programs, buffers and textures
+in a share group and vertex array state per context. It clips triangles,
 strips and fans against six planes in homogeneous coordinates, divides by w and tests pixel
 centers with a half-open edge rule. Depth, culling, blending, scissor and color masks apply
-to the same top-down ARGB storage as clears and readback. There is no general shader compiler,
-or stencil test.
+to the same top-down ARGB storage as clears and readback.
 
 `GlFramebuffers` keeps separate read and draw bindings. Color renderbuffers have independent
 RGBA8 surfaces per sample. A depth attachment supplies a separate plane for each. Clears,
 scissoring and depth tests affect those planes. A nearest color blit averages the samples without
-discarding them. The software path supports level-zero RGBA8 array layers for blits. Attachment
-storage is local to the context. Stencil operations, general texture attachments and filtered blits
-are still missing. `GlesTest` checks a second resolve after a depth-tested draw, and the native
+discarding them. The software path supports level-zero RGBA8 array layers for blits. Front and back stencil
+operations use each sample's own value. An RGBA8 2D attachment shares the texture storage,
+including one-level immutable storage. Framebuffer invalidation is a hint. Filtered blits remain
+unsupported. `GlesTest` checks a second resolve after a depth-tested draw, and the native
 fixture uploads a layer and scales it into the default framebuffer.
 
 Array attachments identify the texture object and layer. Redefining an array replaces its storage.
@@ -68,8 +87,18 @@ incomplete and multisampled framebuffers leave the destination intact and that a
 does not prevent a later read.
 
 `GraphicsTest` checks the Java bindings, clipping, readback, indexed textured draws, invalid
-attributes, blending, depth and texture release. `ArmJniTest` runs `ArmNativeLibsTest` against
-the native entry points, including a pbuffer, a shared Java context and a native window.
+attributes, blending, depth, stencil, mixed samplers and texture release. `ArmJniTest` runs
+`ArmNativeLibsTest` against the native entry points, including a pbuffer, a shared Java context,
+a native window and an EGL image that outlives its caller's buffer reference.
+`scripts/art-guest-check.py --graphics` runs the sample's Java and translated ARM64 checks headless.
+The full classes skip eight checks on ART. Four in `GlesTest` require a Robolectric fingerprint.
+Four in `NativeEglTest` look for an `apksim.*` property, which the guest JVM does not inherit.
+`NativeActivityTest` also launches all four aliases of the no-DEX window fixture in the ARM64
+interpreter. `Win.traverse` supplies the activity's measured size before focus. Each start gets
+a new `GuestSurface` and a counted `ArmWindow` handle held through the destroy callback before stop.
+The old surface stays disconnected through retained handles and independent Java wrappers.
+The test reads pixels after software posts and swaps with a separate read pbuffer destroyed
+from another thread, then checks the reverse direction across native EGL and EGL14.
 The sample's `GlesTest.drawsATriangleIntoAPbuffer` needs `--allow-native --translate-arm64 --no-network`
 on ART because it also reads the GL version from the APK's JNI library.
 

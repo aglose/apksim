@@ -76,7 +76,7 @@
 @dropbox android/os/DropBoxManager
 @file_integrity android/security/FileIntegrityManager
 @hardware_properties android/os/HardwarePropertiesManager
--lights android/hardware/lights/LightsManager
+@lights android/hardware/lights/LightsManager
 @media_communication android/media/MediaCommunicationManager
 @overlay android/content/om/OverlayManager
 @people android/app/people/PeopleManager
@@ -91,18 +91,18 @@
 @vcn_management android/net/vcn/VcnManager
 @virtualdevice android/companion/virtual/VirtualDeviceManager
 @vpn_management android/net/VpnManager
-# These have a name on every phone, and here nothing behind it.
--ad_selection_service android/adservices/adselection/AdSelectionManager
+# Additional service names. A leading dash means this device has no corresponding manager.
+@ad_selection_service android/adservices/adselection/AdSelectionManager
 -adid_service android/adservices/adid/AdIdManager
 -app_function android/app/appfunctions/AppFunctionManager
 -appsetid_service android/adservices/appsetid/AppSetIdManager
--blob_store android/app/blob/BlobStoreManager
+@blob_store android/app/blob/BlobStoreManager
 -bugreport android/os/BugreportManager
 -chooser android/service/chooser/ChooserManager
 -consumer_ir android/hardware/ConsumerIrManager
--contact_keys android/provider/E2eeContactKeysManager
+@contact_keys android/provider/E2eeContactKeysManager
 -content_capture android/view/contentcapture/ContentCaptureManager
--custom_audience_service android/adservices/customaudience/CustomAudienceManager
+@custom_audience_service android/adservices/customaudience/CustomAudienceManager
 -device_lock android/devicelock/DeviceLockManager
 -euicc android/telephony/euicc/EuiccManager
 -file android/os/storage/FileManager
@@ -119,7 +119,7 @@
 -protected_signals_service android/adservices/signals/ProtectedSignalsManager
 -ranging android/ranging/RangingManager
 -satellite android/telephony/satellite/SatelliteManager
--sdk_sandbox android/app/sdksandbox/SdkSandboxManager
+@sdk_sandbox android/app/sdksandbox/SdkSandboxManager
 -telephony_ims android/telephony/ims/ImsManager
 -telephony_phone_number android/telephony/PhoneNumberManager
 -tethering android/net/TetheringManager
@@ -128,17 +128,13 @@
 -tv_input android/media/tv/TvInputManager
 -tv_interactive_app android/media/tv/interactive/TvInteractiveAppManager
 -ui_translation android/view/translation/UiTranslationManager
--voiceinteraction android/app/voiceinteraction/VoiceInteractionManager
--web_app android/content/pm/webapp/WebAppManager
+@voiceinteraction android/app/voiceinteraction/VoiceInteractionManager
+@web_app android/content/pm/webapp/WebAppManager
 -wifiaware android/net/wifi/aware/WifiAwareManager
 -wifirtt android/net/wifi/rtt/WifiRttManager
 
 # Telephony: a device with no radio and no SIM (PHONE_TYPE_NONE, SIM_STATE_ABSENT). Its listeners never hear a change.
 [android/telephony/TelephonyManager]
-getPhoneType()I 0
-getPhoneCount()I 0
-getActiveModemCount()I 0
-getSupportedModemCount()I 0
 getNetworkOperator()Ljava/lang/String; ""
 getNetworkOperatorName()Ljava/lang/String; ""
 getNetworkCountryIso()Ljava/lang/String; ""
@@ -156,20 +152,13 @@ getCarrierIdFromSimMccMnc()I -1
 getDataState()I 0
 getDataActivity()I 0
 getSubscriptionId()I -1
-getUiccCardsInfo()Ljava/util/List; []
 hasIccCard()Z 0
 hasCarrierPrivileges()Z 0
-isDataCapable()Z 0
 isDataEnabled()Z 0
 isDataConnectionAllowed()Z 0
 isDataRoamingEnabled()Z 0
-isDeviceSmsCapable()Z 0
-isDeviceVoiceCapable()Z 0
-isSmsCapable()Z 0
-isVoiceCapable()Z 0
 isNetworkRoaming()Z 0
 isEmergencyNumber(Ljava/lang/String;)Z 0
-isMultiSimSupported()I 1
 isRttSupported()Z 0
 isTtyModeSupported()Z 0
 isWorldPhone()Z 0
@@ -184,22 +173,12 @@ registerTelephonyCallback(ILjava/util/concurrent/Executor;Landroid/telephony/Tel
 unregisterTelephonyCallback(Landroid/telephony/TelephonyCallback;)V ok
 canChangeDtmfToneLength()Z 0
 getCardIdForDefaultEuicc()I -1
-getCarrierConfig()Landroid/os/PersistableBundle; new
-getCellLocation()Landroid/telephony/CellLocation; null
-getDeviceSoftwareVersion()Ljava/lang/String; null
-getEmergencyNumberList()Ljava/util/Map; []
 getEquivalentHomePlmns()Ljava/util/List; []
-getForbiddenPlmns()[Ljava/lang/String; null
-getGroupIdLevel1()Ljava/lang/String; null
 getManufacturerCode()Ljava/lang/String; null
 getMmsUAProfUrl()Ljava/lang/String; null
 getMmsUserAgent()Ljava/lang/String; null
 getNetworkSpecifier()Ljava/lang/String; "-1"
-getPreferredOpportunisticDataSubscription()I -1
 getTypeAllocationCode()Ljava/lang/String; null
-getVisualVoicemailPackageName()Ljava/lang/String; null
-getVoiceMailAlphaTag()Ljava/lang/String; null
-getVoiceMailNumber()Ljava/lang/String; null
 isConcurrentVoiceAndDataSupported()Z 0
 isHearingAidCompatibilitySupported()Z 0
 getCallComposerStatus()I !java/lang/SecurityException getCallComposerStatus: Neither user nor current process has android.permission.READ_PRIVILEGED_PHONE_STATE.
@@ -278,34 +257,6 @@ setTorchMode(Ljava/lang/String;Z)V !java/lang/IllegalArgumentException No such c
 [android/hardware/Camera]
 getNumberOfCameras()I 0
 open()Landroid/hardware/Camera; null
-
-# No vibration motor. A phone without one ignores vibrate() too.
-[android/os/Vibrator]
-hasVibrator()Z 0
-hasAmplitudeControl()Z 0
-areAllEffectsSupported([I)I 2
-areAllPrimitivesSupported([I)Z 0
-getId()I -1
-cancel()V ok
-vibrate(J)V ok
-vibrate([JI)V ok
-vibrate(JLandroid/media/AudioAttributes;)V ok
-vibrate([JILandroid/media/AudioAttributes;)V ok
-vibrate(Landroid/os/VibrationEffect;)V ok
-vibrate(Landroid/os/VibrationEffect;Landroid/media/AudioAttributes;)V ok
-vibrate(Landroid/os/VibrationEffect;Landroid/os/VibrationAttributes;)V ok
-areEnvelopeEffectsSupported()Z 0
-getEnvelopeEffectInfo()Landroid/os/vibrator/VibratorEnvelopeEffectInfo; one
-getFrequencyProfile()Landroid/os/vibrator/VibratorFrequencyProfile; null
-getQFactor()F NaN
-getResonantFrequency()F NaN
-[android/os/VibratorManager]
-getDefaultVibrator()Landroid/os/Vibrator; one
-getVibrator(I)Landroid/os/Vibrator; one
-getVibratorIds()[I []
-cancel()V ok
-vibrate(Landroid/os/CombinedVibration;)V ok
-vibrate(Landroid/os/CombinedVibration;Landroid/os/VibrationAttributes;)V ok
 
 # No USB, no companion devices, no fingerprint or face hardware (BIOMETRIC_ERROR_NO_HARDWARE).
 [android/hardware/usb/UsbManager]
@@ -395,7 +346,6 @@ getCameraDisabled(Landroid/content/ComponentName;)Z 0
 getScreenCaptureDisabled(Landroid/content/ComponentName;)Z 0
 getStorageEncryptionStatus()I 5
 isLockTaskPermitted(Ljava/lang/String;)Z 0
-getPasswordComplexity()I 0
 isManagedProfile(Landroid/content/ComponentName;)Z 0
 isOrganizationOwnedDeviceWithManagedProfile()Z 0
 canAdminGrantSensorsPermissions()Z 0
@@ -425,8 +375,6 @@ getEnrollmentSpecificId()Ljava/lang/String; !java/lang/SecurityException Caller 
 getManagedProfileCallerIdAccessPolicy()Landroid/app/admin/PackagePolicy; !java/lang/SecurityException Caller is not a device or profile owner, or lacks the permission.
 getManagedProfileContactsAccessPolicy()Landroid/app/admin/PackagePolicy; !java/lang/SecurityException Caller is not a device or profile owner, or lacks the permission.
 getMtePolicy()I !java/lang/SecurityException Caller is not a device or profile owner, or lacks the permission.
-getNearbyAppStreamingPolicy()I !java/lang/SecurityException Caller is not a device or profile owner, or lacks the permission.
-getNearbyNotificationStreamingPolicy()I !java/lang/SecurityException Caller is not a device or profile owner, or lacks the permission.
 getPreferentialNetworkServiceConfigs()Ljava/util/List; !java/lang/SecurityException Caller is not a device or profile owner, or lacks the permission.
 getRequiredPasswordComplexity()I !java/lang/SecurityException Caller is not a device or profile owner, or lacks the permission.
 getSubscriptionIds()Ljava/util/Set; !java/lang/SecurityException Caller is not a device or profile owner, or lacks the permission.
@@ -466,7 +414,7 @@ computeChargeTimeRemaining()J -1
 getPreferredUpdateRateNanos()J -1
 createHintSession([IJ)Landroid/os/PerformanceHintManager$Session; null
 
-# No text classifier, printer service, screen casting or wallpaper on this device.
+# No text classifier, printer service or screen casting on this device.
 [android/print/PrintManager]
 getPrintJobs()Ljava/util/List; []
 isPrintServiceEnabled(Landroid/content/ComponentName;)Z 0
@@ -477,21 +425,6 @@ getGlobalSearchActivity()Landroid/content/ComponentName; null
 getSearchableInfo(Landroid/content/ComponentName;)Landroid/app/SearchableInfo; null
 getSearchablesInGlobalSearch()Ljava/util/List; []
 stopSearch()V ok
-[android/app/WallpaperManager]
-getInstance(Landroid/content/Context;)Landroid/app/WallpaperManager; one
-isWallpaperSupported()Z 0
-isSetWallpaperAllowed()Z 0
-getWallpaperInfo()Landroid/app/WallpaperInfo; null
-getWallpaperInfo(I)Landroid/app/WallpaperInfo; null
-getWallpaperColors(I)Landroid/app/WallpaperColors; null
-getWallpaperId(I)I -1
-addOnColorsChangedListener(Landroid/app/WallpaperManager$OnColorsChangedListener;Landroid/os/Handler;)V ok
-removeOnColorsChangedListener(Landroid/app/WallpaperManager$OnColorsChangedListener;)V ok
-getBuiltInDrawable()Landroid/graphics/drawable/Drawable; null
-getDrawable()Landroid/graphics/drawable/Drawable; null
-getFastDrawable()Landroid/graphics/drawable/Drawable; null
-getDesiredMinimumHeight()I 0
-getDesiredMinimumWidth()I 0
 [android/accounts/AccountManager]
 get(Landroid/content/Context;)Landroid/accounts/AccountManager; one
 getAccounts()[Landroid/accounts/Account; []

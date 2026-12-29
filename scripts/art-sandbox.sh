@@ -36,7 +36,7 @@ art_real() {
 art_sandbox() {
   local apk="$1" e shot="" shot_name="" slots="" adb="" control="" replay="" java="$JAVA" ro="" rw="" i sdk pkg
   local -a files=()
-  local processes="" binder="" storage="" instrument="" bundles="" coverage=""
+  local processes="" binder="" storage="" instrument="" bundles="" coverage="" movies=""
   shift
   [[ -z "$apk" || "$apk" == /* ]] || apk="$PWD/$apk"
   i=0
@@ -48,6 +48,7 @@ art_sandbox() {
       -Dapksim.dataSlots=*) slots="${e#*=}" ;;
       -Dapksim.processes=*) processes="${e#*=}" ;;
       -Dapksim.instrument=*) instrument=1 ;;
+      -Dapksim.record.dir=*) movies="${e#*=}" ;;
       -Dapksim.bundles=*) bundles="${e#*=}" ;;
       -Dapksim.coverage.dir=*) coverage="${e#*=}" ;;
       -Dapksim.testOutputs=*) storage="${e#*=}" ;;
@@ -94,7 +95,7 @@ art_sandbox() {
   # Only the test invocation gets these grants. Resolve before cd /, and never grant a whole install,
   # state folder, checkout, home or filesystem because the output path names (or links to) one.
   if [[ -n "$instrument" ]]; then
-    for e in "$bundles" "$coverage" "$storage"; do
+    for e in "$bundles" "$coverage" "$movies" "$storage"; do
       [[ -n "$e" ]] || continue
       art_real "$e"
       e="${ART_REAL[0]}"
@@ -113,7 +114,7 @@ art_sandbox() {
     mkdir -p "$storage" || art_sandbox_die "cannot create $storage"
     art_real "$storage"
     [[ "${ART_REAL[0]}" == "$storage" ]] || art_sandbox_die "test storage must not be a link: $storage"
-    for e in "$bundles" "$coverage" "$storage"; do
+    for e in "$bundles" "$coverage" "$movies" "$storage"; do
       [[ -n "$e" ]] || continue
       art_real "$e"
       rw="$rw

@@ -25,7 +25,7 @@ SAMPLE = ROOT / "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk"
 JAR = ROOT / "work/art.jar"
 PHOENIX = "com.jakewharton.processphoenix.PhoenixActivity"
 ARM64 = {(ROOT / "testapks" / name / (name + ".apk"), None)
-         for name in ("arm64-fixture", "nativeactivity-fixture")}
+         for name in ("arm64-fixture", "nativeactivity-fixture", "nativeinput-fixture")}
 ARM64.add((SAMPLE, "dev.apksim.composeapp.NativeSurfaceActivity"))
 
 
@@ -117,7 +117,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--sample-activities", action="store_true")
     parser.add_argument("--direct-activities", action="store_true", help="launch the ProcessPhoenix helper directly with empty extras")
-    parser.add_argument("--trusted-arm64", action="store_true", help="allow offline ARM64 translation only for the two native fixtures and sample NativeSurfaceActivity")
+    parser.add_argument("--trusted-arm64", action="store_true", help="allow offline ARM64 translation only for the three native fixtures and sample NativeSurfaceActivity")
     parser.add_argument("--require-all", action="store_true", help="fail even on an unsupported API or guest exception")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()

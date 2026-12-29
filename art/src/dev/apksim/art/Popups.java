@@ -144,6 +144,7 @@ class Popups implements Hosts.Attached {
     holder.addView(content, -1, Views.frame(vm, w == Lp.WRAP ? Lp.WRAP : Lp.MATCH, h == Lp.WRAP ? Lp.WRAP : Lp.MATCH));
     Lp.Window p = Lp.make(vm, "Landroid/view/WindowManager$LayoutParams;", Lp.Window.class);
     p.type = layoutType;
+    p.token = parent.token();
     p.gravity = gravity;
     p.x = x;
     p.y = y;
@@ -511,6 +512,8 @@ class Popups implements Hosts.Attached {
       if (view == null && text == null) throw new Vm.Thrown(new IllegalStateException("You must either set a text or a view"));
       Toast old = vm.framework.toast;
       if (old != null) old.close();
+      // A text toast is also announced when the app has no window of its own.
+      UiAutomation.toast(vm, text);
       Screen owner = vm.framework.stack.peek();
       if (owner == null) return;
       vm.framework.toast = this;

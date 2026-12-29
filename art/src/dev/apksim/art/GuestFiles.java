@@ -837,11 +837,14 @@ final class GuestFiles {
     Cursor(Cursor from) throws IOException { this(from, true); }
 
     /** A positional writer may keep a private offset, even when resize clamps the cursor. */
-    Cursor(Cursor from, boolean sharePosition) throws IOException {
+    Cursor(Cursor from, boolean sharePosition) throws IOException { this(from, sharePosition, from.write); }
+
+    /** A service may hand out a read-only view of its anonymous file. Never upgrade access. */
+    Cursor(Cursor from, boolean sharePosition, boolean writable) throws IOException {
       node = from.current();
       place = sharePosition ? from.place : new int[1];
       path = from.path;
-      write = from.write;
+      write = from.write && writable;
       status = from.status;
       read = from.read;
       node.handles++;

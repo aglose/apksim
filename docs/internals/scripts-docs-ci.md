@@ -1699,7 +1699,8 @@ tests. They check a triangle and JNI version query, a SurfaceTexture window, dis
 pbuffers. The check requires all four XML identities and rejects skips.
 `scripts/art-guest-check.py` runs the debug Compose instrumentation headless and offline.
 It checks every expected method and rejects missing, skipped, duplicate and unfinished tests.
-The provider check requires the second process to start. Add `--graphics` or `--descriptors`
+The provider check requires the second process to start. Five service checks exercise guest
+blob sessions and leases, SDK sandbox interface registration and contact read permissions. Add `--graphics` or `--descriptors`
 for the trusted sample's translated ARM64 code and `--webview` for local pages, guest cookies
 and provider APIs on a Mac with WebKit. The Mac package job adds `--art-install DIR`
 and runs all three groups with the bundled Java in an isolated home. Keep the test class

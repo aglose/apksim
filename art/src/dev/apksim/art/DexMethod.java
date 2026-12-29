@@ -2,7 +2,7 @@ package dev.apksim.art;
 
 import dev.apksim.dex.DexFile;
 
-/** One method of a loaded guest class. Its one subclass is a method under --coverage. */
+/** One method of a loaded guest class. Observed methods keep private interpreter markers. */
 class DexMethod extends CallTarget {
   final DexClass owner;
   final MethodKey key;
@@ -30,6 +30,16 @@ class DexMethod extends CallTarget {
     this.access = access;
     this.code = code;
     plain = code != 0 && (access & 0x120) == 0;
+  }
+
+  /** A negative JIT limit keeps the probes in interpreted code, even at a hot loop header. */
+  abstract static class Observed extends DexMethod {
+    Observed(DexClass owner, MethodKey key, int access, int code) {
+      super(owner, key, access, code);
+      limit = -1;
+    }
+    abstract char[] line(char[] frame, int previous, int pc);
+    void left() {}
   }
 
   boolean isStatic() { return (access & 8) != 0; }

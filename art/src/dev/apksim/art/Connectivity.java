@@ -7,14 +7,30 @@ import java.net.HttpURLConnection;
 import java.net.Socket;
 import java.util.WeakHashMap;
 
-/** The guest's radios. A launch without network access cannot be brought online by a control command. */
+/** The guest's simulated radios and the separate launch policy for network access. */
 final class Connectivity {
   static final String MANAGER = "Landroid/net/ConnectivityManager;", NETWORK = "Landroid/net/Network;", WIFI = "Landroid/net/wifi/WifiManager;";
   private static final int[] LEVELS = {-95, -82, -71, -60, -50};
 
   record Radios(boolean wifi, boolean mobile, boolean airplane, int signal) {
-    boolean online() { return !airplane && (wifi || mobile); }
-    int transport() { return !online() ? -1 : wifi ? 1 : 0; }
+    Radios(boolean airplane) { this(true, false, airplane, -50); }
+    boolean wifiConnected() { return wifi && !airplane; }
+    boolean mobileConnected() { return mobile && !airplane; }
+    boolean online() { return wifiConnected() || mobileConnected(); }
+    int transport() { return wifiConnected() ? 1 : mobileConnected() ? 0 : -1; }
+
+    // Internal to adb instrumentation. A traffic profile alone cannot distinguish Wi-Fi from cellular.
+    String snapshot() { return wifi + "," + mobile + "," + airplane + "," + signal; }
+
+    static Radios restore(String snapshot) {
+      if (!snapshot.matches("(true|false),(true|false),(true|false),-?[0-9]{1,3}"))
+        throw new IllegalArgumentException("invalid radio snapshot");
+      String[] fields = snapshot.split(",");
+      int signal = Integer.parseInt(fields[3]);
+      if (signal < -127 || signal > 0) throw new IllegalArgumentException("invalid RSSI");
+      return new Radios(Boolean.parseBoolean(fields[0]), Boolean.parseBoolean(fields[1]),
+          Boolean.parseBoolean(fields[2]), signal);
+    }
 
     String status() {
       int level = signal < -88 ? 0 : signal < -77 ? 1 : signal < -66 ? 2 : signal < -55 ? 3 : 4;
@@ -63,19 +79,31 @@ final class Connectivity {
     }
   }
 
-  /** Set before app code runs, including discovery of instrumentation tests. Offline can leave airplane
-   * mode. Blocked has no radios to restore and refuses every attempt to bring the network up. */
-  record Profile(TrafficProfile shape, boolean blocked) {
+  /** Set before app code runs, including discovery of instrumentation tests. --no-network blocks
+   * traffic independently of the profile that Android reports to the app. */
+  record Profile(TrafficProfile shape, boolean blocked, Radios initial) {
+    Profile(TrafficProfile shape, boolean blocked) { this(shape, blocked, new Radios(shape == TrafficProfile.OFFLINE)); }
     static final Profile ONLINE = new Profile(TrafficProfile.ONLINE, false);
     static final Profile OFFLINE = new Profile(TrafficProfile.OFFLINE, false);
-    static final Profile BLOCKED = new Profile(TrafficProfile.OFFLINE, true);
+    static final Profile BLOCKED = OFFLINE.blockedLaunch();
 
     static Profile parse(String name) { return new Profile(TrafficProfile.parse(name), false); }
 
+    Profile blockedLaunch() { return new Profile(shape, true, initial); }
+
+    Profile blockedLaunch(String snapshot) {
+      if (snapshot == null) return blockedLaunch();
+      Radios radios = Radios.restore(snapshot);
+      if (radios.online() != initial.online()) throw new IllegalArgumentException("radio snapshot disagrees with profile");
+      return new Profile(shape, true, radios);
+    }
+
     void initialize(Vm vm) {
       vm.networkAllowed = !blocked;
-      vm.network = !blocked && shape != TrafficProfile.OFFLINE;
-      if (vm.network && shape != TrafficProfile.ONLINE) state(vm).selected = shape;
+      boolean airplane = shape == TrafficProfile.OFFLINE;
+      vm.network = !blocked && !airplane;
+      if (blocked) state(vm).current = initial;
+      if (!airplane && shape != TrafficProfile.ONLINE) state(vm).selected = shape;
     }
   }
 
@@ -91,14 +119,16 @@ final class Connectivity {
 
   private String status(Vm vm) {
     String result = current.status();
+    if (!vm.networkAllowed) result += "; --no-network blocks traffic";
     if (current.online() && selected != TrafficProfile.ONLINE) result += "; " + selected.describe();
     return vm.replay == null ? result : result + "; " + vm.replay.status();
   }
 
   private volatile Radios current;
-  private Connectivity(Vm vm) { current = new Radios(vm.networkAllowed, false, vm.networkAllowed && !vm.network, -50); }
+  private Connectivity(Vm vm) { current = new Radios(!vm.network); }
 
   static Radios radios(Vm vm) { return vm.state(Connectivity.class, Connectivity::new).current; }
+  /** Whether traffic may flow, including via replay. Framework queries use radios(vm) instead. */
   static boolean online(Vm vm) { return vm.networkAllowed && (vm.replay == null ? vm.network : radios(vm).online()); }
   static Obj active(Vm vm) { return (Obj) vm.callStatic(MANAGER, "active", "()" + NETWORK); }
 

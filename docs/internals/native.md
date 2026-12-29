@@ -99,8 +99,18 @@ the application's global ELF group. Native libraries stay mapped for the VM's li
 metadata (defaults `main` and `ANativeActivity_onCreate`). The 80-byte NDK struct,
 128-byte callback table, paths, asset manager and saved-state buffers live in guest memory.
 The activity uses a global guest JNI reference until destruction. No host pointer crosses
-the boundary. The content rectangle follows the simulated display. The activity has no
-native window or input queue, and the engine reports that gap.
+the boundary. The content rectangle follows the display. Activity aliases can override the library
+and entry point independently. Missing metadata keys inherit from the target before using NDK defaults. Each visible window posts software or EGL frames through `GuestSurface` (rendering.md).
+
+When the library registers an input-queue creation callback, `NativeActivity` supplies an `ArmInput.Queue`
+at first layout. It survives Home and is disposed after the queue destruction callback, before onDestroy.
+`PhoneWindow.Decor` copies keys, touches and generic motion into it. `ArmLooper.Signal` keeps a guest
+eventfd readable until the last dequeue. A main callback runs on the existing message queue.
+`ALooper_wake` on the main looper wakes both the Java control loop and a waiting guest pollOnce.
+A worker
+can poll the queue and a command pipe together, by identifier or callback. An event stays allocated
+until finishEvent or disposal. Unhandled keys go back to the activity. There is no IME pre-dispatch
+or batched history. At 1024 queued or unfinished events further input goes to normal Java dispatch.
 
 `NativeActivityTest` first checks refusal without opt-in, then runs the no-DEX fixture under
 ARM64 interpretation. It checks startup fields, low-memory and configuration calls back

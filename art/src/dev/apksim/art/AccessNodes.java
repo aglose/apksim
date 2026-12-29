@@ -96,6 +96,7 @@ final class AccessNodes {
           Beans.set(self, "sourceId", a.length > 1 ? a[1] : HOST);
           return null;
         }
+        if (method.equals("getSource()" + INFO) || method.equals("getSource(I)" + INFO)) return UiAutomation.source(vm, self);
         if (method.equals("getRecordCount()I")) return 0;
       }
       return Beans.call(vm, owner, method, self, a);

@@ -258,7 +258,7 @@ final class Interpreter {
                   p[a] = kind == 0x91 ? literal - source : Arithmetic.binary32(kind, source, literal);
                   r[a] = null;
                   pc += 2;
-                } else if (op == TestCoverage.MARK && m instanceof TestCoverage.Covered covered) {
+                } else if (op == TestCoverage.MARK && m instanceof DexMethod.Observed covered) {
                   c = covered.line(c, previousMark, pc);
                   previousMark = pc;
                   count--;

@@ -155,6 +155,54 @@ public final class ThreadTest {
     }
   }
 
+  private static void serviceLocals() throws Exception {
+    var manifest = Apk.read(Path.of("testapks/platform-fixture/platform-fixture.apk")).manifest();
+    String connect = "android.permission.BLUETOOTH_CONNECT";
+    manifest.startTag("uses-permission", java.util.Map.of("android:name", connect));
+    manifest.endTag("uses-permission");
+    Vm vm = new Vm(List.of(), manifest.packageName());
+    try (var workers = vm.threads) {
+      vm.framework.manifest = manifest;
+      vm.framework.context.permissions.answer(List.of(connect), true);
+      expect("ok", Bluetooth.ble(vm, "add heart-rate"));
+      Obj device = Bluetooth.device(vm, "C0:FF:EE:00:18:0D");
+
+      Obj local = vm.construct("Ljava/lang/InheritableThreadLocal;");
+      vm.call(local, "set", "(Ljava/lang/Object;)V", "parent");
+      // Keep the storage key for get() while its peer answers childValue like a guest subclass.
+      Obj key = new Obj(local.type);
+      key.data = local.data;
+      var calls = new java.util.concurrent.atomic.AtomicInteger();
+      local.data = new Dynamic.Target() {
+        public boolean matches(String method) { return method.startsWith("childValue("); }
+        public Object call(Vm guest, String method, Object[] words) {
+          calls.incrementAndGet();
+          return words[1] + "-child";
+        }
+      };
+      Callable<Object> read = () -> vm.call(key, "get", "()Ljava/lang/Object;");
+      var child = new FutureTask<>(read);
+      Thread thread = workers.factory().newThread(child);
+      expect(1, calls.get());
+      thread.start();
+      expect("parent-child", child.get(3, TimeUnit.SECONDS));
+
+      var callback = new FutureTask<>(read);
+      Obj listener = vm.allocate(BleGatt.CALLBACK);
+      listener.data = new Dynamic.Target() {
+        public boolean matches(String method) { return method.startsWith("onConnectionStateChange("); }
+        public Object call(Vm guest, String method, Object[] words) { callback.run(); return null; }
+      };
+      String context = "Landroid/content/Context;";
+      Object gatt = vm.call(device, "connectGatt", "(" + context + "Z" + BleGatt.CALLBACK + ")" + BleGatt.GATT,
+          vm.allocate(context), 0, listener);
+      expect(1, calls.get());
+      if (callback.get(3, TimeUnit.SECONDS) != null) throw new AssertionError("GATT inherited caller's local");
+      vm.call(gatt, "close", "()V");
+      workers.checkFailure();
+    }
+  }
+
   private static void mainQueue() {
     Vm vm = new Vm(List.of(), "fixture");
     try (var workers = vm.threads) {
@@ -357,6 +405,7 @@ public final class ThreadTest {
     constants();
     contend();
     localsAndInterrupts();
+    serviceLocals();
     mainQueue();
     waitNotify();
     park();

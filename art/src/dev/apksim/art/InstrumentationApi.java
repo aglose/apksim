@@ -69,6 +69,22 @@ final class InstrumentationApi {
   Obj peer() { return instrumentation; }
   Map<String, Object> argumentMap() { return Extras.values(arguments); }
 
+  // ActivityScenario asks a helper to finish to uncover a stopped activity. Launcher Back
+  // stopped the task without a helper. Only the invoker's resume request should revive it,
+  // never the identical cleanup broadcast sent when launching or closing a scenario.
+  void scenarioBroadcast(Vm vm, Intents intent) {
+    String invoker = "androidx.test.core.app.InstrumentationActivityInvoker";
+    if (!(invoker + ".FINISH_EMPTY_ACTIVITIES").equals(intent.action) || intent.component != null
+        || intent.packageName != null || activityMonitor == null
+        || manifest.component(ArtManifest.Kind.ACTIVITY, invoker + "$EmptyActivity") == null) return;
+    for (StackTraceElement frame : vm.stack.trace(Thread.currentThread())) {
+      if (invoker.equals(frame.getClassName()) && "resumeActivity".equals(frame.getMethodName())) {
+        vm.framework.loopers.postMain(vm.framework.behind::resumeScenario);
+        return;
+      }
+    }
+  }
+
   void start(Vm vm, String runner, String application) {
     activityMonitor = register(vm, "Activity");
     applicationMonitor = register(vm, "Application");

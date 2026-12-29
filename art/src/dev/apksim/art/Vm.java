@@ -113,6 +113,8 @@ final class Vm {
   final Framework framework;
   InstrumentationApi instrumentation; // installed only for --instrument
   TestBundles bundles; // installed only for --instrument --bundles
+  volatile TestMovies movies;
+  TestDependencies dependencies; // only while recording affected tests
   TestCoverage coverage; // installed only for --instrument --coverage
   ArtProcesses processes; // non-null only for --processes declared or --process FILE
   volatile long clockOffset;

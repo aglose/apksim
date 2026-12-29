@@ -627,6 +627,8 @@ class Widget extends Traits implements Hosts.Peer {
       if (has("onDetachedFromWindow", "()V")) up("onDetachedFromWindow", "()V"); else onDetachedFromWindow();
       if (attachListeners != null) for (Object x : List.copyOf(attachListeners)) vm.call(x, "onViewDetachedFromWindow", "(Landroid/view/View;)V", peer);
       attached = false;
+      MovieFrames movie = vm.framework.windows.movie;
+      if (movie != null) movie.forget(this);
       laidOut = false;
       forceLayout = true;
     }
@@ -1569,8 +1571,10 @@ class Widget extends Traits implements Hosts.Peer {
   void setOnCreateContextMenuListener(Object o) { longClickable = true; contextMenu = o; }
   void setOnSystemUiVisibilityChangeListener(Object o) { systemUiListener = o; }
   void playSoundEffect(int v) {} // no guest audio device
-  boolean performHapticFeedback(int v) { return false; } // the simulated phone has no vibrator
-  boolean performHapticFeedback(int v, int flags) { return false; }
+  boolean performHapticFeedback(int v) { return performHapticFeedback(v, 0); }
+  boolean performHapticFeedback(int v, int flags) {
+    return attached && (hapticFeedback || (flags & 1) != 0) && Vibrations.haptic(vm, v);
+  }
   void setHapticFeedbackEnabled(boolean v) { hapticFeedback = v; }
   boolean isHapticFeedbackEnabled() { return hapticFeedback; }
   void setSoundEffectsEnabled(boolean v) { soundEffects = v; }

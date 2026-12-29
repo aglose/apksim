@@ -12,7 +12,14 @@ final class ArmBitmaps {
   private final ArmMemory mem;
   private static final class Lock { long address; int count; }
   private final Map<BufferedImage, Lock> locks = new java.util.IdentityHashMap<>();
-  private static final class Hardware { int width, height, layers, format, stride, refs = 1; long usage, bits; int bytes; }
+  static final class Hardware {
+    final long id = NEXT_ID.incrementAndGet();
+    int width, height, layers = 1, format, stride, refs;
+    long usage, bits, handle;
+    int bytes;
+    java.nio.ByteBuffer pixels; // A reader's buffer, kept independently of Image.close().
+  }
+  private static final java.util.concurrent.atomic.AtomicLong NEXT_ID = new java.util.concurrent.atomic.AtomicLong();
   private final Map<Long, Hardware> buffers = new HashMap<>();
 
   ArmBitmaps(ArmMemory mem) { this.mem = mem; }
@@ -21,6 +28,17 @@ final class ArmBitmaps {
     return switch (name) {
       case "AndroidBitmap_getInfo", "AndroidBitmap_lockPixels", "AndroidBitmap_unlockPixels", "AndroidBitmap_getDataSpace" ->
           (cpu, s) -> { synchronized (this) { return bitmap(name, cpu, s); } };
+      case "AHardwareBuffer_fromHardwareBuffer" -> (cpu, s) -> {
+        if (cpu.x[0] != s.env || !(s.refs.ref(cpu.x[1]) instanceof Obj o) || !(o.data instanceof HardwareBuffers view)) return 0;
+        return view.handle(this);
+      };
+      case "AHardwareBuffer_toHardwareBuffer" -> (cpu, s) -> {
+        if (cpu.x[0] != s.env) return 0;
+        synchronized (this) {
+          Hardware h = buffers.get(cpu.x[1]);
+          return h == null ? 0 : s.refs.local(HardwareBuffers.wrap(h, this));
+        }
+      };
       case "AHardwareBuffer_allocate", "AHardwareBuffer_acquire", "AHardwareBuffer_release", "AHardwareBuffer_describe",
           "AHardwareBuffer_lock", "AHardwareBuffer_unlock", "AHardwareBuffer_isSupported", "AHardwareBuffer_getId" ->
           (cpu, s) -> { synchronized (this) { return hardware(name, cpu); } };
@@ -117,7 +135,7 @@ final class ArmBitmaps {
     }
   }
 
-  private static int pixel(int format) {
+  static int pixel(int format) {
     return switch (format) {
       case 1, 2 -> 4;    // RGBA, RGBX
       case 3 -> 3;       // RGB
@@ -129,33 +147,86 @@ final class ArmBitmaps {
     };
   }
 
+  synchronized long acquire(Hardware h) {
+    if (h.refs == 0) {
+      h.handle = mem.allocate(16);
+      buffers.put(h.handle, h);
+    }
+    h.refs++;
+    return h.handle;
+  }
+
+  synchronized boolean retain(long handle) {
+    Hardware h = buffers.get(handle);
+    if (h == null) return false;
+    h.refs++;
+    return true;
+  }
+
+  synchronized void release(long handle) {
+    Hardware h = buffers.get(handle);
+    if (h == null || --h.refs != 0) return;
+    buffers.remove(handle);
+    if (h.bits != 0) mem.free(h.bits);
+    mem.free(handle);
+    h.bits = h.handle = 0;
+  }
+
+  /** Snapshot top-down rows at texture binding time. No YUV conversion is implemented. */
+  synchronized Textures.Frame frame(long handle) {
+    return frame(buffers.get(handle), mem);
+  }
+
+  static Textures.Frame frame(Hardware h, ArmMemory mem) {
+    if (h == null || (h.usage & 0x4000) != 0 || h.format < 1 || h.format > 4 || h.width > 4096 || h.height > 4096) return null;
+    int[] pixels = new int[h.width * h.height];
+    int step = pixel(h.format);
+    byte[] row = new byte[h.stride * step];
+    for (int y = 0; y < h.height; y++) {
+      if (h.pixels != null) h.pixels.get(y * row.length, row);
+      else mem.get(h.bits + (long) y * row.length, row, 0, row.length);
+      for (int x = 0, at = 0; x < h.width; x++, at += step) {
+        int color;
+        if (h.format == RGB_565) {
+          int v = (row[at] & 255) | (row[at + 1] & 255) << 8;
+          int r = v >> 11, g = v >> 5 & 63, b = v & 31;
+          color = 0xff000000 | (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | b << 3 | b >> 2;
+        } else {
+          int alpha = h.format == RGBA ? row[at + 3] << 24 : 0xff000000;
+          color = alpha | (row[at] & 255) << 16 | (row[at + 1] & 255) << 8 | row[at + 2] & 255;
+        }
+        pixels[y * h.width + x] = color;
+      }
+    }
+    return new Textures.Frame(h.width, h.height, pixels, 0);
+  }
+
   private long hardware(String name, ArmCpu cpu) {
     long a = cpu.x[0], b = cpu.x[1];
     if (name.equals("AHardwareBuffer_allocate") || name.equals("AHardwareBuffer_isSupported")) {
       int width = (int) mem.read(a, 4), height = (int) mem.read(a + 4, 4), layers = (int) mem.read(a + 8, 4), format = (int) mem.read(a + 12, 4);
       int size = pixel(format);
-      boolean fits = width > 0 && height > 0 && layers == 1 && size != 0 && (format != 0x21 || height == 1)
-          && (long) width * height * size <= ArmMemory.LIMIT - mem.used();
+      long count = (long) width * height;
+      boolean yuv = format == 0x23 && ((width | height) & 1) == 0; // Y8Cb8Cr8_420
+      long bytes = yuv ? count + count / 2 : count * size;
+      boolean fits = width > 0 && height > 0 && layers == 1 && (yuv || size != 0) && (format != 0x21 || height == 1)
+          && count <= ArmMemory.LIMIT && bytes <= ArmMemory.LIMIT - mem.used();
       if (name.endsWith("isSupported")) return fits ? 1 : 0;
       if (!fits) { mem.write(b, 8, 0); return -22; }
       Hardware h = new Hardware();
       h.width = width; h.height = height; h.layers = layers; h.format = format; h.stride = width;
       h.usage = mem.read(a + 16, 8);
-      h.bytes = width * height * size;
+      h.bytes = (int) bytes;
       h.bits = mem.allocateAligned(h.bytes, 64);
       mem.fill(h.bits, h.bytes, 0);
-      long handle = mem.allocate(16);
-      buffers.put(handle, h);
-      mem.write(b, 8, handle);
+      mem.write(b, 8, acquire(h));
       return 0;
     }
     Hardware h = buffers.get(a);
     if (h == null) return -22;
     switch (name) {
-      case "AHardwareBuffer_acquire" -> h.refs++;
-      case "AHardwareBuffer_release" -> {
-        if (--h.refs == 0) { buffers.remove(a); mem.free(h.bits); mem.free(a); }
-      }
+      case "AHardwareBuffer_acquire" -> retain(a);
+      case "AHardwareBuffer_release" -> release(a);
       case "AHardwareBuffer_describe" -> {
         int[] words = {h.width, h.height, h.layers, h.format};
         for (int i = 0; i < 4; i++) mem.write(b + 4 * i, 4, words[i]);
@@ -164,9 +235,28 @@ final class ArmBitmaps {
         mem.write(b + 28, 4, 0);
         mem.write(b + 32, 8, 0);
       }
-      case "AHardwareBuffer_lock" -> { if ((b & 0xff) == 0) return -22; mem.write(cpu.x[4], 8, h.bits); }
-      case "AHardwareBuffer_unlock" -> { if (b != 0) mem.write(b, 4, -1); }
-      case "AHardwareBuffer_getId" -> mem.write(b, 8, a);
+      case "AHardwareBuffer_lock" -> {
+        if ((b & 0xff) == 0 || h.format == 0x23 || cpu.x[4] == 0) return -22;
+        if (h.pixels != null) {
+          if ((b & 0xff & ~h.usage) != 0) return -22;
+          if (h.bits == 0) {
+            if (h.pixels.hasArray()) h.bits = mem.allocateShared(h.pixels.array());
+            else h.bits = mem.allocateAligned(h.bytes, 64);
+          }
+          if (!h.pixels.hasArray()) {
+            byte[] bytes = new byte[h.bytes];
+            h.pixels.get(0, bytes);
+            mem.put(h.bits, bytes);
+          }
+        }
+        mem.write(cpu.x[4], 8, h.bits);
+      }
+      case "AHardwareBuffer_unlock" -> {
+        if (h.pixels != null && !h.pixels.hasArray() && h.bits != 0 && (h.usage & 0xf0) != 0)
+          h.pixels.put(0, mem.get(h.bits, h.bytes));
+        if (b != 0) mem.write(b, 4, -1);
+      }
+      case "AHardwareBuffer_getId" -> mem.write(b, 8, h.id);
       default -> throw new AssertionError(name);
     }
     return 0;

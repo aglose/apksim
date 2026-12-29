@@ -32,8 +32,13 @@ for f in testapks/{arm64-fixture/arm64-fixture,keyboard-fixture/keyboard-fixture
   exists "$f"
   want "$f" "code loader package"
 done
+want "testapks/nativeinput-fixture/nativeinput-fixture.apk" "code loader package"
 want "testapks/process-fixture/process-fixture.apk" "code loader"
 want "testapks/launch-priority/res/values/bools.xml" "code loader"
+for f in testapks/framework-activity/{AndroidManifest.xml,build.sh,framework-activity.apk,res/values/styles.xml}; do
+  exists "$f"
+  want "$f" "code loader"
+done
 want "testapks/manifest-fixture/expected.txt" "code loader"
 want "scripts/portable-pilot-check.py" "code loader"
 want "testapks/portable-fixture/build.gradle.kts" "code loader"
@@ -48,6 +53,12 @@ for f in scripts/{art-guest-check.py,art-release-check.py,art-ready.py,art_jdk.p
   want "$f" "code loader package"
 done
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/DescriptorOwnershipTest.kt" "code loader affected package"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/PermissionGuardsTest.kt" "code loader affected package"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/SystemServiceManagersTest.kt" "code affected package"
+for f in testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/{CoveredWindows,StackWindows,SurfaceProducer,ToastListener,UiaEngine,conformance/UiAutomatorConformance,upgrade/AppUiAutomatorUpgrade}Test.kt; do
+  exists "$f"
+  want "$f" "code affected package"
+done
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/HomeScreenTest.kt" "code loader affected package"
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/LinkedSandboxActivity.kt" "code loader app"
 want "native/linux/bionic_linux.c" "code arm64 flutter"
@@ -61,6 +72,7 @@ want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/LogTa
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt" "code app"
 # `affected` runs every device test, and instrument.py with all it imports.
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt" "code affected"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NativeEglTest.kt" "code loader affected package"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/GlesTest.kt" "code loader affected package"  # native-loader-check.sh runs one of it
 # The test app's fixtures that load a library of their own: native-loader-check.sh runs their tests.
 for f in $(grep -lE 'System\.load(Library)?\(' testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/*Fixture*.kt); do

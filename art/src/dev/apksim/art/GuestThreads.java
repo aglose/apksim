@@ -205,6 +205,14 @@ final class GuestThreads implements AutoCloseable {
     };
   }
 
+  /** A service worker belongs to the VM. Its first caller is not its parent, and init() could
+   * run the caller's InheritableThreadLocal.childValue while a service lock is held. */
+  Thread serviceWorker(String name, Runnable task) {
+    Obj thread = new Obj(THREAD);
+    thread.data = new State(ids.incrementAndGet(), name);
+    return worker(thread, task);
+  }
+
   /** An unsupported call inside a pool or another callback the library would keep to itself. */
 
   /** Library threads (Timer, ForkJoinPool) run guest code without a guest worker around them. */

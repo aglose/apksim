@@ -1,6 +1,6 @@
 # KEY	CONTEXTS	the ART engine's value	reason. What differs from device-probe-api37.tsv there, checked by scripts/art-check.py when the probe app is built.
 # A fix makes its line fail the check: delete the line. The format is that of device-probe-known.tsv.
-build.RADIO	app,activity	null	(b) no telephone
+build.RADIO	app,activity	null	(b) no SIM or connected phone service
 build.SOC_MODEL	app,activity	unknown	(b) by design: this device's own Build values
 codec.aac.decoder	app,activity	false	(b) no codecs: an app hears that none is installed
 codec.aac.encoder	app,activity	false	(b) no codecs: an app hears that none is installed
@@ -15,7 +15,6 @@ feature.hardware.camera	app,activity	false	(b) no camera
 feature.hardware.camera.any	app,activity	false	(b) no camera
 feature.hardware.fingerprint	app,activity	false	(b) no biometric hardware
 feature.hardware.microphone	app,activity	false	(b) the engine's own sound devices, one speaker and one microphone kind
-feature.hardware.telephony	app,activity	false	(b) no telephone
 feature.software.device_admin	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.picture_in_picture	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.print	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
@@ -31,16 +30,11 @@ obj.battery.currentNow	app,activity	0	(b) a full battery on mains: no current fl
 obj.bluetoothAdapter.getDiscoverableTimeout	app,activity	null	(b) the simulated controller is not discoverable, matching the default runtime
 obj.bluetoothAdapter.getLeMaximumAdvertisingDataLength	app,activity	0	(b) the controller lacks extended advertising, legacy payloads use the 31 byte limit
 obj.bluetoothAdapter.getMaxConnectedAudioDevices	app,activity	<0	(b) the simulated controller has no audio profiles, matching the default runtime
-obj.bluetoothAdapter.isLe2MPhySupported	app,activity	false	(b) the scanner only receives the LE 1M PHY
-obj.bluetoothAdapter.isLeCodedPhySupported	app,activity	false	(b) the scanner only receives the LE 1M PHY
 obj.bluetoothAdapter.isLeExtendedAdvertisingSupported	app,activity	false	(b) only legacy advertisements are simulated
 obj.bluetoothAdapter.isLePeriodicAdvertisingSupported	app,activity	false	(b) the simulated BLE scanner receives regular advertisements without periodic synchronization
 obj.bluetoothAdapter.isOffloadedScanBatchingSupported	app,activity	true	(b) the simulated controller batches results on the guest clock, matching the default runtime
 obj.configuration.mcc	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 obj.configuration.mnc	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-obj.context.getWallpaper	app,activity	null	(b) wallpapers are switched off, as on a device without the wallpaper service
-obj.context.getWallpaperDesiredMinimumHeight	app,activity	0	(b) wallpapers are switched off, as on a device without the wallpaper service
-obj.context.getWallpaperDesiredMinimumWidth	app,activity	0	(b) wallpapers are switched off, as on a device without the wallpaper service
 obj.context.isLocalVoiceInteractionSupported	activity	false	(b) no voice interaction service
 obj.deviceConfigurationInfo.reqInputFeatures	app,activity	0	(b) no hardware keyboard on the simulated device
 obj.dhcpInfo.dns1	app,activity	0	(b) the computer's name servers stay private, and lookups through the system work
@@ -65,9 +59,6 @@ obj.serviceState.getOperatorNumeric	app,activity	null	(b) no SIM or serving cell
 obj.serviceState.getState	app,activity	>0	(b) no SIM or serving cell on the simulated phone
 obj.signalStrength.getCellSignalStrengths	app,activity	empty	(b) no SIM or serving cell on the simulated phone
 obj.signalStrength.getLevel	app,activity	0	(b) no SIM or serving cell on the simulated phone
-obj.wifiInfo.getCurrentSecurityType	app,activity	>0	(b) one Wi-Fi network, described as to an app without the location permission
-obj.wifiInfo.getInformationElements	app,activity	empty	(b) one Wi-Fi network, described as to an app without the location permission
-obj.wifiInfo.getNetworkId	app,activity	<0	(b) one Wi-Fi network, described as to an app without the location permission
 obj.window.getRootSurfaceControl	activity	null	(b) there is no window server, so no surface control or privacy dot
 obj.window.rootInsets.getPrivacyIndicatorBounds	activity	null	(b) there is no window server, so no surface control or privacy dot
 obj.windowMetrics.insets.getPrivacyIndicatorBounds	app,activity	null	(b) there is no window server, so no surface control or privacy dot
@@ -75,7 +66,7 @@ settings.global.animator_duration_scale	app,activity	non-null	(b) the setting ha
 settings.global.data_roaming	app,activity	non-null	(b) the setting has its default written down and may be read
 static.ActivityManager.isLowMemoryKillReportSupported	app,activity	false	(b) no low-memory kill reports
 static.Build.getFingerprintedPartitions	app,activity	empty	(b) by design: this device's own Build values
-static.Build.getRadioVersion	app,activity	null	(b) no telephone
+static.Build.getRadioVersion	app,activity	null	(b) no SIM or connected phone service
 static.Debug.getBinderDeathObjectCount	app,activity	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getBinderLocalObjectCount	app,activity	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getBinderProxyObjectCount	app,activity	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
@@ -99,7 +90,6 @@ sticky.battery.extra.android.os.extra.CHARGING_STATUS	app,activity	>0	(b) the ba
 svc.accessibility.getAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.accessibility.getInstalledAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.account.getAuthenticatorTypes	app,activity	empty	(b) a phone without this service, or with nothing installed for it
-svc.ad_selection_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.adid_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.app_function	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.appsetid_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
@@ -110,15 +100,12 @@ svc.audio.isBluetoothScoAvailableOffCall	app,activity	false	(b) no Bluetooth hea
 svc.autofill.getAutofillServiceComponentName	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.autofill.isAutofillSupported	app,activity	false	(b) a device as it comes out of the box, with no such service set up
 svc.autofill.isEnabled	app,activity	false	(b) a device as it comes out of the box, with no such service set up
-svc.blob_store	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.bugreport	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.camera.getCameraIdList	app,activity	empty	(b) no camera
 svc.camera.getConcurrentCameraIds	app,activity	empty	(b) no camera
 svc.captioning.isCallCaptioningEnabled	app,activity	false	(b) a phone without this service, or with nothing installed for it
-svc.carrier_config.getConfig	app,activity	null	(b) no telephone
+svc.carrier_config.getConfig	app,activity	null	(b) no SIM or connected phone service
 svc.chooser	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.contact_keys	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.custom_audience_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.device_lock	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.device_policy.getDevicePolicyManagementRoleHolderPackage	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.display.getDisplayTopology	app,activity	null	(b) one plain screen without HDR
@@ -131,7 +118,6 @@ svc.ipsec	app,activity	null	(b) a phone without this service, or with nothing in
 svc.jobscheduler	app,activity	android.app.job.JobScheduler	(b) the class's own name: the engine has no subclass behind the public type
 svc.keystore	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.layout_inflater	app,activity	android.view.LayoutInflater	(b) the class's own name: the engine has no subclass behind the public type
-svc.lights	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.location.getGnssHardwareModelName	app,activity	null	(b) simulated GPS has no hardware identifiers
 svc.location.getGnssYearOfHardware	app,activity	0	(b) simulated GPS has no hardware identifiers
 svc.measurement_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
@@ -140,74 +126,63 @@ svc.notification.shouldHideSilentStatusBarIcons	app,activity	false	(b) the table
 svc.on_device_personalization_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.pcc_sandbox	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.performance_hint.getPreferredUpdateRateNanos	app,activity	<0	(b) a device as it comes out of the box, with no such service set up
-svc.phone.getActiveModemCount	app,activity	0	(b) no telephone
 svc.phone.getAllCellInfo	app,activity	empty	(b) no SIM or serving cell on the simulated phone
-svc.phone.getCarrierIdFromSimMccMnc	app,activity	<0	(b) no telephone
-svc.phone.getCellLocation	app,activity	null	(b) no telephone
-svc.phone.getDataNetworkType	app,activity	0	(b) no telephone
-svc.phone.getDataState	app,activity	0	(b) no telephone
-svc.phone.getDeviceSoftwareVersion	app,activity	null	(b) no telephone
-svc.phone.getEmergencyNumberList	app,activity	empty	(b) no telephone
-svc.phone.getForbiddenPlmns	app,activity	null	(b) no telephone
+svc.phone.getCarrierIdFromSimMccMnc	app,activity	<0	(b) no SIM or connected phone service
+svc.phone.getCellLocation	app,activity	null	(b) no SIM or connected phone service
+svc.phone.getDataNetworkType	app,activity	0	(b) no SIM or connected phone service
+svc.phone.getDataState	app,activity	0	(b) no SIM or connected phone service
+svc.phone.getDeviceSoftwareVersion	app,activity	null	(b) no SIM or connected phone service
+svc.phone.getEmergencyNumberList	app,activity	empty	(b) no SIM or connected phone service
+svc.phone.getForbiddenPlmns	app,activity	null	(b) no SIM or connected phone service
 svc.phone.getLine1Number	app,activity	null	(b) no SIM or serving cell on the simulated phone
-svc.phone.getMmsUAProfUrl	app,activity	null	(b) no telephone
-svc.phone.getMmsUserAgent	app,activity	null	(b) no telephone
-svc.phone.getNetworkCountryIso	app,activity	empty	(b) no telephone
-svc.phone.getNetworkOperator	app,activity	empty	(b) no telephone
-svc.phone.getNetworkOperatorName	app,activity	empty	(b) no telephone
-svc.phone.getNetworkType	app,activity	0	(b) no telephone
-svc.phone.getPhoneCount	app,activity	0	(b) no telephone
-svc.phone.getPhoneType	app,activity	0	(b) no telephone
-svc.phone.getPreferredOpportunisticDataSubscription	app,activity	<0	(b) no telephone
-svc.phone.getSimCarrierId	app,activity	<0	(b) no telephone
-svc.phone.getSimCarrierIdName	app,activity	null	(b) no telephone
-svc.phone.getSimCountryIso	app,activity	empty	(b) no telephone
-svc.phone.getSimOperator	app,activity	empty	(b) no telephone
-svc.phone.getSimOperatorName	app,activity	empty	(b) no telephone
-svc.phone.getSimSpecificCarrierId	app,activity	<0	(b) no telephone
-svc.phone.getSimSpecificCarrierIdName	app,activity	null	(b) no telephone
-svc.phone.getSubscriptionId	app,activity	<0	(b) no telephone
-svc.phone.getSupportedModemCount	app,activity	0	(b) no telephone
-svc.phone.getTypeAllocationCode	app,activity	null	(b) no telephone
-svc.phone.getUiccCardsInfo	app,activity	empty	(b) no telephone
-svc.phone.getVisualVoicemailPackageName	app,activity	null	(b) no telephone
-svc.phone.getVoiceMailAlphaTag	app,activity	null	(b) no telephone
-svc.phone.getVoiceMailNumber	app,activity	null	(b) no telephone
-svc.phone.getVoiceNetworkType	app,activity	0	(b) no telephone
-svc.phone.hasIccCard	app,activity	false	(b) no telephone
-svc.phone.isConcurrentVoiceAndDataSupported	app,activity	false	(b) no telephone
-svc.phone.isDataCapable	app,activity	false	(b) no telephone
-svc.phone.isDataConnectionAllowed	app,activity	false	(b) no telephone
-svc.phone.isDataEnabled	app,activity	false	(b) no telephone
-svc.phone.isDataRoamingEnabled	app,activity	false	(b) no telephone
-svc.phone.isDeviceSmsCapable	app,activity	false	(b) no telephone
-svc.phone.isDeviceVoiceCapable	app,activity	false	(b) no telephone
-svc.phone.isSmsCapable	app,activity	false	(b) no telephone
-svc.phone.isTtyModeSupported	app,activity	false	(b) no telephone
-svc.phone.isVoiceCapable	app,activity	false	(b) no telephone
+svc.phone.getMmsUAProfUrl	app,activity	null	(b) no SIM or connected phone service
+svc.phone.getMmsUserAgent	app,activity	null	(b) no SIM or connected phone service
+svc.phone.getNetworkCountryIso	app,activity	empty	(b) no SIM or connected phone service
+svc.phone.getNetworkOperator	app,activity	empty	(b) no SIM or connected phone service
+svc.phone.getNetworkOperatorName	app,activity	empty	(b) no SIM or connected phone service
+svc.phone.getNetworkType	app,activity	0	(b) no SIM or connected phone service
+svc.phone.getSimCarrierId	app,activity	<0	(b) no SIM or connected phone service
+svc.phone.getSimCarrierIdName	app,activity	null	(b) no SIM or connected phone service
+svc.phone.getSimCountryIso	app,activity	empty	(b) no SIM or connected phone service
+svc.phone.getSimOperator	app,activity	empty	(b) no SIM or connected phone service
+svc.phone.getSimOperatorName	app,activity	empty	(b) no SIM or connected phone service
+svc.phone.getSimSpecificCarrierId	app,activity	<0	(b) no SIM or connected phone service
+svc.phone.getSimSpecificCarrierIdName	app,activity	null	(b) no SIM or connected phone service
+svc.phone.getSubscriptionId	app,activity	<0	(b) no SIM or connected phone service
+svc.phone.getTypeAllocationCode	app,activity	null	(b) no SIM or connected phone service
+svc.phone.getUiccCardsInfo	app,activity	empty	(b) no SIM or connected phone service
+svc.phone.getVisualVoicemailPackageName	app,activity	null	(b) no SIM or connected phone service
+svc.phone.getVoiceMailAlphaTag	app,activity	null	(b) no SIM or connected phone service
+svc.phone.getVoiceMailNumber	app,activity	null	(b) no SIM or connected phone service
+svc.phone.getVoiceNetworkType	app,activity	0	(b) no SIM or connected phone service
+svc.phone.hasIccCard	app,activity	false	(b) no SIM or connected phone service
+svc.phone.isConcurrentVoiceAndDataSupported	app,activity	false	(b) no SIM or connected phone service
+svc.phone.isDataConnectionAllowed	app,activity	false	(b) no SIM or connected phone service
+svc.phone.isDataEnabled	app,activity	false	(b) no SIM or connected phone service
+svc.phone.isDataRoamingEnabled	app,activity	false	(b) no SIM or connected phone service
+svc.phone.isTtyModeSupported	app,activity	false	(b) no SIM or connected phone service
 svc.power.getThermalHeadroomThresholds	app,activity	empty	(b) a device as it comes out of the box, with no such service set up
 svc.protected_signals_service	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.ranging	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.sdk_sandbox	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.security_state.getGlobalSecurityState	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.sensor	app,activity	android.hardware.SensorManager	(b) the class's own name: the engine has no subclass behind the public type
 svc.shortcut.isRequestPinShortcutSupported	app,activity	false	(b) a device as it comes out of the box, with no such service set up
-svc.sms.getCarrierConfigValues	app,activity	null	(b) no telephone
-svc.sms.getSmscAddress	app,activity	null	(b) no telephone
-svc.sms.getSubscriptionId	app,activity	<0	(b) no telephone
+svc.sms.getCarrierConfigValues	app,activity	null	(b) no SIM or connected phone service
+svc.sms.getSmscAddress	app,activity	null	(b) no SIM or connected phone service
+svc.sms.getSubscriptionId	app,activity	<0	(b) no SIM or connected phone service
 svc.storage.getStorageVolumesIncludingSharedProfiles	app,activity	non-empty	(b) a device as it comes out of the box, with no such service set up
 svc.storage.isCheckpointSupported	app,activity	false	(b) a device as it comes out of the box, with no such service set up
-svc.telecom.getCallCapablePhoneAccounts	app,activity	empty	(b) no telephone
-svc.telecom.getDefaultDialerPackage	app,activity	null	(b) no telephone
-svc.telecom.getSystemDialerPackage	app,activity	null	(b) no telephone
-svc.telecom.isTtySupported	app,activity	false	(b) no telephone
-svc.telephony_ims	app,activity	null	(b) no telephone
-svc.telephony_phone_number	app,activity	null	(b) no telephone
-svc.telephony_subscription_service.getActiveSubscriptionInfoCount	app,activity	0	(b) no telephone
-svc.telephony_subscription_service.getActiveSubscriptionInfoCountMax	app,activity	0	(b) no telephone
-svc.telephony_subscription_service.getActiveSubscriptionInfoList	app,activity	empty	(b) no telephone
-svc.telephony_subscription_service.getAllSubscriptionInfoList	app,activity	empty	(b) no telephone
-svc.telephony_subscription_service.getCompleteActiveSubscriptionInfoList	app,activity	empty	(b) no telephone
+svc.telecom.getCallCapablePhoneAccounts	app,activity	empty	(b) no SIM or connected phone service
+svc.telecom.getDefaultDialerPackage	app,activity	null	(b) no SIM or connected phone service
+svc.telecom.getSystemDialerPackage	app,activity	null	(b) no SIM or connected phone service
+svc.telecom.isTtySupported	app,activity	false	(b) no SIM or connected phone service
+svc.telephony_ims	app,activity	null	(b) no SIM or connected phone service
+svc.telephony_phone_number	app,activity	null	(b) no SIM or connected phone service
+svc.telephony_subscription_service.getActiveSubscriptionInfoCount	app,activity	0	(b) no SIM or connected phone service
+svc.telephony_subscription_service.getActiveSubscriptionInfoCountMax	app,activity	0	(b) no SIM or connected phone service
+svc.telephony_subscription_service.getActiveSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
+svc.telephony_subscription_service.getAllSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
+svc.telephony_subscription_service.getCompleteActiveSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
 svc.tethering	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.textservices.getCurrentSpellCheckerInfo	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.textservices.getEnabledSpellCheckerInfos	app,activity	empty	(b) a device as it comes out of the box, with no such service set up
@@ -216,38 +191,21 @@ svc.topics_service	app,activity	null	(b) a phone without this service, or with n
 svc.translation.getOnDeviceTranslationSettingsActivityIntent	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.ui_translation	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.user.getUserRestrictions	app,activity	empty	(b) a device as it comes out of the box, with no such service set up
-svc.vibrator	app,activity	android.os.Vibrator	(b) the class's own name: the engine has no subclass behind the public type
-svc.vibrator.areEnvelopeEffectsSupported	app,activity	false	(b) no vibration motor
-svc.vibrator.getFrequencyProfile	app,activity	null	(b) no vibration motor
-svc.vibrator.getQFactor	app,activity	NaN	(b) no vibration motor
-svc.vibrator.getResonantFrequency	app,activity	NaN	(b) no vibration motor
-svc.vibrator.hasAmplitudeControl	app,activity	false	(b) no vibration motor
-svc.vibrator.hasVibrator	app,activity	false	(b) no vibration motor
-svc.vibrator_manager	app,activity	android.os.VibratorManager	(b) the class's own name: the engine has no subclass behind the public type
-svc.vibrator_manager.getVibratorIds	app,activity	empty	(b) no vibration motor
-svc.voiceinteraction	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.wallpaper.getBuiltInDrawable	app,activity	null	(b) wallpapers are switched off, as on a device without the wallpaper service
-svc.wallpaper.getDesiredMinimumHeight	app,activity	0	(b) wallpapers are switched off, as on a device without the wallpaper service
-svc.wallpaper.getDesiredMinimumWidth	app,activity	0	(b) wallpapers are switched off, as on a device without the wallpaper service
-svc.wallpaper.getDrawable	app,activity	null	(b) wallpapers are switched off, as on a device without the wallpaper service
-svc.wallpaper.getFastDrawable	app,activity	null	(b) wallpapers are switched off, as on a device without the wallpaper service
-svc.wallpaper.isSetWallpaperAllowed	app,activity	false	(b) wallpapers are switched off, as on a device without the wallpaper service
-svc.wallpaper.isWallpaperSupported	app,activity	false	(b) wallpapers are switched off, as on a device without the wallpaper service
-svc.web_app	app,activity	null	(b) a phone without this service, or with nothing installed for it
-svc.wifi.getScanResults	app,activity	empty	(b) one Wi-Fi network, described as to an app without the location permission
-svc.wifi.isP2pSupported	app,activity	false	(b) one Wi-Fi network, described as to an app without the location permission
-svc.wifip2p.isChannelConstrainedDiscoverySupported	app,activity	false	(b) one Wi-Fi network, described as to an app without the location permission
-svc.wifip2p.isGroupClientRemovalSupported	app,activity	false	(b) one Wi-Fi network, described as to an app without the location permission
-svc.wifip2p.isGroupOwnerIPv6LinkLocalAddressProvided	app,activity	false	(b) one Wi-Fi network, described as to an app without the location permission
-svc.wifip2p.isSetVendorElementsSupported	app,activity	false	(b) one Wi-Fi network, described as to an app without the location permission
+svc.vibrator.areEnvelopeEffectsSupported	app,activity	false	(b) one on/off vibrator without separate motor IDs or advanced controls
+svc.vibrator.getFrequencyProfile	app,activity	null	(b) one on/off vibrator without separate motor IDs or advanced controls
+svc.vibrator.getQFactor	app,activity	NaN	(b) one on/off vibrator without separate motor IDs or advanced controls
+svc.vibrator.getResonantFrequency	app,activity	NaN	(b) one on/off vibrator without separate motor IDs or advanced controls
+svc.vibrator.hasAmplitudeControl	app,activity	false	(b) one on/off vibrator without separate motor IDs or advanced controls
+svc.vibrator_manager.getVibratorIds	app,activity	empty	(b) one on/off vibrator without separate motor IDs or advanced controls
+svc.wifi.isP2pSupported	app,activity	false	(b) Wi-Fi Direct is unavailable
+svc.wifip2p.isChannelConstrainedDiscoverySupported	app,activity	false	(b) Wi-Fi Direct is unavailable
+svc.wifip2p.isGroupClientRemovalSupported	app,activity	false	(b) Wi-Fi Direct is unavailable
+svc.wifip2p.isGroupOwnerIPv6LinkLocalAddressProvided	app,activity	false	(b) Wi-Fi Direct is unavailable
+svc.wifip2p.isSetVendorElementsSupported	app,activity	false	(b) Wi-Fi Direct is unavailable
 svc.window	app,activity	android.view.WindowManager	(b) the class's own name: the engine has no subclass behind the public type
 svc.window.isCrossWindowBlurEnabled	app,activity	false	(b) windows behind are not blurred
-tel.dataState	app,activity	0	(b) no telephone
-tel.hasIccCard	app,activity	false	(b) no telephone
-tel.isSmsCapable	app,activity	false	(b) no telephone
-tel.isVoiceCapable	app,activity	false	(b) no telephone
-tel.networkType	app,activity	true	(b) no telephone
-tel.phoneType	app,activity	0	(b) no telephone
-tel.simState	app,activity	1	(b) no telephone
-vibrator.amplitudeControl	app,activity	false	(b) no vibration motor
-vibrator.has	app,activity	false	(b) no vibration motor
+tel.dataState	app,activity	0	(b) no SIM or connected phone service
+tel.hasIccCard	app,activity	false	(b) no SIM or connected phone service
+tel.networkType	app,activity	true	(b) no SIM or connected phone service
+tel.simState	app,activity	1	(b) no SIM or connected phone service
+vibrator.amplitudeControl	app,activity	false	(b) one on/off vibrator without separate motor IDs or advanced controls

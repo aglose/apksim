@@ -30,15 +30,16 @@ final class ArmGl {
     return handle == 0 ? rt.vm.framework.context.instance(noneType) : egl().fromNative(handle);
   }
 
-  private int[] readAttribs(long ptr) {
+  private int[] readAttribs(long ptr) { return readAttribs(ptr, 4); }
+  private int[] readAttribs(long ptr, int stride) {
     if (ptr == 0) return null;
     int[] buf = new int[64];
     int n = 0;
     while (n < buf.length - 1) {
-      int k = (int) mem.read(ptr + 4L * n, 4);
+      int k = (int) mem.read(ptr + (long) stride * n, stride);
       buf[n++] = k;
       if (k == 0x3038) break; // EGL_NONE
-      if (n < buf.length - 1) buf[n++] = (int) mem.read(ptr + 4L * (n - 1), 4);
+      if (n < buf.length - 1) buf[n++] = (int) mem.read(ptr + (long) stride * (n - 1), stride);
     }
     if (buf[n - 1] != 0x3038) buf[n - 1] = 0x3038;
     return java.util.Arrays.copyOf(buf, n);
@@ -113,17 +114,19 @@ final class ArmGl {
       "glDetachShader", "glDisable", "glDisableVertexAttribArray", "glDrawArrays", "glDrawElements",
       "glEnable", "glEnableVertexAttribArray", "glFinish", "glFlush", "glFrontFace",
       "glGenBuffers", "glGenTextures", "glGenVertexArrays", "glGenerateMipmap", "glGetAttribLocation",
-      "glGetBooleanv", "glGetError", "glGetFloatv", "glGetIntegerv", "glGetProgramInfoLog", "glGetProgramiv", "glGetShaderInfoLog",
+      "glEGLImageTargetTexture2DOES", "glGetActiveUniform", "glGetBooleanv", "glGetError", "glGetFloatv", "glGetIntegerv", "glGetProgramInfoLog", "glGetProgramiv", "glGetShaderInfoLog",
       "glGetShaderiv", "glGetString", "glGetStringi", "glGetUniformLocation", "glHint", "glIsBuffer",
       "glIsEnabled", "glIsProgram", "glIsShader", "glIsTexture", "glIsVertexArray",
       "glLineWidth", "glLinkProgram", "glPixelStorei", "glPolygonOffset", "glReadPixels",
-      "glScissor", "glShaderSource", "glStencilFunc", "glStencilMask", "glStencilOp",
+      "glScissor", "glShaderSource", "glStencilFuncSeparate", "glStencilMaskSeparate", "glStencilOpSeparate",
+      "glStencilFunc", "glStencilMask", "glStencilOp",
       "glTexImage2D", "glTexParameterf", "glTexParameteri", "glTexSubImage2D", "glUniform1i",
       "glUniform1iv", "glUniform4f", "glUniform4fv", "glUniformMatrix4fv", "glUseProgram",
       "glVertexAttribPointer", "glViewport",
       "glBindFramebuffer", "glBindRenderbuffer", "glBlitFramebuffer", "glCheckFramebufferStatus",
       "glDeleteFramebuffers", "glDeleteRenderbuffers", "glFramebufferRenderbuffer", "glFramebufferTextureLayer",
-      "glGenFramebuffers", "glGenRenderbuffers", "glIsFramebuffer", "glIsRenderbuffer",
+      "glInvalidateFramebuffer", "glInvalidateSubFramebuffer", "glGetFramebufferAttachmentParameteriv",
+      "glFramebufferTexture2D", "glTexStorage2D", "glGenFramebuffers", "glGenRenderbuffers", "glIsFramebuffer", "glIsRenderbuffer",
       "glRenderbufferStorage", "glRenderbufferStorageMultisample", "glTexImage3D", "glTexSubImage3D",
       "glMapBufferRange", "glUnmapBuffer", "glFlushMappedBufferRange",
       "glFenceSync", "glClientWaitSync", "glDeleteSync", "glIsSync");
@@ -211,10 +214,8 @@ final class ArmGl {
       case "eglCreatePbufferSurface" -> (cpu, s) -> toNative(egl().call(rt.vm, "eglCreatePbufferSurface", SURF,
           new Object[]{fromNative(cpu.x[0], DISP), fromNative(cpu.x[1], CFG), readAttribs(cpu.x[2]), 0}));
       case "eglCreateWindowSurface", "eglCreatePlatformWindowSurface", "eglCreatePlatformWindowSurfaceEXT" -> (cpu, s) -> {
-        GuestSurface surface = libc.windows.surface(cpu.x[2]);
-        Object target = surface == null ? null : surface.surface;
         return toNative(egl().call(rt.vm, "eglCreateWindowSurface", SURF,
-            new Object[]{fromNative(cpu.x[0], DISP), fromNative(cpu.x[1], CFG), target, readAttribs(cpu.x[3]), 0}));
+            new Object[]{fromNative(cpu.x[0], DISP), fromNative(cpu.x[1], CFG), libc.windows, readAttribs(cpu.x[3]), 0, cpu.x[2]}));
       };
       case "eglDestroyContext" -> (cpu, s) -> {
         int ok = (int) egl().call(rt.vm, "eglDestroyContext", "Z",
@@ -250,8 +251,18 @@ final class ArmGl {
           new Object[]{fromNative(cpu.x[0], DISP), (int) cpu.x[1]});
       case "eglSwapBuffers", "eglSwapBuffersWithDamageKHR", "eglSwapBuffersWithDamageEXT" -> (cpu, s) -> (int) egl().call(rt.vm, "eglSwapBuffers", "Z",
           new Object[]{fromNative(cpu.x[0], DISP), fromNative(cpu.x[1], SURF)});
-      case "eglCopyBuffers", "eglCreateImage", "eglCreateImageKHR", "eglCreatePbufferFromClientBuffer", "eglCreatePixmapSurface",
-          "eglCreateSync", "eglCreateSyncKHR", "eglDestroyImage", "eglDestroyImageKHR", "eglDestroySync", "eglDestroySyncKHR",
+      case "eglGetNativeClientBufferANDROID" -> (cpu, s) -> {
+        long buffer = cpu.x[0];
+        if (!libc.bitmaps.retain(buffer)) { egl().setError(BAD_PARAMETER); return 0; }
+        libc.bitmaps.release(buffer); // The returned client buffer borrows the caller's reference.
+        egl().setError(SUCCESS);
+        return buffer;
+      };
+      case "eglCreateImage", "eglCreateImageKHR" -> (cpu, s) -> egl().createImage(fromNative(cpu.x[0], DISP),
+          cpu.x[1], (int) cpu.x[2], libc.bitmaps, cpu.x[3], readAttribs(cpu.x[4], name.endsWith("KHR") ? 4 : 8));
+      case "eglDestroyImage", "eglDestroyImageKHR" -> (cpu, s) -> egl().destroyImage(fromNative(cpu.x[0], DISP), cpu.x[1]);
+      case "eglCopyBuffers", "eglCreatePbufferFromClientBuffer", "eglCreatePixmapSurface",
+          "eglCreateSync", "eglCreateSyncKHR", "eglDestroySync", "eglDestroySyncKHR",
           "eglClientWaitSync", "eglClientWaitSyncKHR", "eglWaitSync", "eglWaitSyncKHR",
           "eglBindTexImage", "eglReleaseTexImage", "eglSetDamageRegionKHR", "eglDupNativeFenceFDANDROID" ->
           (cpu, s) -> { egl().setError(BAD_PARAMETER); return 0; };
@@ -261,6 +272,10 @@ final class ArmGl {
 
   private long gl(SoftwareEgl display, String name, ArmCpu cpu) {
     switch (name) {
+      case "glEGLImageTargetTexture2DOES" -> {
+        egl().targetImage(display.currentContext(), (int) cpu.x[0], cpu.x[1]);
+        return 0;
+      }
       case "glGetError" -> { return (int) display.gl(name, new Object[0]); }
       case "glGetString", "glGetStringi" -> {
         Object value = display.gl(name, new Object[]{(int) cpu.x[0], (int) cpu.x[1]});
@@ -323,11 +338,11 @@ final class ArmGl {
         display.gl(name, new Object[]{farg(cpu, 0), farg(cpu, 1)});
         return 0;
       }
-      case "glViewport", "glScissor", "glBlendFuncSeparate" -> {
+      case "glStencilFuncSeparate", "glStencilOpSeparate", "glViewport", "glScissor", "glBlendFuncSeparate" -> {
         display.gl(name, new Object[]{(int) cpu.x[0], (int) cpu.x[1], (int) cpu.x[2], (int) cpu.x[3]});
         return 0;
       }
-      case "glBindFramebuffer", "glBindRenderbuffer", "glBlendFunc", "glBlendEquationSeparate", "glPixelStorei", "glHint",
+      case "glStencilMaskSeparate", "glBindFramebuffer", "glBindRenderbuffer", "glBlendFunc", "glBlendEquationSeparate", "glPixelStorei", "glHint",
           "glAttachShader", "glDetachShader", "glBindBuffer", "glBindTexture", "glUniform1i" -> {
         display.gl(name, new Object[]{(int) cpu.x[0], (int) cpu.x[1]});
         return 0;
@@ -357,6 +372,22 @@ final class ArmGl {
           else sb.append(new String(mem.get(sPtr, len), StandardCharsets.UTF_8));
         }
         display.gl(name, new Object[]{shader, sb.toString()});
+        return 0;
+      }
+      case "glGetActiveUniform" -> {
+        int capacity = (int) cpu.x[2];
+        if (capacity < 0) { display.currentContext().error(0x501); return 0; }
+        int[] out = new int[2];
+        String uniform = (String) display.gl(name, new Object[]{(int) cpu.x[0], (int) cpu.x[1], out, 0, out, 1});
+        if (uniform == null) return 0;
+        int written = Math.min(uniform.length(), Math.max(0, capacity - 1));
+        if (cpu.x[3] != 0) mem.write(cpu.x[3], 4, written);
+        if (cpu.x[4] != 0) mem.write(cpu.x[4], 4, out[0]);
+        if (cpu.x[5] != 0) mem.write(cpu.x[5], 4, out[1]);
+        if (capacity > 0 && cpu.x[6] != 0) {
+          mem.put(cpu.x[6], uniform.substring(0, written).getBytes(StandardCharsets.US_ASCII));
+          mem.write(cpu.x[6] + written, 1, 0);
+        }
         return 0;
       }
       case "glGetShaderiv", "glGetProgramiv" -> {
@@ -392,7 +423,7 @@ final class ArmGl {
       }
       case "glUniform1iv" -> {
         int loc = (int) cpu.x[0], count = (int) cpu.x[1];
-        display.gl(name, new Object[]{loc, count, count == 1 ? readInts(cpu.x[2], 1) : new int[0], 0});
+        display.gl(name, new Object[]{loc, count, count > 0 && count <= 16 && loc != -1 ? readInts(cpu.x[2], count) : new int[0], 0});
         return 0;
       }
       case "glUniform4f" -> {
@@ -407,6 +438,22 @@ final class ArmGl {
       case "glUniformMatrix4fv" -> {
         int loc = (int) cpu.x[0], count = (int) cpu.x[1], transpose = (int) cpu.x[2] & 255;
         display.gl(name, new Object[]{loc, count, transpose, count == 1 ? readFloats(cpu.x[3], 16) : new float[0], 0});
+        return 0;
+      }
+      case "glGetFramebufferAttachmentParameteriv" -> {
+        int[] out = new int[1];
+        if (display.gl(name, new Object[]{(int) cpu.x[0], (int) cpu.x[1], (int) cpu.x[2], out, 0}) == Platform.MISSING)
+          throw new UnsupportedOperationException("ARM64 GL call: " + name);
+        mem.write(cpu.x[3], 4, out[0]);
+        return 0;
+      }
+      case "glInvalidateFramebuffer", "glInvalidateSubFramebuffer" -> {
+        int n = (int) cpu.x[1];
+        if (n < 0 || n > MAX_IDS) { display.currentContext().error(0x501); return 0; }
+        int[] ids = n == 0 ? new int[0] : readInts(cpu.x[2], n);
+        display.gl(name, name.equals("glInvalidateSubFramebuffer")
+            ? new Object[]{(int) cpu.x[0], n, ids, 0, (int) cpu.x[3], (int) cpu.x[4], (int) cpu.x[5], (int) cpu.x[6]}
+            : new Object[]{(int) cpu.x[0], n, ids, 0});
         return 0;
       }
       case "glGenBuffers", "glGenTextures", "glGenVertexArrays", "glGenFramebuffers", "glGenRenderbuffers" -> {
@@ -454,11 +501,11 @@ final class ArmGl {
         display.gl(name, new Object[]{target, off, size, data});
         return 0;
       }
-      case "glFramebufferTextureLayer", "glFramebufferRenderbuffer", "glRenderbufferStorage",
+      case "glFramebufferTexture2D", "glTexStorage2D", "glFramebufferTextureLayer", "glFramebufferRenderbuffer", "glRenderbufferStorage",
           "glRenderbufferStorageMultisample", "glBlitFramebuffer" -> {
         int count = switch (name) {
           case "glBlitFramebuffer" -> 10;
-          case "glFramebufferTextureLayer", "glRenderbufferStorageMultisample" -> 5;
+          case "glFramebufferTexture2D", "glTexStorage2D", "glFramebufferTextureLayer", "glRenderbufferStorageMultisample" -> 5;
           default -> 4;
         };
         Object[] args = new Object[count];

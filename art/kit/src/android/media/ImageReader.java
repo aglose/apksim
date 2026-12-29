@@ -2,6 +2,7 @@ package android.media;
 
 import android.graphics.ImageFormat;
 import android.graphics.PixelFormat;
+import android.hardware.HardwareBuffer;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
@@ -30,7 +31,7 @@ public class ImageReader implements AutoCloseable {
   private final Surface surface;
   private final ArrayDeque<Pixels> waiting = new ArrayDeque<>();
   private int taken;
-  private boolean closed;
+  private volatile boolean closed;
   private OnImageAvailableListener listener;
   private Handler handler;
 
@@ -54,7 +55,7 @@ public class ImageReader implements AutoCloseable {
 
   /** A phone makes who draws wait when nobody takes the frames. Here the oldest that waits is lost. */
   void posted(byte[] pixels, long timestamp) {
-    if (format != PixelFormat.RGBA_8888 && format != PixelFormat.RGBX_8888 && format != PixelFormat.RGB_565)
+    if (format != ImageFormat.PRIVATE && format != PixelFormat.RGBA_8888 && format != PixelFormat.RGBX_8888 && format != PixelFormat.RGB_565)
       throw new UnsupportedOperationException("ImageReader format " + format + " drawn on with a surface");
     OnImageAvailableListener to;
     Handler on;
@@ -126,8 +127,11 @@ public class ImageReader implements AutoCloseable {
       this.from = from;
       rgba.rewind();
     }
-    ByteBuffer bytes() { return rgba; }
-    private void live() { if (!open) throw new IllegalStateException("Image is already closed"); }
+    ByteBuffer bytes() { live(); return rgba; }
+    private synchronized void live() {
+      // Closing a reader invalidates even images already acquired. ImageWriter owns its images directly.
+      if (!open || from != null && from.closed) throw new IllegalStateException("Image is already closed");
+    }
     @Override public int getWidth() { live(); return width; }
     @Override public int getHeight() { live(); return height; }
     @Override public int getFormat() { live(); return format; }
@@ -145,15 +149,23 @@ public class ImageReader implements AutoCloseable {
       }
       crop = r;
     }
+    private native HardwareBuffer buffer(ByteBuffer pixels, int width, int height, int format, long usage);
+    @Override public synchronized HardwareBuffer getHardwareBuffer() {
+      live();
+      // PRIVATE is opaque to a CPU reader, but the Surface still posts RGBA pixels for the GPU.
+      return buffer(rgba, width, height, format == ImageFormat.PRIVATE ? HardwareBuffer.RGBA_8888 : format,
+          from != null ? from.usage : HardwareBuffer.USAGE_CPU_WRITE_OFTEN);
+    }
     @Override public Plane[] getPlanes() {
       live();
+      if (format == ImageFormat.PRIVATE) return new Plane[0];
       return new Plane[]{new Plane() {
         @Override public int getRowStride() { return width * getPixelStride(); }
         @Override public int getPixelStride() { live(); return format == PixelFormat.RGB_565 ? 2 : 4; }
         @Override public ByteBuffer getBuffer() { live(); return rgba; }
       }};
     }
-    @Override public void close() {
+    @Override public synchronized void close() {
       if (!open) return;
       open = false;
       if (from != null) from.gone();

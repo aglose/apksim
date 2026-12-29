@@ -71,31 +71,32 @@ final class AdbTests {
     }
   }
 
-  private String install(List<String> args, InputStream stream) throws IOException {
+  private String install(List<String> args, InputStream stream, AdbShell shell) throws IOException {
     boolean replace = false;
-    String source = null;
+    AdbSync.Location source = null;
     long size = -1;
     for (int i = 0; i < args.size(); i++) {
       String arg = args.get(i);
       if (arg.equals("-r")) replace = true;
+      else if (arg.equals("--user") && i + 1 < args.size() && args.get(i + 1).matches("0|current")) i++;
       else if (arg.equals("-t")) { /* test packages are the only installable kind */ }
       else if (arg.equals("-S") && size == -1 && i + 1 < args.size() && args.get(i + 1).matches("[0-9]{1,9}"))
         size = Long.parseLong(args.get(++i));
-      else if (!arg.startsWith("-") && source == null && size == -1) source = AdbSync.shared(arg);
+      else if (!arg.startsWith("-") && source == null && size == -1) source = shell.location(arg);
       else throw new IOException("unsupported install arguments");
     }
     if (source != null) {
-      GuestFiles.Info info = vm.storage.info(source);
-      if (size != -1 || info == null || info.folder()) throw new IOException("expected one shared APK file");
+      GuestFiles.Info info = source.info();
+      if (size != -1 || info == null || info.folder()) throw new IOException("expected one APK file");
       size = info.size();
     }
     if (size <= 0 || size > MAX || source == null && stream == null)
-      throw new IOException("expected a shared APK or install -S SIZE up to 128 MiB");
+      throw new IOException("expected an APK path or install -S SIZE up to 128 MiB");
     if (!replace && installed != null) throw new IOException("instrumentation installed already, use -r");
     Path file = Files.createTempFile("apksim-art-tests-", ".apk");
     file.toFile().deleteOnExit();
     try {
-      try (InputStream in = source == null ? stream : vm.storage.open(source);
+      try (InputStream in = source == null ? stream : source.open();
            OutputStream out = Files.newOutputStream(file)) {
         byte[] buffer = new byte[65536];
         while (size > 0) {
@@ -126,9 +127,12 @@ final class AdbTests {
     }
   }
 
+  static final String RADIO_PROPERTY = "apksim.art.adbRadios";
+
   private String instrument(List<String> args, OutputStream out, AdbShell shell) throws IOException {
     Installed test = installed;
-    if (test == null || args.isEmpty() || !args.get(args.size() - 1).equals(test.pkg + "/" + test.runner))
+    String component = args.isEmpty() ? "" : args.get(args.size() - 1);
+    if (test == null || !component.equals(test.pkg) && !component.equals(test.pkg + "/" + test.runner))
       throw new IOException("unknown instrumentation component");
     Path jar;
     try { jar = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI()); }
@@ -136,15 +140,21 @@ final class AdbTests {
     if (!Files.isRegularFile(jar)) throw new IOException("run the packaged ART engine for adb instrumentation");
     String exe = File.separatorChar == '\\' ? "java.exe" : "java";
     Path java = Path.of(System.getProperty("java.home"), "bin", exe);
+    // Match the simulated connectivity at the start of the run. Host traffic stays blocked in every child.
+    var radios = Connectivity.radios(vm);
+    String profile = radios.online() ? Connectivity.profile(vm).spec() : "offline";
     List<String> cmd = new ArrayList<>(List.of(java.toString(), "-Xmx512m", "-XX:TieredStopAtLevel=1",
         "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"), "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
-        "-jar", jar.toString(), "--headless", "--timeout", "90", "--no-network", "--permissions", launch.permissions,
+        "-D" + RADIO_PROPERTY + "=" + radios.snapshot(),
+        "-jar", jar.toString(), "--headless", "--timeout", "90", "--no-network", "--network-profile", profile,
+        "--permissions", launch.permissions,
         "--device", launch.device, "--locale", launch.locale, "--instrument", test.file.toString()));
     boolean wait = false;
     for (int i = 0; i < args.size() - 1; i++) {
       String arg = args.get(i);
       if (arg.equals("-w")) wait = true;
       else if (arg.equals("-r")) { /* ART emits raw status records */ }
+      else if (arg.equals("--user") && i + 2 < args.size() && args.get(i + 1).matches("0|current")) i++;
       else if (arg.equals("-e") && i + 2 < args.size() - 1) {
         cmd.add("-e");
         cmd.add(args.get(++i));
@@ -193,9 +203,16 @@ final class AdbTests {
     }
   }
 
-  String list() {
+  String list(List<String> args) throws IOException {
     Installed test = installed;
-    return test == null ? "" : "instrumentation:" + test.pkg + "/" + test.runner + " (target=" + vm.framework.context.pkg + ")\n";
+    boolean file = !args.isEmpty() && args.get(0).equals("-f");
+    int index = file ? 1 : 0;
+    if (args.size() > index + 1 || args.size() > index && args.get(index).startsWith("-"))
+      throw new IOException("expected pm list instrumentation [-f] [TARGET]");
+    String target = vm.framework.context.pkg;
+    if (test == null || args.size() > index && !args.get(index).equals(target)) return "";
+    return "instrumentation:" + (file ? "/data/app/" + test.pkg + "/base.apk=" : "")
+        + test.pkg + "/" + test.runner + " (target=" + target + ")\n";
   }
   String packageName() { Installed test = installed; return test == null ? null : test.pkg; }
 
@@ -203,9 +220,11 @@ final class AdbTests {
     if (launch == null) throw new IOException("no application configured for adb tests");
     if (!busy.compareAndSet(false, true)) throw new IOException("device test package busy");
     try {
-      if (command.equals("install")) return install(args, in);
+      if (command.equals("install")) return install(args, in, shell);
       if (command.equals("instrument")) return instrument(args, out, shell);
-      if (command.equals("uninstall") && args.size() == 1 && args.get(0).equals(packageName())) {
+      if (command.equals("uninstall") && (args.size() == 1
+          || args.size() == 3 && args.get(0).equals("--user") && args.get(1).matches("0|current"))
+          && args.get(args.size() - 1).equals(packageName())) {
         clear();
         return "Success\n";
       }

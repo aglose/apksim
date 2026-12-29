@@ -5,7 +5,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,7 +21,7 @@ final class BleScanner {
       BUILDER = P + "ScanSettings$Builder;", FILTER = P + "ScanFilter;", FILTER_BUILDER = P + "ScanFilter$Builder;";
   private static final String LIST = "Ljava/util/List;";
   private final Vm vm;
-  private final Map<String, Peripheral> devices = new LinkedHashMap<>();
+  final BleGatt gatt;
   private final Map<Object, Scan> scans = new IdentityHashMap<>();
   private final ArrayDeque<Long> starts = new ArrayDeque<>();
 
@@ -30,6 +29,7 @@ final class BleScanner {
   BleScanner(Vm vm) {
     this.vm = vm;
     advertising = new BleAdvertising(vm, this);
+    gatt = new BleGatt(vm, this);
   }
 
   record Peripheral(String address, String name, int rssi, List<UUID> services, boolean connectable,
@@ -59,8 +59,8 @@ final class BleScanner {
   private Object parcel(UUID uuid) { return uuid == null ? null : wrap(Binders.UUID, uuid); }
 
   synchronized String name(String address) {
-    Peripheral p = devices.get(address);
-    return p == null ? advertising.name(address) : p.name;
+    BleGatt.Preset p = gatt.devices.get(address);
+    return p == null ? advertising.name(address) : p.packet.name;
   }
 
   private boolean location() {
@@ -127,7 +127,7 @@ final class BleScanner {
     vm.framework.loopers.postMain(() -> {
       synchronized (this) {
         if (generation != epoch || scans.isEmpty()) return;
-        for (Scan scan : scans.values()) for (Peripheral p : devices.values()) scan.report(p, false);
+        for (Scan scan : scans.values()) for (BleGatt.Preset p : gatt.devices.values()) scan.report(p.packet, false);
         schedule(generation);
       }
     }, 1000);
@@ -137,6 +137,7 @@ final class BleScanner {
     for (Scan scan : scans.values()) scan.stopped = true;
     scans.clear();
     advertising.clear();
+    gatt.off();
     starts.clear();
     epoch++;
   }
@@ -163,7 +164,7 @@ final class BleScanner {
     starts.add(now);
     Scan scan = new Scan(callback, filters, options);
     scans.put(callback, scan);
-    for (Peripheral p : devices.values()) scan.report(p, false);
+    for (BleGatt.Preset p : gatt.devices.values()) scan.report(p.packet, false);
     advertising.current(p -> scan.report(p, false));
     if (scans.size() == 1) schedule(++epoch);
   }
@@ -182,15 +183,22 @@ final class BleScanner {
   }
 
   private void remove(String address) {
-    Peripheral old = devices.remove(address);
-    if (old != null) for (Scan scan : scans.values()) scan.report(old, true);
+    BleGatt.Preset old = gatt.devices.remove(address);
+    if (old == null) return;
+    old.drop(8);
+    for (Scan scan : scans.values()) scan.report(old.packet, true);
   }
 
   synchronized String command(String arg) {
     String[] words = arg.trim().split("\\s+");
     if (arg.isBlank()) {
       StringBuilder out = new StringBuilder();
-      for (Peripheral p : devices.values()) out.append(p.address).append(' ').append(p.name).append(" rssi=").append(p.rssi).append("; ");
+      for (BleGatt.Preset preset : gatt.devices.values()) {
+        Peripheral p = preset.packet;
+        out.append(p.address).append(' ').append(p.name).append(" rssi=").append(p.rssi);
+        preset.describe(out);
+        out.append("; ");
+      }
       return out + "scans=" + scans.size() + " advertising=" + advertising.size();
     }
     if (words.length == 2 && words[0].equals("add")) {
@@ -201,29 +209,34 @@ final class BleScanner {
       if (!Bluetooth.address(address)) return "error: invalid Bluetooth address";
       Peripheral p = BleAdvertising.preset(address, hr);
       remove(address);
-      devices.put(address, p);
+      gatt.add(p, hr);
       for (Scan scan : scans.values()) scan.report(p, false);
       return "ok";
     }
     if (words.length == 2 && words[0].equals("remove") && words[1].equals("all")) {
-      for (String address : List.copyOf(devices.keySet())) remove(address);
+      for (String address : List.copyOf(gatt.devices.keySet())) remove(address);
       return "ok";
     }
-    if ((words.length == 2 && words[0].equals("remove")) || (words.length == 3 && words[0].equals("rssi"))) {
+    if (words.length == 2 && (words[0].equals("remove") || words[0].equals("disconnect"))
+        || words.length == 3 && words[0].equals("rssi")
+        || words.length == 4 && (words[0].equals("notify") || words[0].equals("set"))) {
       String address = words[1].toUpperCase(Locale.ROOT);
-      Peripheral p = devices.get(address);
-      if (p == null) return "error: no such peripheral";
-      if (words.length == 2) remove(address);
+      BleGatt.Preset preset = gatt.devices.get(address);
+      if (preset == null) return "error: no such peripheral";
+      if (words.length == 4) return preset.set(words[2], words[3], words[0].equals("notify"));
+      if (words[0].equals("disconnect")) preset.drop(19);
+      else if (words[0].equals("remove")) remove(address);
       else {
+        Peripheral p = preset.packet;
         int rssi;
         try { rssi = Integer.parseInt(words[2]); }
         catch (NumberFormatException e) { return "error: invalid RSSI"; }
         if (rssi < -127 || rssi > 20) return "error: invalid RSSI";
-        devices.put(address, new Peripheral(address, p.name, rssi, p.services, p.connectable, p.power, p.bytes));
+        preset.packet = new Peripheral(address, p.name, rssi, p.services, p.connectable, p.power, p.bytes);
       }
       return "ok";
     }
-    return "error: usage: ble [add PRESET[:ADDRESS]|remove ADDRESS|all|rssi ADDRESS DBM]";
+    return "error: usage: ble [add PRESET[:ADDRESS]|remove ADDRESS|all|rssi ADDRESS DBM|notify|set ADDRESS CHAR HEX|disconnect ADDRESS]";
   }
 
   private static Vm.Thrown invalid(String what) { return new Vm.Thrown(new IllegalArgumentException(what)); }

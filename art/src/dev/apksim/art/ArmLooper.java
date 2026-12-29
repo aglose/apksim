@@ -4,7 +4,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
-/** Timerfd callbacks run on the existing Java main queue or a polling guest pthread.
+/** Timerfd and input callbacks run on the Java main queue or a polling guest pthread.
  * Descriptor numbers and callback addresses are guest-side. No native fd or extra timer thread. */
 final class ArmLooper {
   private final ArmRuntime rt;
@@ -76,6 +76,79 @@ final class ArmLooper {
   private final Map<Long, Integer> loopers = new HashMap<>(); // their references
   private final java.util.Set<Long> wakes = new java.util.HashSet<>();
   private long main;
+  private record Listener(long owner, int fd, int ident, int events, long callback, long data) {}
+  private final Map<Long, Map<Integer, Listener>> listeners = new HashMap<>();
+
+  // A queue's eventfd remains readable until the last event is taken. The same fd works
+  // for poll(2), ALooper_pollOnce and callback-based delivery on the main thread.
+  final class Signal {
+    final int fd = newFd();
+    private final Counter counter = new Counter(0, 0x800);
+    private long owner;
+    private boolean posted;
+
+    Signal() { counters.put(fd, counter); }
+
+    void attach(long id, int ident, long callback, long data) {
+      detach();
+      if (counters.get(fd) != counter || id == 0 || id != main && !loopers.containsKey(id)) return;
+      owner = id;
+      listen(new Listener(id, fd, ident, 1, callback, data));
+      schedule();
+    }
+
+    void detach() {
+      var watching = listeners.get(owner);
+      if (watching != null && counters.get(fd) == counter) watching.remove(fd);
+      owner = 0;
+      ArmLooper.this.notifyAll();
+    }
+
+    void close() {
+      detach();
+      if (counters.get(fd) == counter) ArmLooper.this.close(fd);
+    }
+
+    void set(boolean ready) {
+      if (ready && counter.value == 0) counter.arrived++;
+      counter.value = ready ? 1 : 0;
+      ArmLooper.this.notifyAll();
+      schedule();
+    }
+
+    private Listener current() {
+      var watching = listeners.get(owner);
+      return watching == null || counters.get(fd) != counter ? null : watching.get(fd);
+    }
+
+    private void schedule() {
+      if (posted || owner == 0 || owner != main || counter.value == 0) return;
+      Listener l = current();
+      if (l == null || l.callback == 0) return;
+      posted = true;
+      loops.postMain(() -> {
+        synchronized (ArmLooper.this) {
+          posted = false;
+          if (l != current() || counter.value == 0) { schedule(); return; }
+        }
+        invoke(l, 1);
+        synchronized (ArmLooper.this) { schedule(); }
+      }, 1);
+    }
+  }
+
+  private void listen(Listener l) {
+    listeners.computeIfAbsent(l.owner, ignored -> new HashMap<>()).put(l.fd, l);
+    notifyAll();
+  }
+
+  private void invoke(Listener l, int events) {
+    if ((int) rt.function(l.callback, l.fd, events, l.data) != 0) return;
+    synchronized (this) {
+      var watching = listeners.get(l.owner);
+      if (watching != null && watching.get(l.fd) == l) watching.remove(l.fd);
+    }
+  }
 
   ArmLooper(ArmRuntime rt) {
     this.rt = rt;
@@ -387,38 +460,59 @@ final class ArmLooper {
   private void release(long id) {
     if (loopers.merge(id, -1, Integer::sum) > 0) return;
     loopers.remove(id);
+    listeners.remove(id);
     for (Timer t : timers.values()) if (t.owner == id) t.callback = 0;
     rt.mem.free(id);
   }
 
-  long poll(int timeout, long tls) {
+  long poll(int timeout, long tls, long outFd, long outEvents, long outData) {
     long start = System.nanoTime();
-    Timer ready;
+    Timer timer = null;
+    Listener selected = null;
+    int events = 0;
     synchronized (this) {
-      Long id = workers.get(tls);
-      if (id == null) throw new UnsupportedOperationException("ARM64 poll outside a prepared worker");
+      Long id = rt.vm.threads.isMain() && main != 0 ? Long.valueOf(main) : workers.get(tls);
+      if (id == null) return -4; // ALOOPER_POLL_ERROR
       while (true) {
         rt.vm.threads.checkFailure();
         if (wakes.remove(id)) return -1;
         long wait = timeout < 0 ? Long.MAX_VALUE : TimeUnit.MILLISECONDS.toNanos(timeout) - (System.nanoTime() - start);
-        ready = null;
+        var watching = listeners.get(id);
+        if (watching != null) {
+          long[] delay = {wait};
+          for (Listener l : watching.values()) {
+            // POLLIN, POLLOUT, POLLERR and POLLHUP -> ALOOPER_EVENT_*.
+            int bits = ready(l.fd, delay);
+            events = ((bits & 1) | (bits & 28) >> 1) & (l.events | 12);
+            if (events == 0) continue;
+            if (l.callback == 0) {
+              if (outFd != 0) rt.mem.write(outFd, 4, l.fd);
+              if (outEvents != 0) rt.mem.write(outEvents, 4, events);
+              if (outData != 0) rt.mem.write(outData, 8, l.data);
+              return l.ident;
+            }
+            selected = l;
+            break;
+          }
+          if (selected != null) break;
+          wait = delay[0];
+        }
         for (Timer t : timers.values()) {
           if (t.owner != id || t.callback == 0 || t.due == 0) continue;
           long left = t.due - clock(t.clock);
-          if (left <= 0) { ready = t; break; }
+          if (left <= 0) { timer = t; break; }
           wait = Math.min(wait, left);
         }
-        if (ready != null) break;
+        if (timer != null) break;
         if (wait <= 0) return -3;
-        try { TimeUnit.NANOSECONDS.timedWait(this, Math.min(wait, 100_000_000)); }
-        catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
+        if (!pause(wait)) {
           if (rt.vm.threads.closed) throw new java.util.concurrent.CancellationException();
           return -1;
         }
       }
     }
-    ready.call(rt.vm, "run()V", null);
+    if (selected != null) invoke(selected, events);
+    else timer.call(rt.vm, "run()V", null);
     return -2;
   }
 
@@ -444,9 +538,11 @@ final class ArmLooper {
         if (a != main) if (name.endsWith("acquire")) loopers.merge(a, 1, Integer::sum); else release(a);
         return 0;
       case "ALooper_wake":
-        if (a != 0 && a == main) rt.vm.wakeMain();
-        else if (loopers.containsKey(a)) { wakes.add(a); notifyAll(); }
-        else throw new IllegalArgumentException("ARM64 invalid ALooper");
+        if (a == 0 || a != main && !loopers.containsKey(a)) throw new IllegalArgumentException("ARM64 invalid ALooper");
+        // The main thread can be in a guest pollOnce instead of the Java control loop.
+        wakes.add(a);
+        notifyAll();
+        if (a == main) rt.vm.wakeMain();
         return 0;
       case "eventfd": {
         if ((b & ~0x80801L) != 0) return error(tls, 22);
@@ -561,11 +657,19 @@ final class ArmLooper {
       case "ALooper_addFd": case "ALooper_removeFd": {
         if (a == 0 || a != main && !loopers.containsKey(a)) return -1;
         Timer t = timers.get((int) b);
+        if (t == null) {
+          var watching = listeners.get(a);
+          if (name.equals("ALooper_removeFd")) return watching != null && watching.remove((int) b) != null ? 1 : 0;
+          // Native app glue sends its lifecycle commands over a pipe to the same worker as input.
+          if (a == main || !known((int) b) || x[4] == 0 && (int) c < 0) return -1;
+          listen(new Listener(a, (int) b, (int) c, (int) x[3], x[4], x[5]));
+          return 1;
+        }
         if (name.equals("ALooper_removeFd")) {
-          if (t == null || t.owner != a || t.callback == 0) return 0;
+          if (t.owner != a || t.callback == 0) return 0;
           t.callback = 0;
         } else {
-          if (t == null || (x[3] & 1) == 0 || x[4] == 0) return -1;
+          if ((x[3] & 1) == 0 || x[4] == 0) return -1;
           t.owner = a;
           t.callback = x[4];
           t.data = x[5];
@@ -584,6 +688,7 @@ final class ArmLooper {
     Timer t = timers.get(fd);
     if (socket == null && end == null && t == null && !polls.containsKey(fd) && !counters.containsKey(fd)) return false;
     for (var watches : polls.values()) watches.remove(fd);
+    for (var watching : listeners.values()) watching.remove(fd);
     notifyAll();
     if (socket != null) {
       Descriptors.Fd owner = adopted.remove(fd);

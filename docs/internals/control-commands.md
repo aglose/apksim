@@ -254,6 +254,10 @@ messages in the foreground, without obtaining a token.
 (`dev.apksim.ble`, docs/ble.md): scripted BLE peripherals that the framework's own BluetoothLeScanner and BluetoothGatt
 find and talk to (apksim answers their IBluetoothScan/IBluetoothGatt binders), in running instances and test runs
 (`BleTest`; `scripts/ble-check.py` drives `apksim://ble`).
+In ART, BleScanner owns the heart-rate and battery presets. BleGatt keeps characteristic data on
+each preset and registration state on the connection. The guest sees both legacy and value callbacks.
+BluetoothTest covers the controls, notifications, disconnect and permission changes. JSON peripherals,
+server mode and bonding are missing.
 `health [add FILE|PRESET|JSON|clear [TYPE]|list TYPE|types]` and `--health FILE|PRESET` (repeatable; `dev.apksim.health`,
 docs/health-connect.md): Health Connect. On API 34+ AndroidX's HealthConnectClient asks `getSystemService("healthconnect")`
 (null before: no such service in Robolectric's ServiceManager, so SDK_UNAVAILABLE) and uses the framework's own
@@ -824,6 +828,25 @@ Apps can enumerate serial ports, virtual companion devices and carrier network g
 authorized VPN profile. The guest never reads host ports or changes host network settings.
 `FrameworkCompatibilityTest` checks typed and named lookup, duplicate registration, callbacks and
 rejected changes. The app and activity device probe checks enumeration against API 37.
+
+The device lights service enforces CONTROL_DEVICE_LIGHTS. Without a default assistant, screen
+context access is unavailable. Web app installation reads the guest enable_webapp_minter setting
+and reports a missing installer through the caller's executor. The Protected Audience managers and
+their test helpers are discoverable. Unsupported operations report an error through the supplied
+executor. There is no ad auction or audience store. BLE scanner workers never inherit guest thread
+locals, so constructing a worker cannot invoke guest childValue under the scanner lock.
+
+The guest clock drives the on/off patterns in `Vibrations`. A device change can remove the motor.
+State callbacks check privileged access on delivery. `VibrationsTest` exercises repeating effects,
+cancellation, callbacks, haptic feedback and device changes. `Wallpaper` keeps separate static home
+and lock images in the guest. Setting images and suggesting dimensions check `SET_WALLPAPER` and
+`SET_WALLPAPER_HINTS` independently. `WallpaperTest` covers reads, crops, colors and change callbacks.
+Neither service accesses desktop hardware or user settings.
+
+`Blobs` commits a copy of the session file so a retained writer cannot alter a verified blob.
+`BlobsTest` checks that a read-only duplicate stays read-only and the executor receives a boxed result.
+`ContactKeysTest` checks permission changes and redaction of non-owner queries. `SdkSandboxTest`
+checks the app's local registry and the errors delivered to its executor when no SDK is loaded.
 
 ## ART sensors and location
 

@@ -286,9 +286,9 @@ final class InstrumentationRun {
 
   // Null flags keep the default single process. An empty list still requests declared processes.
   record Options(TestBundles.Config bundles, Path coverage, Path testOutputs, boolean testWorker, boolean pooled,
-                 Vm[] activeVm, boolean offlineWebView, List<String> childFlags) {
+                 Vm[] activeVm, boolean offlineWebView, List<String> childFlags, TestMovies.Config movies) {
     Options(TestBundles.Config bundles, Path coverage, Path testOutputs, boolean testWorker, boolean pooled, Vm[] activeVm) {
-      this(bundles, coverage, testOutputs, testWorker, pooled, activeVm, false, null);
+      this(bundles, coverage, testOutputs, testWorker, pooled, activeVm, false, null, null);
     }
     static final Options NONE = new Options(null, null, null, false, false, null);
   }
@@ -392,6 +392,9 @@ final class InstrumentationRun {
       Options options) throws Exception {
     Apk archive = Apk.read(apk), tests = Apk.read(testApk);
     ArtManifest manifest = archive.manifest();
+    if (Boolean.getBoolean("apksim.deps") && (options.coverage != null ||
+        options.childFlags != null && manifest.hasSecondaryProcesses()))
+      throw new IllegalArgumentException("ART dependency recording requires one process without --coverage");
     // Child VMs don't contribute coverage or report replay misses to the runner.
     if (options.childFlags != null && manifest.hasSecondaryProcesses() &&
         (options.coverage != null || environment.replay() != null))
@@ -505,7 +508,10 @@ final class InstrumentationRun {
       Main.Environment environment, Options options, TestBundles bundles, TestCoverage coverage,
       PrintStream out, boolean emitFooter) throws Exception {
     long start = System.nanoTime();
+    TestDependencies deps = Boolean.getBoolean("apksim.deps") && !Boolean.parseBoolean(args.get("log"))
+        ? new TestDependencies(manifest.packageName(), out) : null;
     Vm scanner = new Vm(files, manifest.packageName());
+    scanner.dependencies = deps;
     List<Suite> suites;
     try (Database databases = scanner.framework.database; GuestThreads threads = scanner.threads) {
       environment.initialize(scanner, profile);
@@ -513,6 +519,7 @@ final class InstrumentationRun {
       scanner.instrumentation = new InstrumentationApi(scanner, testApk, locale, tests.manifest(), args, options.testOutputs);
       suites = discover(scanner, tests, args);
     }
+    if (deps != null) deps.finish("*", null);
     InstrumentationRun report = new InstrumentationRun(runner, suites, out);
     boolean list = Boolean.parseBoolean(args.get("log"));
     boolean listIgnored = Boolean.parseBoolean(args.get("apksimListIgnored"));
@@ -555,7 +562,9 @@ final class InstrumentationRun {
         Vm guest = vm;
         if (options.activeVm != null) options.activeVm[0] = guest;
         guest.bundles = bundles;
+        guest.dependencies = deps;
         guest.coverage = coverage;
+        if (options.movies != null) guest.movies = new TestMovies(options.movies, method.reported(suite), method.name);
         int code = 0;
         boolean ready = !first, classStarted = !first;
         String trace = null;
@@ -607,6 +616,7 @@ final class InstrumentationRun {
               InstrumentationApi.test(guest, () -> suite.startClass(guest));
               classStarted = true;
               InstrumentationApi.test(guest, () -> suite.before(guest, null));
+              if (deps != null) deps.finish(suite.name, null);
             }
             ready = true;
           }
@@ -642,6 +652,7 @@ final class InstrumentationRun {
             last = true;
           }
         } finally {
+          if (deps != null && suite.shared() && last && ready) deps.defer(method.reported(suite), method.name);
           // Teardown can still fail or leave an unmatched request. Settle the outcome while the
           // guest can still deliver testFailure before testFinished and JUnit's final Result.
           try (Database databases = last ? guest.framework.database : null;
@@ -698,11 +709,20 @@ final class InstrumentationRun {
               listeners = null;
             }
           }
+          guest.framework.windows.flushMovie();
+          TestMovies movies = guest.movies;
+          guest.movies = null;
+          if (movies != null) movies.finish(code == -2);
           if (code == -3) report.executed--;
           if (bundles != null) bundles.testFinished(guest, code == 0, code == -2);
         }
         if (code == -2) report.failures++;
         report.status(suite, method, code, trace);
+        if (deps != null) {
+          if (!suite.shared()) deps.finish(method.reported(suite), method.name);
+          else if (last) deps.finish(suite.name, null);
+          else deps.defer(method.reported(suite), method.name);
+        }
       }
     }
     if (emitFooter) {

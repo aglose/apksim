@@ -25,17 +25,13 @@ final class SimpleShader {
   }
 
   record Term(Kind kind, String name, String varying, int argb) {
-    enum Kind { LITERAL, UNIFORM_COLOR, VARYING_COLOR, TEXTURE }
+    enum Kind { LITERAL, UNIFORM_COLOR, VARYING_COLOR, TEXTURE, ADD, SCALAR }
   }
 
   record Fragment(List<Term> terms, Map<String, String> uniforms, Map<String, Integer> inputs) {
     /** Single-uniform color shortcut when there is no texture or varying color. */
     String colorUniform() {
       for (Term t : terms) if (t.kind() == Term.Kind.UNIFORM_COLOR) return t.name();
-      return null;
-    }
-    String samplerUniform() {
-      for (Term t : terms) if (t.kind() == Term.Kind.TEXTURE) return t.name();
       return null;
     }
     String uvVarying() {
@@ -63,7 +59,7 @@ final class SimpleShader {
   private boolean es3, external;
 
   SimpleShader(String source) {
-    lexer = TOKEN.matcher(source);
+    lexer = TOKEN.matcher(ShaderDirectives.expand(source));
     next();
   }
 
@@ -266,6 +262,11 @@ final class SimpleShader {
           src = inputs.get(token);
           if (src == null || src.components() != outComp) throw expected("a matching input attribute");
           next();
+          if (outComp == 2 && (token.equals("*") || token.equals("+"))) {
+            float scale = take("*") ? number() : 1;
+            float offset = take("+") ? number() : 0;
+            uvTransform = new UvTransform(null, scale, offset, 0, 1);
+          }
         }
         require(";");
         if (outComp == 2) {
@@ -318,8 +319,14 @@ final class SimpleShader {
           throw expected("vec4 or a sampler");
         }
         String name = identifier();
+        if (uniforms.containsKey(name) || uniforms.containsKey(name + "[0]")) throw expected("unique uniform");
+        if (kind.startsWith("sampler") && take("[")) {
+          int size = nonNegativeInt();
+          require("]");
+          if (size < 1 || size > 16) throw expected("1 to 16 samplers");
+          for (int i = 0; i < size; i++) uniforms.put(name + "[" + i + "]", kind);
+        } else uniforms.put(name, kind);
         require(";");
-        if (uniforms.put(name, kind) != null) throw expected("unique uniform");
       } else if ((!es3 && take("varying")) || (es3 && take("in"))) {
         boolean q = qualifier();
         if (!q && !floatPrecision) throw expected("float precision");
@@ -342,12 +349,20 @@ final class SimpleShader {
     require("void"); require("main"); require("("); take("void"); require(")"); require("{");
     require(output); require("=");
     List<Term> terms = new ArrayList<>(2);
-    terms.add(parseFragTerm(uniforms, inputs));
-    if (take("*")) {
-      terms.add(parseFragTerm(uniforms, inputs));
-      if (terms.get(0).kind() == Term.Kind.TEXTURE && terms.get(1).kind() == Term.Kind.TEXTURE)
-        throw expected("a single texture sample");
-    }
+    do {
+      if (!terms.isEmpty()) terms.add(new Term(Term.Kind.ADD, null, null, 0));
+      boolean vector = false;
+      do {
+        if (terms.size() >= 64) throw expected("at most 64 fragment terms");
+        if (!token.isEmpty() && ".-+0123456789".indexOf(token.charAt(0)) >= 0) {
+          terms.add(new Term(Term.Kind.SCALAR, null, null, Float.floatToIntBits(number())));
+        } else {
+          terms.add(parseFragTerm(uniforms, inputs));
+          vector = true;
+        }
+      } while (take("*"));
+      if (!vector) throw expected("a vector color");
+    } while (take("+"));
     require(";"); require("}");
     if (!token.isEmpty()) throw expected("end of shader");
     return new Fragment(terms, uniforms, inputs);
@@ -363,9 +378,12 @@ final class SimpleShader {
     }
     if ((!es3 && take("texture2D")) || (es3 && take("texture"))) {
       require("(");
-      String sampler = token;
+      String sampler = identifier();
+      if (take("[")) {
+        sampler += "[" + nonNegativeInt() + "]";
+        require("]");
+      }
       if (!"sampler2D".equals(uniforms.get(sampler)) && !"samplerExternalOES".equals(uniforms.get(sampler))) throw expected("a sampler uniform");
-      next();
       require(",");
       String uv = token;
       if (!Integer.valueOf(2).equals(inputs.get(uv))) throw expected("a vec2 varying");

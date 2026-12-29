@@ -29,10 +29,58 @@ final class Web extends Box.Absolute {
 
   static void hosts() {
     WebControllers.hosts();
+    Hosts.host(STORAGE, Storage.class);
+    Hosts.host(LOCATIONS, Locations.class);
     Hosts.host("Landroid/webkit/WebSettings;", Settings.class);
     Hosts.host(LIST, Pages.class);
     Hosts.host(ITEM, Page.class);
+    Hosts.host(REQUEST, Request.class);
+    Hosts.host(ERROR, Failure.class);
     Hosts.host("Landroid/webkit/WebView$HitTestResult;", Hit.class);
+  }
+
+  private static final String REQUEST = "Landroid/webkit/WebResourceRequest;", ERROR = "Landroid/webkit/WebResourceError;";
+  private static final String UNAVAILABLE = "Webpage not available";
+
+  private record Request(Obj peer, String address, String method, int flags) implements Hosts.Attached {
+    Obj getUrl() { return GuestUri.parse(address); }
+    String getMethod() { return method; }
+    boolean isForMainFrame() { return (flags & BrowserProvider.GOES_MAIN) != 0; }
+    boolean hasGesture() { return (flags & BrowserProvider.GOES_GESTURE) != 0; }
+    boolean isRedirect() { return (flags & BrowserProvider.GOES_REDIRECT) != 0; }
+    Map<String, String> getRequestHeaders() { return Map.of(); }
+  }
+
+  private record Failure(Obj peer, int code, String description) implements Hosts.Attached {
+    int getErrorCode() { return code; }
+    CharSequence getDescription() { return description; }
+  }
+
+  private Obj request(String address, String method, int flags) {
+    Obj r = vm.allocate(REQUEST);
+    r.data = new Request(r, address, method, flags);
+    return r;
+  }
+
+  private void error(Obj request, int code, String description) {
+    if (client == null) return;
+    Obj failure = vm.allocate(ERROR);
+    failure.data = new Failure(failure, code, description);
+    // The kit's modern overload delegates to the legacy callback for main-frame errors.
+    vm.call(client, "onReceivedError", "(" + WEB + REQUEST + ERROR + ")V", peer, request, failure);
+  }
+
+  private void refused(Obj request, String scheme) {
+    switch (scheme) {
+      case "http", "https" -> error(request, -2, "net::ERR_INTERNET_DISCONNECTED");
+      case "file", "content" -> error(request, -1, "net::ERR_FILE_NOT_FOUND");
+      default -> error(request, -10, "net::ERR_UNKNOWN_URL_SCHEME");
+    }
+  }
+
+  private static String scheme(String address) {
+    int colon = address.indexOf(':');
+    return colon < 0 ? "" : address.substring(0, colon).toLowerCase(java.util.Locale.ROOT);
   }
 
   /** Remembers what the app sets. */
@@ -118,6 +166,9 @@ final class Web extends Box.Absolute {
   Obj saveState(Obj out) {
     if (at < 0) return null;
     vm.call(out, "putStringArray", "(Ljava/lang/String;[Ljava/lang/String;)V", "webview.pages", (Object) history.stream().flatMap(e -> java.util.stream.Stream.of(e.url, e.base, e.html)).toArray(String[]::new));
+    boolean[] files = new boolean[history.size()];
+    for (int i = 0; i < files.length; i++) files[i] = history.get(i).file;
+    vm.call(out, "putBooleanArray", "(Ljava/lang/String;[Z)V", "webview.files", files);
     vm.call(out, "putInt", "(Ljava/lang/String;I)V", "webview.at", at);
     return copyBackForwardList();
   }
@@ -125,7 +176,13 @@ final class Web extends Box.Absolute {
     Object pages = vm.call(in, "getStringArray", "(Ljava/lang/String;)[Ljava/lang/String;", "webview.pages");
     if (!(pages instanceof Object[] all) || all.length == 0 || all.length % 3 != 0) return null;
     history.clear();
-    for (int i = 0; i + 2 < all.length; i += 3) history.add(new Entry((String) all[i], (String) all[i + 1], (String) all[i + 2]));
+    boolean[] files = (boolean[]) vm.call(in, "getBooleanArray", "(Ljava/lang/String;)[Z", "webview.files");
+    for (int i = 0; i + 2 < all.length; i += 3) {
+      String address = (String) all[i];
+      if (files != null && i / 3 < files.length && files[i / 3] && address != null && address.startsWith("file:///"))
+        history.add(new Entry(address, address, null, true));
+      else history.add(new Entry(address, (String) all[i + 1], (String) all[i + 2]));
+    }
     at = Math.max(0, Math.min(history.size() - 1, (int) vm.call(in, "getInt", "(Ljava/lang/String;)I", "webview.at")));
     go();
     return copyBackForwardList();
@@ -162,16 +219,21 @@ final class Web extends Box.Absolute {
   }
 
   /** A page: its address, and its markup when that is here. */
-  private record Entry(String url, String base, String html) {}
+  private record Entry(String url, String base, String html, boolean file) {
+    Entry(String url, String base, String html) { this(url, base, html, false); }
+  }
   private static final String TEXT = "Lcom/android/internal/WebText;", S = "Ljava/lang/String;";
   private View page;
   private volatile BrowserProvider.Page browser;
   private BufferedImage picture;
   private int progress = 100, contentWidth, contentHeight, maxScrollX, maxScrollY, scrollOrders;
-  private boolean scriptEnabled, loading, painted, paused, destroyed;
-  private int evaluations;
+  private boolean scriptEnabled, loading, stopping, painted, paused, destroyed;
+  private boolean wasAttached, unboundedWidth, unboundedHeight;
+  private boolean sentOpenHeight;
+  private int sentOpenWidth;
+  private final Map<Long, Object> evaluations = new java.util.LinkedHashMap<>();
   private final Map<Long, java.util.function.Consumer<Map<String, Object>>> inputCallbacks = new HashMap<>();
-  private long token, expectedPicture, receivedPicture;
+  private long token, expectedPicture, receivedPicture, navigation;
   private int hitType;
   private String hitExtra;
   private static final int PAGE_SCROLL = 2, TOUCH_SLOP_DP = 8;
@@ -203,21 +265,27 @@ final class Web extends Box.Absolute {
   private static int side(int px) { return Math.min(4096, Math.max(1, px)); }
 
   private void updateBusy() {
-    if (browser != null) Mac.busy(browser.id(), loading || evaluations > 0 || !inputCallbacks.isEmpty()
-        || !paused && isShown() && (!painted || receivedPicture < expectedPicture));
+    if (browser != null) Mac.busy(browser.id(), loading || !evaluations.isEmpty() || !inputCallbacks.isEmpty()
+        || drawPage() && (!painted || receivedPicture < expectedPicture));
   }
 
   private void closePage() {
     BrowserProvider.Page old = browser;
     browser = null;
     if (old != null) old.close();
-    for (Script script : initialScripts) answerNull(script.callback);
+    // Closing a native page forgets its callbacks. While the WebView itself
+    // survives, answer once per request, including repeated use of one callback.
+    if (!destroyed) {
+      for (Object callback : evaluations.values()) answerNull(callback);
+      for (Script script : initialScripts) answerNull(script.callback);
+    }
+    evaluations.clear();
     initialScripts.clear();
     darkTheme = darkening = false;
     picture = null;
-    loading = painted = fingerDown = false;
+    loading = stopping = painted = fingerDown = false;
     expectedPicture = receivedPicture = 0;
-    contentHeight = contentWidth = maxScrollX = maxScrollY = scrollOrders = evaluations = hitType = 0;
+    contentHeight = contentWidth = maxScrollX = maxScrollY = scrollOrders = hitType = 0;
     hitExtra = null;
     boolean editing = focusedField != null;
     focusedField = null;
@@ -289,7 +357,72 @@ final class Web extends Box.Absolute {
     callPage(allowed ? DARK : LIGHT, true, false, null);
   }
 
-  private void showHtml(String address, String html, String base) {
+  static final String GLUE = "Lorg/chromium/support_lib_glue/SupportLibReflectionUtil;";
+  private static final String COOKIES = "Landroid/webkit/CookieManager;";
+  private static final String STORAGE = "Landroid/webkit/WebStorage;", LOCATIONS = "Landroid/webkit/GeolocationPermissions;";
+  private Obj profile, profileCookies;
+  private boolean evaluated;
+
+  // AndroidX Profile's managers, in the order expected by SupportLibReflectionUtil.
+  static Object[] managers(Vm vm, String key) {
+    if (key == null) return new Object[]{vm.callStatic(COOKIES, "getInstance", "()" + COOKIES),
+        WebControllers.Workers.getInstance(vm), Storage.getInstance(vm), Locations.getInstance(vm)};
+    Obj jar = vm.construct(COOKIES, "(" + S + ")V", key);
+    Beans.set(jar, "apksimStore", Mac.nextProfile());
+    return new Object[]{jar, new WebControllers.Workers(vm).peer, new Storage(vm).peer, new Locations(vm).peer};
+  }
+
+  static long store(Object jar) { return jar == null ? 0 : (long) Beans.value((Obj) jar, "apksimStore", "J"); }
+
+  Obj profile(String name) {
+    if (destroyed || name != null && (profile != null || evaluated || at >= 0 || browser != null))
+      throw new Vm.Thrown(new IllegalStateException("WebView destroyed or already has a profile"));
+    if (profile == null) {
+      profile = (Obj) vm.callStatic(GLUE, "get", "(" + S + "Z)Lorg/chromium/support_lib_glue/SupportLibReflectionUtil$Profile;",
+          name == null ? "Default" : name, 1);
+      profileCookies = (Obj) vm.call(profile, "cookies", "()" + COOKIES);
+    }
+    return profile;
+  }
+
+  // WebKit owns DOM storage. The framework handles carry no Web SQL databases.
+  static final class Storage implements Hosts.Peer {
+    final Obj peer;
+    private final Vm vm;
+    Storage(Vm vm) { this.vm = vm; peer = vm.allocate(STORAGE); peer.data = this; }
+    static Obj getInstance(Vm vm) { return vm.state(Storage.class, Storage::new).peer; }
+    void getOrigins(Object callback) { vm.call(callback, "onReceiveValue", "(Ljava/lang/Object;)V", new HashMap<>()); }
+    void getUsageForOrigin(String origin, Object callback) { vm.call(callback, "onReceiveValue", "(Ljava/lang/Object;)V", Interpreter.boxed(0L)); }
+    void getQuotaForOrigin(String origin, Object callback) { getUsageForOrigin(origin, callback); }
+    void setQuotaForOrigin(String origin, long quota) {}
+    void deleteOrigin(String origin) {}
+    void deleteAllData() {}
+  }
+
+  static final class Locations implements Hosts.Peer {
+    final Obj peer;
+    private final Vm vm;
+    private final java.util.Set<String> allowed = new java.util.HashSet<>();
+    Locations(Vm vm) { this.vm = vm; peer = vm.allocate(LOCATIONS); peer.data = this; }
+    static Obj getInstance(Vm vm) { return vm.state(Locations.class, Locations::new).peer; }
+    void allow(String origin) { allowed.add(origin); }
+    void clear(String origin) { allowed.remove(origin); }
+    void clearAll() { allowed.clear(); }
+    void getAllowed(String origin, Object callback) {
+      vm.call(callback, "onReceiveValue", "(Ljava/lang/Object;)V", Interpreter.boxed(allowed.contains(origin)));
+    }
+    void getOrigins(Object callback) {
+      vm.call(callback, "onReceiveValue", "(Ljava/lang/Object;)V", new java.util.HashSet<>(allowed));
+    }
+  }
+
+  private void attachCookies() {
+    Mac.attach(vm, () -> vm.clockOffset, store(profileCookies));
+    Object cookies = profileCookies == null ? vm.callStatic(COOKIES, "getInstance", "()" + COOKIES) : profileCookies;
+    vm.call(cookies, "attachPages", "()V");
+  }
+
+  private void showHtml(String address, String html, String base, boolean reload) {
     boolean initial = address == null;
     if (!initial) title = address;
     progress = 0;
@@ -303,14 +436,18 @@ final class Web extends Box.Absolute {
     catch (java.io.IOException e) { throw new IllegalStateException(e); }
     // As in SimWebView, require an explicit false for android.R.attr.isLightTheme.
     boolean mac = provider.name().equals("webkit-macos");
+    if (mac) attachCookies();
     boolean dark = mac ? vm.framework.targetSdk() >= 33 && !new Attrs(vm, (Obj) context, null, 0, 0).b(0x01010590, true) : night;
     darkTheme = mac && dark && !initial;
     // A fresh handle per document keeps old frames, prompts and callbacks out of the next document.
     int w = side(width > 0 ? width : vm.framework.width), h = side(height > 0 ? height : vm.framework.height);
-    PageListener listener = new PageListener(address);
-    browser = provider.createPage(new BrowserProvider.PageSpec(w, h, density(), agent, dark), listener);
+    PageListener listener = new PageListener(address, reload);
+    sentOpenWidth = openWidth();
+    sentOpenHeight = openHeight();
+    browser = provider.createPage(new BrowserProvider.PageSpec(w, h, sentOpenWidth, sentOpenHeight,
+        density(), agent, dark, java.util.Set.of(), 0, store(profileCookies)), listener);
     listener.owner = browser;
-    browser.shown(!paused && isShown());
+    browser.shown(drawPage());
     browser.focus(focused);
     if ((color >>> 24) < 255) browser.transparent(true);
     updateBusy();
@@ -329,7 +466,8 @@ final class Web extends Box.Absolute {
   private final class PageListener implements BrowserProvider.Listener {
     final String address;
     volatile BrowserProvider.Page owner;
-    PageListener(String address) { this.address = address; }
+    final boolean reload;
+    PageListener(String address, boolean reload) { this.address = address; this.reload = reload; }
 
     @Override public void onFrame(long id, int w, int h, long seq, ByteBuffer pixels, Runnable done) {
       BufferedImage image = Mac.copyBgra(w, h, pixels);
@@ -362,7 +500,12 @@ final class Web extends Box.Absolute {
           }
         });
       } else if (type == BrowserProvider.EV_POLICY) {
+        // Never let WebKit issue a request. The guest may handle the link itself,
+        // and about:blank can be recreated from bytes like an app's own load.
         if (owner != null) owner.decide(n[2], false);
+        if (n.length > 3 && s.length > 1) vm.framework.loopers.postMain(() -> {
+          if (browser == owner && owner != null) navigate(s[0], s[1], (int) n[3]);
+        });
       } else if (type == BrowserProvider.EV_TASK || type == BrowserProvider.EV_WEB_TASK) {
         Mac.refuseTask(n[2]);
       } else {
@@ -370,6 +513,36 @@ final class Web extends Box.Absolute {
           if (browser != null && browser.id() == id) event(type, n, s);
         });
       }
+    }
+
+    private void navigate(String to, String method, int flags) {
+      if ((flags & BrowserProvider.GOES_MAIN) == 0 ||
+          (flags & (BrowserProvider.GOES_FILE | BrowserProvider.GOES_HISTORY | BrowserProvider.GOES_NEW_WINDOW)) != 0) return;
+      String scheme = scheme(to);
+      if (scheme.equals("file") || scheme.equals("content")) return;
+      Obj r = request(to, method, flags);
+      if (client != null && method.equalsIgnoreCase("GET") &&
+          (int) vm.call(client, "shouldOverrideUrlLoading", "(" + WEB + REQUEST + ")Z", peer, r) != 0) return;
+      if (browser != owner) return; // The callback loaded another page or destroyed the view.
+      if (to.equalsIgnoreCase("about:blank")) {
+        load(to);
+        return;
+      }
+      // A rejected page-initiated navigation leaves the current document usable.
+      if (client != null) vm.call(client, "onPageStarted", "(" + WEB + S + "Landroid/graphics/Bitmap;)V", peer, to, null);
+      if (browser == owner) refused(r, scheme);
+      if (browser == owner && client != null) vm.call(client, "onPageFinished", "(" + WEB + S + ")V", peer, to);
+    }
+
+    // A stop and the normal finish can pass one another on the way to the
+    // guest. Finish only the first, keeping whatever WebKit already drew.
+    private void stopped() {
+      if (!loading) return;
+      loading = stopping = false;
+      progress = 100;
+      if (chrome != null) vm.call(chrome, "onProgressChanged", "(" + WEB + "I)V", peer, progress);
+      if (browser == owner && client != null) vm.call(client, "onPageFinished", "(" + WEB + S + ")V", peer, address);
+      updateBusy();
     }
 
     private void event(int type, long[] n, String[] s) {
@@ -387,20 +560,31 @@ final class Web extends Box.Absolute {
       }
       switch (type) {
         case BrowserProvider.EV_STATE -> {
-          progress = (int) n[2];
+          if (loading) progress = (int) n[2];
           if (s.length > 0 && !s[0].isEmpty() && !s[0].equals(title)) {
             title = s[0];
             if (!loading && chrome != null) vm.call(chrome, "onReceivedTitle", "(" + WEB + S + ")V", peer, title);
           }
-          if (address != null && browser == owner && chrome != null)
+          if (loading && address != null && browser == owner && chrome != null)
             vm.call(chrome, "onProgressChanged", "(" + WEB + "I)V", peer, progress);
         }
+        case BrowserProvider.EV_COMMITTED -> {
+          // A text load visits the history URL but exposes its base in page
+          // callbacks. The initial empty document contributes neither.
+          if (address == null || client == null) return;
+          vm.call(client, "doUpdateVisitedHistory", "(" + WEB + S + "Z)V", peer, url, reload ? 1 : 0);
+          if (browser == owner && client != null)
+            vm.call(client, "onPageCommitVisible", "(" + WEB + S + ")V", peer, address);
+        }
         case BrowserProvider.EV_SIZE, BrowserProvider.EV_FINISHED -> {
-          contentWidth = (int) n[2];
-          contentHeight = (int) n[3];
-          updateScrollBounds();
-          if (type == BrowserProvider.EV_FINISHED) {
-            loading = false;
+          if (contentWidth != n[2] || contentHeight != n[3]) {
+            contentWidth = (int) n[2];
+            contentHeight = (int) n[3];
+            updateScrollBounds();
+            if (openHeight() || unboundedWidth) requestLayout();
+          }
+          if (type == BrowserProvider.EV_FINISHED && loading) {
+            loading = stopping = false;
             updateDarkening();
             title = s.length > 1 && !s[1].isEmpty() ? s[1] : address;
             progress = 100;
@@ -409,12 +593,18 @@ final class Web extends Box.Absolute {
             if (client != null && browser == owner) vm.call(client, "onPageFinished", "(" + WEB + S + ")V", peer, address);
           }
         }
+        case BrowserProvider.EV_STOPPED -> stopped();
         case BrowserProvider.EV_ERROR, BrowserProvider.EV_CRASHED -> {
+          if (type == BrowserProvider.EV_ERROR && s.length > 1 &&
+              (s[1].equals("NSURLErrorDomain") && n[2] == -999 || s[1].equals("WebKitErrorDomain") && n[2] == 102)) {
+            stopped(); // window.stop() or a cancelled navigation
+            return;
+          }
           closePage();
           invalidate();
           String reason = s.length > 2 ? s[2] : "WebView failed";
           if (client != null) {
-            vm.call(client, "onReceivedError", "(" + WEB + "I" + S + S + ")V", peer, -1, reason, address);
+            error(request(address, "GET", BrowserProvider.GOES_MAIN), -1, reason);
             if (client != null) vm.call(client, "onPageFinished", "(" + WEB + S + ")V", peer, address);
           }
         }
@@ -479,24 +669,64 @@ final class Web extends Box.Absolute {
     maxScrollY = Math.max(0, Math.round(contentHeight * d) - height);
   }
 
+  // A measured view that never had a window can be drawn into an app bitmap.
+  // Once attached, a detached page stays hidden until its next attachment.
+  private boolean drawPage() {
+    return !paused && width > 0 && height > 0 && (!wasAttached || isShown());
+  }
+
+  // Let WebKit use a fixed layout viewport where the page decides the view
+  // size. Otherwise a 100vh child plus a footer grows on every layout.
+  private boolean openHeight() { return unboundedHeight || lp != null && lp.height == Lp.WRAP; }
+  private int openWidth() { return unboundedWidth ? vm.framework.width : 0; }
+
+  @Override void onMeasure(int ws, int hs) {
+    if (!vm.offlineWebView || page != null) { super.onMeasure(ws, hs); return; }
+    // A fillViewport ScrollView can follow an unbounded pass with an exact one.
+    unboundedWidth |= mode(ws) == 0;
+    unboundedHeight |= mode(hs) == 0;
+    measureChildren(ws, hs);
+    int w = mode(ws) == 0 ? (int) Math.ceil(contentWidth * density()) : size(ws);
+    int h = (int) Math.ceil(contentHeight * density());
+    setMeasuredDimension(w, resolveSizeAndState(h, hs, 0));
+  }
+
   @Override void onSizeChanged(int w, int h, int oldW, int oldH) {
     super.onSizeChanged(w, h, oldW, oldH);
     updateScrollBounds();
-    if (browser != null) browser.resize(side(w), side(h), 0, false, density());
+    if (browser != null) resizePage(w, h);
+  }
+
+  @Override boolean setFrame(int l, int t, int r, int b) {
+    boolean changed = super.setFrame(l, t, r, b);
+    // Layout parameters can change while the measured size stays the same.
+    if (browser != null && (sentOpenWidth != openWidth() || sentOpenHeight != openHeight())) resizePage(width, height);
+    return changed;
+  }
+
+  private void resizePage(int w, int h) {
+    sentOpenWidth = openWidth();
+    sentOpenHeight = openHeight();
+    painted = false;
+    browser.resize(side(w), side(h), sentOpenWidth, sentOpenHeight, density());
+    browser.shown(drawPage());
+    updateBusy();
   }
 
   @Override void onDetachedFromWindow() {
     if (browser != null) {
       browser.shown(false);
-      Mac.busy(browser.id(), loading || evaluations > 0);
+      Mac.busy(browser.id(), loading || !evaluations.isEmpty());
     }
     super.onDetachedFromWindow();
   }
 
   @Override void onAttachedToWindow() {
     super.onAttachedToWindow();
+    wasAttached = true;
+    unboundedWidth = unboundedHeight = false;
     if (browser != null) {
-      browser.shown(!paused && isShown());
+      browser.shown(drawPage());
       updateBusy();
     }
   }
@@ -504,7 +734,7 @@ final class Web extends Box.Absolute {
   @Override void onVisibilityChanged(View changed, int visibility) {
     super.onVisibilityChanged(changed, visibility);
     if (browser != null) {
-      browser.shown(!paused && isShown());
+      browser.shown(drawPage());
       updateBusy();
     }
   }
@@ -873,6 +1103,12 @@ final class Web extends Box.Absolute {
 
   private void load(String next) {
     if (next == null) return;
+    if (vm.offlineWebView && next.startsWith("file:///")) {
+      // Record where the bytes came from. A file-looking history URL on a
+      // loadDataWithBaseURL document must never trigger a guest file read.
+      load(new Entry(next, next, null, true));
+      return;
+    }
     String[] parts = next.startsWith("data:text/") ? next.substring(5).split(",", 2) : null;
     String html = parts != null && parts.length == 2 ? markup(decode(parts[1]), parts[0], parts[0].endsWith(";base64") ? "base64" : null)
         : textResult(vm.callStatic(TEXT, "read", "(Landroid/content/Context;" + S + ")" + S, context, next));
@@ -902,29 +1138,53 @@ final class Web extends Box.Absolute {
     int a = Character.digit(s.charAt(i), 16), b = Character.digit(s.charAt(i + 1), 16);
     return a < 0 || b < 0 ? -1 : a * 16 + b;
   }
-  private void load(Entry next) {
+  private void load(Entry next) { load(next, "GET"); }
+  private void load(Entry next, String method) {
+    boolean sameFile = next.file && at >= 0 && history.get(at).file && next.url.equals(url);
     while (history.size() > at + 1) history.remove(history.size() - 1);
     history.add(next);
     at++;
-    go();
+    go(sameFile, method);
   }
-  private void go() {
+  private boolean current(long generation) { return !destroyed && generation == navigation; }
+  private void go() { go(false); }
+  private void go(boolean reload) { go(reload, "GET"); }
+  private void go(boolean reload, String method) {
+    // Refused loads have no native page to identify them. Even a reload of
+    // the same history entry supersedes the previous callback sequence.
+    long generation = ++navigation;
     WebControllers.navigation(vm);
     Entry entry = history.get(at);
     url = entry.url;
     String page = entry.base == null || entry.base.isEmpty() ? url : entry.base;
     closePage();
-    if (destroyed) return;
-    if (vm.offlineWebView && (entry.html != null || page.equalsIgnoreCase("about:blank"))) {
-      showHtml(page, entry.html == null ? "<!doctype html><body></body>" : entry.html, entry.base);
+    if (!current(generation)) return;
+    String html = entry.file ? textResult(vm.callStatic(TEXT, "read", "(Landroid/content/Context;" + S + ")" + S, context, entry.url)) : entry.html;
+    if (vm.offlineWebView && (html != null || page.equalsIgnoreCase("about:blank"))) {
+      showHtml(page, html == null ? "<!doctype html><body></body>" : html, entry.base, reload && entry.file);
       return;
     }
-    boolean shown = entry.html != null && (int) vm.callStatic(TEXT, "shows", "(" + S + ")Z", entry.html) != 0, blank = page.equals("about:blank") && entry.html == null;
-    title = shown ? textResult(vm.callStatic(TEXT, "title", "(" + S + ")" + S, entry.html)) : page;
+    if (vm.offlineWebView) {
+      empty = false;
+      title = UNAVAILABLE;
+      invalidate();
+      vm.framework.loopers.postMain(() -> {
+        if (!current(generation)) return;
+        if (client != null) vm.call(client, "onPageStarted", "(" + WEB + S + "Landroid/graphics/Bitmap;)V", peer, page, null);
+        if (!current(generation)) return;
+        refused(request(page, method, BrowserProvider.GOES_MAIN), scheme(page));
+        if (!current(generation)) return;
+        if (client != null) vm.call(client, "onPageFinished", "(" + WEB + S + ")V", peer, page);
+        if (current(generation) && chrome != null) vm.call(chrome, "onReceivedTitle", "(" + WEB + S + ")V", peer, title);
+      });
+      return;
+    }
+    boolean shown = html != null && (int) vm.callStatic(TEXT, "shows", "(" + S + ")Z", html) != 0, blank = page.equals("about:blank") && html == null;
+    title = shown ? textResult(vm.callStatic(TEXT, "title", "(" + S + ")" + S, html)) : page;
     if (title == null) title = page;
     if (this.page != null) { removeView(this.page); this.page = null; }
     if (shown) {
-      this.page = (View) ((Obj) vm.callStatic(TEXT, "show", "(" + WEB + S + S + "I)Landroid/view/View;", peer, entry.html, entry.base, color)).data;
+      this.page = (View) ((Obj) vm.callStatic(TEXT, "show", "(" + WEB + S + S + "I)Landroid/view/View;", peer, html, entry.base, color)).data;
       Lp all = make();
       all.width = all.height = Lp.MATCH;
       addView(this.page, 0, all);
@@ -933,11 +1193,15 @@ final class Web extends Box.Absolute {
     invalidate();
     String name = title;
     vm.framework.loopers.postMain(() -> {
+      if (!current(generation)) return;
       if (client != null) vm.call(client, "onPageStarted", "(" + WEB + S + "Landroid/graphics/Bitmap;)V", peer, page, null);
+      if (!current(generation)) return;
       if (chrome != null) vm.call(chrome, "onProgressChanged", "(" + WEB + "I)V", peer, 100);
+      if (!current(generation)) return;
       if (chrome != null && shown) vm.call(chrome, "onReceivedTitle", "(" + WEB + S + ")V", peer, name);
-      if (client != null) {
+      if (current(generation) && client != null) {
         if (!shown && !blank) vm.call(client, "onReceivedError", "(" + WEB + "I" + S + S + ")V", peer, -1, REASON, page);
+        if (!current(generation) || client == null) return;
         vm.call(client, "onPageFinished", "(" + WEB + S + ")V", peer, page);
       }
     });
@@ -948,39 +1212,52 @@ final class Web extends Box.Absolute {
     else load(u);
   }
   void loadUrl(String u, Object headers) { loadUrl(u); }
-  void postUrl(String u, byte[] body) { load(u); }
+  void postUrl(String u, byte[] body) {
+    if (vm.offlineWebView && u != null && (scheme(u).equals("http") || scheme(u).equals("https")))
+      load(new Entry(u, u, null), "POST");
+    else load(u);
+  }
   void loadData(String data, String mime, String encoding) { load(new Entry("data:" + mime + "," + data, null, markup("base64".equals(encoding) ? data : decode(data), mime, encoding))); }
   void loadDataWithBaseURL(String base, String data, String mime, String encoding, String was) { load(new Entry(was == null || was.isEmpty() ? "about:blank" : was, base, markup(data, mime, null))); }
   void evaluateJavascript(String script, Object callback) {
+    evaluated = true;
     // Before the first navigation the view already has an empty JavaScript document. Its
     // creation neither inserts history nor notifies the application's page clients.
     if (vm.offlineWebView && !destroyed && at < 0 && script != null &&
         (int) Beans.value(getSettings(), "JavaScriptEnabled", "Z") != 0) {
-      if (browser == null) showHtml(null, "<!doctype html><body></body>", null);
+      if (browser == null) showHtml(null, "<!doctype html><body></body>", null, false);
       if (loading) {
         initialScripts.add(new Script(script, callback));
         return;
       }
     }
     if (browser != null && scriptEnabled && script != null) {
-      BrowserProvider.Page owner = browser;
-      if (callback != null) {
-        evaluations++;
-        updateBusy();
+      if (callback == null) {
+        browser.evaluate(script, false, null);
+        return;
       }
-      owner.evaluate(script, false, callback == null ? null : json -> vm.framework.loopers.postMain(() -> {
-        if (browser != owner) return;
-        evaluations--;
+      long request = ++token;
+      evaluations.put(request, callback);
+      updateBusy();
+      browser.evaluate(script, false, json -> vm.framework.loopers.postMain(() -> {
+        Object waiting = evaluations.remove(request);
+        if (waiting == null) return; // A replacement document already ended this request.
         updateBusy();
-        vm.call(callback, "onReceiveValue", "(Ljava/lang/Object;)V", json);
+        vm.call(waiting, "onReceiveValue", "(Ljava/lang/Object;)V", json);
       }));
       return;
     }
     answerNull(callback);
   }
   private void answerNull(Object callback) {
-    if (callback != null) vm.framework.loopers.postMain(() -> vm.call(callback, "onReceiveValue", "(Ljava/lang/Object;)V", "null"));
+    if (callback != null) vm.framework.loopers.postMain(() -> {
+      if (!destroyed) vm.call(callback, "onReceiveValue", "(Ljava/lang/Object;)V", "null");
+    });
   }
+  Object[] createWebMessageChannel() {
+    return (Object[]) vm.callStatic("Landroid/webkit/WebMessagePort;", "pair", "()[Landroid/webkit/WebMessagePort;");
+  }
+
   void addJavascriptInterface(Object o, String name) {
     if (vm.offlineWebView && o instanceof Obj target && !destroyed) bridge.add(name, target);
   }
@@ -1005,8 +1282,12 @@ final class Web extends Box.Absolute {
   void goBack() { if (canGoBack()) { at--; go(); } }
   void goForward() { if (canGoForward()) { at++; go(); } }
   void goBackOrForward(int n) { if (canGoBackOrForward(n)) { at += n; go(); } }
-  void reload() { if (at >= 0) go(); }
-  void stopLoading() { if (browser != null && loading) closePage(); }
+  void reload() { if (at >= 0) go(true); }
+  void stopLoading() {
+    if (browser == null || !loading || stopping || at < 0) return;
+    stopping = true;
+    browser.stop(++token, true);
+  }
   void clearCache(boolean files) {}
   void clearHistory() { if (at >= 0) { Entry now = history.get(at); history.clear(); history.add(now); at = 0; } }
   void clearFormData() {}
@@ -1021,7 +1302,7 @@ final class Web extends Box.Absolute {
     client = chrome = null;
   }
   void onPause() { paused = true; if (browser != null) browser.shown(false); updateBusy(); }
-  void onResume() { paused = false; if (browser != null) browser.shown(isShown()); updateBusy(); }
+  void onResume() { paused = false; if (browser != null) browser.shown(drawPage()); updateBusy(); }
   void pauseTimers() {}
   void resumeTimers() {}
   boolean zoomIn() { return false; }
@@ -1036,8 +1317,14 @@ final class Web extends Box.Absolute {
   @Override void setBackgroundColor(int c) { color = c; invalidate(); }
   @Override void onDraw(Obj canvas) {
     GuestCanvas c = (GuestCanvas) canvas.data;
-    if (c.dry) return;
+    if (c.dry && !c.recordingView()) return;
     c.draw(new java.awt.Rectangle(scrollX, scrollY, width, height), new GuestCanvas.Ink(color));
+    if (c.recordingView()) {
+      BufferedImage frame = picture;
+      if (frame != null) c.image(frame, new java.awt.Rectangle(frame.getWidth(), frame.getHeight()),
+          new java.awt.Rectangle(scrollX, scrollY, width, height), null);
+      return;
+    }
     if (browser != null) {
       if (picture != null) c.host(g -> g.drawImage(picture, scrollX, scrollY, width, height, null));
       return;
@@ -1048,7 +1335,7 @@ final class Web extends Box.Absolute {
       g.setFont(new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.PLAIN, 28));
       var m = g.getFontMetrics();
       int y = Math.min(height / 2, 240);
-      for (String line : new String[]{"Web page (not shown: no WebView in this engine)", url}) {
+      for (String line : new String[]{vm.offlineWebView ? UNAVAILABLE : "Web page (not shown: no WebView in this engine)", url}) {
         while (line.length() > 8 && m.stringWidth(line) > width - 48) line = line.substring(0, line.length() - 4) + "\u2026";
         g.drawString(line, Math.max(24, (width - m.stringWidth(line)) / 2), y);
         y += 48;

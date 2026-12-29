@@ -86,18 +86,55 @@ final class GuestCanvas implements AutoCloseable {
   int width, height;
   private final View focus;
   private ArrayDeque<State> saved = new ArrayDeque<>();
-  private final List<Consumer<GuestCanvas>> log;
+  private List<Consumer<GuestCanvas>> log;
   private final boolean ownGraphics;
   private State state;
   private Mat base;
   private Graphics2D g;
   private BufferedImage target;
-  /** A frame nobody looks at runs guest drawing code only for its effects: what lands on this canvas is dropped. */
+  /** Headless traversal runs callbacks only on dirty views, even when keeping their commands for a movie. */
   boolean dry;
+  private MovieFrames movie;
   private float alpha = 1; // of the Graphics2D a view handed over
   private int density;
   private List<Runnable> raised; // nodes above the plane, between enableZ and disableZ
   private List<Float> heights;
+
+  private static final List<Consumer<GuestCanvas>> DISCARD = new ArrayList<>() {
+    @Override public boolean add(Consumer<GuestCanvas> op) { return false; }
+  };
+
+  static GuestCanvas traversal(int width, int height, MovieFrames movie) {
+    GuestCanvas c = new GuestCanvas(RenderNodes.CANVAS, width, height, DISCARD);
+    c.dry = true;
+    c.movie = movie;
+    return c;
+  }
+
+  boolean recordingView() { return log instanceof MovieFrames.Picture; }
+
+  /** Record a reference even to a clean child. Playback applies its position and clip. */
+  MovieFrames.Picture beginChild(Widget w) {
+    if (!(log instanceof MovieFrames.Picture parent)) return null;
+    MovieFrames frames = movie;
+    parent.add(out -> Drawing.replay(w, out, frames));
+    log = DISCARD;
+    return parent;
+  }
+
+  void endChild(MovieFrames.Picture parent) { if (parent != null) log = parent; }
+
+  void render(Widget w, Animations.Transform moving) {
+    MovieFrames frames = movie;
+    if (frames == null) { w.vRender(peer); return; }
+    frames.forget(w);
+    MovieFrames.Picture picture = frames.new Picture(moving);
+    log = picture;
+    try {
+      w.vRender(peer);
+      frames.keep(w, picture);
+    } finally { log = DISCARD; }
+  }
 
   /** Draw through a Graphics2D positioned at the canvas origin. This canvas disposes it when closed. */
   GuestCanvas(Graphics2D g, int width, int height, View focus) {
@@ -153,9 +190,7 @@ final class GuestCanvas implements AutoCloseable {
   static void construct(Obj peer, Object bitmap) {
     if (peer.data instanceof GuestCanvas old) old.close();
     if (bitmap == null) {
-      GuestCanvas c = new GuestCanvas(TYPE, 0, 0, new ArrayList<>() {
-        @Override public boolean add(Consumer<GuestCanvas> op) { return false; } // no pixels to receive draws
-      });
+      GuestCanvas c = new GuestCanvas(TYPE, 0, 0, DISCARD);
       c.state.clip = new Rectangle(0, 0, 0, 0);
       peer.data = c;
       return;
@@ -205,6 +240,7 @@ final class GuestCanvas implements AutoCloseable {
     disableZ();
     if (ownGraphics) g.dispose();
     g = null;
+    movie = null;
     state = null;
   }
 
@@ -816,6 +852,7 @@ final class GuestCanvas implements AutoCloseable {
     Ink k = ink == null ? PLAIN : ink;
     if (log != null) {
       Ink copy = new Ink(k);
+      if (log instanceof MovieFrames.Picture picture) picture.image(image);
       log.add(c -> c.image(image, src, dst, copy));
       return;
     }

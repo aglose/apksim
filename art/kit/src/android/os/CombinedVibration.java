@@ -2,9 +2,10 @@ package android.os;
 
 import android.util.SparseArray;
 
-/** Effects for several motors, of which this device has none. */
+/** Effects for all motors or for individually addressed ones. */
 public abstract class CombinedVibration implements Parcelable {
   CombinedVibration() {}
+  final VibrationEffect defaultEffect() { return ((Made) this).effects.get(-1); }
   private static final class Made extends CombinedVibration {
     final SparseArray<VibrationEffect> effects; // -1 for every motor
     Made(SparseArray<VibrationEffect> effects) { this.effects = effects; }

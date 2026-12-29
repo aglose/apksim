@@ -103,6 +103,18 @@ final class Platform {
   /** UNLISTED, whatever the method, for a type without a case here. */
   private static Object subject(Vm vm, String owner, String method, Obj self, Object[] args) {
     return switch (owner) {
+      case HardwareBuffers.TYPE -> HardwareBuffers.call(vm, owner, method, self, args);
+      case VoiceInteraction.TYPE -> VoiceInteraction.call(vm, method);
+      case WebApps.TYPE, WebApps.INSTALL, WebApps.BUILDER, WebApps.QUERY -> WebApps.call(vm, owner, method, self, args);
+      case AdServices.SELECTION, AdServices.AUDIENCE, AdServices.TEST_SELECTION, AdServices.TEST_AUDIENCE ->
+          AdServices.call(vm, owner, method, self, args);
+      case Blobs.MANAGER, Blobs.HANDLE, Blobs.SESSION -> Blobs.call(vm, owner, method, self, args);
+      case ContactKeys.TYPE, ContactKeys.SELF, ContactKeys.CONTACT -> ContactKeys.call(vm, owner, method, self, args);
+      case SdkSandbox.MANAGER, SdkSandbox.OWNED, SdkSandbox.LOAD_ERROR, SdkSandbox.SURFACE_ERROR ->
+          SdkSandbox.call(vm, owner, method, self, args);
+      case Wallpaper.TYPE -> Wallpaper.call(vm, method, self, args);
+      case Vibrations.VIBRATOR, Vibrations.MANAGER -> Vibrations.call(vm, owner, method, self, args);
+      case DevicePolicy.TYPE -> DevicePolicy.call(vm, method);
       case DeviceListeners.SERIAL, DeviceListeners.VCN -> DeviceListeners.call(vm, owner, method, self, args);
       case GuestUri.TYPE, GuestUri.BUILDER, GuestUri.MATCHER, GuestUri.IDS -> GuestUri.call(vm, owner, method, self, args);
       case Extras.BUNDLE, Extras.PERSISTABLE, "Landroid/os/BaseBundle;" -> Extras.call(vm, owner, method, self, args);
@@ -183,6 +195,7 @@ final class Platform {
       if (key != MISSING) return key;
       Object gpu = NoGpu.field(vm, f);
       if (gpu != MISSING) return gpu;
+      if (f.owner().equals(BleGatt.DESCRIPTOR) && f.type().equals("[B")) return BleGatt.field(vm, f.name());
       Object fixed = Answers.field(vm, f);
       if (fixed != MISSING) return fixed;
       if (f.owner().equals("Lorg/xmlpull/v1/XmlPullParser;") && f.name().equals("TYPES")) return Utils.eventNames(vm);

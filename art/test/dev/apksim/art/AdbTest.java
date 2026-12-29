@@ -77,6 +77,21 @@ public final class AdbTest {
     expect(ping != null && ping.line().equals("ping"));
     ping.answer().complete("pong");
     expect(result(0).equals("pong\n"));
+    for (String line : List.of("am start -W dev.apksim.fixture",
+        "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p dev.apksim.fixture")) {
+      open("shell,v2,raw:" + line);
+      Control.Request launch = control.requests.poll(5, TimeUnit.SECONDS);
+      expect(launch != null && launch.line().equals("am start -n dev.apksim.fixture"));
+      launch.answer().complete("error: no launcher activity");
+      expect(result(1).contains("no launcher activity"));
+    }
+    // A launch can be the last request the main thread answers.
+    open("shell,v2,raw:am start -W -d demo://test -p dev.apksim.fixture");
+    Control.Request last = control.requests.poll(5, TimeUnit.SECONDS);
+    expect(last != null && last.line().equals("am start -d demo://test"));
+    last.answer().complete("dev.apksim.fixture.Main");
+    expect(result(0).contains("Activity: dev.apksim.fixture/dev.apksim.fixture.Main"));
+    expect(last.sent().await(5, TimeUnit.SECONDS) && control.requests.isEmpty());
   }
 
   private void block(String tag, String data) throws IOException {
@@ -106,13 +121,53 @@ public final class AdbTest {
     read("WRTE");
     read("CLSE");
     expect(new String(files.read("/storage/emulated/0/folder/text"), UTF_8).equals("onetwo"));
-    for (String name : List.of("/sdcard/../data", "/sdcard2/file", "/data/user/0", "/tmp")) {
+    String tmp = "/data/local/tmp/folder/text";
+    open("sync:");
+    block("SEND", tmp + ",33206");
+    block("DATA", "scratch");
+    block("DONE", "");
+    expect(new String(read("WRTE"), UTF_8).startsWith("OKAY"));
+    block("RECV", tmp);
+    expect(new String(read("WRTE"), UTF_8).startsWith("DATA"));
+    expect(new String(read("WRTE"), UTF_8).equals("scratch"));
+    expect(new String(read("WRTE"), UTF_8).startsWith("DONE"));
+    block("SEND", tmp + ",33206");
+    block("DATA", "incomplete");
+    block("BAD!", "");
+    expect(new String(read("WRTE"), UTF_8).startsWith("FAIL"));
+    read("WRTE");
+    read("CLSE");
+    open("shell,v2,raw:ls /data/local/tmp/folder");
+    expect(result(0).equals("text\n"));
+    open("shell,v2,raw:rm " + tmp + " </etc/passwd");
+    expect(result(1).contains("unsupported"));
+    open("shell,v2,raw:cat " + tmp);
+    expect(result(0).equals("scratch"));
+    expect(new String(files.read("/storage/emulated/0/folder/text"), UTF_8).equals("onetwo"));
+    expect(files.info(tmp) == null);
+    for (String name : List.of("/sdcard/../data", "/sdcard2/file", "/data/user/0", "/tmp",
+        "/data/user/0/dev.apksim.fixture/files/a", "/data/data/dev.apksim.fixture/files/a",
+        "/data/local/tmp2/file", "/data/local/tmp/../file", "/data/local/tmp/./file", "/data/local/tmp/x\0")) {
       open("sync:");
       block("RECV", name);
       expect(new String(read("WRTE"), UTF_8).startsWith("FAIL"));
       read("WRTE");
       read("CLSE");
     }
+  }
+
+  private static void scratch(Vm vm) throws IOException {
+    String name = "/data/local/tmp/dir/blob";
+    var volume = new AdbSync(vm);
+    var target = AdbSync.resolve(vm, name, volume);
+    expect(AdbSync.resolve(vm, "/data/local/tmp/dir", volume).mkdir(false));
+    try (OutputStream out = target.create()) { out.write(new byte[2 << 20]); } // spilled to disk
+    expect(target.info().size() == 2 << 20);
+    expect(AdbSync.resolve(vm, name, new AdbSync(vm)).info() == null);
+    try { new AdbShell(vm, null).run("cat " + name); throw new AssertionError("guest read adb staging"); }
+    catch (IOException expected) { }
+    volume.close();
+    expect(target.info() == null && AdbSync.resolve(vm, "/data/local/tmp", volume).children().length == 0);
   }
 
   private void refuse(String destination) throws IOException {
@@ -187,9 +242,163 @@ public final class AdbTest {
     read("CLSE");
   }
 
+  private static void commands() throws Exception {
+    Apk apk = Apk.read(java.nio.file.Path.of("testapks/platform-fixture/platform-fixture.apk"));
+    String pkg = apk.manifest().packageName();
+    Vm vm = new Vm(apk.files(), pkg);
+    vm.framework.manifest = apk.manifest();
+    vm.networkAllowed = vm.network = false;
+    String permission = "android.permission.POST_NOTIFICATIONS";
+    AdbShell shell = new AdbShell(vm, null);
+    shell.run("pm grant --user 0 " + pkg + " " + permission);
+    expect(vm.framework.context.permission(permission) == 0);
+    shell.run("cmd package revoke " + pkg + " " + permission);
+    expect(vm.framework.context.permission(permission) == -1);
+    shell.run("svc wifi disable");
+    shell.run("cmd phone data disable");
+    expect(new String(shell.run("cmd wifi status"), UTF_8).contains("offline; wifi off; mobile data off"));
+    shell.run("mkdir -p /sdcard/adb/test");
+    shell.run("mkdir -p /sdcard/adb/test");
+    expect(new String(shell.run("ls /sdcard/adb"), UTF_8).equals("test\n"));
+    shell.run("rm -f /sdcard/adb/missing");
+    for (String line : List.of("pm grant other " + permission, "pm grant --user 2 " + pkg + " " + permission,
+        "pm grant " + pkg + " android.permission.UNKNOWN", "pm install -t /sdcard/tests.apk",
+        "svc data invalid", "cmd wifi set-wifi-enabled invalid", "cmd uimode night invalid",
+        "mkdir /sdcard/adb", "mkdir -p /sdcard/../secret", "rm -f /sdcard/adb", "rm -f /data/private",
+        "am start other", "monkey -p other 1", "am start -a other " + pkg)) {
+      try { shell.run(line); throw new AssertionError(line); }
+      catch (IOException expected) { }
+    }
+    expect(!vm.network && vm.framework.context.permission(permission) == -1);
+    var image = new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    image.setRGB(0, 0, 0x88442211);
+    var png = new ByteArrayOutputStream();
+    javax.imageio.ImageIO.write(image, "png", png);
+    var raw = ByteBuffer.wrap(AdbShell.raw(png.toByteArray())).order(LITTLE_ENDIAN);
+    expect(raw.remaining() == 20 && raw.getInt() == 1 && raw.getInt() == 1 && raw.getInt() == 1 && raw.getInt() == 0);
+    expect(raw.getInt() == 0x88112244);
+  }
+
+  private static void radios() throws Exception {
+    for (var radio : List.of(new Connectivity.Radios(false, true, false, -76),
+        new Connectivity.Radios(true, true, false, -67), new Connectivity.Radios(false, false, false, -95),
+        new Connectivity.Radios(true, true, true, -81))) {
+      var child = Connectivity.Profile.parse(radio.online() ? "3g" : "offline").blockedLaunch(radio.snapshot());
+      Vm vm = new Vm(List.of(), "test");
+      try (Database databases = vm.framework.database; GuestThreads threads = vm.threads) {
+        child.initialize(vm);
+        vm.framework.launch("Landroid/app/Activity;");
+        expect(Connectivity.radios(vm).equals(radio));
+        Object manager = vm.framework.context.instance(Connectivity.MANAGER);
+        Object network = vm.call(manager, "getActiveNetwork", "()" + Connectivity.NETWORK);
+        expect((network != null) == radio.online());
+        if (radio.online()) {
+          expect(vm.call(manager, "isActiveNetworkMetered", "()Z").equals(radio.wifi() ? 0 : 1));
+          expect(Connectivity.profile(vm).spec().equals("3g"));
+        }
+        expect(!vm.networkAllowed && !vm.network && !Connectivity.track(vm, new Object()));
+      }
+    }
+  }
+
+  // The fixture's restart and start are empty. Restore its normal peer as soon as it resumes.
+  private static void onResume(Screen screen, Runnable change) {
+    screen.activity.data = new Dynamic.Target() {
+      public boolean matches(String key) {
+        return key.equals("onRestart()V") || key.equals("onStart()V") || key.equals("onResume()V");
+      }
+      public Object call(Vm vm, String key, Object[] words) {
+        if (key.equals("onResume()V")) {
+          screen.activity.data = screen;
+          change.run();
+        }
+        return null;
+      }
+    };
+  }
+
+  private static void links(Framework app, AdbShell shell) throws Exception {
+    String pkg = app.context.pkg;
+    String start = "am start -W -p " + pkg + " -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ";
+    for (String scheme : List.of("private", "guarded", "public")) {
+      var attrs = new HashMap<>(Map.of("android:name", "." + scheme, "android:targetActivity", ".Main",
+          "android:exported", Boolean.toString(!scheme.equals("private"))));
+      if (scheme.equals("guarded")) attrs.put("android:permission", pkg + ".RESTRICTED");
+      var manifest = app.manifest;
+      manifest.startTag("activity-alias", attrs);
+      manifest.startTag("intent-filter", Map.of("android:priority", scheme.equals("public") ? "-1" : "0"));
+      manifest.startTag("action", Map.of("android:name", "android.intent.action.VIEW"));
+      manifest.startTag("category", Map.of("android:name", "android.intent.category.BROWSABLE"));
+      manifest.startTag("category", Map.of("android:name", "android.intent.category.DEFAULT"));
+      manifest.startTag("data", Map.of("android:scheme", scheme));
+      if (!scheme.equals("guarded")) manifest.startTag("data", Map.of("android:scheme", "shared"));
+      manifest.endTag("intent-filter");
+      manifest.endTag("activity-alias");
+      String uri = scheme + "://test";
+      if (scheme.equals("public")) {
+        expect(new String(shell.run(start + uri), UTF_8).contains("Activity: " + pkg + "/" + pkg + ".Main"));
+        expect(Intents.of(app.stack.peek().launched).data.scheme().equals(scheme));
+      } else {
+        for (String line : List.of(start + uri, "apksim open " + uri, "am start -n " + pkg + "/." + scheme)) {
+          try { shell.run(line); throw new AssertionError(line); }
+          catch (IOException expected) { expect(expected.getMessage().contains("activity unavailable")); }
+          expect(app.stack.size() == 1 && app.pending.isEmpty());
+        }
+      }
+    }
+
+    // Both aliases target Main. Re-resolving after onResume would let the private alias win.
+    var packages = Packages.of(app.vm);
+    String hidden = pkg + ".private", visible = pkg + ".public";
+    packages.enabled.put(hidden, 2);
+    Screen top = app.stack.peek();
+    shell.run("input keyevent HOME");
+    onResume(top, () -> packages.enabled.put(hidden, 1));
+    shell.run(start + "shared://test");
+    expect(packages.enabled.get(hidden) == 1 && app.stack.peek() != top);
+    expect(Intents.of(app.stack.peek().launched).component.equals(new Component(pkg, visible)));
+
+    // A disabled alias must fail even though its target is still enabled.
+    packages.enabled.put(hidden, 2);
+    top = app.stack.peek();
+    shell.run("input keyevent HOME");
+    onResume(top, () -> packages.enabled.put(visible, 2));
+    try { shell.run(start + "shared://test"); throw new AssertionError("started disabled alias"); }
+    catch (IOException expected) { expect(expected.getMessage().contains("activity unavailable")); }
+    expect(top.resumed && app.stack.peek() == top && app.pending.isEmpty());
+  }
+
+  private static void launcher() throws Exception {
+    var path = java.nio.file.Path.of("testapks/keyboard-fixture/keyboard-fixture.apk");
+    Apk apk = Apk.read(path);
+    String pkg = apk.manifest().packageName();
+    Vm vm = new Vm(apk.files(), pkg);
+    try (Database databases = vm.framework.database; GuestThreads threads = vm.threads) {
+      vm.networkAllowed = vm.network = false;
+      vm.resources.configure(path, "en-US");
+      Framework app = vm.framework;
+      app.manifest = apk.manifest();
+      app.application(app.manifest.application());
+      app.launch(app.manifest.activity(null));
+      Screen first = app.stack.peek();
+      AdbShell shell = new AdbShell(vm, null);
+      for (String command : List.of("am start -W " + pkg, "monkey -p " + pkg + " 1")) {
+        shell.run("input keyevent HOME");
+        expect(app.behind.away);
+        shell.run(command);
+        expect(!app.behind.away && app.stack.size() == 1 && app.stack.peek() == first && first.resumed);
+      }
+      links(app, shell);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    radios();
+    launcher();
+    commands();
     Vm vm = new Vm(List.of(), "dev.apksim.fixture");
     vm.network = false;
+    scratch(vm);
     var shell = new AdbShell(vm, null);
     new Main.Environment(false, 1, 1, null, List.of("light 345", "proximity near"), List.of(), List.of()).apply(vm);
     expect(new String(shell.run("pm list features"), UTF_8).contains("feature:android.hardware.bluetooth_le\n"));

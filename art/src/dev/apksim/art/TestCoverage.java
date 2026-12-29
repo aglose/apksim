@@ -64,14 +64,13 @@ final class TestCoverage {
    * Its limit stays below any count, so it is never compiled and each invocation ends in {@link #left}.
    * A line that loops to itself counts once until another line runs.
    */
-  static final class Covered extends DexMethod {
+  static final class Covered extends DexMethod.Observed {
     private final MethodTrack track;
     private char[] code;
 
     Covered(DexClass owner, MethodKey key, int access, int code, MethodTrack track) {
       super(owner, key, access, code);
       this.track = track;
-      limit = -1;
     }
 
     @Override synchronized char[] insns() {
@@ -87,7 +86,7 @@ final class TestCoverage {
 
     char[] line(char[] frame, int previous, int pc) {
       int slot = track.pcToSlot[pc];
-      if (slot < 1) throw new IllegalArgumentException("unexpected coverage marker at " + pc);
+      if (slot < 1 || (code[pc] & 255) == MARK) throw new IllegalArgumentException("unexpected coverage marker at " + pc);
       track.hits.incrementAndGet(slot);
       if (track.lines.length == 1) return code;
       // One private array per active frame, even in a recursive or concurrent invocation. Keeping
@@ -129,7 +128,7 @@ final class TestCoverage {
     index(testDex, "test");
   }
 
-  private static List<String> selectedPackages(String appPackage) {
+  static List<String> selectedPackages(String appPackage) {
     String given = System.getProperty("apksim.deps.packages");
     if (given == null || given.isBlank()) {
       String[] parts = appPackage.split("\\.");

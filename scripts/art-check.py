@@ -64,14 +64,16 @@ def test_jar(tmp):
     subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", JAR, "-d", tmp, *sources], check=True)
     tests = ["ArmCpuTest", "ArmLoopTest", "ArmHotTest", "ArmCallsTest", "ArmElfTest", "ArmJniTest", "StartupApiTest", "FrameworkCompatibilityTest", "InterpreterTest", "VmTest", "FrameworkTest", "GuestFilesTest", "ResourcesTest", "ThreadTest", "GraphicsTest", "EglMappingTest", "TextTest"]
     tests += ["RegionTest", "IdleTrimTest", "ClassArchiveTest", "StatsTest"]
+    tests += ["ArtMovieTest", "MovieFramesTest", "SurfaceMovieTest"]
     tests.append("FontsTest")
     tests.append("HostCodeTest")
-    tests += ["AdbTest", "DataSlotTest", "ParcelDescriptorTest", "DescriptorChannelTest", "DescriptorStatusTest", "ArtPipeTransferTest", "ParcelRoundTripTest", "GuestDexTest", "NativeActivityTest", "InstrumentationTest"]
+    tests += ["AdbTest", "DataSlotTest", "ParcelDescriptorTest", "DescriptorChannelTest", "DescriptorStatusTest", "ArtPipeTransferTest", "ParcelRoundTripTest", "GuestDexTest", "NativeActivityTest", "NativeInputTest", "InstrumentationTest"]
     tests.append("FaultsTest")
     tests.append("UnsafeTest")
     tests.append("SoundTest")
-    tests += ["JobsTest", "BluetoothTest", "HarReplayTest", "TrafficProfileTest"]
-    tests += ["LocationTest", "NotificationPolicyTest", "SensorControlsTest"]
+    tests += ["JobsTest", "WifiTest", "TelephonyTest", "DevicePolicyTest", "BluetoothTest", "HarReplayTest", "TrafficProfileTest"]
+    tests += ["BlobsTest", "ContactKeysTest", "SdkSandboxTest", "AdServicesTest", "DeviceServicesTest"]
+    tests += ["LocationTest", "VibrationsTest", "WallpaperTest", "NotificationPolicyTest", "SensorControlsTest"]
     tests += ["MediaSessionTest", "MediaSamplesTest"]
     tests.append("LooperTest")
     tests.append("FramePacingTest")
@@ -372,9 +374,9 @@ def device_probe(cmd):
         return
     probe = runpy.run_path(str(ROOT / "scripts/device-probe-check.py"))
     dp = probe["dp"]
-    # With the network: nothing leaves the computer, but --no-network is a device without one.
+    # Probe the simulated Wi-Fi profile with host traffic disabled.
     # Match the permission state used to record app and activity on the reference device.
-    app = subprocess.run([*cmd, "--headless", "--fresh", "--permissions", "grant", "--timeout", "110", apk], capture_output=True, timeout=130)
+    app = subprocess.run([*cmd, "--headless", "--no-network", "--fresh", "--permissions", "grant", "--timeout", "110", apk], capture_output=True, timeout=130)
     got = dp.parse(app.stdout.decode("utf-8", "replace"))
     check(b"probe.done=" in app.stdout, ("device-probe did not end", app.returncode, app.stdout[-500:], app.stderr[-1500:]))
     want = {key: value for key, value in dp.read_table(dp.TABLE).items() if key[1] != "test"}

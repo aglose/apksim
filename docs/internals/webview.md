@@ -9,7 +9,7 @@ what it was given and loaded nothing. `apksim beam`, Linux images built with `--
 (`ShadowKnownGaps$ShadowAnnouncedWebView`), which says so once.
 
 **Pages have no dialogs yet, and `shouldInterceptRequest` is not called for this Mac's own addresses and sites WebKit takes only the real certificate for.** Each of these says so when an app meets it.
-Message ports are missing without a word ("Not done" below).
+Message ports only reach the other end in the app ("Not done" below).
 
 ## The shared browser provider and standalone ART
 
@@ -28,7 +28,11 @@ The guest Web sends bytes from loadData, loadDataWithBaseURL, data URLs and gues
 files to a new page. An explicit HTTPS base with a valid host and no credentials on macOS gives the
 in-memory document its origin. Other bases use `about:blank`. The history address is independent.
 The bytes always go through WebKit's in-memory loader. The ART adapter has no nativeOpen binding.
-It refuses navigations and file and content tasks, and imports no cookies.
+WebKit refuses navigation and file and content tasks. `Web` offers main-frame GET links to
+the guest client on its main looper. It loads about:blank locally. An unhandled scheme delivers
+an error unless a callback has already replaced the page. The native policy stays closed throughout.
+For a page replacement, pending script callbacks receive JSON null once. Destroying the view
+discards them. `WebViewTest` exercises reentrant loads and late script replies. It never uses the host browser’s cookie store.
 Use `--no-network` for the rest of the APK. Without opt-in, ART keeps its portable WebText path.
 
 In offline mode `Packages` reports the adapter as `com.android.webview` version `1.0-apksim`.
@@ -45,15 +49,37 @@ override, including when added later. Changes made only through CSSOM or a close
 shadow root attached to an existing ordinary element can go undetected.
 This does not implement Chromium's general recoloring of styled pages.
 
-The ART kit's `CookieManager` lives in each guest VM, separately from the page provider.
+AndroidX names select per-guest profiles. Each profile has its own temporary WebKit store and
+cookie manager. The guest persists a generated key per named cookie jar. Profile names never enter
+a path. Deleting and recreating a name starts a fresh store. DOM storage stays in memory.
+A guest clock change reconciles deadlines on the next snapshot. WebKit runs on the host clock.
+
+The ART kit's `CookieManager` lives in each guest VM. Before the first offline page, `Web.showHtml`
+attaches the singleton to the temporary WebKit store. `Mac` checks the calling VM under the reset lock.
+The first page gets the guest's cookies before its scripts run. WebKit applies domain and path checks
+to `document.cookie` at the HTTPS base, independent of the history URL. Writes to a loaded page can
+take another evaluation to appear. Reads, mutations and flush take a snapshot of WebKit's cookies
+(250 ms limit, last known state on timeout). Disabling cookies removes them from pages only.
+In a local page WebKit let script overwrite an HttpOnly cookie even though it hid the value.
+Keep those cookies in the guest alone. A page can see its own same-name write until the next
+snapshot deletes it. `WebViewTest` checks both directions, deletion, acceptance, HttpOnly, host and
+path boundaries and a new VM after reset on macOS.
 `flush()` writes app cookies, including session cookies, through `AtomicFile` to the guest data
 directory in the same tab-separated format as the default runtime. They survive an orderly restart
-with a data slot, and `--fresh` clears that slot. Deleting cookies updates the file. Guest paths
-never refer to a host browser store. Setting a cookie on the manager does not set one in WebKit.
+with a data slot, and `--fresh` clears that slot. Deleting cookies through the manager updates the file.
 `CookieManagerTest` covers host and path parsing, UTF-8 size, secure origins, callback delivery,
 expiration, loading and removal.
 
-The guest main looper handles input replies, client callbacks and pictures. Settle tracks loads,
+As in the default engine, `createWebMessageChannel` pairs two ports in the app. ART's kit queues
+messages until a callback is registered, then posts them to its Handler or the main looper. Closing
+a port drops pending deliveries to it. A message can carry guest port references but does not transfer
+ownership. Neither engine connects the ports to JavaScript.
+
+The guest main looper handles input replies, client callbacks and pictures. At `EV_COMMITTED` the
+client gets `doUpdateVisitedHistory` with the history address and `onPageCommitVisible` with the
+base address. A replacement load in the first callback suppresses the second. The initial empty
+script document sends neither. `WebViewTest` checks the order and addresses, and port callbacks
+on the main looper and a supplied Handler. Settle tracks loads,
 first visible paint, evaluations and input through the corresponding picture or unchanged frame.
 Each new document gets its own handle. Queued replies from an older one cannot update it.
 `ArtJsBridge` exposes public non-static annotated DEX methods on the next script-enabled document,
@@ -656,7 +682,7 @@ elements without knowing of pages. It was one empty view before.
   (`CollectionInfo`), a page's live regions as events, and a click listener added by script on an element that says nothing of it. Compared with a device
   for one page only.
 - An input method's `setSelection` does nothing in a `contenteditable`.
-- No console messages, find, zoom, `WebMessagePort`.
+- No console messages, find, zoom or `WebMessagePort` connection to a page.
 - The `android.software.webview` feature is still absent.
 - WebKit is not Chromium: what a page can use and how it measures text differ. The viewport `meta` tag is ignored. The page's
   language (`Accept-Language` too), time zone and clock are the Mac's, not the simulated device's.

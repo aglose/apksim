@@ -8,6 +8,7 @@ import java.nio.file.*;
 import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.LongSupplier;
 
 /** Trusted, explicitly opted-in local browser. No provider discovery on the guest class path. */
 public final class Mac {
@@ -15,6 +16,84 @@ public final class Mac {
   public static final String PAGE_KEY = PageScripts.KEY;
   private static final Set<Long> busyPages = ConcurrentHashMap.newKeySet();
   private static NativeBrowser provider;
+  private static Object guest;
+  private static LongSupplier clockOffset;
+
+  // WebKit uses the host wall clock. Remember the guest deadline of each
+  // persistent cookie until WebKit reports a new expiry or removes the cookie.
+  private record CookieKey(String name, String domain, String path) {}
+  private record Deadline(long host, long guest, boolean written) {
+    // Only a native write can round the expiry down to whole seconds.
+    boolean matches(long observed) { return observed == host || written && Math.abs(host - observed) < 1000; }
+  }
+  private static final Map<Long, Map<CookieKey, Deadline>> deadlines = new HashMap<>();
+  private static final Set<Long> prepared = new HashSet<>();
+  private static long nextProfile;
+  public static synchronized long nextProfile() { return ++nextProfile; }
+  public static synchronized boolean profiles() { return provider != null && provider.name().equals("webkit-macos"); }
+
+  // Each store belongs to just one guest until reset. Check the identity under
+  // the same lock as reset, including on calls from the guest's worker threads.
+  public static synchronized void attach(Object owner, LongSupplier offset, long profile) {
+    if (guest != null && guest != owner) throw new IllegalStateException("WebView guest still active");
+    guest = owner;
+    clockOffset = offset;
+    if (profile != 0 && prepared.add(profile)) nativePrepareProfile(profile);
+  }
+
+  public static synchronized void accept(Object owner, long profile, boolean accept) {
+    if (guest == owner) nativeAcceptCookies(accept, profile);
+  }
+
+  public static synchronized boolean cookie(Object owner, long profile, boolean delete, String name, String value, String domain,
+      String path, boolean secure, String sameSite, long expires) {
+    if (guest != owner || name == null || value == null || domain == null || path == null || sameSite == null) return false;
+    // WebKit uses host epoch seconds. Zero means a session cookie on both sides.
+    long host = expires == 0 ? 0 : expires - clockOffset.getAsLong();
+    if (!nativeCookie(delete, name, value, domain, path, secure, false, sameSite, host / 1000.0, profile)) return false;
+    CookieKey key = new CookieKey(name, domain, path);
+    Map<CookieKey, Deadline> store = deadlines.computeIfAbsent(profile, ignored -> new HashMap<>());
+    if (delete || expires == 0) store.remove(key);
+    else store.put(key, new Deadline(host, expires, true));
+    return true;
+  }
+
+  public static synchronized void filled(Object owner, long profile) {
+    if (guest == owner) nativeCookiesFilled(profile);
+  }
+
+  public static synchronized String[] cookies(Object owner, long profile) {
+    if (guest != owner) return null;
+    String[] fields = nativeCookies(250, profile);
+    if (fields == null) return null;
+    long offset = clockOffset.getAsLong();
+    Map<CookieKey, Deadline> previous = deadlines.getOrDefault(profile, Map.of());
+    Map<CookieKey, Deadline> current = new HashMap<>();
+    // Eight fields per row, with an optional leading "lost" marker.
+    for (int i = fields.length % 8; i < fields.length; i += 8) {
+      if (fields[i + 7].isEmpty()) continue; // session cookie
+      CookieKey key = new CookieKey(fields[i], fields[i + 2], fields[i + 3]);
+      long host = Long.parseLong(fields[i + 7]);
+      Deadline old = previous.get(key);
+      long guestExpiry = old != null && old.matches(host) ? old.guest : host + offset;
+      long adjusted = guestExpiry - offset;
+      boolean expired = adjusted <= System.currentTimeMillis();
+      boolean written = false;
+      if (expired || Math.abs(adjusted - host) >= 1000) {
+        // Move WebKit's expiry too, so script cannot keep reading a cookie
+        // that has already expired on the guest's clock.
+        if (nativeCookie(expired, key.name, fields[i + 1], key.domain, key.path, !fields[i + 4].isEmpty(),
+            !fields[i + 5].isEmpty(), fields[i + 6], (expired ? host : adjusted) / 1000.0, profile) && !expired) {
+          host = adjusted;
+          written = true;
+        }
+      }
+      fields[i + 7] = Long.toString(guestExpiry);
+      current.put(key, new Deadline(host, guestExpiry, written));
+    }
+    deadlines.put(profile, current);
+    return fields;
+  }
 
   public static void busy(long id, boolean busy) {
     if (busy) busyPages.add(id);
@@ -26,8 +105,11 @@ public final class Mac {
   public static synchronized void reset() {
     if (provider != null) {
       provider.closePages();
+      prepared.clear();
+      deadlines.clear();
+      guest = null;
+      clockOffset = null;
       nativeReset();
-      nativeCookiesFilled(0);
     }
     busyPages.clear();
   }
@@ -60,7 +142,6 @@ public final class Mac {
             ? "WebView requires a logged-in macOS session"
             : "WebView native runtime could not initialize");
       }
-      nativeCookiesFilled(0);
       provider = new NativeBrowser("webkit-macos", prefix, busyPages::remove);
       return provider;
     } catch (LinkageError | java.net.URISyntaxException e) {
@@ -84,6 +165,11 @@ public final class Mac {
 
   static native boolean nativeInit(String prefix, String rules, String key, String page, String watch, boolean test);
   static native void nativeReset();
+  private static native void nativePrepareProfile(long profile);
+  private static native void nativeAcceptCookies(boolean accept, long profile);
+  private static native boolean nativeCookie(boolean delete, String name, String value, String domain, String path,
+      boolean secure, boolean httpOnly, String sameSite, double expires, long profile);
+  private static native String[] nativeCookies(int ms, long profile);
   static native void nativeCookiesFilled(long profile);
   static native Object[] nativeNextEvent();
   static native void nativeFree(long address, long length);

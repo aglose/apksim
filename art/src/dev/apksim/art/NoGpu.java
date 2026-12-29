@@ -33,6 +33,10 @@ final class NoGpu {
 
   private static Obj none(Vm vm, String type) { return vm.framework.context.instance(type); }
 
+  // EGL10 has differently typed handles. A query of a native binding must keep its original
+  // display and surface even after the application switches bindings.
+  private record Current(Obj original) {}
+
   static Object call(Vm vm, String owner, String method, Obj self, Object[] a) {
     String name = method.substring(0, method.indexOf('('));
     if (owner.equals("Landroid/opengl/EGL14;") && name.startsWith("egl")
@@ -57,7 +61,31 @@ final class NoGpu {
         case "eglCreatePbufferSurface" -> new Object[]{a[0], a[1], a[2], 0};
         default -> a;
       };
-      return vm.framework.graphics.legacyEgl.call(vm, name, method.substring(method.indexOf(')') + 1), args);
+      String type = method.substring(method.indexOf(')') + 1);
+      SoftwareEgl egl = vm.framework.graphics.egl;
+      if (name.startsWith("eglGetCurrent") && egl.current()) {
+        Obj original = (Obj) egl.call(vm, name, type, args);
+        if (!(original.data instanceof SoftwareEgl.Handle)) return none(vm, type);
+        synchronized (original) {
+          SoftwareEgl.Handle h = (SoftwareEgl.Handle) original.data;
+          if (h.legacy == null) {
+            h.legacy = vm.allocate(type);
+            h.legacy.data = new Current(original);
+          }
+          return h.legacy;
+        }
+      }
+      if (args.length > 0 && args[0] instanceof Obj obj && obj.data instanceof Current) {
+        args = args.clone();
+        for (int i = 0; i < args.length; i++) {
+          if (args[i] instanceof Obj handle && handle.data instanceof Current current) args[i] = current.original;
+          // EGL_NO_SURFACE and EGL_NO_CONTEXT have no underlying handle. Each API owns its sentinels.
+          else if (args[i] == none(vm, KHRONOS + "egl/EGLSurface;")) args[i] = none(vm, "Landroid/opengl/EGLSurface;");
+          else if (args[i] == none(vm, CONTEXT)) args[i] = none(vm, "Landroid/opengl/EGLContext;");
+        }
+        return egl.call(vm, name, type, args);
+      }
+      return vm.framework.graphics.legacyEgl.call(vm, name, type, args);
     }
     if (name.equals("equals")) return self == a[0] ? 1 : 0;
     if (name.equals("hashCode")) return System.identityHashCode(self);

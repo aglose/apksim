@@ -10,6 +10,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class AdbShell {
   private final Framework app;
   private final Control control;
+  private final AdbSync transport;
   private final String pkg;
   private Control.Request pending;
   volatile Process instrumentation;
@@ -21,7 +22,10 @@ final class AdbShell {
     if (process != null) process.destroyForcibly();
   }
 
-  AdbShell(Vm vm, Control control) {
+  AdbShell(Vm vm, Control control) { this(vm, control, null); }
+
+  AdbShell(Vm vm, Control control, AdbSync transport) {
+    this.transport = transport;
     app = vm.framework;
     this.control = control;
     pkg = app.context.pkg;
@@ -33,11 +37,18 @@ final class AdbShell {
   }
 
   private String command(String line) throws IOException {
+    String result = dispatch(line);
+    if (result.startsWith("error:")) throw new IOException(result.substring(6).strip());
+    return result;
+  }
+
+  private String dispatch(String line) throws IOException {
     // UiAutomation invokes the same parser from the guest main thread. Do not wait on ourselves.
     if (control == null) {
       if (line.equals("screencap -p")) return capture(app);
       if (line.equals("uiautomator dump") || line.equals("uiautomator dump --compressed")) return dump(app, line.endsWith("--compressed"));
       if (line.startsWith("am start -n ")) return start(app, line.substring(12));
+      if (line.startsWith("am start -d ")) return view(app, line.substring(12));
       if (line.equals("ping")) return "pong";
       if (line.equals("package")) return pkg;
       if (line.equals("bluetooth") || line.startsWith("bluetooth ")) return Commands.device(app.vm, "bluetooth", line.substring(9).trim());
@@ -53,17 +64,13 @@ final class AdbShell {
         return reply;
       }
       if (line.startsWith("permission ")) return app.prompts.command(line.substring(11));
-      String result = app.command(line);
-      if (result.startsWith("error:")) throw new IOException(result);
-      return result;
+      return app.command(line);
     }
     sent();
     pending = new Control.Request(line);
     try {
       if (!control.requests.offer(pending)) throw new IOException("control queue full");
-      String result = pending.answer().get(60, TimeUnit.SECONDS);
-      if (result.startsWith("error:")) throw new IOException(result.substring(6).strip());
-      return result;
+      return pending.answer().get(60, TimeUnit.SECONDS);
     } catch (InterruptedException | ExecutionException | TimeoutException e) {
       control.requests.remove(pending);
       throw new IOException("control request failed");
@@ -101,6 +108,10 @@ final class AdbShell {
   byte[] run(String line) throws IOException { return run(line, null, null); }
 
   byte[] run(String line, InputStream stdin, OutputStream stdout) throws IOException {
+    // adb install --no-streaming cleans up with rm 'FILE' </dev/null. rm never reads stdin.
+    String redirect = " </dev/null";
+    if (transport != null && line.startsWith("rm ") && line.endsWith(redirect))
+      line = line.substring(0, line.length() - redirect.length());
     List<String> a = words(line);
     if (a.size() >= 2 && a.get(0).equals("cmd") && a.get(1).equals("package")) {
       a.remove(0);
@@ -114,10 +125,15 @@ final class AdbShell {
     int n = a.size();
     if (n == 0) throw new IOException("interactive shell unsupported");
     String cmd = a.get(0);
-    if (cmd.equals("screencap") && (n == 2 || n == 3) && a.get(1).equals("-p")) {
-      byte[] png = Base64.getDecoder().decode(command("screencap -p"));
-      if (n == 2) return png;
-      save(a.get(2), png);
+    if (cmd.equals("screencap")) {
+      boolean png = n > 1 && a.get(1).equals("-p");
+      int file = png ? 2 : 1;
+      if (n > file + 1) throw new IOException("usage: screencap [-p] [FILE]");
+      AdbSync.Location path = n > file ? location(a.get(file)) : null;
+      byte[] pixels = Base64.getDecoder().decode(command("screencap -p"));
+      if (!png && (path == null || !path.path().endsWith(".png"))) pixels = raw(pixels);
+      if (path == null) return pixels;
+      save(path, pixels);
       return new byte[0];
     }
     if (cmd.equals("uiautomator") && n >= 2 && a.get(1).equals("dump")) {
@@ -129,14 +145,14 @@ final class AdbShell {
       String xml = command(compressed ? "uiautomator dump --compressed" : "uiautomator dump");
       String status = "UI hierchary dumped to: " + path + "\n";
       if (path.equals("/dev/tty") || path.equals("-")) return (xml + status).getBytes(UTF_8);
-      save(path, xml.getBytes(UTF_8));
+      save(location(path), xml.getBytes(UTF_8));
       return status.getBytes(UTF_8);
     }
     if (cmd.equals("cat") && n == 2) {
-      String path = AdbSync.shared(a.get(1));
-      GuestFiles.Info info = app.vm.storage.info(path);
-      if (info == null || info.folder() || info.size() > 8 << 20) throw new IOException("expected shared file up to 8 MiB");
-      try (InputStream in = app.vm.storage.open(path)) { return in.readNBytes(8 << 20); }
+      AdbSync.Location path = location(a.get(1));
+      GuestFiles.Info info = path.info();
+      if (info == null || info.folder() || info.size() > 8 << 20) throw new IOException("expected file up to 8 MiB");
+      try (InputStream in = path.open()) { return in.readNBytes(8 << 20); }
     }
     if (cmd.equals("settings")) {
       if (control == null) return DeviceSettings.shell(app.vm, a).getBytes(UTF_8);
@@ -146,8 +162,36 @@ final class AdbShell {
     return text(a).getBytes(UTF_8);
   }
 
-  private void save(String path, byte[] data) throws IOException {
-    try (OutputStream out = app.vm.storage.create(AdbSync.shared(path))) { out.write(data); }
+  // Same 16-byte header as the default engine. Decode only the PNG rendered by this VM.
+  static byte[] raw(byte[] png) throws IOException {
+    try (var stream = new javax.imageio.stream.MemoryCacheImageInputStream(new ByteArrayInputStream(png))) {
+      var readers = javax.imageio.ImageIO.getImageReadersByFormatName("png");
+      if (!readers.hasNext()) throw new IOException("no PNG reader");
+      var reader = readers.next();
+      java.awt.image.BufferedImage image;
+      try {
+        reader.setInput(stream);
+        image = reader.read(0);
+      } finally { reader.dispose(); }
+      int w = image.getWidth(), h = image.getHeight();
+      var bytes = java.nio.ByteBuffer.allocate(16 + 4 * w * h).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      bytes.putInt(w).putInt(h).putInt(1).putInt(0);
+      int[] row = new int[w];
+      for (int y = 0; y < h; y++) {
+        image.getRGB(0, y, w, 1, row, 0, w);
+        for (int argb : row)
+          bytes.put((byte) (argb >> 16)).put((byte) (argb >> 8)).put((byte) argb).put((byte) (argb >>> 24));
+      }
+      return bytes.array();
+    }
+  }
+
+  AdbSync.Location location(String path) throws IOException {
+    return AdbSync.resolve(app.vm, path, transport);
+  }
+
+  private void save(AdbSync.Location path, byte[] data) throws IOException {
+    try (OutputStream out = path.create()) { out.write(data); }
   }
 
   private String text(List<String> a) throws IOException {
@@ -160,7 +204,7 @@ final class AdbShell {
         switch (verb) {
           case "ping", "quit", "device", "sensor", "bluetooth", "ble", "location", "network", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
-              "keyboard", "permission", "back", "backgesture", "home", "resume", "recreate", "process-death",
+              "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",
               "open", "logcat" -> { return command(String.join(" ", a.subList(1, n))) + "\n"; }
           default -> throw new IOException("unsupported adb control command");
         }
@@ -179,23 +223,45 @@ final class AdbShell {
         return out.toString();
       }
       case "svc", "cmd" -> {
-        if (a.get(0).equals("cmd") && verb.equals("connectivity") && (args.equals("airplane-mode enable") || args.equals("airplane-mode disable"))) {
-          command(args.endsWith("enable") ? "network offline" : "network airplane-off");
-          return "";
-        }
-        String expected = a.get(0).equals("svc") ? "bluetooth" : "bluetooth_manager";
-        if (n != 3 || !verb.equals(expected) || !(args.equals("enable") || args.equals("disable"))) break;
-        command(args.equals("enable") ? "bluetooth on" : "bluetooth off");
-        return "";
+        // Only fixed translations. Never pass arbitrary shell text to the control channel.
+        String request = switch (String.join(" ", a)) {
+          case "cmd connectivity airplane-mode enable" -> "network offline";
+          case "cmd connectivity airplane-mode disable" -> "network airplane-off";
+          case "cmd uimode night yes" -> "appearance dark";
+          case "cmd uimode night no" -> "appearance light";
+          case "svc wifi enable", "cmd wifi set-wifi-enabled enabled" -> "network wifi on";
+          case "svc wifi disable", "cmd wifi set-wifi-enabled disabled" -> "network wifi off";
+          case "svc data enable", "cmd phone data enable" -> "network cellular on";
+          case "svc data disable", "cmd phone data disable" -> "network cellular off";
+          case "svc bluetooth enable", "cmd bluetooth_manager enable" -> "bluetooth on";
+          case "svc bluetooth disable", "cmd bluetooth_manager disable" -> "bluetooth off";
+          case "cmd wifi status" -> "network wifi";
+          default -> throw new IOException("unsupported service command");
+        };
+        String answer = command(request);
+        return request.equals("network wifi") ? answer + "\n" : "";
       }
       case "pm" -> {
-        if (verb.equals("list") && n == 3 && args.equals("instrumentation")) return AdbTests.of(app.vm).list();
+        if (verb.equals("list") && n >= 3 && a.get(2).equals("instrumentation"))
+          return AdbTests.of(app.vm).list(a.subList(3, n));
+        if (verb.equals("grant") || verb.equals("revoke") || verb.equals("path")) {
+          int i = 2;
+          if (n >= 4 && a.get(2).equals("--user") && a.get(3).matches("0|current")) i += 2;
+          if (verb.equals("path")) {
+            if (n != i + 1) break;
+            if (a.get(i).equals(pkg)) return "package:" + app.context.sourceDir() + "\n";
+            if (a.get(i).equals(AdbTests.of(app.vm).packageName())) return "package:/data/app/" + a.get(i) + "/base.apk\n";
+            throw new IOException("unknown package");
+          }
+          if (n != i + 2 || !a.get(i).equals(pkg) || !a.get(i + 1).matches("[A-Za-z0-9_.]+")) break;
+          command("permission " + verb + " " + a.get(i + 1));
+          return "";
+        }
         if (n == 3 && verb.equals("list") && args.equals("features")) {
           StringBuilder out = new StringBuilder();
           for (String feature : new TreeSet<>(Packages.features(app.vm))) out.append("feature:").append(feature).append('\n');
           return out.toString();
         }
-        if (verb.equals("path") && n == 3 && args.equals(pkg)) return "package:" + app.context.sourceDir() + "\n";
         if (verb.equals("list") && n >= 3 && a.get(2).equals("packages")) {
           boolean file = false;
           String filter = "";
@@ -226,22 +292,43 @@ final class AdbShell {
         } else break;
         return "";
       }
+      case "monkey" -> {
+        if (!verb.equals("-p") || !a.get(n - 1).equals("1")
+            || !(n == 4 || n == 6 && a.get(3).equals("-c") && a.get(4).equals("android.intent.category.LAUNCHER"))
+            || !a.get(2).equals(pkg)) break;
+        command("am start -n " + pkg);
+        return "Events injected: 1\n";
+      }
       case "am" -> {
         if (verb.equals("start")) {
-          String target = null, action = null;
+          String target = null, action = null, category = null;
+          boolean scoped = false;
           for (int i = 2; i < n; i++) {
             String option = a.get(i);
             if (option.equals("-W")) continue;
+            if (i == n - 1 && option.equals(pkg) && !scoped) {
+              scoped = true;
+              continue;
+            }
             if (++i == n) throw new IOException("missing activity argument");
             String value = a.get(i);
-            if (option.equals("-a") && value.equals("android.intent.action.VIEW")) action = value;
-            else if (option.equals("-d") && target == null) target = "open " + value;
-            else if (option.equals("-n") && target == null) target = "am start -n " + value;
+            if (option.equals("-a") && action == null) action = value;
+            else if (option.equals("-c") && category == null) category = value;
+            else if (option.equals("-p") && value.equals(pkg) && !scoped) scoped = true;
+            else if (option.equals("-d") && target == null) target = "am start -d " + value;
+            else if (option.equals("-n") && target == null && value.contains("/")) target = "am start -n " + value;
             else throw new IOException("unsupported am start argument");
           }
-          if (target == null || action != null && !target.startsWith("open ")) break;
-          command(target);
-          return "Starting: " + target + "\nStatus: ok\nActivity: " + pkg + "/" + command("activity") + "\n";
+          if (target == null && scoped) {
+            if (action != null && !action.equals("android.intent.action.MAIN")
+                || category != null && !category.equals("android.intent.category.LAUNCHER")) break;
+            target = "am start -n " + pkg;
+          } else if (target != null && target.startsWith("am start -d ")) {
+            if (action != null && !action.equals("android.intent.action.VIEW")
+                || category != null && !category.equals("android.intent.category.BROWSABLE")) break;
+          } else if (target == null || action != null || category != null || scoped) break;
+          String activity = command(target);
+          return "Starting: " + target + "\nStatus: ok\nActivity: " + pkg + "/" + activity + "\n";
         }
       }
       case "dumpsys" -> {
@@ -258,15 +345,27 @@ final class AdbShell {
       }
       case "ls" -> {
         if (n != 2) break;
-        String[] names = app.vm.storage.children(AdbSync.shared(verb));
+        String[] names = location(verb).children();
         if (names == null) throw new IOException("not a directory");
         return names.length == 0 ? "" : String.join("\n", names) + "\n";
       }
+      case "mkdir" -> {
+        boolean parents = n == 3 && verb.equals("-p");
+        if (!parents && n != 2) break;
+        AdbSync.Location path = location(a.get(n - 1));
+        if (!path.mkdir(parents)) {
+          GuestFiles.Info info = path.info();
+          if (!parents || info == null || !info.folder()) throw new IOException("cannot create directory");
+        }
+        return "";
+      }
       case "rm" -> {
-        if (n != 2) break;
-        String path = AdbSync.shared(verb);
-        GuestFiles.Info info = app.vm.storage.info(path);
-        if (info == null || info.folder() || !app.vm.storage.remove(path)) throw new IOException("cannot remove file");
+        boolean force = n == 3 && verb.equals("-f");
+        if (!force && n != 2) break;
+        AdbSync.Location path = location(a.get(n - 1));
+        GuestFiles.Info info = path.info();
+        if (force && info == null) return "";
+        if (info == null || info.folder() || !path.remove()) throw new IOException("cannot remove file");
         return "";
       }
     }
@@ -274,20 +373,60 @@ final class AdbShell {
   }
 
   // Called only on the guest main thread, as control requests.
+  static String view(Framework app, String uri) {
+    if (uri.isBlank() || uri.matches(".*\\s.*") || new GuestUri(uri).scheme() == null) return "error: invalid URI";
+    Vm.Obj link = Intents.link(new GuestUri(uri));
+    Intents.of(link).packageName = app.context.pkg;
+    Intents.of(link).categories = new LinkedHashSet<>(Set.of("android.intent.category.BROWSABLE"));
+    var found = Packages.resolve(app.vm, link, ArtManifest.Kind.ACTIVITY, 0x10000);
+    if (found.isEmpty()) return "error: no activity takes this link";
+    return launch(app, found.get(0).info(), link, false);
+  }
+
   static String start(Framework app, String component) {
     String pkg = app.context.pkg;
-    if (!component.startsWith(pkg + "/") || app.manifest == null) return "error: unknown package";
-    String name = component.substring(pkg.length() + 1);
-    if (name.startsWith(".")) name = pkg + name;
-    ArtManifest.Info info = app.manifest.component(false, name);
-    if (info == null || !info.exported() || !info.enabled() || info.attribute("permission") != null)
+    boolean launcher = component.equals(pkg);
+    if (app.manifest == null || !launcher && !component.startsWith(pkg + "/")) return "error: unknown package";
+    ArtManifest.Info info;
+    if (launcher) {
+      Intents wanted = new Intents();
+      wanted.action = "android.intent.action.MAIN";
+      wanted.categories = Set.of("android.intent.category.LAUNCHER");
+      wanted.packageName = pkg;
+      var found = Packages.resolve(app.vm, Intents.peer(wanted), ArtManifest.Kind.ACTIVITY, 0);
+      if (found.isEmpty()) return "error: no launcher activity";
+      info = found.get(0).info();
+    } else {
+      String name = component.substring(pkg.length() + 1);
+      if (name.startsWith(".")) name = pkg + name;
+      info = app.manifest.component(false, name);
+    }
+    if (info == null) return "error: activity unavailable";
+    Vm.Obj intent = launcher ? Intents.launcher(info.name(), pkg) : Intents.explicit(pkg, info.name());
+    return launch(app, info, intent, launcher);
+  }
+
+  private static String launch(Framework app, ArtManifest.Info info, Vm.Obj intent, boolean launcher) {
+    Packages packages = Packages.of(app.vm);
+    if (!info.exported() || !packages.enabled(info)
+        || info.attribute("permission") != null || app.manifest.appInfo().attribute("permission") != null)
       return "error: activity unavailable";
-    Vm.Obj intent = Intents.explicit(pkg, name);
-    Intents.of(intent).flags = 0x10000000;
-    if (app.behind.away) app.behind.back();
+    // Pin the checked alias or activity before onResume can change which filter wins.
+    Intents request = Intents.of(intent);
+    if (request.component == null) request.component = new Component(app.context.pkg, info.name());
+    request.flags = 0x10000000;
+    if (app.behind.away) {
+      app.behind.back();
+      if (!packages.enabled(info)) return "error: activity unavailable";
+    }
+    // A tap on the same launcher icon resumes its task, including a screen above the root.
+    Screen root = app.stack.peekLast();
+    if (launcher && root != null && !root.finishing && request.filter().equals(Intents.of(root.launched).filter()))
+      return app.stack.peek().name();
     Launches.start(app.vm, null, intent, -1);
     app.tick();
-    return "ok";
+    // A finishing activity can end the main loop before another control request can be answered.
+    return app.stack.isEmpty() ? info.name() : app.stack.peek().name();
   }
 
   static String capture(Framework app) throws IOException {

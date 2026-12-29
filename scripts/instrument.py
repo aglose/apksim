@@ -180,6 +180,7 @@ PHASES = {}  # --isolate: (class, method) -> (start-up, test, exit) seconds of i
 CPU = {}  # --isolate, --workers: (class, method) -> [([CPU seconds, peak MB] or Nones, how many tests share them)]: parts to add up
 GROUPED = {}  # --isolate --group-size: (class, method) -> how many tests ran in its process
 RETRIED = {}  # --retry-isolated: (class, method) -> (attempts, the first failure's message)
+STALE_RECORDINGS = set()  # ART could not clear the previous attempt's movie or sidecar
 POOLED = set()  # --isolate: (class, method) of the tests a pre-warmed process (--prewarm) ran
 EXIT_MARKS = False  # --exit-marks: apksim reports where its exit time goes (stderr, shown per test)
 REAP_EARLY = 0  # --reap-early SEC (--isolate): a process counts as done once it has reported its exit status; its teardown gets SEC s
@@ -275,6 +276,11 @@ def spawn(app, test, extra_args, apksim_opts, pooled=False, booted=None):
         cmd += ["--engine", "art", "--headless"]
     for k, v in extra_args:
         cmd += ["-e", k, v]
+    # A guest may write to stdout, even after a footer. Match this ART process's own exit line.
+    exit_tag = ""
+    if ENGINE == "art" and REAP_EARLY:
+        exit_tag = os.urandom(16).hex()
+        cmd += ["--jvm", "-Dapksim.exitTag=" + exit_tag]
     if REAP_EARLY or EXIT_MARKS:  # the process reports its exit status ahead of its teardown, and what the teardown cost
         apksim_opts = ["--jvm", "-Dapksim.exitMarks=true"] + list(apksim_opts)
     cmd += list(apksim_opts) + ([pooled if isinstance(pooled, str) else "--pooled"] if pooled else []) + [app]
@@ -379,7 +385,7 @@ def spawn(app, test, extra_args, apksim_opts, pooled=False, booted=None):
         if cid_dir and not STOPPING:  # (a stop's kill may still read it; this script ends with it anyway)
             shutil.rmtree(cid_dir, ignore_errors=True)
 
-    return argparse.Namespace(p=p, kill=kill, err=err, reader=reader, ready=ready, after_exit=after_exit, pooled=pooled)
+    return argparse.Namespace(p=p, kill=kill, err=err, reader=reader, ready=ready, after_exit=after_exit, pooled=pooled, exit_tag=exit_tag)
 
 
 def hand_over(proc, args):
@@ -558,11 +564,12 @@ def run_apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
             deps.append(line)
             continue
         if line.startswith("APKSIM_EXIT: "):  # not part of the run's output
-            try:
-                exit_code.append(int(line.split(": ")[1]))
-            except ValueError:
-                pass
-            if REAP_EARLY and any(l.startswith("INSTRUMENTATION_CODE: ") for l in reversed(lines)) and not quit_sent.is_set():
+            tag = proc.exit_tag + " " if proc.exit_tag else ""
+            match = re.fullmatch(r"APKSIM_EXIT: " + tag + r"(-?[0-9]{1,10})\s*", line)
+            if not match or not any(re.fullmatch(r"INSTRUMENTATION_CODE: -?\d+\s*", l) for l in reversed(lines)):
+                continue
+            exit_code[:] = [int(match[1])]
+            if REAP_EARLY and not quit_sent.is_set():
                 break
             continue
         lines.append(line)
@@ -619,7 +626,7 @@ def run_apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
             for t in (drain, reader):
                 t.join(5)
         late = " | ".join(re.findall(r"^\[apksim\] (?:exit|halt) marks: (.*)$", "".join(err), re.M))
-        if EXIT_MARKS and late:  # (the test's line is long printed: the slot was not held for these)
+        if EXIT_MARKS and late and ("log", "true") not in extra_args:  # the listing has no test of its own
             name = "#".join(next(iter(marks), ("?", "?")))
             print(f"      exit (after the result) {name}: {late}", file=sys.stderr)
         after_exit()
@@ -645,7 +652,8 @@ def run_apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
     # Which registrations the suite leaked, near or at what Android allows (SystemLimits): the tests may all have passed.
     for said in re.findall(r"^\[apksim\] system limits: the app has .*\n(?:\[apksim\]   .*\n)*", r.stderr, re.M)[-2:]:
         warn(said.rstrip("\n"))
-    r.exit_marks = " | ".join(re.findall(r"^\[apksim\] (?:exit|halt) marks: (.*)$", r.stderr, re.M))
+    # Only the reaper sees all of an early process's marks. Some may be in stderr already.
+    r.exit_marks = "" if early else " | ".join(re.findall(r"^\[apksim\] (?:exit|halt) marks: (.*)$", r.stderr, re.M))
     r.seconds = seconds
     # Where a process's time went: spawn to the test's start block (JVM, framework, app state), and the test's end
     # block to the process exiting (listeners, shutdown, the launcher's exit).
@@ -1161,11 +1169,16 @@ def bundle_folder(c, m):
     return os.path.join(c, f"{safe}-{h}")
 
 
+def valid_output_class(c):
+    """TestFiles and TestBundles require one ordinary child of the output root."""
+    return bool(c and c.strip() and not c.endswith((".", " ")) and not any(ch in c for ch in "/\\:\0"))
+
+
 def bundle_path(root, c, m):
     """An ART runner can supply its own class name, including in the last status before a crash.
     Apply the same boundary as TestBundles before recovery, indexing or retry cleanup."""
     if ENGINE == "art":
-        if not c or not c.strip() or c.endswith((".", " ")) or any(ch in c for ch in "/\\:\0"):
+        if not valid_output_class(c):
             return None
         parent = os.path.join(root, c)
         if os.path.islink(root) or os.path.islink(parent):
@@ -1333,24 +1346,101 @@ def finish_outputs(outputs, results):
             print(f"cannot mark {folder} for reuse: {e}. Choose a new directory next time", file=sys.stderr)
 
 
+@contextlib.contextmanager
+def output_directory(name, parent=None):
+    fd = os.open(name, DIRECTORY, dir_fd=parent)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def output_class(root, c):
+    if not valid_output_class(c):
+        raise ValueError("invalid output class")
+    with output_directory(os.fspath(root).rstrip("/") or "/") as fd, output_directory(c, fd) as child:
+        yield child
+
+
+def single_file(info):
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+
+
+def owned_file(parent, name):
+    try:
+        return single_file(os.stat(name, dir_fd=parent, follow_symlinks=False))
+    except FileNotFoundError:
+        return False
+
+
+def prepare_art_retry(a, c, m):
+    """TestMovies uses CREATE_NEW. Remove only this test's previous outputs before each attempt,
+    so even a retry without frames cannot inherit a movie, and --record all keeps a passing retry."""
+    if not valid_output_class(c):
+        return
+    stem = os.path.basename(bundle_folder(c, m))
+    if a.record:
+        STALE_RECORDINGS.discard((c, m))
+        try:
+            with output_class(a.record_local or a.record_dir, c) as parent:
+                for name in (stem + ".avi", stem + ".json"):
+                    if owned_file(parent, name):
+                        os.unlink(name, dir_fd=parent)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            STALE_RECORDINGS.add((c, m))
+            warn(f"could not clear recording for {c}#{m}: {e}")
+    if a.bundles:
+        try:
+            with output_class(a.bundles_local or a.bundles, c) as parent:
+                with output_directory(stem, parent) as bundle:
+                    names = os.listdir(bundle)
+                    if any((name not in INDEX_KEYS and name != "worker.txt") or not owned_file(bundle, name)
+                           for name in names):
+                        return
+                    for name in names:
+                        os.unlink(name, dir_fd=bundle)
+                os.rmdir(stem, dir_fd=parent)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            warn(f"could not clear bundle for {c}#{m}: {e}")
+
+
 def collect_recordings(local, results):
     """{(class, method): path} of the movies this run kept."""
     out = {}
+    extensions = (".avi",) if ENGINE == "art" else (".mp4", ".avi")
     for c, m, *_ in results:
-        for ext in (".mp4", ".avi"):  # mp4 where asked and an encoder opened, else the AVI
-            f = os.path.join(local, bundle_folder(c, m) + ext)
-            if c and os.path.isfile(f):
-                out[(c, m)] = f
-                break
+        if (c, m) in STALE_RECORDINGS:
+            continue
+        try:
+            with output_class(local, c) as parent:
+                stem = os.path.basename(bundle_folder(c, m))
+                for ext in extensions:
+                    if owned_file(parent, stem + ext):
+                        out[(c, m)] = os.path.join(local, c, stem + ext)
+                        break
+        except (OSError, ValueError):
+            continue
     return out
 
 
 def recording_start(movie):
     """The wall-clock start (epoch ms) of a movie from its sidecar .json, or None."""
     try:
-        with open(os.path.splitext(movie)[0] + ".json") as fh:
-            return int(json.load(fh)["start_epoch_ms"])
-    except (OSError, ValueError, KeyError, TypeError):
+        folder, name = os.path.split(movie)
+        root, c = os.path.split(folder)
+        name = os.path.splitext(name)[0] + ".json"
+        with output_class(root, c) as parent:
+            if not owned_file(parent, name):
+                return None
+            with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)) as fh:
+                if single_file(os.fstat(fh.fileno())):
+                    return int(json.load(fh)["start_epoch_ms"])
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return None
 
 
@@ -2157,8 +2247,9 @@ def run(stack):
     check_options(p, a, argv, passthrough)
     ENGINE = a.engine
     if ENGINE == "art":
-        if a.reap_early or a.exit_marks or a.record_deps or a.record:
-            p.error("ART does not support exit marks, early reaping, dependency recording or movies")
+        if a.record_format == "mp4":
+            print("[apksim] ART has no H.264 encoder, recording AVI instead", file=sys.stderr)
+            a.record_format = "avi"
         if "--engine" in passthrough:
             p.error("choose --engine once, before --")
         a.prepare = "off"
@@ -2388,7 +2479,6 @@ def run(stack):
             if again:
                 print(f"{len(again)} tests failed in a shared process: each runs again in a process of its own"
                       + (f", up to {a.retry_isolated} times" if a.retry_isolated > 1 else ""), file=sys.stderr)
-            out_dirs = [d for d in (a.bundles_local or a.bundles, a.record_local or a.record_dir) if d]
 
             def retry(i):
                 t = (results[i][0], results[i][1])
@@ -2397,19 +2487,12 @@ def run(stack):
                 while res[2] == "failed" and attempts < a.retry_isolated:
                     attempts += 1
                     PHASES.pop(t, None)
+                    if ENGINE == "art":
+                        prepare_art_retry(a, *t)
                     res = one([t])[0]
                     res = (t[0], t[1]) + tuple(res[2:])
-                if res[2] != "failed":  # the failed attempt's bundle and movie go only now: a retry that fails keeps
-                    for d in out_dirs:  # them until apksim writes its own over them (a retry that dies writes none)
-                        path = bundle_path(d, *t)
-                        if path is None:
-                            continue
-                        shutil.rmtree(path, ignore_errors=True)
-                        for ext in (".avi", ".mp4", ".json"):
-                            try:
-                                os.remove(path + ext)
-                            except OSError:
-                                pass
+                if res[2] != "failed" and ENGINE != "art":
+                    workers.forget_failure(sys.modules[__name__], a, t)
                 RETRIED[t] = (attempts, first[0] if first else "")
                 GROUPED.pop(t, None)
                 return i, res

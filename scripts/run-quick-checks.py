@@ -47,6 +47,7 @@ CHECKS = [
     ("Translator check", ["scripts/check-translator.sh"]),
     ("Stub census check", ["scripts/stub-census.sh"]),
     ("Mapped resource tables check", ["scripts/check-mapped-resources.sh", DEBUG_APK]),
+    ("Affected-test DEX source map", [sys.executable, "scripts/affected-map-check.py"]),
     ("Affected-test CI planner check", [sys.executable, "scripts/affected-ci-check.py"]),
     ("Class cache key check", [sys.executable, "scripts/class-cache-key-check.py"]),
     ("Library fixture check", ["scripts/library-fixture-check.sh"]),

@@ -74,6 +74,16 @@ public final class WindowsTest {
     expect(0, vm.call(floating, "isAttachedToWindow", "()Z"));
     refused("not attached to window manager", () -> vm.call(manager, "removeView", "(" + VIEW + ")V", floating));
 
+    // Subwindows stay ordered around their parent even when added in the opposite order.
+    Obj above = text("above"), media = text("media"), front = text("panel"), overlay = text("overlay");
+    vm.call(manager, "addView", add, above, panel(20, 20, 1005, 8, token, 0, 0));
+    vm.call(manager, "addView", add, overlay, panel(20, 20, 1004, 8, token, 0, 0));
+    vm.call(manager, "addView", add, front, panel(20, 20, 1000, 8, token, 0, 0));
+    vm.call(manager, "addView", add, media, panel(20, 20, 1001, 8, token, 0, 0));
+    expect(List.of(media, overlay, vm.framework.stack.element().window.win.root.peer, front, above),
+        vm.framework.windows.shown().stream().map(w -> w.root.peer).toList());
+    for (Obj child : List.of(above, media, front, overlay)) vm.call(manager, "removeViewImmediate", "(" + VIEW + ")V", child);
+
     // The views' parents end at the window's root, which is no view.
     Object parent = vm.call(content, "getParent", "()Landroid/view/ViewParent;");
     while (vm.isInstance(parent, VIEW)) parent = vm.call(parent, "getParent", "()Landroid/view/ViewParent;");
@@ -165,8 +175,149 @@ public final class WindowsTest {
     expect(1, vm.call(vm.construct(config, "(Landroid/content/Context;)V", activity), "getStatus", "()I")); // its manifest names none
   }
 
+  private static Obj node(Obj info, String description) {
+    if (description.equals(vm.call(info, "getContentDescription", "()Ljava/lang/CharSequence;"))) return info;
+    int n = (int) vm.call(info, "getChildCount", "()I");
+    for (int i = 0; i < n; i++) {
+      Obj found = node((Obj) vm.call(info, "getChild", "(I)" + AccessNodes.INFO, i), description);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  private static void automation() throws Exception {
+    var path = java.nio.file.Path.of("testapks/keyboard-fixture/keyboard-fixture.apk");
+    vm.instrumentation = new InstrumentationApi(vm, path, "en-US", Apk.read(path).manifest(), java.util.Map.of());
+    Obj ui = UiAutomation.of(vm);
+    Obj button = vm.construct("Landroid/widget/Button;", "(Landroid/content/Context;)V", activity);
+    vm.call(button, "setContentDescription", "(Ljava/lang/CharSequence;)V", "target");
+    vm.call(button, "setAllCaps", "(Z)V", 0);
+    vm.call(button, "setText", "(Ljava/lang/CharSequence;)V", "Press");
+    vm.call(activity, "setContentView", "(" + VIEW + ")V", button);
+    frame();
+    String root = "()" + AccessNodes.INFO;
+    Obj target = node((Obj) vm.call(ui, "getRootInActiveWindow", root), "target");
+    expect(target, node((Obj) vm.call(ui, "getRootInActiveWindow", root), "target"));
+    String find = "(Ljava/lang/String;)Ljava/util/List;";
+    Obj tree = (Obj) vm.call(ui, "getRootInActiveWindow", root);
+    expect(List.of(target), vm.call(tree, "findAccessibilityNodeInfosByText", find, "ReSs"));
+    expect(List.of(target), vm.call(tree, "findAccessibilityNodeInfosByText", find, "ARGE"));
+    expect(List.of(), vm.call(tree, "findAccessibilityNodeInfosByText", find, "other"));
+    // Providers can retain covered icons on partially clipped rows. Keep them searchable,
+    // but only a higher, clickable sibling completely covering the icon hides its target.
+    Obj icon = node(tree, "target");
+    Beans.set(icon, "BoundsInScreen", new java.awt.Rectangle(40, 40, 10, 10));
+    Beans.set(tree, "scrollable", 1);
+    Beans.set(tree, "drawingOrder", 2);
+    Obj overlay = Beans.make(vm, AccessNodes.INFO, "drawingOrder", 1, "visibleToUser", 1, "clickable", 1,
+        "BoundsInScreen", new java.awt.Rectangle(35, 35, 20, 20));
+    List<Obj> siblings = List.of(tree, overlay);
+    UiAutomation.virtualVisibility(siblings);
+    expect(1, vm.call(icon, "isVisibleToUser", "()Z"));
+    Beans.set(overlay, "drawingOrder", 3);
+    Beans.set(overlay, "BoundsInScreen", new java.awt.Rectangle(45, 45, 20, 20));
+    UiAutomation.virtualVisibility(siblings);
+    expect(1, vm.call(icon, "isVisibleToUser", "()Z"));
+    Beans.set(overlay, "BoundsInScreen", new java.awt.Rectangle(35, 35, 20, 20));
+    UiAutomation.virtualVisibility(siblings);
+    expect(0, vm.call(icon, "isVisibleToUser", "()Z"));
+    expect(List.of(icon), vm.call(tree, "findAccessibilityNodeInfosByText", find, "target"));
+    String event = "Landroid/view/accessibility/AccessibilityEvent;";
+    String filterType = "Landroid/app/UiAutomation$AccessibilityEventFilter;";
+    String execute = "(Ljava/lang/Runnable;" + filterType + "J)" + event;
+    Obj filter = new Obj(filterType);
+    filter.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("accept(" + event + ")Z"); }
+      public Object call(Vm vm, String key, Object[] words) { return vm.call(words[1], "getEventType", "()I").equals(1) ? 1 : 0; }
+    };
+    Runnable click = () -> vm.call(target, "performAction", "(I)Z", AccessNodes.CLICK);
+    Obj received = (Obj) vm.call(ui, "executeAndWaitForEvent", execute, click, filter, 100L);
+    expect(target, vm.call(received, "getSource", root));
+    expect(vm.call(target, "getWindowId", "()I"), vm.call(received, "getWindowId", "()I"));
+    expect(List.of("Press"), vm.call(received, "getText", "()Ljava/util/List;"));
+    // A rejected event times out. An earlier accepted event is not replayed.
+    Runnable selected = () -> vm.call(button, "sendAccessibilityEvent", "(I)V", 4);
+    refused("TimeoutException", () -> vm.call(ui, "executeAndWaitForEvent", execute, selected, filter, 1L));
+    // The matching event can be late in a burst delivered synchronously by the command.
+    Runnable burst = () -> {
+      for (int i = 0; i < 256; i++) selected.run();
+      click.run();
+    };
+    Obj late = (Obj) vm.call(ui, "executeAndWaitForEvent", execute, burst, filter, 1000L);
+    expect(target, vm.call(late, "getSource", root));
+    Runnable overflow = () -> {
+      for (int i = 0; i < 1100; i++) selected.run();
+      click.run();
+    };
+    refused("accessibility event queue overflow", () -> vm.call(ui, "executeAndWaitForEvent", execute, overflow, filter, 1000L));
+    // The failed waiter must not affect subsequent waits.
+    Obj next = (Obj) vm.call(ui, "executeAndWaitForEvent", execute, click, filter, 100L);
+    expect(target, vm.call(next, "getSource", root));
+    vm.call(activity, "setContentView", "(" + VIEW + ")V", text("next"));
+    frame();
+    expect(0, vm.call(target, "performAction", "(I)Z", AccessNodes.CLICK));
+    expect(null, vm.call(received, "getSource", root));
+  }
+
+  private static void scenarioResume() {
+    Screen top = vm.framework.stack.element();
+    top.intent = Intents.launcher("android.app.Activity", "fixture");
+    Behind task = vm.framework.behind;
+    task.resumeScenario();
+    expect(true, top.resumed);
+    expect(true, task.backed(top));
+    frame();
+    expect(false, top.started);
+    // An ordinary app sending the AndroidX cleanup action cannot bring itself back.
+    Obj intent = vm.construct("Landroid/content/Intent;", "(Ljava/lang/String;)V",
+        "androidx.test.core.app.InstrumentationActivityInvoker.FINISH_EMPTY_ACTIVITIES");
+    vm.call(activity, "sendBroadcast", "(Landroid/content/Intent;)V", intent);
+    frame();
+    expect(true, task.away);
+    task.resumeScenario();
+    expect(true, top.resumed);
+    expect(true, task.backed(top));
+    frame();
+    task.lock();
+    task.resumeScenario();
+    expect(true, task.locked && task.away && !top.started);
+    task.back();
+    task.leave(true);
+    task.resumeScenario();
+    expect(true, task.away && !top.started);
+    task.back();
+    vm.call(activity, "setVisible", "(Z)V", 0);
+    expect(false, top.window.win.visible);
+    expect(4, top.window.win.root.visibility);
+    vm.call(activity, "setVisible", "(Z)V", 1);
+    expect(true, top.window.win.visible);
+    expect(0, top.window.win.root.visibility);
+  }
+
+  private static void initiallyHidden() {
+    Framework app = vm.framework;
+    Obj peer = vm.construct("Landroid/app/Activity;");
+    Screen screen = new Screen(app, peer, Intents.explicit("fixture", "android.app.Activity"));
+    app.pause(app.stack.element());
+    app.stack.push(screen);
+    vm.call(peer, "attachBaseContext", "(Landroid/content/Context;)V", vm.allocate("Landroid/content/Context;"));
+    screen.lifecycle.run("Create", null);
+    vm.call(peer, "setVisible", "(Z)V", 0);
+    screen.lifecycle.run("Start", null);
+    screen.started = true;
+    app.resume(screen);
+    frame();
+    expect(null, screen.window.win);
+    vm.call(peer, "setVisible", "(Z)V", 1);
+    frame();
+    expect(true, screen.window.win != null && screen.window.win.visible && screen.window.win.attached());
+    expect(screen.window.win, app.windows.top());
+    app.destroy(screen);
+  }
+
   public static void main(String[] args) throws Exception {
     vm = new Vm(List.of(), "fixture");
+    vm.networkAllowed = vm.network = false;
     vm.framework.launch("Landroid/app/Activity;");
     activity = vm.framework.stack.element().activity;
     windows();
@@ -176,6 +327,9 @@ public final class WindowsTest {
     gestures();
     keyboards();
     languages();
+    initiallyHidden();
+    automation();
+    scenarioResume();
     System.out.println("windows, hover, keys and keyboards checks passed");
   }
 }

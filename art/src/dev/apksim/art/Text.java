@@ -1182,9 +1182,15 @@ class Text extends Widget implements GuestText.Watcher {
       if ((int) vm.call(keys, "onKeyDown", "(Landroid/view/View;Landroid/text/Editable;ILandroid/view/KeyEvent;)Z", peer, live, code, e.peer) != 0) return true;
     }
     int from = Math.max(0, Math.min(t.selectionStart(), t.selectionEnd())), to = Math.max(0, Math.max(t.selectionStart(), t.selectionEnd()));
-    boolean shift = (e.meta & 1) != 0, control = (e.meta & 0x1000) != 0;
+    int meta = Keys.normalizeMetaState(e.meta);
+    boolean shift = (meta & 1) != 0, control = (meta & 0x1000) != 0;
     String all = t.toString();
     if (control) return switch (code) {
+      case 21, 22 -> {
+        if ((meta & (2 | 4 | 8 | 0x10000)) != 0) yield false; // Alt, Sym, Fn or Meta
+        moveWord(t, all, code == 21, shift);
+        yield true;
+      }
       case 29 -> onTextContextMenuItem(0x0102001f);
       case 52 -> onTextContextMenuItem(0x01020020);
       case 31 -> onTextContextMenuItem(0x01020021);
@@ -1192,6 +1198,9 @@ class Text extends Widget implements GuestText.Watcher {
       default -> false;
     };
     switch (code) {
+      case 277 -> { return e.hasNoModifiers() && onTextContextMenuItem(0x01020020); } // CUT
+      case 278 -> { return e.hasNoModifiers() && onTextContextMenuItem(0x01020021); } // COPY
+      case 279 -> { return e.hasNoModifiers() && canPaste() && onTextContextMenuItem(0x01020022); } // PASTE
       case 67, 112 -> {
         if (from == to) {
           if (code == 67) { if (from == 0) return true; from = all.offsetByCodePoints(from, -1); }
@@ -1238,6 +1247,24 @@ class Text extends Widget implements GuestText.Watcher {
       }
     }
   }
+
+  // Android's WordIterator skips punctuation and spaces. Left stops before a letter
+  // or digit, right just after one. Shift keeps the opposite end of the selection.
+  private void moveWord(GuestText text, String all, boolean left, boolean shift) {
+    int at = text.selectionEnd();
+    if (at < 0) return;
+    var words = java.text.BreakIterator.getWordInstance((java.util.Locale) getTextLocale());
+    words.setText(all);
+    int next = left ? words.preceding(at) : words.following(at);
+    while (next != java.text.BreakIterator.DONE) {
+      if (Character.isLetterOrDigit(left ? all.codePointAt(next) : all.codePointBefore(next))) {
+        text.select(shift ? text.selectionStart() : next, next);
+        return;
+      }
+      next = left ? words.previous() : words.next();
+    }
+  }
+
   /** Replace a range as typing would, leaving the cursor after it. */
   final void replace(int from, int to, Object with) {
     Obj live = getEditableText();
@@ -1256,7 +1283,7 @@ class Text extends Widget implements GuestText.Watcher {
 
   int getSelectionStart() { GuestText t = chars(); return t == null ? -1 : t.selectionStart(); }
   int getSelectionEnd() { GuestText t = chars(); return t == null ? -1 : t.selectionEnd(); }
-  boolean hasSelection() { int a = getSelectionStart(); return a >= 0 && getSelectionEnd() > 0 && a != getSelectionEnd(); }
+  boolean hasSelection() { int a = getSelectionStart(); return a >= 0 && getSelectionEnd() >= 0 && a != getSelectionEnd(); }
   boolean isTextSelectable() { return selectable; }
   void setTextIsSelectable(boolean v) {
     selectable = v;

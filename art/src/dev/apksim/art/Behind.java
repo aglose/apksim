@@ -10,11 +10,18 @@ final class Behind {
   private final Framework fw;
   private final List<Screen> visible = new ArrayList<>(); // what was started when the app left, top first
   boolean away, locked;
+  private Screen launcherBack;
+
+  void resumeScenario() {
+    if (launcherBack != null && launcherBack == fw.stack.peek() && away && !locked
+        && !launcherBack.started && !launcherBack.finishing) back();
+  }
 
   Behind(Framework fw) { this.fw = fw; }
 
   /** The screen goes off behind the lock screen: the app stops as it does behind the home screen. */
   void lock() {
+    launcherBack = null;
     locked = true;
     if (!away) leave(false);
     else if (fw.vm.processes != null) fw.vm.processes.processStateChanged();
@@ -22,6 +29,7 @@ final class Behind {
 
   /** The user goes home, or the app moves its own task to the back. */
   void leave(boolean user) {
+    launcherBack = null;
     Screen top = fw.stack.peek();
     if (away || top == null) return;
     away = true;
@@ -37,6 +45,7 @@ final class Behind {
 
   /** The app comes back to the front as it was. */
   void back() {
+    launcherBack = null;
     if (!away) return;
     away = locked = false;
     for (int i = visible.size() - 1; i >= 0; i--) if (fw.stack.contains(visible.get(i)) && !visible.get(i).recreate) fw.restart(visible.get(i));
@@ -55,7 +64,12 @@ final class Behind {
     if (away || fw.stack.size() != 1 || fw.stack.peek() != s || !"android.intent.action.MAIN".equals(i.action)
         || i.categories == null || !i.categories.contains("android.intent.category.LAUNCHER")) return false;
     // Out of the key's dispatch, and only if nothing has happened to the activity since.
-    fw.loopers.postMain(() -> { if (fw.stack.size() == 1 && fw.stack.peek() == s && !s.finishing) leave(false); });
+    fw.loopers.postMain(() -> {
+      if (!away && fw.stack.size() == 1 && fw.stack.peek() == s && !s.finishing) {
+        leave(false);
+        launcherBack = s;
+      }
+    });
     return true;
   }
 

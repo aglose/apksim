@@ -198,6 +198,10 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 - `testapks/kotlin-reflect-fixture`: a Kotlin enum read through kotlin-reflect in an app R8 has minified (all but the enum and
   the activity renamed), kept by the rules Expo's modules have. Built by its `build.sh` (kotlinc and its own libraries, R8,
   aapt2; unsigned), the APK committed. `scripts/kotlin-reflect-check.sh` (translator-and-caches.md "Kotlin's metadata").
+- `testapks/nativeinput-fixture`: ART's ARM64-only no-DEX NativeActivity. `NativeInputTest` sends a key to a
+  main-looper callback, hands remaining events to a polling worker, goes Home and back, sends multitouch and
+  mouse wheel input, then verifies the worker drains the queue and stops through its command pipe.
+  Rebuild the committed APK with its `build.sh` (NDK 29 and build-tools 36.0.0).
 - `testapks/nativeactivity-fixture`: a no-DEX `android.app.NativeActivity` app whose small arm64-v8a/x86_64 library
   logs the create and lifecycle callbacks, recreates once (saved state), then finishes. Its four aliases select a
   separate library so the original entry point also runs in the standalone interpreter. `.Lifecycle` draws on

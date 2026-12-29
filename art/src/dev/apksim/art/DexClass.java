@@ -27,6 +27,7 @@ final class DexClass {
   final String[] interfaces;
   final DexFile file;
   final DexLinks links;
+  final TestDependencies.Probe probe;
   final Methods methods;
   private final Map<String, Field> fields = new HashMap<>();
   /** The first ancestor outside the APK: the class whose methods an inherited platform call names. */
@@ -60,6 +61,7 @@ final class DexClass {
     this.file = file;
     this.links = links;
     type = file.className(index).intern();
+    probe = vm.dependencies == null ? null : vm.dependencies.probe(type);
     access = file.classAccess(index);
     isInterface = (access & 0x200) != 0;
     int offset = file.classDefOffset(index);
@@ -180,7 +182,9 @@ final class DexClass {
       if (m != null) return m;
       MethodRef ref = file.method(table[i + 1] - 1);
       MethodKey key = vm.key(ref.name(), ref.descriptor());
-      m = vm.coverage == null ? new DexMethod(DexClass.this, key, table[i + 2], table[i + 3])
+      if (probe != null && table[i + 3] != 0)
+        m = new TestDependencies.Probed(DexClass.this, key, table[i + 2], table[i + 3]);
+      else m = vm.coverage == null ? new DexMethod(DexClass.this, key, table[i + 2], table[i + 3])
           : vm.coverage.method(DexClass.this, key, table[i + 2], table[i + 3]);
       return resolved.compareAndSet(slot, null, m) ? m : resolved.get(slot);
     }

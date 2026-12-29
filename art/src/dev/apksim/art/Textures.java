@@ -117,8 +117,8 @@ final class Textures {
     else if (texture.data instanceof Queue q) synchronized (q) {
       GuestSurface made = new GuestSurface(vm, q.released ? 0 : q.width, q.released ? 0 : q.height,
           GuestSurface.ConsumerType.TEXTURE, (frame, time) -> arrived(vm, texture, q, frame, time));
-      self.data = made;
-      q.producers.add(made);
+      made.producer(self, () -> { synchronized (q) { q.producers.remove(made); } });
+      if (!q.released) q.producers.add(made);
     } else throw new UnsupportedOperationException(GuestSurface.SURFACE + ".<init>(" + TYPE + ")V");
     return null;
   }

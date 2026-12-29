@@ -469,11 +469,29 @@ The ART transport handles `shell:`, `exec:` and single-command shell v2 with sep
 `getprop`, `pm list packages`, `pm path PKG`, `wm size`, `dumpsys activity`, `input tap|swipe|text|keyevent`,
 `am start -n PKG/.Activity`, `am start -a android.intent.action.VIEW -d URI`, `screencap -p`,
 `uiautomator dump [--compressed] [/dev/tty|FILE]` and `apksim nodes`. Dump walks the real and virtual accessibility
-children, masks password fields and omits invisible nodes. A file argument names guest shared storage only.
-`AdbSync` implements v1 STAT/LIST/SEND/RECV on `/sdcard` and `/storage/emulated/0` with GuestFiles, including
-temporary files for pushes. No shell operators, interactive input or host file commands. The shell exposes
+children, masks password fields and omits invisible nodes. An implicit VIEW launch pins the
+exported activity or alias before resuming the task and checks that it remains enabled afterward.
+`AdbSync` implements v1 STAT/LIST/SEND/RECV on `/sdcard` and `/storage/emulated/0` (shared guest storage)
+and `/data/local/tmp` (a separate GuestFiles map for this adb server). Each push stages a hidden sibling
+until DONE. The latter volume never enters the app's data slot or file observers, is unavailable to guest
+UiAutomation and is cleared on server close. No app-private paths, interactive input or host file commands.
+The one redirection spelling accepted is adb's `rm FILE </dev/null` after a staged install. It reads no input.
+The shell exposes
 `pm list features`, `dumpsys bluetooth_manager`, `svc bluetooth enable|disable`, `cmd bluetooth_manager enable|disable`
 and `apksim bluetooth` and `apksim ble`. The guest and the shell share the same simulated radio.
+`svc wifi|data enable|disable`, `cmd wifi status`, `cmd wifi set-wifi-enabled enabled|disabled`,
+`cmd phone data enable|disable`, `cmd uimode night yes|no` and `pm grant|revoke PKG PERMISSION` go through
+the device controls. A grant is for a declared runtime permission of the running app. Shell errors reach
+UiAutomation too. `mkdir [-p]` and `rm [-f]` use the same paths as sync. `screencap` without `-p` or a .png
+destination gives the default engine's 16-byte little-endian header and RGBA pixels, decoded from ART's PNG.
+
+`monkey -p PKG [-c android.intent.category.LAUNCHER] 1`, `am start PKG` and
+`am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p PKG` resolve the running
+app's launcher on the main thread, including enabled aliases. A matching task comes back as it was.
+Explicit starts, launcher starts and VIEW links (including `apksim open`) require an enabled, exported
+activity without an activity or application permission. A VIEW link accepts the running package and
+the BROWSABLE category. No arbitrary intent extras. The launch request returns the activity name
+itself so an activity that immediately finishes cannot strand a second request on the main queue.
 
 `AdbListeners` routes `adb forward tcp:0 tcp:PORT` and `adb forward tcp:0 localabstract:NAME` to listeners
 inside this VM, also with `--no-network`. The host adb server owns the first port. The device has a private
@@ -486,16 +504,22 @@ guest descriptors. Java LocalSocket file descriptor passing and polling are not 
 `AdbTests` supports a single same-signer test package of up to 128 MiB. Set `ANDROID_HOME` or
 `ANDROID_SDK_ROOT` to the trusted SDK with Build Tools. The verifier comes from its `lib/apksigner.jar`.
 Both APKs must verify and their signers must match. Merely reading certificates with `Signing` is insufficient.
-The device advertises `cmd` for streamed `adb install -t TEST.apk`. Alternatively push to shared storage and use
+The device advertises `cmd` for streamed `adb install -t TEST.apk`. `adb install --no-streaming -t TEST.apk`
+stages the APK in `/data/local/tmp` and uses the same verification. Alternatively push to shared storage and use
 `pm install -t /sdcard/tests.apk`. Use `-r` to replace a package. An unsuccessful replacement preserves the
-previous installation. `pm list instrumentation` prints the full component for `am instrument -w [-r] [-e KEY VALUE]
-PKG/RUNNER`. `pm uninstall PKG` removes the test package. Other app installs, split sessions, automatic permission
+previous installation. `pm list instrumentation [-f] [TARGET]` prints the component for
+`am instrument -w [-r] [-e KEY VALUE] PKG[/RUNNER]`. The one installed runner is unambiguous.
+`pm path` also knows the test package's guest path. Sync refuses that path.
+`pm uninstall PKG` removes the test package. Install, uninstall, instrument, path, grant and revoke accept
+`--user 0` or `--user current` for the only user. Other app installs, split sessions, automatic permission
 grants and other instrumentation flags are unsupported. Guest UiAutomation cannot invoke these install and run paths.
 
 The test runner starts a separate headless interpreter from the same engine JAR. It passes through device, locale
-and permission policy, with fresh data, no network, no plugins or native app code and a 90 second timeout. Status
-records stream to adb. A broken runner or listener reports a shortMsg, ends with instrumentation code 0 and
-fails the shell command. An assertion failure still produces the regular -1 completion record.
+and permission policy, with fresh data, no plugins or native app code and a 90 second timeout. It starts with
+the parent's current simulated network profile (offline if the radios are down). A private JVM property
+carries Wi-Fi, mobile data, airplane mode and signal strength to discovery and each test VM. The child
+always runs with `--no-network` blocking host traffic, including on a simulated cellular connection. Status records stream to adb. A broken runner or listener reports a shortMsg, ends
+with instrumentation code 0 and fails the shell command. An assertion failure still produces the regular -1 completion record.
 The original activity keeps running. This does not attach to that activity's live process.
 A disconnect stops the child. Test packages last only until this instance closes. Use trusted APKs and a private
 host because the transport has no authentication.
@@ -503,7 +527,9 @@ host because the transport has no authentication.
 `AdbTest` speaks the wire protocol on a private socket, including rejected operations, an interrupted push, binary
 forwarding and isolation from identically numbered host ports. `ArmCRuntimeTest` covers translated TCP and Unix
 listeners. `python3 scripts/art-adb-install.py` uses a private adb server and signs temporary fixture copies with
-disposable keys. It checks rejection, replacement, a selected method, the unchanged running activity and uninstall.
+disposable keys. It checks rejection, streamed and non-streaming installs, scratch cleanup and a push/pull,
+replacement from shared storage, runner discovery, a selected method,
+the unchanged running activity, uninstall, radio controls, raw capture and the launcher's exported alias.
 Checked on macOS with platform-tools, including PNG, XML, explicit activity launch, a 260000-byte push and pull,
 960000 bytes each way through both forward types and an offline test run.
 

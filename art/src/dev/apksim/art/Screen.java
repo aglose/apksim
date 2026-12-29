@@ -114,10 +114,17 @@ final class Screen {
     return a.b(A.windowIsTranslucent, false) || a.b(A.windowIsFloating, false);
   }
 
+  private boolean clientVisible = true, serverVisible;
+
+  private void updateVisibility() {
+    if (serverVisible && clientVisible) window.show();
+    else if (window.win != null) window.win.show(false);
+  }
+
   /** The window goes to or from the screen with the activity. */
   void shown(boolean on) {
-    if (on) window.show();
-    else if (window.win != null) window.win.show(false);
+    serverVisible = on;
+    updateVisibility();
     for (Win w : List.copyOf(fw.windows.all)) if (w.owner == this && w != window.win && w.params.type < 2000) w.show(on);
     fw.invalidate();
   }
@@ -176,6 +183,10 @@ final class Screen {
       case "getWindow()" + PhoneWindow.TYPE -> { return window.peer; }
       case "getWindowManager()Landroid/view/WindowManager;" -> { return window.getWindowManager(); }
       case "getLayoutInflater()" + Layouts.INFLATER -> { return Layouts.from(vm, activity); }
+      case "setVisible(Z)V" -> {
+        clientVisible = (int) a[0] != 0;
+        updateVisibility();
+      }
       case "setContentView(I)V" -> window.setContentView((int) a[0]);
       case "setContentView(" + VIEW + ")V" -> window.setContentView(view(a[0]));
       case "setContentView(" + VIEW + Group.PARAMS + ")V" -> window.setContentView(view(a[0]), (Lp) ((Obj) a[1]).data);

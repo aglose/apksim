@@ -198,7 +198,48 @@ final class ArmNativeLibsTest {
     check(0, call("AHardwareBuffer_lock", buffer, 0x33, -1, 0, out));
     mem.write(mem.read(out, 8) + 5 * 4 * 4 - 4, 4, 1);
     check(0, call("AHardwareBuffer_unlock", buffer, 0));
+    long ref = call("AHardwareBuffer_toHardwareBuffer", state.env, buffer);
     call("AHardwareBuffer_release", buffer);
+    // The wrapper retains the native allocation. Converting back only borrows its reference.
+    check(buffer, call("AHardwareBuffer_fromHardwareBuffer", state.env, ref));
+    check(0, call("AHardwareBuffer_getId", buffer, out));
+    Object java = state.refs.ref(ref);
+    check(mem.read(out, 8), (long) vm.call(java, "getId", "()J"));
+    vm.call(java, "close", "()V");
+    vm.call(java, "close", "()V");
+    check(0, call("AHardwareBuffer_fromHardwareBuffer", state.env, ref));
+    check(-22, call("AHardwareBuffer_getId", buffer, out));
+
+    // A guest CPU write is visible in the immutable hardware bitmap, even after closing the buffer.
+    Object made = vm.callStatic(HardwareBuffers.TYPE, "create", "(IIIIJ)" + HardwareBuffers.TYPE, 2, 1, 1, 1, 0x130L);
+    long handle = call("AHardwareBuffer_fromHardwareBuffer", state.env, state.refs.local(made));
+    check(0, call("AHardwareBuffer_lock", handle, 0x30, -1, 0, out));
+    mem.write(mem.read(out, 8) + 4, 4, 0xff563412L);
+    check(0, call("AHardwareBuffer_unlock", handle, 0));
+    Object copy = vm.callStatic(Bitmaps.TYPE, "wrapHardwareBuffer",
+        "(" + HardwareBuffers.TYPE + "Landroid/graphics/ColorSpace;)" + Bitmaps.TYPE, made, null);
+    vm.call(made, "close", "()V");
+    check(0xff123456, Bitmaps.pixels(Bitmaps.image(copy))[1]);
+    check(-22, call("AHardwareBuffer_getId", handle, out));
+
+    // PRIVATE has no public planes. Each wrapper keeps the same frame alive after reader closure.
+    String readerType = "Landroid/media/ImageReader;";
+    Object reader = vm.callStatic(readerType, "newInstance", "(IIIIJ)" + readerType, 2, 1, 34, 1, 0x300L);
+    Vm.Obj surface = (Vm.Obj) vm.call(reader, "getSurface", "()Landroid/view/Surface;");
+    ((GuestSurface) surface.data).post(new int[]{0xff123456, 0xffabcdef}, 2, 1, 2);
+    Object image = vm.call(reader, "acquireNextImage", "()Landroid/media/Image;");
+    check(0, ((Object[]) vm.call(image, "getPlanes", "()[Landroid/media/Image$Plane;")).length);
+    Object first = vm.call(image, "getHardwareBuffer", "()" + HardwareBuffers.TYPE);
+    Object second = vm.call(image, "getHardwareBuffer", "()" + HardwareBuffers.TYPE);
+    vm.call(reader, "close", "()V");
+    vm.call(image, "close", "()V");
+    handle = call("AHardwareBuffer_fromHardwareBuffer", state.env, state.refs.local(first));
+    check(handle, call("AHardwareBuffer_fromHardwareBuffer", state.env, state.refs.local(second)));
+    vm.call(first, "close", "()V");
+    check(-22, call("AHardwareBuffer_lock", handle, 3, -1, 0, out));
+    check(0xffabcdef, rt.libc.bitmaps.frame(handle).pixels()[1]);
+    vm.call(second, "close", "()V");
+    check(-22, call("AHardwareBuffer_getId", handle, out));
     mem.write(about + 8, 4, 2);
     check(-22, call("AHardwareBuffer_allocate", about, out));
   }
@@ -294,6 +335,40 @@ final class ArmNativeLibsTest {
     check(0, call("glIsSync", fence));
     check(0x911d, call("glClientWaitSync", fence, 0, 0));
     check(0x501, call("glGetError"));
+  }
+
+  private void image(long dpy) {
+    long desc = mem.allocate(40), out = mem.allocate(8);
+    mem.fill(desc, 40, 0);
+    for (int i = 0; i < 4; i++) mem.write(desc + 4L * i, 4, 1);
+    mem.write(desc + 16, 8, 0x130);
+    check(0, call("AHardwareBuffer_allocate", desc, out));
+    long buffer = mem.read(out, 8);
+    check(0, call("AHardwareBuffer_lock", buffer, 0x30, -1, 0, out));
+    mem.write(mem.read(out, 8), 4, 0xff332211L);
+    check(0, call("AHardwareBuffer_unlock", buffer, 0));
+    long client = call("eglGetNativeClientBufferANDROID", buffer);
+    long image = call("eglCreateImageKHR", dpy, 0, 0x3140, client, 0);
+    if (image == 0) throw new AssertionError("no EGL image");
+    call("AHardwareBuffer_release", buffer); // the image now owns the last reference
+    call("glGenTextures", 1, out);
+    call("glBindTexture", 0xde1, mem.read(out, 4));
+    call("glEGLImageTargetTexture2DOES", 0xde1, image);
+    check(0, call("glGetError"));
+    check(1, call("eglDestroyImageKHR", dpy, image));
+    check(0, call("eglDestroyImageKHR", dpy, image));
+    check(0x300c, call("eglGetError"));
+    call("glEGLImageTargetTexture2DOES", 0xde1, image);
+    check(0x501, call("glGetError"));
+    // An invalid rebind cannot erase the texture, even after both original handles were released.
+    call("glGenFramebuffers", 1, out + 4);
+    call("glBindFramebuffer", 0x8d40, mem.read(out + 4, 4));
+    call("glFramebufferTexture2D", 0x8d40, 0x8ce0, 0xde1, mem.read(out, 4), 0);
+    call("glReadPixels", 0, 0, 1, 1, 0x1908, 0x1401, desc);
+    check(0xff332211L, mem.read(desc, 4));
+    call("glDeleteFramebuffers", 1, out + 4);
+    call("glDeleteTextures", 1, out);
+    check(0, call("glGetError"));
   }
 
   private void gl() {
@@ -432,6 +507,8 @@ final class ArmNativeLibsTest {
     check(0x00, mem.read(rgba + 2, 1));
     check(0xff, mem.read(rgba + 3, 1));
     check(0, call("glGetError"));
+
+    image(dpy);
 
     // Native window surface via ANativeWindow_fromSurface -> eglCreateWindowSurface -> eglSwapBuffers.
     int[] posted = new int[1];

@@ -27,6 +27,7 @@ final class Hierarchy {
   static {
     try (InputStream in = Hierarchy.class.getResourceAsStream("platform.txt")) {
       index(new String(in.readAllBytes(), StandardCharsets.ISO_8859_1), TYPES);
+      Vibrations.register(TYPES);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }

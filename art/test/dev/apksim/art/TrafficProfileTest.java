@@ -89,6 +89,13 @@ public final class TrafficProfileTest {
     Connectivity.Profile.BLOCKED.initialize(locked);
     expect(true, Connectivity.command(locked, "3g").startsWith("error:"));
     expect(false, Connectivity.online(locked));
+    Vm limited = new Vm(List.of(), "fixture");
+    Connectivity.Profile.parse("bandwidth:64").blockedLaunch().initialize(limited);
+    expect(64, Connectivity.bandwidth(limited, true, 30000));
+    expect(true, Connectivity.active(limited) != null);
+    expect(true, Connectivity.command(limited, "3g").startsWith("error: --no-network"));
+    expect(false, limited.network);
+    expect(false, Connectivity.online(limited));
     System.out.println("ART traffic profile checks passed");
   }
 }

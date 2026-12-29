@@ -39,14 +39,16 @@ public final class WebViewTest {
 
   private void settle() throws Exception { until(() -> !Mac.loading(), "settle"); }
 
-  private String eval(String script) throws Exception {
+  private String eval(String script) throws Exception { return eval(web, script); }
+
+  private String eval(Web target, String script) throws Exception {
     String[] out = {null};
     Obj cb = vm.valueObject("Landroid/webkit/ValueCallback;");
     cb.data = new Dynamic.Target() {
       @Override public boolean matches(String key) { return key.startsWith("onReceiveValue("); }
       @Override public Object call(Vm ignored, String key, Object[] words) { out[0] = (String) words[1]; return null; }
     };
-    web.evaluateJavascript(script, cb);
+    target.evaluateJavascript(script, cb);
     until(() -> out[0] != null, "eval " + script);
     return out[0];
   }
@@ -78,6 +80,354 @@ public final class WebViewTest {
     vm.call(board, "clearPrimaryClip", "()V");
     shortcut(50);
     expect("\"\"", eval("document.activeElement.value"));
+  }
+
+  // WKHTTPCookieStore queues writes. An existing document sees the change
+  // after the WebKit process is notified, sometimes after the next eval.
+  private void awaitScript(String condition) throws Exception {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+    while (!"true".equals(eval(condition)))
+      if (System.nanoTime() > end) throw new AssertionError("WebView timeout: " + condition);
+  }
+
+  private static final String ORIGIN = "https://profiles.example.test/";
+  private static final String GET_COOKIE = "(Ljava/lang/String;)Ljava/lang/String;";
+
+  private Obj jar(Web target, String name) {
+    return (Obj) vm.call(target.profile(name), "cookies", "()Landroid/webkit/CookieManager;");
+  }
+
+  private Web view() {
+    return (Web) vm.construct("Landroid/webkit/WebView;", "(Landroid/content/Context;)V", vm.framework.stack.element().activity).data;
+  }
+
+  private void open(Web target) throws Exception {
+    vm.call(target.getSettings(), "setJavaScriptEnabled", "(Z)V", 1);
+    vm.call(target.getSettings(), "setDomStorageEnabled", "(Z)V", 1);
+    target.loadDataWithBaseURL(ORIGIN, "<script>window.first=document.cookie</script>", "text/html", null, null);
+    settle();
+  }
+
+  private byte[] profiles() throws Exception {
+    Obj work = jar(web, "work/one");
+    vm.call(work, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V", ORIGIN, "account=work; Secure");
+    open(web);
+    expect("\"account=work\"", eval("first"));
+    eval("localStorage.setItem('owner','work'); document.cookie='account=page; Secure';0");
+    expect("account=page", (String) vm.call(work, "getCookie", GET_COOKIE, ORIGIN));
+    vm.call(work, "flush", "()V");
+
+    Web other = view(), plain = view(), again = view();
+    Obj second = jar(other, "other");
+    vm.call(second, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V", ORIGIN, "account=other; Secure");
+    vm.call(second, "flush", "()V");
+    open(other);
+    open(plain);
+    if (work != jar(again, "work/one")) throw new AssertionError("profile managers changed");
+    open(again);
+    expect("[\"account=other\",null]", eval(other, "[first,localStorage.getItem('owner')]"));
+    expect("[\"\",null]", eval(plain, "[first,localStorage.getItem('owner')]"));
+    expect("[\"account=page\",\"work\"]", eval(again, "[first,localStorage.getItem('owner')]"));
+    vm.call(second, "setAcceptCookie", "(Z)V", 0);
+    expect("\"account=page\"", eval("document.cookie"));
+    for (Web target : List.of(other, plain, again, web)) target.destroy();
+    var saved = new java.io.ByteArrayOutputStream();
+    vm.framework.context.savePreferences();
+    vm.storage.save(new java.io.DataOutputStream(saved));
+    return saved.toByteArray();
+  }
+
+  private void restoredProfiles(byte[] saved) throws Exception {
+    vm.storage.restore(new java.io.DataInputStream(new java.io.ByteArrayInputStream(saved)));
+    vm.framework.context.preferenceFiles = true;
+    Object prefs = vm.callStatic(Web.GLUE, "names", "()Landroid/content/SharedPreferences;");
+    Object key = vm.call(prefs, "getString", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", "other", null);
+    String dir = vm.storage.pathOf(vm.call(vm.framework.app, "getDataDir", "()Ljava/io/File;"));
+    String file = dir + "/apksim-cookies-" + key + ".tsv";
+    if (!vm.storage.present(file)) throw new AssertionError("profile cookie file not saved");
+    if ((int) vm.callStatic(Web.GLUE, "delete", "(Ljava/lang/String;)Z", "other") != 1)
+      throw new AssertionError("unopened profile not deleted");
+    if (vm.storage.present(file)) throw new AssertionError("profile cookie file not removed");
+    if (vm.call(jar(web, "other"), "getCookie", GET_COOKIE, ORIGIN) != null)
+      throw new AssertionError("deleted profile recovered cookies");
+    Web kept = view();
+    expect("account=page", (String) vm.call(jar(kept, "work/one"), "getCookie", GET_COOKIE, ORIGIN));
+    open(kept);
+    expect("[\"account=page\",null]", eval(kept, "[first,localStorage.getItem('owner')]"));
+    kept.destroy();
+    web.destroy();
+  }
+
+  private void cookies(boolean clean) throws Exception {
+    String type = "Landroid/webkit/CookieManager;";
+    Obj jar = (Obj) vm.callStatic(type, "getInstance", "()" + type);
+    String base = "https://one.example.test/folder/page";
+    String set = "(Ljava/lang/String;Ljava/lang/String;)V";
+    String get = "(Ljava/lang/String;)Ljava/lang/String;";
+    vm.call(web.getSettings(), "setJavaScriptEnabled", "(Z)V", 1);
+    if (!clean) {
+      vm.call(jar, "setCookie", set, base, "visible=yes; Secure");
+      vm.call(jar, "setCookie", set, base, "private=secret; Secure; HttpOnly");
+    }
+    web.loadDataWithBaseURL(base, "<script>window.first=document.cookie</script>", "text/html", null,
+        "https://elsewhere.test/");
+    settle();
+    expect(clean ? "\"\"" : "\"visible=yes\"", eval("first"));
+    if (clean) { web.destroy(); return; }
+    eval("document.cookie='private=changed';0");
+    eval("document.cookie='page=value; Secure';0");
+    expect("visible=yes; private=secret; page=value", (String) vm.call(jar, "getCookie", get, base));
+    awaitScript("!document.cookie.includes('private')");
+    vm.call(jar, "setCookie", set, base, "visible=new; Secure");
+    awaitScript("document.cookie.includes('visible=new')");
+    vm.call(jar, "setAcceptCookie", "(Z)V", 0);
+    awaitScript("document.cookie === ''");
+    expect("\"\"", eval("document.cookie='blocked=yes'; document.cookie"));
+    vm.call(jar, "setAcceptCookie", "(Z)V", 1);
+    awaitScript("document.cookie.includes('page=value') && !document.cookie.includes('blocked')");
+    for (String other : List.of("https://two.example.test/folder/", "https://one.example.test/other/")) {
+      web.loadDataWithBaseURL(other, "<p>other</p>", "text/html", null, base);
+      settle();
+      expect("\"\"", eval("document.cookie"));
+    }
+    web.loadDataWithBaseURL(base, "<p>back</p>", "text/html", null, null);
+    settle();
+    eval("document.cookie='page=; Max-Age=0';0");
+    expect("visible=new; private=secret", (String) vm.call(jar, "getCookie", get, base));
+    // The guest expiry would already be in the past on WebKit's clock.
+    vm.clockOffset = -TimeUnit.DAYS.toMillis(1);
+    vm.call(jar, "setCookie", set, base, "keep=yes; Max-Age=600; Secure");
+    vm.call(jar, "setCookie", set, base, "session=yes; Secure");
+    awaitScript("document.cookie.includes('session=yes')");
+    vm.call(jar, "removeSessionCookie", "()V");
+    awaitScript("document.cookie === 'keep=yes'");
+    vm.call(jar, "removeAllCookie", "()V");
+    awaitScript("document.cookie === ''");
+    // Conversely, the page's expiry would already be in the past in the guest.
+    vm.clockOffset = TimeUnit.DAYS.toMillis(1);
+    eval("document.cookie='script=yes; Max-Age=600; Secure';0");
+    expect("script=yes", (String) vm.call(jar, "getCookie", get, base));
+    // Keep synchronization live. A fresh snapshot must not restart the ten-minute
+    // lifetime, even for a guest write the page has not yet reported back.
+    vm.call(jar, "setCookie", set, base, "guest=yes; Max-Age=600; Secure");
+    awaitScript("document.cookie.includes('guest=yes')");
+    vm.clockOffset += TimeUnit.MINUTES.toMillis(9);
+    expect("script=yes; guest=yes", (String) vm.call(jar, "getCookie", get, base));
+    vm.clockOffset += TimeUnit.MINUTES.toMillis(2);
+    if (vm.call(jar, "getCookie", get, base) != null) throw new AssertionError("page cookie did not expire");
+    awaitScript("document.cookie === ''");
+    if (vm.call(jar, "getCookie", get, base) != null) throw new AssertionError("expired cookie returned");
+    // A fresh page write with the same key starts a new lifetime. Turning
+    // synchronization off must also preserve that imported deadline.
+    eval("document.cookie='script=new; Max-Age=600; Secure';0");
+    expect("script=new", (String) vm.call(jar, "getCookie", get, base));
+    vm.call(jar, "setAcceptCookie", "(Z)V", 0);
+    awaitScript("document.cookie === ''");
+    vm.clockOffset += TimeUnit.MINUTES.toMillis(9);
+    expect("script=new", (String) vm.call(jar, "getCookie", get, base));
+    vm.clockOffset += TimeUnit.MINUTES.toMillis(2);
+    if (vm.call(jar, "getCookie", get, base) != null) throw new AssertionError("detached cookie did not expire");
+    vm.call(jar, "setAcceptCookie", "(Z)V", 1);
+    awaitScript("document.cookie='leftover=yes'; document.cookie === 'leftover=yes'");
+    web.destroy();
+  }
+
+  private void ports() throws Exception {
+    String port = "Landroid/webkit/WebMessagePort;", message = "Landroid/webkit/WebMessage;";
+    String callback = "Landroid/webkit/WebMessagePort$WebMessageCallback;";
+    Object[] pair = (Object[]) vm.call(web.peer, "createWebMessageChannel", "()[" + port);
+    List<String> heard = new java.util.ArrayList<>();
+    Obj listener = vm.valueObject(callback);
+    listener.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onMessage("); }
+      public Object call(Vm guest, String key, Object[] words) {
+        if (words[1] != pair[1] || !guest.threads.isMain()) throw new AssertionError("wrong port or thread");
+        heard.add((String) guest.call(words[2], "getData", "()Ljava/lang/String;"));
+        return null;
+      }
+    };
+    String post = "(" + message + ")V";
+    Obj first = vm.construct(message, "(Ljava/lang/String;)V", "first");
+    vm.call(pair[0], "postMessage", post, first);
+    vm.call(pair[1], "setWebMessageCallback", "(" + callback + ")V", listener);
+    Obj second = vm.construct(message, "(Ljava/lang/String;[" + port + ")V", "second", pair);
+    if (vm.call(second, "getPorts", "()[" + port) != pair) throw new AssertionError("missing ports");
+    vm.call(pair[0], "postMessage", post, second);
+    if (!heard.isEmpty()) throw new AssertionError("inline port message");
+    until(() -> heard.size() == 2, "message channel");
+    Obj worker = vm.construct(Loopers.THREAD, "(Ljava/lang/String;)V", "apksim-test-web-port");
+    vm.call(worker, "start", "()V");
+    try {
+      Object looper = vm.call(worker, "getLooper", "()" + Loopers.LOOPER);
+      Obj handler = vm.construct(Loopers.HANDLER, "(" + Loopers.LOOPER + ")V", looper);
+      var reply = new java.util.concurrent.CompletableFuture<Boolean>();
+      Obj back = vm.valueObject(callback);
+      back.data = new Dynamic.Target() {
+        public boolean matches(String key) { return key.startsWith("onMessage("); }
+        public Object call(Vm guest, String key, Object[] words) {
+          reply.complete(words[1] == pair[0] && looper == guest.callStatic(Loopers.LOOPER, "myLooper", "()" + Loopers.LOOPER));
+          return null;
+        }
+      };
+      vm.call(pair[0], "setWebMessageCallback", "(" + callback + Loopers.HANDLER + ")V", back, handler);
+      vm.call(pair[1], "postMessage", post, first);
+      if (!reply.get(5, TimeUnit.SECONDS)) throw new AssertionError("wrong reply looper");
+    } finally {
+      vm.call(worker, "quitSafely", "()Z");
+    }
+    vm.call(pair[0], "postMessage", post, first);
+    vm.call(pair[1], "close", "()V");
+    vm.call(pair[0], "postMessage", post, first);
+    vm.framework.tick();
+    expect("[first, second]", heard.toString());
+    vm.call(pair[0], "close", "()V");
+  }
+
+  private void interruptedEvaluations() throws Exception {
+    web.loadData("<p>first</p>", "text/html", null);
+    settle();
+    List<String> answers = new java.util.ArrayList<>();
+    Obj callback = vm.valueObject("Landroid/webkit/ValueCallback;");
+    callback.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onReceiveValue("); }
+      public Object call(Vm guest, String key, Object[] words) {
+        if (!guest.threads.isMain()) throw new AssertionError("script result off main");
+        answers.add((String) words[1]);
+        return null;
+      }
+    };
+    // Reuse one callback for two requests and replace the document before
+    // either reply can dispatch on the guest looper.
+    web.evaluateJavascript("1", callback);
+    web.evaluateJavascript("2", callback);
+    web.loadData("<p>second</p>", "text/html", null);
+    if (!answers.isEmpty()) throw new AssertionError("inline script reply");
+    settle();
+    web.evaluateJavascript("3", callback);
+    settle();
+    Web closing = view();
+    vm.call(closing.getSettings(), "setJavaScriptEnabled", "(Z)V", 1);
+    closing.evaluateJavascript("4", callback);
+    closing.loadData("<p>replacement</p>", "text/html", null);
+    closing.destroy();
+    vm.framework.tick();
+    if (!List.of("null", "null", "3").equals(answers)) throw new AssertionError("script replies: " + answers);
+  }
+
+  private void commits() throws Exception {
+    List<String> heard = new java.util.ArrayList<>();
+    List<Integer> reloads = new java.util.ArrayList<>();
+    Obj client = vm.valueObject("Landroid/webkit/WebViewClient;");
+    client.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onPage") || key.startsWith("doUpdateVisitedHistory"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        if (words[1] != web.peer || !guest.threads.isMain()) throw new AssertionError("wrong view or thread");
+        heard.add(key.substring(0, key.indexOf('(')) + " " + words[2]);
+        if (key.startsWith("doUpdateVisitedHistory")) reloads.add((int) words[3]);
+        return null;
+      }
+    };
+    web.setWebViewClient(client);
+    String base = "https://example.test/", history = "https://history.test/";
+    web.loadDataWithBaseURL(base, "<title>one</title>", "text/html", null, history);
+    settle();
+    expect(List.of("onPageStarted " + base, "doUpdateVisitedHistory " + history, "onPageCommitVisible " + base,
+        "onPageFinished " + base).toString(), heard.toString());
+    web.reload(); // As in SimWebView, a text load is never a fetched URL.
+    settle();
+    String path = vm.storage.tempDir() + "/offline.html";
+    String file = "file://" + path;
+    try (var out = vm.storage.create(path)) { out.write("<title>before</title>".getBytes()); }
+    web.loadUrl(file);
+    settle();
+    expect("before", web.getTitle());
+    try (var out = vm.storage.create(path)) { out.write("<title>after</title>".getBytes()); }
+    web.reload();
+    settle();
+    expect("after", web.getTitle());
+    web.loadUrl(file);
+    settle();
+    web.goBack();
+    settle();
+    expect("[0, 0, 0, 1, 1, 0]", reloads.toString());
+    Obj saved = vm.construct("Landroid/os/Bundle;");
+    web.saveState(saved);
+    web.loadDataWithBaseURL(file, "<title>text</title>", "text/html", null, file);
+    settle();
+    web.reload();
+    settle();
+    expect("text", web.getTitle());
+    web.restoreState(saved);
+    settle();
+    web.reload();
+    settle();
+    expect("after", web.getTitle());
+    expect("[0, 0, 0, 1, 1, 0, 0, 0, 0, 1]", reloads.toString());
+    web.setWebViewClient(null);
+  }
+
+  private void supersededErrors() throws Exception {
+    String first = "https://first.invalid/", last = "https://last.invalid/";
+    for (String replace : List.of("queued", "onPageStarted", "onReceivedError", "onPageFinished")) {
+      List<String> events = new java.util.ArrayList<>();
+      Obj client = vm.valueObject("Landroid/webkit/WebViewClient;");
+      Obj chrome = vm.valueObject("Landroid/webkit/WebChromeClient;");
+      client.data = chrome.data = new Dynamic.Target() {
+        public boolean matches(String key) { return key.startsWith("onPage") || key.startsWith("onReceived"); }
+        public Object call(Vm guest, String key, Object[] words) {
+          String event = key.substring(0, key.indexOf('('));
+          events.add(event);
+          if (event.equals(replace) && first.equals(web.getUrl())) web.loadUrl(last);
+          return null;
+        }
+      };
+      web.setWebViewClient(client);
+      web.setWebChromeClient(chrome);
+      web.loadUrl(first);
+      if (replace.equals("queued")) web.reload(); // same history entry, new navigation
+      until(() -> events.contains("onReceivedTitle"), "replacement error title");
+      List<String> all = List.of("onPageStarted", "onReceivedError", "onPageFinished", "onReceivedTitle");
+      var expected = new java.util.ArrayList<>(all.subList(0, all.indexOf(replace) + 1));
+      expected.addAll(all);
+      if (!expected.equals(events)) throw new AssertionError(replace + " delivered " + events);
+    }
+    web.setWebChromeClient(null);
+    web.setWebViewClient(null);
+  }
+
+  private void navigation() throws Exception {
+    List<String> events = new java.util.ArrayList<>();
+    Obj client = vm.valueObject("Landroid/webkit/WebViewClient;");
+    client.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("shouldOverrideUrlLoading") || key.startsWith("onReceivedError"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        if (!guest.threads.isMain()) throw new AssertionError("navigation off main");
+        Object request = words[2];
+        if ((int) guest.call(request, "isForMainFrame", "()Z") != 1 || (int) guest.call(request, "isRedirect", "()Z") != 0)
+          throw new AssertionError("unexpected request flags");
+        String url = GuestUri.of(guest.call(request, "getUrl", "()Landroid/net/Uri;")).text();
+        String method = (String) guest.call(request, "getMethod", "()Ljava/lang/String;");
+        if (key.startsWith("shouldOverrideUrlLoading")) {
+          events.add("override " + method + " " + url);
+          web.loadData("<title>replacement</title>", "text/html", null);
+          return 0; // This choice is stale once the client has started another load.
+        }
+        events.add(guest.call(words[3], "getErrorCode", "()I") + " " + method + " " + url);
+        return null;
+      }
+    };
+    web.setWebViewClient(client);
+    String address = "https://example.invalid/submit";
+    web.postUrl(address, new byte[0]);
+    until(() -> !events.isEmpty(), "offline POST failure");
+    expect("[-2 POST " + address + "]", events.toString());
+    web.loadData("<title>first</title>", "text/html", null);
+    settle();
+    eval("location.href='demo://callback';0");
+    until(() -> "replacement".equals(web.getTitle()), "override replacement");
+    settle();
+    expect("[-2 POST " + address + ", override GET demo://callback]", events.toString());
+    web.setWebViewClient(null);
   }
 
   private int centerPixel() {
@@ -274,7 +624,14 @@ public final class WebViewTest {
       settle();
       expect("\"undefined\"", eval("typeof app"));
     }
-    if (Mac.require().name().equals("webkit-macos")) darkening();
+    interruptedEvaluations();
+    commits();
+    ports();
+    if (Mac.require().name().equals("webkit-macos")) {
+      supersededErrors();
+      navigation();
+      darkening();
+    }
     web.destroy();
     if (Mac.loading()) throw new AssertionError("still busy after destroy");
   }
@@ -288,6 +645,20 @@ public final class WebViewTest {
       test.check(compose);
     } finally {
       Mac.reset();
+    }
+    if (Mac.require().name().equals("webkit-macos")) for (boolean clean : new boolean[]{false, true}) {
+      WebViewTest another = new WebViewTest(null);
+      try (var threads = another.vm.threads) { another.cookies(clean); }
+      finally { Mac.reset(); }
+    }
+    if (Mac.profiles()) {
+      WebViewTest before = new WebViewTest(null);
+      byte[] saved;
+      try (var threads = before.vm.threads) { saved = before.profiles(); }
+      finally { Mac.reset(); }
+      WebViewTest after = new WebViewTest(null);
+      try (var threads = after.vm.threads) { after.restoredProfiles(saved); }
+      finally { Mac.reset(); }
     }
     System.out.println("ART offline WebView passed (Compose bridge checked: " + compose + ")");
   }

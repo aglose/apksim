@@ -988,6 +988,7 @@ jobs:
           python3 scripts/workers-check.py "${app[@]}" --engine art -n 2
           python3 scripts/bundle-check.py "${app[@]}" work/art-bundle-check --engine art
           python3 scripts/coverage-check.py "${app[@]}" work/art-coverage-check --engine art
+          python3 scripts/record-check.py "${app[@]}" work/art-record-check --engine art
           python3 scripts/observer-gate.py "${app[@]}" work/art-observer --engine art --min-tests 3 -- \
             -e class dev.apksim.composeapp.MainActivityTest --timings off -- --headless --no-network --timeout 180
       - name: Plugins, APK tests and automation on both runtimes

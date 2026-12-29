@@ -1,7 +1,5 @@
 package dev.apksim.art;
 
-import dev.apksim.ArtManifest;
-import dev.apksim.art.Vm.Obj;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.IOException;
@@ -379,13 +377,8 @@ final class Commands {
       case "activity" -> { return s == null ? "none" : s.name(); }
       case "permission" -> { return fw.prompts.command(arg); }
       case "open" -> {
-        if (arg.isBlank() || arg.matches(".*\\s.*") || new GuestUri(arg).scheme() == null) return "error: invalid URI";
-        Obj link = Intents.link(new GuestUri(arg));
-        Intents.of(link).packageName = fw.context.pkg;
-        Intents.of(link).categories = new LinkedHashSet<>(Set.of("android.intent.category.BROWSABLE"));
-        Intents.of(link).flags = 0x10000000;
-        if (Packages.resolve(vm, link, ArtManifest.Kind.ACTIVITY, 0x10000).isEmpty()) return "error: no activity takes this link";
-        Launches.start(vm, null, link, -1);
+        String result = AdbShell.view(fw, arg);
+        if (result.startsWith("error:")) return result;
       }
       case "stack" -> {
         StringJoiner result = new StringJoiner("; ");

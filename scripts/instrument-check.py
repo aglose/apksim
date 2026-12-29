@@ -22,6 +22,7 @@ for docker clients (exec-docker: `docker exec`); descriptors runs more processes
 """
 import argparse, concurrent.futures, contextlib, fcntl, gzip, io, json, math, os, random, re, signal, struct, subprocess, sys, tempfile, threading, time, zipfile
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(sys.argv[0]))
 import accounting, capacity, suitetimes  # noqa: E402  (beside this script)
@@ -190,6 +191,64 @@ def fake_worker(args, e, sc, state):
         sys.exit(134)
 
 
+def movie_stem(root, c, m):
+    import hashlib
+    return Path(root, c, m + "-" + hashlib.sha256(f"{c}#{m}".encode()).hexdigest()[:8])
+
+
+def fake_movie(args, sc, state, c, m):
+    """Return whether the test fails. Like TestMovies, create each file exclusively."""
+    movies = Path(args[args.index("--record-dir") + 1])
+    stem = movie_stem(movies, c, m)
+    avi, sidecar = stem.with_suffix(".avi"), stem.with_suffix(".json")
+    outside = Path(state, "outside")
+    outside.mkdir(exist_ok=True)
+    target = outside / "target"
+    if not target.exists():
+        target.write_text('{"start_epoch_ms": 999}')
+    if sc == "art-movie-links" and c == "p.Linked":
+        stem.parent.symlink_to(outside, target_is_directory=True)
+    stem.parent.mkdir(exist_ok=True)
+    if sc == "art-movie-links":
+        if m in ("m1", "m3"):
+            (avi if m == "m1" else sidecar).symlink_to(target)
+        if m in ("m2", "m4"):
+            os.link(target, avi if m == "m2" else sidecar)
+        if not avi.exists():
+            avi.write_text("movie")
+        if not sidecar.exists():
+            sidecar.write_text('{"start_epoch_ms": 100}')
+        return True
+
+    attempts = Path(state, m)
+    with attempts.open("a") as f:
+        f.write("x")
+    attempt = attempts.stat().st_size
+    if m == "m4":  # no cleanup through links, including after a pass
+        if attempt == 1:
+            avi.symlink_to(target)
+            os.link(target, sidecar)
+        return attempt == 1
+    failed = m != "m0" and (attempt < 3 or m != "m1")
+    if m == "m1" and attempt == 1:
+        # Only the bundle in the bundle root and the movie in the movie root belong to the previous attempt.
+        bundle = movie_stem(args[args.index("--bundles") + 1], c, m)
+        bundle.mkdir(parents=True)
+        (bundle / "failure.txt").write_text("first failure")
+        bundle.with_suffix(".avi").write_text("untouched")
+        stem.mkdir()
+        (stem / "keep").write_text("untouched")
+    if (failed or args[args.index("--record") + 1] == "all") and not (m == "m3" and attempt == 3):
+        try:
+            with avi.open("x") as f:
+                f.write(str(attempt))
+            with sidecar.open("x") as f:
+                json.dump({"start_epoch_ms": attempt}, f)
+        except FileExistsError:
+            pass  # the observer could not record the retry
+    return failed
+
+
 def fake_run(args, e, sc, state, worker=False):
     """Runs (or lists) what the -e arguments [e] select, writing am instrument's output. A [worker]'s unit ends without
     the run's end."""
@@ -205,6 +264,10 @@ def fake_run(args, e, sc, state, worker=False):
     if sc == "non-ascii":  # 200 CJK characters a class name: ~60k characters for 299 classes, but ~180k bytes
         pre = "p." + "測試" * 100
     universe = [(f"{pre}C{c:03d}", f"m{m}") for c in range(300 if big else 3) for m in range(10 if big else 3)]
+    if sc.startswith("art-movie"):
+        universe = [("p.C000", f"m{i}") for i in range(5)]
+        if sc == "art-movie-links":
+            universe += [("../outside", "escape"), ("p.Linked", "linked")]
     if sc == "parameterized":  # JUnit Parameterized names: a comma (and here a backslash) in them
         universe = [("p.C000", m) for m in ("m0", "test[0: a, b]", "test[1: c\\d, e]", "m3")] + universe[3:]
     if sc in ("descriptors", "workers-descriptors"):
@@ -323,6 +386,10 @@ def fake_run(args, e, sc, state, worker=False):
             print("dies between tests", file=sys.stderr)
             sys.exit(134)
         block(c, m, n + 1, 1)
+        if sc.startswith("art-movie"):
+            failed = fake_movie(args, sc, state, c, m)
+            block(c, m, n + 1, -2 if failed else 0, "java.lang.AssertionError: movie" if failed else None)
+            continue
         if sc in ("group-retry", "group-retry-fails", "group-fails", "workers-retry", "workers-retry-fails") and (c, m) == ("p.C001", "m1") and (len(tests) > 1 or sc.endswith("fails")):
             with open(os.path.join(state, "failed-shared" if len(tests) > 1 else "failed-alone"), "a") as f:
                 f.write(f"{c}#{m}\n")  # fails beside its class's other tests (group-retry: only there)
@@ -378,7 +445,16 @@ def fake_run(args, e, sc, state, worker=False):
             block(c, "null", n + 1, -2, "java.lang.IllegalStateException: @AfterClass failed")
     if worker:
         return
+    if sc == "reap-early-hang":
+        print("APKSIM_EXIT: 1")  # guest output before the footer must not become the process status
     print("INSTRUMENTATION_CODE: -1")
+    if sc == "reap-early-hang":
+        print("APKSIM_EXIT: invalid")
+    if sc in ("isolate-phases", "reap-early-hang"):
+        # ART reports its marks before the status. Both readers may already have them at hand.
+        print("[apksim] exit marks: fixture teardown", file=sys.stderr, flush=True)
+        if sc == "isolate-phases":
+            print("APKSIM_EXIT: 0", flush=True)
     if sc == "remember" and tests == [("p.C002", "m0")]:  # (a process's time, not its test's)
         sys.stdout.flush()
         time.sleep(2)
@@ -550,6 +626,9 @@ def ran_before(state, test):
 
 # scenario: (exit status, apksim processes, entries, failed entries)
 SCENARIOS = {
+    "art-movie-links": (1, 1, 7, [f"p.C000#m{i}" for i in range(5)] + ["../outside#escape", "p.Linked#linked"]),
+    "art-movie-retry": (1, 9, 5, ["p.C000#m2", "p.C000#m3"]),
+    "art-movie-failed": (1, 9, 5, ["p.C000#m2", "p.C000#m3"]),
     "startup": (1, 1, 1, ["(run)#incomplete"]),
     "during-test": (1, 3, 9, ["p.C000#m1"]),
     "between-tests": (1, 3, 10, ["(run)#incomplete"]),
@@ -761,6 +840,7 @@ FILL_COSTS = ("prepare-shards", "prepare-workers", "prepare-isolate")  # the fil
 # --workers 2 (docs/workers.md), each class cut at 2 tests unless said: scenario: (exit status, processes, units run,
 # entries, failed entries). One process lists the suite and goes on to run it.
 WORKERS = {
+    "art-movie-workers": (1, 8, 8, 5, ["p.C000#m2", "p.C000#m3"]),
     "workers-unknown": (1, 2, 2, 5, ["p.C001#no", "p.Nope#initializationError"]),
     "workers-unknown-only": (1, (1, 2), 0, 1, ["p.Nope#initializationError"]),
     "workers": (0, 2, 6, 9, []),
@@ -899,6 +979,13 @@ LONG_MESSAGE = ("java.lang.VerifyError: Bad type on operand stack\nException Det
 
 def extra_args(sc, d):
     """Scenario arguments that need files: timings XML, a deps file."""
+    if sc.startswith("art-movie"):
+        out = ["--engine", "art", "--timings", "off", "--record", "failed" if sc.endswith("failed") else "all",
+               "--record-dir", os.path.join(d, "movies"), "--bundles", os.path.join(d, "bundles")]
+        if sc != "art-movie-links":
+            out += ["--group-size", "5", "--retry-isolated", "2"]
+            out += ["--workers", "1"] if sc in WORKERS else ["--isolate", "-j", "1", "--prewarm", "off"]
+        return out
     if "unknown" in sc:  # a real class, one that is not there, and a method a real one does not have
         out = ["-e", "class", "p.Nope" if sc.endswith("-only") else "p.C000,p.Nope,p.C001#no"]
         if "-isolate" in sc:
@@ -930,7 +1017,9 @@ def extra_args(sc, d):
         return ["--isolate"] + (["-j", "auto"] if sc != "jobs-one-isolate" else [])  # (-j is APKSIM_JOBS by default)
     if sc == "jobs-isolate":
         return ["--isolate", "-j", "4"]
-    if sc in ("isolate-phases", "isolate-ahead-dies"):
+    if sc == "isolate-phases":
+        return ["--isolate", "-j", "3", "--exit-marks"]
+    if sc == "isolate-ahead-dies":
         return ["--isolate", "-j", "3"]
     if sc == "descriptors":
         return ["--isolate", "-j", "4"]
@@ -1216,6 +1305,35 @@ def interrupt_pool(p, d):
         time.sleep(0.02)
 
 
+def check_movies(sc, d, values):
+    problems = []
+    movies = Path(d, "movies")
+    expected = {"m0": "100", "m3": None, "m4": None} if sc == "art-movie-links" else (
+        {"m2": "3"} if sc.endswith("failed") else {"m0": "1", "m1": "3", "m2": "3"})
+    starts = {t: v.get("apksim.recording.startEpochMs") for t, v in values.items() if "apksim.recording" in v}
+    if starts != {"p.C000#" + m: start for m, start in expected.items()}:
+        problems.append(f"unexpected movies or start times {starts}")
+    index = json.loads(read(Path(d, "bundles", "index.json")) or '{"tests":[]}')
+    linked = {entry["test"] for entry in index["tests"] if "recording" in entry["files"]}
+    wanted = expected if sc == "art-movie-links" else {"m2"}
+    if linked != {"p.C000#" + m for m in wanted}:
+        problems.append(f"wrong movies in bundle index {linked}")
+    if sc != "art-movie-links":
+        for m in ("m0", "m1", "m2", "m3"):
+            stem = movie_stem(movies, "p.C000", m)
+            if read(stem.with_suffix(".avi")) != expected.get(m, "") or stem.with_suffix(".json").exists() != (m in expected):
+                problems.append(f"wrong movie or sidecar for {m}")
+        stem = movie_stem(movies, "p.C000", "m4")
+        if not stem.with_suffix(".avi").is_symlink() or not stem.with_suffix(".json").is_file():
+            problems.append("removed a linked retry file")
+        bundle = movie_stem(Path(d, "bundles"), "p.C000", "m1")
+        if bundle.exists() or read(bundle.with_suffix(".avi")) != "untouched":
+            problems.append("wrong cleanup in the bundle directory")
+        if read(movie_stem(movies, "p.C000", "m1") / "keep") != "untouched":
+            problems.append("removed unrelated files in the movie directory")
+    return problems
+
+
 def run_scenario(item):
     sc, (status, processes, entries, failed) = item
     with tempfile.TemporaryDirectory() as d:
@@ -1461,6 +1579,8 @@ def run_scenario(item):
              and os.path.exists(os.path.join(d, "ignored-ran"))),
             ("no process for each @Ignore'd test", sc == "isolate-ignored-run"
              and len(read(os.path.join(d, "ignored-ran")).split()) != 4),
+            ("expected exit marks once per process", sc in ("isolate-phases", "reap-early-hang")
+             and r.stderr.count("fixture teardown") != 9),
             ("no teardown that hung", sc == "reap-early-hang" and len(hang_pids) < 18),
             (f"took {took:.0f} s", took > 240),  # (what hangs does so for 300 s or for ever; an overloaded machine is slow)
             ("a pooled process with --prewarm off", sc == "pool-off" and bool(pooled)),
@@ -1528,6 +1648,8 @@ def run_scenario(item):
             ("the failure text lacks the timeout", sc == "pool-hangs-waiting"
              and not any("timed out after 2 s" in t for t in texts.values())),
         ] if bad]
+        if sc.startswith("art-movie"):
+            problems += check_movies(sc, d, values)
         if sc in WORKERS:
             problems += check_workers(sc, d, texts, values, r.stderr)
             problems += check_workers_account(sc, xargs, values, run, r.stderr) if run else []

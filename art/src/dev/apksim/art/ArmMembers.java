@@ -36,6 +36,12 @@ final class ArmMembers {
   private static GuestMember declared(Vm vm, String type, String name, String descriptor, boolean field, boolean isStatic) {
     DexClass c = type.startsWith("L") ? vm.definition(type) : null;
     if (c == null) {
+      // Surface also exposes the wide-gamut hardware lock outside the public SDK.
+      if (!field && !isStatic && type.equals(GuestSurface.SURFACE) && name.equals("lockHardwareWideColorGamutCanvas")
+          && descriptor.equals("()Landroid/graphics/Canvas;")) {
+        MethodKey key = vm.key(name, descriptor);
+        return new GuestMember(Modifier.PUBLIC, type, name, key.ret, key.params);
+      }
       GuestMember known = GuestMember.platform(type, name, descriptor, field, isStatic);
       // Not in the SDK, but there on every phone: androidx.graphics.path asks for its ID when it loads, whether or not
       // it goes on to read the field. Reading it fails with its name, because there is no Skia object to point to.

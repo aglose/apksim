@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks per-test screen recording in test runs (`instrument.py --record`, issue 132) with the test app.
 
-Usage: record-check.py APP.apk TEST.apk [OUT]
+Usage: record-check.py APP.apk TEST.apk [OUT] [--engine art]
+With ART, run the movie checks headless and offline without the default engine camera stress test.
 
 Runs FailureBundleTest (three tests that fail on purpose with `-e failOnPurpose true`, one that passes) with
 `--record failed --isolate`, then `--record all` in one process, and checks: a movie for each failed test and none for
@@ -47,6 +48,8 @@ def run(out, name, *extra):
     cmd = [sys.executable, os.path.join(ROOT, "scripts/instrument.py"), a.app, a.test, "--xml", xml,
            "-e", "failOnPurpose", "true", "-e", "class", CLS] + (["--record-dir", rec] if "--record" in extra else []) \
         + list(extra)
+    if a.engine == "art":
+        cmd += ["--engine", "art", "--", "--headless", "--no-network", "--timeout", "120"]
     r = subprocess.run(cmd, capture_output=True, text=True)
     return r, xml, rec
 
@@ -84,6 +87,7 @@ def main():
     p.add_argument("app")
     p.add_argument("test")
     p.add_argument("out", nargs="?", default="work/record-check")
+    p.add_argument("--engine", choices=["apksim", "art"], default="apksim")
     a = p.parse_args()
     shutil.rmtree(a.out, ignore_errors=True)
     os.makedirs(a.out)
@@ -111,6 +115,12 @@ def main():
             continue
         w, h, fps, frames, n = v
         check(frames >= 1 and frames == n, f"{f}: {frames} frames, index {n}")
+        if a.engine == "art":
+            with open(os.path.splitext(path)[0] + ".json") as stream:
+                timing = json.load(stream)
+            check((timing["width"], timing["height"], timing["fps"], timing["format"]) == (w, h, fps, "avi")
+                  and timing["duration_ms"] == frames * 1000 // fps and timing["start_epoch_ms"] > 0,
+                  f"{f}: sidecar matches the AVI")
         check(w <= 320 and h <= 320 and w % 2 == 0 and h % 2 == 0 and fps == 10, f"{f}: {w}x{h} at {fps} fps")
     root = ET.parse(xml).getroot()
     linked = {t.get("name"): [x.get("value") for x in t.iter("property") if x.get("name") == "apksim.recording"]
@@ -161,6 +171,10 @@ def main():
     r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/instrument.py"), a.app, a.test, "--record", "all"],
                        capture_output=True, text=True)
     check(r.returncode == 2, f"exit {r.returncode}")
+
+    if a.engine == "art":
+        print("FAILED: " + "; ".join(problems) if problems else "all ART movie checks passed")
+        sys.exit(1 if problems else 0)
 
     # Issue 360: a capture that takes longer than 1/fps (here 150 ms at 15 fps, through the test-only property) while the
     # screen keeps changing in real time (the fake camera's preview) must not keep the main looper busy for good: the

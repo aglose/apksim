@@ -548,6 +548,16 @@ final class ArmLibcTest {
 
     long fd = call("timerfd_create", 1, 0x800);
     long main = call("ALooper_forThread");
+    // The worker cannot take the looper monitor until pollOnce begins waiting. A finite
+    // timeout keeps a lost wake from hanging this test.
+    ArmLooper looper = rt.libc.looper;
+    Thread waker = new Thread(() -> looper.call("ALooper_wake", new long[]{main, 0, 0}, 0), "apksim-main-wake-test");
+    synchronized (looper) {
+      waker.start();
+      check(-1, call("ALooper_pollOnce", 1500, 0, 0, 0));
+    }
+    waker.join();
+    check(-3, call("ALooper_pollOnce", 0, 0, 0, 0));
     long time = mem.allocate(32);
     mem.write(time + 24, 8, 1);
     long callback = mem.executable(new byte[]{0, 0, (byte) 0x80, 0x52, (byte) 0xc0, 3, 0x5f, (byte) 0xd6}); // return 0

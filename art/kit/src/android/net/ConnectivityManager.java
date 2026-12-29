@@ -99,7 +99,8 @@ public class ConnectivityManager {
   private NetworkCapabilities capabilities(Network network) {
     NetworkCapabilities c = new NetworkCapabilities();
     boolean wifi = WIFI.equals(network);
-    if (wifi) c.details = context.getSystemService(android.net.wifi.WifiManager.class).getConnectionInfo();
+    // Network capabilities omit location-sensitive Wi-Fi details even for a permitted app.
+    if (wifi) c.details = context.getSystemService(android.net.wifi.WifiManager.class).getConnectionInfo().makeCopy(1L);
     for (int each : new int[]{NetworkCapabilities.NET_CAPABILITY_INTERNET, NetworkCapabilities.NET_CAPABILITY_VALIDATED, NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
         NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING, NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED, NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED,
         NetworkCapabilities.NET_CAPABILITY_FOREGROUND, NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED, 28 /* NOT_VCN_MANAGED */}) c.capabilities |= 1L << each;

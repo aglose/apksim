@@ -1,6 +1,9 @@
 package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
+import java.net.ConnectException;
+import java.net.InetSocketAddress;
+import java.net.UnknownHostException;
 import java.util.List;
 
 /** ConnectivityManager on and off the network (its callbacks are in the java-core fixture), and what JobInfo reports and refuses. */
@@ -11,7 +14,58 @@ public final class JobsTest {
     if (!java.util.Objects.equals(expected, actual)) throw new AssertionError("expected " + expected + ", got " + actual);
   }
 
+  // A simulated network is visible to Android even when the launch forbids every host connection.
+  private static void blockedLaunch() throws Exception {
+    Vm vm = new Vm(List.of(), "blocked");
+    var profile = Connectivity.Profile.ONLINE.blockedLaunch();
+    profile.initialize(vm);
+    vm.framework.launch("Landroid/app/Activity;");
+    Object manager = vm.framework.context.instance(Connectivity.MANAGER);
+    Object wifi = vm.framework.context.instance(Connectivity.WIFI);
+    Object network = vm.call(manager, "getActiveNetwork", "()" + Connectivity.NETWORK);
+    expect(true, network != null);
+    expect(0, vm.call(manager, "isActiveNetworkMetered", "()Z"));
+    expect(1, vm.call(wifi, "isWifiEnabled", "()Z"));
+    expect("1\n", DeviceSettings.shell(vm, List.of("settings", "get", "global", "wifi_on")));
+    Connectivity.command(vm, "wifi signal -71");
+    Object caps = vm.call(manager, "getNetworkCapabilities", "(Landroid/net/Network;)Landroid/net/NetworkCapabilities;", network);
+    expect(-71, vm.call(caps, "getSignalStrength", "()I"));
+    expect(1, vm.call(caps, "hasTransport", "(I)Z", 1));
+    Connectivity.command(vm, "reconnect");
+    expect(false, vm.networkAllowed);
+    expect(false, vm.network);
+    expect(false, Connectivity.online(vm));
+    expect(false, Connectivity.track(vm, new Object()));
+    Obj builder = vm.construct(BUILDER, "(ILandroid/content/ComponentName;)V", 7, Component.peer(new Component("blocked", "blocked.Work")));
+    vm.call(builder, "setRequiredNetworkType", "(I)" + BUILDER, 1);
+    Obj scheduler = vm.allocate(Jobs.SCHEDULER);
+    expect(1, vm.call(scheduler, "schedule", "(" + INFO + ")I", vm.call(builder, "build", "()" + INFO)));
+    expect(6, vm.call(scheduler, "getPendingJobReason", "(I)I", 7)); // still waiting for network access
+    try { GuestNet.addresses(vm, "blocked.invalid"); throw new AssertionError("allowed DNS"); }
+    catch (UnknownHostException expected) { }
+    try (GuestSocket socket = new GuestSocket(vm)) {
+      socket.connect(InetSocketAddress.createUnresolved("blocked.invalid", 443));
+      throw new AssertionError("allowed TCP");
+    } catch (ConnectException expected) {
+      expect(true, expected.getMessage().contains("ENETUNREACH"));
+    }
+    Connectivity.command(vm, "offline");
+    expect(null, Connectivity.active(vm));
+    expect(null, vm.call(manager, "getNetworkCapabilities", "(Landroid/net/Network;)Landroid/net/NetworkCapabilities;", network));
+    expect(true, Connectivity.command(vm, "online").startsWith("error: --no-network"));
+    expect(null, Connectivity.active(vm));
+    expect(false, vm.network);
+
+    // A restart creates a fresh guest from the launch profile, including its traffic restriction.
+    Vm next = new Vm(List.of(), "blocked");
+    profile.initialize(next);
+    expect(true, Connectivity.active(next) != null);
+    expect(false, next.network);
+    expect(false, next.networkAllowed);
+  }
+
   public static void main(String[] args) throws Exception {
+    blockedLaunch();
     Vm vm = new Vm(List.of(), "fixture");
     vm.framework.launch("Landroid/app/Activity;");
     Obj manager = (Obj) vm.call(vm.framework.app, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "connectivity");
@@ -87,6 +141,9 @@ public final class JobsTest {
 
     Vm offline = new Vm(List.of(), "offline");
     Connectivity.Profile.BLOCKED.initialize(offline);
+    expect(true, Connectivity.radios(offline).airplane());
+    expect(true, Connectivity.radios(offline).wifi());
+    expect(null, Connectivity.active(offline));
     for (String command : List.of("wifi on", "mobile toggle", "airplane-off", "online")) {
       expect(true, Connectivity.command(offline, command).startsWith("error:"));
       expect(false, offline.network);

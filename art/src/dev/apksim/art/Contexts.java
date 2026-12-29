@@ -104,6 +104,11 @@ final class Contexts {
       }
     }
     switch (method) {
+      case "getWallpaper()Landroid/graphics/drawable/Drawable;", "peekWallpaper()Landroid/graphics/drawable/Drawable;",
+           "getWallpaperDesiredMinimumHeight()I", "getWallpaperDesiredMinimumWidth()I",
+           "setWallpaper(Landroid/graphics/Bitmap;)V", "setWallpaper(Ljava/io/InputStream;)V", "clearWallpaper()V" -> {
+        return Wallpaper.context(vm, method, a);
+      }
       case "getSystemService(" + S + ")Ljava/lang/Object;", "getSystemService(Ljava/lang/Class;)Ljava/lang/Object;" -> {
         if (a[0] == null) return null;
         String type = a[0] instanceof Vm.Type wanted ? wanted.descriptor() : Answers.service((String) a[0]);

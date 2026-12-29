@@ -13,7 +13,7 @@ import java.util.Map;
 
 /**
  * Software ES 2.0/3.0 rasterizer: client arrays, VBOs/EBOs/VAOs, matrix/vec/sampler uniforms,
- * depth testing, blending, backface culling, and 2D or external texture sampling.
+ * depth and stencil testing, blending, backface culling, and 2D or external texture sampling.
  * Contexts in an EGL share group share shaders, programs, buffers and textures, but keep bindings and VAOs private.
  */
 final class SoftwareTriangles {
@@ -52,7 +52,16 @@ final class SoftwareTriangles {
     final String type; // mat4, vec4 or a sampler
     final float[] mat;
     final float[] vec;
-    int intVal;
+    int intVal, remaining = 1;
+    int glType() {
+      return switch (type) {
+        case "mat4" -> 0x8b5c;
+        case "vec4" -> 0x8b52;
+        case "samplerExternalOES" -> 0x8d66;
+        case "sampler2D" -> 0x8b5e;
+        default -> throw new AssertionError(type);
+      };
+    }
     int argb;
     Uniform(int location, String type) {
       this.location = location;
@@ -70,7 +79,9 @@ final class SoftwareTriangles {
     final Uniform[] uniforms;
     final int posLoc, uvLoc, colorLoc;
     final Uniform[] matUniforms;
-    final Uniform colorUniform, samplerUniform, uvMatrix;
+    final Uniform colorUniform, uvMatrix;
+    final Uniform[] samplers;
+    final java.util.List<String> active = new java.util.ArrayList<>();
 
     Executable(SimpleShader.Vertex vertex, SimpleShader.Fragment fragment, Map<String, Integer> bindings) {
       this.vertex = vertex;
@@ -104,11 +115,34 @@ final class SoftwareTriangles {
         uniformsByName.put(entry.getKey(), u);
       }
       uniforms = uniformsByName.values().toArray(Uniform[]::new);
+      // Array elements have consecutive locations but glGetActiveUniform describes the array once.
+      for (String name : uniformsByName.keySet()) {
+        int bracket = name.indexOf('[');
+        if (bracket < 0) {
+          if (uniformsByName.containsKey(name + "[0]")) throw new IllegalArgumentException("Incompatible uniform " + name);
+          active.add(name);
+        } else if (name.endsWith("[0]")) {
+          active.add(name);
+          String base = name.substring(0, bracket);
+          int count = 1;
+          while (uniformsByName.containsKey(base + "[" + count + "]")) count++;
+          int start = uniformsByName.get(name).location;
+          for (int i = 0; i < count; i++) uniforms[start + i].remaining = count - i;
+        }
+      }
       matUniforms = new Uniform[vertex.matrices().size()];
       for (int i = 0; i < matUniforms.length; i++) matUniforms[i] = uniformsByName.get(vertex.matrices().get(i));
       uvMatrix = vertex.uvTransform() == null ? null : uniformsByName.get(vertex.uvTransform().matrix());
       colorUniform = fragment.colorUniform() == null ? null : uniformsByName.get(fragment.colorUniform());
-      samplerUniform = fragment.samplerUniform() == null ? null : uniformsByName.get(fragment.samplerUniform());
+      samplers = fragment.uvVarying() == null ? null : new Uniform[fragment.terms().size()];
+      for (int i = 0; i < fragment.terms().size(); i++) {
+        var term = fragment.terms().get(i);
+        if (term.kind() == SimpleShader.Term.Kind.TEXTURE) {
+          if (!term.varying().equals(vertex.uvVarying())) throw new IllegalArgumentException("Missing UV varying " + term.varying());
+          samplers[i] = uniformsByName.get(term.name());
+        } else if (term.kind() == SimpleShader.Term.Kind.VARYING_COLOR && !term.name().equals(vertex.colorVarying()))
+          throw new IllegalArgumentException("Missing color varying " + term.name());
+      }
     }
   }
 
@@ -187,7 +221,18 @@ final class SoftwareTriangles {
   private static final class TextureObj {
     final int id;
     int target, width, height;
-    int[] pixels; // ARGB, row 0 = OpenGL v=0
+    int[] pixels; // ARGB. 2D textures share a top-down surface with framebuffer attachments.
+    final GlFramebuffers.Storage storage = new GlFramebuffers.Storage();
+    boolean immutable;
+
+    void allocate(int w, int h, int format) {
+      width = w;
+      height = h;
+      storage.allocate(w, h, 0, 0x8058);
+      storage.renderable = format == 0x1908 || format == 0x8058;
+      pixels = storage.colors[0].pixels;
+    }
+    int row(int y) { return target == TEXTURE_2D ? height - 1 - y : y; }
     int minFilter = 0x2703; // GL_NEAREST_MIPMAP_LINEAR
     int magFilter = 0x2601; // GL_LINEAR
     int wrapS = 0x2901; // GL_REPEAT
@@ -214,13 +259,14 @@ final class SoftwareTriangles {
       if (!linear) {
         int x = wrap(wrapS, u * width, width);
         int y = wrap(wrapT, v * height, height);
-        return pixels[y * width + x];
+        return pixels[row(y) * width + x];
       }
       double sx = u * width - 0.5, sy = v * height - 0.5;
       int x0 = (int) Math.floor(sx), y0 = (int) Math.floor(sy);
       double fx = sx - x0, fy = sy - y0;
       int ix0 = wrap(wrapS, x0, width), ix1 = wrap(wrapS, x0 + 1, width);
       int iy0 = wrap(wrapT, y0, height), iy1 = wrap(wrapT, y0 + 1, height);
+      iy0 = row(iy0); iy1 = row(iy1);
       int c00 = pixels[iy0 * width + ix0], c10 = pixels[iy0 * width + ix1];
       int c01 = pixels[iy1 * width + ix0], c11 = pixels[iy1 * width + ix1];
       int out = 0;
@@ -365,9 +411,10 @@ final class SoftwareTriangles {
     executable = next == null ? null : next.linked;
   }
 
-  private static void status(Object[] a, int value) {
-    if (a[2] instanceof IntBuffer buffer && buffer.hasRemaining()) buffer.put(buffer.position(), value);
-    else if (a[2] instanceof int[] out && (int) a[3] >= 0 && (int) a[3] < out.length) out[(int) a[3]] = value;
+  private static void status(Object[] a, int value) { status(a, 2, value); }
+  private static void status(Object[] a, int index, int value) {
+    if (a[index] instanceof IntBuffer buffer && buffer.hasRemaining()) buffer.put(buffer.position(), value);
+    else if (a[index] instanceof int[] out && (int) a[index+1] >= 0 && (int) a[index+1] < out.length) out[(int) a[index+1]] = value;
     else throw new Vm.Thrown(new IllegalArgumentException("short GL status buffer"));
   }
 
@@ -465,6 +512,18 @@ final class SoftwareTriangles {
     }
   }
 
+  boolean image(int target, Textures.Frame frame) {
+    synchronized (objects) {
+      if (target == TEXTURE_EXTERNAL) return external(boundExternalTexture(), frame);
+      TextureObj texture = currentTexture();
+      if (texture == null || texture.immutable) return false;
+      int w = frame.width(), h = frame.height();
+      texture.allocate(w, h, 0x8058);
+      for (int y = 0; y < h; y++) System.arraycopy(frame.pixels(), y * w, texture.pixels, texture.row(y) * w, w);
+      return true;
+    }
+  }
+
   void deleteTexture(int id) {
     synchronized (objects) {
       objects.textures.remove(id);
@@ -472,6 +531,13 @@ final class SoftwareTriangles {
         if (boundTextures[u] == id) boundTextures[u] = 0;
         if (boundExternal[u] == id) boundExternal[u] = 0;
       }
+    }
+  }
+
+  GlFramebuffers.Storage attachment(int id) {
+    synchronized (objects) {
+      TextureObj texture = objects.textures.get(id);
+      return texture == null || texture.target != TEXTURE_2D ? null : texture.storage;
     }
   }
 
@@ -524,7 +590,7 @@ final class SoftwareTriangles {
           }
         }
         case "glAttachShader", "glDetachShader", "glLinkProgram", "glUseProgram", "glDeleteProgram", "glBindAttribLocation",
-            "glGetProgramiv", "glGetProgramInfoLog", "glGetAttribLocation", "glGetUniformLocation" -> {
+            "glGetProgramiv", "glGetProgramInfoLog", "glGetActiveUniform", "glGetAttribLocation", "glGetUniformLocation" -> {
           int id = (int) a[0];
           if (id == 0 && name.equals("glUseProgram")) { use(null); return null; }
           if (id == 0 && name.equals("glDeleteProgram")) return null;
@@ -556,16 +622,39 @@ final class SoftwareTriangles {
               if (program == p && p.linked != null) executable = p.linked;
             }
             case "glGetProgramInfoLog" -> { return p.log; }
+            case "glGetActiveUniform" -> {
+              int index = (int) a[1];
+              if (p.linked == null || index < 0 || index >= p.linked.active.size()) return error(c, INVALID_VALUE);
+              String uniform = p.linked.active.get(index);
+              Uniform u = p.linked.uniformsByName.get(uniform);
+              if (a.length == 11) {
+                int capacity = (int) a[2], start = (int) a[10];
+                byte[] bytes = (byte[]) a[9];
+                if (capacity < 0) return error(c, INVALID_VALUE);
+                if (start < 0 || start > bytes.length - capacity) throw new Vm.Thrown(new IllegalArgumentException("short uniform name buffer"));
+                int written = Math.min(uniform.length(), Math.max(0, capacity - 1));
+                for (int i = 0; i < written; i++) bytes[start + i] = (byte) uniform.charAt(i);
+                if (capacity > 0) bytes[start + written] = 0;
+                if (a[3] != null) status(a, 3, written);
+                status(a, 5, u.remaining);
+                status(a, 7, u.glType());
+                return null;
+              }
+              status(a, 2, u.remaining);
+              status(a, a.length == 4 ? 3 : 4, u.glType());
+              return uniform;
+            }
             case "glGetProgramiv" -> {
               int value = switch ((int) a[1]) {
                 case 0x8b80 -> p.deleted ? 1 : 0;
                 case 0x8b82 -> p.linked != null ? 1 : 0;
                 case 0x8b84 -> length(p.log);
                 case 0x8b85 -> (p.vertex != null ? 1 : 0) + (p.fragment != null ? 1 : 0);
-                case 0x8b86 -> p.linked != null ? p.linked.uniforms.length : 0;
+                case 0x8b86 -> p.linked != null ? p.linked.active.size() : 0;
+                case 0x8741 -> 0; // no program binary formats
                 case 0x8b89 -> p.linked != null ? p.linked.attribs.size() : 0;
                 case 0x8b8a -> p.linked == null ? 0 : p.linked.attribs.keySet().stream().mapToInt(SoftwareTriangles::length).max().orElse(0);
-                case 0x8b87 -> p.linked == null ? 0 : p.linked.uniformsByName.keySet().stream().mapToInt(SoftwareTriangles::length).max().orElse(0);
+                case 0x8b87 -> p.linked == null ? 0 : p.linked.active.stream().mapToInt(SoftwareTriangles::length).max().orElse(0);
                 default -> -1;
               };
               if (value < 0) c.error(INVALID_ENUM); else status(a, value);
@@ -574,6 +663,7 @@ final class SoftwareTriangles {
               if (p.linked == null) { c.error(INVALID_OPERATION); return -1; }
               if (name.equals("glGetAttribLocation")) return p.linked.attribs.getOrDefault(a[1], -1);
               Uniform u = p.linked.uniformsByName.get(a[1]);
+              if (u == null) u = p.linked.uniformsByName.get(a[1] + "[0]");
               return u == null ? -1 : u.location;
             }
             case "glUseProgram" -> {
@@ -590,17 +680,18 @@ final class SoftwareTriangles {
           if (location < 0 || location >= executable.uniforms.length) return error(c, INVALID_OPERATION);
           Uniform u = executable.uniforms[location];
           if (!"sampler2D".equals(u.type) && !"samplerExternalOES".equals(u.type)) return error(c, INVALID_OPERATION);
-          int val;
-          if (name.equals("glUniform1i")) val = (int) a[1];
-          else {
+          if (name.equals("glUniform1i")) {
+            int val = (int) a[1];
+            if (val < 0 || val >= TEXTURE_UNITS) return error(c, INVALID_VALUE);
+            u.intVal = val;
+          } else {
             int count = (int) a[1];
             if (count == 0) return null;
-            if (count != 1) return error(c, count < 0 ? INVALID_VALUE : INVALID_OPERATION);
-            if (a[2] instanceof IntBuffer buf) val = buf.get(buf.position());
-            else val = ((int[]) a[2])[(int) a[3]];
+            if (count < 0 || count > u.remaining) return error(c, count < 0 ? INVALID_VALUE : INVALID_OPERATION);
+            int[] values = readIds(java.util.Arrays.copyOfRange(a, 1, a.length), count);
+            for (int val : values) if (val < 0 || val >= TEXTURE_UNITS) return error(c, INVALID_VALUE);
+            for (int i = 0; i < count; i++) executable.uniforms[location + i].intVal = values[i];
           }
-          if (val < 0 || val >= TEXTURE_UNITS) return error(c, INVALID_VALUE);
-          u.intVal = val;
         }
         case "glUniform4f", "glUniform4fv" -> {
           int location = (int) a[0];
@@ -813,6 +904,16 @@ final class SoftwareTriangles {
             default -> c.error(INVALID_ENUM);
           }
         }
+        case "glTexStorage2D" -> {
+          if ((int) a[0] != TEXTURE_2D) return error(c, INVALID_ENUM);
+          int levels = (int) a[1], format = (int) a[2], w = (int) a[3], h = (int) a[4];
+          if (w < 1 || h < 1 || w > 4096 || h > 4096 || levels < 1) return error(c, INVALID_VALUE);
+          if (levels != 1 || format != 0x8058) return Platform.MISSING;
+          TextureObj tex = currentTexture();
+          if (tex == null || tex.immutable) return error(c, INVALID_OPERATION);
+          tex.allocate(w, h, format);
+          tex.immutable = true;
+        }
         case "glTexImage2D" -> {
           int target = (int) a[0], level = (int) a[1], internal = (int) a[2],
               w = (int) a[3], h = (int) a[4], border = (int) a[5],
@@ -825,11 +926,9 @@ final class SoftwareTriangles {
           if (internal != format && !(internal == 0x8058 && format == 0x1908) && !(internal == 0x8051 && format == 0x1907))
             return Platform.MISSING;
           TextureObj tex = currentTexture();
-          if (tex == null) return error(c, INVALID_OPERATION);
+          if (tex == null || tex.immutable) return error(c, INVALID_OPERATION);
           if (level > 0) return null; // mip levels > 0 ignored in level-0 sampler
-          tex.width = w;
-          tex.height = h;
-          tex.pixels = new int[w * h];
+          tex.allocate(w, h, format);
           if (a[8] != null && w > 0 && h > 0) uploadTexture(tex, 0, 0, w, h, format, c.unpackAlignment, a[8]);
         }
         case "glTexSubImage2D" -> {
@@ -920,9 +1019,9 @@ final class SoftwareTriangles {
   }
 
   private static boolean checkState(SoftwareEgl.Context c) {
-    // Allow dithering (0xbd0), scissor (0xc11), depth test (0xb71), blending (0xbe2), backface culling (0xb44).
+    // Allow dithering (0xbd0), scissor (0xc11), depth (0xb71), stencil (0xb90), blending (0xbe2), backface culling (0xb44).
     for (int flag : c.enabled)
-      if (flag != 0xbd0 && flag != 0xc11 && flag != 0xb71 && flag != 0xbe2 && flag != 0xb44) return false;
+      if (flag != 0xbd0 && flag != 0xc11 && flag != 0xb71 && flag != 0xb90 && flag != 0xbe2 && flag != 0xb44) return false;
     return true;
   }
 
@@ -965,7 +1064,7 @@ final class SoftwareTriangles {
     byte[] raw = copyBytes(src, (h - 1) * rowBytes + w * bpp);
     for (int y = 0; y < h; y++) {
       int rowStart = y * rowBytes;
-      int dstRow = (yoff + y) * tex.width + xoff;
+      int dstRow = tex.row(yoff + y) * tex.width + xoff;
       for (int x = 0; x < w; x++) {
         int p = rowStart + x * bpp;
         int r, g, b, a;
@@ -1032,12 +1131,16 @@ final class SoftwareTriangles {
       Array uvArr = currentVao.arrays[executable.uvLoc];
       u = uvArr.value(i, 0);
       v = uvArr.value(i, 1);
-      if (executable.uvMatrix != null) {
-        var transform = vs.uvTransform();
-        float[] m = executable.uvMatrix.mat;
-        double s = u * transform.scale() + transform.offset(), t = v * transform.scale() + transform.offset();
-        u = m[0] * s + m[4] * t + m[8] * transform.z() + m[12] * transform.w();
-        v = m[1] * s + m[5] * t + m[9] * transform.z() + m[13] * transform.w();
+      var transform = vs.uvTransform();
+      if (transform != null) {
+        u = u * transform.scale() + transform.offset();
+        v = v * transform.scale() + transform.offset();
+        if (executable.uvMatrix != null) {
+          float[] m = executable.uvMatrix.mat;
+          double s = u, t = v;
+          u = m[0] * s + m[4] * t + m[8] * transform.z() + m[12] * transform.w();
+          v = m[1] * s + m[5] * t + m[9] * transform.z() + m[13] * transform.w();
+        }
       }
     }
     double r = 1, g = 1, b = 1, al = 1;
@@ -1057,9 +1160,18 @@ final class SoftwareTriangles {
     boolean blend = c.enabled.contains(0xbe2);
     boolean cull = c.enabled.contains(0xb44);
     float[] depthBuf = depthTest ? s.depthBuffer() : null;
-    Uniform sampler = executable.samplerUniform;
-    TextureObj tex = sampler == null ? null : objects.textures.get(
-        ("samplerExternalOES".equals(sampler.type) ? boundExternal : boundTextures)[sampler.intVal]);
+    Uniform[] samplers = executable.samplers;
+    TextureObj[] textures = samplers == null ? null : new TextureObj[samplers.length];
+    int external = 0, plain = 0;
+    if (samplers != null) for (int i = 0; i < samplers.length; i++) {
+      Uniform sampler = samplers[i];
+      if (sampler == null) continue;
+      boolean oes = sampler.type.equals("samplerExternalOES");
+      int unit = sampler.intVal;
+      if (oes) external |= 1 << unit; else plain |= 1 << unit;
+      if ((external & plain) != 0) { c.error(INVALID_OPERATION); return; }
+      textures[i] = objects.textures.get((oes ? boundExternal : boundTextures)[unit]);
+    }
 
     Vertex[] polygon = new Vertex[10], scratch = new Vertex[10];
     int triIndex = 0;
@@ -1093,7 +1205,7 @@ final class SoftwareTriangles {
       if (n < 3) continue;
       Projected a = polygon[0].project(c.viewport, c.depthNear, c.depthFar);
       for (int j = 2; j < n; j++)
-        raster(c, s, depthBuf, tex, depthTest, blend, cull, a,
+        raster(c, s, depthBuf, textures, depthTest, blend, cull, a,
             polygon[j - 1].project(c.viewport, c.depthNear, c.depthFar),
             polygon[j].project(c.viewport, c.depthNear, c.depthFar));
     }
@@ -1108,7 +1220,7 @@ final class SoftwareTriangles {
     }
   }
 
-  private static boolean depthPass(int func, float z, float stored) {
+  private static boolean compare(int func, float z, float stored) {
     return switch (func) {
       case 0x200 -> false;           // GL_NEVER
       case 0x201 -> z < stored;      // GL_LESS
@@ -1170,11 +1282,22 @@ final class SoftwareTriangles {
     return SimpleShader.color(r, g, b, a);
   }
 
-  private int evalFragment(TextureObj tex, double w0, double w1, double w2, Projected a, Projected b, Projected d) {
+  private int evalFragment(TextureObj[] textures, double w0, double w1, double w2, Projected a, Projected b, Projected d) {
     float r = 1f, g = 1f, bl = 1f, al = 1f;
+    float red = 0, green = 0, blue = 0, alpha = 0;
     double invW = 0;
-    for (SimpleShader.Term term : executable.fragment.terms()) {
+    var terms = executable.fragment.terms();
+    for (int i = 0; i < terms.size(); i++) {
+      SimpleShader.Term term = terms.get(i);
       switch (term.kind()) {
+        case ADD -> {
+          red += r; green += g; blue += bl; alpha += al;
+          r = g = bl = al = 1;
+        }
+        case SCALAR -> {
+          float factor = Float.intBitsToFloat(term.argb());
+          r *= factor; g *= factor; bl *= factor; al *= factor;
+        }
         case LITERAL -> {
           int c = term.argb();
           al *= ((c >>> 24) & 255) / 255f;
@@ -1199,6 +1322,7 @@ final class SoftwareTriangles {
           double s = invW == 0 ? 1 : 1.0 / invW;
           double u = (w0 * a.uW + w1 * b.uW + w2 * d.uW) * s;
           double v = (w0 * a.vW + w1 * b.vW + w2 * d.vW) * s;
+          TextureObj tex = textures[i];
           int sample = tex == null ? 0xff000000 : tex.sample(u, v);
           al *= ((sample >>> 24) & 255) / 255f;
           r *= ((sample >>> 16) & 255) / 255f;
@@ -1207,18 +1331,20 @@ final class SoftwareTriangles {
         }
       }
     }
-    return SimpleShader.color(r, g, bl, al);
+    return SimpleShader.color(red + r, green + g, blue + bl, alpha + al);
   }
 
-  private void raster(SoftwareEgl.Context c, SoftwareEgl.Surface s, float[] depthBuf, TextureObj tex,
+  private void raster(SoftwareEgl.Context c, SoftwareEgl.Surface s, float[] depthBuf, TextureObj[] textures,
                       boolean depthTest, boolean blend, boolean cull, Projected a, Projected b, Projected d) {
     double signedArea = new Edge(a, b).side(d.x, d.y);
     if (!Double.isFinite(signedArea) || signedArea == 0) return;
+    boolean front = c.frontFace == 0x901 ? signedArea > 0 : signedArea < 0;
     if (cull) {
       if (c.cullFace == 0x408) return; // GL_FRONT_AND_BACK
-      boolean front = c.frontFace == 0x901 ? signedArea > 0 : signedArea < 0;
       if ((front && c.cullFace == 0x404) || (!front && c.cullFace == 0x405)) return;
     }
+    byte[] stencil = s.hasStencil && c.enabled.contains(0xb90) ? s.stencilBuffer() : null;
+    SoftwareEgl.Stencil face = front ? c.front : c.back;
     double area = signedArea;
     if (area < 0) { Projected swap = b; b = d; d = swap; area = -area; }
     int left = Math.max(0, (int) Math.floor(Math.min(a.x, Math.min(b.x, d.x))));
@@ -1244,6 +1370,10 @@ final class SoftwareTriangles {
         double px = x + s.sampleX;
         if (!ab.inside(px, py) || !bd.inside(px, py) || !da.inside(px, py)) continue;
         int idx = row + x;
+        if (stencil != null && !compare(face.func, face.ref & face.mask, stencil[idx] & 255 & face.mask)) {
+          face.apply(stencil, idx, face.fail);
+          continue;
+        }
         double w0 = 0, w1 = 0, w2 = 0;
         if (depthTest || !constant) {
           w0 = bd.side(px, py) * invArea;
@@ -1252,10 +1382,14 @@ final class SoftwareTriangles {
         }
         if (depthTest) {
           float z = (float) (w0 * a.z + w1 * b.z + w2 * d.z);
-          if (!depthPass(c.depthFunc, z, depthBuf[idx])) continue;
+          if (!compare(c.depthFunc, z, depthBuf[idx])) {
+            if (stencil != null) face.apply(stencil, idx, face.depthFail);
+            continue;
+          }
           if (c.depthMask) depthBuf[idx] = z;
         }
-        int srcArgb = constant ? constArgb : evalFragment(tex, w0, w1, w2, a, b, d);
+        if (stencil != null) face.apply(stencil, idx, face.pass);
+        int srcArgb = constant ? constArgb : evalFragment(textures, w0, w1, w2, a, b, d);
         int out = blend ? blendPixel(c, srcArgb, s.pixels[idx]) : srcArgb;
         s.pixels[idx] = (s.pixels[idx] & ~c.mask) | (out & c.mask);
       }

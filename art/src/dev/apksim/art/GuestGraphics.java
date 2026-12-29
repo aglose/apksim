@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 final class GuestGraphics {
   private final Vm vm;
   final SoftwareEgl egl = new SoftwareEgl("Landroid/opengl/");
-  final SoftwareEgl legacyEgl = new SoftwareEgl(NoGpu.KHRONOS + "egl/");
+  final SoftwareEgl legacyEgl = new SoftwareEgl(NoGpu.KHRONOS + "egl/", egl);
   private final Map<String, Obj> constants = new ConcurrentHashMap<>();
 
   GuestGraphics(Vm vm) { this.vm = vm; }

@@ -11,8 +11,9 @@ radios stays offline even after `network online`. `wifi signal DBM` and `wifi si
 signal. A launch with `--no-network` sets a separate ceiling in Vm.networkAllowed. Neither radio commands
 nor leaving airplane mode can lift it. `Connectivity.Profile` initializes the launch VM, the test discovery
 VM and each new test guest before application code runs. `--network-profile offline` starts with airplane
-mode on and remembers Wi-Fi for `network online`. `--no-network` always takes precedence, regardless of
-argument order. An unsupported profile fails at parse time. `JobsTest` covers the two kinds of offline
+mode on and remembers Wi-Fi for `network online`. `--no-network` blocks host traffic while preserving the
+reported profile. Declared children inherit both flags. The order of the two flags does not matter.
+An unsupported profile fails at parse time. `JobsTest` covers the two kinds of offline
 launch and recovery, and `art-check.py` verifies the launch policy through the control socket.
 
 `Connectivity` publishes the default transport, preferring Wi-Fi, and rechecks JobScheduler network
@@ -23,6 +24,11 @@ read the same radio state. Rebuild `art/res/dev/apksim/art/kit.dex` with `art/ki
 kit. `network reconnect` or switching the default transport closes tracked guest TCP sockets and disconnects
 tracked HTTP connections. This does not cover every native or channel-based connection, telephony state
 or traffic capture. The next sections cover traffic conditions and HAR replay.
+
+WifiTest checks the simulated open 5 GHz access point. ConnectivityManager redacts the network
+identity even if the caller can get it through WifiManager. TelephonyTest switches profiles and
+changes phone grants on a cached manager. DevicePolicyTest checks the password complexity and nearby
+streaming permissions on an unmanaged device. A regular phone grant leaves privileged queries denied.
 
 `JobsTest` checks mobile fallback, metering, Wi-Fi signal snapshots, socket closure, blocked jobs and the
 launch ceiling. The java-core fixture checks callback dispatch. A separate guest callback probe exercised
@@ -64,7 +70,7 @@ is served without the old gzip encoding or length.
 
 `HarReplay.install` saves the simulated radios before turning off the VM's host socket flag. Changing
 the profile changes the network reported to the app but keeps that flag off, including for translated
-ARM64 code. `--no-network` still disables the radios. The platform URL handlers answer HTTP and
+ARM64 code. `--no-network` still blocks host traffic. The platform URL handlers answer HTTP and
 HTTPS from the cursor. Java socket clients get an in-memory HTTP/1 stream. `ReplayWire` reads an
 ordinary or chunked request on the first read and replies with Connection close. `ReplayTls` only
 layers over that stream. It presents the recorded host certificate chain to the client. The TLS

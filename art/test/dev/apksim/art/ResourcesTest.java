@@ -9,6 +9,7 @@ import java.util.zip.*;
 public final class ResourcesTest {
   public static void main(String[] args) throws IOException {
     launchSelection();
+    frameworkActivity();
     Path apk = Files.createTempFile("art-assets-", ".apk");
     try {
       try (var z = new ZipOutputStream(Files.newOutputStream(apk))) {
@@ -62,6 +63,37 @@ public final class ResourcesTest {
     System.out.println("Asset checks passed");
   }
 
+  private static void frameworkActivity() throws IOException {
+    Path path = Path.of("testapks/framework-activity/framework-activity.apk");
+    Apk apk = Apk.read(path);
+    if (!apk.files().isEmpty()) throw new AssertionError("framework fixture must have no DEX");
+    if (!apk.launchTarget("android.app.Activity").equals(Framework.ACTIVITY)) throw new AssertionError("direct launch");
+    try {
+      apk.launchTarget(".Missing");
+      throw new AssertionError("substituted a framework activity for a missing class");
+    } catch (IllegalArgumentException expected) {
+      if (!expected.getMessage().contains("dev.apksim.frameworkactivity.Missing")) throw expected;
+    }
+    Vm vm = new Vm(apk.files(), apk.manifest().packageName());
+    vm.network = false;
+    try (var database = vm.framework.database; var threads = vm.threads) {
+      vm.resources.configure(path, "en-US");
+      Framework app = vm.framework;
+      app.manifest = apk.manifest();
+      app.device("phone");
+      app.application(app.manifest.application());
+      app.launch(apk.launchTarget(null));
+      Screen screen = app.stack.peek();
+      if (!screen.activity.type.equals(Framework.ACTIVITY) || !screen.info.name().endsWith(".Home"))
+        throw new AssertionError("lost framework activity or launcher alias");
+      var image = app.render();
+      try {
+        int pixel = image.getRGB(image.getWidth() / 2, image.getHeight() / 2);
+        if (pixel != 0xff156783) throw new AssertionError("window background " + Integer.toHexString(pixel));
+      } finally { Scratch.done(image); }
+    }
+  }
+
   private static void launchSelection() throws IOException {
     ArtManifest manifest;
     try (var zip = new ZipFile("testapks/launch-priority/launch-priority.apk")) {
@@ -70,6 +102,12 @@ public final class ResourcesTest {
     // Main selects a component after closing the APK and before installing the device's resource resolver.
     String pkg = "dev.apksim.launchpriority";
     String launcher = manifest.activityName(null);
+    try {
+      Apk.read(Path.of("testapks/launch-priority/launch-priority.apk"));
+      throw new AssertionError("accepted an APK missing its declared code");
+    } catch (IOException expected) {
+      if (!expected.getMessage().contains("no classes.dex") || !expected.getMessage().contains(pkg + ".High")) throw expected;
+    }
     if (!(pkg + ".High").equals(launcher)) throw new AssertionError("launcher " + launcher);
     for (String name : List.of(".Explicit", ".Alias")) {
       if (!(pkg + name).equals(manifest.activityName(name))) throw new AssertionError("enabled " + name);

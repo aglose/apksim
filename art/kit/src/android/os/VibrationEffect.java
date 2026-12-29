@@ -4,13 +4,46 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-/** What an app would have the motor do. This device has no motor, so an effect is checked, compared and passed on. */
+/** Vibration effects and their fallback on a simple on/off motor. */
 public abstract class VibrationEffect implements Parcelable {
   public static final int DEFAULT_AMPLITUDE = -1, EFFECT_CLICK = 0, EFFECT_DOUBLE_CLICK = 1, EFFECT_HEAVY_CLICK = 5,
       EFFECT_TICK = 2;
   private static final int ONCE = 1, WAVE = 2, PREDEFINED = 3, COMPOSED = 4, ENVELOPE = 5, REPEATING = 6;
 
   VibrationEffect() {}
+
+  // The first word is the index to repeat in this array, or -1. Positive durations
+  // drive the motor, negative ones pause it. A basic motor cannot play envelopes or primitives.
+  final long[] motorPattern() {
+    Made effect = (Made) this;
+    switch (effect.kind) {
+      case ONCE:
+      case WAVE:
+        long[] steps = new long[effect.times.length + 1];
+        steps[0] = effect.repeat < 0 ? -1 : effect.repeat + 1;
+        for (int i = 0; i < effect.times.length; i++)
+          steps[i + 1] = effect.amplitudes[i] == 0 ? -effect.times[i] : effect.times[i];
+        return steps;
+      case PREDEFINED:
+        // Approximate the framework's fallback pulses, without claiming hardware effect support.
+        switch (effect.amplitudes[0]) {
+          case EFFECT_CLICK: return new long[]{-1, 10};
+          case EFFECT_DOUBLE_CLICK: return new long[]{-1, 10, -30, 10};
+          case EFFECT_TICK: return new long[]{-1, 5};
+          case EFFECT_HEAVY_CLICK: return new long[]{-1, 20};
+          default: return null;
+        }
+      case REPEATING:
+        long[] intro = effect.parts.length == 1 ? new long[]{-1} : effect.parts[0].motorPattern();
+        long[] loop = effect.parts[effect.parts.length - 1].motorPattern();
+        if (intro == null || loop == null) return null;
+        long[] joined = Arrays.copyOf(intro, intro.length + loop.length - 1);
+        joined[0] = intro.length;
+        System.arraycopy(loop, 1, joined, intro.length, loop.length - 1);
+        return joined;
+      default: return null;
+    }
+  }
 
   /** Every kind of effect: what it is made of as plain numbers. */
   private static final class Made extends VibrationEffect {

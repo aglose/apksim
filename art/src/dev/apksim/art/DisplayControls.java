@@ -51,6 +51,7 @@ final class DisplayControls {
           if (arg.isEmpty()) return app.profile.name();
           device(app, arg);
           SensorControls.deviceChanged(app.vm);
+          Vibrations.deviceChanged(app.vm);
           app.windows.touchMode = !app.tv;
         }
         case "rotate" -> {

@@ -252,7 +252,10 @@ final class Framework {
       vm.call(activity, "onPostCreate", "(Landroid/os/Bundle;)V", saved);
       resume(screen);
     }
-    if (old != null && !screen.finishing && (manifest == null || !manifest.dialog(target))) stop(old);
+    if (old != null && !screen.finishing && (manifest == null || !manifest.dialog(target))) {
+      // An opaque window also covers activities left visible below a floating one.
+      for (Screen below : List.copyOf(stack)) if (below != screen && below.started) stop(below);
+    }
     dirty = true;
     if (tv) windows.touchMode = false;
     return screen;
@@ -331,8 +334,17 @@ final class Framework {
       if (next != null && !next.finishing && !behind.away) {
         if (next.recreate) recreate(next); // its configuration changed while it was covered
         else {
-          restart(next);
-          resume(next);
+          // A stopped activity uncovered under a floating one returns to paused through
+          // restart, start, resume and pause, as in ActivityThread's transaction lifecycle.
+          for (Screen below : List.copyOf(stack)) {
+            if (below.finishing) continue;
+            if (below == next || !below.started) {
+              restart(below);
+              resume(below);
+              if (below != next) pause(below);
+            }
+            if (!below.translucent()) break;
+          }
         }
       }
       dirty = true;
@@ -429,6 +441,8 @@ final class Framework {
       lastFrameNs = nowNs;
       nextFrameNs = nextVsync(nowNs);
       windows.frame();
+      TestMovies movies = vm.movies;
+      if (movies != null) movies.capture(windows);
     }
     AppRestarts.check(vm);
   }

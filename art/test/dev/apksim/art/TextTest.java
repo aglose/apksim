@@ -120,6 +120,40 @@ public final class TextTest {
     expect(1, vm.call(list, "equals", "(Ljava/lang/Object;)Z", vm.callStatic(type, "forLanguageTags", "(Ljava/lang/String;)" + type, "pl-PL,en-GB")));
   }
 
+  private static void press(Text.Edit field, int code, int meta, int start, int end) {
+    expect(field.onKeyDown(code, Keys.make(field.vm, 0, code, meta)), "unhandled key " + code);
+    expect(start, field.getSelectionStart());
+    expect(end, field.getSelectionEnd());
+    expect(start != end, field.hasSelection());
+  }
+
+  private static void keyboard(Vm vm) {
+    Obj peer = vm.construct("Landroid/widget/EditText;", "(Landroid/content/Context;)V", vm.framework.stack.element().activity);
+    Text.Edit field = (Text.Edit) peer.data;
+    int ctrl = 0x1000, shift = 1, left = 21, right = 22;
+    field.setText("one,  two 42");
+    field.setSelection(12);
+    press(field, left, 0x2000, 10, 10); // left Ctrl bit alone
+    press(field, left, ctrl | shift, 10, 6);
+    press(field, left, ctrl | shift, 10, 0);
+    press(field, left, ctrl | shift, 10, 0); // no earlier word
+    press(field, right, ctrl | shift, 10, 3);
+    press(field, right, ctrl, 9, 9);
+    press(field, right, ctrl, 12, 12);
+    press(field, right, ctrl, 12, 12);
+    field.setSelection(6, 9);
+    expect(!field.onKeyDown(277, Keys.make(vm, 0, 277, shift)), "modified CUT");
+    press(field, 278, 0, 9, 9); // copy
+    field.setSelection(3, 0);
+    press(field, 279, 0, 3, 3); // replace a reversed selection
+    expect("two,  two 42", field.getText().toString());
+    field.setSelection(6, 10);
+    press(field, 277, 0, 6, 6);
+    expect("two,  42", field.getText().toString());
+    press(field, 279, 0, 10, 10);
+    expect("two,  two 42", field.getText().toString());
+  }
+
   /** What a keyboard does to the text behind a BaseInputConnection. */
   private static void editing(Vm vm) {
     Obj connection = vm.allocate(InputConnections.BASE);
@@ -182,6 +216,7 @@ public final class TextTest {
     locales(vm);
     iterator(vm);
     editing(vm);
+    keyboard(vm);
     String utils = "Landroid/text/TextUtils;", cs = "Ljava/lang/CharSequence;", text = "Ljava/lang/String;";
     Object[] checks = {
         "a, b", vm.callStatic(utils, "join", "(" + cs + "Ljava/lang/Iterable;)" + text, ", ", new java.util.ArrayList<>(java.util.List.of("a", "b"))),

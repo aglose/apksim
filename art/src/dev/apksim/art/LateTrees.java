@@ -17,6 +17,12 @@ final class LateTrees {
 
   boolean on() { return on; }
 
+  void enable(Vm vm) {
+    if (on) return;
+    on = true;
+    for (Object listener : List.copyOf(vm.framework.context.accessibilityListeners)) vm.call(listener, STATE, "(Z)V", 1);
+  }
+
   /** Whether a command that reads the tree has to wait for it. */
   boolean holds(Vm vm, String line) {
     if (!(line.equals("nodes") || line.startsWith("ui ") || line.startsWith("uiautomator dump") || line.startsWith("nodes ") || line.startsWith("tap-text ")) || vm.framework.finished()) return false;
@@ -26,9 +32,8 @@ final class LateTrees {
     if (until == 0) {
       until = System.nanoTime() + 3_000_000_000L;
       if (!on) {
-        on = true;
         System.err.println("[apksim] accessibility on: a view describes itself only for a screen reader");
-        for (Object listener : List.copyOf(vm.framework.context.accessibilityListeners)) vm.call(listener, STATE, "(Z)V", 1);
+        enable(vm);
       }
     }
     return System.nanoTime() < until;

@@ -100,6 +100,11 @@ public final class HarReplayTest {
       expect(true, Connectivity.command(locked, "online").startsWith("error:"));
       try { open(locked, "/").getResponseCode(); throw new AssertionError("bypassed --no-network"); }
       catch (UnknownHostException expected) { }
+      Vm visible = start(template, Connectivity.Profile.ONLINE.blockedLaunch());
+      expect(true, Connectivity.active(visible) != null);
+      expect(false, visible.network);
+      try { open(visible, "/").getResponseCode(); throw new AssertionError("allowed replay on a blocked launch"); }
+      catch (UnknownHostException expected) { }
       System.out.println("ART network replay passed");
     } finally {
       Files.deleteIfExists(har);

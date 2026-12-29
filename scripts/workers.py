@@ -485,7 +485,7 @@ class Run:
                         self.queue.append(Unit([t], alone=True, retry=unit.retry + 1))
                 if unit.retry:
                     self.core.RETRIED[t] = (unit.retry, self.first_failure.get(t, ""))
-                    if res[2] != "failed":
+                    if res[2] != "failed" and self.core.ENGINE != "art":
                         forget_failure(self.core, a, t)
                 self.results[t] = res
             if results:
@@ -522,6 +522,8 @@ class Run:
         core, start = self.core, time.time()
         names = ",".join(f"{core.escape_selector(c)}#{core.escape_selector(m)}" for c, m in unit.tests)
         fresh = not proc.ran
+        if unit.retry and core.ENGINE == "art":
+            core.prepare_art_retry(self.a, *unit.tests[0])
         r = proc.request([("class", names)])
         results, left = outcome(core, unit.tests, r)
         if unit.alone:  # (its time is its process's, as --isolate reports it: what --timings must plan for)

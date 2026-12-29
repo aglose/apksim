@@ -378,10 +378,60 @@ public final class InstrumentationTest {
     }
   }
 
+  private static void dependencyRecords(String suite, String test) throws Exception {
+    String prefix = "INSTRUMENTATION_APKSIM_DEPS: ";
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+      out.print("progress");
+      TestDependencies deps = new TestDependencies("fixture", out);
+      deps.probe("Lfixture/Body;").hit();
+      deps.defer(suite, test);
+      deps.probe("L\1loader/fixture/Other;").hit();
+      deps.defer(suite, "other");
+      if (bytes.toString(StandardCharsets.UTF_8).contains(prefix + "T\t")) throw new AssertionError("early result");
+      deps.probe("Lfixture/Teardown;").hit();
+      out.print("progress");
+      deps.finish(suite, null);
+      List<String> lines = bytes.toString(StandardCharsets.UTF_8).lines().filter(l -> l.startsWith(prefix))
+          .map(l -> l.substring(prefix.length())).toList();
+      if (!lines.equals(List.of("P\tfixture/", "C\t0\tfixture.Teardown", "G\t" + suite + "\t0",
+          "C\t1\tfixture.Body", "T\t" + suite + "\t" + test + "\t1",
+          "C\t2\tfixture.Other", "T\t" + suite + "\tother\t2"))) throw new AssertionError(lines);
+
+      Vm vm = VmTest.vm();
+      try (var threads = vm.threads) {
+        vm.dependencies = deps;
+        var method = (TestDependencies.Probed) vm.definition("Lfixture/Semantics;").declared(
+            vm.key("once", "()Ljava/lang/String;"));
+        char[] frame = method.insns();
+        char[] original = method.line(frame, -1, 0);
+        original[0] = TestCoverage.MARK;
+        try {
+          method.line(frame, -1, 0);
+          throw new AssertionError("original marker accepted");
+        } catch (IllegalArgumentException expected) {}
+        try {
+          method.line(original, 0, 0);
+          throw new AssertionError("marker accepted twice");
+        } catch (IllegalArgumentException expected) {}
+      }
+    }
+    String old = System.setProperty("apksim.deps", "true");
+    try {
+      String result = run(0, APP, TEST, Map.of("class", suite, "fixture", "given"));
+      if (result.indexOf(prefix + "T\t" + suite + "\t" + test) <= result.indexOf("INSTRUMENTATION_STATUS_CODE: 0"))
+        throw new AssertionError(result);
+    } finally {
+      if (old == null) System.clearProperty("apksim.deps");
+      else System.setProperty("apksim.deps", old);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     failedTeardown();
     String ruleClass = "dev.apksim.manifestfixture.ClassRuleArgumentsTest";
     String ruleTest = "theClassesFixturesHadTheRunsArguments";
+    dependencyRecords(ruleClass, ruleTest);
     String all = run(0, APP, TEST, Map.of("fixture", "given"));
     List<String> methods = results(all, 0, 5);
     if (!methods.equals(results(all, 1, 5)) || !methods.contains(METHOD) || !methods.contains(ruleTest) || !all.contains("OK (5 tests)"))

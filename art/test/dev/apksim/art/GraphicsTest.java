@@ -118,6 +118,35 @@ public final class GraphicsTest {
     gl.call("glColorMask", 1, 1, 1, 1);
     gl.call("glDrawArrays", 4, 0, 3);
     check(gl.rgba(1, 0) == 0x00ff00ff && gl.rgba(0, 0) == 0xff0000ff, "viewport origin and extent");
+    // The clockwise triangle covers the viewport. Masked clear changes one pixel of the back-face test.
+    gl.call("glViewport", 0, 0, 4, 4);
+    gl.call("glClearStencil", 0xa0);
+    gl.call("glClear", 0x4400);
+    gl.call("glEnable", 0xc11);
+    gl.call("glScissor", 1, 0, 1, 1);
+    gl.call("glStencilMask", 15);
+    gl.call("glClearStencil", 5);
+    gl.call("glClear", 0x400);
+    gl.call("glDisable", 0xc11);
+    gl.call("glEnable", 0xb90);
+    gl.call("glStencilFunc", 0x200, 0, 255);
+    gl.call("glStencilFuncSeparate", 0x405, 0x202, 0xa5, 255);
+    gl.call("glStencilOp", 0x1e01, 0x1e00, 0x1e02); // REPLACE, KEEP, INCR
+    gl.call("glDrawArrays", 4, 0, 3);
+    check(gl.rgba(1, 0) == 0x00ff00ff && gl.rgba(0, 0) == 0x0000ffff, "back-face stencil and masked scissor");
+    gl.call("glClear", 0x4000);
+    gl.call("glStencilFunc", 0x202, 6, 15);
+    gl.call("glEnable", 0xb71);
+    gl.call("glDepthFunc", 0x200);
+    gl.call("glStencilOpSeparate", 0x405, 0x1e00, 0x150a, 0x1e00);
+    gl.call("glDrawArrays", 4, 0, 3);
+    gl.call("glDepthFunc", 0x201);
+    gl.call("glDisable", 0xb71);
+    gl.call("glStencilFunc", 0x202, 0xa9, 255);
+    gl.call("glDrawArrays", 4, 0, 3);
+    check(gl.rgba(1, 0) == 0x00ff00ff && gl.rgba(0, 0) == 0x0000ffff, "stencil increment then masked invert on depth failure");
+    gl.call("glDisable", 0xb90);
+    gl.call("glStencilMask", -1);
     gl.call("glDeleteProgram", program);
     check((int) gl.call("glIsProgram", program) == 1, "current program remains live");
     gl.call("glUseProgram", 0);
@@ -244,6 +273,78 @@ public final class GraphicsTest {
     gl.call("glDisable", 0xbe2);
     gl.call("glDisable", 0xb44);
     gl.call("glDisable", 0xb71);
+
+    // Read back a 2D upload, draw through an attachment, then sample the same texture on the pbuffer.
+    int[] objects = new int[3];
+    gl.call("glGenFramebuffers", 1, objects, 0);
+    gl.call("glGenRenderbuffers", 1, objects, 1);
+    gl.call("glGenTextures", 1, objects, 2);
+    gl.call("glBindTexture", 0xde1, objects[2]);
+    gl.call("glTexStorage2D", 0xde1, 1, 0x8058, 1, 2);
+    gl.call("glTexParameteri", 0xde1, 0x2800, 0x2600);
+    gl.call("glTexSubImage2D", 0xde1, 0, 0, 0, 1, 2, 0x1908, 0x1401, texData);
+    gl.call("glBindFramebuffer", 0x8d40, objects[0]);
+    gl.call("glFramebufferTexture2D", 0x8d40, 0x8ce0, 0xde1, objects[2], 0);
+    check(gl.rgba(0, 0) == 0xff0000ff && gl.rgba(0, 1) == 0x0000ffff, "texture attachment row order");
+    gl.call("glBindRenderbuffer", 0x8d41, objects[1]);
+    gl.call("glRenderbufferStorage", 0x8d41, 0x8d48, 1, 2);
+    gl.call("glFramebufferRenderbuffer", 0x8d40, 0x8d20, 0x8d41, objects[1]);
+    gl.call("glGetFramebufferAttachmentParameteriv", 0x8d40, 0x8d20, 0x8cd1, status, 0);
+    check(status[0] == objects[1], "stencil attachment name");
+    gl.call("glEnable", 0xc11);
+    gl.call("glScissor", 0, 1, 1, 1);
+    gl.call("glClearColor", 0, one, 0, one);
+    gl.call("glClear", 0x4000);
+    gl.call("glDisable", 0xc11);
+    gl.call("glBindFramebuffer", 0x8d40, 0);
+    gl.call("glUniformMatrix4fv", mvpLoc, 1, 0, identity, 0);
+    gl.call("glUniform4f", tintLoc, one, one, one, one);
+    gl.call("glDrawElements", 4, 6, 0x1403, 0);
+    check(gl.rgba(0, 0) == 0xff0000ff && gl.rgba(0, 3) == 0x00ff00ff, "sample framebuffer pixels");
+    // A sampler array contributes two nonzero samples and a 2D sampler contributes a third.
+    gl.compile(0x8b30, "#if 1\nprecision mediump float; void main(){gl_FragColor=vec4(1.);}", false);
+    int mixed = gl.compile(0x8b30, """
+        #extension GL_OES_EGL_image_external : require
+        #if defined(GL_OES_EGL_image_external)
+        #define VIDEO samplerExternalOES
+        #else
+        #error missing external texture support
+        #endif
+        precision mediump float;
+        uniform VIDEO frames[2];
+        uniform sampler2D still;
+        varying vec2 vUv;
+        void main() {
+          gl_FragColor = texture2D(frames[0], vUv) * .25 + .5 * texture2D(frames[1], vUv) + texture2D(still, vUv) * .25;
+        }
+        """, true);
+    gl.call("glDetachShader", texProg, vboFs);
+    gl.call("glAttachShader", texProg, mixed);
+    gl.linked(texProg, true);
+    int frames = (int) gl.call("glGetUniformLocation", texProg, "frames");
+    check(frames >= 0 && (int) gl.call("glGetUniformLocation", texProg, "frames[1]") == frames + 1, "array locations");
+    int[] info = new int[2];
+    check("frames[0]".equals(gl.call("glGetActiveUniform", texProg, 1, info, 0, info, 1))
+        && info[0] == 2 && info[1] == 0x8d66, "active sampler array");
+    gl.call("glUniformMatrix4fv", (int) gl.call("glGetUniformLocation", texProg, "uMvp"), 1, 0, identity, 0);
+    gl.call("glDrawElements", 4, 6, 0x1403, 0);
+    check((int) gl.call("glGetError") == 0x502, "different sampler types cannot share a texture unit");
+    gl.call("glUniform1i", (int) gl.call("glGetUniformLocation", texProg, "still"), 1);
+    gl.call("glUniform1iv", frames, 2, new int[]{2, 3}, 0);
+    int[] videos = new int[2];
+    gl.call("glGenTextures", 2, videos, 0);
+    for (int i = 0; i < videos.length; i++) {
+      gl.call("glActiveTexture", 0x84c2 + i);
+      int color = i == 0 ? 0xff00ff00 : 0xff0000ff;
+      check(egl.currentContext().triangles.external(videos[i], new Textures.Frame(1, 1, new int[]{color}, 0)), "external frame");
+    }
+    gl.call("glDrawElements", 4, 6, 0x1403, 0);
+    check(gl.rgba(0, 0) == 0x404080ff && gl.rgba(0, 3) == 0x008080ff, "weighted external and 2D samples");
+    gl.call("glDeleteTextures", 2, videos, 0);
+    gl.call("glDeleteShader", mixed);
+    gl.call("glDeleteFramebuffers", 1, objects, 0);
+    gl.call("glDeleteRenderbuffers", 1, objects, 1);
+    gl.call("glDeleteTextures", 1, objects, 2);
     gl.call("glBindBuffer", 0x8892, 0);
     gl.call("glBindBuffer", 0x8893, 0);
     gl.call("glDeleteBuffers", 2, bufs, 0);
@@ -273,7 +374,7 @@ public final class GraphicsTest {
     check(d != vm.framework.context.instance(display), "default EGL display");
     check((int) gl.call("eglInitialize", "Z", d, out, 1, out, 2) == 1 && out[1] == 1 && out[2] == 4, "EGL version");
     Object[] configs = new Object[2];
-    int[] attrs = {0x3040, 0x40, 0x3033, 1, 0x3024, 8, 0x3038}; // EGL_OPENGL_ES3_BIT
+    int[] attrs = {0x3040, 0x40, 0x3033, 1, 0x3024, 8, 0x3026, 8, 0x3038}; // ES3, eight stencil bits
     check((int) gl.call("eglChooseConfig", "Z", d, attrs, 0, configs, 1, 1, out, 0) == 1 && out[0] == 1, "ES3 config");
     Object empty = vm.framework.context.instance(context);
     Object c = gl.call("eglCreateContext", context, d, configs[1], empty, new int[]{0x3098, 2, 0x3038}, 0);
@@ -374,6 +475,15 @@ public final class GraphicsTest {
     Platform.invoke(vm, "Landroid/opengl/GLES30;", "glBindVertexArray(I)V", null, new Object[]{0});
     Platform.invoke(vm, "Landroid/opengl/GLES30;", "glDeleteVertexArrays(I[II)V", null, new Object[]{1, vaos, 0});
     check((int) gl.call("eglMakeCurrent", "Z", d, p, p, c) == 1 && gl.call("eglGetCurrentContext", context) == c, "bind");
+    String legacy = NoGpu.KHRONOS + "egl/EGL";
+    Object api = vm.callStatic(legacy + "Context;", "getEGL", "()" + legacy + ";");
+    Object bound = vm.call(api, "eglGetCurrentDisplay", "()" + legacy + "Display;");
+    Object noSurface = vm.framework.context.instance(legacy + "Surface;");
+    Object noContext = vm.framework.context.instance(legacy + "Context;");
+    String makeCurrent = "(" + legacy + "Display;" + legacy + "Surface;" + legacy + "Surface;" + legacy + "Context;)Z";
+    check((int) vm.call(api, "eglMakeCurrent", makeCurrent, bound, noSurface, noSurface, noContext) == 1
+        && gl.call("eglGetCurrentContext", context) == empty, "EGL10 unbinds EGL14 current context");
+    check((int) gl.call("eglMakeCurrent", "Z", d, p, p, c) == 1, "rebind after legacy unbind");
     check((int) gl.call("eglDestroyContext", "Z", d, c3) == 1, "destroy ES3 context");
     var worker = new java.util.concurrent.FutureTask<>(() -> gl.call("eglGetCurrentContext", context) == empty
         && (int) gl.call("eglMakeCurrent", "Z", d, p, p, c) == 0 && (int) gl.call("eglGetError", "I") == 0x3002);
@@ -402,14 +512,32 @@ public final class GraphicsTest {
     check(gl.call("glGetString", "Ljava/lang/String;", 0x1f02).toString().startsWith("OpenGL ES 2.0"), "GL version");
     gl.call("glGetIntegerv", "V", 0xd33, out, 0);
     check(out[0] == 4096, "largest texture");
-    gl.call("glEnable", "V", 0xb90); // GL_STENCIL_TEST remains unsupported
-    check(gl.call("glDrawArrays", "V", 4, 0, 3) == Platform.MISSING, "a stencil-tested draw must be refused by name");
-    gl.call("glDisable", "V", 0xb90);
+    gl.call("glGetIntegerv", "V", 0xd57, out, 0);
+    check(out[0] == 8, "default stencil buffer");
     triangles(vm.framework.graphics.egl);
     Object ten = Platform.invoke(vm, "Ljavax/microedition/khronos/egl/EGLContext;", "getGL()Ljavax/microedition/khronos/opengles/GL;", (Vm.Obj) c, new Object[0]);
     check(vm.isInstance(ten, "Ljavax/microedition/khronos/opengles/GL11;") && vm.isInstance(ten, "Ljavax/microedition/khronos/opengles/GL10Ext;"), "GL object");
     Object texture = vm.construct(Textures.TYPE, "(I)V", 0);
     vm.call(texture, "setDefaultBufferSize", "(II)V", 17, 9);
+    Vm.Obj producer = vm.construct(GuestSurface.SURFACE, "(" + Textures.TYPE + ")V", texture);
+    GuestSurface buffer = (GuestSurface) producer.data;
+    for (int width : new int[]{23, 17}) {
+      Object stale = width == 23 ? vm.call(producer, "lockCanvas", "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", (Object) null)
+          : vm.call(producer, "lockHardwareCanvas", "()Landroid/graphics/Canvas;");
+      vm.call(texture, "setDefaultBufferSize", "(II)V", width, 9);
+      vm.call(producer, "unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", stale);
+      check(buffer.valid() && !buffer.painted(), "a resize retires the canvas already locked");
+      Object fresh = vm.call(producer, "lockCanvas", "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", (Object) null);
+      check((int) vm.call(fresh, "getWidth", "()I") == width, "the next canvas uses the new size");
+      vm.call(producer, "unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", fresh);
+      check(buffer.painted(), "the resized producer accepts new frames");
+    }
+    vm.call(buffer.wrapper(), "release", "()V");
+    check(buffer.valid() && buffer.painted(), "a wrapper does not own the texture producer");
+    vm.call(producer, "release", "()V");
+    check(!buffer.valid() && !buffer.painted(), "release frees texture producer pixels");
+    vm.call(texture, "setDefaultBufferSize", "(II)V", 17, 9);
+    check(!buffer.valid(), "texture resize cannot revive a released producer");
     Object target = gl.call("eglCreateWindowSurface", surface, d, configs[1], texture, null, 0);
     check((int) gl.call("eglQuerySurface", "Z", d, target, 0x3057, out, 0) == 1 && out[0] == 17,
         "standalone SurfaceTexture width");
@@ -419,13 +547,46 @@ public final class GraphicsTest {
     check((int) gl.call("eglSwapBuffers", "Z", d, target) == 0 && (int) gl.call("eglGetError", "I") == 0x300b,
         "released texture rejects new frames");
     check((int) gl.call("eglDestroySurface", "Z", d, target) == 1, "destroy texture surface");
+    // A draw before traversal makes the texture. A guest Canvas reading a frame can
+    // swap again, or lose the entire display, without invalidating its own snapshot.
+    vm.framework.launch("Landroid/app/Activity;");
+    Object activity = vm.framework.stack.element().activity;
+    Vm.Obj peer = vm.construct("Landroid/view/TextureView;", "(Landroid/content/Context;)V", activity);
+    vm.call(activity, "setContentView", "(Landroid/view/View;)V", peer);
+    vm.call(peer, "layout", "(IIII)V", 0, 0, 4, 4);
+    vm.call(peer, "draw", "(Landroid/graphics/Canvas;)V", vm.construct("Landroid/graphics/Canvas;"));
+    Surfaces.Texture view = (Surfaces.Texture) peer.data;
+    check(view.isAvailable(), "texture on first draw");
+    Object window = gl.call("eglCreateWindowSurface", surface, d, configs[1], view.getSurfaceTexture(), null, 0);
+    check((int) gl.call("eglMakeCurrent", "Z", d, window, window, c) == 1, "bind view");
+    gl.call("glColorMask", "V", 1, 1, 1, 1);
+    gl.call("glClearColor", "V", one, 0, 0, one);
+    gl.call("glClear", "V", 0x4000);
+    gl.call("eglSwapBuffers", "Z", d, window);
+    var first = view.acquire();
+    gl.call("glClearColor", "V", 0, one, 0, one);
+    gl.call("glClear", "V", 0x4000);
+    gl.call("eglSwapBuffers", "Z", d, window);
+    var second = view.acquire();
+    view.release(second);
+    gl.call("eglSwapBuffers", "Z", d, window);
+    var last = view.acquire();
+    view.release(last);
     Object none = vm.framework.context.instance(surface);
     check((int) gl.call("eglMakeCurrent", "Z", d, none, none, empty) == 1, "unbind");
     check((int) gl.call("eglDestroySurface", "Z", d, p) == 1 && (int) gl.call("eglDestroyContext", "Z", d, c) == 1, "destroy");
     check((int) gl.call("eglMakeCurrent", "Z", d, p, p, c) == 0 && (int) gl.call("eglGetError", "I") == 0x3006, "deleted context");
     gl.call("eglInitialize", "Z", d, out, 0, out, 1); // a second user of the display
     check((int) gl.call("eglTerminate", "Z", d) == 1 && (int) gl.call("eglGetConfigs", "Z", d, null, 0, 0, out, 0) == 1, "still initialized");
+    pixel(Bitmaps.image(second.bitmap), 0, 0, 0xff00ff00);
     check((int) gl.call("eglTerminate", "Z", d) == 1 && (int) gl.call("eglGetConfigs", "Z", d, null, 0, 0, out, 0) == 0, "terminate");
+    check(second.bitmap.data instanceof Bitmaps.Gone, "retired picture freed with display");
+    pixel(Bitmaps.image(first.bitmap), 0, 0, 0xffff0000);
+    view.release(first);
+    check(first.bitmap.data instanceof Bitmaps.Gone, "reader outlives display");
+    pixel(Bitmaps.image(last.bitmap), 0, 0, 0xff00ff00);
+    vm.call(activity, "setContentView", "(Landroid/view/View;)V", vm.construct("Landroid/view/View;", "(Landroid/content/Context;)V", activity));
+    check(last.bitmap.data instanceof Bitmaps.Gone, "last frame freed with view");
   }
 
   /** What alpha an app writes shows only in a surface whose format has it, and swaps go at the display's rate. */
