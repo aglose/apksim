@@ -360,6 +360,14 @@ short = seed_of({"Home": (None, ["Alpha"]), "A": ("Home", [])}, [("Home", "Alpha
 short["screens"][0]["unlisted"] = True
 x, st, ed = seeded(short, ["Home"], {"Home": ("Home", False)}, {"Home": (["Alpha", "Beta"], [("Alpha", "A"), ("Beta", "A")], False)})
 assert ed == same and st["Home"] == "same" and "unlisted" not in x.screens["Home"], (st, ed)
+# It does know what it had: a control that is gone, and one that leads elsewhere.
+two = seed_of({"Home": (None, ["Alpha", "Beta"]), "A": ("Home", [])}, [("Home", "Alpha", "A"), ("Home", "Beta", "A")], unexplored=["Home"], partly_explored=["Home"])
+two["screens"][0]["unlisted"] = True
+x, st, ed = seeded(two, ["Home"], {"Home": ("Home", False)}, {"Home": (["Beta", "Gamma"], [("Beta", "Home"), ("Gamma", "A")], False)})
+ud = x.comparison["compare"][0]["ui_diff"]["controls"]
+assert st["Home"] == "changed" and ud["removed"] == ["Alpha"] and "added" not in ud, ud
+assert ed == {"added": [], "removed": [{"from": "Home", "action": "Alpha", "base_to": "A"}],
+              "retargeted": [{"from": "Home", "action": "Beta", "to": "Home", "base_to": "A"}]}, ed
 x, st, ed = seeded(short, ["A"], {"A": ("A", False)}, {"A": ([], [], False)})
 assert x.screens["Home"]["unlisted"] and x.unexplored() == ["Home"], x.screens["Home"]
 # The second of two controls with one name is not vouched for by the first.

@@ -4419,9 +4419,10 @@ class SeedCompare:
         return bc
 
     def read_controls(self, base_id, sid):
-        """Whether both walks read the screen's controls (each explored it)."""
+        """Whether both walks read the screen's controls (each explored it), if only in part: ui_diff knows an `unlisted` one."""
         explored = getattr(self.new, "explored", None)
-        return base_id not in self.seed.get("unexplored", []) and (explored is None or sid in explored)
+        return (base_id not in self.seed.get("unexplored", []) or bool(self.seed_by_id[base_id].get("unlisted"))) \
+            and (explored is None or sid in explored)
 
     def compare(self, sid, inst):
         """Compares one walked screen with its base and prints its `compare` event. Once only."""

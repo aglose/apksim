@@ -157,8 +157,9 @@ Three ways to walk what a signed-in user sees, from least to most set-up:
    under it, and is not scrolled further. The walk waits for the drag to end before it reads, also on a slow machine: a list
    seen half way is cut at other rows, and so has another id than where it stops. A drag that has not ended after 60 s is given
    up: a `flaky` finding and a line in `incomplete` say that not every control below the fold was listed, and the screen is
-   in `partly_explored`, with `unlisted: true`. `--base` and `--diff-seed` then do not take a control or a transition that is missing
-   from such a list for one the build lacks; its text, its picture and the controls that were read are compared. Two limits:
+   in `partly_explored`, with `unlisted: true`. A control or a transition that such a list lacks is then not called
+   removed by `--base` and `--diff-seed` (nor added, when the base build's or the seed's list is the short one). The controls
+   it has, its text and its picture are compared. Two limits:
    - a screen that only the controls not listed lead to is missing from that walk, so `--base` can still call it new or gone, and
      `--diff-seed` can call it new. Look at `incomplete` first, and walk again;
    - over a WebView that is still drawing its page, `settle` names the page and not the drag, so that drag is waited for

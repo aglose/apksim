@@ -863,7 +863,7 @@ def unlisted():
         far = {data["nodes"][i]["t"] for i in range(len(ids)) if data["nodes"][i].get("far")}
         return {"base": (*labels(ui), *moved), "seed": (*labels(pair.get("ui_diff")), *routes(doc["edge_changes"])),
                 "pair": pair, "far": far, "screens": {s["title"]: s for s in nd["screens"]}, "base_screen": b.screens[home],
-                "gone": {p["status"] for p in pairs} - {"same"}}
+                "apart": {p["status"] for p in pairs} - {"same"}}
     none = (set(), set(), set(), set(), set())
     both = ("base", "seed")
     keep, crawl.DRAG_MAX_S = crawl.DRAG_MAX_S, 0
@@ -889,13 +889,18 @@ def unlisted():
               "in a list the new walk cut short, a control only it has and a route that moved are told, one it lacks is not",
               str({m: got[m] for m in both})[:600])
         got = seen(full, {**stuck, **differ})
-        check(got["base"][:2] == (set(), {"View 2"}) and not any(got[m][2] for m in both) and got["seed"][3:] == ({"View 2"}, {"Open 3"}),
-              "in one the base walk cut short, the reverse", str({m: got[m] for m in both})[:600])
+        want = (set(), {"View 2"}, set(), {"View 2"}, {"Open 3"})
+        check(all(got[m] == want for m in both) and got["pair"]["status"] == "changed", "in one the base walk cut short, the reverse",
+              str({m: got[m] for m in both})[:600])
         got = seen(stuck, {**full, "more": (12,)})
-        check("gone" in got["gone"] and got["far"] == {"Extra12"}, "a screen gone behind a part that was not read is marked as one that may still be there",
-              str((got["gone"], got["far"])))
+        check("gone" in got["apart"] and got["far"] == {"Extra12"}, "a screen gone behind a part that was not read is marked as one that may still be there",
+              str((got["apart"], got["far"])))
         got = seen(stuck, {**full, "more": (3,)})
-        check("gone" in got["gone"] and not got["far"], "one gone behind a control that was read and tried is not", str((got["gone"], got["far"])))
+        check("gone" in got["apart"] and not got["far"], "one gone behind a control that was read and tried is not", str((got["apart"], got["far"])))
+        got = seen({**full, "more": (12,)}, stuck)
+        check("new" in got["apart"] and got["far"] == {"Extra12"}, "a new screen behind a part the base did not read may not be new", str((got["apart"], got["far"])))
+        got = seen({**full, "more": (3,)}, stuck)
+        check("new" in got["apart"] and not got["far"], "one behind a control the base read and tried is new", str((got["apart"], got["far"])))
     finally:
         crawl.DRAG_MAX_S = keep
 
