@@ -71,6 +71,7 @@ CHECKS = [
     ("relaunch.sh check", ["scripts/check-relaunch.sh"]),
     ("instrument runners check", ["scripts/check-instrument-runners.sh"]),
     ("picker types check", ["scripts/check-picker-types.sh"]),
+    ("Links an app opens outside itself", ["scripts/check-host-links.sh"]),
     ("Resource id guard check", ["scripts/check-resource-ids.sh"]),
     ("locale settle with no slot", ["scripts/check-launch-locale.sh", "--settle-missing-slot"]),
     ("Data slot namespaces", [sys.executable, "scripts/check-data-slots.py"]),

@@ -444,14 +444,7 @@ final class DeviceControls {
     if (redirect != null && window && signIn(uri, redirect)) return true;
     // The tab handles links for serve and Beam (even with a hidden or detached window), and sign-ins the Mac
     // cannot wait for. Its user can paste the final address back as `open URL` (HostLinks).
-    if (web && (!window || redirect != null) && HostLinks.offer(uri.toString(), redirect == null ? null : redirect.toString())) {
-      System.err.println("[apksim] link handed to the watching tab: " + uri.getScheme() + "://" + uri.getAuthority()
-          + (redirect != null ? " (a sign-in, back to " + redirect.getScheme() + "://)" : ""));
-      return true;
-    }
-    if (web && BeamSandbox.ON) {
-      System.err.println("[apksim] link not shown: no tab took it (" + uri.getScheme() + "://" + uri.getAuthority() + ")");
-    }
+    if (web && (!window || redirect != null) && HostLinks.handOver(uri.normalizeScheme().toString(), redirect == null ? null : redirect.toString())) return true;
     if (!window) return false;
     if (redirect != null) {
       System.err.println("[apksim] sign-in redirect to " + redirect.getScheme() + "://" + (redirect.getAuthority() == null ? "" : redirect.getAuthority())

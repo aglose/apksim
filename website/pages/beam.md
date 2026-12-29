@@ -164,7 +164,7 @@ A beamed APK comes from a website, so Beam runs every instance inside a dedicate
 
 - **No home folder or credentials:** cannot read your personal files, saved autofill sign-ins, other apps' data, or the agent's `trust.json`.
 - **No clipboard access:** the Mac pasteboard is blocked both ways so a website's app can never read what you copy.
-- **You choose which links to open.** Beam shows web and sign-in links in the tab for you to click. In a session you moved to its own window, they wait until you bring it back to a tab. It ignores mail links and blocks requests to launch Mac apps.
+- **You choose which links to open.** Beam shows web and sign-in links in the tab for you to click. If you move a session to its own window and close the tab, bring the session back to a tab to see the latest link. It ignores mail links and blocks requests to launch Mac apps.
 - **No loopback or local sockets:** cannot connect to `127.0.0.1`, IPv6 loopback, `ssh-agent`, or other running instances unless you explicitly open a port.
 - **Isolated caches & auto-cleanup:** writes stay inside per-build caches. Temporary session data is erased when the tab closes, and cached builds expire after 2 days by default.
 </div>

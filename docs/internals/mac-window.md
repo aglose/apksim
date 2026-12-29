@@ -181,7 +181,7 @@ filters takes (a custom scheme; an https App Link never: `ASWebAuthenticationSes
 In `apksim serve`, in Beam (even with a window, `BeamSandbox.ON`, issue 1640), or when this Mac
 cannot wait for the redirect, the link goes to the session's tab: the instance's `hostwatch` control connection
 (`HostLinks`: `o URL [REDIRECT]`), `Session.watchLinks`, `d {"link","redirect"}`, and the page's card with the link and,
-for a sign-in, a box whose address is sent back as `open URL` (`scripts/serve-link-check.py`, CI). Only an ordinary Mac window can
+for a sign-in, a box whose address is sent back as `open URL` (`scripts/serve-link-check.py`, CI; `scripts/check-host-links.sh` for links no tab watches for, which wait 30 s, or in Beam while the app's process lives). Only an ordinary Mac window can
 fall back to the browser when no tab watches. In that case stderr asks for the final address in Open URL.... The redirect reaches the waiting
 activity because Host honours launch modes for a running activity (`Host.deliverToRunning`: singleTask/singleInstance,
 singleTop on top, CLEAR_TOP with SINGLE_TOP: those above finish and it gets onNewIntent; before, every start stacked a

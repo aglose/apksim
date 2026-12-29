@@ -1241,8 +1241,11 @@ When a beamed app opens a web link, the tab shows the same card as a server sess
 opens"). The visitor clicks the link to open it. If the app handles the link's `redirect_uri` or `redirect_url`, the
 card includes a box to paste the final address back into the app. Beam ignores mail links and never starts the
 Mac's browser or authentication session automatically, even when its window is visible (issue 1640).
-While detached, the window has no link card. The app's last four links wait in `HostLinks` for the next tab that
-takes the session back.
+apksim's own window has no link card. After "Out of the tab and back" the tab still gets the links for as long as it
+stays open. Once it has closed, the app's last four links wait in the app's process (`HostLinks`) for the next tab that
+takes the session back, and are lost if the app restarts first. The page has one card, so it shows the latest of them.
+`scripts/check-host-links.sh` (a CI quick check, no window) checks how long links wait, what the log says of each, and that Beam
+asks for no share menu or authentication session.
 
 ## Builds from an artifact store (2026-11-08, issue 177)
 

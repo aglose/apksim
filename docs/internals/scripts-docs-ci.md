@@ -257,6 +257,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `scripts/check-beam-restart-recordings.sh` (CI quick check, `BeamRestartRecordingsCheck`) drives a beam `Session`
   against a fake instance process in temp directories to verify undownloaded recordings survive app restarts before
   `beamCaches()` discards the old PID tree, symlinks are refused, and concurrent `copyOut` callers coordinate safely.
+- `scripts/check-host-links.sh` (CI quick check, `HostLinksCheck`) runs `HostLinks` on a plain JVM with a counter for the
+  time, as an ordinary instance and as a beamed one: which links are told, wait or are dropped, for how long, and what
+  the log says of each (never a path or a query). Also that Beam asks for no share menu or sign-in session (issue 1640).
 - `scripts/check-window-times.sh` (CI, `run-quick-checks.py`) checks the times those touches get (`WindowTimes`) on a
   simulated clock, with random gestures and stalls.
 - `scripts/`: `setup.sh` (one-time; fetches Temurin 24 with `fetch-jdk.sh` and the released test app with
