@@ -26,6 +26,8 @@ final class Processes {
 
   private Processes() {}
 
+  long started() { return started; }
+
   static Processes of(Vm vm) { return vm.state(Processes.class, key -> new Processes()); }
 
   /** The current process's name: secondary process name if spawned by ArtProcesses, else app's default process. */
@@ -167,8 +169,8 @@ final class Processes {
       case "setThreadPriority(I)V", "setThreadPriority(II)V", "getThreadPriority(I)I" -> {
         boolean set = method.startsWith("set");
         int tid = set && a.length == 1 ? 0 : (int) a[0];
-        if (tid != 0 && tid != vm.threads.tid()) throw new Vm.Thrown(new IllegalArgumentException("unknown tid"));
-        GuestThreads.State state = (GuestThreads.State) vm.threads.current().data;
+        GuestThreads.State state = tid == 0 ? (GuestThreads.State) vm.threads.current().data : vm.threads.findByTid(tid);
+        if (state == null) throw new Vm.Thrown(new IllegalArgumentException("unknown tid"));
         if (!set) return state.nice;
         state.nice = Math.max(-20, Math.min(19, (int) a[a.length - 1]));
         return null;

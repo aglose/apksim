@@ -570,7 +570,7 @@ final class Loopers {
     }
     if ((method.equals("<init>(Ljava/lang/String;)V") || method.equals("<init>(Ljava/lang/String;I)V")) && owner.equals(THREAD)) {
       vm.threads.init(self, (String) Objects.requireNonNull(args[0]), null);
-      if (args.length == 2) ((GuestThreads.State) self.data).nice = (int) args[1];
+      if (args.length == 2) ((GuestThreads.State) self.data).nice = Math.max(-20, Math.min(19, (int) args[1]));
       new Loop(self);
       return null;
     }
@@ -585,6 +585,7 @@ final class Loopers {
         if (args[0] == null) return null;
         break;
       case "getLooper()" + LOOPER: return loop.started && !loop.quit ? loop.looper : null;
+      case "getThreadId()I": return loop.started ? vm.threads.tidOf(self) : -1;
       case "start()V":
         synchronized (loop) {
           vm.threads.invokeThread(self, method, args);

@@ -104,6 +104,15 @@ final class Descriptors {
 
   synchronized Fd get(int number) { return open.get(number); }
 
+  synchronized int[] openFileFds() {
+    int[] tmp = new int[open.size()];
+    int n = 0;
+    for (Fd fd : open.values()) {
+      if (!fd.closed && fd.file != null) tmp[n++] = fd.number;
+    }
+    return java.util.Arrays.copyOf(tmp, n);
+  }
+
   /** A test that leaks a descriptor cannot keep a host file open in the worker's next guest. */
   void closeTestFiles() {
     java.util.List<Fd> files;

@@ -23,6 +23,8 @@ final class SensorControls {
       case "targetSdk()I" -> vm.framework.targetSdk();
       case "hasPermission(Ljava/lang/String;)Z" -> vm.framework.context.permission((String) a[0]) == 0 ? 1 : 0;
       case "catalogChanged()V" -> { of(vm).catalog = new Catalog(); yield null; }
+      case "hasHinge()Z" -> vm.framework.profile.kind().equals("foldable") || ArtFold.spec(vm.framework.profile) != null ? 1 : 0;
+      case "hingeAngle()F" -> Float.floatToRawIntBits(ArtFold.of(vm).angle());
       default -> throw new AssertionError(key);
     };
   }
@@ -46,5 +48,9 @@ final class SensorControls {
     SensorControls state = of(vm);
     state.catalog = new Catalog();
     if (state.used) vm.callStatic(MANAGER, "syncRegs", "()V");
+  }
+
+  static void hingeChanged(Vm vm) {
+    if (of(vm).used) vm.callStatic(MANAGER, "hingeChanged", "()V");
   }
 }

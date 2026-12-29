@@ -172,7 +172,8 @@ final class Sound {
     return stream;
   }
 
-  private void adjust(int stream, int direction) {
+  private void adjust(Vm vm, int stream, int direction) {
+    int before = muted[stream] ? 0 : volume[stream];
     switch (direction) {
       case -100 -> muted[stream] = true;
       case 100 -> muted[stream] = false;
@@ -182,6 +183,8 @@ final class Sound {
         if (direction > 0) muted[stream] = false;
       }
     }
+    int after = muted[stream] ? 0 : volume[stream];
+    if (after != before) Broadcasts.of(vm).volume(stream, after, before);
   }
 
   private synchronized Object manager(Vm vm, String method, Object[] a) {
@@ -193,13 +196,16 @@ final class Sound {
       case "isStreamMute" -> { return muted[stream(a[0])] ? 1 : 0; }
       case "setStreamVolume" -> {
         int stream = stream(a[0]);
-        volume[stream] = Math.max(minimum(stream), Math.min(HIGHEST[stream], (int) a[1]));
+        int before = muted[stream] ? 0 : volume[stream];
+        int after = Math.max(minimum(stream), Math.min(HIGHEST[stream], (int) a[1]));
+        volume[stream] = after;
         muted[stream] = false;
+        if (after != before) Broadcasts.of(vm).volume(stream, after, before);
         return null;
       }
-      case "adjustStreamVolume" -> { adjust(stream(a[0]), (int) a[1]); return null; }
-      case "adjustVolume" -> { adjust(3, (int) a[0]); return null; }
-      case "adjustSuggestedStreamVolume" -> { adjust((int) a[1] == Integer.MIN_VALUE ? 3 : stream(a[1]), (int) a[0]); return null; }
+      case "adjustStreamVolume" -> { adjust(vm, stream(a[0]), (int) a[1]); return null; }
+      case "adjustVolume" -> { adjust(vm, 3, (int) a[0]); return null; }
+      case "adjustSuggestedStreamVolume" -> { adjust(vm, (int) a[1] == Integer.MIN_VALUE ? 3 : stream(a[1]), (int) a[0]); return null; }
       // In decibels, as the volume curves of the platform: about 3 dB a step, and silence at 0.
       case "getStreamVolumeDb" -> { return Float.floatToRawIntBits((int) a[1] == 0 ? -758f : 3f * ((int) a[1] - HIGHEST[stream(a[0])])); }
       case "getRingerMode" -> { return ringer; }

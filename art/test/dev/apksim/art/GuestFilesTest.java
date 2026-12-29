@@ -105,7 +105,7 @@ public final class GuestFilesTest {
     for (int expected : new int[]{1, 2, 255, -1}) expect(expected, vm.call(in, "read", "()I"));
     vm.call(in, "close", "()V");
     fails(IllegalArgumentException.class, () -> vm.call(app, "openFileInput", "(Ljava/lang/String;)Ljava/io/FileInputStream;", "../cache/other"));
-    fails(FileNotFoundException.class, () -> create(vm, RAF, "(Ljava/lang/String;Ljava/lang/String;)V", "/proc/self/stat", "r"));
+    fails(FileNotFoundException.class, () -> create(vm, RAF, "(Ljava/lang/String;Ljava/lang/String;)V", "/proc/1/stat", "r"));
     fails(FileNotFoundException.class, () -> create(vm, IN, "(Ljava/lang/String;)V", Path.of("README.md").toAbsolutePath().toString()));
     fails(FileNotFoundException.class, () -> create(vm, OUT, "(Ljava/lang/String;)V", "/data/data/guest/../other/f"));
     Object shared = vm.storage.file("/sdcard/one");

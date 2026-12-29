@@ -207,7 +207,8 @@ public class ConnectivityManager {
     Handler on = handler == null ? background() : handler;
     synchronized (callbacks) {
       callback.known = true;
-      Registration registration = new Registration(request, callback, on, best);
+      long deadline = timeout > 0 ? android.os.SystemClock.uptimeMillis() + timeout : 0L;
+      Registration registration = new Registration(request, callback, on, best, deadline);
       callbacks.put(callback, registration);
       registration.update(false, false);
       if (timeout > 0 && !registration.satisfied) on.postDelayed(() -> {
@@ -225,12 +226,14 @@ public class ConnectivityManager {
     final NetworkCallback callback;
     final Handler handler;
     final boolean best;
+    final long deadline;
     boolean wifi, mobile, satisfied;
-    Registration(NetworkRequest request, NetworkCallback callback, Handler handler, boolean best) {
+    Registration(NetworkRequest request, NetworkCallback callback, Handler handler, boolean best, long deadline) {
       this.request = request;
       this.callback = callback;
       this.handler = handler;
       this.best = best;
+      this.deadline = deadline;
     }
     private boolean matches(Network network) {
       if (request == null) return active() == network;
@@ -248,6 +251,7 @@ public class ConnectivityManager {
       });
     }
     void update(boolean signal, boolean rates) {
+      if (deadline > 0 && !satisfied && android.os.SystemClock.uptimeMillis() >= deadline) return;
       boolean nextWifi = matches(WIFI);
       boolean nextMobile = !(best && nextWifi) && matches(MOBILE);
       if (wifi && !nextWifi) lost(WIFI);

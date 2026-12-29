@@ -314,7 +314,45 @@ def suite(args, check):
     })
     check("Watch display details", {
         "DisplayDetailsTest": "aSquareDisplayStartsUpright",
+        "WearAmbientTest": "sdkVersionAndPhoneFeatureGuard ambientManagerLifecycleNoDupDestroyAndReset",
     }, flags=("--device", "watch"))
+    check("Foldables (phone)", {
+        "FoldTest": "aDeviceThatDoesNotFoldReportsNoFold",
+    })
+    check("Foldables (open)", {
+        "FoldTest": "openItReportsAFlatVerticalFoldAcrossTheMiddle halfOpenReachesARunningActivityAndTheNextTestStartsOpenAgain",
+    }, flags=("--device", "pixel-10-pro-fold", "-e", "fold", "open"))
+    check("Foldables (closed)", {
+        "FoldTest": "closedTheCoverDisplayHasNoFold",
+    }, flags=("--device", "pixel-10-pro-fold", "--fold", "closed", "-e", "fold", "closed"))
+    check("System bars, touch mode, pinch, and wear ambient", {
+        "SystemBarsTest": "barsTheDeviceLacksHaveNoInsets threeButtonNavigationIsA48dpBar hidingSystemBarsTakesTheirInsetsAway legacyFullscreenFlagsHideTheBars",
+        "TouchModeTest": "noViewIsFocusedWhenTheScreenOpensOrComesBack focusIsNotAlwaysAssignedForThisAppsTarget",
+        "TouchModeInputTest": "aClickableTakesRequestFocusOnlyOutOfTouchMode keyboardModeCarriesIntoADialog uiDeviceClickReentersTouchMode espressoKeysLeaveTouchModeAndClicksEnterIt espressoClickInAPopupWindowReentersTouchMode anInjectedKeyLeavesTouchModeInEveryWindow composeTestInputLeavesTouchModeAlone aLaterActivityStartsInTheDisplaysMode setInTouchModeReachesOpenWindows",
+        "PinchTest": "pinchOpenEndsWithBothFingersLifted pinchCloseEndsWithBothFingersLifted",
+        "WearAmbientTest": "sdkVersionAndPhoneFeatureGuard ambientManagerLifecycleNoDupDestroyAndReset",
+    })
+    check("System sources", {
+        "SystemSourcesTest": (
+            "networkStatsService everySourceAnswers wifiSignalLevelsAreADevicesZeroToFour "
+            "apksimWifiIsAConnectedDevicesWifi offlineWifiIsDisconnected aStartupProviderReadsTheBattery "
+            "requestNetworkGetsOneNetwork aRequestNothingSatisfiesTimesOut anExpiredRequestIsNotSatisfiedLater "
+            "aRequestSatisfiedBeforeItsDeadlineOnABusyHandlerNeverExpires aSatisfiedRequestSurvivesALossPastItsDeadline "
+            "offlineAndOnlineBeforeTheFirstCallbackArriveInOrder goingOfflineFromOnAvailableKeepsTheOrder "
+            "theBatteryIsAStickyBroadcast offlineTheStickyConnectivityBroadcastSaysSo "
+            "aCallbackWithoutAHandlerArrivesWhileTheMainThreadWaits"),
+    }, network=True)
+    check("Proc files", {
+        "ProcFilesTest": (
+            "theFilesAreThereBeforeTheApplicationIsMade everyWayOfOpeningItReadsTheSameProcess "
+            "theStartTimeIsTheProcesss theCpuTimeGrowsWithWork statusStatmAndCommAgreeWithTheFramework "
+            "procSelfIsThisProcesssFolder exeLeadsToAppProcess aLinkToAProgramSaysWhatItWasGiven "
+            "theMachinesMemoryAndProcessorsCanBeRead nothingThereCanBeWritten aCopyHoldsWhatAReadDoes "
+            "sysconfTellsOfTheSameMemory aFileThatNoDeviceHasIsNotFound theLimitsAreATable "
+            "theBytesReadAndWrittenAreCounted anOpenFileIsListedWithItsPath lookingAtTheOpenFilesChangesNothing "
+            "theThreadsAreListedByTheirIds thereIsNoThreadZero aThreadsPriorityIsFoundByItsId "
+            "aPriorityOutOfRangeIsTheNearest aThreadsFolderIsInProcToo osStatTellsALinkFromWhatItLeadsTo"),
+    })
     check("Simulated location", {
         "LocationUpdatesTest": "movingFixHasSpeedAndBearing requestUpdatesAndFlushOnExecutor",
     })
@@ -536,6 +574,7 @@ def suite(args, check):
                 "anAdoptedSocketIsClosed anApksDescriptorIsDetachedForNativeCode theCloseListenerIsToldOfADetach "
                 "appendedDescriptorOutlivesBothParcels discardedParcelDataReleasesUnreadWriters "
                 "theOffsetGoesWithTheDescriptor twoTransfersOfOneDescriptorAreIndependent"),
+            "ProcFilesTest": "mapsAndSmapsDescribeTheLoadedLibrary",
         }, flags=("--allow-native", "--translate-arm64"))
     if args.graphics:
         check("Java and ARM graphics", {

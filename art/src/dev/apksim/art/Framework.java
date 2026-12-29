@@ -600,9 +600,9 @@ final class Framework {
     if (GuestText.handles(owner))
       return GuestText.invoke(vm, owner, self, method, a);
     if (owner.equals(WindowEdges.EDGES) || owner.equals(WindowEdges.BUILDER) || owner.equals(WindowEdges.TYPE)
-        || owner.equals(INSETS)) {
+        || owner.equals(WindowEdges.CUTOUT) || owner.equals(WindowEdges.CORNER) || owner.equals(INSETS)) {
       Object bounds = self == null ? Platform.MISSING : InsetBounds.call(vm, owner, method, self, a);
-      return bounds != Platform.MISSING ? bounds : WindowEdges.invoke(owner, self, method, a, ime);
+      return bounds != Platform.MISSING ? bounds : WindowEdges.invoke(vm, owner, self, method, a, ime);
     }
     if (method.equals("getSystemService(Ljava/lang/String;)Ljava/lang/Object;") && "layout_inflater".equals(a[0])) return Layouts.own(vm, self);
     if (method.equals("getLayoutInflater()Landroid/view/LayoutInflater;")

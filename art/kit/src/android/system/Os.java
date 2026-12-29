@@ -21,7 +21,8 @@ public final class Os {
   private static native int move(String from, String to);
   private static native int allowed(String path, int mode);
   private static native int permissions(String path, FileDescriptor fd, int mode);
-  private static native int status(String path, FileDescriptor fd, long[] out);
+  private static native int status(String path, FileDescriptor fd, boolean follow, long[] out);
+  private static native int symlinkNative(String from, String to);
   private static native int transfer(FileDescriptor fd, byte[] bytes, int at, int count, long position, boolean write);
   private static native long seek(FileDescriptor fd, long offset, int whence);
   private static native int resize(FileDescriptor fd, long size, boolean allocate);
@@ -68,19 +69,19 @@ public final class Os {
     if (uid != -1 && uid != file.st_uid || gid != -1 && gid != file.st_gid) throw new ErrnoException(function, OsConstants.EPERM);
   }
 
-  public static StructStat stat(String path) throws ErrnoException { return status("stat", Objects.requireNonNull(path), null); }
-  public static StructStat lstat(String path) throws ErrnoException { return status("lstat", Objects.requireNonNull(path), null); }
-  public static StructStat fstat(FileDescriptor fd) throws ErrnoException { return status("fstat", null, fd); }
-  private static StructStat status(String function, String path, FileDescriptor fd) throws ErrnoException {
+  public static StructStat stat(String path) throws ErrnoException { return status("stat", Objects.requireNonNull(path), null, true); }
+  public static StructStat lstat(String path) throws ErrnoException { return status("lstat", Objects.requireNonNull(path), null, false); }
+  public static StructStat fstat(FileDescriptor fd) throws ErrnoException { return status("fstat", null, fd, true); }
+  private static StructStat status(String function, String path, FileDescriptor fd, boolean follow) throws ErrnoException {
     long[] v = new long[8]; // device, node, mode, owner, size, read, written, changed (in milliseconds)
-    check(function, status(path, fd, v));
+    check(function, status(path, fd, follow, v));
     return new StructStat(v[0], v[1], (int) v[2], OsConstants.S_ISDIR((int) v[2]) ? 2 : 1, (int) v[3], (int) v[3], 0, v[4],
         time(v[5]), time(v[6]), time(v[7]), 4096, (v[4] + 4095) / 4096 * 8);
   }
   private static StructTimespec time(long millis) { return new StructTimespec(Math.floorDiv(millis, 1000L), Math.floorMod(millis, 1000L) * 1000000L); }
 
-  public static StructStatVfs statvfs(String path) throws ErrnoException { check("statvfs", status(Objects.requireNonNull(path), null, new long[8])); return volume(path); }
-  public static StructStatVfs fstatvfs(FileDescriptor fd) throws ErrnoException { check("fstatvfs", status(null, fd, new long[8])); return volume("/data"); }
+  public static StructStatVfs statvfs(String path) throws ErrnoException { check("statvfs", status(Objects.requireNonNull(path), null, true, new long[8])); return volume(path); }
+  public static StructStatVfs fstatvfs(FileDescriptor fd) throws ErrnoException { check("fstatvfs", status(null, fd, true, new long[8])); return volume("/data"); }
   private static StructStatVfs volume(String path) {
     android.os.StatFs v = new android.os.StatFs(path);
     long nodes = v.getBlockCountLong() / 4;
@@ -91,12 +92,14 @@ public final class Os {
   public static String readlink(String path) throws ErrnoException {
     String to = link(Objects.requireNonNull(path));
     if (to != null) return to;
-    check("readlink", status(path, null, new long[8]));
+    check("readlink", status(path, null, false, new long[8]));
     throw new ErrnoException("readlink", OsConstants.EINVAL); // there, and not a link
   }
   // SELinux keeps apps from making hard links.
   public static void link(String from, String to) throws ErrnoException { stat(from); throw new ErrnoException("link", OsConstants.EACCES); }
-  public static void symlink(String from, String to) throws ErrnoException { throw missing("symlink"); }
+  public static void symlink(String from, String to) throws ErrnoException {
+    check("symlink", symlinkNative(Objects.requireNonNull(from), Objects.requireNonNull(to)));
+  }
   public static void mkfifo(String path, int mode) throws ErrnoException { throw missing("mkfifo"); }
   public static byte[] getxattr(String path, String name) throws ErrnoException { stat(path); throw new ErrnoException("getxattr", OsConstants.ENODATA); }
   public static String[] listxattr(String path) throws ErrnoException { throw missing("listxattr"); }

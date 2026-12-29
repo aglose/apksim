@@ -82,7 +82,13 @@ final class GuestOs {
           }
           yield files.info((String) a[0]) == null ? -NOENT : files.mode((String) a[0], (int) a[2]) ? 0 : -PERM;
         }
-        case "status(" + S + FD + "[J)I" -> status(vm, (String) a[0], a[1], (long[]) a[2]);
+        case "status(" + S + FD + "Z[J)I" -> status(vm, (String) a[0], a[1], (int) a[2] != 0, (long[]) a[3]);
+        case "symlinkNative(" + S + S + ")I" -> {
+          String target = (String) a[0], linkPath = (String) a[1];
+          int refused = fresh(files, linkPath);
+          if (refused != 0) yield refused;
+          yield files.symlink(target, linkPath) ? 0 : -ACCES;
+        }
         case "transfer(" + FD + "[BIIJZ)I" -> transfer(vm, a[0], (byte[]) a[1], (int) a[2], (int) a[3], (long) a[4], (int) a[6] != 0);
         case "seek(" + FD + "JI)J" -> {
           Object fd = open(a[0]);
@@ -151,12 +157,7 @@ final class GuestOs {
           else yield -INVAL;
           yield 0;
         }
-        case "link(" + S + ")" + S -> {
-          String link = GuestFiles.real((String) a[0]);
-          if (!link.matches("/proc/(self|" + Processes.pid() + ")/fd/\\d{1,9}")) yield null;
-          Descriptors.Fd fd = Descriptors.of(vm).get(Integer.parseInt(link.substring(link.lastIndexOf('/') + 1)));
-          yield fd == null ? null : fd.path;
-        }
+        case "link(" + S + ")" + S -> files.readlink((String) a[0]);
         case "configuration(I)J" -> ArmLibc.configuration((int) a[0]);
         case "variable(" + S + S + "Z)" + S -> {
           if ((int) a[2] != 0) vm.system.variable((String) a[0], (String) a[1]);
@@ -196,7 +197,7 @@ final class GuestOs {
   }
 
   private static int fresh(GuestFiles files, String path) {
-    if (files.info(path) != null) return -EXIST;
+    if (files.lstatInfo(path) != null) return -EXIST;
     String real = GuestFiles.real(path);
     GuestFiles.Info parent = files.info(real.lastIndexOf('/') <= 0 ? "/" : real.substring(0, real.lastIndexOf('/')));
     return parent == null ? -NOENT : !parent.folder() ? -NOTDIR : files.mayWrite(path) ? 0 : -ACCES;
@@ -226,11 +227,14 @@ final class GuestOs {
     return 0;
   }
 
-  private static int status(Vm vm, String path, Object descriptor, long[] out) {
+  private static int status(Vm vm, String path, Object descriptor, boolean follow, long[] out) {
     GuestFiles files = vm.storage;
     GuestFiles.Info i;
-    if (descriptor == null) { if (path == null) return -BADF; i = files.info(path); if (i == null) return -NOENT; }
-    else {
+    if (descriptor == null) {
+      if (path == null) return -BADF;
+      i = follow ? files.info(path) : files.lstatInfo(path);
+      if (i == null) return -NOENT;
+    } else {
       Object fd = open(descriptor);
       if (fd == null) return -BADF;
       if (fd instanceof GuestFiles.Cursor c) i = files.info(c);
@@ -244,7 +248,7 @@ final class GuestOs {
     }
     out[0] = 64768;
     out[1] = i.id();
-    out[2] = (i.folder() ? 0040000 : 0100000) | i.mode();
+    out[2] = (i.symlink() ? 0120000 : i.folder() ? 0040000 : 0100000) | i.mode();
     out[3] = i.own() ? Processes.UID : 1000;
     out[4] = i.folder() ? 4096 : i.size();
     out[5] = i.modified(); // reads leave no mark, as with noatime

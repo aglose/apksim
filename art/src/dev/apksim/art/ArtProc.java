@@ -1,0 +1,368 @@
+package dev.apksim.art;
+
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+
+/**
+ * Virtual Linux {@code /proc}, {@code /sys/devices/system/cpu}, and {@code /system/bin/app_process64} files for ART.
+ * Provides consistent process, thread, fd, memory, limits, io, and maps views for Java and NIO callers without exposing
+ * host paths or host processes.
+ */
+final class ArtProc {
+  private static final byte[] ELF_HEADER = new byte[64];
+  static {
+    ELF_HEADER[0] = 0x7f; ELF_HEADER[1] = 'E'; ELF_HEADER[2] = 'L'; ELF_HEADER[3] = 'F';
+    ELF_HEADER[4] = 2; ELF_HEADER[5] = 1; ELF_HEADER[6] = 1; // 64-bit, little-endian, ELF v1
+    ELF_HEADER[16] = 3; // ET_DYN
+    ELF_HEADER[18] = (byte) 183; // EM_AARCH64
+    ELF_HEADER[20] = 1;
+  }
+
+  private static final String[] PROC_SELF_ENTRIES = {
+      "cmdline", "comm", "exe", "fd", "io", "limits", "maps", "smaps", "stat", "statm", "status", "task"
+  };
+  private static final String[] TASK_ENTRIES = {"comm", "stat", "status"};
+
+  private ArtProc() {}
+
+  private static String comm(String name) {
+    if (name == null || name.isEmpty()) return "app";
+    return name.length() <= 15 ? name : name.substring(name.length() - 15);
+  }
+
+  private static boolean isProcId(Vm vm, String segment) {
+    int pid = Processes.pid();
+    if (segment.equals("self") || segment.equals(String.valueOf(pid))) return true;
+    int tid = parseTid(segment);
+    return tid > 0 && vm.threads.findByTid(tid) != null;
+  }
+
+  private static int parseTid(String s) {
+    if (s.isEmpty() || s.length() > 10) return -1;
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c < '0' || c > '9') return -1;
+    }
+    try { return Integer.parseInt(s); } catch (NumberFormatException e) { return -1; }
+  }
+
+  /** Resolves /proc/self and /proc/thread-self prefixes (without following final symlink /exe or /fd/N). */
+  static String resolvePrefix(Vm vm, String path) {
+    int pid = Processes.pid();
+    if (path.equals("/proc/self")) return "/proc/" + pid;
+    if (path.startsWith("/proc/self/")) return "/proc/" + pid + path.substring("/proc/self".length());
+    if (path.equals("/proc/thread-self")) return "/proc/" + pid + "/task/" + vm.threads.tid();
+    if (path.startsWith("/proc/thread-self/")) return "/proc/" + pid + "/task/" + vm.threads.tid() + path.substring("/proc/thread-self".length());
+    return path;
+  }
+
+  /** Returns the symlink target if path is a virtual symlink in /proc, else null. */
+  static String readlink(Vm vm, String path) {
+    int pid = Processes.pid();
+    if (path.equals("/proc/self")) return String.valueOf(pid);
+    if (path.equals("/proc/thread-self")) return pid + "/task/" + vm.threads.tid();
+    String p = resolvePrefix(vm, path);
+    if (!p.startsWith("/proc/")) return null;
+    String rest = p.substring(6);
+    int slash = rest.indexOf('/');
+    if (slash < 0) return null;
+    String idSeg = rest.substring(0, slash);
+    if (!isProcId(vm, idSeg)) return null;
+    String sub = rest.substring(slash + 1);
+    if (sub.equals("exe")) return "/system/bin/app_process64";
+    if (sub.startsWith("fd/")) {
+      int num = parseTid(sub.substring(3));
+      if (num < 0) return null;
+      Descriptors.Fd fd = Descriptors.of(vm).get(num);
+      if (fd == null || fd.closed) return null;
+      if (fd.file != null) return fd.path;
+      if (fd.input != null) return "pipe:[" + num + "]";
+      if (fd.socket != null) return "socket:[" + num + "]";
+      return fd.path;
+    }
+    return null;
+  }
+
+  /** Returns true if path is a virtual directory in /proc, /sys, or /system/bin. */
+  static boolean isDir(Vm vm, String path) {
+    if (path.equals("/proc") || path.equals("/system/bin")) return true;
+    if (path.equals("/sys") || path.equals("/sys/devices") || path.equals("/sys/devices/system")
+        || path.equals("/sys/devices/system/cpu")) return true;
+    if (ArtSysfs.of(vm).isDir(path)) return true;
+    String p = resolvePrefix(vm, path);
+    if (!p.startsWith("/proc/")) return false;
+    String rest = p.substring(6);
+    int slash = rest.indexOf('/');
+    if (slash < 0) return isProcId(vm, rest);
+    String idSeg = rest.substring(0, slash);
+    if (!isProcId(vm, idSeg)) return false;
+    String sub = rest.substring(slash + 1);
+    if (sub.equals("fd") || sub.equals("task")) return true;
+    if (sub.startsWith("task/")) {
+      String tidSeg = sub.substring(5);
+      if (tidSeg.indexOf('/') >= 0) return false;
+      int tid = parseTid(tidSeg);
+      return tid > 0 && vm.threads.findByTid(tid) != null;
+    }
+    return false;
+  }
+
+  /** Lists entries of a virtual directory, or null if not a virtual directory. */
+  static String[] list(Vm vm, String path) {
+    int pid = Processes.pid();
+    if (path.equals("/proc")) return new String[]{"self", String.valueOf(pid), "meminfo", "cpuinfo"};
+    if (path.equals("/system/bin")) return new String[]{"app_process64"};
+    if (path.equals("/sys") || path.startsWith("/sys/")) {
+      Set<String> names = new TreeSet<>(ArtSysfs.of(vm).children(path));
+      if (path.equals("/sys")) names.add("devices");
+      else if (path.equals("/sys/devices")) names.add("system");
+      else if (path.equals("/sys/devices/system")) names.add("cpu");
+      else if (path.equals("/sys/devices/system/cpu")) {
+        names.add("possible"); names.add("present"); names.add("online");
+      }
+      return names.isEmpty() && !isDir(vm, path) ? null : names.toArray(new String[0]);
+    }
+    String p = resolvePrefix(vm, path);
+    if (!p.startsWith("/proc/")) return null;
+    String rest = p.substring(6);
+    int slash = rest.indexOf('/');
+    if (slash < 0) return isProcId(vm, rest) ? PROC_SELF_ENTRIES.clone() : null;
+    String idSeg = rest.substring(0, slash);
+    if (!isProcId(vm, idSeg)) return null;
+    String sub = rest.substring(slash + 1);
+    if (sub.equals("fd")) {
+      int[] fds = Descriptors.of(vm).openFileFds();
+      String[] out = new String[fds.length];
+      for (int i = 0; i < fds.length; i++) out[i] = Integer.toString(fds[i]);
+      return out;
+    }
+    if (sub.equals("task")) {
+      List<Vm.Obj> live = vm.threads.liveThreads();
+      String[] out = new String[live.size()];
+      for (int i = 0; i < live.size(); i++) out[i] = Integer.toString(vm.threads.tidOf(live.get(i)));
+      return out;
+    }
+    if (sub.startsWith("task/")) {
+      String tidSeg = sub.substring(5);
+      if (tidSeg.indexOf('/') < 0) {
+        int tid = parseTid(tidSeg);
+        if (tid > 0 && vm.threads.findByTid(tid) != null) return TASK_ENTRIES.clone();
+      }
+    }
+    return null;
+  }
+
+  /** Returns the bytes of a virtual file, or null if absent (or a directory / fd symlink). */
+  static byte[] read(Vm vm, String path) {
+    if (path.equals("/system/bin/app_process64")) return ELF_HEADER.clone();
+    if (path.startsWith("/sys/")) {
+      byte[] custom = ArtSysfs.of(vm).bytes(path);
+      if (custom != null) return custom;
+      int cores = Runtime.getRuntime().availableProcessors();
+      return switch (path) {
+        case "/sys/devices/system/cpu/possible", "/sys/devices/system/cpu/present", "/sys/devices/system/cpu/online" ->
+            (cores == 1 ? "0\n" : "0-" + (cores - 1) + "\n").getBytes(StandardCharsets.UTF_8);
+        default -> null;
+      };
+    }
+    if (path.equals("/proc/meminfo")) return meminfo().getBytes(StandardCharsets.UTF_8);
+    if (path.equals("/proc/cpuinfo")) return cpuinfo().getBytes(StandardCharsets.UTF_8);
+    String p = resolvePrefix(vm, path);
+    if (!p.startsWith("/proc/")) return null;
+    String rest = p.substring(6);
+    int slash = rest.indexOf('/');
+    if (slash < 0) return null;
+    String idSeg = rest.substring(0, slash);
+    if (!isProcId(vm, idSeg)) return null;
+    int pid = Processes.pid();
+    int id = parseTid(idSeg);
+    String sub = rest.substring(slash + 1);
+    if (sub.equals("exe")) return ELF_HEADER.clone();
+    if (sub.startsWith("task/")) {
+      String tail = sub.substring(5);
+      int ts = tail.indexOf('/');
+      if (ts < 0) return null;
+      int tid = parseTid(tail.substring(0, ts));
+      GuestThreads.State st = tid > 0 ? vm.threads.findByTid(tid) : null;
+      if (st == null) return null;
+      String file = tail.substring(ts + 1);
+      return threadFile(vm, pid, tid, st, file, false);
+    }
+    if (id != pid) {
+      GuestThreads.State st = vm.threads.findByTid(id);
+      if (st == null) return null;
+      byte[] tf = threadFile(vm, pid, id, st, sub, true);
+      if (tf != null) return tf;
+    }
+    String process = Processes.name(vm);
+    return switch (sub) {
+      case "cmdline" -> (process + "\0").getBytes(StandardCharsets.UTF_8);
+      case "comm" -> (comm(process) + "\n").getBytes(StandardCharsets.UTF_8);
+      case "stat" -> procStat(vm, pid, comm(process), processCpuTicks(), Processes.of(vm).started() / 10L).getBytes(StandardCharsets.UTF_8);
+      case "status" -> procStatus(vm, pid, pid, comm(process)).getBytes(StandardCharsets.UTF_8);
+      case "statm" -> statm().getBytes(StandardCharsets.UTF_8);
+      case "limits" -> limits().getBytes(StandardCharsets.UTF_8);
+      case "io" -> io().getBytes(StandardCharsets.UTF_8);
+      case "maps" -> maps(vm, false).getBytes(StandardCharsets.UTF_8);
+      case "smaps" -> maps(vm, true).getBytes(StandardCharsets.UTF_8);
+      default -> null;
+    };
+  }
+
+  private static byte[] threadFile(Vm vm, int pid, int tid, GuestThreads.State st, String file, boolean procLevel) {
+    String name = tid == pid ? comm(Processes.name(vm)) : comm(st.name);
+    return switch (file) {
+      case "comm" -> (name + "\n").getBytes(StandardCharsets.UTF_8);
+      case "stat" -> procStat(vm, tid, name, procLevel ? processCpuTicks() : threadCpuTicks(st),
+          tid == pid ? Processes.of(vm).started() / 10L : 0L).getBytes(StandardCharsets.UTF_8);
+      case "status" -> procStatus(vm, pid, tid, name).getBytes(StandardCharsets.UTF_8);
+      default -> null;
+    };
+  }
+
+  private static long processCpuTicks() {
+    long ms = ProcessHandle.current().info().totalCpuDuration().map(java.time.Duration::toMillis).orElse(0L);
+    return ms / 10L;
+  }
+
+  @SuppressWarnings("deprecation")
+  private static long threadCpuTicks(GuestThreads.State st) {
+    Thread h = st.host;
+    if (h == null) return 0L;
+    ThreadMXBean mx = ManagementFactory.getThreadMXBean();
+    if (!mx.isThreadCpuTimeSupported()) return 0L;
+    long ns = mx.getThreadCpuTime(h.getId());
+    return ns < 0 ? 0L : ns / 10_000_000L;
+  }
+
+  private static long rssKb() {
+    long used = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024L;
+    return Math.max(8192L, used);
+  }
+
+  private static long vsizeKb(long rssKb) {
+    return Math.max(rssKb * 2L, rssKb + 65536L);
+  }
+
+  private static String procStat(Vm vm, int id, String comm, long cpuTicks, long startTicks) {
+    long rss = rssKb();
+    long vsize = vsizeKb(rss) * 1024L;
+    long rssPages = rss * 1024L / 4096L;
+    int threads = Math.max(2, vm.threads.liveThreads().size());
+    // 52 fields total: id, (comm), then 50 space-separated fields (state .. exit_code).
+    // Fields 14 (utime) and 15 (stime) are positions 11 and 12 after "(comm) ".
+    // Field 22 (starttime) is position 19 after "(comm) ".
+    return String.format(Locale.ROOT,
+        "%d (%s) R 1 %d %d 0 0 0 0 0 0 0 %d 0 0 0 20 0 %d 0 %d %d %d"
+            + " 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+        id, comm, id, id, cpuTicks, threads, startTicks, vsize, rssPages);
+  }
+
+  private static String procStatus(Vm vm, int tgid, int tid, String name) {
+    long rss = rssKb();
+    long vsize = vsizeKb(rss);
+    int uid = Processes.uid(vm);
+    int threads = Math.max(2, vm.threads.liveThreads().size());
+    return String.format(Locale.ROOT,
+        "Name:\t%s\nState:\tR (running)\nTgid:\t%d\nPid:\t%d\nPPid:\t1\nTracerPid:\t0\n"
+            + "Uid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\n"
+            + "VmPeak:\t%8d kB\nVmSize:\t%8d kB\nVmRSS:\t%8d kB\nThreads:\t%d\n",
+        name, tgid, tid, uid, uid, uid, uid, uid, uid, uid, uid, vsize, vsize, rss, threads);
+  }
+
+  private static String statm() {
+    long rss = rssKb();
+    long vsize = vsizeKb(rss);
+    long vsizePages = vsize * 1024L / 4096L;
+    long rssPages = rss * 1024L / 4096L;
+    long shared = rssPages / 4L;
+    return String.format(Locale.ROOT, "%d %d %d 1 0 %d 0\n", vsizePages, rssPages, shared, rssPages);
+  }
+
+  private static String meminfo() {
+    long total = 7600L * 1024L;
+    long free = Math.max(432L * 1024L, 4600L * 1024L - (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024L);
+    return String.format(Locale.ROOT,
+        "MemTotal:%16d kB\nMemFree:%17d kB\nMemAvailable:%12d kB\nBuffers:%17d kB\nCached:%18d kB\nSwapTotal:%15d kB\nSwapFree:%16d kB\n",
+        total, free, free, 4096L, 1024L * 1024L, 0L, 0L);
+  }
+
+  private static String cpuinfo() {
+    int cores = Runtime.getRuntime().availableProcessors();
+    StringBuilder out = new StringBuilder();
+    for (int i = 0; i < cores; i++) {
+      out.append("processor\t: ").append(i)
+          .append("\nBogoMIPS\t: 38.40\nFeatures\t: fp asimd aes pmull sha1 sha2 crc32 atomics\n")
+          .append("CPU implementer\t: 0x41\nCPU architecture: 8\nCPU variant\t: 0x1\nCPU part\t: 0xd0b\nCPU revision\t: 0\n\n");
+    }
+    return out.toString();
+  }
+
+  private static String limits() {
+    String[][] rows = {
+        {"Max cpu time", "unlimited", "unlimited", "seconds"},
+        {"Max file size", "unlimited", "unlimited", "bytes"},
+        {"Max data size", "unlimited", "unlimited", "bytes"},
+        {"Max stack size", "8388608", "unlimited", "bytes"},
+        {"Max core file size", "0", "unlimited", "bytes"},
+        {"Max resident set", "unlimited", "unlimited", "bytes"},
+        {"Max processes", "4096", "4096", "processes"},
+        {"Max open files", "1024", "4096", "files"},
+        {"Max locked memory", "65536", "65536", "bytes"},
+        {"Max address space", "unlimited", "unlimited", "bytes"},
+        {"Max file locks", "unlimited", "unlimited", "locks"},
+        {"Max pending signals", "4096", "4096", "signals"},
+        {"Max msgqueue size", "819200", "819200", "bytes"},
+        {"Max nice priority", "0", "0", ""},
+        {"Max realtime priority", "0", "0", ""},
+        {"Max realtime timeout", "unlimited", "unlimited", "us"},
+    };
+    StringBuilder sb = new StringBuilder("Limit                     Soft Limit           Hard Limit           Units     \n");
+    for (String[] r : rows) {
+      sb.append(String.format(Locale.ROOT, "%-26s%-21s%-21s%-10s\n", r[0], r[1], r[2], r[3]));
+    }
+    return sb.toString();
+  }
+
+  private static String io() {
+    return "rchar: 0\nwchar: 0\nsyscr: 0\nsyscw: 0\nread_bytes: 0\nwrite_bytes: 0\ncancelled_write_bytes: 0\n";
+  }
+
+  private static String maps(Vm vm, boolean smaps) {
+    StringBuilder out = new StringBuilder();
+    ArmRuntime arm = vm.natives.started();
+    String elfMaps = arm != null ? arm.elf.maps() : "";
+    if (!elfMaps.isEmpty()) {
+      List<String> lines = new ArrayList<>();
+      for (String line : elfMaps.split("\n")) if (!line.isEmpty()) lines.add(line);
+      lines.sort(Comparator.comparingLong(ArtProc::mapStart));
+      for (String line : lines) {
+        out.append(line).append('\n');
+        if (smaps) appendSmapMetrics(out, line);
+      }
+    } else {
+      String line = "70000000-70010000 r-xp 00000000 00:00 0 /system/bin/app_process64";
+      out.append(line).append('\n');
+      if (smaps) appendSmapMetrics(out, line);
+    }
+    return out.toString();
+  }
+
+  private static long mapStart(String line) {
+    int dash = line.indexOf('-');
+    return dash > 0 ? Long.parseUnsignedLong(line.substring(0, dash), 16) : 0L;
+  }
+
+  private static void appendSmapMetrics(StringBuilder out, String line) {
+    int dash = line.indexOf('-'), sp = line.indexOf(' ');
+    long kb = 4;
+    if (dash > 0 && sp > dash) {
+      long start = Long.parseUnsignedLong(line.substring(0, dash), 16);
+      long end = Long.parseUnsignedLong(line.substring(dash + 1, sp), 16);
+      kb = Math.max(4, (end - start) / 1024L);
+    }
+    out.append(String.format(Locale.ROOT, "Size:           %8d kB\nRss:            %8d kB\nPss:            %8d kB\nReferenced:     %8d kB\n", kb, kb, kb, kb));
+  }
+}

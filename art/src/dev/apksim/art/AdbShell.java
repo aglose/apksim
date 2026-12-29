@@ -68,12 +68,26 @@ final class AdbShell {
       if (line.equals("thermal") || line.startsWith("thermal ")) return Commands.device(app.vm, "thermal", line.substring(7).trim());
       if (line.equals("sensor") || line.startsWith("sensor ")) return Commands.device(app.vm, "sensor", line.substring(6).trim());
       if (line.equals("location") || line.startsWith("location ")) return Commands.device(app.vm, "location", line.substring(8).trim());
+      if (line.equals("fold") || line.startsWith("fold ")) return ArtFold.of(app.vm).command(app.vm, line.substring(4).trim());
+      if (line.equals("bars") || line.startsWith("bars ")) return ArtSystemBars.of(app.vm).command(app.vm, line.substring(4).trim());
+      if (line.equals("sysfs") || line.startsWith("sysfs ")) return ArtSysfs.of(app.vm).command(line.substring(5).trim());
+      if (line.equals("skin") || line.startsWith("skin ")) return ArtSkin.of(app.vm).command(app, line.substring(4).trim());
+      if (line.equals("ambient") || line.startsWith("ambient ")) return Commands.ambient(app.vm, line.substring(7).trim());
+      if (line.equals("touchmode") || line.startsWith("touchmode ")) {
+        String t = line.substring(9).trim();
+        if (t.isEmpty()) return "touch mode " + (app.windows.touchMode ? "on" : "off")
+            + (app.targetSdk() < 28 ? " (focus always assigned)" : "");
+        if (t.equals("on") || t.equals("off")) { app.windows.touchMode(t.equals("on")); return "ok"; }
+        return "error: usage: touchmode [on|off]";
+      }
       if (line.equals("network") || line.startsWith("network ")) {
         // A shell round trip lets registration and radio callbacks run on the guest main looper.
-        // The test is waiting off-thread. Drain only work due now, without waiting on the control socket.
-        InstrumentationApi.idle(app.vm);
+        // Only drain when the test is waiting off-thread; re-entering from a main-thread callback
+        // would reorder queued onCapabilitiesChanged/onLinkPropertiesChanged behind onLost.
+        boolean offMain = !app.vm.threads.isMain();
+        if (offMain) InstrumentationApi.idle(app.vm);
         String reply = Commands.device(app.vm, "network", line.substring(7).trim());
-        InstrumentationApi.idle(app.vm);
+        if (offMain) InstrumentationApi.idle(app.vm);
         return reply;
       }
       if (line.equals("settle") || line.startsWith("settle ")) {
@@ -249,7 +263,8 @@ final class AdbShell {
             }
             return Microphone.of(app.vm).command(trimmed) + "\n";
           }
-          case "ping", "quit", "device", "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
+          case "ping", "quit", "device", "fold", "bars", "sysfs", "skin", "touchmode", "window", "ambient",
+              "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",
               "open", "logcat" -> { return command(String.join(" ", a.subList(1, n))) + "\n"; }
@@ -258,13 +273,9 @@ final class AdbShell {
       }
       case "getprop" -> {
         if (n > 3) break;
-        String device = "apksim_" + app.profile.kind();
-        Map<String, String> props = new TreeMap<>(Map.of("ro.product.name", "apksim", "ro.product.model", device,
-            "ro.product.device", device, "ro.build.version.sdk", Integer.toString(ArtManifest.DEVICE_SDK),
-            "ro.build.version.release", "17", "ro.product.cpu.abi", "arm64-v8a", "ro.product.cpu.abilist", "arm64-v8a",
-            "ro.product.cpu.abilist64", "arm64-v8a", "ro.sf.lcd_density", Integer.toString(app.dpi), "sys.boot_completed", "1"));
-        props.put("apksim.package", pkg);
+        Map<String, String> props = defaultProps();
         props.putAll(app.vm.framework.context.buildProperties);
+        props.putAll(ArtProps.of(app.vm).all());
         if (n > 1) {
           String value = props.getOrDefault(verb, "");
           return (value.isEmpty() ? args : value) + "\n";
@@ -272,6 +283,12 @@ final class AdbShell {
         StringBuilder out = new StringBuilder();
         props.forEach((key, value) -> out.append("[").append(key).append("]: [").append(value).append("]\n"));
         return out.toString();
+      }
+      case "setprop" -> {
+        if (n != 3) break;
+        try { ArtProps.of(app.vm).set(app.vm, a.get(1), a.get(2), defaultProps()); }
+        catch (IllegalArgumentException e) { throw new IOException(e.getMessage()); }
+        return "";
       }
       case "svc", "cmd" -> {
         // Only fixed translations. Never pass arbitrary shell text to the control channel.
@@ -425,6 +442,16 @@ final class AdbShell {
       }
     }
     throw new IOException("unsupported shell command or arguments: " + a.get(0));
+  }
+
+  private Map<String, String> defaultProps() {
+    String device = "apksim_" + app.profile.kind();
+    Map<String, String> props = new TreeMap<>(Map.of("ro.product.name", "apksim", "ro.product.model", device,
+        "ro.product.device", device, "ro.build.version.sdk", Integer.toString(ArtManifest.DEVICE_SDK),
+        "ro.build.version.release", "17", "ro.product.cpu.abi", "arm64-v8a", "ro.product.cpu.abilist", "arm64-v8a",
+        "ro.product.cpu.abilist64", "arm64-v8a", "ro.sf.lcd_density", Integer.toString(app.dpi), "sys.boot_completed", "1"));
+    props.put("apksim.package", pkg);
+    return props;
   }
 
   // Called only on the guest main thread, as control requests.

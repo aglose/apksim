@@ -3,20 +3,42 @@ package dev.apksim.art;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.image.BufferedImage;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import javax.swing.*;
 
 /** A desktop window on the same pixels and event queue as headless control. */
 final class Display extends JPanel implements AutoCloseable {
+  static final Set<String> MODES = Set.of("canvas", "front", "nofocus", "background", "minimized", "hidden");
+
+  record Options(String mode, Integer windowX, boolean floatOnTop) {
+    static final Options DEFAULT = new Options("canvas", null, false);
+    static String validateMode(String mode) {
+      if (mode == null || !MODES.contains(mode))
+        throw new IllegalArgumentException("--window takes canvas, front, nofocus, background, minimized or hidden");
+      return mode;
+    }
+  }
+
   private final BlockingQueue<Control.Request> queue;
+  private final Options options;
   private JFrame window;
   private BufferedImage frame;
+  private ArtSkin.Layout skinLayout;
+  private volatile boolean floatOnTop;
+  private volatile boolean placed;
 
-  Display(String name, BlockingQueue<Control.Request> requests) throws Exception {
+  Display(String name, BlockingQueue<Control.Request> requests, Options options) throws Exception {
     queue = requests;
+    this.options = options == null ? Options.DEFAULT : options;
+    floatOnTop = this.options.floatOnTop;
     SwingUtilities.invokeAndWait(() -> {
       window = new JFrame(name + " — apksim (art)");
       window.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+      window.setAlwaysOnTop(floatOnTop);
+      if (this.options.mode.equals("nofocus") || this.options.mode.equals("background")) {
+        window.setAutoRequestFocus(false);
+      }
       window.addWindowListener(new WindowAdapter() {
         @Override public void windowClosing(WindowEvent e) { send("quit"); }
       });
@@ -27,24 +49,24 @@ final class Display extends JPanel implements AutoCloseable {
         @Override public void mousePressed(MouseEvent e) {
           pressed = ready();
           if (!pressed) return;
-          x = e.getX() * frame.getWidth() / getWidth();
-          y = e.getY() * frame.getHeight() / getHeight();
+          int[] pt = toScreen(e.getX(), e.getY());
+          x = pt[0];
+          y = pt[1];
         }
         @Override public void mouseReleased(MouseEvent e) {
           if (!pressed) return;
           pressed = false;
           if (!ready()) return;
-          int endX = e.getX() * frame.getWidth() / getWidth();
-          int endY = e.getY() * frame.getHeight() / getHeight();
+          int[] pt = toScreen(e.getX(), e.getY());
+          int endX = pt[0], endY = pt[1];
           if (Math.abs(x - endX) + Math.abs(y - endY) < 12) send("tap " + x + " " + y);
           else send("drag " + x + " " + y + " " + endX + " " + endY);
         }
       });
       addMouseWheelListener(e -> {
         if (!ready()) return;
-        int x = e.getX() * frame.getWidth() / getWidth();
-        int y = e.getY() * frame.getHeight() / getHeight();
-        send("drag " + x + " " + y + " " + x + " " + (y - Math.round(e.getPreciseWheelRotation() * 144)));
+        int[] pt = toScreen(e.getX(), e.getY());
+        send("drag " + pt[0] + " " + pt[1] + " " + pt[0] + " " + (pt[1] - Math.round(e.getPreciseWheelRotation() * 144)));
       });
       window.setFocusTraversalKeysEnabled(false);
       window.addKeyListener(new KeyAdapter() {
@@ -71,26 +93,132 @@ final class Display extends JPanel implements AutoCloseable {
 
   private boolean ready() { return frame != null && getWidth() > 0 && getHeight() > 0; }
 
+  private int[] toScreen(int panelX, int panelY) {
+    int imgX = panelX * frame.getWidth() / getWidth();
+    int imgY = panelY * frame.getHeight() / getHeight();
+    ArtSkin.Layout l = skinLayout;
+    if (l != null) {
+      imgX = Math.max(0, Math.min(l.screenW() - 1, imgX - l.screenX()));
+      imgY = Math.max(0, Math.min(l.screenH() - 1, imgY - l.screenY()));
+    }
+    return new int[] {imgX, imgY};
+  }
+
   private void send(String line) {
     Control.Request r = new Control.Request(line, true);
     r.sent().countDown(); // no socket waiting for a reply
     queue.offer(r);
   }
 
-  void show(BufferedImage image) throws Exception {
+  void show(Framework fw, BufferedImage screen) throws Exception {
+    ArtSkin skin = ArtSkin.of(fw.vm);
+    ArtSkin.Layout layout = skin.layout(fw);
+    BufferedImage composite = layout != null ? skin.composite(fw, screen) : null;
+    BufferedImage image = composite != null ? composite : screen;
     // Bound the number of full-size frames retained when the desktop falls behind.
     SwingUtilities.invokeAndWait(() -> {
-      if (frame == null || image.getWidth() != frame.getWidth() || image.getHeight() != frame.getHeight()) {
-        Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-        double scale = Math.min(1, Math.min(screen.width * 0.85 / image.getWidth(), screen.height * 0.85 / image.getHeight()));
+      boolean resized = frame == null || image.getWidth() != frame.getWidth() || image.getHeight() != frame.getHeight();
+      frame = image;
+      skinLayout = composite != null ? layout : null;
+      if (resized) {
+        Rectangle bounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        double scale = Math.min(1, Math.min(bounds.width * 0.85 / image.getWidth(), bounds.height * 0.85 / image.getHeight()));
         setPreferredSize(new Dimension((int) (image.getWidth() * scale), (int) (image.getHeight() * scale)));
         window.pack();
-        window.setLocationRelativeTo(null);
-        window.setVisible(true);
+        if (!placed) {
+          placed = true;
+          if (options.windowX != null) {
+            window.setLocation(options.windowX, Math.max(bounds.y, (bounds.height - window.getHeight()) / 2));
+          } else {
+            window.setLocationRelativeTo(null);
+          }
+          switch (options.mode) {
+            case "hidden" -> window.setVisible(false);
+            case "minimized" -> { window.setState(Frame.ICONIFIED); window.setVisible(true); }
+            case "background" -> { window.setVisible(true); window.toBack(); }
+            case "front" -> { window.setVisible(true); window.toFront(); }
+            default -> window.setVisible(true);
+          }
+        }
       }
-      frame = image;
       repaint();
     });
+  }
+
+  /** Handles the {@code window} control command. */
+  String command(String arg) {
+    String trimmed = arg.trim();
+    String[] out = new String[1];
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        if (trimmed.isEmpty()) {
+          String state = !window.isVisible() ? "hidden"
+              : (window.getExtendedState() & Frame.ICONIFIED) != 0 ? "minimized" : "visible";
+          out[0] = state + " " + getWidth() + "x" + getHeight() + (floatOnTop ? " float" : "");
+          return;
+        }
+        String[] p = trimmed.split("\\s+");
+        switch (p[0]) {
+          case "front", "show" -> {
+            window.setExtendedState(Frame.NORMAL);
+            window.setVisible(true);
+            window.toFront();
+            out[0] = "ok";
+          }
+          case "background" -> {
+            window.setAutoRequestFocus(false);
+            window.setExtendedState(Frame.NORMAL);
+            window.setVisible(true);
+            window.toBack();
+            out[0] = "ok";
+          }
+          case "minimize" -> {
+            window.setVisible(true);
+            window.setExtendedState(Frame.ICONIFIED);
+            out[0] = "ok";
+          }
+          case "hide" -> {
+            window.setVisible(false);
+            out[0] = "ok";
+          }
+          case "close" -> {
+            window.setVisible(false);
+            send("quit");
+            out[0] = "ok";
+          }
+          case "float" -> {
+            if (p.length == 1) {
+              out[0] = floatOnTop ? "on" : "off";
+            } else if (p[1].equals("on") || p[1].equals("off") || p[1].equals("toggle")) {
+              floatOnTop = p[1].equals("toggle") ? !floatOnTop : p[1].equals("on");
+              window.setAlwaysOnTop(floatOnTop);
+              out[0] = "ok";
+            } else {
+              out[0] = "error: usage: window float [on|off|toggle]";
+            }
+          }
+          default -> {
+            if (p.length == 1 && p[0].matches("[0-9]+x[0-9]+")) {
+              int x = p[0].indexOf('x');
+              int w = Integer.parseInt(p[0].substring(0, x));
+              int h = Integer.parseInt(p[0].substring(x + 1));
+              if (w < 64 || h < 64 || w > 8192 || h > 8192) {
+                out[0] = "error: window size out of range";
+                return;
+              }
+              setPreferredSize(new Dimension(w, h));
+              window.pack();
+              out[0] = "ok";
+            } else {
+              out[0] = "error: usage: window [front|show|background|minimize|hide|close|float [on|off|toggle]|WxH]";
+            }
+          }
+        }
+      });
+    } catch (Exception e) {
+      return "error: " + e.getMessage();
+    }
+    return out[0];
   }
 
   @Override protected void paintComponent(Graphics g) {

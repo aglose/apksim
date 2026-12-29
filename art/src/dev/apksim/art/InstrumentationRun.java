@@ -543,6 +543,7 @@ final class InstrumentationRun {
       Vm vm = null;
       TestListeners listeners = null;
       String setupFailure = null;
+      boolean setupAssumption = false;
       for (Method method : suite.methods) {
         report.current++;
         report.status(suite, method, 1, null);
@@ -556,8 +557,8 @@ final class InstrumentationRun {
           continue;
         }
         if (setupFailure != null) {
-          report.failures++;
-          report.status(suite, method, -2, setupFailure);
+          if (!setupAssumption) report.failures++;
+          report.status(suite, method, setupAssumption ? -4 : -2, setupFailure);
           continue;
         }
         report.executed++;
@@ -582,8 +583,8 @@ final class InstrumentationRun {
           if (suite.error != null) throw new UnsupportedOperationException(suite.error);
           if (first) {
             vm.nativeWebView = options.nativeWebView;
-            environment.initialize(vm, profile);
             vm.instrumentation = new InstrumentationApi(vm, testApk, locale, tests.manifest(), args, options.testOutputs);
+            environment.initialize(vm, profile);
             vm.resources.configure(apk, locale);
             Locale.setDefault(vm.resources.locale());
             Framework app = vm.framework;
@@ -597,7 +598,8 @@ final class InstrumentationRun {
               var value = resources.resolve(id, 0);
               return value == null ? 0 : value.data();
             };
-            app.device(device);
+            DisplayControls.device(app, device, environment.deviceKind());
+            ArtSkin.of(vm).launch(app, environment.skin(), environment.explicitDevice(), environment.deviceKind());
             app.prompts.policy(permissions);
             environment.apply(vm);
             if (manager != null) manager.attach(vm);
@@ -656,6 +658,7 @@ final class InstrumentationRun {
           failure = e;
           if (!ready && suite.shared()) {
             setupFailure = trace;
+            setupAssumption = assumption;
             last = true;
           }
         } finally {

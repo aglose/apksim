@@ -36,7 +36,7 @@ art_real() {
 art_sandbox() {
   local apk="$1" e shot="" shot_name="" slots="" adb="" control="" replay="" record="" fetch_out="" java="$JAVA" ro="" rw="" i sdk pkg
   local -a files=()
-  local processes="" binder="" storage="" instrument="" bundles="" coverage="" movies=""
+  local processes="" binder="" storage="" instrument="" bundles="" coverage="" movies="" skin="" skins_dir="" skins_shared=""
   shift
   [[ -z "$apk" || "$apk" == /* || "$apk" == http://* || "$apk" == https://* ]] || apk="$PWD/$apk"
   i=0
@@ -67,6 +67,10 @@ art_sandbox() {
           off|synthetic) ;;
           *) files+=("${e#*=}") ;;
         esac ;;
+      -Dapksim.deviceProfile.*=*) files+=("${e#*=}") ;;
+      -Dapksim.skin=*) [[ "${e#*=}" == off || -z "${e#*=}" ]] || skin=1 ;;
+      -Dapksim.skinsDir=*) skins_dir="${e#*=}" ;;
+      -Dapksim.skinsShared=*) skins_shared="${e#*=}" ;;
       -Dapksim.networkTrust=*) [[ "${e#*=}" == inline:* ]] || files+=("${e#*=}") ;;
       -Dapksim.experimental.gmsLocation=true) files+=("$ROOT/work/experimental/portable-fused.jar") ;;
       -Dapksim.experimental.gmsWearable=true) files+=("$ROOT/work/experimental/portable-wearable.jar") ;;
@@ -134,6 +138,22 @@ art_sandbox() {
 (allow file-read* file-write* (require-all (vnode-type REGULAR-FILE) (require-any (literal \"$out_real.secrets\") (literal \"$out_real.secrets.apksim-tmp\"))))"
     fi
   done
+  if [[ -n "$skin" ]]; then
+    local -a sdirs=()
+    local sd="${skins_dir:-$HOME/.apksim/skins}"
+    [[ -n "$sd" && -d "$sd" ]] && sdirs+=("$sd")
+    if [[ -n "$skins_shared" ]]; then
+      local IFS=:
+      for sd in $skins_shared; do [[ -n "$sd" && -d "$sd" ]] && sdirs+=("$sd"); done
+    fi
+    for sd in ${sdirs[@]+"${sdirs[@]}"}; do
+      art_real "$sd"
+      sd="${ART_REAL[0]}"
+      if [[ "$sd" != / && "$sd" != "$home" && "$sd" != "$root" && "$sd" != "$state" ]]; then
+        ro="$ro (subpath \"$sd\")"
+      fi
+    done
+  fi
   # Only the test invocation gets these grants. Resolve before cd /, and never grant a whole install,
   # state folder, checkout, home or filesystem because the output path names (or links to) one.
   if [[ -n "$instrument" ]]; then

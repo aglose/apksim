@@ -93,6 +93,10 @@ final class ArmSystemFiles {
   }
 
   ArmFiles.Source open(String path) {
+    if (path.startsWith("/sys/")) {
+      String sysfs = ArtSysfs.of(rt.vm).text(path);
+      if (sysfs != null) return text(() -> sysfs);
+    }
     if (path.startsWith("/proc/" + ProcessHandle.current().pid() + "/")) path = "/proc/self" + path.substring(path.indexOf('/', 6));
     return switch (path) {
       case "/dev/null" -> device(false, false);

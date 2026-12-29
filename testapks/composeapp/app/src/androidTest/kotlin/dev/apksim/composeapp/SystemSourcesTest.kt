@@ -40,7 +40,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class SystemSourcesTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
-  private val onApksim = Build.FINGERPRINT == "robolectric"
+  private val onApksim = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
 
   /** A case for apksim only: its test hooks, `apksim` shell commands, its exact values. */
   private fun apksimOnly(what: String) = assumeTrue("$what: apksim only", onApksim)
@@ -336,7 +336,7 @@ class SystemSourcesTest {
    */
   @Test
   fun aDefaultNetworkSwitchIsOnlyOnAvailable() {
-    apksimOnly("NetConnectivity's test hook")
+    assumeTrue("NetConnectivity's test hook: default engine only", Build.FINGERPRINT == "robolectric")
     val cm = context.getSystemService(ConnectivityManager::class.java)
     val wifi = cm.activeNetwork!!
     val defaults = mutableListOf<String>()
@@ -370,7 +370,7 @@ class SystemSourcesTest {
    */
   @Test
   fun aBroadRequestHearsOnlyOfConnectedNetworks() {
-    apksimOnly("NetConnectivity's test hook")
+    assumeTrue("NetConnectivity's test hook: default engine only", Build.FINGERPRINT == "robolectric")
     val cm = context.getSystemService(ConnectivityManager::class.java)
     val netId = Class.forName("dev.apksim.NetConnectivity").getDeclaredMethod("addDisconnectedNetworkForTest")
       .apply { isAccessible = true }.invoke(null) as Int

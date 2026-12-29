@@ -75,11 +75,15 @@ final class GuestThreads implements AutoCloseable {
   }
 
   int tid() {
+    return tidOf(current());
+  }
+
+  int tidOf(Obj thread) {
     int pid = (int) ProcessHandle.current().pid();
-    if (isMain()) return pid;
-    State state = (State) current().data;
+    if (thread == main) return pid;
+    State state = (State) thread.data;
     if (state.tid == 0) {
-      state.tid = kernelTid();
+      if (thread == current.get()) state.tid = kernelTid();
       if (state.tid == 0) {
         // Portable guest IDs outside Linux's kernel PID range. Skip the process ID.
         int id = Integer.MAX_VALUE - Math.toIntExact(state.id);
@@ -87,6 +91,33 @@ final class GuestThreads implements AutoCloseable {
       }
     }
     return state.tid;
+  }
+
+  List<Obj> liveThreads() {
+    List<Obj> out = new ArrayList<>();
+    out.add(main);
+    synchronized (live) {
+      for (Thread t : live) {
+        if (t instanceof Worker w && w.self.data instanceof State st && !st.ended && t.isAlive()) out.add(w.self);
+      }
+    }
+    synchronized (attached) {
+      for (var e : attached.entrySet()) {
+        if (e.getKey().isAlive() && e.getValue().data instanceof State st && !st.ended && !out.contains(e.getValue())) {
+          out.add(e.getValue());
+        }
+      }
+    }
+    return out;
+  }
+
+  State findByTid(int tid) {
+    if (tid <= 0) return null;
+    if (tid == (int) ProcessHandle.current().pid()) return (State) main.data;
+    for (Obj t : liveThreads()) {
+      if (tidOf(t) == tid) return (State) t.data;
+    }
+    return null;
   }
 
   Obj current() {

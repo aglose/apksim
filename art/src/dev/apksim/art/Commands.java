@@ -203,9 +203,15 @@ final class Commands {
     return out;
   }
 
-  private void write(Path path) throws IOException {
-    BufferedImage image = fw.render();
+  private void write(Path path, boolean withSkin) throws IOException {
+    BufferedImage rendered = fw.render();
+    BufferedImage framed = null;
     try {
+      BufferedImage image = rendered;
+      if (withSkin) {
+        framed = ArtSkin.of(vm).composite(fw, rendered);
+        if (framed != null) image = framed;
+      }
       Files.createDirectories(path.toAbsolutePath().getParent());
       try (var file = Files.newOutputStream(path); var out = new javax.imageio.stream.MemoryCacheImageOutputStream(file)) {
         if (!javax.imageio.ImageIO.write(image, "png", out)) throw new IOException("No PNG writer");
@@ -214,7 +220,9 @@ final class Commands {
       if (!Boolean.getBoolean("apksim.sandbox")) throw refused;
       throw new IOException("cannot write " + path.toAbsolutePath() + ". The sandbox takes a .png in an existing folder under /tmp or in "
           + System.getProperty("apksim.state") + "/screenshots", refused);
-    } finally { Scratch.done(image); }
+    } finally {
+      Scratch.done(rendered);
+    }
   }
 
   /**
@@ -348,6 +356,21 @@ final class Commands {
         }
         return "ok " + exit + " " + Base64.getEncoder().encodeToString(out);
       }
+      case "fold" -> { return ArtFold.of(vm).command(vm, arg); }
+      case "bars" -> { return ArtSystemBars.of(vm).command(vm, arg); }
+      case "sysfs" -> { return ArtSysfs.of(vm).command(arg); }
+      case "skin" -> { return ArtSkin.of(vm).command(fw, arg); }
+      case "touchmode" -> {
+        String t = arg.trim();
+        if (t.isEmpty()) return "touch mode " + (fw.windows.touchMode ? "on" : "off")
+            + (fw.targetSdk() < 28 ? " (focus always assigned)" : "");
+        if (t.equals("on") || t.equals("off")) {
+          fw.windows.touchMode(t.equals("on"));
+          return "ok";
+        }
+        return "error: usage: touchmode [on|off]";
+      }
+      case "ambient" -> { return ambient(vm, arg); }
       case "device", "rotate", "locale", "fontscale", "appearance" -> { return device(vm, verb, arg); }
       case "config" -> {
         return "mBounds=Rect(0, 0 - " + fw.width + ", " + fw.height + ") " + fw.dpi + "dpi "
@@ -396,8 +419,12 @@ final class Commands {
       case "insets" -> { return Insets.dump(fw); }
       case "viewtree" -> { return ViewTree.dump(fw); }
       case "shot" -> {
-        if (arg.isBlank() || arg.startsWith("--")) return "error: usage: shot FILE.png";
-        write(Path.of(arg));
+        String trimmed = arg.trim();
+        boolean withSkin = false;
+        if (trimmed.startsWith("--skin ")) { withSkin = true; trimmed = trimmed.substring(7).trim(); }
+        else if (trimmed.startsWith("--raw ")) { trimmed = trimmed.substring(6).trim(); }
+        if (trimmed.isBlank() || trimmed.startsWith("--")) return "error: usage: shot [--skin|--raw] FILE.png";
+        write(Path.of(trimmed), withSkin);
       }
       case "redraw" -> { return redraw(); }
       case "type", "type64" -> {
@@ -470,6 +497,32 @@ final class Commands {
       default -> { return "error: not supported by the art engine: " + verb; }
     }
     return "ok";
+  }
+
+  private static final String WAC = "Lcom/google/android/wearable/compat/WearableActivityController;";
+
+  static String ambient(Vm vm, String arg) {
+    Framework fw = vm.framework;
+    String trimmed = arg.trim();
+    if (trimmed.isEmpty()) {
+      boolean on = (int) vm.callStatic(WAC, "ambient", "()Z") != 0;
+      return on ? "ambient on" + vm.callStatic(WAC, "displayFlags", "()Ljava/lang/String;") : "ambient off";
+    }
+    String[] parts = trimmed.split("\\s+");
+    boolean on = parts[0].equals("on");
+    List<String> flags = parts.length > 1 ? List.of(parts).subList(1, parts.length) : List.of();
+    if (!on && (!parts[0].equals("off") || !flags.isEmpty()) || !List.of("burnin", "lowbit").containsAll(flags))
+      return "error: usage: ambient [on [burnin] [lowbit]|off]";
+    boolean burnIn = flags.contains("burnin"), lowBit = flags.contains("lowbit");
+    if (on && (int) vm.callStatic(WAC, "ambient", "()Z") != 0) {
+      String currentFlags = String.valueOf(vm.callStatic(WAC, "displayFlags", "()Ljava/lang/String;"));
+      String wantedFlags = (burnIn ? " burnin" : "") + (lowBit ? " lowbit" : "");
+      if (!currentFlags.equals(wantedFlags))
+        return "error: already ambient: ambient off first, a screen is told its display's flags as it enters";
+    }
+    boolean told = (int) vm.callStatic(WAC, "setAmbient", "(ZZZ)Z", on ? 1 : 0, burnIn ? 1 : 0, lowBit ? 1 : 0) != 0;
+    fw.tick();
+    return told ? "ok" : "ok (no activity has ambient mode enabled)";
   }
 
   /** Changes the device, here and in the app's other processes. */

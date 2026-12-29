@@ -15,11 +15,22 @@ final class Insets {
 
   /** Insets of a window whose edges overlap the bars by the given amounts. {@code frame} is its size. */
   static Obj window(int top, int bottom, int ime, int hidden, int width, int[] frame) {
+    return window(top, bottom, ime, hidden, width, frame, null, null);
+  }
+
+  static Obj window(int top, int bottom, int ime, int hidden, int width, int[] frame, Obj cutout, Obj[] corners) {
     Obj out = new Obj(WindowEdges.WINDOW);
     out.fields = new HashMap<>();
     if ((hidden & 1) == 0) put(out, 1, 0, top, 0, 0);
     if ((hidden & 2) == 0) put(out, 2, 0, 0, 0, bottom);
     if (ime > 0) put(out, 8, 0, 0, 0, ime);
+    if (cutout != null && cutout.fields != null && cutout.fields.get("safe") instanceof int[] safe) {
+      put(out, 128, safe[0], safe[1], safe[2], safe[3]);
+      out.fields.put("cutout", cutout);
+    }
+    if (corners != null) {
+      for (int i = 0; i < corners.length; i++) if (corners[i] != null) out.fields.put("corner" + i, corners[i]);
+    }
     // Gesture navigation: 24dp at the sides goes back, the bars' own edges open the shade and Home.
     if (top > 0 || bottom > 0) {
       put(out, 16, width == 0 ? 0 : 48, top, width == 0 ? 0 : 48, Math.max(bottom, 64 * Integer.signum(bottom)));
@@ -29,7 +40,7 @@ final class Insets {
     out.fields.put("frame", frame);
     out.fields.put("stable1", WindowEdges.edges(0, top, 0, 0));
     out.fields.put("stable2", WindowEdges.edges(0, 0, 0, bottom));
-    out.fields.put("visible", 0x2f7 & ~hidden | (ime > 0 ? 8 : 0));
+    out.fields.put("visible", (0x2f7 & ~hidden) | (ime > 0 ? 8 : 0) | (cutout != null ? 128 : 0));
     return out;
   }
 

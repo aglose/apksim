@@ -34,6 +34,14 @@ public final class Main {
   private boolean explicitFontScale, explicitAnimScale;
   private final java.util.List<String> settings = new java.util.ArrayList<>();
   private final java.util.List<String> build = new java.util.ArrayList<>();
+  private final java.util.List<String> props = new java.util.ArrayList<>();
+  private final java.util.List<String> sysfs = new java.util.ArrayList<>();
+  private ArtFold.State foldState = ArtFold.State.OPEN;
+  private Boolean statusBar;
+  private String navBar, skin, deviceKind, windowMode = "canvas";
+  private Integer windowX;
+  private boolean floatOnTop, explicitDevice;
+  private Display activeWindow;
   private DeviceIdentity identity;
   private final java.util.List<String> features = new java.util.ArrayList<>();
   private final java.util.List<String> sensors = new java.util.ArrayList<>();
@@ -62,7 +70,25 @@ public final class Main {
     return n;
   }
 
-  void parse(String[] args) {
+  private static String[] expandProfiles(String[] raw) {
+    boolean hasProfile = false;
+    for (String a : raw) if (a.equals("--device-profile")) { hasProfile = true; break; }
+    if (!hasProfile) return raw;
+    boolean envSkipDevice = System.getenv("APKSIM_PROFILE_NO_DEVICE") != null && !System.getenv("APKSIM_PROFILE_NO_DEVICE").isEmpty();
+    var out = new java.util.ArrayList<String>(raw.length + 16);
+    for (int i = 0; i < raw.length; i++) {
+      if (raw[i].equals("--device-profile")) {
+        if (++i == raw.length) throw new IllegalArgumentException("missing value for --device-profile");
+        out.addAll(ArtDeviceProfile.expand(Path.of(raw[i]).toAbsolutePath(), envSkipDevice && i == 1));
+      } else {
+        out.add(raw[i]);
+      }
+    }
+    return out.toArray(new String[0]);
+  }
+
+  void parse(String[] rawArgs) {
+    String[] args = expandProfiles(rawArgs);
     // The launcher has expanded defaults. Replaying them a second time could change the test or turn an
     // ignored, saved --no-sandbox into an explicit opt-out. Keep option values verbatim, even lookalikes.
     var replayArgs = new java.util.ArrayList<String>();
@@ -72,6 +98,7 @@ public final class Main {
       int first = i;
       String arg = args[i];
       if (arg.equals("--headless")) headless = true;
+      else if (arg.equals("--float-on-top")) floatOnTop = true;
       else if (arg.equals("--experimental-gms-location") || arg.equals("--experimental-gms-wearable")) {
         String pilot = arg.endsWith("location") ? "fused" : "wearable";
         try {
@@ -273,6 +300,22 @@ public final class Main {
           }
           case "--feature" -> features.add(value);
           case "--build" -> build.add(value);
+          case "--prop" -> { ArtProps.parse(value); props.add(value); }
+          case "--sysfs" -> { ArtSysfs.validateSpec(value); sysfs.add(value); }
+          case "--fold" -> foldState = ArtFold.parseLaunch(value);
+          case "--status-bar" -> statusBar = ArtSystemBars.parseStatus(value);
+          case "--nav-bar" -> navBar = ArtSystemBars.parseNav(value);
+          case "--skin" -> skin = value;
+          case "--device-kind" -> {
+            if (!java.util.Set.of("phone", "foldable", "tablet", "desktop", "tv", "watch").contains(value))
+              throw new IllegalArgumentException("--device-kind takes phone, foldable, tablet, desktop, tv or watch");
+            deviceKind = value;
+          }
+          case "--window" -> windowMode = Display.Options.validateMode(value);
+          case "--window-x" -> {
+            try { windowX = Integer.parseInt(value); }
+            catch (NumberFormatException e) { throw new IllegalArgumentException("--window-x takes an integer"); }
+          }
           case "--serial" -> serial = value;
           case "--sensor" -> {
             if (!value.matches("[a-z-]+=[^\\s=]+")) throw new IllegalArgumentException("--sensor takes NAME=VALUE");
@@ -294,7 +337,7 @@ public final class Main {
             noActivity = true;
             headless = true;
           }
-          case "--device" -> device = value;
+          case "--device" -> { device = value; explicitDevice = true; }
           case "--control" -> port = value.equals("auto") ? 0 : number(value, 65535);
           case "--control-token-file" -> token = Path.of(value).toAbsolutePath();
           case "--timeout" -> timeout = number(value, 2592000);
@@ -329,7 +372,7 @@ public final class Main {
     }
     reproArgs = java.util.List.copyOf(replayArgs);
     identity = new DeviceIdentity(features, build, serial, biometrics, new Camera.Options(camera, cameraSizes),
-        new Microphone.Options(mic), audio);
+        new Microphone.Options(mic), audio, props);
     if (!engine.equals("art")) throw new IllegalArgumentException("expected --engine art");
     if (translateArm && !allowNative) throw new IllegalArgumentException("--translate-arm64 requires --allow-native");
     if (wifiOpt != null || cellularOpt != null || wifiSignalOpt != null) {
@@ -420,10 +463,12 @@ public final class Main {
                      float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
                      java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale,
                      java.util.List<String> networkHosts, String networkTrust,
-                     Path recordFile, dev.apksim.net.HarFile.MatchConfig matchConfig, boolean networkInspect, int networkInspectRules) {
+                     Path recordFile, dev.apksim.net.HarFile.MatchConfig matchConfig, boolean networkInspect, int networkInspectRules,
+                     ArtFold.State foldState, Boolean statusBar, String navBar, java.util.List<String> sysfs,
+                     String skin, boolean explicitDevice, String deviceKind) {
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                 java.util.List<String> data, java.util.List<String> sdcard) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null);
     }
 
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
@@ -431,7 +476,7 @@ public final class Main {
                 java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
                 float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
                 java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null);
     }
 
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
@@ -440,13 +485,16 @@ public final class Main {
                 float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
                 java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale,
                 java.util.List<String> networkHosts, String networkTrust) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, networkHosts, networkTrust, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, networkHosts, networkTrust, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null);
     }
 
     void initialize(Vm vm, Connectivity.Profile profile) {
       if (clock != null) vm.clockOffset = java.time.Instant.parse(clock).toEpochMilli() - System.currentTimeMillis();
       if (timezone != null) java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(timezone));
       vm.framework.setMaxFps(maxFps);
+      ArtFold.of(vm).initial(foldState);
+      if (!sysfs.isEmpty()) ArtSysfs.of(vm).seed(sysfs);
+      ArtSystemBars.of(vm).configure(statusBar, navBar, vm.instrumentation != null);
       identity.initialize(vm);
       profile.initialize(vm);
       vm.net.setMatchConfig(matchConfig);
@@ -583,7 +631,8 @@ public final class Main {
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
         bluetooth, peripherals, health, loadReplay(matchConfig), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
         java.util.List.copyOf(settings), explicitFontScale, explicitAnimScale, java.util.List.copyOf(networkHosts), networkTrust,
-        recordFile, matchConfig, networkInspect, networkInspectRules);
+        recordFile, matchConfig, networkInspect, networkInspectRules,
+        foldState, statusBar, navBar, java.util.List.copyOf(sysfs), skin, explicitDevice, deviceKind);
     boolean allowWebNet = onlineWebView && !noNetwork && (recording == null || unmatchedPolicy() == HarReplay.UnmatchedPolicy.FETCH);
     if (testApk != null) {
       if (nativeWebView) dev.apksim.webview.Mac.require(onlineWebView, allowWebNet);
@@ -643,7 +692,8 @@ public final class Main {
       environment = new Environment(soft, nightMode, fontScale, location, sensors, java.util.List.of(), java.util.List.of(),
           bluetooth, peripherals, health, loadReplay(childConfig), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
           java.util.List.of(), true, true, java.util.List.copyOf(networkHosts), networkTrust,
-          recordFile, childConfig, networkInspect, networkInspectRules);
+          recordFile, childConfig, networkInspect, networkInspectRules,
+          foldState, statusBar, navBar, java.util.List.copyOf(sysfs), skin, explicitDevice, deviceKind);
     } else {
       if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
     }
@@ -669,7 +719,8 @@ public final class Main {
       var value = vm.resources.resolve(id, 0);
       return value == null ? 0 : value.data();
     };
-    app.device(device);
+    DisplayControls.device(app, device, environment.deviceKind());
+    ArtSkin.of(vm).launch(app, environment.skin(), environment.explicitDevice(), environment.deviceKind());
     try (Database databases = app.database;
          AutoCloseable data = restarts.enter(vm, child ? null : slots, fresh,
              !noRelaunch && !once && !allowNative && !nativeWebView && plugins.isEmpty()
@@ -702,9 +753,11 @@ public final class Main {
         control.listen(apk, device);
         listening = true;
       }
+      Display.Options winOpts = new Display.Options(windowMode, windowX, floatOnTop);
       try (AdbServer adb = AdbServer.listen(adbPort, vm, control);
            Display window = headless || java.awt.GraphicsEnvironment.isHeadless() ? null :
-          new Display(manifest.packageName(), control.requests)) {
+          new Display(manifest.packageName(), control.requests, winOpts)) {
+        activeWindow = window;
         if (!noActivity) {
           // The app can hold its first frame back until it has something to show.
           long hold = System.currentTimeMillis() + 15_000;
@@ -717,7 +770,7 @@ public final class Main {
           if (app.held) System.err.println("[apksim] art: a pre-draw listener still holds the first frame after 15 s");
           if (window == null && shot == null) Scratch.done(app.render()); // time an actual rasterized first frame
           if (window != null) {
-            window.show(app.render());
+            window.show(app, app.render());
             System.err.println("[apksim] window-open " + (System.currentTimeMillis() - start) + " ms");
           }
           if (shot != null) {
@@ -743,7 +796,7 @@ public final class Main {
           app.turn();
           if (app.finished()) break;
           if (shown != app.frames()) {
-            if (window != null) window.show(app.render());
+            if (window != null) window.show(app, app.render());
             trim.drawn();
             shown = app.frames();
           }
@@ -783,6 +836,7 @@ public final class Main {
       }
     } finally {
       vm.net.flush();
+      activeWindow = null;
       if (nativeWebView) dev.apksim.webview.Mac.reset();
       if (Boolean.getBoolean("apksim.art.exitStats"))
         System.err.println("[apksim] exit-stats " + answer(vm, "stats"));
@@ -802,6 +856,11 @@ public final class Main {
     if (line.equals("quit") || line.startsWith("quit ")) {
       quit = true;
       return "ok";
+    }
+    if (line.equals("window") || line.startsWith("window ")) {
+      String arg = line.length() > 6 ? line.substring(7).trim() : "";
+      if (activeWindow == null) return arg.isEmpty() ? "none" : "error: no window";
+      return activeWindow.command(arg);
     }
     if (line.equals("stats")) return Stats.read(vm.framework.frames(), vm.loaded(), vm.instructions()) + vm.jit.stats() + vm.natives.stats();
     if (line.equals("uiautomator dump --compressed")) return AdbShell.dump(vm.framework, true);
@@ -832,6 +891,12 @@ public final class Main {
     if (biometrics != null) { flags.add("--biometrics"); flags.add(biometrics); }
     for (String spec : health) { flags.add("--health"); flags.add(spec); }
     for (String p : peripheralArgs) { flags.add("--ble"); flags.add(p); }
+    for (String s : sysfs) { flags.add("--sysfs"); flags.add(s); }
+    if (foldState != ArtFold.State.OPEN) { flags.add("--fold"); flags.add(foldState.name().toLowerCase(java.util.Locale.ROOT)); }
+    if (statusBar != null) { flags.add("--status-bar"); flags.add(statusBar ? "on" : "off"); }
+    if (navBar != null) { flags.add("--nav-bar"); flags.add(navBar); }
+    if (skin != null) { flags.add("--skin"); flags.add(skin); }
+    if (deviceKind != null) { flags.add("--device-kind"); flags.add(deviceKind); }
     if (recording != null) { flags.add("--network"); flags.add("replay"); flags.add(recording.toAbsolutePath().toString()); }
     if (recordFile != null) { flags.add("--network"); flags.add("record"); flags.add(recordFile.toAbsolutePath().toString()); }
     if (networkInspect) { flags.add("--network-inspect"); flags.add("--network-inspect-rules"); flags.add(Integer.toString(networkInspectRules)); }

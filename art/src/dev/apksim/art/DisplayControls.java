@@ -7,9 +7,19 @@ import java.util.Locale;
 final class DisplayControls {
   private static final float[] STEPS = {0.85f, 1f, 1.15f, 1.3f, 1.5f, 1.8f, 2f};
 
-  static void device(Framework app, String name) {
-    DeviceProfile p = DeviceProfile.find(name);
+  static DeviceProfile resolve(Vm vm, String name) {
+    DeviceProfile fold = ArtFold.of(vm).profileFor(name);
+    return fold != null ? fold : DeviceProfile.find(name);
+  }
+
+  static void device(Framework app, String name) { device(app, name, null); }
+
+  static void device(Framework app, String name, String kindOverride) {
+    DeviceProfile p = resolve(app.vm, name);
     if (p == null) throw new IllegalArgumentException("unknown ART device: " + name);
+    if (kindOverride != null && !kindOverride.isEmpty() && !kindOverride.equals(p.kind())) {
+      p = new DeviceProfile(p.name(), kindOverride, p.widthDp(), p.heightDp(), p.density(), p.exactWidthPx(), p.exactHeightPx());
+    }
     int width = p.widthPx(), height = p.heightPx();
     if (width < 1 || height < 1 || (long) width * height > 16_777_216 || Math.max(width, height) > 8192)
       throw new IllegalArgumentException("invalid or oversized display: " + name);
@@ -51,8 +61,10 @@ final class DisplayControls {
         case "device" -> {
           if (arg.isEmpty()) return app.profile.name();
           device(app, arg);
+          ArtSkin.of(app.vm).displayChanged(app);
           SensorControls.deviceChanged(app.vm);
           Vibrations.deviceChanged(app.vm);
+          ArtFold.of(app.vm).notifyExtensions(app.vm);
           app.windows.touchMode = !app.tv;
         }
         case "rotate" -> {
@@ -68,6 +80,7 @@ final class DisplayControls {
           int width = app.width;
           app.width = app.height;
           app.height = width;
+          ArtFold.of(app.vm).notifyExtensions(app.vm);
         }
         case "locale" -> {
           if (arg.isEmpty()) return configs.locale().toLanguageTag();

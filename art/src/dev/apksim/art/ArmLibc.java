@@ -257,7 +257,9 @@ final class ArmLibc {
     };
   }
 
-  private static String property(String key) {
+  private String property(String key) {
+    String configured = ArtProps.of(rt.vm).get(rt.vm, key);
+    if (configured != null) return configured;
     return switch (key) {
       case "ro.build.version.sdk" -> "37";
       case "ro.build.version.release" -> "17";

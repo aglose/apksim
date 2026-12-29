@@ -26,7 +26,7 @@ import org.junit.runner.RunWith
 class SystemBarsTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val bar = Math.round(24 * instrumentation.targetContext.resources.displayMetrics.density)
-  private val onApksim = Build.FINGERPRINT == "robolectric"
+  private val onApksim = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
 
   private fun shell(command: String): String {
     val pfd = instrumentation.uiAutomation.executeShellCommand(command)

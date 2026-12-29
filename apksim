@@ -851,6 +851,8 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     # expanded into --device, --build, --feature and --setting options (later options on the command line win).
     --device-profile)
       [[ -r "$2" ]] || { echo "--device-profile: cannot read $2" >&2; exit 2; }
+      DP_ABS="$2"; [[ "$DP_ABS" == /* ]] || DP_ABS="$PWD/$DP_ABS"
+      EXTRA+=("-Dapksim.deviceProfile.${PROFILE_N:-0}=$DP_ABS"); PROFILE_N=$((${PROFILE_N:-0} + 1))
       if [[ "$2" == *.json ]]; then
         # A JSON profile (scripts/device-profile-args.py): size, locale, night, font scale, sensors, location...
         PROFILE_ARGS=(); PFILE="$2"
@@ -1199,7 +1201,9 @@ if [[ -n "${ENGINE:-}" ]]; then
   if [[ "$ENGINE" == art ]]; then
     [[ -r "$ROOT/work/art.jar" && -r "$ROOT/art/jvm.options" ]] || {
       echo "--engine art: optional engine missing. Run scripts/build-art.sh in a source checkout (JDK 17+)." >&2; exit 2; }
-    [[ -n "${DEFAULT_PROFILE:-}" && -r "$DEFAULT_PROFILE" ]] && echo "[apksim] art: ignoring default device profile $DEFAULT_PROFILE" >&2
+    ART_PROFILE_ARGS=()
+    [[ -n "${DEFAULT_PROFILE:-}" && -r "$DEFAULT_PROFILE" ]] && ART_PROFILE_ARGS=(--device-profile "$DEFAULT_PROFILE")
+    EXTRA+=("-Dapksim.skinsDir=${APKSIM_SKINS_DIR:-$SKINS_DEFAULT}" "-Dapksim.skinsShared=${APKSIM_SKINS:-}")
     JAVA="${APKSIM_JAVA:-}"
     if [[ -z "$JAVA" ]]; then
       has_script art art-jdk.sh
@@ -1244,8 +1248,10 @@ if [[ -n "${ENGINE:-}" ]]; then
     if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then "$ART_EXEC" ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
     "$ART_EXEC" ${ART_SANDBOX[@]+"${ART_SANDBOX[@]}"} "$JAVA" "@$ROOT/art/jvm.options" ${ART_ARCHIVE[@]+"${ART_ARCHIVE[@]}"} \
       ${ART_PROPS[@]+"${ART_PROPS[@]}"} ${ART_NATIVE:+"@$ROOT/art/jvm-native.options"} \
-      ${ART_C2:+"@$ROOT/art/jvm-c2.options"} "-Dapksim.state=$STATE" -jar "$ROOT/work/art.jar" \
-      ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
+      ${ART_C2:+"@$ROOT/art/jvm-c2.options"} "-Dapksim.state=$STATE" \
+      "-Dapksim.skinsDir=${APKSIM_SKINS_DIR:-$SKINS_DEFAULT}" "-Dapksim.skinsShared=${APKSIM_SKINS:-}" \
+      -jar "$ROOT/work/art.jar" \
+      ${ART_PROFILE_ARGS[@]+"${ART_PROFILE_ARGS[@]}"} ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
   fi
   [[ -n "${DEFAULT_PROFILE:-}" && -r "$DEFAULT_PROFILE" ]] && echo "[apksim] the default device profile ($DEFAULT_PROFILE) is not supported by the droidsim engine: left out (--device names one of droidsim's)" >&2
   exec python3 -I "$ROOT/scripts/droidsim-engine.py" "$STATE" ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}

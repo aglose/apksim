@@ -207,10 +207,11 @@ final class Windows {
   void touchMode(boolean on) {
     if (touchMode == on) return;
     touchMode = on;
-    for (Win w : shown()) {
+    for (Win w : all) {
+      if (w.removed) continue;
       w.observers().touchMode(on);
       if (on && w.focus instanceof Widget f && !f.focusInTouch) w.clearFocus();
-      if (!on && w.focus == null) w.root.restoreDefaultFocus();
+      if (!on && w.focus == null && w.visible) w.root.restoreDefaultFocus();
     }
   }
 

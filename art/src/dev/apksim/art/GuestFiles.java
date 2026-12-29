@@ -152,12 +152,14 @@ final class GuestFiles {
     long modified = System.currentTimeMillis(), created = modified;
     long id;
     String entry; // an APK entry not read yet
+    String link; // symlink target, when this node is a symbolic link
     java.nio.file.Path host; // spill is this SQLite file, which the library opens by name
     boolean fixed; // part of the installation, not of the app's quota
     int mode; // who may do what, as chmod sets it
     Map<String, byte[]> xattrs;
     Node(boolean folder) { bytes = folder ? null : EMPTY; mode = folder ? 0700 : 0600; }
-    boolean folder() { return bytes == null && spill == null; }
+    boolean folder() { return bytes == null && spill == null && link == null; }
+    boolean symlink() { return link != null; }
 
     /** A failed temporary file is the host's problem, but the app sees it as its own full disk. */
     void grow(int capacity) throws IOException {
@@ -314,39 +316,74 @@ final class GuestFiles {
       }
     }
   }
-  /** The few kernel files apps read about themselves: their process name, and the processors and memory they have. */
+  /** Virtual kernel files and folders (/proc, /sys, /system/bin). */
   private Node kernel(String path) {
-    int cores = Runtime.getRuntime().availableProcessors();
-    String own = path.startsWith("/proc/self/") ? "self" : String.valueOf(ProcessHandle.current().pid());
-    String process = Processes.name(vm);
-    String text = path.equals("/proc/" + own + "/cmdline") ? process + "\0"
-        : path.equals("/proc/" + own + "/comm") ? process.substring(Math.max(0, process.length() - 15)) + "\n"
-        : path.equals("/proc/" + own + "/status") ? processStatus(process)
-        : switch (path) {
-          case "/sys/devices/system/cpu/possible", "/sys/devices/system/cpu/present", "/sys/devices/system/cpu/online" -> cores == 1 ? "0\n" : "0-" + (cores - 1) + "\n";
-          case "/proc/meminfo" -> {
-            long total = 7600 * 1024; // as ActivityManager.MemoryInfo says
-            long free = Math.max(432 * 1024, 4600 * 1024 - (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024);
-            yield String.format(Locale.ROOT, "MemTotal:%16d kB%nMemFree:%17d kB%nMemAvailable:%12d kB%n", total, free, free).replace("\r", "");
-          }
-          default -> null;
-        };
-    if (text == null) return null;
+    if (ArtProc.isDir(vm, path)) {
+      Node dir = new Node(true);
+      dir.mode = 0555;
+      return dir;
+    }
+    byte[] data = ArtProc.read(vm, path);
+    if (data == null) return null;
     Node made = new Node(false);
-    made.bytes = text.getBytes(StandardCharsets.UTF_8);
-    made.size = made.bytes.length;
+    made.bytes = data;
+    made.size = data.length;
+    made.mode = 0444;
     return made;
   }
 
-  private static String processStatus(String process) {
-    int pid = (int) ProcessHandle.current().pid();
-    long kb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1024;
-    String name = process.substring(Math.max(0, process.length() - 15));
-    return String.format(Locale.ROOT,
-        "Name:\t%s%nState:\tR (running)%nTgid:\t%d%nPid:\t%d%nPPid:\t1%nTracerPid:\t0%n"
-            + "Uid:\t10000\t10000\t10000\t10000%nGid:\t10000\t10000\t10000\t10000%n"
-            + "VmPeak:\t%8d kB%nVmSize:\t%8d kB%nVmRSS:\t%8d kB%nThreads:\t%d%n",
-        name, pid, pid, kb, kb, kb, Thread.activeCount()).replace("\r", "");
+  /** Resolves /proc/self, /proc/thread-self, and symbolic links up to 16 hops. */
+  synchronized String resolvePath(String raw) {
+    String p = canonical(raw);
+    if (vm.framework != null) p = ArtProc.resolvePrefix(vm, p);
+    for (int hop = 0; hop < 16; hop++) {
+      String target = readlinkNoFollow(p);
+      if (target == null) return p;
+      if (target.startsWith("pipe:[") || target.startsWith("socket:[")) return p;
+      if (target.startsWith("/")) p = canonical(target);
+      else {
+        String dir = parent(p);
+        p = canonical(dir == null ? "/" + target : dir + "/" + target);
+      }
+      if (vm.framework != null) p = ArtProc.resolvePrefix(vm, p);
+    }
+    return p;
+  }
+
+  private String readlinkNoFollow(String canonicalPath) {
+    if (vm.framework != null) {
+      String proc = ArtProc.readlink(vm, canonicalPath);
+      if (proc != null) return proc;
+    }
+    Node n = tree.get(canonicalPath);
+    return n != null && n.symlink() ? n.link : null;
+  }
+
+  synchronized String readlink(String raw) {
+    String p = canonical(name(raw).path);
+    if (vm.framework != null) {
+      String proc = ArtProc.readlink(vm, p);
+      if (proc != null) return proc;
+    }
+    Node n = tree.get(p);
+    return n != null && n.symlink() ? n.link : null;
+  }
+
+  synchronized boolean symlink(String target, String linkPath) {
+    String key = canonical(name(linkPath).path);
+    if (!writable(key) || has(key) || key.length() > MAX_PATH) return false;
+    String dir = parent(key);
+    if (!isDir(dir)) return false;
+    if (tree.size() + unlinked.size() >= MAX_ENTRIES) return false;
+    Node node = new Node(false);
+    node.bytes = null;
+    node.link = target;
+    node.size = target.length();
+    node.mode = 0777;
+    node.id = ++nextId;
+    tree.put(key, node);
+    tell(FileWatch.CREATE, key);
+    return true;
   }
 
   /** Who keeps PATH, when that is the app's default process and this is another of its processes. Else null. */
@@ -358,6 +395,7 @@ final class GuestFiles {
   private boolean has(String path) { return away(path) == null ? tree.containsKey(path) : node(path) != null; }
 
   private Node node(String path) {
+    path = resolvePath(path);
     install(path);
     cacerts(path);
     ProcessFiles there = away(path);
@@ -372,8 +410,15 @@ final class GuestFiles {
       n.mode = i.mode;
       return n;
     }
-    if (vm.framework != null && (path.startsWith("/proc/") || path.startsWith("/sys/devices/system/cpu/"))) return kernel(path);
+    if (vm.framework != null && (path.equals("/proc") || path.startsWith("/proc/")
+        || path.equals("/sys") || path.startsWith("/sys/")
+        || path.equals("/system/bin") || path.startsWith("/system/bin/"))) {
+      Node k = kernel(path);
+      if (k != null) return k;
+      if (path.startsWith("/proc/") || path.startsWith("/sys/") || path.startsWith("/system/bin/")) return null;
+    }
     Node n = tree.get(path);
+    if (n != null && n.symlink()) return null; // dangling symlink target does not exist
     if (n != null && n.host != null) {
       vm.framework.database.flush(n.host, vm.processes != null);
       try {
@@ -620,9 +665,11 @@ final class GuestFiles {
   }
 
   private boolean isDir(String path) {
-    install(path);
-    cacerts(path);
-    Node n = away(path) == null ? tree.get(path) : node(path);
+    String resolved = resolvePath(path);
+    if (vm.framework != null && ArtProc.isDir(vm, resolved)) return true;
+    install(resolved);
+    cacerts(resolved);
+    Node n = away(resolved) == null ? tree.get(resolved) : node(resolved);
     return n != null && n.folder();
   }
 
@@ -655,13 +702,18 @@ final class GuestFiles {
   String tempDir() { return pathOf(directory(data + "/cache")); }
 
   private String[] list(String path) {
-    install(path + "/");
-    cacerts(path + "/");
-    if (!isDir(path)) return null;
-    ProcessFiles there = away(path);
-    if (there != null) return there.list(path);
+    String resolved = resolvePath(path);
+    if (vm.framework != null) {
+      String[] virt = ArtProc.list(vm, resolved);
+      if (virt != null) return virt;
+    }
+    install(resolved + "/");
+    cacerts(resolved + "/");
+    if (!isDir(resolved)) return null;
+    ProcessFiles there = away(resolved);
+    if (there != null) return there.list(resolved);
     List<String> names = new ArrayList<>();
-    String prefix = path.equals("/") ? "/" : path + "/";
+    String prefix = resolved.equals("/") ? "/" : resolved + "/";
     for (String key = tree.higherKey(prefix); key != null && key.startsWith(prefix);) {
       int end = key.indexOf('/', prefix.length());
       if (end < 0) names.add(key.substring(prefix.length()));
@@ -769,8 +821,8 @@ final class GuestFiles {
       case "getParentFile()Ljava/io/File;" -> parent(p) == null ? null : file(parent(p));
       case "getAbsolutePath()Ljava/lang/String;" -> absolute(p);
       case "getAbsoluteFile()Ljava/io/File;" -> file(absolute(p));
-      case "getCanonicalPath()Ljava/lang/String;" -> canonical(p);
-      case "getCanonicalFile()Ljava/io/File;" -> file(canonical(p));
+      case "getCanonicalPath()Ljava/lang/String;" -> resolvePath(p);
+      case "getCanonicalFile()Ljava/io/File;" -> file(resolvePath(p));
       case "isAbsolute()Z" -> bit(p.startsWith("/"));
       case "isHidden()Z" -> bit(p.startsWith(".", p.lastIndexOf('/') + 1));
       case "equals(Ljava/lang/Object;)Z" -> bit(args[0] instanceof Obj o && o.data instanceof Name other && p.equals(other.path));
@@ -849,17 +901,34 @@ final class GuestFiles {
 
   // ---- java.nio.file (GuestNio) ----
 
-  record Info(boolean folder, long size, long modified, long created, long id, int mode, boolean own) {}
+  record Info(boolean folder, boolean symlink, long size, long modified, long created, long id, int mode, boolean own) {
+    Info(boolean folder, long size, long modified, long created, long id, int mode, boolean own) {
+      this(folder, false, size, modified, created, id, mode, own);
+    }
+  }
 
   synchronized Info info(String path) {
-    String key = canonical(name(path).path);
+    String key = resolvePath(name(path).path);
     Node n = node(key);
     return n == null ? null : describe(key, n);
   }
+
+  synchronized Info lstatInfo(String path) {
+    String raw = canonical(name(path).path);
+    String target = readlinkNoFollow(raw);
+    if (target != null) {
+      Node n = tree.get(raw);
+      long now = n != null ? n.modified : System.currentTimeMillis();
+      long id = n != null ? n.id : raw.hashCode() & 0x7fffffffL;
+      return new Info(false, true, target.length(), now, now, id, 0777, true);
+    }
+    return info(path);
+  }
+
   private Info describe(String path, Node n) {
     boolean own = path == null || writable(path) || path.equals(data), shared = path != null && (path.equals(EXTERNAL) || path.startsWith(EXTERNAL + "/"));
     int mode = shared ? n.folder() ? 0770 : 0660 : own ? n.mode : n.folder() ? 0755 : path.endsWith(".so") ? 0755 : 0644;
-    return new Info(n.folder(), n.size, n.modified, n.created, n.id, mode, own);
+    return new Info(n.folder(), n.symlink(), n.size, n.modified, n.created, n.id, mode, own);
   }
   /** Changes the owner's and others' rights. Shared storage keeps its own, whatever is asked. */
   synchronized boolean mode(String path, int mode) {
@@ -1005,7 +1074,7 @@ final class GuestFiles {
     Runnable onClose;
 
     Cursor(String raw, boolean write, boolean append, boolean truncate) throws IOException {
-      path = canonical(name(raw).path);
+      path = resolvePath(name(raw).path);
       status = new Append();
       status.enabled = append;
       ProcessFiles there = away(path);

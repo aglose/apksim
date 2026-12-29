@@ -376,8 +376,9 @@ final class Configs {
       }
       case "getAppVsyncOffsetNanos()J" -> 1_000_000L;
       case "getPresentationDeadlineNanos()J" -> vm.framework.displayFrameNanos() + 1_000_000L;
-      case "getCutout()Landroid/view/DisplayCutout;", "getRoundedCorner(I)Landroid/view/RoundedCorner;",
-           "getPreferredWideGamutColorSpace()Landroid/graphics/ColorSpace;" -> null;
+      case "getCutout()Landroid/view/DisplayCutout;" -> ArtSkin.of(vm).cutoutObj(vm.framework);
+      case "getRoundedCorner(I)Landroid/view/RoundedCorner;" -> ArtSkin.of(vm).roundedCornerObj(vm.framework, (int) a[0]);
+      case "getPreferredWideGamutColorSpace()Landroid/graphics/ColorSpace;" -> null;
       case "getOverlaySupport()Landroid/hardware/OverlayProperties;" -> vm.framework.context.instance("Landroid/hardware/OverlayProperties;");
       case "toString()" + S -> "Display id 0: DisplayInfo{\"" + SCREEN_NAME + "\", displayId 0, real " + width + " x " + height + ", rotation " + vm.framework.rotation + ", density " + vm.framework.dpi + "}";
       default -> Platform.MISSING;
@@ -467,8 +468,17 @@ final class Configs {
 
   private Obj bounds() {
     Obj rect = vm.allocate(RECT), made = vm.allocate(BOUNDS);
+    ArtSystemBars sys = ArtSystemBars.of(vm);
+    ArtSkin skin = ArtSkin.of(vm);
+    int top = sys.statusPx(vm.framework), bottom = sys.navPx(vm.framework);
+    Obj[] corners = {skin.roundedCornerObj(vm.framework, 0), skin.roundedCornerObj(vm.framework, 1),
+        skin.roundedCornerObj(vm.framework, 2), skin.roundedCornerObj(vm.framework, 3)};
     vm.call(rect, "<init>", "(IIII)V", 0, 0, vm.framework.width, vm.framework.height);
-    vm.call(made, "<init>", "(" + RECT + "Landroid/view/WindowInsets;F)V", rect, Insets.window(!vm.framework.profile.systemBars() ? 0 : Insets.STATUS, !vm.framework.profile.systemBars() ? 0 : Insets.NAVIGATION, 0, 0, !vm.framework.profile.systemBars() ? 0 : vm.framework.width, new int[]{vm.framework.width, vm.framework.height}), Float.floatToIntBits(vm.framework.dpi / 160f));
+    vm.call(made, "<init>", "(" + RECT + "Landroid/view/WindowInsets;F)V", rect,
+        Insets.window(top, bottom, 0, (top == 0 ? 1 : 0) | (bottom == 0 ? 2 : 0),
+            top == 0 && bottom == 0 ? 0 : vm.framework.width, new int[]{vm.framework.width, vm.framework.height},
+            skin.cutoutObj(vm.framework), corners),
+        Float.floatToIntBits(vm.framework.dpi / 160f));
     return made;
   }
 

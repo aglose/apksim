@@ -23,7 +23,7 @@ $out = Join-Path $work 'art.jar'
 $new = Join-Path $scratch 'art.jar'
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'art/src') -Recurse -Filter '*.java' -File |
              Select-Object -ExpandProperty FullName)
-foreach ($name in 'Axml', 'BinderLink', 'CompatTable', 'DeviceProfile', 'NodeSelector', 'JsonOut', 'net/Json', 'net/Conditions', 'video/Mp4', 'video/Mp4Writer', 'video/WebM', 'video/OggOpus', 'video/MediaProbe', 'webview/BrowserProvider', 'webview/NativeBrowser', 'webview/PageScripts', 'DataSeeds', 'SdcardSeeds') {
+foreach ($name in 'Axml', 'BinderLink', 'CompatTable', 'DeviceProfile', 'NodeSelector', 'JsonOut', 'PropSpec', 'net/Json', 'net/Conditions', 'video/Mp4', 'video/Mp4Writer', 'video/WebM', 'video/OggOpus', 'video/MediaProbe', 'webview/BrowserProvider', 'webview/NativeBrowser', 'webview/PageScripts', 'DataSeeds', 'SdcardSeeds') {
   $sources += Join-Path $root "runtime/src/main/java/dev/apksim/$name.java"
 }
 $sources += Join-Path $root 'runtime/src/main/java/dev/apksim/dex/DexFile.java'
@@ -58,6 +58,10 @@ try {
   # The platform's files one by one, so that the engine reads those an app uses and holds none.
   Copy-Item -Path (Join-Path $root 'art/res/*') -Destination $classes -Recurse -Force
   Copy-Item -Path (Join-Path $root 'runtime/src/main/resources/dev/apksim/compat-table.tsv') -Destination (Join-Path $classes 'dev/apksim/compat-table.tsv') -Force
+  $skinsDir = Join-Path $root 'runtime/src/main/resources/dev/apksim/skins'
+  if (Test-Path -LiteralPath $skinsDir) {
+    Copy-Item -Path $skinsDir -Destination (Join-Path $classes 'dev/apksim/skins') -Recurse -Force
+  }
   $res = Join-Path $classes 'dev/apksim/art'
   $framework = Join-Path $res 'framework'
   New-Item -ItemType Directory -Force -Path $framework | Out-Null

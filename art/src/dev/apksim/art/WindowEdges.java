@@ -8,6 +8,7 @@ import java.util.Map;
 final class WindowEdges {
   static final String WINDOW = "Landroid/view/WindowInsets;", BUILDER = "Landroid/view/WindowInsets$Builder;";
   static final String TYPE = "Landroid/view/WindowInsets$Type;", EDGES = "Landroid/graphics/Insets;";
+  static final String CUTOUT = "Landroid/view/DisplayCutout;", CORNER = "Landroid/view/RoundedCorner;";
 
   static Obj edges(int left, int top, int right, int bottom) {
     Obj result = new Obj(EDGES);
@@ -30,7 +31,9 @@ final class WindowEdges {
     return insets.fields != null && insets.fields.get("visible") instanceof Integer v ? v : ime ? 8 : 0;
   }
 
-  static Object invoke(String owner, Obj self, String method, Object[] args, boolean ime) {
+  static Object invoke(Vm vm, String owner, Obj self, String method, Object[] args, boolean ime) {
+    if (owner.equals(CUTOUT)) return cutoutCall(vm, self, method, args);
+    if (owner.equals(CORNER)) return cornerCall(vm, self, method, args);
     if (owner.equals(TYPE)) return switch (method) {
       case "statusBars()I" -> 1;
       case "navigationBars()I" -> 2;
@@ -66,6 +69,7 @@ final class WindowEdges {
         int mask = method.startsWith("consumeDisplay") ? 128 : method.startsWith("consumeStable") ? 0 : 15 | 16 | 32 | 64;
         for (int bit = 1; bit <= 512; bit <<= 1)
           if ((mask & bit) != 0) result.fields.remove(Integer.toString(bit));
+        if (mask == 128) result.fields.remove("cutout");
         if (mask == 0) { result.fields.remove("stable1"); result.fields.remove("stable2"); }
         // Without a cutout or stable insets left, consuming the system part consumes everything.
         result.data = consumed | (mask == 128 ? 1 : mask == 0 ? 2 : 7);
@@ -86,8 +90,17 @@ final class WindowEdges {
         if (((int) args[0] & 8) != 0) throw new Vm.Thrown(new IllegalArgumentException("Maximum inset not available for IME"));
         for (int bit = 1; bit <= 2; bit <<= 1) if (((int) args[0] & bit) != 0) self.fields.put("stable" + bit, args[1]);
         return self;
-      case "setDisplayCutout(Landroid/view/DisplayCutout;)" + BUILDER: case "setRoundedCorner(ILandroid/view/RoundedCorner;)" + BUILDER:
-        if (args[args.length - 1] != null) throw new UnsupportedOperationException(owner + "." + method);
+      case "setDisplayCutout(Landroid/view/DisplayCutout;)" + BUILDER:
+        if (args[0] == null) { self.fields.remove("cutout"); self.fields.remove("128"); }
+        else {
+          self.fields.put("cutout", args[0]);
+          if (args[0] instanceof Obj c && c.fields != null && c.fields.get("safe") instanceof int[] s)
+            self.fields.put("128", edges(s));
+        }
+        return self;
+      case "setRoundedCorner(ILandroid/view/RoundedCorner;)" + BUILDER:
+        if (args[1] == null) self.fields.remove("corner" + (int) args[0]);
+        else self.fields.put("corner" + (int) args[0], args[1]);
         return self;
       case "setSystemWindowInsets(" + EDGES + ")" + BUILDER: {
         Obj e = (Obj) args[0];
@@ -127,7 +140,9 @@ final class WindowEdges {
       case "getSystemGestureInsets()" + EDGES: return edges(Insets.type(self, 16));
       case "getMandatorySystemGestureInsets()" + EDGES: return edges(Insets.type(self, 32));
       case "getTappableElementInsets()" + EDGES: return edges(Insets.type(self, 64));
-      case "getRoundedCorner(I)Landroid/view/RoundedCorner;": case "getPrivacyIndicatorBounds()Landroid/graphics/Rect;": return null;
+      case "getRoundedCorner(I)Landroid/view/RoundedCorner;":
+        return self.fields != null ? self.fields.get("corner" + (int) args[0]) : null;
+      case "getPrivacyIndicatorBounds()Landroid/graphics/Rect;": return null;
       case "replaceSystemWindowInsets(IIII)" + WINDOW: {
         Obj result = new Obj(WINDOW);
         result.fields = self.fields == null ? new HashMap<>() : new HashMap<>(self.fields);
@@ -139,7 +154,7 @@ final class WindowEdges {
       }
       case "replaceSystemWindowInsets(Landroid/graphics/Rect;)" + WINDOW: {
         int[] r = Rects.get((Obj) args[0]);
-        return invoke(owner, self, "replaceSystemWindowInsets(IIII)" + WINDOW, new Object[]{r[0], r[1], r[2], r[3]}, ime);
+        return invoke(vm, owner, self, "replaceSystemWindowInsets(IIII)" + WINDOW, new Object[]{r[0], r[1], r[2], r[3]}, ime);
       }
       case "inset(IIII)" + WINDOW: {
         Obj result = new Obj(WINDOW);
@@ -174,11 +189,61 @@ final class WindowEdges {
         }
         return result;
       }
-      case "getDisplayCutout()Landroid/view/DisplayCutout;": return null;
+      case "getDisplayCutout()Landroid/view/DisplayCutout;":
+        return self.fields != null ? self.fields.get("cutout") : null;
       case "isConsumed()Z": return Integer.valueOf(7).equals(self.data) ? 1 : 0;
       case "isRound()Z": return 0;
       case "isVisible(I)Z": return (visible(self, ime) & (int) args[0]) == (int) args[0] ? 1 : 0;
       default: throw new UnsupportedOperationException(owner + "." + method);
     }
+  }
+
+  private static Object cutoutCall(Vm vm, Obj self, String method, Object[] args) {
+    int[] safe = self != null && self.fields != null && self.fields.get("safe") instanceof int[] s ? s : new int[4];
+    int[] bounds = self != null && self.fields != null && self.fields.get("bounds") instanceof int[] b ? b : null;
+    return switch (method) {
+      case "getSafeInsetLeft()I" -> safe[0];
+      case "getSafeInsetTop()I" -> safe[1];
+      case "getSafeInsetRight()I" -> safe[2];
+      case "getSafeInsetBottom()I" -> safe[3];
+      case "getSafeInsets()" + EDGES -> edges(safe);
+      case "getWaterfallInsets()" + EDGES -> edges(0, 0, 0, 0);
+      case "getBoundingRects()Ljava/util/List;" -> {
+        var list = new java.util.ArrayList<>();
+        if (bounds != null) list.add(Rects.make(vm, bounds[0], bounds[1], bounds[2], bounds[3]));
+        yield list;
+      }
+      case "getBoundingRectLeft()Landroid/graphics/Rect;" ->
+          safe[0] > 0 && bounds != null ? Rects.make(vm, bounds[0], bounds[1], bounds[2], bounds[3]) : Rects.make(vm, 0, 0, 0, 0);
+      case "getBoundingRectTop()Landroid/graphics/Rect;" ->
+          safe[1] > 0 && bounds != null ? Rects.make(vm, bounds[0], bounds[1], bounds[2], bounds[3]) : Rects.make(vm, 0, 0, 0, 0);
+      case "getBoundingRectRight()Landroid/graphics/Rect;" ->
+          safe[2] > 0 && bounds != null ? Rects.make(vm, bounds[0], bounds[1], bounds[2], bounds[3]) : Rects.make(vm, 0, 0, 0, 0);
+      case "getBoundingRectBottom()Landroid/graphics/Rect;" ->
+          safe[3] > 0 && bounds != null ? Rects.make(vm, bounds[0], bounds[1], bounds[2], bounds[3]) : Rects.make(vm, 0, 0, 0, 0);
+      case "equals(Ljava/lang/Object;)Z" -> args[0] instanceof Obj o && o.type.equals(CUTOUT) && o.fields != null
+          && java.util.Arrays.equals(safe, (int[]) o.fields.get("safe")) ? 1 : 0;
+      case "hashCode()I" -> java.util.Arrays.hashCode(safe);
+      case "toString()Ljava/lang/String;" -> "DisplayCutout{insets=" + java.util.Arrays.toString(safe) + "}";
+      default -> throw new UnsupportedOperationException(CUTOUT + "." + method);
+    };
+  }
+
+  private static Object cornerCall(Vm vm, Obj self, String method, Object[] args) {
+    int pos = self != null && self.fields != null && self.fields.get("position") instanceof Integer p ? p : 0;
+    int radius = self != null && self.fields != null && self.fields.get("radius") instanceof Integer r ? r : 0;
+    int cx = self != null && self.fields != null && self.fields.get("cx") instanceof Integer x ? x : 0;
+    int cy = self != null && self.fields != null && self.fields.get("cy") instanceof Integer y ? y : 0;
+    return switch (method) {
+      case "getPosition()I" -> pos;
+      case "getRadius()I" -> radius;
+      case "getCenter()Landroid/graphics/Point;" -> vm.construct("Landroid/graphics/Point;", "(II)V", cx, cy);
+      case "describeContents()I" -> 0;
+      case "equals(Ljava/lang/Object;)Z" -> args[0] instanceof Obj o && o.type.equals(CORNER) && o.fields != null
+          && Integer.valueOf(pos).equals(o.fields.get("position")) && Integer.valueOf(radius).equals(o.fields.get("radius")) ? 1 : 0;
+      case "hashCode()I" -> pos * 31 + radius;
+      case "toString()Ljava/lang/String;" -> "RoundedCorner{position=" + pos + ", radius=" + radius + ", center=(" + cx + "," + cy + ")}";
+      default -> throw new UnsupportedOperationException(CORNER + "." + method);
+    };
   }
 }

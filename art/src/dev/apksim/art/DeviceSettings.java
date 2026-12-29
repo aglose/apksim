@@ -215,7 +215,7 @@ final class DeviceSettings {
       case "secure.immersive_mode_confirmations" -> "";
       case "secure.show_ime_with_hard_keyboard" -> "1";
       case "system.volume_music" -> String.valueOf(vm.call(context.instance(Sound.MANAGER), "getStreamVolume", "(I)I", 3));
-      case "secure.navigation_mode" -> "2"; // gestures
+      case "secure.navigation_mode" -> ArtSystemBars.of(vm).navButtons(vm.framework) ? "0" : "2";
       case "secure.user_setup_complete" -> "1";
       case "system.font_scale" -> Float.toString(Float.intBitsToFloat((int) Beans.value(Configs.of(vm).shared(), "fontScale", "F")));
       case "system.screen_brightness" -> "128";

@@ -130,6 +130,13 @@ final class Broadcasts {
     publish("android.media.RINGER_MODE_CHANGED", Map.of("android.media.EXTRA_RINGER_MODE", mode), true);
   }
 
+  synchronized void volume(int stream, int value, int previous) {
+    publish("android.media.VOLUME_CHANGED_ACTION", Map.of(
+        "android.media.EXTRA_VOLUME_STREAM_TYPE", stream,
+        "android.media.EXTRA_VOLUME_STREAM_VALUE", value,
+        "android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", previous), true);
+  }
+
   private void publish(String action, Map<String, Object> extras, boolean changed) {
     hold(action, extras);
     if (!changed) return;

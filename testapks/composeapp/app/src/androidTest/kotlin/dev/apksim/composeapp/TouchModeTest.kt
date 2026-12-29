@@ -26,7 +26,7 @@ class TouchModeTest {
   // The display keeps its touch mode from test to test, so an earlier test that ended after a key would leave it off.
   // Set as the test is made, before its activity starts.
   private val instrumentation = InstrumentationRegistry.getInstrumentation().also { it.setInTouchMode(true) }
-  private val onApksim = Build.FINGERPRINT == "robolectric"
+  private val onApksim = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
 
   private fun trips() = Intent(Intent.ACTION_VIEW, Uri.parse("apksim://composeapp/trips"))
     .setClass(instrumentation.targetContext, MainActivity::class.java)

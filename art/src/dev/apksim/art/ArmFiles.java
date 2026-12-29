@@ -310,18 +310,26 @@ final class ArmFiles {
         return (int) rt.vm.call(file, "delete", "()Z") != 0 ? 0 : error(cpu, dir ? 39 : 13);
       }
       case "readlink": case "__readlink_chk": case "readlinkat": {
-        if (name.equals("readlinkat")) { a = b; b = c; c = x[3]; }
+        int dirfd = -100;
+        if (name.equals("readlinkat")) { dirfd = (int) a; a = b; b = c; c = x[3]; }
         if (name.equals("__readlink_chk") && Long.compareUnsigned(c, x[3]) > 0)
           throw new IllegalArgumentException("ARM64 readlink exceeds buffer");
         if (c <= 0) { mem.write(cpu.tls + 96, 4, 22); return -1; }
         String path = mem.string(a, 1024);
-        if (!path.equals("/proc/self/exe")) {
+        if (name.equals("readlinkat") && !path.startsWith("/") && dirfd != -100) {
+          String dir = dirFds.get(dirfd);
+          if (dir == null) { mem.write(cpu.tls + 96, 4, 9); return -1; }
+          path = dir.equals("/") ? "/" + path : dir + "/" + path;
+        }
+        String target = rt.vm.storage.readlink(path);
+        if (target == null) {
           boolean exists = (int) rt.vm.call(rt.vm.storage.file(path), "exists", "()Z") != 0;
           mem.write(cpu.tls + 96, 4, exists ? 22 : 2);
           return -1;
         }
-        int n = (int) Math.min(c, EXECUTABLE.length);
-        mem.put(b, Arrays.copyOf(EXECUTABLE, n)); // readlink does not include NUL
+        byte[] bytes = target.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        int n = (int) Math.min(c, bytes.length);
+        mem.put(b, Arrays.copyOf(bytes, n)); // readlink does not include NUL
         return n;
       }
       case "lstat": case "lstat64": case "fstatat": case "fstatat64": case "fstat": case "stat": {

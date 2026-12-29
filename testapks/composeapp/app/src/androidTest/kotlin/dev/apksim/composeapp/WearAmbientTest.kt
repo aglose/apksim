@@ -30,7 +30,10 @@ class WearAmbientTest {
   companion object {
     @JvmStatic
     @BeforeClass
-    fun onApksim() = assumeTrue("apksim's wear-sdk stand-in", Build.FINGERPRINT == "robolectric")
+    fun onApksim() = assumeTrue(
+      "apksim's wear-sdk stand-in",
+      Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/"),
+    )
   }
 
   private fun runOnMain(block: () -> Unit) {

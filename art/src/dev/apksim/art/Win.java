@@ -118,23 +118,37 @@ final class Win {
 
   // ---- layout and drawing passes ----
 
-  private int bars(boolean top) {
-    if (!fw.profile.systemBars()) return 0;
+  boolean statusHidden() {
     int ui = root.systemUi();
-    boolean gone = top ? (hidden & 1) != 0 || (params.flags & 0x400) != 0 || (ui & 4) != 0 : (hidden & 2) != 0 || (ui & 2) != 0;
-    return gone ? 0 : top ? Insets.STATUS : Insets.NAVIGATION;
+    return (hidden & 1) != 0 || (params.flags & 0x400) != 0 || (ui & 4) != 0;
+  }
+
+  boolean navHidden() {
+    int ui = root.systemUi();
+    return (hidden & 2) != 0 || (ui & 2) != 0;
+  }
+
+  private int bars(boolean top) {
+    ArtSystemBars sys = ArtSystemBars.of(vm);
+    return top ? (statusHidden() ? 0 : sys.statusPx(fw)) : (navHidden() ? 0 : sys.navPx(fw));
   }
 
   Obj insets() {
     int curIme = focused || lastIme > 0 ? fw.imeInset() : 0;
     if (insets == null || curIme != cachedIme) {
       cachedIme = curIme;
-      int top = !fw.profile.systemBars() ? 0 : Insets.STATUS, bottom = !fw.profile.systemBars() ? 0 : Insets.NAVIGATION;
+      ArtSystemBars sys = ArtSystemBars.of(vm);
+      ArtSkin skin = ArtSkin.of(vm);
+      int top = sys.statusPx(fw), bottom = sys.navPx(fw);
       int ime = curIme;
       top = Math.max(0, top - y);
       bottom = height == 0 ? bottom : Math.max(0, y + height - (fw.height - bottom));
       ime = ime == 0 ? 0 : height == 0 ? ime : Math.max(0, y + height - (fw.height - ime));
-      insets = Insets.window(top, bottom, ime, (bars(true) == 0 ? 1 : 0) | (bars(false) == 0 ? 2 : 0), !fw.profile.systemBars() ? 0 : fw.width, new int[]{width, height});
+      int hiddenMask = (bars(true) == 0 ? 1 : 0) | (bars(false) == 0 ? 2 : 0);
+      Obj[] corners = {skin.roundedCornerObj(fw, 0), skin.roundedCornerObj(fw, 1),
+          skin.roundedCornerObj(fw, 2), skin.roundedCornerObj(fw, 3)};
+      insets = Insets.window(top, bottom, ime, hiddenMask, top == 0 && bottom == 0 ? 0 : fw.width, new int[]{width, height},
+          skin.cutoutObj(fw), corners);
     }
     return insets;
   }

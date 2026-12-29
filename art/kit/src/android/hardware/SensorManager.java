@@ -111,7 +111,7 @@ public abstract class SensorManager {
       l.add(HEART);
       l.add(OFF_BODY);
     }
-    if (kind.equals("foldable")) l.add(HINGE);
+    if (hasHinge()) l.add(HINGE);
     return l;
   }
 
@@ -126,6 +126,8 @@ public abstract class SensorManager {
   private static native int targetSdk();
   private static native boolean hasPermission(String permission);
   private static native void catalogChanged();
+  private static native boolean hasHinge();
+  private static native float hingeAngle();
 
   static {
     for (int i = 0; i < ALL_SPECS.length; i++) ALL_SPECS[i].handle = i + 1;
@@ -406,7 +408,7 @@ public abstract class SensorManager {
       case 18: /* STEP_DETECTOR */
         return new float[] {1};
       case 36: /* HINGE_ANGLE */
-        return new float[] {180f /* flat */};
+        return new float[] {hingeAngle()};
       case 21: /* HEART_RATE */
         if (!worn) return NO_CONTACT;
         return Float.isNaN(heartRate) ? null : new float[] {heartRate};
@@ -500,6 +502,11 @@ public abstract class SensorManager {
       r.listener.onAccuracyChanged(r.sensor, SensorManager.SENSOR_STATUS_ACCURACY_HIGH);
     }
     r.listener.onSensorChanged(e);
+  }
+
+  /** The hinge moved (`fold`): its listeners hear the new angle. */
+  private static void hingeChanged() {
+    changed(HINGE);
   }
 
   /** The sensors with this value changed (on-change ones tell their listeners now). */

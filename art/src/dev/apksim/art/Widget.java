@@ -1488,7 +1488,10 @@ class Widget extends Traits implements Hosts.Peer {
     win.focus(this, direction, rect);
     return true;
   }
-  boolean requestFocusFromTouch() { return takeFocus(130, null); }
+  boolean requestFocusFromTouch() {
+    if (vm.framework.windows.touchMode) vm.framework.windows.touchMode(false);
+    return takeFocus(130, null);
+  }
   boolean restoreDefaultFocus() { return requestFocus(130); }
   void clearFocus() {
     Win win = attachedWin();
