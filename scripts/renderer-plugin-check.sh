@@ -101,6 +101,14 @@ expect 'one that throws before it is on the screen' '-> ok' 'tile show LateWidge
 shown 'Tile error: its renderer failed'
 expect 'why' 'IllegalStateException: no container' tile
 grep -Eq 'renderer: id=[0-9]+ container=2 c$' "$out/runtime.log" || { echo 'renderer-plugin-check: the one that threw early was not closed' >&2; exit 1; }
+expect 'one that throws when it is closed' '-> ok' 'tile show EagerTile'
+shown 'Drawn by a plugin'
+expect 'one that throws when it is removed' '-> ok' 'tile show RefusedWidgetService small'
+expect 'which is shown after the other' '.RefusedWidgetService shown' 'settle 10000 300' tile
+expect 'and taken away' 'no tile' 'tile remove' 'wait 500' tile
+grep -Fq '.EagerTile: its renderer failed at the end: java.lang.IllegalStateException: not closed' "$out/runtime.log" || { echo 'renderer-plugin-check: a failed close was not reported' >&2; exit 1; }
+grep -Fq '.RefusedWidgetService: its renderer failed at the end: java.lang.IllegalStateException: not removed' "$out/runtime.log" || { echo 'renderer-plugin-check: a failed remove was not reported' >&2; exit 1; }
+if grep -E 'renderer: .*(c.|x.)$' "$out/runtime.log" >&2; then echo 'renderer-plugin-check: a renderer was called after close or remove' >&2; exit 1; fi
 expect 'a tile it leaves, with no tile host' '-> ok' 'tile show CounterTile'
 shown 'Tile error: no tile host at'
 grep -Fq 'second renderer: .CounterTile' "$out/runtime.log" || { echo 'renderer-plugin-check: the second renderer was not asked' >&2; exit 1; }

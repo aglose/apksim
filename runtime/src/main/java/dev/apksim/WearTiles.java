@@ -545,9 +545,30 @@ final class WearTiles {
     /** It is not on the screen any more, though the user still has it. */
     void close() {
       if (entered) leave();
-      run(Tile::close);
-      shown = null;
+      end(Tile::close);
       if (current == this) current = null;
+    }
+
+    /** The last call to what draws, which is let go of whatever comes of it: what it throws is only reported. */
+    private void end(Tell last) {
+      Tile old = shown;
+      shown = null;
+      if (old == null) return;
+      try {
+        last.to(old);
+      } catch (VirtualMachineError e) {
+        throw e;
+      } catch (Throwable e) {
+        if (old instanceof HostTile) forgetHost();
+        System.err.println("[apksim] tile " + tile.flattenToShortString() + ": its renderer failed at the end: " + e);
+        e.printStackTrace();
+      }
+    }
+
+    /** The next tile loads the tile host again. */
+    private static void forgetHost() {
+      hostLoader = null;
+      hostAssets = null;
     }
 
     /**
@@ -559,10 +580,7 @@ final class WearTiles {
       shown = null;
       boolean host = why instanceof HostBroken || old instanceof HostTile;
       if (why instanceof HostBroken) why = why.getCause();
-      if (host) {
-        hostLoader = null;
-        hostAssets = null;
-      }
+      if (host) forgetHost();
       failed(((host ? "the tile host does not work, build it again with scripts/build-tile-host.sh: " : "its renderer failed: ") + why)
           .replaceAll("\\R", " "));
       why.printStackTrace();
@@ -602,8 +620,7 @@ final class WearTiles {
     /** What the user does to a tile they no longer want: the app hears of it, and a later `tile show` adds a new one. */
     private void takeAway() {
       if (entered) leave();
-      run(Tile::remove);
-      shown = null;
+      end(Tile::remove);
       ADDED.remove(tile);
       ADDING.remove(tile);
       TAKEN.add(tile);

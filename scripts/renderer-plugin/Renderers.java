@@ -25,7 +25,7 @@ public final class Renderers implements ApksimPlugin {
 
   @Override public void onInstall(PluginContext context) {
     context.addTileRenderer(request -> switch (request.service().getShortClassName()) {
-      case ".ClockTile", ".CounterWidgetService", ".DeepTile", ".LateWidgetService" -> new Text(request);
+      case ".ClockTile", ".CounterWidgetService", ".DeepTile", ".EagerTile", ".LateWidgetService", ".RefusedWidgetService" -> new Text(request);
       case ".BrokenTile" -> throw new AssertionError("no such luck");
       default -> null;
     });
@@ -103,11 +103,13 @@ public final class Renderers implements ApksimPlugin {
 
     @Override public void remove() {
       call("x");
+      if (request.service().getShortClassName().equals(".RefusedWidgetService")) throw new IllegalStateException("not removed");
       request.context().unbindService(this);
     }
 
     @Override public void close() {
       call("c");
+      if (request.service().getShortClassName().equals(".EagerTile")) throw new IllegalStateException("not closed");
       if (bound) request.context().unbindService(this);
     }
 

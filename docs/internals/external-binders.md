@@ -144,7 +144,8 @@ needed when a renderer takes every tile. `TileRenderers` holds them; without a p
   the requests for an update, which it passes on. `WearTiles` talks to the tile host through the same interface.
 - `widgetUpdates` is the service a widget's app binds to send new content. The app keeps it when the widget is off the screen, so it outlives the `Tile`.
   Without one the bind is refused, and Glance Wear (alpha25) throws in the app.
-- What a renderer throws when apksim calls it is in `tile`'s answer and in the tile's place on the screen, and the app goes on. What it throws in a
+- What a renderer throws when apksim calls it is in `tile`'s answer and in the tile's place on the screen, and the app goes on. After
+  `close` or `remove` it isn't called again, and what it throws there is only in the log. What it throws in a
   callback of its own ends the app, as anything on the main thread does.
 
 `scripts/renderer-plugin-check.sh` runs a small one, `scripts/renderer-plugin/Renderers.java`.
