@@ -89,7 +89,9 @@ final class Framework {
   int modeType() { return tv ? 4 : profile.watch() ? 6 : profile.auto() ? 3 : 1; }
   boolean tv, noActivity;
   int width = 822, height = 1782;
-  boolean dirty, ime, soft, logs = true;
+  volatile boolean dirty;
+  boolean ime, soft, logs = true;
+  private boolean inFrame;
   volatile boolean drawingEnabled = true;
   int frames;
   final AtomicInteger nextViewId = new AtomicInteger(1);
@@ -406,7 +408,7 @@ final class Framework {
   void tick() { turn(true); }
 
   boolean awaitsTraversal() {
-    if (!dirty || stack.isEmpty()) return false;
+    if (inFrame || !dirty || stack.isEmpty()) return false;
     for (Win w : windows.shown()) if (!w.removed && (w.first || w.layoutRequested || w.insetsDirty)) return true;
     return false;
   }
@@ -415,9 +417,10 @@ final class Framework {
    * Give it one display opportunity without drawing twice per vsync or draining animations.
    * A simulated clock only advances when its driver asks it to. */
   void idleTurn(boolean sharedThread) {
+    if (inFrame) return;
     int before = frames;
     turn();
-    if (clock != wallClock || before != frames || !dirty || stack.isEmpty()) return;
+    if (inFrame || clock != wallClock || before != frames || !dirty || stack.isEmpty()) return;
     long left;
     while ((left = nextFrameNs - nowNanos()) > 0) {
       if (Thread.currentThread().isInterrupted()) return;
@@ -427,6 +430,7 @@ final class Framework {
   }
 
   private void turn(boolean drawNow) {
+    if (inFrame) return;
     AppRestarts.check(vm);
     long nowNs = nowNanos();
     long frameNs = frameNanos();
@@ -453,7 +457,9 @@ final class Framework {
       held = false;
       lastFrameNs = nowNs;
       nextFrameNs = nextVsync(nowNs);
-      windows.frame();
+      inFrame = true;
+      try { windows.frame(); }
+      finally { inFrame = false; }
       TestMovies movies = vm.movies;
       if (movies != null) movies.capture(windows);
     }
