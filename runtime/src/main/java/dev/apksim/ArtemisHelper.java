@@ -53,8 +53,8 @@ final class ArtemisHelper {
   static void serve(AdbServer.Stream s) {
     try {
       Packages.Installed helper = Packages.get(PACKAGE);
-      if (helper == null || !AdbServer.awaitFramework()) return;
-      Http.Request r = Http.read(s.in, System.nanoTime() + 10_000_000_000L);
+      if (helper == null || !AdbServer.frameworkStarted()) return;
+      Http.Request r = Http.read(s.in, s.deadline);
       if (r == null) return;
       boolean get = r.method().equals("GET");
       String path = r.path();
@@ -70,7 +70,7 @@ final class ArtemisHelper {
         if (body.length != size) return;
       }
       // Check after the last read too: the client may have stalled through a reinstall or token change.
-      if (s.isClosed() || helper != Packages.get(PACKAGE)) return;
+      if (s.isClosed() || System.nanoTime() - s.deadline >= 0 || helper != Packages.get(PACKAGE)) return;
       Session current = session;
       boolean set = current != null && current.helper == helper;
       String token = r.headers().getOrDefault("x-artemis-token", r.query().get("token"));
@@ -101,7 +101,7 @@ final class ArtemisHelper {
         fail(s, 404);
       }
     } catch (IOException ignored) {
-      // The adb client disconnected.
+      // The adb client disconnected or exceeded the stream deadline.
     } catch (Exception e) {
       try {
         fail(s, e instanceof IllegalArgumentException || e instanceof org.json.JSONException ? 400 : 503);

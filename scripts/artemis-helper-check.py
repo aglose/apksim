@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import statistics
 import struct
 import subprocess
@@ -160,6 +161,14 @@ def check(serial, folder):
         token = secrets.token_hex(24)
         authorize(token)
         assert request("/ping", token)["authenticated"]
+        # Neither read has an EOF. Both streams must expire while the transport stays usable.
+        address = ("127.0.0.1", int(port))
+        with socket.create_connection(address, timeout=15) as head, socket.create_connection(address, timeout=15) as body:
+            head.sendall(b"GET /ping HTTP/1.1\r\nHost:")
+            body.sendall(b"POST /action HTTP/1.1\r\nContent-Length: 20\r\n\r\n{")
+            assert shell("apksim", "ping") == "pong"
+            assert head.recv(1) == body.recv(1) == b""
+            assert request("/ping", token)["authenticated"] and shell("apksim", "ping") == "pong"
         request("/action", "bad", {"cmd": "tap", "x": 733, "y": 1533}, 401)
         start = time.monotonic()
         shot = request("/snapshot?fields=xml", token)
