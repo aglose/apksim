@@ -26,6 +26,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <!-- BleActivity, BleTest: BLE scans. Not neverForLocation: a device then delivers results only with fine location. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <!-- HealthActivity, HealthConnectTest: Health Connect. READ_BODY_FAT is asked for and never granted. -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />

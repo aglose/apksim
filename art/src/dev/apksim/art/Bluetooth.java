@@ -225,14 +225,14 @@ final class Bluetooth {
         return device(vm, java.util.HexFormat.ofDelimiter(":").withUpperCase().formatHex(raw));
       }
       case "getBluetoothLeScanner()" + BleScanner.SCANNER -> { return vm.framework.context.instance(BleScanner.SCANNER); }
-      // Legacy advertisements on the LE 1M PHY. The scanner handles filters and batches.
       case "getBluetoothLeAdvertiser()" + BleAdvertising.ADVERTISER -> {
         return on ? vm.framework.context.instance(BleAdvertising.ADVERTISER) : null;
       }
       case "isMultipleAdvertisementSupported()Z", "isOffloadedFilteringSupported()Z", "isOffloadedScanBatchingSupported()Z" -> { return 1; }
       case "isLe2MPhySupported()Z", "isLeCodedPhySupported()Z" -> { return 1; }
-      case "isLeExtendedAdvertisingSupported()Z",
-          "isLePeriodicAdvertisingSupported()Z", "getLeMaximumAdvertisingDataLength()I" -> { return 0; }
+      case "isLeExtendedAdvertisingSupported()Z" -> { return on ? 1 : 0; }
+      case "getLeMaximumAdvertisingDataLength()I" -> { return on ? BleAdvertising.MAX_DATA : 0; }
+      case "isLePeriodicAdvertisingSupported()Z" -> { return 0; }
       case "isLeAudioBroadcastAssistantSupported()I", "isLeAudioBroadcastSourceSupported()I", "isLeAudioSupported()I",
           "isLeHighDataThroughputPhySupported()I" -> { return 11; } // BluetoothStatusCodes.FEATURE_NOT_SUPPORTED
       default -> { return Platform.MISSING; }

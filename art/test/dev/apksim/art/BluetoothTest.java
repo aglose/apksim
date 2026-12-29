@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import static dev.apksim.art.Bluetooth.*;
+import static dev.apksim.art.BleAdvertising.*;
 
 /** The simulated controller and scanner driven through the same guest calls an APK makes. */
 public final class BluetoothTest {
@@ -161,6 +162,130 @@ public final class BluetoothTest {
     vm.call(scanner, "stopScan", SINGLE, nearby.peer);
   }
 
+  private static void extended(Vm vm, Object adapter, Object scanner, Object uuid) {
+    command(vm, "off");
+    expect(0, vm.call(adapter, "getLeMaximumAdvertisingDataLength", "()I"));
+    command(vm, "on");
+    ble(vm, "remove all");
+    expect(1, vm.call(adapter, "isLeExtendedAdvertisingSupported", "()Z"));
+    expect(1650, vm.call(adapter, "getLeMaximumAdvertisingDataLength", "()I"));
+    Object advertiser = vm.call(adapter, "getBluetoothLeAdvertiser", "()" + ADVERTISER);
+    String start = "(" + BleParameters.TYPE + DATA + DATA + PERIODIC + DATA + "II" + SET_CALLBACK + HANDLER + ")V";
+    Obj listener = new Obj(SET_CALLBACK);
+    List<String> events = new ArrayList<>();
+    List<Object> sets = new ArrayList<>();
+    listener.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("on"); }
+      public Object call(Vm guest, String key, Object[] words) {
+        expect(guest.framework.loopers.mainLooper(), guest.framework.loopers.looper());
+        String name = key.substring(0, key.indexOf('('));
+        if (name.equals("onAdvertisingSetStarted")) {
+          expect(-7, words[2]);
+          sets.add(words[1]);
+        }
+        expect(sets.get(sets.size() - 1), words[1]);
+        events.add(name + (words.length > 2 ? ":" + words[words.length - 1] : ""));
+        return null;
+      }
+    };
+    Object handler = vm.construct(HANDLER);
+    Object pb = vm.construct(BleParameters.BUILDER);
+    vm.call(pb, "setSecondaryPhy", "(I)" + BleParameters.BUILDER, 2);
+    vm.call(pb, "setIncludeTxPower", "(Z)" + BleParameters.BUILDER, 1);
+    Object params = vm.call(pb, "build", "()" + BleParameters.TYPE);
+    vm.call(pb, "setSecondaryPhy", "(I)" + BleParameters.BUILDER, 3);
+    expect(2, vm.call(params, "getSecondaryPhy", "()I"));
+    Object db = vm.construct(DATA_BUILDER);
+    byte[] payload = new byte[48];
+    payload[1] = 91;
+    vm.call(db, "addManufacturerData", "(I[B)" + DATA_BUILDER, 0x1234, payload);
+    vm.call(db, "addServiceData", "(" + Binders.UUID + "[B)" + DATA_BUILDER, uuid, new byte[]{42});
+    Object data = vm.call(db, "build", "()" + DATA);
+    payload[1] = 0;
+    Callback legacy = new Callback(), nearby = new Callback(), coded = new Callback();
+    vm.call(scanner, "startScan", SINGLE, legacy.peer);
+    Object sb = vm.construct(BleScanner.BUILDER);
+    vm.call(sb, "setLegacy", "(Z)" + BleScanner.BUILDER, 0);
+    vm.call(scanner, "startScan", FILTERED, null, vm.call(sb, "build", "()" + BleScanner.SETTINGS), nearby.peer);
+    vm.call(sb, "setPhy", "(I)" + BleScanner.BUILDER, 3);
+    vm.call(scanner, "startScan", FILTERED, null, vm.call(sb, "build", "()" + BleScanner.SETTINGS), coded.peer);
+    Runnable begin = () -> vm.call(advertiser, "startAdvertisingSet", start, params, data, null, null, null, 0, 2, listener, handler);
+    vm.framework.context.permissions.special(ADVERTISE, false);
+    denied(vm, begin);
+    vm.framework.context.permissions.special(ADVERTISE, true);
+    begin.run();
+    expect(List.of(), events);
+    drain(vm);
+    expect(List.of("onAdvertisingSetStarted:0"), events);
+    expect(List.of(), legacy.events);
+    expect(List.of(), coded.events);
+    expect(List.of(1), nearby.events);
+    Object set = sets.get(0), result = nearby.results.get(0);
+    try { begin.run(); throw new AssertionError("reused callback"); }
+    catch (Vm.Thrown t) { if (!vm.isInstance(t.value, "Ljava/lang/IllegalArgumentException;")) throw t; }
+    expect(0, vm.call(result, "isLegacy", "()Z"));
+    expect(2, vm.call(result, "getSecondaryPhy", "()I"));
+    expect(-7, vm.call(result, "getTxPower", "()I"));
+    expect(true, (int) vm.call(result, "getAdvertisingSid", "()I") < 16);
+    Object record = vm.call(result, "getScanRecord", "()" + BleScanner.RECORD);
+    expect(57, ((byte[]) vm.call(record, "getBytes", "()[B")).length);
+    expect(42, (int) ((byte[]) vm.call(record, "getServiceData", "(" + Binders.UUID + ")[B", uuid))[0]);
+    byte[] copy = (byte[]) vm.call(record, "getManufacturerSpecificData", "(I)[B", 0x1234);
+    expect(91, (int) copy[1]);
+    copy[1] = 0;
+    Object companies = vm.call(record, "getManufacturerSpecificData", "()Landroid/util/SparseArray;");
+    expect(91, (int) ((byte[]) vm.call(companies, "get", "(I)Ljava/lang/Object;", 0x1234))[1]);
+    now += 100;
+    drain(vm);
+    now += 100;
+    drain(vm);
+    expect(List.of(1, 1), nearby.events);
+    expect("onAdvertisingEnabled:0", events.get(1)); // Event budget disables, but retains the set.
+    vm.call(set, "setAdvertisingData", "(" + DATA + ")V", (Object) null);
+    vm.call(set, "enableAdvertising", "(ZII)V", 1, 5, 0);
+    drain(vm);
+    expect("onAdvertisingDataSet:0", events.get(2));
+    expect(3, nearby.results.size());
+    Object empty = vm.call(nearby.results.get(2), "getScanRecord", "()" + BleScanner.RECORD);
+    expect(null, vm.call(empty, "getManufacturerSpecificData", "(I)[B", 0x1234));
+    now += 50;
+    drain(vm);
+    expect("onAdvertisingEnabled:0", events.get(4));
+    vm.call(advertiser, "stopAdvertisingSet", "(" + SET_CALLBACK + ")V", listener);
+    drain(vm);
+    expect("onAdvertisingSetStopped", events.get(5));
+    vm.call(set, "enableAdvertising", "(ZII)V", 1, 0, 0);
+    now += 200;
+    drain(vm);
+    expect(6, events.size()); // stale handle cannot revive the set
+    expect(3, nearby.results.size());
+    Object large = vm.construct(DATA_BUILDER);
+    for (int i = 0; i < 7; i++)
+      vm.call(large, "addManufacturerData", "(I[B)" + DATA_BUILDER, i, new byte[i == 6 ? 110 : 252]);
+    Object exact = vm.call(large, "build", "()" + DATA);
+    vm.call(large, "addManufacturerData", "(I[B)" + DATA_BUILDER, 6, new byte[111]);
+    Object huge = vm.call(large, "build", "()" + DATA);
+    String shortStart = "(" + BleParameters.TYPE + DATA + DATA + PERIODIC + DATA + SET_CALLBACK + ")V";
+    try {
+      vm.call(advertiser, "startAdvertisingSet", shortStart, params, huge, null, null, null, listener);
+      throw new AssertionError("accepted an oversized set");
+    } catch (Vm.Thrown t) { if (!vm.isInstance(t.value, "Ljava/lang/IllegalArgumentException;")) throw t; }
+    vm.call(advertiser, "startAdvertisingSet", shortStart, params, exact, null, null, null, listener);
+    drain(vm);
+    Object full = vm.call(nearby.results.get(3), "getScanRecord", "()" + BleScanner.RECORD);
+    expect(1650, ((byte[]) vm.call(full, "getBytes", "()[B")).length);
+    vm.call(sets.get(1), "setAdvertisingData", "(" + DATA + ")V", exact);
+    drain(vm);
+    expect("onAdvertisingDataSet:1", events.get(7)); // Enabled updates are limited to 251 bytes.
+    vm.call(advertiser, "stopAdvertisingSet", "(" + SET_CALLBACK + ")V", listener);
+    drain(vm);
+    begin.run();
+    command(vm, "off");
+    drain(vm);
+    expect(9, events.size()); // radio shutdown invalidates pending starts
+    command(vm, "on");
+  }
+
   public static void main(String[] args) throws Exception {
     Apk apk = Apk.read(Path.of("testapks/platform-fixture/platform-fixture.apk"));
     Vm vm = new Vm(apk.files(), apk.manifest().packageName());
@@ -245,6 +370,7 @@ public final class BluetoothTest {
     expect(2, cb.results.size()); // no retroactive access
     vm.call(scanner, "stopScan", SINGLE, cb.peer);
     advertising(vm, adapter, scanner, uuid, filter);
+    extended(vm, adapter, scanner, uuid);
     permissions.special(CONNECT, false);
     denied(vm, () -> vm.call(adapter, "getAddress", "()" + STRING));
     BleGattTest.run(apk);

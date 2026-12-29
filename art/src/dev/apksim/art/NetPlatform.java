@@ -79,20 +79,21 @@ final class NetPlatform {
         }
         default -> Platform.MISSING;
       };
-      case TRAFFIC -> switch (method.substring(0, method.indexOf('('))) {
-        // Tags only label the device's own accounting.
-        case "setThreadStatsTag" -> { of(vm).tag.set((int) a[0]); yield null; }
-        case "getAndSetThreadStatsTag" -> { int old = of(vm).tag.get(); of(vm).tag.set((int) a[0]); yield old; }
-        case "getThreadStatsTag" -> of(vm).tag.get();
-        case "clearThreadStatsTag" -> { of(vm).tag.remove(); yield null; }
-        case "tagSocket", "untagSocket", "tagDatagramSocket", "untagDatagramSocket", "tagFileDescriptor", "untagFileDescriptor", "incrementOperationCount" -> null;
-        case "getTotalRxBytes", "getTotalTxBytes", "getMobileRxBytes", "getMobileTxBytes", "getUidRxBytes", "getUidTxBytes", "getRxBytes", "getTxBytes",
-             "getTotalRxPackets", "getTotalTxPackets", "getMobileRxPackets", "getMobileTxPackets", "getUidRxPackets", "getUidTxPackets",
-             "getRxPackets", "getTxPackets", "getUidTcpRxBytes", "getUidTcpTxBytes", "getUidUdpRxBytes", "getUidUdpTxBytes", "getUidTcpRxSegments",
-             "getUidTcpTxSegments", "getUidUdpRxPackets", "getUidUdpTxPackets" -> -1L; // UNSUPPORTED: nothing here counts them
-        default -> Platform.MISSING;
-      };
+      case TRAFFIC -> traffic(vm, method.substring(0, method.indexOf('(')), a);
       default -> Platform.UNLISTED;
+    };
+  }
+
+  private static Object traffic(Vm vm, String name, Object[] a) {
+    return switch (name) {
+      // Tags only label the device's own accounting.
+      case "setThreadStatsTag" -> { of(vm).tag.set((int) a[0]); yield null; }
+      case "getAndSetThreadStatsTag" -> { int old = of(vm).tag.get(); of(vm).tag.set((int) a[0]); yield old; }
+      case "getThreadStatsTag" -> of(vm).tag.get();
+      case "clearThreadStatsTag" -> { of(vm).tag.remove(); yield null; }
+      case "tagSocket", "untagSocket", "tagDatagramSocket", "untagDatagramSocket", "tagFileDescriptor", "untagFileDescriptor", "incrementOperationCount" -> null;
+      case "getUidUdpRxBytes", "getUidUdpTxBytes", "getUidUdpRxPackets", "getUidUdpTxPackets" -> -1L;
+      default -> NetworkUsage.query(vm, name, a);
     };
   }
 

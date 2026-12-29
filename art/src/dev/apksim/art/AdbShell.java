@@ -52,6 +52,7 @@ final class AdbShell {
       if (line.equals("ping")) return "pong";
       if (line.equals("package")) return pkg;
       if (line.equals("bluetooth") || line.startsWith("bluetooth ")) return Commands.device(app.vm, "bluetooth", line.substring(9).trim());
+      if (line.equals("health") || line.startsWith("health ")) return HealthConnect.of(app.vm).command(app.vm, line.substring(6).trim());
       if (line.equals("ble") || line.startsWith("ble ")) return Bluetooth.ble(app.vm, line.substring(3).trim());
       if (line.equals("sensor") || line.startsWith("sensor ")) return Commands.device(app.vm, "sensor", line.substring(6).trim());
       if (line.equals("location") || line.startsWith("location ")) return Commands.device(app.vm, "location", line.substring(8).trim());
@@ -202,7 +203,7 @@ final class AdbShell {
       case "apksim" -> {
         // No command with a host path, and no implicit access to future control verbs.
         switch (verb) {
-          case "ping", "quit", "device", "sensor", "bluetooth", "ble", "location", "network", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
+          case "ping", "quit", "device", "sensor", "bluetooth", "ble", "health", "location", "network", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",
               "open", "logcat" -> { return command(String.join(" ", a.subList(1, n))) + "\n"; }

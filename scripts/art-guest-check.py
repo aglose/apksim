@@ -88,8 +88,23 @@ def suite(args, check):
     check("Guest system services", {
         "SystemServiceManagersTest": "aBlobIsWrittenFromAnOffset aCommittedBlobIsReadAndLeased "
                                      "aBlobWithAnotherDigestIsRefused theSdkSandboxLoadsNothingAndKeepsTheAppsInterfaces",
-        "PermissionGuardsTest": "contactKeysNeedReadContacts",
+        "PermissionGuardsTest": "contactKeysNeedReadContacts telecomAndSubscriptionsFollowReadPhoneState",
+        "NoSimTelephonyTest": "noSimAnswersAreConsistentAndNonNull",
+        "BleAdvertisingTest": "extendedAdvertisingLoopsBackToExtendedScans",
     })
+    check("Health Connect", {
+        "HealthConnectTest": (
+            "a_grantedPermissionsAreTheAppsOwn b_insertAndReadBackInOrderAndByPage "
+            "c_aReadFiltersIntervalsByTheirStart d_anUpsertByClientIdReplacesTheRecord "
+            "e_heartRateAggregates e_stepsTotalsSplitIntervalsByOverlap "
+            "f_changesTokenSeesAnInsertThenADeletion g_aReadWithoutItsPermissionThrowsSecurityException "
+            "g_writesAggregatesTokensAndDeletesNeedTheirPermission i_aWriteOnlyAppReadsItsOwnRecords "
+            "j_descendingPagesAndReadByIdAndUpdate k_anEmptyClientIdIsNone "
+            "l_weightAggregates m_localTimeFiltersAndGroupsByPeriod "
+            "n_tooManyGroupsAreRefused o_changesComeInPagesAndABadTokenIsExpired "
+            "p_sessionDurationsLeaveOutAwakeAndPauses h_theSeededWeek "
+            "r_seedOwnershipAndShellEdits q_preexistingUnrelatedRecordsSurviveSetupSkipAndTeardown"),
+    }, flags=("--health", "week", "-e", "healthSeed", "week"))
     if args.descriptors:
         check("Guest descriptor ownership", {
             "DescriptorOwnershipTest": (

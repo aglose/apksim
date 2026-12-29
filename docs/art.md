@@ -221,6 +221,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   to block host traffic. Like the default engine, ART can still report a connected network to the app.
   Combine `--no-network` with `--network-profile offline` to also start in airplane mode.
   Radio commands cannot restore host access.
+  `TrafficStats` counts bytes from Java TCP streams and HTTP bodies, including replayed data.
+  Packet counts are estimates. Each guest starts at zero. Native sockets, UDP, NIO and other
+  processes do not contribute.
   JobScheduler, and with it WorkManager, handles latency, deadlines, periods, back-off, content triggers
   and work queues while the app is open. A job
   that needs a network waits when there is none, and one that needs an idle device waits for good.
@@ -292,7 +295,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 - Content providers take batches of operations. `DownloadManager` downloads while the network is on, and waits with
   `--no-network`. Phone numbers are formatted by the North American plan; another country's plan is refused with its name.
 - Phone and foldable profiles report one GSM modem without a SIM or carrier. A phone-state grant
-  cannot expose device identifiers. The simulated device has no administrator or managed profile.
+  cannot expose device identifiers. Carrier settings return independent copies of unbranded
+  defaults. There are no carrier MMS settings. Cached managers recheck phone permissions.
+  The simulated device has no administrator or managed profile.
   Wi-Fi scans and identifying details require access to Wi-Fi state, fine location and enabled
   location services. They describe a simulated access point.
 - Phones, foldables and watches have one simulated on/off vibrator. Apps can play timed effects,
@@ -302,6 +307,11 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   live in memory in one guest process. Reading the current image requires all-files or internal
   wallpaper access for apps targeting API 34 or later. Older callers without access see the built-in
   image. There is no live wallpaper, backup or drawing behind windows. Host wallpaper is untouched.
+- [Health Connect](health-connect.md) keeps records in memory for one guest. Use `--health week`
+  for sample steps, heart rates, sleep and weight, or supply inline JSON. The app must still
+  request the appropriate read or write permissions. The control commands `health types`,
+  `health list steps`, `health add week` and `health clear steps` work in instrumentation too.
+  There is no host file access or sharing across processes for this service.
 - Blob sessions support offset writes, digest checks at commit, read-only snapshots and leases.
   Contact keys are opaque app data with Android contact permission checks. Both services keep data
   only in the current guest process. They cannot share data with other apps or access host contacts.
@@ -317,13 +327,17 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 - The simulated Bluetooth adapter starts on. Use `--bluetooth off`, then `bluetooth on`, `off`
   or `toggle`. Add a peripheral with `--ble heart-rate` or `--ble battery`. The control commands
   are `ble add PRESET[:ADDRESS]`, `ble remove ADDRESS|all` and `ble rssi ADDRESS DBM`.
-  Guest legacy advertisements are visible to simulated scans. A2DP service listeners receive
+  Simulated scans see legacy advertisements by default. Use `setLegacy(false)` to include
+  extended advertising sets with service and manufacturer data. Five sets can be registered
+  at once. Disabling a set keeps its slot until the app stops it.
+  A2DP service listeners receive
   callbacks on the main looper when the adapter switches on or off. Closing the proxy cancels
   pending callbacks. Central GATT clients can connect to the presets, discover services, read and
   write characteristics, subscribe to notifications and request MTU, RSSI and PHY changes.
   Use `ble notify ADDRESS CHAR HEX`, `ble set ADDRESS CHAR HEX` and `ble disconnect ADDRESS`
   to drive a connection. There is no host radio access, bonding, GATT server, custom peripheral
-  file, extended advertising, manufacturer data or PendingIntent scan delivery.
+  file, periodic advertising or PendingIntent scan delivery. Scans expose the payload but
+  cannot filter by manufacturer or service data.
 - `MediaExtractor` reads local MP4, M4A, 3GP, WebM and Ogg Opus samples. `MediaMuxer` writes
   encoded H.264, HEVC, MPEG-4 video and AAC samples into guest MP4 and 3GP files.
   Writing through a file descriptor preserves the caller's file position.

@@ -76,15 +76,70 @@ public final class TelephonyTest {
     guarded(vm, phone, Map.of(), "getEmergencyNumberList", "()Ljava/util/Map;");
     guarded(vm, phone, Map.of(), "getEmergencyNumberList", "(I)Ljava/util/Map;", 1);
     guarded(vm, phone, List.of(), "getUiccCardsInfo", "()Ljava/util/List;");
+  }
 
-    denied(vm, phone, "getCarrierConfig", "()" + Extras.PERSISTABLE);
+  private static Object service(Vm vm, Object app, String name) {
+    return vm.call(app, "getSystemService", "(" + STRING + ")Ljava/lang/Object;", name);
+  }
+
+  private static void services(Vm vm, Object app) {
+    Object telecom = service(vm, app, "telecom");
+    for (String method : List.of("isInCall", "isInManagedCall", "isInExternalCall", "isTtySupported"))
+      guarded(vm, telecom, 0, method, "()Z");
+    for (String method : List.of("getCallCapablePhoneAccounts", "getSelfManagedPhoneAccounts"))
+      guarded(vm, telecom, List.of(), method, "()Ljava/util/List;");
+    Object subscriptions = service(vm, app, "telephony_subscription_service");
+    guarded(vm, subscriptions, 0, "getActiveSubscriptionInfoCount", "()I");
+    guarded(vm, subscriptions, List.of(), "getAllSubscriptionInfoList", "()Ljava/util/List;");
+    for (String method : List.of("getActiveSubscriptionInfo", "getActiveSubscriptionInfoForSimSlotIndex"))
+      guarded(vm, subscriptions, null, method, "(I)Landroid/telephony/SubscriptionInfo;", 0);
+    guarded(vm, subscriptions, 0, "isActiveSubscriptionId", "(I)Z", 1);
+    expect(List.of(), vm.call(subscriptions, "getActiveSubscriptionInfoList", "()Ljava/util/List;"));
+    Object sms = service(vm, app, "sms");
+    Object first = vm.call(sms, "getCarrierConfigValues", "()" + Extras.BUNDLE);
+    vm.call(first, "putInt", "(" + STRING + "I)V", "maxMessageSize", 42);
+    expect(0, vm.call(vm.call(sms, "getCarrierConfigValues", "()" + Extras.BUNDLE), "size", "()I"));
+  }
+
+  private static void carrier(Vm vm, Object app, Object phone) {
+    Object manager = service(vm, app, "carrier_config");
+    String full = "()" + Extras.PERSISTABLE, sub = "(I)" + Extras.PERSISTABLE;
+    String filtered = "([" + STRING + ")" + Extras.PERSISTABLE;
+    String identified = "(" + Extras.PERSISTABLE + ")Z";
+    String name = "carrier_name_string", applied = "carrier_config_applied_bool", version = "carrier_config_version_string";
+    String[] keys = {name, "unknown", name};
+    denied(vm, phone, "getCarrierConfig", full);
+    denied(vm, manager, "getConfig", full);
+    denied(vm, manager, "getConfigForSubId", sub, Integer.MAX_VALUE);
+    expect(0, vm.call(vm.call(manager, "getConfig", filtered, (Object) keys), "size", "()I"));
+
     vm.framework.context.permissions.automate(STATE, true);
-    Object config = vm.call(phone, "getCarrierConfig", "()" + Extras.PERSISTABLE);
-    vm.call(config, "putInt", "(" + STRING + "I)V", "key", 42);
-    Object fresh = vm.call(phone, "getCarrierConfig", "()" + Extras.PERSISTABLE);
-    expect(0, vm.call(fresh, "size", "()I"));
+    Object config = vm.call(phone, "getCarrierConfig", full);
+    expect(0, vm.callStatic(Telephony.CARRIER, "isConfigForIdentifiedCarrier", identified, (Object) null));
+    expect(0, vm.callStatic(Telephony.CARRIER, "isConfigForIdentifiedCarrier", identified, config));
+    vm.call(config, "putBoolean", "(" + STRING + "Z)V", applied, 1);
+    expect(1, vm.callStatic(Telephony.CARRIER, "isConfigForIdentifiedCarrier", identified, config));
+    for (Object fresh : List.of(vm.call(manager, "getConfig", full), vm.call(manager, "getConfigForSubId", sub, -1),
+        vm.call(phone, "getCarrierConfig", full))) {
+      expect(0, vm.call(fresh, "getBoolean", "(" + STRING + "Z)Z", applied, 1));
+      expect("", vm.call(fresh, "getString", "(" + STRING + ")" + STRING, name));
+    }
+    expect(Map.of(name, "", applied, false, version, ""), Extras.of(vm.call(manager, "getConfig", filtered, (Object) keys)).values);
+    expect(Map.of(applied, false, version, ""), Extras.of(vm.call(manager, "getConfigForSubId",
+        "(I[" + STRING + ")" + Extras.PERSISTABLE, 3, new String[0])).values);
+    for (String[] invalid : new String[][]{null, {null}}) {
+      try {
+        vm.call(manager, "getConfig", filtered, (Object) invalid);
+        throw new AssertionError("accepted null config key or array");
+      } catch (Vm.Thrown t) {
+        if (!vm.isInstance(t.value, "Ljava/lang/NullPointerException;")) throw t;
+      }
+    }
     vm.framework.context.permissions.automate(STATE, false);
-    denied(vm, phone, "getCarrierConfig", "()" + Extras.PERSISTABLE);
+    denied(vm, phone, "getCarrierConfig", full);
+    denied(vm, manager, "getConfig", full);
+    denied(vm, manager, "getConfigForSubId", sub, -1);
+    expect(0, vm.call(vm.call(manager, "getConfig", filtered, (Object) keys), "size", "()I"));
   }
 
   public static void main(String[] args) throws Exception {
@@ -104,6 +159,8 @@ public final class TelephonyTest {
       expect(-1, vm.call(phone, "getCarrierIdFromSimMccMnc", "()I"));
       expect(List.of(), vm.call(phone, "getEquivalentHomePlmns", "()Ljava/util/List;"));
       phoneState(vm, phone);
+      services(vm, app);
+      carrier(vm, app, phone);
     }
     System.out.println("TelephonyTest: passed");
   }

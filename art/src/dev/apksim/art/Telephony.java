@@ -1,9 +1,17 @@
 package dev.apksim.art;
 
+import java.util.Map;
+
 /** The simulated phone has no subscription. Check permissions on every query, including
  * on a previously acquired manager. No getter may grant another thread temporary access. */
 final class Telephony {
   static final String PHONE = "Landroid/telephony/TelephonyManager;", TELECOM = "Landroid/telecom/TelecomManager;";
+  static final String CARRIER = "Landroid/telephony/CarrierConfigManager;", SUBSCRIPTIONS = "Landroid/telephony/SubscriptionManager;";
+  private static final String APPLIED = "carrier_config_applied_bool", VERSION = "carrier_config_version_string";
+  private static final Map<String, Object> DEFAULTS = Map.of(
+      APPLIED, false, VERSION, "", "carrier_name_string", "", "carrier_name_override_bool", false,
+      "carrier_volte_available_bool", false, "carrier_vt_available_bool", false,
+      "carrier_wfc_ims_available_bool", false, "carrier_default_data_roaming_enabled_bool", false);
   private static final String STATE = "READ_PHONE_STATE";
   private static final int DEFAULT_SUBSCRIPTION_ID = Integer.MAX_VALUE;
 
@@ -23,6 +31,51 @@ final class Telephony {
     if (!holds(vm, permission)) throw new Vm.Thrown(new SecurityException("requires android.permission." + permission));
   }
 
+  // Without a SIM every subscription ID, including the default, gets the same unbranded defaults.
+  // An app can mutate its copy. Only immutable values may be shared between snapshots.
+  private static Object config(Vm vm, Object[] keys) {
+    Object bundle = vm.construct(Extras.PERSISTABLE);
+    Map<String, Object> values = Extras.of(bundle).values;
+    if (keys == null) {
+      need(vm, STATE);
+      values.putAll(DEFAULTS);
+    } else {
+      for (Object key : keys)
+        if (key == null) throw new Vm.Thrown(new NullPointerException("Config key should be non-null"));
+      // The newer keyed API returns an empty snapshot on access failure. A successful
+      // subset always includes the identification keys, even for an empty request.
+      if (!holds(vm, STATE)) return bundle;
+      values.put(APPLIED, DEFAULTS.get(APPLIED));
+      values.put(VERSION, DEFAULTS.get(VERSION));
+      for (Object key : keys) if (DEFAULTS.containsKey(key)) values.put((String) key, DEFAULTS.get(key));
+    }
+    return bundle;
+  }
+
+  static Object service(Vm vm, String owner, String key, Object[] args) {
+    if (owner.equals(SUBSCRIPTIONS)) {
+      switch (key) {
+        case "getActiveSubscriptionInfoCount()I", "getAllSubscriptionInfoList()Ljava/util/List;",
+             "getActiveSubscriptionInfo(I)Landroid/telephony/SubscriptionInfo;",
+             "getActiveSubscriptionInfoForSimSlotIndex(I)Landroid/telephony/SubscriptionInfo;",
+             "isActiveSubscriptionId(I)Z" -> need(vm, STATE);
+      }
+      return Platform.MISSING; // answers.txt has the no-SIM results
+    }
+    return switch (key) {
+      case "getConfig()Landroid/os/PersistableBundle;", "getConfigForSubId(I)Landroid/os/PersistableBundle;" -> config(vm, null);
+      case "getConfig([Ljava/lang/String;)Landroid/os/PersistableBundle;",
+           "getConfigForSubId(I[Ljava/lang/String;)Landroid/os/PersistableBundle;" -> {
+        Object keys = Vm.ref(args[args.length - 1]);
+        if (keys == null) throw new Vm.Thrown(new NullPointerException("Config keys should be non-null"));
+        yield config(vm, (Object[]) keys);
+      }
+      case "isConfigForIdentifiedCarrier(Landroid/os/PersistableBundle;)Z" ->
+          Vm.ref(args[0]) != null && Boolean.TRUE.equals(Extras.of(args[0]).values.get(APPLIED)) ? 1 : 0;
+      default -> Platform.MISSING;
+    };
+  }
+
   static Object call(Vm vm, String owner, String key) {
     int target = vm.framework.targetSdk();
     if (owner.equals(TELECOM)) {
@@ -30,7 +83,11 @@ final class Telephony {
         if (target >= 31) need(vm, "READ_PHONE_NUMBERS");
         return null; // no registered accounts
       }
-      if (key.equals("getOwnSelfManagedPhoneAccounts()Ljava/util/List;")) need(vm, "MANAGE_OWN_CALLS");
+      switch (key) {
+        case "isInCall()Z", "isInManagedCall()Z", "isInExternalCall()Z", "isTtySupported()Z",
+             "getCallCapablePhoneAccounts()Ljava/util/List;", "getSelfManagedPhoneAccounts()Ljava/util/List;" -> need(vm, STATE);
+        case "getOwnSelfManagedPhoneAccounts()Ljava/util/List;" -> need(vm, "MANAGE_OWN_CALLS");
+      }
       return Platform.MISSING;
     }
     switch (key) {
@@ -56,8 +113,7 @@ final class Telephony {
         return null;
       }
       case "getCarrierConfig()Landroid/os/PersistableBundle;" -> {
-        need(vm, STATE);
-        return vm.construct(Extras.PERSISTABLE);
+        return config(vm, null);
       }
       case "getEmergencyNumberList()Ljava/util/Map;", "getEmergencyNumberList(I)Ljava/util/Map;" -> {
         need(vm, STATE);

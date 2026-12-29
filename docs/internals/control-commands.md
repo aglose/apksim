@@ -258,6 +258,18 @@ In ART, BleScanner owns the heart-rate and battery presets. BleGatt keeps charac
 each preset and registration state on the connection. The guest sees both legacy and value callbacks.
 BluetoothTest covers the controls, notifications, disconnect and permission changes. JSON peripherals,
 server mode and bonding are missing.
+BleAdvertising shares five slots between legacy and extended advertising. BleParameters and
+BleAdvertisingData validate settings and encode payloads. The guest BleAdvertisingTest follows
+a 48-byte manufacturer payload into an extended scan, then disables and stops the set.
+
+ART's HealthConnect holds app records and a bounded change log per VM. HealthSeeds takes
+inline JSON or the week preset. The control socket, adb and UiAutomation all use the same
+in-memory store. Apply seeds after the guest clock and time zone, before app creation.
+HealthAggregates splits sums across half-open intervals and excludes awake and paused time.
+The HealthConnectTest group in art-guest-check.py requires every selected method to pass,
+including seeded reads and the check that an app cannot remove another origin's data.
+No slot persistence, shared store between processes, medical records or host file input.
+
 `health [add FILE|PRESET|JSON|clear [TYPE]|list TYPE|types]` and `--health FILE|PRESET` (repeatable; `dev.apksim.health`,
 docs/health-connect.md): Health Connect. On API 34+ AndroidX's HealthConnectClient asks `getSystemService("healthconnect")`
 (null before: no such service in Robolectric's ServiceManager, so SDK_UNAVAILABLE) and uses the framework's own

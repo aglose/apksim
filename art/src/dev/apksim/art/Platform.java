@@ -102,6 +102,7 @@ final class Platform {
 
   /** UNLISTED, whatever the method, for a type without a case here. */
   private static Object subject(Vm vm, String owner, String method, Obj self, Object[] args) {
+    if (owner.startsWith(HealthConnect.H)) return HealthConnect.call(vm, owner, method, self, args);
     return switch (owner) {
       case HardwareBuffers.TYPE -> HardwareBuffers.call(vm, owner, method, self, args);
       case VoiceInteraction.TYPE -> VoiceInteraction.call(vm, method);
@@ -114,6 +115,7 @@ final class Platform {
           SdkSandbox.call(vm, owner, method, self, args);
       case Wallpaper.TYPE -> Wallpaper.call(vm, method, self, args);
       case Vibrations.VIBRATOR, Vibrations.MANAGER -> Vibrations.call(vm, owner, method, self, args);
+      case Telephony.CARRIER, Telephony.SUBSCRIPTIONS -> Telephony.service(vm, owner, method, args);
       case DevicePolicy.TYPE -> DevicePolicy.call(vm, method);
       case DeviceListeners.SERIAL, DeviceListeners.VCN -> DeviceListeners.call(vm, owner, method, self, args);
       case GuestUri.TYPE, GuestUri.BUILDER, GuestUri.MATCHER, GuestUri.IDS -> GuestUri.call(vm, owner, method, self, args);
@@ -190,6 +192,8 @@ final class Platform {
     Object config = Configs.field(vm, f, receiver);
     if (config != MISSING) return config;
     if (receiver == null) {
+      if (f.type().equals(HealthConnect.D + "AggregationType;") && f.owner().startsWith(HealthConnect.D))
+        return HealthConnect.metric(vm, f.owner(), f.name());
       if (f.owner().equals(AsyncTasks.TYPE)) return AsyncTasks.field(vm, f.name());
       Object key = CameraKeys.field(vm, f);
       if (key != MISSING) return key;

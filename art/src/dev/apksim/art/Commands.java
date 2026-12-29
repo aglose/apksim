@@ -254,6 +254,7 @@ final class Commands {
       case "sensor", "location", "network", "bluetooth" -> { return device(vm, verb, arg); }
       case "push" -> { return Broadcasts.of(vm).push(arg); }
       case "ble" -> { return Bluetooth.ble(vm, arg); }
+      case "health" -> { return HealthConnect.of(vm).command(vm, arg); }
       case "timezone" -> {
         if (arg.isEmpty()) return TimeZone.getDefault().getID();
         if (!java.util.Set.of(TimeZone.getAvailableIDs()).contains(arg.trim())) return "error: no time zone " + arg.trim();

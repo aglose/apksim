@@ -126,7 +126,7 @@ public final class SmsManager {
     if (sent == null) return;
     try { sent.send(MMS_ERROR_NO_DATA_NETWORK); } catch (PendingIntent.CanceledException gone) { /* nobody waits for it any more */ }
   }
-  public Bundle getCarrierConfigValues() { return null; } // no carrier
+  public Bundle getCarrierConfigValues() { return new Bundle(); } // no carrier MMS settings
   public int getSmsCapacityOnIcc() { return 0; }
   public String getSmscAddress() { return null; }
 }

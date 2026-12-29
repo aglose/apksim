@@ -34,6 +34,16 @@ streaming permissions on an unmanaged device. A regular phone grant leaves privi
 launch ceiling. The java-core fixture checks callback dispatch. A separate guest callback probe exercised
 signal changes, Wi-Fi to cellular fallback, airplane mode, reconnection and restoring Wi-Fi.
 
+Telephony returns a fresh carrier configuration snapshot on each call, with unbranded
+defaults, no active subscription and an empty MMS configuration. The keyed query without
+permission returns an empty bundle. Unfiltered reads require READ_PHONE_STATE.
+
+NetworkUsage counts guest Java TCP payloads and HTTP bodies, including HAR responses.
+Each successful transfer counts one packet per 1460 bytes rounded up. A mark and reset
+does not add the same bytes again. The counters are per VM and exclude native, UDP and
+NIO traffic. TrafficProfileTest covers these estimates and guest isolation. TrafficStatsTest
+in the test APK exercises a real loopback connection with host networking permitted.
+
 ## Standalone ART traffic conditions
 
 The launcher and `network` control accept `3g`, `lossy`, `latency:MS` and `bandwidth:KBPS`.

@@ -32,23 +32,31 @@ final class BleScanner {
     gatt = new BleGatt(vm, this);
   }
 
-  record Peripheral(String address, String name, int rssi, List<UUID> services, boolean connectable,
-                    int power, byte[] bytes) {}
+  record Peripheral(String address, String name, int rssi, BleAdvertisingData data, BleParameters params,
+                    int sid, byte[] bytes) {}
 
   // Only called with this scanner locked. Local advertisements have a synthetic private address per set.
   void advertise(Peripheral p, boolean lost) {
     for (Scan scan : scans.values()) scan.report(p, lost);
   }
 
+  // Preserve first-match state across updates unless the set leaves a scan's filter.
+  void update(Peripheral before, Peripheral packet) {
+    for (Scan scan : scans.values()) {
+      if (!scan.accepts(packet)) scan.report(before, true);
+      else scan.report(packet, false);
+    }
+  }
+
   private record Result(Peripheral peripheral, long nanos) {}
   private record Filter(String address, String name, UUID uuid) {
     boolean accepts(Peripheral p) {
       return (address == null || address.equals(p.address)) && (name == null || name.equals(p.name))
-          && (uuid == null || p.services.contains(uuid));
+          && (uuid == null || p.data.services.contains(uuid));
     }
   }
-  private record Options(int type, int mode, long delay) {}
-  private static final Options DEFAULT = new Options(1, 0, 0);
+  private record Options(int type, int mode, long delay, boolean legacy, int phy) {}
+  private static final Options DEFAULT = new Options(1, 0, 0, true, 1);
 
   private Obj wrap(String type, Object data) {
     Obj out = vm.allocate(type);
@@ -88,8 +96,14 @@ final class BleScanner {
 
     boolean visible() { return !stopped && eligible && Bluetooth.allowed(vm, true) && location(); }
 
+    boolean accepts(Peripheral p) {
+      if (settings.legacy ? !p.params.legacy : settings.phy != 255 && settings.phy != (p.params.legacy ? 1 : p.params.primary))
+        return false;
+      return filters.isEmpty() || filters.stream().anyMatch(f -> f.accepts(p));
+    }
+
     void report(Peripheral p, boolean lost) {
-      if (!visible() || !filters.isEmpty() && filters.stream().noneMatch(f -> f.accepts(p))) return;
+      if (!visible() || !accepts(p)) return;
       int type;
       if (lost) {
         if (!seen.remove(p.address) || (settings.type & 4) == 0) return;
@@ -153,6 +167,10 @@ final class BleScanner {
     if (scans.containsKey(callback)) { failed(callback, 1); return; }
     List<Filter> filters = new ArrayList<>();
     if (requested != null) for (Object f : requested) filters.add((Filter) ((Obj) f).data);
+    if (!options.legacy && options.phy != 1 && options.phy != 3 && options.phy != 255) {
+      failed(callback, 4);
+      return;
+    }
     if (options.type != 1 && (options.delay != 0 || filters.isEmpty() || filters.contains(new Filter(null, null, null)))) {
       failed(callback, 4);
       return;
@@ -232,7 +250,7 @@ final class BleScanner {
         try { rssi = Integer.parseInt(words[2]); }
         catch (NumberFormatException e) { return "error: invalid RSSI"; }
         if (rssi < -127 || rssi > 20) return "error: invalid RSSI";
-        preset.packet = new Peripheral(address, p.name, rssi, p.services, p.connectable, p.power, p.bytes);
+        preset.packet = new Peripheral(address, p.name, rssi, p.data, p.params, p.sid, p.bytes);
       }
       return "ok";
     }
@@ -282,18 +300,22 @@ final class BleScanner {
           case "setCallbackType(I)" + BUILDER -> {
             int type = (int) a[0];
             if (type != 1 && type != 2 && type != 4 && type != 6) throw invalid("unsupported callback type");
-            self.data = new Options(type, o.mode, o.delay);
+            self.data = new Options(type, o.mode, o.delay, o.legacy, o.phy);
           }
           case "setScanMode(I)" + BUILDER -> {
             int mode = (int) a[0];
             if (mode < -1 || mode > 2) throw invalid("invalid scan mode");
-            self.data = new Options(o.type, mode, o.delay);
+            self.data = new Options(o.type, mode, o.delay, o.legacy, o.phy);
           }
           case "setReportDelay(J)" + BUILDER -> {
             long delay = (long) a[0];
             if (delay < 0) throw invalid("negative report delay");
-            self.data = new Options(o.type, o.mode, delay);
+            self.data = new Options(o.type, o.mode, delay, o.legacy, o.phy);
           }
+          case "setLegacy(Z)" + BUILDER -> self.data = new Options(o.type, o.mode, o.delay, (int) a[0] != 0, o.phy);
+          case "setPhy(I)" + BUILDER -> self.data = new Options(o.type, o.mode, o.delay, o.legacy, (int) a[0]);
+          case "getLegacy()Z" -> { return o.legacy ? 1 : 0; }
+          case "getPhy()I" -> { return o.phy; }
           case "build()" + SETTINGS -> { return wrap(SETTINGS, o); }
           case "getCallbackType()I" -> { return o.type; }
           case "getScanMode()I" -> { return o.mode; }
@@ -310,11 +332,13 @@ final class BleScanner {
           case "getRssi()I" -> r.peripheral.rssi;
           case "getTimestampNanos()J" -> r.nanos;
           case "getScanRecord()" + RECORD -> wrap(RECORD, r.peripheral);
-          case "isConnectable()Z" -> r.peripheral.connectable ? 1 : 0;
-          case "isLegacy()Z", "getPrimaryPhy()I" -> 1;
-          case "getSecondaryPhy()I", "getDataStatus()I", "getPeriodicAdvertisingInterval()I" -> 0;
-          case "getTxPower()I" -> 127;
-          case "getAdvertisingSid()I" -> 255;
+          case "isConnectable()Z" -> r.peripheral.params.connectable ? 1 : 0;
+          case "isLegacy()Z" -> r.peripheral.params.legacy ? 1 : 0;
+          case "getPrimaryPhy()I" -> r.peripheral.params.legacy ? 1 : r.peripheral.params.primary;
+          case "getSecondaryPhy()I" -> r.peripheral.params.legacy ? 0 : r.peripheral.params.secondary;
+          case "getDataStatus()I", "getPeriodicAdvertisingInterval()I" -> 0;
+          case "getTxPower()I" -> r.peripheral.params.power ? r.peripheral.params.dbm : 127;
+          case "getAdvertisingSid()I" -> r.peripheral.sid;
           default -> Platform.MISSING;
         };
       }
@@ -324,11 +348,10 @@ final class BleScanner {
         return switch (method) {
           case "getBytes()[B" -> p.bytes.clone();
           case "getDeviceName()" + STRING -> p.name;
-          case "getAdvertiseFlags()I" -> p.connectable ? 6 : -1;
-          case "getTxPowerLevel()I" -> p.power;
-          case "getServiceUuids()" + LIST -> p.services.isEmpty() ? null : p.services.stream().map(this::parcel).toList();
-          case "getServiceData(" + Binders.UUID + ")[B", "getManufacturerSpecificData(I)[B" -> null;
-          default -> Platform.MISSING;
+          case "getAdvertiseFlags()I" -> p.params.connectable && p.params.discoverable ? 6 : -1;
+          case "getTxPowerLevel()I" -> p.data.power ? p.params.dbm : Integer.MIN_VALUE;
+          case "getServiceUuids()" + LIST -> p.data.services.isEmpty() ? null : p.data.services.stream().map(this::parcel).toList();
+          default -> p.data.read(vm, method, a);
         };
       }
       default -> { return advertising.call(owner, method, self, a); }

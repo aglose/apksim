@@ -11,6 +11,25 @@ it reads come from the launch (`--health FILE|PRESET`), the `health` command, or
 python3 scripts/drive.py 7400 'health' 'health add {"type":"weight","time":"-1h","kg":70.1}' 'health clear weight'
 ```
 
+## Using the opt-in ART engine
+
+On macOS, `apksim --engine art --health week APP.apk` creates sample steps, heart rate, weight
+and sleep data using the guest clock. Each instrumentation guest gets a fresh copy. The store
+lives in memory for one process. The ART engine accepts the week preset and inline JSON for
+those four types. It has no store file and does not accept a host path. For example, to add
+a record to an open guest, send this control command.
+
+```text
+health add {"type":"steps","start":"-15m","end":"-10m","count":123}
+```
+
+The guest can also write body fat and exercise sessions. Reads, updates, deletes, change
+tokens, time filters and paging use the guest's health permissions. Applications can update
+and delete only their own records. A control command can also remove the sample data.
+Aggregations cover step totals, heart rate statistics, weight and sleep or exercise durations.
+The remaining sections describe the default runtime, including its additional record types
+and persistence.
+
 ## How apps reach Health Connect (traced)
 
 Traced with `scripts/jdi/Trace.java` on a large R8 app that shows a fitness card and a heart-rate chip from Health

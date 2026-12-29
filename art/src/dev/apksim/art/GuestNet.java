@@ -167,6 +167,13 @@ final class GuestNet {
       "Ljavax/net/ssl/SSLServerSocketFactory;", Set.of("createServerSocket"));
 
   static Core.Op op(String owner, String name, String desc, String[] params) {
+    // Count only guest calls. A JDK HTTPS connection can itself use a socket or a replay stream.
+    if ((owner.equals(SOCKET) || owner.equals("Ljavax/net/ssl/SSLSocket;"))
+        && (name.equals("getInputStream") || name.equals("getOutputStream"))) {
+      Core.Op delegate = Core.find(HostApi.type(owner), owner, name, desc, params);
+      if (delegate == null) return null;
+      return (vm, self, a) -> NetworkUsage.stream(vm, self instanceof Obj o ? Bridge.value(o) : self, delegate.call(vm, self, a));
+    }
     // URL.openConnection is lazy. It can be opened on Wi-Fi and used only once the app is offline.
     if ((owner.equals("Ljava/net/URLConnection;") || owner.equals("Ljava/net/HttpURLConnection;") || owner.equals("Ljavax/net/ssl/HttpsURLConnection;"))
         && (name.equals("connect") || name.equals("getInputStream") || name.equals("getOutputStream") || name.equals("getResponseCode")
@@ -180,14 +187,14 @@ final class GuestNet {
         if (!Connectivity.track(vm, http)) throw unknown(http.getURL().getHost());
         // Replay owns its connection and also handles direct calls made by the host library.
         Traffic traffic = vm.replay == null ? Connectivity.traffic(vm, http) : null;
-        if (traffic == null) return delegate.call(vm, self, a);
+        if (traffic == null) return NetworkUsage.stream(vm, http, delegate.call(vm, self, a));
         traffic.connect(http.getConnectTimeout());
         if (!name.equals("connect") && !name.equals("getOutputStream")) traffic.reply(http.getReadTimeout());
         if (!Connectivity.online(vm)) throw unknown(http.getURL().getHost());
         Object value = delegate.call(vm, self, a);
-        if (value instanceof InputStream in) return traffic.input(in, http.getReadTimeout());
-        if (value instanceof OutputStream out) return traffic.output(out);
-        return value;
+        if (value instanceof InputStream in) value = traffic.input(in, http.getReadTimeout());
+        else if (value instanceof OutputStream out) value = traffic.output(out);
+        return NetworkUsage.stream(vm, http, value);
       };
     }
     if (owner.equals("Ljavax/net/ssl/SSLSocketFactory;") && name.equals("createSocket")
@@ -232,10 +239,10 @@ final class GuestNet {
         if (traffic != null) {
           traffic.connect(c.getConnectTimeout());
           traffic.reply(c.getReadTimeout());
-          return traffic.input(c.getInputStream(), c.getReadTimeout());
+          return NetworkUsage.stream(vm, c, traffic.input(c.getInputStream(), c.getReadTimeout()));
         }
       }
-      return c.getInputStream();
+      return NetworkUsage.stream(vm, c, c.getInputStream());
     });
     t.on(URL, "<init>(" + STRING + ")V", (vm, self, a) -> { ((Obj) self).data = url(vm, null, text(a[0])); return null; });
     t.on(URL, "<init>(" + URL + STRING + ")V", (vm, self, a) -> { ((Obj) self).data = url(vm, (URL) vm.bridge.toHost(a[0], URL.class), text(a[1])); return null; });

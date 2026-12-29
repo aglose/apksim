@@ -122,3 +122,49 @@ android/view/accessibility/CaptioningManager$CaptionStyle foregroundColor=-1 bac
 # UiAutomation service state for test runners
 android/accessibilityservice/AccessibilityServiceInfo eventTypes feedbackType flags notificationTimeout packageNames
 android/view/accessibility/AccessibilityWindowInfo id displayId layer type focused active
+
+# Health Connect requests, records and responses for the guest store.
+android/health/connect/TimeInstantRangeFilter$Builder startTime endTime : >android/health/connect/TimeInstantRangeFilter
+android/health/connect/TimeInstantRangeFilter ~ startTime endTime
+android/health/connect/LocalTimeRangeFilter$Builder startTime endTime : >android/health/connect/LocalTimeRangeFilter
+android/health/connect/LocalTimeRangeFilter ~ startTime endTime
+android/health/connect/ReadRecordsRequestUsingFilters$Builder recordType dataOrigins* pageSize=1000 pageToken=-1L ascending=true timeRangeFilter : (Ljava/lang/Class;)=recordType >android/health/connect/ReadRecordsRequestUsingFilters
+android/health/connect/ReadRecordsRequestUsingFilters ~ recordType dataOrigins* pageSize=1000 pageToken=-1L ascending=true timeRangeFilter
+android/health/connect/ReadRecordsRequestUsingIds$Builder recordType ids* clientRecordIds* : (Ljava/lang/Class;)=recordType >android/health/connect/ReadRecordsRequestUsingIds
+android/health/connect/ReadRecordsRequestUsingIds ~ recordType ids* clientRecordIds*
+android/health/connect/RecordIdFilter ~ recordType id clientRecordId
+android/health/connect/ReadRecordsResponse ~ records* nextPageToken=-1L
+android/health/connect/InsertRecordsResponse ~ records*
+android/health/connect/AggregateRecordsRequest$Builder timeRangeFilter aggregationTypes* dataOriginsFilters* : (Landroid/health/connect/TimeRangeFilter;)=timeRangeFilter >android/health/connect/AggregateRecordsRequest
+android/health/connect/AggregateRecordsRequest ~ timeRangeFilter aggregationTypes* dataOriginsFilters*
+android/health/connect/changelog/ChangeLogTokenRequest$Builder recordTypes* dataOriginFilters* : >android/health/connect/changelog/ChangeLogTokenRequest
+android/health/connect/changelog/ChangeLogTokenRequest ~ recordTypes* dataOriginFilters*
+android/health/connect/changelog/ChangeLogTokenResponse ~ token
+android/health/connect/changelog/ChangeLogsRequest$Builder token pageSize=1000 : (Ljava/lang/String;)=token >android/health/connect/changelog/ChangeLogsRequest
+android/health/connect/changelog/ChangeLogsRequest ~ token pageSize=1000
+android/health/connect/changelog/ChangeLogsResponse ~ upsertedRecords* deletedLogs* nextChangesToken hasMorePages
+android/health/connect/changelog/ChangeLogsResponse$DeletedLog ~ deletedRecordId deletedTime
+android/health/connect/datatypes/Metadata$Builder id=' clientRecordId clientRecordVersion=0L device dataOrigin lastModifiedTime recordingMethod : >android/health/connect/datatypes/Metadata
+android/health/connect/datatypes/Metadata ~ id=' clientRecordId clientRecordVersion=0L device dataOrigin lastModifiedTime recordingMethod
+android/health/connect/datatypes/DataOrigin$Builder packageName : >android/health/connect/datatypes/DataOrigin
+android/health/connect/datatypes/DataOrigin ~ packageName
+android/health/connect/datatypes/Device$Builder manufacturer model type displayName udi : >android/health/connect/datatypes/Device
+android/health/connect/datatypes/Device ~ manufacturer model type displayName udi
+android/health/connect/datatypes/HeartRateRecord$HeartRateSample ~ beatsPerMinute time : (JLjava/time/Instant;)=beatsPerMinute,time
+android/health/connect/datatypes/SleepSessionRecord$Stage ~ startTime endTime type : (Ljava/time/Instant;Ljava/time/Instant;I)=startTime,endTime,type
+android/health/connect/datatypes/ExerciseSegment$Builder startTime endTime segmentType repetitionsCount weight setIndex rateOfPerceivedExertion : (Ljava/time/Instant;Ljava/time/Instant;I)=startTime,endTime,segmentType >android/health/connect/datatypes/ExerciseSegment
+android/health/connect/datatypes/ExerciseSegment ~ startTime endTime segmentType repetitionsCount weight setIndex rateOfPerceivedExertion
+android/health/connect/datatypes/StepsRecord$Builder metadata startTime startZoneOffset endTime endZoneOffset count : (Landroid/health/connect/datatypes/Metadata;Ljava/time/Instant;Ljava/time/Instant;J)=metadata,startTime,endTime,count >android/health/connect/datatypes/StepsRecord
+android/health/connect/datatypes/StepsRecord ~ metadata startTime startZoneOffset endTime endZoneOffset count
+android/health/connect/datatypes/HeartRateRecord$Builder metadata startTime startZoneOffset endTime endZoneOffset samples* : (Landroid/health/connect/datatypes/Metadata;Ljava/time/Instant;Ljava/time/Instant;Ljava/util/List;)=metadata,startTime,endTime,samples >android/health/connect/datatypes/HeartRateRecord
+android/health/connect/datatypes/HeartRateRecord ~ metadata startTime startZoneOffset endTime endZoneOffset samples*
+android/health/connect/datatypes/SleepSessionRecord$Builder metadata startTime startZoneOffset endTime endZoneOffset stages* notes title : (Landroid/health/connect/datatypes/Metadata;Ljava/time/Instant;Ljava/time/Instant;)=metadata,startTime,endTime >android/health/connect/datatypes/SleepSessionRecord
+android/health/connect/datatypes/SleepSessionRecord ~ metadata startTime startZoneOffset endTime endZoneOffset stages* notes title
+android/health/connect/datatypes/ExerciseSessionRecord$Builder metadata startTime startZoneOffset endTime endZoneOffset exerciseType segments* laps* notes title route plannedExerciseSessionId rateOfPerceivedExertion : (Landroid/health/connect/datatypes/Metadata;Ljava/time/Instant;Ljava/time/Instant;I)=metadata,startTime,endTime,exerciseType >android/health/connect/datatypes/ExerciseSessionRecord
+android/health/connect/datatypes/ExerciseSessionRecord ~ metadata startTime startZoneOffset endTime endZoneOffset exerciseType segments* laps* notes title route plannedExerciseSessionId rateOfPerceivedExertion
+android/health/connect/datatypes/WeightRecord$Builder metadata time zoneOffset weight : (Landroid/health/connect/datatypes/Metadata;Ljava/time/Instant;Landroid/health/connect/datatypes/units/Mass;)=metadata,time,weight >android/health/connect/datatypes/WeightRecord
+android/health/connect/datatypes/WeightRecord ~ metadata time zoneOffset weight
+android/health/connect/datatypes/units/Mass ~ inGrams
+android/health/connect/datatypes/BodyFatRecord$Builder metadata time zoneOffset percentage : (Landroid/health/connect/datatypes/Metadata;Ljava/time/Instant;Landroid/health/connect/datatypes/units/Percentage;)=metadata,time,percentage >android/health/connect/datatypes/BodyFatRecord
+android/health/connect/datatypes/BodyFatRecord ~ metadata time zoneOffset percentage
+android/health/connect/datatypes/units/Percentage ~ value

@@ -10,6 +10,10 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.AdvertiseData
+import android.bluetooth.le.AdvertisingSet
+import android.bluetooth.le.AdvertisingSetCallback
+import android.bluetooth.le.AdvertisingSetParameters
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
@@ -30,6 +34,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -43,6 +48,105 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
 
+abstract class BleScanFixture {
+  protected val instrumentation = InstrumentationRegistry.getInstrumentation()
+  protected val context = instrumentation.targetContext
+  protected val adapter get() = context.getSystemService(BluetoothManager::class.java).adapter
+  protected val scanner: BluetoothLeScanner get() = adapter.bluetoothLeScanner!!
+
+  /** Runs the main queue until [done], moving the simulated clock [stepMs] a turn (timelines follow it), 10 s at most. */
+  protected fun waitFor(what: String, stepMs: Long = 0, done: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + 10_000
+    while (!done()) {
+      assertTrue("timed out waiting for $what", System.currentTimeMillis() < deadline)
+      if (stepMs > 0) SystemClock.sleep(stepMs)
+      instrumentation.waitForIdleSync()
+      Thread.sleep(20)
+    }
+  }
+
+  protected fun grantScanPermissions() {
+    // Below target 31 the app asks for the legacy permissions only (src/t28): the API 31 ones are not its to grant.
+    val legacy = context.applicationInfo.targetSdkVersion < 31
+    for (p in BleActivity.PERMISSIONS) {
+      if (legacy && p != Manifest.permission.ACCESS_FINE_LOCATION) continue
+      instrumentation.uiAutomation.grantRuntimePermission(context.packageName, p)
+    }
+  }
+
+  protected class Scan : ScanCallback() {
+    val results = CopyOnWriteArrayList<Pair<Int, ScanResult>>()
+    val batches: MutableList<List<ScanResult>> = Collections.synchronizedList(mutableListOf())
+    @Volatile var failed = 0
+    @Volatile var onMain = true
+    override fun onScanResult(callbackType: Int, result: ScanResult) {
+      onMain = onMain && Looper.myLooper() == Looper.getMainLooper()
+      results += callbackType to result
+    }
+    override fun onBatchScanResults(results: MutableList<ScanResult>) { batches += results.toList() }
+    override fun onScanFailed(errorCode: Int) { failed = errorCode }
+  }
+
+  protected fun filter(short: Int) = ScanFilter.Builder().setServiceUuid(ParcelUuid(uuid16(short))).build()
+  protected fun uuid16(short: Int) = java.util.UUID.fromString(String.format("%08X-0000-1000-8000-00805F9B34FB", short))
+}
+
+@RunWith(AndroidJUnit4::class)
+class BleAdvertisingTest : BleScanFixture() {
+  @Test
+  @Suppress("MissingPermission")
+  fun extendedAdvertisingLoopsBackToExtendedScans() {
+    assumeTrue("guest advertising loopback is specific to ART", Build.FINGERPRINT.startsWith("apksim/standalone/"))
+    grantScanPermissions()
+    if (context.applicationInfo.targetSdkVersion >= 31)
+      instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.BLUETOOTH_ADVERTISE)
+    assumeTrue("extended advertising is unavailable", adapter.isLeExtendedAdvertisingSupported)
+    assertTrue(adapter.leMaximumAdvertisingDataLength > 31)
+    val advertiser = adapter.bluetoothLeAdvertiser!!
+    val payload = ByteArray(48) { it.toByte() }
+    val data = AdvertiseData.Builder().addServiceUuid(ParcelUuid(uuid16(0xFEE1)))
+      .addManufacturerData(0x1234, payload).build()
+    val callback = object : AdvertisingSetCallback() {
+      @Volatile var handle: AdvertisingSet? = null
+      @Volatile var started = -1
+      @Volatile var disabled = -1
+      @Volatile var stopped = false
+      override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {
+        handle = set
+        started = status
+      }
+      override fun onAdvertisingEnabled(set: AdvertisingSet, enable: Boolean, status: Int) {
+        if (set === handle && !enable) disabled = status
+      }
+      override fun onAdvertisingSetStopped(set: AdvertisingSet) { stopped = set === handle }
+    }
+    val scan = Scan()
+    val settings = ScanSettings.Builder().setLegacy(false)
+      .setCallbackType(ScanSettings.CALLBACK_TYPE_FIRST_MATCH or ScanSettings.CALLBACK_TYPE_MATCH_LOST).build()
+    scanner.startScan(listOf(filter(0xFEE1)), settings, scan)
+    try {
+      advertiser.startAdvertisingSet(AdvertisingSetParameters.Builder().build(), data, null, null, null, callback)
+      waitFor("advertising registration") { callback.started != -1 }
+      assertEquals(AdvertisingSetCallback.ADVERTISE_SUCCESS, callback.started)
+      waitFor("extended advertisement") { scan.results.isNotEmpty() || scan.failed != 0 }
+      assertEquals(0, scan.failed)
+      val (type, result) = scan.results.first()
+      assertEquals(ScanSettings.CALLBACK_TYPE_FIRST_MATCH, type)
+      assertFalse(result.isLegacy)
+      assertArrayEquals(payload, result.scanRecord!!.getManufacturerSpecificData(0x1234))
+      callback.handle!!.enableAdvertising(false, 0, 0)
+      waitFor("disabled and no longer visible") { callback.disabled != -1 && scan.results.size >= 2 }
+      assertEquals(AdvertisingSetCallback.ADVERTISE_SUCCESS, callback.disabled)
+      assertEquals(ScanSettings.CALLBACK_TYPE_MATCH_LOST, scan.results[1].first)
+      assertEquals(result.device, scan.results[1].second.device)
+    } finally {
+      scanner.stopScan(scan)
+      advertiser.stopAdvertisingSet(callback)
+    }
+    waitFor("advertising stop") { callback.stopped }
+  }
+}
+
 /**
  * apksim's scripted BLE peripherals (docs/ble.md) as an app reaches them through the framework's own
  * BluetoothLeScanner and BluetoothGatt: scans with filters, callback types, batching and a PendingIntent; a connection,
@@ -53,27 +157,12 @@ import org.junit.runners.MethodSorters
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
-class BleTest {
-  private val instrumentation = InstrumentationRegistry.getInstrumentation()
-  private val context = instrumentation.targetContext
-  private val adapter get() = context.getSystemService(BluetoothManager::class.java).adapter
-  private val scanner: BluetoothLeScanner get() = adapter.bluetoothLeScanner!!
+class BleTest : BleScanFixture() {
   private val gatts = mutableListOf<BluetoothGatt>()
 
   private fun shell(command: String): String {
     val pfd = instrumentation.uiAutomation.executeShellCommand(command)
     return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes().decodeToString() }.trim()
-  }
-
-  /** Runs the main queue until [done], moving the simulated clock [stepMs] a turn (timelines follow it), 10 s at most. */
-  private fun waitFor(what: String, stepMs: Long = 0, done: () -> Boolean) {
-    val deadline = System.currentTimeMillis() + 10_000
-    while (!done()) {
-      assertTrue("timed out waiting for $what", System.currentTimeMillis() < deadline)
-      if (stepMs > 0) SystemClock.sleep(stepMs)
-      instrumentation.waitForIdleSync()
-      Thread.sleep(20)
-    }
   }
 
   /** Lets [ms] of the simulated clock pass, running what it brings. */
@@ -92,34 +181,13 @@ class BleTest {
   @Before
   fun setUp() {
     assumeTrue("apksim only: an emulator has no scripted peripherals", Build.FINGERPRINT == "robolectric")
-    // Below target 31 the app asks for the legacy permissions only (src/t28): the API 31 ones are not its to grant.
-    val legacy = context.applicationInfo.targetSdkVersion < 31
-    for (p in BleActivity.PERMISSIONS) {
-      if (legacy && p != Manifest.permission.ACCESS_FINE_LOCATION) continue
-      instrumentation.uiAutomation.grantRuntimePermission(context.packageName, p)
-    }
+    grantScanPermissions()
   }
 
   @After
   fun tearDown() {
     gatts.forEach { it.close() }
   }
-
-  private class Scan : ScanCallback() {
-    val results = CopyOnWriteArrayList<Pair<Int, ScanResult>>()
-    val batches: MutableList<List<ScanResult>> = Collections.synchronizedList(mutableListOf())
-    @Volatile var failed = 0
-    @Volatile var onMain = true
-    override fun onScanResult(callbackType: Int, result: ScanResult) {
-      onMain = onMain && Looper.myLooper() == Looper.getMainLooper()
-      results += callbackType to result
-    }
-    override fun onBatchScanResults(results: MutableList<ScanResult>) { batches += results.toList() }
-    override fun onScanFailed(errorCode: Int) { failed = errorCode }
-  }
-
-  private fun filter(short: Int) = ScanFilter.Builder().setServiceUuid(ParcelUuid(uuid16(short))).build()
-  private fun uuid16(short: Int) = java.util.UUID.fromString(String.format("%08X-0000-1000-8000-00805F9B34FB", short))
 
   /** Records every GATT callback (API 33 signatures) as a line, and the thread each came on. */
   private open class Recorder : BluetoothGattCallback() {

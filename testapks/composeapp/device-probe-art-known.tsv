@@ -28,9 +28,7 @@ obj.audioOutput.getSampleRates	app,activity	non-empty	(b) the engine's own sound
 obj.battery.currentAverage	app,activity	0	(b) a full battery on mains: no current flows, and nothing measures it
 obj.battery.currentNow	app,activity	0	(b) a full battery on mains: no current flows, and nothing measures it
 obj.bluetoothAdapter.getDiscoverableTimeout	app,activity	null	(b) the simulated controller is not discoverable, matching the default runtime
-obj.bluetoothAdapter.getLeMaximumAdvertisingDataLength	app,activity	0	(b) the controller lacks extended advertising, legacy payloads use the 31 byte limit
 obj.bluetoothAdapter.getMaxConnectedAudioDevices	app,activity	<0	(b) the simulated controller has no audio profiles, matching the default runtime
-obj.bluetoothAdapter.isLeExtendedAdvertisingSupported	app,activity	false	(b) only legacy advertisements are simulated
 obj.bluetoothAdapter.isLePeriodicAdvertisingSupported	app,activity	false	(b) the simulated BLE scanner receives regular advertisements without periodic synchronization
 obj.bluetoothAdapter.isOffloadedScanBatchingSupported	app,activity	true	(b) the simulated controller batches results on the guest clock, matching the default runtime
 obj.configuration.mcc	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
@@ -76,14 +74,14 @@ static.SubscriptionManager.getDefaultDataSubscriptionId	app,activity	<0	(b) no S
 static.SubscriptionManager.getDefaultSmsSubscriptionId	app,activity	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 static.SubscriptionManager.getDefaultSubscriptionId	app,activity	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 static.SubscriptionManager.getDefaultVoiceSubscriptionId	app,activity	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-static.TrafficStats.getMobileRxBytes	app,activity	0	(b) traffic is not counted (UNSUPPORTED)
-static.TrafficStats.getMobileRxPackets	app,activity	<0	(b) traffic is not counted (UNSUPPORTED)
-static.TrafficStats.getMobileTxBytes	app,activity	0	(b) traffic is not counted (UNSUPPORTED)
-static.TrafficStats.getMobileTxPackets	app,activity	<0	(b) traffic is not counted (UNSUPPORTED)
-static.TrafficStats.getTotalRxBytes	app,activity	<0	(b) traffic is not counted (UNSUPPORTED)
-static.TrafficStats.getTotalRxPackets	app,activity	<0	(b) traffic is not counted (UNSUPPORTED)
-static.TrafficStats.getTotalTxBytes	app,activity	<0	(b) traffic is not counted (UNSUPPORTED)
-static.TrafficStats.getTotalTxPackets	app,activity	<0	(b) traffic is not counted (UNSUPPORTED)
+static.TrafficStats.getMobileRxBytes	app,activity	0	(b) guest traffic only, no background system traffic
+static.TrafficStats.getMobileRxPackets	app,activity	0	(b) guest traffic only, no background system traffic
+static.TrafficStats.getMobileTxBytes	app,activity	0	(b) guest traffic only, no background system traffic
+static.TrafficStats.getMobileTxPackets	app,activity	0	(b) guest traffic only, no background system traffic
+static.TrafficStats.getTotalRxBytes	app,activity	0	(b) guest traffic only, no background system traffic
+static.TrafficStats.getTotalRxPackets	app,activity	0	(b) guest traffic only, no background system traffic
+static.TrafficStats.getTotalTxBytes	app,activity	0	(b) guest traffic only, no background system traffic
+static.TrafficStats.getTotalTxPackets	app,activity	0	(b) guest traffic only, no background system traffic
 static.UserManager.supportsMultipleUsers	app,activity	false	(b) a property of the device's build
 static.WebView.getCurrentWebViewPackage	app,activity	null	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 sticky.battery.extra.android.os.extra.CHARGING_STATUS	app,activity	>0	(b) the battery charges normally (1); the emulator reports no charging state
@@ -104,7 +102,6 @@ svc.bugreport	app,activity	null	(b) a phone without this service, or with nothin
 svc.camera.getCameraIdList	app,activity	empty	(b) no camera
 svc.camera.getConcurrentCameraIds	app,activity	empty	(b) no camera
 svc.captioning.isCallCaptioningEnabled	app,activity	false	(b) a phone without this service, or with nothing installed for it
-svc.carrier_config.getConfig	app,activity	null	(b) no SIM or connected phone service
 svc.chooser	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.device_lock	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.device_policy.getDevicePolicyManagementRoleHolderPackage	app,activity	null	(b) a device as it comes out of the box, with no such service set up
@@ -112,7 +109,6 @@ svc.display.getDisplayTopology	app,activity	null	(b) one plain screen without HD
 svc.display_hash.getSupportedHashAlgorithms	app,activity	empty	(b) one plain screen without HDR
 svc.file	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.file_integrity.isApkVeritySupported	app,activity	false	(b) a phone without this service, or with nothing installed for it
-svc.healthconnect	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.input_method.getShortcutInputMethodsAndSubtypes	app,activity	empty	(b) the engine's own keyboard is the only one: there is no voice input to switch to
 svc.ipsec	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.jobscheduler	app,activity	android.app.job.JobScheduler	(b) the class's own name: the engine has no subclass behind the public type
@@ -167,7 +163,7 @@ svc.ranging	app,activity	null	(b) a phone without this service, or with nothing 
 svc.security_state.getGlobalSecurityState	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.sensor	app,activity	android.hardware.SensorManager	(b) the class's own name: the engine has no subclass behind the public type
 svc.shortcut.isRequestPinShortcutSupported	app,activity	false	(b) a device as it comes out of the box, with no such service set up
-svc.sms.getCarrierConfigValues	app,activity	null	(b) no SIM or connected phone service
+svc.sms.getCarrierConfigValues	app,activity	empty	(b) no SIM or connected phone service
 svc.sms.getSmscAddress	app,activity	null	(b) no SIM or connected phone service
 svc.sms.getSubscriptionId	app,activity	<0	(b) no SIM or connected phone service
 svc.storage.getStorageVolumesIncludingSharedProfiles	app,activity	non-empty	(b) a device as it comes out of the box, with no such service set up

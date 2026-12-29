@@ -106,7 +106,7 @@
 -device_lock android/devicelock/DeviceLockManager
 -euicc android/telephony/euicc/EuiccManager
 -file android/os/storage/FileManager
--healthconnect android/health/connect/HealthConnectManager
+@healthconnect android/health/connect/HealthConnectManager
 -ipsec android/net/IpSecManager
 -keystore android/security/keystore/KeyStoreManager
 -clipboard android/text/ClipboardManager
@@ -213,9 +213,6 @@ isActiveSubscriptionId(I)Z 0
 isNetworkRoaming(I)Z 0
 getAllSubscriptionInfoList()Ljava/util/List; []
 getCompleteActiveSubscriptionInfoList()Ljava/util/List; []
-[android/telephony/CarrierConfigManager]
-getConfig()Landroid/os/PersistableBundle; null
-getConfigForSubId(I)Landroid/os/PersistableBundle; null
 [android/telecom/TelecomManager]
 isInCall()Z 0
 isInManagedCall()Z 0
@@ -469,10 +466,8 @@ getEnabledSpellCheckerInfos()Ljava/util/List; []
 getCurrentSpellCheckerInfo()Landroid/view/textservice/SpellCheckerInfo; null
 newSpellCheckerSession(Landroid/os/Bundle;Ljava/util/Locale;Landroid/view/textservice/SpellCheckerSession$SpellCheckerSessionListener;Z)Landroid/view/textservice/SpellCheckerSession; null
 
-# Traffic counters are not kept (UNSUPPORTED). Tags only label the system's accounting, which no app can read back.
+# Per-guest counters and thread tags live in NetPlatform. Tagging does not affect totals.
 [android/net/TrafficStats]
-clearThreadStatsTag()V ok
-setThreadStatsTag(I)V ok
 clearThreadStatsUid()V ok
 setThreadStatsUid(I)V ok
 tagSocket(Ljava/net/Socket;)V ok
@@ -481,12 +476,6 @@ tagDatagramSocket(Ljava/net/DatagramSocket;)V ok
 untagDatagramSocket(Ljava/net/DatagramSocket;)V ok
 incrementOperationCount(I)V ok
 incrementOperationCount(II)V ok
-getMobileRxBytes()J 0
-getMobileTxBytes()J 0
-getTotalRxBytes()J -1
-getTotalTxBytes()J -1
-getUidRxBytes(I)J -1
-getUidTxBytes(I)J -1
 getThreadStatsUid()I -1
 
 # Nothing traces this process, and a phone's app cannot see its own trace either.

@@ -18,6 +18,7 @@ public final class Main {
   private int movieWidth = 1280, movieHeight = 720, movieFps = 15;
   private boolean movieOptions;
   private boolean bluetooth = true, declaredProcesses, noActivity, child;
+  private final java.util.List<String> health = new java.util.ArrayList<>();
   private final java.util.List<String> peripherals = new java.util.ArrayList<>();
   private final java.util.List<String> sensors = new java.util.ArrayList<>();
   private final java.util.List<String> broadcasts = new java.util.ArrayList<>();
@@ -172,6 +173,11 @@ public final class Main {
             default -> throw new IllegalArgumentException("--bluetooth takes on or off");
           };
           case "--ble" -> peripherals.add(value);
+          case "--health" -> {
+            if (!value.equals("week") && !value.stripLeading().startsWith("{") && !value.stripLeading().startsWith("["))
+              throw new IllegalArgumentException("ART --health takes week or inline JSON");
+            health.add(value);
+          }
           case "--network" -> {
             if (!value.equals("replay") || ++i == args.length || recording != null)
               throw new IllegalArgumentException("ART supports one --network replay FILE");
@@ -256,11 +262,11 @@ public final class Main {
   /** The same initial display and private files for a launch or for each fresh instrumentation VM. */
   record Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                      java.util.List<String> data, java.util.List<String> sdcard, boolean bluetooth,
-                     java.util.List<String> peripherals, HarReplay replay, String clock, String timezone,
+                     java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
                      float animScale, java.util.List<String> broadcasts, int maxFps) {
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                 java.util.List<String> data, java.util.List<String> sdcard) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), null, null, null, 1, java.util.List.of(), 120);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120);
     }
 
     void initialize(Vm vm, Connectivity.Profile profile) {
@@ -277,6 +283,7 @@ public final class Main {
     }
 
     void apply(Vm vm) throws IOException {
+      for (String spec : health) HealthConnect.of(vm).add(vm, spec);
       if (location != null && (!location.contains(",") || !Commands.device(vm, "location", location).equals("ok")))
         throw new IllegalArgumentException("--location takes LAT,LNG");
       for (String sensor : sensors) {
@@ -380,7 +387,7 @@ public final class Main {
     }
     System.err.println("[apksim] experimental art engine: local DEX interpreter, trusted APKs only");
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
-        bluetooth, peripherals, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps);
+        bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps);
     if (testApk != null) {
       if (offlineWebView) dev.apksim.webview.Mac.require();
       TestBundles.Config bundleConfig = bundlesDir == null ? null
@@ -436,7 +443,7 @@ public final class Main {
         catch (IllegalArgumentException ignored) {}
       }
       environment = new Environment(soft, nightMode, fontScale, location, sensors, java.util.List.of(), java.util.List.of(),
-          bluetooth, peripherals, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps);
+          bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps);
     } else {
       if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
     }
@@ -620,6 +627,7 @@ public final class Main {
     if (allowNative) flags.add("--allow-native");
     if (translateArm) flags.add("--translate-arm64");
     if (!bluetooth) { flags.add("--bluetooth"); flags.add("off"); }
+    for (String spec : health) { flags.add("--health"); flags.add(spec); }
     for (String p : peripherals) { flags.add("--ble"); flags.add(p); }
     if (recording != null) { flags.add("--network"); flags.add("replay"); flags.add(recording.toAbsolutePath().toString()); }
     return flags;

@@ -52,7 +52,10 @@ public final class HarReplayTest {
       expect(true, Connectivity.online(vm));
       HttpsURLConnection post = (HttpsURLConnection) open(vm, "/a?a=3&z=1&a=3");
       post.setDoOutput(true);
-      try (OutputStream out = post.getOutputStream()) { out.write("ping".getBytes(UTF_8)); }
+      try (var out = (OutputStream) vm.call(post, "getOutputStream", "()Ljava/io/OutputStream;")) {
+        out.write("ping".getBytes(UTF_8));
+      }
+      expect(4L, vm.callStatic("Landroid/net/TrafficStats;", "getTotalTxBytes", "()J"));
       expect(201, post.getResponseCode());
       expect("Created", post.getResponseMessage());
       expect("hello", new String(post.getInputStream().readAllBytes(), UTF_8));

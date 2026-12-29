@@ -418,6 +418,27 @@ class HealthConnectTest {
     assertEquals(steps, client.aggregate(AggregateRequest(setOf(StepsRecord.COUNT_TOTAL), week))[StepsRecord.COUNT_TOTAL])
   }
 
+  /** Check that the app sees the seed as another origin, even if it has write permission. */
+  @Test
+  fun r_seedOwnershipAndShellEdits() = runBlocking {
+    assumeTrue("needs a private ART test store", android.os.Build.FINGERPRINT.startsWith("apksim/standalone/"))
+    val spec = """{"type":"steps","start":"-15m","end":"-10m","count":123,"clientId":"walk-fixture"}"""
+    val window = TimeRangeFilter.after(Instant.now().minus(1, ChronoUnit.HOURS))
+    val seeds = setOf(DataOrigin("dev.apksim.health"))
+    val token = client.getChangesToken(ChangesTokenRequest(setOf(StepsRecord::class), seeds))
+    assertTrue(shell("apksim health add '$spec'").startsWith("ok (1 records)"))
+    val change = client.getChanges(token)
+    val saved = (change.changes.single() as UpsertionChange).record as StepsRecord
+    assertEquals(123L, saved.count)
+    val id = saved.metadata.id
+    assertTrue(shell("apksim health list steps").contains("$id seed"))
+    client.deleteRecords(StepsRecord::class, listOf(id), emptyList())
+    assertEquals(123L, client.readRecord(StepsRecord::class, id).record.count)
+    assertTrue(client.readRecords(ReadRecordsRequest(StepsRecord::class, window, own)).records.none { it.metadata.id == id })
+    assertTrue(shell("apksim health clear steps").startsWith("ok ("))
+    assertTrue(client.getChanges(change.nextChangesToken).changes.filterIsInstance<DeletionChange>().any { it.recordId == id })
+  }
+
   /** Pre-existing unrelated records of this package must survive setup, assumption skips, and teardown. */
   @Test
   fun q_preexistingUnrelatedRecordsSurviveSetupSkipAndTeardown() = runBlocking {
@@ -492,8 +513,8 @@ class HealthConnectTest {
   }
 
   companion object {
-    /** apksim's test runs keep Robolectric's build fingerprint. */
-    val onApksim = android.os.Build.FINGERPRINT.contains("robolectric")
+    /** Both engines count sessions and activity totals without Android's priority list. */
+    val onApksim = android.os.Build.FINGERPRINT.let { it.contains("robolectric") || it.startsWith("apksim/standalone/") }
     val GRANTED = setOf(
       HealthPermission.getReadPermission(StepsRecord::class),
       HealthPermission.getWritePermission(StepsRecord::class),
