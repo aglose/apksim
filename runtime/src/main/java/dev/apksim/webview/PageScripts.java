@@ -681,7 +681,9 @@ final class PageScripts {
         function inside(e, o) {
           const shadow = shadowOf.call(e), out = [];
           if (shadow) observe(shadow);
-          const list = e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes() : childrenOf.call(shadow || e);
+          let list = e.localName === 'slot' && e.assignedNodes().length ? e.assignedNodes() : childrenOf.call(shadow || e);
+          // A closed details shows its first summary alone. An older WebKit still gives the rest's bare text boxes.
+          if (e.localName === 'details' && !e.open) list = [...list].filter(n => n.localName === 'summary').slice(0, 1);
           for (const n of list) {
             if (left <= 0) break;
             if (n.nodeType === 3) out.push(...text(n, o));

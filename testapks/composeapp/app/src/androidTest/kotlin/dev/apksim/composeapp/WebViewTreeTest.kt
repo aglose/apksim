@@ -154,12 +154,12 @@ class WebViewTreeTest {
   @Test fun whatIsHiddenIsNotTold() = page(
     """
     <div style='display:none'>none</div><div style='visibility:hidden'>hidden <b style='visibility:visible'>but this</b></div><div aria-hidden=true>aria</div>
-    <div inert>inert</div><details><summary>More</summary>closed</details><script>1</script><template>t</template><input type=hidden value=h>
+    <div inert>inert</div><details><summary>More</summary>closed</details><details open><summary>Less</summary>open</details><script>1</script><template>t</template><input type=hidden value=h>
     <span style='position:absolute;width:1px;height:1px;overflow:hidden'>for readers</span>
     """,
   ) {
     val texts = all().mapNotNull { it.text?.toString() }
-    for (t in listOf("but this", "More", "for readers")) assertTrue("$t in $texts", t in texts)
+    for (t in listOf("but this", "More", "Less", "open", "for readers")) assertTrue("$t in $texts", t in texts)
     for (t in listOf("none", "hidden ", "aria", "inert", "closed", "1", "t", "h")) assertFalse("$t in $texts", t in texts)
   }
 
