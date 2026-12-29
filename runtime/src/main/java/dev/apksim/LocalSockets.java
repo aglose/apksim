@@ -91,7 +91,8 @@ public final class LocalSockets {
   public static void awaitScript(FileDescriptor fd, java.nio.channels.FileChannel channel, long length)
       throws IOException, InterruptedException {
     if (!linkedReader(fd)) return;
-    while (length < 0 || channel.size() < length) {
+    // A duplicate shares the read position. Bytes already consumed are not part of this script.
+    while (length < 0 || channel.size() - channel.position() < length) {
       synchronized (LinkedPipe.ENDS) {
         if (LinkedPipe.ENDS.get(fd).writers.stream().noneMatch(FileDescriptor::valid)) return;
       }
@@ -1121,7 +1122,9 @@ public final class LocalSockets {
 
     @Implementation
     protected static android.os.ParcelFileDescriptor fromFd(int fd) throws IOException {
-      return adoptFd(Descriptors.dup(fd));
+      // Keep both ends of a linked pipe in the same group, just as dup(FileDescriptor) does.
+      FileDescriptor source = hasLinkedPipes ? Descriptors.holder(fd) : null;
+      return source != null ? dup(source) : adoptFd(Descriptors.dup(fd));
     }
 
     /**

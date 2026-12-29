@@ -699,8 +699,9 @@ On Linux there is no engine: the bind is refused, with one line that says so, an
   (`androidx.javascriptengine.common.Utils`) and the service's result writer (`LocalSockets.localPipe`) need real
   pipes. A caller can also submit its own `createPipe()`, even one made before binding. With peers this
   stays a file another app can reopen. Its reader reports unknown size so AndroidX does not freeze the length
-  at submission. `LocalSockets.awaitScript` checks for the declared bytes or the last local writer closing every
-  10 ms, interruptibly. This tracks ParcelFileDescriptor copies, not detached numbers, native duplicates or a
+  at submission. `LocalSockets.awaitScript` checks every 10 ms for the declared number of unread bytes
+  or the last local writer closing. The wait is interruptible. A consumed header no longer counts toward
+  the script. This tracks ParcelFileDescriptor copies including `fromFd`, not detached numbers, native duplicates or a
   writer in another process. Recheck the writer and connection names at library upgrades. R8 can rename them.
 - **Answers.** The service can ignore an exception thrown by the app's callback. If it cannot prepare the result pipe
   or send the answer, it disconnects the service so the library fails pending evaluations with `SandboxDeadException`.
@@ -728,4 +729,5 @@ library itself in the ordinary sandbox, with `--no-network` and as beamed. It su
 (including one just read by `CREATOR`), forces `EMFILE`, rejects a large answer without reading its Parcel
 and reconnects after desktop teardown both before and after service death. `LinkedSandboxActivity` runs
 separately with `--peer`. It delays the library's first write, reads the three-million-byte answer and submits
-a caller's pipe before writing its script in two parts. `crossapp-check.py` also sends a pipe to the peer.
+a caller's pipe before writing its script in two parts. It repeats with both ends copied by number,
+then reads a four-byte header before submitting a four-byte script while the writer stays open. `crossapp-check.py` also sends a pipe to the peer.

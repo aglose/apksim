@@ -185,6 +185,13 @@ public final class Descriptors {
     return n;
   }
 
+  /** The live descriptor behind a number returned by getFd, if it still owns that number. */
+  static FileDescriptor holder(int number) {
+    WeakReference<FileDescriptor> ref = TOLD.get(number);
+    FileDescriptor fd = ref == null ? null : ref.get();
+    return fd != null && number(fd) == number ? fd : null;
+  }
+
   static boolean told(int number) {
     WeakReference<FileDescriptor> holder = TOLD.get(number);
     if (holder == null || holder == NO_HOLDER) return holder != null;
