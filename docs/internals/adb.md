@@ -237,7 +237,8 @@ On a real adb stream only, `Packages` accepts a single `com.artemis.helper` APK 
 Only its package metadata is used. Named `dumpsys package` queries also return the version of other installed
 companions. Existing secure Settings storage handles the service list. `ps -A -o PID,ARGS` lists the running app,
 and only the exact `pkill -f screenrecord` advances a stop counter checked by the recording shells.
-It never signals a host process. Only an explicit SET_TOKEN broadcast to the helper from adb sets the token.
+It never signals a host process. Each shell passes a fresh recording owner to start and stop. DeviceControls
+checks the owner on the main thread as it stops, so cancellation after rotation leaves a new movie running. Only an explicit SET_TOKEN broadcast to the helper from adb sets the token.
 
 `AdbServer` routes device `tcp:18888` to `ArtemisHelper` on the forward's own stream. After the first installation
 the port stays reserved for the process, including after uninstall, so a stale forward cannot leak a token to a

@@ -336,6 +336,39 @@ def screenrecord(serial):
     if "Usage" not in adb(serial, "shell", "screenrecord", check=False):
         fail("screenrecord without a file did not print its usage")
 
+    # Rotation ends a movie, but the shell is still waiting for its time limit or cancellation.
+    path = "/sdcard/adb-rotate.avi"
+    adb(serial, "shell", "rm", path, check=False)
+    with subprocess.Popen([ADB, "-s", serial, "shell", "screenrecord", "--time-limit", "20", path],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as old:
+        try:
+            for _ in range(50):
+                if "adb-rotate.avi" in adb(serial, "shell", "ls", "/sdcard"):
+                    break
+                time.sleep(.1)
+            else:
+                fail("screenrecord did not start")
+            adb(serial, "shell", "apksim", "rotate", "right")
+            adb(serial, "shell", "apksim", "settle")
+            started = adb(serial, "shell", "apksim", "record", "start")
+            if not started.startswith("recording to "):
+                fail("rotation did not release the recorder: " + started)
+            try:
+                adb(serial, "shell", "pkill", "-f", "screenrecord")
+                output = old.communicate(timeout=5)[0]
+                if output or old.returncode:
+                    fail(f"screenrecord cancellation failed: {output!r}")
+            finally:
+                saved = adb(serial, "shell", "apksim", "record", "stop")
+            if not saved.startswith("saved "):
+                fail("the old shell stopped a newer control recording: " + saved)
+        finally:
+            if old.poll() is None:
+                old.terminate()
+            adb(serial, "shell", "apksim", "rotate", "portrait")
+            adb(serial, "shell", "apksim", "settle")
+            adb(serial, "shell", "rm", path, check=False)
+
 
 def first_dump(serial):
     """A dump of every window behind the home screen, the first thing in the process that reads one: with its nodes."""

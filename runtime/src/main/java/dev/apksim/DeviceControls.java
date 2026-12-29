@@ -65,6 +65,7 @@ final class DeviceControls {
   private LocationSim location;
   private final long createdNanos = System.nanoTime();
   private String recording;
+  private String recordingOwner;  // unique to one adb screenrecord invocation, null for a control or menu movie
   private ClipboardManager clipboard;
   private long clipboardSeen = -1;
   private String clipboardLast;
@@ -839,12 +840,16 @@ final class DeviceControls {
             if (avi && err == null) for (android.view.View root : rootViews()) root.invalidate();
             if (err != null) return Answers.failed(err);
             recording = path;
+            recordingOwner = a.length > 3 ? a[3] : null;
             SimWindow.setMenuState(TAG_RECORD, true);
             return "recording to " + path;
           }
+          // Compare and stop in this same main-thread turn, including on cancellation and disconnect.
+          if (op.equals("stop") && a.length > 2 && !a[2].equals(recordingOwner)) return Answers.failed("not recording");
           long ms = MjpegRecorder.recording() ? MjpegRecorder.stop() : SimWindow.recordStop();
           String path = recording;
           recording = null;
+          recordingOwner = null;
           SimWindow.setMenuState(TAG_RECORD, false);
           if (ms < 0) return Answers.failed("not recording");
           java.nio.file.Path pp = path == null ? null : java.nio.file.Path.of(path);

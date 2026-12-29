@@ -2138,7 +2138,9 @@ final class AdbShell {
       return 1;
     }
     Files.createDirectories(p.getParent());
-    String r = control("record", "start", p.toString());
+    // A rotation may finish this movie before the shell exits. A path can be reused by the next movie.
+    String owner = java.util.UUID.randomUUID().toString();
+    String r = control("record", "start", p.toString(), owner);
     if (!r.startsWith("recording to ")) {
       print("screenrecord: " + r + "\n");
       return 1;
@@ -2155,7 +2157,7 @@ final class AdbShell {
       // the client left: stop and keep what was recorded
     } finally {
       // "not recording": a rotation or resize ended the movie (a movie keeps one frame size), which is not an error
-      String s = control("record", "stop");
+      String s = control("record", "stop", owner);
       if (!s.startsWith("saved ") && !s.equals("not recording")) print("screenrecord: " + s + "\n");
     }
     return 0;
