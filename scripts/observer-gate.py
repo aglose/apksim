@@ -140,10 +140,10 @@ def main():
         obs += ["--coverage", d("coverage")]
         if a.apksim:
             obs += ["--coverage-local", l("coverage")]
-    jvm = ["--bundles-on", "all"] + ([] if a.no_rec or art else ["--rec", "net,db"]) + (["--window", a.window] if a.window else [])
+    jvm = ["--bundles-on", "all"] + ([] if a.no_rec else ["--rec", "net,db"]) + (["--window", a.window] if a.window else [])
     observed_cmd = inst + own + obs + ["--"] + passthrough + jvm
     print("observer-gate: observers on: bundles (all tests), movies (" + ("avi" if art else a.record_format) + ")"
-          + ("" if a.no_rec or art else ", flight recorder net+db") + ("" if a.no_coverage else ", coverage")
+          + ("" if a.no_rec else ", flight recorder net+db") + ("" if a.no_coverage else ", coverage")
           + (", a window (" + a.window + ")" if a.window else ""), flush=True)
     rc_plain, t_plain = run(plain_cmd, "plain")
     rc_seen, t_seen = run(observed_cmd, "observed")

@@ -185,7 +185,11 @@ final class AdbServer implements AutoCloseable {
         this.local = local;
         this.remote = remote;
         sync = service.equals("sync:");
-        readsInput = sync || target != null || service.startsWith("exec:cmd package ") || service.startsWith("exec:pm install ");
+        String cmd = service.indexOf(':') >= 0 ? service.substring(service.indexOf(':') + 1) : "";
+        boolean perfettoStdin = cmd.startsWith("perfetto ") && (cmd.contains(" -c -") || cmd.contains(" --config -"));
+        readsInput = sync || target != null || service.startsWith("exec:cmd package ") || service.startsWith("exec:pm install ")
+            || (service.startsWith("exec:") && perfettoStdin)
+            || ((service.startsWith("shell:") || service.startsWith("shell,v2")) && perfettoStdin);
         this.target = target;
       }
 
@@ -282,7 +286,37 @@ final class AdbServer implements AutoCloseable {
                 Stream.this.write(data, start, count);
               }
             } : this;
-            try { answer = shell.run(service.substring(service.indexOf(':') + 1), readsInput ? input : null, stdout); }
+            InputStream streamIn = !readsInput ? null : !v2 ? input : new InputStream() {
+              byte[] chunk = new byte[0];
+              int pos;
+              boolean eof;
+              private boolean fill() throws IOException {
+                while (!eof) {
+                  int id = input.read();
+                  if (id < 0) { eof = true; return false; }
+                  byte[] hdr = input.readNBytes(4);
+                  if (hdr.length < 4) { eof = true; return false; }
+                  int len = ByteBuffer.wrap(hdr).order(LITTLE_ENDIAN).getInt();
+                  byte[] payload = len > 0 ? input.readNBytes(len) : new byte[0];
+                  if (id == 0 && payload.length > 0) { chunk = payload; pos = 0; return true; }
+                  if (id == 4) { eof = true; return false; }
+                }
+                return false;
+              }
+              @Override public int read() throws IOException {
+                if (pos >= chunk.length && !fill()) return -1;
+                return chunk[pos++] & 255;
+              }
+              @Override public int read(byte[] b, int off, int len) throws IOException {
+                if (len == 0) return 0;
+                if (pos >= chunk.length && !fill()) return -1;
+                int n = Math.min(len, chunk.length - pos);
+                System.arraycopy(chunk, pos, b, off, n);
+                pos += n;
+                return n;
+              }
+            };
+            try { answer = shell.run(service.substring(service.indexOf(':') + 1), streamIn, stdout); }
             catch (IOException | IllegalArgumentException e) {
               status = 1;
               answer = ("error: " + e.getMessage() + "\n").getBytes(UTF_8);

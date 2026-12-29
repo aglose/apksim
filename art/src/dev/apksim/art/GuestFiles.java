@@ -495,6 +495,32 @@ final class GuestFiles {
     out.writeUTF("");
   }
 
+  /** Passive snapshot of app-writable storage into a flight-recorder checkpoint data.zip (SlotPack layout). */
+  synchronized void writeCheckpointZip(java.util.zip.ZipOutputStream zos, String pkg, Database database) throws IOException {
+    zos.putNextEntry(new java.util.zip.ZipEntry("package"));
+    zos.write(pkg.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    zos.closeEntry();
+    byte[] buffer = new byte[64 * 1024];
+    for (var entry : tree.entrySet()) {
+      String path = entry.getKey();
+      Node n = entry.getValue();
+      if (!writable(path) || n.fixed || n.folder()) continue;
+      if (path.endsWith("-shm") || path.endsWith("-journal")) continue;
+      if (n.host != null && database != null) database.flush(n.host, false);
+      long length = n.host == null ? n.size : n.spill.size();
+      if (length < 0 || length > LIMIT) continue;
+      String rel = path.startsWith("/") ? path.substring(1) : path;
+      zos.putNextEntry(new java.util.zip.ZipEntry("slot/" + rel));
+      for (int at = 0; at < length;) {
+        int count = Math.min(buffer.length, (int) length - at);
+        n.read(at, buffer, 0, count);
+        zos.write(buffer, 0, count);
+        at += count;
+      }
+      zos.closeEntry();
+    }
+  }
+
   synchronized void restore(DataInput in) throws IOException {
     byte[] buffer = new byte[64 * 1024];
     long total = 0;

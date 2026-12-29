@@ -26,7 +26,7 @@ final class FrameCallbacks {
     final Vm vm;
     final Obj looper, peer = new Obj(CHOREOGRAPHER);
     final List<Callback> pending = new ArrayList<>();
-    final Obj tick = Loopers.task(this::frame);
+    final Obj tick = Loopers.frameTask(this::frame);
     long scheduled = Long.MAX_VALUE, last;
 
     Clock(Vm vm, Obj looper) {
@@ -59,13 +59,19 @@ final class FrameCallbacks {
         scheduled = Long.MAX_VALUE;
         for (Callback c : pending) if (c.due <= last) run.add(c);
       }
-      for (Callback c : run) {
-        // An earlier callback of this frame may have removed it.
-        synchronized (this) { if (!pending.remove(c)) continue; }
-        if (!c.vsync) { vm.call(c.target, "doFrame", "(J)V", last); continue; }
-        Obj data = new Obj(DATA);
-        data.data = last;
-        vm.call(c.target, "onVsync", "(" + DATA + ")V", data);
+      boolean trace = ArtTracer.enabled;
+      if (trace) ArtTracer.beginSection("view", "Choreographer#doFrame");
+      try {
+        for (Callback c : run) {
+          // An earlier callback of this frame may have removed it.
+          synchronized (this) { if (!pending.remove(c)) continue; }
+          if (!c.vsync) { vm.call(c.target, "doFrame", "(J)V", last); continue; }
+          Obj data = new Obj(DATA);
+          data.data = last;
+          vm.call(c.target, "onVsync", "(" + DATA + ")V", data);
+        }
+      } finally {
+        if (trace) ArtTracer.endSection("view");
       }
       if (vm.threads.isMain()) ran = true;
       schedule();

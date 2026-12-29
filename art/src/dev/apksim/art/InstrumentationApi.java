@@ -295,7 +295,17 @@ final class InstrumentationApi {
       if (!app.pending.isEmpty()) Launches.run(app, app.pending.remove());
       else if (!app.loopers.dispatch(app.now())) break;
     }
-    if (!app.finished()) app.idleTurn(vm.instrumentation == null || vm.instrumentation.tests == null);
+    if (!app.finished()) {
+      boolean shared = vm.instrumentation == null || vm.instrumentation.tests == null;
+      long deadline = System.nanoTime() + 5_000_000_000L;
+      for (int pass = 0; pass < 64 && !app.finished(); pass++) {
+        app.idleTurn(shared);
+        boolean more = !app.pending.isEmpty() || !app.closing.isEmpty()
+            || app.loopers.delayNanos(app.nowNanos()) <= 0
+            || app.awaitsTraversal();
+        if (!more || System.nanoTime() >= deadline) break;
+      }
+    }
     vm.threads.checkFailure();
   }
 

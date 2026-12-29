@@ -60,9 +60,13 @@ public final class Main {
   private final java.util.Map<String, Boolean> launchFlags = new java.util.HashMap<>();
   private String permissions = "ask";
   private String activity, device = "phone", locale = "en-US";
-  private int port = -1, timeout, maxFps = 120;
+  private int port = -1, timeout, anrTimeout = 5, maxFps = 120;
   private final Vm[] running = new Vm[1];
-  private boolean once, headless, quit, allowNative, translateArm, noNetwork;
+  private boolean once, headless, quit, allowNative, translateArm, noNetwork, snapshot, realtimeClock, debug, traceSamples;
+  private Path traceFile;
+  private String preciseWaits;
+  private final java.util.Set<String> uiInspect = new java.util.LinkedHashSet<>();
+  private final ArtRecorder.Config recConfig = new ArtRecorder.Config();
 
   private static int number(String text, int max) {
     int n = Integer.parseInt(text);
@@ -109,6 +113,15 @@ public final class Main {
         }
       }
       else if (arg.equals("--exit-after-first-frame")) once = true;
+      else if (arg.equals("--snapshot")) {
+        snapshot = true;
+        if (i + 1 < args.length - 1 && !args[i + 1].startsWith("-")) {
+          shot = Path.of(args[++i]).toAbsolutePath();
+          once = true;
+        }
+      }
+      else if (arg.equals("--realtime-clock")) realtimeClock = true;
+      else if (arg.equals("--trace-samples")) traceSamples = true;
       else if (arg.equals("--translate-arm64")) translateArm = true;
       else if (arg.equals("--allow-native")) allowNative = true;
       else if (arg.equals("--no-network")) noNetwork = true;
@@ -341,17 +354,64 @@ public final class Main {
           case "--control" -> port = value.equals("auto") ? 0 : number(value, 65535);
           case "--control-token-file" -> token = Path.of(value).toAbsolutePath();
           case "--timeout" -> timeout = number(value, 2592000);
+          case "--anr-timeout" -> {
+            int n = Integer.parseInt(value);
+            if (n < 0 || n > 3600) throw new IllegalArgumentException("--anr-timeout takes 0-3600");
+            anrTimeout = n;
+          }
+          case "--debug" -> {
+            if (value.isBlank()) throw new IllegalArgumentException("--debug takes PORT or HOST:PORT");
+            debug = true;
+            anrTimeout = 0;
+          }
+          case "--precise-waits" -> {
+            if (!java.util.Set.of("on", "off", "auto").contains(value))
+              throw new IllegalArgumentException("--precise-waits takes on, off or auto");
+            preciseWaits = value;
+          }
           case "--max-fps" -> maxFps = number(value, 120);
           case "--shot" -> shot = Path.of(value).toAbsolutePath();
+          case "--trace" -> traceFile = Path.of(value).toAbsolutePath();
+          case "--rec" -> {
+            if (!ArtRecorder.parseChannels(value, recConfig.channels))
+              throw new IllegalArgumentException("--rec takes off, all, or comma-separated input,logcat,net,db,db+values,screen");
+          }
+          case "--rec-window" -> recConfig.windowSec = number(value, 3600);
+          case "--rec-checkpoint" -> {
+            int n = Integer.parseInt(value);
+            if (n < 0 || n > 3600) throw new IllegalArgumentException("--rec-checkpoint takes 0-3600");
+            recConfig.checkpointSec = n;
+          }
+          case "--rec-crash-dir" -> recConfig.crashDir = Path.of(value).toAbsolutePath();
+          case "--rec-crash-id" -> {
+            if (value.isBlank() || value.contains("/") || value.contains("\\") || value.contains(".."))
+              throw new IllegalArgumentException("--rec-crash-id must be a plain file name");
+            recConfig.crashId = value;
+          }
+          case "--ui-inspect" -> {
+            for (String tok : value.split(",")) {
+              String t = tok.trim();
+              if (t.isEmpty()) continue;
+              if (!java.util.Set.of("names", "recompositions", "attributes").contains(t))
+                throw new IllegalArgumentException("--ui-inspect takes names, recompositions, attributes");
+              uiInspect.add(t);
+            }
+            if (uiInspect.isEmpty()) throw new IllegalArgumentException("--ui-inspect takes names, recompositions, attributes");
+          }
           default -> throw new IllegalArgumentException(arg + ": not supported by the art engine");
         }
       }
       // Keep or discard the whole parsed option, never an option-shaped value in isolation.
       if (switch (arg) {
         case "--engine", "--no-defaults", "--test-worker", "--pooled", "--coverage",
-             "--bundles", "--bundles-on", "--bundles-max", "--bundles-redact" -> true;
+             "--bundles", "--bundles-on", "--bundles-max", "--bundles-redact",
+             "--rec", "--rec-window", "--rec-checkpoint", "--rec-crash-dir", "--rec-crash-id",
+             "--trace", "--trace-samples" -> true;
         case "--record", "--record-dir", "--record-size", "--record-fps", "--record-format" -> true;
-        case "--jvm" -> args[first + 1].startsWith("-Dapksim.exitTag=");
+        case "--jvm" -> {
+          if (args[first + 1].contains("jdwp")) { debug = true; anrTimeout = 0; }
+          yield args[first + 1].startsWith("-Dapksim.exitTag=");
+        }
         case "-e" -> switch (args[first + 1]) {
           case "class", "notClass", "package", "notPackage", "numShards", "shardIndex", "log" -> true;
           default -> false;
@@ -396,8 +456,8 @@ public final class Main {
     if (apkSpec == null || (!ArtDownloader.isUrl(apkSpec) && (apk == null || !Files.isRegularFile(apk))))
       throw new IllegalArgumentException("expected a local APK, got " + apkSpec);
     if (!arguments.isEmpty() && testApk == null) throw new IllegalArgumentException("-e needs --instrument TEST.apk");
-    if ((bundlesDir != null || coverageDir != null || testOutputs != null || testWorker || pooled) && testApk == null)
-      throw new IllegalArgumentException("--bundles, --coverage, --test-outputs, --test-worker and --pooled need --instrument TEST.apk");
+    if ((bundlesDir != null || coverageDir != null || testOutputs != null || testWorker || pooled || realtimeClock || preciseWaits != null) && testApk == null)
+      throw new IllegalArgumentException("--bundles, --coverage, --test-outputs, --test-worker, --pooled, --realtime-clock and --precise-waits need --instrument TEST.apk");
     if (movieMode != null || movieDir != null || movieOptions || movieFormat != null) {
       if (testApk == null || movieMode == null || movieDir == null)
         throw new IllegalArgumentException("test movies need --instrument TEST.apk --record failed|all --record-dir DIR");
@@ -414,6 +474,8 @@ public final class Main {
     if (testApk != null && (!Files.isRegularFile(testApk) || port >= 0 || adbPort >= 0 || shot != null ||
         activity != null || once || !launchFlags.isEmpty()))
       throw new IllegalArgumentException("--instrument needs a local test APK and cannot be combined with interactive or first-frame options");
+    if (traceSamples && traceFile == null)
+      throw new IllegalArgumentException("--trace-samples requires --trace FILE");
     if (token != null && adbPort >= 0) throw new IllegalArgumentException("--adb cannot enforce --control-token-file");
     if (token != null && port < 0) throw new IllegalArgumentException("--control-token-file needs --control");
   }
@@ -465,10 +527,10 @@ public final class Main {
                      java.util.List<String> networkHosts, String networkTrust,
                      Path recordFile, dev.apksim.net.HarFile.MatchConfig matchConfig, boolean networkInspect, int networkInspectRules,
                      ArtFold.State foldState, Boolean statusBar, String navBar, java.util.List<String> sysfs,
-                     String skin, boolean explicitDevice, String deviceKind) {
+                     String skin, boolean explicitDevice, String deviceKind, ArtRecorder.Config rec) {
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                 java.util.List<String> data, java.util.List<String> sdcard) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT, java.util.List.of(), false, false, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null, null);
     }
 
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
@@ -476,7 +538,7 @@ public final class Main {
                 java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
                 float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
                 java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, java.util.List.of(), null, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null, null);
     }
 
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
@@ -485,10 +547,11 @@ public final class Main {
                 float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity,
                 java.util.List<String> settings, boolean explicitFontScale, boolean explicitAnimScale,
                 java.util.List<String> networkHosts, String networkTrust) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, networkHosts, networkTrust, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, bluetooth, peripherals, health, replay, clock, timezone, animScale, broadcasts, maxFps, identity, settings, explicitFontScale, explicitAnimScale, networkHosts, networkTrust, null, dev.apksim.net.HarFile.MatchConfig.DEFAULT, false, 32, ArtFold.State.OPEN, null, null, java.util.List.of(), null, false, null, null);
     }
 
     void initialize(Vm vm, Connectivity.Profile profile) {
+      if (rec != null && rec.active() && vm.recorder == null) vm.recorder = new ArtRecorder(vm, null, rec);
       if (clock != null) vm.clockOffset = java.time.Instant.parse(clock).toEpochMilli() - System.currentTimeMillis();
       if (timezone != null) java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(timezone));
       vm.framework.setMaxFps(maxFps);
@@ -549,8 +612,22 @@ public final class Main {
     } catch (Throwable t) { die(running[0], t); }
   }
 
+  private static void saveCrashBundle(Vm vm, Throwable t) {
+    if (vm == null || vm.recorder == null) return;
+    if (t instanceof Vm.Thrown e) {
+      StringWriter sw = new StringWriter();
+      sw.write(String.valueOf(e.getMessage()));
+      sw.write('\n');
+      try { vm.stack.print(vm, e.value, new PrintWriter(sw)); } catch (Throwable ignored) {}
+      vm.recorder.saveCrash(vm.framework, sw.toString());
+    }
+  }
+
   /** Says why the app or the engine ended, and exits. */
   private static void die(Vm vm, Throwable t) {
+    try { ArtTracer.stopOnExit(); } catch (Throwable ignored) {}
+    saveCrashBundle(vm, t);
+    if (vm != null && vm.recorder != null) vm.recorder.awaitSaves();
     if (vm != null && vm.processes != null) {
       try { vm.processes.close(); } catch (Throwable ignored) {}
     }
@@ -608,7 +685,9 @@ public final class Main {
       watchdog = new Thread(() -> {
         try { TimeUnit.SECONDS.sleep(timeout); }
         catch (InterruptedException e) { return; }
+        System.err.println("[apksim] exit 124: --timeout " + timeout + " reached");
         System.err.println("[apksim] art: --timeout " + timeout);
+        try { ArtTracer.stopOnExit(); } catch (Throwable ignored) {}
         Vm current = running[0];
         if (current != null) {
           if (current.bundles != null) current.bundles.watchdog(current, "timed out after " + timeout + " s");
@@ -632,7 +711,8 @@ public final class Main {
         bluetooth, peripherals, health, loadReplay(matchConfig), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
         java.util.List.copyOf(settings), explicitFontScale, explicitAnimScale, java.util.List.copyOf(networkHosts), networkTrust,
         recordFile, matchConfig, networkInspect, networkInspectRules,
-        foldState, statusBar, navBar, java.util.List.copyOf(sysfs), skin, explicitDevice, deviceKind);
+        foldState, statusBar, navBar, java.util.List.copyOf(sysfs), skin, explicitDevice, deviceKind,
+        recConfig.active() ? recConfig : null);
     boolean allowWebNet = onlineWebView && !noNetwork && (recording == null || unmatchedPolicy() == HarReplay.UnmatchedPolicy.FETCH);
     if (testApk != null) {
       if (nativeWebView) dev.apksim.webview.Mac.require(onlineWebView, allowWebNet);
@@ -643,6 +723,7 @@ public final class Main {
               : new TestMovies.Config(movieDir, movieMode.equals("all"), movieWidth, movieHeight, movieFps));
       int code = InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, allowNative,
           translateArm, plugins, environment, options);
+      ArtRecorder.resetStaticFlags();
       if (Boolean.getBoolean("apksim.exitMarks")) exitMarks(code, watchdog);
       System.exit(code);
       return;
@@ -651,32 +732,51 @@ public final class Main {
     // Keep the watchdog and the control socket across guest restarts. A new guest gets
     // its own classes, threads and Application. No host arguments come from the guest.
     try (Control control = new Control(port, token); AppRestarts restarts = new AppRestarts()) {
-      for (;;) {
-        try {
-          launch(archive, start, environment, control, restarts);
-          return;
-        } catch (AppRestarts.Restart restart) {
-          if (restart.getSuppressed().length != 0) throw restart; // closing or saving failed
-          control.restarted();
-          start = System.currentTimeMillis();
-          activity = null;
-          noActivity = false;
-          launchFlags.clear();
-          dataFiles.clear();
-          sdcardFiles.clear();
-          broadcasts.clear();
-          System.err.println("[apksim] restart: launching the app again in a fresh ART guest");
+      ArtWatchdog anr = new ArtWatchdog(debug ? 0 : anrTimeout);
+      try {
+        for (;;) {
+          try {
+            launch(archive, start, environment, control, restarts, anr);
+            return;
+          } catch (AppRestarts.Restart restart) {
+            if (restart.getSuppressed().length != 0) throw restart; // closing or saving failed
+            control.restarted();
+            start = System.currentTimeMillis();
+            activity = null;
+            noActivity = false;
+            launchFlags.clear();
+            dataFiles.clear();
+            sdcardFiles.clear();
+            broadcasts.clear();
+            System.err.println("[apksim] restart: launching the app again in a fresh ART guest");
+          }
         }
+      } finally {
+        anr.stop();
       }
     }
   }
 
-  private void launch(Apk archive, long start, Environment environment, Control control, AppRestarts restarts) throws Exception {
+  private void launch(Apk archive, long start, Environment environment, Control control, AppRestarts restarts, ArtWatchdog anr) throws Exception {
     var manifest = archive.manifest();
     String target = noActivity ? null : archive.launchTarget(activity);
     Vm vm = new Vm(archive.files(), manifest.packageName());
     vm.framework.manifest = manifest;
+    vm.framework.snapshot = snapshot;
+    if (!uiInspect.isEmpty()) {
+      vm.state(Inspection.class, unused -> new Inspection()).configureStartup(vm.framework, uiInspect);
+    }
+    ArtRecorder.resetStaticFlags();
+    vm.recorder = new ArtRecorder(vm, apk, recConfig);
+    if (traceFile != null) {
+      long sampleMs = Math.max(1L, Long.getLong("apksim.trace.samplesMs", 5L));
+      String started = ArtTracer.start(vm, traceFile, traceSamples, sampleMs);
+      if (started.startsWith("error:")) throw new IOException(started);
+      System.err.println("[apksim] " + started);
+    }
     running[0] = vm;
+    anr.attach(vm);
+    anr.turn(true);
     if (child) {
       vm.processes = ArtProcesses.createChild(vm, apk);
       ArtProcesses.Told t = vm.processes.told();
@@ -693,7 +793,7 @@ public final class Main {
           bluetooth, peripherals, health, loadReplay(childConfig), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
           java.util.List.of(), true, true, java.util.List.copyOf(networkHosts), networkTrust,
           recordFile, childConfig, networkInspect, networkInspectRules,
-          foldState, statusBar, navBar, java.util.List.copyOf(sysfs), skin, explicitDevice, deviceKind);
+          foldState, statusBar, navBar, java.util.List.copyOf(sysfs), skin, explicitDevice, deviceKind, null);
     } else {
       if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
     }
@@ -774,8 +874,22 @@ public final class Main {
             System.err.println("[apksim] window-open " + (System.currentTimeMillis() - start) + " ms");
           }
           if (shot != null) {
-            String answer = app.command("shot " + shot.toAbsolutePath());
-            if (answer.startsWith("error:")) throw new IOException(answer);
+            if (snapshot) {
+              anr.hold();
+              try {
+                String settled = Settle.waitFor(app, 10_000, 200, 1000);
+                if (settled.startsWith("error:")) System.err.println("[apksim] snapshot: " + settled);
+              } finally {
+                anr.release();
+              }
+            }
+            anr.hold();
+            try {
+              String answer = app.command("shot " + shot.toAbsolutePath());
+              if (answer.startsWith("error:")) throw new IOException(answer);
+            } finally {
+              anr.release();
+            }
           }
           // Surface callbacks can fail on a guest worker while the UI thread draws.
           // An exit-after-first-frame launch never enters the normal failure check below.
@@ -792,6 +906,7 @@ public final class Main {
         Control.Request held = null;
         var settling = new java.util.ArrayList<Settle>();
         while (!quit && !app.finished()) {
+          anr.turn(false);
           threads.checkFailure();
           app.turn();
           if (app.finished()) break;
@@ -800,6 +915,7 @@ public final class Main {
             trim.drawn();
             shown = app.frames();
           }
+          if (vm.recorder != null) vm.recorder.maybeCheckpoint(app, false);
           long waitNs = app.nextDelayNanos();
           long waitMs = (waitNs + 999_999L) / 1_000_000L;
           long trimMs = trim.poll(waitMs);
@@ -810,6 +926,7 @@ public final class Main {
           }
           AppRestarts.check(vm);
           Control.Request r = held;
+          anr.idle();
           if (held == null) r = control.poll(waitNs);
           else Thread.sleep(Math.min(Math.max(1L, waitNs / 1_000_000L), 5L)); // the commands behind it wait too
           if (r == null) continue;
@@ -827,16 +944,32 @@ public final class Main {
             } catch (IllegalArgumentException bad) {
               result = "error: usage: settle [MAX_MS] [QUIET_MS] [HORIZON_MS] [tree [MS]]";
             }
-          } else try { result = answer(vm, line); }
-          catch (IOException | InvalidPathException e) { result = "error: " + e.getMessage(); }
+          } else {
+            int sp = line.indexOf(' ');
+            String verb = sp < 0 ? line : line.substring(0, sp);
+            boolean hostCmd = ArtWatchdog.hostOwned(verb);
+            anr.turn(false);
+            if (hostCmd) anr.hold();
+            try { result = answer(vm, line); }
+            catch (IOException | InvalidPathException e) { result = "error: " + e.getMessage(); }
+            finally { if (hostCmd) anr.release(); }
+          }
           AppRestarts.check(vm);
           r.answer().complete((checked ? (result.startsWith("error:") ? "failed " : "ok ") : "") + result);
           if (quit || app.finished()) r.sent().await(1, TimeUnit.SECONDS);
         }
+      } catch (Vm.Thrown e) {
+        saveCrashBundle(vm, e);
+        throw e;
       }
     } finally {
       vm.net.flush();
       activeWindow = null;
+      try { ArtTracer.stopOnExit(); } catch (Throwable ignored) {}
+      if (vm.recorder != null) {
+        try { vm.recorder.awaitSaves(); } catch (Throwable ignored) {}
+        ArtRecorder.resetStaticFlags();
+      }
       if (nativeWebView) dev.apksim.webview.Mac.reset();
       if (Boolean.getBoolean("apksim.art.exitStats"))
         System.err.println("[apksim] exit-stats " + answer(vm, "stats"));

@@ -362,6 +362,7 @@ final class Database implements AutoCloseable {
 
     /** Runs one statement that answers no rows. Android keeps its own count of transactions begun in SQL. */
     <T> T execute(String sql, Object[] args, Function<Connection, T> then) {
+      if (ArtRecorder.dbOn && vm.recorder != null) vm.recorder.recordDb(path, "exec", sql, args);
       String start = sql.strip();
       start = start.substring(0, Math.min(8, start.length())).toUpperCase(Locale.ROOT);
       if (start.startsWith("BEG")) begin(sql.toUpperCase(Locale.ROOT).contains("IMMEDIATE") ? "IMMEDIATE" : sql.toUpperCase(Locale.ROOT).contains("DEFERRED") ? "DEFERRED" : "EXCLUSIVE", null);
@@ -456,6 +457,7 @@ final class Database implements AutoCloseable {
 
     Fill fill(int start, int required, boolean count, List<Object[]> out, Obj signal) {
       check();
+      if (ArtRecorder.dbOn && start == 0 && db.vm.recorder != null) db.vm.recorder.recordDb(db.path, "query", sql, args);
       return db.use(info.readOnly, c -> Cancellation.during(db.vm, signal, c::interrupt,
           () -> c.fill(sql, args, start, required, Cursors.WINDOW_BYTES, count, out)));
     }
@@ -486,6 +488,7 @@ final class Database implements AutoCloseable {
         case "executeUpdateDelete" -> { return run(Connection::changes); }
         case "simpleQueryForLong", "simpleQueryForString" -> {
           check();
+          if (ArtRecorder.dbOn && db.vm.recorder != null) db.vm.recorder.recordDb(db.path, "query", sql, args);
           return db.use(info.readOnly, c -> c.one(sql, args, name.endsWith("String")));
         }
         case "toString" -> { return db == null ? sql : (info.names.length > 0 ? "SQLiteQuery: " : "SQLiteProgram: ") + sql; }

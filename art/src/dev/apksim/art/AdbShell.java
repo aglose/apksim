@@ -191,6 +191,8 @@ final class AdbShell {
       String result = command("settings " + line.stripLeading().substring("settings".length()).stripLeading());
       return (a.size() > 1 && a.get(1).equals("get") ? result + "\n" : result).getBytes(UTF_8);
     }
+    if (cmd.equals("perfetto")) return perfetto(a.subList(1, n), stdin);
+    if (cmd.equals("atrace")) return atrace(a.subList(1, n));
     return text(a).getBytes(UTF_8);
   }
 
@@ -223,7 +225,197 @@ final class AdbShell {
   }
 
   private void save(AdbSync.Location path, byte[] data) throws IOException {
+    String p = path.path();
+    int slash = p.lastIndexOf('/');
+    if (slash > 0) path.files().create(p.substring(0, slash), true, true);
     try (OutputStream out = path.create()) { out.write(data); }
+  }
+
+  private byte[] perfetto(List<String> opts, InputStream stdin) throws IOException {
+    List<String> a = new ArrayList<>(opts);
+    String outPath = null;
+    String configPath = null;
+    long durationMs = -1;
+    boolean samples = false;
+    long sampleMs = 5L;
+    for (int i = 0; i < a.size(); i++) {
+      String o = a.get(i);
+      if (o.startsWith("--") && o.indexOf('=') > 0) {
+        a.set(i, o.substring(0, o.indexOf('=')));
+        a.add(i + 1, o.substring(o.indexOf('=') + 1));
+        o = a.get(i);
+      }
+      switch (o) {
+        case "-o", "--out" -> outPath = i + 1 < a.size() ? a.get(++i) : null;
+        case "-c", "--config" -> configPath = i + 1 < a.size() ? a.get(++i) : null;
+        case "-t", "--time" -> {
+          String raw = i + 1 < a.size() ? a.get(++i) : "";
+          durationMs = parseDurationMs(raw);
+          if (durationMs < 0) throw new IOException("perfetto: invalid duration: " + raw);
+        }
+        case "--samples" -> {
+          samples = true;
+          if (i + 1 < a.size() && a.get(i + 1).matches("[0-9]+")) sampleMs = Long.parseLong(a.get(++i));
+        }
+        case "-b", "--buffer", "-s", "--size", "--app", "--attach", "--detach", "--dropbox", "--upload", "--query" -> {
+          if (i + 1 < a.size()) i++;
+        }
+        case "--txt", "-d", "--background", "--background-wait", "--stop", "--is-detached", "--reset-guardrails", "--save-for-bugreport" -> {}
+        case "-h", "--help" -> {
+          return "Usage: perfetto [-t DURATION] [-c CONFIG [--txt]] [-o FILE|-] [--samples [MS]] [CATEGORIES...]\n".getBytes(UTF_8);
+        }
+        default -> {}
+      }
+    }
+    if (configPath != null && durationMs < 0) {
+      byte[] cfgBytes = null;
+      if (configPath.equals("-")) {
+        if (stdin != null) cfgBytes = readStdinUpTo(stdin, 1 << 20);
+      } else {
+        AdbSync.Location loc = location(configPath);
+        if (loc.info() != null && !loc.info().folder()) {
+          try (InputStream in = loc.open()) { cfgBytes = in.readNBytes(1 << 20); }
+        }
+      }
+      if (cfgBytes != null && cfgBytes.length > 0) {
+        long parsed = parsePerfettoConfigDurationMs(cfgBytes);
+        if (parsed > 0) durationMs = parsed;
+      }
+    }
+    if (durationMs <= 0) durationMs = 10_000L;
+    if (outPath == null) outPath = "/data/misc/perfetto-traces/trace.perfetto-trace";
+    boolean toStdout = outPath.equals("-");
+    AdbSync.Location outLoc = toStdout ? null : location(outPath);
+    if (app.vm.threads.isMain()) throw new IOException("perfetto: cannot run on the app's main thread");
+    String started = ArtTracer.start(app.vm, null, samples, sampleMs);
+    if (started.startsWith("error:")) throw new IOException("perfetto: " + started);
+    long end = System.nanoTime() + durationMs * 1_000_000L;
+    try {
+      while (System.nanoTime() < end && !closed) {
+        try { Thread.sleep(25); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+      }
+    } finally {
+      byte[] bytes = ArtTracer.stopToBytes();
+      if (toStdout) return bytes;
+      save(outLoc, bytes);
+    }
+    return ("trace saved to " + outPath + " (" + outLoc.info().size() + " bytes)\n").getBytes(UTF_8);
+  }
+
+  private byte[] atrace(List<String> opts) throws IOException {
+    boolean asyncStart = false, asyncStop = false, asyncDump = false;
+    long durationMs = 5_000L;
+    String outPath = null;
+    for (int i = 0; i < opts.size(); i++) {
+      String o = opts.get(i);
+      switch (o) {
+        case "--async_start" -> asyncStart = true;
+        case "--async_stop" -> asyncStop = true;
+        case "--async_dump" -> asyncDump = true;
+        case "-t" -> { if (i + 1 < opts.size()) durationMs = Math.max(100L, Long.parseLong(opts.get(++i)) * 1000L); }
+        case "-o" -> { if (i + 1 < opts.size()) outPath = opts.get(++i); }
+        case "-b", "-a", "-k" -> { if (i + 1 < opts.size()) i++; }
+        case "--list_categories" -> {
+          return "  app - Application\n  gfx - Graphics\n  view - View System\n  input - Input\n  am - Activity Manager\n  wm - Window Manager\n".getBytes(UTF_8);
+        }
+        default -> {}
+      }
+    }
+    AdbSync.Location outLoc = outPath == null ? null : location(outPath);
+    if (asyncStart) {
+      String r = ArtTracer.start(app.vm, null, false, 5L);
+      if (r.startsWith("error:")) throw new IOException(r);
+      return (r + "\n").getBytes(UTF_8);
+    }
+    if (asyncStop || asyncDump) {
+      byte[] bytes = ArtTracer.stopToBytes();
+      if (outLoc != null) {
+        save(outLoc, bytes);
+        return ("trace saved to " + outPath + " (" + bytes.length + " bytes)\n").getBytes(UTF_8);
+      }
+      return bytes;
+    }
+    String started = ArtTracer.start(app.vm, null, false, 5L);
+    if (started.startsWith("error:")) throw new IOException(started);
+    long end = System.nanoTime() + durationMs * 1_000_000L;
+    while (System.nanoTime() < end && !closed) {
+      try { Thread.sleep(25); }
+      catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+    }
+    byte[] bytes = ArtTracer.stopToBytes();
+    if (outLoc != null) {
+      save(outLoc, bytes);
+      return ("trace saved to " + outPath + " (" + bytes.length + " bytes)\n").getBytes(UTF_8);
+    }
+    return bytes;
+  }
+
+  private static byte[] readStdinUpTo(InputStream in, int maxBytes) throws IOException {
+    ByteArrayOutputStream out = new ByteArrayOutputStream(256);
+    byte[] buf = new byte[4096];
+    try {
+      int n;
+      while (out.size() < maxBytes && (n = in.read(buf, 0, Math.min(buf.length, maxBytes - out.size()))) > 0) {
+        out.write(buf, 0, n);
+      }
+    } catch (EOFException ignored) {}
+    return out.toByteArray();
+  }
+
+  private static long parseDurationMs(String raw) {
+    if (raw == null || raw.isEmpty()) return -1;
+    try {
+      if (raw.endsWith("ms")) return Long.parseLong(raw.substring(0, raw.length() - 2));
+      if (raw.endsWith("s")) return Long.parseLong(raw.substring(0, raw.length() - 1)) * 1000L;
+      if (raw.endsWith("m")) return Long.parseLong(raw.substring(0, raw.length() - 1)) * 60_000L;
+      if (raw.endsWith("h")) return Long.parseLong(raw.substring(0, raw.length() - 1)) * 3_600_000L;
+      return Long.parseLong(raw) * 1000L;
+    } catch (NumberFormatException e) {
+      return -1;
+    }
+  }
+
+  private static long parsePerfettoConfigDurationMs(byte[] bytes) {
+    String text = new String(bytes, UTF_8);
+    java.util.regex.Matcher m = java.util.regex.Pattern.compile("duration_ms\\s*:\\s*([0-9]+)").matcher(text);
+    if (m.find()) {
+      try { return Long.parseLong(m.group(1)); } catch (NumberFormatException ignored) {}
+    }
+    // Binary TraceConfig field 2 (duration_ms, varint)
+    int pos = 0;
+    while (pos < bytes.length) {
+      long tag = 0; int shift = 0;
+      while (pos < bytes.length) {
+        int b = bytes[pos++] & 0xff;
+        tag |= (long) (b & 0x7f) << shift;
+        if ((b & 0x80) == 0) break;
+        shift += 7;
+      }
+      int field = (int) (tag >>> 3), wt = (int) (tag & 7);
+      if (wt == 0) {
+        long v = 0; shift = 0;
+        while (pos < bytes.length) {
+          int b = bytes[pos++] & 0xff;
+          v |= (long) (b & 0x7f) << shift;
+          if ((b & 0x80) == 0) break;
+          shift += 7;
+        }
+        if (field == 2) return v;
+      } else if (wt == 1) pos += 8;
+      else if (wt == 2) {
+        long len = 0; shift = 0;
+        while (pos < bytes.length) {
+          int b = bytes[pos++] & 0xff;
+          len |= (long) (b & 0x7f) << shift;
+          if ((b & 0x80) == 0) break;
+          shift += 7;
+        }
+        pos += (int) len;
+      } else if (wt == 5) pos += 4;
+      else break;
+    }
+    return -1;
   }
 
   private String text(List<String> a) throws IOException {
@@ -263,8 +455,30 @@ final class AdbShell {
             }
             return Microphone.of(app.vm).command(trimmed) + "\n";
           }
+          case "ui" -> {
+            String trimmed = args.trim();
+            if (trimmed.startsWith("tree ")) {
+              for (String tok : trimmed.substring(5).trim().split("\\s+")) {
+                if (!tok.isEmpty() && !tok.equals("all") && !tok.startsWith("since="))
+                  throw new IOException("adb ui tree does not accept host file paths");
+              }
+            }
+            return command("ui" + (trimmed.isEmpty() ? "" : " " + trimmed)) + "\n";
+          }
+          case "trace" -> {
+            String trimmed = args.trim();
+            if (!trimmed.isEmpty() && !trimmed.equals("status"))
+              throw new IOException("use `adb shell perfetto` or `adb shell atrace` to record traces over adb");
+            return command("trace status") + "\n";
+          }
+          case "rec" -> {
+            String trimmed = args.trim();
+            if (trimmed.equals("save") || trimmed.startsWith("save "))
+              throw new IOException("adb rec does not accept host save paths");
+            return command("rec" + (trimmed.isEmpty() ? "" : " " + trimmed)) + "\n";
+          }
           case "ping", "quit", "device", "fold", "bars", "sysfs", "skin", "touchmode", "window", "ambient",
-              "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "ui", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
+              "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",
               "open", "logcat" -> { return command(String.join(" ", a.subList(1, n))) + "\n"; }

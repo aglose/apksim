@@ -90,29 +90,29 @@ final class Layouts implements Hosts.Attached {
   }
 
   View inflate(int id, View root) { return inflate(id, root, root != null); }
-  View inflate(int id, View root, boolean attach) { return inflate(read(vm, id), root, attach); }
+  View inflate(int id, View root, boolean attach) { return inflate(read(vm, id), root, attach, id); }
   View inflate(Obj parser, View root) { return inflate(parser, root, root != null); }
   View inflate(Obj parser, View root, boolean attach) {
     if (!(parser.data instanceof Pull p)) throw new UnsupportedOperationException(INFLATER + ".inflate from a parser of text");
-    return inflate(p.take(), root, attach);
+    return inflate(p.take(), root, attach, 0);
   }
   /** As the guest calls it, with guest objects. */
   @Hosts.Internal Obj inflate(int id, Obj root, boolean attach) { return inflate(id, root == null ? null : (View) root.data, attach).peer; }
 
-  private View inflate(Tag tag, View root, boolean attach) {
+  private View inflate(Tag tag, View root, boolean attach, int layoutId) {
     int[] budget = {8192};
     if (tag.name.equals("merge")) {
       if (root == null || !attach) throw error("<merge /> can be used only with a valid ViewGroup root and attachToRoot=true");
-      children(root, tag, context, budget, 0);
+      children(root, tag, context, budget, 0, layoutId);
       return root;
     }
-    View made = create(root, tag, context, false);
+    View made = create(root, tag, context, false, layoutId);
     Lp lp = null;
     if (root != null) {
       lp = params(root, tag.attrs);
       if (!attach) ((Widget) made).setLayoutParams(lp);
     }
-    children(made, tag, (Obj) made.context, budget, 0);
+    children(made, tag, (Obj) made.context, budget, 0, layoutId);
     if (root != null && attach) add(root, made, lp);
     return root == null || !attach ? made : root;
   }
@@ -130,7 +130,7 @@ final class Layouts implements Hosts.Attached {
   }
   private Vm.Thrown error(String text) { return Platform.error(vm, "Landroid/view/InflateException;", text); }
 
-  private void children(View parent, Tag tag, Obj context, int[] budget, int depth) {
+  private void children(View parent, Tag tag, Obj context, int[] budget, int depth, int layoutId) {
     if (depth >= 128) throw new IllegalArgumentException("layout expansion limit");
     boolean focus = false;
     for (Tag child : tag.children) {
@@ -144,9 +144,9 @@ final class Layouts implements Hosts.Attached {
         case "include" -> include(parent, child, context, budget, depth);
         case "merge" -> throw error("<merge /> must be the root element");
         default -> {
-          View made = create(parent, child, context, false);
+          View made = create(parent, child, context, false, layoutId);
           Lp lp = params(parent, child.attrs);
-          children(made, child, (Obj) made.context, budget, depth + 1);
+          children(made, child, (Obj) made.context, budget, depth + 1, layoutId);
           add(parent, made, lp);
         }
       }
@@ -170,12 +170,12 @@ final class Layouts implements Hosts.Attached {
     Tag root = read(vm, layout);
     if (root.name.equals("merge")) {
       for (Tag child : root.children) if (child.name.equals("requestFocus")) { vm.call(parent.peer, "requestFocus", "()Z"); }
-      children(parent, new Tag("merge", root.attrs, root.children, root.content, root.line), context, budget, depth + 1);
+      children(parent, new Tag("merge", root.attrs, root.children, root.content, root.line), context, budget, depth + 1, layout);
       return;
     }
-    View made = create(parent, root, context, theme != 0);
+    View made = create(parent, root, context, theme != 0, layout);
     Lp lp = params(parent, tag.attrs.byName("layout_width") != null && tag.attrs.byName("layout_height") != null ? tag.attrs : root.attrs);
-    children(made, root, (Obj) made.context, budget, depth + 1);
+    children(made, root, (Obj) made.context, budget, depth + 1, layout);
     int id = a.res(A.id, -1);
     if (id != -1) vm.call(made.peer, "setId", "(I)V", id);
     int visibility = a.i(A.visibility, -1);
@@ -183,7 +183,7 @@ final class Layouts implements Hosts.Attached {
     add(parent, made, lp);
   }
 
-  private View create(View parent, Tag tag, Obj context, boolean themed) {
+  private View create(View parent, Tag tag, Obj context, boolean themed, int layoutId) {
     String name = tag.name;
     if (name.equals("view")) {
       Attr type = tag.attrs.byName("class");
@@ -212,9 +212,38 @@ final class Layouts implements Hosts.Attached {
             : peer.type.equals(INFLATER) ? onCreateView(name, attrs) : vm.call(peer, "onCreateView", "(" + VIEW + "Ljava/lang/String;" + ATTRS + ")" + VIEW, up, name, attrs);
       } finally { this.context = before; }
     }
-    if (made instanceof View v) return v;
+    if (made instanceof View v) {
+      recordProvenance(v, tag, layoutId);
+      return v;
+    }
     if (made == null || !(((Obj) made).data instanceof View v)) throw new UnsupportedOperationException("view <" + name + ">");
+    recordProvenance(v, tag, layoutId);
     return v;
+  }
+
+  private void recordProvenance(View v, Tag tag, int layoutId) {
+    if (layoutId != 0 && v.sourceLayout == 0) v.sourceLayout = layoutId;
+    if (!vm.framework.recordAttributes || tag.attrs == null || tag.attrs.items.isEmpty()) return;
+    Map<String, String> recorded = new LinkedHashMap<>();
+    for (Attr a : tag.attrs.items) {
+      if (a.name == null) continue;
+      String val = a.string();
+      if (a.value.type() == 1 && a.value.data() != 0) {
+        String name = resourceName(a.value.data());
+        if (name != null) val = "@" + name;
+      } else if ((a.name.equals("layout_width") || a.name.equals("layout_height")) && a.value.type() == 0x10) {
+        if (a.value.data() == -1) val = "match_parent";
+        else if (a.value.data() == -2) val = "wrap_content";
+      }
+      if (val != null) recorded.put(a.name, val);
+    }
+    v.xmlAttributes = recorded;
+  }
+
+  private String resourceName(int id) {
+    if (id >>> 24 == 0 || (id & 0xff0000) == 0) return null;
+    try { return (String) vm.resources.lookup(null, "getResourceName(I)Ljava/lang/String;", new Object[]{id}); }
+    catch (Vm.Thrown ignored) { return null; }
   }
 
   private static final String[] PLACES = {"android.widget.", "android.webkit.", "android.app.", "android.view."};

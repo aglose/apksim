@@ -39,7 +39,8 @@ class View {
   Obj pointerIcon, layoutParams, backgroundDrawable, foregroundDrawable;
 
   boolean focusable, enabled = true;
-  int visibility, id = -1, gravity;
+  int visibility, id = -1, gravity, sourceLayout;
+  Map<String, String> xmlAttributes;
   float rotation;
   String description = "";
   int left, top, width, height;

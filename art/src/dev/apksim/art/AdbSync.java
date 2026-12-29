@@ -9,7 +9,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** The v1 adb sync service. All paths are guest keys, never host paths. */
 final class AdbSync {
   private static final int MAX = 64 << 10;
-  private static final String TMP = "/data/local/tmp", ROOT = "/data/user/0/adb";
+  private static final String TMP = "/data/local/tmp", PERFETTO = "/data/misc/perfetto-traces", ROOT = "/data/user/0/adb";
   // A separate map keeps adb's staging area out of the app's view, its file observers and saved slots.
   private final GuestFiles scratch;
   private final Vm vm;
@@ -52,6 +52,8 @@ final class AdbSync {
       return new Location(vm.storage, path);
     if (transport != null && (path.equals(TMP) || path.startsWith(TMP + "/")))
       return new Location(transport.scratch, ROOT + path.substring(TMP.length()));
+    if (transport != null && (path.equals(PERFETTO) || path.startsWith(PERFETTO + "/")))
+      return new Location(transport.scratch, ROOT + "/perfetto-traces" + path.substring(PERFETTO.length()));
     throw new IOException("path outside adb storage");
   }
 

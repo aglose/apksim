@@ -64,6 +64,16 @@ def suite(args, check):
                                     "sendStringSyncTypesIntoTheFocusedEditText backKeyGoesToTheFocusedFrameworkDialog "
                                     "sendCharacterSyncAndKeyDownUpEditTheFocusedEditText",
     })
+    check("Real-time clock and swipe", {
+        "RealTimeClockTest": (
+            "aBannerThatClosesItselfAfter5sIsShownUntilThen elapsedRealtimeMovesWhileTheMainThreadPollsIt "
+            "concurrentSleepsOverlap aWorkersTimeIsNeverAheadOfTheMainThreads "
+            "anIdleWaitsForAFewSlowFrames eachIdleWaitsForItsOwnLayout "
+            "aLaunchWaitsForItsFirstFrameWhileAWorkerAnswers asyncPostsFromAWorkerDoNotBreakActivityLaunch"),
+        "RealTimeSwipeTest": (
+            "aSwipeOverAnEndlessAnimationReturns aSwipeOverA16msHandlerTickerReturns "
+            "aSwipeOverAPostFromEachFrameReturns"),
+    }, flags=("--realtime-clock", "-e", "realtimeClock", "true"))
     check("UI Automation and windows", {
         "CoveredWindowsTest": "withNoDialogTheActivityIsReported aFullScreenDialogHidesTheActivity "
                               "aPopupOpenedBeforeAFullScreenDialogIsCoveredToo aPopupOpenedAfterAFullScreenDialogStaysUnderIt "

@@ -213,22 +213,28 @@ final class Win {
     int ime = focused ? fw.imeInset() : 0;
     if (ime != lastIme) { lastIme = ime; insetsDirty = true; layoutRequested = true; }
     boolean laid = false;
-    for (int pass = 0; pass < 4 && (first || layoutRequested || insetsDirty || root.width != width || root.height != height); pass++) {
-      if (insetsDirty) {
-        if (first) place();
-        insetsDirty = false;
-        insets = null;
-        root.vInsets(insets());
+    boolean trace = ArtTracer.enabled;
+    if (trace) ArtTracer.beginSection("view", "traversal");
+    try {
+      for (int pass = 0; pass < 4 && (first || layoutRequested || insetsDirty || root.width != width || root.height != height); pass++) {
+        if (insetsDirty) {
+          if (first) place();
+          insetsDirty = false;
+          insets = null;
+          root.vInsets(insets());
+          if (root.forceLayout) layoutRequested = true;
+        }
+        place();
+        layoutRequested = false;
+        inLayout = true;
+        try { vm.call(root.peer, "layout", "(IIII)V", 0, 0, width, height); }
+        finally { inLayout = false; }
+        laid = true;
+        first = false;
         if (root.forceLayout) layoutRequested = true;
       }
-      place();
-      layoutRequested = false;
-      inLayout = true;
-      try { vm.call(root.peer, "layout", "(IIII)V", 0, 0, width, height); }
-      finally { inLayout = false; }
-      laid = true;
-      first = false;
-      if (root.forceLayout) layoutRequested = true;
+    } finally {
+      if (trace) ArtTracer.endSection("view");
     }
     root.locate(x, y);
     if (laid) {

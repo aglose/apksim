@@ -33,7 +33,7 @@ final class Settle {
     boolean drew = frames != app.frames();
     frames = app.frames();
     boolean loading = app.vm.nativeWebView && dev.apksim.webview.Mac.loading();
-    boolean busy = loading || (!app.stack.isEmpty() && (app.dirty || app.held)) || app.nextDelay() <= horizon;
+    boolean busy = loading || (!app.stack.isEmpty() && (app.dirty || app.held)) || app.nextSettleDelay() <= horizon;
     if (busy) since = -1;
     else if (since < 0 || drew) since = elapsed;
     String result;
@@ -51,6 +51,20 @@ final class Settle {
       result = "error: not settled after " + elapsed + " ms: " + (busy ? "a frame or callback is due" : "quiet interval incomplete");
     }
     return finish(result, app);
+  }
+
+  /** Synchronously drives the app loop until settled or timed out, used by {@code --snapshot}. */
+  static String waitFor(Framework app, int maxMs, int quietMs, int horizonMs) throws InterruptedException {
+    Control.Request req = new Control.Request("settle " + maxMs + " " + quietMs + " " + horizonMs);
+    Settle settle = new Settle(req, false, req.line(), app.frames());
+    while (!app.finished()) {
+      app.vm.threads.checkFailure();
+      app.turn();
+      if (app.finished() || settle.done(app)) break;
+      long waitNs = Math.min(app.nextDelayNanos(), 8_000_000L);
+      if (waitNs > 0) Thread.sleep(Math.max(1L, waitNs / 1_000_000L));
+    }
+    return req.answer().getNow("error: app finished before settling");
   }
 
   private boolean finish(String result, Framework app) {

@@ -34,7 +34,7 @@ art_real() {
 }
 
 art_sandbox() {
-  local apk="$1" e shot="" shot_name="" slots="" adb="" control="" replay="" record="" fetch_out="" java="$JAVA" ro="" rw="" i sdk pkg
+  local apk="$1" e shot="" shot_name="" trace="" trace_name="" rec="" rec_crash_dir="" slots="" adb="" control="" replay="" record="" fetch_out="" java="$JAVA" ro="" rw="" i sdk pkg
   local -a files=()
   local processes="" binder="" storage="" instrument="" bundles="" coverage="" movies="" skin="" skins_dir="" skins_shared=""
   shift
@@ -45,6 +45,9 @@ art_sandbox() {
     [[ -z "${ART_JVM_ARG[i-1]:-}" ]] || continue
     case "$e" in
       -Dapksim.screenshot=*) shot="${e#*=}" ;;
+      -Dapksim.trace=*) trace="${e#*=}" ;;
+      -Dapksim.rec=*) rec="${e#*=}" ;;
+      -Dapksim.rec.crashDir=*) rec_crash_dir="${e#*=}" ;;
       -Dapksim.dataSlots=*) slots="${e#*=}" ;;
       -Dapksim.processes=*) processes="${e#*=}" ;;
       -Dapksim.instrument=*) instrument=1 ;;
@@ -89,7 +92,7 @@ art_sandbox() {
   # A new scratch folder: one that a killed launch with this PID left may hold links.
   [[ ! -L "$STATE/tmp" ]] || art_sandbox_die "$STATE/tmp is a link"
   if [[ -e "$STATE/tmp/$$" || -L "$STATE/tmp/$$" ]]; then rm -rf "${STATE:?}/tmp/$$"; fi
-  mkdir -p "$STATE/tmp" ${control:+"$STATE/screenshots"} && mkdir -m 700 "$STATE/tmp/$$" || art_sandbox_die "cannot make $STATE/tmp/$$"
+  mkdir -p "$STATE/tmp" ${control:+"$STATE/screenshots"} ${rec:+"$STATE/screenshots"} && mkdir -m 700 "$STATE/tmp/$$" || art_sandbox_die "cannot make $STATE/tmp/$$"
   trap 'rmdir "$STATE/tmp/$$" 2>/dev/null || true' EXIT
   if [[ -n "$shot" ]]; then
     [[ "$shot" == /* ]] || shot="$PWD/$shot"
@@ -97,14 +100,20 @@ art_sandbox() {
     shot_name="${shot##*/}"
     if [[ -e "$shot" ]]; then shot_name=""; else shot="${shot%/*}/"; mkdir -p "$shot" || art_sandbox_die "--shot: no folder $shot"; fi
   fi
-  art_real "$HOME" "$ROOT" "$ROOT/work" "$STATE" "$java" "$PWD" ${shot:+"$shot"} ${files[@]+"${files[@]}"}
+  if [[ -n "$trace" ]]; then
+    [[ "$trace" == /* ]] || trace="$PWD/$trace"
+    [[ ! -L "$trace" && ( ! -e "$trace" || -f "$trace" ) ]] || art_sandbox_die "--trace: cannot write $trace"
+    trace_name="${trace##*/}"
+    if [[ -e "$trace" ]]; then trace_name=""; else trace="${trace%/*}/"; mkdir -p "$trace" || art_sandbox_die "--trace: no folder $trace"; fi
+  fi
+  art_real "$HOME" "$ROOT" "$ROOT/work" "$STATE" "$java" "$PWD" ${shot:+"$shot"} ${trace:+"$trace"} ${files[@]+"${files[@]}"}
   local home="${ART_REAL[0]}" root="${ART_REAL[1]}" work="${ART_REAL[2]}" state="${ART_REAL[3]}" cwd="${ART_REAL[5]}"
   java="${ART_REAL[4]}"
   local jdk="${java%/bin/*}" n=6
   [[ -f "$jdk/lib/modules" ]] || art_sandbox_die "the ART sandbox needs the java of a JDK, got $java"
   JAVA="$java" STATE="$state"
   if [[ -n "$shot" ]]; then
-    shot="${ART_REAL[6]}${shot_name:+/$shot_name}" n=7
+    shot="${ART_REAL[n]}${shot_name:+/$shot_name}" n=$((n + 1))
     [[ "$shot_name" != *[\"\\]* && "$shot_name" != *$'\n'* && "$shot_name" != *$'\r'* ]] || art_sandbox_die "--shot: no quotes, backslashes or line breaks: $shot_name"
     # Naming a file lets the app write it. Never one of apksim's: nothing in an install, and only a picture elsewhere here.
     if [[ "$shot" == "$state/cache/"* || "$shot" == "$root/"* && "$shot" != "$state/"* && -f "$root/work/release" ||
@@ -112,6 +121,16 @@ art_sandbox() {
       art_sandbox_die "--shot: $shot is among apksim's own files"
     fi
     rw="(allow file-write* (require-all (literal \"$shot\") (vnode-type REGULAR-FILE)))"
+  fi
+  if [[ -n "$trace" ]]; then
+    trace="${ART_REAL[n]}${trace_name:+/$trace_name}" n=$((n + 1))
+    [[ "$trace_name" != *[\"\\]* && "$trace_name" != *$'\n'* && "$trace_name" != *$'\r'* ]] || art_sandbox_die "--trace: no quotes, backslashes or line breaks: $trace_name"
+    if [[ "$trace" == "$state/cache/"* || "$trace" == "$root/"* && "$trace" != "$state/"* && -f "$root/work/release" ||
+          ( "$trace" == "$root/"* || "$trace" == "$state/"* ) && "$trace" != *.perfetto-trace && "$trace" != *.pftrace ]]; then
+      art_sandbox_die "--trace: $trace is among apksim's own files"
+    fi
+    rw="$rw
+(allow file-write* (require-all (require-any (literal \"$trace\") (literal \"$trace.apksim-tmp\")) (vnode-type REGULAR-FILE)))"
   fi
   for ((; n < ${#ART_REAL[@]}; n++)); do ro="$ro (literal \"${ART_REAL[n]}\")"; done
   # --network record FILE and --network-unmatched fetch:OUT write only the named file and its atomic temp (plus .secrets for fetch).
@@ -154,6 +173,21 @@ art_sandbox() {
       fi
     done
   fi
+  if [[ -n "$rec_crash_dir" ]]; then
+    [[ "$rec_crash_dir" == /* ]] || rec_crash_dir="$PWD/$rec_crash_dir"
+    mkdir -p "$rec_crash_dir" || art_sandbox_die "--rec-crash-dir: cannot create $rec_crash_dir"
+    art_real "$rec_crash_dir"
+    rec_crash_dir="${ART_REAL[0]}"
+    if [[ "$rec_crash_dir" == / || "$rec_crash_dir" == /private/tmp || "$rec_crash_dir" == /private/var/tmp || "$home/" == "$rec_crash_dir/"* || "$state/" == "$rec_crash_dir/"* || "$root/" == "$rec_crash_dir/"* ||
+          "$work/" == "$rec_crash_dir/"* || "$jdk/" == "$rec_crash_dir/"* || "$rec_crash_dir" == "$jdk/"* ||
+          "$rec_crash_dir/" == "$root/"* && ( "$rec_crash_dir/" != "$work/"* || -f "$root/work/release" ) ||
+          "$rec_crash_dir/" == "$work/runtime/"* || "$rec_crash_dir/" == "$work/lib/"* || "$rec_crash_dir/" == "$state/cache/"* ||
+          "$rec_crash_dir/" == "$state/autofill/"* ]]; then
+      art_sandbox_die "use a dedicated --rec-crash-dir outside apksim's own files: $rec_crash_dir"
+    fi
+    rw="$rw
+(allow file-read* file-write* (subpath \"$rec_crash_dir\"))"
+  fi
   # Only the test invocation gets these grants. Resolve before cd /, and never grant a whole install,
   # state folder, checkout, home or filesystem because the output path names (or links to) one.
   if [[ -n "$instrument" ]]; then
@@ -190,12 +224,14 @@ art_sandbox() {
       ro="$ro (subpath \"${ART_REAL[0]}\")"
     done
   fi
-  # A control client names its pictures: temporary folders and the state folder's own, not app data or scratch.
+  # A control client names its pictures, traces, recordings and UI exports: temporary folders and the state folder's own.
   [[ -z "$control" ]] || rw="$rw
-(allow file-write* (require-all (regex #\"[.]png\$\") (vnode-type REGULAR-FILE) (require-any
+(allow file-write* (require-all (regex #\"([.](png|perfetto-trace|pftrace|apkrec|json|apksim-tmp)|/[.]apksim-(ui|rec)-[^/]+[.]tmp)\$\") (vnode-type REGULAR-FILE) (require-any
   (subpath \"$state/screenshots\") (subpath \"$state/mcp-out\") (subpath \"$state/mcp-tmp\")
   (require-all (require-any (subpath \"/private/tmp\") (regex #\"^/private/var/folders/[^/]+/[^/]+/T/\"))
     (require-not (subpath \"$home\")) (require-not (subpath \"$root\")) (require-not (subpath \"$state\"))))))"
+  [[ -z "$rec" || -n "$control" ]] || rw="$rw
+(allow file-write* (require-all (regex #\"([.]apkrec|/[.]apksim-rec-[^/]+[.]tmp)\$\") (vnode-type REGULAR-FILE) (subpath \"$state/screenshots\")))"
   # WebKit compiles the rules that keep a page offline in the user's temporary folder, whatever TMPDIR says.
   [[ -z "$ART_WEBVIEW" ]] || rw="$rw
 (allow file-read* file-write* (require-all (vnode-type REGULAR-FILE)

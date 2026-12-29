@@ -77,6 +77,7 @@ final class Commands {
     return "ok";
   }
   private void press(int code, int held) {
+    if (ArtRecorder.inputOn && vm.recorder != null) vm.recorder.recordKey(code, held);
     if (code == 4) {
       back();
       return;
@@ -98,6 +99,9 @@ final class Commands {
       ids[i] = e.getKey();
       xs[i] = e.getValue()[0];
       ys[i++] = e.getValue()[1];
+    }
+    if (ArtRecorder.inputOn && vm.recorder != null && n > 0) {
+      vm.recorder.recordTouch(action, xs[0], ys[0]);
     }
     return fw.windows.touch(action | index << 8, down, Math.min(at, fw.now()), ids, xs, ys);
   }
@@ -248,6 +252,18 @@ final class Commands {
            "home", "resume", "lock", "unlock", "process-death" -> { return "error: no activity"; }
     }
     if (fw.behind.refuses(verb)) return "error: the app is behind the home screen (resume brings it back)";
+    if (vm.recorder != null) {
+      if (verb.equals("tap") || verb.equals("tap-text") || verb.equals("swipe") || verb.equals("drag")
+          || verb.equals("touch") || verb.equals("key") || verb.equals("type") || verb.equals("type64")
+          || verb.equals("back") || verb.equals("open")) {
+        vm.recorder.maybeCheckpoint(fw, true);
+      }
+      if (ArtRecorder.inputOn && !verb.equals("tap") && !verb.equals("tap-text") && !verb.equals("swipe")
+          && !verb.equals("drag") && !verb.equals("touch") && !verb.equals("key") && !verb.equals("type")
+          && !verb.equals("type64")) {
+        vm.recorder.recordCommand(verb, arg);
+      }
+    }
     switch (verb) {
       case "home" -> fw.behind.leave(true);
       case "resume" -> fw.behind.back();
@@ -412,9 +428,16 @@ final class Commands {
         return result.toString();
       }
       case "ui" -> { return vm.state(Inspection.class, unused -> new Inspection()).command(fw, arg); }
+      case "trace" -> { return ArtTracer.command(vm, arg); }
+      case "rec" -> {
+        if (vm.recorder == null) vm.recorder = new ArtRecorder(vm, null, new ArtRecorder.Config());
+        return vm.recorder.command(fw, arg);
+      }
       case "nodes" -> {
-        if (!arg.isEmpty() && !arg.equals("all")) return "error: usage: nodes [all]";
-        return fw.nodes();
+        if (arg.isEmpty() || arg.equals("all")) return fw.nodes();
+        if (arg.equals("tree") || arg.equals("tree ids"))
+          return vm.state(Inspection.class, unused -> new Inspection()).nodesTree(fw, arg.equals("tree ids"));
+        return "error: usage: nodes [all | tree [ids]]";
       }
       case "insets" -> { return Insets.dump(fw); }
       case "viewtree" -> { return ViewTree.dump(fw); }
@@ -426,6 +449,8 @@ final class Commands {
         if (trimmed.isBlank() || trimmed.startsWith("--")) return "error: usage: shot [--skin|--raw] FILE.png";
         write(Path.of(trimmed), withSkin);
       }
+      case "restart" -> { return fw.restartFresh(arg); }
+      case "diff" -> { return diffImages(arg); }
       case "redraw" -> { return redraw(); }
       case "type", "type64" -> {
         if (verb.equals("type64")) {
@@ -436,7 +461,14 @@ final class Commands {
             return "error: expected base64 UTF-8 text";
           }
         }
-        if (fw.input.type(arg)) break;
+        if (fw.input.type(arg)) {
+          if (ArtRecorder.inputOn && vm.recorder != null) {
+            Win top = fw.windows.top();
+            boolean pw = top != null && top.focus instanceof Text tv && tv.password;
+            vm.recorder.recordType(arg, pw, false);
+          }
+          break;
+        }
         return "error: no focused text field";
       }
       case "pinch" -> {
@@ -523,6 +555,64 @@ final class Commands {
     boolean told = (int) vm.callStatic(WAC, "setAmbient", "(ZZZ)Z", on ? 1 : 0, burnIn ? 1 : 0, lowBit ? 1 : 0) != 0;
     fw.tick();
     return told ? "ok" : "ok (no activity has ambient mode enabled)";
+  }
+
+  /** Pixel-by-pixel PNG comparison matching ImageDiff.java (for scripts/snapshot.py). */
+  private static String diffImages(String arg) throws IOException {
+    String[] parts = arg.trim().split("\\s+");
+    if (parts.length < 2 || parts.length > 4) return "error: usage: diff GOLDEN ACTUAL [MAP] [DELTA]";
+    Path goldenPath = Path.of(parts[0]).toAbsolutePath();
+    Path actualPath = Path.of(parts[1]).toAbsolutePath();
+    Path mapPath = parts.length >= 3 && !parts[2].matches("[0-9]+") ? Path.of(parts[2]).toAbsolutePath() : null;
+    int delta = 0;
+    try {
+      if (parts.length == 4) delta = Integer.parseInt(parts[3]);
+      else if (parts.length == 3 && mapPath == null) delta = Integer.parseInt(parts[2]);
+    } catch (NumberFormatException e) {
+      return "error: usage: diff GOLDEN ACTUAL [MAP] [DELTA]";
+    }
+    BufferedImage g = javax.imageio.ImageIO.read(goldenPath.toFile());
+    if (g == null) return "error: cannot read " + parts[0];
+    BufferedImage c = javax.imageio.ImageIO.read(actualPath.toFile());
+    if (c == null) return "error: cannot read " + parts[1];
+    int w = g.getWidth(), h = g.getHeight();
+    if (w != c.getWidth() || h != c.getHeight()) {
+      return "size " + w + "x" + h + " " + c.getWidth() + "x" + c.getHeight() + " pixels="
+          + (long) Math.max(w, c.getWidth()) * Math.max(h, c.getHeight()) + " total=" + (long) w * h + " maxDelta=255";
+    }
+    int[] gp = g.getRGB(0, 0, w, h, null, 0, w);
+    int[] cp = c.getRGB(0, 0, w, h, null, 0, w);
+    int[] out = mapPath == null ? null : new int[w * h];
+    long over = 0, any = 0;
+    int max = 0;
+    for (int i = 0; i < gp.length; i++) {
+      int a = gp[i], b = cp[i], d = 0;
+      if (a != b) {
+        for (int shift = 0; shift < 32; shift += 8) d = Math.max(d, Math.abs(((a >>> shift) & 0xff) - ((b >>> shift) & 0xff)));
+        any++;
+        if (d > delta) over++;
+        if (d > max) max = d;
+      }
+      if (out != null) {
+        if (d > delta) out[i] = 0xffff0000;
+        else if (d > 0) out[i] = 0xffffc000;
+        else {
+          int luma = (((a >> 16) & 0xff) * 3 + ((a >> 8) & 0xff) * 6 + (a & 0xff)) / 10;
+          int v = 200 + luma * 55 / 255;
+          out[i] = 0xff000000 | v << 16 | v << 8 | v;
+        }
+      }
+    }
+    if (out != null) {
+      BufferedImage m = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+      m.setRGB(0, 0, w, h, out, 0, w);
+      Path parent = mapPath.getParent();
+      if (parent != null) Files.createDirectories(parent);
+      try (var file = Files.newOutputStream(mapPath); var ios = new javax.imageio.stream.MemoryCacheImageOutputStream(file)) {
+        if (!javax.imageio.ImageIO.write(m, "png", ios)) throw new IOException("No PNG writer");
+      }
+    }
+    return "size " + w + "x" + h + " pixels=" + over + " total=" + (long) w * h + " maxDelta=" + max + " changed=" + any;
   }
 
   /** Changes the device, here and in the app's other processes. */

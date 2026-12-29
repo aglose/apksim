@@ -134,7 +134,27 @@ final class ArmPosix {
         }
       };
 
-      case "ATrace_beginSection", "ATrace_endSection" -> (cpu, s) -> 0; // tracing is off (ATrace_isEnabled), which ignores them
+      case "ATrace_isEnabled" -> (cpu, s) -> ArtTracer.enabled ? 1 : 0;
+      case "ATrace_beginSection" -> (cpu, s) -> {
+        if (ArtTracer.enabled && cpu.x[0] != 0) ArtTracer.beginSection("native", mem.string(cpu.x[0], 512));
+        return 0;
+      };
+      case "ATrace_endSection" -> (cpu, s) -> {
+        if (ArtTracer.enabled) ArtTracer.endSection("native");
+        return 0;
+      };
+      case "ATrace_beginAsyncSection" -> (cpu, s) -> {
+        if (ArtTracer.enabled && cpu.x[0] != 0) ArtTracer.beginAsyncSection(null, "native", mem.string(cpu.x[0], 512), (int) cpu.x[1]);
+        return 0;
+      };
+      case "ATrace_endAsyncSection" -> (cpu, s) -> {
+        if (ArtTracer.enabled && cpu.x[0] != 0) ArtTracer.endAsyncSection(null, "native", mem.string(cpu.x[0], 512), (int) cpu.x[1]);
+        return 0;
+      };
+      case "ATrace_setCounter" -> (cpu, s) -> {
+        if (ArtTracer.enabled && cpu.x[0] != 0) ArtTracer.counter("native", mem.string(cpu.x[0], 512), cpu.x[1]);
+        return 0;
+      };
       case "AAsset_seek", "AAsset_seek64", "AAsset_getRemainingLength", "AAsset_getRemainingLength64" -> (cpu, s) -> libc.assets.call(name, cpu.x, s);
       case "AAsset_openFileDescriptor", "AAsset_openFileDescriptor64" -> (cpu, s) -> {
         long asset = cpu.x[0], start = cpu.x[1], size = cpu.x[2], length = library("AAsset_getLength64", cpu, s, asset), title = mem.allocate(8);
