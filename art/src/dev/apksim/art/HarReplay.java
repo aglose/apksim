@@ -22,12 +22,14 @@ import javax.net.ssl.SSLSocketFactory;
 final class HarReplay {
   enum UnmatchedPolicy { FAIL, RESPOND, FETCH }
 
+  private static final long MAX_FETCH_BODY = 32L * 1024 * 1024;
   private final HarFile file;
   private final HarFile.Cursor cursor;
   private final UnmatchedPolicy policy;
   private final Path fetchOut;
   private final List<String> misses = new ArrayList<>();
   private final Map<String, Reply> fetchedCache = new HashMap<>();
+  private final Map<String, java.util.concurrent.CompletableFuture<Reply>> inFlightFetch = new HashMap<>();
   private final List<HarFile.Entry> fetchedEntries = new ArrayList<>();
   private final Map<String, List<byte[]>> fetchedCerts = new LinkedHashMap<>();
   private final List<Map<String, Object>> notKept = new ArrayList<>();
@@ -144,16 +146,36 @@ final class HarReplay {
 
   private Reply fetchUnmatched(Vm vm, String method, String url, List<Header> reqHeaders, byte[] body, SSLSocketFactory sslFactory) {
     String cacheKey = method.toUpperCase(Locale.ROOT) + " " + HarFile.normalize(url, file.config().ignoreQuery()) + " " + HarFile.hash(body);
+    java.util.concurrent.CompletableFuture<Reply> pending = null;
+    java.util.concurrent.CompletableFuture<Reply> mine = null;
     synchronized (this) {
       Reply cached = fetchedCache.get(cacheKey);
       if (cached != null) {
         served++;
         return cached;
       }
+      pending = inFlightFetch.get(cacheKey);
+      if (pending == null) {
+        mine = new java.util.concurrent.CompletableFuture<>();
+        inFlightFetch.put(cacheKey, mine);
+      }
     }
+    if (pending != null) {
+      try {
+        Reply joined = pending.get();
+        if (joined != null) synchronized (this) { served++; }
+        return joined;
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return null;
+      } catch (java.util.concurrent.ExecutionException e) {
+        return null;
+      }
+    }
+    Reply result = null;
     try {
       long wallStart = System.currentTimeMillis();
-      GuestHttp.LiveResult res = GuestHttp.executeLive(vm, method, url, reqHeaders, body, sslFactory, null, 30_000, 30_000, false);
+      GuestHttp.LiveResult res = GuestHttp.executeLive(vm, method, url, reqHeaders, body, sslFactory, null, 30_000, 30_000, false, MAX_FETCH_BODY);
       String site = siteOf(url);
       Boolean hadSecret = site == null ? null : redactedSites.get(site);
       boolean lostCred = hadSecret != null && (res.status() == 401 || (!hadSecret && res.status() == 403));
@@ -223,10 +245,14 @@ final class HarReplay {
         }
       }
       flushFetched();
+      result = reply;
       return reply;
     } catch (IOException e) {
       System.err.println("[apksim] network fetch failed for " + method + " " + url + ": " + e);
       return null;
+    } finally {
+      synchronized (this) { inFlightFetch.remove(cacheKey, mine); }
+      if (mine != null) mine.complete(result);
     }
   }
 

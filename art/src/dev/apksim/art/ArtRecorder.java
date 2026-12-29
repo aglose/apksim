@@ -70,7 +70,7 @@ final class ArtRecorder {
 
   private final Vm vm;
   private final Path apk;
-  private final String apkSha256;
+  private volatile String apkSha256;
   private final Path crashDir;
   private final String crashId;
   private volatile int windowSec;
@@ -99,12 +99,20 @@ final class ArtRecorder {
   ArtRecorder(Vm vm, Path apk, Config cfg) {
     this.vm = vm;
     this.apk = apk;
-    this.apkSha256 = sha256Hex(apk);
     this.windowSec = cfg.windowSec;
     this.checkpointSec = cfg.checkpointSec;
     this.crashDir = cfg.crashDir;
     this.crashId = cfg.crashId;
     applyChannels(cfg.channels, true);
+  }
+
+  private String apkSha256() {
+    String h = apkSha256;
+    if (h == null) {
+      h = sha256Hex(apk);
+      apkSha256 = h;
+    }
+    return h;
   }
 
   static void resetStaticFlags() {
@@ -182,13 +190,18 @@ final class ArtRecorder {
     addInput(wall, up, j.toString());
   }
 
-  void recordKey(int code, int meta) {
+  void recordKey(int code, int meta, boolean password) {
     if (!inputOn) return;
     long wall = System.currentTimeMillis();
     long up = vm.framework.now();
     Json j = new Json(96);
-    j.obj().kv("t", up).kv("wall", wall).kv("ev", "key").kv("code", code);
-    if (meta != 0) j.kv("meta", meta);
+    j.obj().kv("t", up).kv("wall", wall).kv("ev", "key");
+    if (password) {
+      j.kv("redacted", true);
+    } else {
+      j.kv("code", code);
+      if (meta != 0) j.kv("meta", meta);
+    }
     j.endObj();
     addInput(wall, up, j.toString());
   }
@@ -272,6 +285,51 @@ final class ArtRecorder {
     }
   }
 
+  /** Passively records an already-observed HTTP exchange (HttpURLConnection, OkHttp, or raw Socket). */
+  void recordHarEntry(dev.apksim.net.HarFile.Entry entry) {
+    if (!netOn || entry == null) return;
+    try {
+      long now = entry.wallMs > 0 ? entry.wallMs : System.currentTimeMillis();
+      Json j = new Json(512);
+      j.obj().kv("startedDateTime", entry.started != null ? entry.started : Instant.ofEpochMilli(now).toString())
+          .kv("time", Math.max(0, entry.timeMs));
+      j.key("request").obj().kv("method", entry.method == null ? "GET" : entry.method)
+          .kv("url", entry.url == null ? "" : entry.url)
+          .kv("httpVersion", "HTTP/1.1").key("headers").arr();
+      writeHarHeaders(j, entry.reqHeaders);
+      j.endArr().kv("headersSize", -1).kv("bodySize", entry.reqBody == null ? 0 : entry.reqBody.length).endObj();
+      j.key("response").obj().kv("status", entry.status).kv("statusText", entry.statusText == null ? "" : entry.statusText)
+          .kv("httpVersion", "HTTP/1.1").key("headers").arr();
+      writeHarHeaders(j, entry.respHeaders);
+      String mime = "";
+      if (entry.respHeaders != null) {
+        for (dev.apksim.net.HarFile.Header h : entry.respHeaders) {
+          if (h.name().equalsIgnoreCase("Content-Type")) { mime = h.value(); break; }
+        }
+      }
+      int respSize = entry.respBody == null ? 0 : entry.respBody.length;
+      j.endArr().key("content").obj().kv("size", respSize).kv("mimeType", mime).endObj()
+          .kv("redirectURL", "").kv("headersSize", -1).kv("bodySize", respSize).endObj();
+      j.key("cache").obj().endObj().key("timings").obj().kv("send", 0).kv("wait", Math.max(0, entry.timeMs)).kv("receive", 0).endObj().endObj();
+      synchronized (nets) {
+        nets.addLast(new NetEntry(now, j.toString()));
+        trimNets(now);
+      }
+    } catch (Throwable ignored) {
+      // Strictly passive: never break guest network calls.
+    }
+  }
+
+  private static void writeHarHeaders(Json j, List<dev.apksim.net.HarFile.Header> headers) {
+    if (headers == null) return;
+    for (dev.apksim.net.HarFile.Header h : headers) {
+      if (h == null || h.name() == null) continue;
+      boolean redact = h.name().equalsIgnoreCase("authorization") || h.name().equalsIgnoreCase("cookie")
+          || h.name().equalsIgnoreCase("set-cookie") || h.name().equalsIgnoreCase("proxy-authorization");
+      j.obj().kv("name", h.name()).kv("value", redact ? "REDACTED" : (h.value() == null ? "" : h.value())).endObj();
+    }
+  }
+
   void recordHttp(HttpURLConnection http) {
     if (!netOn || http == null) return;
     synchronized (seenHttp) {
@@ -281,25 +339,25 @@ final class ArtRecorder {
       long now = System.currentTimeMillis();
       String method = http.getRequestMethod();
       String url = http.getURL() == null ? "" : http.getURL().toString();
+      // Read only already-present response metadata; never trigger a network round-trip.
+      Map<String, List<String>> respHdrs = http.getHeaderFields();
       int status = 0;
       String statusText = "";
-      try {
-        status = http.getResponseCode();
-        String msg = http.getResponseMessage();
-        if (msg != null) statusText = msg;
-      } catch (IOException ignored) {}
+      List<String> statusLine = respHdrs == null ? null : respHdrs.get(null);
+      if (statusLine != null && !statusLine.isEmpty() && statusLine.get(0) != null) {
+        String[] parts = statusLine.get(0).split(" ", 3);
+        if (parts.length >= 2) {
+          try { status = Integer.parseInt(parts[1]); } catch (NumberFormatException ignored) {}
+          if (parts.length > 2) statusText = parts[2];
+        }
+      }
       Json j = new Json(512);
       j.obj().kv("startedDateTime", Instant.ofEpochMilli(now).toString()).kv("time", 0);
       j.key("request").obj().kv("method", method == null ? "GET" : method).kv("url", url)
           .kv("httpVersion", "HTTP/1.1").key("headers").arr();
-      try {
-        Map<String, List<String>> reqHdrs = http.getRequestProperties();
-        if (reqHdrs != null) writeHeaders(j, reqHdrs);
-      } catch (IllegalStateException ignored) {}
       j.endArr().kv("headersSize", -1).kv("bodySize", -1).endObj();
       j.key("response").obj().kv("status", status).kv("statusText", statusText)
           .kv("httpVersion", "HTTP/1.1").key("headers").arr();
-      Map<String, List<String>> respHdrs = http.getHeaderFields();
       if (respHdrs != null) writeHeaders(j, respHdrs);
       j.endArr().key("content").obj().kv("size", Math.max(0, http.getContentLengthLong()))
           .kv("mimeType", http.getContentType() == null ? "" : http.getContentType()).endObj()
@@ -684,7 +742,7 @@ final class ArtRecorder {
     if (netOn) chs.add("net");
     if (dbOn) chs.add(dbValuesOn ? "db+values" : "db");
     if (screenOn) chs.add("screen");
-    return new BundleData(app.context.pkg, apkSha256, from, to, chs, cp, crash,
+    return new BundleData(app.context.pkg, apkSha256(), from, to, chs, cp, crash,
         inCopy, logCopy, dbCopy, netCopy, scrCopy,
         logcatOn || !logCopy.isEmpty(), dbOn && !dbCopy.isEmpty(), netOn || !netCopy.isEmpty(), screenOn && !scrCopy.isEmpty());
   }

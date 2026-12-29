@@ -469,7 +469,7 @@ final class Descriptors {
   static final class Source extends InputStream implements End {
     final Pipe pipe;
     private boolean closed;
-    Source(Pipe pipe) { this.pipe = pipe; synchronized (pipe) { pipe.readers++; } }
+    Source(Pipe pipe) { this.pipe = pipe; synchronized (pipe) { pipe.readers++; pipe.readerClosed = false; } }
     @Override public boolean open() { return !closed; }
     @Override public End copy() { return new Source(pipe); }
     boolean nonblocking() { return pipe.nonblockingRead; }
@@ -485,7 +485,7 @@ final class Descriptors {
   static final class Sink extends OutputStream implements End {
     final Pipe pipe;
     private boolean closed;
-    Sink(Pipe pipe) { this.pipe = pipe; synchronized (pipe) { pipe.writers++; } }
+    Sink(Pipe pipe) { this.pipe = pipe; synchronized (pipe) { pipe.writers++; pipe.writerClosed = false; } }
     @Override public boolean open() { return !closed; }
     @Override public End copy() { return new Sink(pipe); }
     boolean nonblocking() { return pipe.nonblockingWrite; }
@@ -498,6 +498,27 @@ final class Descriptors {
       if (transfer(from, at, count) != count) throw new WouldBlock();
     }
     @Override public void close() { if (!closed) { closed = true; pipe.close(false); } }
+  }
+
+  /** Read/write FIFO descriptor opened with O_RDWR. */
+  static final class Duplex implements End {
+    final Pipe pipe;
+    final Source source;
+    final Sink sink;
+    private boolean closed;
+    Duplex(Pipe pipe) {
+      this.pipe = pipe;
+      this.source = new Source(pipe);
+      this.sink = new Sink(pipe);
+    }
+    @Override public boolean open() { return !closed; }
+    @Override public int available() { return source.available(); }
+    @Override public End copy() { return new Duplex(pipe); }
+    boolean nonblocking() { return source.nonblocking() || sink.nonblocking(); }
+    void nonblocking(boolean enabled) { source.nonblocking(enabled); sink.nonblocking(enabled); }
+    @Override public void close() throws IOException {
+      if (!closed) { closed = true; source.close(); sink.close(); }
+    }
   }
 
   private static Fd fd(Object parcel) {

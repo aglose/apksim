@@ -113,13 +113,25 @@ final class ReplayWire extends InputStream {
         ? GuestHttp.dispatchLive(vm, words[0], url, reqHeaders, body, sslFactory, null, 30_000, 30_000, false, null)
         : vm.replay.request(vm, words[0], url, reqHeaders, body, sslFactory);
     StringBuilder out = new StringBuilder("HTTP/1.1 ").append(reply.status()).append(' ').append(reply.reason()).append("\r\n");
+    boolean noBody = "HEAD".equalsIgnoreCase(words[0]) || reply.status() == 204 || reply.status() == 304;
+    boolean hasCl = false;
     for (var h : reply.headers()) {
-      if (h.name().equalsIgnoreCase("Connection")) continue;
+      String lower = h.name().toLowerCase(Locale.ROOT);
+      if (lower.equals("connection") || lower.equals("transfer-encoding")) continue;
+      if (lower.equals("content-length")) {
+        if (!noBody) {
+          out.append("Content-Length: ").append(reply.body().length).append("\r\n");
+          hasCl = true;
+          continue;
+        }
+        hasCl = true;
+      }
       out.append(h.name()).append(": ").append(h.value()).append("\r\n");
     }
+    if (!noBody && !hasCl) out.append("Content-Length: ").append(reply.body().length).append("\r\n");
     out.append("Connection: close\r\n\r\n");
     return new SequenceInputStream(new ByteArrayInputStream(out.toString().getBytes(ISO_8859_1)),
-        new ByteArrayInputStream(reply.body()));
+        new ByteArrayInputStream(noBody ? new byte[0] : reply.body()));
   }
 
   private static int size(String s, int radix) throws ProtocolException {

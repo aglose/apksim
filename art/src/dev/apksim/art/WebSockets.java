@@ -17,8 +17,8 @@ import java.util.concurrent.*;
 final class WebSockets {
   static String script(String bridgePrefix, int gen) {
     return "(function(){if(window.__apksimWsGen===" + gen + ")return;window.__apksimWsGen=" + gen + ";"
-        + "var P=window.prompt,PRE=" + BrowserJson.quote(bridgePrefix) + ",GEN=" + gen + ",next=1,socks={},"
-        + "post=function(m){m.g=GEN;try{P.call(window,PRE+JSON.stringify(m));}catch(e){}};"
+        + "var send=window.prompt.bind(window),S=JSON.stringify,PRE=" + BrowserJson.quote(bridgePrefix) + ",GEN=" + gen + ",next=1,socks={},"
+        + "post=function(m){m.g=GEN;try{send(PRE+S(m));}catch(e){}};"
         + "function Ev(t,o){this.type=t;if(o)for(var k in o)this[k]=o[k];}"
         + "window.__apksimWs=function(g,id,ev,a,b){"
         + "if(g!==GEN)return;var s=socks[id];if(!s)return;"

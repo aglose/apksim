@@ -47,7 +47,7 @@ public final class MediaCodec {
   private native Object receive(long[] info, long timeoutUs);
   private native Surface inputSurface();
   private native void attachInputSurface(Surface surface);
-  private native void inputFilter(boolean suspended, long startNano, long startElapsed, long elapsed);
+  private native void inputFilter(boolean suspended, long startNano, long startElapsed, long elapsedHost, long elapsedGuest);
   private native void callbackTarget(Handler handler);
 
   private static final class OutputFrame {
@@ -228,8 +228,8 @@ public final class MediaCodec {
     inputSurf = surface;
   }
 
-  void setInputFilter(boolean suspended, long startNano, long startElapsed, long elapsed) {
-    if (nativeCodec) inputFilter(suspended, startNano, startElapsed, elapsed);
+  void setInputFilter(boolean suspended, long startNano, long startElapsed, long elapsedHost, long elapsedGuest) {
+    if (nativeCodec) inputFilter(suspended, startNano, startElapsed, elapsedHost, elapsedGuest);
   }
 
   public void signalEndOfInputStream() {

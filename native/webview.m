@@ -1094,6 +1094,9 @@ typedef void (^Answer)(NSString *answer);
   dispatch_block_t held;        // the load that takes its place once it has done either
   uint64_t waits;               // how often one has waited for that
   NSMutableDictionary<NSNumber *, void (^)(BOOL allow)> *decisions;  // navigations WebKit holds until Java has answered
+  NSMutableDictionary<NSNumber *, WKFrameInfo *> *bridgeFrames;  // frames that spoke over the bridge in the current document
+  NSMutableArray<NSNumber *> *bridgeFrameOrder;
+  long long nextBridgeFrame;
   int openWidth;    // pixels to lay the page out for where the view's width is the page's own; 0: the view's
   BOOL openHeight;  // the view's height is the page's own
   BOOL shown, snapshotting, frameOut, timerArmed, forceFrame;
@@ -1217,6 +1220,8 @@ typedef void (^Answer)(NSString *answer);
   pageLoads = [NSMapTable weakToStrongObjectsMapTable];
   waitingLinks = [NSMutableArray array];
   decisions = [NSMutableDictionary dictionary];
+  bridgeFrames = [NSMutableDictionary dictionary];
+  bridgeFrameOrder = [NSMutableArray array];
   forms = [NSMutableDictionary dictionary];
   formOrder = [NSMutableArray array];
   [self applyDensity];
@@ -1287,6 +1292,8 @@ typedef void (^Answer)(NSString *answer);
     done(nil);
   }
   [self decideAll];
+  [bridgeFrames removeAllObjects];
+  [bridgeFrameOrder removeAllObjects];
   if (web) {
     [web removeObserver:self forKeyPath:@"estimatedProgress"];
     [web removeObserver:self forKeyPath:@"title"];
@@ -1879,6 +1886,8 @@ static NSString *methodOf(id load) {
 }
 
 - (void)webView:(WKWebView *)w didCommitNavigation:(WKNavigation *)navigation {
+  [bridgeFrames removeAllObjects];
+  [bridgeFrameOrder removeAllObjects];
   if (openWidth > 0 || openHeight) [self applyLayout];
   BOOL old = [self superseded:navigation], ofApp = navigation && [appLoads objectForKey:navigation];
   NSString *at = ofApp && place ? address : urlString(w.URL);
@@ -1972,6 +1981,27 @@ static NSString *methodOf(id load) {
   done(NO);
 }
 
+static NSString *frameOrigin(WKFrameInfo *frame) {
+  if (!frame) return @"null";
+  WKSecurityOrigin *so = frame.securityOrigin;
+  NSString *proto = so.protocol.lowercaseString;
+  if (!([proto isEqualToString:@"http"] || [proto isEqualToString:@"https"]) || !so.host.length) return @"null";
+  NSInteger def = [proto isEqualToString:@"https"] ? 443 : 80;
+  if (so.port == 0 || so.port == def) return [NSString stringWithFormat:@"%@://%@", proto, so.host.lowercaseString];
+  return [NSString stringWithFormat:@"%@://%@:%ld", proto, so.host.lowercaseString, (long)so.port];
+}
+
+static NSString *urlOrigin(NSURL *url) {
+  if (!url) return @"null";
+  NSString *proto = url.scheme.lowercaseString;
+  NSString *host = url.host.lowercaseString;
+  if (!([proto isEqualToString:@"http"] || [proto isEqualToString:@"https"]) || !host.length) return @"null";
+  NSInteger def = [proto isEqualToString:@"https"] ? 443 : 80;
+  NSInteger port = url.port ? url.port.integerValue : 0;
+  if (port == 0 || port == def) return [NSString stringWithFormat:@"%@://%@", proto, host];
+  return [NSString stringWithFormat:@"%@://%@:%ld", proto, host, (long)port];
+}
+
 - (void)webView:(WKWebView *)w runJavaScriptTextInputPanelWithPrompt:(NSString *)prompt defaultText:(NSString *)defaultText
     initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSString *))done {
   if (![prompt hasPrefix:bridgePrefix]) {
@@ -1979,11 +2009,22 @@ static NSString *methodOf(id load) {
     done(nil);
     return;
   }
-  // A @JavascriptInterface call: the page's script waits until Java answers, this thread does not.
+  // A @JavascriptInterface or WebMessages call: carry the frame's real origin and main-frame bit from WebKit.
   long long k = nextCall++;
   calls[@(k)] = [done copy];
   callOwner[@(k)] = @(ident);
-  emit(EV_BRIDGE, ident, k, 0, 0, @[[prompt substringFromIndex:bridgePrefix.length]]);
+  long long ftok = 0;
+  if (frame) {
+    ftok = ++nextBridgeFrame;
+    bridgeFrames[@(ftok)] = frame;
+    [bridgeFrameOrder addObject:@(ftok)];
+    if (bridgeFrameOrder.count > 128) {
+      [bridgeFrames removeObjectForKey:bridgeFrameOrder[0]];
+      [bridgeFrameOrder removeObjectAtIndex:0];
+    }
+  }
+  emit(EV_BRIDGE, ident, k, frame ? (frame.isMainFrame ? 1 : 0) : 1, ftok,
+       @[[prompt substringFromIndex:bridgePrefix.length], frameOrigin(frame)]);
 }
 
 // ---------------------------------------------------------------- input
@@ -2969,6 +3010,26 @@ JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeEvaluate(JNIEnv *env, j
       appendJson(json, error ? nil : result);
       emit(EV_EVAL, ident, callback, 0, 0, @[json]);
     });
+  });
+}
+
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeEvaluateFrame(JNIEnv *env, jclass c, jlong ident, jlong frameToken,
+                                                                        jstring jexpectedOrigin, jstring jscript) {
+  NSString *expectedOrigin = str(env, jexpectedOrigin);
+  NSString *script = str(env, jscript);
+  with(ident, ^(SimWebView *v) {
+    WKFrameInfo *frame = nil;
+    if (frameToken != 0) {
+      frame = v->bridgeFrames[@(frameToken)];
+      if (!frame) return;
+    }
+    if (expectedOrigin.length && ![expectedOrigin isEqualToString:@"*"]) {
+      NSString *actual = frame ? frameOrigin(frame) : urlOrigin(v->web.URL);
+      if (![actual.lowercaseString isEqualToString:expectedOrigin.lowercaseString]) return;
+    }
+    [v->web evaluateJavaScript:script inFrame:frame inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result, NSError *error) {
+      [views[@(ident)] changed];
+    }];
   });
 }
 

@@ -440,6 +440,13 @@ getCurrentSpellCheckerInfo()Landroid/view/textservice/SpellCheckerInfo; one
 newSpellCheckerSession(Landroid/os/Bundle;Landroid/view/textservice/SpellCheckerSession$SpellCheckerSessionListener;Z)Landroid/view/textservice/SpellCheckerSession; null
 newSpellCheckerSession(Landroid/os/Bundle;Ljava/util/Locale;Landroid/view/textservice/SpellCheckerSession$SpellCheckerSessionListener;Z)Landroid/view/textservice/SpellCheckerSession; null
 
+[android/view/textservice/SpellCheckerInfo]
+getId()Ljava/lang/String; str:com.android.spellchecker/.SpellCheckerService
+getPackageName()Ljava/lang/String; str:com.android.spellchecker
+getSettingsActivity()Ljava/lang/String; null
+getSubtypeCount()I 0
+describeContents()I 0
+
 # Per-guest counters and thread tags live in NetPlatform. Tagging does not affect totals.
 [android/net/TrafficStats]
 clearThreadStatsUid()V ok

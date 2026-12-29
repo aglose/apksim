@@ -60,7 +60,7 @@ art_sandbox() {
       -Dapksim.network=replay:*)
         replay=1
         files+=("${e#*=replay:}")
-        [[ -f "${e#*=replay:}.secrets" ]] && files+=("${e#*=replay:}.secrets") ;;
+        [[ -f "${e#*=replay:}.secrets" && ! -L "${e#*=replay:}.secrets" ]] && files+=("${e#*=replay:}.secrets") ;;
       -Dapksim.network=record:*) record="${e#*=record:}" ;;
       -Dapksim.networkUnmatched=fetch:*) fetch_out="${e#*=fetch:}" ;;
       -Dapksim.downloadNetrc=true) [[ -f "$HOME/.netrc" ]] && files+=("$HOME/.netrc") ;;
@@ -91,8 +91,16 @@ art_sandbox() {
   for i in "${!files[@]}"; do [[ -f "${files[i]}" ]] || unset "files[i]"; done
   # A new scratch folder: one that a killed launch with this PID left may hold links.
   [[ ! -L "$STATE/tmp" ]] || art_sandbox_die "$STATE/tmp is a link"
-  if [[ -e "$STATE/tmp/$$" || -L "$STATE/tmp/$$" ]]; then rm -rf "${STATE:?}/tmp/$$"; fi
-  mkdir -p "$STATE/tmp" ${control:+"$STATE/screenshots"} ${rec:+"$STATE/screenshots"} && mkdir -m 700 "$STATE/tmp/$$" || art_sandbox_die "cannot make $STATE/tmp/$$"
+  local keep_headers=""
+  if [[ -n "${HEADERS_FILE:-}" && "$HEADERS_FILE" == "$STATE/tmp/$$/"* && -f "$HEADERS_FILE" && ! -L "$HEADERS_FILE" && ! -L "$STATE/tmp/$$" ]]; then
+    keep_headers=1
+  fi
+  if [[ -z "$keep_headers" ]]; then
+    if [[ -e "$STATE/tmp/$$" || -L "$STATE/tmp/$$" ]]; then rm -rf "${STATE:?}/tmp/$$"; fi
+    mkdir -p "$STATE/tmp" ${control:+"$STATE/screenshots"} ${rec:+"$STATE/screenshots"} && mkdir -m 700 "$STATE/tmp/$$" || art_sandbox_die "cannot make $STATE/tmp/$$"
+  else
+    mkdir -p "$STATE/tmp" ${control:+"$STATE/screenshots"} ${rec:+"$STATE/screenshots"} || art_sandbox_die "cannot make $STATE/tmp"
+  fi
   trap 'rmdir "$STATE/tmp/$$" 2>/dev/null || true' EXIT
   if [[ -n "$shot" ]]; then
     [[ "$shot" == /* ]] || shot="$PWD/$shot"
@@ -147,7 +155,8 @@ art_sandbox() {
     art_real "$out_dir"
     out_real="${ART_REAL[0]}/$out_name"
     if [[ "$out_real" == "$state/cache/"* || "$out_real" == "$work/runtime/"* || "$out_real" == "$work/lib/"* ||
-          "$out_real" == "$state/autofill/"* || ( "$out_real" == "$root/"* && "$out_real" != "$state/"* && -f "$root/work/release" ) ]]; then
+          "$out_real" == "$state/autofill/"* || ( "$out_real" == "$root/"* && "$out_real" != "$state/"* && -f "$root/work/release" ) ||
+          ( ( "$out_real" == "$root/"* || "$out_real" == "$state/"* ) && "$out_real" != *.har ) ]]; then
       art_sandbox_die "--network $out_kind: $out_real is among apksim's own files"
     fi
     rw="$rw
@@ -168,7 +177,7 @@ art_sandbox() {
     for sd in ${sdirs[@]+"${sdirs[@]}"}; do
       art_real "$sd"
       sd="${ART_REAL[0]}"
-      if [[ "$sd" != / && "$sd" != "$home" && "$sd" != "$root" && "$sd" != "$state" ]]; then
+      if [[ "$sd" != / && "$home/" != "$sd/"* && "$root/" != "$sd/"* && "$state/" != "$sd/"* && "$work/" != "$sd/"* && "$jdk/" != "$sd/"* ]]; then
         ro="$ro (subpath \"$sd\")"
       fi
     done

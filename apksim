@@ -1196,6 +1196,25 @@ fi
 if [[ -n "$ART_NATIVE" && "$ENGINE" != art ]]; then
   echo "--allow-native requires --engine art and a trusted APK" >&2; exit 2
 fi
+# --header values (download credentials) go into a 0600 file before the engine branch so neither engine
+# exposes credentials in `ps`. Main deletes the file once read.
+if [[ -z "${HEADERS_FILE:-}" && -n "${DOWNLOAD_HEADERS+x}" ]]; then
+  [[ "$STATE" == /* ]] || STATE="$PWD/$STATE"
+  mkdir -p "$STATE/tmp" && mkdir -m 700 -p "$STATE/tmp/$$" || exit 2
+  HEADERS_FILE="$(umask 077; mktemp "$STATE/tmp/$$/download-headers.XXXXXX")" || exit 2
+  printf '%s\n' "${DOWNLOAD_HEADERS[@]}" > "$HEADERS_FILE"
+fi
+if [[ -n "${HEADERS_FILE:-}" ]]; then
+  EXTRA+=("-Dapksim.downloadHeaders=$HEADERS_FILE")
+  # Strip --header pairs from REST so optional engines (--engine art) never see secrets on their argv.
+  CLEAN_REST=(); PREV=""
+  for a in ${REST[@]+"${REST[@]}"}; do
+    if [[ "$a" == --header || "$a" == --header-file ]]; then PREV="$a"; continue; fi
+    if [[ "$PREV" == --header || "$PREV" == --header-file ]]; then PREV=""; continue; fi
+    CLEAN_REST+=("$a"); PREV="$a"
+  done
+  REST=(--header-file "$HEADERS_FILE" ${CLEAN_REST[@]+"${CLEAN_REST[@]}"})
+fi
 # Optional engines read the merged options again, refusing any they do not implement. They never start a standby.
 if [[ -n "${ENGINE:-}" ]]; then
   [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]] && { echo "--engine $ENGINE: a beamed instance always runs in apksim" >&2; exit 2; }
@@ -1326,15 +1345,7 @@ for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do [[ "$e" == *jdwp* ]] && { EXTRA+=("-Dap
 # Always both, empty when unset: empty means the default (no store override, no shared folders), where leaving one
 # out would keep what the standby's own environment had.
 EXTRA+=("-Dapksim.skinsDir=${APKSIM_SKINS_DIR:-$SKINS_DEFAULT}" "-Dapksim.skinsShared=${APKSIM_SKINS:-}")
-# --header values (download credentials) for Main, in a file of this user's alone (mktemp makes it 0600).
-# In this launch's own scratch folder (STATE/tmp/PID, kept across exec), which the next launch's sweep removes once
-# this PID is gone, so a file no JVM read (a launch stopped early, a hand-off refused) does not stay on disk.
-if [[ -z "${HEADERS_FILE:-}" && -n "${DOWNLOAD_HEADERS+x}" ]]; then
-  mkdir -p "$STATE/tmp/$$"
-  HEADERS_FILE="$(umask 077; mktemp "$STATE/tmp/$$/download-headers.XXXXXX")" || exit 2
-  printf '%s\n' "${DOWNLOAD_HEADERS[@]}" > "$HEADERS_FILE"
-fi
-[[ -n "${HEADERS_FILE:-}" ]] && EXTRA+=("-Dapksim.downloadHeaders=$HEADERS_FILE")
+# --header file was already materialized into HEADERS_FILE above (0600 in STATE/tmp/$$).
 # What the warm-launch client keeps for a cold fallback (it is alive, and in `ps`, as long as the app runs): the
 # arguments with each --header pair taken out and the headers file named once instead.
 CLIENT_ARGS=(); PREV=""

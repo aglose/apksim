@@ -467,7 +467,17 @@ final class ArmFiles {
           return 0;
         }
         if (!dir && (c & 0x4000) == 0) {
-          GuestFiles.Resolved res = rt.vm.storage.resolvePath(path, (c & 0x20000) == 0);
+          boolean nofollow = (c & 0x8000) != 0; // arm64 O_NOFOLLOW
+          boolean exclCreate = (c & 192) == 192; // O_CREAT | O_EXCL
+          if (nofollow || exclCreate) {
+            GuestFiles.Resolved linkCheck = rt.vm.storage.resolvePath(path, false);
+            if (linkCheck.errno() == 36 || linkCheck.errno() == 20 || linkCheck.errno() == 40) return error(cpu, linkCheck.errno());
+            if (linkCheck.errno() == 0 && linkCheck.node() != null) {
+              if (exclCreate) return error(cpu, 17); // EEXIST (including dangling symlinks)
+              if (nofollow && linkCheck.node().target != null) return error(cpu, 40); // ELOOP
+            }
+          }
+          GuestFiles.Resolved res = rt.vm.storage.resolvePath(path, true);
           if (res.errno() == 36 || res.errno() == 20 || res.errno() == 40) return error(cpu, res.errno());
           return open(cpu, file, (int) c);
         }

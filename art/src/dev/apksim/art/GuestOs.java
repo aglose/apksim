@@ -161,6 +161,7 @@ final class GuestOs {
           if (fd instanceof GuestFiles.Cursor c) yield (c.status.enabled ? APPEND : 0) | (c.write ? c.read ? RDWR : WRONLY : 0);
           if (fd instanceof Descriptors.Source source) yield source.nonblocking() ? NONBLOCK : 0;
           if (fd instanceof Descriptors.Sink sink) yield WRONLY | (sink.nonblocking() ? NONBLOCK : 0);
+          if (fd instanceof Descriptors.Duplex duplex) yield RDWR | (duplex.nonblocking() ? NONBLOCK : 0);
           if (fd instanceof Descriptors.SharedBlock) yield RDWR;
           yield "out".equals(fd) || "err".equals(fd) ? WRONLY : 0;
         }
@@ -170,6 +171,7 @@ final class GuestOs {
           int flags = (int) a[1];
           if (fd instanceof Descriptors.Source source) source.nonblocking((flags & NONBLOCK) != 0);
           else if (fd instanceof Descriptors.Sink sink) sink.nonblocking((flags & NONBLOCK) != 0);
+          else if (fd instanceof Descriptors.Duplex duplex) duplex.nonblocking((flags & NONBLOCK) != 0);
           else if (fd instanceof GuestFiles.Cursor c) c.status.enabled = (flags & APPEND) != 0;
           else yield -INVAL;
           yield 0;
@@ -273,10 +275,15 @@ final class GuestOs {
     GuestFiles files = vm.storage;
     int access = flags & 3;
     boolean create = (flags & CREAT) != 0;
+    boolean excl = (flags & EXCL) != 0;
     boolean nofollow = (flags & NOFOLLOW) != 0;
-    if (nofollow) {
+    if (nofollow || (create && excl)) {
       GuestFiles.Resolved check = files.resolvePath(path, false);
-      if (check.errno() == 0 && check.node() != null && check.node().target != null) return -LOOP;
+      if (check.errno() != 0 && check.errno() != NOENT) return -check.errno();
+      if (check.errno() == 0 && check.node() != null) {
+        if (create && excl) return -EXIST;
+        if (nofollow && check.node().target != null) return -LOOP;
+      }
     }
     GuestFiles.Resolved resolved = files.resolvePath(path, true);
     if (resolved.errno() != 0 && resolved.errno() != NOENT) return -resolved.errno();
@@ -286,7 +293,7 @@ final class GuestOs {
       int refused = fresh(files, resolved.path());
       if (refused != 0) return refused;
       if (!files.create(resolved.path(), false)) return -ACCES;
-    } else if (create && (flags & EXCL) != 0) return -EXIST;
+    } else if (create && excl) return -EXIST;
     else if (info.folder()) {
       if (access != 0 || create) return -ISDIR;
       into.data = new Folder(resolved.path());
@@ -294,7 +301,9 @@ final class GuestOs {
     } else if ((flags & DIRECTORY) != 0) return -NOTDIR;
     if (resolved.node() != null && resolved.node().fifo) {
       Descriptors.Pipe pipe = resolved.node().fifoPipe();
-      into.data = access == WRONLY ? new Descriptors.Sink(pipe) : new Descriptors.Source(pipe);
+      into.data = access == WRONLY ? new Descriptors.Sink(pipe)
+          : access == RDWR ? new Descriptors.Duplex(pipe)
+          : new Descriptors.Source(pipe);
       return 0;
     }
     // The mode of a new file says nothing about this first descriptor.
@@ -366,11 +375,13 @@ final class GuestOs {
     if (position >= 0) return -SPIPE;
     if (write) {
       if (fd instanceof Descriptors.Sink sink) return sink.transfer(b, at, count);
+      if (fd instanceof Descriptors.Duplex duplex) return duplex.sink.transfer(b, at, count);
       OutputStream out = fd instanceof OutputStream o ? o : "out".equals(fd) ? vm.system.out : "err".equals(fd) ? vm.system.err : null;
       if (out == null) return -BADF;
       out.write(b, at, count);
       return count;
     }
+    if (fd instanceof Descriptors.Duplex duplex) return Math.max(0, duplex.source.read(b, at, count));
     InputStream in = fd instanceof InputStream i ? i : "in".equals(fd) ? vm.system.in : null;
     return in == null ? -BADF : Math.max(0, in.read(b, at, count));
   }
@@ -382,6 +393,12 @@ final class GuestOs {
     if (events == 0 && !(fd instanceof Descriptors.End)) return 0;
     if (fd instanceof Descriptors.Source s) return s.available() > 0 ? events & in : s.ended() ? hangup : 0;
     if (fd instanceof Descriptors.Sink s) return s.available() < 0 ? error : s.available() > 0 ? events & out : 0;
+    if (fd instanceof Descriptors.Duplex d) {
+      int mask = 0;
+      if (d.source.available() > 0) mask |= events & in;
+      if (d.sink.available() > 0) mask |= events & out;
+      return mask;
+    }
     return events & (in | out);
   }
 }

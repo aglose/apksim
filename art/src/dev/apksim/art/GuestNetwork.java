@@ -266,13 +266,12 @@ final class GuestNetwork {
         else if (extra instanceof X509ExtendedTrustManager ext && engine != null) ext.checkServerTrusted(chain, authType, engine);
         else extra.checkServerTrusted(chain, authType);
       } catch (CertificateException second) {
-        // Also allow if the leaf or any cert in the chain matches a configured --network-trust certificate directly.
+        // Also allow if the leaf certificate itself matches a configured --network-trust certificate directly.
+        // Never trust an arbitrary leaf just because an attacker appended a trusted cert later in the chain.
         boolean directMatch = false;
-        for (X509Certificate presented : chain) {
-          for (X509Certificate trusted : trustedCerts) {
-            if (presented.equals(trusted)) { directMatch = true; break; }
-          }
-          if (directMatch) break;
+        X509Certificate leaf = chain[0];
+        for (X509Certificate trusted : trustedCerts) {
+          if (leaf.equals(trusted)) { directMatch = true; break; }
         }
         if (!directMatch) throw original;
       }
@@ -306,9 +305,9 @@ final class GuestNetwork {
   }
 
   boolean isRecording() { return recordFile != null; }
-  boolean observing() { return recordFile != null || inspector.on; }
+  boolean observing() { return recordFile != null || inspector.on || ArtRecorder.netOn; }
   boolean interceptHttp(String host) {
-    return vm.replay != null || isRecording() || inspector.on || routeForHost(host) != null || hasTrust();
+    return vm.replay != null || isRecording() || inspector.on || ArtRecorder.netOn || routeForHost(host) != null || hasTrust();
   }
 
   void record(HarFile.Entry entry, Certificate[] peerCerts) {
@@ -316,10 +315,15 @@ final class GuestNetwork {
   }
 
   void record(HarFile.Entry entry, Certificate[] peerCerts, int ruleId, long addedMs, boolean forwarded, String patch) {
+    record(entry, peerCerts, ruleId, addedMs, forwarded, patch, true);
+  }
+
+  void record(HarFile.Entry entry, Certificate[] peerCerts, int ruleId, long addedMs, boolean forwarded, String patch, boolean countFailure) {
     if (entry == null) return;
-    if (entry.error != null || entry.status >= 500) {
+    if (countFailure && (entry.error != null || entry.status >= 500)) {
       noteFailure(entry.method + " " + entry.url + ": " + (entry.error != null ? entry.error : String.valueOf(entry.status)));
     }
+    if (ArtRecorder.netOn && vm.recorder != null) vm.recorder.recordHarEntry(entry);
     if (inspector.on) inspector.exchange(entry, redact(), ruleId, addedMs, forwarded, patch);
     if (recordFile == null) return;
     synchronized (recordLock) {
@@ -472,23 +476,62 @@ final class GuestNetwork {
   private static final class TapSession {
     private static final int MAX_BUF = 8 * 1024 * 1024;
     private final GuestNetwork net;
-    private final Socket socket;
+    private final WeakReference<Socket> socketRef;
     private final String host;
     private final int port;
     private final boolean secure;
-    private final ByteArrayOutputStream reqBuf = new ByteArrayOutputStream();
-    private final ByteArrayOutputStream respBuf = new ByteArrayOutputStream();
+    private final SliceBuf reqBuf = new SliceBuf();
+    private final SliceBuf respBuf = new SliceBuf();
     private final ArrayDeque<PendingReq> pending = new ArrayDeque<>();
     private boolean broken;
 
     private record PendingReq(String method, String url, List<Header> headers, byte[] body, long wallMs) {}
 
+    /** Compacting byte buffer that avoids O(n^2) full-buffer copies on streaming chunks. */
+    private static final class SliceBuf {
+      byte[] data = new byte[4096];
+      int head, tail;
+      int size() { return tail - head; }
+      void clear() { head = tail = 0; }
+      boolean append(byte[] b, int off, int len, int limit) {
+        if (size() + len > limit) { clear(); return false; }
+        if (tail + len > data.length) {
+          compact();
+          if (tail + len > data.length) {
+            int next = Math.max(data.length * 2, tail + len);
+            data = Arrays.copyOf(data, Math.min(limit, next));
+          }
+        }
+        System.arraycopy(b, off, data, tail, len);
+        tail += len;
+        return true;
+      }
+      void consume(int newHead) {
+        head = newHead;
+        if (head == tail) head = tail = 0;
+        else if (head >= 4096 && head * 2 >= data.length) compact();
+      }
+      private void compact() {
+        if (head > 0) {
+          int len = tail - head;
+          if (len > 0) System.arraycopy(data, head, data, 0, len);
+          head = 0;
+          tail = len;
+        }
+      }
+    }
+
     TapSession(GuestNetwork net, Socket socket, String host, int port, boolean secure) {
       this.net = net;
-      this.socket = socket;
+      this.socketRef = new WeakReference<>(socket);
       this.host = host;
       this.port = port;
       this.secure = secure;
+    }
+
+    private void detach() {
+      Socket s = socketRef.get();
+      if (s != null) net.taps.remove(s, this);
     }
 
     OutputStream wrapOutput(OutputStream out) {
@@ -501,7 +544,9 @@ final class GuestNetwork {
           out.write(b, off, len);
           if (len > 0) onSend(b, off, len);
         }
-        @Override public void close() throws IOException { out.close(); }
+        @Override public void close() throws IOException {
+          try { out.close(); } finally { detach(); }
+        }
       };
     }
 
@@ -519,33 +564,34 @@ final class GuestNetwork {
           else if (n < 0) onEof();
           return n;
         }
+        @Override public void close() throws IOException {
+          try { in.close(); } finally { onEof(); detach(); }
+        }
       };
     }
 
     private synchronized void onSend(byte[] b, int off, int len) {
       if (broken) return;
-      if (reqBuf.size() + len > MAX_BUF) { broken = true; reqBuf.reset(); return; }
-      reqBuf.write(b, off, len);
+      if (!reqBuf.append(b, off, len, MAX_BUF)) { broken = true; return; }
       tryParseRequests();
     }
 
     private synchronized void onRecv(byte[] b, int off, int len) {
       if (broken) return;
-      if (respBuf.size() + len > MAX_BUF) { broken = true; respBuf.reset(); return; }
-      respBuf.write(b, off, len);
+      if (!respBuf.append(b, off, len, MAX_BUF)) { broken = true; return; }
       tryParseResponses(false);
     }
 
     private synchronized void onEof() {
-      if (broken) return;
-      tryParseResponses(true);
+      if (!broken) tryParseResponses(true);
+      detach();
     }
 
     private void tryParseRequests() {
-      byte[] data = reqBuf.toByteArray();
-      int pos = 0;
-      while (pos < data.length) {
-        int headEnd = indexOfCrlfCrlf(data, pos);
+      byte[] data = reqBuf.data;
+      int pos = reqBuf.head, end = reqBuf.tail;
+      while (pos < end) {
+        int headEnd = indexOfCrlfCrlf(data, pos, end);
         if (headEnd < 0) break;
         String head = new String(data, pos, headEnd - pos, StandardCharsets.ISO_8859_1);
         String[] lines = head.split("\r\n");
@@ -570,12 +616,12 @@ final class GuestNetwork {
         byte[] body;
         int nextPos;
         if (chunked) {
-          Chunked parsed = parseChunked(data, bodyStart);
+          Chunked parsed = parseChunked(data, bodyStart, end);
           if (parsed == null) break;
           body = parsed.body;
           nextPos = parsed.end;
         } else {
-          if (data.length - bodyStart < contentLength) break;
+          if (end - bodyStart < contentLength) break;
           body = Arrays.copyOfRange(data, bodyStart, bodyStart + contentLength);
           nextPos = bodyStart + contentLength;
         }
@@ -587,17 +633,14 @@ final class GuestNetwork {
         pending.addLast(new PendingReq(first[0], url, List.copyOf(hs), body, System.currentTimeMillis()));
         pos = nextPos;
       }
-      if (pos > 0) {
-        reqBuf.reset();
-        if (pos < data.length) reqBuf.write(data, pos, data.length - pos);
-      }
+      if (pos > reqBuf.head) reqBuf.consume(pos);
     }
 
     private void tryParseResponses(boolean eof) {
-      byte[] data = respBuf.toByteArray();
-      int pos = 0;
-      while (pos < data.length && !pending.isEmpty()) {
-        int headEnd = indexOfCrlfCrlf(data, pos);
+      byte[] data = respBuf.data;
+      int pos = respBuf.head, end = respBuf.tail;
+      while (pos < end && !pending.isEmpty()) {
+        int headEnd = indexOfCrlfCrlf(data, pos, end);
         if (headEnd < 0) break;
         String head = new String(data, pos, headEnd - pos, StandardCharsets.ISO_8859_1);
         String[] lines = head.split("\r\n");
@@ -634,17 +677,17 @@ final class GuestNetwork {
           rawBody = new byte[0];
           nextPos = bodyStart;
         } else if (chunked) {
-          Chunked parsed = parseChunked(data, bodyStart);
+          Chunked parsed = parseChunked(data, bodyStart, end);
           if (parsed == null) break;
           rawBody = parsed.body;
           nextPos = parsed.end;
         } else if (contentLength >= 0) {
-          if (data.length - bodyStart < contentLength) break;
+          if (end - bodyStart < contentLength) break;
           rawBody = Arrays.copyOfRange(data, bodyStart, bodyStart + contentLength);
           nextPos = bodyStart + contentLength;
         } else if (eof) {
-          rawBody = Arrays.copyOfRange(data, bodyStart, data.length);
-          nextPos = data.length;
+          rawBody = Arrays.copyOfRange(data, bodyStart, end);
+          nextPos = end;
         } else {
           break;
         }
@@ -672,25 +715,23 @@ final class GuestNetwork {
         e.respBody = decoded;
         e.gzip = decodedGzip;
         Certificate[] certs = null;
-        if (socket instanceof SSLSocket ssl) {
+        Socket sock = socketRef.get();
+        if (sock instanceof SSLSocket ssl) {
           try { certs = ssl.getSession().getPeerCertificates(); } catch (Exception ignored) {}
         }
         net.record(e, certs);
         pos = nextPos;
       }
-      if (pos > 0) {
-        respBuf.reset();
-        if (pos < data.length) respBuf.write(data, pos, data.length - pos);
-      }
+      if (pos > respBuf.head) respBuf.consume(pos);
     }
 
     private record Chunked(byte[] body, int end) {}
 
-    private static Chunked parseChunked(byte[] data, int start) {
+    private static Chunked parseChunked(byte[] data, int start, int limit) {
       ByteArrayOutputStream out = new ByteArrayOutputStream();
       int pos = start;
       while (true) {
-        int lineEnd = indexOfCrlf(data, pos);
+        int lineEnd = indexOfCrlf(data, pos, limit);
         if (lineEnd < 0) return null;
         String lenLine = new String(data, pos, lineEnd - pos, StandardCharsets.ISO_8859_1).split(";", 2)[0].trim();
         int size;
@@ -698,25 +739,25 @@ final class GuestNetwork {
         pos = lineEnd + 2;
         if (size == 0) {
           while (true) {
-            int tEnd = indexOfCrlf(data, pos);
+            int tEnd = indexOfCrlf(data, pos, limit);
             if (tEnd < 0) return null;
             if (tEnd == pos) return new Chunked(out.toByteArray(), tEnd + 2);
             pos = tEnd + 2;
           }
         }
-        if (data.length - pos < size + 2) return null;
+        if (limit - pos < size + 2) return null;
         out.write(data, pos, size);
         pos += size + 2;
       }
     }
 
-    private static int indexOfCrlf(byte[] data, int from) {
-      for (int i = from; i + 1 < data.length; i++) if (data[i] == '\r' && data[i + 1] == '\n') return i;
+    private static int indexOfCrlf(byte[] data, int from, int limit) {
+      for (int i = from; i + 1 < limit; i++) if (data[i] == '\r' && data[i + 1] == '\n') return i;
       return -1;
     }
 
-    private static int indexOfCrlfCrlf(byte[] data, int from) {
-      for (int i = from; i + 3 < data.length; i++)
+    private static int indexOfCrlfCrlf(byte[] data, int from, int limit) {
+      for (int i = from; i + 3 < limit; i++)
         if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n') return i;
       return -1;
     }

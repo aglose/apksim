@@ -783,6 +783,7 @@ public final class Main {
       System.err.println("[apksim] " + started);
     }
     running[0] = vm;
+    vm.watchdog = anr;
     anr.attach(vm);
     anr.turn(true);
     if (child) {
@@ -968,10 +969,12 @@ public final class Main {
           if (quit || app.finished()) r.sent().await(1, TimeUnit.SECONDS);
         }
       } catch (Vm.Thrown e) {
+        anr.idle();
         saveCrashBundle(vm, e);
         throw e;
       }
     } finally {
+      anr.idle();
       vm.net.flush();
       activeWindow = null;
       try { ArtTracer.stopOnExit(); } catch (Throwable ignored) {}
@@ -1041,7 +1044,9 @@ public final class Main {
     if (skin != null) { flags.add("--skin"); flags.add(skin); }
     if (deviceKind != null) { flags.add("--device-kind"); flags.add(deviceKind); }
     if (recording != null) { flags.add("--network"); flags.add("replay"); flags.add(recording.toAbsolutePath().toString()); }
-    if (recordFile != null) { flags.add("--network"); flags.add("record"); flags.add(recordFile.toAbsolutePath().toString()); }
+    // Do not pass --network record FILE to child processes: each child would overwrite the parent's HAR.
+    flags.add("--anr-timeout");
+    flags.add(Integer.toString(debug ? 0 : anrTimeout));
     if (networkInspect) { flags.add("--network-inspect"); flags.add("--network-inspect-rules"); flags.add(Integer.toString(networkInspectRules)); }
     if (networkRedact != null) { flags.add("--network-redact"); flags.add(networkRedact); }
     if (networkMatch != null) { flags.add("--network-match"); flags.add(networkMatch); }

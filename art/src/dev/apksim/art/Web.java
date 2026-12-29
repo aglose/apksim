@@ -877,8 +877,11 @@ final class Web extends Box.Absolute {
           if (s.length > 0 && s[0].startsWith("{\"k\":\"mp\"")) {
             if (owner != null) owner.answerBridge(n[2], "");
             Map<String, Object> msg = BrowserJson.parseObject(s[0]);
+            String origin = s.length > 1 && s[1] != null ? s[1] : "null";
+            boolean mainFrame = n.length <= 3 || n[3] != 0;
+            long frameToken = n.length > 4 ? n[4] : 0;
             vm.framework.loopers.postMain(() -> {
-              if (browser == owner && !destroyed) webMessages.handle(msg);
+              if (browser == owner && !destroyed) webMessages.handle(msg, origin, mainFrame, frameToken);
             });
             return;
           }
@@ -931,7 +934,7 @@ final class Web extends Box.Absolute {
         }
         case BrowserProvider.EV_COMMITTED -> {
           webSockets.closeAll();
-          webMessages.clearDocument();
+          webMessages.onCommit(s.length > 0 ? s[0] : null);
           webInput.reset();
           webField.reset();
           if (tree != null) tree.reset();
@@ -1924,6 +1927,12 @@ final class Web extends Box.Absolute {
   void freeMemory() {}
   void evalInternal(String script) {
     if (browser != null && !destroyed && jsEnabled()) browser.evaluate(script, false, null);
+  }
+
+  void evalInFrame(long frameToken, String expectedOrigin, String script) {
+    if (browser == null || destroyed || !jsEnabled()) return;
+    if (Mac.profiles()) Mac.evaluateInFrame(browser.id(), frameToken, expectedOrigin, script);
+    else browser.evaluate(script, false, null);
   }
 
   void destroy() {

@@ -142,6 +142,7 @@ final class GuestFiles {
   interface InotifyHook {
     void onEvent(int kind, String path, long nodeId, boolean dir);
     void onMove(String fromPath, String toPath, long nodeId, boolean dir);
+    default void onDeleteSelf(long nodeId) {}
   }
   record WatchTarget(long id, String path, boolean dir, int errno) {}
   record Resolved(String path, Node node, int errno) {}
@@ -465,7 +466,7 @@ final class GuestFiles {
     for (var entry : tree.entrySet()) {
       String path = entry.getKey();
       Node n = entry.getValue();
-      if (!writable(path) || n.fixed) continue;
+      if (!writable(path) || n.fixed || n.target != null || n.fifo) continue;
       if (n.host != null) Database.recoverForSave(n.host);
       long length = n.folder() ? -1 : n.host == null ? n.size : n.spill.size();
       if (length > LIMIT || (total += Math.max(0, length)) > LIMIT) throw new IOException("ART data slot exceeds guest quota");
@@ -493,7 +494,7 @@ final class GuestFiles {
     for (var entry : tree.entrySet()) {
       String path = entry.getKey();
       Node n = entry.getValue();
-      if (!writable(path) || n.fixed || n.folder()) continue;
+      if (!writable(path) || n.fixed || n.folder() || n.target != null || n.fifo) continue;
       if (path.endsWith("-shm") || path.endsWith("-journal")) continue;
       if (n.host != null && database != null) database.flush(n.host, false);
       long length = n.host == null ? n.size : n.spill.size();
@@ -810,23 +811,40 @@ final class GuestFiles {
     return r.errno == 0 && r.node != null ? r.node.target : null;
   }
 
+  private String resolveForMutation(String path) {
+    if (path == null || path.isEmpty() || path.equals("/")) return path;
+    Resolved r = resolvePath(path, false);
+    if (r.errno == 0 || (r.errno == 2 && !r.path.isEmpty())) return r.path;
+    String p = parent(path);
+    if (p == null) return normalizeAliases(path);
+    String resolvedParent = resolveForMutation(p);
+    String name = path.substring(path.lastIndexOf('/') + 1);
+    return resolvedParent.equals("/") ? "/" + name : resolvedParent + "/" + name;
+  }
+
   private boolean make(String path, boolean folder, boolean parents) {
-    if (!writable(path) || has(path) || path.length() > MAX_PATH) return false;
-    ProcessFiles there = away(path);
+    String key = resolveForMutation(path);
+    if (!writable(key) || has(key) || key.length() > MAX_PATH) return false;
+    ProcessFiles there = away(key);
     if (there != null) {
-      if (!there.make(path, folder, parents)) return false;
-      tell(FileWatch.CREATE, path);
+      if (!there.make(key, folder, parents)) return false;
+      tell(FileWatch.CREATE, key);
       return true;
     }
-    String dir = parent(path);
+    String dir = parent(key);
     if (!isDir(dir) && !(parents && make(dir, true, true))) return false;
+    // Re-resolve after parents may have been created or resolved through a symlink.
+    if (parents) {
+      key = resolveForMutation(key);
+      if (!writable(key) || has(key) || key.length() > MAX_PATH) return false;
+    }
     if (tree.size() + unlinked.size() >= MAX_ENTRIES) return false;
     Node node = new Node(folder);
     node.id = ++nextId;
-    node.currentPath = path;
-    tree.put(path, node);
-    tell(FileWatch.CREATE, path);
-    notifyInotify(ArmInotify.IN_CREATE, node, path);
+    node.currentPath = key;
+    tree.put(key, node);
+    tell(FileWatch.CREATE, key);
+    notifyInotify(ArmInotify.IN_CREATE, node, key);
     return true;
   }
 
@@ -865,56 +883,62 @@ final class GuestFiles {
   private boolean delete(String path) { return delete(path, true); }
 
   private boolean delete(String path, boolean notify) {
-    ProcessFiles there = away(path);
+    String key = resolveForMutation(path);
+    ProcessFiles there = away(key);
     if (there != null) {
-      if (!there.delete(path)) return false;
-      if (notify) tell(FileWatch.DELETE, path);
+      if (!there.delete(key)) return false;
+      if (notify) tell(FileWatch.DELETE, key);
       return true;
     }
-    Node n = tree.get(path);
-    if (!writable(path) || n == null || n.folder() && list(path).length > 0) return false;
-    tree.remove(path);
+    Node n = tree.get(key);
+    if (!writable(key) || n == null || n.folder() && list(key).length > 0) return false;
+    tree.remove(key);
     n.links = 0;
     if (n.handles > 0) unlinked.put(n, true);
     n.release();
     if (notify) {
-      tell(FileWatch.DELETE, path);
-      notifyInotify(ArmInotify.IN_DELETE, n, path);
+      tell(FileWatch.DELETE, key);
+      notifyInotify(ArmInotify.IN_DELETE, n, key);
     }
     return true;
   }
 
   private boolean rename(String src, String dst) {
-    ProcessFiles there = away(src);
+    String from = resolveForMutation(src);
+    String to = resolveForMutation(dst);
+    ProcessFiles there = away(from);
     if (there != null) {
-      if (!writable(dst) || !there.rename(src, dst)) return false;
-      tell(FileWatch.MOVED_FROM, src);
-      tell(FileWatch.MOVED_TO, dst);
+      if (!writable(to) || !there.rename(from, to)) return false;
+      tell(FileWatch.MOVED_FROM, from);
+      tell(FileWatch.MOVED_TO, to);
       return true;
     }
-    Node n = tree.get(src), old = tree.get(dst);
-    if (n == null || !writable(src) || !writable(dst) || !isDir(parent(dst)) || dst.startsWith(src + "/")) return false;
-    if (src.equals(dst)) return true;
-    if (old != null && (old.folder() != n.folder() || old.folder() && list(dst).length > 0)) return false;
+    Node n = tree.get(from), old = tree.get(to);
+    if (n == null || !writable(from) || !writable(to) || !isDir(parent(to)) || to.startsWith(from + "/")) return false;
+    if (from.equals(to)) return true;
+    if (old != null && (old.folder() != n.folder() || old.folder() && list(to).length > 0)) return false;
     Map<String, Node> moved = new LinkedHashMap<>();
-    String prefix = src + "/";
-    for (String key : tree.tailMap(src, true).keySet()) {
-      if (!key.startsWith(src)) break;
-      if (!key.equals(src) && !key.startsWith(prefix)) continue;
-      String newName = dst + key.substring(src.length());
+    String prefix = from + "/";
+    for (String key : tree.tailMap(from, true).keySet()) {
+      if (!key.startsWith(from)) break;
+      if (!key.equals(from) && !key.startsWith(prefix)) continue;
+      String newName = to + key.substring(from.length());
       if (newName.length() > MAX_PATH) return false;
       moved.put(newName, tree.get(key));
     }
-    if (old != null) delete(dst, false);
-    tree.keySet().removeIf(key -> key.equals(src) || key.startsWith(prefix));
+    InotifyHook hook = inotify;
+    if (old != null) {
+      delete(to, false);
+      if (hook != null && old.id != 0) hook.onDeleteSelf(old.id);
+    }
+    tree.keySet().removeIf(key -> key.equals(from) || key.startsWith(prefix));
     for (var e : moved.entrySet()) {
       e.getValue().currentPath = e.getKey();
       tree.put(e.getKey(), e.getValue());
     }
-    tell(FileWatch.MOVED_FROM, src);
-    tell(FileWatch.MOVED_TO, dst);
-    InotifyHook hook = inotify;
-    if (hook != null && n.id != 0) hook.onMove(src, dst, n.id, n.folder());
+    tell(FileWatch.MOVED_FROM, from);
+    tell(FileWatch.MOVED_TO, to);
+    if (hook != null && n.id != 0) hook.onMove(from, to, n.id, n.folder());
     return true;
   }
 

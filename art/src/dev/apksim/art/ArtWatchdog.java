@@ -38,9 +38,13 @@ final class ArtWatchdog {
   void turn(boolean awaitingFirstFrame) {
     if (limitSeconds <= 0 || stopped) return;
     busySince = System.nanoTime();
-    if (!awaitingFirstFrame && firstFrame) firstFrame = false;
+    firstFrame = awaitingFirstFrame;
     if (main == null) main = Thread.currentThread();
     if (!started) start();
+  }
+
+  void beat() {
+    if (busySince != 0) busySince = System.nanoTime();
   }
 
   void idle() {

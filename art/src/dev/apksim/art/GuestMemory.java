@@ -27,6 +27,7 @@ final class GuestMemory {
     GuestFiles storage;
     long fileOffset;
     int backingOffset; // offset inside backing/sharedBlock for start
+    BitSet dirtyPages; // pages written through this mapping (for MAP_SHARED file sync)
 
     long end() { return start + length; }
 
@@ -38,18 +39,31 @@ final class GuestMemory {
 
     void put(long addr, byte value) {
       int idx = backingOffset + (int) (addr - start);
-      if (sharedBlock != null) sharedBlock.bytes[idx] = value;
-      else backing[idx] = value;
+      if (sharedBlock != null) {
+        sharedBlock.bytes[idx] = value;
+      } else {
+        backing[idx] = value;
+        if (shared && fileNode != null) {
+          if (dirtyPages == null) dirtyPages = new BitSet();
+          dirtyPages.set((int) ((addr - start) / PAGE));
+        }
+      }
     }
 
     void sync() throws IOException {
-      if (!shared || fileNode == null || (prot & PROT_WRITE) == 0) return;
+      if (!shared || fileNode == null || (prot & PROT_WRITE) == 0 || dirtyPages == null || dirtyPages.isEmpty()) return;
       synchronized (storage) {
-        int count = (int) Math.min(requested, Math.max(0L, fileNode.size - fileOffset));
-        if (count > 0) {
-          fileNode.write((int) fileOffset, backing, backingOffset, count);
-          fileNode.modified = System.currentTimeMillis();
+        long fileEnd = Math.min(requested, Math.max(0L, fileNode.size - fileOffset));
+        for (int p = dirtyPages.nextSetBit(0); p >= 0; p = dirtyPages.nextSetBit(p + 1)) {
+          long relOff = (long) p * PAGE;
+          if (relOff >= fileEnd) break;
+          int count = (int) Math.min(PAGE, fileEnd - relOff);
+          if (count > 0) {
+            fileNode.write((int) (fileOffset + relOff), backing, backingOffset + (int) relOff, count);
+          }
         }
+        fileNode.modified = System.currentTimeMillis();
+        dirtyPages.clear();
       }
     }
   }

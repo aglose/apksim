@@ -77,7 +77,14 @@ public class MediaRecorder {
   private volatile RuntimeException drainFailure;
   private volatile int videoFrames;
   private volatile long lastVideoPtsUs = -1;
-  private long startElapsedNs, startNanoTime, elapsedNs;
+  private long startElapsedNs, startNanoTime, elapsedGuestNs, elapsedHostNs;
+  private int maxDurationMs;
+  private long maxFileSizeBytes;
+  private long writtenBytes;
+  private boolean maxDurationReached, maxFileSizeReached;
+  private volatile OnErrorListener errorListener;
+  private volatile OnInfoListener infoListener;
+  private Handler callbackHandler;
 
   public MediaRecorder() {}
   public MediaRecorder(Context context) { Objects.requireNonNull(context); }
@@ -185,8 +192,15 @@ public class MediaRecorder {
     hasLocation = true;
   }
 
-  public synchronized void setMaxDuration(int max_duration_ms) throws IllegalArgumentException { when(state == INITIAL && formatSet); }
-  public synchronized void setMaxFileSize(long max_filesize_bytes) throws IllegalArgumentException { when(state == INITIAL && formatSet); }
+  public synchronized void setMaxDuration(int max_duration_ms) throws IllegalArgumentException {
+    when(state == INITIAL && formatSet);
+    maxDurationMs = max_duration_ms;
+  }
+
+  public synchronized void setMaxFileSize(long max_filesize_bytes) throws IllegalArgumentException {
+    when(state == INITIAL && formatSet);
+    maxFileSizeBytes = max_filesize_bytes;
+  }
 
   public synchronized void setOutputFile(FileDescriptor fd) throws IllegalStateException {
     when(state == INITIAL);
@@ -229,8 +243,24 @@ public class MediaRecorder {
     return audioSource == AudioSource.CAMCORDER || audioSource == AudioSource.VOICE_COMMUNICATION;
   }
 
-  public void setOnErrorListener(OnErrorListener l) {}
-  public void setOnInfoListener(OnInfoListener listener) {}
+  public void setOnErrorListener(OnErrorListener l) { errorListener = l; }
+  public void setOnInfoListener(OnInfoListener listener) { infoListener = listener; }
+
+  private void notifyInfo(int what, int extra) {
+    OnInfoListener l = infoListener;
+    if (l == null) return;
+    Handler h = callbackHandler;
+    if (h != null) h.post(() -> l.onInfo(this, what, extra));
+    else l.onInfo(this, what, extra);
+  }
+
+  private void notifyError(int what, int extra) {
+    OnErrorListener l = errorListener;
+    if (l == null) return;
+    Handler h = callbackHandler;
+    if (h != null) h.post(() -> l.onError(this, what, extra));
+    else l.onError(this, what, extra);
+  }
 
   private static int aacRateIndex(int rate) {
     for (int i = 0; i < AAC_RATES.length; i++) if (AAC_RATES[i] == rate) return i;
@@ -315,25 +345,38 @@ public class MediaRecorder {
               ByteBuffer buf = codec.getOutputBuffer(index);
               boolean isConfig = (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
               boolean isEos = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+              int fireInfo = 0;
               if (!isConfig && info.size > 0 && buf != null) {
                 synchronized (MediaRecorder.this) {
-                  if (muxer != null && muxerStarted && videoTrack >= 0) {
-                    muxer.writeSampleData(videoTrack, buf, info);
-                    videoFrames++;
-                    lastVideoPtsUs = info.presentationTimeUs;
+                  if (muxer != null && muxerStarted && videoTrack >= 0 && !maxDurationReached && !maxFileSizeReached) {
+                    if (maxDurationMs > 0 && info.presentationTimeUs >= maxDurationMs * 1000L) {
+                      maxDurationReached = true;
+                      fireInfo = MEDIA_RECORDER_INFO_MAX_DURATION_REACHED;
+                    } else if (maxFileSizeBytes > 0 && writtenBytes + info.size > maxFileSizeBytes) {
+                      maxFileSizeReached = true;
+                      fireInfo = MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED;
+                    } else {
+                      muxer.writeSampleData(videoTrack, buf, info);
+                      writtenBytes += info.size;
+                      videoFrames++;
+                      lastVideoPtsUs = info.presentationTimeUs;
+                    }
                   }
                 }
               }
               codec.releaseOutputBuffer(index, false);
+              if (fireInfo != 0) notifyInfo(fireInfo, 0);
               if (isEos) eosLatch.countDown();
             } catch (RuntimeException e) {
               drainFailure = e;
+              notifyError(MEDIA_RECORDER_ERROR_UNKNOWN, 0);
               eosLatch.countDown();
             }
           }
 
           @Override public void onError(MediaCodec codec, MediaCodec.CodecException e) {
             drainFailure = e;
+            notifyError(MEDIA_RECORDER_ERROR_UNKNOWN, 0);
             eosLatch.countDown();
           }
         }, new Handler(drainThread.getLooper()));
@@ -344,9 +387,11 @@ public class MediaRecorder {
         } else {
           surface = videoCodec.createInputSurface();
         }
-        videoCodec.setInputFilter(true, 0L, 0L, 0L);
+        videoCodec.setInputFilter(true, 0L, 0L, 0L, 0L);
         videoCodec.start();
       }
+      android.os.Looper looper = android.os.Looper.myLooper();
+      callbackHandler = looper != null ? new Handler(looper) : new Handler(android.os.Looper.getMainLooper());
       state = PREPARED;
     } catch (IOException | RuntimeException e) {
       cleanupResources();
@@ -357,20 +402,25 @@ public class MediaRecorder {
 
   public synchronized void start() throws IllegalStateException {
     when(state == PREPARED);
-    elapsedNs = 0;
+    elapsedGuestNs = 0;
+    elapsedHostNs = 0;
+    writtenBytes = 0;
+    maxDurationReached = false;
+    maxFileSizeReached = false;
     paused = false;
     startElapsedNs = SystemClock.elapsedRealtimeNanos();
     startNanoTime = System.nanoTime();
-    if (videoCodec != null) videoCodec.setInputFilter(false, startNanoTime, startElapsedNs, 0L);
+    if (videoCodec != null) videoCodec.setInputFilter(false, startNanoTime, startElapsedNs, 0L, 0L);
     state = RECORDING;
   }
 
   public synchronized void pause() throws IllegalStateException {
     when(state == RECORDING);
     if (!paused) {
-      elapsedNs += SystemClock.elapsedRealtimeNanos() - startElapsedNs;
+      elapsedGuestNs += Math.max(0L, SystemClock.elapsedRealtimeNanos() - startElapsedNs);
+      elapsedHostNs += Math.max(0L, System.nanoTime() - startNanoTime);
       paused = true;
-      if (videoCodec != null) videoCodec.setInputFilter(true, startNanoTime, startElapsedNs, elapsedNs);
+      if (videoCodec != null) videoCodec.setInputFilter(true, startNanoTime, startElapsedNs, elapsedHostNs, elapsedGuestNs);
     }
   }
 
@@ -380,13 +430,16 @@ public class MediaRecorder {
       startElapsedNs = SystemClock.elapsedRealtimeNanos();
       startNanoTime = System.nanoTime();
       paused = false;
-      if (videoCodec != null) videoCodec.setInputFilter(false, startNanoTime, startElapsedNs, elapsedNs);
+      if (videoCodec != null) videoCodec.setInputFilter(false, startNanoTime, startElapsedNs, elapsedHostNs, elapsedGuestNs);
     }
   }
 
   private long elapsedUs() {
-    long totalNs = elapsedNs + (paused ? 0 : Math.max(0L, SystemClock.elapsedRealtimeNanos() - startElapsedNs));
-    return Math.max(1L, totalNs / 1000L);
+    long totalGuest = elapsedGuestNs + (paused ? 0 : Math.max(0L, SystemClock.elapsedRealtimeNanos() - startElapsedNs));
+    long totalHost = elapsedHostNs + (paused ? 0 : Math.max(0L, System.nanoTime() - startNanoTime));
+    long us = Math.max(totalGuest, totalHost) / 1000L;
+    if (lastVideoPtsUs > 0) us = Math.max(us, lastVideoPtsUs + 1);
+    return Math.max(1L, us);
   }
 
   public void stop() throws IllegalStateException {
@@ -397,7 +450,7 @@ public class MediaRecorder {
       codecToFinish = videoCodec;
       latch = eosLatch;
       if (codecToFinish != null) {
-        codecToFinish.setInputFilter(true, startNanoTime, startElapsedNs, elapsedNs);
+        codecToFinish.setInputFilter(true, startNanoTime, startElapsedNs, elapsedHostNs, elapsedGuestNs);
         codecToFinish.signalEndOfInputStream();
       }
     }
@@ -491,7 +544,12 @@ public class MediaRecorder {
     outputFd = null;
     outputPath = null;
     persistentSurface = null;
-    elapsedNs = startElapsedNs = startNanoTime = 0;
+    elapsedGuestNs = elapsedHostNs = startElapsedNs = startNanoTime = 0;
+    maxDurationMs = 0;
+    maxFileSizeBytes = 0;
+    writtenBytes = 0;
+    maxDurationReached = maxFileSizeReached = false;
+    callbackHandler = null;
     state = INITIAL;
   }
 

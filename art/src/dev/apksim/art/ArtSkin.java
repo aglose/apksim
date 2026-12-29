@@ -42,6 +42,9 @@ final class ArtSkin {
   private volatile Data skin;
   private byte[] frame, frameLand, mask, coverFrame;
   private int frameW, frameH, coverW, coverH;
+  private byte[] cachedImgBytes;
+  private int cachedTurns = -1;
+  private BufferedImage cachedTurnedFrame;
 
   private static volatile Path builtin;
   private static boolean builtinTried;
@@ -192,9 +195,16 @@ final class ArtSkin {
     return new int[] {b.getInt(16), b.getInt(20)};
   }
 
+  private static boolean unsafeRelativePath(String f) {
+    if (f == null) return false;
+    if (f.contains("..") || f.startsWith("/") || f.contains("\\") || f.contains(":")) return true;
+    try { return Path.of(f).isAbsolute(); }
+    catch (InvalidPathException e) { return true; }
+  }
+
   private void loadImages(Vm vm, Data s) throws IOException {
     for (String f : new String[] {s.frame, s.frameLand, s.mask}) {
-      if (f != null && (f.contains("..") || f.startsWith("/") || f.contains("\\")))
+      if (unsafeRelativePath(f))
         throw new IOException("skin " + s.name + ": " + f + " must be a file inside the skin's folder");
     }
     byte[] f = Files.readAllBytes(s.dir.resolve(s.frame));
@@ -231,7 +241,7 @@ final class ArtSkin {
     int[] cfs = null;
     if (s.cover != null) {
       Data c = s.cover;
-      if (c.frame.contains("..") || c.frame.startsWith("/") || c.frame.contains("\\"))
+      if (unsafeRelativePath(c.frame))
         throw new IOException("skin " + s.name + ": " + c.frame + " must be a file inside the skin's folder");
       cf = Files.readAllBytes(s.dir.resolve(c.frame));
       cfs = pngSize(cf, c.frame);
@@ -245,11 +255,17 @@ final class ArtSkin {
     mask = m;
     coverFrame = cf;
     if (cf != null) { coverW = cfs[0]; coverH = cfs[1]; }
+    cachedImgBytes = null;
+    cachedTurns = -1;
+    cachedTurnedFrame = null;
   }
 
   private void clear() {
     skin = null;
     frame = frameLand = mask = coverFrame = null;
+    cachedImgBytes = null;
+    cachedTurns = -1;
+    cachedTurnedFrame = null;
   }
 
   static boolean fits(Data s, DeviceProfile d, int w, int h) {
@@ -459,8 +475,17 @@ final class ArtSkin {
       imgBytes = frame;
       turns = l.quarterTurns;
     }
-    BufferedImage frameImg = ImageIO.read(new ByteArrayInputStream(imgBytes));
-    if (frameImg == null) return null;
+    BufferedImage turned;
+    if (cachedTurnedFrame != null && cachedImgBytes == imgBytes && cachedTurns == turns) {
+      turned = cachedTurnedFrame;
+    } else {
+      BufferedImage frameImg = ImageIO.read(new ByteArrayInputStream(imgBytes));
+      if (frameImg == null) return null;
+      turned = turns == 0 ? frameImg : rotate(frameImg, turns);
+      cachedImgBytes = imgBytes;
+      cachedTurns = turns;
+      cachedTurnedFrame = turned;
+    }
     BufferedImage out = new BufferedImage(l.outerW, l.outerH, BufferedImage.TYPE_INT_ARGB);
     Graphics2D g = out.createGraphics();
     try {
@@ -474,7 +499,6 @@ final class ArtSkin {
       g.fillRect(l.holeX, l.holeY, l.holeW, l.holeH);
       g.drawImage(screen, l.screenX, l.screenY, l.screenW, l.screenH, null);
       g.setClip(null);
-      BufferedImage turned = turns == 0 ? frameImg : rotate(frameImg, turns);
       g.drawImage(turned, 0, 0, l.outerW, l.outerH, null);
     } finally {
       g.dispose();

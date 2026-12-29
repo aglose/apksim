@@ -1,5 +1,7 @@
 package android.media.audiofx;
 
+import android.os.Handler;
+import android.os.Looper;
 import java.util.Arrays;
 
 /** Waveform and FFT capture API matching AOSP defaults (128..1024 samples, 20000 mHz, 44.1 kHz). */
@@ -15,6 +17,10 @@ public class Visualizer {
   private int scalingMode = SCALING_MODE_NORMALIZED;
   private int measurementMode = MEASUREMENT_MODE_NONE;
   private OnDataCaptureListener listener;
+  private int captureRateMhz;
+  private boolean captureWaveform, captureFft;
+  private Handler callbackHandler;
+  private Runnable tick;
 
   public interface OnDataCaptureListener {
     void onWaveFormDataCapture(Visualizer visualizer, byte[] waveform, int samplingRate);
@@ -36,6 +42,7 @@ public class Visualizer {
   }
 
   public synchronized void release() {
+    cancelCallbacks();
     state = STATE_UNINITIALIZED;
     listener = null;
   }
@@ -43,6 +50,8 @@ public class Visualizer {
   public synchronized int setEnabled(boolean enabled) throws IllegalStateException {
     checkState("setEnabled()");
     state = enabled ? STATE_ENABLED : STATE_INITIALIZED;
+    if (enabled) scheduleCallbacks();
+    else cancelCallbacks();
     return SUCCESS;
   }
 
@@ -119,7 +128,59 @@ public class Visualizer {
   public synchronized int setDataCaptureListener(OnDataCaptureListener listener, int rate, boolean waveform, boolean fft) {
     checkState("setDataCaptureListener()");
     if (listener != null && (rate <= 0 || rate > getMaxCaptureRate())) return ERROR_BAD_VALUE;
+    cancelCallbacks();
     this.listener = listener;
+    this.captureRateMhz = rate;
+    this.captureWaveform = waveform;
+    this.captureFft = fft;
+    if (listener != null) {
+      Looper l = Looper.myLooper();
+      callbackHandler = new Handler(l != null ? l : Looper.getMainLooper());
+      if (state == STATE_ENABLED) scheduleCallbacks();
+    } else {
+      callbackHandler = null;
+    }
     return SUCCESS;
+  }
+
+  private void cancelCallbacks() {
+    if (callbackHandler != null && tick != null) callbackHandler.removeCallbacks(tick);
+    tick = null;
+  }
+
+  private void scheduleCallbacks() {
+    cancelCallbacks();
+    if (state != STATE_ENABLED || listener == null || callbackHandler == null || (!captureWaveform && !captureFft)) return;
+    final long periodMs = Math.max(50L, 1_000_000L / Math.max(1, captureRateMhz));
+    final Runnable r = new Runnable() {
+      @Override public void run() {
+        OnDataCaptureListener l;
+        boolean wf, ft;
+        int sz;
+        Handler h;
+        synchronized (Visualizer.this) {
+          if (state != STATE_ENABLED || tick != this || listener == null) return;
+          l = listener;
+          wf = captureWaveform;
+          ft = captureFft;
+          sz = captureSize;
+          h = callbackHandler;
+        }
+        if (wf) {
+          byte[] data = new byte[sz];
+          Arrays.fill(data, (byte) 0x80);
+          l.onWaveFormDataCapture(Visualizer.this, data, 44100000);
+        }
+        if (ft) {
+          byte[] data = new byte[sz];
+          l.onFftDataCapture(Visualizer.this, data, 44100000);
+        }
+        synchronized (Visualizer.this) {
+          if (state == STATE_ENABLED && tick == this && h != null) h.postDelayed(this, periodMs);
+        }
+      }
+    };
+    tick = r;
+    callbackHandler.postDelayed(r, periodMs);
   }
 }

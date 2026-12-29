@@ -19,6 +19,10 @@ import javax.net.ssl.*;
 final class GuestHttp {
   private static final int DEFAULT_TIMEOUT = 30_000;
   private static final int MAX_REDIRECTS = 5;
+  private static final int MAX_TEE_BYTES = 8 * 1024 * 1024;
+
+  /** Marker for connections already recorded by GuestHttp / GuestNetwork. */
+  interface Observed {}
 
   private GuestHttp() {}
 
@@ -27,18 +31,77 @@ final class GuestHttp {
     return "https".equalsIgnoreCase(url.getProtocol()) ? new Secure(x) : new Plain(x);
   }
 
-  /** Execute one live HTTP/1.1 exchange (used by GuestHttp, RuleWire, and replay fetch:OUT). */
+  /** Execute one live HTTP/1.1 exchange (used by GuestHttp, ReplayWire, and replay fetch:OUT). */
   record LiveResult(int status, String reason, List<Header> headers, byte[] rawBody, byte[] decodedBody,
-                    boolean gzip, Certificate[] certs, long elapsedMs) {}
+                    boolean gzip, Certificate[] certs, String cipherSuite, long elapsedMs) {}
 
   static LiveResult executeLive(Vm vm, String method, String urlString, List<Header> reqHeaders, byte[] reqBody,
                                 SSLSocketFactory customFactory, HostnameVerifier customVerifier,
                                 int connectTimeout, int readTimeout, boolean followRedirects) throws IOException {
+    return executeLive(vm, method, urlString, reqHeaders, reqBody, customFactory, customVerifier,
+        connectTimeout, readTimeout, followRedirects, -1L);
+  }
+
+  static LiveResult executeLive(Vm vm, String method, String urlString, List<Header> reqHeaders, byte[] reqBody,
+                                SSLSocketFactory customFactory, HostnameVerifier customVerifier,
+                                int connectTimeout, int readTimeout, boolean followRedirects,
+                                long maxBodyBytes) throws IOException {
+    Opened opened = openLive(vm, method, urlString, reqHeaders, reqBody, customFactory, customVerifier,
+        connectTimeout, readTimeout, followRedirects);
+    try {
+      boolean chunked = opened.chunked;
+      byte[] rawBody;
+      if (opened.noBody) {
+        rawBody = new byte[0];
+      } else if (chunked) {
+        rawBody = readAllCapped(new ChunkedInputStream(opened.bin), maxBodyBytes);
+      } else if (opened.contentLength >= 0) {
+        if (maxBodyBytes >= 0 && opened.contentLength > maxBodyBytes) {
+          throw new IOException("HTTP response body exceeds " + maxBodyBytes + " byte limit");
+        }
+        if (opened.contentLength > Integer.MAX_VALUE) {
+          throw new IOException("HTTP response body too large to buffer: " + opened.contentLength);
+        }
+        rawBody = readExact(opened.bin, (int) opened.contentLength);
+      } else {
+        rawBody = readAllCapped(opened.bin, maxBodyBytes);
+      }
+      List<Header> outHeaders = opened.headers;
+      if (chunked) {
+        outHeaders = new ArrayList<>(opened.headers);
+        outHeaders.removeIf(h -> h.name().equalsIgnoreCase("Transfer-Encoding")
+            || h.name().equalsIgnoreCase("Content-Length"));
+        outHeaders.add(new Header("Content-Length", String.valueOf(rawBody.length)));
+        outHeaders = List.copyOf(outHeaders);
+      }
+      byte[] decoded = rawBody;
+      boolean decodedGzip = false;
+      if (opened.gzip && rawBody.length > 0) {
+        try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(rawBody))) {
+          decoded = gis.readAllBytes();
+          decodedGzip = true;
+        } catch (IOException ignored) {}
+      }
+      return new LiveResult(opened.status, opened.reason, outHeaders, rawBody, decoded, decodedGzip,
+          opened.certs, opened.cipherSuite, (System.nanoTime() - opened.t0) / 1_000_000L);
+    } finally {
+      try { opened.wire.close(); } catch (IOException ignored) {}
+    }
+  }
+
+  private record Opened(Socket wire, BufferedInputStream bin, int status, String reason, List<Header> headers,
+                        boolean noBody, boolean chunked, long contentLength, boolean gzip,
+                        Certificate[] certs, String cipherSuite, long t0) {}
+
+  private static Opened openLive(Vm vm, String method, String urlString, List<Header> reqHeaders, byte[] reqBody,
+                                 SSLSocketFactory customFactory, HostnameVerifier customVerifier,
+                                 int connectTimeout, int readTimeout, boolean followRedirects) throws IOException {
     String currentUrl = urlString;
     String currentMethod = method;
     byte[] currentBody = reqBody;
     List<Header> currentHeaders = reqHeaders == null ? List.of() : reqHeaders;
     long t0 = System.nanoTime();
+    HostnameVerifier defaultVerifier = HttpsURLConnection.getDefaultHostnameVerifier();
     for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
       URL u = new URL(currentUrl);
       boolean secure = "https".equalsIgnoreCase(u.getProtocol());
@@ -50,7 +113,7 @@ final class GuestHttp {
       int connectPort = mapped != null && mapped.port() > 0 ? mapped.port() : port;
 
       Socket raw = new Socket(Proxy.NO_PROXY);
-      boolean ok = false;
+      boolean handedOff = false;
       try {
         if (!Connectivity.track(vm, raw)) throw new UnknownHostException("Unable to resolve host \"" + host + "\"");
         Traffic traffic = Connectivity.profile(vm) == dev.apksim.net.TrafficProfile.ONLINE ? null : new Traffic(vm);
@@ -67,17 +130,21 @@ final class GuestHttp {
         raw.setSoTimeout(rTimeout);
         Socket wire = raw;
         Certificate[] certs = null;
+        String cipherSuite = null;
         if (secure) {
           SSLSocketFactory factory = customFactory != null ? customFactory : vm.net.defaultSslSocketFactory();
           SSLSocket ssl = (SSLSocket) factory.createSocket(raw, host, port, true);
+          boolean customNonDefault = customVerifier != null && customVerifier != defaultVerifier;
           SSLParameters params = ssl.getSSLParameters();
-          if (customVerifier == null) params.setEndpointIdentificationAlgorithm("HTTPS");
+          if (!customNonDefault) params.setEndpointIdentificationAlgorithm("HTTPS");
           ssl.setSSLParameters(params);
           ssl.startHandshake();
-          if (customVerifier != null && !customVerifier.verify(host, ssl.getSession())) {
+          if (customNonDefault && !customVerifier.verify(host, ssl.getSession())) {
             throw new SSLPeerUnverifiedException("Hostname " + host + " not verified");
           }
-          try { certs = ssl.getSession().getPeerCertificates(); } catch (SSLPeerUnverifiedException ignored) {}
+          SSLSession session = ssl.getSession();
+          cipherSuite = session.getCipherSuite();
+          try { certs = session.getPeerCertificates(); } catch (SSLPeerUnverifiedException ignored) {}
           wire = ssl;
         }
         OutputStream out = wire.getOutputStream();
@@ -116,7 +183,9 @@ final class GuestHttp {
           String statusLine = readLine(bin);
           if (statusLine == null || !statusLine.startsWith("HTTP/1.")) throw new IOException("invalid HTTP status: " + statusLine);
           String[] parts = statusLine.split(" ", 3);
-          status = Integer.parseInt(parts[1]);
+          if (parts.length < 2) throw new IOException("invalid HTTP status: " + statusLine);
+          try { status = Integer.parseInt(parts[1]); }
+          catch (NumberFormatException e) { throw new IOException("invalid HTTP status code: " + parts[1], e); }
           reason = parts.length > 2 ? parts[2] : "";
           respHeaders.clear();
           for (;;) {
@@ -127,54 +196,53 @@ final class GuestHttp {
           }
         } while (status >= 100 && status < 200);
 
-        String te = headerValue(respHeaders, "Transfer-Encoding");
-        String cl = headerValue(respHeaders, "Content-Length");
-        String ce = headerValue(respHeaders, "Content-Encoding");
-        boolean noBody = "HEAD".equalsIgnoreCase(currentMethod) || status == 204 || status == 304;
-        byte[] rawBody;
-        if (noBody) rawBody = new byte[0];
-        else if (te != null && te.toLowerCase(Locale.ROOT).contains("chunked")) rawBody = readChunked(bin);
-        else if (cl != null && cl.matches("[0-9]{1,18}")) rawBody = readExact(bin, Integer.parseInt(cl));
-        else rawBody = bin.readAllBytes();
-
-        wire.close();
-        ok = true;
-
+        // Android's HttpURLConnection follows same-protocol redirects only (never HTTP <-> HTTPS).
         if (followRedirects && (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)) {
           String loc = headerValue(respHeaders, "Location");
           if (loc != null && !loc.isEmpty()) {
             URL next = new URL(u, loc);
-            if (status == 303 || ((status == 301 || status == 302) && "POST".equalsIgnoreCase(currentMethod))) {
-              currentMethod = "GET";
-              currentBody = new byte[0];
-            }
-            if (!u.getHost().equalsIgnoreCase(next.getHost()) || port != (next.getPort() > 0 ? next.getPort() : next.getDefaultPort())
-                || !u.getProtocol().equalsIgnoreCase(next.getProtocol())) {
-              List<Header> safe = new ArrayList<>();
-              for (Header h : currentHeaders) {
-                String k = h.name().toLowerCase(Locale.ROOT);
-                if (!k.equals("authorization") && !k.equals("cookie")) safe.add(h);
+            if (u.getProtocol().equalsIgnoreCase(next.getProtocol())) {
+              wire.close();
+              if (status == 303 || ((status == 301 || status == 302) && "POST".equalsIgnoreCase(currentMethod))) {
+                currentMethod = "GET";
+                currentBody = new byte[0];
               }
-              currentHeaders = safe;
+              if (!u.getHost().equalsIgnoreCase(next.getHost())
+                  || port != (next.getPort() > 0 ? next.getPort() : next.getDefaultPort())) {
+                List<Header> safe = new ArrayList<>();
+                for (Header h : currentHeaders) {
+                  String k = h.name().toLowerCase(Locale.ROOT);
+                  if (!k.equals("authorization") && !k.equals("cookie")) safe.add(h);
+                }
+                currentHeaders = safe;
+              }
+              currentUrl = next.toExternalForm();
+              continue;
             }
-            currentUrl = next.toExternalForm();
-            continue;
           }
         }
 
-        boolean gzip = ce != null && ce.strip().matches("(?i)(x-)?gzip");
-        byte[] decoded = rawBody;
-        boolean decodedGzip = false;
-        if (gzip && rawBody.length > 0) {
-          try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(rawBody))) {
-            decoded = gis.readAllBytes();
-            decodedGzip = true;
-          } catch (IOException ignored) {}
+        String te = headerValue(respHeaders, "Transfer-Encoding");
+        String cl = headerValue(respHeaders, "Content-Length");
+        String ce = headerValue(respHeaders, "Content-Encoding");
+        boolean noBody = "HEAD".equalsIgnoreCase(currentMethod) || status == 204 || status == 304;
+        boolean chunked = !noBody && te != null && te.toLowerCase(Locale.ROOT).contains("chunked");
+        long contentLength = -1L;
+        if (!noBody && !chunked && cl != null) {
+          try {
+            long parsed = Long.parseLong(cl.trim());
+            if (parsed < 0) throw new IOException("negative Content-Length: " + cl);
+            contentLength = parsed;
+          } catch (NumberFormatException e) {
+            throw new IOException("invalid Content-Length: " + cl, e);
+          }
         }
-        return new LiveResult(status, reason, List.copyOf(respHeaders), rawBody, decoded, decodedGzip, certs,
-            (System.nanoTime() - t0) / 1_000_000L);
+        boolean gzip = ce != null && ce.strip().matches("(?i)(x-)?gzip");
+        handedOff = true;
+        return new Opened(wire, bin, status, reason, List.copyOf(respHeaders), noBody, chunked, contentLength, gzip,
+            certs, cipherSuite, t0);
       } finally {
-        if (!ok) try { raw.close(); } catch (IOException ignored) {}
+        if (!handedOff) try { raw.close(); } catch (IOException ignored) {}
       }
     }
     throw new IOException("too many redirects");
@@ -185,6 +253,14 @@ final class GuestHttp {
                             SSLSocketFactory customFactory, HostnameVerifier customVerifier,
                             int connectTimeout, int readTimeout, boolean followRedirects,
                             Certificate[][] outCerts) throws IOException {
+    return dispatchLive(vm, method, url, reqHeaders, reqBody, customFactory, customVerifier,
+        connectTimeout, readTimeout, followRedirects, outCerts, null);
+  }
+
+  static Reply dispatchLive(Vm vm, String method, String url, List<Header> reqHeaders, byte[] reqBody,
+                            SSLSocketFactory customFactory, HostnameVerifier customVerifier,
+                            int connectTimeout, int readTimeout, boolean followRedirects,
+                            Certificate[][] outCerts, String[] outCipher) throws IOException {
     long wallStart = System.currentTimeMillis();
     GuestInspector.Rule rule = vm.net.inspector.match(method, url);
     long addedMs = 0;
@@ -218,6 +294,7 @@ final class GuestHttp {
     LiveResult res = executeLive(vm, method, targetUrl, reqHeaders, reqBody, customFactory, customVerifier,
         connectTimeout, readTimeout, followRedirects);
     if (outCerts != null && outCerts.length > 0) outCerts[0] = res.certs;
+    if (outCipher != null && outCipher.length > 0) outCipher[0] = res.cipherSuite;
     List<Header> outHeaders = new ArrayList<>(res.headers);
     byte[] wireBody = res.rawBody;
     byte[] recordBody = res.decodedBody;
@@ -312,34 +389,197 @@ final class GuestHttp {
     return buf;
   }
 
-  private static byte[] readChunked(InputStream in) throws IOException {
+  private static byte[] readAllCapped(InputStream in, long maxBytes) throws IOException {
     ByteArrayOutputStream out = new ByteArrayOutputStream();
-    for (;;) {
+    byte[] buf = new byte[16384];
+    long total = 0;
+    int n;
+    while ((n = in.read(buf)) >= 0) {
+      total += n;
+      if (maxBytes >= 0 && total > maxBytes) {
+        throw new IOException("HTTP response body exceeds " + maxBytes + " byte limit");
+      }
+      out.write(buf, 0, n);
+    }
+    return out.toByteArray();
+  }
+
+  /** Streaming HTTP/1.1 chunked decoder. */
+  private static final class ChunkedInputStream extends InputStream {
+    private final InputStream in;
+    private int remaining;
+    private boolean eof;
+    private boolean needCrlf;
+
+    ChunkedInputStream(InputStream in) { this.in = in; }
+
+    private boolean nextChunk() throws IOException {
+      if (eof) return false;
+      if (needCrlf) {
+        readLine(in);
+        needCrlf = false;
+      }
       String line = readLine(in);
       if (line == null) throw new EOFException("truncated chunked body");
-      int size = Integer.parseInt(line.split(";", 2)[0].trim(), 16);
+      int size;
+      try { size = Integer.parseInt(line.split(";", 2)[0].trim(), 16); }
+      catch (NumberFormatException e) { throw new IOException("invalid chunk size: " + line, e); }
+      if (size < 0) throw new IOException("negative chunk size: " + size);
       if (size == 0) {
-        while (true) {
+        for (;;) {
           String trailer = readLine(in);
           if (trailer == null || trailer.isEmpty()) break;
         }
-        return out.toByteArray();
+        eof = true;
+        return false;
       }
-      out.write(readExact(in, size));
-      readLine(in); // trailing CRLF
+      remaining = size;
+      needCrlf = true;
+      return true;
+    }
+
+    @Override public int read() throws IOException {
+      byte[] one = new byte[1];
+      return read(one, 0, 1) < 0 ? -1 : (one[0] & 0xff);
+    }
+
+    @Override public int read(byte[] b, int off, int len) throws IOException {
+      Objects.checkFromIndexSize(off, len, b.length);
+      if (len == 0) return 0;
+      if (remaining == 0 && !nextChunk()) return -1;
+      int n = in.read(b, off, Math.min(len, remaining));
+      if (n < 0) throw new EOFException("truncated chunk data");
+      remaining -= n;
+      return n;
     }
   }
 
-  // ---- HttpURLConnection / HttpsURLConnection backed by executeLive/dispatchLive ----
+  /** Fixed Content-Length streaming reader. */
+  private static final class LimitedInputStream extends InputStream {
+    private final InputStream in;
+    private long remaining;
+
+    LimitedInputStream(InputStream in, long length) {
+      this.in = in;
+      this.remaining = length;
+    }
+
+    @Override public int read() throws IOException {
+      if (remaining <= 0) return -1;
+      int b = in.read();
+      if (b < 0) throw new EOFException("truncated HTTP body");
+      remaining--;
+      return b;
+    }
+
+    @Override public int read(byte[] b, int off, int len) throws IOException {
+      Objects.checkFromIndexSize(off, len, b.length);
+      if (len == 0) return 0;
+      if (remaining <= 0) return -1;
+      int n = in.read(b, off, (int) Math.min(len, remaining));
+      if (n < 0) throw new EOFException("truncated HTTP body");
+      remaining -= n;
+      return n;
+    }
+  }
+
+  /** Tees a live HTTP response stream into GuestNetwork without blocking SSE or large responses. */
+  private static final class TeeStream extends InputStream {
+    private final InputStream delegate;
+    private final Socket wire;
+    private final ByteArrayOutputStream captured = new ByteArrayOutputStream();
+    private final Vm vm;
+    private final long wallStart, t0, addedMs;
+    private final int ruleId, status;
+    private final boolean forwarded, gzip;
+    private final String method, url, reason;
+    private final List<Header> reqHeaders, respHeaders;
+    private final byte[] reqBody;
+    private final Certificate[] certs;
+    private boolean finished;
+
+    TeeStream(InputStream delegate, Socket wire, Vm vm, long wallStart, long t0, int ruleId, long addedMs,
+              boolean forwarded, String method, String url, List<Header> reqHeaders, byte[] reqBody,
+              int status, String reason, List<Header> respHeaders, boolean gzip, Certificate[] certs) {
+      this.delegate = delegate;
+      this.wire = wire;
+      this.vm = vm;
+      this.wallStart = wallStart;
+      this.t0 = t0;
+      this.ruleId = ruleId;
+      this.addedMs = addedMs;
+      this.forwarded = forwarded;
+      this.method = method;
+      this.url = url;
+      this.reqHeaders = reqHeaders;
+      this.reqBody = reqBody;
+      this.status = status;
+      this.reason = reason;
+      this.respHeaders = respHeaders;
+      this.gzip = gzip;
+      this.certs = certs;
+    }
+
+    @Override public int read() throws IOException {
+      int b = delegate.read();
+      if (b >= 0) {
+        if (captured.size() < MAX_TEE_BYTES) captured.write(b);
+      } else {
+        finish();
+      }
+      return b;
+    }
+
+    @Override public int read(byte[] b, int off, int len) throws IOException {
+      int n = delegate.read(b, off, len);
+      if (n > 0) {
+        int room = MAX_TEE_BYTES - captured.size();
+        if (room > 0) captured.write(b, off, Math.min(n, room));
+      } else if (n < 0) {
+        finish();
+      }
+      return n;
+    }
+
+    @Override public int available() throws IOException { return delegate.available(); }
+
+    @Override public void close() throws IOException {
+      finish();
+    }
+
+    synchronized void finish() {
+      if (finished) return;
+      finished = true;
+      try { wire.close(); } catch (IOException ignored) {}
+      byte[] raw = captured.toByteArray();
+      byte[] decoded = raw;
+      boolean decodedGzip = false;
+      if (gzip && raw.length > 0) {
+        try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(raw))) {
+          decoded = gis.readAllBytes();
+          decodedGzip = true;
+        } catch (IOException ignored) {}
+      }
+      HarFile.Entry e = makeEntry(wallStart, (System.nanoTime() - t0) / 1_000_000L, method, url,
+          reqHeaders, reqBody, status, reason, respHeaders, decoded, decodedGzip);
+      vm.net.record(e, certs, ruleId, addedMs, forwarded, null, status < 500);
+    }
+  }
+
+  // ---- HttpURLConnection / HttpsURLConnection backed by streaming openLive or dispatchLive ----
 
   private static final class Exchange {
     final Vm vm;
     final URL url;
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     List<Header> reqHeaders = List.of();
-    Reply reply;
+    int status = -1;
+    String reason = "";
+    List<Header> respHeaders = List.of();
     InputStream in;
+    TeeStream tee;
     Certificate[] certs;
+    String cipherSuite;
     volatile boolean closed;
 
     Exchange(Vm vm, URL url) { this.vm = vm; this.url = url; }
@@ -357,26 +597,89 @@ final class GuestHttp {
       reqHeaders = List.copyOf(captured);
     }
 
-    synchronized Reply answer(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv) throws IOException {
+    synchronized void answer(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv) throws IOException {
       check();
-      if (reply == null) {
-        c.connect();
+      if (status >= 0) return;
+      c.connect();
+      String method = c.getRequestMethod();
+      String urlStr = url.toExternalForm();
+      byte[] reqBody = out.toByteArray();
+      boolean follow = c.getInstanceFollowRedirects() && HttpURLConnection.getFollowRedirects();
+      GuestInspector.Rule rule = vm.net.inspector.match(method, urlStr);
+      // Buffer only when an inspector rule mocks or patches the body; stream everything else live.
+      if (rule != null && (rule.status > 0 || rule.patching)) {
         Certificate[][] certHolder = new Certificate[1][];
-        boolean follow = c.getInstanceFollowRedirects() && HttpURLConnection.getFollowRedirects();
-        reply = dispatchLive(vm, c.getRequestMethod(), url.toExternalForm(), reqHeaders, out.toByteArray(),
-            sf, hv, c.getConnectTimeout(), c.getReadTimeout(), follow, certHolder);
+        String[] cipherHolder = new String[1];
+        Reply reply = dispatchLive(vm, method, urlStr, reqHeaders, reqBody, sf, hv,
+            c.getConnectTimeout(), c.getReadTimeout(), follow, certHolder, cipherHolder);
+        status = reply.status();
+        reason = reply.reason();
+        respHeaders = reply.headers();
         certs = certHolder[0];
+        cipherSuite = cipherHolder[0];
         in = new ByteArrayInputStream(reply.body());
+        return;
       }
-      return reply;
+      long wallStart = System.currentTimeMillis();
+      long addedMs = 0;
+      if (rule != null && rule.latencyMs > 0) {
+        try { Thread.sleep(rule.latencyMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new InterruptedIOException(); }
+        addedMs = rule.latencyMs;
+      }
+      String targetUrl = urlStr;
+      boolean forwarded = false;
+      if (rule != null && rule.forward != null) {
+        forwarded = true;
+        targetUrl = rule.rebase ? GuestInspector.rebaseUrl(rule.forward, urlStr) : rule.forward;
+        if (targetUrl == null) {
+          byte[] msg = "invalid rebase path".getBytes(StandardCharsets.UTF_8);
+          List<Header> hs = List.of(new Header("Content-Type", "text/plain"), new Header("Content-Length", String.valueOf(msg.length)));
+          HarFile.Entry e = makeEntry(wallStart, 0, method, urlStr, reqHeaders, reqBody, 502, "Bad Gateway", hs, msg, false);
+          vm.net.record(e, null, rule.id, addedMs, true, null);
+          status = 502;
+          reason = "Bad Gateway";
+          respHeaders = hs;
+          in = new ByteArrayInputStream(msg);
+          return;
+        }
+      }
+      Opened opened = openLive(vm, method, targetUrl, reqHeaders, reqBody, sf, hv,
+          c.getConnectTimeout(), c.getReadTimeout(), follow);
+      status = opened.status;
+      reason = opened.reason;
+      respHeaders = opened.headers;
+      certs = opened.certs;
+      cipherSuite = opened.cipherSuite;
+      if (opened.noBody) {
+        try { opened.wire.close(); } catch (IOException ignored) {}
+        HarFile.Entry e = makeEntry(wallStart, (System.nanoTime() - opened.t0) / 1_000_000L, method, urlStr,
+            reqHeaders, reqBody, status, reason, respHeaders, new byte[0], false);
+        vm.net.record(e, certs, rule != null ? rule.id : 0, addedMs, forwarded, null);
+        in = new ByteArrayInputStream(new byte[0]);
+      } else {
+        if (status >= 500) vm.net.noteFailure(method + " " + urlStr + ": " + status);
+        InputStream bodyStream = opened.chunked ? new ChunkedInputStream(opened.bin)
+            : opened.contentLength >= 0 ? new LimitedInputStream(opened.bin, opened.contentLength)
+            : opened.bin;
+        tee = new TeeStream(bodyStream, opened.wire, vm, wallStart, opened.t0,
+            rule != null ? rule.id : 0, addedMs, forwarded, method, urlStr, reqHeaders, reqBody,
+            status, reason, respHeaders, opened.gzip, certs);
+        in = tee;
+      }
+    }
+
+    void close() {
+      closed = true;
+      TeeStream t = tee;
+      if (t != null) t.finish();
     }
 
     String header(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv, String name) {
       try {
-        Reply r = answer(c, sf, hv);
-        if (name == null) return "HTTP/1.1 " + r.status() + " " + r.reason();
-        for (int i = r.headers().size() - 1; i >= 0; i--) {
-          Header h = r.headers().get(i);
+        answer(c, sf, hv);
+        if (name == null) return "HTTP/1.1 " + status + " " + reason;
+        for (int i = respHeaders.size() - 1; i >= 0; i--) {
+          Header h = respHeaders.get(i);
           if (name.equalsIgnoreCase(h.name())) return h.value();
         }
       } catch (IOException e) { return null; }
@@ -386,54 +689,54 @@ final class GuestHttp {
     String indexed(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv, int i, boolean key) {
       if (i == 0) return key ? null : header(c, sf, hv, null);
       try {
-        var hs = answer(c, sf, hv).headers();
-        if (i < 1 || i > hs.size()) return null;
-        Header h = hs.get(i - 1);
+        answer(c, sf, hv);
+        if (i < 1 || i > respHeaders.size()) return null;
+        Header h = respHeaders.get(i - 1);
         return key ? h.name() : h.value();
       } catch (IOException e) { return null; }
     }
 
     Map<String, List<String>> headers(HttpURLConnection c, SSLSocketFactory sf, HostnameVerifier hv) {
       try {
+        answer(c, sf, hv);
         Map<String, List<String>> all = new LinkedHashMap<>();
-        Reply r = answer(c, sf, hv);
-        all.put(null, List.of("HTTP/1.1 " + r.status() + " " + r.reason()));
-        for (Header h : r.headers()) all.computeIfAbsent(h.name(), k -> new ArrayList<>()).add(h.value());
+        all.put(null, List.of("HTTP/1.1 " + status + " " + reason));
+        for (Header h : respHeaders) all.computeIfAbsent(h.name(), k -> new ArrayList<>()).add(h.value());
         all.replaceAll((k, v) -> List.copyOf(v));
         return Collections.unmodifiableMap(all);
       } catch (IOException e) { return Map.of(); }
     }
   }
 
-  private static final class Plain extends HttpURLConnection {
+  private static final class Plain extends HttpURLConnection implements Observed {
     private final Exchange x;
     Plain(Exchange x) { super(x.url); this.x = x; }
     @Override public void connect() throws IOException {
       x.check();
       if (!connected) { x.captureHeaders(this); connected = true; }
     }
-    @Override public void disconnect() { x.closed = true; connected = false; }
+    @Override public void disconnect() { x.close(); connected = false; }
     @Override public boolean usingProxy() { return false; }
     @Override public OutputStream getOutputStream() throws IOException {
-      if (!getDoOutput() || x.reply != null) throw new ProtocolException("request does not accept output");
+      if (!getDoOutput() || x.status >= 0) throw new ProtocolException("request does not accept output");
       if (method.equals("GET")) method = "POST";
       connect();
       return x.out;
     }
-    @Override public int getResponseCode() throws IOException { return x.answer(this, null, null).status(); }
-    @Override public String getResponseMessage() throws IOException { return x.answer(this, null, null).reason(); }
+    @Override public int getResponseCode() throws IOException { x.answer(this, null, null); return x.status; }
+    @Override public String getResponseMessage() throws IOException { x.answer(this, null, null); return x.reason; }
     @Override public InputStream getInputStream() throws IOException {
       if (getResponseCode() >= 400) throw new FileNotFoundException(url.toString());
       return x.in;
     }
-    @Override public InputStream getErrorStream() { return x.reply != null && x.reply.status() >= 400 ? x.in : null; }
+    @Override public InputStream getErrorStream() { return x.status >= 400 ? x.in : null; }
     @Override public String getHeaderField(String name) { return x.header(this, null, null, name); }
     @Override public String getHeaderFieldKey(int i) { return x.indexed(this, null, null, i, true); }
     @Override public String getHeaderField(int i) { return x.indexed(this, null, null, i, false); }
     @Override public Map<String, List<String>> getHeaderFields() { return x.headers(this, null, null); }
   }
 
-  private static final class Secure extends HttpsURLConnection {
+  private static final class Secure extends HttpsURLConnection implements Observed {
     private final Exchange x;
     private SSLSocketFactory customFactory;
     private HostnameVerifier customVerifier;
@@ -444,26 +747,26 @@ final class GuestHttp {
       x.check();
       if (!connected) { x.captureHeaders(this); connected = true; }
     }
-    @Override public void disconnect() { x.closed = true; connected = false; }
+    @Override public void disconnect() { x.close(); connected = false; }
     @Override public boolean usingProxy() { return false; }
     @Override public OutputStream getOutputStream() throws IOException {
-      if (!getDoOutput() || x.reply != null) throw new ProtocolException("request does not accept output");
+      if (!getDoOutput() || x.status >= 0) throw new ProtocolException("request does not accept output");
       if (method.equals("GET")) method = "POST";
       connect();
       return x.out;
     }
-    @Override public int getResponseCode() throws IOException { return x.answer(this, customFactory, customVerifier).status(); }
-    @Override public String getResponseMessage() throws IOException { return x.answer(this, customFactory, customVerifier).reason(); }
+    @Override public int getResponseCode() throws IOException { x.answer(this, customFactory, customVerifier); return x.status; }
+    @Override public String getResponseMessage() throws IOException { x.answer(this, customFactory, customVerifier); return x.reason; }
     @Override public InputStream getInputStream() throws IOException {
       if (getResponseCode() >= 400) throw new FileNotFoundException(url.toString());
       return x.in;
     }
-    @Override public InputStream getErrorStream() { return x.reply != null && x.reply.status() >= 400 ? x.in : null; }
+    @Override public InputStream getErrorStream() { return x.status >= 400 ? x.in : null; }
     @Override public String getHeaderField(String name) { return x.header(this, customFactory, customVerifier, name); }
     @Override public String getHeaderFieldKey(int i) { return x.indexed(this, customFactory, customVerifier, i, true); }
     @Override public String getHeaderField(int i) { return x.indexed(this, customFactory, customVerifier, i, false); }
     @Override public Map<String, List<String>> getHeaderFields() { return x.headers(this, customFactory, customVerifier); }
-    @Override public String getCipherSuite() { return "TLS_AES_256_GCM_SHA384"; }
+    @Override public String getCipherSuite() { return x.cipherSuite; }
     @Override public Certificate[] getLocalCertificates() { return null; }
     @Override public Certificate[] getServerCertificates() throws SSLPeerUnverifiedException {
       if (x.certs == null || x.certs.length == 0) throw new SSLPeerUnverifiedException("no server certificates");

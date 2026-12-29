@@ -115,7 +115,7 @@ final class Platform {
           SystemManagers.SECURITY, SystemManagers.LOCK, SystemManagers.MIDI, SystemManagers.PCC, SystemManagers.KEYSTORE,
           SystemManagers.TETHER, SystemManagers.TRANSLATION, SystemManagers.RANGING, SystemManagers.IPSEC,
           SystemManagers.BUG, SystemManagers.CHOOSER, SystemManagers.PEOPLE,
-          SystemManagers.TEXT_SERVICES, SystemManagers.TRANSLATION_MGR, SystemManagers.PACKAGE_INSTALLER -> SystemManagers.call(vm, owner, method, self, args);
+          SystemManagers.TEXT_SERVICES, SystemManagers.SPELL_CHECKER_INFO, SystemManagers.TRANSLATION_MGR, SystemManagers.PACKAGE_INSTALLER -> SystemManagers.call(vm, owner, method, self, args);
       case FileOperations.MANAGER -> FileOperations.call(vm, method, args);
       case AppLinks.MANAGER -> AppLinks.call(vm, method, args);
       case "Landroid/adservices/adid/AdIdManager;", "Landroid/adservices/appsetid/AppSetIdManager;",

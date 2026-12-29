@@ -17,7 +17,7 @@ final class MediaCodecPeer {
   private volatile Vm.Obj callbackHandler;
   private volatile boolean suspended;
   private volatile boolean timeAnchor;
-  private volatile long startNanoTime, startElapsedNanos, elapsedNanos;
+  private volatile long startNanoTime, startElapsedNanos, elapsedHostNanos, elapsedGuestNanos, lastFrameNanos = Long.MIN_VALUE;
 
   private MediaCodecPeer(Vm vm, Object format) {
     this.vm = vm;
@@ -77,6 +77,7 @@ final class MediaCodecPeer {
     }
     suspended = false;
     timeAnchor = false;
+    lastFrameNanos = Long.MIN_VALUE;
   }
 
   private GuestSurface.FrameSink makeSink(Vm.Obj codec) {
@@ -88,7 +89,11 @@ final class MediaCodecPeer {
         boolean useNanos = Math.abs(time - System.nanoTime()) < Math.abs(time - vm.framework.nowNanos());
         long since = time - (useNanos ? owner.startNanoTime : owner.startElapsedNanos);
         if (since < 0) return;
-        adjusted = owner.elapsedNanos + since;
+        adjusted = (useNanos ? owner.elapsedHostNanos : owner.elapsedGuestNanos) + since;
+        if (owner.lastFrameNanos != Long.MIN_VALUE && adjusted <= owner.lastFrameNanos) {
+          adjusted = owner.lastFrameNanos + 1_000_000L;
+        }
+        owner.lastFrameNanos = adjusted;
       }
       MacCodecs s = owner.session;
       if (s == null) return;
@@ -146,11 +151,14 @@ final class MediaCodecPeer {
             peer.suspended = (int) a[1] != 0;
             long startNano = (long) a[2];
             long startElapsed = (long) a[4];
-            long elapsed = (long) a[6];
+            long elapsedHost = (long) a[6];
+            long elapsedGuest = (long) a[8];
             peer.timeAnchor = startNano > 0;
             peer.startNanoTime = startNano;
             peer.startElapsedNanos = startElapsed;
-            peer.elapsedNanos = elapsed;
+            peer.elapsedHostNanos = elapsedHost;
+            peer.elapsedGuestNanos = elapsedGuest;
+            if (elapsedHost == 0L && elapsedGuest == 0L) peer.lastFrameNanos = Long.MIN_VALUE;
           }
         }
         case "inputSurface" -> {

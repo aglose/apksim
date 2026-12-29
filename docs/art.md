@@ -95,7 +95,9 @@ ART instrumentation supports the following reporting and scheduling options.
   30 minutes and 256 MiB.
 
 `bundle-check.py`, `coverage-check.py`, `record-check.py`, `workers-check.py` and `observer-gate.py` take `--engine art`.
-The flight recorder (`--rec`) still requires the default engine. A bundle's `looper.txt` lists the activity stack without the queued messages.
+The flight recorder (`--rec`, `--rec-window`, `--rec-checkpoint`, `--rec-crash-dir`, `--rec-crash-id`, `rec`) runs on ART, saving `.apkrec` archives with passive `input`, `logcat`, `net`, `db`/`db+values` and `screen` channels. A bundle's `looper.txt` lists the activity stack without the queued messages.
+`--snapshot` waits for the app to settle before `--shot`, `--anr-timeout SEC` (default 5, 0 off) runs an ANR watchdog (exit 11 with guest and host thread stacks), `--debug PORT` attaches JDWP (disabling the watchdog), `--trace FILE` and `adb shell perfetto` / `atrace` record Perfetto traces (`--trace-samples` adds stack samples), and `--ui-inspect` / `ui tree|at|node|find` inspect View and Compose hierarchies.
+`--fold`, `--skin` (`shot --skin`), `--status-bar`, `--nav-bar`, `--device-profile`, `--device-kind`, `--window`/`--window-x`/`--float-on-top`, `--prop`, `--sysfs` and `--skip-library` work on ART.
 When a redaction pattern matches the reproduction command, `repro.sh` omits the command and exits 1.
 Redaction covers text, so check screenshots separately before sharing a bundle.
 
@@ -359,11 +361,13 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   that the sandbox is disabled. No third-party SDK process starts or receives app data.
 - Credential Manager has no provider: a sign-in request hears that there are no credentials. `HttpEngine` sends its requests
   over HTTP/1.1, without a cache or two-way streams. A `PdfDocument` is written with each page as a picture.
-- `--network replay FILE.har` serves recorded HTTP and HTTPS responses to URLConnection and
-  HTTP/1 clients including OkHttp. Replay uses no external connections. A missing request returns
-  HTTP 599 and fails the test unless the test checks and clears it with `network unmatched clear`.
-  Use the online profile to make recorded responses reachable. Recording, HTTP/2, WebSockets,
-  native traffic replay and custom matching options remain unsupported.
+- `--network record FILE.har`, `--network replay FILE.har`, `--network-inspect`, `--network-host` and
+  `--network-trust` work across `HttpURLConnection`, OkHttp, raw sockets, native sockets and `--webview on`.
+  Replay supports `--network-match`, `--network-loose`, `--network-redact`, `--network-ignore-header`,
+  `--network-ignore-query`, `--network-replay-mark`, `--network-replay-timing`, and
+  `--network-unmatched fail|respond|fetch:OUT` (with `.secrets`), plus live inspector rules
+  (`network rule add|set|remove|clear|list|max`, `network detail ID`) and radio controls (`--wifi`,
+  `--wifi-signal`, `--cellular`). HTTP/2 tapping remains unsupported.
 - The simulated Bluetooth adapter starts on. Use `--bluetooth off`, then `bluetooth on`, `off`
   or `toggle`. Add [scripted peripherals](ble.md) with `--ble heart-rate`, `--ble battery`
   or `--ble FILE` (JSON, up to 1 MiB). Repeat the option for more devices.
@@ -395,14 +399,17 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `MediaPlayer` and `VideoView` play local video silently. Playback decodes batches scaled to
   fit within 640 by 640 pixels. Seeking and frame timing are approximate. Slow decoding can skip frames.
   On Apple Silicon Macs, `MediaCodecList` and `MediaCodec` use VideoToolbox and AudioToolbox directly
-  (no FFmpeg required) for H.264 decode and encode (buffer and `Surface` input, sync and async callbacks),
-  HEVC decode, VP9 decode, AAC decode and encode, and Opus decode. On Linux and Windows, optional FFmpeg
-  enables software H.264 and HEVC `Surface` decoding. Persistent input surfaces, `MediaRecorder` encoding
-  and DRM remain unavailable.
+  (no FFmpeg required) for H.264 decode and encode (buffer, `Surface` and persistent `Surface` input, sync
+  and async callbacks), HEVC decode, VP9 decode, AAC decode and encode, and Opus decode. On Linux and
+  Windows, optional FFmpeg enables software H.264 and HEVC `Surface` decoding. `MediaRecorder` records
+  MP4 and 3GP video (from a `Surface` or persistent `Surface` with H.264) and timed AAC silence tracks
+  (DRM remains unavailable; `MediaRecorder` does not yet encode live microphone audio into the AAC track).
   Pass `--camera fake` or `--camera fake=IMAGE` (with optional `--camera-sizes`) for simulated back and
   front Camera2 devices (30 fps frames to `ImageReader`, `SurfaceTexture`, previews and encoder surfaces,
   controlled with `camera` commands; under the macOS sandbox `camera image PATH` only reads files allowed
-  by the launch profile). The device has no microphone, sound output or NFC.
+  by the launch profile). Pass `--mic synthetic` or `--mic FILE.wav` (and `mic` commands) for a simulated
+  microphone (`PackageManager.FEATURE_MICROPHONE`, `AudioRecord`, `Visualizer`); `--audio on|mute|off`
+  controls audio codec availability. The device has no host audio output or NFC.
   A phone includes one simulated strong fingerprint reader (`PackageManager.FEATURE_FINGERPRINT`)
   backed by `BiometricManager`, `BiometricPrompt`, `FingerprintManager` and `KeyguardManager`,
   configured with `--biometrics enrolled|auto` and driven with `biometrics` control or adb commands.
@@ -429,9 +436,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   atomics, `Unsafe` fields and serialization work on the app's own classes. A type Android lacks (`java.awt`, for one)
   is missing for the app as well. Files, processes, properties, threads, class loading and `System.exit` stay inside
   the app: it cannot start a host program or read a host file. Stack traces name the app's methods without line numbers.
-- `java.io`, `java.nio.file`, `android.system.Os` and `ParcelFileDescriptor` share one set of files with modes, pipes
-  and the `/proc` files apps read. Symbolic links, `mmap` and sockets through `Os`, file watching and
-  `FileStore` are refused with their name.
+- `java.io`, `java.nio.file`, `android.system.Os` and `ParcelFileDescriptor` share one set of files with modes,
+  symbolic links, FIFOs, pipes, in-VM `mmap`/`SharedMemory`, Linux `inotify` (for translated ARM64 code) and
+  the `/proc` and `/sys` files apps read. `Os` sockets and `FileStore` are refused with their name.
 - SQLite is the host's own library through `java.lang.foreign`, so it needs a JDK 22 or newer. Transactions,
   write-ahead logging, cursor windows, triggers, bound types and Android's exceptions work as Room and SQLDelight use
   them. Functions written in Java for SQL and `SQLiteRawStatement` do not.
@@ -468,8 +475,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   macOS 14 or newer and a login session, `--webview offline` uses the installed WebKit adapter for
   local HTML, and `--webview on` enables online HTTP/HTTPS and WebSocket pages routed through the
   JVM's transport (keeping WebKit's direct network proxy closed and honoring `--no-network`,
-  `--network-host`, `--network-trust` and `INTERNET`; `--network-host` and `--network-trust` on ART
-  require `--webview on` and apply to WebView traffic only). Both modes support taps, scrolling,
+  `--network-host`, `--network-trust` and `INTERNET`). Both modes support taps, scrolling,
   keyboard and input method editing, virtual page accessibility nodes, script evaluation,
   `shouldInterceptRequest` and public guest methods annotated with `@JavascriptInterface`.
   Use trusted APKs and trusted page content. Any script in the document can call those methods.

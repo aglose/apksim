@@ -188,6 +188,10 @@ public final class Mac {
     }
   }
 
+  public static void evaluateInFrame(long id, long frameToken, String expectedOrigin, String script) {
+    if (provider != null) nativeEvaluateFrame(id, frameToken, expectedOrigin, script);
+  }
+
   public static void refuseTask(long key) { nativeTaskEnd(key, -1102); }
   static void taskGone(long key) {
     var cb = onTaskGone;
@@ -227,6 +231,7 @@ public final class Mac {
   static native void nativeStop(long id, long token, boolean say);
   static native void nativeDecide(long id, long decision, boolean allow);
   static native void nativeEvaluate(long id, String script, long callback, boolean watch);
+  private static native void nativeEvaluateFrame(long id, long frameToken, String expectedOrigin, String script);
   static native void nativeCall(long id, long token, String script, boolean watch, boolean touch);
   static native void nativeTap(long id, long token, String script, float x, float y);
   static native void nativeText(long id, long token, int what, String text, int start, int length);

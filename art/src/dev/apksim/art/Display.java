@@ -47,9 +47,11 @@ final class Display extends JPanel implements AutoCloseable {
         private int x, y;
         private boolean pressed;
         @Override public void mousePressed(MouseEvent e) {
-          pressed = ready();
-          if (!pressed) return;
+          pressed = false;
+          if (!ready()) return;
           int[] pt = toScreen(e.getX(), e.getY());
+          if (pt == null) return;
+          pressed = true;
           x = pt[0];
           y = pt[1];
         }
@@ -58,6 +60,7 @@ final class Display extends JPanel implements AutoCloseable {
           pressed = false;
           if (!ready()) return;
           int[] pt = toScreen(e.getX(), e.getY());
+          if (pt == null) return;
           int endX = pt[0], endY = pt[1];
           if (Math.abs(x - endX) + Math.abs(y - endY) < 12) send("tap " + x + " " + y);
           else send("drag " + x + " " + y + " " + endX + " " + endY);
@@ -66,6 +69,7 @@ final class Display extends JPanel implements AutoCloseable {
       addMouseWheelListener(e -> {
         if (!ready()) return;
         int[] pt = toScreen(e.getX(), e.getY());
+        if (pt == null) return;
         send("drag " + pt[0] + " " + pt[1] + " " + pt[0] + " " + (pt[1] - Math.round(e.getPreciseWheelRotation() * 144)));
       });
       window.setFocusTraversalKeysEnabled(false);
@@ -98,8 +102,9 @@ final class Display extends JPanel implements AutoCloseable {
     int imgY = panelY * frame.getHeight() / getHeight();
     ArtSkin.Layout l = skinLayout;
     if (l != null) {
-      imgX = Math.max(0, Math.min(l.screenW() - 1, imgX - l.screenX()));
-      imgY = Math.max(0, Math.min(l.screenH() - 1, imgY - l.screenY()));
+      int sx = imgX - l.screenX(), sy = imgY - l.screenY();
+      if (sx < 0 || sx >= l.screenW() || sy < 0 || sy >= l.screenH()) return null;
+      return new int[] {sx, sy};
     }
     return new int[] {imgX, imgY};
   }

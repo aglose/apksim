@@ -732,20 +732,30 @@ final class ArmLooper {
   }
 
   /** dup, dup2 to a number, and F_DUPFD from a number on. The copies share what is open, including an epoll interest set. */
-  synchronized long duplicate(int source, int to, int from, long tls) {
-    ArmSockets.Socket socket = net.sockets.get(source);
-    if (!polls.containsKey(source) && !known(source)) return error(tls, 9);
-    if (to == source) return to;
+  long duplicate(int source, int to, int from, long tls) {
     if (to >= FdNumbers.LIMIT) return error(tls, 9);
-    FdNumbers numbers = rt.libc.files.numbers;
-    if (to < 0) to = numbers.take(from);
-    else { rt.libc.closeQuietly(to); numbers.claim(to); }
-    if (polls.containsKey(source)) polls.put(to, polls.get(source));
-    else if (inotify.contains(source)) inotify.instances.put(to, inotify.instances.get(source));
-    else if (socket != null) { socket.refs++; net.sockets.put(to, socket); }
-    else if (pipes.containsKey(source)) { pipes.get(source).refs++; pipes.put(to, pipes.get(source)); }
-    else if (counters.containsKey(source)) counters.put(to, counters.get(source));
-    else { timers.get(source).refs++; timers.put(to, timers.get(source)); }
-    return to;
+    // Close any pre-existing target fd before taking the looper monitor to keep lock ordering
+    // (GuestFiles -> ArmLooper) consistent with inotify callbacks.
+    if (to >= 0 && to != source) {
+      boolean valid;
+      synchronized (this) { valid = polls.containsKey(source) || known(source); }
+      if (!valid) return error(tls, 9);
+      rt.libc.closeQuietly(to);
+    }
+    synchronized (this) {
+      ArmSockets.Socket socket = net.sockets.get(source);
+      if (!polls.containsKey(source) && !known(source)) return error(tls, 9);
+      if (to == source) return to;
+      FdNumbers numbers = rt.libc.files.numbers;
+      if (to < 0) to = numbers.take(from);
+      else numbers.claim(to);
+      if (polls.containsKey(source)) polls.put(to, polls.get(source));
+      else if (inotify.contains(source)) inotify.instances.put(to, inotify.instances.get(source));
+      else if (socket != null) { socket.refs++; net.sockets.put(to, socket); }
+      else if (pipes.containsKey(source)) { pipes.get(source).refs++; pipes.put(to, pipes.get(source)); }
+      else if (counters.containsKey(source)) counters.put(to, counters.get(source));
+      else { timers.get(source).refs++; timers.put(to, timers.get(source)); }
+      return to;
+    }
   }
 }

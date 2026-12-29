@@ -77,7 +77,7 @@ final class Commands {
     return "ok";
   }
   private void press(int code, int held) {
-    if (ArtRecorder.inputOn && vm.recorder != null) vm.recorder.recordKey(code, held);
+    if (ArtRecorder.inputOn && vm.recorder != null) vm.recorder.recordKey(code, held, fw.input.isPasswordInput());
     if (code == 4) {
       back();
       return;
@@ -135,6 +135,8 @@ final class Commands {
     }
     for (int step = 1; step <= steps && !fw.finished(); step++) {
       turn(start + step * (ms * 1_000_000L / steps));
+      ArtWatchdog w = vm.watchdog;
+      if (w != null) w.beat();
       for (int i = 0; i < n; i++) for (int axis = 0; axis < 2; axis++)
         fingers.get(i)[axis] = from[i][axis] + (to[i][axis] - from[i][axis]) * step / steps;
       at = down + (long) ms * step / steps;
@@ -463,9 +465,7 @@ final class Commands {
         }
         if (fw.input.type(arg)) {
           if (ArtRecorder.inputOn && vm.recorder != null) {
-            Win top = fw.windows.top();
-            boolean pw = top != null && top.focus instanceof Text tv && tv.password;
-            vm.recorder.recordType(arg, pw, false);
+            vm.recorder.recordType(arg, fw.input.isPasswordInput(), false);
           }
           break;
         }

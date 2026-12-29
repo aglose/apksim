@@ -5,6 +5,7 @@ import dev.apksim.net.BrowserJson;
 import dev.apksim.webview.BrowserProvider;
 import dev.apksim.webview.Mac;
 import java.net.URI;
+import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -14,59 +15,100 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@code WebMessagePort} transfer, and AndroidX {@code WebViewCompat.addWebMessageListener}.
  * Uses real browser {@code MessageChannel} and {@code window.postMessage} in JS and the
  * per-run random {@code bridgePrefix} prompt channel back to the guest main looper.
+ *
+ * <p>Sender origin and main-frame identity are taken from WebKit's native {@code WKFrameInfo}
+ * (never from page-controlled JSON), the JS dispatcher is non-writable under a per-load random
+ * key + capability token, and every port and reply proxy is bound to its document commit and frame.
  */
 final class WebMessages {
   private static final String PORT = "Landroid/webkit/WebMessagePort;";
   private static final String MESSAGE = "Landroid/webkit/WebMessage;";
-  private static final String END = "Landroid/webkit/WebMessagePort$End;";
+  private static final SecureRandom RNG = new SecureRandom();
 
   private final Web web;
   private final Vm vm;
   private final AtomicInteger nextPortId = new AtomicInteger(1);
-  private final Map<Long, Obj> ports = new ConcurrentHashMap<>();
+  private final AtomicInteger nextReplyId = new AtomicInteger(1);
+  private final Map<Long, PortBinding> ports = new ConcurrentHashMap<>();
+  private final Map<Integer, ReplyBinding> replies = new ConcurrentHashMap<>();
   private final Map<String, Listener> listeners = new LinkedHashMap<>();
-  private int gen;
+
+  private int loadGen;
+  private int docId;
+  private String bridgeKey = "";
+  private String bridgeToken = "";
+  private String committedOrigin = "null";
 
   private record Listener(String name, List<String> rules, Obj handler) {}
+  private record PortBinding(Obj peer, long frameToken, String origin) {}
+  private record ReplyBinding(int docId, String name, long frameToken, String origin) {}
 
   WebMessages(Web web) {
     this.web = web;
     this.vm = web.vm;
   }
 
-  int currentGen() { return gen; }
-  int nextGen() { return ++gen; }
+  int currentGen() { return docId; }
 
-  private static long key(int g, int id) { return ((long) g << 32) | (id & 0xffffffffL); }
+  int nextGen() {
+    loadGen++;
+    docId++;
+    bridgeKey = "__apksimMp_" + Long.toHexString(RNG.nextLong());
+    bridgeToken = Long.toHexString(RNG.nextLong()) + Long.toHexString(RNG.nextLong());
+    ports.clear();
+    replies.clear();
+    return loadGen;
+  }
+
+  void onCommit(String url) {
+    docId++;
+    ports.clear();
+    replies.clear();
+    String norm = normalizeTargetOrigin(url);
+    committedOrigin = norm == null || "*".equals(norm) ? "null" : norm;
+  }
+
+  private static long key(int d, int id) { return ((long) d << 32) | (id & 0xffffffffL); }
 
   void clearDocument() {
-    ports.clear();
+    onCommit(null);
   }
 
   void closeAll() {
+    docId++;
     ports.clear();
+    replies.clear();
     listeners.clear();
   }
 
   String script(String bridgePrefix, int g) {
     StringBuilder b = new StringBuilder();
-    b.append("(function(){if(window.__apksimMpGen===").append(g).append(")return;window.__apksimMpGen=").append(g).append(';');
-    b.append("var P=window.prompt,PRE=").append(BrowserJson.quote(bridgePrefix)).append(",GEN=").append(g)
-        .append(",ports={},nextId=1000000,listeners={};");
-    b.append("function sendBridge(m){m.g=GEN;try{P.call(window,PRE+JSON.stringify(m));}catch(e){}}");
+    String qKey = BrowserJson.quote(bridgeKey);
+    String qTok = BrowserJson.quote(bridgeToken);
+    b.append("(function(){var KEY=").append(qKey).append(",TOK=").append(qTok).append(",GEN=").append(g).append(';');
+    b.append("if(window[KEY])return;");
+    // Capture intrinsics at document start so page overrides of prompt, Function.prototype.call,
+    // JSON.stringify, Object.prototype.toJSON, Array.prototype.join, or postMessage cannot tamper.
+    b.append("var send=window.prompt.bind(window),S=JSON.stringify,PM=window.postMessage.bind(window),")
+        .append("MC=window.MessageChannel,ME=window.MessageEvent,DP=Object.defineProperty,FR=Object.freeze,")
+        .append("PRE=").append(BrowserJson.quote(bridgePrefix)).append(",ports={},nextId=1000000,listeners={};");
+    b.append("function idList(a){var s='[';if(a){for(var i=0;i<a.length;i++){if(i>0)s+=',';s+=(a[i]|0);}}return s+']';}");
+    b.append("function sendPort(id,d,ids){try{send(PRE+'{\"k\":\"mp\",\"op\":\"port\",\"g\":'+GEN+',\"id\":'+(id|0)+',\"data\":'+(d===null?'null':S(d))+',\"ports\":'+idList(ids)+'}');}catch(e){}}");
+    b.append("function sendListener(nm,d,ids){try{send(PRE+'{\"k\":\"mp\",\"op\":\"listener\",\"g\":'+GEN+',\"name\":'+S(nm)+',\"data\":'+(d===null?'null':S(d))+',\"ports\":'+idList(ids)+'}');}catch(e){}}");
     b.append("function wirePort(id,p){ports[id]=p;p.onmessage=function(e){var ids=[];")
         .append("if(e.ports&&e.ports.length){for(var i=0;i<e.ports.length;i++){var nid=nextId++;wirePort(nid,e.ports[i]);ids.push(nid);}}")
         .append("var d=e.data;if(d!==null&&d!==undefined&&typeof d!=='string')d=String(d);")
-        .append("sendBridge({k:'mp',op:'port',id:id,data:d===undefined?null:d,ports:ids});};}");
-    b.append("function makeTransfer(ids){var list=[];if(ids){for(var i=0;i<ids.length;i++){var ch=new MessageChannel();wirePort(ids[i],ch.port1);list.push(ch.port2);}}return list;}");
-    b.append("window.__apksimMp={")
-        .append("post:function(g,data,origin,ids){if(g!==GEN)return;var t=(!origin||origin==='*')?'*':origin;var tr=makeTransfer(ids);window.postMessage(data,t,tr);},")
-        .append("deliver:function(g,id,data,ids){if(g!==GEN)return;var p=ports[id];if(!p)return;var tr=makeTransfer(ids);p.postMessage(data,tr);},")
-        .append("close:function(g,id){if(g!==GEN)return;var p=ports[id];if(p){delete ports[id];try{p.close();}catch(e){}}},")
-        .append("reply:function(g,name,data){if(g!==GEN)return;var o=listeners[name];if(!o)return;var ev=new MessageEvent('message',{data:data});")
+        .append("sendPort(id,d===undefined?null:d,ids);};}");
+    b.append("function makeTransfer(ids){var list=[];if(ids){for(var i=0;i<ids.length;i++){var ch=new MC();wirePort(ids[i],ch.port1);list.push(ch.port2);}}return list;}");
+    b.append("var api=FR({")
+        .append("post:function(t,data,origin,ids){if(t!==TOK)return;var tr=makeTransfer(ids);PM(data,(!origin||origin==='*')?'*':origin,tr);},")
+        .append("deliver:function(t,id,data,ids){if(t!==TOK)return;var p=ports[id];if(!p)return;var tr=makeTransfer(ids);p.postMessage(data,tr);},")
+        .append("close:function(t,id){if(t!==TOK)return;var p=ports[id];if(p){delete ports[id];try{p.close();}catch(e){}}},")
+        .append("reply:function(t,name,data){if(t!==TOK)return;var o=listeners[name];if(!o)return;var ev=new ME('message',{data:data});")
         .append("if(typeof o.onmessage==='function')try{o.onmessage(ev);}catch(_){}")
-        .append("if(o._l)o._l.slice().forEach(function(f){try{f.call(o,ev);}catch(_){}});}")
-        .append("};");
+        .append("if(o._l){var cp=o._l.slice();for(var i=0;i<cp.length;i++){try{cp[i].call(o,ev);}catch(_){}}}}")
+        .append("});");
+    b.append("DP(window,KEY,{value:api,writable:false,configurable:false,enumerable:false});");
     if (!listeners.isEmpty()) {
       b.append("var origin=location.origin||'null';");
       for (Listener l : listeners.values()) {
@@ -74,7 +116,7 @@ final class WebMessages {
             .append("(function(nm){var o={onmessage:null,_l:[],")
             .append("postMessage:function(data,ps){var ids=[];if(ps&&ps.length){for(var i=0;i<ps.length;i++){var nid=nextId++;wirePort(nid,ps[i]);ids.push(nid);}}")
             .append("var d=data;if(d!==null&&d!==undefined&&typeof d!=='string')d=String(d);")
-            .append("sendBridge({k:'mp',op:'listener',name:nm,origin:location.origin||'null',main:window===window.top,data:d===undefined?null:d,ports:ids});},")
+            .append("sendListener(nm,d===undefined?null:d,ids);},")
             .append("addEventListener:function(t,f){if(t==='message'&&typeof f==='function')this._l.push(f);},")
             .append("removeEventListener:function(t,f){if(t==='message')this._l=this._l.filter(function(x){return x!==f;});}};")
             .append("listeners[nm]=o;window[nm]=o;})(").append(BrowserJson.quote(l.name)).append(");}");
@@ -94,7 +136,7 @@ final class WebMessages {
       if (rule.contains("://*.")) {
         int split = rule.indexOf("://*.");
         String scheme = rule.substring(0, split + 3);
-        String suffix = rule.substring(split + 4); // ".example.com" or ".example.com:8443"
+        String suffix = rule.substring(split + 4);
         int portIdx = suffix.lastIndexOf(':');
         String hostSuffix = portIdx >= 0 ? suffix.substring(0, portIdx) : suffix;
         String portSuffix = portIdx >= 0 ? suffix.substring(portIdx) : "";
@@ -121,11 +163,14 @@ final class WebMessages {
     if (name != null) listeners.remove(name);
   }
 
-  void replyListener(int targetGen, String name, String data) {
-    if (web.isDestroyed() || web.pageHandle() == null || targetGen != gen) return;
-    String js = "window.__apksimMp&&window.__apksimMp.reply(" + targetGen + "," + BrowserJson.quote(name) + ","
+  void replyListener(int replyId, String name, String data) {
+    if (web.isDestroyed() || web.pageHandle() == null) return;
+    ReplyBinding b = replies.get(replyId);
+    if (b == null || b.docId != docId || !b.name.equals(name)) return;
+    String js = "window[" + BrowserJson.quote(bridgeKey) + "]&&window[" + BrowserJson.quote(bridgeKey)
+        + "].reply(" + BrowserJson.quote(bridgeToken) + "," + BrowserJson.quote(name) + ","
         + (data == null ? "null" : BrowserJson.quote(data)) + ");0";
-    web.evalInternal(js);
+    web.evalInFrame(b.frameToken, b.origin, js);
   }
 
   /** Android WebView.postWebMessage(WebMessage, Uri). */
@@ -138,74 +183,87 @@ final class WebMessages {
     Object[] rawPorts = (Object[]) vm.call(message, "getPorts", "()[" + PORT);
     String data = (String) vm.call(message, "getData", "()Ljava/lang/String;");
     if (web.pageHandle() == null) {
-      // No document loaded yet (e.g. WebViewProviderTest smoke call on a fresh WebView):
-      // validate ports cleanly without crashing.
       if (rawPorts != null) validatePorts(rawPorts);
       return;
     }
     if (target == null) return; // Unmatchable non-origin URI: drop silently like Chromium.
+    // Check committed main-frame origin before even transferring ports or evaluating JS;
+    // webview.m re-checks the live WKWebView URL origin on the macOS main thread too.
+    if (!"*".equals(target) && (committedOrigin == null || !target.equalsIgnoreCase(committedOrigin))) {
+      if (rawPorts != null) validatePorts(rawPorts);
+      return;
+    }
     String prefix = ensureBridgeScript();
-    int g = gen;
-    List<Transferred> transferred = transferPorts(rawPorts, g);
+    int d = docId;
+    List<Transferred> transferred = transferPorts(rawPorts, d, 0L, target);
     String js = (prefix == null ? "" : prefix)
-        + "window.__apksimMp&&window.__apksimMp.post(" + g + ","
+        + "window[" + BrowserJson.quote(bridgeKey) + "]&&window[" + BrowserJson.quote(bridgeKey) + "].post("
+        + BrowserJson.quote(bridgeToken) + ","
         + (data == null ? "null" : BrowserJson.quote(data)) + ","
         + BrowserJson.quote(target) + "," + idArrayJson(transferred) + ");0";
-    web.evalInternal(js);
-    drainQueued(transferred, g);
+    web.evalInFrame(0L, target, js);
+    drainQueued(transferred, d);
   }
 
   /** Called via KitNatives when Java calls postMessage on a WebMessagePort entangled with JS. */
-  void postToJs(int targetGen, int portId, String data, Object[] rawPorts) {
-    if (web.isDestroyed() || web.pageHandle() == null || targetGen != gen) return;
-    List<Transferred> transferred = transferPorts(rawPorts, targetGen);
-    String js = "window.__apksimMp&&window.__apksimMp.deliver(" + targetGen + "," + portId + ","
+  void postToJs(int targetDoc, int portId, String data, Object[] rawPorts) {
+    if (web.isDestroyed() || web.pageHandle() == null || targetDoc != docId) return;
+    PortBinding binding = ports.get(key(targetDoc, portId));
+    if (binding == null) return;
+    List<Transferred> transferred = transferPorts(rawPorts, targetDoc, binding.frameToken, binding.origin);
+    String js = "window[" + BrowserJson.quote(bridgeKey) + "]&&window[" + BrowserJson.quote(bridgeKey) + "].deliver("
+        + BrowserJson.quote(bridgeToken) + "," + portId + ","
         + (data == null ? "null" : BrowserJson.quote(data)) + "," + idArrayJson(transferred) + ");0";
-    web.evalInternal(js);
-    drainQueued(transferred, targetGen);
+    web.evalInFrame(binding.frameToken, binding.origin, js);
+    drainQueued(transferred, targetDoc);
   }
 
   /** Called via KitNatives when Java closes a WebMessagePort entangled with JS. */
-  void closeInJs(int targetGen, int portId) {
-    ports.remove(key(targetGen, portId));
-    if (web.isDestroyed() || web.pageHandle() == null || targetGen != gen) return;
-    web.evalInternal("window.__apksimMp&&window.__apksimMp.close(" + targetGen + "," + portId + ");0");
+  void closeInJs(int targetDoc, int portId) {
+    PortBinding binding = ports.remove(key(targetDoc, portId));
+    if (web.isDestroyed() || web.pageHandle() == null || targetDoc != docId || binding == null) return;
+    String js = "window[" + BrowserJson.quote(bridgeKey) + "]&&window[" + BrowserJson.quote(bridgeKey) + "].close("
+        + BrowserJson.quote(bridgeToken) + "," + portId + ");0";
+    web.evalInFrame(binding.frameToken, binding.origin, js);
   }
 
-  /** Handles an incoming bridge message from JS (on guest main looper). */
-  void handle(Map<String, Object> m) {
+  /** Handles an incoming bridge message from JS (on guest main looper), using native WKFrameInfo metadata. */
+  void handle(Map<String, Object> m, String nativeOrigin, boolean mainFrame, long frameToken) {
     int g = Web.intVal(m, "g", 0);
-    if (g != gen || web.isDestroyed()) return;
+    if (g != loadGen || web.isDestroyed()) return;
+    int d = docId;
+    String origin = nativeOrigin == null || nativeOrigin.isEmpty() ? "null" : nativeOrigin;
     String op = String.valueOf(m.get("op"));
     String data = m.get("data") instanceof String s ? s : null;
-    Object[] incomingPorts = materializeIncomingPorts(g, m.get("ports"));
     if ("port".equals(op)) {
       int id = Web.intVal(m, "id", 0);
-      Obj target = ports.get(key(g, id));
+      PortBinding target = ports.get(key(d, id));
       if (target == null) return;
+      Object[] incomingPorts = materializeIncomingPorts(d, m.get("ports"), frameToken, origin);
       Obj msg = vm.construct(MESSAGE, "(Ljava/lang/String;[" + PORT + ")V", data, incomingPorts);
-      vm.call(target, "receive", "(" + MESSAGE + ")V", msg);
+      vm.call(target.peer, "receive", "(" + MESSAGE + ")V", msg);
     } else if ("listener".equals(op)) {
       String name = m.get("name") instanceof String s ? s : "";
       Listener l = listeners.get(name);
       if (l == null) return;
-      String origin = m.get("origin") instanceof String s ? s : "null";
       if (!matchesAny(origin, l.rules)) return;
-      boolean main = Boolean.TRUE.equals(m.get("main"));
+      Object[] incomingPorts = materializeIncomingPorts(d, m.get("ports"), frameToken, origin);
+      int replyId = nextReplyId.getAndIncrement();
+      replies.put(replyId, new ReplyBinding(d, name, frameToken, origin));
       Obj uri = GuestUri.parse(origin);
       vm.callStatic(Web.GLUE, "deliverWebMessage",
           "(Landroid/webkit/WebView;Ljava/lang/reflect/InvocationHandler;Ljava/lang/String;[" + PORT + "Landroid/net/Uri;ZLjava/lang/String;I)V",
-          web.peer, l.handler, data, incomingPorts, uri, main ? 1 : 0, name, g);
+          web.peer, l.handler, data, incomingPorts, uri, mainFrame ? 1 : 0, name, replyId);
     }
   }
 
-  private Object[] materializeIncomingPorts(int g, Object rawList) {
+  private Object[] materializeIncomingPorts(int d, Object rawList, long frameToken, String origin) {
     if (!(rawList instanceof List<?> ids) || ids.isEmpty()) return null;
     Object[] arr = (Object[]) Interpreter.newArray(vm, "[" + PORT, ids.size());
     for (int i = 0; i < ids.size(); i++) {
       int pid = ids.get(i) instanceof Number num ? num.intValue() : 0;
-      Obj remote = (Obj) vm.callStatic(PORT, "remote", "(Landroid/webkit/WebView;II)" + PORT, web.peer, g, pid);
-      ports.put(key(g, pid), remote);
+      Obj remote = (Obj) vm.callStatic(PORT, "remote", "(Landroid/webkit/WebView;II)" + PORT, web.peer, d, pid);
+      ports.put(key(d, pid), new PortBinding(remote, frameToken, origin));
       arr[i] = remote;
     }
     return arr;
@@ -224,29 +282,29 @@ final class WebMessages {
     }
   }
 
-  private List<Transferred> transferPorts(Object[] rawPorts, int g) {
+  private List<Transferred> transferPorts(Object[] rawPorts, int d, long frameToken, String origin) {
     if (rawPorts == null || rawPorts.length == 0) return List.of();
     validatePorts(rawPorts);
     List<Transferred> out = new ArrayList<>(rawPorts.length);
     for (Object p : rawPorts) {
       int id = nextPortId.getAndIncrement();
-      Object[] pair = (Object[]) vm.call(p, "transferToJs", "(Landroid/webkit/WebView;II)[Ljava/lang/Object;", web.peer, g, id);
+      Object[] pair = (Object[]) vm.call(p, "transferToJs", "(Landroid/webkit/WebView;II)[Ljava/lang/Object;", web.peer, d, id);
       Obj peerObj = pair != null && pair.length > 0 && pair[0] instanceof Obj o ? o : null;
       Object[] queued = pair != null && pair.length > 1 && pair[1] instanceof Object[] q ? q : null;
-      if (peerObj != null) ports.put(key(g, id), peerObj);
+      if (peerObj != null) ports.put(key(d, id), new PortBinding(peerObj, frameToken, origin));
       out.add(new Transferred(id, queued));
     }
     return out;
   }
 
-  private void drainQueued(List<Transferred> transferred, int g) {
+  private void drainQueued(List<Transferred> transferred, int d) {
     for (Transferred t : transferred) {
       if (t.queued == null) continue;
       for (Object m : t.queued) {
         if (m instanceof Obj msg) {
-          String d = (String) vm.call(msg, "getData", "()Ljava/lang/String;");
+          String str = (String) vm.call(msg, "getData", "()Ljava/lang/String;");
           Object[] sub = (Object[]) vm.call(msg, "getPorts", "()[" + PORT);
-          postToJs(g, t.id, d, sub);
+          postToJs(d, t.id, str, sub);
         }
       }
     }
@@ -263,7 +321,7 @@ final class WebMessages {
   }
 
   private String ensureBridgeScript() {
-    if (gen > 0) return null;
+    if (loadGen > 0) return null;
     try {
       BrowserProvider p = Mac.require();
       return script(p.bridgePrefix(), nextGen());

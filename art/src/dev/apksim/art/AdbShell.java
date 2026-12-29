@@ -82,16 +82,23 @@ final class AdbShell {
       }
       if (line.equals("network") || line.startsWith("network ")) {
         // A shell round trip lets registration and radio callbacks run on the guest main looper.
-        // Only drain when the test is waiting off-thread; re-entering from a main-thread callback
-        // would reorder queued onCapabilitiesChanged/onLinkPropertiesChanged behind onLost.
-        boolean offMain = !app.vm.threads.isMain();
-        if (offMain) InstrumentationApi.idle(app.vm);
-        String reply = Commands.device(app.vm, "network", line.substring(7).trim());
-        if (offMain) InstrumentationApi.idle(app.vm);
-        return reply;
+        // Marshal onto the main thread when the test runs on the instrumentation thread so we
+        // never race the main looper; when already on main, avoid re-entering idle mid-callback.
+        String arg = line.substring(7).trim();
+        if (!app.vm.threads.isMain() && app.vm.instrumentation != null) {
+          return (String) InstrumentationApi.main(app.vm, () -> {
+            InstrumentationApi.idle(app.vm);
+            String reply = Commands.device(app.vm, "network", arg);
+            InstrumentationApi.idle(app.vm);
+            return reply;
+          });
+        }
+        return Commands.device(app.vm, "network", arg);
       }
       if (line.equals("settle") || line.startsWith("settle ")) {
-        if (!app.vm.threads.isMain()) InstrumentationApi.idle(app.vm);
+        if (!app.vm.threads.isMain() && app.vm.instrumentation != null) {
+          InstrumentationApi.main(app.vm, () -> { InstrumentationApi.idle(app.vm); return null; });
+        }
         boolean loading = app.vm.nativeWebView && dev.apksim.webview.Mac.loading();
         return loading ? "busy: WebView page is loading" : "settled in 0 ms";
       }
@@ -428,9 +435,10 @@ final class AdbShell {
         switch (verb) {
           case "camera" -> {
             String trimmed = args.trim();
-            if (trimmed.equals("image") || trimmed.startsWith("image ")) {
+            String[] toks = trimmed.isEmpty() ? new String[0] : trimmed.split("\\s+", 2);
+            if (toks.length > 0 && toks[0].equals("image")) {
               if (!Camera.enabled(app.vm)) return Camera.of(app.vm).command(trimmed) + "\n";
-              String path = trimmed.length() > 5 ? trimmed.substring(6).trim() : "";
+              String path = toks.length > 1 ? toks[1].trim() : "";
               if (path.isEmpty()) return "error: usage: camera image PATH\n";
               try (InputStream in = control == null ? app.vm.storage.contents(path) : location(path).open()) {
                 return Camera.of(app.vm).image(path, in) + "\n";
@@ -443,8 +451,9 @@ final class AdbShell {
           case "network" -> { return dispatch(String.join(" ", a.subList(1, n))) + "\n"; }
           case "mic" -> {
             String trimmed = args.trim();
-            if (trimmed.equals("file") || trimmed.startsWith("file ")) {
-              String path = trimmed.length() > 4 ? trimmed.substring(5).trim() : "";
+            String[] toks = trimmed.isEmpty() ? new String[0] : trimmed.split("\\s+", 2);
+            if (toks.length > 0 && toks[0].equals("file")) {
+              String path = toks.length > 1 ? toks[1].trim() : "";
               if (path.isEmpty()) return "error: usage: mic file PATH\n";
               try (InputStream in = control == null ? app.vm.storage.contents(path) : location(path).open()) {
                 String err = Microphone.of(app.vm).file(path, in);
@@ -457,8 +466,10 @@ final class AdbShell {
           }
           case "ui" -> {
             String trimmed = args.trim();
-            if (trimmed.startsWith("tree ")) {
-              for (String tok : trimmed.substring(5).trim().split("\\s+")) {
+            String[] toks = trimmed.isEmpty() ? new String[0] : trimmed.split("\\s+");
+            if (toks.length > 0 && toks[0].equals("tree")) {
+              for (int i = 1; i < toks.length; i++) {
+                String tok = toks[i];
                 if (!tok.isEmpty() && !tok.equals("all") && !tok.startsWith("since="))
                   throw new IOException("adb ui tree does not accept host file paths");
               }
@@ -473,7 +484,8 @@ final class AdbShell {
           }
           case "rec" -> {
             String trimmed = args.trim();
-            if (trimmed.equals("save") || trimmed.startsWith("save "))
+            String[] toks = trimmed.isEmpty() ? new String[0] : trimmed.split("\\s+");
+            if (toks.length > 0 && toks[0].equals("save"))
               throw new IOException("adb rec does not accept host save paths");
             return command("rec" + (trimmed.isEmpty() ? "" : " " + trimmed)) + "\n";
           }

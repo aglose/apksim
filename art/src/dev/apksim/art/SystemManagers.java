@@ -22,6 +22,7 @@ final class SystemManagers {
       BUG = "Landroid/os/BugreportManager;", CHOOSER = "Landroid/service/chooser/ChooserManager;",
       PEOPLE = "Landroid/app/people/PeopleManager;",
       TEXT_SERVICES = "Landroid/view/textservice/TextServicesManager;",
+      SPELL_CHECKER_INFO = "Landroid/view/textservice/SpellCheckerInfo;",
       TRANSLATION_MGR = "Landroid/view/translation/TranslationManager;",
       PACKAGE_INSTALLER = "Landroid/content/pm/PackageInstaller;";
 
@@ -117,8 +118,15 @@ final class SystemManagers {
       case PEOPLE -> { return vm.state(People.class, ignored -> new People()).call(vm, name, a); }
       case TEXT_SERVICES -> {
         if (name.equals("getEnabledSpellCheckerInfos")) {
-          return new ArrayList<>(List.of(vm.framework.context.instance("Landroid/view/textservice/SpellCheckerInfo;")));
+          return new ArrayList<>(List.of(vm.framework.context.instance(SPELL_CHECKER_INFO)));
         }
+        return Platform.MISSING;
+      }
+      case SPELL_CHECKER_INFO -> {
+        if (name.equals("getComponent")) {
+          return Component.peer(new Component("com.android.spellchecker", "com.android.spellchecker.SpellCheckerService"));
+        }
+        if (name.equals("loadLabel")) return "Spell Checker";
         return Platform.MISSING;
       }
       case TRANSLATION_MGR -> {

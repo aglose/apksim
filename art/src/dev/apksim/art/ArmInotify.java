@@ -244,13 +244,36 @@ final class ArmInotify implements GuestFiles.InotifyHook {
     }
   }
 
+  private Set<Instance> uniqueInstances() {
+    Set<Instance> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    seen.addAll(instances.values());
+    return seen;
+  }
+
+  @Override public void onDeleteSelf(long nodeId) {
+    synchronized (looper) {
+      boolean woke = false;
+      for (Instance inst : uniqueInstances()) {
+        for (Watch w : new ArrayList<>(inst.byWd.values())) {
+          if (inst.byWd.get(w.wd) != w || w.nodeId != nodeId) continue;
+          if ((w.mask & IN_DELETE_SELF) != 0) inst.enqueue(w.wd, IN_DELETE_SELF, 0, null);
+          inst.byWd.remove(w.wd);
+          inst.byNode.remove(w.nodeId);
+          inst.enqueue(w.wd, IN_IGNORED, 0, null);
+          woke = true;
+        }
+      }
+      if (woke) looper.notifyAll();
+    }
+  }
+
   @Override public void onEvent(int kind, String path, long nodeId, boolean dir) {
     if (path == null) return;
     String parent = parentOf(path), name = baseOf(path);
     int dirBit = dir ? IN_ISDIR : 0;
     synchronized (looper) {
       boolean woke = false;
-      for (Instance inst : instances.values()) {
+      for (Instance inst : uniqueInstances()) {
         // Snapshot watches because ONESHOT or DELETE_SELF can remove a watch during iteration.
         for (Watch w : new ArrayList<>(inst.byWd.values())) {
           if (inst.byWd.get(w.wd) != w) continue;
@@ -283,7 +306,7 @@ final class ArmInotify implements GuestFiles.InotifyHook {
       int cookie = nextCookie++;
       if (nextCookie == 0) nextCookie = 1;
       boolean woke = false;
-      for (Instance inst : instances.values()) {
+      for (Instance inst : uniqueInstances()) {
         List<Watch> snapshot = new ArrayList<>(inst.byWd.values());
         // Linux always queues IN_MOVED_FROM before IN_MOVED_TO so listeners see the matching cookie in order.
         for (Watch w : snapshot) {

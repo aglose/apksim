@@ -332,6 +332,7 @@ final class UiAutomation implements Dynamic.Target {
         catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new Vm.Thrown(e); }
       }
     }
+    boolean callerOffMain = !vm.threads.isMain();
     return InstrumentationApi.main(vm, () -> {
       if (key.equals("takeScreenshot()Landroid/graphics/Bitmap;")) {
         // Transfer ownership to the guest. Returning this frame to Scratch could change a saved screenshot.
@@ -378,7 +379,13 @@ final class UiAutomation implements Dynamic.Target {
       }
       if (key.startsWith("executeShellCommand")) {
         try {
-          byte[] data = new AdbShell(vm, null).run((String) words[1]);
+          String cmd = (String) words[1];
+          boolean sync = callerOffMain && cmd != null
+              && (cmd.contains("apksim network") || cmd.contains("svc wifi") || cmd.contains("svc data")
+                  || cmd.contains("cmd wifi") || cmd.contains("cmd phone") || cmd.contains("apksim settle"));
+          if (sync) InstrumentationApi.idle(vm);
+          byte[] data = new AdbShell(vm, null).run(cmd);
+          if (sync) InstrumentationApi.idle(vm);
           return Descriptors.output(vm, data);
         } catch (IOException e) { throw new Vm.Thrown(e); }
       }

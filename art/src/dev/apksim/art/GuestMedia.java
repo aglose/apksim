@@ -419,21 +419,27 @@ final class GuestMedia {
     }
   }
 
+  private static Long parseExpiry(String raw) {
+    try { return Long.parseLong(raw); }
+    catch (NumberFormatException e) { return null; }
+  }
+
   private void applyDiskEntry(Row r, GuestFiles.Entry entry) {
     if (!r.data.equals(entry.path())) {
       r.data = entry.path();
       String fileName = r.data.substring(r.data.lastIndexOf('/') + 1);
       Matcher pm = PENDING_NAME.matcher(fileName);
       Matcher tm = TRASHED_NAME.matcher(fileName);
-      if (pm.matches()) {
+      Long exp;
+      if (pm.matches() && (exp = parseExpiry(pm.group(1))) != null) {
         r.isPending = 1;
         r.isTrashed = 0;
-        r.dateExpires = Long.parseLong(pm.group(1));
+        r.dateExpires = exp;
         r.displayName = pm.group(2);
-      } else if (tm.matches()) {
+      } else if (tm.matches() && (exp = parseExpiry(tm.group(1))) != null) {
         r.isTrashed = 1;
         r.isPending = 0;
-        r.dateExpires = Long.parseLong(tm.group(1));
+        r.dateExpires = exp;
         r.displayName = tm.group(2);
       } else {
         r.isPending = 0;
@@ -465,13 +471,14 @@ final class GuestMedia {
     String fileName = path.substring(folder.length() + 1);
     Matcher pm = PENDING_NAME.matcher(fileName);
     Matcher tm = TRASHED_NAME.matcher(fileName);
-    if (pm.matches()) {
+    Long exp;
+    if (pm.matches() && (exp = parseExpiry(pm.group(1))) != null) {
       r.isPending = 1;
-      r.dateExpires = Long.parseLong(pm.group(1));
+      r.dateExpires = exp;
       r.displayName = pm.group(2);
-    } else if (tm.matches()) {
+    } else if (tm.matches() && (exp = parseExpiry(tm.group(1))) != null) {
       r.isTrashed = 1;
-      r.dateExpires = Long.parseLong(tm.group(1));
+      r.dateExpires = exp;
       r.displayName = tm.group(2);
     } else {
       r.displayName = fileName;
@@ -710,8 +717,14 @@ final class GuestMedia {
     List<Obj> changed = new ArrayList<>();
     synchronized (m) {
       List<Row> matches = m.selectRows(target, selection, bind, matchPending, matchTrashed, false);
+      if (target.id() < 0) {
+        matches = matches.stream().filter(m::canMutate).toList();
+      } else {
+        for (Row r : matches) {
+          if (!m.canMutate(r)) throw new Vm.Thrown(new SecurityException("Cannot update " + uri.text()));
+        }
+      }
       for (Row r : matches) {
-        if (!m.canMutate(r)) throw new Vm.Thrown(new SecurityException("Cannot update " + uri.text()));
         String oldData = r.data;
         String newRel = r.relativePath;
         String newDisplay = r.displayName;
@@ -794,8 +807,14 @@ final class GuestMedia {
     List<Obj> removed = new ArrayList<>();
     synchronized (m) {
       List<Row> matches = m.selectRows(target, selection, bind, matchPending, matchTrashed, false);
+      if (target.id() < 0) {
+        matches = matches.stream().filter(m::canMutate).toList();
+      } else {
+        for (Row r : matches) {
+          if (!m.canMutate(r)) throw new Vm.Thrown(new SecurityException("Cannot delete " + uri.text()));
+        }
+      }
       for (Row r : matches) {
-        if (!m.canMutate(r)) throw new Vm.Thrown(new SecurityException("Cannot delete " + uri.text()));
         if (r.createdOnDisk && vm.storage.present(r.data)) vm.storage.removeFile(r.data);
         m.rows.remove(r.id);
         m.gen++;

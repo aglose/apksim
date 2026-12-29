@@ -201,7 +201,7 @@ final class GuestNet {
         if (!name.equals("connect") && !name.equals("getOutputStream")) traffic.reply(http.getReadTimeout());
         if (!Connectivity.online(vm)) throw unknown(http.getURL().getHost());
         Object value = delegate.call(vm, self, a);
-        if (ArtRecorder.netOn && vm.recorder != null
+        if (ArtRecorder.netOn && vm.recorder != null && !(http instanceof GuestHttp.Observed)
             && (name.equals("getResponseCode") || name.equals("getInputStream") || name.equals("getErrorStream"))) {
           vm.recorder.recordHttp(http);
         }

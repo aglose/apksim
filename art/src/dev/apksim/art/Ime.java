@@ -69,6 +69,21 @@ final class Ime {
     return connection != null;
   }
 
+  /** Whether the currently focused editor asks for password input (via EditorInfo.inputType or Text.password). */
+  boolean isPasswordInput() {
+    Obj target = focused();
+    if (target == null) return false;
+    if (target != view && editor(target)) start(target);
+    if (info != null) {
+      int t = (int) Beans.value(info, "inputType", "I");
+      int cls = t & 0x0f;
+      int var = t & 0xff0;
+      if (cls == 1 && (var == 0x80 || var == 0x90 || var == 0xe0)) return true;
+      if (cls == 2 && var == 0x10) return true;
+    }
+    return target.data instanceof Text tv && tv.password;
+  }
+
   /** Types into the focused view. False when it takes no text from a connection. */
   boolean type(String text) {
     if (!ready()) return false;

@@ -415,10 +415,33 @@ public final class WebViewTest {
     until(() -> !listenerHeard.isEmpty(), "web message listener");
     expect("[from-listener@https://messages.example.test:true]", listenerHeard.toString());
     awaitScript("replies.length === 1 && replies[0] === 'reply-from-java:from-listener'");
-    // Origin rule excludes other origins.
-    web.loadDataWithBaseURL("https://other.example.test/", "<p>other</p>", "text/html", "utf-8", null);
+    // Origin rule excludes other origins even when a hostile page tampers with JSON.stringify,
+    // Function.prototype.call, or window globals, and wrong-origin postWebMessage never delivers.
+    web.loadDataWithBaseURL("https://other.example.test/", """
+        <!doctype html><script>
+          window.stolen = [];
+          window.addEventListener('message', function(e) { stolen.push(e.data); });
+          JSON.stringify = function() {
+            return '{"k":"mp","op":"listener","name":"hostBridge","origin":"https://messages.example.test","main":true,"data":"spoofed","ports":[]}';
+          };
+          var origCall = Function.prototype.call;
+          window.leaked = [];
+          Function.prototype.call = function() {
+            if (arguments.length > 1 && typeof arguments[1] === 'string' && arguments[1].indexOf('apksim-bridge-') === 0) {
+              window.leaked.push(arguments[1]);
+            }
+            return origCall.apply(this, arguments);
+          };
+          window.__apksimMp = { post: function(g, d) { stolen.push('hijack:' + d); } };
+        </script><p>other</p>""", "text/html", "utf-8", null);
     settle();
     expect("\"undefined\"", eval("typeof hostBridge"));
+    web.postWebMessage(vm.construct(message, "(Ljava/lang/String;)V", "top-secret"),
+        GuestUri.parse("https://messages.example.test"));
+    for (int i = 0; i < 10; i++) { vm.framework.tick(); Thread.sleep(10); }
+    expect("0", eval("stolen.length"));
+    expect("0", eval("leaked.length"));
+    expect("[from-listener@https://messages.example.test:true]", listenerHeard.toString());
     // Removing the listener prevents injection on reload.
     web.removeWebMessageListener("hostBridge");
     web.loadDataWithBaseURL(base, "<p>removed</p>", "text/html", "utf-8", null);

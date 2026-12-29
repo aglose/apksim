@@ -52,10 +52,10 @@ final class ArtJsBridge {
     loadSerial++;
     if (loaded.isEmpty()) return null;
     StringBuilder b = new StringBuilder(
-        "(function(){var p=window.prompt,S=JSON.stringify,P=JSON.parse;"
-            + "function call(o,m,a){var r=p.call(window,")
+        "(function(){var send=window.prompt.bind(window),S=JSON.stringify,P=JSON.parse;"
+            + "function call(o,m,a){var arr=[];for(var i=0;i<a.length;i++)arr.push(a[i]);var r=send(")
         .append(BrowserJson.quote(bridgePrefix))
-        .append("+S({l:").append(loadSerial).append(",o:o,m:m,a:Array.prototype.slice.call(a)}));"
+        .append("+S({l:").append(loadSerial).append(",o:o,m:m,a:arr}));"
             + "if(!r)return undefined;r=P(r);if(r.e)throw new Error(r.e);return r.v;}");
     for (Map.Entry<String, Obj> e : loaded.entrySet()) {
       Set<String> names = new LinkedHashSet<>();

@@ -118,6 +118,7 @@ final class Vm {
   TestBundles bundles; // installed only for --instrument --bundles
   volatile TestMovies movies;
   volatile ArtRecorder recorder;
+  volatile ArtWatchdog watchdog;
   TestDependencies dependencies; // only while recording affected tests
   TestCoverage coverage; // installed only for --instrument --coverage
   ArtProcesses processes; // non-null only for --processes declared or --process FILE
