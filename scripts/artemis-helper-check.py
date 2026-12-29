@@ -295,6 +295,11 @@ def check(serial, folder, recording=False):
         assert "Success" in adb("install", "-r", "-g", str(apk))
         ping = request("/ping")
         assert ping["version_code"] == 38 and not ping["token_set"]
+    # The next check in the shared adb session traces a tap on the Home screen's FAB.
+    # The chart left by the last snapshot has no such button and the tap draws no frame.
+    shell("apksim", "restart")
+    shell("apksim", "settle", "15000", "200")
+    assert "FAB clicks:" in shell("apksim", "nodes"), "Home screen missing after helper check"
     print("ARTEMIS helper v2 passed (first snapshot %.1f ms, warm median %.1f ms)" % (elapsed, statistics.median(warm)))
 
 

@@ -1476,7 +1476,7 @@ public class Host {
     });
     controls.results().clear();
     controls.permissions().clear();
-    if (replacement != null) endReplacement("error: dropped by a restart");
+    if (replacement != null) endReplacement().fail("error: dropped by a restart");
     pendingScript.clear();
     for (AfterInput a; (a = afterInput.poll()) != null; ) a.cmd.fail("error: dropped by a restart");
     drags.clear();
@@ -2167,7 +2167,7 @@ public class Host {
 
   private SimWindow.Event nextReplacement(long elapsed) {
     if (replacement.events.isEmpty()) {
-      endReplacement(null);
+      endReplacement().finish("ok");
       return null;
     }
     if (waitingForKey(replacement.events.peek(), replacement.events, elapsed)) return null;
@@ -2177,23 +2177,23 @@ public class Host {
       current = focusedEditor(null);
     } catch (RuntimeException unavailable) {
       // A provider that stops answering during the edit must not turn a control query into an app crash.
-      endReplacement("error: cannot verify the focused editor");
+      endReplacement().fail("error: cannot verify the focused editor");
       return null;
     }
     if (current == null || current.host != replacement.host || current.virtualId != replacement.virtualId) {
-      endReplacement("error: editor changed during replacement");
+      endReplacement().fail("error: editor changed during replacement");
       return null;
     }
     return replacement.events.remove();
   }
 
-  private void endReplacement(String error) {
+  private Control.Pending endReplacement() {
     pendingScript.removeFirstOccurrence(new SimWindow.Event(REPLACE, 0, 0, 0));
     committingRun = null;
     pendingHighSurrogate = 0;
-    if (error == null) replacement.cmd.finish("ok");
-    else replacement.cmd.fail(error);
+    Control.Pending cmd = replacement.cmd;
     replacement = null;
+    return cmd;
   }
 
   /** How long keys wait for a new activity's window: the input dispatcher's timeout on a device. */
