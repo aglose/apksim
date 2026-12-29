@@ -156,6 +156,11 @@ final class WearHome {
     return picked;
   }
 
+  /** Whether one of the watch's own screens is in front. */
+  static boolean front() {
+    return shown != null;
+  }
+
   static WearWatchFaces.Shown live() {
     return live;
   }

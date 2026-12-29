@@ -118,7 +118,9 @@ final class WearWatchFaces {
 
   static String command(Application app, Consumer<Face> start, String[] a) {
     String sub = a.length > 1 ? a[1] : "status";
-    if (current == null) current = WearHome.live();  // one shown elsewhere has gone
+    // On the watch's own screens the picked face is meant, also when an activity's behind them was made again since. Elsewhere
+    // it is when the one that was shown there has gone.
+    if (current == null || WearHome.front() && WearHome.picked() != null) current = WearHome.live();
     switch (sub) {
       case "list" -> {
         List<ServiceInfo> faces = faces(app);

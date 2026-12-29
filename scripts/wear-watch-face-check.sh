@@ -190,6 +190,14 @@ if [[ -n "${WEAR_HOME:-}" ]]; then
   expect 'the clock there too' 'launcher -> face' back 'wait 500' launcher
   looks clock-again 000000 000000
   expect 'and no face' 'watchface -> no watch face' watchface
+  # An activity's face that is made again behind the watch's own screens is not the one that the commands are for.
+  expect 'the face once more' '-> ok' 'watchface show PlainFace'
+  expect 'one in an activity' 'FaceActivity=resumed' lock 'watchface show PlainFace' 'wait 1000' stack
+  expect 'made again behind the app list' 'FaceActivity=stopped' home 'wait 500' 'launcher apps' 'fontscale 1.2' 'wait 1000' stack
+  expect 'taking the picked one away' 'watchface -> no watch face' 'watchface remove' 'wait 500' watchface
+  expect 'the clock once more' 'launcher -> face' 'launcher face' 'wait 500' launcher
+  looks clock-behind 000000 000000
+  expect 'the one in the activity' 'FaceActivity=stopped' stack
   # One without code, which the list of faces does not have: it stays the watch's behind the app list.
   expect 'a face without code' '-> ok dev.apksim.formatface' "watchface show $shots/format.apk"
   looks format 000040 00FFFF
