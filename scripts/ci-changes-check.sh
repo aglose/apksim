@@ -64,7 +64,7 @@ from types import SimpleNamespace
 sys.path.insert(0, "scripts")
 guest = runpy.run_path("scripts/art-guest-check.py")
 classes = set()
-guest["suite"](SimpleNamespace(descriptors=True, graphics=True, webview=True),
+guest["suite"](SimpleNamespace(descriptors=True, graphics=True, webview=True, online_webview=True),
                lambda group, methods, **options: classes.update(methods))
 sources = {}
 for path in Path("testapks/composeapp/app/src/androidTest/kotlin").rglob("*.kt"):
@@ -79,7 +79,7 @@ PYTHON
 )"
 while read -r f; do
   case "${f##*/}" in
-    DescriptorOwnershipTest.kt|GlesTest.kt|HomeScreenTest.kt|InstrumentationInputTest.kt|NativeEglTest.kt|NoSimTelephonyTest.kt|PermissionGuardsTest.kt|SensorsTest.kt)
+    DescriptorOwnershipTest.kt|GlesTest.kt|HomeScreenTest.kt|InstrumentationInputTest.kt|MediaCodecsTest.kt|NativeEglTest.kt|NoSimTelephonyTest.kt|PermissionGuardsTest.kt|SensorsTest.kt)
       want "$f" "code loader affected package" ;;
     *) want "$f" "code affected package" ;;
   esac
@@ -95,7 +95,7 @@ want "runtime/src/main/java/dev/apksim/SysProps.java" "code startup loader"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/LogTagTest.kt" "code loader affected"
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt" "code app"
 # `affected` runs every device test, and instrument.py with all it imports.
-want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/CameraLeftOpenTest.kt" "code affected"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/AlarmTimeZoneTest.kt" "code affected"
 # The test app's fixtures that load a library of their own: native-loader-check.sh runs their tests.
 for f in $(grep -lE 'System\.load(Library)?\(' testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/*Fixture*.kt); do
   want "$f" "code loader app"

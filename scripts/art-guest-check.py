@@ -477,7 +477,7 @@ def suite(args, check):
                                     "aClientThatComesLaterIsAsked thePageThereIsAskedAboutToo aTextsLinkIsAskedAbout "
                                     "filesAreAskedAbout",
         }, flags=("--webview", "on", "-e", "webview", "true"))
-    if args.online_webview:
+    if getattr(args, "online_webview", False):
         check("WebView localhost", {
             "WebViewLocalhostTest": "aPageAndItsPartsAreTheApps backAndForward whatIsPostedCanBeAnswered "
                                     "aVideoSeeks whatIsNotThereFails aServerIsAskedForTheRest filesAreSentWhole "
