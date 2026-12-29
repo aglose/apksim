@@ -248,19 +248,19 @@ final class Autofill {
     return norm(n.text()).equals(k) || norm(n.hint()).equals(k) || norm(n.description()).equals(k);
   }
 
-  /** An editable node that says [key] itself, holds a placeholder saying it, or sits just below a label saying it. */
+  /** An editable on-screen node that says [key] itself, holds a placeholder saying it, or sits just below a label saying it. */
   private static Nodes.Node fieldFor(String key, List<Nodes.Node> all) {
     Rect fb = new Rect();
     Rect tb = new Rect();
     for (Nodes.Node f : all) {
       if (!f.info.isEditable()) continue;
-      if (says(f, key)) return f;
       Nodes.boundsInScreen(f.info, fb);
-      if (fb.isEmpty()) continue;
+      if (!f.onScreen(fb)) continue;
+      if (says(f, key)) return f;
       for (Nodes.Node t : all) {
         if (t == f || t.info.isEditable() || !says(t, key)) continue;
         Nodes.boundsInScreen(t.info, tb);
-        if (!tb.isEmpty() && fb.contains(tb)) return f;  // Placeholder inside the field.
+        if (t.onScreen(tb) && fb.contains(tb)) return f;  // Placeholder inside the field.
       }
     }
     Nodes.Node best = null;
@@ -268,11 +268,11 @@ final class Autofill {
     for (Nodes.Node label : all) {
       if (label.info.isEditable() || !says(label, key)) continue;
       Nodes.boundsInScreen(label.info, tb);
-      if (tb.isEmpty()) continue;
+      if (!label.onScreen(tb)) continue;
       for (Nodes.Node f : all) {
         if (!f.info.isEditable()) continue;
         Nodes.boundsInScreen(f.info, fb);
-        if (fb.isEmpty()) continue;
+        if (!f.onScreen(fb)) continue;
         int gap = fb.top - tb.bottom;
         boolean below = gap >= -4 && gap < 120 && fb.left < tb.right && fb.right > tb.left;
         if (below && gap < bestGap) {
@@ -284,19 +284,19 @@ final class Autofill {
     return best;
   }
 
-  /** A clickable node that says [text], or contains a node that does. */
+  /** A clickable on-screen node that says [text], or contains a node that does. */
   private static Nodes.Node buttonFor(String text, List<Nodes.Node> all) {
     Rect cb = new Rect();
     Rect tb = new Rect();
     for (Nodes.Node c : all) {
       if (!c.info.isClickable() || c.info.isEditable()) continue;
-      if (says(c, text)) return c;
       Nodes.boundsInScreen(c.info, cb);
-      if (cb.isEmpty()) continue;
+      if (!c.onScreen(cb)) continue;
+      if (says(c, text)) return c;
       for (Nodes.Node t : all) {
         if (t == c || !says(t, text)) continue;
         Nodes.boundsInScreen(t.info, tb);
-        if (!tb.isEmpty() && cb.contains(tb)) return c;
+        if (t.onScreen(tb) && cb.contains(tb)) return c;
       }
     }
     return null;

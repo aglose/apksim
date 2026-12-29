@@ -424,6 +424,30 @@ def clipped_scroll():
     check(say("tap-text Off display node").startswith("not found:"), "`tap-text` does not tap a node outside the display")
     check(say("tap-text Overflowing compose row").startswith("tapped "), "`tap-text` taps Compose content overflowing a clipChildren=false zero-height wrapper")
 
+    for label in ("Scaled clip inside", "Rotated clip inside"):
+        vis = ask(f"ui find text={label} visible=true")
+        check(vis["count"] == 1 and not vis["nodes"][0].get("offscreen"),
+              f"transformed explicit clipBounds keeps {label!r} on screen ({vis})")
+    for label in ("Scaled clip outside", "Rotated clip outside"):
+        found = ask(f"ui find text={label}")
+        vis = ask(f"ui find text={label} visible=true")
+        check(found["count"] == 1 and found["nodes"][0].get("offscreen") is True and vis["count"] == 0,
+              f"transformed explicit clipBounds marks {label!r} offscreen ({found}, {vis})")
+
+    # Autofill direct matches must skip clipped-out offscreen fields and buttons ahead of the visible form.
+    say("open apksim://login?clipped=1")
+    settle()
+    state = say("autofill fill Username=tester&Password=apksim-test&submit=Sign+in")
+    deadline = time.monotonic() + 12
+    while state in ("waiting", "filling") and time.monotonic() < deadline:
+        time.sleep(0.1)
+        state = say("autofill")
+    settle()
+    after_login = say("nodes")
+    check(state.startswith("done: filled Username, Password; pressed Sign in")
+          and "Signed in as tester" in after_login and "Clicked clipped Sign in" not in after_login,
+          f"`autofill fill` skips clipped direct matches and submits the visible form ({state!r}, {after_login[:200]})")
+
 
 def main():
     say("restart apksim://inspect?cells=8&depth=40")

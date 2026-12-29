@@ -27,6 +27,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -43,6 +44,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -185,6 +187,55 @@ class InspectActivity : ComponentActivity() {
       override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = provider
     }
     root.addView(offDisplayHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 40).apply { topMargin = 140 })
+
+    // Scaled explicit clipBounds: local [0, 0, 150, 50] scales 2x to [0, 0, 300, 100] on screen, so local y=30..46
+    // (screen +60..+92) is inside the scaled clip while local y=60..76 (screen +120..+152) is outside it.
+    val scaledClip = FrameLayout(this).apply {
+      clipChildren = false
+      pivotX = 0f
+      pivotY = 0f
+      scaleX = 2f
+      scaleY = 2f
+      clipBounds = Rect(0, 0, 150, 50)
+      addView(ComposeView(this@InspectActivity).apply {
+        clipChildren = false
+        setContent {
+          with(LocalDensity.current) {
+            Column(Modifier.size(150.toDp(), 100.toDp())) {
+              Spacer(Modifier.height(30.toDp()))
+              BasicText("Scaled clip inside", Modifier.size(120.toDp(), 16.toDp()))
+              Spacer(Modifier.height(14.toDp()))
+              BasicText("Scaled clip outside", Modifier.size(120.toDp(), 16.toDp()))
+            }
+          }
+        }
+      }, FrameLayout.LayoutParams(150, 100))
+    }
+    root.addView(scaledClip, LinearLayout.LayoutParams(150, 100).apply { topMargin = 20 })
+
+    // Rotated explicit clipBounds: local [0, 0, 200, 60] rotated 90 deg CW around (100, 100) maps to the right strip
+    // [140, 0, 200, 200] relative to the container (disjoint from the untransformed top strip [0, 0, 200, 60]).
+    val rotatedClip = FrameLayout(this).apply {
+      clipChildren = false
+      pivotX = 100f
+      pivotY = 100f
+      rotation = 90f
+      clipBounds = Rect(0, 0, 200, 60)
+      addView(ComposeView(this@InspectActivity).apply {
+        clipChildren = false
+        setContent {
+          with(LocalDensity.current) {
+            Box(Modifier.size(200.toDp(), 200.toDp())) {
+              // Local [120, 10, 190, 50] -> rotated [150, 120, 190, 190]: inside rotated clip, outside untransformed.
+              BasicText("Rotated clip inside", Modifier.padding(start = 120.toDp(), top = 10.toDp()).size(70.toDp(), 40.toDp()))
+              // Local [10, 120, 50, 180] -> rotated [20, 10, 80, 50]: outside rotated clip, inside untransformed.
+              BasicText("Rotated clip outside", Modifier.padding(start = 10.toDp(), top = 120.toDp()).size(40.toDp(), 60.toDp()))
+            }
+          }
+        }
+      }, FrameLayout.LayoutParams(200, 200))
+    }
+    root.addView(rotatedClip, LinearLayout.LayoutParams(200, 200).apply { leftMargin = 350; topMargin = 120 })
 
     root.post {
       vScroll.scrollTo(0, 180)

@@ -637,15 +637,16 @@ Accessibility screen bounds (`Nodes`, `Selector`, `UiDump`, `A11yAudit`, `Journe
 rectangles (`left > right` or `top > bottom`, produced when `View.mapRectFromViewToWindowCoords` clamps a view scrolled
 completely past an ancestor's edge) to `[0,0,0,0]`. `Nodes.Node.onScreen` (`Nodes.isBoundsOnScreen`, `Nodes.hostClip`)
 treats empty bounds, bounds wholly outside the display, and virtual nodes outside their clipping ancestors (respecting
-`clipChildren=false` wrappers and explicit `clipBounds`) as offscreen (`offscreen` in `nodes` and `ui find`, omitted
-from `visible=true`, `nodes tree`'s `v` flag, `a11y`, `ScreenReader`, `Journey`, and `tap-text`). `UiDump` and
-`ShadowSimUiAutomation.ShadowSimInteractionClient` (across `findAccessibilityNodeInfoByAccessibilityId`,
-`findAccessibilityNodeInfosByText`, `findAccessibilityNodeInfosByViewId`, `findFocus`, and `focusSearch`) apply the
-inverted-bound collapse and empty/off-display visibility check without `Nodes`'s virtual-host ancestor clip: `UiDump`
-omits invisible, WebView `AccessibilityNodeInfo.offscreen`, empty, and off-display children, while
-`ShadowSimInteractionClient` marks empty or off-display nodes invisible except for WebView nodes carrying
-`AccessibilityNodeInfo.offscreen` (kept visible so UiAutomation can scroll them into view, webview.md)
-(`scripts/check-clipped-bounds.sh`, `apksim://inspect?scrollClip=1` in `ui-inspect-check.py`, `adb-check.py`, and
+`clipChildren=false` wrappers and transforming explicit `clipBounds` via `View.mapRectFromViewToScreenCoords`) as
+offscreen (`offscreen` in `nodes` and `ui find`, omitted from `visible=true`, `nodes tree`'s `v` flag, `a11y`,
+`ScreenReader`, `Journey`, `Autofill`, and `tap-text`). `UiDump` and `ShadowSimUiAutomation.ShadowSimInteractionClient`
+(across `findAccessibilityNodeInfoByAccessibilityId`, `findAccessibilityNodeInfosByText`,
+`findAccessibilityNodeInfosByViewId`, `findFocus`, and `focusSearch`) apply the inverted-bound collapse and
+empty/off-display visibility check without `Nodes`'s virtual-host ancestor clip: `UiDump` omits invisible, WebView
+`AccessibilityNodeInfo.offscreen`, empty, and off-display children, while `ShadowSimInteractionClient` marks empty or
+off-display nodes invisible except for WebView nodes carrying `AccessibilityNodeInfo.offscreen` (kept visible so
+UiAutomation can scroll them into view, webview.md) (`scripts/check-clipped-bounds.sh`,
+`apksim://inspect?scrollClip=1` and `apksim://login?clipped=1` in `ui-inspect-check.py`, `adb-check.py`, and
 `UiAutomatorTest`).
 `ui find SELECTOR [limit=N]` (`Selector`, issue 836): the accessibility nodes of the windows `nodes` reads that meet every
 `KEY=VALUE` word, as `{"count":N,"nodes":[...]}`, the first N (20) in `nodes` order, each with its `ui tree` id (as

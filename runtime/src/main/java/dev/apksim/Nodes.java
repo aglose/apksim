@@ -97,10 +97,11 @@ public final class Nodes {
 
   private static Rect clipBoundsOnScreen(View v) {
     Rect cb = v.getClipBounds();
-    if (cb == null) return null;
-    int[] at = new int[2];
-    v.getLocationOnScreen(at);
-    return new Rect(at[0] + cb.left, at[1] + cb.top, at[0] + cb.right, at[1] + cb.bottom);
+    if (cb == null || !v.isAttachedToWindow()) return null;
+    if (cb.isEmpty()) return new Rect();
+    android.graphics.RectF rf = new android.graphics.RectF(cb);
+    v.mapRectFromViewToScreenCoords(rf, false);
+    return new Rect(Math.round(rf.left), Math.round(rf.top), Math.round(rf.right), Math.round(rf.bottom));
   }
 
   private static final String TEST_TAG = "androidx.compose.ui.semantics.testTag";
