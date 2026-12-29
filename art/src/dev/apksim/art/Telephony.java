@@ -1,12 +1,21 @@
 package dev.apksim.art;
 
 import java.util.Map;
+import java.util.Set;
 
 /** The simulated phone has no subscription. Check permissions on every query, including
  * on a previously acquired manager. No getter may grant another thread temporary access. */
 final class Telephony {
   static final String PHONE = "Landroid/telephony/TelephonyManager;", TELECOM = "Landroid/telecom/TelecomManager;";
   static final String CARRIER = "Landroid/telephony/CarrierConfigManager;", SUBSCRIPTIONS = "Landroid/telephony/SubscriptionManager;";
+  static final String EUICC = "Landroid/telephony/euicc/EuiccManager;";
+  static final String NUMBER = "Landroid/telephony/PhoneNumberManager;", PARSED = "Landroid/telephony/ParsedPhoneNumber;";
+  private static final String IMS_PACKAGE = "Landroid/telephony/ims/", S = "Ljava/lang/String;";
+  static final String IMS = IMS_PACKAGE + "ImsManager;", RCS = IMS_PACKAGE + "ImsRcsManager;",
+      MMTEL = IMS_PACKAGE + "ImsMmTelManager;", PROVISION = IMS_PACKAGE + "ProvisioningManager;";
+  private static final String RADIO = "android.hardware.telephony";
+  private static final Set<String> MODEM = Set.of(RADIO, RADIO + ".gsm", RADIO + ".calling", RADIO + ".data",
+      RADIO + ".messaging", RADIO + ".radio.access", RADIO + ".subscription", RADIO + ".ims");
   private static final String APPLIED = "carrier_config_applied_bool", VERSION = "carrier_config_version_string";
   private static final Map<String, Object> DEFAULTS = Map.of(
       APPLIED, false, VERSION, "", "carrier_name_string", "", "carrier_name_override_bool", false,
@@ -14,6 +23,8 @@ final class Telephony {
       "carrier_wfc_ims_available_bool", false, "carrier_default_data_roaming_enabled_bool", false);
   private static final String STATE = "READ_PHONE_STATE";
   private static final int DEFAULT_SUBSCRIPTION_ID = Integer.MAX_VALUE;
+
+  static Set<String> features(Vm vm) { return hasModem(vm) ? MODEM : Set.of(); }
 
   // A missing SIM does not remove the modem. Read the current profile even on a cached manager.
   static boolean hasModem(Vm vm) {
@@ -55,6 +66,10 @@ final class Telephony {
   static Object service(Vm vm, String owner, String key, Object[] args) {
     if (owner.equals(SUBSCRIPTIONS)) {
       switch (key) {
+        case "getActiveSubscriptionInfoCountMax()I" -> { return hasModem(vm) ? 1 : 0; }
+        case "getSubscriptionId(I)I" -> { return -1; } // no active subscription in any slot
+        case "getSubscriptionIds(I)[I" -> { return hasModem(vm) && (int) args[0] == 0 ? new int[]{-1} : null; }
+        case "isValidSubscriptionId(I)Z" -> { return (int) args[0] >= 0 ? 1 : 0; }
         case "getActiveSubscriptionInfoCount()I", "getAllSubscriptionInfoList()Ljava/util/List;",
              "getActiveSubscriptionInfo(I)Landroid/telephony/SubscriptionInfo;",
              "getActiveSubscriptionInfoForSimSlotIndex(I)Landroid/telephony/SubscriptionInfo;",
@@ -76,7 +91,126 @@ final class Telephony {
     };
   }
 
-  static Object call(Vm vm, String owner, String key) {
+  /** Even on a profile with the eUICC feature there is no controller or downloaded subscription. */
+  static Object euicc(Vm vm, String key, Object[] args) {
+    return switch (key) {
+      case "<init>(Landroid/content/Context;)V", "getEid()" + S, "getEuiccInfo()Landroid/telephony/euicc/EuiccInfo;" -> null;
+      case "createForCardId(I)" + EUICC -> vm.allocate(EUICC);
+      case "isEnabled()Z", "isSimPortAvailable(I)Z" -> 0;
+      case "getAvailableMemoryInBytes()J" -> -1L;
+      case "getOtaStatus()I" -> 5; // EUICC_OTA_STATUS_UNAVAILABLE
+      case "deleteSubscription(I" + PendingIntents.TYPE + ")V", "switchToSubscription(I" + PendingIntents.TYPE + ")V",
+           "switchToSubscription(II" + PendingIntents.TYPE + ")V",
+           "downloadSubscription(Landroid/telephony/euicc/DownloadableSubscription;Z" + PendingIntents.TYPE + ")V",
+           "updateSubscriptionNickname(I" + S + PendingIntents.TYPE + ")V" -> {
+        Object pending = Vm.ref(args[args.length - 1]);
+        if (pending == null) throw new Vm.Thrown(new NullPointerException("callbackIntent"));
+        try {
+          vm.call(pending, "send", "(I)V", 2); // EMBEDDED_SUBSCRIPTION_RESULT_ERROR
+        } catch (Vm.Thrown t) {
+          if (!vm.isInstance(t.value, "Landroid/app/PendingIntent$CanceledException;")) throw t;
+        }
+        yield null;
+      }
+      default -> Platform.MISSING;
+    };
+  }
+
+  static Object ims(Vm vm, String owner, String key, Object[] args) {
+    if (owner.equals(IMS)) {
+      String type = switch (key) {
+        case "getImsRcsManager(I)" + RCS -> RCS;
+        case "getImsMmTelManager(I)" + MMTEL -> MMTEL;
+        case "getProvisioningManager(I)" + PROVISION -> PROVISION;
+        default -> null;
+      };
+      if (type == null) return Platform.MISSING;
+      if ((int) args[0] < 0) throw new Vm.Thrown(new IllegalArgumentException("Invalid subscription ID: " + args[0]));
+      return vm.allocate(type);
+    }
+    // The service exists on IMS-capable phones even though the SIM is absent. A regular phone
+    // grant is insufficient for precise registration state or carrier provisioning.
+    switch (key) {
+      case "getRegistrationState(Ljava/util/concurrent/Executor;Ljava/util/function/Consumer;)V",
+           "getRegistrationTransportType(Ljava/util/concurrent/Executor;Ljava/util/function/Consumer;)V" -> {
+        if (Vm.ref(args[0]) == null || Vm.ref(args[1]) == null)
+          throw new Vm.Thrown(new IllegalArgumentException("An executor and callback are required"));
+        boolean state = key.startsWith("getRegistrationState(");
+        if (!holds(vm, "READ_PRIVILEGED_PHONE_STATE")) {
+          need(vm, state && owner.equals(MMTEL) ? "READ_PRIVILEGED_PHONE_STATE" : "READ_PRECISE_PHONE_STATE");
+        }
+        // NOT_REGISTERED and TRANSPORT_TYPE_INVALID. The executor may dispatch synchronously.
+        Tasks.execute(vm, args[0], () -> vm.call(args[1], "accept", "(Ljava/lang/Object;)V", Interpreter.boxed(state ? 0 : -1)));
+        return null;
+      }
+      case "getProvisioningStatusForCapability(II)Z", "getRcsProvisioningStatusForCapability(II)Z",
+           "isProvisioningRequiredForCapability(II)Z", "isRcsProvisioningRequiredForCapability(II)Z",
+           "isAdvancedCallingSettingEnabled()Z", "isVoWiFiSettingEnabled()Z", "isVoWiFiRoamingSettingEnabled()Z",
+           "isVtSettingEnabled()Z", "isCrossSimCallingEnabled()Z", "isTtyOverVolteEnabled()Z", "getVoWiFiModeSetting()I" -> {
+        if (!holds(vm, "READ_PRIVILEGED_PHONE_STATE")) need(vm, "READ_PRECISE_PHONE_STATE");
+        return 0;
+      }
+      default -> { return Platform.MISSING; }
+    }
+  }
+
+  private record Parsed(String value, int error) implements Vm.Data {
+    @Override public String toString() { return "ParsedPhoneNumber{error=" + error + "}"; }
+  }
+
+  /** As in PhoneNumberManagerService, try opaque URI users in order and retain the first error.
+   * Number validation uses the same North American plan as the guest PhoneNumberUtils. */
+  private static Parsed parse(Vm vm, Object uris, String country) {
+    var candidates = Beans.list(vm, uris);
+    if (candidates.isEmpty() || country == null || country.isEmpty())
+      throw new Vm.Thrown(new IllegalArgumentException("Expected associated URIs and a country ISO code"));
+    int error = 0;
+    for (Object value : candidates) {
+      GuestUri uri = GuestUri.of(value);
+      if (uri == null || !uri.opaque()) continue;
+      String part = GuestUri.decode(uri.encodedPart());
+      int at = part.indexOf('@');
+      if (at >= 0) part = part.substring(0, at);
+      int params = part.indexOf(';');
+      if (params >= 0) part = part.substring(0, params);
+      if (part.isBlank() || !part.matches("[+]?[0-9 .()-]+")) {
+        if (error == 0) error = 2; // ERROR_TYPE_NUMBER_PARSE_EXCEPTION
+        continue;
+      }
+      String parsed;
+      try {
+        parsed = (String) vm.callStatic("Landroid/telephony/PhoneNumberUtils;", "formatNumberToE164",
+            "(" + S + S + ")" + S, part, part.startsWith("+1") ? "US" : country);
+      } catch (Vm.Thrown t) {
+        if (!vm.isInstance(t.value, "Ljava/lang/UnsupportedOperationException;")) throw t;
+        parsed = null;
+      }
+      if (parsed != null) return new Parsed(parsed, 0);
+      if (error == 0) error = 1; // could not validate
+    }
+    return new Parsed("", error);
+  }
+
+  static Object number(Vm vm, String owner, String key, Vm.Obj self, Object[] args) {
+    if (owner.equals(NUMBER)) {
+      if (!key.equals("parsePhoneNumber(Ljava/util/List;" + S + ")" + PARSED)) return Platform.MISSING;
+      Vm.Obj result = vm.allocate(PARSED);
+      result.data = parse(vm, Vm.ref(args[0]), (String) Vm.ref(args[1]));
+      return result;
+    }
+    if (self == null || !(self.data instanceof Parsed parsed)) return Platform.MISSING;
+    return switch (key) {
+      case "getErrorCode()I" -> parsed.error;
+      case "isValidPhoneNumber()Z" -> parsed.value.isEmpty() ? 0 : 1;
+      case "getParsedPhoneNumber()" + S -> {
+        if (parsed.value.isEmpty()) throw new Vm.Thrown(new IllegalStateException("Cannot retrieve phone number if not valid"));
+        yield parsed.value;
+      }
+      default -> Platform.MISSING;
+    };
+  }
+
+  static Object call(Vm vm, String owner, String key, Object[] args) {
     int target = vm.framework.targetSdk();
     if (owner.equals(TELECOM)) {
       if (key.equals("getPhoneAccount(Landroid/telecom/PhoneAccountHandle;)Landroid/telecom/PhoneAccount;")) {
@@ -91,6 +225,11 @@ final class Telephony {
       return Platform.MISSING;
     }
     switch (key) {
+      case "getSimState(I)I", "getSimStateForSlotIndex(I)I" -> {
+        return hasModem(vm) && (int) args[0] == 0 ? 1 : 0; // absent in the only slot, unknown for invalid slots
+      }
+      case "getSimCardState()I" -> { return 1; } // SIM_STATE_ABSENT
+      case "getSimApplicationState()I", "hasIccCard(I)Z" -> { return 0; }
       case "getPhoneCount()I", "getActiveModemCount()I", "getSupportedModemCount()I" -> {
         return hasModem(vm) ? 1 : 0;
       }

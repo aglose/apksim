@@ -104,7 +104,7 @@
 -content_capture android/view/contentcapture/ContentCaptureManager
 @custom_audience_service android/adservices/customaudience/CustomAudienceManager
 -device_lock android/devicelock/DeviceLockManager
--euicc android/telephony/euicc/EuiccManager
+@euicc android/telephony/euicc/EuiccManager
 -file android/os/storage/FileManager
 @healthconnect android/health/connect/HealthConnectManager
 -ipsec android/net/IpSecManager
@@ -120,8 +120,8 @@
 -ranging android/ranging/RangingManager
 -satellite android/telephony/satellite/SatelliteManager
 @sdk_sandbox android/app/sdksandbox/SdkSandboxManager
--telephony_ims android/telephony/ims/ImsManager
--telephony_phone_number android/telephony/PhoneNumberManager
+@telephony_ims android/telephony/ims/ImsManager
+@telephony_phone_number android/telephony/PhoneNumberManager
 -tethering android/net/TetheringManager
 -topics_service android/adservices/topics/TopicsManager
 -tv_ad android/media/tv/ad/TvAdManager
@@ -130,17 +130,16 @@
 -ui_translation android/view/translation/UiTranslationManager
 @voiceinteraction android/app/voiceinteraction/VoiceInteractionManager
 @web_app android/content/pm/webapp/WebAppManager
--wifiaware android/net/wifi/aware/WifiAwareManager
--wifirtt android/net/wifi/rtt/WifiRttManager
+@wifiaware android/net/wifi/aware/WifiAwareManager
+@wifirtt android/net/wifi/rtt/WifiRttManager
 
-# Telephony: a device with no radio and no SIM (PHONE_TYPE_NONE, SIM_STATE_ABSENT). Its listeners never hear a change.
+# Telephony: no SIM (SIM_STATE_ABSENT). Phones and foldables have one modem.
 [android/telephony/TelephonyManager]
 getNetworkOperator()Ljava/lang/String; ""
 getNetworkOperatorName()Ljava/lang/String; ""
 getNetworkCountryIso()Ljava/lang/String; ""
 getNetworkCountryIso(I)Ljava/lang/String; ""
 getSimState()I 1
-getSimState(I)I 1
 getSimOperator()Ljava/lang/String; ""
 getSimOperatorName()Ljava/lang/String; ""
 getSimCountryIso()Ljava/lang/String; ""
@@ -204,11 +203,9 @@ getSlotIndex(I)I -1
 getActiveSubscriptionInfo(I)Landroid/telephony/SubscriptionInfo; null
 getActiveSubscriptionInfoForSimSlotIndex(I)Landroid/telephony/SubscriptionInfo; null
 getActiveSubscriptionInfoCount()I 0
-getActiveSubscriptionInfoCountMax()I 0
 getActiveSubscriptionInfoList()Ljava/util/List; []
 getAccessibleSubscriptionInfoList()Ljava/util/List; []
 getOpportunisticSubscriptions()Ljava/util/List; []
-getSubscriptionIds(I)[I null
 isActiveSubscriptionId(I)Z 0
 isNetworkRoaming(I)Z 0
 getAllSubscriptionInfoList()Ljava/util/List; []

@@ -40,6 +40,21 @@ public final class TelephonyTest {
       expect(0, vm.call(packages, "hasSystemFeature", "(" + STRING + ")Z", feature));
     expect(-1, vm.call(phone, "getCardIdForDefaultEuicc", "()I")); // UNSUPPORTED_CARD_ID
     expect(0, vm.call(phone, "hasIccCard", "()Z"));
+    expect(1, vm.call(phone, "getSimState", "()I")); // all SIMs absent
+    Object subscriptions = service(vm, app, "telephony_subscription_service");
+    expect(modems, vm.call(subscriptions, "getActiveSubscriptionInfoCountMax", "()I"));
+    for (int slot : new int[]{-1, 0, 1}) {
+      expect(0, vm.call(phone, "hasIccCard", "(I)Z", slot));
+      boolean present = modems == 1 && slot == 0;
+      expect(present ? 1 : 0, vm.call(phone, "getSimState", "(I)I", slot));
+      int[] ids = (int[]) vm.call(subscriptions, "getSubscriptionIds", "(I)[I", slot);
+      if (present) {
+        expect(1, ids.length);
+        expect(-1, ids[0]);
+      } else expect(null, ids);
+      expect(-1, vm.callStatic(Telephony.SUBSCRIPTIONS, "getSubscriptionId", "(I)I", slot));
+    }
+    expect(modems == 1, service(vm, app, "telephony_ims") != null);
     expect(-1, vm.call(phone, "getSubscriptionId", "()I"));
     expect(0, vm.call(phone, "isDataConnectionAllowed", "()Z"));
   }
@@ -101,6 +116,89 @@ public final class TelephonyTest {
     expect(0, vm.call(vm.call(sms, "getCarrierConfigValues", "()" + Extras.BUNDLE), "size", "()I"));
   }
 
+  private static void euicc(Vm vm, Object app) {
+    Packages.overrideFeature(vm, "android.hardware.telephony.euicc");
+    Object manager = service(vm, app, "euicc");
+    expect(manager, vm.call(app, "getSystemService", "(Ljava/lang/Class;)Ljava/lang/Object;", new Vm.Type(Telephony.EUICC)));
+    Object card = vm.call(manager, "createForCardId", "(I)" + Telephony.EUICC, 0);
+    if (card == manager) throw new AssertionError("card manager reused the default manager");
+    for (Object device : List.of(manager, card)) {
+      expect(0, vm.call(device, "isEnabled", "()Z"));
+      expect(0, vm.call(device, "isSimPortAvailable", "(I)Z", 0));
+      expect(null, vm.call(device, "getEid", "()" + STRING));
+      expect(null, vm.call(device, "getEuiccInfo", "()Landroid/telephony/euicc/EuiccInfo;"));
+      expect(-1L, vm.call(device, "getAvailableMemoryInBytes", "()J"));
+    }
+
+    // Use a guest receiver so the Android PendingResult carries the unavailable error.
+    Object receiver = vm.construct("Ldev/apksim/manifestfixture/OtherReceiver;");
+    Object filter = vm.construct(IntentFilters.TYPE, "(" + STRING + ")V", "sim.callback");
+    vm.call(app, "registerReceiver", "(" + Broadcasts.TYPE + IntentFilters.TYPE + "I)" + Intents.TYPE, receiver, filter, 4);
+    Object intent = vm.construct(Intents.TYPE, "(" + STRING + ")V", "sim.callback");
+    Object callback = vm.callStatic(PendingIntents.TYPE, "getBroadcast",
+        "(Landroid/content/Context;I" + Intents.TYPE + "I)" + PendingIntents.TYPE, app, 1, intent, 0x44000000);
+    vm.call(card, "switchToSubscription", "(II" + PendingIntents.TYPE + ")V", 1, 0, callback);
+    expect(0, vm.call(receiver, "getResultCode", "()I"));
+    while (vm.framework.loopers.dispatchNanos(vm.framework.nowNanos(), false)) { /* deliver the callback */ }
+    expect(2, vm.call(receiver, "getResultCode", "()I"));
+    vm.call(card, "deleteSubscription", "(I" + PendingIntents.TYPE + ")V", 1, callback); // canceled one-shot
+    vm.call(app, "unregisterReceiver", "(" + Broadcasts.TYPE + ")V", receiver);
+    Packages.overrideFeature(vm, "android.hardware.telephony.euicc=false");
+    expect(null, service(vm, app, "euicc"));
+  }
+
+  private static void ims(Vm vm, Object app) {
+    Object service = service(vm, app, "telephony_ims");
+    for (String type : List.of(Telephony.RCS, Telephony.MMTEL, Telephony.PROVISION)) {
+      String getter = "get" + type.substring(type.lastIndexOf('/') + 1, type.length() - 1);
+      try {
+        vm.call(service, getter, "(I)" + type, -1);
+        throw new AssertionError("accepted invalid subscription");
+      } catch (Vm.Thrown t) {
+        if (!vm.isInstance(t.value, "Ljava/lang/IllegalArgumentException;")) throw t;
+      }
+      Object account = vm.call(service, getter, "(I)" + type, 1);
+      if (type.equals(Telephony.PROVISION)) denied(vm, account, "getProvisioningStatusForCapability", "(II)Z", 1, 0);
+      else if (type.equals(Telephony.MMTEL)) denied(vm, account, "isVoWiFiSettingEnabled", "()Z");
+      else denied(vm, account, "getRegistrationTransportType", "(Ljava/util/concurrent/Executor;Ljava/util/function/Consumer;)V",
+          vm.call(app, "getMainExecutor", "()Ljava/util/concurrent/Executor;"), (java.util.function.Consumer<Integer>) value -> {});
+    }
+    Packages.overrideFeature(vm, "android.hardware.telephony.ims=false");
+    expect(null, service(vm, app, "telephony_ims"));
+  }
+
+  private static void numbers(Vm vm, Object app) {
+    Object service = service(vm, app, "telephony_phone_number");
+    String signature = "(Ljava/util/List;" + STRING + ")" + Telephony.PARSED;
+    for (Object uris : new Object[]{null, List.of()}) {
+      try {
+        vm.call(service, "parsePhoneNumber", signature, uris, "US");
+        throw new AssertionError("accepted missing URIs");
+      } catch (Vm.Thrown t) {
+        if (!vm.isInstance(t.value, "Ljava/lang/IllegalArgumentException;")) throw t;
+      }
+    }
+    Object ignored = vm.call(service, "parsePhoneNumber", signature, List.of(GuestUri.parse("content://contacts/12")), "US");
+    expect(0, vm.call(ignored, "isValidPhoneNumber", "()Z"));
+    expect(0, vm.call(ignored, "getErrorCode", "()I"));
+    Object invalid = vm.call(service, "parsePhoneNumber", signature, List.of(GuestUri.parse("tel:12"), GuestUri.parse("tel:abc")), "US");
+    expect(0, vm.call(invalid, "isValidPhoneNumber", "()Z"));
+    expect(1, vm.call(invalid, "getErrorCode", "()I"));
+    try {
+      vm.call(invalid, "getParsedPhoneNumber", "()" + STRING);
+      throw new AssertionError("invalid URI provided a number");
+    } catch (Vm.Thrown t) {
+      if (!vm.isInstance(t.value, "Ljava/lang/IllegalStateException;")) throw t;
+    }
+    Object valid = vm.call(service, "parsePhoneNumber", signature,
+        List.of(GuestUri.parse("tel:12"), GuestUri.parse("tel:202-555-0100"), GuestUri.parse("tel:202-555-0101")), "US");
+    expect(1, vm.call(valid, "isValidPhoneNumber", "()Z"));
+    expect(0, vm.call(valid, "getErrorCode", "()I"));
+    expect("+12025550100", vm.call(valid, "getParsedPhoneNumber", "()" + STRING));
+    Object sip = vm.call(service, "parsePhoneNumber", signature, List.of(GuestUri.parse("sip:%2B12025550101@example.invalid")), "us");
+    expect("+12025550101", vm.call(sip, "getParsedPhoneNumber", "()" + STRING));
+  }
+
   private static void carrier(Vm vm, Object app, Object phone) {
     Object manager = service(vm, app, "carrier_config");
     String full = "()" + Extras.PERSISTABLE, sub = "(I)" + Extras.PERSISTABLE;
@@ -143,7 +241,7 @@ public final class TelephonyTest {
   }
 
   public static void main(String[] args) throws Exception {
-    Vm vm = new Vm(List.of(), "fixture");
+    Vm vm = new Vm(Apk.read(Path.of("testapks/manifest-fixture/manifest-fixture.apk")).files(), "fixture");
     try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
       vm.networkAllowed = vm.network = false;
       Path tests = Path.of("testapks/manifest-fixture/manifest-fixture-test.apk");
@@ -161,6 +259,9 @@ public final class TelephonyTest {
       phoneState(vm, phone);
       services(vm, app);
       carrier(vm, app, phone);
+      euicc(vm, app);
+      ims(vm, app);
+      numbers(vm, app);
     }
     System.out.println("TelephonyTest: passed");
   }

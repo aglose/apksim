@@ -74,6 +74,26 @@ public final class SurfaceMovieTest {
     pixel(windows.movieFrame(), x + 28, y, RED);
     windows.frame();
     check(notices.equals(List.of("onSurfaceTextureUpdated")), "expected one update, got " + notices);
+    // Child bounding insets crop only the SurfaceView. The ordinary texture still draws.
+    Object control = vm.call(surface.peer, "getRootSurfaceControl", "()Landroid/view/AttachedSurfaceControl;");
+    String rect = "(Landroid/graphics/Rect;)V";
+    try {
+      vm.call(control, "setChildBoundingInsets", rect, Rects.make(vm, -1, 0, 0, 0));
+      throw new AssertionError("negative crop inset accepted");
+    } catch (Vm.Thrown t) {
+      if (!vm.isInstance(t.value, "Ljava/lang/IllegalArgumentException;")) throw t;
+    }
+    Obj crop = Rects.make(vm, 8, 0, 24, 0);
+    vm.call(control, "setChildBoundingInsets", rect, crop);
+    Rects.set(crop, 0, 0, 0, 0);
+    windows.frame();
+    BufferedImage cropped = windows.movieFrame();
+    pixel(cropped, x + 7, y, BLUE);
+    pixel(cropped, x + 8, y, GREEN);
+    pixel(cropped, x + 28, y, RED);
+    vm.call(control, "setChildBoundingInsets", rect, crop);
+    windows.frame();
+    pixel(windows.movieFrame(), x + 7, y, GREEN);
     vm.movies.finish(false);
     System.out.println("surface movie pixels and texture updates passed");
   }

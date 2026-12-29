@@ -21,6 +21,10 @@ public final class Main {
   private final java.util.List<String> health = new java.util.ArrayList<>();
   private final java.util.List<String> peripherals = new java.util.ArrayList<>();
   private final java.util.List<String> peripheralArgs = new java.util.ArrayList<>();
+  private String serial;
+  private final java.util.List<String> build = new java.util.ArrayList<>();
+  private DeviceIdentity identity;
+  private final java.util.List<String> features = new java.util.ArrayList<>();
   private final java.util.List<String> sensors = new java.util.ArrayList<>();
   private final java.util.List<String> broadcasts = new java.util.ArrayList<>();
   private boolean fresh, soft, offlineWebView, noRelaunch, listening;
@@ -188,6 +192,9 @@ public final class Main {
             recording = Path.of(args[i]).toAbsolutePath();
           }
           case "--network-profile" -> profile = Connectivity.Profile.parse(value);
+          case "--feature" -> features.add(value);
+          case "--build" -> build.add(value);
+          case "--serial" -> serial = value;
           case "--sensor" -> {
             if (!value.matches("[a-z-]+=[^\\s=]+")) throw new IllegalArgumentException("--sensor takes NAME=VALUE");
             sensors.add(value.replace('=', ' ').replace(':', ' '));
@@ -232,6 +239,7 @@ public final class Main {
       for (int j = first; j <= i; j++) replayArgs.add(args[j]);
     }
     reproArgs = java.util.List.copyOf(replayArgs);
+    identity = new DeviceIdentity(features, build, serial);
     if (!engine.equals("art")) throw new IllegalArgumentException("expected --engine art");
     if (translateArm && !allowNative) throw new IllegalArgumentException("--translate-arm64 requires --allow-native");
     if (noNetwork) profile = profile.blockedLaunch(testApk == null ? null : System.getProperty(AdbTests.RADIO_PROPERTY));
@@ -267,16 +275,17 @@ public final class Main {
   record Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                      java.util.List<String> data, java.util.List<String> sdcard, boolean bluetooth,
                      java.util.List<String> peripherals, java.util.List<String> health, HarReplay replay, String clock, String timezone,
-                     float animScale, java.util.List<String> broadcasts, int maxFps) {
+                     float animScale, java.util.List<String> broadcasts, int maxFps, DeviceIdentity identity) {
     Environment(boolean soft, int nightMode, float fontScale, String location, java.util.List<String> sensors,
                 java.util.List<String> data, java.util.List<String> sdcard) {
-      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120);
+      this(soft, nightMode, fontScale, location, sensors, data, sdcard, true, java.util.List.of(), java.util.List.of(), null, null, null, 1, java.util.List.of(), 120, DeviceIdentity.DEFAULT);
     }
 
     void initialize(Vm vm, Connectivity.Profile profile) {
       if (clock != null) vm.clockOffset = java.time.Instant.parse(clock).toEpochMilli() - System.currentTimeMillis();
       if (timezone != null) java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(timezone));
       vm.framework.setMaxFps(maxFps);
+      identity.initialize(vm);
       profile.initialize(vm);
       HarReplay.install(vm, replay);
       Bluetooth.initial(vm, bluetooth);
@@ -391,7 +400,7 @@ public final class Main {
     }
     System.err.println("[apksim] experimental art engine: local DEX interpreter, trusted APKs only");
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
-        bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps);
+        bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity);
     if (testApk != null) {
       if (offlineWebView) dev.apksim.webview.Mac.require();
       TestBundles.Config bundleConfig = bundlesDir == null ? null
@@ -447,7 +456,7 @@ public final class Main {
         catch (IllegalArgumentException ignored) {}
       }
       environment = new Environment(soft, nightMode, fontScale, location, sensors, java.util.List.of(), java.util.List.of(),
-          bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps);
+          bluetooth, peripherals, health, recording == null ? null : HarReplay.load(recording), clockSpec, timezone, animScale, broadcasts, maxFps, identity);
     } else {
       if (declaredProcesses && manifest.hasSecondaryProcesses()) vm.processes = ArtProcesses.createHub(vm, apk, childBaseFlags());
     }
@@ -631,6 +640,7 @@ public final class Main {
     if (allowNative) flags.add("--allow-native");
     if (translateArm) flags.add("--translate-arm64");
     if (!bluetooth) { flags.add("--bluetooth"); flags.add("off"); }
+    identity.appendTo(flags);
     for (String spec : health) { flags.add("--health"); flags.add(spec); }
     for (String p : peripheralArgs) { flags.add("--ble"); flags.add(p); }
     if (recording != null) { flags.add("--network"); flags.add("replay"); flags.add(recording.toAbsolutePath().toString()); }

@@ -4384,7 +4384,7 @@ android/view/ViewOutlineProvider|a|java/lang/Object||
 android/view/ViewOverlay||java/lang/Object||
 android/view/ViewParent|ia|java/lang/Object||
 android/view/ViewPropertyAnimator||java/lang/Object||
-android/view/ViewRootImpl|f|java/lang/Object|android/view/ViewParent|
+android/view/ViewRootImpl|f|java/lang/Object|android/view/ViewParent,android/view/AttachedSurfaceControl|
 android/view/ViewStructure$HtmlInfo$Builder|a|java/lang/Object||
 android/view/ViewStructure$HtmlInfo|a|java/lang/Object||
 android/view/ViewStructure|a|java/lang/Object||

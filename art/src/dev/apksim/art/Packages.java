@@ -41,9 +41,40 @@ final class Packages {
     Set<String> features = new java.util.HashSet<>(baseFeatures(vm));
     features.addAll(SensorControls.features(vm));
     features.addAll(Bluetooth.FEATURES);
-    if (Telephony.hasModem(vm)) features.add("android.hardware.telephony");
+    features.addAll(Telephony.features(vm));
     if (Locations.configured(vm)) features.addAll(LOCATION);
+    of(vm).overrides.forEach((name, on) -> {
+      if (on) features.add(name);
+      else features.remove(name);
+    });
     return features;
+  }
+
+  // --feature changes the package manager's declarations, not the hardware behind them.
+  // Apply it after device defaults, including after a profile switch.
+  private final Map<String, Boolean> overrides = new ConcurrentHashMap<>();
+
+  static void validateFeature(String setting) {
+    if (setting == null || !setting.matches("[A-Za-z0-9_][A-Za-z0-9_.-]*(=(?i:true|false))?"))
+      throw new IllegalArgumentException("--feature takes NAME, NAME=true or NAME=false");
+  }
+
+  static void overrideFeature(Vm vm, String setting) {
+    validateFeature(setting);
+    int eq = setting.indexOf('=');
+    of(vm).overrides.put(eq < 0 ? setting : setting.substring(0, eq),
+        eq < 0 || Boolean.parseBoolean(setting.substring(eq + 1)));
+  }
+
+  static boolean hasFeature(Vm vm, String feature) {
+    if (feature == null) return false;
+    Boolean present = of(vm).overrides.get(feature);
+    if (present != null) return present;
+    if (feature.startsWith("android.hardware.sensor.")) return SensorControls.features(vm).contains(feature);
+    if (Bluetooth.FEATURES.contains(feature)) return true;
+    if (feature.startsWith("android.hardware.telephony")) return Telephony.features(vm).contains(feature);
+    if (LOCATION.contains(feature)) return Locations.configured(vm);
+    return baseFeatures(vm).contains(feature);
   }
 
   private static Set<String> baseFeatures(Vm vm) {
@@ -593,13 +624,7 @@ final class Packages {
     }
     switch (method) {
       case "hasSystemFeature(" + S + ")Z", "hasSystemFeature(" + S + "I)Z" -> {
-        String feature = (String) a[0];
-        if (feature == null) return 0;
-        if (feature.startsWith("android.hardware.sensor.")) return SensorControls.features(vm).contains(feature) ? 1 : 0;
-        if (Bluetooth.FEATURES.contains(feature)) return 1;
-        if (feature.equals("android.hardware.telephony")) return Telephony.hasModem(vm) ? 1 : 0;
-        if (LOCATION.contains(feature)) return Locations.configured(vm) ? 1 : 0;
-        return baseFeatures(vm).contains(feature) ? 1 : 0;
+        return hasFeature(vm, (String) a[0]) ? 1 : 0;
       }
       case "getSystemAvailableFeatures()[" + P + "FeatureInfo;" -> {
         List<String> names = features(vm).stream().sorted().toList();

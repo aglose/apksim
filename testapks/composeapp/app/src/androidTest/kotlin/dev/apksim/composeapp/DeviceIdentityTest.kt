@@ -17,9 +17,11 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
+private fun onApksim() = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
+
 /**
  * The device's serial, system features and Build fields, set before Application.onCreate (apksim's --serial,
- * --feature, --build, --prop). Without them the serial is a device-like default; with them (CI runs this class with
+ * --feature, --build). The default engine supplies a serial without --serial. With overrides (CI runs this class with
  * `-e serial S -e feature F -e model M` and the same launch options) the app sees exactly what was given. apksim
  * only: a device or emulator refuses Build.getSerial() to an app without privileged access.
  */
@@ -30,15 +32,16 @@ class DeviceIdentityTest {
 
   @Before
   fun onApksimOnly() {
-    assumeTrue("apksim's device identity", Build.FINGERPRINT == "robolectric")
+    assumeTrue("apksim's device identity", onApksim())
   }
 
   @Test
   fun theSerialLooksLikeADevicesAndIsThereBeforeTheApplicationStarts() {
+    val expected = args.getString("serial")
+    assumeTrue("ART keeps Android's serial access check without --serial", expected != null || Build.FINGERPRINT == "robolectric")
     val serial = Build.getSerial()
     assertEquals(serial, Build.SERIAL)
     assertEquals("Build.getSerial() in Application.onCreate", serial, ComposeApp.serialAtCreate)
-    val expected = args.getString("serial")
     if (expected != null) {
       assertEquals(expected, serial)
     } else {
@@ -103,5 +106,20 @@ class DeviceIdentityTest {
     assertEquals(args.getString("model"), Build.MODEL)
     assertEquals("", systemProperty("debug.apksim.cleared"))
     assertNull(PropertyFixture.read("debug.apksim.cleared"))
+  }
+}
+
+/** Separate from the default identity suite, which also runs without these overrides. */
+@RunWith(AndroidJUnit4::class)
+class BuildOverridesTest {
+  @Test
+  fun buildTimeAndSecurityPatchHaveTheirDeclaredTypes() {
+    assumeTrue("apksim's Build overrides", onApksim())
+    val args = InstrumentationRegistry.getArguments()
+    val time = args.getString("buildTime")
+    val patch = args.getString("securityPatch")
+    assumeTrue("set TIME and VERSION.SECURITY_PATCH at launch", time != null && patch != null)
+    assertEquals(time!!.toLong(), Build.TIME)
+    assertEquals(patch, Build.VERSION.SECURITY_PATCH)
   }
 }

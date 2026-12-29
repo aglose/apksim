@@ -48,7 +48,6 @@ obj.serviceState.getOperatorNumeric	app,activity	null	(b) no SIM or serving cell
 obj.serviceState.getState	app,activity	>0	(b) no SIM or serving cell on the simulated phone
 obj.signalStrength.getCellSignalStrengths	app,activity	empty	(b) no SIM or serving cell on the simulated phone
 obj.signalStrength.getLevel	app,activity	0	(b) no SIM or serving cell on the simulated phone
-obj.window.getRootSurfaceControl	activity	null	(b) there is no window server, so no surface control or privacy dot
 obj.window.rootInsets.getPrivacyIndicatorBounds	activity	null	(b) there is no window server, so no surface control or privacy dot
 obj.windowMetrics.insets.getPrivacyIndicatorBounds	app,activity	null	(b) there is no window server, so no surface control or privacy dot
 settings.global.animator_duration_scale	app,activity	non-null	(b) the setting has its default written down and may be read
@@ -159,10 +158,7 @@ svc.telecom.getCallCapablePhoneAccounts	app,activity	empty	(b) no SIM or connect
 svc.telecom.getDefaultDialerPackage	app,activity	null	(b) no SIM or connected phone service
 svc.telecom.getSystemDialerPackage	app,activity	null	(b) no SIM or connected phone service
 svc.telecom.isTtySupported	app,activity	false	(b) no SIM or connected phone service
-svc.telephony_ims	app,activity	null	(b) no SIM or connected phone service
-svc.telephony_phone_number	app,activity	null	(b) no SIM or connected phone service
 svc.telephony_subscription_service.getActiveSubscriptionInfoCount	app,activity	0	(b) no SIM or connected phone service
-svc.telephony_subscription_service.getActiveSubscriptionInfoCountMax	app,activity	0	(b) no SIM or connected phone service
 svc.telephony_subscription_service.getActiveSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
 svc.telephony_subscription_service.getAllSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
 svc.telephony_subscription_service.getCompleteActiveSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service

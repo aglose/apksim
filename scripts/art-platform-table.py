@@ -30,7 +30,7 @@ MEMBERS, BLOCKS = OUT.with_name("members.bin"), 64
 # Not in the SDK, but handed to apps under an interface that is: the parent of a window's root view, and the object behind
 # EGLContext.getGL(), which implements every version's interface.
 GLES = "javax/microedition/khronos/opengles/"
-HIDDEN_TYPES = ["android/view/ViewRootImpl|f|java/lang/Object|android/view/ViewParent|",
+HIDDEN_TYPES = ["android/view/ViewRootImpl|f|java/lang/Object|android/view/ViewParent,android/view/AttachedSurfaceControl|",
                 GLES + "GLImpl||java/lang/Object|" + ",".join(GLES + i for i in ("GL10", "GL10Ext", "GL11", "GL11Ext", "GL11ExtensionPack")) + "|"]
 # Hidden methods that AndroidX finds by name, and that Android still answers for apps of every target.
 HIDDEN_MEMBERS = {"android/view/View": ["1 makeOptionalFitsSystemWindows ()V",

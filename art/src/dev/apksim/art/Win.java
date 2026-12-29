@@ -44,10 +44,13 @@ final class Win {
   }
 
   Obj rootPeer() {
-    if (rootPeer == null) rootPeer = new WinRoot(this).peer();
-    return rootPeer;
+    if (rootImpl == null) rootImpl = new WinRoot(this);
+    return rootImpl.peer();
   }
-  private Obj rootPeer;
+  private WinRoot rootImpl;
+  int transformHint;
+  java.awt.geom.Area touchable;
+  int[] childInsets;
   Obj observer() {
     if (observer == null) observer = Observers.make(vm);
     return observer;
@@ -192,6 +195,14 @@ final class Win {
       first = false;
       if (root.forceLayout) layoutRequested = true;
     }
+    // The display's installation orientation is natural. Hints are buffer transform
+    // bits, not Surface.ROTATION_* ordinals, and change at layout.
+    int hint = switch (fw.rotation) { case 1 -> 4; case 2 -> 3; case 3 -> 7; default -> 0; };
+    if (hint != transformHint) {
+      transformHint = hint;
+      if (rootImpl != null) rootImpl.transformChanged();
+      if (removed) return;
+    }
     root.locate(x, y);
     if (laid) {
       observers().dispatchOnGlobalLayout();
@@ -251,6 +262,7 @@ final class Win {
       root.attach(false);
       if (observer != null) observers().attached(false);
       root.attachedTo = null;
+      if (rootImpl != null) rootImpl.detached();
     });
   }
 

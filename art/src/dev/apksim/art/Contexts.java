@@ -113,7 +113,16 @@ final class Contexts {
         if (a[0] == null) return null;
         String type = a[0] instanceof Vm.Type wanted ? wanted.descriptor() : Answers.service((String) a[0]);
         if ("layout_inflater".equals(a[0]) || "Landroid/view/LayoutInflater;".equals(type)) return Platform.MISSING; // one per context: Layouts
-        return type == null || Answers.service(String.valueOf(Answers.serviceName(type))) == null ? null : context.instance(type);
+        if (type == null || Answers.service(Answers.serviceName(type)) == null) return null;
+        // The service name is known even on a device that lacks the optional hardware.
+        String feature = switch (type) {
+          case Connectivity.AWARE -> "android.hardware.wifi.aware";
+          case Connectivity.RTT -> "android.hardware.wifi.rtt";
+          case Telephony.EUICC -> "android.hardware.telephony.euicc";
+          case Telephony.IMS -> "android.hardware.telephony.ims";
+          default -> null;
+        };
+        return feature == null || Packages.hasFeature(vm, feature) ? context.instance(type) : null;
       }
       case "getSystemServiceName(Ljava/lang/Class;)" + S -> { return Answers.serviceName(((Vm.Type) a[0]).descriptor()); }
       case "getPackageManager()" + Packages.PM -> { return context.instance(Packages.PM); }

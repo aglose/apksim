@@ -219,6 +219,7 @@ final class Windows {
     for (int i = shown.size() - 1; i >= 0; i--) {
       Win w = shown.get(i);
       if ((w.params.flags & 16) != 0) continue; // not touchable
+      if (w.touchable != null && !w.touchable.contains(x - w.x, y - w.y)) continue;
       if (w.contains(x, y)) return w;
       boolean modal = (w.params.flags & (8 | 32)) == 0;
       if (modal) return w;

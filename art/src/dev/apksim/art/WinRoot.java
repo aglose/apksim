@@ -1,6 +1,8 @@
 package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
+import java.util.ArrayList;
+import java.util.List;
 
 /** android.view.ViewRootImpl as an app sees it: the parent of a window's root view, and nobody's child. */
 final class WinRoot implements Hosts.Attached {
@@ -14,6 +16,53 @@ final class WinRoot implements Hosts.Attached {
     peer.data = this;
   }
   @Override public Obj peer() { return peer; }
+
+  // AttachedSurfaceControl belongs to this attachment, including while its window is hidden.
+  private final List<Object> listeners = new ArrayList<>();
+  private Obj inputToken;
+
+  int getBufferTransformHint() { return win.transformHint; }
+  void addOnBufferTransformHintChangedListener(Object listener) {
+    if (listener == null) throw new Vm.Thrown(new NullPointerException("listener"));
+    if (listeners.contains(listener)) throw new Vm.Thrown(new IllegalArgumentException("previously registered listener"));
+    listeners.add(listener);
+  }
+  void removeOnBufferTransformHintChangedListener(Object listener) {
+    if (listener == null) throw new Vm.Thrown(new NullPointerException("listener"));
+    listeners.remove(listener);
+  }
+  @Hosts.Internal void transformChanged() {
+    for (Object listener : List.copyOf(listeners))
+      win.vm.call(listener, "onBufferTransformHintChanged", "(I)V", win.transformHint);
+  }
+  @Hosts.Internal void detached() {
+    listeners.clear();
+    inputToken = null;
+    win.touchable = null;
+    win.childInsets = null;
+  }
+  Obj getInputTransferToken() {
+    if (win.removed || !win.root.attached) throw new Vm.Thrown(new IllegalStateException("Window with no input channel"));
+    if (inputToken == null) {
+      inputToken = win.vm.allocate("Landroid/window/InputTransferToken;");
+      inputToken.data = win.token();
+    }
+    return inputToken;
+  }
+  void setTouchableRegion(Obj region) {
+    win.touchable = region == null ? null : new java.awt.geom.Area((java.awt.geom.Area) region.data);
+    win.requestLayout();
+  }
+  void setChildBoundingInsets(Obj rect) {
+    if (rect == null) throw new Vm.Thrown(new NullPointerException("insets"));
+    int[] values = Rects.get(rect);
+    for (int n : values) if (n < 0) throw new Vm.Thrown(new IllegalArgumentException("Negative insets"));
+    win.childInsets = (values[0] | values[1] | values[2] | values[3]) == 0 ? null : values;
+    win.fw.invalidate();
+  }
+  // The software compositor cannot attach arbitrary SurfaceControl layers.
+  Obj buildReparentTransaction(Obj child) { return null; }
+  boolean applyTransactionOnDraw(Obj transaction) { return false; }
 
   Obj getParent() { return null; }
   Obj getParentForAccessibility() { return null; }

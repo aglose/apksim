@@ -99,6 +99,12 @@ The flight recorder (`--rec`) still requires the default engine. A bundle's `loo
 When a redaction pattern matches the reproduction command, `repro.sh` omits the command and exits 1.
 Redaction covers text, so check screenshots separately before sharing a bundle.
 
+Set device declarations before app startup with `--feature NAME`, `--feature NAME=false` and
+`--build MODEL=SimPhone`. Repeat options to set other fields, including `TIME` in milliseconds
+and `VERSION.SECURITY_PATCH`. The last value wins. The API level stays fixed. Use `--serial VALUE`
+for a simulated serial. Without it, unprivileged calls to `Build.getSerial()` raise a security
+exception. Declaring a feature does not provide physical hardware.
+
 Use `--location LAT,LNG` for a simulated fix before application startup. Over control, use
 `location LAT LNG`, `location run`, `location bike`, `location drive`, `location` or `location none`.
 The phone starts with GPS and passive providers enabled and no coordinates. A request for the
@@ -205,8 +211,11 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 - Text larger than its view is scrolled to its cursor or its start, with or without focus. Taps and selection
   use the same scroll position as the text. Icons tinted from a color selector use its themed default color
   when the app requests a single color.
+- An attached view and its window share a root surface control. It reports rotation hints,
+  supports touch regions and clips child surfaces. Arbitrary layer transactions and input
+  transfer between processes are unsupported.
 - The [device probe](conformance.md) checks 4,105 answers from the app and activity against
-  an API 37 emulator. On the Mac, 3,724 matched exactly and 381 differed. Modem reporting,
+  an API 37 emulator. On the Mac, 3,731 matched exactly and 374 differed. Modem reporting,
   Bluetooth capabilities and permission-aware Wi-Fi scans added 40 matches. Static wallpapers and
   vibration added another 28. Blob storage, contact keys and SDK sandbox queries added 20 more.
   Lights, voice interaction, web apps and Protected Audience added 22 matches. All expected
@@ -310,7 +319,11 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 - Phone and foldable profiles report one GSM modem without a SIM or carrier. A phone-state grant
   cannot expose device identifiers. Carrier settings return independent copies of unbranded
   defaults. There are no carrier MMS settings. Cached managers recheck phone permissions.
+  IMS reports no registration. With `--feature android.hardware.telephony.euicc`, the eSIM
+  manager reports a disabled card and returns errors to in-process broadcast callbacks.
   The simulated device has no administrator or managed profile.
+- With `--feature android.hardware.wifi.aware` or `--feature android.hardware.wifi.rtt`, apps can
+  check the corresponding manager and find the radio unavailable. Discovery and ranging are unsupported.
   Wi-Fi scans and identifying details require access to Wi-Fi state, fine location and enabled
   location services. They describe a simulated access point.
 - Phones, foldables and watches have one simulated on/off vibrator. Apps can play timed effects,

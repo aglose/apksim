@@ -37,6 +37,100 @@ public final class WifiTest {
     return (List<?>) vm.call(link, "getDnsServers", "()Ljava/util/List;");
   }
 
+  private static void feature(Vm vm, String name, boolean expected) {
+    Object pm = vm.framework.context.instance(Packages.PM);
+    expect(expected ? 1 : 0, vm.call(pm, "hasSystemFeature", "(Ljava/lang/String;)Z", name));
+    expect(expected ? 1 : 0, vm.call(pm, "hasSystemFeature", "(Ljava/lang/String;I)Z", name, 0));
+    Object[] list = (Object[]) vm.call(pm, "getSystemAvailableFeatures", "()[Landroid/content/pm/FeatureInfo;");
+    var field = DexFile.fieldRef("Landroid/content/pm/FeatureInfo;", "Ljava/lang/String;", "name");
+    expect(expected, java.util.Arrays.stream(list).anyMatch(info -> name.equals(vm.get(field, info))));
+  }
+
+  private static Object optional(Vm vm, String name, String type, boolean present) {
+    Object context = vm.allocate(Contexts.TYPE);
+    var cls = new Vm.Type(type);
+    expect(name, vm.call(context, "getSystemServiceName", "(Ljava/lang/Class;)Ljava/lang/String;", cls));
+    Object manager = vm.call(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", name);
+    expect(present, manager != null);
+    expect(manager, vm.call(context, "getSystemService", "(Ljava/lang/Class;)Ljava/lang/Object;", cls));
+    return manager;
+  }
+
+  private static void optionalRadios(dev.apksim.ArtManifest manifest) {
+    String aware = "android.hardware.wifi.aware", rtt = "android.hardware.wifi.rtt";
+    String awareManager = "Landroid/net/wifi/aware/WifiAwareManager;", rttManager = "Landroid/net/wifi/rtt/WifiRttManager;";
+    Vm vm = new Vm(List.of(), "fixture");
+    Connectivity.Profile.ONLINE.blockedLaunch().initialize(vm);
+    feature(vm, aware, false);
+    feature(vm, rtt, false);
+    optional(vm, "wifiaware", awareManager, false);
+    optional(vm, "wifirtt", rttManager, false);
+    Packages.overrideFeature(vm, aware);
+    feature(vm, aware, true);
+    Object discovery = optional(vm, "wifiaware", awareManager, true);
+    optional(vm, "wifirtt", rttManager, false);
+    Packages.overrideFeature(vm, rtt + "=true");
+    feature(vm, rtt, true);
+    Object ranging = optional(vm, "wifirtt", rttManager, true);
+    expect(0, vm.call(ranging, "isAvailable", "()Z"));
+    try {
+      vm.call(discovery, "isAvailable", "()Z");
+      throw new AssertionError("missing Wi-Fi state permission");
+    } catch (Vm.Thrown e) {
+      if (!(e.value instanceof SecurityException)) throw e;
+    }
+    try {
+      vm.call(ranging, "getRttCharacteristics", "()Landroid/os/Bundle;");
+      throw new AssertionError("missing Wi-Fi state permission");
+    } catch (Vm.Thrown e) {
+      if (!(e.value instanceof SecurityException)) throw e;
+    }
+    vm.framework.manifest = manifest;
+    vm.framework.launch("Landroid/app/Activity;");
+    for (String radio : List.of("status", "wifi off", "offline")) {
+      expect(false, Connectivity.command(vm, radio).startsWith("error:"));
+      expect(radio.equals("status"), Connectivity.radios(vm).wifiConnected());
+      expect(radio.equals("offline"), Connectivity.radios(vm).airplane());
+      expect(discovery, optional(vm, "wifiaware", awareManager, true));
+      expect(ranging, optional(vm, "wifirtt", rttManager, true));
+      for (String query : List.of("isAvailable", "isDeviceAttached", "isInstantCommunicationModeEnabled", "isSetChannelOnDataPathSupported"))
+        expect(0, vm.call(discovery, query, "()Z"));
+      expect(null, vm.call(discovery, "getCharacteristics", "()Landroid/net/wifi/aware/Characteristics;"));
+      expect(null, vm.call(discovery, "getAvailableAwareResources", "()Landroid/net/wifi/aware/AwareResources;"));
+      expect(0, vm.call(ranging, "isAvailable", "()Z"));
+      Object characteristics = vm.call(ranging, "getRttCharacteristics", "()Landroid/os/Bundle;");
+      expect(1, vm.call(characteristics, "isEmpty", "()Z"));
+      vm.call(characteristics, "putInt", "(Ljava/lang/String;I)V", "local", 1);
+      expect(0, vm.call(vm.framework.context.instance(Connectivity.WIFI), "isDeviceToApRttSupported", "()Z"));
+    }
+    var results = new java.util.ArrayList<Object>();
+    var consumer = new Vm.Obj("Ljava/util/function/Consumer;");
+    consumer.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("accept(Ljava/lang/Object;)V"); }
+      public Object call(Vm guest, String key, Object[] words) { results.add(words[1]); return null; }
+    };
+    for (String method : List.of("getPairedDevices", "isOpportunisticModeEnabled"))
+      vm.call(discovery, method, "(Ljava/util/concurrent/Executor;Ljava/util/function/Consumer;)V",
+          vm.framework.loopers.mainExecutor(), consumer);
+    expect(List.of(), results);
+    vm.framework.tick();
+    expect(List.of(List.of(), false), results);
+    Packages.overrideFeature(vm, aware + "=false");
+    feature(vm, aware, false);
+    optional(vm, "wifiaware", awareManager, false);
+    feature(vm, "android.hardware.wifi", true);
+    Packages.overrideFeature(vm, "android.hardware.wifi=false");
+    feature(vm, "android.hardware.wifi", false);
+    vm.framework.profile = dev.apksim.DeviceProfile.find("watch");
+    feature(vm, "android.hardware.wifi", false);
+    feature(vm, rtt, true);
+    feature(new Vm(List.of(), "fixture"), rtt, false);
+    for (String bad : List.of("", "=false", "name,other", "name=", "name=maybe", "name=false=true")) {
+      try { Packages.overrideFeature(vm, bad); throw new AssertionError("accepted " + bad); }
+      catch (IllegalArgumentException expected) { }
+    }
+  }
+
   private static void leases() {
     Vm vm = new Vm(List.of(), "fixture");
     // Both radios report connected, but no host traffic is allowed.
@@ -77,6 +171,7 @@ public final class WifiTest {
       manifest.startTag("uses-permission", Map.of("android:name", "android.permission." + permission));
       manifest.endTag("uses-permission");
     }
+    optionalRadios(manifest);
     Vm vm = new Vm(List.of(), manifest.packageName());
     Framework app = vm.framework;
     app.manifest = manifest;

@@ -5,6 +5,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Standalone ART radios
 
+ART looks up Wi-Fi Aware, RTT, IMS and eUICC managers by feature in Contexts. WifiTest
+checks permissions and an unavailable radio for the optional Wi-Fi managers. TelephonyTest
+checks the empty SIM slot, disabled eUICC callback result, IMS permissions and North American
+telephone and SIP number parsing. PendingIntent broadcast result codes reach each in-process
+recipient independently. Remote recipients still receive the ordinary broadcast default.
+
 The ART control command `network` reports the current state. `online`, `offline` and `airplane-off` change
 airplane mode. `wifi` and `cellular` (`mobile` or `data`) accept `on`, `off` or `toggle`. Turning off both
 radios stays offline even after `network online`. `wifi signal DBM` and `wifi signal level 0..4` change the

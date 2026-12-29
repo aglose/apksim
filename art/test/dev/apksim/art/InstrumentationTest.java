@@ -39,7 +39,7 @@ public final class InstrumentationTest {
       System.setOut(out);
       var profile = replay == null ? Connectivity.Profile.BLOCKED : Connectivity.Profile.ONLINE;
       code = InstrumentationRun.run(app, tests, args, "en-US", "phone", "ask", profile, false, false, List.of(),
-          new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of(), true, List.of(), List.of(), replay, null, null, 1, List.of(), 120), options);
+          new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of(), true, List.of(), List.of(), replay, null, null, 1, List.of(), 120, DeviceIdentity.DEFAULT), options);
     } finally {
       System.setOut(original);
     }

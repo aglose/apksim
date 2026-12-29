@@ -242,6 +242,13 @@ final class Broadcasts {
     return "pushed through " + i.component.name();
   }
 
+  /** A PendingIntent can supply an initial result code even for an unordered callback. */
+  void pendingIntent(Obj sent, int code) {
+    Pending result = new Pending(false, false);
+    result.code = code;
+    send(sent, null, false, result, null, null);
+  }
+
   /** Every receiver gets its own copy. An ordered broadcast waits for each before the next, highest priority first. */
   void send(Obj sent, String permission, boolean ordered, Pending result, Obj last, Object scheduler) {
     Obj peer = Intents.copy(sent);
@@ -288,7 +295,11 @@ final class Broadcasts {
     if (ordered) {
       if (last != null) targets.add(new Target(vm.framework.app instanceof Obj app ? app : null, last, null, scheduler, 0));
       chain(targets, 0, peer, result);
-    } else for (Target t : targets) Tasks.post(vm, t.handler, () -> run(t, Intents.copy(peer), new Pending(false, false)));
+    } else for (Target t : targets) {
+      Pending pending = new Pending(false, false);
+      if (result != null) pending.code = result.code;
+      Tasks.post(vm, t.handler, () -> run(t, Intents.copy(peer), pending));
+    }
     if (vm.processes != null) vm.processes.broadcast(peer, permission, false);
   }
 

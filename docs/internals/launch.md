@@ -3,6 +3,14 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## ART launch identity
+
+DeviceIdentity validates build overrides and applies them to each AndroidContext before guest code.
+The launch, test discovery and each test VM share the declarations. They parse separate ABI arrays.
+Declared secondary processes and adb instrumentation inherit the options. Packages applies feature
+overrides after the device defaults. The device identity group in art-guest-check.py checks the
+startup values and typed Build fields. The serial stays unavailable unless explicitly set.
+
 ## The launcher
 - `--plugin FILE.jar` is a local option, repeated in order. The launcher gives each absolute path its own
   `apksim.plugin.N` property, outside the standby hand-off list, and skips per-APK AOT. Never extend the JVM

@@ -101,7 +101,7 @@ final class PendingIntents {
       if (token.screen != null) vm.framework.answer(token.screen, new Framework.Result(token.key.code, code, intents[0]));
       else switch (token.key.kind) {
         case "getActivity", "getActivities" -> Launches.background(vm, intents);
-        case "getBroadcast" -> Broadcasts.of(vm).send(intents[0], null, false, null, null, null);
+        case "getBroadcast" -> Broadcasts.of(vm).pendingIntent(intents[0], code);
         case "getService" -> Services.of(vm).start(intents[0], false);
         default -> Services.of(vm).start(intents[0], true);
       }

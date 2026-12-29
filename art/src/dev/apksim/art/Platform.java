@@ -58,7 +58,7 @@ final class Platform {
   private static Object at(Vm vm, Route.Stop stop, String method, Obj self, Object[] args) {
     String owner = stop.type;
     if (stop.has(Route.TELEPHONY)) {
-      Object value = Telephony.call(vm, owner, method);
+      Object value = Telephony.call(vm, owner, method, args);
       if (value != MISSING) return value;
     }
     if (stop.has(Route.BLUETOOTH)) {
@@ -115,6 +115,9 @@ final class Platform {
           SdkSandbox.call(vm, owner, method, self, args);
       case Wallpaper.TYPE -> Wallpaper.call(vm, method, self, args);
       case Vibrations.VIBRATOR, Vibrations.MANAGER -> Vibrations.call(vm, owner, method, self, args);
+      case Telephony.EUICC -> Telephony.euicc(vm, method, args);
+      case Telephony.IMS, Telephony.RCS, Telephony.MMTEL, Telephony.PROVISION -> Telephony.ims(vm, owner, method, args);
+      case Telephony.NUMBER, Telephony.PARSED -> Telephony.number(vm, owner, method, self, args);
       case Telephony.CARRIER, Telephony.SUBSCRIPTIONS -> Telephony.service(vm, owner, method, args);
       case DevicePolicy.TYPE -> DevicePolicy.call(vm, method);
       case DeviceListeners.SERIAL, DeviceListeners.VCN -> DeviceListeners.call(vm, owner, method, self, args);

@@ -287,7 +287,33 @@ public final class DeviceStateTest {
     }
   }
 
+  private static void launchIdentity() {
+    String build = "Landroid/os/Build;", version = "Landroid/os/Build$VERSION;";
+    var identity = new DeviceIdentity(List.of("example.camera=false", "example.camera"),
+        List.of("MODEL=first", "MODEL=second=value", "TIME=1704106800123", "VERSION.MEDIA_PERFORMANCE_CLASS=33",
+            "SUPPORTED_ABIS=arm64-v8a, x86_64"), "R5TEST123");
+    Vm first = new Vm(List.of(), "fixture"), next = new Vm(List.of(), "fixture");
+    identity.initialize(first);
+    expect("second=value", first.callField(build, "MODEL", TEXT));
+    expect(1704106800123L, first.callField(build, "TIME", "J"));
+    expect(33, first.callField(version, "MEDIA_PERFORMANCE_CLASS", "I"));
+    expect("R5TEST123", first.callStatic(build, "getSerial", "()" + TEXT));
+    expect(true, Packages.hasFeature(first, "example.camera"));
+    ((String[]) first.callField(build, "SUPPORTED_ABIS", "[" + TEXT))[0] = "changed";
+    expect(false, Packages.hasFeature(next, "example.camera"));
+    expect("unknown", next.callField(build, "SERIAL", TEXT));
+    identity.initialize(next);
+    expect(List.of("arm64-v8a", "x86_64"), java.util.Arrays.asList((String[]) next.callField(build, "SUPPORTED_ABIS", "[" + TEXT)));
+    for (String bad : List.of("MODEL", "SERIAL=abc", "TIME=abc", "VERSION.SDK_INT=1", "VERSION.SDK_INT_FULL=1", "NO_FIELD=1")) {
+      try {
+        new DeviceIdentity(List.of(), List.of(bad), null);
+        throw new AssertionError("accepted " + bad);
+      } catch (IllegalArgumentException expected) {}
+    }
+  }
+
   public static void main(String[] args) {
+    launchIdentity();
     // Each part runs whatever became of the others, so one run names every gap.
     int failed = 0;
     vm = new Vm(List.of(), "fixture");

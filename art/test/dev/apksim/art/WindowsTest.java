@@ -43,6 +43,61 @@ public final class WindowsTest {
   private static void frame() { vm.framework.invalidate(); vm.framework.tick(); }
   private static String place(Obj view) { Win w = vm.framework.windows.of(view); return w.x + "," + w.y + " " + w.width + "x" + w.height; }
 
+  private static final String CONTROL = "Landroid/view/AttachedSurfaceControl;";
+  private static Object control(Object owner) { return vm.call(owner, "getRootSurfaceControl", "()" + CONTROL); }
+
+  private static void surfaceControl() {
+    Obj dialog = vm.construct("Landroid/app/Dialog;", "(Landroid/content/Context;I)V", activity, 16974382);
+    Object window = vm.call(dialog, "getWindow", "()Landroid/view/Window;");
+    Obj content = text("surface");
+    vm.call(dialog, "setContentView", "(" + VIEW + ")V", content);
+    expect(null, control(window));
+    expect(null, control(content));
+    vm.call(dialog, "show", "()V");
+    frame();
+    Object root = control(window);
+    expect(true, vm.isInstance(root, CONTROL));
+    expect(root, control(content));
+    expect(root, control(vm.call(window, "getDecorView", "()" + VIEW)));
+    String input = "()Landroid/window/InputTransferToken;";
+    Object token = vm.call(root, "getInputTransferToken", input);
+    expect(true, vm.isInstance(token, input.substring(2)));
+    expect(token, vm.call(root, "getInputTransferToken", input));
+
+    String type = "Landroid/view/AttachedSurfaceControl$OnBufferTransformHintChangedListener;";
+    String argument = "(" + type + ")V";
+    List<Integer> changes = new ArrayList<>();
+    Obj listener = new Obj(type);
+    listener.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("onBufferTransformHintChanged(I)V"); }
+      public Object call(Vm vm, String key, Object[] words) { changes.add((int) words[1]); return null; }
+    };
+    expect(0, vm.call(root, "getBufferTransformHint", "()I"));
+    vm.call(root, "addOnBufferTransformHintChangedListener", argument, listener);
+    refused("previously registered", () -> vm.call(root, "addOnBufferTransformHintChangedListener", argument, listener));
+    for (int turn : new int[]{1, 1, 2, 3}) {
+      vm.framework.rotation = turn;
+      frame();
+    }
+    expect(List.of(4, 3, 7), changes);
+    expect(7, vm.call(root, "getBufferTransformHint", "()I"));
+    vm.call(root, "removeOnBufferTransformHintChangedListener", argument, listener);
+    vm.framework.rotation = 0;
+    frame();
+    expect(List.of(4, 3, 7), changes);
+
+    vm.call(dialog, "dismiss", "()V");
+    frame();
+    expect(null, control(content));
+    expect(null, control(window));
+    refused("no input channel", () -> vm.call(root, "getInputTransferToken", input));
+    vm.call(dialog, "show", "()V");
+    frame();
+    expect(true, control(content) != null && control(content) != root);
+    vm.call(dialog, "dismiss", "()V");
+    frame();
+  }
+
   private static void windows() {
     Object manager = vm.call(activity, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "window");
     Obj content = text("behind");
@@ -58,6 +113,17 @@ public final class WindowsTest {
     expect("60,300 200x100", place(floating));
     expect(true, vm.framework.nodes().contains("floating"));
     expect(1, vm.call(floating, "isAttachedToWindow", "()Z"));
+    // The touch region is in panel-local coordinates. The view behind accepts touches through holes.
+    Object region = vm.construct("Landroid/graphics/Region;", "(IIII)V", 0, 0, 20, 20);
+    Object root = control(floating);
+    vm.call(root, "setTouchableRegion", "(Landroid/graphics/Region;)V", region);
+    vm.call(region, "setEmpty", "()V");
+    frame();
+    expect(floating, vm.framework.windows.at(69, 309).root.peer);
+    expect(control(content), vm.framework.windows.at(99, 309).rootPeer());
+    vm.call(root, "setTouchableRegion", "(Landroid/graphics/Region;)V", (Object) null);
+    frame();
+    expect(floating, vm.framework.windows.at(99, 309).root.peer);
     ((Lp.Window) at.data).x = 5000;
     vm.call(manager, "updateViewLayout", add, floating, at);
     frame();
@@ -88,6 +154,7 @@ public final class WindowsTest {
     Object parent = vm.call(content, "getParent", "()Landroid/view/ViewParent;");
     while (vm.isInstance(parent, VIEW)) parent = vm.call(parent, "getParent", "()Landroid/view/ViewParent;");
     expect(true, vm.isInstance(parent, "Landroid/view/ViewParent;"));
+    expect(parent, control(vm.call(activity, "getWindow", "()Landroid/view/Window;")));
 
     Object insets = vm.call(content, "getRootWindowInsets", "()" + INSETS);
     List<String> bars = new ArrayList<>();
@@ -321,6 +388,7 @@ public final class WindowsTest {
     vm.framework.launch("Landroid/app/Activity;");
     activity = vm.framework.stack.element().activity;
     windows();
+    surfaceControl();
     hiddenBars();
     hover();
     keys();

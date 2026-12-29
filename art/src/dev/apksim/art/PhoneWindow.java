@@ -452,7 +452,7 @@ final class PhoneWindow implements Hosts.Attached {
   boolean isFrameRatePowerSavingsBalanced() { return true; }
   void setSystemGestureExclusionRects(Object v) { if (decor != null) decor.setSystemGestureExclusionRects(v); }
   Object getSystemGestureExclusionRects() { return decor == null ? List.of() : decor.getSystemGestureExclusionRects(); }
-  Obj getRootSurfaceControl() { return null; }
+  Obj getRootSurfaceControl() { return decor == null ? null : decor.getRootSurfaceControl(); }
   void setVolumeControlStream(int v) { volume = v; }
   int getVolumeControlStream() { return volume; }
   void setUiOptions(int v) {} // only "split the action bar when it is narrow", which a phone's own action bar no longer does

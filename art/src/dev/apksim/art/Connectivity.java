@@ -10,7 +10,39 @@ import java.util.WeakHashMap;
 /** The guest's simulated radios and the separate launch policy for network access. */
 final class Connectivity {
   static final String MANAGER = "Landroid/net/ConnectivityManager;", NETWORK = "Landroid/net/Network;", WIFI = "Landroid/net/wifi/WifiManager;";
+  static final String AWARE = "Landroid/net/wifi/aware/WifiAwareManager;", RTT = "Landroid/net/wifi/rtt/WifiRttManager;";
   private static final int[] LEVELS = {-95, -82, -71, -60, -50};
+
+  // A feature override can expose the manager. It cannot turn an ordinary Wi-Fi connection
+  // into an Aware cluster or a ranging radio. Check permissions even on a cached manager.
+  static Object optionalWifi(Vm vm, String owner, String method, Object[] a) {
+    if (owner.equals(RTT)) {
+      if (method.equals("isAvailable()Z")) return 0;
+      if (!method.equals("getRttCharacteristics()" + Extras.BUNDLE)) return Platform.MISSING;
+      requireWifiState(vm);
+      return vm.construct(Extras.BUNDLE);
+    }
+    return switch (method) {
+      case "isAvailable()Z", "isDeviceAttached()Z", "isInstantCommunicationModeEnabled()Z",
+           "isSetChannelOnDataPathSupported()Z" -> { requireWifiState(vm); yield 0; }
+      case "getAvailableAwareResources()Landroid/net/wifi/aware/AwareResources;",
+           "getCharacteristics()Landroid/net/wifi/aware/Characteristics;" -> { requireWifiState(vm); yield null; }
+      case "getPairedDevices(Ljava/util/concurrent/Executor;Ljava/util/function/Consumer;)V",
+           "isOpportunisticModeEnabled(Ljava/util/concurrent/Executor;Ljava/util/function/Consumer;)V" -> {
+        requireWifiState(vm);
+        if (a[0] == null || a[1] == null) throw new Vm.Thrown(new NullPointerException("executor and callback required"));
+        Object value = method.startsWith("getPairedDevices") ? new java.util.ArrayList<>() : Boolean.FALSE;
+        Tasks.execute(vm, a[0], () -> vm.call(a[1], "accept", "(Ljava/lang/Object;)V", value));
+        yield null;
+      }
+      default -> Platform.MISSING;
+    };
+  }
+
+  private static void requireWifiState(Vm vm) {
+    if (vm.framework.context.permission("android.permission.ACCESS_WIFI_STATE") != 0)
+      throw new Vm.Thrown(new SecurityException("requires android.permission.ACCESS_WIFI_STATE"));
+  }
 
   record Radios(boolean wifi, boolean mobile, boolean airplane, int signal) {
     Radios(boolean airplane) { this(true, false, airplane, -50); }

@@ -36,7 +36,18 @@ final class Surfaces {
     void setSurfaceLifecycle(int v) {}
     @Override void dispatchDraw(Obj canvas) {
       GuestCanvas c = (GuestCanvas) canvas.data;
-      if (!c.dry || c.recordingView()) c.host(g -> surface.draw(g, width, height));
+      if (!c.dry || c.recordingView()) c.host(g -> {
+        Win win = attachedWin();
+        if (win != null && win.childInsets != null) {
+          // The crop is in window coordinates, including for transformed SurfaceViews.
+          int[] i = win.childInsets;
+          if (i[0] >= win.width - i[2] || i[1] >= win.height - i[3]) return;
+          var crop = new java.awt.Rectangle(i[0], i[1], win.width - i[0] - i[2], win.height - i[1] - i[3]);
+          try { g.clip(global().createInverse().createTransformedShape(crop)); }
+          catch (java.awt.geom.NoninvertibleTransformException e) { return; }
+        }
+        surface.draw(g, width, height);
+      });
       super.dispatchDraw(canvas);
     }
     @Override Object getAccessibilityClassName() { return "android.view.SurfaceView"; }

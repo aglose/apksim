@@ -149,6 +149,7 @@ final class AdbTests {
         "-jar", jar.toString(), "--headless", "--timeout", "90", "--no-network", "--network-profile", profile,
         "--permissions", launch.permissions,
         "--device", launch.device, "--locale", launch.locale, "--instrument", test.file.toString()));
+    vm.framework.context.identity.appendTo(cmd);
     boolean wait = false;
     for (int i = 0; i < args.size() - 1; i++) {
       String arg = args.get(i);

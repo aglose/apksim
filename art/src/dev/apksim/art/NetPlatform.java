@@ -41,6 +41,7 @@ final class NetPlatform {
     return switch (owner) {
       case AdbListeners.SERVER, AdbListeners.SOCKET, AdbListeners.ADDRESS, AdbListeners.CREDENTIALS ->
           AdbListeners.local(vm, owner, method, self, a);
+      case Connectivity.AWARE, Connectivity.RTT -> Connectivity.optionalWifi(vm, owner, method, a);
       case POLICY -> switch (method) {
         case "getInstance()" + POLICY -> of(vm).policy;
         case "isCleartextTrafficPermitted()Z" -> of(vm).cleartext ? 1 : 0;

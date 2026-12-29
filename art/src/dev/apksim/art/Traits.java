@@ -135,7 +135,10 @@ abstract class Traits extends View {
   boolean isTemporarilyDetached() { return temporary; }
   Obj getContextMenuInfo() { return null; }
   boolean performContextClick(float x, float y) { return self().performContextClick(); }
-  Obj getRootSurfaceControl() { return null; }
+  Obj getRootSurfaceControl() {
+    Win win = attached ? self().attachedWin() : null;
+    return win == null ? null : win.rootPeer();
+  }
   void onScreenStateChanged(int v) {}
   void dispatchDisplayHint(int v) { vm.call(peer, "onDisplayHint", "(I)V", v); }
   void onDisplayHint(int v) {}

@@ -5,6 +5,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Optional DEX interpreter
 
+The attached `WinRoot` also implements AttachedSurfaceControl. Rotation hints change at layout.
+WindowsTest covers attachment, transform listeners, input token lifetime and touch regions.
+SurfaceMovieTest checks child clipping. The software compositor declines arbitrary layer transactions.
+
 `GuestGraphics` connects View drawing to guest DEX callbacks. `GuestCanvas` supplies a Java2D software
 canvas translated into view coordinates, including during a custom group's `super.dispatchDraw`.
 TextureView uses a premultiplied ARGB buffer and calls the app's surface listener after layout, on resize,
