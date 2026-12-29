@@ -195,14 +195,14 @@ class) is made at the app's first `getSystemService("healthconnect")`.
 
 - `python3 scripts/health-store-check.py TEST_APP.apk` (Mac, without elevated privileges) checks records and change
   history across headless launches in a temporary slot, including an empty add, failed reads and recovery.
-- `HealthConnectTest` in the test app's suite (19 tests): availability, the granted permissions the client reads,
+- `HealthConnectTest` in the test app's suite (20 tests) checks availability, the granted permissions the client reads,
   insert and read back (order, pages both ways, by id), update, which intervals a time filter takes, upserts by client
   id and an empty client id, heart-rate and weight aggregates, hourly groups, groups by period and a local-time filter,
   the 5000-group cap, a change token seeing an insert and then a deletion, changes in pages of 1000 and a bad token read
   as expired, reads, writes, aggregates, change tokens and deletes without their permission, a write-only app's own
-  reads; with `--health week -e healthSeed week` the seeded week as well (CI runs both). Every test but three passes on
-  an API 36 emulator as it is (granting itself with `pm grant`); the three apksim-only ones are the seeded week, steps'
-  totals and session durations (awake and pauses left out), since a device counts steps, sleep and exercise only from
+  reads and shell edits to records owned by the simulator. CI also checks the seeded week with
+  `--health week -e healthSeed week`. Four checks require apksim. The seeded week and shell edits use simulator
+  commands. Steps totals and session durations depend on app priority. A device counts steps, sleep and exercise only from
   apps in Health Connect's priority list, which an app joins when the user grants it in Health Connect's own screens,
   not on `pm grant` (an emulator answers no value there).
 - `apksim://health` (`HealthActivity`): availability, permissions (asked for with the client's contract), today's steps,

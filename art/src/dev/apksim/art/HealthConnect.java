@@ -21,18 +21,20 @@ final class HealthConnect {
 
   static HealthConnect of(Vm vm) { return vm.state(HealthConnect.class, ignored -> new HealthConnect()); }
   private static String origin(Obj o) { return (String) get((Obj) get(meta(o), "dataOrigin"), "packageName"); }
-  private static boolean owned(Vm vm, Obj o) { return vm.framework.context.pkg.equals(origin(o)) && !seed(o); }
-  private enum Source { SEED }
-  private static boolean seed(Obj o) { return o.data == Source.SEED; }
+  private static boolean owned(Vm vm, Obj o) { return vm.framework.context.pkg.equals(origin(o)) && !simulated(o); }
+  private enum Source { LAUNCH, SHELL }
+  private static boolean simulated(Obj o) { return o.data instanceof Source; }
 
-  synchronized int add(Vm vm, String spec) {
+  int add(Vm vm, String spec) { return add(vm, spec, Source.LAUNCH); }
+
+  private synchronized int add(Vm vm, String spec, Source source) {
     List<Obj> batch = HealthSeeds.records(vm, spec);
     for (Obj o : batch) {
       Obj old = records.get(id(o));
-      if (id(o) == null || old != null && !seed(old)) throw new IllegalArgumentException("Invalid seed id");
+      if (id(o) == null || old != null && !simulated(old)) throw new IllegalArgumentException("Invalid seed id");
     }
     for (Obj o : batch) {
-      o.data = Source.SEED;
+      o.data = source;
       records.put(id(o), o);
       log(new Change(o, null));
     }
@@ -50,7 +52,7 @@ final class HealthConnect {
     if (words[0].isEmpty() || arg.equals("status")) return records.size() + " records";
     if (arg.equals("types")) return String.join(" ", new TreeSet<>(TYPES.keySet()));
     if (words[0].equals("add")) {
-      try { return "ok (" + add(vm, name) + " records)"; }
+      try { return "ok (" + add(vm, name, Source.SHELL) + " records)"; }
       catch (IllegalArgumentException ex) { return "error: " + ex.getMessage(); }
     }
     String descriptor = TYPES.get(name);
@@ -64,7 +66,7 @@ final class HealthConnect {
     }
     if (!words[0].equals("list")) return "error: unknown health command";
     StringBuilder out = new StringBuilder().append(selected.size()).append(" records");
-    for (Obj o : selected) out.append("; ").append(start(o)).append(" ").append(id(o)).append(seed(o) ? " seed" : "");
+    for (Obj o : selected) out.append("; ").append(start(o)).append(" ").append(id(o)).append(o.data == Source.LAUNCH ? " seed" : "");
     return out.toString();
   }
 

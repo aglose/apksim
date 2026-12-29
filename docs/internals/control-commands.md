@@ -277,6 +277,8 @@ a 48-byte manufacturer payload into an extended scan, then disables and stops th
 ART's HealthConnect holds app records and a bounded change log per VM. HealthSeeds takes
 inline JSON or the week preset. The control socket, adb and UiAutomation all use the same
 in-memory store. Apply seeds after the guest clock and time zone, before app creation.
+Only launch records carry the seed marker in health list. Both launch records and shell
+additions belong to the simulator, so a guest app cannot delete either as its own.
 HealthAggregates splits sums across half-open intervals and excludes awake and paused time.
 The HealthConnectTest group in art-guest-check.py requires every selected method to pass,
 including seeded reads and the check that an app cannot remove another origin's data.
@@ -299,7 +301,7 @@ groups; no priority lists) with the platform's permission checks (`HealthConnect
 category); an open filter end the framework filled from the real clock is moved by SimClock's offset (`openEnd`).
 Health permissions are runtime permissions (InstallState, `permission grant health.X`), and `ShadowSimPackageManager`
 keeps the app's PackageInfo GRANTED flags for them in step with its grants, which AndroidX's getGrantedPermissions
-reads. `HealthConnectTest` (19; all but three apksim-only ones pass on an API 36 emulator), `apksim://health`
+reads. `HealthConnectTest` (20 tests, including four that require apksim), `apksim://health`
 (`HealthActivity`, ci-smoke.sh, with the week preset's stability across clocks).
 Only a ready store can queue a save. An empty `health add` does nothing, even before the first read. A failed
 read clears partial records and blocks access until `Health.reset`, so neither seed reconciliation nor a later
