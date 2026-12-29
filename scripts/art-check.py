@@ -74,7 +74,7 @@ def test_jar(tmp):
     tests += ["JobsTest", "WifiTest", "TelephonyTest", "DevicePolicyTest", "BiometricsTest", "BluetoothTest", "HarReplayTest", "TrafficProfileTest"]
     tests += ["BlobsTest", "ContactKeysTest", "SdkSandboxTest", "AdServicesTest", "DeviceServicesTest"]
     tests += ["LocationTest", "VibrationsTest", "WallpaperTest", "NotificationPolicyTest", "SensorControlsTest", "ShortcutTest"]
-    tests += ["MediaSessionTest", "MediaSamplesTest"]
+    tests += ["MediaSessionTest", "MediaSamplesTest", "MediaCodecParityTest"]
     tests.append("LooperTest")
     tests.append("FramePacingTest")
     tests += ["WindowsTest", "InputEventTest", "DeviceStateTest", "DeviceSettingsTest", "BuildPropertiesTest", "BrowserProviderTest", "WebControllersTest"]
@@ -380,7 +380,8 @@ def device_probe(cmd):
     got = dp.parse(app.stdout.decode("utf-8", "replace"))
     check(b"probe.done=" in app.stdout, ("device-probe did not end", app.returncode, app.stdout[-500:], app.stderr[-1500:]))
     want = {key: value for key, value in dp.read_table(dp.TABLE).items() if key[1] != "test"}
-    known = probe["read_known"](dp.TESTAPP / "device-probe-art-known.tsv", "mac")[0]
+    host = "mac" if platform.system() == "Darwin" and platform.machine().lower() in ("arm64", "aarch64") else "linux"
+    known = probe["read_known"](dp.TESTAPP / "device-probe-art-known.tsv", host)[0]
     differs = probe["differences"](want, got)
     new = {key: value for key, value in differs.items() if known.get(key, ("",))[0] != value[1]}
     stale = [key for key in known if key not in differs and not probe["follows"](got, *key)]

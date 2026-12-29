@@ -1,15 +1,19 @@
 package android.media;
 
+import android.graphics.ImageFormat;
+import android.graphics.Rect;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayDeque;
 import java.util.Objects;
 
-/** Synchronous Surface decoder for bounded, closed groups of H.264 and HEVC samples. */
+/** Hardware-backed macOS codecs (VideoToolbox, AudioToolbox) with FFmpeg Surface-decoder fallback. */
 public final class MediaCodec {
   public static final int BUFFER_FLAG_CODEC_CONFIG = 2, BUFFER_FLAG_DECODE_ONLY = 32, BUFFER_FLAG_END_OF_STREAM = 4,
       BUFFER_FLAG_KEY_FRAME = 1, BUFFER_FLAG_PARTIAL_FRAME = 8, BUFFER_FLAG_SYNC_FRAME = 1,
@@ -26,25 +30,49 @@ public final class MediaCodec {
       PARAMETER_KEY_VIDEO_BITRATE = "video-bitrate";
 
   private static final int UNINITIALIZED = 0, CONFIGURED = 1, EXECUTING = 2, RELEASED = 3;
-  private static final int BUFFER_COUNT = 4;
+  private static final int INPUT_COUNT = 4, OUTPUT_COUNT = 8;
 
-  static native boolean available();
+  static native int backend(String mime, boolean encoder);
   private static native int[][] decode(boolean hevc, byte[] bytes, int width, int height, int start, int count);
+  private native void open(MediaFormat format, String mime, boolean encoder, int color);
+  private native void dispose();
+  private native boolean room();
+  private native void submit(byte[] data, long pts, int flags);
+  private native void parameters(boolean requestSync, int bitrate);
+  private native byte[] config(int index);
+  private native int sampleRate();
+  private native int channelCount();
+  private native Object receive(long[] info, long timeoutUs);
+  private native Surface inputSurface();
+
   private static final class OutputFrame {
     final long ptsUs;
+    final int flags;
+    final byte[] bytes;
     final int[] pixels;
-    OutputFrame(long ptsUs, int[] pixels) { this.ptsUs = ptsUs; this.pixels = pixels; }
+    final ByteBuffer buffer;
+
+    OutputFrame(long ptsUs, int flags, byte[] bytes, int[] pixels) {
+      this.ptsUs = ptsUs;
+      this.flags = flags;
+      this.bytes = bytes;
+      this.pixels = pixels;
+      this.buffer = bytes == null ? null : ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+    }
   }
 
+  private final MediaCodecInfo info;
   private final String codecName, mimeType;
-  private int state, width, height, inputBufSize;
+  private final boolean encoder, nativeCodec;
+  private int state, width, height, colorFormat, inputBufSize;
+  private boolean usesInputSurface, asyncFlushed;
   private MediaFormat inputFormat, outputFormat;
-  private Surface surface;
-  private final ByteBuffer[] inputBuffers = new ByteBuffer[BUFFER_COUNT];
-  private final boolean[] owned = new boolean[BUFFER_COUNT];
-  private final OutputFrame[] leased = new OutputFrame[BUFFER_COUNT];
-  // Keep completed groups compressed until the consumer asks for a picture. A 1080p
-  // stream can easily have hundreds of MiB of pixels between two key frames.
+  private Surface surface, inputSurf;
+  private final ByteBuffer[] inputBuffers = new ByteBuffer[INPUT_COUNT];
+  private final boolean[] owned = new boolean[INPUT_COUNT];
+  private final OutputFrame[] leased = new OutputFrame[OUTPUT_COUNT];
+
+  // Fallback FFmpeg Surface decoder groups (used when nativeCodec is false).
   private final class Group {
     final byte[] data;
     final long[] times;
@@ -56,7 +84,7 @@ public final class MediaCodec {
     void read() {
       int count = Math.min(times.length - next, (12 << 20) / (width * height));
       int[][] frames = decode("video/hevc".equalsIgnoreCase(mimeType), data, width, height, next, count);
-      for (int[] pixels : frames) pending.add(new OutputFrame(times[next++], pixels));
+      for (int[] pixels : frames) pending.add(new OutputFrame(times[next++], 0, null, pixels));
     }
   }
   private final ArrayDeque<Group> groups = new ArrayDeque<>();
@@ -66,19 +94,18 @@ public final class MediaCodec {
   private final long[] timestamps = new long[512];
   private int samples;
   private ByteArrayOutputStream group;
-  private boolean formatChanged, eos;
+  private boolean formatChanged, eos, pumpScheduled;
+  private Callback callback;
+  private Handler callbackHandler;
   private OnFrameRenderedListener renderedListener;
   private Handler renderedHandler;
 
-  private MediaCodec(String codecName, String mimeType) {
-    this.codecName = codecName;
-    this.mimeType = mimeType;
-  }
-
-  static String defaultName(String mime) {
-    if ("video/avc".equalsIgnoreCase(mime)) return "c2.apksim.avc.decoder";
-    if ("video/hevc".equalsIgnoreCase(mime)) return "c2.apksim.hevc.decoder";
-    return null;
+  private MediaCodec(MediaCodecInfo info) {
+    this.info = info;
+    this.codecName = info.getName();
+    this.mimeType = info.mime;
+    this.encoder = info.isEncoder();
+    this.nativeCodec = info.nativeCodec;
   }
 
   private static IllegalArgumentException none(String name) {
@@ -86,30 +113,56 @@ public final class MediaCodec {
   }
 
   public static MediaCodec createDecoderByType(String type) throws IOException {
-    String name = defaultName(type);
-    if (name == null || !available()) throw none(type);
-    return new MediaCodec(name, type.toLowerCase(java.util.Locale.ROOT));
+    if (type == null) throw new NullPointerException("type is null");
+    MediaCodecInfo found = MediaCodecList.lookup(type, false, false);
+    if (found == null) throw none(type);
+    return new MediaCodec(found);
   }
-  public static MediaCodec createEncoderByType(String type) throws IOException { throw none(type); }
+
+  public static MediaCodec createEncoderByType(String type) throws IOException {
+    if (type == null) throw new NullPointerException("type is null");
+    MediaCodecInfo found = MediaCodecList.lookup(type, true, false);
+    if (found == null) throw none(type);
+    return new MediaCodec(found);
+  }
+
   public static MediaCodec createByCodecName(String name) throws IOException {
-    for (String mime : new String[]{"video/avc", "video/hevc"})
-      if (defaultName(mime).equals(name)) return createDecoderByType(mime);
-    throw none(name);
+    if (name == null) throw new NullPointerException("name is null");
+    MediaCodecInfo found = MediaCodecList.lookup(name, false, true);
+    if (found == null) throw none(name);
+    return new MediaCodec(found);
   }
-  public static Surface createPersistentInputSurface() { throw new IllegalStateException("this device has no encoder for a surface"); }
+
+  public static Surface createPersistentInputSurface() {
+    throw new IllegalStateException("this device has no persistent input surface");
+  }
 
   private void requireState(int expected) {
     if (state != expected) throw new IllegalStateException("MediaCodec in wrong state " + state);
   }
 
+  private static MediaFormat copyFormat(MediaFormat src) {
+    MediaFormat copy = new MediaFormat(src);
+    for (String key : src.getKeys()) {
+      if (src.getValueTypeForKey(key) == MediaFormat.TYPE_BYTE_BUFFER) {
+        ByteBuffer b = src.getByteBuffer(key);
+        if (b != null) copy.setByteBuffer(key, b.duplicate());
+      }
+    }
+    return copy;
+  }
+
   public String getName() { return codecName; }
   public String getCanonicalName() { return codecName; }
-  public MediaCodecInfo getCodecInfo() { return new MediaCodecInfo(mimeType); }
+  public MediaCodecInfo getCodecInfo() { return info; }
 
   public void setCallback(Callback cb) { setCallback(cb, null); }
   public void setCallback(Callback cb, Handler handler) {
     if (state == RELEASED || state == EXECUTING) throw new IllegalStateException();
-    if (cb != null) throw new UnsupportedOperationException("asynchronous decoding");
+    callback = cb;
+    callbackHandler = cb == null ? null : handler != null ? handler
+        : Looper.myLooper() != null ? new Handler(Looper.myLooper())
+        : Looper.getMainLooper() != null ? new Handler(Looper.getMainLooper()) : null;
   }
 
   public void setOnFrameRenderedListener(OnFrameRenderedListener listener, Handler handler) {
@@ -127,61 +180,227 @@ public final class MediaCodec {
   }
 
   public void setOutputSurface(Surface surface) {
+    if (state != EXECUTING || encoder || !mimeType.startsWith("video/") || this.surface == null)
+      throw new IllegalStateException();
+    Surface next = Objects.requireNonNull(surface);
+    if (!next.isValid()) throw new IllegalArgumentException("Invalid output surface");
+    this.surface = next;
+  }
+
+  public void setParameters(Bundle params) {
     if (state != EXECUTING) throw new IllegalStateException();
-    this.surface = Objects.requireNonNull(surface);
+    if (params == null || !nativeCodec || !encoder || !mimeType.startsWith("video/")) return;
+    boolean requestSync = params.containsKey(PARAMETER_KEY_REQUEST_SYNC_FRAME);
+    int bitrate = params.getInt(PARAMETER_KEY_VIDEO_BITRATE, 0);
+    if (requestSync || bitrate > 0) parameters(requestSync, bitrate);
+  }
+
+  public Surface createInputSurface() {
+    requireState(CONFIGURED);
+    if (!encoder || !usesInputSurface || inputSurf != null)
+      throw new IllegalStateException("Input surface requires a configured surface encoder");
+    inputSurf = inputSurface();
+    return inputSurf;
+  }
+
+  public void signalEndOfInputStream() {
+    requireState(EXECUTING);
+    if (!encoder || !usesInputSurface || eos) throw new IllegalStateException("No active input surface");
+    submit(new byte[0], 0L, BUFFER_FLAG_END_OF_STREAM);
+    eos = true;
+    schedulePump();
+  }
+
+  private static int requireInt(MediaFormat format, String key) {
+    if (!format.containsKey(key) || format.getValueTypeForKey(key) != MediaFormat.TYPE_INTEGER)
+      throw new IllegalArgumentException("Missing integer key " + key);
+    return format.getInteger(key);
   }
 
   public void configure(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {
     requireState(UNINITIALIZED);
-    if (flags != 0 || crypto != null || surface == null || !surface.isValid()
-        || !getCodecInfo().getCapabilitiesForType(mimeType).isFormatSupported(format))
-      throw new IllegalArgumentException("Expected clear video and a valid output surface");
-    width = format.getInteger(MediaFormat.KEY_WIDTH);
-    height = format.getInteger(MediaFormat.KEY_HEIGHT);
-    if (width <= 0 || height <= 0 || (long) width * height > 4096 * 2160) throw new IllegalArgumentException("Video size");
-    inputFormat = new MediaFormat(format);
+    if (format == null || crypto != null || (flags & ~CONFIGURE_FLAG_ENCODE) != 0)
+      throw new IllegalArgumentException("Expected clear format and supported flags");
+    boolean wantEncode = (flags & CONFIGURE_FLAG_ENCODE) != 0;
+    if (wantEncode != encoder)
+      throw new IllegalArgumentException(encoder ? "Encoder requires CONFIGURE_FLAG_ENCODE" : "Decoder does not take CONFIGURE_FLAG_ENCODE");
+    MediaCodecInfo.CodecCapabilities caps = info.getCapabilitiesForType(mimeType);
+    if (mimeType.startsWith("audio/")) {
+      if (surface != null || !caps.isFormatSupported(format))
+        throw new IllegalArgumentException("Unsupported audio format: " + format);
+      int rate = requireInt(format, MediaFormat.KEY_SAMPLE_RATE);
+      int ch = requireInt(format, MediaFormat.KEY_CHANNEL_COUNT);
+      if (encoder && requireInt(format, MediaFormat.KEY_BIT_RATE) <= 0)
+        throw new IllegalArgumentException("Invalid audio bitrate");
+      MediaFormat inFmt = copyFormat(format);
+      open(inFmt, mimeType, encoder, 0);
+      inputFormat = inFmt;
+      inputBufSize = Math.max(65536, Math.min(2 << 20, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 65536)));
+      width = height = colorFormat = 0;
+      usesInputSurface = false;
+      this.surface = null;
+      if (encoder) {
+        outputFormat = MediaFormat.createAudioFormat(mimeType, rate, ch);
+        outputFormat.setInteger(MediaFormat.KEY_BIT_RATE, format.getInteger(MediaFormat.KEY_BIT_RATE, 128000));
+        outputFormat.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+        outputFormat.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+      } else {
+        outputFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_RAW, sampleRate(), channelCount());
+        outputFormat.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT);
+      }
+      state = CONFIGURED;
+      return;
+    }
+    // Video codec
+    if (encoder) {
+      if (surface != null) throw new IllegalArgumentException("Encoder takes no output surface");
+      // Android's H.264 encoder falls back to Constrained Baseline for an unlisted KEY_PROFILE.
+      MediaFormat check = copyFormat(format);
+      if (MediaFormat.MIMETYPE_VIDEO_AVC.equals(mimeType)) {
+        check.removeKey(MediaFormat.KEY_PROFILE);
+        check.removeKey(MediaFormat.KEY_LEVEL);
+      }
+      if (!caps.isFormatSupported(check)) throw new IllegalArgumentException("Unsupported video encoder format: " + format);
+      int w = requireInt(format, MediaFormat.KEY_WIDTH);
+      int h = requireInt(format, MediaFormat.KEY_HEIGHT);
+      if (requireInt(format, MediaFormat.KEY_BIT_RATE) <= 0)
+        throw new IllegalArgumentException("Invalid video bitrate");
+      int color = format.getInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+      boolean fromSurface = color == MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface;
+      MediaFormat inFmt = copyFormat(format);
+      if (!fromSurface) {
+        inFmt.setInteger(MediaFormat.KEY_STRIDE, w);
+        inFmt.setInteger(MediaFormat.KEY_SLICE_HEIGHT, h);
+      }
+      open(inFmt, mimeType, true, color);
+      width = w;
+      height = h;
+      colorFormat = color;
+      usesInputSurface = fromSurface;
+      this.surface = null;
+      inputFormat = inFmt;
+      inputBufSize = Math.max(w * h * 3 / 2, Math.min(4 << 20, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, w * h * 3 / 2)));
+      int reqProfile = format.getInteger(MediaFormat.KEY_PROFILE, 0);
+      int actualProfile = reqProfile == MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline
+          || reqProfile == MediaCodecInfo.CodecProfileLevel.AVCProfileMain
+          || reqProfile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+          ? reqProfile : MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline;
+      outputFormat = MediaFormat.createVideoFormat(mimeType, w, h);
+      outputFormat.setInteger(MediaFormat.KEY_PROFILE, actualProfile);
+      state = CONFIGURED;
+      return;
+    }
+    // Video decoder
+    if (!nativeCodec) {
+      if (surface == null || !surface.isValid() || !caps.isFormatSupported(format))
+        throw new IllegalArgumentException("Expected clear video and a valid output surface");
+      width = requireInt(format, MediaFormat.KEY_WIDTH);
+      height = requireInt(format, MediaFormat.KEY_HEIGHT);
+      if (width <= 0 || height <= 0 || (long) width * height > 4096 * 2160)
+        throw new IllegalArgumentException("Video size");
+      colorFormat = MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface;
+      usesInputSurface = false;
+      inputFormat = copyFormat(format);
+      inputBufSize = Math.max(65536, Math.min(2 << 20, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 262144)));
+      outputFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_RAW, width, height);
+      this.surface = surface;
+      state = CONFIGURED;
+      return;
+    }
+    if ((surface != null && !surface.isValid()) || !caps.isFormatSupported(format))
+      throw new IllegalArgumentException("Unsupported video decoder format or invalid surface");
+    int w = requireInt(format, MediaFormat.KEY_WIDTH);
+    int h = requireInt(format, MediaFormat.KEY_HEIGHT);
+    int color = surface != null
+        ? MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+        : MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar;
+    MediaFormat inFmt = copyFormat(format);
+    open(inFmt, mimeType, false, color);
+    width = w;
+    height = h;
+    colorFormat = color;
+    usesInputSurface = false;
+    inputFormat = inFmt;
     inputBufSize = Math.max(65536, Math.min(2 << 20, format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 262144)));
-    outputFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_RAW, width, height);
+    outputFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_RAW, w, h);
+    outputFormat.setInteger(MediaFormat.KEY_COLOR_FORMAT, color);
+    if (surface == null) {
+      outputFormat.setInteger(MediaFormat.KEY_STRIDE, w);
+      outputFormat.setInteger(MediaFormat.KEY_SLICE_HEIGHT, h);
+    }
     this.surface = surface;
     state = CONFIGURED;
   }
 
   public void start() {
+    if (state == EXECUTING && asyncFlushed) {
+      asyncFlushed = false;
+      schedulePump();
+      return;
+    }
     requireState(CONFIGURED);
     state = EXECUTING;
+    asyncFlushed = false;
     formatChanged = true;
-    flush();
+    clearBuffers();
+    if (!nativeCodec) {
+      groups.clear();
+      group = null;
+      samples = 0;
+      end = null;
+    }
+    schedulePump();
+  }
+
+  private void clearBuffers() {
+    generation++;
+    pending.clear();
+    for (int i = 0; i < INPUT_COUNT; i++) owned[i] = false;
+    for (int i = 0; i < OUTPUT_COUNT; i++) leased[i] = null;
+    eos = false;
+    pumpScheduled = false;
   }
 
   public void flush() {
     requireState(EXECUTING);
-    generation++;
-    end = null;
-    groups.clear();
-    pending.clear();
-    for (int i = 0; i < BUFFER_COUNT; i++) {
-      owned[i] = false;
-      leased[i] = null;
+    clearBuffers();
+    if (nativeCodec) {
+      open(inputFormat, mimeType, encoder, colorFormat);
+      if (callback != null) asyncFlushed = true;
+    } else {
+      end = null;
+      groups.clear();
+      group = null;
+      samples = 0;
     }
-    group = null;
-    samples = 0;
-    eos = false;
   }
 
   public void stop() { requireState(EXECUTING); reset(); }
 
   public void reset() {
     if (state == RELEASED) throw new IllegalStateException();
-    if (state == EXECUTING) flush();
-    for (int i = 0; i < BUFFER_COUNT; i++) inputBuffers[i] = null;
+    clearBuffers();
+    if (nativeCodec) dispose();
+    else {
+      end = null;
+      groups.clear();
+      group = null;
+      samples = 0;
+    }
+    for (int i = 0; i < INPUT_COUNT; i++) inputBuffers[i] = null;
     inputFormat = outputFormat = null;
-    surface = null;
+    surface = inputSurf = null;
+    usesInputSurface = false;
+    asyncFlushed = false;
+    formatChanged = false;
     state = UNINITIALIZED;
   }
 
   public void release() {
     if (state == RELEASED) return;
     reset();
+    callback = null;
+    callbackHandler = null;
     renderedListener = null;
     renderedHandler = null;
     state = RELEASED;
@@ -189,40 +408,59 @@ public final class MediaCodec {
 
   public MediaFormat getInputFormat() {
     if (inputFormat == null) throw new IllegalStateException();
-    return new MediaFormat(inputFormat);
+    return copyFormat(inputFormat);
   }
 
   public MediaFormat getOutputFormat() {
     if (outputFormat == null) throw new IllegalStateException();
-    return new MediaFormat(outputFormat);
+    return copyFormat(outputFormat);
   }
 
   public MediaFormat getOutputFormat(int index) { output(index); return getOutputFormat(); }
 
+  private boolean hasInputRoom() {
+    if (eos || usesInputSurface) return false;
+    if (nativeCodec) return room();
+    return groups.isEmpty() && pending.isEmpty();
+  }
+
   public int dequeueInputBuffer(long timeoutUs) {
     requireState(EXECUTING);
-    if (!eos && groups.isEmpty() && pending.isEmpty()) for (int i = 0; i < BUFFER_COUNT; i++) if (!owned[i]) {
-      owned[i] = true;
-      if (inputBuffers[i] != null) inputBuffers[i].clear();
-      return i;
+    if (callback != null || usesInputSurface) throw new IllegalStateException("Input buffers unavailable");
+    if (hasInputRoom()) {
+      for (int i = 0; i < INPUT_COUNT; i++) {
+        if (!owned[i]) {
+          owned[i] = true;
+          if (inputBuffers[i] != null) inputBuffers[i].clear();
+          return i;
+        }
+      }
     }
     return INFO_TRY_AGAIN_LATER;
   }
 
   private ByteBuffer input(int index) {
-    if (inputBuffers[index] == null) inputBuffers[index] = ByteBuffer.allocate(inputBufSize);
+    if (inputBuffers[index] == null) inputBuffers[index] = ByteBuffer.allocate(inputBufSize).order(ByteOrder.LITTLE_ENDIAN);
     return inputBuffers[index];
   }
 
   public ByteBuffer getInputBuffer(int index) {
     requireState(EXECUTING);
-    if (index < 0 || index >= BUFFER_COUNT || !owned[index]) throw new IllegalStateException("Input not dequeued");
+    if (usesInputSurface || index < 0 || index >= INPUT_COUNT || !owned[index])
+      throw new IllegalStateException("Input not dequeued");
     return input(index);
+  }
+
+  public Image getInputImage(int index) {
+    ByteBuffer buf = getInputBuffer(index);
+    if (!encoder || !mimeType.startsWith("video/") || usesInputSurface) return null;
+    return new YuvImage(buf, width, height, colorFormat == MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar, 0L);
   }
 
   @Deprecated public ByteBuffer[] getInputBuffers() {
     requireState(EXECUTING);
-    for (int i = 0; i < BUFFER_COUNT; i++) input(i);
+    if (usesInputSurface) throw new IllegalStateException("Input buffers unavailable");
+    for (int i = 0; i < INPUT_COUNT; i++) input(i);
     return inputBuffers.clone();
   }
 
@@ -237,7 +475,6 @@ public final class MediaCodec {
 
   private void drain() {
     if (samples == 0) return;
-    // Access units arrive in decode order. FFmpeg emits pictures in presentation order.
     java.util.Arrays.sort(timestamps, 0, samples);
     groups.add(new Group(group.toByteArray(), java.util.Arrays.copyOf(timestamps, samples)));
     samples = 0;
@@ -250,6 +487,31 @@ public final class MediaCodec {
     if (offset < 0 || size < 0 || offset > in.capacity() - size ||
         (flags & ~(BUFFER_FLAG_KEY_FRAME | BUFFER_FLAG_CODEC_CONFIG | BUFFER_FLAG_END_OF_STREAM)) != 0)
       throw new IllegalArgumentException("Invalid sample range or flags");
+    if (nativeCodec) {
+      byte[] data = new byte[size];
+      if (size > 0) {
+        in.clear();
+        in.position(offset);
+        in.limit(offset + size);
+        in.get(data);
+      }
+      boolean audioDecoder = !encoder && mimeType.startsWith("audio/");
+      int prevRate = audioDecoder ? sampleRate() : 0;
+      int prevChannels = audioDecoder ? channelCount() : 0;
+      submit(data, presentationTimeUs, flags);
+      if (audioDecoder && (flags & BUFFER_FLAG_CODEC_CONFIG) != 0) {
+        int nextRate = sampleRate(), nextChannels = channelCount();
+        if (nextRate != prevRate || nextChannels != prevChannels) {
+          outputFormat.setInteger(MediaFormat.KEY_SAMPLE_RATE, nextRate);
+          outputFormat.setInteger(MediaFormat.KEY_CHANNEL_COUNT, nextChannels);
+          formatChanged = true;
+        }
+      }
+      if ((flags & BUFFER_FLAG_END_OF_STREAM) != 0) eos = true;
+      owned[index] = false;
+      schedulePump();
+      return;
+    }
     if ((flags & BUFFER_FLAG_KEY_FRAME) != 0) drain();
     if (size > 0) {
       if (group == null) {
@@ -269,38 +531,99 @@ public final class MediaCodec {
     }
     if ((flags & BUFFER_FLAG_END_OF_STREAM) != 0) {
       drain();
-      end = new OutputFrame(presentationTimeUs, null);
+      end = new OutputFrame(presentationTimeUs, BUFFER_FLAG_END_OF_STREAM, null, null);
       eos = true;
     }
     owned[index] = false;
+    schedulePump();
+  }
+
+  private void pullNative(long timeoutUs) {
+    long[] meta = new long[2];
+    Object payload = receive(meta, usesInputSurface ? timeoutUs : 0L);
+    if (payload == null) return;
+    if (payload instanceof byte[]) pending.add(new OutputFrame(meta[0], (int) meta[1], (byte[]) payload, null));
+    else pending.add(new OutputFrame(meta[0], (int) meta[1], null, (int[]) payload));
+  }
+
+  private boolean formatReady() {
+    if (!nativeCodec || !encoder) return true;
+    return config(0) != null || !pending.isEmpty();
+  }
+
+  private void syncOutputFormat() {
+    if (!nativeCodec) return;
+    if (encoder) {
+      for (int i = 0; i < 2; i++) {
+        byte[] csd = config(i);
+        if (csd != null) outputFormat.setByteBuffer("csd-" + i, ByteBuffer.wrap(csd));
+      }
+    } else if (mimeType.startsWith("audio/")) {
+      outputFormat.setInteger(MediaFormat.KEY_SAMPLE_RATE, sampleRate());
+      outputFormat.setInteger(MediaFormat.KEY_CHANNEL_COUNT, channelCount());
+    }
   }
 
   public int dequeueOutputBuffer(BufferInfo info, long timeoutUs) {
     requireState(EXECUTING);
-    if (formatChanged) { formatChanged = false; return INFO_OUTPUT_FORMAT_CHANGED; }
-    for (int i = 0; i < BUFFER_COUNT; i++) if (leased[i] == null) {
-      if (pending.isEmpty() && !groups.isEmpty()) {
-        Group first = groups.element();
-        first.read();
-        if (first.next == first.times.length) groups.remove();
+    if (callback != null) throw new IllegalStateException("Asynchronous mode");
+    if (nativeCodec && pending.isEmpty()) pullNative(timeoutUs);
+    if (formatChanged && formatReady()) {
+      syncOutputFormat();
+      formatChanged = false;
+      return INFO_OUTPUT_FORMAT_CHANGED;
+    }
+    for (int i = 0; i < OUTPUT_COUNT; i++) {
+      if (leased[i] == null) {
+        if (pending.isEmpty()) {
+          if (nativeCodec) {
+            pullNative(timeoutUs);
+          } else {
+            if (!groups.isEmpty()) {
+              Group first = groups.element();
+              first.read();
+              if (first.next == first.times.length) groups.remove();
+            }
+            if (pending.isEmpty() && end != null) { pending.add(end); end = null; }
+          }
+        }
+        if (pending.isEmpty()) break;
+        if (formatChanged && formatReady()) {
+          syncOutputFormat();
+          formatChanged = false;
+          return INFO_OUTPUT_FORMAT_CHANGED;
+        }
+        OutputFrame frame = leased[i] = pending.remove();
+        int outSize = frame.bytes != null ? frame.bytes.length : (frame.pixels != null ? 1 : 0);
+        info.set(0, outSize, frame.ptsUs, frame.flags);
+        return i;
       }
-      if (pending.isEmpty() && end != null) { pending.add(end); end = null; }
-      if (pending.isEmpty()) break;
-      OutputFrame frame = leased[i] = pending.remove();
-      info.set(0, frame.pixels == null ? 0 : 1, frame.ptsUs, frame.pixels == null ? BUFFER_FLAG_END_OF_STREAM : 0);
-      return i;
     }
     return INFO_TRY_AGAIN_LATER;
   }
 
   private OutputFrame output(int index) {
     requireState(EXECUTING);
-    if (index < 0 || index >= BUFFER_COUNT || leased[index] == null) throw new IllegalStateException("Output not dequeued");
+    if (index < 0 || index >= OUTPUT_COUNT || leased[index] == null)
+      throw new IllegalStateException("Output not dequeued");
     return leased[index];
   }
 
-  public ByteBuffer getOutputBuffer(int index) { output(index); return null; }
-  @Deprecated public ByteBuffer[] getOutputBuffers() { requireState(EXECUTING); return new ByteBuffer[BUFFER_COUNT]; }
+  public ByteBuffer getOutputBuffer(int index) { return output(index).buffer; }
+
+  public Image getOutputImage(int index) {
+    OutputFrame frame = output(index);
+    if (encoder || !mimeType.startsWith("video/") || surface != null || frame.buffer == null || frame.bytes.length == 0)
+      return null;
+    return new YuvImage(frame.buffer, width, height, true, frame.ptsUs * 1000L);
+  }
+
+  @Deprecated public ByteBuffer[] getOutputBuffers() {
+    requireState(EXECUTING);
+    ByteBuffer[] out = new ByteBuffer[OUTPUT_COUNT];
+    for (int i = 0; i < OUTPUT_COUNT; i++) if (leased[i] != null) out[i] = leased[i].buffer;
+    return out;
+  }
 
   public void releaseOutputBuffer(int index, boolean render) {
     releaseOutputBuffer(index, render, null);
@@ -313,21 +636,148 @@ public final class MediaCodec {
   private void releaseOutputBuffer(int index, boolean render, Long timestampNs) {
     OutputFrame frame = output(index);
     leased[index] = null;
-    if (!render || frame.pixels == null || !surface.isValid()) return;
-    // The boolean overload queues the sample's presentation time, even when rendering immediately.
-    long surfaceTime = timestampNs == null ? frame.ptsUs * 1000L : timestampNs;
-    if (!MediaPlayer.postFrame(surface, frame.pixels, width, height, surfaceTime)) return;
-    OnFrameRenderedListener listener = renderedListener;
-    if (listener == null) return;
-    long pts = frame.ptsUs;
-    long renderTimestampNs = timestampNs == null ? System.nanoTime() : timestampNs;
+    if (render && frame.pixels != null && surface != null && surface.isValid()) {
+      long surfaceTime = timestampNs == null ? frame.ptsUs * 1000L : timestampNs;
+      if (MediaPlayer.postFrame(surface, frame.pixels, width, height, surfaceTime)) {
+        OnFrameRenderedListener listener = renderedListener;
+        if (listener != null) {
+          long pts = frame.ptsUs;
+          long renderTimestampNs = timestampNs == null ? System.nanoTime() : timestampNs;
+          int turn = generation;
+          Runnable notify = () -> {
+            if (turn == generation && state == EXECUTING && listener == renderedListener)
+              listener.onFrameRendered(this, pts, renderTimestampNs);
+          };
+          if (renderedHandler != null) renderedHandler.post(notify);
+          else notify.run();
+        }
+      }
+    }
+    schedulePump();
+  }
+
+  private void schedulePump() {
+    if (callback == null || state != EXECUTING || asyncFlushed || pumpScheduled) return;
+    pumpScheduled = true;
     int turn = generation;
-    Runnable notify = () -> {
-      if (turn == generation && state == EXECUTING && listener == renderedListener)
-        listener.onFrameRendered(this, pts, renderTimestampNs);
-    };
-    if (renderedHandler != null) renderedHandler.post(notify);
-    else notify.run();
+    Callback cb = callback;
+    Runnable task = () -> pump(turn, cb);
+    if (callbackHandler != null) callbackHandler.post(task);
+    else task.run();
+  }
+
+  private void pump(int turn, Callback cb) {
+    pumpScheduled = false;
+    if (turn != generation || state != EXECUTING || asyncFlushed || callback != cb) return;
+    try {
+      while (nativeCodec && pending.size() < OUTPUT_COUNT) {
+        int before = pending.size();
+        pullNative(0L);
+        if (pending.size() == before) break;
+      }
+      if (!nativeCodec && pending.isEmpty()) {
+        if (!groups.isEmpty()) {
+          Group first = groups.element();
+          first.read();
+          if (first.next == first.times.length) groups.remove();
+        }
+        if (pending.isEmpty() && end != null) { pending.add(end); end = null; }
+      }
+      if (formatChanged && formatReady()) {
+        syncOutputFormat();
+        formatChanged = false;
+        cb.onOutputFormatChanged(this, getOutputFormat());
+        if (turn != generation || state != EXECUTING || asyncFlushed || callback != cb) return;
+      }
+      for (int i = 0; i < OUTPUT_COUNT && !pending.isEmpty(); i++) {
+        if (leased[i] != null) continue;
+        OutputFrame frame = leased[i] = pending.remove();
+        BufferInfo outInfo = new BufferInfo();
+        int outSize = frame.bytes != null ? frame.bytes.length : (frame.pixels != null ? 1 : 0);
+        outInfo.set(0, outSize, frame.ptsUs, frame.flags);
+        cb.onOutputBufferAvailable(this, i, outInfo);
+        if (turn != generation || state != EXECUTING || asyncFlushed || callback != cb) return;
+      }
+      for (int i = 0; i < INPUT_COUNT && hasInputRoom(); i++) {
+        if (owned[i]) continue;
+        owned[i] = true;
+        if (inputBuffers[i] != null) inputBuffers[i].clear();
+        cb.onInputBufferAvailable(this, i);
+        if (turn != generation || state != EXECUTING || asyncFlushed || callback != cb) return;
+      }
+    } catch (RuntimeException e) {
+      if (turn == generation && state == EXECUTING && callback == cb) {
+        cb.onError(this, e instanceof CodecException ? (CodecException) e : new CodecException(-1, 0, e.getMessage()));
+      }
+    }
+  }
+
+  private static final class YuvImage extends Image {
+    private final int width, height;
+    private final Plane[] planes;
+    private long timestamp;
+    private int dataSpace;
+    private Rect crop;
+    private boolean open = true;
+
+    YuvImage(ByteBuffer backing, int width, int height, boolean planar, long timestamp) {
+      this.width = width;
+      this.height = height;
+      this.timestamp = timestamp;
+      int ySize = width * height;
+      int cw = (width + 1) / 2, ch = (height + 1) / 2;
+      if (planar) {
+        int cSize = cw * ch;
+        planes = new Plane[]{
+            plane(slice(backing, 0, ySize), width, 1),
+            plane(slice(backing, ySize, cSize), cw, 1),
+            plane(slice(backing, ySize + cSize, cSize), cw, 1)
+        };
+      } else {
+        int uvSize = width * ch;
+        planes = new Plane[]{
+            plane(slice(backing, 0, ySize), width, 1),
+            plane(slice(backing, ySize, Math.max(0, uvSize - 1)), width, 2),
+            plane(slice(backing, ySize + 1, Math.max(0, uvSize - 1)), width, 2)
+        };
+      }
+    }
+
+    private static ByteBuffer slice(ByteBuffer backing, int offset, int length) {
+      ByteBuffer dup = backing.duplicate();
+      dup.clear();
+      dup.position(offset);
+      dup.limit(offset + length);
+      return dup.slice();
+    }
+
+    private Plane plane(ByteBuffer buf, int rowStride, int pixelStride) {
+      return new Plane() {
+        @Override public int getRowStride() { live(); return rowStride; }
+        @Override public int getPixelStride() { live(); return pixelStride; }
+        @Override public ByteBuffer getBuffer() { live(); return buf; }
+      };
+    }
+
+    private void live() { if (!open) throw new IllegalStateException("Image is already closed"); }
+    @Override public int getFormat() { live(); return ImageFormat.YUV_420_888; }
+    @Override public int getWidth() { live(); return width; }
+    @Override public int getHeight() { live(); return height; }
+    @Override public long getTimestamp() { live(); return timestamp; }
+    @Override public void setTimestamp(long ts) { live(); timestamp = ts; }
+    @Override public int getDataSpace() { live(); return dataSpace; }
+    @Override public void setDataSpace(int ds) { live(); dataSpace = ds; }
+    @Override public Rect getCropRect() { live(); return crop == null ? new Rect(0, 0, width, height) : new Rect(crop); }
+    @Override public void setCropRect(Rect r) {
+      live();
+      if (r != null) {
+        r = new Rect(r);
+        if (!r.intersect(0, 0, width, height)) r.setEmpty();
+      }
+      crop = r;
+    }
+    @Override public Plane[] getPlanes() { live(); return planes; }
+    @Override public void close() { open = false; }
   }
 
   public static final class BufferInfo {

@@ -27,7 +27,14 @@ public final class MediaSamplesTest {
     Object codecs = vm.construct(list, "(I)V", 1);
     Object[] all = (Object[]) vm.call(codecs, "getCodecInfos", "()[" + description);
     String ffmpeg = System.getenv("APKSIM_ART_FFMPEG");
-    int count = ffmpeg == null || ffmpeg.isEmpty() ? 0 : 2;
+    int count = 0;
+    for (String mime : List.of("video/avc", "video/hevc", "video/x-vnd.on2.vp9", "audio/mp4a-latm", "audio/opus")) {
+      if (dev.apksim.video.MacCodecs.supported(mime, false)
+          || (("video/avc".equals(mime) || "video/hevc".equals(mime)) && dev.apksim.video.FrameReader.available())) count++;
+    }
+    for (String mime : List.of("video/avc", "audio/mp4a-latm")) {
+      if (dev.apksim.video.MacCodecs.supported(mime, true)) count++;
+    }
     Object unsupported = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, "video/av01", 320, 240);
     expect(null, vm.call(codecs, "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", unsupported));
     expect(count, all.length);
@@ -35,22 +42,37 @@ public final class MediaSamplesTest {
     for (int i = 0; i < count; i++) {
       Object info = vm.callStatic(list, "getCodecInfoAt", "(I)" + description, i);
       expect(all[i], info);
-      expect(0, vm.call(info, "isEncoder", "()Z"));
-      expect(1, vm.call(info, "isSoftwareOnly", "()Z"));
+      boolean isEncoder = (int) vm.call(info, "isEncoder", "()Z") != 0;
       String type = ((String[]) vm.call(info, "getSupportedTypes", "()[Ljava/lang/String;"))[0];
+      boolean nativeVideo = type.startsWith("video/") && dev.apksim.video.MacCodecs.supported(type, isEncoder);
+      expect(nativeVideo ? 1 : 0, vm.call(info, "isHardwareAccelerated", "()Z"));
+      expect(nativeVideo ? 0 : 1, vm.call(info, "isSoftwareOnly", "()Z"));
       String name = (String) vm.call(info, "getName", "()Ljava/lang/String;");
-      Object format = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, type, 1920, 1080);
-      expect(name, vm.call(codecs, "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", format));
+      Object format = type.startsWith("video/")
+          ? vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, type, 1920, 1080)
+          : vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, type, 48000, 2);
+      if (isEncoder) {
+        vm.call(format, "setInteger", "(Ljava/lang/String;I)V", "bitrate", type.startsWith("video/") ? 2_000_000 : 128_000);
+        if (type.startsWith("video/")) {
+          vm.call(format, "setInteger", "(Ljava/lang/String;I)V", "frame-rate", 30);
+          vm.call(format, "setInteger", "(Ljava/lang/String;I)V", "i-frame-interval", 1);
+          vm.call(format, "setInteger", "(Ljava/lang/String;I)V", "color-format", 0x7f420888);
+        }
+      }
+      expect(name, vm.call(codecs, isEncoder ? "findEncoderForFormat" : "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", format));
       Object capabilities = vm.call(info, "getCapabilitiesForType", "(Ljava/lang/String;)" + caps, type);
       expect(1, vm.call(capabilities, "isFormatSupported", "(" + FORMAT + ")Z", format));
-      expect(null, vm.call(codecs, "findEncoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", format));
-      Object oversized = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, type, 4096, 4096);
-      expect(null, vm.call(codecs, "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", oversized));
+      if (!isEncoder && !dev.apksim.video.MacCodecs.supported(type, true))
+        expect(null, vm.call(codecs, "findEncoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", format));
+      if (type.startsWith("video/")) {
+        Object oversized = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, type, 4096, 4096);
+        expect(null, vm.call(codecs, isEncoder ? "findEncoderForFormat" : "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", oversized));
+      }
       vm.call(format, "setFeatureEnabled", "(Ljava/lang/String;Z)V", "secure-playback", 1);
-      expect(null, vm.call(codecs, "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", format));
-      Object decoder = vm.callStatic(CODEC, "createByCodecName", "(Ljava/lang/String;)" + CODEC, name);
-      expect(name, vm.call(decoder, "getCanonicalName", "()Ljava/lang/String;"));
-      vm.call(decoder, "release", "()V");
+      expect(null, vm.call(codecs, isEncoder ? "findEncoderForFormat" : "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", format));
+      Object codec = vm.callStatic(CODEC, "createByCodecName", "(Ljava/lang/String;)" + CODEC, name);
+      expect(name, vm.call(codec, "getCanonicalName", "()Ljava/lang/String;"));
+      vm.call(codec, "release", "()V");
     }
   }
 
@@ -105,9 +127,11 @@ public final class MediaSamplesTest {
       color[0] = image.getRGB(w / 2, h / 2);
     });
     vm.call(player, "setSurface", "(Landroid/view/Surface;)V", surface.surface);
-    if (!dev.apksim.video.FrameReader.available()) {
+    Object trackFormat = vm.call(extractor, "getTrackFormat", "(I)" + FORMAT, 0);
+    String trackMime = (String) vm.call(trackFormat, "getString", "(Ljava/lang/String;)Ljava/lang/String;", "mime");
+    if (!dev.apksim.video.FrameReader.available(trackMime)) {
       fails(java.io.IOException.class, () -> vm.call(player, "prepare", "()V"));
-      fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "video/avc"));
+      fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, trackMime));
       expect(0, posts[0]);
       vm.call(player, "release", "()V");
       return;
@@ -241,9 +265,11 @@ public final class MediaSamplesTest {
         vm.call(player, "release", "()V");
       } else {
         playback(vm, name, player, retriever, extractor);
-        String ffmpeg = System.getenv("APKSIM_ART_FFMPEG");
-        if (ffmpeg == null) expect(null, vm.call(retriever, "getFrameAtTime", "()Landroid/graphics/Bitmap;"));
-        else if (!ffmpeg.isEmpty()) {
+        Object trackFormat = vm.call(extractor, "getTrackFormat", "(I)" + FORMAT, 0);
+        String trackMime = (String) vm.call(trackFormat, "getString", "(Ljava/lang/String;)Ljava/lang/String;", "mime");
+        if (!dev.apksim.video.FrameReader.available(trackMime)) {
+          expect(null, vm.call(retriever, "getFrameAtTime", "()Landroid/graphics/Bitmap;"));
+        } else {
           Object pic = vm.call(retriever, "getScaledFrameAtTime", "(JIII)Landroid/graphics/Bitmap;", 0L, 2, 80, 80);
           if (pic == null) throw new AssertionError("No decoded picture for " + name);
           int w = (int) vm.call(pic, "getWidth", "()I"), h = (int) vm.call(pic, "getHeight", "()I");

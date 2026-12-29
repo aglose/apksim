@@ -25,7 +25,7 @@ final class GuestSurface {
   private volatile FrameSink sink;
   private Runnable unregister;
   private boolean released;
-  enum ConsumerType { TEXTURE, IMAGE_READER, ACTIVITY }
+  enum ConsumerType { TEXTURE, IMAGE_READER, ACTIVITY, ENCODER }
   private final ConsumerType consumer;
   private GuestCanvas locked;
   private BufferedImage back;

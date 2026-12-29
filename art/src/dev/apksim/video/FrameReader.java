@@ -15,6 +15,10 @@ public final class FrameReader {
     return exe != null && Path.of(exe).isAbsolute() && java.nio.file.Files.isExecutable(Path.of(exe));
   }
 
+  public static boolean available(String mime) {
+    return MacCodecs.supported(mime, false) || available();
+  }
+
   /** Decode a complete group of Annex B access units to presentation-order Surface pixels. */
   public static int[][] group(boolean hevc, byte[] bytes, int w, int h, int start, int count) throws IOException {
     long pixels = (long) w * h;
@@ -33,7 +37,7 @@ public final class FrameReader {
     if (index < 0 || count <= 0 || index > t.count - count)
       throw new IllegalArgumentException("Frames outside the video track");
     String exe = System.getenv("APKSIM_ART_FFMPEG");
-    if (exe == null || !Path.of(exe).isAbsolute())
+    if (!available(t.mime))
       throw new IllegalStateException("Set APKSIM_ART_FFMPEG to an absolute FFmpeg path for video frames");
     String format = switch (t.mime) {
       case "video/avc" -> "h264";
@@ -56,6 +60,8 @@ public final class FrameReader {
     while (start > 0 && !t.sync[start]) start--;
     while (end < t.count && !t.sync[end]) end++;
     if (end - start > 4096) throw new IOException("Too many samples between sync points");
+    if (MacCodecs.supported(t.mime, false) && !available())
+      return MacCodecs.read(file, t, start, end, index, count, size);
     ByteArrayOutputStream data = new ByteArrayOutputStream();
     if ("ivf".equals(format)) {
       byte[] header = new byte[32];

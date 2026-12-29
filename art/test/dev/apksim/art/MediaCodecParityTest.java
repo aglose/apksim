@@ -1,0 +1,693 @@
+package dev.apksim.art;
+
+import dev.apksim.dex.DexFile.FieldRef;
+import dev.apksim.video.MacCodecs;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.ShortBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+
+/** Verifies MediaCodec discovery, real video/audio encode-decode round trips, HEVC/VP9/Opus decode, and error paths. */
+public final class MediaCodecParityTest {
+  private static final String CODEC = "Landroid/media/MediaCodec;",
+      FORMAT = "Landroid/media/MediaFormat;",
+      INFO = "Landroid/media/MediaCodec$BufferInfo;",
+      LIST = "Landroid/media/MediaCodecList;",
+      CODEC_INFO = "Landroid/media/MediaCodecInfo;",
+      CAPS = "Landroid/media/MediaCodecInfo$CodecCapabilities;",
+      BUNDLE = "Landroid/os/Bundle;";
+
+  private static final FieldRef INFO_OFFSET = new FieldRef(INFO, "I", "offset"),
+      INFO_SIZE = new FieldRef(INFO, "I", "size"),
+      INFO_PTS = new FieldRef(INFO, "J", "presentationTimeUs"),
+      INFO_FLAGS = new FieldRef(INFO, "I", "flags");
+
+  private record Packet(byte[] bytes, long ptsUs, int flags) {}
+  private record Extracted(Object format, List<Packet> packets) {}
+
+  private static void expect(Object want, Object have) {
+    if (!Objects.equals(want, have)) throw new AssertionError("expected " + want + ", got " + have);
+  }
+
+  private static void check(boolean cond, String detail) {
+    if (!cond) throw new AssertionError(detail);
+  }
+
+  private static void fails(Class<?> type, Runnable operation) {
+    try { operation.run(); }
+    catch (Vm.Thrown e) { if (type.isInstance(e.getCause())) return; throw e; }
+    throw new AssertionError("Expected " + type.getName());
+  }
+
+  private static byte[] bytes(ByteBuffer b) {
+    ByteBuffer dup = b.duplicate();
+    byte[] out = new byte[dup.remaining()];
+    dup.get(out);
+    return out;
+  }
+
+  private static Extracted extract(Vm vm, String assetName) throws Exception {
+    byte[] data = Files.readAllBytes(Path.of("testapks/composeapp/app/src/main/assets/media", assetName));
+    String path = vm.storage.tempDir() + "/" + assetName;
+    Object extractor = vm.construct("Landroid/media/MediaExtractor;");
+    try (var cursor = vm.storage.new Cursor(path, true, false, true)) {
+      cursor.write(0, data, 0, data.length);
+      Vm.Obj fd = new Vm.Obj("Ljava/io/FileDescriptor;");
+      fd.data = cursor;
+      vm.call(extractor, "setDataSource", "(Ljava/io/FileDescriptor;JJ)V", fd, 0L, (long) data.length);
+    }
+    try {
+      vm.call(extractor, "selectTrack", "(I)V", 0);
+      Object fmt = vm.call(extractor, "getTrackFormat", "(I)" + FORMAT, 0);
+      ByteBuffer buf = ByteBuffer.allocate(1 << 20);
+      List<Packet> packets = new ArrayList<>();
+      for (;;) {
+        buf.clear();
+        int n = (int) vm.call(extractor, "readSampleData", "(Ljava/nio/ByteBuffer;I)I", buf, 0);
+        if (n < 0) break;
+        byte[] sample = new byte[n];
+        buf.position(0);
+        buf.get(sample);
+        long pts = (long) vm.call(extractor, "getSampleTime", "()J");
+        int flags = (int) vm.call(extractor, "getSampleFlags", "()I");
+        packets.add(new Packet(sample, pts, flags));
+        vm.call(extractor, "advance", "()Z");
+      }
+      return new Extracted(fmt, packets);
+    } finally {
+      vm.call(extractor, "release", "()V");
+    }
+  }
+
+  private static void checkTone(String what, byte[] pcm, int channels, int ch, int rate, double hz,
+                                int fromSample, int toSample, double minAmp, double minShare) {
+    ShortBuffer sb = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+    int total = sb.remaining() / channels;
+    int end = Math.min(total, toSample);
+    check(end - fromSample >= 2048, what + ": too few samples (" + total + ")");
+    double re = 0, im = 0, power = 0;
+    int count = end - fromSample;
+    for (int i = 0; i < count; i++) {
+      double s = sb.get((fromSample + i) * channels + ch);
+      double angle = 2 * Math.PI * hz * i / rate;
+      re += s * Math.cos(angle);
+      im += s * Math.sin(angle);
+      power += s * s;
+    }
+    double amp = 2 * Math.hypot(re, im) / count;
+    double share = (amp * amp / 2) / (power / count + 1e-9);
+    check(amp >= minAmp, what + ": " + hz + " Hz amplitude " + amp + " < " + minAmp);
+    check(share >= minShare, what + ": " + hz + " Hz energy share " + share + " < " + minShare);
+  }
+
+  private static void discovery(Vm vm) {
+    Object list = vm.construct(LIST, "(I)V", 1);
+    Object[] infos = (Object[]) vm.call(list, "getCodecInfos", "()[" + CODEC_INFO);
+    expect(infos.length, vm.callStatic(LIST, "getCodecCount", "()I"));
+    fails(IllegalArgumentException.class, () -> vm.callStatic(LIST, "getCodecInfoAt", "(I)" + CODEC_INFO, -1));
+    fails(IllegalArgumentException.class, () -> vm.callStatic(LIST, "getCodecInfoAt", "(I)" + CODEC_INFO, infos.length));
+    fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "video/av01"));
+    fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createEncoderByType", "(Ljava/lang/String;)" + CODEC, "audio/flac"));
+    fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createByCodecName", "(Ljava/lang/String;)" + CODEC, "c2.apksim.missing"));
+
+    if (!MacCodecs.supported("video/avc", false)) return;
+
+    check(infos.length >= 7, "expected at least 7 native codecs on macOS, got " + infos.length);
+    for (String[] want : new String[][]{
+        {"video/avc", "0"}, {"video/avc", "1"}, {"video/hevc", "0"}, {"video/x-vnd.on2.vp9", "0"},
+        {"audio/mp4a-latm", "0"}, {"audio/mp4a-latm", "1"}, {"audio/opus", "0"}}) {
+      String mime = want[0];
+      boolean enc = want[1].equals("1");
+      boolean found = false;
+      for (Object info : infos) {
+        boolean isEnc = (int) vm.call(info, "isEncoder", "()Z") != 0;
+        String[] types = (String[]) vm.call(info, "getSupportedTypes", "()[Ljava/lang/String;");
+        if (isEnc == enc && Arrays.asList(types).contains(mime)) {
+          found = true;
+          String name = (String) vm.call(info, "getName", "()Ljava/lang/String;");
+          Object c = vm.callStatic(CODEC, enc ? "createEncoderByType" : "createDecoderByType",
+              "(Ljava/lang/String;)" + CODEC, mime);
+          expect(name, vm.call(c, "getName", "()Ljava/lang/String;"));
+          expect(name, vm.call(c, "getCanonicalName", "()Ljava/lang/String;"));
+          expect(name, vm.call(vm.call(c, "getCodecInfo", "()" + CODEC_INFO), "getName", "()Ljava/lang/String;"));
+          expect(enc ? 1 : 0, vm.call(vm.call(c, "getCodecInfo", "()" + CODEC_INFO), "isEncoder", "()Z"));
+          vm.call(c, "release", "()V");
+        }
+      }
+      check(found, "missing codec " + mime + " encoder=" + enc);
+    }
+  }
+
+  // Four quadrants in BT.601 YUV and expected RGB (Red, Green, Blue, Gray).
+  private static final int[][] QUADRANTS = {
+      {81, 90, 240, 254, 0, 0},
+      {145, 54, 34, 0, 255, 1},
+      {41, 240, 110, 0, 0, 255},
+      {180, 128, 128, 191, 191, 191}
+  };
+
+  private static int[] quad(int frame, boolean right, boolean below) {
+    return QUADRANTS[((right ? 1 : 0) + (below ? 2 : 0) + frame / 5) % 4];
+  }
+
+  private static void fillYuvFrame(Vm vm, Object codec, int index, int w, int h, int frame, int colorFormat) {
+    if (colorFormat == 0x7f420888) {
+      Object image = vm.call(codec, "getInputImage", "(I)Landroid/media/Image;", index);
+      expect(w, vm.call(image, "getWidth", "()I"));
+      expect(h, vm.call(image, "getHeight", "()I"));
+      Object[] planes = (Object[]) vm.call(image, "getPlanes", "()[Landroid/media/Image$Plane;");
+      expect(3, planes.length);
+      for (int p = 0; p < 3; p++) {
+        ByteBuffer buf = (ByteBuffer) vm.call(planes[p], "getBuffer", "()Ljava/nio/ByteBuffer;");
+        int rowStride = (int) vm.call(planes[p], "getRowStride", "()I");
+        int pixelStride = (int) vm.call(planes[p], "getPixelStride", "()I");
+        int pw = p == 0 ? w : w / 2, ph = p == 0 ? h : h / 2;
+        for (int y = 0; y < ph; y++) {
+          for (int x = 0; x < pw; x++) {
+            int val = quad(frame, x >= pw / 2, y >= ph / 2)[p];
+            buf.put(y * rowStride + x * pixelStride, (byte) val);
+          }
+        }
+      }
+      vm.call(image, "close", "()V");
+      return;
+    }
+    ByteBuffer buf = (ByteBuffer) vm.call(codec, "getInputBuffer", "(I)Ljava/nio/ByteBuffer;", index);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        buf.put(y * w + x, (byte) quad(frame, x >= w / 2, y >= h / 2)[0]);
+      }
+    }
+    for (int y = 0; y < h / 2; y++) {
+      for (int x = 0; x < w / 2; x++) {
+        int[] q = quad(frame, x >= w / 4, y >= h / 4);
+        if (colorFormat == 19) {
+          buf.put(w * h + y * (w / 2) + x, (byte) q[1]);
+          buf.put(w * h + (w * h / 4) + y * (w / 2) + x, (byte) q[2]);
+        } else {
+          buf.put(w * h + y * w + x * 2, (byte) q[1]);
+          buf.put(w * h + y * w + x * 2 + 1, (byte) q[2]);
+        }
+      }
+    }
+  }
+
+  private static void h264RoundTrip(Vm vm) {
+    if (!MacCodecs.supported("video/avc", true) || !MacCodecs.supported("video/avc", false)) return;
+    int w = 160, h = 120, frames = 15;
+    for (int colorFormat : new int[]{19, 21, 0x7f420888, 0x7f000789}) {
+      Object encFmt = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, "video/avc", w, h);
+      vm.call(encFmt, "setInteger", "(Ljava/lang/String;I)V", "color-format", colorFormat);
+      vm.call(encFmt, "setInteger", "(Ljava/lang/String;I)V", "bitrate", 1_000_000);
+      vm.call(encFmt, "setInteger", "(Ljava/lang/String;I)V", "frame-rate", 30);
+      vm.call(encFmt, "setInteger", "(Ljava/lang/String;I)V", "i-frame-interval", 1);
+
+      Object encoder = vm.callStatic(CODEC, "createEncoderByType", "(Ljava/lang/String;)" + CODEC, "video/avc");
+      vm.call(encoder, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", encFmt, null, null, 1);
+      Object inSurface = colorFormat == 0x7f000789 ? vm.call(encoder, "createInputSurface", "()Landroid/view/Surface;") : null;
+      vm.call(encoder, "start", "()V");
+
+      Object info = vm.construct(INFO);
+      List<Packet> encoded = new ArrayList<>();
+      Object outFmt = null;
+      boolean sawEnd = false;
+
+      if (inSurface != null) {
+        fails(IllegalStateException.class, () -> vm.call(encoder, "dequeueInputBuffer", "(J)I", 0L));
+        for (int f = 0; f < frames; f++) {
+          Object canvas = vm.call(inSurface, "lockCanvas", "(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", (Object) null);
+          Object paint = vm.construct("Landroid/graphics/Paint;");
+          for (int qy = 0; qy < 2; qy++) {
+            for (int qx = 0; qx < 2; qx++) {
+              int[] q = quad(f, qx == 1, qy == 1);
+              int rgb = 0xff000000 | (q[3] << 16) | (q[4] << 8) | q[5];
+              vm.call(paint, "setColor", "(I)V", rgb);
+              vm.call(canvas, "drawRect", "(FFFFLandroid/graphics/Paint;)V",
+                  Float.floatToRawIntBits(qx * w / 2f), Float.floatToRawIntBits(qy * h / 2f),
+                  Float.floatToRawIntBits((qx + 1) * w / 2f), Float.floatToRawIntBits((qy + 1) * h / 2f), paint);
+            }
+          }
+          vm.call(inSurface, "unlockCanvasAndPost", "(Landroid/graphics/Canvas;)V", canvas);
+          outFmt = drainPackets(vm, encoder, info, encoded, outFmt);
+        }
+        vm.call(encoder, "signalEndOfInputStream", "()V");
+        fails(IllegalStateException.class, () -> vm.call(encoder, "signalEndOfInputStream", "()V"));
+        for (int tries = 0; tries < 100 && !sawEnd; tries++) {
+          int o = (int) vm.call(encoder, "dequeueOutputBuffer", "(" + INFO + "J)I", info, 10_000L);
+          if (o == -2) outFmt = vm.call(encoder, "getOutputFormat", "()" + FORMAT);
+          else if (o >= 0) {
+            int sz = (int) vm.get(INFO_SIZE, info);
+            int fl = (int) vm.get(INFO_FLAGS, info);
+            long pts = (long) vm.get(INFO_PTS, info);
+            if (sz > 0) encoded.add(new Packet(readOut(vm, encoder, o, sz), pts, fl));
+            vm.call(encoder, "releaseOutputBuffer", "(IZ)V", o, 0);
+            if ((fl & 4) != 0) sawEnd = true;
+          }
+        }
+        vm.call(inSurface, "release", "()V");
+      } else {
+        int sent = 0;
+        boolean eosSent = false;
+        while (!sawEnd) {
+          if (!eosSent) {
+            int i = (int) vm.call(encoder, "dequeueInputBuffer", "(J)I", 0L);
+            if (i >= 0) {
+              if (sent < frames) {
+                if (sent == 7) {
+                  Object params = vm.construct(BUNDLE);
+                  vm.call(params, "putInt", "(Ljava/lang/String;I)V", "request-sync", 0);
+                  vm.call(params, "putInt", "(Ljava/lang/String;I)V", "video-bitrate", 500_000);
+                  vm.call(encoder, "setParameters", "(" + BUNDLE + ")V", params);
+                }
+                fillYuvFrame(vm, encoder, i, w, h, sent, colorFormat);
+                vm.call(encoder, "queueInputBuffer", "(IIIJI)V", i, 0, w * h * 3 / 2, sent * 33_333L, 0);
+                sent++;
+              } else {
+                vm.call(encoder, "queueInputBuffer", "(IIIJI)V", i, 0, 0, frames * 33_333L, 4);
+                eosSent = true;
+              }
+            }
+          }
+          int o = (int) vm.call(encoder, "dequeueOutputBuffer", "(" + INFO + "J)I", info, 0L);
+          if (o == -2) outFmt = vm.call(encoder, "getOutputFormat", "()" + FORMAT);
+          else if (o >= 0) {
+            int sz = (int) vm.get(INFO_SIZE, info);
+            int fl = (int) vm.get(INFO_FLAGS, info);
+            long pts = (long) vm.get(INFO_PTS, info);
+            if (sz > 0) encoded.add(new Packet(readOut(vm, encoder, o, sz), pts, fl));
+            vm.call(encoder, "releaseOutputBuffer", "(IZ)V", o, 0);
+            if ((fl & 4) != 0) sawEnd = true;
+          }
+        }
+      }
+      vm.call(encoder, "release", "()V");
+      check(sawEnd && outFmt != null, "H.264 encoder color=" + colorFormat + " missing format or EOS");
+      ByteBuffer sps = (ByteBuffer) vm.call(outFmt, "getByteBuffer", "(Ljava/lang/String;)Ljava/nio/ByteBuffer;", "csd-0");
+      ByteBuffer pps = (ByteBuffer) vm.call(outFmt, "getByteBuffer", "(Ljava/lang/String;)Ljava/nio/ByteBuffer;", "csd-1");
+      check(sps != null && pps != null, "missing SPS/PPS");
+      byte[] spsBytes = bytes(sps), ppsBytes = bytes(pps);
+      expect(7, spsBytes[4] & 31);
+      expect(8, ppsBytes[4] & 31);
+      check((encoded.get(0).flags & 2) != 0, "first H.264 packet must be CODEC_CONFIG");
+      List<Packet> framesOut = encoded.stream().filter(p -> (p.flags & 2) == 0).toList();
+      expect(frames, framesOut.size());
+      check((framesOut.get(0).flags & 1) != 0, "first frame must be key frame");
+      if (inSurface == null) check((framesOut.get(7).flags & 1) != 0, "requested sync frame at index 7");
+
+      // Decode back to Surface and verify actual pixels in all 4 quadrants.
+      List<int[]> decodedRgb = new ArrayList<>();
+      GuestSurface surf = new GuestSurface(vm, w, h, GuestSurface.ConsumerType.IMAGE_READER, (img, ts) -> {
+        int[] px = new int[w * h];
+        img.getRGB(0, 0, w, h, px, 0, w);
+        decodedRgb.add(px);
+      });
+      Object decoder = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "video/avc");
+      vm.call(decoder, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", outFmt, surf.surface, null, 0);
+      vm.call(decoder, "start", "()V");
+      feedAndDrain(vm, decoder, framesOut, true);
+      vm.call(decoder, "release", "()V");
+      expect(frames, decodedRgb.size());
+      for (int f : new int[]{0, 6, 12}) {
+        int[] px = decodedRgb.get(f);
+        for (int qy = 0; qy < 2; qy++) {
+          for (int qx = 0; qx < 2; qx++) {
+            int cx = qx == 0 ? w / 4 : w * 3 / 4;
+            int cy = qy == 0 ? h / 4 : h * 3 / 4;
+            int c = px[cy * w + cx];
+            int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+            int[] want = quad(f, qx == 1, qy == 1);
+            check(Math.abs(r - want[3]) <= 24 && Math.abs(g - want[4]) <= 24 && Math.abs(b - want[5]) <= 24,
+                "H.264 pixel mismatch color=" + colorFormat + " frame=" + f + " q=(" + qx + "," + qy + ") got=["
+                    + r + "," + g + "," + b + "] want=[" + want[3] + "," + want[4] + "," + want[5] + "]");
+          }
+        }
+      }
+
+      // Also verify raw ByteBuffer + getOutputImage decode on the first colorFormat.
+      if (colorFormat == 19) {
+        Object rawDec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "video/avc");
+        vm.call(rawDec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", outFmt, null, null, 0);
+        vm.call(rawDec, "start", "()V");
+        List<byte[]> yuvFrames = decodeRawVideo(vm, rawDec, framesOut, w, h);
+        vm.call(rawDec, "release", "()V");
+        expect(frames, yuvFrames.size());
+        byte[] f0 = yuvFrames.get(0);
+        expect(w * h * 3 / 2, f0.length);
+        for (int qy = 0; qy < 2; qy++) {
+          for (int qx = 0; qx < 2; qx++) {
+            int cx = qx == 0 ? w / 4 : w * 3 / 4;
+            int cy = qy == 0 ? h / 4 : h * 3 / 4;
+            int gotY = f0[cy * w + cx] & 255;
+            int wantY = quad(0, qx == 1, qy == 1)[0];
+            check(Math.abs(gotY - wantY) <= 18, "raw YUV luma mismatch got=" + gotY + " want=" + wantY);
+          }
+        }
+      }
+    }
+  }
+
+  private static Object drainPackets(Vm vm, Object codec, Object info, List<Packet> out, Object outFmt) {
+    for (;;) {
+      int o = (int) vm.call(codec, "dequeueOutputBuffer", "(" + INFO + "J)I", info, 0L);
+      if (o == -2) outFmt = vm.call(codec, "getOutputFormat", "()" + FORMAT);
+      else if (o >= 0) {
+        int sz = (int) vm.get(INFO_SIZE, info);
+        int fl = (int) vm.get(INFO_FLAGS, info);
+        long pts = (long) vm.get(INFO_PTS, info);
+        if (sz > 0) out.add(new Packet(readOut(vm, codec, o, sz), pts, fl));
+        vm.call(codec, "releaseOutputBuffer", "(IZ)V", o, 0);
+      } else break;
+    }
+    return outFmt;
+  }
+
+  private static byte[] readOut(Vm vm, Object codec, int index, int size) {
+    ByteBuffer b = (ByteBuffer) vm.call(codec, "getOutputBuffer", "(I)Ljava/nio/ByteBuffer;", index);
+    byte[] out = new byte[size];
+    b.duplicate().get(out);
+    return out;
+  }
+
+  private static List<Packet> feedAndDrain(Vm vm, Object codec, List<Packet> inputs, boolean render) {
+    Object info = vm.construct(INFO);
+    List<Packet> out = new ArrayList<>();
+    int sent = 0;
+    boolean eosSent = false, sawEnd = false;
+    while (!sawEnd) {
+      if (!eosSent) {
+        int i = (int) vm.call(codec, "dequeueInputBuffer", "(J)I", 0L);
+        if (i >= 0) {
+          if (sent < inputs.size()) {
+            Packet p = inputs.get(sent++);
+            ByteBuffer in = (ByteBuffer) vm.call(codec, "getInputBuffer", "(I)Ljava/nio/ByteBuffer;", i);
+            in.put(p.bytes);
+            vm.call(codec, "queueInputBuffer", "(IIIJI)V", i, 0, p.bytes.length, p.ptsUs, p.flags);
+          } else {
+            vm.call(codec, "queueInputBuffer", "(IIIJI)V", i, 0, 0, 0L, 4);
+            eosSent = true;
+          }
+        }
+      }
+      int o = (int) vm.call(codec, "dequeueOutputBuffer", "(" + INFO + "J)I", info, 0L);
+      if (o >= 0) {
+        int sz = (int) vm.get(INFO_SIZE, info);
+        int fl = (int) vm.get(INFO_FLAGS, info);
+        long pts = (long) vm.get(INFO_PTS, info);
+        if (!render && sz > 0) out.add(new Packet(readOut(vm, codec, o, sz), pts, fl));
+        vm.call(codec, "releaseOutputBuffer", "(IZ)V", o, render ? 1 : 0);
+        if ((fl & 4) != 0) sawEnd = true;
+      }
+    }
+    return out;
+  }
+
+  private static List<byte[]> decodeRawVideo(Vm vm, Object codec, List<Packet> inputs, int w, int h) {
+    Object info = vm.construct(INFO);
+    List<byte[]> frames = new ArrayList<>();
+    int sent = 0;
+    boolean eosSent = false, sawEnd = false;
+    while (!sawEnd) {
+      if (!eosSent) {
+        int i = (int) vm.call(codec, "dequeueInputBuffer", "(J)I", 0L);
+        if (i >= 0) {
+          if (sent < inputs.size()) {
+            Packet p = inputs.get(sent++);
+            ByteBuffer in = (ByteBuffer) vm.call(codec, "getInputBuffer", "(I)Ljava/nio/ByteBuffer;", i);
+            in.put(p.bytes);
+            vm.call(codec, "queueInputBuffer", "(IIIJI)V", i, 0, p.bytes.length, p.ptsUs, p.flags);
+          } else {
+            vm.call(codec, "queueInputBuffer", "(IIIJI)V", i, 0, 0, 0L, 4);
+            eosSent = true;
+          }
+        }
+      }
+      int o = (int) vm.call(codec, "dequeueOutputBuffer", "(" + INFO + "J)I", info, 0L);
+      if (o >= 0) {
+        int sz = (int) vm.get(INFO_SIZE, info);
+        int fl = (int) vm.get(INFO_FLAGS, info);
+        if (sz > 0) {
+          Object img = vm.call(codec, "getOutputImage", "(I)Landroid/media/Image;", o);
+          expect(w, vm.call(img, "getWidth", "()I"));
+          expect(h, vm.call(img, "getHeight", "()I"));
+          expect(35, vm.call(img, "getFormat", "()I"));
+          vm.call(img, "close", "()V");
+          frames.add(readOut(vm, codec, o, sz));
+        }
+        vm.call(codec, "releaseOutputBuffer", "(IZ)V", o, 0);
+        if ((fl & 4) != 0) sawEnd = true;
+      }
+    }
+    return frames;
+  }
+
+  private static void aacRoundTrip(Vm vm) throws Exception {
+    if (!MacCodecs.supported("audio/mp4a-latm", true) || !MacCodecs.supported("audio/mp4a-latm", false)) return;
+    int rate = 44_100, channels = 2;
+    byte[] pcm = new byte[rate * channels * 2];
+    ByteBuffer pb = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN);
+    for (int i = 0; i < rate; i++) {
+      pb.putShort((short) Math.round(Math.sin(2 * Math.PI * 440.0 * i / rate) * 12_000));
+      pb.putShort((short) Math.round(Math.sin(2 * Math.PI * 1500.0 * i / rate) * 12_000));
+    }
+
+    Object encFmt = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/mp4a-latm", rate, channels);
+    vm.call(encFmt, "setInteger", "(Ljava/lang/String;I)V", "aac-profile", 2);
+    vm.call(encFmt, "setInteger", "(Ljava/lang/String;I)V", "bitrate", 128_000);
+    Object encoder = vm.callStatic(CODEC, "createEncoderByType", "(Ljava/lang/String;)" + CODEC, "audio/mp4a-latm");
+    vm.call(encoder, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", encFmt, null, null, 1);
+    vm.call(encoder, "start", "()V");
+
+    Object info = vm.construct(INFO);
+    Object outFmt = null;
+    List<Packet> encoded = new ArrayList<>();
+    int at = 0;
+    boolean eosSent = false, sawEnd = false;
+    while (!sawEnd) {
+      if (!eosSent) {
+        int i = (int) vm.call(encoder, "dequeueInputBuffer", "(J)I", 0L);
+        if (i >= 0) {
+          ByteBuffer in = (ByteBuffer) vm.call(encoder, "getInputBuffer", "(I)Ljava/nio/ByteBuffer;", i);
+          int n = Math.min(Math.min(in.remaining(), 4096), pcm.length - at);
+          if (n > 0) {
+            in.put(pcm, at, n);
+            long pts = (at / (channels * 2L)) * 1_000_000L / rate;
+            vm.call(encoder, "queueInputBuffer", "(IIIJI)V", i, 0, n, pts, 0);
+            at += n;
+          } else {
+            vm.call(encoder, "queueInputBuffer", "(IIIJI)V", i, 0, 0, 1_000_000L, 4);
+            eosSent = true;
+          }
+        }
+      }
+      int o = (int) vm.call(encoder, "dequeueOutputBuffer", "(" + INFO + "J)I", info, 0L);
+      if (o == -2) outFmt = vm.call(encoder, "getOutputFormat", "()" + FORMAT);
+      else if (o >= 0) {
+        int sz = (int) vm.get(INFO_SIZE, info);
+        int fl = (int) vm.get(INFO_FLAGS, info);
+        long pts = (long) vm.get(INFO_PTS, info);
+        if (sz > 0) encoded.add(new Packet(readOut(vm, encoder, o, sz), pts, fl));
+        vm.call(encoder, "releaseOutputBuffer", "(IZ)V", o, 0);
+        if ((fl & 4) != 0) sawEnd = true;
+      }
+    }
+    // Verify defensive copy of csd-0 in getOutputFormat().
+    ByteBuffer csdA = (ByteBuffer) vm.call(outFmt, "getByteBuffer", "(Ljava/lang/String;)Ljava/nio/ByteBuffer;", "csd-0");
+    byte[] csdBytes = new byte[csdA.remaining()];
+    csdA.get(csdBytes);
+    ByteBuffer csdB = (ByteBuffer) vm.call(vm.call(encoder, "getOutputFormat", "()" + FORMAT),
+        "getByteBuffer", "(Ljava/lang/String;)Ljava/nio/ByteBuffer;", "csd-0");
+    check(Arrays.equals(csdBytes, bytes(csdB)), "getOutputFormat() csd-0 must not share buffer position");
+    expect(2, csdBytes.length);
+    check((encoded.get(0).flags & 2) != 0, "first AAC packet must be CODEC_CONFIG");
+    check(Arrays.equals(csdBytes, encoded.get(0).bytes), "config packet must match csd-0");
+    List<Packet> aacFrames = encoded.stream().filter(p -> (p.flags & 2) == 0).toList();
+    check(aacFrames.size() >= 43, "expected >=43 AAC frames for 1s audio, got " + aacFrames.size());
+
+    // Stop and reuse encoder with float PCM input.
+    vm.call(encoder, "stop", "()V");
+    fails(IllegalStateException.class, () -> vm.call(encoder, "dequeueInputBuffer", "(J)I", 0L));
+    Object floatFmt = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/mp4a-latm", rate, 1);
+    vm.call(floatFmt, "setInteger", "(Ljava/lang/String;I)V", "aac-profile", 2);
+    vm.call(floatFmt, "setInteger", "(Ljava/lang/String;I)V", "bitrate", 96_000);
+    vm.call(floatFmt, "setInteger", "(Ljava/lang/String;I)V", "pcm-encoding", 4);
+    vm.call(encoder, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", floatFmt, null, null, 1);
+    vm.call(encoder, "start", "()V");
+    ByteBuffer fbuf = ByteBuffer.allocate(rate * 4).order(ByteOrder.LITTLE_ENDIAN);
+    for (int i = 0; i < rate; i++) fbuf.putFloat((float) (Math.sin(2 * Math.PI * 660.0 * i / rate) * 12_000 / 32_768));
+    byte[] fpcm = fbuf.array();
+    List<Packet> floatInputs = new ArrayList<>();
+    for (int pos = 0; pos < fpcm.length; pos += 4096) {
+      int len = Math.min(4096, fpcm.length - pos);
+      floatInputs.add(new Packet(Arrays.copyOfRange(fpcm, pos, pos + len), (pos / 4L) * 1_000_000L / rate, 0));
+    }
+    List<Packet> floatEncoded = feedAndDrain(vm, encoder, floatInputs, false).stream().filter(p -> (p.flags & 2) == 0).toList();
+    Object floatOutFmt = vm.call(encoder, "getOutputFormat", "()" + FORMAT);
+    vm.call(encoder, "release", "()V");
+
+    // Decode stereo AAC back to PCM and verify both tones.
+    Object decoder = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/mp4a-latm");
+    vm.call(decoder, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", outFmt, null, null, 0);
+    vm.call(decoder, "start", "()V");
+    ByteArrayOutputStream decodedPcm = new ByteArrayOutputStream();
+    for (Packet p : feedAndDrain(vm, decoder, aacFrames, false)) decodedPcm.write(p.bytes);
+    vm.call(decoder, "release", "()V");
+    checkTone("AAC ch0", decodedPcm.toByteArray(), 2, 0, rate, 440.0, 4096, rate - 1024, 9_500, 0.95);
+    checkTone("AAC ch1", decodedPcm.toByteArray(), 2, 1, rate, 1500.0, 4096, rate - 1024, 9_500, 0.95);
+
+    // Decode float-encoded mono AAC and verify 660 Hz tone.
+    Object fdec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/mp4a-latm");
+    vm.call(fdec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", floatOutFmt, null, null, 0);
+    vm.call(fdec, "start", "()V");
+    ByteArrayOutputStream fDecoded = new ByteArrayOutputStream();
+    for (Packet p : feedAndDrain(vm, fdec, floatEncoded, false)) fDecoded.write(p.bytes);
+    vm.call(fdec, "release", "()V");
+    checkTone("AAC float mono", fDecoded.toByteArray(), 1, 0, rate, 660.0, 4096, rate - 1024, 9_500, 0.95);
+
+    // HE-AAC v2 dynamic CODEC_CONFIG updates output format to 44100 Hz stereo.
+    Extracted he = extract(vm, "aac-he-v2.m4a");
+    byte[] heCsd = bytes((ByteBuffer) vm.call(he.format, "getByteBuffer", "(Ljava/lang/String;)Ljava/nio/ByteBuffer;", "csd-0"));
+    Object heDec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/mp4a-latm");
+    Object baseFmt = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/mp4a-latm", 22_050, 1);
+    vm.call(heDec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", baseFmt, null, null, 0);
+    vm.call(heDec, "start", "()V");
+    List<Packet> heInputs = new ArrayList<>();
+    heInputs.add(new Packet(heCsd, 0L, 2));
+    heInputs.addAll(he.packets);
+    ByteArrayOutputStream hePcm = new ByteArrayOutputStream();
+    for (Packet p : feedAndDrain(vm, heDec, heInputs, false)) hePcm.write(p.bytes);
+    Object heOutFmt = vm.call(heDec, "getOutputFormat", "()" + FORMAT);
+    expect(44_100, vm.call(heOutFmt, "getInteger", "(Ljava/lang/String;)I", "sample-rate"));
+    expect(2, vm.call(heOutFmt, "getInteger", "(Ljava/lang/String;)I", "channel-count"));
+    vm.call(heDec, "release", "()V");
+    checkTone("HE-AAC v2", hePcm.toByteArray(), 2, 0, 44_100, 1000.0, 8192, 40_000, 1_000, 0.90);
+  }
+
+  private static void hevcVp9OpusDecode(Vm vm) throws Exception {
+    if (MacCodecs.supported("video/hevc", false)) {
+      Extracted hevc = extract(vm, "hevc-main.mp4");
+      int w = (int) vm.call(hevc.format, "getInteger", "(Ljava/lang/String;)I", "width");
+      int h = (int) vm.call(hevc.format, "getInteger", "(Ljava/lang/String;)I", "height");
+      Object dec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "video/hevc");
+      vm.call(dec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", hevc.format, null, null, 0);
+      vm.call(dec, "start", "()V");
+      List<byte[]> frames = decodeRawVideo(vm, dec, hevc.packets, w, h);
+      vm.call(dec, "release", "()V");
+      expect(hevc.packets.size(), frames.size());
+      check(nonZeroBytes(frames.get(0)), "HEVC decoded frame must contain real pixels");
+    }
+
+    if (MacCodecs.supported("video/x-vnd.on2.vp9", false)) {
+      Extracted vp9 = extract(vm, "vp9.webm");
+      int w = (int) vm.call(vp9.format, "getInteger", "(Ljava/lang/String;)I", "width");
+      int h = (int) vm.call(vp9.format, "getInteger", "(Ljava/lang/String;)I", "height");
+      Object dec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "video/x-vnd.on2.vp9");
+      vm.call(dec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", vp9.format, null, null, 0);
+      vm.call(dec, "start", "()V");
+      List<byte[]> frames = decodeRawVideo(vm, dec, vp9.packets, w, h);
+      vm.call(dec, "release", "()V");
+      expect(vp9.packets.size(), frames.size());
+      check(nonZeroBytes(frames.get(0)), "VP9 decoded frame must contain real pixels");
+    }
+
+    if (MacCodecs.supported("audio/opus", false)) {
+      for (String file : List.of("opus.ogg", "opus.webm")) {
+        Extracted opus = extract(vm, file);
+        int ch = (int) vm.call(opus.format, "getInteger", "(Ljava/lang/String;)I", "channel-count");
+        ByteBuffer csd1 = (ByteBuffer) vm.call(opus.format, "getByteBuffer", "(Ljava/lang/String;)Ljava/nio/ByteBuffer;", "csd-1");
+        long preSkip = csd1.duplicate().order(ByteOrder.LITTLE_ENDIAN).getLong(0) * 48 / 1_000_000;
+        Object dec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/opus");
+        vm.call(dec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", opus.format, null, null, 0);
+        vm.call(dec, "start", "()V");
+        ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+        for (Packet p : feedAndDrain(vm, dec, opus.packets, false)) pcm.write(p.bytes);
+        byte[] all = pcm.toByteArray();
+        expect((long) opus.packets.size() * 960 - preSkip, (long) (all.length / (2 * ch)));
+        checkTone("Opus " + file, all, ch, 0, 48_000, 1000.0, 960, 47_000, 1_000, 0.95);
+
+        // Flush applies seek pre-roll (80 ms = 3840 samples = 4 packets).
+        if (file.equals("opus.ogg")) {
+          vm.call(dec, "flush", "()V");
+          List<Packet> rest = opus.packets.subList(25, opus.packets.size());
+          ByteArrayOutputStream afterSeek = new ByteArrayOutputStream();
+          for (Packet p : feedAndDrain(vm, dec, rest, false)) afterSeek.write(p.bytes);
+          byte[] seekPcm = afterSeek.toByteArray();
+          expect((rest.size() - 4) * 960, seekPcm.length / (2 * ch));
+          checkTone("Opus after seek", seekPcm, ch, 0, 48_000, 1000.0, 0, 9_600, 1_000, 0.95);
+        }
+        vm.call(dec, "release", "()V");
+      }
+    }
+  }
+
+  private static boolean nonZeroBytes(byte[] data) {
+    int min = 255, max = 0;
+    for (int i = 0; i < data.length; i += 17) {
+      int v = data[i] & 255;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    return max - min > 16;
+  }
+
+  private static void errorPaths(Vm vm) {
+    if (!MacCodecs.supported("video/avc", true) || !MacCodecs.supported("audio/mp4a-latm", true)) return;
+
+    // Encoder without CONFIGURE_FLAG_ENCODE fails; decoder with CONFIGURE_FLAG_ENCODE fails.
+    Object avcEnc = vm.callStatic(CODEC, "createEncoderByType", "(Ljava/lang/String;)" + CODEC, "video/avc");
+    Object avcFmt = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, "video/avc", 64, 64);
+    vm.call(avcFmt, "setInteger", "(Ljava/lang/String;I)V", "bitrate", 500_000);
+    vm.call(avcFmt, "setInteger", "(Ljava/lang/String;I)V", "frame-rate", 30);
+    vm.call(avcFmt, "setInteger", "(Ljava/lang/String;I)V", "i-frame-interval", 1);
+    vm.call(avcFmt, "setInteger", "(Ljava/lang/String;I)V", "color-format", 19);
+    fails(IllegalArgumentException.class, () -> vm.call(avcEnc, "configure",
+        "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", avcFmt, null, null, 0));
+    fails(IllegalStateException.class, () -> vm.call(avcEnc, "start", "()V"));
+    // Odd dimensions rejected for 4:2:0 encoder.
+    Object oddFmt = vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, "video/avc", 63, 64);
+    vm.call(oddFmt, "setInteger", "(Ljava/lang/String;I)V", "bitrate", 500_000);
+    vm.call(oddFmt, "setInteger", "(Ljava/lang/String;I)V", "color-format", 19);
+    fails(IllegalArgumentException.class, () -> vm.call(avcEnc, "configure",
+        "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", oddFmt, null, null, 1));
+    // Buffer-mode encoder rejects createInputSurface() and signalEndOfInputStream().
+    vm.call(avcEnc, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", avcFmt, null, null, 1);
+    fails(IllegalStateException.class, () -> vm.call(avcEnc, "createInputSurface", "()Landroid/view/Surface;"));
+    vm.call(avcEnc, "start", "()V");
+    fails(IllegalStateException.class, () -> vm.call(avcEnc, "signalEndOfInputStream", "()V"));
+    vm.call(avcEnc, "release", "()V");
+    fails(IllegalStateException.class, () -> vm.call(avcEnc, "dequeueInputBuffer", "(J)I", 0L));
+
+    // Invalid AAC encoder formats: unsupported sample rate, 3 channels, HE-AAC profile.
+    Object aacEnc = vm.callStatic(CODEC, "createEncoderByType", "(Ljava/lang/String;)" + CODEC, "audio/mp4a-latm");
+    Object badRate = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/mp4a-latm", 13_000, 1);
+    vm.call(badRate, "setInteger", "(Ljava/lang/String;I)V", "bitrate", 64_000);
+    fails(IllegalArgumentException.class, () -> vm.call(aacEnc, "configure",
+        "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", badRate, null, null, 1));
+    Object badChannels = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/mp4a-latm", 48_000, 3);
+    vm.call(badChannels, "setInteger", "(Ljava/lang/String;I)V", "bitrate", 64_000);
+    fails(IllegalArgumentException.class, () -> vm.call(aacEnc, "configure",
+        "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", badChannels, null, null, 1));
+    Object badProfile = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/mp4a-latm", 44_100, 2);
+    vm.call(badProfile, "setInteger", "(Ljava/lang/String;I)V", "bitrate", 64_000);
+    vm.call(badProfile, "setInteger", "(Ljava/lang/String;I)V", "aac-profile", 5);
+    fails(IllegalArgumentException.class, () -> vm.call(aacEnc, "configure",
+        "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", badProfile, null, null, 1));
+    vm.call(aacEnc, "release", "()V");
+  }
+
+  public static void main(String[] args) throws Exception {
+    Vm vm = new Vm(List.of(), "media-parity");
+    vm.networkAllowed = vm.network = false;
+    discovery(vm);
+    h264RoundTrip(vm);
+    aacRoundTrip(vm);
+    hevcVp9OpusDecode(vm);
+    errorPaths(vm);
+    System.out.println("MediaCodec parity checks passed");
+  }
+}

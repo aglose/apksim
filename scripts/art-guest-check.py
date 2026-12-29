@@ -356,6 +356,21 @@ def suite(args, check):
             "p_sessionDurationsLeaveOutAwakeAndPauses h_theSeededWeek "
             "r_seedOwnershipAndShellEdits q_preexistingUnrelatedRecordsSurviveSetupSkipAndTeardown"),
     }, flags=("--health", "week", "-e", "healthSeed", "week"))
+    if platform.system() == "Darwin" and platform.machine().lower() in ("arm64", "aarch64"):
+        check("Media codecs", {
+            "MediaCodecsTest": (
+                "anAacEncodersPacketsAreTheSoundThatWentIn anAacDecoderSaysWhatAQueuedConfigurationGives "
+                "anAacEncoderTakesFloats anAacEncoderKeepsToItsBitRate "
+                "anAacEncoderWorksWithCallbacksAndItsPacketsMakeAFile "
+                "anOpusFileIsHeard anOpusFileInWebMIsHeard anOpusDecoderGoesOnFromASeek "
+                "aWebMsPicturesAreDecoded anH264EncodersPicturesAreTheOnesThatWentIn "
+                "anH264EncoderMakesKeyFramesWhenItShould anH264EncoderKeepsToItsBitRate "
+                "theListSaysWhatTheEncodersDo everySoundSettingListedOpensAndTheOthersDoNot "
+                "everyPictureSettingListedOpensAndTheOthersDoNot anEncoderCanBeStoppedAndUsedAgain "
+                "whatACanvasDrawsInAnEncodersSurfaceIsEncoded aDrawingThreadWaitsForAnEncoderNobodyEmpties "
+                "anInputSurfaceIsForAnEncoderConfiguredForOne aDecodersPicturesGoIntoAnEncodersSurface "
+                "aViewShowsAPictureWithoutARotationAsItIs"),
+        })
     if args.descriptors:
         check("Guest descriptor ownership", {
             "DescriptorOwnershipTest": (
