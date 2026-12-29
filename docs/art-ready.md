@@ -103,7 +103,7 @@ python3 scripts/art-ready.py --set SET.json --reference REF --engine default [--
 ```
 
 On a Mac, the first command runs the same scripts on the default engine and keeps, for each app, the labels and their boxes,
-the four pictures, where each tap landed, its log's exceptions and its memory. The state folder is `work/art-ready-home`, so
+the four pictures, where each tap landed, its log's exceptions and its memory. The state folder is `work/ready-home`, so
 the checkout that runs the engine is not written to. The second judges the default engine by its own recording. Every
 app must pass there first, or its script does not repeat and says nothing about the interpreter. Look at the pictures
 before trusting a recording, and exclude what the default engine does not really show.

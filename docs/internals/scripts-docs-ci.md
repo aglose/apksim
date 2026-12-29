@@ -226,7 +226,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `scripts/art-ready.py` is the readiness gate of the interpreter (docs/art-ready.md): each app of a set must draw what the
   default engine draws (`nodes` labels against a recording, and a picture with something on it), react to its script,
   survive two recreations and log nothing it lacks. `--record-reference` records the default engine on a Mac with its
-  state in `work/art-ready-home`. On macOS `--art-install DIR` runs the packaged ART launcher with
+  state in `work/ready-home`. The launcher protects `work/art-*` from writes, so using that prefix
+  for reference state prevents the default engine from announcing its control port. Resolve pinned
+  APK paths before launch because the asset loader rejects parent components. On macOS `--art-install DIR` runs the packaged ART launcher with
   fresh state and uses its writable `screenshots/` directory for control output. `--engine default` judges that engine by its own recording, which finds a script that
   does not repeat. `scripts/art-ready-check.py` tests it against a stand-in engine that is blank, dead, stuck, logs a
   missing call and so on (in the Windows workflow, about a minute). `scripts/art-ready-dev.json` is the public set.

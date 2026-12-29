@@ -149,6 +149,14 @@ class Checker(unittest.TestCase):
         self.assertIn(text, row["failures"][0])
         return row
 
+    def test_pinned_path_is_canonical(self):
+        # A lexical parent component in an APK path can make the Android asset loader reject it.
+        apk = self.apk.parent / ".." / self.apk.parent.name / self.apk.name
+        fetch = lambda entry, cache: (str(apk), None)
+        with patch.object(ready.runpy, "run_path", return_value={"fetch": fetch}):
+            app = {"name": "pinned", "pinned": "wireguard"}
+            self.assertEqual(ready.find_apk(app, self.dir, None), self.apk.resolve())
+
     def test_native_options(self):
         native = self.dir / "native.apk"
         with zipfile.ZipFile(native, "w") as z:
@@ -327,8 +335,20 @@ class Checker(unittest.TestCase):
         ref = self.dir / "ref"
         with self.assertRaises(ready.SetupError):
             ready.protect_reference(ref, self.dir / "results", ref / "app/reference.json", [self.app])
-        with self.assertRaises(ready.SetupError):
+        # Emulate a filesystem returning ENOENT instead of ENOTDIR below a regular file.
+        real_stat = Path.stat
+
+        def missing_below_file(path, *args, **kwargs):
+            if self.apk in path.parents:
+                raise FileNotFoundError(2, "No such file or directory", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", missing_below_file), self.assertRaises(ready.SetupError):
             ready.protect_reference(ref, self.apk / "invalid", None, [self.app])
+        for out in (self.apk, self.apk / "invalid", self.apk / "missing" / "subfolder"):
+            with self.subTest(out=out), self.assertRaises(ready.SetupError):
+                ready.protect_reference(ref, out, None, [self.app])
+        ready.protect_reference(ref, self.dir / "missing" / "subfolder", None, [self.app])
         if os.name != "nt":
             link = self.dir / "linked-report"
             os.link(ref / "app/reference.json", link)

@@ -20,6 +20,7 @@ import re
 import runpy
 import shutil
 import socket
+import stat
 import statistics
 import struct
 import subprocess
@@ -461,7 +462,7 @@ def find_apk(app, cache, folder):
         path, error = runpy.run_path(str(ROOT / "scripts/corpus.py"))["fetch"](listed[app["pinned"]], str(cache))
         if error:
             raise SetupError(f"{app['name']}: {error}")
-        return Path(path)
+        return Path(path).resolve()
     path = Path(os.path.expandvars(app["path"]))
     if not path.is_file() and folder:
         name = re.split(r"[\\/]", app["path"])[-1]
@@ -998,17 +999,21 @@ def main(argv=None, engine=None):
 
 def protect_reference(reference, out, report, apps):
     """run() replaces entire app directories. Reject aliases before starting any worker."""
-    def identity(path):
+    def identity(path, directory=False):
         try:
             info = path.stat()
         except FileNotFoundError:
             return None
         except OSError as e:
             raise SetupError(f"cannot inspect {path}: {e}") from e
+        # Windows can report a missing child when a parent is a regular file.
+        # Check each existing component when walking up from a destination.
+        if directory and not stat.S_ISDIR(info.st_mode):
+            raise SetupError(f"expected a directory: {path}")
         return info.st_dev, info.st_ino
 
-    def ancestors(path):
-        return {key for p in (path, *path.parents) if (key := identity(p)) is not None}
+    def ancestors(path, directory=False):
+        return {key for p in (path, *path.parents) if (key := identity(p, directory)) is not None}
 
     # Compare identities as well as resolving links, since a Mac volume may ignore case.
     root = reference.resolve()
@@ -1027,7 +1032,7 @@ def protect_reference(reference, out, report, apps):
                 raise SetupError("--json must not replace a reference file")
     for name in active:
         dest = out / name
-        if dest.is_symlink() or identity(dest) in parents or protected & ancestors(dest.resolve()):
+        if dest.is_symlink() or identity(dest) in parents or protected & ancestors(dest.resolve(), directory=True):
             raise SetupError("--out app directories must be separate from --reference")
     if report and protected & ancestors(report.resolve()):
         raise SetupError("--json must be outside --reference")
@@ -1045,7 +1050,8 @@ def evaluate(a, engine):
         if recording or a.engine == "default":
             if platform.system() != "Darwin" and not engine:
                 raise SetupError("the default engine is recorded and checked on a Mac")
-            home = ROOT / "work/art-ready-home"
+            # The source launcher protects work/art-* (runtime artifacts) from guest writes.
+            home = ROOT / "work/ready-home"
             home.mkdir(parents=True, exist_ok=True)
             engine = engine or Engine("default", checkout=a.default_checkout.resolve(), home=home)
         elif not engine:
