@@ -586,6 +586,58 @@ def suite(args, check):
                 "theOffsetGoesWithTheDescriptor twoTransfersOfOneDescriptorAreIndependent"),
             "ProcFilesTest": "mapsAndSmapsDescribeTheLoadedLibrary",
         }, flags=("--allow-native", "--translate-arm64"))
+        check("OS files, memory, crypto and file watching", {
+            "CipherTest": "aesGcmCanBeSetUpAgainWithTheSameKeyAndIv",
+            "OsFilesTest": (
+                "statOfNothingFails statTellsOfTheFileItself lstatTellsOfTheLink fstatTellsOfTheOpenFile "
+                "statvfsTellsOfTheFileSystem openFollowsItsFlags openOfAMissingFileMakesNoneByItself "
+                "aFolderIsOpenedAndSynced aDescriptorIsUsedAsItWasOpened aFileIsReplacedThroughATemporaryOne "
+                "renameMovesOrFails removeRemoves mkdirMakesOneFolder theFoldersOfAContextAreMade "
+                "theExternalFoldersOfAnAppAreInItsOwn mkfifoMakesAPipe accessTellsWhatMayBeDone sendfileCopies "
+                "aFileIsCopiedWhole anInterruptedThreadKeepsItsFiles aFullPipeStopsSendfile aPipeIsCopied "
+                "aPipeCarriesBytes readvAndWritevUseEveryBuffer spaceIsAllocated "
+                "allocatingLeavesWhatAnotherThreadWritesPastIt externalStorageIsTheSameFiles "
+                "theProcessesFilesAreJavas anErrorSaysWhatItIs"),
+            "OsLinuxFdTest": (
+                "lseekMovesFileDescriptorForSetCurEnd lseekRejectsNegativeOffsetAndInvalidWhence "
+                "ftruncateShrinksAndExtendsWithoutMovingPosition preadPwriteAndSyncWorkOnOffsets"),
+            "OsMemoryTest": (
+                "aSharedMappingIsTheFile aPrivateMappingKeepsItsChanges aLaterPageIsMapped "
+                "anonymousMemoryIsEmptyAndTheApps wrongArgumentsAreRefused aReadOnlySharedMemoryIsNotMappedToWrite"),
+            "FileObserverTest": "missingParentDoesNotPreventAnotherWatch",
+        })
+        check("Native descriptors, environment, logcat, bitmaps and inotify", {
+            "OsDescriptorsTest": (
+                "aClosedDescriptorIsClosed aNativeDescriptorIsClosed openAndCloseLeaveNothingOpen "
+                "aStreamsDescriptorIsClosedOnce aClosedStreamsDescriptorIsNotClosedAgain "
+                "aParcelFileDescriptorsOwnIsClosed whatIoUtilsClosedStaysOneClose standardOutputStaysOpen "
+                "aDuplicateSharesTheOpenFileAndOutlivesIt dup2TakesTheNumberAsked fcntlAsksAndSets "
+                "aPipeEndsWhenItsWriterIsClosed aWriteToAPipeNobodyReadsIsEpipe aNonBlockingPipeSaysTryAgain "
+                "aParcelHasADescriptorOfItsOwn aReadersDescriptorOutlivesTheParcel aRecycledParcelLetsGo "
+                "anAdoptedParcelFileDescriptorGoesThroughAParcel aParcelFileDescriptorSentAndClosedIsRead "
+                "aSentSharedMemoryOutlivesItsMaker aSharedMemorysProtectionGoesWithItsCopies aFileIsNoSharedMemory "
+                "aDroppedSharedMemoryClosesOnlyItsOwn anImagesExifIsReadByDescriptor "
+                "closesOfManyThreadsHitTheirOwnFiles"),
+            "OsEnvTest": (
+                "androidDefaultsArePresentAndAligned setGetAndOverwriteEnvironmentVariables "
+                "environReflectsSetAndUnset unsetenvOfMissingVariableSucceeds invalidNamesAndNullsAreRejected "
+                "nativeAndJavaShareAppScopedEnvironment concurrentReadAndWriteStayConsistent"),
+            "InotifyTest": (
+                "aFoldersFilesAreToldOf watchesAreOneForEachFileAndEnd theDescriptorReadsAsLinuxs "
+                "manyFilesAtOnce aFileCutShorterIsModified quickRenamesAreToldAsTheyWere "
+                "aFullQueueSaysThatEventsAreLost"),
+            "NativeLogTest": (
+                "nativeLinesStandInLogcatInTheOrderTheyWereWritten nativeLinesHaveTheThreadJavasHave "
+                "nativeLinesHaveTheTimeAndTheProcess"),
+            "NativeBitmapTest": (
+                "infoDescribesEachConfig lockedPixelsAreRgbaAndPremultiplied writesReachJavaAfterTheUnlock "
+                "otherConfigsKeepTheirLayout rgba1010102IsOnePackedWordPerPixel copiesOneLockedBitmapIntoAnother "
+                "nestedLocksShareThePixels threadsLockingOneBitmapKeepEveryWrite dataSpacesFollowTheColorSpace "
+                "compressEncodesTheLockedPixels"),
+        }, flags=("--allow-native", "--translate-arm64"))
+        check("Native --skip-library", {
+            "NativeLoaderTest": "aSkippedLibraryIsALinkErrorNamingItsEntry",
+        }, flags=("--allow-native", "--translate-arm64", "--skip-library", "pagefixtureskipped", "-e", "skipLibrary", "true"))
     if args.graphics:
         check("Java and ARM graphics", {
             "SurfaceProducerTest": "aCanvasDrawsIntoAReader aReaderNothingDrewIntoHasNoImage aClosedReaderHasNoImage "

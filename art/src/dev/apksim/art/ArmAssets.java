@@ -10,10 +10,23 @@ final class ArmAssets {
   private final ArmRuntime rt;
   private final Map<Long, Integer> open = new HashMap<>();
   private final Map<Long, Integer> positions = new HashMap<>();
+  private final Map<Long, String> paths = new HashMap<>();
   private long manager;
   private Vm.Obj peer;
 
   ArmAssets(ArmRuntime rt) { this.rt = rt; }
+
+  synchronized boolean isStored(long asset) {
+    String path = paths.get(asset);
+    if (path == null || peer == null) return false;
+    try {
+      Object afd = rt.vm.call(peer, "openFd", "(Ljava/lang/String;)Landroid/content/res/AssetFileDescriptor;", path);
+      if (afd != null) rt.vm.call(afd, "close", "()V");
+      return afd != null;
+    } catch (Vm.Thrown e) {
+      return false;
+    }
+  }
 
   synchronized long call(String name, long[] x, ArmRuntime.State state) {
     ArmMemory mem = rt.mem;
@@ -35,6 +48,7 @@ final class ArmAssets {
         long addr = mem.allocateAligned(Math.max(1, bytes.length), bytes.length < ArmMemory.PAGE ? 16 : ArmMemory.PAGE);
         mem.put(addr, bytes);
         open.put(addr, bytes.length);
+        paths.put(addr, path);
         return addr;
       } catch (Vm.Thrown e) {
         if (!(e.value instanceof IOException)) throw e;
@@ -60,7 +74,7 @@ final class ArmAssets {
         yield to;
       }
       case "AAsset_getRemainingLength", "AAsset_getRemainingLength64" -> length - positions.getOrDefault(a, 0);
-      case "AAsset_close" -> { open.remove(a); positions.remove(a); mem.free(a); yield 0; }
+      case "AAsset_close" -> { open.remove(a); positions.remove(a); paths.remove(a); mem.free(a); yield 0; }
       default -> throw new UnsupportedOperationException("ARM64 asset " + name);
     };
   }

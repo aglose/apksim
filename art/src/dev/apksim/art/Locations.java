@@ -152,18 +152,19 @@ final class Locations {
     return provider != null && configured(vm) && of(vm).providers(vm, true).contains(provider);
   }
 
-  // Match the default runtime's ShadowLocationManager descriptors, including GPS's network requirement.
+  // Authentic Android provider properties: GPS uses satellites with full motion telemetry; network uses network without bearing/speed.
   private static Obj descriptor(Vm vm, String name, boolean propertiesOnly) {
     int gps = name.equals("gps") ? 1 : 0;
-    int motion = name.equals("passive") ? 0 : 1;
+    int net = name.equals("network") ? 1 : 0;
+    int altitude = name.equals("passive") ? 0 : 1;
     int power = gps == 1 ? 3 : 1, accuracy = gps == 1 ? 1 : 2;
     Obj properties = name.equals("fused") ? null : Beans.make(vm, "Landroid/location/provider/ProviderProperties;",
-        "networkRequirement", gps, "satelliteRequirement", gps, "cellRequirement", 0, "monetaryCost", 0,
-        "altitudeSupport", motion, "speedSupport", motion, "bearingSupport", motion, "powerUsage", power, "accuracy", accuracy);
+        "networkRequirement", net, "satelliteRequirement", gps, "cellRequirement", 0, "monetaryCost", 0,
+        "altitudeSupport", altitude, "speedSupport", gps, "bearingSupport", gps, "powerUsage", power, "accuracy", accuracy);
     if (propertiesOnly) return properties;
     return Beans.make(vm, "Landroid/location/LocationProvider;", "name", name, "properties", properties,
-        "requiresNetwork", gps, "requiresSatellite", gps, "requiresCell", 0, "monetaryCost", 0,
-        "supportsAltitude", motion, "supportsSpeed", motion, "supportsBearing", motion, "powerRequirement", power, "accuracy", accuracy);
+        "requiresNetwork", net, "requiresSatellite", gps, "requiresCell", 0, "monetaryCost", 0,
+        "supportsAltitude", altitude, "supportsSpeed", gps, "supportsBearing", gps, "powerRequirement", power, "accuracy", accuracy);
   }
 
   private static double meters(Point a, Point b) {

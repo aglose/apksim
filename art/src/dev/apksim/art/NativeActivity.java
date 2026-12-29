@@ -41,6 +41,8 @@ final class NativeActivity {
       if (arm == null) throw unavailable("NativeActivity needs --allow-native with ARM64 translation");
       String library = metadata(screen, "android.app.lib_name", "main");
       String symbol = metadata(screen, "android.app.func_name", "ANativeActivity_onCreate");
+      if (screen.vm.natives.skipped("lib" + library + ".so"))
+        throw unavailable("lib/" + screen.vm.natives.abi() + "/lib" + library + ".so is skipped (--skip-library)");
       arm.mem.idle.enter();
       try {
         arm.load(library);

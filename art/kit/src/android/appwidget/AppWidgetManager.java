@@ -405,7 +405,7 @@ public class AppWidgetManager {
   }
 
   public boolean isRequestPinAppWidgetSupported() {
-    return false;
+    return true;
   }
 
   public boolean requestPinAppWidget(ComponentName provider, Bundle extras, PendingIntent successCallback) {

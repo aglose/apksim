@@ -22,9 +22,15 @@ final class UnsafeMemory {
 
   private static List<GuestMember> members() {
     List<GuestMember> all = new ArrayList<>();
-    for (String[] t : TYPES) for (String more : new String[]{"", "Volatile"}) {
-      add(all, "get" + t[0] + more, t[1], OBJECT, "J");
-      add(all, "put" + t[0] + more, "V", OBJECT, "J", t[1]);
+    for (String[] t : TYPES) {
+      for (String more : new String[]{"", "Volatile"}) {
+        add(all, "get" + t[0] + more, t[1], OBJECT, "J");
+        add(all, "put" + t[0] + more, "V", OBJECT, "J", t[1]);
+      }
+      if (!t[0].equals("Object") && !t[0].equals("Boolean")) {
+        add(all, "get" + t[0], t[1], "J");
+        add(all, "put" + t[0], "V", "J", t[1]);
+      }
     }
     for (String[] t : new String[][]{TYPES[0], TYPES[1], TYPES[8]}) {
       add(all, "putOrdered" + t[0], "V", OBJECT, "J", t[1]);
@@ -65,7 +71,29 @@ final class UnsafeMemory {
       case "loadFence", "storeFence", "fullFence" -> { VarHandle.fullFence(); return null; }
     }
     boolean put = name.startsWith("put");
-    if (!put && !name.startsWith("get") || a.length < 2 || !(a[1] instanceof Long at)) throw unsupported(key);
+    if (!put && !name.startsWith("get")) throw unsupported(key);
+    // Raw guest address access (1-arg get*(J) / 2-arg put*(J, T)) backed by GuestMemory (Os.mmap).
+    if ((!put && a.length == 1 || put && a.length == 2) && a[0] instanceof Long addr) {
+      GuestMemory mem = GuestMemory.of(vm);
+      return switch (name) {
+        case "getByte" -> (int) mem.getByte(addr);
+        case "putByte" -> { mem.putByte(addr, (byte) (int) a[1]); yield null; }
+        case "getShort" -> (int) mem.getShort(addr);
+        case "putShort" -> { mem.putShort(addr, (short) (int) a[1]); yield null; }
+        case "getChar" -> mem.getShort(addr) & 0xffff;
+        case "putChar" -> { mem.putShort(addr, (short) (int) a[1]); yield null; }
+        case "getInt" -> mem.getInt(addr);
+        case "putInt" -> { mem.putInt(addr, (int) a[1]); yield null; }
+        case "getFloat" -> mem.getInt(addr);
+        case "putFloat" -> { mem.putInt(addr, (int) a[1]); yield null; }
+        case "getLong" -> mem.getLong(addr);
+        case "putLong" -> { mem.putLong(addr, (long) a[1]); yield null; }
+        case "getDouble" -> mem.getLong(addr);
+        case "putDouble" -> { mem.putLong(addr, (long) a[1]); yield null; }
+        default -> throw unsupported(key);
+      };
+    }
+    if (a.length < 2 || !(a[1] instanceof Long at)) throw unsupported(key);
     String word = name.substring(3), type = null;
     for (String[] t : TYPES) if (word.equals(t[0]) || word.equals(t[0] + "Volatile")) type = t[1];
     if (type == null || a[0] == null || Vm.ref(a[0]) == null) throw unsupported(key);

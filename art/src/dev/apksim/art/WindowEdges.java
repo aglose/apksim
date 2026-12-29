@@ -142,7 +142,11 @@ final class WindowEdges {
       case "getTappableElementInsets()" + EDGES: return edges(Insets.type(self, 64));
       case "getRoundedCorner(I)Landroid/view/RoundedCorner;":
         return self.fields != null ? self.fields.get("corner" + (int) args[0]) : null;
-      case "getPrivacyIndicatorBounds()Landroid/graphics/Rect;": return null;
+      case "getPrivacyIndicatorBounds()Landroid/graphics/Rect;": {
+        Obj r = new Obj("Landroid/graphics/Rect;");
+        r.fields = new HashMap<>(Map.of("left", 0, "top", 0, "right", 0, "bottom", 0));
+        return r;
+      }
       case "replaceSystemWindowInsets(IIII)" + WINDOW: {
         Obj result = new Obj(WINDOW);
         result.fields = self.fields == null ? new HashMap<>() : new HashMap<>(self.fields);

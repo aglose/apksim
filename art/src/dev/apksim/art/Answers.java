@@ -67,6 +67,7 @@ final class Answers {
 
   static boolean handles(String type) { return TYPES.containsKey(type) || CALLBACKS.contains(type); }
   static String service(String name) { return SERVICES.get(name); }
+  static int serviceCount() { return SERVICES.size(); }
   static String serviceName(String type) { return NAMES.get(type); }
 
   private static final class Fields {

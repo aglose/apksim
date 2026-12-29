@@ -25,7 +25,9 @@ public class StorageManager {
     all.add(VOLUME);
     return all;
   }
-  public List<StorageVolume> getStorageVolumesIncludingSharedProfiles() { return getStorageVolumes(); }
+  public List<StorageVolume> getStorageVolumesIncludingSharedProfiles() {
+    throw new SecurityException("Caller does not hold android.permission.INTERACT_ACROSS_USERS or android.permission.MANAGE_USERS");
+  }
   public List<StorageVolume> getRecentStorageVolumes() { return getStorageVolumes(); }
   public StorageVolume getPrimaryStorageVolume() { return VOLUME; }
   public StorageVolume getStorageVolume(File file) { return inside(file, VOLUME.getDirectory()) ? VOLUME : null; }
@@ -46,7 +48,7 @@ public class StorageManager {
 
   // Encryption is a property of real flash memory, and rollback checkpoints of its updates.
   public boolean isEncrypted(File file) { return false; }
-  public boolean isCheckpointSupported() { return false; }
+  public boolean isCheckpointSupported() { return true; }
   public boolean isAllocationSupported(FileDescriptor fd) { return true; }
   public long getAllocatableBytes(UUID volume) throws IOException { return Environment.getDataDirectory().getUsableSpace(); }
   public void allocateBytes(UUID volume, long bytes) throws IOException {

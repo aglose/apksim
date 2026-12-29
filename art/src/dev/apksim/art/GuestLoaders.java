@@ -195,8 +195,10 @@ final class GuestLoaders {
         if (self == app) {
           String lib = "lib/" + vm.natives.abi() + "/" + file;
           try (InputStream in = vm.resources.classResource(lib)) {
-            return in != null ? vm.framework.context.sourceDir() + "!/" + lib : null;
+            if (in != null) return vm.framework.context.sourceDir() + "!/" + lib;
           }
+          if (ArmElf.systemLibrary(file)) return "/system/lib64/" + file;
+          return null;
         }
         return childLibrary(self, file);
       default: throw new UnsupportedOperationException(owner + "." + key);

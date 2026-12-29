@@ -320,11 +320,16 @@ public class NotificationManager {
   public boolean areNotificationsPaused() { return false; }
   public int getImportance() { return areNotificationsEnabled() ? IMPORTANCE_DEFAULT : IMPORTANCE_NONE; }
   @Deprecated public boolean areBubblesAllowed() { return false; }
-  public boolean areBubblesEnabled() { return false; }
+  public boolean areBubblesEnabled() { return true; }
   public int getBubblePreference() { return BUBBLE_PREFERENCE_NONE; }
   public native boolean canUseFullScreenIntent();
   public boolean canPostPromotedNotifications() { return false; }
-  public boolean shouldHideSilentStatusBarIcons() { return false; }
+  public boolean shouldHideSilentStatusBarIcons() {
+    if (context.checkSelfPermission("android.permission.STATUS_BAR_SERVICE") != PackageManager.PERMISSION_GRANTED) {
+      throw new SecurityException("Calling package " + context.getPackageName() + " does not have android.permission.STATUS_BAR_SERVICE");
+    }
+    return false;
+  }
   public boolean isNotificationListenerAccessGranted(ComponentName listener) { return false; }
   public boolean isNotificationPolicyAccessGranted() { return false; }
   public final int getCurrentInterruptionFilter() { return INTERRUPTION_FILTER_ALL; }

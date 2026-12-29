@@ -1125,6 +1125,8 @@ final class Parcels implements AutoCloseable {
       case "writeSparseArray" -> writeSparse(vm, (Obj) first);
       case "writeSparseBooleanArray" -> writeObject(first == null ? null : vm.cloneObject((Obj) first));
       case "writeSize", "writeSizeF", "writeSerializable", "writeStrongBinder" -> writeObject(Interpreter.identity(first));
+      case "writeFileDescriptor" -> writeObject(first == null ? null
+          : new Held(vm, (Obj) Descriptors.call(vm, Descriptors.PFD, "dup(Ljava/io/FileDescriptor;)" + Descriptors.PFD, null, new Object[]{first})));
       case "writeStrongInterface" -> writeObject(first == null ? null : vm.call(first, "asBinder", "()" + Binders.IBINDER));
       case "writeBinderArray", "writeBinderList", "writeInterfaceArray", "writeInterfaceList" -> {
         if (first == null) { writeInt(-1); return true; }

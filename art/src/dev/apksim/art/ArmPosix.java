@@ -62,7 +62,9 @@ final class ArmPosix {
       }
 
       case "fallocate" -> (cpu, s) -> {
-        int error = (int) cpu.x[1] != 0 ? ENOTSUP : extend(cpu, s, cpu.x[0], cpu.x[2], cpu.x[3]);
+        int mode = (int) cpu.x[1];
+        if (mode != 0 && mode != 1) return fail(mem, cpu, ENOTSUP);
+        int error = mode == 1 ? checkExtend(cpu, s, cpu.x[0], cpu.x[2], cpu.x[3]) : extend(cpu, s, cpu.x[0], cpu.x[2], cpu.x[3]);
         return error == 0 ? 0 : fail(mem, cpu, error);
       };
       case "posix_fallocate" -> (cpu, s) -> extend(cpu, s, cpu.x[0], cpu.x[1], cpu.x[2]);
@@ -80,11 +82,16 @@ final class ArmPosix {
       // The host's file system need not have them, so there are none, as on a FAT card.
       case "getxattr", "lgetxattr", "fgetxattr", "setxattr", "lsetxattr", "fsetxattr", "listxattr", "llistxattr", "flistxattr",
           "removexattr", "lremovexattr", "fremovexattr" -> (cpu, s) -> fail(mem, cpu, ENOTSUP);
-      // An error that callers have to expect, rather than a watch that never reports.
-      case "inotify_init", "inotify_init1" -> (cpu, s) -> fail(mem, cpu, ENOSYS);
-      case "inotify_add_watch", "inotify_rm_watch" -> (cpu, s) -> fail(mem, cpu, EBADF);
+      case "inotify_init" -> (cpu, s) -> { synchronized (libc.looper) { return libc.looper.inotify.init(0, cpu.tls); } };
+      case "inotify_init1" -> (cpu, s) -> { synchronized (libc.looper) { return libc.looper.inotify.init((int) cpu.x[0], cpu.tls); } };
+      case "inotify_add_watch" -> (cpu, s) -> libc.looper.inotify.addWatch((int) cpu.x[0], mem.string(cpu.x[1], 4096), (int) cpu.x[2], cpu.tls);
+      case "inotify_rm_watch" -> (cpu, s) -> libc.looper.inotify.rmWatch((int) cpu.x[0], (int) cpu.x[1], cpu.tls);
 
-      case "tcgetattr", "tcsetattr", "tcgetpgrp", "tcsetpgrp", "unlockpt", "grantpt" -> (cpu, s) -> fail(mem, cpu, ENOTTY); // no terminal here
+      case "tcgetattr", "tcsetattr", "tcgetpgrp", "tcsetpgrp", "unlockpt", "grantpt" -> (cpu, s) -> {
+        int fd = (int) cpu.x[0];
+        boolean valid = fd >= 0 && (fd <= 2 || libc.files.regular(fd) || libc.files.directory(fd) || libc.looper.known(fd));
+        return fail(mem, cpu, valid ? ENOTTY : EBADF);
+      };
       case "ptsname_r" -> (cpu, s) -> { fail(mem, cpu, ENOTTY); return ENOTTY; };
       case "setreuid", "setregid", "setresuid", "setresgid" -> (cpu, s) -> {
         for (int i = 0; i < (name.contains("setres") ? 3 : 2); i++) if ((int) cpu.x[i] != -1 && (int) cpu.x[i] != 10000) return fail(mem, cpu, EPERM);
@@ -157,7 +164,9 @@ final class ArmPosix {
       };
       case "AAsset_seek", "AAsset_seek64", "AAsset_getRemainingLength", "AAsset_getRemainingLength64" -> (cpu, s) -> libc.assets.call(name, cpu.x, s);
       case "AAsset_openFileDescriptor", "AAsset_openFileDescriptor64" -> (cpu, s) -> {
-        long asset = cpu.x[0], start = cpu.x[1], size = cpu.x[2], length = library("AAsset_getLength64", cpu, s, asset), title = mem.allocate(8);
+        long asset = cpu.x[0], start = cpu.x[1], size = cpu.x[2];
+        if (!libc.assets.isStored(asset)) return -1;
+        long length = library("AAsset_getLength64", cpu, s, asset), title = mem.allocate(8);
         mem.write(title, 8, 0x7465737361L); // "asset"
         long fd = library("memfd_create", cpu, s, title, 0);
         mem.free(title);
@@ -229,6 +238,15 @@ final class ArmPosix {
       }
       return found;
     } finally { mem.free(list); }
+  }
+
+  private int checkExtend(ArmCpu cpu, ArmRuntime.State s, long fd, long offset, long length) {
+    if (offset < 0 || length <= 0) return EINVAL;
+    long stat = mem.allocate(128);
+    try {
+      if (library("fstat", cpu, s, fd, stat) != 0) return (int) mem.read(cpu.tls + 96, 4);
+      return 0;
+    } finally { mem.free(stat); }
   }
 
   private int extend(ArmCpu cpu, ArmRuntime.State s, long fd, long offset, long length) {

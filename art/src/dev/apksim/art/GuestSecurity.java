@@ -183,7 +183,24 @@ final class GuestSecurity {
               a[1] = new javax.crypto.spec.SecretKeySpec(encoded, "AES");
             }
           }
-          return init.call(vm, self, a);
+          try {
+            return init.call(vm, self, a);
+          } catch (Throwable thrown) {
+            Throwable cause = thrown instanceof Vm.Thrown vt && vt.value instanceof Throwable inner ? inner : thrown;
+            // Android's provider lets an AES/GCM cipher re-init with the same key and IV; the JDK refuses.
+            if (cause instanceof InvalidAlgorithmParameterException e && self instanceof Cipher
+                && a.length >= 3 && ((int) a[0] == Cipher.ENCRYPT_MODE || (int) a[0] == Cipher.WRAP_MODE)
+                && vm.bridge.toHost(a[2], AlgorithmParameterSpec.class) instanceof javax.crypto.spec.GCMParameterSpec spec
+                && e.getMessage() != null && e.getMessage().contains("reuse iv")) {
+              byte[] iv = spec.getIV();
+              for (int i = 0; i < iv.length; i++) iv[i] = (byte) ~iv[i];
+              Object[] other = a.clone();
+              other[2] = new javax.crypto.spec.GCMParameterSpec(spec.getTLen(), iv);
+              init.call(vm, self, other);
+              return init.call(vm, self, a);
+            }
+            throw thrown;
+          }
         });
       }
     GuestProviders.service(t, cipher, ciphers, ciphers);

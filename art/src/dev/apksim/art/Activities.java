@@ -70,7 +70,8 @@ final class Activities {
       case "getTaskId()I" -> { return screen.task == null ? -1 : screen.task.id; }
       case "getParent()" + TYPE -> { return screen.parent == null ? null : screen.parent.activity; }
       case "isChild()Z" -> { return screen.parent == null ? 0 : 1; }
-      case "isVoiceInteraction()Z", "isVoiceInteractionRoot()Z", "isLocalVoiceInteractionSupported()Z", "isImmersive()Z",
+      case "isLocalVoiceInteractionSupported()Z" -> { return 1; }
+      case "isVoiceInteraction()Z", "isVoiceInteractionRoot()Z", "isImmersive()Z",
            "isLaunchedFromBubble()Z", "isActivityTransitionRunning()Z" -> { return 0; }
       case "isInPictureInPictureMode()Z", "isInMultiWindowMode()Z" -> { return 0; }
       // No PiP feature on this device: as on a phone without it, the request is refused.

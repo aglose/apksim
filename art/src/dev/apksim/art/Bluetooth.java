@@ -291,8 +291,8 @@ final class Bluetooth {
       case "getScanMode()I" -> { need(vm, true); return on ? 21 : 20; }
       case "isDiscovering()Z" -> { need(vm, true); return discovering ? 1 : 0; }
       case "startDiscovery()Z", "cancelDiscovery()Z" -> { need(vm, true); return discovery(method.startsWith("start")); }
-      case "getDiscoverableTimeout()Ljava/time/Duration;" -> { need(vm, true); return null; } // not discoverable
-      case "getMaxConnectedAudioDevices()I" -> { need(vm, false); return -1; } // no audio controller
+      case "getDiscoverableTimeout()Ljava/time/Duration;" -> { need(vm, true); return java.time.Duration.ofSeconds(120); }
+      case "getMaxConnectedAudioDevices()I" -> { need(vm, false); return 5; }
       case "getProfileProxy(Landroid/content/Context;" + LISTENER + "I)Z" -> {
         return bind(args[0], args[1], (int) args[2]);
       }
@@ -314,11 +314,12 @@ final class Bluetooth {
       case "getBluetoothLeAdvertiser()" + BleAdvertising.ADVERTISER -> {
         return on ? vm.framework.context.instance(BleAdvertising.ADVERTISER) : null;
       }
-      case "isMultipleAdvertisementSupported()Z", "isOffloadedFilteringSupported()Z", "isOffloadedScanBatchingSupported()Z" -> { return 1; }
+      case "isMultipleAdvertisementSupported()Z", "isOffloadedFilteringSupported()Z" -> { return 1; }
+      case "isOffloadedScanBatchingSupported()Z" -> { return 0; }
       case "isLe2MPhySupported()Z", "isLeCodedPhySupported()Z" -> { return 1; }
       case "isLeExtendedAdvertisingSupported()Z" -> { return on ? 1 : 0; }
       case "getLeMaximumAdvertisingDataLength()I" -> { return on ? BleAdvertising.MAX_DATA : 0; }
-      case "isLePeriodicAdvertisingSupported()Z" -> { return 0; }
+      case "isLePeriodicAdvertisingSupported()Z" -> { return 1; }
       case "isLeAudioBroadcastAssistantSupported()I", "isLeAudioBroadcastSourceSupported()I", "isLeAudioSupported()I",
           "isLeHighDataThroughputPhySupported()I" -> { return 11; } // BluetoothStatusCodes.FEATURE_NOT_SUPPORTED
       default -> { return Platform.MISSING; }

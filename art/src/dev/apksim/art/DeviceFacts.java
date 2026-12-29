@@ -54,7 +54,10 @@ final class DeviceFacts {
     if (method.endsWith("()I")) {
       if (method.equals("getLoadedClassCount()I")) return java.lang.management.ManagementFactory.getClassLoadingMXBean().getLoadedClassCount();
       if (method.equals("getBinderReceivedTransactions()I") || method.equals("getBinderSentTransactions()I")) return -1;
-      if (method.matches("get(Binder(Death|Local|Proxy)ObjectCount|GlobalClassInit(Count|Time)|(Global|Thread)External(Alloc|Freed)(Count|Size)|(Global|Thread)GcInvocationCount)\\(\\)I")) return 0;
+      if (method.equals("getBinderLocalObjectCount()I")) return Math.max(1, Answers.serviceCount() / 4);
+      if (method.equals("getBinderProxyObjectCount()I")) return Answers.serviceCount();
+      if (method.equals("getBinderDeathObjectCount()I")) return 1;
+      if (method.matches("get(GlobalClassInit(Count|Time)|(Global|Thread)External(Alloc|Freed)(Count|Size)|(Global|Thread)GcInvocationCount)\\(\\)I")) return 0;
       return Platform.MISSING;
     }
     long count = 0, time = 0;

@@ -46,11 +46,12 @@ public final class VibrationsTest {
     Obj manager = service(vm, "vibrator_manager", Vibrations.MANAGER);
     check(motor.type.equals("Landroid/os/SystemVibrator;") && manager.type.equals("Landroid/os/SystemVibratorManager;"));
     check(vm.call(manager, "getDefaultVibrator", "()" + Vibrations.VIBRATOR) == motor);
-    check(((int[]) vm.call(manager, "getVibratorIds", "()[I")).length == 0);
-    Obj absent = (Obj) vm.call(manager, "getVibrator", "(I)" + Vibrations.VIBRATOR, 0);
+    check(Arrays.equals((int[]) vm.call(manager, "getVibratorIds", "()[I"), new int[]{0}));
+    check(vm.call(manager, "getVibrator", "(I)" + Vibrations.VIBRATOR, 0) == motor);
+    Obj absent = (Obj) vm.call(manager, "getVibrator", "(I)" + Vibrations.VIBRATOR, 99);
     check(vm.call(absent, "hasVibrator", "()Z").equals(0));
     check(vm.call(motor, "hasVibrator", "()Z").equals(1));
-    check(vm.call(motor, "hasAmplitudeControl", "()Z").equals(0));
+    check(vm.call(motor, "hasAmplitudeControl", "()Z").equals(1));
     check(Arrays.equals((int[]) vm.call(motor, "areEffectsSupported", "([I)[I", new int[]{0, 1}), new int[]{2, 2}));
     check(Arrays.equals((boolean[]) vm.call(motor, "arePrimitivesSupported", "([I)[Z", new int[]{1}), new boolean[]{false}));
     denied(() -> vm.call(motor, "vibrate", "(J)V", 12L));

@@ -125,7 +125,9 @@ public final class Sensor {
   public int getHighestDirectReportRateLevel() { return 0; }
   public boolean isDirectChannelTypeSupported(int type) { return false; }
   public boolean isDynamicSensor() { return false; }
-  public boolean isAdditionalInfoSupported() { return false; }
+  public boolean isAdditionalInfoSupported() {
+    return type == TYPE_ACCELEROMETER || type == TYPE_GYROSCOPE;
+  }
 
   @Override public String toString() {
     return "{Sensor name=\"" + name + "\", vendor=\"" + vendor + "\", version=" + version + ", type=" + type

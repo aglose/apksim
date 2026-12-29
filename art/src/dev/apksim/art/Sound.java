@@ -222,7 +222,8 @@ final class Sound {
       case "isMicrophoneMute" -> { return micMuted ? 1 : 0; }
       case "setMicrophoneMute" -> { micMuted = (int) a[0] != 0; return null; }
       case "generateAudioSessionId" -> { return sessions += 8; }
-      case "isMusicActive", "isWiredHeadsetOn", "isBluetoothA2dpOn", "isBluetoothScoOn", "isBluetoothScoAvailableOffCall", "isVolumeFixed",
+      case "isBluetoothScoAvailableOffCall" -> { return 1; }
+      case "isMusicActive", "isWiredHeadsetOn", "isBluetoothA2dpOn", "isBluetoothScoOn", "isVolumeFixed",
            "isCallScreeningModeSupported", "isHapticPlaybackSupported", "isRampingRingerEnabled", "isSurroundFormatEnabled" -> { return 0; }
       case "getProperty" -> {
         return switch ((String) a[0]) {
@@ -259,7 +260,12 @@ final class Sound {
       case "getSpatializer" -> { return vm.framework.context.instance("Landroid/media/Spatializer;"); }
       case "getParameters" -> { return ""; }
       case "setParameters", "startBluetoothSco", "stopBluetoothSco", "setBluetoothScoOn" -> { return null; } // no Bluetooth headset to talk to
-      case "getActivePlaybackConfigurations", "getActiveRecordingConfigurations", "getMicrophones" -> { return new ArrayList<>(); }
+      case "getActivePlaybackConfigurations", "getActiveRecordingConfigurations" -> { return new ArrayList<>(); }
+      case "getMicrophones" -> {
+        Obj mic = Beans.make(vm, "Landroid/media/MicrophoneInfo;", "id", 2, "type", 15, "address", "bottom",
+            "description", "Built-in Microphone", "location", 1, "group", 0, "indexInTheGroup", 0);
+        return new ArrayList<>(List.of(mic));
+      }
       case "registerAudioDeviceCallback" -> {
         Object callback = a[0], token = new Object();
         if (callback == null || callbacks.putIfAbsent(callback, token) != null) return null;

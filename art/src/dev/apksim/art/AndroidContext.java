@@ -457,6 +457,15 @@ final class AndroidContext {
         return extension;
       }
       case "Landroid/os/Build;.getRadioVersion()Ljava/lang/String;" -> { return buildFields.get("RADIO"); }
+      case "Landroid/os/Build;.getFingerprintedPartitions()Ljava/util/List;" -> {
+        String fp = String.valueOf(buildFields.getOrDefault("FINGERPRINT", "apksim/standalone/generic:17/ART/1:user/test-keys"));
+        long time = (long) buildFields.getOrDefault("TIME", 1_700_000_000_000L);
+        java.util.List<Obj> list = new java.util.ArrayList<>(3);
+        for (String part : new String[]{"system", "vendor", "product"}) {
+          list.add(Beans.make(vm, "Landroid/os/Build$Partition;", "name", part, "fingerprint", fp, "timeMillis", time));
+        }
+        return list;
+      }
       case "Landroid/os/Build;.getSerial()Ljava/lang/String;" -> {
         if (identity.serial() != null) return identity.serial();
         throw new Vm.Thrown(new SecurityException("no privileged phone state permission"));

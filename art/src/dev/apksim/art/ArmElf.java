@@ -167,6 +167,31 @@ final class ArmElf {
     return 0;
   }
 
+  /** RTLD_NEXT: search loaded libraries after the caller's image. */
+  long symbolNext(long callerPc, String name, GuestDexNative scope) {
+    Image caller = image(callerPc);
+    List<Image> images = loaded;
+    List<Image> after = new ArrayList<>();
+    boolean past = caller == null;
+    for (Image im : images) {
+      if (im.scope != scope) continue;
+      if (im == caller) { past = true; continue; }
+      if (past) after.add(im);
+    }
+    long found = lookup(after, name);
+    if (found != 0) return found;
+    if (caller != null) {
+      List<Image> deps = new ArrayList<>();
+      boolean seen = false;
+      for (Image im : caller.group) {
+        if (im == caller) { seen = true; continue; }
+        if (seen) deps.add(im);
+      }
+      return lookup(deps, name);
+    }
+    return 0;
+  }
+
   private static long lookup(List<Image> scope, String name) {
     byte[] wanted = (name + "\0").getBytes(java.nio.charset.StandardCharsets.UTF_8);
     int gnu = 5381, old = 0;
@@ -185,6 +210,7 @@ final class ArmElf {
   /** Map a whole group before binding it so cyclic dependency references can resolve. */
   synchronized long load(String name) {
     String file = name.startsWith("lib") && name.contains(".so") ? name : "lib" + name + ".so";
+    if (SYSTEM.contains(file)) return systemHandle(file);
     Image old = find(loaded, file);
     if (old != null) return old.base;
     return mapGroup(file, null, null);

@@ -719,20 +719,30 @@ final class Framework {
       return bit(logs && (int) a[1] >= 4);
     if (owner.equals("Landroid/util/Log;") && method.equals("getStackTraceString(Ljava/lang/Throwable;)Ljava/lang/String;"))
       return stackTrace(a[0]);
-    if (owner.equals("Landroid/util/Log;") && name.matches("[vdiwe]") && a.length >= 2) {
-      boolean hasMsg = descriptor.startsWith("(Ljava/lang/String;Ljava/lang/String;");
-      boolean hasThrow = descriptor.endsWith("Ljava/lang/Throwable;)I");
-      if (logs || vm.bundles != null || ArtRecorder.logcatOn) {
-        String level = name.toUpperCase(Locale.ROOT);
-        String tag = String.valueOf(a[0]);
-        String msg = hasMsg ? String.valueOf(a[1]) : "";
-        String st = hasThrow ? stackTrace(a[a.length - 1]) : null;
-        if (vm.bundles != null) vm.bundles.log(level, tag, msg, st);
-        if (ArtRecorder.logcatOn && vm.recorder != null) vm.recorder.recordLog(level, tag, msg, st);
-        if (logs) {
-          System.err.println(level + "/" + tag + ": " + msg);
-          if (st != null) System.err.print(st);
-        }
+    if (owner.equals("Landroid/util/Log;") && (name.matches("[vdiwe]") || name.equals("wtf") || name.equals("println")) && a.length >= 2) {
+      String level;
+      String tag;
+      String msg;
+      String st = null;
+      if (name.equals("println") && a.length >= 3) {
+        int p = (int) a[0];
+        level = p <= 2 ? "V" : p == 3 ? "D" : p == 4 ? "I" : p == 5 ? "W" : p == 6 ? "E" : "F";
+        tag = String.valueOf(a[1]);
+        msg = String.valueOf(a[2]);
+      } else {
+        boolean hasMsg = descriptor.startsWith("(Ljava/lang/String;Ljava/lang/String;");
+        boolean hasThrow = descriptor.endsWith("Ljava/lang/Throwable;)I");
+        level = name.equals("wtf") ? "F" : name.toUpperCase(Locale.ROOT);
+        tag = String.valueOf(a[0]);
+        msg = hasMsg ? String.valueOf(a[1]) : "";
+        st = hasThrow ? stackTrace(a[a.length - 1]) : null;
+      }
+      GuestLog.of(vm).add(level.charAt(0), tag, st != null ? (msg.isEmpty() ? st : msg + "\n" + st) : msg, vm.threads.tid());
+      if (vm.bundles != null) vm.bundles.log(level, tag, msg, st);
+      if (ArtRecorder.logcatOn && vm.recorder != null) vm.recorder.recordLog(level, tag, msg, st);
+      if (logs) {
+        System.err.println(level + "/" + tag + ": " + msg);
+        if (st != null) System.err.print(st);
       }
       return 0;
     }

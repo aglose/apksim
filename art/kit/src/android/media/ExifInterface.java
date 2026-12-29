@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -132,9 +133,16 @@ public class ExifInterface {
   private final Map<String, Value> values = new HashMap<>();
   private byte[] thumbnail;
   private long thumbnailAt = -1;
+  private String filePath;
 
-  public ExifInterface(File file) throws IOException { this(new FileInputStream(file), true); }
-  public ExifInterface(String file) throws IOException { this(open(file), true); }
+  public ExifInterface(File file) throws IOException {
+    this(new FileInputStream(file), true);
+    this.filePath = file.getPath();
+  }
+  public ExifInterface(String file) throws IOException {
+    this(open(file), true);
+    this.filePath = file;
+  }
   public ExifInterface(FileDescriptor file) throws IOException { this(new FileInputStream(file), false); }
   public ExifInterface(InputStream in) throws IOException { this(in, false); }
   public ExifInterface(InputStream in, int type) throws IOException { this(in, type, false); }
@@ -309,7 +317,162 @@ public class ExifInterface {
     if (tag == null) throw new NullPointerException("tag shouldn't be null");
     if (value == null) values.remove(tag); else values.put(tag, new Value(2, null, -1, value));
   }
-  public void saveAttributes() throws IOException { throw new UnsupportedOperationException("ExifInterface.saveAttributes: this engine reads Exif data and does not write it"); }
+  public void saveAttributes() throws IOException {
+    if (filePath == null) throw new IOException("ExifInterface only supports saving attributes for file inputs");
+    byte[] orig;
+    try (FileInputStream in = new FileInputStream(filePath)) { orig = bytes(in); }
+    if (!starts(orig, 0, "\u00ff\u00d8")) throw new IOException("ExifInterface.saveAttributes only supports JPEG files");
+    byte[] app1 = buildApp1();
+    ByteArrayOutputStream out = new ByteArrayOutputStream(orig.length + app1.length + 16);
+    out.write(0xff);
+    out.write(0xd8);
+    // Write new APP1 Exif segment immediately after SOI.
+    out.write(0xff);
+    out.write(0xe1);
+    int len = app1.length + 2;
+    out.write((len >> 8) & 0xff);
+    out.write(len & 0xff);
+    out.write(app1);
+    // Copy remaining JPEG segments, skipping any previous Exif APP1 segment.
+    int at = 2;
+    while (at + 1 < orig.length && orig[at] == (byte) 0xff) {
+      int marker = orig[at + 1] & 0xff;
+      if (marker == 0xda || marker == 0xd9) {
+        out.write(orig, at, orig.length - at);
+        at = orig.length;
+        break;
+      }
+      if (at + 4 > orig.length) {
+        out.write(orig, at, orig.length - at);
+        at = orig.length;
+        break;
+      }
+      int segLen = ((orig[at + 2] & 0xff) << 8) | (orig[at + 3] & 0xff);
+      int next = Math.min(orig.length, at + 2 + segLen);
+      if (!(marker == 0xe1 && starts(orig, at + 4, "Exif\0\0"))) {
+        out.write(orig, at, next - at);
+      }
+      at = next;
+    }
+    if (at < orig.length) out.write(orig, at, orig.length - at);
+    try (FileOutputStream fos = new FileOutputStream(filePath)) { fos.write(out.toByteArray()); }
+  }
+
+  private static Map<String, Integer> reverseTable(String text) {
+    Map<String, Integer> out = new HashMap<>();
+    for (String entry : text.split(",")) {
+      int sp = entry.indexOf(' ');
+      out.put(entry.substring(sp + 1), Integer.parseInt(entry.substring(0, sp)));
+    }
+    return out;
+  }
+
+  private static int preferredType(String tag) {
+    if (TAG_ORIENTATION.equals(tag) || TAG_IMAGE_WIDTH.equals(tag) || TAG_IMAGE_LENGTH.equals(tag)
+        || TAG_FLASH.equals(tag) || TAG_WHITE_BALANCE.equals(tag) || TAG_COLOR_SPACE.equals(tag)
+        || TAG_ISO_SPEED_RATINGS.equals(tag) || TAG_LIGHT_SOURCE.equals(tag) || TAG_COMPRESSION.equals(tag)
+        || TAG_EXPOSURE_PROGRAM.equals(tag) || TAG_METERING_MODE.equals(tag) || TAG_RESOLUTION_UNIT.equals(tag)) {
+      return 3; // SHORT
+    }
+    return 2; // ASCII
+  }
+
+  private byte[] buildApp1() throws IOException {
+    Map<String, Integer> imageTags = reverseTable(IMAGE);
+    Map<String, Integer> photoTags = reverseTable(PHOTO);
+    java.util.TreeMap<Integer, byte[][]> ifd0 = new java.util.TreeMap<>();
+    java.util.TreeMap<Integer, byte[][]> exifIfd = new java.util.TreeMap<>();
+    for (Map.Entry<String, Value> e : values.entrySet()) {
+      String name = e.getKey();
+      Value v = e.getValue();
+      if (v == null || v.text == null) continue;
+      // Skip default 0 placeholders that were never explicitly set.
+      if (v.at < 0 && v.type == 4 && "0".equals(v.text) && (TAG_ORIENTATION.equals(name) || TAG_LIGHT_SOURCE.equals(name)
+          || TAG_IMAGE_WIDTH.equals(name) || TAG_IMAGE_LENGTH.equals(name))) continue;
+      Integer tag = imageTags.get(name);
+      java.util.TreeMap<Integer, byte[][]> target = ifd0;
+      if (tag == null) {
+        tag = photoTags.get(name);
+        target = exifIfd;
+      }
+      if (tag == null) continue;
+      int type = preferredType(name);
+      byte[] encoded;
+      int count;
+      if (type == 3) {
+        int num;
+        try { num = Integer.parseInt(v.text.trim()); } catch (NumberFormatException ignored) { continue; }
+        encoded = new byte[]{(byte) (num & 0xff), (byte) ((num >> 8) & 0xff)};
+        count = 1;
+      } else {
+        byte[] ascii = v.text.getBytes(StandardCharsets.US_ASCII);
+        encoded = Arrays.copyOf(ascii, ascii.length + 1); // NUL-terminated
+        count = encoded.length;
+      }
+      target.put(tag, new byte[][]{new byte[]{(byte) type}, new byte[]{(byte) (count & 0xff), (byte) ((count >> 8) & 0xff),
+          (byte) ((count >> 16) & 0xff), (byte) ((count >> 24) & 0xff)}, encoded});
+    }
+    boolean hasExif = !exifIfd.isEmpty();
+    int ifd0Count = ifd0.size() + (hasExif ? 1 : 0);
+    int ifd0Size = 2 + ifd0Count * 12 + 4;
+    int ifd0DataStart = 8 + ifd0Size;
+    ByteArrayOutputStream ifd0Data = new ByteArrayOutputStream();
+    ByteArrayOutputStream ifd0Entries = new ByteArrayOutputStream();
+    writeShortLE(ifd0Entries, ifd0Count);
+    for (Map.Entry<Integer, byte[][]> e : ifd0.entrySet()) {
+      writeEntryLE(ifd0Entries, e.getKey(), e.getValue()[0][0] & 0xff, readIntLE(e.getValue()[1]), e.getValue()[2], ifd0DataStart, ifd0Data);
+    }
+    int exifIfdOffset = ifd0DataStart + ifd0Data.size();
+    if (hasExif) {
+      writeShortLE(ifd0Entries, 34665);
+      writeShortLE(ifd0Entries, 4);
+      writeIntLE(ifd0Entries, 1);
+      writeIntLE(ifd0Entries, exifIfdOffset);
+    }
+    writeIntLE(ifd0Entries, 0); // next IFD offset = 0
+
+    ByteArrayOutputStream tiff = new ByteArrayOutputStream();
+    tiff.write('I'); tiff.write('I');
+    writeShortLE(tiff, 42);
+    writeIntLE(tiff, 8);
+    tiff.write(ifd0Entries.toByteArray());
+    tiff.write(ifd0Data.toByteArray());
+    if (hasExif) {
+      int exifSize = 2 + exifIfd.size() * 12 + 4;
+      int exifDataStart = exifIfdOffset + exifSize;
+      ByteArrayOutputStream exifEntries = new ByteArrayOutputStream();
+      ByteArrayOutputStream exifData = new ByteArrayOutputStream();
+      writeShortLE(exifEntries, exifIfd.size());
+      for (Map.Entry<Integer, byte[][]> e : exifIfd.entrySet()) {
+        writeEntryLE(exifEntries, e.getKey(), e.getValue()[0][0] & 0xff, readIntLE(e.getValue()[1]), e.getValue()[2], exifDataStart, exifData);
+      }
+      writeIntLE(exifEntries, 0);
+      tiff.write(exifEntries.toByteArray());
+      tiff.write(exifData.toByteArray());
+    }
+    ByteArrayOutputStream app1 = new ByteArrayOutputStream();
+    app1.write(new byte[]{'E', 'x', 'i', 'f', 0, 0});
+    app1.write(tiff.toByteArray());
+    return app1.toByteArray();
+  }
+
+  private static void writeEntryLE(ByteArrayOutputStream entries, int tag, int type, int count, byte[] raw, int dataBase, ByteArrayOutputStream data) throws IOException {
+    writeShortLE(entries, tag);
+    writeShortLE(entries, type);
+    writeIntLE(entries, count);
+    if (raw.length <= 4) {
+      entries.write(raw);
+      for (int i = raw.length; i < 4; i++) entries.write(0);
+    } else {
+      writeIntLE(entries, dataBase + data.size());
+      data.write(raw);
+    }
+  }
+  private static void writeShortLE(ByteArrayOutputStream out, int v) { out.write(v & 0xff); out.write((v >> 8) & 0xff); }
+  private static void writeIntLE(ByteArrayOutputStream out, int v) {
+    out.write(v & 0xff); out.write((v >> 8) & 0xff); out.write((v >> 16) & 0xff); out.write((v >> 24) & 0xff);
+  }
+  private static int readIntLE(byte[] b) { return (b[0] & 0xff) | ((b[1] & 0xff) << 8) | ((b[2] & 0xff) << 16) | ((b[3] & 0xff) << 24); }
 
   public boolean hasThumbnail() { return thumbnail != null; }
   public byte[] getThumbnail() { return isThumbnailCompressed() ? thumbnail : null; }

@@ -47,6 +47,7 @@ final class ArmRuntime {
     long locale = -1; // LC_GLOBAL_LOCALE
     long dlerror, strtok;
     volatile long signalMask;
+    boolean nativeThread;
     final ArmSignals.Inbox inbox = new ArmSignals.Inbox();
     ArmSignals signals() { return signals; }
     final long[] signalStack = {0, 2, 0}; // SS_DISABLE
@@ -95,8 +96,14 @@ final class ArmRuntime {
     return " arm64Calls=" + calls.sum() + " arm64Instructions=" + instructions.sum() + " arm64Bytes=" + mem.used();
   }
 
+  private final Map<Long, Vm.Obj> attachedPeers = new java.util.concurrent.ConcurrentHashMap<>();
+
+  Vm.Obj peerOf(long threadId) { return attachedPeers.get(threadId); }
+
   void attach(State state) {
     state.tid = vm.threads.tid();
+    Vm.Obj peer = vm.threads.current();
+    if (peer != null) attachedPeers.put(state.threadId, peer);
     signals.started(state);
     threads.set(state);
   }
@@ -248,7 +255,7 @@ final class ArmRuntime {
 
   private void loadActive(String name, GuestDexNative scope, GuestDexNative.Entry entry) {
     if (scope == null && !name.matches("[a-zA-Z0-9_+-][a-zA-Z0-9._+-]{0,199}")) throw new UnsatisfiedLinkError("invalid ARM64 library name");
-    if (rejected.contains(name)) throw new UnsatisfiedLinkError("ARM64 JNI_OnLoad previously failed for " + name);
+    if (rejected.contains(name)) throw new UnsatisfiedLinkError("JNI_OnLoad failed on a previous attempt to load \"" + name + "\"");
     if (scope != null && owners.containsKey(name) && owners.get(name) != scope)
       throw new UnsatisfiedLinkError(entry.file() + " already opened by ClassLoader");
     if (loaded.contains(name) || !loading.add(name)) return;
@@ -263,18 +270,23 @@ final class ArmRuntime {
       // During OnLoad the library's exports and registrations can already be called.
       roots.add(module);
       boolean done = false;
+      Vm.Thrown onLoadPending = null;
       try {
         if (init != 0) {
           Map<String, Long> outer = initializing.get(), pending = new HashMap<>();
           initializing.set(pending);
           try {
-            int version = (int) execute(init, true, null, null);
+            Vm.Thrown[] pendingOut = new Vm.Thrown[1];
+            int version = (int) executeOnLoad(init, pendingOut);
+            if (version == -1)
+              throw new UnsatisfiedLinkError("JNI_ERR returned from JNI_OnLoad in \"" + name + "\"");
             if (version != 0x10002 && version != 0x10004 && version != 0x10006)
-              throw new UnsatisfiedLinkError("ARM64 JNI_OnLoad returned " + version + " for " + name);
+              throw new UnsatisfiedLinkError("Bad JNI version returned from JNI_OnLoad in \"" + name + "\": " + version);
             pending.forEach((key, fn) -> {
               if (fn == 0) registered.remove(key);
               else registered.put(key, fn);
             });
+            onLoadPending = pendingOut[0];
           } finally {
             if (outer == null) initializing.remove();
             else initializing.set(outer);
@@ -289,6 +301,7 @@ final class ArmRuntime {
           exports.clear();
         }
       }
+      if (onLoadPending != null) throw onLoadPending;
     } finally {
       thread.child = previous;
       if (!loaded.contains(name)) owners.remove(name);
@@ -339,18 +352,34 @@ final class ArmRuntime {
     } finally { mem.idle.leave(); }
   }
 
+  private final Map<String, Boolean> criticalCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+  private boolean isCriticalNative(String owner, String key, int flags) {
+    if (!Modifier.isStatic(flags)) return false;
+    return criticalCache.computeIfAbsent(owner + key, k -> {
+      int p = key.indexOf('(');
+      return vm.reflection.hasMethodAnnotation(owner, key.substring(0, p), key.substring(p),
+          "Ldalvik/annotation/optimization/CriticalNative;");
+    });
+  }
+
   private Object invokeActive(String owner, String key, int flags, Object[] words) {
     String id = owner + key;
     Map<String, Long> pending = initializing.get();
     Long address = pending == null ? null : pending.get(id);
     if (address == null) address = registered.get(id);
     if (address == null || address == 0) address = exports.computeIfAbsent(id, ignored -> lookup(owner, key, state().child));
+    boolean critical = isCriticalNative(owner, key, flags);
     Object receiver = Modifier.isStatic(flags) ? vm.classObject(owner) : null;
     calls.increment();
-    return execute(address, false, new Call(receiver, key.substring(key.indexOf('('))), SoftwareEngines.words(owner, key, words));
+    return execute(address, false, new Call(receiver, key.substring(key.indexOf('(')), critical), SoftwareEngines.words(owner, key, words));
   }
 
-  private record Call(Object type, String signature) {}
+  private record Call(Object type, String signature, boolean critical) {}
+
+  private int executeOnLoad(long address, Vm.Thrown[] pendingOut) {
+    return (int) executeInternal(address, true, null, null, pendingOut);
+  }
 
   long function(long address, long... args) {
     mem.idle.enter();
@@ -364,6 +393,10 @@ final class ArmRuntime {
   }
 
   private Object execute(long address, boolean onLoad, Call method, Object[] words, long... args) {
+    return executeInternal(address, onLoad, method, words, null, args);
+  }
+
+  private Object executeInternal(long address, boolean onLoad, Call method, Object[] words, Vm.Thrown[] onLoadPending, long... args) {
     State state = state();
     ArmCpu parent = state.current;
     if (state.depth >= 512) throw new StackOverflowError("ARM64 callback depth");
@@ -385,10 +418,16 @@ final class ArmRuntime {
       if (onLoad) cpu.x[0] = javaVM;
       else if (method == null) System.arraycopy(args, 0, cpu.x, 0, args.length);
       if (method != null) {
-        cpu.x[0] = state.env;
-        cpu.x[1] = refs.local(method.type != null ? method.type : words[0]);
+        int gp;
+        if (method.critical) {
+          gp = 0;
+        } else {
+          cpu.x[0] = state.env;
+          cpu.x[1] = refs.local(method.type != null ? method.type : words[0]);
+          gp = 2;
+        }
         // AAPCS64 allocates GP and FP registers independently, then spills in argument order.
-        int gp = 2, fp = 0, spill = 0, word = method.type == null ? 1 : 0;
+        int fp = 0, spill = 0, word = method.type == null ? 1 : 0;
         cpu.x[31] -= (words.length * 8L + 15) & ~15L;
         for (String type : ArmJni.params(method.signature)) {
           long bits = refs.bits(type, words[word]);
@@ -401,6 +440,10 @@ final class ArmRuntime {
       }
       signals.enter(state);
       cpu.run(address, trap);
+      if (onLoad && onLoadPending != null) {
+        onLoadPending[0] = refs.pending;
+        return (int) cpu.x[0];
+      }
       if (refs.pending != null) throw refs.pending;
       if (onLoad) return (int) cpu.x[0];
       if (method == null) return cpu.x[0];

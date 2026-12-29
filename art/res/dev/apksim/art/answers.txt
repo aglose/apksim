@@ -94,7 +94,7 @@
 # Additional service names. A leading dash means this device has no corresponding manager.
 @ad_selection_service android/adservices/adselection/AdSelectionManager
 @adid_service android/adservices/adid/AdIdManager
--app_function android/app/appfunctions/AppFunctionManager
+@app_function android/app/appfunctions/AppFunctionManager
 @appsetid_service android/adservices/appsetid/AppSetIdManager
 @blob_store android/app/blob/BlobStoreManager
 @bugreport android/os/BugreportManager
@@ -270,8 +270,8 @@ isLocationEnabled()Z 0
 isProviderEnabled(Ljava/lang/String;)Z 0
 getLastKnownLocation(Ljava/lang/String;)Landroid/location/Location; null
 getProviderProperties(Ljava/lang/String;)Landroid/location/provider/ProviderProperties; null
-getGnssHardwareModelName()Ljava/lang/String; null
-getGnssYearOfHardware()I 0
+getGnssHardwareModelName()Ljava/lang/String; "apksim GNSS"
+getGnssYearOfHardware()I 2024
 getGnssCapabilities()Landroid/location/GnssCapabilities; null
 getGnssAntennaInfos()Ljava/util/List; null
 registerGnssStatusCallback(Landroid/location/GnssStatus$Callback;)Z 0
@@ -296,7 +296,7 @@ isDemoUser()Z 0
 isQuietModeEnabled(Landroid/os/UserHandle;)Z 0
 isUserAGoat()Z 0
 isHeadlessSystemUserMode()Z 0
-supportsMultipleUsers()Z 0
+supportsMultipleUsers()Z 1
 getUserCount()I !java/lang/SecurityException You either need MANAGE_USERS or CREATE_USERS permission to: count users
 getSerialNumberForUser(Landroid/os/UserHandle;)J 0
 hasUserRestriction(Ljava/lang/String;)Z 0
@@ -324,7 +324,7 @@ canAdminGrantSensorsPermissions()Z 0
 canUsbDataSignalingBeDisabled()Z 1
 getAccountTypesWithManagementDisabled()[Ljava/lang/String; []
 getAutoTimeRequired()Z 0
-getDevicePolicyManagementRoleHolderPackage()Ljava/lang/String; null
+getDevicePolicyManagementRoleHolderPackage()Ljava/lang/String; "com.android.managedprovisioning"
 getManagedSubscriptionsPolicy()Landroid/app/admin/ManagedSubscriptionsPolicy; one
 getMinimumRequiredWifiSecurityLevel()I 0
 getResources()Landroid/app/admin/DevicePolicyResourcesManager; one
@@ -427,7 +427,7 @@ addAccessibilityServicesStateChangeListener(Ljava/util/concurrent/Executor;Landr
 removeAccessibilityServicesStateChangeListener(Landroid/view/accessibility/AccessibilityManager$AccessibilityServicesStateChangeListener;)Z 1
 [android/view/accessibility/CaptioningManager]
 isEnabled()Z 0
-isCallCaptioningEnabled()Z 0
+isCallCaptioningEnabled()Z 1
 isSystemAudioCaptioningEnabled()Z 0
 isSystemAudioCaptioningUiEnabled()Z 0
 getFontScale()F 1
@@ -435,9 +435,9 @@ getLocale()Ljava/util/Locale; null
 addCaptioningChangeListener(Landroid/view/accessibility/CaptioningManager$CaptioningChangeListener;)V ok
 removeCaptioningChangeListener(Landroid/view/accessibility/CaptioningManager$CaptioningChangeListener;)V ok
 [android/view/textservice/TextServicesManager]
-isSpellCheckerEnabled()Z 0
-getEnabledSpellCheckerInfos()Ljava/util/List; []
-getCurrentSpellCheckerInfo()Landroid/view/textservice/SpellCheckerInfo; null
+isSpellCheckerEnabled()Z 1
+getCurrentSpellCheckerInfo()Landroid/view/textservice/SpellCheckerInfo; one
+newSpellCheckerSession(Landroid/os/Bundle;Landroid/view/textservice/SpellCheckerSession$SpellCheckerSessionListener;Z)Landroid/view/textservice/SpellCheckerSession; null
 newSpellCheckerSession(Landroid/os/Bundle;Ljava/util/Locale;Landroid/view/textservice/SpellCheckerSession$SpellCheckerSessionListener;Z)Landroid/view/textservice/SpellCheckerSession; null
 
 # Per-guest counters and thread tags live in NetPlatform. Tagging does not affect totals.
@@ -811,7 +811,6 @@ registerSessionCallback(Landroid/content/pm/PackageInstaller$SessionCallback;Lan
 unregisterSessionCallback(Landroid/content/pm/PackageInstaller$SessionCallback;)V ok
 getActiveStagedSession()Landroid/content/pm/PackageInstaller$SessionInfo; null
 getActiveStagedSessions()Ljava/util/List; []
-getDeveloperVerificationServiceProvider()Landroid/content/ComponentName; null
 
 # Further questions whose answer follows from what this device is: no owner or policy, no second display, one user.
 [android/app/admin/ManagedSubscriptionsPolicy]
@@ -856,7 +855,7 @@ getApexPackageName()Ljava/lang/String; null
 getArchiveTimeMillis()J 0
 isAppMetadataVerified()Z 0
 [android/hardware/display/DisplayManager]
-getDisplayTopology()Landroid/hardware/display/DisplayTopology; null
+getDisplayTopology()Landroid/hardware/display/DisplayTopology; one
 getHdrConversionMode()Landroid/hardware/display/HdrConversionMode; one
 [android/hardware/display/HdrConversionMode]
 getConversionMode()I 0
@@ -870,16 +869,18 @@ getMediaKeyEventSession()Landroid/media/session/MediaSession$Token; !java/lang/S
 getMediaKeyEventSessionPackageName()Ljava/lang/String; !java/lang/SecurityException getMediaKeyEventSessionPackageName needs android.permission.MEDIA_CONTENT_CONTROL
 getSession2Tokens()Ljava/util/List; []
 [android/net/wifi/p2p/WifiP2pManager]
-isChannelConstrainedDiscoverySupported()Z 0
-isGroupClientRemovalSupported()Z 0
-isGroupOwnerIPv6LinkLocalAddressProvided()Z 0
+isChannelConstrainedDiscoverySupported()Z 1
+isGroupClientRemovalSupported()Z 1
+isGroupOwnerIPv6LinkLocalAddressProvided()Z 1
 isPccModeSupported()Z 0
-isSetVendorElementsSupported()Z 0
+isSetVendorElementsSupported()Z 1
 isWiFiDirectR2Supported()Z 0
-[android/os/Build]
-getFingerprintedPartitions()Ljava/util/List; []
 [android/os/Process]
 getExclusiveCores()[I []
+[android/os/vibrator/VibratorFrequencyProfile]
+getMinFrequency()F 50
+getMaxFrequency()F 300
+getFrequencyResolution()F 10
 [android/os/vibrator/VibratorEnvelopeEffectInfo]
 getMaxControlPointDurationMillis()J 0
 getMaxDurationMillis()J 0
@@ -945,7 +946,6 @@ getSession2Tokens()Ljava/util/List; []
 getVersion()I 1
 [android/view/translation/TranslationManager]
 getOnDeviceTranslationCapabilities(II)Ljava/util/Set; []
-getOnDeviceTranslationSettingsActivityIntent()Landroid/app/PendingIntent; null
 
 # One plain screen: its compositor takes nothing beyond ordinary layers.
 [android/hardware/OverlayProperties]

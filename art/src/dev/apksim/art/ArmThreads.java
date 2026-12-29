@@ -78,6 +78,7 @@ final class ArmThreads {
     long stack = attr == 0 ? 0 : rt.mem.read(attr + 16, 8);
     ArmRuntime.State state = rt.new State(stack == 0 ? ArmRuntime.STACK : (int) Math.max(65536, Math.min(stack, 8 << 20)));
     state.signalMask = signalMask;
+    state.nativeThread = true;
     state.child = rt.state().child; // dlopen stays in the creating namespace
     long id = state.threadId;
     boolean started = false;
@@ -139,7 +140,7 @@ final class ArmThreads {
       case "pthread_attr_setschedpolicy": case "pthread_attr_setschedparam": case "pthread_attr_setscope": return 0;
       case "pthread_getname_np": {
         Worker w = workers.get(a);
-        Vm.Obj peer = a == state.threadId ? rt.vm.threads.current() : w == null ? null : w.peer;
+        Vm.Obj peer = a == state.threadId ? rt.vm.threads.current() : w != null ? w.peer : rt.peerOf(a);
         if (peer == null) return 3;
         byte[] text = java.util.Arrays.copyOf(((GuestThreads.State) peer.data).name.getBytes(java.nio.charset.StandardCharsets.UTF_8), 16);
         text[15] = 0;
@@ -155,7 +156,15 @@ final class ArmThreads {
         rt.mem.write(b, 8, rt.mem.read(a + 8, 8));
         rt.mem.write(c, 8, rt.mem.read(a + 16, 8));
         return 0;
+      case "pthread_attr_setstack":
+        if (c < 16384) return 22;
+        rt.mem.write(a + 8, 8, b);
+        rt.mem.write(a + 16, 8, c);
+        return 0;
       case "pthread_attr_destroy": rt.mem.read(a, 4); return 0;
+      case "pthread_attr_getdetachstate":
+        rt.mem.write(b, 4, rt.mem.read(a, 4) & 1);
+        return 0;
       case "pthread_attr_setdetachstate":
         if (b != 0 && b != 1) return 22;
         rt.mem.write(a, 4, rt.mem.read(a, 4) & ~1L | b);
@@ -167,7 +176,7 @@ final class ArmThreads {
       case "pthread_create": return create(a, b, c, x[3], state.signalMask);
       case "pthread_setname_np": {
         Worker w = workers.get(a);
-        Vm.Obj peer = a == state.threadId ? rt.vm.threads.current() : w == null ? null : w.peer;
+        Vm.Obj peer = a == state.threadId ? rt.vm.threads.current() : w != null ? w.peer : rt.peerOf(a);
         if (peer == null) return 3;
         String text = rt.mem.string(b, 1024);
         if (text.length() >= 16) return 34;
@@ -198,17 +207,21 @@ final class ArmThreads {
       }
       case "sem_init":
         rt.mem.read(a, 4);
-        if (b != 0 || (int) c < 0) return fail(tls, 22);
+        if (b != 0 || Long.compareUnsigned(c, 0x3fffffffL) > 0) return fail(tls, 22);
         semaphores.put(a, new Semaphore((int) c));
         return 0;
       case "sem_wait": case "sem_trywait": case "sem_post": case "sem_destroy": case "sem_getvalue": case "sem_timedwait": {
         Semaphore s = semaphores.get(a);
         if (s == null) return fail(tls, 22);
         if (name.equals("sem_destroy")) semaphores.remove(a);
-        else if (name.equals("sem_post")) s.release();
+        else if (name.equals("sem_post")) {
+          if (s.availablePermits() >= 0x3fffffff) return fail(tls, 75); // EOVERFLOW
+          s.release();
+        }
         else if (name.equals("sem_getvalue")) rt.mem.write(b, 4, s.availablePermits());
         else if (name.equals("sem_trywait")) return s.tryAcquire() ? 0 : fail(tls, 11);
         else if (name.equals("sem_timedwait")) try {
+          if (s.tryAcquire()) return 0;
           long ns = rt.libc.looper.timespec(b);
           if (ns < 0) return fail(tls, 22);
           return s.tryAcquire(ns - ArmLooper.clock(0), TimeUnit.NANOSECONDS) ? 0 : fail(tls, 110);

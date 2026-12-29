@@ -164,7 +164,7 @@ public class WifiManager {
   }
   public void unregisterScanResultsCallback(ScanResultsCallback callback) { java.util.Objects.requireNonNull(callback, "callback cannot be null"); }
   public static int compareSignalLevel(int a, int b) { return a - b; }
-  public boolean isP2pSupported() { return false; }
+  public boolean isP2pSupported() { return true; }
   public boolean isWifiStandardSupported(int standard) { return standard >= ScanResult.WIFI_STANDARD_LEGACY && standard <= ScanResult.WIFI_STANDARD_11AX; }
 
   // The computer keeps its own network awake: a lock only keeps count, which is all an app can see of it.

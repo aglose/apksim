@@ -12,26 +12,10 @@ codec.opus.decoder	app,activity	false	linux: (b) no codecs: an app hears that no
 codec.vp9.decoder	app,activity	false	linux: (b) no codecs: an app hears that none is installed
 feature.hardware.camera	app,activity	false	(b) no camera
 feature.hardware.camera.any	app,activity	false	(b) no camera
-feature.software.device_admin	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
-feature.software.picture_in_picture	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
-feature.software.print	app,activity	false	(b) not listed: no WebView, printing or picture-in-picture is drawn here, and no device administrator can be set
 feature.software.webview	app,activity	false	linux: (b) no macOS WKWebView on Linux; macOS reports the WebView feature when installed
-obj.bluetoothAdapter.getDiscoverableTimeout	app,activity	null	(b) the simulated controller is not discoverable, matching the default runtime
-obj.bluetoothAdapter.getMaxConnectedAudioDevices	app,activity	<0	(b) the simulated controller has no audio profiles, matching the default runtime
-obj.bluetoothAdapter.isLePeriodicAdvertisingSupported	app,activity	false	(b) the simulated BLE scanner receives regular advertisements without periodic synchronization
-obj.bluetoothAdapter.isOffloadedScanBatchingSupported	app,activity	true	(b) the simulated controller batches results on the guest clock, matching the default runtime
 obj.configuration.mcc	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 obj.configuration.mnc	app,activity	0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
-obj.context.isLocalVoiceInteractionSupported	activity	false	(b) no voice interaction service
-obj.deviceConfigurationInfo.reqInputFeatures	app,activity	0	(b) no hardware keyboard on the simulated device
 obj.dhcpInfo.dns2	app,activity	0	(b) one simulated DNS server, as in the default engine
-obj.location.gps.hasNetworkRequirement	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
-obj.location.network.hasBearingSupport	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
-obj.location.network.hasNetworkRequirement	app,activity	false	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
-obj.location.network.hasSpeedSupport	app,activity	true	(b) provider properties follow the default simulator, including assisted GPS and motion from the network provider
-obj.packageInstaller.getDeveloperVerificationServiceProvider	app,activity	null	(b) a device as it comes out of the box, with no such service set up
-obj.sensor.accelerometer.isAdditionalInfoSupported	app,activity	false	(b) the simulated sensors provide readings without additional information frames
-obj.sensor.gyroscope.isAdditionalInfoSupported	app,activity	false	(b) the simulated sensors provide readings without additional information frames
 obj.sensor.stepCounter	app,activity	non-null	(b) the simulator includes a step counter
 obj.serviceState.getChannelNumber	app,activity	<0	(b) no SIM or serving cell on the simulated phone
 obj.serviceState.getOperatorAlphaLong	app,activity	null	(b) no SIM or serving cell on the simulated phone
@@ -40,15 +24,8 @@ obj.serviceState.getOperatorNumeric	app,activity	null	(b) no SIM or serving cell
 obj.serviceState.getState	app,activity	>0	(b) no SIM or serving cell on the simulated phone
 obj.signalStrength.getCellSignalStrengths	app,activity	empty	(b) no SIM or serving cell on the simulated phone
 obj.signalStrength.getLevel	app,activity	0	(b) no SIM or serving cell on the simulated phone
-obj.window.rootInsets.getPrivacyIndicatorBounds	activity	null	(b) there is no window server, so no surface control or privacy dot
-obj.windowMetrics.insets.getPrivacyIndicatorBounds	app,activity	null	(b) there is no window server, so no surface control or privacy dot
 settings.global.animator_duration_scale	app,activity	non-null	(b) the setting has its default written down and may be read
-static.ActivityManager.isLowMemoryKillReportSupported	app,activity	false	(b) no low-memory kill reports
-static.Build.getFingerprintedPartitions	app,activity	empty	(b) by design: this device's own Build values
 static.Build.getRadioVersion	app,activity	null	(b) no SIM or connected phone service
-static.Debug.getBinderDeathObjectCount	app,activity	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
-static.Debug.getBinderLocalObjectCount	app,activity	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
-static.Debug.getBinderProxyObjectCount	app,activity	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.SmsManager.getDefaultSmsSubscriptionId	app,activity	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 static.SubscriptionManager.getActiveDataSubscriptionId	app,activity	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
 static.SubscriptionManager.getDefaultDataSubscriptionId	app,activity	<0	(b) no SIM and no telephony service: the emulator has a simulated SIM with a network
@@ -63,28 +40,16 @@ static.TrafficStats.getTotalRxBytes	app,activity	0	(b) guest traffic only, no ba
 static.TrafficStats.getTotalRxPackets	app,activity	0	(b) guest traffic only, no background system traffic
 static.TrafficStats.getTotalTxBytes	app,activity	0	(b) guest traffic only, no background system traffic
 static.TrafficStats.getTotalTxPackets	app,activity	0	(b) guest traffic only, no background system traffic
-static.UserManager.supportsMultipleUsers	app,activity	false	(b) a property of the device's build
 static.WebView.getCurrentWebViewPackage	app,activity	null	linux: (b) no macOS WKWebView on Linux; macOS reports the WebView package when installed
 svc.accessibility.getAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.accessibility.getInstalledAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.account.getAuthenticatorTypes	app,activity	empty	(b) a phone without this service, or with nothing installed for it
-svc.app_function	app,activity	null	(b) a phone without this service, or with nothing installed for it
 svc.appwidget.getInstalledProviders	app,activity	empty	(b) by design: the probe app has no widget, and no other app is installed
-svc.appwidget.isRequestPinAppWidgetSupported	app,activity	false	(b) no launcher to pin widgets
-svc.audio.getMicrophones	app,activity	empty	(b) the engine's own sound devices describe no microphone's place
-svc.audio.isBluetoothScoAvailableOffCall	app,activity	false	(b) no Bluetooth headset or SCO audio path
 svc.autofill.getAutofillServiceComponentName	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.autofill.isAutofillSupported	app,activity	false	(b) a device as it comes out of the box, with no such service set up
 svc.autofill.isEnabled	app,activity	false	(b) a device as it comes out of the box, with no such service set up
 svc.camera.getCameraIdList	app,activity	empty	(b) no camera
 svc.camera.getConcurrentCameraIds	app,activity	empty	(b) no camera
-svc.captioning.isCallCaptioningEnabled	app,activity	false	(b) a phone without this service, or with nothing installed for it
-svc.device_policy.getDevicePolicyManagementRoleHolderPackage	app,activity	null	(b) a device as it comes out of the box, with no such service set up
-svc.display.getDisplayTopology	app,activity	null	(b) one plain screen without HDR
-svc.location.getGnssHardwareModelName	app,activity	null	(b) simulated GPS has no hardware identifiers
-svc.location.getGnssYearOfHardware	app,activity	0	(b) simulated GPS has no hardware identifiers
-svc.notification.areBubblesEnabled	app,activity	false	(b) the table was made with every permission granted: here nobody allowed notifications or access to their policy
-svc.notification.shouldHideSilentStatusBarIcons	app,activity	false	(b) the table was made with every permission granted: here nobody allowed notifications or access to their policy
 svc.phone.getAllCellInfo	app,activity	empty	(b) no SIM or serving cell on the simulated phone
 svc.phone.getCarrierIdFromSimMccMnc	app,activity	<0	(b) no SIM or connected phone service
 svc.phone.getCellLocation	app,activity	null	(b) no SIM or connected phone service
@@ -123,8 +88,6 @@ svc.phone.isTtyModeSupported	app,activity	false	(b) no SIM or connected phone se
 svc.sms.getCarrierConfigValues	app,activity	empty	(b) no SIM or connected phone service
 svc.sms.getSmscAddress	app,activity	null	(b) no SIM or connected phone service
 svc.sms.getSubscriptionId	app,activity	<0	(b) no SIM or connected phone service
-svc.storage.getStorageVolumesIncludingSharedProfiles	app,activity	non-empty	(b) a device as it comes out of the box, with no such service set up
-svc.storage.isCheckpointSupported	app,activity	false	(b) a device as it comes out of the box, with no such service set up
 svc.telecom.getCallCapablePhoneAccounts	app,activity	empty	(b) no SIM or connected phone service
 svc.telecom.getDefaultDialerPackage	app,activity	null	(b) no SIM or connected phone service
 svc.telecom.getSystemDialerPackage	app,activity	null	(b) no SIM or connected phone service
@@ -133,25 +96,8 @@ svc.telephony_subscription_service.getActiveSubscriptionInfoCount	app,activity	0
 svc.telephony_subscription_service.getActiveSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
 svc.telephony_subscription_service.getAllSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
 svc.telephony_subscription_service.getCompleteActiveSubscriptionInfoList	app,activity	empty	(b) no SIM or connected phone service
-svc.textservices.getCurrentSpellCheckerInfo	app,activity	null	(b) a device as it comes out of the box, with no such service set up
-svc.textservices.getEnabledSpellCheckerInfos	app,activity	empty	(b) a device as it comes out of the box, with no such service set up
-svc.textservices.isSpellCheckerEnabled	app,activity	false	(b) a device as it comes out of the box, with no such service set up
-svc.translation.getOnDeviceTranslationSettingsActivityIntent	app,activity	null	(b) a device as it comes out of the box, with no such service set up
 svc.user.getUserRestrictions	app,activity	empty	(b) a device as it comes out of the box, with no such service set up
-svc.vibrator.areEnvelopeEffectsSupported	app,activity	false	(b) one on/off vibrator without separate motor IDs or advanced controls
-svc.vibrator.getFrequencyProfile	app,activity	null	(b) one on/off vibrator without separate motor IDs or advanced controls
-svc.vibrator.getQFactor	app,activity	NaN	(b) one on/off vibrator without separate motor IDs or advanced controls
-svc.vibrator.getResonantFrequency	app,activity	NaN	(b) one on/off vibrator without separate motor IDs or advanced controls
-svc.vibrator.hasAmplitudeControl	app,activity	false	(b) one on/off vibrator without separate motor IDs or advanced controls
-svc.vibrator_manager.getVibratorIds	app,activity	empty	(b) one on/off vibrator without separate motor IDs or advanced controls
-svc.wifi.isP2pSupported	app,activity	false	(b) Wi-Fi Direct is unavailable
-svc.wifip2p.isChannelConstrainedDiscoverySupported	app,activity	false	(b) Wi-Fi Direct is unavailable
-svc.wifip2p.isGroupClientRemovalSupported	app,activity	false	(b) Wi-Fi Direct is unavailable
-svc.wifip2p.isGroupOwnerIPv6LinkLocalAddressProvided	app,activity	false	(b) Wi-Fi Direct is unavailable
-svc.wifip2p.isSetVendorElementsSupported	app,activity	false	(b) Wi-Fi Direct is unavailable
-svc.window.isCrossWindowBlurEnabled	app,activity	false	(b) windows behind are not blurred
 tel.dataState	app,activity	0	(b) no SIM or connected phone service
 tel.hasIccCard	app,activity	false	(b) no SIM or connected phone service
 tel.networkType	app,activity	true	(b) no SIM or connected phone service
 tel.simState	app,activity	1	(b) no SIM or connected phone service
-vibrator.amplitudeControl	app,activity	false	(b) one on/off vibrator without separate motor IDs or advanced controls

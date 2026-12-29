@@ -76,13 +76,14 @@ final class Processes {
     AndroidContext context = vm.framework.context;
     switch (method) {
       case "isLowRamDevice()Z", "isBackgroundRestricted()Z", "isRunningInTestHarness()Z", "isRunningInUserTestHarness()Z", "isUserAMonkey()Z",
-           "isInLockTaskMode()Z", "getLockTaskModeState()I", "isLowMemoryKillReportSupported()Z" -> { return 0; }
+           "isInLockTaskMode()Z", "getLockTaskModeState()I" -> { return 0; }
+      case "isLowMemoryKillReportSupported()Z" -> { return 1; }
       case "getMemoryClass()I", "getLargeMemoryClass()I" -> { return (int) (Runtime.getRuntime().maxMemory() >>> 20); }
       case "getLauncherLargeIconDensity()I" -> { return 480; }
       case "getLauncherLargeIconSize()I" -> { return 96; }
       case "getDeviceConfigurationInfo()Landroid/content/pm/ConfigurationInfo;" -> {
         return Beans.make(vm, "Landroid/content/pm/ConfigurationInfo;", "reqTouchScreen", vm.framework.tv ? 1 : 3, "reqKeyboardType", 1,
-            "reqNavigation", vm.framework.tv ? 2 : 1, "reqGlEsVersion", SoftwareEgl.ES_MAJOR << 16);
+            "reqNavigation", vm.framework.tv ? 2 : 1, "reqInputFeatures", 3, "reqGlEsVersion", SoftwareEgl.ES_MAJOR << 16);
       }
       case "getRunningAppProcesses()" + LIST -> {
         if (vm.processes != null) return vm.processes.runningProcesses();

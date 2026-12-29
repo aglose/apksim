@@ -40,10 +40,12 @@ final class ArmLooper {
     final int mode; // read-only, write-only, or a duplex local stream
     int count;
     int arrived, freed; // times that data came in, and that a full peer got room again
-    boolean nonblocking;
-    Pipe(int mode, boolean nonblocking) {
+    boolean nonblocking, cloexec;
+    Pipe(int mode, boolean nonblocking) { this(mode, nonblocking, false); }
+    Pipe(int mode, boolean nonblocking, boolean cloexec) {
       this.mode = mode;
       this.nonblocking = nonblocking;
+      this.cloexec = cloexec;
     }
     int take(byte[] to, int at, int limit, boolean peek) {
       int n = Math.min(limit, count);
@@ -72,6 +74,7 @@ final class ArmLooper {
     return new Pipe[]{a, b};
   }
   final ArmSockets net;
+  final ArmInotify inotify;
   private final Map<Long, Long> workers = new HashMap<>();  // the looper of each thread
   private final Map<Long, Integer> loopers = new HashMap<>(); // their references
   private final java.util.Set<Long> wakes = new java.util.HashSet<>();
@@ -153,6 +156,7 @@ final class ArmLooper {
   ArmLooper(ArmRuntime rt) {
     this.rt = rt;
     net = new ArmSockets(rt, this);
+    inotify = new ArmInotify(rt, this);
     loops = rt.vm.framework.loopers;
   }
 
@@ -295,6 +299,8 @@ final class ArmLooper {
   }
 
   synchronized long transfer(int fd, long ptr, long length, boolean read, long tls) {
+    if (read && inotify.contains(fd)) return inotify.read(fd, ptr, length, tls);
+    if (inotify.contains(fd)) return error(tls, 22);
     if (read && timers.containsKey(fd)) return expired(fd, ptr, length, tls);
     Counter counter = counters.get(fd);
     if (counter != null) return event(fd, counter, ptr, length, read, tls);
@@ -338,6 +344,7 @@ final class ArmLooper {
 
   /** poll(2) events that are true now, or 0. A timer that is still to fire shortens the wait. */
   private int ready(int fd, long[] wait) {
+    if (inotify.contains(fd)) return inotify.ready(fd);
     Counter counter = counters.get(fd);
     if (counter != null) return (counter.value != 0 ? 1 : 0) | (counter.value != -2L ? 4 : 0);
     Pipe p = pipes.get(fd);
@@ -358,6 +365,7 @@ final class ArmLooper {
    * the waiter for that.
    */
   private long stamp(int fd) {
+    if (inotify.contains(fd)) return (long) inotify.arrived(fd) << 32;
     Counter counter = counters.get(fd);
     if (counter != null) return (long) counter.arrived << 32;
     Timer t = timers.get(fd);
@@ -368,9 +376,10 @@ final class ArmLooper {
     return (long) arrived << 32 | (p == null ? 0 : p.freed & 0xffffffffL);
   }
 
-  boolean known(int fd) { return net.sockets.containsKey(fd) || pipes.containsKey(fd) || timers.containsKey(fd) || counters.containsKey(fd); }
+  boolean known(int fd) { return net.sockets.containsKey(fd) || pipes.containsKey(fd) || timers.containsKey(fd) || counters.containsKey(fd) || inotify.contains(fd); }
 
   synchronized int available(int fd) {
+    if (inotify.contains(fd)) return inotify.available(fd);
     ArmSockets.Socket socket = net.sockets.get(fd);
     if (socket != null) return net.available(socket);
     Pipe p = pipes.get(fd);
@@ -568,11 +577,13 @@ final class ArmLooper {
           a = x[3];
         }
         if (pipes.size() >= 1024) return error(tls, 24);
+        if (name.equals("pipe2") && (b & ~0x80800L) != 0) return error(tls, 22);
         int fd = newFd(), other = newFd();
         boolean nonblocking = !name.equals("pipe") && (b & 0x800) != 0;
+        boolean cloexec = !name.equals("pipe") && (b & 0x80000) != 0;
         rt.mem.write(a, 4, fd);
         rt.mem.write(a + 4, 4, other);
-        Pipe left = new Pipe(duplex ? 2 : 0, nonblocking), right = new Pipe(duplex ? 2 : 1, nonblocking);
+        Pipe left = new Pipe(duplex ? 2 : 0, nonblocking, cloexec), right = new Pipe(duplex ? 2 : 1, nonblocking, cloexec);
         left.peer = right;
         right.peer = left;
         pipes.put(fd, left);
@@ -583,6 +594,13 @@ final class ArmLooper {
         // Duplicates share the open descriptor, including the epoll interest set.
         if (b == 0 || b == 1030) {
           return (int) c < 0 || c >= FdNumbers.LIMIT ? error(tls, 22) : duplicate((int) a, -1, (int) c, tls);
+        }
+        if (inotify.contains((int) a)) return inotify.fcntl((int) a, b, c, tls);
+        Pipe pipeFd = pipes.get((int) a);
+        if (pipeFd != null && (b == 1 || b == 2)) {
+          if (b == 1) return pipeFd.cloexec ? 1 : 0;
+          pipeFd.cloexec = (c & 1) != 0;
+          return 0;
         }
         if (b == 1 || b == 2) return known((int) a) || polls.containsKey((int) a) ? b == 1 ? 1 : 0 : error(tls, 9); // FD_CLOEXEC
         ArmSockets.Socket socket = net.sockets.get((int) a);
@@ -610,6 +628,8 @@ final class ArmLooper {
         return error(tls, 22);
       }
       case "epoll_create": case "epoll_create1": {
+        if (name.equals("epoll_create1") && (a & ~0x80000L) != 0) return error(tls, 22);
+        if (name.equals("epoll_create") && (int) a <= 0) return error(tls, 22);
         if (polls.size() >= 128) return error(tls, 24);
         int fd = newFd();
         polls.put(fd, new HashMap<>());
@@ -618,6 +638,7 @@ final class ArmLooper {
       case "epoll_ctl": {
         int fd = (int) c;
         Map<Integer, Watch> watches = polls.get((int) a);
+        if (fd == (int) a) return error(tls, 22);
         if (rt.libc.files.regular(fd)) return error(tls, 1); // a file cannot be watched
         if (watches == null || !known(fd)) return error(tls, 9);
         if (b == 1 && watches.containsKey(fd)) return error(tls, 17);
@@ -683,6 +704,14 @@ final class ArmLooper {
   }
 
   synchronized boolean close(int fd) {
+    if (inotify.contains(fd)) {
+      for (var watches : polls.values()) watches.remove(fd);
+      for (var watching : listeners.values()) watching.remove(fd);
+      inotify.close(fd);
+      notifyAll();
+      rt.libc.files.numbers.free(fd);
+      return true;
+    }
     ArmSockets.Socket socket = net.sockets.get(fd);
     Pipe end = pipes.get(fd);
     Timer t = timers.get(fd);
@@ -712,6 +741,7 @@ final class ArmLooper {
     if (to < 0) to = numbers.take(from);
     else { rt.libc.closeQuietly(to); numbers.claim(to); }
     if (polls.containsKey(source)) polls.put(to, polls.get(source));
+    else if (inotify.contains(source)) inotify.instances.put(to, inotify.instances.get(source));
     else if (socket != null) { socket.refs++; net.sockets.put(to, socket); }
     else if (pipes.containsKey(source)) { pipes.get(source).refs++; pipes.put(to, pipes.get(source)); }
     else if (counters.containsKey(source)) counters.put(to, counters.get(source));

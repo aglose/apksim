@@ -486,7 +486,7 @@ final class Configs {
     return switch (method) {
       case "getDefaultDisplay()" + DISPLAY -> vm.framework.context.instance(DISPLAY);
       case "getCurrentWindowMetrics()" + BOUNDS, "getMaximumWindowMetrics()" + BOUNDS -> bounds();
-      case "isCrossWindowBlurEnabled()Z" -> 0;
+      case "isCrossWindowBlurEnabled()Z" -> 1;
       default -> AddedWindows.invoke(vm, method, a);
     };
   }

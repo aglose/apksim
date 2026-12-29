@@ -90,6 +90,10 @@ final class ArtProc {
     if (path.equals("/proc") || path.equals("/system/bin")) return true;
     if (path.equals("/sys") || path.equals("/sys/devices") || path.equals("/sys/devices/system")
         || path.equals("/sys/devices/system/cpu")) return true;
+    if (path.matches("/sys/devices/system/cpu/cpu\\d+")) {
+      int cpuIdx = parseTid(path.substring("/sys/devices/system/cpu/cpu".length()));
+      return cpuIdx >= 0 && cpuIdx < Runtime.getRuntime().availableProcessors();
+    }
     if (ArtSysfs.of(vm).isDir(path)) return true;
     String p = resolvePrefix(vm, path);
     if (!p.startsWith("/proc/")) return false;
@@ -112,7 +116,7 @@ final class ArtProc {
   /** Lists entries of a virtual directory, or null if not a virtual directory. */
   static String[] list(Vm vm, String path) {
     int pid = Processes.pid();
-    if (path.equals("/proc")) return new String[]{"self", String.valueOf(pid), "meminfo", "cpuinfo"};
+    if (path.equals("/proc")) return new String[]{"self", String.valueOf(pid), "meminfo", "cpuinfo", "uptime"};
     if (path.equals("/system/bin")) return new String[]{"app_process64"};
     if (path.equals("/sys") || path.startsWith("/sys/")) {
       Set<String> names = new TreeSet<>(ArtSysfs.of(vm).children(path));
@@ -120,7 +124,9 @@ final class ArtProc {
       else if (path.equals("/sys/devices")) names.add("system");
       else if (path.equals("/sys/devices/system")) names.add("cpu");
       else if (path.equals("/sys/devices/system/cpu")) {
-        names.add("possible"); names.add("present"); names.add("online");
+        int cores = Runtime.getRuntime().availableProcessors();
+        for (int i = 0; i < cores; i++) names.add("cpu" + i);
+        names.add("possible"); names.add("present"); names.add("online"); names.add("kernel_max");
       }
       return names.isEmpty() && !isDir(vm, path) ? null : names.toArray(new String[0]);
     }
@@ -164,11 +170,17 @@ final class ArtProc {
       return switch (path) {
         case "/sys/devices/system/cpu/possible", "/sys/devices/system/cpu/present", "/sys/devices/system/cpu/online" ->
             (cores == 1 ? "0\n" : "0-" + (cores - 1) + "\n").getBytes(StandardCharsets.UTF_8);
+        case "/sys/devices/system/cpu/kernel_max" ->
+            ((cores - 1) + "\n").getBytes(StandardCharsets.UTF_8);
         default -> null;
       };
     }
     if (path.equals("/proc/meminfo")) return meminfo().getBytes(StandardCharsets.UTF_8);
     if (path.equals("/proc/cpuinfo")) return cpuinfo().getBytes(StandardCharsets.UTF_8);
+    if (path.equals("/proc/uptime")) {
+      double sec = Math.max(1.0, (System.currentTimeMillis() - Processes.of(vm).started() + 11000L) / 1000.0);
+      return String.format(Locale.ROOT, "%.2f %.2f%n", sec, sec).replace("\r", "").getBytes(StandardCharsets.UTF_8);
+    }
     String p = resolvePrefix(vm, path);
     if (!p.startsWith("/proc/")) return null;
     String rest = p.substring(6);

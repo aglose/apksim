@@ -143,6 +143,31 @@ final class GuestReflection {
     return out;
   }
 
+  boolean hasMethodAnnotation(String owner, String name, String descriptor, String annotationType) {
+    DexFile f = vm.declaringDex(owner);
+    if (f == null) return false;
+    int def = f.classDefIndex(owner.substring(1, owner.length() - 1));
+    if (def < 0) return false;
+    int dir = f.i32(f.classDefOffset(def) + 20);
+    if (dir == 0) return false;
+    int nFields = f.i32(dir + 4), count = f.i32(dir + 8);
+    int entries = dir + 16 + 8 * nFields;
+    for (int i = 0; i < count; i++) {
+      int entry = entries + i * 8;
+      DexFile.MethodRef ref = f.method(f.i32(entry));
+      if (!ref.name().equals(name) || !ref.descriptor().equals(descriptor)) continue;
+      int set = f.i32(entry + 4);
+      if (set == 0) return false;
+      for (int k = 0; k < f.i32(set); k++) {
+        DexFile.Cursor c = f.new Cursor(f.i32(set + 4 + k * 4));
+        c.u1(); // any visibility (BUILD, RUNTIME, or SYSTEM)
+        if (f.type(c.uleb()).equals(annotationType)) return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
   Obj memberAnnotation(String owner, boolean field, String name, String descriptor, Type annotation) {
     Annotation value = memberAnnotations(owner, field, name, descriptor, annotation.descriptor()).get(annotation.descriptor());
     return value == null ? null : Annotation.peer(vm, value);

@@ -22,7 +22,32 @@ final class GuestNatives {
   private volatile Path translated; // the APK whose ARM64 code is interpreted
   private volatile ArmRuntime arm;
   private boolean childArm;
+  private volatile List<String> skipped = List.of();
   private final Map<Vm.Obj, GuestDexNative> children = new IdentityHashMap<>();
+
+  void skipLibraries(List<String> specs) {
+    if (specs == null || specs.isEmpty()) { skipped = List.of(); return; }
+    List<String> out = new ArrayList<>();
+    for (String spec : specs) {
+      if (spec == null) continue;
+      for (String part : spec.split(",")) {
+        String name = part.trim();
+        if (!name.isEmpty()) out.add(name);
+      }
+    }
+    skipped = List.copyOf(out);
+  }
+
+  /** Matches Robolectric's ElfLoader.skipped: "foo" -> libfoo.so, or exact file name with or without ".so". */
+  boolean skipped(String soName) {
+    if (soName == null || skipped.isEmpty()) return false;
+    int slash = soName.lastIndexOf('/');
+    String base = slash >= 0 ? soName.substring(slash + 1) : soName;
+    for (String n : skipped) {
+      if (base.equals("lib" + n + ".so") || base.equals(n) || base.equals(n + ".so") || ("lib" + base + ".so").equals(n)) return true;
+    }
+    return false;
+  }
 
   synchronized GuestDexNative child(String owner) {
     if (!childArm || vm.networkAllowed || !translates()) throw failure("child JNI requires --allow-native --translate-arm64 --no-network");
@@ -32,6 +57,10 @@ final class GuestNatives {
   }
 
   void loadChild(String owner, String value, boolean absolute) {
+    if (value != null) {
+      String soName = absolute ? value.substring(value.lastIndexOf('/') + 1) : "lib" + value + ".so";
+      if (skipped(soName)) throw failure((absolute ? value : "lib/" + abi() + "/" + soName) + " is skipped (--skip-library)");
+    }
     GuestDexNative scope = child(owner);
     try {
       if (!absolute && !value.matches("[a-zA-Z0-9_+-][a-zA-Z0-9._+-]{0,199}"))
@@ -119,6 +148,14 @@ final class GuestNatives {
   // System.load on an APK member is a request for a translated module only.
   // The actual filename is always resolved by ArmElf inside the selected APK.
   void loadApkEntry(String path) {
+    Objects.requireNonNull(path);
+    int slash = path.lastIndexOf('/');
+    String soName = slash >= 0 ? path.substring(slash + 1) : path;
+    if (skipped(soName)) throw failure(path + " is skipped (--skip-library)");
+    if (translates() && path.startsWith("/system/lib64/") && ArmElf.systemLibrary(soName)) {
+      armRuntime().load(soName);
+      return;
+    }
     // Also by its place in nativeLibraryDir, which is where the system extracts a compressed library to.
     String prefix = path.contains("!") ? vm.framework.context.sourceDir() + "!/lib/arm64-v8a/lib"
         : vm.framework.context.sourceDir().replaceFirst("/[^/]*$", "/lib/arm64/lib");
@@ -130,6 +167,8 @@ final class GuestNatives {
   void load(String name) {
     try {
       Objects.requireNonNull(name);
+      String soName = "lib" + name + ".so";
+      if (skipped(soName)) throw failure("lib/" + abi() + "/" + soName + " is skipped (--skip-library)");
       if (translates()) armRuntime().load(name);
       else enabled().load(name);
     } catch (IOException e) {

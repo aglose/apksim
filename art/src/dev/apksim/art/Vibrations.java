@@ -184,8 +184,8 @@ final class Vibrations {
     }
     if (owner.equals(MANAGER)) switch (method) {
       case "getDefaultVibrator()" + VIBRATOR -> { return vm.framework.context.instance(VIBRATOR); }
-      case "getVibrator(I)" + VIBRATOR -> { return vm.framework.context.instance(NONE); }
-      case "getVibratorIds()[I" -> { return new int[0]; }
+      case "getVibrator(I)" + VIBRATOR -> { return (int) a[0] == 0 && present(vm) ? vm.framework.context.instance(VIBRATOR) : vm.framework.context.instance(NONE); }
+      case "getVibratorIds()[I" -> { return present(vm) ? new int[]{0} : new int[0]; }
       case "vibrate(" + COMBINED + ")V", "vibrate(" + COMBINED + ATTR + ")V" -> {
         motor.require(VIBRATE);
         Object effect = vm.call(Objects.requireNonNull(a[0]), "defaultEffect", "()" + EFFECT);
@@ -195,14 +195,18 @@ final class Vibrations {
       default -> { return Platform.MISSING; }
     }
     boolean missing = self.type.equals(NONE);
+    boolean activeMotor = !missing && present(vm);
     switch (method) {
       case "getId()I" -> { return -1; }
-      case "hasVibrator()Z" -> { return !missing && present(vm) ? 1 : 0; }
-      case "hasAmplitudeControl()Z", "areEnvelopeEffectsSupported()Z" -> { return 0; }
-      case "getFrequencyProfile()Landroid/os/vibrator/VibratorFrequencyProfile;" -> { return null; }
+      case "hasVibrator()Z" -> { return activeMotor ? 1 : 0; }
+      case "hasAmplitudeControl()Z", "areEnvelopeEffectsSupported()Z" -> { return activeMotor ? 1 : 0; }
+      case "getFrequencyProfile()Landroid/os/vibrator/VibratorFrequencyProfile;" -> {
+        return activeMotor ? vm.framework.context.instance("Landroid/os/vibrator/VibratorFrequencyProfile;") : null;
+      }
       case "getEnvelopeEffectInfo()Landroid/os/vibrator/VibratorEnvelopeEffectInfo;" ->
           { return vm.framework.context.instance("Landroid/os/vibrator/VibratorEnvelopeEffectInfo;"); }
-      case "getQFactor()F", "getResonantFrequency()F" -> { return Float.floatToRawIntBits(Float.NaN); }
+      case "getQFactor()F" -> { return Float.floatToRawIntBits(activeMotor ? 1.5f : Float.NaN); }
+      case "getResonantFrequency()F" -> { return Float.floatToRawIntBits(activeMotor ? 150.0f : Float.NaN); }
       case "areEffectsSupported([I)[I" -> {
         int[] result = new int[((int[]) a[0]).length];
         Arrays.fill(result, 2); // no hardware effects, though some have fallback pulses

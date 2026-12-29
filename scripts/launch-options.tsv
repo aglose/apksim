@@ -105,7 +105,7 @@ option	value	cli	serve	beam	mcp	note
 --setting	value	yes	yes	yes	yes	
 --shot	value	yes	no: writes a file	no: writes a file	no: writes a file	
 --skin	value	yes	yes	yes	no: undecided	
---skip-library	value	yes	no: undecided	no: undecided	no: undecided	
+--skip-library	value	yes	no: undecided	no: undecided	no: undecided	supported on both engines
 --snapshot	flag	yes	no: screenshot-test mode, not an app launch	no: screenshot-test mode, not an app launch	no: screenshot-test mode, not an app launch	
 --soft-keyboard	flag	yes	yes	yes	yes	
 --start-activities	flag	yes	no: test runs only	no: test runs only	no: test runs only	

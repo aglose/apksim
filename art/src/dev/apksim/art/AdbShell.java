@@ -654,6 +654,7 @@ final class AdbShell {
         if (info == null || info.folder() || !path.remove()) throw new IOException("cannot remove file");
         return "";
       }
+      case "logcat" -> { return GuestLog.of(app.vm).shell(a.subList(1, n)); }
     }
     throw new IOException("unsupported shell command or arguments: " + a.get(0));
   }

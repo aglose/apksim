@@ -39,6 +39,7 @@ final class Descriptors {
       this.socket = socket;
     }
     volatile boolean closed;
+    boolean cloexec = true;
     Object handler, listener;
     boolean nativeFile;
     ArmFiles.Open description; // shared file position and status flags, also for translated libc
@@ -111,6 +112,65 @@ final class Descriptors {
       if (!fd.closed && fd.file != null) tmp[n++] = fd.number;
     }
     return java.util.Arrays.copyOf(tmp, n);
+  }
+
+  synchronized String[] openNumbers() {
+    java.util.List<String> list = new java.util.ArrayList<>(open.size() + 3);
+    list.add("0"); list.add("1"); list.add("2");
+    for (int n : open.keySet()) if (n > 2) list.add(Integer.toString(n));
+    return list.toArray(new String[0]);
+  }
+
+  /** Allocate a registered descriptor number for a Java FileDescriptor (F_DUPFD, F_DUPFD_CLOEXEC, dup2). */
+  synchronized Fd registerJavaDup(Vm vm, Object from, int target, int minimum, boolean cloexec) throws IOException {
+    Obj file = null;
+    End end = null;
+    String path = "fd:";
+    FileChannel host = null;
+    int mode = 0;
+    if (from instanceof Fd f) {
+      if (f.closed) return null;
+      if (target >= 0 && target == f.number) return f;
+      int num = target >= 0 ? target : numbers.take(minimum);
+      if (target >= 0) {
+        Fd existing = open.get(target);
+        if (existing != null) close(vm, existing);
+        numbers.claim(target);
+      }
+      Fd copy = copy(f, num, false);
+      copy.cloexec = cloexec;
+      open.put(num, copy);
+      return copy;
+    } else if (from instanceof GuestFiles.Cursor c) {
+      if (!c.open()) return null;
+      Obj access = vm.allocate("Ljava/io/RandomAccessFile;");
+      access.data = vm.storage.cursor(c);
+      file = access;
+      path = c.path == null ? "anon:" : c.path;
+      mode = mode(c);
+    } else if (from instanceof End e) {
+      if (!e.open()) return null;
+      end = e.copy();
+    } else {
+      return null;
+    }
+    int num;
+    if (target >= 0) {
+      Fd existing = open.get(target);
+      if (existing != null) close(vm, existing);
+      numbers.claim(target);
+      num = target;
+    } else {
+      num = numbers.take(minimum);
+    }
+    Fd fd = new Fd(num, file, path, end, host);
+    fd.cloexec = cloexec;
+    if (file != null) {
+      int flags = (mode & WRITE) == 0 ? 0 : (mode & READ) == 0 ? 1 : 2;
+      fd.description = new ArmFiles.Open(file, null, flags | ((mode & APPEND) != 0 ? 0x400 : 0) | (cloexec ? 0x80000 : 0));
+    }
+    open.put(num, fd);
+    return fd;
   }
 
   /** A test that leaks a descriptor cannot keep a host file open in the worker's next guest. */
@@ -311,7 +371,7 @@ final class Descriptors {
   }
 
   /** Bytes written at one end and read at the other, in the guest only. */
-  private static final class Pipe {
+  static final class Pipe {
     private final byte[] buffer;
     Pipe() { this(65536); }
     Pipe(int capacity) { buffer = new byte[capacity]; }
@@ -363,6 +423,47 @@ final class Descriptors {
       notifyAll();
     }
     synchronized int available() { return size == 0 && writerClosed ? -1 : size; }
+  }
+
+  /** Backing bytes and protection bits shared across SharedMemory, its Parcel copies, and Os.mmap. */
+  static final class SharedRegion {
+    final byte[] bytes;
+    volatile int protection = 7; // PROT_READ | PROT_WRITE | PROT_EXEC
+    SharedRegion(int size) { bytes = new byte[size]; }
+    int size() { return bytes.length; }
+    int seals() { return 0x06 | ((protection & 2) == 0 ? 0x10 : 0); }
+  }
+
+  /** One open FileDescriptor view of a SharedRegion. Closing it does not affect duplicates. */
+  static final class SharedBlock implements End {
+    final SharedRegion region;
+    final byte[] bytes;
+    volatile int protection;
+    private volatile boolean open = true;
+    SharedBlock(SharedRegion region) {
+      this.region = region;
+      this.bytes = region.bytes;
+      this.protection = region.protection;
+    }
+    int size() { return region.size(); }
+    int seals() { return region.seals(); }
+    int protection() { return region.protection; }
+    boolean setProtect(int prot) {
+      synchronized (region) {
+        if ((prot & ~region.protection) != 0) return false;
+        region.protection = prot;
+        this.protection = prot;
+        return true;
+      }
+    }
+    @Override public boolean open() { return open; }
+    @Override public int available() { return open ? region.size() : 0; }
+    @Override public End copy() { return new SharedBlock(region); }
+    @Override public void close() { open = false; }
+  }
+
+  static Obj wrapShared(Vm vm, SharedRegion region) {
+    return peer(of(vm).add(null, "memfd:shared", new SharedBlock(region), null, READ | WRITE));
   }
 
   static final class Source extends InputStream implements End {

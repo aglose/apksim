@@ -10,9 +10,11 @@ final class GuestOs {
   static final String OS = "Landroid/system/Os;";
   private static final String S = "Ljava/lang/String;", FD = "Ljava/io/FileDescriptor;";
   private static final int PERM = 1, NOENT = 2, SRCH = 3, INTR = 4, IO = 5, BADF = 9, AGAIN = 11, ACCES = 13, EXIST = 17, NOTDIR = 20, ISDIR = 21, INVAL = 22,
-      MFILE = 24, FBIG = 27, NOSPC = 28, SPIPE = 29, PIPE = 32, NOTEMPTY = 39;
-  private static final int WRONLY = 1, RDWR = 2, CREAT = 0100, EXCL = 0200, TRUNC = 01000, APPEND = 02000, NONBLOCK = 04000, DIRECTORY = 040000;
+      MFILE = 24, FBIG = 27, NOSPC = 28, SPIPE = 29, PIPE = 32, NAMETOOLONG = 36, NOTEMPTY = 39, LOOP = 40;
+  private static final int WRONLY = 1, RDWR = 2, CREAT = 0100, EXCL = 0200, TRUNC = 01000, APPEND = 02000, NONBLOCK = 04000, DIRECTORY = 040000, NOFOLLOW = 0100000;
+  private static final int F_DUPFD = 0, F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, F_DUPFD_CLOEXEC = 1030, F_GET_SEALS = 1034;
   private int mask = 077;
+  private final java.util.Map<Object, Boolean> cloexecFlags = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
   /** An open folder, which can be asked about and synced but not read. */
   private static final class Folder implements Descriptors.End {
@@ -82,13 +84,9 @@ final class GuestOs {
           }
           yield files.info((String) a[0]) == null ? -NOENT : files.mode((String) a[0], (int) a[2]) ? 0 : -PERM;
         }
-        case "status(" + S + FD + "Z[J)I" -> status(vm, (String) a[0], a[1], (int) a[2] != 0, (long[]) a[3]);
-        case "symlinkNative(" + S + S + ")I" -> {
-          String target = (String) a[0], linkPath = (String) a[1];
-          int refused = fresh(files, linkPath);
-          if (refused != 0) yield refused;
-          yield files.symlink(target, linkPath) ? 0 : -ACCES;
-        }
+        case "status(" + S + FD + "[JZ)I" -> status(vm, (String) a[0], a[1], (long[]) a[2], (int) a[3] != 0);
+        case "doSymlink(" + S + S + ")I" -> files.symlink((String) a[0], (String) a[1]);
+        case "doMkfifo(" + S + "I)I" -> files.mkfifo((String) a[0], (int) a[1] & ~of(vm).mask);
         case "transfer(" + FD + "[BIIJZ)I" -> transfer(vm, a[0], (byte[]) a[1], (int) a[2], (int) a[3], (long) a[4], (int) a[6] != 0);
         case "seek(" + FD + "JI)J" -> {
           Object fd = open(a[0]);
@@ -119,11 +117,27 @@ final class GuestOs {
         }
         case "state(" + FD + "I)I" -> state(open(a[0]), (int) a[1]);
         case "copy(" + FD + FD + ")I" -> {
-          Object fd = open(a[0]);
+          Object fd = openOf(a[0]);
           if (fd == null) yield -BADF;
           ((Obj) a[1]).data = fd instanceof GuestFiles.Cursor c ? files.cursor(c) : fd instanceof Descriptors.End end ? end.copy() : fd;
           yield 0;
         }
+        case "doDup2(" + FD + "I)" + FD -> {
+          int number = (int) a[1];
+          if (number < 0 || number >= FdNumbers.LIMIT) yield null;
+          Object fd = openOf(a[0]);
+          if (fd == null) yield null;
+          Object src = a[0] instanceof Descriptors.Handle h ? h.owner : fd;
+          Descriptors.Fd dup = Descriptors.of(vm).registerJavaDup(vm, src, number, 0, false);
+          yield dup == null ? null : dup.handle();
+        }
+        case "fcntl(" + FD + "II)I" -> fcntl(vm, a[0], (int) a[1], (int) a[2]);
+        case "doMmap(JJII" + FD + "J)J" -> GuestMemory.of(vm).mmap(vm, (long) a[0], (long) a[2], (int) a[4], (int) a[5], a[6], (long) a[7]);
+        case "doMunmap(JJ)I" -> GuestMemory.of(vm).munmap((long) a[0], (long) a[2]);
+        case "doMsync(JJI)I" -> GuestMemory.of(vm).msync((long) a[0], (long) a[2], (int) a[4]);
+        case "doMlock(JJ)I" -> GuestMemory.of(vm).mlock((long) a[0], (long) a[2]);
+        case "doMunlock(JJ)I" -> GuestMemory.of(vm).munlock((long) a[0], (long) a[2]);
+        case "doMincore(JJ[B)I" -> GuestMemory.of(vm).mincore((long) a[0], (long) a[2], (byte[]) a[4]);
         case "pipe(" + FD + FD + ")I" -> {
           Descriptors.End[] ends = Descriptors.pipe();
           ((Obj) a[0]).data = ends[0];
@@ -133,22 +147,25 @@ final class GuestOs {
         case "memory(" + FD + ")I" -> { ((Obj) a[0]).data = files.unnamed(); yield 0; }
         case "end(" + FD + ")I" -> {
           if (a[0] instanceof Descriptors.Handle h) yield Descriptors.close(vm, h.owner) ? 0 : -BADF;
-          Object fd = open(a[0]);
+          Object fd = openOf(a[0]);
           if (fd == null) yield -BADF;
+          // Standard descriptors stay valid for the lifetime of the JVM process.
+          if (fd instanceof String) yield 0;
           if (fd instanceof java.io.Closeable c) c.close();
           ((Obj) a[0]).data = "";
           yield 0;
         }
         case "flags(" + FD + ")I" -> {
-          Object fd = open(a[0]);
+          Object fd = openOf(a[0]);
           if (fd == null) yield -BADF;
           if (fd instanceof GuestFiles.Cursor c) yield (c.status.enabled ? APPEND : 0) | (c.write ? c.read ? RDWR : WRONLY : 0);
           if (fd instanceof Descriptors.Source source) yield source.nonblocking() ? NONBLOCK : 0;
           if (fd instanceof Descriptors.Sink sink) yield WRONLY | (sink.nonblocking() ? NONBLOCK : 0);
+          if (fd instanceof Descriptors.SharedBlock) yield RDWR;
           yield "out".equals(fd) || "err".equals(fd) ? WRONLY : 0;
         }
         case "setFlags(" + FD + "I)I" -> {
-          Object fd = open(a[0]);
+          Object fd = openOf(a[0]);
           if (fd == null) yield -BADF;
           int flags = (int) a[1];
           if (fd instanceof Descriptors.Source source) source.nonblocking((flags & NONBLOCK) != 0);
@@ -157,7 +174,15 @@ final class GuestOs {
           else yield -INVAL;
           yield 0;
         }
-        case "link(" + S + ")" + S -> files.readlink((String) a[0]);
+        case "link(" + S + ")" + S -> {
+          String raw = (String) a[0];
+          String sym = files.readlink(raw);
+          if (sym != null) yield sym;
+          String link = GuestFiles.real(raw);
+          if (!link.matches("/proc/(self|" + Processes.pid() + ")/fd/\\d{1,9}")) yield null;
+          Descriptors.Fd fd = Descriptors.of(vm).get(Integer.parseInt(link.substring(link.lastIndexOf('/') + 1)));
+          yield fd == null ? null : fd.path;
+        }
         case "configuration(I)J" -> ArmLibc.configuration((int) a[0]);
         case "variable(" + S + S + "Z)" + S -> {
           if ((int) a[2] != 0) vm.system.variable((String) a[0], (String) a[1]);
@@ -189,11 +214,52 @@ final class GuestOs {
   private static GuestOs of(Vm vm) { return vm.state(GuestOs.class, v -> new GuestOs()); }
 
   /** What the descriptor stands for, or null when it is closed. */
-  private static Object open(Object fd) {
+  static Object openOf(Object fd) {
+    if (fd instanceof Descriptors.Handle h) {
+      if (h.owner.closed) return null;
+      if (h.owner.file != null && h.owner.file.data instanceof GuestFiles.Cursor c) return c.open() ? c : null;
+      if (h.owner.input != null) return h.owner.input.open() ? h.owner.input : null;
+    }
     Object data = fd == null ? null : ((Obj) fd).data;
     if (data instanceof GuestFiles.Cursor c) return c.open() ? c : null;
     if (data instanceof Descriptors.End e) return e.open() ? e : null;
     return "in".equals(data) || "out".equals(data) || "err".equals(data) ? data : null;
+  }
+
+  private static Object open(Object fd) { return openOf(fd); }
+
+  private static int fcntl(Vm vm, Object descriptor, int command, int arg) throws IOException {
+    Object fd = openOf(descriptor);
+    if (fd == null) return -BADF;
+    switch (command) {
+      case F_DUPFD, F_DUPFD_CLOEXEC -> {
+        if (arg < 0 || arg >= FdNumbers.LIMIT) return -INVAL;
+        Object src = descriptor instanceof Descriptors.Handle h ? h.owner : fd;
+        Descriptors.Fd dup = Descriptors.of(vm).registerJavaDup(vm, src, -1, arg, command == F_DUPFD_CLOEXEC);
+        return dup == null ? -BADF : dup.number;
+      }
+      case F_GETFD -> {
+        if (descriptor instanceof Descriptors.Handle h) return h.owner.cloexec ? 1 : 0;
+        return Boolean.TRUE.equals(of(vm).cloexecFlags.get(descriptor)) ? 1 : 0;
+      }
+      case F_SETFD -> {
+        boolean ce = (arg & 1) != 0;
+        if (descriptor instanceof Descriptors.Handle h) {
+          h.owner.cloexec = ce;
+          if (h.owner.description != null) {
+            h.owner.description.flags = (h.owner.description.flags & ~0x80000) | (ce ? 0x80000 : 0);
+          }
+        } else {
+          of(vm).cloexecFlags.put(descriptor, ce);
+        }
+        return 0;
+      }
+      case F_GET_SEALS -> {
+        if (fd instanceof Descriptors.SharedBlock sb) return sb.seals();
+        return -INVAL;
+      }
+      default -> { return -INVAL; }
+    }
   }
 
   private static int fresh(GuestFiles files, String path) {
@@ -207,53 +273,78 @@ final class GuestOs {
     GuestFiles files = vm.storage;
     int access = flags & 3;
     boolean create = (flags & CREAT) != 0;
-    GuestFiles.Info info = files.info(path);
+    boolean nofollow = (flags & NOFOLLOW) != 0;
+    if (nofollow) {
+      GuestFiles.Resolved check = files.resolvePath(path, false);
+      if (check.errno() == 0 && check.node() != null && check.node().target != null) return -LOOP;
+    }
+    GuestFiles.Resolved resolved = files.resolvePath(path, true);
+    if (resolved.errno() != 0 && resolved.errno() != NOENT) return -resolved.errno();
+    GuestFiles.Info info = resolved.node() == null ? null : files.info(resolved.path(), false);
     if (info == null) {
       if (!create) return -NOENT;
-      int refused = fresh(files, path);
+      int refused = fresh(files, resolved.path());
       if (refused != 0) return refused;
-      if (!files.create(path, false)) return -ACCES;
+      if (!files.create(resolved.path(), false)) return -ACCES;
     } else if (create && (flags & EXCL) != 0) return -EXIST;
     else if (info.folder()) {
       if (access != 0 || create) return -ISDIR;
-      into.data = new Folder(path);
+      into.data = new Folder(resolved.path());
       return 0;
     } else if ((flags & DIRECTORY) != 0) return -NOTDIR;
+    if (resolved.node() != null && resolved.node().fifo) {
+      Descriptors.Pipe pipe = resolved.node().fifoPipe();
+      into.data = access == WRONLY ? new Descriptors.Sink(pipe) : new Descriptors.Source(pipe);
+      return 0;
+    }
     // The mode of a new file says nothing about this first descriptor.
-    GuestFiles.Cursor c = files.cursor(path, access != 0, (flags & APPEND) != 0, access != 0 && (flags & TRUNC) != 0);
-    if (info == null) files.mode(path, mode & ~of(vm).mask);
+    GuestFiles.Cursor c = files.cursor(resolved.path(), access != 0, (flags & APPEND) != 0, access != 0 && (flags & TRUNC) != 0);
+    if (info == null) files.mode(resolved.path(), mode & ~of(vm).mask);
     c.read = access != WRONLY;
     into.data = c;
     return 0;
   }
 
-  private static int status(Vm vm, String path, Object descriptor, boolean follow, long[] out) {
+  private static int status(Vm vm, String path, Object descriptor, long[] out, boolean follow) {
     GuestFiles files = vm.storage;
     GuestFiles.Info i;
     if (descriptor == null) {
       if (path == null) return -BADF;
-      i = follow ? files.info(path) : files.lstatInfo(path);
+      GuestFiles.Resolved r = files.resolvePath(path, follow);
+      if (r.errno() != 0) return -r.errno();
+      if (r.node() == null) return -NOENT;
+      i = files.info(r.path(), false);
       if (i == null) return -NOENT;
     } else {
-      Object fd = open(descriptor);
+      Object fd = openOf(descriptor);
       if (fd == null) return -BADF;
       if (fd instanceof GuestFiles.Cursor c) i = files.info(c);
       else if (fd instanceof Folder f) i = files.info(f.path);
-      else {
+      else if (fd instanceof Descriptors.SharedBlock sb) {
+        out[0] = 64768;
+        out[1] = Integer.toUnsignedLong(System.identityHashCode(sb.region)) | 1L;
+        out[2] = 0100600;
+        out[3] = Processes.UID;
+        out[4] = sb.size();
+        out[8] = 1;
+        return 0;
+      } else {
         out[2] = (fd instanceof String ? 0020000 : 0010000) | 0600; // a character device or a pipe
         out[3] = Processes.UID;
+        out[8] = 1;
         return 0;
       }
       if (i == null) return -BADF;
     }
     out[0] = 64768;
     out[1] = i.id();
-    out[2] = (i.symlink() ? 0120000 : i.folder() ? 0040000 : 0100000) | i.mode();
+    out[2] = i.kind() | i.mode();
     out[3] = i.own() ? Processes.UID : 1000;
     out[4] = i.folder() ? 4096 : i.size();
     out[5] = i.modified(); // reads leave no mark, as with noatime
     out[6] = i.modified();
     out[7] = Math.max(i.modified(), i.created());
+    if (out.length > 8) out[8] = i.links();
     return 0;
   }
 

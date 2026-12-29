@@ -94,7 +94,7 @@ final class ArmFiles {
     return true;
   }
 
-  boolean regular(int fd) { return opened(fd) != null; }
+  boolean regular(int fd) { return opened(fd) != null || sharedBlock(fd) != null; }
   boolean directory(int fd) { return dirFds.containsKey(fd); }
 
   /** dup, dup2 to a number, and F_DUPFD from a number on, of a file. -1 if it is not one. */
@@ -228,6 +228,31 @@ final class ArmFiles {
     }
   }
 
+  long addUnnamed(ArmCpu cpu, int flags) {
+    synchronized (rt.vm.storage) {
+      if (descriptors.nativeFull()) return error(cpu, 24);
+      Vm.Obj file = rt.vm.allocate("Ljava/io/RandomAccessFile;");
+      file.data = rt.vm.storage.unnamed();
+      int number = descriptors.addNative(file, flags);
+      if (number >= 0) return number;
+      ((GuestFiles.Cursor) file.data).close();
+      return error(cpu, 24);
+    }
+  }
+
+  long addShared(ArmCpu cpu, Descriptors.SharedRegion region, int flags) {
+    Vm.Obj pfd = Descriptors.wrapShared(rt.vm, region);
+    Descriptors.Fd fd = (Descriptors.Fd) pfd.data;
+    fd.cloexec = (flags & 0x80000) != 0;
+    return fd.number;
+  }
+
+  Descriptors.SharedBlock sharedBlock(int number) {
+    Descriptors.Fd fd = descriptors.get(number);
+    if (fd != null && !fd.closed && fd.input instanceof Descriptors.SharedBlock sb && sb.open()) return sb;
+    return null;
+  }
+
   private long open(ArmCpu cpu, Vm.Obj path, int flags) {
     int mode = flags & 3;
     // O_CREAT, O_EXCL, O_NOCTTY, O_TRUNC, O_APPEND, O_NONBLOCK, O_SYNC, O_LARGEFILE, O_NOFOLLOW, O_CLOEXEC.
@@ -268,10 +293,20 @@ final class ArmFiles {
         if (name.equals("fchmod")) return (b & 07777) == 0600 ? 0 : error(cpu, 1);
         return ((int) b == -1 || b == 10000) && ((int) c == -1 || c == 10000) ? 0 : error(cpu, 1);
       case "fcntl": {
+        Descriptors.SharedBlock sb = sharedBlock((int) a);
+        if (sb != null) {
+          Descriptors.Fd fd = descriptors.get((int) a);
+          if (b == 1) return fd.cloexec ? 1 : 0;
+          if (b == 2) { fd.cloexec = (c & 1) != 0; return 0; }
+          if (b == 3) return 2;
+          if (b == 1034) return sb.seals();
+          return error(cpu, 22);
+        }
         Open open = opened((int) a);
         if (open == null) return error(cpu, 9);
         if (b == 1) return (open.flags & 0x80000) == 0 ? 0 : 1;
         if (b == 2) { open.flags = open.flags & ~0x80000 | ((c & 1) != 0 ? 0x80000 : 0); return 0; }
+        if (b == 1034) return error(cpu, 22); // F_GET_SEALS on non-memfd
         if (b == 3) {
           if (open.file == null) return open.flags & 0xc03;
           // A stream and its dup can have separate Open wrappers around the same file status.
@@ -367,6 +402,16 @@ final class ArmFiles {
         }
         Vm.Obj handle = open == null ? null : open.file;
         if (path == null && handle == null) {
+          Descriptors.SharedBlock sb = sharedBlock((int) a);
+          if (sb != null) {
+            mem.fill(b, 128, 0);
+            mem.write(b + 8, 8, Integer.toUnsignedLong(System.identityHashCode(sb.region)) | 1L);
+            mem.write(b + 16, 4, 0100600);
+            mem.write(b + 20, 4, 1);
+            mem.write(b + 48, 8, sb.size());
+            mem.write(b + 56, 4, 4096);
+            return 0;
+          }
           long inode = rt.libc.looper.socketInode((int) a);
           if (inode == 0) return error(cpu, 9);
           mem.fill(b, 128, 0);
@@ -421,7 +466,11 @@ final class ArmFiles {
             return error(cpu, 13);
           return 0;
         }
-        if (!dir && (c & 0x4000) == 0) return open(cpu, file, (int) c);
+        if (!dir && (c & 0x4000) == 0) {
+          GuestFiles.Resolved res = rt.vm.storage.resolvePath(path, (c & 0x20000) == 0);
+          if (res.errno() == 36 || res.errno() == 20 || res.errno() == 40) return error(cpu, res.errno());
+          return open(cpu, file, (int) c);
+        }
         if (!dir) return error(cpu, exists ? 20 : 2);
         if ((c & 3) != 0) return error(cpu, 21);
         if (dirFds.size() >= 4096) { mem.write(cpu.tls + 96, 4, 24); return -1; }
@@ -470,9 +519,10 @@ final class ArmFiles {
         if (file == null && (open == null || open.source == null)) {
           String dir = dirFds.get((int) a);
           if (dir != null && b == 0 && c == 0) { reading.remove((int) a); return 0; }
+          if (rt.libc.looper.known((int) a)) return error(cpu, 29);
           return error(cpu, dir != null ? 22 : 9);
         }
-        if (open != null && open.source != null && open.source.length() < 0) return error(cpu, 29);
+        if (open != null && open.source != null && open.source.length() < 0) return 0;
         synchronized (rt.vm.storage) {
           long size = file == null ? open.source.length() : (long) rt.vm.call(file, "length", "()J");
           long at = switch ((int) c) {
@@ -515,20 +565,39 @@ final class ArmFiles {
         mem.put(out, text);
         return out;
       }
-      // The guest has one UID and no permission bits that could be changed, no links and no other users.
-      case "chmod": case "fchmodat": return 0;
+      case "chmod": case "fchmodat": {
+        String path = name.equals("chmod") ? mem.string(a, 1024) : at((int) a, b);
+        int mode = (int) (name.equals("chmod") ? b : c);
+        if (path == null) return error(cpu, 9);
+        if (rt.vm.storage.info(path) == null) return error(cpu, 2);
+        return rt.vm.storage.mode(path, mode) ? 0 : error(cpu, 1);
+      }
       case "chown": case "lchown": return error(cpu, 1);
-      case "link": case "symlink": case "symlinkat": return error(cpu, 13); // as SELinux answers an app
+      case "link": return error(cpu, 13); // as SELinux answers an app
+      case "symlink": case "symlinkat": {
+        String target = mem.string(a, 4096);
+        String linkPath = name.equals("symlink") ? mem.string(b, 4096) : at((int) b, c);
+        if (linkPath == null) return error(cpu, 9);
+        int rc = rt.vm.storage.symlink(target, linkPath);
+        return rc == 0 ? 0 : error(cpu, -rc);
+      }
       case "utimensat": case "futimens": case "utime": {
         String path = name.equals("utimensat") ? at((int) a, b) : name.equals("utime") ? mem.string(a, 1024) : null;
         long times = name.equals("utimensat") ? c : b, millis = System.currentTimeMillis();
-        if (name.equals("futimens")) return descriptor((int) a) != null || regular((int) a) ? 0 : error(cpu, 9);
-        if (path == null) return error(cpu, 9);
         if (times != 0) {
           long at = name.equals("utime") ? times + 8 : times + 16, sec = mem.read(at, 8), ns = name.equals("utime") ? 0 : mem.read(at + 8, 8);
           if (ns == 0x3ffffffeL) return 0; // UTIME_OMIT
           if (ns != 0x3fffffffL) millis = sec * 1000 + ns / 1_000_000;
         }
+        if (name.equals("futimens")) {
+          Vm.Obj f = descriptor((int) a);
+          if (f == null) return regular((int) a) ? 0 : error(cpu, 9);
+          if (f.data instanceof GuestFiles.Cursor cur && cur.node() != null) {
+            synchronized (rt.vm.storage) { cur.node().modified = millis; }
+          }
+          return 0;
+        }
+        if (path == null) return error(cpu, 9);
         Vm.Obj file = rt.vm.storage.file(path);
         return (int) rt.vm.call(file, "exists", "()Z") == 0 ? error(cpu, 2)
             : (int) rt.vm.call(file, "setLastModified", "(J)Z", millis) != 0 ? 0 : error(cpu, 13);
@@ -555,6 +624,13 @@ final class ArmFiles {
         return error(cpu, 17);
       }
       case "statvfs": case "fstatvfs": case "statvfs64": case "statfs": case "statfs64": case "fstatfs": case "fstatfs64": {
+        if (name.startsWith("f")) {
+          int fd = (int) a;
+          if (!regular(fd) && !dirFds.containsKey(fd) && sharedBlock(fd) == null) return error(cpu, 9);
+        } else {
+          String path = mem.string(a, 1024);
+          if (system.open(path) == null && rt.vm.storage.info(path) == null) return error(cpu, 2);
+        }
         // The file system of a phone with room left. GuestFiles keeps its own quota.
         long blocks = DeviceStorage.BLOCKS, free = DeviceStorage.FREE;
         boolean vfs = name.contains("vfs");

@@ -400,6 +400,16 @@ final class ArmJni {
       case 6: {
         String name = mem.string(x[1], 4096);
         if (name.startsWith("android/")) return refs.local(vm.classObject("L" + name + ";"));
+        if (cpu.state.nativeThread) {
+          // On a thread attached via AttachCurrentThread, ART searches only the boot/system classloader.
+          String desc = name.startsWith("[") ? name : "L" + name + ";";
+          String elem = desc;
+          while (elem.startsWith("[")) elem = elem.substring(1);
+          if (elem.startsWith("L") && vm.definition(elem) != null && !vm.platform(elem)) {
+            throw new Vm.Thrown(new ClassNotFoundException(name.replace('/', '.')));
+          }
+          return refs.local(vm.findClass(name, false));
+        }
         GuestDexNative scope = cpu.state.child;
         if (scope != null) return refs.local(GuestClass.forLoader(vm, name.replace('/', '.'), false, scope.loader));
         return refs.local(vm.findClass(name, false));

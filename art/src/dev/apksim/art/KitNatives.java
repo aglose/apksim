@@ -26,6 +26,7 @@ final class KitNatives {
     if (owner.equals(SensorControls.MANAGER)) return SensorControls.call(vm, key, a);
     if (owner.equals(ArtFold.EXTENSIONS)) return ArtFold.of(vm).nativeCall(vm, key, a);
     if (owner.equals(GuestOs.OS)) return GuestOs.call(vm, key, a);
+    if (owner.equals("Landroid/os/SharedMemory;")) return sharedMemory(vm, key, a);
     return switch (owner + "." + key) {
       case "Landroid/os/SystemProperties;.configured(Ljava/lang/String;)Ljava/lang/String;" ->
           ArtProps.of(vm).get(vm, (String) Interpreter.identity(a[0]));
@@ -127,6 +128,34 @@ final class KitNatives {
       case "Landroid/media/ImageWriter;.post(Landroid/view/Surface;[BII)V" -> { ((GuestSurface) ((Vm.Obj) a[0]).data).post((byte[]) a[1], (int) a[2], (int) a[3]); yield null; }
       default -> throw new UnsupportedOperationException("kit native " + owner + "." + key);
     };
+  }
+
+  private static Object sharedMemory(Vm vm, String key, Object[] a) {
+    final String pfd = Descriptors.PFD;
+    return switch (key) {
+      case "createFd(I)" + pfd -> Descriptors.wrapShared(vm, new Descriptors.SharedRegion((int) a[0]));
+      case "isSharedFd(" + pfd + ")Z" -> sharedBlock(a[0]) != null ? 1 : 0;
+      case "bytesFd(" + pfd + ")[B" -> {
+        Descriptors.SharedBlock b = sharedBlock(a[0]);
+        yield b == null ? null : b.bytes;
+      }
+      case "protectFd(" + pfd + ")I" -> {
+        Descriptors.SharedBlock b = sharedBlock(a[0]);
+        yield b == null ? 0 : b.protection();
+      }
+      case "setProtectFd(" + pfd + "I)Z" -> {
+        Descriptors.SharedBlock b = sharedBlock(a[0]);
+        yield b != null && b.setProtect((int) a[1]) ? 1 : 0;
+      }
+      default -> throw new UnsupportedOperationException("SharedMemory." + key);
+    };
+  }
+
+  private static Descriptors.SharedBlock sharedBlock(Object pfd) {
+    if (pfd instanceof Vm.Obj o && o.data instanceof Descriptors.Fd fd && !fd.closed && fd.input instanceof Descriptors.SharedBlock b && b.open()) {
+      return b;
+    }
+    return null;
   }
 
   private static Object access(ArmMemory mem, String key, Object[] a) {
