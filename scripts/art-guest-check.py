@@ -47,12 +47,6 @@ def suite(args, check):
                                     "sendCharacterSyncAndKeyDownUpEditTheFocusedEditText",
     })
     check("UI Automation and windows", {
-        "conformance.UiAutomatorConformanceTest": (
-            "aClickByTextLands setTextFillsAField scrollUntilFindsARecyclerViewRowFarDown "
-            "scrollUntilGoesThroughTallRecyclerViewItems scrollUntilFindsARowFarDown "
-            "aScrollEventsSourceIsTheScrolledView untilGoneWaitsForARemoval pressBackClosesADialog "
-            "theDisplaySizeIsTheAppsDisplay setOrientationLeftTurnsTheActivity "
-            "theHierarchyDumpHasTheTexts executeShellCommandReturnsItsOutput"),
         "CoveredWindowsTest": "withNoDialogTheActivityIsReported aFullScreenDialogHidesTheActivity "
                               "aPopupOpenedBeforeAFullScreenDialogIsCoveredToo aPopupOpenedAfterAFullScreenDialogStaysUnderIt "
                               "aSmallModalDialogHidesTheActivity aNonModalDialogLeavesTheActivityReported "
@@ -63,7 +57,15 @@ def suite(args, check):
                          "aFilterGetsAnEventThatComesLater aWaitGivesAWorkerTheTimeItNeeds "
                          "aTapOnAViewStillSlidingInLandsOnIt looksAtAScreenThatNeverStopsAnimating",
     }, flags=("-e", "uiaEngine", "true"))
-    check("AndroidX activity, fragment, lifecycle, and navigation conformance", {
+    check("UI Automator conformance", {
+        "conformance.UiAutomatorConformanceTest": (
+            "aClickByTextLands setTextFillsAField scrollUntilFindsARecyclerViewRowFarDown "
+            "scrollUntilGoesThroughTallRecyclerViewItems scrollUntilFindsARowFarDown "
+            "aScrollEventsSourceIsTheScrolledView untilGoneWaitsForARemoval pressBackClosesADialog "
+            "theDisplaySizeIsTheAppsDisplay setOrientationLeftTurnsTheActivity "
+            "theHierarchyDumpHasTheTexts executeShellCommandReturnsItsOutput"),
+    }, flags=("-e", "uiaEngine", "true"))
+    check("AndroidX activity and fragment conformance", {
         "conformance.ActivityConformanceTest": (
             "backGoesToTheLastAddedEnabledCallback registeringForAResultAfterStartThrows "
             "recreateKeepsTheViewModelAndItsSavedState closingTheScenarioClearsViewModels "
@@ -74,6 +76,8 @@ def suite(args, check):
             "createdStateDestroysTheView recreateRestoresArgumentsAndState backPopsTheBackStack "
             "fragmentResultReachesItsListener fragmentResultWaitsForStarted dialogFragmentShowsAndBackDismissesIt "
             "childFragmentFollowsItsParent nonCancelableDialogIgnoresBack backCallbackFollowsTheViewLifecycle"),
+    })
+    check("AndroidX lifecycle and navigation conformance", {
         "conformance.LifecycleConformanceTest": (
             "processLifecycleIsResumedWithAnActivity processLifecycleStopsAfterItsDelay "
             "repeatOnLifecycleRestartsItsBlock lifecycleScopeEndsWithTheActivity "
@@ -85,17 +89,19 @@ def suite(args, check):
             "composeNavigationKeepsSaveableStateAcrossBack predictiveBackCancelledThenCompleted"),
         "conformance.RotationConformanceTest": "aRotationWhileStoppedDoesNotPauseAgain",
     })
-    check("AndroidX Compose UI, Foundation, and Material 3 conformance", {
+    check("AndroidX Compose UI and Foundation conformance", {
         "conformance.ComposeUiConformanceTest": (
             "positionInWindowFollowsOffsetAndDensity compositionLocalsMatchResources aRequestedFocusTakesKeyEvents "
             "aLongPressIsNotATap derivedStateRecomposesOnlyOnChange anAndroidViewTakesClicks "
             "systemBarInsetsMatchTheView backHandlerTakesBackWhileEnabled lifecycleOwnerIsTheActivityResumed "
-            "anAnimationFollowsThePausedClock saveableStateIsRestored anImeActionRunsTheKeyboardAction "
-            "windowInfoContainerSizeIsTheWindows"),
+            "anAnimationFollowsThePausedClock saveableStateIsRestored "
+            "anImeActionRunsTheKeyboardAction windowInfoContainerSizeIsTheWindows"),
         "conformance.ComposeFoundationConformanceTest": (
             "scrollToIndexMakesItFirstVisible aSwipeFlingsAndSettles keyedItemsKeepStateWhenReordered "
             "aPagerSwipeSettlesOnTheNextPage animateScrollToPageEndsThere typedTextReachesTheState "
             "aClickEmitsPressAndRelease performScrollToMovesTheScrollState"),
+    })
+    check("AndroidX Material 3 conformance", {
         "conformance.Material3ConformanceTest": (
             "aSnackbarActionIsReported aShortSnackbarTimesOut aDropdownItemIsPickedAndTheMenuCloses "
             "backDismissesADropdownMenu aSliderFollowsDragAndSemantics switchAndCheckboxToggle "
@@ -114,14 +120,10 @@ def suite(args, check):
             "itemTouchHelperSwipeDismisses scrollPositionSurvivesRecreate aGridSpanLookupLaysOutRows "
             "anAccessibilityScrollPagesTheList aSwipeOnANestedListScrollsOnlyIt"),
     })
-    check("AndroidX persistence, threading, and background work conformance", {
+    check("AndroidX threading and Room conformance", {
         "conformance.ChoreographerThreadConformanceTest": (
             "aThreadsChoreographerHasFrameAfterFrame threadsAndTheMainThreadHaveTheirFramesSideBySide "
             "aThreadThatRunsLateKeepsHavingFrames aThreadThatEndsWithAFrameAskedForLeavesTheOthersTheirs"),
-        "conformance.DataStoreConformanceTest": (
-            "anEditIsReadBack dataEmitsEachEdit aNewStoreOnTheFileReadsWhatTheLastWrote "
-            "twoActiveStoresOnOneFileFail aFailedEditLeavesTheOldValue aCorruptFileThrowsWithoutAHandler "
-            "aCorruptFileIsReplacedByTheHandler theDelegateIsOneStorePerProcess"),
         "conformance.LatchConformanceTest": (
             "aTimedAwaitSeesAPostToTheMainThread aTimedAwaitSeesADelayedPost anUntimedAwaitSeesAPostToTheMainThread "
             "aLatchNobodyCountsDownTimesOut aWorkerCountingDownEndsTheWait anInterruptEndsTheWait "
@@ -133,6 +135,12 @@ def suite(args, check):
             "suspendInsertsAndQueries aFlowQueryEmitsAgainAfterAnInsert anInvalidationObserverHearsAWrite "
             "aTransactionRollsBackOnException aFileDatabaseKeepsItsRowsAcrossReopen "
             "aMigrationRunsWhenAnOlderVersionIsOpened aDestructiveFallbackStartsEmpty aMissingMigrationThrows"),
+    })
+    check("AndroidX DataStore, Animator, and WorkManager conformance", {
+        "conformance.DataStoreConformanceTest": (
+            "anEditIsReadBack dataEmitsEachEdit aNewStoreOnTheFileReadsWhatTheLastWrote "
+            "twoActiveStoresOnOneFileFail aFailedEditLeavesTheOldValue aCorruptFileThrowsWithoutAHandler "
+            "aCorruptFileIsReplacedByTheHandler theDelegateIsOneStorePerProcess"),
         "conformance.ValueAnimatorConformanceTest": (
             "anInfiniteRepeatCountReadsBackAsInfinite anInfiniteAnimatorKeepsRepeating"),
         "conformance.WorkManagerConformanceTest": (
@@ -140,7 +148,7 @@ def suite(args, check):
             "aRetryRunsAgainAfterItsBackoff uniqueWorkKeepKeepsTheFirst uniqueWorkReplaceCancelsTheFirst "
             "cancellingStopsACoroutineWorker unmetConstraintsKeepWorkEnqueued anInitialDelayHoldsTheWorkFirst"),
     })
-    check("Core framework lifecycle, focus, broadcasts, IME, and compat", {
+    check("Core framework lifecycle, focus, and broadcasts", {
         "FinishLifecycleTest": (
             "closeWithAParkInOnStopDestroysOnceAfterTheStop moveToDestroyedWithAParkInOnStopDestroysOnceAfterTheStop "
             "finishInOnResumeWaitsForTheResumeToEnd closeAfterFinishDestroysOnce finishAndRemoveTaskDestroysOnce "
@@ -153,6 +161,8 @@ def suite(args, check):
             "twoPlainBroadcastsAreBothDelivered twoOrderedBroadcastsAreBothDelivered "
             "orderedBroadcastsAfterAStickyOneReachTheirResultReceivers "
             "aPlainBroadcastAheadOfAnOrderedOneLeavesItsResultAlone anExplicitBroadcastReachesOnlyItsComponent"),
+    })
+    check("Core framework IME and compat", {
         "InputConnectionTest": (
             "theFocusedViewHasOneOpenConnection restartInputAsksAgain "
             "aDialogsEditorTakesTheConnectionAndGivesItBack aViewThatGoesClosesItsConnection"),
@@ -164,13 +174,17 @@ def suite(args, check):
             "uidAndPackageOverloadsAgree compatCommandListsWhatWasAsked chmodAppliesTheMode "
             "gapsCommandAnswers hiddenApiExemptionsIsNotAGap"),
     })
-    check("App journeys upgrade", {
+    check("App journeys upgrade (part 1)", {
         "upgrade.AppJourneyUpgradeTest": (
             "searchAndTheSavedFilterNarrowTheListTogether recreationKeepsTheCounterTheSearchTheFilterAndTheSavedPlaces "
             "recreationForgetsWhatIsOnlyRemembered aHalfFilledBookingAndItsDialogSurviveRecreation "
             "aDateTypedThenPickedOnTheCalendar theBudgetSliderFollowsTheFingerToBothEnds "
             "theStepperStopsAtItsLimitsAndOneTransportIsChosen bookingFromTheEndOfThePageShowsASnackbar "
-            "theListKeepsItsPlaceWhileAPageIsOpen theLastRowScrollsClearOfTheFabAndTheNavigationBar "
+            "theListKeepsItsPlaceWhileAPageIsOpen"),
+    })
+    check("App journeys upgrade (part 2)", {
+        "upgrade.AppJourneyUpgradeTest": (
+            "theLastRowScrollsClearOfTheFabAndTheNavigationBar "
             "theMenuFollowsWhatThereIsToClear aRenamedTripIsThereForTheNextActivity "
             "aHardwareKeyboardEditsTheTripNote anInputMethodComposesTheSearch "
             "aNightConfigurationPaintsTheDarkPalette eachCaptureShowsTheContentSetLast "
