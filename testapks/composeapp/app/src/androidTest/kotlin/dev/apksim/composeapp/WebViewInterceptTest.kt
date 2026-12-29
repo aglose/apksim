@@ -12,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import dev.apksim.plugin.part.Pong
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -22,6 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -146,6 +148,20 @@ class WebViewInterceptTest {
     assertEquals("nothing a device does not say", emptySet<String>(), headers.keys.filter { it == "cookie" || it == "host" || it.startsWith("x-") || it.startsWith("sec-fetch") }.toSet())
     assertTrue("only the page is", requests.none { it.isForMainFrame && it !== page })
     assertEquals("it", of("/data.json").single().requestHeaders.entries.single { it.key.equals("X-Asks", true) }.value)
+  }
+
+  /** A library's client names a class of an optional dependency that the app does not have, in a method nobody calls. */
+  private inner class NamesAMissingClass : WebViewClient() {
+    @Suppress("unused") fun forTheOptionalOne(pong: Pong) = pong.hashCode()
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = text("<title>there</title>")
+    override fun onPageFinished(view: WebView, url: String) { heard += "finished $url" }
+  }
+
+  @Test fun aClientMayNameAClassTheAppLacks() {
+    assertThrows(ClassNotFoundException::class.java) { Class.forName("dev.apksim.plugin.part.Pong") }
+    val web = web(NamesAMissingClass())
+    loads(web, "https://example.invalid/")
+    assertEquals("there", evaluate(web, "document.title"))
   }
 
   @Test fun anAnswerWithNothingInItIsAnError() {

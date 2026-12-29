@@ -574,6 +574,8 @@ Each profile has one set of cookies: what it gives `CookieManager` is in its pag
 ## Requests the app answers
 `shouldInterceptRequest` (`PageRequests`, `SimWebView.intercept`), either form of it. WebKit has no such question for http(s). The proxy reads the requests in its place
 (network.md "Read, once somebody asks"), from the first page of a client whose class has such a method of its own (`asks`) until the test's reset. An app without one is as before: a pipe, HTTP/2.
+A client with a public method that names a class the app lacks counts as having one: the JVM resolves the types of all public methods to answer, and throws
+(`aClientMayNameAClassTheAppLacks`).
 - **Whose request it is:** all pages share the one proxy, so each view's rule list has one more rule, which puts the header `X-Apksim-View` with the view's random number on every request
   (`modify-headers`, whose patterns `_setActiveContentRuleListActionPatterns:` allows; private). Workers, `srcdoc` frames and synchronous requests have it as well. The proxy takes it out again.
   `PageRequests` checks that the marked view belongs to the connection's profile before calling its client.

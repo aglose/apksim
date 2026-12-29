@@ -50,6 +50,8 @@ final class PageRequests {
         return false;
       } catch (NoSuchMethodException e) {
         throw new AssertionError(e);
+      } catch (LinkageError e) {  // a client that names a class the app lacks, in some method nobody calls: WebView does not look
+        return true;
       }
     });
   }
