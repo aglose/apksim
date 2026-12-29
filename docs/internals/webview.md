@@ -619,6 +619,9 @@ elements without knowing of pages. It was one empty view before.
 - *Who makes it*: `PageScripts.TREE`, a walk over the document in the world of our own scripts (`Mac.evaluate(..., watch)`), which a page cannot see or
   change, at most 5000 elements. Same-origin frames and open shadow roots are in it. WebKit's own accessibility tree was not used: it is asked across processes, element
   by element, and its roles are the Mac's.
+- A closed `<details>` is walked for its first `<summary>` and the elements `checkVisibility()` says are drawn; its bare
+  text is left out. macOS 15's WebKit appears to give that text boxes (inferred from the release package check on
+  `macos-15`, which passed on macOS 26). Text the page's CSS forces visible there is not told.
 - Before the tree crosses to Java, the page limits its strings to 65,536 UTF-16 code units each and 1,048,576 in all,
   apart from the fixed class, role and input type names. A cut leaves a surrogate pair whole. An id or URL that does not fit is omitted.
   These limits bound the text transferred, not the size of the DOM or the work of computing a label.
