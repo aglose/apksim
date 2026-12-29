@@ -4919,6 +4919,7 @@ public class Host {
       case "clear-text" -> {
         Nodes.Node editor = focusedEditor(a.length > 1 ? a[1] : null);
         if (editor == null || !editor.setText("")) return Answers.failed("error: cannot clear the focused editor");
+        FlightRecorder.editorCleared();
       }
       case "type64" -> {
         // type64 BASE64: UTF-8 text typed as it is, spaces included (a command line splits on whitespace).
