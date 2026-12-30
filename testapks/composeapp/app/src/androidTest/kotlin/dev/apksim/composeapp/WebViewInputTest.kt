@@ -1439,6 +1439,17 @@ class WebViewInputTest {
     }
   }
 
+  /** The same where only the layout for the other width has such a part. */
+  @Test fun aViewOfAnotherWidthIsMeasuredAgain() = inRoomOf(1000) { holder ->
+    onMain { holder.layoutParams = FrameLayout.LayoutParams(400, 1000) }
+    waitFor("the smaller width") { onMain { web.width } == 400 }
+    load("""<style>#a { height: 3000px } #b { height: 50px } @media (min-width: ${600 / density}px) { #a { height: 100vh } }</style><div style='overflow:hidden'><div id=a></div><div id=b></div></div>""")
+    waitFor("as high as there is room") { onMain { web.height } == 1000 }
+    Thread.sleep(500)
+    onMain { holder.layoutParams = FrameLayout.LayoutParams(800, 1000) }
+    waitFor("as high as its page") { onMain { web.height } in 50..(60 * density).toInt() }
+  }
+
   private fun inRoomOf(height: Int, block: (FrameLayout) -> Unit) {
     lateinit var holder: FrameLayout
     page("", setUp = {
