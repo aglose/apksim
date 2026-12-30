@@ -183,6 +183,45 @@ class WebViewDialogsTest {
     }
   }
 
+  /** The page stays, so its dialog is the app's to answer: WebKit runs `popstate` before it tells of the move. */
+  @Test fun aMoveWithinThePageKeepsItsDialogs() {
+    val waits = AtomicReference<JsResult>()
+    screen(page, object : WebChromeClient() {
+      override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+        waits.set(result)
+        return true
+      }
+    }) {
+      load("$AT/page")
+      js("window.said = 'nothing'; history.pushState(1, '', '/two'); addEventListener('popstate', () => { window.said = String(confirm('leave?')) }); 0")
+      waitFor("the entry") { onMain { web.canGoBack() } }
+      onMain { web.goBack() }
+      waitFor("the confirm of goBack") { waits.get() != null }
+      onMain { waits.getAndSet(null).confirm() }
+      said("true")
+      waitFor("the move back") { onMain { web.url } == "$AT/page" }
+      js("window.said = 'nothing'; 0")
+      onMain { web.loadUrl("$AT/page#place") }
+      waitFor("the confirm of loadUrl") { waits.get() != null }
+      onMain { waits.getAndSet(null).confirm() }
+      said("true")
+      assertEquals("/page#place", js("location.pathname + location.hash"))
+      // One that is open already is still the app's to answer, and the move waits for it.
+      js("setTimeout(() => { window.first = confirm('open') }); 0")
+      waitFor("the open one") { waits.get() != null }
+      val open = waits.getAndSet(null)
+      onMain { web.loadUrl("$AT/page#other") }
+      onMain { open.confirm() }
+      waitFor("the next confirm") { waits.get() != null }
+      onMain { waits.getAndSet(null).confirm() }
+      waitFor("the move") { js("location.hash") == "#other" }
+      assertEquals(true, js("window.first"))
+      // From one load within the page to another away from it.
+      load("$AT/next")
+      assertEquals("/next", js("location.pathname"))
+    }
+  }
+
   /** The page's script goes on to its next dialog, which must not hold up the load either. */
   @Test fun aLoadLeavesTheNextDialogBehindToo() {
     val waits = AtomicReference<JsResult>()
