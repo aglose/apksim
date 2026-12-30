@@ -161,6 +161,7 @@ On an Apple Silicon Mac (macOS 14 or later, backed by WKWebView) and in the Linu
 - With `--engine art --webview offline` on macOS, local HTML with an HTTPS base shares cookies with
   the guest's `CookieManager`. HttpOnly values stay private to the app. Call `flush()` to save cookies in
   the guest data slot. These pages cannot fetch web resources.
+- AndroidX WebKit's `WebViewCompat.addWebMessageListener` (`WEB_MESSAGE_LISTENER`) works with text messages. A reply to a frame inside the page does not reach it, and there are no message ports or ArrayBuffers. The ART engine supports it on macOS.
 - On macOS the JVM runtime supports AndroidX WebKit `MULTI_PROFILE`. Call [`WebViewCompat.setProfile`](https://developer.android.com/reference/androidx/webkit/WebViewCompat#setProfile(android.webkit.WebView,java.lang.String)) before the first load, script evaluation or profile query.
   Views with the same name share cookies and local storage. Profile names and cookies last across launches. Local storage and cache last for the run.
   To [delete a profile](https://developer.android.com/reference/androidx/webkit/ProfileStore#deleteProfile(java.lang.String)), do so before opening it in that run.

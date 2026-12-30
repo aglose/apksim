@@ -439,7 +439,7 @@ public final class Mac {
         case EV_BRIDGE -> onBridge(() -> {
           String result = null;
           try {
-            if (v != null) result = v.bridge.call(s[0]);
+            if (v != null) result = v.asked(s[0], s.length > 1 ? s[1] : null, n[3] != 0);
           } finally {
             nativeAnswer(key, result);
           }

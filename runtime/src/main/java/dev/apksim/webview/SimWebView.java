@@ -87,9 +87,41 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
           profile = WebProfile.get((String) args[0], true);
           yield null;
         }
+        case "addWebMessageListener" -> {
+          messages.add((String) args[0], (String[]) args[1], (java.lang.reflect.InvocationHandler) args[2]);
+          yield null;
+        }
+        case "removeWebMessageListener" -> {
+          messages.remove((String) args[0]);
+          yield null;
+        }
         default -> throw SupportLibGlue.missing(method.getName());
       };
     };
+  }
+
+  /** What a page's script asks of the app (EV_BRIDGE), on the bridge thread. */
+  String asked(String json, String origin, boolean main) {
+    return WebMessageListeners.isMessage(json) ? messages.call(json, origin, main) : bridge.call(json);
+  }
+
+  /** A page's message for the app's WebMessageListener. */
+  void message(java.lang.reflect.InvocationHandler listener, Object... message) {
+    if (destroyed) return;
+    Object[] args = new Object[message.length + 1];
+    args[0] = webView;
+    System.arraycopy(message, 0, args, 1, message.length);
+    try {
+      WebMessageListeners.deliver(listener, args);
+    } catch (RuntimeException | Error e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  void reply(String script) {
+    if (!destroyed && page != null) Mac.evaluate(page, script, null);
   }
 
   WebProfile profile() { return profile; }
@@ -103,6 +135,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   private final float density;
   private final WebSettings settings = new KeptWebSettings();
   final JsBridge bridge = new JsBridge();
+  private final WebMessageListeners messages = new WebMessageListeners(this);
   final Handler handler = new Handler(Looper.getMainLooper());
   private final PageInput input;
   private final PageField field;
@@ -402,6 +435,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
       front = back = null;
     }
     bridge.clear();
+    messages.clear();
     client = null;
     chrome = null;
     downloads = null;
@@ -472,7 +506,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     String scheme = scheme(to);
     if (scheme.equals("javascript")) {
       evaluateJavaScript(Uri.decode(to.substring("javascript:".length())), null);
-    } else if (page == null && to.trim().equalsIgnoreCase("about:blank") && bridge.isEmpty()) {
+    } else if (page == null && to.trim().equalsIgnoreCase("about:blank") && bridge.isEmpty() && messages.isEmpty()) {
       blank(to);
     } else if (scheme.equals("data") || scheme.equals("about") || testPage(scheme)) {
       load("loadUrl", asciiUrl(to), null, null, to, null, false, 0);
@@ -749,7 +783,8 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
 
   /** What runs in each document before its own scripts. */
   private String script() {
-    String objects = bridge.script();
+    String objects = bridge.script(), listeners = messages.script();
+    if (listeners != null) objects = objects == null ? listeners : listeners + ";" + objects;  // first: before anything that could read its key
     if (!(arriving != null ? arrivingHandled : handled).isEmpty()) objects = objects == null ? PageScripts.BODIES : objects + ";" + PageScripts.BODIES;
     if (settings.getAllowFileAccessFromFileURLs() || settings.getAllowUniversalAccessFromFileURLs()) return objects;
     return objects == null ? PageScripts.NO_READING : objects + ";" + PageScripts.NO_READING;
@@ -1093,6 +1128,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
         if (!started) return;  // the app has asked for another since, and hears of that one
         coming = null;
         bridge.committed();
+        messages.committed();
         if (n[2] == 0) dataUrl = null;  // the page went there itself
         boolean server = fetched(scheme(s[0])) && dataUrl == null;
         boolean reloaded = n[2] != 0 && server && asked.equals(pageUrl) && (target == null ? form == 0 : target == history.current());

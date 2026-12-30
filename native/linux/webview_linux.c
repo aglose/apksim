@@ -3087,6 +3087,7 @@ static void do_create_ready(void *arg) {
   webkit_settings_set_allow_top_navigation_to_data_urls(s, TRUE);
   webkit_settings_set_media_playback_requires_user_gesture(s, TRUE);
   webkit_settings_set_enable_smooth_scrolling(s, FALSE);
+  webkit_settings_set_enable_page_cache(s, FALSE);  // a page left is gone, as on a Mac and a device: going back loads it again
   webkit_settings_set_default_charset(s, "utf-8");
   disable_webview_features(s);
   webkit_web_view_set_is_muted(v->web, TRUE);

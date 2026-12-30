@@ -154,6 +154,15 @@ calls the one that has it. Three things behind that were null, so an app that as
   (`SupportLibGlue`): handlers it casts to its own copies of Chromium's boundary interfaces, so methods go by name. All providers list `ALGORITHMIC_DARKENING`: "there" from Android 13 on, but
   called only in the WebView's half. A feature is added to `SupportLibGlue.FEATURES` with its methods, never by itself. The class is in the runtime's jar under Chromium's name, so an app that looks for it in its
   own loader finds it, which on a device it does not.
+  `WEB_MESSAGE_LISTENER` (`WebMessageListeners`) is listed where there are pages. The page's object calls through `prompt()` like `JsBridge`'s, but answers at once and the app hears it on
+  its main thread. The app may trust the origin and frame it is told. On a Mac they are WebKit's (`EV_BRIDGE`), and the rules are checked against those. **On Linux they are the script's**, as WebKitGTK
+  does not say who called `prompt()`: read before any of the page's runs, but a page that prepares a frame before it goes elsewhere might plant them. A message or a reply counts only with its load's
+  key. The script is strict and keeps the key out of the text of every function a page can reach: `arguments` and `toString()` gave it away. The origin is `window.origin`, as a `srcdoc` frame's `location.origin` is `null`.
+  A move within the page (`goBack()` over `pushState()`, `loadUrl("#x")`) is a load with a script of its own, but the document keeps its first: loads are kept until another document is there.
+  Going back to another document loads it again, with a script of its own: WebKit keeps no pages (`_setUsesPageCache:`, and `enable-page-cache` on Linux).
+  A page from a file is under the rule `file://`, and the app is told the origin `null`, as on an API 36 emulator. So does ART (`WebMessages.handle`).
+  A document has one reply proxy, for all its messages. Anything but a string throws, as in Chromium. Not here: ports, ArrayBuffers (a feature of their own, not listed), and replies to a frame
+  inside the page (said on stderr).
 - `ServiceWorkerController.getInstance()` (`SimServiceWorkers`): the settings are kept, nothing goes by them.
 - `TracingController.getInstance()` (`SimTracing`): starts, stops and refuses; the trace is `{"traceEvents":[]}`.
 
@@ -806,7 +815,7 @@ In the Linux Docker image (`docker/Dockerfile`, `ARG ENABLE_WEBVIEW=1`), `SimRun
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (30 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewInterceptTest` (19, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (63, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewInterceptTest` (19, the same), `WebViewMessageListenerTest` (11, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (63, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

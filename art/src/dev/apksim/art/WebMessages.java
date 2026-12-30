@@ -250,7 +250,8 @@ final class WebMessages {
       Object[] incomingPorts = materializeIncomingPorts(d, m.get("ports"), frameToken, origin);
       int replyId = nextReplyId.getAndIncrement();
       replies.put(replyId, new ReplyBinding(d, name, frameToken, origin));
-      Obj uri = GuestUri.parse(origin);
+      // A file's page is file:// for the rules, ports and replies, as WebKit has it. Android tells the app "null".
+      Obj uri = GuestUri.parse(origin.equals("file://") ? "null" : origin);
       vm.callStatic(Web.GLUE, "deliverWebMessage",
           "(Landroid/webkit/WebView;Ljava/lang/reflect/InvocationHandler;Ljava/lang/String;[" + PORT + "Landroid/net/Uri;ZLjava/lang/String;I)V",
           web.peer, l.handler, data, incomingPorts, uri, mainFrame ? 1 : 0, name, replyId);

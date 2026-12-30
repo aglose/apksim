@@ -13,12 +13,13 @@ import java.lang.reflect.Proxy;
  */
 public final class SupportLibGlue {
   // AndroidX gates MULTI_PROFILE on isMultiProcessEnabled(). Only WKWebView has separate stores here.
-  private static final boolean PROFILES = HostOs.MAC && !Boolean.getBoolean("apksim.beamSandbox")
+  private static final boolean PAGES = !Boolean.getBoolean("apksim.beamSandbox")
       && !"false".equals(System.getProperty("apksim.webview")) && System.getProperty("apksim.runtime") != null
       && java.nio.file.Files.isRegularFile(HostOs.runtimeLib("libwebview"));
+  private static final boolean PROFILES = HostOs.MAC && PAGES;
   private static final String[] FEATURES = PROFILES
-      ? new String[] {"ALGORITHMIC_DARKENING", "MULTI_PROCESS_QUERY", "MULTI_PROFILE"}
-      : new String[] {"ALGORITHMIC_DARKENING"};
+      ? new String[] {"ALGORITHMIC_DARKENING", "WEB_MESSAGE_LISTENER", "MULTI_PROCESS_QUERY", "MULTI_PROFILE"}
+      : PAGES ? new String[] {"ALGORITHMIC_DARKENING", "WEB_MESSAGE_LISTENER"} : new String[] {"ALGORITHMIC_DARKENING"};
 
   private SupportLibGlue() {}
 
@@ -46,7 +47,7 @@ public final class SupportLibGlue {
         yield WebProfile.store();
       }
       case "createWebView" -> {
-        if (!PROFILES) throw missing(method.getName());
+        if (!PAGES) throw missing(method.getName());
         yield ((SimWebView) Proxy.getInvocationHandler(((WebView) args[0]).getWebViewProvider())).boundary();
       }
       case "getWebkitToCompatConverter" -> converter();

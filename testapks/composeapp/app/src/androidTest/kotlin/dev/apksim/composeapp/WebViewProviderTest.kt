@@ -127,6 +127,10 @@ class WebViewProviderTest {
       WebViewFeature.WEB_MESSAGE_PORT_POST_MESSAGE to { port().postMessage(WebMessageCompat("hello")) },
       WebViewFeature.WEB_MESSAGE_PORT_SET_MESSAGE_CALLBACK to { port().setWebMessageCallback(object : WebMessagePortCompat.WebMessageCallbackCompat() {}) },
       WebViewFeature.WEB_MESSAGE_PORT_CLOSE to { port().close() },
+      WebViewFeature.WEB_MESSAGE_LISTENER to {
+        WebViewCompat.addWebMessageListener(web, "app", setOf("*")) { _, _, _, _, _ -> }
+        WebViewCompat.removeWebMessageListener(web, "app")
+      },
     )
     // Of what WebView hands a client, or another name for one above.
     val told = setOf("SAFE_BROWSING_WHITELIST", "SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST", "RECEIVE_WEB_RESOURCE_ERROR", "RECEIVE_HTTP_ERROR",

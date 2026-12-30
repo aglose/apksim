@@ -1991,11 +1991,13 @@ static NSString *methodOf(id load) {
 static NSString *frameOrigin(WKFrameInfo *frame) {
   if (!frame) return @"null";
   WKSecurityOrigin *so = frame.securityOrigin;
-  NSString *proto = so.protocol.lowercaseString;
-  if (!([proto isEqualToString:@"http"] || [proto isEqualToString:@"https"]) || !so.host.length) return @"null";
+  NSString *proto = so.protocol.lowercaseString, *host = so.host.lowercaseString ?: @"";
+  BOOL web = [proto isEqualToString:@"http"] || [proto isEqualToString:@"https"];
+  // A sandboxed frame or a data: page has no protocol. A file has no host, and is file:// as in window.origin.
+  if (!proto.length || (web && !host.length)) return @"null";
   NSInteger def = [proto isEqualToString:@"https"] ? 443 : 80;
-  if (so.port == 0 || so.port == def) return [NSString stringWithFormat:@"%@://%@", proto, so.host.lowercaseString];
-  return [NSString stringWithFormat:@"%@://%@:%ld", proto, so.host.lowercaseString, (long)so.port];
+  if (!web || so.port == 0 || so.port == def) return [NSString stringWithFormat:@"%@://%@", proto, host];
+  return [NSString stringWithFormat:@"%@://%@:%ld", proto, host, (long)so.port];
 }
 
 static NSString *urlOrigin(NSURL *url) {
