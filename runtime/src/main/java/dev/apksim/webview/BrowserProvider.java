@@ -44,6 +44,8 @@ public interface BrowserProvider {
   interface Page extends AutoCloseable {
     long id();
     void resize(int width, int height, int openWidth, boolean openHeight, float density);
+    /** Before a resize: whether the view was laid out as high as its page, so there is room for it. Of use where a page that has no room is laid out otherwise (Linux). */
+    default void room(boolean enough) {}
     void shown(boolean visible);
     void transparent(boolean transparent);
     void focus(boolean focused);

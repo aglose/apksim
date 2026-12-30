@@ -497,6 +497,9 @@ public final class Mac {
 
   static native void nativeResize(long id, int width, int height, int openWidth, boolean openHeight, float density);
 
+  /** With the next resize; webview_linux.c alone has it. */
+  static native void nativeRoom(long id, boolean enough);
+
   static native void nativeShown(long id, boolean shown);
 
   static native void nativeTransparent(long id, boolean transparent);

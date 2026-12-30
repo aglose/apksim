@@ -530,6 +530,7 @@ struct SimView {
   gboolean old_facts;  // what is being told is of the page before
   gboolean leaving;  // it just fitted at the view's height: the next height is the one without it
   gboolean stays_giant;  // that one is longer than the view again, so its height depends on the view's: no more switching
+  gboolean room, next_room;  // the view's last layout was as high as the page; next_room: what the next resize brings
   int left;  // how often it fitted at the view's height lately. A page that changes a while after its window does would go on for good
   double left_at;
   gboolean by_view;  // the page has another height at the view's: with more room it is asked for its own again
@@ -612,6 +613,8 @@ static void map_error(GError *err, const char **out_domain, int64_t *out_code) {
 #define WINDOW_SIDE 4096  // of the X display: a window is no larger
 #define MOST_LEFT 3
 
+static gboolean view_is_longer(SimView *v);
+
 /**
  * A page longer than the view that asks it for its height (there is no more room), or than a picture can be: it is laid out for
  * the view's height and scrolls in it, and a picture is of what it has scrolled to. A view as high as SimWebView.drawnHeight
@@ -626,6 +629,13 @@ static gboolean view_is_giant(SimView *v) {
   if (MAX(v->width_px, v->height_px) > WINDOW_SIDE) return FALSE;  // the window is smaller: pictured whole, or its end would be missing
   if (v->left > MOST_LEFT) return FALSE;  // it does not settle: pictured whole from its top until the next page or width
   if (v->stays_giant) return v->open_width <= 0;  // (at open width: pictured whole, as below)
+  return !v->room && view_is_longer(v);
+}
+
+/** Whether the page is longer than its view is now. Where there is room (SimView.room) it just grew, and its view is about to. */
+static gboolean view_is_longer(SimView *v) {
+  double d = v->density > 0 ? v->density : 1.0f;
+  double h = v->content_h * d;
   if (v->open_width > 0 && v->content_w * d > v->open_width + d) return FALSE;
   int drawn = MIN(16384, (16 << 20) / CLAMP(v->width_px, 1, 16384));
   return v->height_px > 0 && v->height_px < drawn && h > v->height_px + d;
@@ -910,7 +920,7 @@ static void view_content(SimView *v, int64_t cw, int64_t ch) {
   v->content_w = cw;
   v->content_h = ch;
   gboolean is_giant = view_is_giant(v);
-  if (v->leaving && is_giant) {
+  if (v->leaving && (is_giant || view_is_longer(v))) {
     v->stays_giant = TRUE;
     is_giant = view_is_giant(v);
   }
@@ -2249,6 +2259,7 @@ static void view_next_input(SimView *v) {
 }
 
 static void queue_input(SimView *v, InputItem *item) {
+  if (v->left <= MOST_LEFT) v->left = 0;  // what the user does may well make it fit, again and again
   item->next = NULL;
   if (v->in_tail) v->in_tail->next = item;
   else v->in_head = item;
@@ -3026,6 +3037,7 @@ static void do_create_ready(void *arg) {
   v->open_width = a->open_width;
   v->open_height = a->open_height;
   v->density = a->density > 0 ? a->density : 1.0f;
+  v->room = v->next_room = TRUE;  // (SimWebView.make)
   v->java_script = TRUE;
   v->decisions = g_hash_table_new_full(g_int64_hash, g_int64_equal, free, free_decision_item);
   v->forms = g_hash_table_new_full(g_int64_hash, g_int64_equal, free, NULL);
@@ -3219,6 +3231,7 @@ static void do_resize_ready(void *arg) {
     // At another width it may be another page (@media), whatever its height was due to.
     gboolean more_room = was_giant && (wider || (v->by_view && a->h - v->height_px > ceilf(v->density)));
     if (wider) v->left = 0;
+    v->room = v->next_room;
     v->width_px = a->w > 0 ? a->w : 1;
     v->height_px = a->h > 0 ? a->h : 1;
     v->open_width = a->open_width;
@@ -3258,6 +3271,23 @@ typedef struct BoolArg {
   int64_t ident;
   gboolean val;
 } BoolArg;
+
+static void do_room_ready(void *arg) {
+  BoolArg *a = (BoolArg *)arg;
+  SimView *v = view_find(a->ident);
+  if (v && !v->destroyed) v->next_room = a->val;
+  free(a);
+}
+
+static void do_room(void *arg) { when_ready(do_room_ready, arg); }
+
+JNIEXPORT void JNICALL Java_dev_apksim_webview_Mac_nativeRoom(JNIEnv *env, jclass c, jlong ident, jboolean enough) {
+  (void)env; (void)c;
+  BoolArg *a = calloc(1, sizeof(BoolArg));
+  a->ident = (int64_t)ident;
+  a->val = enough ? TRUE : FALSE;
+  on_gtk(do_room, a);
+}
 
 static void do_shown_ready(void *arg) {
   BoolArg *a = (BoolArg *)arg;

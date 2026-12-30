@@ -74,6 +74,7 @@ final class NativeBrowser implements BrowserProvider {
 
     @Override public long id() { return id; }
     @Override public void resize(int w, int h, int openW, boolean openH, float d) { if (!closed) nativeResize(id, w, h, openW, openH, d); }
+    @Override public void room(boolean enough) { if (!closed && name.equals("webkit-linux")) nativeRoom(id, enough); }
     @Override public void shown(boolean v) { if (!closed) nativeShown(id, v); }
     @Override public void transparent(boolean t) { if (!closed) nativeTransparent(id, t); }
     @Override public void focus(boolean f) { if (!closed) nativeFocus(id, f); }

@@ -182,6 +182,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   private boolean unboundedWidth;
   private boolean unboundedHeight;
   private boolean openHeight;  // what the page was last told
+  private boolean room = true;  // that too: the last layout was as high as the page
   private int openWidth;
   private static boolean saidTooLong;
 
@@ -291,6 +292,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     if (h <= 0) h = dm.heightPixels;
     readOpen();
     BrowserProvider.Page made = Mac.create(this, Math.min(w, MAX_SIDE), drawnHeight(w, h), openWidth, openHeight, density, settings.getUserAgentString(), dark(), handled, before);
+    room = true;  // as the page has it, until a layout says otherwise
     if (Color.alpha(background) < 255) made.transparent(true);
     return made;
   }
@@ -1421,11 +1423,17 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     openWidth = unboundedWidth ? webView.getResources().getDisplayMetrics().widthPixels : 0;
   }
 
+  private boolean enoughRoom(int h) {
+    return unboundedHeight || h >= (int) Math.ceil(contentHeight * density);
+  }
+
   private void viewport(int w, int h) {
     if (page == null) return;
     readOpen();
+    room = enoughRoom(h);
     undrawn = true;
     for (BrowserProvider.Page p : arriving == null ? new BrowserProvider.Page[] {page} : new BrowserProvider.Page[] {page, arriving}) {
+      p.room(room);
       p.resize(Math.min(w, MAX_SIDE), drawnHeight(w, h), openWidth, openHeight, density);
     }
     updateShown();
@@ -1445,7 +1453,8 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
     boolean wasHeight = openHeight;
     int wasWidth = openWidth;
     readOpen();
-    if (wasHeight != openHeight || wasWidth != openWidth) viewport(right - left, bottom - top);
+    // Now, as a page that grew is higher than its view until this layout, also where there is room for it.
+    if (wasHeight != openHeight || wasWidth != openWidth || openHeight && room != enoughRoom(bottom - top)) viewport(right - left, bottom - top);
     return changed;
   }
 

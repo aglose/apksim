@@ -30,6 +30,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -1485,6 +1486,26 @@ class WebViewInputTest {
     }
   }
 
+  /** What a page adds to itself where there is room, without an end in a ScrollView: its window stays as it is. */
+  @Test fun aPageThatAddsToItselfIsNotResized() {
+    for ((scrolls, fills) in listOf(true to false, true to true, false to false)) page("", setUp = {
+      (it.web.parent as ViewGroup).removeView(it.web)
+      it.setContentView((if (scrolls) ScrollView(it).apply { isFillViewport = fills } else FrameLayout(it)).apply { addView(it.web, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) })
+    }) {
+      load("<style>div { height: 60px; background: #f00 }</style><div></div>", "resize")
+      if (!fills) waitFor("the first height, scrolls $scrolls") { onMain { web.height } in 1..(100 * density).toInt() }
+      Thread.sleep(500)
+      val before = js("lines.length + ' ' + innerHeight")  // (at the top, as a page is measured where its picture changes)
+      val rounds = if (scrolls) 20 else 8  // 1260 and 540 of the page's pixels: longer than the display, and not
+      for (i in 1..rounds) {
+        js("document.body.prepend(document.createElement('div')); document.body.firstChild.style.background = 'hsl(${i * 40} 100% 50%)'; ''")
+        waitFor("higher, scrolls $scrolls, round $i") { onMain { web.height } >= (60 * (i + 1) * density).toInt() }
+      }
+      Thread.sleep(500)
+      assertEquals("resizes and height, scrolls $scrolls, fills $fills", before, js("lines.length + ' ' + innerHeight"))
+    }
+  }
+
   /** As [aPageThatFitsAtOneHeightOnlyKeepsItsLayout], where the page changes a while after its window does. */
   @Test fun aPageThatChangesLateKeepsItsLayout() = inRoomOf(1700) {
     load("""<style>#tall { animation: colours 1s infinite } @keyframes colours { from { background: #f00 } to { background: #00f } }</style><div id=tall style='height:3000px'></div><script>
@@ -1494,6 +1515,15 @@ class WebViewInputTest {
     val before = number("lines.length")
     Thread.sleep(1500)
     assertEquals("resized again and again", before, number("lines.length"), 0.0)
+    drag(100f, 300f, 100f, 200f)
+    Thread.sleep(1500)
+    val height = onMain { web.height }
+    val colour = onMain {
+      val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+      web.draw(Canvas(bitmap).apply { translate(-100f, -web.scrollY - (height / 2f).coerceAtMost(150f)) })
+      bitmap.getPixel(0, 0).also { bitmap.recycle() }
+    }
+    assertTrue("drawn after a touch, $height high: ${Integer.toHexString(colour)}", Color.green(colour) == 0 && Color.red(colour) + Color.blue(colour) > 200)
   }
 
   /** The same of a page without a doctype, whose height is not at least its window's. */

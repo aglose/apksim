@@ -164,7 +164,9 @@ width (`aViewOfAnotherWidthIsMeasuredAgain`), and while the window is higher for
 (`aTapDoesNotChangeTheLayout`). A page that keeps switching, as its script answers a new height a while later, is pictured
 whole from its top after three switches within five seconds of each other, until the next page or another width
 (`aPageThatChangesLateKeepsItsLayout`). Not done: a page that had been scrolled in a view that then shows all of it keeps its
-own scroll position.
+own scroll position. A page that grows is longer than its view until the next layout, also where there is room or no end to it
+(a ScrollView): `Page.room` tells whether the last layout gave the view the page's height, and only where it did not is the
+page laid out for the view's (`aPageThatAddsToItselfIsNotResized`). What the user does starts the count of switches again.
 
 ## Input
 What a view gets as a MotionEvent or KeyEvent goes to the page, so control commands, the window, Espresso, UiAutomator and

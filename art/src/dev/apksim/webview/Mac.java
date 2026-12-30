@@ -92,6 +92,7 @@ public final class Mac {
   static native void nativeDestroy(long id);
   static native void nativeResize(long id, int w, int h, int openWidth, boolean openHeight, float density);
   static native void nativeShown(long id, boolean shown);
+  static native void nativeRoom(long id, boolean enough);  // Linux, which this engine has no pages on
   static native void nativeTransparent(long id, boolean transparent);
   static native void nativeLoad(long id, long token, byte[] data, String mime, String base, String agent, String script, boolean js, boolean dark, long form, long item, boolean anew, String[] headers, String encoding);
   static native void nativePost(long id, long form, byte[] url, byte[] body);
