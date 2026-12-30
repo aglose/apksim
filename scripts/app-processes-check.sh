@@ -281,9 +281,13 @@ python3 "$HERE/drive.py" "$PORT" "back" "settle" "$(am "WebActivity --es do ask\
 FROM="$(wc -l < "$LOG")"
 python3 "$HERE/drive.py" "$PORT" "$(am "AnswerActivity --es stay 1")" "wait 1500" > /dev/null
 LAST="$(tail -n "+$((FROM + 1))" "$LOG" | grep -oE "WebActivity (restarts|has the result.*)" | tr '\n' ' ')"
-if [[ "$LAST" == "WebActivity has the result while stopped " ]]; then echo "PASS an activity that stays behind another gets a result without starting"
+if [[ -z "$LAST" ]]; then echo "PASS an activity that stays behind another neither starts for a result nor hears of it"
 else FAILED=1; echo "FAIL a result behind another activity: $LAST"; fi
-python3 "$HERE/drive.py" "$PORT" "back" "settle" "back" "settle" "$(am HereDialog)" "wait 500" > /dev/null
+python3 "$HERE/drive.py" "$PORT" "back" "wait 1000" > /dev/null
+LAST="$(tail -n "+$((FROM + 1))" "$LOG" | grep -oE "WebActivity (restarts|has the result.*|resumed)" | tr '\n' ' ')"
+if [[ "$LAST" == "WebActivity restarts WebActivity has the result while stopped WebActivity resumed"* ]]; then echo "PASS it hears of it once it starts again"
+else FAILED=1; echo "FAIL the result behind another activity, once in front: $LAST"; fi
+python3 "$HERE/drive.py" "$PORT" "back" "settle" "$(am HereDialog)" "wait 500" > /dev/null
 FROM="$(wc -l < "$LOG")"
 web "a redirect of another process leads back to the one below" "$(am "WebActivity --es do redirect")" "HereDialog resumed"
 first "which hears of it before it resumes" "HereDialog new intent" "HereDialog resumed"

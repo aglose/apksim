@@ -10,7 +10,13 @@
     </activity>
     <activity android:name=".Client$Page" />
     <activity android:name=".Client$DialogPage" android:theme="@android:style/Theme.Material.Light.Dialog" />
+    <activity android:name=".Client$Two" />
     <activity android:name=".Client$Late" />
+    <activity android:name=".Client$Again" />
+    <activity android:name=".Client$HandOff" />
+    <activity android:name=".Client$Alone" />
+    <activity android:name=".Client$Mixed" />
+    <activity android:name=".Client$Between" />
     <activity android:name=".Client$Cover" />
     <activity android:name=".Client$Waiting" />
     <activity android:name=".Client$Outside" />

@@ -55,6 +55,7 @@ import org.robolectric.annotation.ConscryptMode;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.annotation.SQLiteMode;
+import org.robolectric.shadows.ApksimResults;
 import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.shadows.ShadowChoreographer;
 import org.robolectric.shadows.ShadowLooper;
@@ -2796,7 +2797,12 @@ public class Host {
       return;
     }
     if (stopped) c.restart();
-    if (!a.isResumed() && (stopped || target == 2)) c.resume();
+    if (!a.isResumed() && (stopped || target == 2)) {
+      Host h = current;
+      if (h != null) h.controls.results().deliverHeld(c);
+      if (a.isFinishing()) return;  // in its onActivityResult: the caller's next pass ends it
+      c.resume();
+    }
     if (target == 1 && a.isResumed()) c.pause();
   }
 
@@ -2908,12 +2914,13 @@ public class Host {
           moveTo(above, 0);
           destroyActivity(above);
         });
-        results.finished(above);
+        results.finishedAway(above);
       }
       // As ActivityThread: a resumed one is paused around onNewIntent; a stopped one gets it before onRestart.
       String runPkg = running.get().getPackageName();
       withPkg(runPkg, () -> {
         if (running.get().isResumed()) running.pause();
+        results.deliverHeld(running);  // a device sends pending results before new intents
         delivered.setExtrasClassLoader(running.get().getClassLoader());
         if (callerPkg != null) {
           String previousReferrer = ReflectionHelpers.getField(running.get(), "mReferrer");
@@ -2956,15 +2963,15 @@ public class Host {
     }
   }
 
-  /**
-   * The next start the app asked for, or null. Robolectric keeps each in two lists, one after the other: the intents, then
-   * the same with the request code (-1 for a plain start). An app may start from any thread, so this reads the list written
-   * last: a start found in the first one alone was taken for a plain one, and the app never heard of its result.
-   */
-  private ShadowActivity.IntentForResult nextStart() {
-    ShadowActivity.IntentForResult start = shadowOf(app).getNextStartedActivityForResult();
-    if (start != null) shadowOf(app).getNextStartedActivity();  // one from the other list too, which nothing reads
-    return start;
+  /** A start, and the activity that was on top as it was asked for: another one asked for with it may be there by now. */
+  private record Asked(ShadowActivity.IntentForResult start, String target, ActivityController<? extends Activity> by) {}
+
+  private final ArrayDeque<Asked> asked = new ArrayDeque<>();
+
+  /** The next start the app asked for, or null. */
+  private Asked nextStart() {
+    for (ApksimResults.Start s : ApksimResults.started()) asked.add(new Asked(s.start(), s.target(), stack.peek()));
+    return asked.poll();
   }
 
   // The activities another process of the app runs (AwayActivity in the default one, AwayActivities in that one).
@@ -3157,7 +3164,6 @@ public class Host {
   }
 
   private void updateActivityStack() throws Exception {
-    ShadowActivity.IntentForResult start;
     ActivityResults results = controls.results();
     boolean forwards = AppProcesses.other();  // whose activities the app's default process starts
     if (forwards) {
@@ -3165,18 +3171,19 @@ public class Host {
       awayActivities(results);
       AppProcesses.forwardActivities();  // before one that starts another and finishes (a redirect) says that it has finished
     }
-    while (!forwards && (start = nextStart()) != null) {
+    for (Asked ask; !forwards && (ask = nextStart()) != null; ) {
+      ShadowActivity.IntentForResult start = ask.start;
       controls.startedByApp();
       if (desktop != null) {
-        startDesktop(start);
+        startDesktop(ask);
         continue;
       }
       Intent next = start.intent;
       ComponentName c = next.getComponent();
-      ActivityController<? extends Activity> asking = stack.peek();
+      ActivityController<? extends Activity> asking = ask.by;
       Activity requester = asking == null ? null : asking.get();
       boolean forResult = requester != null && start.requestCode >= 0;
-      ActivityResults.Request request = forResult ? new ActivityResults.Request(asking, start) : null;
+      ActivityResults.Request request = forResult ? new ActivityResults.Request(asking, next, start.requestCode, ask.target) : null;
       // Delivered by the system for another app (SystemLink): the token its result goes back under.
       int token = next.getIntExtra(SystemLink.TOKEN_EXTRA, 0);
       if (token != 0) next.removeExtra(SystemLink.TOKEN_EXTRA);
@@ -3227,18 +3234,21 @@ public class Host {
       }
       // (One started for another app's result is a new activity: an onNewIntent would lose its token.)
       if (!forResult && token == 0 && deliverToRunning(c.getClassName(), next)) continue;
+      Activity under = stack.isEmpty() ? null : stack.peek().get();  // not always the requester: see Asked
       List<ActivityController<? extends Activity>> cleared = clearsTask(next) ? new ArrayList<>(stack) : List.of();
       start(c.getClassName(), next);
       // The task's earlier activities finish (issue 892), and a no-history one (a splash, a sign-in screen) once an
       // opaque start covers it, as a device finishes it on stop: the loops below stop and destroy them.
       Activity top = stack.peek().get();
-      boolean leaves = requester != null && !top.isFinishing() && noHistory(requester);
+      // (The one that asked, too: a see-through one asked for with this one may be between them.)
+      Activity left = under != null && !under.isFinishing() && noHistory(under) ? under : requester != null && noHistory(requester) ? requester : null;
+      boolean leaves = left != null && left != top && !top.isFinishing();
       // Whether one of another process covers it is known with its picture: it may take another theme as it is made.
-      if (leaves && top instanceof AwayActivity stand && !stand.drawn()) stand.covers = requester;
+      if (leaves && top instanceof AwayActivity stand && !stand.drawn()) stand.covers = left;
       boolean covered = leaves && !(top instanceof AwayActivity stand && !stand.drawn()) && !seeThrough(top);
       Crashes.app(() -> {
         for (ActivityController<? extends Activity> old : cleared) if (!old.get().isFinishing()) old.get().finish();
-        if (covered && !requester.isFinishing()) requester.finish();
+        if (covered && !left.isFinishing()) left.finish();
         return null;
       });
       if (forResult) results.started(stack.peek(), request);
@@ -3261,7 +3271,8 @@ public class Host {
         .setComponent(new ComponentName(info.packageName, info.name));
   }
 
-  private void startDesktop(ShadowActivity.IntentForResult start) throws Exception {
+  private void startDesktop(Asked ask) throws Exception {
+    ShadowActivity.IntentForResult start = ask.start;
     Intent next = start.intent;
     ComponentName c = next.getComponent();
     DesktopTasks.Asker asker = DesktopTasks.caller(next);
@@ -3287,7 +3298,7 @@ public class Host {
     ActivityResults results = controls.results();
     boolean forward = (next.getFlags() & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0;
     ActivityResults.Request request = found != null && start.requestCode >= 0
-        ? new ActivityResults.Request(asking, start) : null;
+        ? new ActivityResults.Request(asking, next, start.requestCode, ask.target) : null;
     if (forward && start.requestCode >= 0) {
       System.err.println("[apksim] refusing FLAG_ACTIVITY_FORWARD_RESULT with requestCode >= 0: " + next);
       if (request != null) Crashes.app(() -> results.cancel(request));
@@ -3485,6 +3496,12 @@ public class Host {
     results.finished(done);
   }
 
+  /** The same for one that does not return to who started it: that one hears of it as it resumes. */
+  private static void finishedAway(ActivityResults results, ActivityController<? extends Activity> done) {
+    if (Main.HAS_PLUGINS) ServicePlugins.forward(results);
+    results.finishedAway(done);
+  }
+
   private void finishActivities(ArrayDeque<ActivityController<? extends Activity>> stack) {
     ActivityResults results = controls.results();
     boolean popped = false;
@@ -3504,6 +3521,7 @@ public class Host {
           Crashes.app(() -> {
             if (done.get().isResumed()) withPkg(donePkg, done::pause);
             if (isStopped(below.get())) withPkg(below.get().getPackageName(), below::restart);
+            results.deliverHeld(below);  // of those that finished over this one before
             finished(results, done);
             // The caller can finish inside its callback. Let the next iteration deliver its
             // own result before resuming the activity underneath it.
@@ -3521,7 +3539,7 @@ public class Host {
           moveTo(done, 0);  // a clear-task start's old activities may be paused or stopped already
           destroyActivity(done);
         });
-        finished(results, done);
+        finishedAway(results, done);
         if (below != null) arrange(new ArrayList<>(stack), controls.away());
       }
     }
@@ -3542,7 +3560,7 @@ public class Host {
         moveTo(c, 0);  // onStop first: arrange leaves a finishing one as it was (paused, in a hand-off)
         destroyActivity(c);
       });
-      finished(results, c);
+      finishedAway(results, c);
       removed = true;
     }
     // What it covered may now show: under a see-through top, the one below it is paused and visible again (it

@@ -259,18 +259,23 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   launcher activity. Another intent for the same activity still makes a new one (`adb-check.py`, `activity_flags`). It also comes back from `home`, where a device refuses
   an app's own start from the background. Not done: in a test run (`--instrument --start-activities`) such a start still makes an activity; `FLAG_ACTIVITY_RESET_TASK_IF_NEEDED`
   (a launcher's icon, a device's `monkey`), with which a device only brings the task to the front also when another activity started it.
-  A start is read from Robolectric's list with the request codes (`Host.nextStart`), which it writes after the plain list of
+  A start is read from Robolectric's list with the request codes (`ApksimResults.started`), which it writes after the plain list of
   intents. An app may start from any thread (a share library does): one read from the plain list in between was taken for a
   start without a result, and the app waited for good. A thread that shared 50 times
   while three others shared without a result got 12 to 20 answers, now 50 (`apksim://documents`, `ci-smoke.sh`). Equal intents hide it, as
   the entry of one counts for another.
+  Starts the app asked for in one go (two calls in a row, `startActivities`, `TaskStackBuilder`) are taken in that order, so the
+  last one is on top, and each is the start of the activity that asked for it (`ApksimResults.started`): Robolectric gives the last one first,
+  which left the first one on top, and a second one's result went to the first. A result that comes while another activity is over the
+  one that asked waits (`ActivityResults.finishedAway`) until that one resumes (`Host.moveTo`), after its onStart and before its onResume, or gets a new intent,
+  which comes after its results. So does the cancel of a start that nothing takes. Another process's go over in order too (`AppProcesses.forwardActivities`).
   A start that a running activity takes itself is delivered to its onNewIntent, not stacked (`Host.deliverToRunning`,
   issue 336: singleTask/singleInstance, singleTop on top, CLEAR_TOP with SINGLE_TOP or a non-standard mode; those
   above it finish; not a start for a result, which stacks as before. Starts that finish activities, which stayed
   stopped with their windows up (`adb-check.py` checks each): NEW_TASK | CLEAR_TASK starts a new instance and
   finishes every activity that was in the stack (issue 892: one more per app restart); CLEAR_TOP alone on a standard
   activity finishes it and those above it, then makes it again; a no-history activity (FLAG_ACTIVITY_NO_HISTORY or
-  android:noHistory) finishes once an opaque start covers it (a see-through one leaves it paused). Not done: one
+  android:noHistory) finishes once an opaque start covers it, also one asked for in the same go (a see-through one leaves it paused). Not done: one
   stopped later (`home`, or an opaque start over the see-through one), which a device also finishes; `ci-smoke.sh` checks it on `apksim://signin`; an activity that finishes in onCreate, a redirect trampoline, is not arranged in `Host.start`, so the one below stays paused until the pending start's onNewIntent, issue 435: `apksim://signin?strict=1` cancels on a resume with no callback).
   An activity's `startIntentSender` sends the fill-in intent with the PendingIntent (`StartActivityTest`): Robolectric keeps
   it for a test to read and starts the activity without it. As there, the flags to set and clear are not applied.
@@ -284,7 +289,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   A caller finishing inside its callback leaves the next resume to the next return. Keep the queued request
   code and capture the fragment target at start (ApksimResults): Robolectric's receiveResult looks up the
   last filter-equal intent, so a nested start of the same page changed the outer request code from 105 to 106.
-  The ordering change is limited to a direct return in a running app. Task clearing, cross-app delivery and
+  This is for a direct return in a running app. An answer with another activity still over the caller waits, as above, also over a
+  `process-death` (`ActivityResults.restored`; not over a `kill-restore`, whose new process knows no request). Cross-app delivery and
   instrumentation retain their separate paths. See scripts/check-activity-results.py.
   A device may defer the stop until a window transition ends. Host stops the caller once covered, so a
   child that finishes during that transition can still see a different sequence (test-app.md, result-fixture).

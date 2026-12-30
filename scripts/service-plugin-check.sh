@@ -117,6 +117,25 @@ wait $!
 grep -q 'outside activity 12 -1 answer' "$out/run.log"
 grep -q 'system: result 77 -1 ' "$out/run.log"
 test "$(grep -c 'system: result 77' "$out/run.log")" -eq 1
+# An answer that waits for an activity under another one outlives the process too: the activity hears of it once it is in front.
+APKSIM_LOGCAT=1 run --control "$port" --activity 'dev.apksim.resultfixture.Client$Alone' &
+for _ in $(seq 100); do grep -q 'cover focus true' "$out/run.log" && break; sleep 0.1; done
+start="$(printf %s "am start -n 'dev.apksim.resultfixture/.Client\$Two' --es stay 1" | base64 | tr -d '\n')"
+python3 scripts/drive.py "$port" "tabshell full $start" > "$out/death"
+for _ in $(seq 100); do grep -q 'cover check' "$out/run.log" && break; sleep 0.1; done
+python3 scripts/drive.py "$port" 'settle' process-death 'settle' stack >> "$out/death"
+if grep -q 'alone answered' "$out/run.log"; then echo "the answer came to an activity that is not in front" >&2; exit 1; fi
+python3 scripts/drive.py "$port" back 'wait 1000' quit > /dev/null
+wait $!
+test "$(grep -c 'alone answered 109' "$out/run.log")" -eq 1
+# A fragment's request keeps its fragment when an activity started just before it starts the same page. Then 1000 starts
+# from a thread, taken while more come in, stay in order.
+APKSIM_LOGCAT=1 run --control "$port" --activity 'dev.apksim.resultfixture.Client$Mixed' &
+for _ in $(seq 200); do grep -q 'mixed out of turn' "$out/run.log" && break; sleep 0.1; done
+python3 scripts/drive.py "$port" quit > /dev/null
+wait $!
+grep -q 'mixed fragment 31' "$out/run.log"
+grep -q 'mixed out of turn 0$' "$out/run.log"
 run --plugin "$out/screens.jar" --instrument testapks/result-fixture/result-fixture-test.apk
 grep -q '^OK (6 tests)' "$out/run.log"
 # 12 starts in each of the two whole runs, 1 before the recreation, 1 in the onCreate that sleeps, 1 beside the monitor,

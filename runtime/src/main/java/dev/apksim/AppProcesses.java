@@ -59,6 +59,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ApksimResults;
 import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.shadows.ShadowApplication;
 import org.robolectric.shadows.ShadowPendingIntent;
@@ -1474,9 +1475,8 @@ final class AppProcesses {
 
   /** In a process other than the default one: hands over the activities the app has started since the last call. */
   static synchronized void forwardActivities() {
-    var shadow = Shadows.shadowOf(app());
-    for (ShadowActivity.IntentForResult s; (s = shadow.getNextStartedActivityForResult()) != null; ) {
-      shadow.getNextStartedActivity();  // one from the other list too, which nothing reads
+    for (ApksimResults.Start start : ApksimResults.started()) {
+      ShadowActivity.IntentForResult s = start.start();
       if (PackageManager.ACTION_REQUEST_PERMISSIONS.equals(s.intent.getAction())) continue;  // Permissions answers it here
       Parcel data = request();
       data.writeTypedObject(s.intent, 0);

@@ -19,14 +19,17 @@ public class HereDialog extends Activity {
     }
     if (getIntent().hasExtra("keys")) getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);  // they are for the one below
     if (!getIntent().hasExtra("two")) return;
-    if (getIntent().getStringExtra("two").equals("dialogs")) {  // this one stays below them
-      startActivity(new Intent(this, WebDialog.class).putExtra("do", "beside"));
-      startActivity(new Intent(this, WebActivity.class).putExtra("do", "only dialog"));
+    if (getIntent().getStringExtra("two").startsWith("dialogs")) {  // this one stays below them
+      Intent only = new Intent(this, WebActivity.class).putExtra("do", "only dialog");
+      Intent beside = new Intent(this, WebDialog.class).putExtra("do", "beside");
+      boolean turned = getIntent().getStringExtra("two").equals("dialogs turned");
+      startActivity(turned ? beside : only);
+      startActivity(turned ? only : beside);
       return;
     }
-    // Both are there before the first is drawn. The see-through one is to be on top: apksim starts the last one asked for first.
-    startActivity(new Intent(this, WebActivity.class).putExtra("do", "see through"));
+    // Both are there before the first is drawn, with the see-through one on top.
     startActivity(new Intent(this, WebActivity.class));
+    startActivity(new Intent(this, WebActivity.class).putExtra("do", "see through"));
     finish();
   }
 

@@ -118,7 +118,7 @@ public final class FrameworkTest {
     String sequence = trace.lines().map(line -> line.replace("I/ResultCheck: ", ""))
         .collect(java.util.stream.Collectors.joining("|"));
     // The late dialog belongs to a stopped activity, so its window is never shown and Cover keeps the focus.
-    expect(sequence, "cover focus true|cover check true|cover focus false|resume 8|done");
+    expect(sequence, "cover focus true|cover check true|cover focus false|resume 8|in front 2|in front 1|resume 8|two answered 2 started 1 started|in front 4|resume 8|done");
   }
 
   private static void loopers() throws InterruptedException {

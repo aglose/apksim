@@ -19,6 +19,8 @@ public class Client extends Activity {
   private String state;
   private boolean waiting;
   private boolean lateDone;
+  private String results;
+  private boolean covered;
 
   private static void note(String text) {
     Log.i("ResultCheck", text);
@@ -43,7 +45,20 @@ public class Client extends Activity {
     super.onResume();
     state = "resumed";
     note("resume " + page);
+    if (lateDone && results == null) {  // two at once: the last one is on top, and both answer this one
+      results = "";
+      startActivityForResult(new Intent(this, Two.class).putExtra("number", 1), 1);
+      startActivityForResult(new Intent(this, Two.class).putExtra("number", 2), 2);
+      return;
+    }
     if (lateDone) {
+      if (!covered) {  // two that leave no history: the last one covers the other, which is not there after it
+        covered = true;
+        note("two answered" + results);
+        startActivity(new Intent(this, Two.class).putExtra("number", 3).addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY));
+        startActivity(new Intent(this, Two.class).putExtra("number", 4).addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY));
+        return;
+      }
       note("done");
       finish();
       return;
@@ -69,6 +84,10 @@ public class Client extends Activity {
     super.onActivityResult(request, result, data);
     if (request == 108) {  // Late is done; this activity ends when Cover, over it, has checked its focus (onResume)
       lateDone = true;
+      return;
+    }
+    if (results != null) {
+      results += " " + request + " " + state;
       return;
     }
     waiting = false;
@@ -139,6 +158,19 @@ public class Client extends Activity {
 
   public static class DialogPage extends Page {}
 
+  /** Answers once it has had the focus for a moment. */
+  public static class Two extends Activity {
+    @Override public void onWindowFocusChanged(boolean focus) {
+      super.onWindowFocusChanged(focus);
+      if (focus && !getIntent().hasExtra("stay")) getWindow().getDecorView().postDelayed(() -> {
+        if (!hasWindowFocus() || isFinishing()) return;
+        note("in front " + getIntent().getIntExtra("number", 0));
+        setResult(RESULT_OK);
+        finish();
+      }, 500);
+    }
+  }
+
   /**
    * Stopped under {@link Cover}, it posts a dialog 500 ms after its onStop, as a late callback does, and the dialog is
    * made and shown on a thread of its own (its own looper), which then holds for 300 ms. Nothing hides it here: apksim
@@ -147,7 +179,7 @@ public class Client extends Activity {
   public static class Late extends Activity {
     @Override protected void onCreate(Bundle saved) {
       super.onCreate(saved);
-      startActivityForResult(new Intent(this, Cover.class), 109);
+      if (saved == null) startActivityForResult(new Intent(this, Cover.class), 109);
     }
 
     @Override protected void onStop() {
@@ -165,6 +197,153 @@ public class Client extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
       super.onActivityResult(request, result, data);
       setResult(RESULT_OK);
+      finish();
+    }
+  }
+
+  /** Started again with a result waiting for it, then two starts of which nothing takes the second, then startActivities. */
+  public static class Again extends Activity {
+    private int step;
+    private String state;
+
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      startActivityForResult(new Intent(this, HandOff.class), 41);
+    }
+
+    @Override protected void onStart() {
+      super.onStart();
+      state = "started";
+    }
+
+    @Override protected void onStop() {
+      state = "stopped";
+      super.onStop();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+      note("again new intent");
+      step = 1;
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      note("again result " + request + (step == 0 ? "" : " " + state) + " " + result);
+    }
+
+    @Override protected void onResume() {
+      super.onResume();
+      if (step == 1) {
+        Intent five = new Intent(this, Two.class).putExtra("number", 5);
+        startActivityForResult(five, 42);
+        five.setAction("used");  // which is no business of the start's any more
+        startActivityForResult(new Intent("dev.apksim.resultfixture.NOTHING"), 43);
+      } else if (step == 2) {
+        startActivities(new Intent[] {
+            new Intent(this, Two.class).putExtra("number", 6), new Intent(this, Two.class).putExtra("number", 7)});
+      } else if (step == 3) {
+        startActivity(new Intent(this, HandOff.class).putExtra("leaves", true).addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY));
+      } else if (step == 4) {
+        note("done");
+        finish();
+      }
+      if (step > 0) step++;  // 0 until it is started again
+    }
+  }
+
+  /** Has its result set, and is gone, as the one it starts goes back to who asked for it. */
+  public static class HandOff extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      if (getIntent().hasExtra("gone")) {
+        finish();
+        return;
+      }
+      if (getIntent().hasExtra("leaves")) {  // covered by the second, though the first, of no history too, is between them
+        startActivity(new Intent(this, HandOff.class).putExtra("gone", true).addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY));
+        startActivity(new Intent(this, Two.class).putExtra("number", 8));
+        return;
+      }
+      if (getIntent().hasExtra("back")) {
+        getWindow().getDecorView().postDelayed(() -> startActivity(new Intent(this, Again.class)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)), 500);
+        return;
+      }
+      setResult(RESULT_OK);
+      Intent back = new Intent(this, HandOff.class).putExtra("back", true);
+      startActivity(back);
+      back.setAction("used");
+      finish();
+    }
+
+    @Override protected void onRestart() {
+      super.onRestart();
+      note("hand-off is back");
+      finish();
+    }
+  }
+
+  /** {@link Late} by itself, which says that it has its answer. */
+  public static class Alone extends Late {
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      note("alone answered " + request);
+      super.onActivityResult(request, result, data);
+    }
+  }
+
+  /**
+   * A fragment's start for a result, asked for right after one of {@link Between}, which starts the same page for itself.
+   * Then a thread starts this one again and again: each comes in its turn.
+   */
+  @SuppressWarnings("deprecation")
+  public static class Mixed extends Activity {
+    private static final int STARTS = 1000;
+    private int last, late;
+
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      Asking fragment = new Asking();
+      getFragmentManager().beginTransaction().add(fragment, "asking").commit();
+      getFragmentManager().executePendingTransactions();
+      startActivity(new Intent(this, Between.class));
+      fragment.startActivityForResult(new Intent(this, Page.class).putExtra("page", 4), 31);
+    }
+
+    void answered(String who, int request) {
+      note("mixed " + who + " " + request);
+      new Thread(() -> {
+        for (int i = 1; i <= STARTS; i++) {
+          startActivity(new Intent(this, Mixed.class).putExtra("number", i).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        }
+      }).start();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+      int number = intent.getIntExtra("number", 0);
+      if (number != last + 1) late++;
+      last = number;
+      if (number == STARTS) note("mixed out of turn " + late);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      if (request == 31) answered("activity", request);
+    }
+
+    public static class Asking extends Fragment {
+      @Override public void onActivityResult(int request, int result, Intent data) {
+        ((Mixed) getActivity()).answered("fragment", request);
+      }
+    }
+  }
+
+  public static class Between extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      startActivityForResult(new Intent(this, Page.class).putExtra("page", 4), 32);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
       finish();
     }
   }

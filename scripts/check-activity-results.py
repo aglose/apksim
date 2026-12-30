@@ -29,8 +29,22 @@ def calls(late=("cover focus true", "cover focus false", "cover focus true", "co
                      # Late: its dialog is made on another looper 500 ms after its stop, and apksim hides it there; Cover, which
                      # had the focus, has it back at its check (3 s). An engine that never gives it to the dialog says so in [late].
                      *late,
-                     "resume 8", "done"])
+                     "resume 8",
+                     # Two started in one go: the last one is on top, and both answer the one that started them, once it is
+                     # started again.
+                     "in front 2", "in front 1", "resume 8", "two answered 2 started 1 started",
+                     # The same with no history: the last one covers the other, which is gone then.
+                     "in front 4", "resume 8", "done"])
     return expected
+
+
+def check(command, cwd, env, expected):
+    result = subprocess.run(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=45)
+    if result.returncode:
+        raise SystemExit(result.stdout[-4000:])
+    actual = re.findall(r"^I/ResultCheck: (.+)$", result.stdout, re.MULTILINE)
+    if actual != expected:
+        raise SystemExit("\n".join(difflib.unified_diff(expected, actual, "expected", "actual", lineterm="")))
 
 
 def main():
@@ -42,17 +56,14 @@ def main():
     else:
         shutil.copy(FIXTURE, ROOT / "work/result-fixture.apk")
         launcher, apk, cwd = ["./apksim", "--headless"], "work/result-fixture.apk", ROOT
-    result = subprocess.run(
-        launcher + ["--no-autofill", "--no-network", apk],
-        cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=45,
-    )
-    if result.returncode:
-        raise SystemExit(result.stdout[-4000:])
-    actual = re.findall(r"^I/ResultCheck: (.+)$", result.stdout, re.MULTILINE)
-    expected = calls()
-    if actual != expected:
-        raise SystemExit("\n".join(difflib.unified_diff(expected, actual, "expected", "actual", lineterm="")))
-    print("Activity results: finish-time data and callback order passed in six cases including dialog focus and nested finish.")
+    check(launcher + ["--no-autofill", "--no-network", apk], cwd, env, calls())
+    # What waits for an activity comes before the intent it is started again with, and with two starts in one go of which
+    # nothing takes the second, that one's cancel waits as the other's result does. startActivities opens the last on top.
+    # One of no history is gone from under the last of its starts, also when the first ended itself.
+    check(launcher + ["--no-autofill", "--no-network", "--activity", "dev.apksim.resultfixture.Client$Again", apk], cwd, env,
+          ["again result 41 -1", "again new intent", "in front 5", "again result 43 started 0", "again result 42 started -1",
+           "in front 7", "in front 6", "in front 8", "done"])
+    print("Activity results: finish-time data and callback order passed in twelve cases including dialog focus, nested finish, two starts at once and a start of a running activity.")
 
 
 if __name__ == "__main__":

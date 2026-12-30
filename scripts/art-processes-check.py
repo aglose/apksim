@@ -315,7 +315,7 @@ public class SlowApp extends Application {
 def remote_dialog(tmp):
     from png_pixels import read_png
     # HereDialog launches two child activities. Back reveals the non-modal one over the parent.
-    app = App(tmp, "--processes", "declared", "--control", "auto", "--activity", ".HereDialog", "--es", "two", "dialogs")
+    app = App(tmp, "--processes", "declared", "--control", "auto", "--activity", ".HereDialog", "--es", "two", "dialogs turned")
     if not app.says("first-frame"):
         report("child dialogs started", False, app.log()[-1200:])
         return

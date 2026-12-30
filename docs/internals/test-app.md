@@ -133,7 +133,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   asks for CAMERA. Rebuild the committed APK with its build.sh (SDK 36).
 - `testapks/result-fixture` runs the host activity stack through an opaque return, cancellation, a dialog, a
   finish in onCreate, a nested return where the caller finishes in its callback, and a child that finishes while
-  an `AlertDialog` still holds window focus. It changes the result and its extras after finish. Run `scripts/check-activity-results.py`
+  an `AlertDialog` still holds window focus, two activities started for a result in one go, and two that leave no history. `Client$Again` is started again with a result waiting for it, has a start refused
+  right after another one, and calls `startActivities`. It changes the result and its extras after finish. Run `scripts/check-activity-results.py`
   with Android SDK 36 to check the data and the order of delivery, resume and child destruction.
   The child waits 1 s (except for the finish in onCreate) and launches are spaced 750 ms after resume.
   The original four cases logged the same 14 events here and on an Android 13 phone. The additional
