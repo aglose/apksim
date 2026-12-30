@@ -1543,7 +1543,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   /** The page's: of a text the app gave a base address, that one, and not the one it gave for the history. */
   private String dialogAddress() {
     if (pageUrl == null) return "about:blank";
-    return pageDataUrl != null && !scheme(pageDataUrl).equals("data") && pageAt != null ? pageAt : pageUrl;
+    return pageDataUrl != null && pageAt != null && !scheme(pageAt).equals("data") ? pageAt : pageUrl;
   }
 
   /** As WebContentsClientAdapter: the app's WebChromeClient first, then the framework's own dialog; without either it is cancelled. */

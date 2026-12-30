@@ -25,6 +25,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONTokener
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -216,6 +217,23 @@ class WebViewDialogsTest {
       onMain { waits.get().confirm() }
       waitFor("the page's end") { heard.any { it.startsWith("finished") } }
       said("true")
+      // Whatever address the app gives it for the history.
+      for (history in listOf("$AT/history", "data:text/html,history")) {
+        waits.set(null)
+        heard.clear()
+        onMain { web.loadDataWithBaseURL("$AT/base", "<body><script>confirm('go on?')</script>", "text/html", "utf-8", history) }
+        waitFor("the confirm, history $history") { waits.get() != null }
+        assertEquals(listOf("confirm $AT/base"), heard)
+        onMain { waits.get().confirm() }
+        waitFor("its end") { heard.any { it.startsWith("finished") } }
+      }
+      waits.set(null)
+      heard.clear()
+      onMain { web.loadData("<body><script>confirm('go on?')</script>", "text/html", "utf-8") }
+      waitFor("the confirm of data") { waits.get() != null }
+      assertTrue("$heard", heard.single().startsWith("confirm data:text/html,"))
+      onMain { waits.get().confirm() }
+      waitFor("its end") { heard.any { it.startsWith("finished") } }
     }
   }
 
