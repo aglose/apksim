@@ -748,11 +748,15 @@ def suite(args, check):
                                      "aPageThatChangesItsMindSettles aPageThatIsRefusedAnAddressWhileItLoadsSettles "
                                      "theAppGoesToAPlaceInThePage aStoppedLoadIsThereOrIsNot",
         }, flags=("--webview", "on", "-e", "webview", "true"))
-        # A group's tests share one --timeout: the error page's fourteen languages do not fit beside all the rest.
+        # A group's tests share one --timeout, which all of these together exceed: hence three groups, the two long
+        # loops of loads apart.
         check("WebView navigation (load races)", {
             "WebViewNavigationTest": "aRefusedLoadEndsTheOneBefore aStoppedLoadLeavesNoPlaceBehind "
                                      "aLoadThatNeverStartsIsAnError theLastOfManyLoadsIsThere "
-                                     "aLoadAsAnotherEndsIsStillTheAppsOwn aPagesOwnReloadOfWhatTheAppLoadedIsAsked",
+                                     "aPagesOwnReloadOfWhatTheAppLoadedIsAsked",
+        }, flags=("--webview", "on", "-e", "webview", "true"))
+        check("WebView navigation (a load as another ends)", {
+            "WebViewNavigationTest": "aLoadAsAnotherEndsIsStillTheAppsOwn",
         }, flags=("--webview", "on", "-e", "webview", "true"))
         check("WebView navigation (error pages)", {
             "WebViewNavigationTest": "aFailedLoadHasAnErrorPage theAppsOwnErrorPageStays "
