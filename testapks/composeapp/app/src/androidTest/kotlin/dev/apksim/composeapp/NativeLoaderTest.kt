@@ -1048,6 +1048,29 @@ class NativeLoaderTest {
   // false, as on a device (issue 812 read the arguments the other way round).
   @Test fun isAssignableFromFollowsTheJniSpec() = assertEquals("ok", LoaderFixture.check("assignable"))
 
+  // ART's NewStringUTF takes the four bytes standard UTF-8 has for an emoji, and its GetStringUTF* calls give them. HotSpot's
+  // know modified UTF-8 only, and every emoji between an Expo module and JavaScript was lost (issue 1694).
+  @Test fun jniTextHasFourByteCharacters() = assertEquals("ok", LoaderFixture.check("utf"))
+
+  // As the last call of a native method, which leaves JNI no return address in the library.
+  @Test fun jniTextInATailCallHasFourByteCharacters() {
+    assertEquals("\uD83D\uDE00", LoaderFixture.emoji())
+    assertEquals(6, LoaderFixture.utfLength("a\uD83D\uDE00z"))
+  }
+
+  // On a device CheckJNI, which a debuggable app has, ends the process here.
+  @Test fun jniTextThatIsNoUtf8IsReadAsArtReadsIt() {
+    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    assertEquals("ok", LoaderFixture.check("utfInvalid"))
+  }
+
+  // The host's own libraries share the JNI table and keep modified UTF-8: the JDK's Class.forName hands the JVM a name so.
+  @Test fun theHostsJniTextIsUnchanged() {
+    val name = "dev.apksim.\uD83D\uDE00"
+    val error = assertThrows(ClassNotFoundException::class.java) { Class.forName(name, false, String::class.java.classLoader) }
+    assertTrue(error.message, error.message!!.replace('/', '.').contains(name))
+  }
+
   // The APK's assets through AAssetManager_*/AAsset_*/AAssetDir_* (Flutter's engine reads flutter_assets so), on the
   // test's thread and on a native thread: lengths, buffer, read, seek, a folder's files, a stored asset's descriptor.
   @Test fun assetsReadThroughLibandroid() =

@@ -14,6 +14,7 @@
 #include "../jnifields.h"
 #include "../jninames.h"
 #include "../jniload.h"
+#include "../jnistrings.h"
 #include "criticalthunk.h"
 
 static JavaVM *vm;
@@ -409,6 +410,7 @@ static void install_class_lookup(JNIEnv *env, jclass cls) {
     table->CallNonvirtualVoidMethod = guest_NonvirtualVoid_args;
     jni_classes_install(env, cls, table);
     jni_fields_install(env, table);
+    jni_strings_install(table);
     call_object_method_a = table->CallObjectMethodA;
     table->CallObjectMethodA = s_call_object_method_a;
     call_object_method_v = table->CallObjectMethodV;

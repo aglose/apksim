@@ -1976,6 +1976,8 @@ JNIEXPORT jclass JNICALL Java_dev_apksim_composeapp_LoaderFixture_loadBy(
   }
 }
 
+const char *check_utf(JNIEnv *env), *check_utf_invalid(JNIEnv *env);  // utffixture.c
+
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv *env, jobject self, jstring jname) {
   (void)self;
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL);
@@ -2003,6 +2005,8 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_check(JNIEnv 
                   : !strcmp(name, "ioctl")    ? check_ioctl()
                   : !strcmp(name, "rtldNext") ? check_rtld_next()
                   : !strcmp(name, "assignable") ? check_assignable(env)
+                  : !strcmp(name, "utf")      ? check_utf(env)
+                  : !strcmp(name, "utfInvalid") ? check_utf_invalid(env)
                   : !strcmp(name, "looperThread") ? check_looper_thread()
                   : !strcmp(name, "looperLatencyStart") ? looper_latency_start()
                   : !strcmp(name, "looperLatency") ? looper_latency()

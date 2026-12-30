@@ -13,7 +13,7 @@ object LoaderFixture {
 
   external fun glVersion(): String?
 
-  /** One of stackGuard, tls, mutex, cond, threadAttr, barrier, setjmp, zlib, ioctl, rtldNext, assignable, looperThread, looperJava*. */
+  /** One of stackGuard, tls, mutex, cond, threadAttr, barrier, setjmp, zlib, ioctl, rtldNext, assignable, utf, utfInvalid, looperThread, looperJava*. */
   external fun check(name: String): String
 
   /**
@@ -70,6 +70,12 @@ object LoaderFixture {
   external fun overloaded(callback: Callback?): String
 
   external fun overloaded(n: Int): String
+
+  /** U+1F600 from NewStringUTF, as the native method's last call: a jump, which leaves no return address of the library's. */
+  external fun emoji(): String
+
+  /** GetStringUTFLength of [s], as [emoji] calls it. */
+  external fun utfLength(s: String): Int
 
   /** The app's assets under loader-fixture/ read through libandroid's AAssetManager_* and AAsset_*. */
   external fun assets(am: AssetManager): String

@@ -18,6 +18,7 @@
 #include "jnifields.h"
 #include "jninames.h"
 #include "jniload.h"
+#include "jnistrings.h"
 
 uint64_t aapcs_gr(void *v);
 double aapcs_fp(void *v);
@@ -477,6 +478,7 @@ static void install_table(JNIEnv *env, jclass cls) {
   jni_load_install(env, copy);
   jni_classes_install(env, cls, copy);
   jni_fields_install(env, copy);
+  jni_strings_install(copy);
   (*jvmti)->SetJNIFunctionTable(jvmti, copy);
 }
 

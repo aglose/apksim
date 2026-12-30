@@ -211,6 +211,27 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   `FromReflectedField` work natively on any thread (including attached native threads) without further interception.
   Other `FileDescriptor` fields on ART (`ownerId`, `releaseLock`, `NO_OWNER`) have no OpenJDK counterpart and still
   throw `NoSuchFieldError`. Checked by `fdfieldfixture.c` (`libfdfieldfixture.so`) / `FileDescriptorFieldTest`.
+- **JNI's UTF calls are ART's for the APK's libraries** (`jnistrings.h`, in both bridges; issue 1694): JNI's text is modified
+  UTF-8, where a character above U+FFFF is two surrogates of three bytes each. That is all HotSpot knows; ART
+  (`art/runtime/jni/jni_internal.cc`) also reads the four bytes of standard UTF-8, and `GetStringUTFChars`,
+  `GetStringUTFLength` and `GetStringUTFRegion` write those four for a pair (a surrogate alone keeps its three bytes, U+0000 its
+  `C0 80`). Expo's modules lost every emoji both ways: they give `NewStringUTF` standard UTF-8 (`FrontendConverter.cpp`), of
+  which HotSpot made U+00F0 and three more chars, and they hand what `GetStringUTFChars` returned (`JNIToJSIConverter.h`) to
+  JavaScript as UTF-8, which HotSpot's six bytes are not. fbjni's `make_jstring` and `toStdString` convert by themselves and
+  were right.
+  `NewStringUTF` with bytes that are no UTF-8 is ART's too: the first byte alone says how long a character is, later ones are not
+  checked, and one the end cuts off is a `?`. `NewStringUTF(NULL)` and `GetStringUTFChars(NULL)` are NULL; the other two end
+  the process, as on a device. Not done: CheckJNI, which ends a debuggable app's process on a device at such bytes, and
+  `ThrowNew`, whose message ART reads with `NewStringUTF` and HotSpot still reads itself.
+  The host's libraries share the table and keep HotSpot's answers (the JDK's `Class.forName` gives the JVM a class name by
+  `GetStringUTFRegion`). Who calls (`jni_guest_call`) is asked only for a string in which the two differ, as a tail call takes
+  a stack walk on Linux. `GetStringUTFRegion` never lets HotSpot write such text for the app: the buffer may have the room
+  `GetStringUTFLength` said, which is ART's.
+  Cost on an M-series Mac, best of 15 rounds, HotSpot's -> ours in ns, for 11 ASCII letters / 1000 CJK characters:
+  `NewStringUTF` 91 -> 98 / 2930 -> 3340, `GetStringUTFChars` 59 -> 58 / 1410 -> 1480, `GetStringUTFRegion` 32 -> 38 /
+  1060 -> 1210, `GetStringUTFLength` 36 -> 61 / 420 -> 800 (one more call for the length, and a look at the chars if it differs).
+  Checked by `utffixture.c` (`libloaderfixture.so`) / `NativeLoaderTest.jniTextHasFourByteCharacters`,
+  `jniTextInATailCallHasFourByteCharacters`, `jniTextThatIsNoUtf8IsReadAsArtReadsIt` and `theHostsJniTextIsUnchanged`.
 - `System.load(path)` from the app's own code loads the file there when it is a library of this machine's and not one of
   the extracted ones; anything else is looked up in the APK by its file name, as all paths were before.
 - A native library calling `load` or `loadLibrary` on System or Runtime, or `System.mapLibraryName`, through JNI uses the same `Natives` entry
@@ -314,7 +335,7 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   nested class (`Outer$Inner`, `_00024` in the symbol) or any other such character was never bound
   (UnsatisfiedLinkError at its first call; issue 813). `loaderfixture.c` `overloaded` /
   `NativeLoaderTest.overloadedNativesWithANestedClassInTheSignatureAreBound`. JNI's own table is HotSpot's apart from the
-  varargs slots, RegisterNatives (`jnibridge.c`), FindClass and NewObjectArray (`jniclasses.h`), GetFieldID (`jnifields.h`), and the library-load / ClassLoader.loadClass hooks (`jniload.h`, `jninames.h`), so
+  varargs slots, RegisterNatives (`jnibridge.c`), FindClass and NewObjectArray (`jniclasses.h`), GetFieldID (`jnifields.h`), the UTF calls (`jnistrings.h`), and the library-load / ClassLoader.loadClass hooks (`jniload.h`, `jninames.h`), so
   `IsAssignableFrom(clazz1, clazz2)` is HotSpot's, and right: "can clazz1 be cast to clazz2", as ART's `c2->IsAssignableFrom(c1)` (issue 812 read it the other way round);
   `loaderfixture.c` `assignable` / `NativeLoaderTest.isAssignableFromFollowsTheJniSpec` pins it.
 - On the Mac every registered ELF method enters through `jnibridge.c`'s `jt_common`, including those with all
