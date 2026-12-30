@@ -1,5 +1,8 @@
 # OpenCalc build 53 on macOS and Linux
 
+To repeat this task with exact text checks and negative controls, use the
+[Android comparison runner](../../../docs/device-parity.md). Keep physical and emulator results separate.
+
 [Issue #1027](https://github.com/aglose/apksim/issues/1027) compares the same [five steps](multiply.json)
 on each host. Start with fresh app data, an empty expression, a phone in English (en-US), no
 autofill and no network. Tap **7**, **×**, **6** and check for `7×6`. Tap **=** and check for
@@ -9,15 +12,16 @@ autofill and no network. Tap **7**, **×**, **6** and check for `7×6`. Tap **=*
 | --- | --- | --- | --- | --- |
 | macOS 27.3 arm64, [0.107.0](https://github.com/aglose/apksim/releases/tag/v0.107.0) | 2026-12-26 | 5/5 passed | 5/5 passed | None |
 | Linux arm64, [50e4a03a](https://github.com/aglose/apksim/commit/50e4a03adb72482de76ec6734b690c9c555ae57f) | 2026-12-20 | 5/5 passed | 5/5 passed | None |
-| Android device or emulator | — | Not run | Not run | — |
+| Android emulator, API 36 (Google APIs, arm64), comparison runner | 2026-12-30 | 5/5 passed | 5/5 passed | None |
+| Android phone | — | Not run | Not run | — |
 
 The Linux results come from [run 50687616505, attempt 1](https://github.com/aglose/apksim/actions/runs/50687616505/attempts/1)
 in the [published history](https://apksim.dev/compatibility/results.json). Both host runs used the
 same APK, journey and journey runner. The simulator revisions and launch settings differ.
 On macOS each run used a fresh state directory and set the JVM's active processor count to two.
 On Linux each run used a fresh 4 GiB container without that JVM option. The result applies only to
-this task. For an Android reference, record the API level and manually repeat from fresh data twice,
-including the first failed step and observed text for each failure.
+this task. For an Android reference, use the comparison runner, or record the API level and repeat by
+hand from fresh data twice, including the first failed step and observed text for each failure.
 
 ## Reproduce the Mac runs
 

@@ -4,6 +4,10 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Layout notes
+- [Android parity](../device-parity.md) uses `scripts/device-parity.py` from a checkout. The OpenCalc APK
+  and five steps are hash-pinned. Two fresh starts and two deliberately wrong fourth assertions are required
+  on each side. A missing Android reference or an emulator without explicit opt-in leaves parity unassessed.
+  `device-parity-check.py` (CI quick check) tests collection, device safeguards and offline comparison with stand-ins.
 - `scripts/artemis-helper-check.py APP.apk` launches the Compose test app headless with `--adb auto`.
   The Linux app leg passes `--serial SERIAL` on the existing adb session after `adb-check.py`. A generated
   binary manifest exercises companion installation, authentication and replacement. Both runs mix

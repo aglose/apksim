@@ -68,10 +68,8 @@ unmeasured.
 
 These are proposals, with a test for deciding whether to keep each change. The first two can proceed independently.
 
-1. **Make a real task repeatable across hosts.** Extend the [OpenCalc multiplication journey](../scripts/journeys/opencalculator/multiply.json)
-   with a matching Android reference on the pinned build. Record the starting state and assert the visible result 42.
-   Repeat the Linux positive and negative controls on a Mac and Android, twice from clean state. Require 43
-   in the negative case and verify failure at step four. Link the first differing screenshot and layout locally.
+1. **Verify the task on hardware.** The [OpenCalc comparison](device-parity.md) runs the pinned build and journey twice
+   on each side, with two negative controls. An API 36 emulator agrees with apksim. Run it on a dedicated USB phone and inspect the first differing screen locally.
    Keep a missing Android run unassessed.
    Repeat for one saved-data task and a cold restore. Publish only reviewed aggregate data through the
    [existing compatibility process](compatibility-plan.md).

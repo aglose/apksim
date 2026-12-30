@@ -139,6 +139,7 @@ nav:
   - 'Testing & CI':
       - 'CI Quick Start': ci-quickstart.md
       - 'Smoke Tests': smoke.md
+      - 'Android Device Parity': device-parity.md
       - 'Instrumented Tests': instrumented-tests.md
       - 'Linux and Docker':
           - 'Overview': linux-and-docker.md

@@ -5,6 +5,7 @@ that apksim runs the same tests. The examples run headless on Linux or Apple Sil
 
 To check a build before running a suite, [launch it on several devices](smoke.md) and require a visible
 element. To decide whether the same tests passed on Android and apksim, [compare the two JUnit reports](conformance.md#compare-saved-test-results-in-ci).
+To see how the same task behaves on a dedicated Android phone, [compare the OpenCalc journey](device-parity.md).
 
 ## Give this to your coding agent
 

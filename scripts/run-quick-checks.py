@@ -40,6 +40,7 @@ CHECKS = [
     ("Known gaps", [sys.executable, "scripts/known-gaps-check.py", "--static"]),
     ("journey.py check", [sys.executable, "scripts/journey-start-check.py"]),
     ("Smoke reports", [sys.executable, "scripts/smoke-check.py"]),
+    ("Android journey comparison", [sys.executable, "scripts/device-parity-check.py"]),
     ("Offline layout inspector", [sys.executable, "scripts/layout-check.py"]),
     ("MCP screen state", [sys.executable, "scripts/mcp-state-check.py"]),
     ("Corpus selftest", ["bash", "-c", f"{sys.executable} scripts/corpus.py --selftest && {sys.executable} scripts/corpus-run.py --selftest"]),
