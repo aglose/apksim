@@ -26,21 +26,29 @@ static PDFPage *page(jlong handle, jint index) {
 typedef struct {
   CGRect box;  // what is shown of the page: its crop box inside its media box
   int turned;  // clockwise: 0, 90, 180 or 270
+  PDFDisplayBox kind;  // PDFKit's name for the box
   CGPDFPageRef bare;  // the page to draw without PDFKit, or NULL
 } Shown;
 
+// A page's /Rotate in whole quarter turns, the rest cut off as pdfium does: 45 is 0, where PDFKit takes it for 90.
+static int quarters(CGPDFPageRef p) { return (CGPDFPageGetRotationAngle(p) / 90 * 90 % 360 + 360) % 360; }
+
 // pdfium takes US Letter for an empty media box. PDFKit has a page of no size there, not turned, and draws nothing on it,
-// so such a page is read and drawn with Core Graphics, without annotations.
+// so such a page is read and drawn with Core Graphics, without annotations. An empty crop box counts as none: the page is its
+// media box. One beside the media box leaves nothing.
 static Shown shown(PDFPage *p, jlong handle, jint index) {
+  CGPDFPageRef bare = CGPDFDocumentGetPage(document(handle).documentRef, (size_t)index + 1);
   if (!CGRectIsEmpty([p boundsForBox:kPDFDisplayBoxMediaBox])) {
-    return (Shown){[p boundsForBox:kPDFDisplayBoxCropBox], (int)p.rotation, NULL};
+    if (bare && p.rotation != quarters(bare)) p.rotation = quarters(bare);  // only in memory: nothing here saves a document
+    PDFDisplayBox kind = bare && CGRectIsEmpty(CGPDFPageGetBoxRect(bare, kCGPDFCropBox)) ? kPDFDisplayBoxMediaBox
+                                                                                         : kPDFDisplayBoxCropBox;
+    return (Shown){[p boundsForBox:kind], (int)p.rotation, kind, NULL};
   }
   CGRect letter = CGRectMake(0, 0, 612, 792);
-  CGPDFPageRef bare = CGPDFDocumentGetPage(document(handle).documentRef, (size_t)index + 1);
-  if (!bare) return (Shown){letter, 0, NULL};
+  if (!bare) return (Shown){letter, 0, kPDFDisplayBoxMediaBox, NULL};
   CGRect crop = CGPDFPageGetBoxRect(bare, kCGPDFCropBox);
   return (Shown){CGRectIsEmpty(crop) ? letter : CGRectIntersection(crop, letter),
-                 (CGPDFPageGetRotationAngle(bare) % 360 + 360) % 360, bare};
+                 quarters(bare), kPDFDisplayBoxCropBox, bare};
 }
 
 // Its size as it is seen, in points. The framework is told whole ones, cut off as pdfium's are (an A4 page is 595 by 841),
@@ -195,7 +203,7 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_ShadowSimPdfDocument_nativeRender(JNI
         [hidden addObject:a];
       }
     }
-    [p drawWithBox:kPDFDisplayBoxCropBox toContext:ctx];
+    [p drawWithBox:s.kind toContext:ctx];
     for (PDFAnnotation *a in hidden) a.shouldDisplay = YES;
     CGContextRelease(ctx);
     return JNI_TRUE;

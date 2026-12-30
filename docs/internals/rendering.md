@@ -426,9 +426,10 @@ system's PDFKit. The framework's own Java does the rest: the exceptions, the def
 - **Opening:** the descriptor is the document's (the framework detaches it). The file is read whole, where a device reads as
   it goes. PDFKit refuses it: `PDF_ERROR`, an IOException. Still locked after the password, if any: `REQUIRES_PASSWORD`, a
   SecurityException.
-- **Sizes** are the crop box inside the media box, turned by `/Rotate`, in whole points cut off as libpdfclient's are: A4 is
+- **Sizes** are the crop box inside the media box, turned by `/Rotate` (whole quarters: 45 is 0,
+  as in pdfium, where PDFKit takes 90), in whole points cut off as libpdfclient's are: A4 is
   595 by 841. The edges are floats, as pdfium's: a box from 18.72 to 518.72 is 499 wide. An empty media box is US Letter,
-  612 by 792: PDFKit shows nothing of such a page, so Core Graphics draws it, without its annotations. A transform is for those whole points, so the page is stretched to them, as pdfium does.
+  612 by 792: PDFKit shows nothing of such a page, so Core Graphics draws it, without its annotations. An empty crop box counts as none. A transform is for those whole points, so the page is stretched to them, as pdfium does.
 - **Drawing** goes over what the bitmap holds, with no paper of its own. The pixels are copied out and back
   (`NativeBitmaps` says why).
 - **Annotations** follow libpdfclient's `Page::Render` and `AnnotHider`: text, free text, highlight and stamp when

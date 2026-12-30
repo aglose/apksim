@@ -208,6 +208,45 @@ class PdfRendererTest {
   }
 
   @Test
+  fun anEmptyCropBoxIsNone() {
+    val boxes = listOf("[0 0 0 0]", "[10 0 10 100]")
+    PdfRenderer(open(pdf(*boxes.map { Page("$landscape /CropBox $it") }.toTypedArray()))).use { pdf ->
+      for (i in boxes.indices) pdf.openPage(i).use { page ->
+        assertEquals(boxes[i], 300 to 200, page.width to page.height)
+        val b = bitmap(300, 200)
+        page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        assertPixel(Color.RED, b, 5, 195)
+        assertPixel(Color.BLUE, b, 295, 5)
+        assertPixel(Color.WHITE, b, 5, 5)
+      }
+    }
+  }
+
+  /** The size and the drawing turn alike, also on a page with an empty media box, which apksim draws another way. */
+  @Test
+  fun onlyWholeQuarterTurnsCount() {
+    val turns = listOf(45 to 0, 100 to 90, 200 to 180, -100 to 270, 450 to 90)
+    for ((box, width, height) in listOf(Triple(landscape, 300, 200), Triple("/MediaBox [0 0 0 0]", 612, 792))) {
+      PdfRenderer(open(pdf(*turns.map { Page("$box /Rotate ${it.first}") }.toTypedArray()))).use { pdf ->
+        turns.forEachIndexed { i, (angle, turned) ->
+          pdf.openPage(i).use { page ->
+            val (w, h) = if (turned % 180 == 0) width to height else height to width
+            assertEquals("$box $angle", w to h, page.width to page.height)
+            val b = bitmap(w, h)
+            page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            when (turned) {  // where the page's bottom left corner went
+              0 -> assertPixel(Color.RED, b, 5, h - 5)
+              90 -> assertPixel(Color.RED, b, 5, 5)
+              180 -> assertPixel(Color.RED, b, w - 5, 5)
+              else -> assertPixel(Color.RED, b, w - 5, h - 5)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Test
   fun aSizeIsTheDifferenceOfFloats() {
     PdfRenderer(open(pdf(Page("/MediaBox [18.72 18.72 518.72 518.72]")))).use { pdf ->
       pdf.openPage(0).use { assertEquals(499 to 499, it.width to it.height) }
