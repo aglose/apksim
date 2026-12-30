@@ -66,6 +66,25 @@ public class ProtectedSibling {
     }
   }
 
+  /** Not public, so {@code fixture.hidden.Neighbour}, a subclass of a subclass, may not name it. */
+  static class Unnamed extends ProtectedBase {
+    Unnamed(String value) {
+      super(value);
+    }
+  }
+
+  public static class Left extends Unnamed {
+    public Left(String value) {
+      super(value);
+    }
+  }
+
+  public static class Right extends Unnamed {
+    public Right(String value) {
+      super(value);
+    }
+  }
+
   /** The same from a class that shares only the declaring one with the sibling. */
   public static class Distant extends ProtectedBase {
     public Distant(String value) {

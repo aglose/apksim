@@ -908,7 +908,7 @@ final class AppClasses {
     if (sh == null) return -1;
     java.util.zip.CRC32 crc = new java.util.zip.CRC32();
     crc.update((sh.superclass() + "\n" + String.join("\n", sh.interfaces()) + "\n" + sh.access()
-        + "\n" + sh.wrapsNanoTime()).getBytes(StandardCharsets.UTF_8));
+        + "\n" + sh.wrapsNanoTime() + "\n" + sh.isPublic()).getBytes(StandardCharsets.UTF_8));
     return crc.getValue();
   }
 

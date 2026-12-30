@@ -14,7 +14,9 @@ import org.objectweb.asm.Opcodes;
  * (Reflection::verify_member_access), and throws IllegalAccessError.
  *
  * <p>Such a call names the closest superclass the two share instead. The receiver is one of those, resolution finds the
- * same method from there, and the receiver's class still selects what runs. No method's access changes.
+ * same method from there, and the receiver's class still selects what runs. No method's access changes. When that
+ * superclass is not public and in another package, HotSpot refuses its name too: then the next one up that the caller
+ * may name, at most the declaring class.
  *
  * <p>Reads and writes of a protected instance field are the same: play-services-measurement's {@code zzgv} reads
  * {@code zzjk.zzs} of a {@code zzgw}. A static field needs nothing: HotSpot asks only what ART does.
@@ -80,11 +82,15 @@ final class ProtectedCalls {
       if (s == null || s.declares()) return owner;
       below = s.superclass();
     }
+    String named = null;
     for (int i = supers.indexOf(to); i < supers.size(); i++) {
-      int access = hierarchy.of(supers.get(i), name, descriptor).access();
+      String c = supers.get(i);
+      Hierarchy.Shape s = hierarchy.of(c, name, descriptor);
+      if (named == null && (s.isPublic() || samePackage(self, c))) named = c;
+      int access = s.access();
       // In this class's own package too, where HotSpot takes the call either way: only if one class loader defined both
       // is that one package to HotSpot, and code the app loads itself (DexClassLoader) has another.
-      if (access >= 0) return (access & Opcodes.ACC_PROTECTED) != 0 ? to : owner;
+      if (access >= 0) return (access & Opcodes.ACC_PROTECTED) == 0 ? owner : named != null ? named : to;
     }
     return owner;
   }

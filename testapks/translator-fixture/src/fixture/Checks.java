@@ -195,6 +195,8 @@ public final class Checks {
       expect(out, "protected fields of a sibling", "asset's note 5, changed 1099511627781", new ProtectedSibling.Item("item").fieldsOfSibling(asset));
       expect(out, "protected fields of a distant sibling", "changed 1099511627781, changed 2199023255557",
           new ProtectedSibling.Distant("item").fieldsOfSibling(asset));
+      expect(out, "a sibling's members from their own package", "right right's note 5, changed 1099511627781",
+          new fixture.hidden.Neighbour("left").readSibling(new ProtectedSibling.Right("right")));
     } catch (LinkageError e) {
       out.append("ProtectedSibling threw ").append(e).append('\n');
     }

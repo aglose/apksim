@@ -376,8 +376,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`Hierarchy.Shape`; `name:type` in a class cache's kept question, which `scripts/ProtectedFieldCacheCheck.java` checks, as the offline
   tools do not go through `AppClasses`). The fixture's fields too fail only in the D8 build. In Confetti (67,573 classes) 1% more questions, translated in the same time, and two classes
   changed: `zzgv`, and Remote Compose's `LayoutComponent`, whose field is declared in its own package. Not done:
-  protected constructors, a member declared by a framework class, a shared superclass that is itself
-  package-private in another package.
+  protected constructors, a member declared by a framework class. A shared superclass that is not public and in another
+  package is not named, as HotSpot refuses its name: the access names the next one up that the caller may name, at most
+  the declaring class (`Hierarchy.Shape.isPublic`). Without that a class in the declaring class's own package, whose
+  access is legal as it is, failed too (the fixture's `Neighbour`).
 - **Reflective access** (`dev.apksim.dex.ArtAccess`): ART's `Method.invoke`, `Constructor.newInstance` and `Field`
   reads and writes check only the member's own access against the caller (reflection.cc `VerifyAccess`), so a public
   member of a class that is not public is reachable from any package; the JDK checks the class's access too and throws
