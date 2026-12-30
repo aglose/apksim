@@ -3,8 +3,8 @@
 # libraries, the native runtime and a JDK 24 runtime (jlink). Users need nothing else installed, not even the Xcode
 # command-line tools. The test app, which trains the startup cache, is a separate file the first launch downloads.
 # Usage: scripts/package-release.sh VERSION [OUTDIR]   (after scripts/setup.sh, or its steps without training)
-# Writes OUTDIR/apksim-VERSION-macos-arm64.tar.gz and OUTDIR/apksim-testapp-VERSION.apk (default OUTDIR: dist) and
-# prints their SHA-256.
+# Writes OUTDIR/apksim-VERSION-macos-arm64.tar.gz, OUTDIR/apksim-testapp-VERSION.apk and OUTDIR/apksim-launcher.jar, the
+# JVM client (docs/jvm-client.md; default OUTDIR: dist), and prints their SHA-256.
 # An installed release keeps what it writes in its state folder (~/Library/Application Support/apksim on a Mac), not in
 # its own folder (see the launcher), so the folder can be read-only, as under Homebrew.
 set -euo pipefail
@@ -157,5 +157,9 @@ else
   tar -C "$STAGE" -czf "$TAR.tmp" "$NAME"
 fi
 mv -f "$TAR.tmp" "$TAR"
-(cd "$OUTDIR" && shasum -a 256 "$NAME.tar.gz" "apksim-testapp-$VERSION.apk")
+# The JVM client, a release file of its own: a program that drives an installed apksim needs no checkout. It holds no
+# version, so its name has none and releases/latest/download/apksim-launcher.jar stays one address.
+"$ROOT/scripts/build-client.sh"
+cp "$ROOT/work/dist/apksim-launcher.jar" "$OUTDIR/apksim-launcher.jar"
+(cd "$OUTDIR" && shasum -a 256 "$NAME.tar.gz" "apksim-testapp-$VERSION.apk" apksim-launcher.jar)
 du -h "$TAR" | cut -f1

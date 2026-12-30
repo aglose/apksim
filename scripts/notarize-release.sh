@@ -2,7 +2,7 @@
 # Sign a tag's dist in a disposable GitHub-hosted runner, or with --local on the
 # owner's Mac with the identity and notary profile of its login keychain
 # (scripts/release-local.sh). --verify tests the result without secrets.
-# --tickets checks a published download without its APK.
+# --tickets checks a published download without its APK and JVM client.
 set -euo pipefail
 version=${1:?version}
 dist=${2:?dist directory}
@@ -26,6 +26,7 @@ cd "$dist"
 name="apksim-$version-macos-arm64"
 apk="apksim-testapp-$version.apk"
 archive="$name.tar.gz"
+client=apksim-launcher.jar  # the JVM client: Java classes alone, so there is nothing in it to sign
 tmp=$(mktemp -d)
 keychain=
 restore_search_list=
@@ -49,7 +50,7 @@ check_sum() {
   printf '%s  %s\n' "$sum" "$1" | shasum -a 256 -c -
 }
 check_sum "$archive"
-if [[ "$mode" != --tickets ]]; then check_sum "$apk"; fi
+if [[ "$mode" != --tickets ]]; then check_sum "$apk"; check_sum "$client"; fi
 tar -xzpf "$archive" -C "$tmp"
 tree="$tmp/$name"
 [[ "$(cat "$tree/work/release")" == "$version" ]]
@@ -57,7 +58,7 @@ tree="$tmp/$name"
 repack() {
   COPYFILE_DISABLE=1 tar -C "$tmp" --uname runner --gname staff -czf "$archive.tmp" "$name"
   mv "$archive.tmp" "$archive"
-  shasum -a 256 "$archive" "$apk" > SHA256SUMS
+  shasum -a 256 "$archive" "$apk" "$client" > SHA256SUMS
 }
 # The one Developer ID Application identity's hash, in the keychain given or the search list.
 find_identity() {

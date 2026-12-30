@@ -4,12 +4,23 @@
 # Usage: scripts/client-check.sh [LAUNCHER [APK]]   (default: this checkout's, and testapks/gaps-fixture, which can be turned)
 #        scripts/client-check.sh --image IMAGE      the launcher in the Linux image, on the image's JRE (ci-smoke's app leg)
 #        scripts/client-check.sh --art-audio     headless ART on a Mac with the debug composeapp APK
+#        scripts/client-check.sh --jar JAR LAUNCHER APK
+#                                                   a release's jar, nothing built from client/: a program compiled against
+#                                                   it alone launches headless, takes a screenshot and quits (release.yml)
 #        scripts/client-check.sh --no-launch        only what needs no app: it compiles, and launchers that cannot start one
 #                                                   (the CI quick check: that job has the jars, not the native runtime)
 # LAUNCHER may be an unpacked release's.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
+if [[ "${1:-}" == --jar ]]; then
+  [[ $# == 4 && -f "$2" ]] || { echo "usage: client-check.sh --jar JAR LAUNCHER APK" >&2; exit 2; }
+  TMP="$(mktemp -d)"
+  trap 'rm -rf "$TMP"' EXIT
+  "$JDK/bin/javac" --release 17 -cp "$2" -d "$TMP" "$ROOT/scripts/client-check/ReleaseJarCheck.java"
+  "$JDK/bin/java" -cp "$2:$TMP" ReleaseJarCheck "$3" "$4"
+  exit
+fi
 APK="$ROOT/testapks/gaps-fixture/gaps-fixture-quiet.apk"
 CLIP="$ROOT/testapks/media-fixture/clip.aac"
 "$ROOT/scripts/build-client.sh"

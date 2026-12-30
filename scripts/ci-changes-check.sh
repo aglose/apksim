@@ -162,6 +162,11 @@ want "scripts/smoke.py" "code package"
 want "scripts/device-parity.py" "code"
 want "scripts/layout.py" "code package"
 want "packaging/homebrew/apksim.rb" "code package"
+# The JVM client is a release file, built with the package.
+want "client/src/main/java/dev/apksim/client/ApksimLaunch.java" "code startup package"
+want "scripts/build-client.sh" "code startup package"
+want "scripts/client-check.sh" "code package"
+want "client/examples/LiveView.java" "code startup"
 want "scripts/shipped-scripts-check.sh" "code package"
 # `apksim compat` reads the libraries of the machine's own architecture, and is all an arm64 image is needed for.
 want "scripts/compat-stubs.tsv" "code startup image=compat package"

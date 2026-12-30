@@ -247,7 +247,7 @@ jobs:
           }
           for attempt in 1 2 3; do
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "apksim $V" \
-              --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-testapp-$V.apk" dist/SHA256SUMS && break
+              --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-testapp-$V.apk" dist/apksim-launcher.jar dist/SHA256SUMS && break
             drop_draft  # a failed upload can leave a draft with some of the files
             [ "$attempt" -lt 3 ] || exit 1
             sleep $((10 * attempt))
@@ -422,6 +422,11 @@ jobs:
           wait "$p_crawl" || rc=1; echo "=== crawl.py ===" && cat crawl.log
           wait "$p_ev" || rc=1; echo "=== pr-evidence.py ===" && cat evidence.log
           exit "$rc"
+      # As a project without a checkout uses it: a program compiled against the release's jar alone, and the installed release.
+      - name: The JVM client drives the installed release
+        run: |
+          APKSIM_HOME="$RUNNER_TEMP/state" APKSIM_STANDBY=0 scripts/client-check.sh --jar dist/apksim-launcher.jar \
+            "$RUNNER_TEMP/bin/apksim" "dist/apksim-testapp-$VERSION.apk"
       # Only a tag's package is signed. This signs a copy of its java the same way with no key, so that an entitlement
       # that is missing (issue 1207) fails here, before a tag.
       - name: The signed java loads the user's libraries
@@ -437,8 +442,8 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          # package-release.sh wrote the test app (`apks`'s) beside the tarball; the check above trained on it.
-          shasum -a 256 "apksim-$VERSION-macos-arm64.tar.gz" "apksim-testapp-$VERSION.apk" > SHA256SUMS
+          # package-release.sh wrote the test app (`apks`'s) and the JVM client beside the tarball; the checks above used them.
+          shasum -a 256 "apksim-$VERSION-macos-arm64.tar.gz" "apksim-testapp-$VERSION.apk" apksim-launcher.jar > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@v4
         if: always()
@@ -458,6 +463,7 @@ jobs:
           path: |
             dist/apksim-${{ env.VERSION }}-macos-arm64.tar.gz
             dist/apksim-testapp-${{ env.VERSION }}.apk
+            dist/apksim-launcher.jar
             dist/SHA256SUMS
           compression-level: 0
           retention-days: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/')) && 7 || 2 }}
@@ -888,7 +894,7 @@ jobs:
         run: |
           V="${GITHUB_REF#refs/tags/v}"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "apksim $V" \
-            --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-testapp-$V.apk" dist/SHA256SUMS
+            --generate-notes "dist/apksim-$V-macos-arm64.tar.gz" "dist/apksim-testapp-$V.apk" dist/apksim-launcher.jar dist/SHA256SUMS
 
   verified-publication:
     if: github.event_name == 'release'

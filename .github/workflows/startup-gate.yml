@@ -126,11 +126,13 @@ jobs:
           mkdir -p "$D" "$RUNNER_TEMP/inst"
           rm -f "$RUNNER_TEMP/anchor-trained"
           export ANCHOR V D ANCHOR_DIR BENCH_APK
+          # SHA256SUMS is checked whole, so every file it lists is fetched. Releases up to 0.111.0 neither have nor
+          # list apksim-launcher.jar, and gh passes over a pattern that matches nothing.
           nohup bash -c '
             trap "echo \$? > \"$RUNNER_TEMP/anchor-trained\"" EXIT
             set -euo pipefail
             gh release download "$ANCHOR" -R "$GITHUB_REPOSITORY" -D "$D" \
-              -p "apksim-$V-macos-arm64.tar.gz" -p "apksim-testapp-$V.apk" -p SHA256SUMS
+              -p "apksim-$V-macos-arm64.tar.gz" -p "apksim-testapp-$V.apk" -p apksim-launcher.jar -p SHA256SUMS
             (cd "$D" && shasum -a 256 -c SHA256SUMS)
             tar -xzf "$D/apksim-$V-macos-arm64.tar.gz" -C "$RUNNER_TEMP/inst"
             APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-anchor" nice -n 10 "$ANCHOR_DIR/apksim" --train --headless "$BENCH_APK"
@@ -208,7 +210,7 @@ jobs:
           D="$RUNNER_TEMP/mem-anchor"
           mkdir -p "$D"
           gh release download "$MEM_ANCHOR" -R "$GITHUB_REPOSITORY" -D "$D" \
-            -p "apksim-$V-macos-arm64.tar.gz" -p "apksim-testapp-$V.apk" -p SHA256SUMS
+            -p "apksim-$V-macos-arm64.tar.gz" -p "apksim-testapp-$V.apk" -p apksim-launcher.jar -p SHA256SUMS
           (cd "$D" && shasum -a 256 -c SHA256SUMS)
           tar -xzf "$D/apksim-$V-macos-arm64.tar.gz" -C "$D"
           APKSIM_STANDBY=0 APKSIM_HOME="$RUNNER_TEMP/state-mem-anchor" "$D/apksim-$V-macos-arm64/apksim" --train \

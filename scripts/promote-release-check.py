@@ -158,6 +158,7 @@ refuses("no run on the tag's history", lambda: candidate_with(
 # ---- promote_mac --------------------------------------------------------------------------------------------------
 
 APK = b"PK\x03\x04" + bytes(range(256)) * 8
+CLIENT = b"PK\x03\x04" + b"the JVM client" * 8
 
 
 def make_candidate_dist(folder, extra=()):
@@ -191,8 +192,11 @@ def make_candidate_dist(folder, extra=()):
     apk = os.path.join(folder, f"apksim-testapp-{CV}.apk")
     with open(apk, "wb") as f:
         f.write(APK)
+    client = os.path.join(folder, "apksim-launcher.jar")
+    with open(client, "wb") as f:
+        f.write(CLIENT)
     with open(os.path.join(folder, "SHA256SUMS"), "w") as f:
-        f.writelines(f"{pr.sha256_file(p)}  {os.path.basename(p)}\n" for p in (tar, apk))
+        f.writelines(f"{pr.sha256_file(p)}  {os.path.basename(p)}\n" for p in (tar, apk, client))
 
 
 def tar_differences(old_tar, new_tar, old_top, new_top, readme):
@@ -225,10 +229,13 @@ with tempfile.TemporaryDirectory() as tmp:
     make_candidate_dist(cand)
     readme = b"# apksim\nthe tag's README\n"
     pr.promote_mac(cand, "1.2.3", out, readme, from_version=CV)
-    check(sorted(os.listdir(out)) == ["SHA256SUMS", "apksim-1.2.3-macos-arm64.tar.gz", "apksim-testapp-1.2.3.apk"],
-          "promote_mac: the tarball, the test app and SHA256SUMS, named for the version")
+    check(sorted(os.listdir(out)) == ["SHA256SUMS", "apksim-1.2.3-macos-arm64.tar.gz", "apksim-launcher.jar",
+                                      "apksim-testapp-1.2.3.apk"],
+          "promote_mac: the tarball and the test app, named for the version, the JVM client and SHA256SUMS")
+    with open(os.path.join(out, "apksim-launcher.jar"), "rb") as f:
+        check(f.read() == CLIENT, "promote_mac: the JVM client is the candidate's")
     sums = [line.split() for line in open(os.path.join(out, "SHA256SUMS"))]
-    check(len(sums) == 2 and all(pr.sha256_file(os.path.join(out, n)) == h for h, n in sums),
+    check(len(sums) == 3 and all(pr.sha256_file(os.path.join(out, n)) == h for h, n in sums),
           "promote_mac: SHA256SUMS holds the new files' hashes")
     diffs = tar_differences(os.path.join(cand, f"apksim-{CV}-macos-arm64.tar.gz"),
                             os.path.join(out, "apksim-1.2.3-macos-arm64.tar.gz"),
@@ -237,6 +244,13 @@ with tempfile.TemporaryDirectory() as tmp:
           "(hard link, symlink, long name, pax record) has its header and bytes" + (f"; not {diffs[:4]}" if diffs else ""))
     refuses("a candidate of another version", lambda: pr.promote_mac(
         cand, "1.2.3", os.path.join(tmp, "out2"), from_version="0.0.0-ci.fffffff"), "not the candidate's")
+    bare = os.path.join(tmp, "bare")
+    os.makedirs(bare)
+    make_candidate_dist(bare)
+    with open(os.path.join(bare, "apksim-launcher.jar"), "ab") as f:
+        f.write(b"x")
+    refuses("a JVM client that is not the one listed", lambda: pr.promote_mac(
+        bare, "1.2.3", os.path.join(tmp, "out4")), "apksim-launcher.jar does not match")
     named = os.path.join(tmp, "named")
     os.makedirs(named)
     make_candidate_dist(named, extra=[("work/notes.txt", f"built as {CV}\n".encode())])
@@ -640,7 +654,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # The three workers can start in any order. Each artifact must still be requested exactly once.
     check(sorted(waited) == ["candidate-amd64", "candidate-arm64", "dist"] and TAGS == tags and CAND.tags == own_tags
           and outputs.get("candidate-run") == "42" and read <= set(outputs)
-          and sorted(os.listdir(out)) == ["SHA256SUMS", "apksim-1.2.4-macos-arm64.tar.gz", "apksim-testapp-1.2.4.apk"],
+          and sorted(os.listdir(out)) == ["SHA256SUMS", "apksim-1.2.4-macos-arm64.tar.gz", "apksim-launcher.jar",
+                                              "apksim-testapp-1.2.4.apk"],
           f"cmd_promote: the Mac files, by digest only, and every output release.yml reads ({', '.join(sorted(read))})")
 server.shutdown()
 

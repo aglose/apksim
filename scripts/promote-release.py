@@ -16,8 +16,8 @@ page on GitHub offers to pull). A release gives them its version, and nothing el
       Which run has the candidate for SHA (default $GITHUB_SHA), on VERSION's branch release/VERSION (a manual run) or
       else on main: the newest one for SHA or a commit before it, if the commits between change only paths no release is built from (INERT below; README.md is swapped in).
   promote-release.py mac FROM_DIR VERSION OUT_DIR [--readme FILE]
-      FROM_DIR holds the candidate's apksim-OLD-macos-arm64.tar.gz, apksim-testapp-OLD.apk and SHA256SUMS. OUT_DIR gets
-      them for VERSION: the tarball's top folder renamed and work/release (what `apksim --version` prints, and what
+      FROM_DIR holds the candidate's apksim-OLD-macos-arm64.tar.gz, apksim-testapp-OLD.apk, apksim-launcher.jar and
+      SHA256SUMS. OUT_DIR gets them for VERSION (the jar, the JVM client, names no version and is copied as it is): the tarball's top folder renamed and work/release (what `apksim --version` prints, and what
       marks an installed release) saying VERSION; every other entry copied as it is, header and bytes. --readme ships
       another README.md, the one file in the tarball a docs-only commit after the candidate can change.
   promote-release.py image CANDIDATE VERSION TARGET --platform linux/ARCH
@@ -179,6 +179,9 @@ def restamp_tarball(src, dst, old, new, readme):
     return testapp_sha
 
 
+CLIENT_JAR = "apksim-launcher.jar"  # the JVM client: the same name and bytes in every version
+
+
 def promote_mac(from_dir, version, out_dir, readme=None, from_version=None):
     """The candidate's Mac files in from_dir as version's in out_dir, with their SHA256SUMS."""
     if not RELEASE_VERSION.match(version):
@@ -190,21 +193,22 @@ def promote_mac(from_dir, version, out_dir, readme=None, from_version=None):
     if from_version and old != from_version:
         fail(f"{tars[0]} is version {old}, not the candidate's {from_version}")
     old_apk = f"apksim-testapp-{old}.apk"
-    check_sums(from_dir, [tars[0], old_apk])
+    check_sums(from_dir, [tars[0], old_apk, CLIENT_JAR])
     os.makedirs(out_dir, exist_ok=True)
     tar, apk = f"apksim-{version}-macos-arm64.tar.gz", f"apksim-testapp-{version}.apk"
     started = time.time()
     testapp_sha = restamp_tarball(os.path.join(from_dir, tars[0]), os.path.join(out_dir, tar), old, version, readme)
-    fd, tmp = tempfile.mkstemp(dir=out_dir)
-    os.close(fd)
-    shutil.copyfile(os.path.join(from_dir, old_apk), tmp)
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, os.path.join(out_dir, apk))
+    for src, dst in ((old_apk, apk), (CLIENT_JAR, CLIENT_JAR)):
+        fd, tmp = tempfile.mkstemp(dir=out_dir)
+        os.close(fd)
+        shutil.copyfile(os.path.join(from_dir, src), tmp)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(out_dir, dst))
     apk_sha = sha256_file(os.path.join(out_dir, apk))
     if apk_sha != testapp_sha:
         fail(f"{old_apk} is {apk_sha}, but the tarball's work/testapp.sha256 says {testapp_sha}")
-    # As `shasum -a 256 TARBALL APK` writes it (release.yml's full build; the tap job reads it).
-    lines = [f"{sha256_file(os.path.join(out_dir, n))}  {n}\n" for n in (tar, apk)]
+    # As `shasum -a 256 TARBALL APK JAR` writes it (release.yml's full build; the tap job reads it).
+    lines = [f"{sha256_file(os.path.join(out_dir, n))}  {n}\n" for n in (tar, apk, CLIENT_JAR)]
     with open(os.path.join(out_dir, "SHA256SUMS"), "w") as f:
         f.writelines(lines)
     print(f"{tars[0]} -> {tar} ({os.path.getsize(os.path.join(out_dir, tar)) // 1000000} MB, "

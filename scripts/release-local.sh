@@ -23,6 +23,7 @@ repo=aglose/apksim
 tag="v$version"
 archive="apksim-$version-macos-arm64.tar.gz"
 apk="apksim-testapp-$version.apk"
+client=apksim-launcher.jar  # the JVM client, built with the package
 work="${APKSIM_RELEASE_DIR:-$HOME/.cache/apksim-release}/$version"
 say() { echo "$(date +%T) $*"; }
 die() { echo "release-local.sh: $*" >&2; exit 1; }
@@ -33,7 +34,7 @@ release_state() {
   gh api --paginate "repos/$repo/releases?per_page=100" \
     --jq ".[] | select(.tag_name == \"$tag\") | (if .draft then \"draft\" else \"published\" end) + \" \" + ([.assets[] | select(.state == \"uploaded\") | .name | select(contains(\"-linux-\") | not)] | sort | join(\" \"))"
 }
-wanted="$(printf '%s\n' "$archive" "$apk" SHA256SUMS | LC_ALL=C sort | paste -sd ' ' -)"
+wanted="$(printf '%s\n' "$archive" "$apk" "$client" SHA256SUMS | LC_ALL=C sort | paste -sd ' ' -)"
 
 # Waits until job NAME of run RUN has succeeded; fails when the job or its run ended otherwise, or GitHub cannot be asked
 # for five minutes.
@@ -139,7 +140,7 @@ draft() {
     local args=(--generate-notes)
     [[ -z "$notes" ]] || args=(--notes-file "$notes")
     (cd "$signed" && gh release create "$tag" -R "$repo" --draft --verify-tag --title "apksim $version" "${args[@]}" \
-      "$archive" "$apk" SHA256SUMS >/dev/null) || die "the draft failed: check for a partial one (gh release view $tag) and delete it"
+      "$archive" "$apk" "$client" SHA256SUMS >/dev/null) || die "the draft failed: check for a partial one (gh release view $tag) and delete it"
     state=$(release_state)
     [[ "$state" == "draft $wanted" ]] || die "the draft is not complete: $state"
   fi
@@ -168,7 +169,7 @@ tap() {
   python3 scripts/release-gate.py "$tag" "$commit"
   local state sha dir
   state=$(release_state)
-  [[ "$state" == "published $wanted" ]] || die "$tag is not published with its three files (${state:-no release})"
+  [[ "$state" == "published $wanted" ]] || die "$tag is not published with its four files (${state:-no release})"
   [[ "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" == "$tag" ]] || die "$tag is not the latest release: the tap stays as it is"
   dir=$(mktemp -d)
   trap 'rm -rf "'"$dir"'"' EXIT
