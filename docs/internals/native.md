@@ -263,8 +263,12 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   were right.
   `NewStringUTF` with bytes that are no UTF-8 is ART's too: the first byte alone says how long a character is, later ones are not
   checked, and one the end cuts off is a `?`. `NewStringUTF(NULL)` and `GetStringUTFChars(NULL)` are NULL; the other two end
-  the process, as on a device. Not done: CheckJNI, which ends a debuggable app's process on a device at such bytes, and
-  `ThrowNew`, whose message ART reads with `NewStringUTF` and HotSpot still reads itself.
+  the process, as on a device. Not done: CheckJNI, which ends a debuggable app's process on a device at such bytes.
+  `ThrowNew` takes the same text (issue 1711), as ART makes the message with `NewStringUTF`. Text the two read differently is
+  read as ART reads it and handed to HotSpot's `ThrowNew` in modified UTF-8, so the constructor, a NULL message and an
+  exception already pending are HotSpot's as before. So is the return code: 0 also where the type has no constructor of a
+  String, for which ART returns JNI_ERR (both throw NoSuchMethodError). Not done: an abstract type, at which HotSpot's
+  `ThrowNew` crashes with any text; ART throws InstantiationException.
   The host's libraries share the table and keep HotSpot's answers (the JDK's `Class.forName` gives the JVM a class name by
   `GetStringUTFRegion`). Who calls (`jni_guest_call`) is asked only for a string in which the two differ, as a tail call takes
   a stack walk on Linux. That walk sees the app's native method on top for a host library the method called too, so such a
@@ -275,7 +279,8 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   `NewStringUTF` 91 -> 98 / 2930 -> 3340, `GetStringUTFChars` 59 -> 58 / 1410 -> 1480, `GetStringUTFRegion` 32 -> 38 /
   1060 -> 1210, `GetStringUTFLength` 36 -> 61 / 420 -> 800 (one more call for the length, and a look at the chars if it differs).
   Checked by `utffixture.c` (`libloaderfixture.so`) / `NativeLoaderTest.jniTextHasFourByteCharacters`,
-  `jniTextInATailCallHasFourByteCharacters`, `jniTextThatIsNoUtf8IsReadAsArtReadsIt` and `theHostsJniTextIsUnchanged`, and
+  `jniTextInATailCallHasFourByteCharacters`, `jniTextThatIsNoUtf8IsReadAsArtReadsIt`, `thrownMessagesHaveFourByteCharacters`,
+  `thrownMessagesThatAreNoUtf8AreReadAsArtReadsThem` and `theHostsJniTextIsUnchanged`, and
   `assetsReadThroughLibandroid` opens and lists an asset with an emoji in its name.
 - `System.load(path)` from the app's own code loads the file there when it is a library of this machine's and not one of
   the extracted ones; anything else is looked up in the APK by its file name, as all paths were before.
@@ -380,7 +385,7 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   nested class (`Outer$Inner`, `_00024` in the symbol) or any other such character was never bound
   (UnsatisfiedLinkError at its first call; issue 813). `loaderfixture.c` `overloaded` /
   `NativeLoaderTest.overloadedNativesWithANestedClassInTheSignatureAreBound`. JNI's own table is HotSpot's apart from the
-  varargs slots, RegisterNatives (`jnibridge.c`), FindClass and NewObjectArray (`jniclasses.h`), GetFieldID (`jnifields.h`), the UTF calls (`jnistrings.h`), and the library-load / ClassLoader.loadClass hooks (`jniload.h`, `jninames.h`), so
+  varargs slots, RegisterNatives (`jnibridge.c`), FindClass and NewObjectArray (`jniclasses.h`), GetFieldID (`jnifields.h`), the UTF calls and ThrowNew (`jnistrings.h`), and the library-load / ClassLoader.loadClass hooks (`jniload.h`, `jninames.h`), so
   `IsAssignableFrom(clazz1, clazz2)` is HotSpot's, and right: "can clazz1 be cast to clazz2", as ART's `c2->IsAssignableFrom(c1)` (issue 812 read it the other way round);
   `loaderfixture.c` `assignable` / `NativeLoaderTest.isAssignableFromFollowsTheJniSpec` pins it.
 - On the Mac every registered ELF method enters through `jnibridge.c`'s `jt_common`, including those with all

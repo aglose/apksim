@@ -13,7 +13,7 @@ object LoaderFixture {
 
   external fun glVersion(): String?
 
-  /** One of stackGuard, tls, mutex, cond, threadAttr, barrier, setjmp, zlib, ioctl, rtldNext, assignable, utf, utfInvalid, looperThread, looperJava*. */
+  /** One of stackGuard, tls, mutex, cond, threadAttr, barrier, setjmp, zlib, ioctl, rtldNext, assignable, utf, utfInvalid, utfThrow, utfThrowInvalid, looperThread, looperJava*. */
   external fun check(name: String): String
 
   /**
@@ -76,6 +76,12 @@ object LoaderFixture {
 
   /** GetStringUTFLength of [s], as [emoji] calls it. */
   external fun utfLength(s: String): Int
+
+  /** ThrowNew of a [type] with U+1F600 for its message, as [emoji] calls it. */
+  external fun throwEmoji(type: Class<out Throwable>): Int
+
+  /** What ThrowNew makes though its constructor is private (utffixture.c finds it by name). */
+  class PrivateException private constructor(message: String) : RuntimeException(message)
 
   /** The app's assets under loader-fixture/ read through libandroid's AAssetManager_* and AAsset_*. */
   external fun assets(am: AssetManager): String

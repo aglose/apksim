@@ -159,6 +159,86 @@ const char *check_utf_invalid(JNIEnv *env) {
   return "ok";
 }
 
+// Throws a type with utf for its message, and returns what was thrown, no longer pending. *code is ThrowNew's.
+static jthrowable throw_new(JNIEnv *env, const char *type, const char *utf, jint *code) {
+  jclass c = (*env)->FindClass(env, type);
+  if (!c) return NULL;
+  *code = (*env)->ThrowNew(env, c, utf);
+  jthrowable thrown = (*env)->ExceptionOccurred(env);
+  (*env)->ExceptionClear(env);
+  (*env)->DeleteLocalRef(env, c);
+  return thrown;
+}
+
+static const char *check_message(JNIEnv *env, const char *type, const Text *t) {
+  jint code = 7;
+  jthrowable thrown = throw_new(env, type, t->in, &code);
+  if (!thrown || code != JNI_OK) FAIL("%s: ThrowNew of %s returns %d", t->name, type, code);
+  if (!(*env)->IsInstanceOf(env, thrown, (*env)->FindClass(env, type))) FAIL("%s: ThrowNew throws no %s", t->name, type);
+  jmethodID get = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, thrown), "getMessage", "()Ljava/lang/String;");
+  jstring s = (*env)->CallObjectMethod(env, thrown, get);
+  if (!s) FAIL("%s: ThrowNew's message is null", t->name);
+  if ((*env)->GetStringLength(env, s) != t->count) FAIL("%s: ThrowNew's message has %d chars, not %d", t->name, (*env)->GetStringLength(env, s), t->count);
+  jchar chars[12];
+  (*env)->GetStringRegion(env, s, 0, t->count, chars);
+  if (memcmp(chars, t->chars, t->count * sizeof *chars)) FAIL("%s: ThrowNew's message has other chars", t->name);
+  return NULL;
+}
+
+#define FIXTURE "dev/apksim/composeapp/LoaderFixture$"
+// ThrowNew: ART makes the message with NewStringUTF (issue 1711). All else is the same for a text with an emoji and one without.
+const char *check_utf_throw(JNIEnv *env) {
+  static const Text emoji = {"an emoji", "\xF0\x9F\x98\x80!", {0xD83D, 0xDE00, '!'}, 3};
+  const char *r;
+  for (size_t i = 0; i < sizeof texts / sizeof *texts; i++) {
+    (*env)->PushLocalFrame(env, 16);
+    r = check_message(env, "java/lang/IllegalStateException", &texts[i]);
+    (*env)->PopLocalFrame(env, NULL);
+    if (r) return r;
+  }
+  if ((r = check_message(env, FIXTURE "PrivateException", &emoji))) return r;
+  // No message.
+  jint code = 7;
+  jthrowable thrown = throw_new(env, "java/lang/IllegalStateException", NULL, &code);
+  if (!thrown || code != JNI_OK) FAIL("ThrowNew(NULL) returns %d", code);
+  jmethodID get = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, thrown), "getMessage", "()Ljava/lang/String;");
+  if ((*env)->CallObjectMethod(env, thrown, get)) FAIL("ThrowNew(NULL) gives a message");
+  // A type it cannot make, without a constructor of a String. (HotSpot crashes at an abstract one, whatever the text.)
+  static const char unmade[] = "java/nio/BufferOverflowException";
+  jint codes[2] = {7, 7};
+  jthrowable plain = throw_new(env, unmade, "plain", &codes[0]), other = throw_new(env, unmade, emoji.in, &codes[1]);
+  if (!plain || !other) FAIL("ThrowNew of %s throws nothing", unmade);
+  jclass type = (*env)->GetObjectClass(env, plain);
+  if ((*env)->IsInstanceOf(env, plain, (*env)->FindClass(env, unmade))) FAIL("ThrowNew makes a %s", unmade);
+  if (codes[0] != codes[1] || !(*env)->IsSameObject(env, type, (*env)->GetObjectClass(env, other)))
+    FAIL("ThrowNew of %s with an emoji returns %d, not %d, or throws another type", unmade, codes[1], codes[0]);
+  return "ok";
+}
+
+// ThrowNew with bytes that are no UTF-8, as NewStringUTF reads them, and with an exception pending, which it replaces.
+// CheckJNI ends a debuggable app's process at both.
+const char *check_utf_throw_invalid(JNIEnv *env) {
+  static const Text invalid[] = {
+      {"three of four bytes", "a\xF0\x9F\x98", {'a', '?'}, 2},
+      {"past U+10FFFF", "\xFF\xBF\xBF\xBF", {0xDBBF, 0xDFFF}, 2},
+      {"four bytes, then one of two", "\xF0\x9F\x98\x80\xC3", {0xD83D, 0xDE00, '?'}, 3},
+  };
+  for (size_t i = 0; i < sizeof invalid / sizeof *invalid; i++) {
+    const char *r = check_message(env, "java/lang/IllegalStateException", &invalid[i]);
+    if (r) return r;
+  }
+  jclass state = (*env)->FindClass(env, "java/lang/IllegalStateException"), argument = (*env)->FindClass(env, "java/lang/IllegalArgumentException");
+  static const char *const second[] = {"plain", "\xF0\x9F\x98\x80"};
+  for (int i = 0; i < 2; i++) {
+    (*env)->ThrowNew(env, state, "first");
+    jint code = (*env)->ThrowNew(env, argument, second[i]);
+    jthrowable thrown = (*env)->ExceptionOccurred(env);
+    (*env)->ExceptionClear(env);
+    if (code != JNI_OK || !(*env)->IsInstanceOf(env, thrown, argument)) FAIL("ThrowNew %d with an exception pending returns %d or keeps it", i, code);
+  }
+  return "ok";
+}
+
 // Tail calls (no stack protector, so a jump): JNI is then entered with the return address of whoever called the native method.
 #define TAIL JNIEXPORT __attribute__((no_stack_protector))
 TAIL jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_emoji(JNIEnv *env, jobject o) {
@@ -166,4 +246,7 @@ TAIL jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_emoji(JNIEnv *env,
 }
 TAIL jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_utfLength(JNIEnv *env, jobject o, jstring s) {
   return (*env)->GetStringUTFLength(env, s);
+}
+TAIL jint JNICALL Java_dev_apksim_composeapp_LoaderFixture_throwEmoji(JNIEnv *env, jobject o, jclass type) {
+  return (*env)->ThrowNew(env, type, "\xF0\x9F\x98\x80");
 }

@@ -1,7 +1,8 @@
-// The JNI string calls as ART has them for the APK's own libraries (issue 1694). JNI's text is modified UTF-8, which
-// spells a character above U+FFFF as two surrogates of three bytes each, and that is all HotSpot reads or writes. ART
-// also reads the four bytes of standard UTF-8, and writes nothing else (art/runtime/jni/jni_internal.cc). Text without
-// such a character is the same in both. Both JNI bridges (jnibridge.c, linux/jnibridge_linux.c) include this file.
+// The JNI string calls, and ThrowNew's message, as ART has them for the APK's own libraries (issues 1694, 1711). JNI's
+// text is modified UTF-8, which spells a character above U+FFFF as two surrogates of three bytes each, and that is all
+// HotSpot reads or writes. ART also reads the four bytes of standard UTF-8, and writes nothing else
+// (art/runtime/jni/jni_internal.cc). Text without such a character is the same in both. Both JNI bridges (jnibridge.c,
+// linux/jnibridge_linux.c) include this file.
 //
 // The table is the whole process's, and the host's own libraries keep HotSpot's answers. Who calls is asked only once a
 // string has turned out to need it: on Linux that can take a walk of the stack (jni_guest_call), which cannot tell a host
@@ -21,6 +22,7 @@ static struct {
   jsize(JNICALL *utf_length)(JNIEnv *, jstring);
   const char *(JNICALL *utf_chars)(JNIEnv *, jstring, jboolean *);
   void(JNICALL *utf_region)(JNIEnv *, jstring, jsize, jsize, char *);
+  jint(JNICALL *throw_new)(JNIEnv *, jclass, const char *);
 } jni_strings;  // HotSpot's
 
 #define UTF_CHUNK 512  // chars looked at in one go, on the stack
@@ -71,6 +73,21 @@ static size_t utf_decode(const unsigned char *s, size_t n, jchar *out) {
   return (size_t)(o - out);
 }
 
+// One char in modified UTF-8, HotSpot's: a surrogate is a character of three bytes, U+0000 one of two.
+static inline char *utf_put(char *out, jchar c) {
+  if (c && c < 0x80) {
+    *out++ = (char)c;
+  } else if (c < 0x800) {
+    *out++ = (char)(0xC0 | c >> 6);
+    *out++ = (char)(0x80 | (c & 0x3F));
+  } else {
+    *out++ = (char)(0xE0 | c >> 12);
+    *out++ = (char)(0x80 | (c >> 6 & 0x3F));
+    *out++ = (char)(0x80 | (c & 0x3F));
+  }
+  return out;
+}
+
 static int utf_is_pair(jchar lead, jchar trail) { return (lead & 0xFC00) == 0xD800 && (trail & 0xFC00) == 0xDC00; }
 
 static char *utf_put_pair(char *out, jchar lead, jchar trail) {
@@ -115,6 +132,27 @@ static jstring JNICALL s_new_string_utf(JNIEnv *env, const char *utf) {
 jstring app_new_string(JNIEnv *env, const char *utf) {
   size_t n = utf ? strlen(utf) : 0;
   return utf_plain((const unsigned char *)utf, n) ? (*env)->NewStringUTF(env, utf) : utf_new(env, utf, n);
+}
+
+// ART makes the message with NewStringUTF. HotSpot is given what that would read, in its own modified UTF-8, and does the
+// rest as for any other text: the constructor, the return code, an exception that is already pending.
+static jint JNICALL s_throw_new(JNIEnv *env, jclass type, const char *utf) {
+  size_t n = utf ? strlen(utf) : 0;
+  if (utf_plain((const unsigned char *)utf, n) || !jni_guest_call(env, __builtin_return_address(0))) {
+    return jni_strings.throw_new(env, type, utf);
+  }
+  jchar *chars = n < SIZE_MAX / 8 ? malloc(n * sizeof *chars) : NULL;
+  char *message = chars ? malloc(n / 2 * 3 + 3) : NULL;  // no character grows by more than half: four bytes to six
+  if (message) {
+    size_t length = utf_decode((const unsigned char *)utf, n, chars);
+    char *out = message;
+    for (size_t i = 0; i < length; i++) out = utf_put(out, chars[i]);
+    *out = 0;
+  }
+  jint r = jni_strings.throw_new(env, type, message ? message : utf);  // with no memory, the right type still
+  free(message);
+  free(chars);
+  return r;
 }
 
 static jsize JNICALL s_get_string_utf_length(JNIEnv *env, jstring s) {
@@ -199,21 +237,14 @@ static void JNICALL s_get_string_utf_region(JNIEnv *env, jstring s, jsize start,
     }
     for (int k = 0; k < n; k++) {
       jchar c = chars[k];
-      if (c && c < 0x80) {
-        *out++ = (char)c;
-      } else if (c < 0x800) {
-        *out++ = (char)(0xC0 | c >> 6);
-        *out++ = (char)(0x80 | (c & 0x3F));
-      } else if (k + 1 < n && utf_is_pair(c, chars[k + 1])) {
+      if (k + 1 < n && utf_is_pair(c, chars[k + 1])) {
         if (!guest && !(guest = jni_guest_call(env, __builtin_return_address(0)))) {
           jni_strings.utf_region(env, s, start, length, buf);
           return;
         }
         out = utf_put_pair(out, c, chars[++k]);
       } else {
-        *out++ = (char)(0xE0 | c >> 12);
-        *out++ = (char)(0x80 | (c >> 6 & 0x3F));
-        *out++ = (char)(0x80 | (c & 0x3F));
+        out = utf_put(out, c);
       }
     }
     i += n;
@@ -221,7 +252,7 @@ static void JNICALL s_get_string_utf_region(JNIEnv *env, jstring s, jsize start,
   *out = 0;
 }
 
-// Puts the four into table, a copy of HotSpot's.
+// Puts the five into table, a copy of HotSpot's.
 static void jni_strings_install(struct JNINativeInterface_ *table) {
   jni_strings.new_utf = table->NewStringUTF;
   table->NewStringUTF = s_new_string_utf;
@@ -231,4 +262,6 @@ static void jni_strings_install(struct JNINativeInterface_ *table) {
   table->GetStringUTFChars = s_get_string_utf_chars;
   jni_strings.utf_region = table->GetStringUTFRegion;
   table->GetStringUTFRegion = s_get_string_utf_region;
+  jni_strings.throw_new = table->ThrowNew;
+  table->ThrowNew = s_throw_new;
 }

@@ -1064,6 +1064,19 @@ class NativeLoaderTest {
     assertEquals("ok", LoaderFixture.check("utfInvalid"))
   }
 
+  // ART makes the message with NewStringUTF; HotSpot reads modified UTF-8 only here too (issue 1711).
+  @Test fun thrownMessagesHaveFourByteCharacters() {
+    assertEquals("ok", LoaderFixture.check("utfThrow"))
+    val thrown = assertThrows(IllegalStateException::class.java) { LoaderFixture.throwEmoji(IllegalStateException::class.java) }
+    assertEquals("\uD83D\uDE00", thrown.message)
+  }
+
+  // CheckJNI again.
+  @Test fun thrownMessagesThatAreNoUtf8AreReadAsArtReadsThem() {
+    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    assertEquals("ok", LoaderFixture.check("utfThrowInvalid"))
+  }
+
   // The host's own libraries share the JNI table and keep modified UTF-8: the JDK's Class.forName hands the JVM a name so.
   @Test fun theHostsJniTextIsUnchanged() {
     LoaderFixture.emoji()  // the table is the app's from its first native library on
