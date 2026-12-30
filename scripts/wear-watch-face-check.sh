@@ -185,7 +185,8 @@ if [[ -n "${WEAR_HOME:-}" ]]; then
   expect 'the lock screen' '-> ok' 'lock' 'unlock' 'wait 500' home
   looks unlocked 004000 0000FF left bottom
   # Behind the lock screen it is shown in an activity too. That one's end takes nothing from the watch's own.
-  expect 'the face in an activity' 'FaceActivity' lock 'watchface show PlainFace' unlock 'wait 1000' stack
+  expect 'the face in an activity' 'FaceActivity' lock 'watchface show PlainFace' unlock stack
+  until_it 'its complication' '.CountComplication SHORT_TEXT shown requests=1' watchface
   expect 'taking that away' 'watchface -> dev.apksim.watchface/.PlainFace shown' 'watchface remove' 'wait 1000' home 'wait 500' watchface
   # To its source the two were two slots, and only the other's has ended.
   slots 2 3
