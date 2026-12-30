@@ -246,6 +246,15 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   anything without a loss elsewhere. Declaring the common shapes' methods in `CallCode` saves a cast per call and 5% of the code,
   but C1 looks through all subclasses for each call's only target, and compiled 60% longer. A class that ends that search early made up for
   it, and 3% was left.
+- **Size of compiled guest code.** After 32 swipes the debug sample had 13.8 MB of it for 2,700 methods, now 9.5, and C1's CPU time
+  for them fell from about 1.05 to 0.83 s (single runs). C1 writes down every JVM local at each place that can throw or call, used or not: 50 unused locals per method added
+  3.1 MB. A register takes up to four locals, one per kind, so `LocalSharing` gives registers of one kind that are never needed at the same time one local,
+  leaves an argument in the local it arrives in, and drops stores that nothing reads. It works on the finished bytecode in place
+  (`ClassBytes.Code.events`), so methods written in place of a call are covered. A call whose method is not known goes through a static
+  method of its `CallShape` (`virtual`, `fixed`), which finds the code: written out each time, that was a sixth of the code. **Not kept:** the
+  same for calls to a known method saves 0.6 MB more, but costs 1% more instructions and 4% more cycles in later swipes. The first 16 swipes
+  take 4.5% fewer instructions, later ones as many as before (within 1%). The footprint is the same at rest, and 3 to 6 MB lower during and after a scroll. What is left
+  per method is 1.8 KB of instructions, 1.5 KB of debug tables and 0.9 KB of the rest. `LocalSharingTest` compares random methods with and without.
 - **What an app at rest holds.** Heap dumps of the sample had 36 MB alive, 10 of it strings. Now 29 (33 after a scroll, from 42):
   `MethodKey.Table` is one flat table where each descriptor had a map of names, and a key makes its joined text only when asked.
   `DexClass.Fields` keeps three numbers for a declared field until it is used. `Hierarchy.Lines` finds a line of `platform.txt` by hash

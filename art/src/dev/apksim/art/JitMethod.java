@@ -62,11 +62,11 @@ final class JitMethod {
   private List<String> constantTypes = new ArrayList<>();
   private Map<Object, Integer> constantIndex = new IdentityHashMap<>();
   private final Map<Integer, Integer> locals = new HashMap<>(); // register * 4 + kind
-  /** Every local after the arguments and the first three: its number, kind and register (or -1). */
+  /** Every local from {@link #firstSlot} on: its number, kind and register (or -1). */
   private List<int[]> slots = new ArrayList<>();
   /** Locals that no method uses now, by kind. */
   private List<ArrayDeque<Integer>> spare = List.of(new ArrayDeque<>(), new ArrayDeque<>(), new ArrayDeque<>(), new ArrayDeque<>());
-  private int nextLocal, countLocal, caughtLocal, lockLocal;
+  private int nextLocal, firstSlot, countLocal, caughtLocal = -1, lockLocal;
 
   /** The method whose class file this one is written into: itself, unless it stands in place of a call. */
   private JitMethod out = this;
@@ -121,7 +121,6 @@ final class JitMethod {
     constantTypes = from.constantTypes;
     constantIndex = from.constantIndex;
     countLocal = from.countLocal;
-    caughtLocal = from.caughtLocal;
     lockLocal = from.lockLocal;
   }
 
@@ -366,6 +365,8 @@ final class JitMethod {
     out.slots.add(new int[]{at, kind, register});
     return at;
   }
+  /** Holds the exception that a handler starts with. A method in place of a call has none. */
+  private int caught() { return caughtLocal >= 0 ? caughtLocal : (caughtLocal = take(2, -1)); }
   private void give(int kind, int local) { out.spare.get(kind).add(local); }
 
   private int local(int register, int kind) {
@@ -429,9 +430,9 @@ final class JitMethod {
     if (osr < 0) for (int i = 0; i < shape.kinds().length(); i++) arguments += shape.kinds().charAt(i) == 'J' ? 2 : 1;
     nextLocal = 1 + arguments;
     countLocal = allocate(1);
-    caughtLocal = allocate(1);
-    lockLocal = allocate(1);
     boolean locked = osr < 0 && (m.access & 0x20) != 0;
+    if (locked) lockLocal = allocate(1);
+    firstSlot = nextLocal;
 
     body = file.new Code(0);
     labels = new ClassBytes.Label[size + 1];
@@ -543,7 +544,8 @@ final class JitMethod {
   private void handlers(List<Object[]> ranges, ClassBytes.Label bodyStart, ClassBytes.Label bodyEnd, boolean locked) {
     Map<Integer, ClassBytes.Label> stubs = new HashMap<>();
     ClassBytes.Label rethrow = new ClassBytes.Label();
-    int thrown = allocate(1); // the original, to throw on
+    int thrown = ranges.isEmpty() ? -1 : take(2, -1); // the original, to throw on
+    boolean rethrows = false;
     for (Object[] range : ranges) {
       int item = (int) range[2];
       ClassBytes.Label stub = stubs.get(item);
@@ -554,7 +556,7 @@ final class JitMethod {
         body.local(ASTORE, thrown);
         self();
         rt("caught", "(Ljava/lang/Throwable;L" + CODE + ";)" + O);
-        body.local(ASTORE, caughtLocal);
+        body.local(ASTORE, caught());
         boolean all = false;
         for (Catch k : catches(item)) {
           if (k.type == null) {
@@ -562,19 +564,24 @@ final class JitMethod {
             all = true;
             break;
           }
-          body.local(ALOAD, caughtLocal);
+          body.local(ALOAD, caught());
           constant(k.type, TYPE);
           rt("matches", "(" + O + TYPE + ")Z");
           body.jump(0x9a, label(k.target)); // ifne
         }
-        if (!all) body.jump(0xa7, rethrow);
+        if (!all) {
+          body.jump(0xa7, rethrow);
+          rethrows = true;
+        }
       }
       body.range((ClassBytes.Label) range[0], (ClassBytes.Label) range[1], stub);
     }
-    body.bind(rethrow);
-    body.local(ALOAD, thrown);
-    body.type(0xc0, "java/lang/Throwable");
-    body.op(0xbf);
+    if (rethrows) {
+      body.bind(rethrow);
+      body.local(ALOAD, thrown);
+      body.type(0xc0, "java/lang/Throwable");
+      body.op(0xbf);
+    }
     // Without a handler, C1 keeps no locals for the places that can throw: a sixth of what compiled code takes.
     if (!locked) return;
     ClassBytes.Label end = mark(), last = new ClassBytes.Label();
@@ -589,13 +596,35 @@ final class JitMethod {
 
   /** Puts the prologue, which needs every local, in front of the body. */
   private byte[] finish(boolean locked) {
+    // The arguments' locals, by register.
+    int first = registers - m.ins, at = 1;
+    Map<Integer, Integer> homes = new HashMap<>();
+    int[] homeKinds = new int[m.ins], homeLocals = new int[m.ins + slots.size()];
+    if (osr < 0) for (int r = first, i = m.isStatic() ? 0 : -1; i < m.key.words.length; r++, i++) {
+      byte word = i < 0 ? MethodKey.REF : m.key.words[i];
+      if (word == MethodKey.UPPER) continue;
+      homeLocals[homes.size()] = at;
+      homeKinds[homes.size()] = word == MethodKey.WIDE ? 1 : word == MethodKey.INT ? 0 : 2;
+      homes.put(r, homes.size());
+      at += word == MethodKey.WIDE ? 2 : 1;
+    }
+    int[] nodes = new int[nextLocal], kinds = new int[slots.size()], home = new int[kinds.length];
+    Arrays.fill(nodes, -1);
+    for (int i = 0; i < kinds.length; i++) {
+      int[] slot = slots.get(i);
+      nodes[slot[0]] = i;
+      kinds[i] = slot[1];
+      Integer argument = homes.get(slot[2]);
+      home[i] = argument != null && homeKinds[argument] == slot[1] ? argument : -1;
+    }
+    LocalSharing sharing = new LocalSharing(body, nodes, kinds, Arrays.copyOf(homeKinds, homes.size()), home);
+
     // Both parts go through one Code, so emit the prologue into a second one and splice.
-    ClassBytes.Code out = file.new Code(nextLocal), main = body;
+    ClassBytes.Code out = file.new Code(0), main = body;
     body = out;
     ByteArrayOutputStream types = new ByteArrayOutputStream();
-    int count = 1;
+    int count = 2;
     frame(types, 7, file.name);
-    int at = 1;
     if (osr >= 0) {
       frame(types, 7, "[J");
       frame(types, 7, "[Ljava/lang/Object;");
@@ -604,77 +633,47 @@ final class JitMethod {
     out.constant(0);
     out.local(ISTORE, countLocal);
     frame(types, 1, null);
-    for (int l : new int[]{caughtLocal, lockLocal}) {
-      if (l == lockLocal && locked) {
-        if (m.isStatic()) constant(vm.classObject(m.owner.type), O);
-        else out.local(ALOAD, 1);
-        out.op(0x59);
-        out.local(ASTORE, l);
-        self();
-        rt("enter", "(" + O + "L" + CODE + ";)V");
-      } else { out.op(1); out.local(ASTORE, l); }
+    if (locked) {
+      if (m.isStatic()) constant(vm.classObject(m.owner.type), O);
+      else out.local(ALOAD, 1);
+      out.op(0x59);
+      out.local(ASTORE, lockLocal);
+      self();
+      rt("enter", "(" + O + "L" + CODE + ";)V");
       frame(types, 7, "java/lang/Object");
+      count++;
     }
-    count += 3;
-    int first = registers - m.ins;
-    Map<Integer, Integer> arguments = new HashMap<>(); // register -> argument local
-    if (osr < 0) {
-      if (!m.isStatic()) arguments.put(first, at++);
-      for (int i = 0, r = m.isStatic() ? first : first + 1; i < m.key.words.length; i++, r++)
-        if (m.key.words[i] != MethodKey.UPPER) {
-          arguments.put(r, at);
-          at += m.key.words[i] == MethodKey.WIDE ? 2 : 1;
-        }
-    }
-    int thrownLocal = -1;
-    // In the order of their numbers, which the frame lists them in.
-    List<int[]> all = slots;
-    all.sort((x, y) -> x[0] - y[0]);
-    int expected = lockLocal + 1;
-    for (int i = 0; i <= all.size(); i++) {
-      int[] l = i < all.size() ? all.get(i) : null;
-      // The one local that is not a register: the exception to throw on.
-      if (l == null ? expected < nextLocal : l[0] != expected) {
-        out.op(1);
-        out.local(ASTORE, expected);
-        frame(types, 7, "java/lang/Object");
-        count++;
-        expected++;
-        i--;
-        continue;
-      }
-      if (l == null) break;
-      int register = l[2], kind = l[1];
-      if (kind == INST && (register < 0 || !early[register])) out.op(1);
-      else if (register < 0) {
-        if (kind == 1) out.constant(0L);
-        else if (kind == 0) out.constant(0);
-        else out.op(1);
-      } else if (osr >= 0) {
+    // One local for each group, in the order of their members, so none gets a higher number than it had.
+    int next = firstSlot;
+    int[] value = new int[sharing.groups]; // the member with a value from the start, or -1
+    Arrays.fill(value, -1);
+    for (int i = 0; i < kinds.length; i++) if (sharing.entry[i]) value[sharing.group[i]] = i;
+    for (int i = 0; i < kinds.length; i++) {
+      int group = sharing.group[i], kind = kinds[i];
+      if (group < homes.size() || homeLocals[group] != 0) continue;
+      homeLocals[group] = next;
+      int register = value[group] < 0 ? -1 : slots.get(value[group])[2];
+      if (register >= 0 && kind == INST && !early[register]) register = -1;
+      if (register >= 0 && osr >= 0) {
         out.local(ALOAD, kind >= 2 ? 2 : 1);
         out.constant(register);
         out.op(kind >= 2 ? 0x32 : 0x2f);
         if (kind == 0) out.op(0x88);
         if (kind == INST) out.type(0xc0, INST_TYPE);
-      } else if (kind == INST) {
-        out.local(ALOAD, arguments.get(register));
+      } else if (register >= 0 && kind == INST) {
+        out.local(ALOAD, homeLocals[homes.get(register)]);
         out.type(0xc0, INST_TYPE);
-      } else {
-        Integer from = arguments.get(register);
-        byte declared = from == null ? -1 : register == first && !m.isStatic() ? MethodKey.REF
-            : m.key.words[register - first - (m.isStatic() ? 0 : 1)];
-        if (from != null && declared == (kind == 0 ? MethodKey.INT : kind == 1 ? MethodKey.WIDE : MethodKey.REF))
-          out.local(kind == 0 ? ILOAD : kind == 1 ? LLOAD : ALOAD, from);
-        else if (kind == 1) out.constant(0L);
-        else if (kind == 0) out.constant(0);
-        else out.op(1);
-      }
-      out.local(kind == 0 ? ISTORE : kind == 1 ? LSTORE : ASTORE, l[0]);
+      } else if (kind == 1) out.constant(0L);
+      else if (kind == 0) out.constant(0);
+      else out.op(1);
+      out.local(kind == 0 ? ISTORE : kind == 1 ? LSTORE : ASTORE, next);
       if (kind == INST) frame(types, 7, INST_TYPE);
       else frameKind(types, kind == 0 ? 'I' : kind == 1 ? 'J' : 'L');
       count++;
-      expected += kind == 1 ? 2 : 1;
+      next += kind == 1 ? 2 : 1;
     }
+    sharing.renumber(homeLocals);
+    out.locals = next;
     out.frameLocals(types.toByteArray(), count);
     out.append(main);
 
@@ -728,7 +727,7 @@ final class JitMethod {
       case 0x0a -> storeInt(aa); // the call or filled array before it left its result on the stack
       case 0x0b -> storeWide(aa);
       case 0x0c -> storeRef(aa);
-      case 0x0d -> { body.local(ALOAD, caughtLocal); storeRef(aa); }
+      case 0x0d -> { body.local(ALOAD, caught()); storeRef(aa); }
       case 0x0e, 0x0f, 0x10, 0x11 -> giveBack(op, aa);
       case 0x12 -> literal(a, (byte) aa >> 4);
       case 0x13 -> literal(aa, (short) c[pc + 1]);
@@ -1320,15 +1319,8 @@ final class JitMethod {
       known.code(vm);
       constant(known, "L" + P + "DexMethod;");
       body.field(0xb4, CallShapes.TARGET, "entry", "L" + CODE + ";");
-    } else if (stat) {
-      constant(link, LINK);
-      body.invoke(INVOKEVIRTUAL, P + "MethodLink", "staticCode", "()L" + CODE + ";");
-    } else {
-      loadRef(register(pc, 0));
-      constant(link, LINK);
-      rt("target", "(" + O + LINK + ")L" + CODE + ";");
+      body.type(0xc0, callee.internal());
     }
-    body.type(0xc0, callee.internal());
     int at = 0;
     if (!stat) loadRef(register(pc, at++));
     for (byte k : link.key.words) {
@@ -1340,7 +1332,11 @@ final class JitMethod {
         default -> {}
       }
     }
-    body.invoke(INVOKEVIRTUAL, callee.internal(), "call", callee.descriptor());
+    if (known != null) body.invoke(INVOKEVIRTUAL, callee.internal(), "call", callee.descriptor());
+    else {
+      constant(link, LINK);
+      body.invoke(INVOKESTATIC, callee.internal(), stat ? "fixed" : "virtual", CallShapes.through(callee.descriptor()));
+    }
     int next = op(pc + 3);
     if (link.key.returns != 'V' && (next < 0x0a || next > 0x0c)) body.op(link.key.returns == 'J' ? 0x58 : 0x57);
   }

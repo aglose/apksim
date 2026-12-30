@@ -70,7 +70,7 @@ def test_jar(tmp):
     tests += ["HostCodeTest", "DexIndexTest"]
     tests += ["AdbTest", "DataSlotTest", "ParcelDescriptorTest", "DescriptorChannelTest", "DescriptorStatusTest", "ArtPipeTransferTest", "ParcelRoundTripTest", "GuestDexTest", "NativeActivityTest", "NativeInputTest", "InstrumentationTest"]
     tests.append("FaultsTest")
-    tests += ["UnsafeTest", "HeaderTest"]
+    tests += ["UnsafeTest", "HeaderTest", "LocalSharingTest"]
     tests.append("SoundTest")
     tests += ["JobsTest", "WifiTest", "TelephonyTest", "DevicePolicyTest", "BiometricsTest", "BluetoothTest", "HarReplayTest", "TrafficProfileTest", "GuestNetworkParityTest"]
     tests += ["BlobsTest", "ContactKeysTest", "SdkSandboxTest", "AdServicesTest", "DeviceServicesTest", "NativeParityTest"]
