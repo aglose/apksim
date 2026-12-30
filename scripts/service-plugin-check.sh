@@ -198,6 +198,17 @@ wait $!
 run --plugin "$out/commands.jar" --instrument testapks/manifest-fixture/manifest-fixture-commands-test.apk
 grep -q '^OK (2 tests)' "$out/run.log"
 test "$(grep -c 'commands closed' "$out/run.log")" -eq 2
+# System services in place of apksim's, Robolectric's and nobody's, and what was there before again in each second test.
+"$JDK/bin/javac" --release 22 -cp "$cp" -d "$out/system" scripts/service-plugin/SystemServices.java
+mkdir "$out/system/META-INF"
+printf 'api=1\nid=system\nclass=check.SystemServices\nlasting=true\n' > "$out/system/META-INF/apksim-plugin.properties"
+"$JDK/bin/jar" cf "$out/system.jar" -C "$out/system" .
+run --plugin "$out/system.jar" --exit-after-first-frame
+grep -q 'system services 1: cleared' "$out/run.log"
+run --plugin "$out/system.jar" --instrument "$testapk" -e fixture given
+grep -q "^OK ($tests tests)" "$out/run.log"
+printf 'system services %s\n' '1: cleared' '2: refused' '3: cleared' '4: refused' '5: cleared' > "$out/expected"
+grep '^system services' "$out/run.log" | sort | diff "$out/expected" -
 run --jvm '-Xlog:class+load=info' --exit-after-first-frame
 if grep -E 'class,load.*(dev.apksim.ServicePlugins|dev.apksim.plugin\.|example.Greeting|check\.)' "$out/run.log"; then
   echo "ordinary launch loaded plugin classes" >&2; exit 1

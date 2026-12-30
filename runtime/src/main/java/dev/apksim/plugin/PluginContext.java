@@ -5,6 +5,7 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.ResolveInfo;
+import android.os.IBinder;
 import java.util.List;
 import java.util.function.Predicate;
 
@@ -53,6 +54,16 @@ public interface PluginContext {
    * {@code adb shell apksim plugin ID ...}) or from a test with UiAutomation.executeShellCommand. Once per plugin.
    */
   void addCommand(CommandHandler handler);
+
+  /**
+   * The binder of the system service NAME, in place of apksim's own if there is one: "credential" for Credential Manager, say. NAME is what the
+   * framework asks ServiceManager for, which isn't always the name for {@code Context.getSystemService}: StorageManager's is "mount". The manager
+   * then calls it, unless a stand-in of apksim's or Robolectric's answers for the manager itself. Each name has one plugin, and "healthconnect" and
+   * "webviewupdate" none. Whoever asked before onInstall, as in attachBaseContext, keeps what they got, and so do
+   * NotificationManager and AudioManager from one test to the next: a plugin for "notification" or "audio" needs lasting=true.
+   * With {@code --engine art} only code that asks ServiceManager itself gets it, as the managers there call no service.
+   */
+  void addSystemService(String name, IBinder service);
 
   /** Optional ART host for a plugin that renders a Watch Face Format resource package. */
   default void addWatchFaceRenderer(WatchFaceRenderer renderer) {

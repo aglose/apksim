@@ -114,6 +114,17 @@ the JAR, is a failed answer and not a crash of the app. The log has its class an
 `am force-stop` the app stays stopped until a command starts an activity (`scripts/service-plugin/stopped.py`), one started later than the
 command's answer aside. Not done: the flight recorder does not keep these commands, so a replay does not repeat them.
 
+**System services (`PluginContext.addSystemService`).** Some of a vendor's services are reached through one of the platform's: Google's sign-in is a
+provider behind Credential Manager. A plugin's binder of that name is what `ServiceManager` gives, so the framework's own manager, parcels and
+callbacks stay in between. Robolectric's binder of the name is taken out until the plugins are closed, and put back for the next test
+(`ServicePlugins`), so that a lookup costs nothing more without plugins. `EmptyServices` has a credential service of its own, and leaves it to the plugin's.
+A manager got before `onInstall` (`attachBaseContext`) keeps the service it had. `NotificationManager` and `AudioManager`
+keep theirs in a static, so a plugin's for `notification` or `audio` stays the first test's binder: such a plugin needs `lasting=true`, and one binder for all
+tests. The translation and app widget managers always have apksim's stand-in: a plugin's service of those names is never asked by them. Not done: a manager that a shadow
+answers for (most of Robolectric's) does not ask its service, `healthconnect` and `webviewupdate`, which apksim publishes at times of its own, are refused.
+On ART, `ServiceManager.getService` gives an app or a library the plugin's binder, as it does here, and the binder answers in `onTransact`, as for a bound service. The interpreter's own managers have no
+service behind them and don't ask it: Credential Manager there says that there are no credentials, plugin or not.
+
 `scripts/build.sh` writes the API classes to `work/plugin-api.jar` for plugin authors. See the
 [example](../../examples/service-plugin/) for the format, build and `scripts/service-plugin-check.sh`.
 

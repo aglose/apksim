@@ -35,6 +35,10 @@ final class KitNatives {
       case "Landroid/os/SystemProperties;.configured(Ljava/lang/String;)Ljava/lang/String;" ->
           ArtProps.of(vm).get(vm, (String) Interpreter.identity(a[0]));
       case Web.GLUE + ".browser()Z" -> Packages.hasWebView(vm) ? 1 : 0;
+      case "Landroid/os/ServiceManager;.getService(Ljava/lang/String;)Landroid/os/IBinder;" -> {
+        ServicePlugins plugins = vm.framework.plugins;
+        yield plugins == null ? null : plugins.systemService((String) Interpreter.identity(a[0]));
+      }
       case Web.GLUE + ".profiles()Z" -> vm.nativeWebView && Mac.profiles() ? 1 : 0;
       case Web.GLUE + ".managers(Ljava/lang/String;)[Ljava/lang/Object;" -> Web.managers(vm, (String) Interpreter.identity(a[0]));
       case Web.GLUE + ".profile(Landroid/webkit/WebView;Ljava/lang/String;)Ljava/lang/reflect/InvocationHandler;" ->

@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.ResolveInfo;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
 import dev.apksim.plugin.ActivityHandler;
@@ -45,6 +46,7 @@ import java.util.function.Supplier;
 import java.util.jar.JarFile;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadows.ShadowServiceManager;
 import org.robolectric.util.ReflectionHelpers;
 
 /** Explicit local service JARs. No class path changes, scanning or plugin code on an ordinary launch. */
@@ -76,6 +78,10 @@ final class ServicePlugins {
   private static final Map<ActivityController<?>, ActivityController<?>> rebuilt = new WeakHashMap<>();
   /** By plugin id. */
   private static final Map<String, CommandHandler> commands = new ConcurrentHashMap<>();
+
+  private static final Map<String, IBinder> systemServices = new ConcurrentHashMap<>();
+  /** What Robolectric had under those names, for the next test. */
+  private static final Map<String, Object> replaced = new HashMap<>();
 
   /** Starts with FLAG_ACTIVITY_FORWARD_RESULT that wait for Host to hand over the request they answer ({@link #forward}). */
   private static final Queue<Consumer<ActivityResults>> forwarding = new ConcurrentLinkedQueue<>();
@@ -359,12 +365,25 @@ final class ServicePlugins {
     return answer.startsWith("error: ") || answer.startsWith("usage: ") ? Answers.failed(answer) : answer;
   }
 
+  /** A plugin's stand-in for the system service NAME, or null ({@link LazyBinderServices#onMiss}). */
+  static IBinder systemService(String name) {
+    return systemServices.get(name);
+  }
+
+  /** Robolectric's binders by service name, which it looks in before it asks {@link LazyBinderServices}. */
+  private static Map<String, Object> binders() {
+    return ReflectionHelpers.getStaticField(ShadowServiceManager.class, "binderServices");
+  }
+
   static synchronized void closeAll() {
     if (!active.isEmpty()) TileRenderers.clear();
     activities.clear();
     forwarding.clear();
     rebuilt.clear();
     commands.clear();
+    systemServices.clear();
+    if (!replaced.isEmpty()) replaced.forEach(binders()::putIfAbsent);
+    replaced.clear();
     while (!active.isEmpty()) {
       try {
         active.removeLast().close();
@@ -456,6 +475,18 @@ final class ServicePlugins {
     @Override public void addCommand(CommandHandler handler) {
       checkInstall();
       if (commands.putIfAbsent(id, Objects.requireNonNull(handler)) != null) throw new IllegalStateException("one command per plugin");
+    }
+
+    @Override public void addSystemService(String name, IBinder service) {
+      checkInstall();
+      // Health Connect's comes and goes with --health and `health`, and WebView's is set up after the plugins.
+      if (name.equals("healthconnect") || name.equals("webviewupdate")) throw new IllegalArgumentException(name + " is apksim's own");
+      if (systemServices.putIfAbsent(name, Objects.requireNonNull(service)) != null) {
+        throw new IllegalArgumentException("duplicate plugin system service " + name);
+      }
+      Object before = binders().remove(name);
+      if (before != null) replaced.put(name, before);
+      ShadowServiceManager.setServiceAvailability(name, true);
     }
   }
 }

@@ -130,6 +130,7 @@ public final class ServicePlugins implements AutoCloseable {
     List<Service> services(String pkg);
     List<Service> query(Request request);
     Binding bind(Request request);
+    Endpoint systemService(String name);
     String command(String verb, String arg);
     ActivityReply activity(Request request);
     boolean hasRenderer(boolean tile);
@@ -201,6 +202,7 @@ public final class ServicePlugins implements AutoCloseable {
       surface = selected = null;
       tileIds.clear();
       tilesManager = null;
+      systemServices.clear();
       nextTile = 0;
     } finally {
       vm.framework.plugins = null;
@@ -225,6 +227,20 @@ public final class ServicePlugins implements AutoCloseable {
     } finally {
       try { loader.close(); } catch (IOException e) { System.err.println("[apksim] service adapter cleanup failed: " + e); }
     }
+  }
+
+  private final Map<String, Obj> systemServices = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** The binder a plugin gave the system service NAME, the same one each time, or null. */
+  Obj systemService(String name) {
+    if (name == null) return null;
+    Obj known = systemServices.get(name);
+    if (known != null) return known;
+    Endpoint endpoint = adapter.systemService(name);
+    if (endpoint == null) return null;
+    Obj binder = Binders.external(vm, endpoint);
+    Obj before = systemServices.putIfAbsent(name, binder);
+    return before != null ? before : binder;
   }
 
   private void trackCleanup(AutoCloseable cleanup) {

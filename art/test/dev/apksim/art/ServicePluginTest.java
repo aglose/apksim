@@ -14,6 +14,7 @@ public final class ServicePluginTest {
 
   public static void main(String[] args) throws Exception {
     try (ServicePlugins plugins = ServicePlugins.open(null, Arrays.stream(args).map(Path::of).toList())) {
+      Object before = null;
       for (int test = 0; test < 4; test++) {
         Vm vm = new Vm(List.of(), "check.client");
         vm.network = false;
@@ -23,10 +24,17 @@ public final class ServicePluginTest {
           exercise(vm);
           typedParcels(vm, plugins);
           location(vm, plugins);
-          if (args.length >= 3) extensions(vm, plugins);
+          if (args.length >= 3) {
+            extensions(vm, plugins);
+            systemService(vm);
+            Object own = service(vm, "check.own");
+            if (own == before) throw new AssertionError("system service of the guest before");
+            before = own;
+          }
         } finally {
           plugins.reset();
         }
+        if (service(vm, "check.own") != null) throw new AssertionError("system service outlived its plugin");
       }
     }
     System.out.println("ServicePluginTest: passed");
@@ -49,6 +57,22 @@ public final class ServicePluginTest {
     if (result.request() != 8 || result.code() != -1 || !"example.answer".equals(Intents.of(result.data()).action)
         || !"hello".equals(vm.call(result.data(), "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;", "text")))
       throw new AssertionError("activity result " + result);
+  }
+
+  private static Object service(Vm vm, String name) {
+    return vm.callStatic("Landroid/os/ServiceManager;", "getService", "(Ljava/lang/String;)Landroid/os/IBinder;", name);
+  }
+
+  private static void systemService(Vm vm) {
+    Object own = service(vm, "check.own");
+    if (own == null || service(vm, "check.own") != own || service(vm, "alarm") != null) throw new AssertionError("system service lookup");
+    Object data = vm.callStatic(Parcels.TYPE, "obtain", "()" + Parcels.TYPE);
+    Object reply = vm.callStatic(Parcels.TYPE, "obtain", "()" + Parcels.TYPE);
+    vm.call(data, "writeInterfaceToken", "(Ljava/lang/String;)V", "check.IOwn");
+    vm.call(data, "writeString", "(Ljava/lang/String;)V", "guest");
+    if ((int) vm.call(own, "transact", "(I" + Parcels.TYPE + Parcels.TYPE + "I)Z", 1, data, reply, 0) == 0) throw new AssertionError("transact");
+    vm.call(reply, "readException", "()V");
+    if (!"hello guest".equals(vm.call(reply, "readString", "()Ljava/lang/String;"))) throw new AssertionError("system service reply");
   }
 
   private static void location(Vm vm, ServicePlugins plugins) throws Exception {
