@@ -1322,29 +1322,29 @@ android.graphics.pdf.PdfDocumentProxy	addPageAnnotation	(ILandroid/graphics/pdf/
 android.graphics.pdf.PdfDocumentProxy	addPageObject	(ILandroid/graphics/pdf/component/PdfPageObject;)I	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	clickOnPage	(III)Ljava/util/List;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	cloneWithoutSecurity	(I)Z	unshadowed	internal
-android.graphics.pdf.PdfDocumentProxy	createFromFd	(ILjava/lang/String;)Landroid/graphics/pdf/models/jni/LoadPdfResult;	unshadowed	public
-android.graphics.pdf.PdfDocumentProxy	destroy	()V	unshadowed	public
-android.graphics.pdf.PdfDocumentProxy	getFormType	()I	unshadowed	public
+android.graphics.pdf.PdfDocumentProxy	createFromFd	(ILjava/lang/String;)Landroid/graphics/pdf/models/jni/LoadPdfResult;	shadowed-by dev.apksim.ShadowSimPdfDocument	public
+android.graphics.pdf.PdfDocumentProxy	destroy	()V	shadowed-by dev.apksim.ShadowSimPdfDocument	public
+android.graphics.pdf.PdfDocumentProxy	getFormType	()I	shadowed-by dev.apksim.ShadowSimPdfDocument	public
 android.graphics.pdf.PdfDocumentProxy	getFormWidgetInfo	(II)Landroid/graphics/pdf/models/FormWidgetInfo;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	getFormWidgetInfo	(III)Landroid/graphics/pdf/models/FormWidgetInfo;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	getFormWidgetInfos	(I[I)Ljava/util/List;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	getPageAltText	(I)Ljava/util/List;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	getPageAnnotations	(I)Ljava/util/List;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	getPageGotoLinks	(I)Ljava/util/List;	unshadowed	public
-android.graphics.pdf.PdfDocumentProxy	getPageHeight	(I)I	unshadowed	public
+android.graphics.pdf.PdfDocumentProxy	getPageHeight	(I)I	shadowed-by dev.apksim.ShadowSimPdfDocument	public
 android.graphics.pdf.PdfDocumentProxy	getPageLinks	(I)Landroid/graphics/pdf/models/jni/LinkRects;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	getPageObjects	(I)Ljava/util/List;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	getPageText	(I)Ljava/lang/String;	unshadowed	public
-android.graphics.pdf.PdfDocumentProxy	getPageWidth	(I)I	unshadowed	public
+android.graphics.pdf.PdfDocumentProxy	getPageWidth	(I)I	shadowed-by dev.apksim.ShadowSimPdfDocument	public
 android.graphics.pdf.PdfDocumentProxy	getTopPageObjectAtPosition	(ILandroid/graphics/PointF;[I)Landroid/util/Pair;	unshadowed	public
-android.graphics.pdf.PdfDocumentProxy	isPdfLinearized	()Z	unshadowed	public
-android.graphics.pdf.PdfDocumentProxy	releasePage	(I)V	unshadowed	public
+android.graphics.pdf.PdfDocumentProxy	isPdfLinearized	()Z	shadowed-by dev.apksim.ShadowSimPdfDocument	public
+android.graphics.pdf.PdfDocumentProxy	releasePage	(I)V	shadowed-by dev.apksim.ShadowSimPdfDocument	public
 android.graphics.pdf.PdfDocumentProxy	removePageAnnotation	(II)Z	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	removePageObject	(II)Z	unshadowed	public
-android.graphics.pdf.PdfDocumentProxy	render	(ILandroid/graphics/Bitmap;IIII[FIIZ)Z	unshadowed	public
-android.graphics.pdf.PdfDocumentProxy	retainPage	(I)V	unshadowed	public
+android.graphics.pdf.PdfDocumentProxy	render	(ILandroid/graphics/Bitmap;IIII[FIIZ)Z	shadowed-by dev.apksim.ShadowSimPdfDocument	public
+android.graphics.pdf.PdfDocumentProxy	retainPage	(I)V	shadowed-by dev.apksim.ShadowSimPdfDocument	public
 android.graphics.pdf.PdfDocumentProxy	saveToFd	(I)Z	unshadowed	public
-android.graphics.pdf.PdfDocumentProxy	scaleForPrinting	()Z	unshadowed	public
+android.graphics.pdf.PdfDocumentProxy	scaleForPrinting	()Z	shadowed-by dev.apksim.ShadowSimPdfDocument	public
 android.graphics.pdf.PdfDocumentProxy	searchPageText	(ILjava/lang/String;)Landroid/graphics/pdf/models/jni/MatchRects;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	selectPageText	(ILandroid/graphics/pdf/models/jni/SelectionBoundary;Landroid/graphics/pdf/models/jni/SelectionBoundary;)Landroid/graphics/pdf/models/jni/PageSelection;	unshadowed	public
 android.graphics.pdf.PdfDocumentProxy	setFormFieldSelectedIndices	(II[I)Ljava/util/List;	unshadowed	public

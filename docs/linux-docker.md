@@ -172,6 +172,7 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 |---|---|---|
 | Window | Cocoa window | Headless only (`shot`, control channel) |
 | WebView | WKWebView | WebKitGTK 4.1 on a private Xvfb (`libwebview.so`, lazy-loaded on first non-blank page; `--build-arg ENABLE_WEBVIEW=0` omits it for the blank stand-in). No H.264 `<video>` inside WebView in the published image |
+| `PdfRenderer` | PDFKit | None: its constructor throws a NullPointerException |
 | AGSL shaders | Metal | CPU (correct, slower) |
 | H.264 (WebRTC) | VideoToolbox | libavcodec, software (see "Video" below) |
 | `apksim serve`'s stream | VideoToolbox H.264 (High), JPEG | VP9 (`libvpx`, BSD, Profile 0, `VP9E_CONTENT_SCREEN`, ~2.5 ms a phone frame on arm64, +13-15 dB over OpenH264) when the browser decodes VP9, OpenH264 (Constrained Baseline) fallback (~2-3 ms), optional `libx264` High Profile (`--build-arg ENABLE_X264=1`, GPL, off in the published image; `APKSIM_H264_ENCODER=auto|x264|openh264`), JPEG. A video stream on either sends a settled screen once more as a lossless PNG to a page that asks (`still=1`, docs/serve.md "Stream"): 31-45 ms to encode on its own thread at nice 10 in the arm64 image, 91-128 KB for the test app's screens |

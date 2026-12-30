@@ -97,6 +97,8 @@ want "runtime/src/main/java/dev/apksim/OsEnv.java" "code startup loader"
 want "runtime/src/main/java/dev/apksim/ParcelBuffer.java" "code startup loader"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/OsEnvTest.kt" "code loader affected package"
 want "runtime/src/main/java/dev/apksim/SysProps.java" "code startup loader"
+want "runtime/src/main/java/dev/apksim/ShadowSimPdfDocument.java" "code startup loader"
+want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/PdfRendererTest.kt" "code loader affected"
 want "testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/LogTagTest.kt" "code loader affected"
 want "testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/Settings.kt" "code app"
 # `affected` runs every device test, and instrument.py with all it imports.

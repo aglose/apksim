@@ -710,6 +710,11 @@ public class SimRunner extends RobolectricTestRunner {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebViewFactory",
           "dev.apksim.webview.WebViewShadows$ShadowStandInWebViewFactory", false);
     }
+    // PdfRenderer's documents are drawn by macOS's PDFKit (native/pdf.m). The Linux image has no PDF library.
+    if (HostOs.MAC) {
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.graphics.pdf.PdfDocumentProxy",
+          "dev.apksim.ShadowSimPdfDocument", false);
+    }
     // Inline the check so LinuxVpn stays unloaded for apps that never use VpnService (and on macOS / host Linux).
     String vpnProp = System.getProperty("apksim.vpn");
     if (!HostOs.MAC && !Boolean.getBoolean("apksim.beamSandbox") && !"false".equals(vpnProp)

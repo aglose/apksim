@@ -173,6 +173,13 @@ TARGETS = (
             "-framework", "Carbon",
         ),
     ),
+    # android.graphics.pdf.PdfRenderer's documents (dev.apksim.ShadowSimPdfDocument): loaded when an app opens its first.
+    Target(
+        "libpdf.dylib",
+        ("pdf.m",),
+        ("-O2", "-fobjc-arc", "-Wall"),
+        ("-framework", "AppKit", "-framework", "PDFKit", "-framework", "CoreGraphics"),
+    ),
     # androidx.javascriptengine's isolates (dev.apksim.webview.JsSandbox): a process each, started when an app makes one.
     Target(
         "apksim-jsengine",
