@@ -36,6 +36,15 @@ APK = ROOT / "testapks/nativeactivity-fixture/nativeactivity-fixture.apk"
 OUT = Path(os.environ.get("OUTDIR") or ROOT / "work/nativeactivity-check")
 OUT.mkdir(parents=True, exist_ok=True)
 PREFIX = "NATIVEACTIVITY "
+
+
+def said(lines):
+    """The fixture's events. The JVM writes a line in pieces, so an event can follow the start of another one's line
+    ("[apksim] first-frameNATIVEACTIVITY frames 2")."""
+    return [event for line in lines for event in line.split(PREFIX)[1:]]
+
+
+assert said(["NATIVEACTIVITY start", "[apksim] NATIVEACTIVITY frames 2", "   2597 ms"]) == ["start", "frames 2"]
 failures = 0
 
 
@@ -74,7 +83,7 @@ def launch(name, *args):
 
 
 code, lines = launch("lifecycle", "--fresh", "--timeout", "60")
-events = [line[len(PREFIX):] for line in lines if line.startswith(PREFIX)]
+events = said(lines)
 names = [event.split()[0] for event in events]
 fields = ("sdk=37", "internal=1", "env=1", "clazz=1", "assets=1")  # apksim runs API 37
 first = events[0] if events else ""
@@ -106,7 +115,7 @@ check("the app ended cleanly by finishing its only activity",
       f"exit {code}\n" + "\n".join(lines[-20:]))
 
 code, lines = launch("window-lifecycle", "--fresh", "--timeout", "60", "--activity", ".Lifecycle")
-events = [line[len(PREFIX):] for line in lines if line.startswith(PREFIX)]
+events = said(lines)
 names = [event.split()[0] for event in events]
 up = ["create", "start", "resume", "window-created", "window-resized", "content-rect", "window-redraw", "drawn", "focus"]
 check("the window's callbacks arrive in the expected order among the others",
@@ -128,7 +137,7 @@ check("ANativeActivity_finish, called on a thread of the app's, ends it",
       f"exit {code}\n" + "\n".join(lines[-20:]))
 
 code, lines = launch("java-egl", "--fresh", "--timeout", "60", "--activity", ".JavaEgl")
-events = [line[len(PREFIX):] for line in lines if line.startswith(PREFIX)]
+events = said(lines)
 skip_egl = code == 0 and events == ["no EGL display"] and sys.platform == "darwin" and not os.environ.get("APKSIM")
 if skip_egl:
     print("skip no EGL display on this Mac")
@@ -162,7 +171,7 @@ def window(egl=False):
                                        "--activity", ".Egl" if egl else ".Window"), stdout=f, stderr=subprocess.STDOUT, env=ENV)
 
     def events():
-        return [line[len(PREFIX):] for line in log.read_text(errors="replace").splitlines() if line.startswith(PREFIX)]
+        return said(log.read_text(errors="replace").splitlines())
 
     def wait(event, count):
         """Whether the fixture has said [event] that many times, within 40 s."""

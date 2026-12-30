@@ -147,11 +147,6 @@ still see a phone with no SIM.
   shared cross-app coordinator (activities, results, bound services, broadcasts, content
   providers and URI grants, which already cross processes on Linux) and a foreground switcher
   for `apksim serve` and agent workflows, without porting the Mac `apksim os` graphical shell.
-- **Run Maestro YAML directly.** Drive a test-app flow over `--control` with `nodes` and
-  `settle`. Cover launch, taps, text, visibility assertions, scrolling, swipes, back,
-  waits, nested flows and environment variables. Report unsupported steps before launch.
-  Check JUnit XML in CI and capture a screenshot, node tree, recent events and an optional
-  recording on failure.
 - **Generate store screenshots.** Describe named screens, device skins and localized
   captions in YAML or JSON. Run the snapshot matrix headlessly across devices, locales,
   appearance and font scale. Verify two CI runs produce identical framed images.
