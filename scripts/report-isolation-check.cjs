@@ -226,7 +226,9 @@ function makeTab({ token = "", embed = false, beamUrl = "http://127.0.0.1:41321"
     opusSock: null,
     now: () => time,
     performance: { now: () => time },
-    setTimeout: (fn, ms) => globalThis.setTimeout(fn, Math.min(ms, 5)),
+    // Short waits are cut to 5 ms. Limits of many seconds stay: cut too, one ran out before a busy computer got to answer.
+    // They do not keep this process alive.
+    setTimeout: (fn, ms) => ms < 10000 ? globalThis.setTimeout(fn, Math.min(ms, 5)) : globalThis.setTimeout(fn, ms).unref(),
     clearTimeout: globalThis.clearTimeout,
     setInterval: () => 0,
     requestAnimationFrame(fn) { rafQueue.push(fn); },
@@ -480,6 +482,17 @@ async function testSessionSwitchDuringPendingCaptureAborts() {
   assert.equal(t.$("reportHint").textContent, "", "aborted report must not clobber new session hint");
 }
 
+/** Waits until the page has asked for its recording once more: an answer that comes before is nobody's. */
+async function asked(sock) {
+  const asks = () => sock.sent.filter(m => m === "rec save 300").length;
+  const end = Date.now() + 10000;
+  while (asks() <= (sock.answered || 0)) {
+    assert(Date.now() < end, "the page did not ask for its recording");
+    await new Promise(r => setTimeout(r, 1));
+  }
+  sock.answered = asks();
+}
+
 async function testRecordingDownloadRouting() {
   // 1. Hosted serve session: polls hosting page's api/sessions/... with token, shows trace link.
   {
@@ -499,8 +512,7 @@ async function testRecordingDownloadRouting() {
 
     t.$("reportRec").checked = true;
     const clickPromise = t.$("reportBtn").click();
-    await new Promise(r => globalThis.setTimeout(r, 0));
-    assert(sock.sent.includes("rec save 300"));
+    await asked(sock);
     sock.message("r rec: saved 112233445566");
     await clickPromise;
 
@@ -536,8 +548,7 @@ async function testRecordingDownloadRouting() {
 
     t.$("reportRec").checked = true;
     const clickPromise = t.$("reportBtn").click();
-    await new Promise(r => globalThis.setTimeout(r, 0));
-    assert(sock.sent.includes("rec save 300"));
+    await asked(sock);
     sock.message("r rec: saved fedcba987654");
     await clickPromise;
 
@@ -562,7 +573,7 @@ async function testRecordingDownloadRouting() {
     await t.drawFrame(sock2, "BEAM_PIXELS_2");
 
     const click2 = t.$("reportBtn").click();
-    await new Promise(r => globalThis.setTimeout(r, 0));
+    await asked(sock2);
     sock2.message("r rec: saved aaaaaaaaaaaa");
     await click2;
     assert.equal(t.fetchCalls.length, 0, "missing beam key must not reuse prior key or poll hosting api/sessions");
@@ -580,7 +591,7 @@ async function testRecordingDownloadRouting() {
     t.setFetch(async () => ({ ok: false, status: 403, arrayBuffer: async () => new ArrayBuffer(0) }));
     t.$("reportRec").checked = true;
     const clickPromise = t.$("reportBtn").click();
-    await new Promise(r => globalThis.setTimeout(r, 0));
+    await asked(sock);
     sock.message("r rec: saved 000011112222");
     await clickPromise;
     assert.equal(t.fetchCalls.length, 1, "permanent 403 stops retry loop");
@@ -594,7 +605,7 @@ async function testRecordingDownloadRouting() {
       return { ok: true, status: 200, arrayBuffer: async () => recBytes.buffer.slice(0) };
     });
     const clickRetry = t.$("reportBtn").click();
-    await new Promise(r => globalThis.setTimeout(r, 0));
+    await asked(sock);
     sock.message("r rec: saved 000033334444");
     await clickRetry;
     assert.equal(t.fetchCalls.length, 2, "transient 503 retries and succeeds");
@@ -603,11 +614,14 @@ async function testRecordingDownloadRouting() {
   }
 }
 
+process.exitCode = 1;  // until all have passed: Node ends with 0 when a test waits for nothing
+process.on("beforeExit", () => { if (process.exitCode) console.error("report isolation: a test waited for something that never came"); });
 (async () => {
   await testSessionSwitchIsolation();
   await testPromoteDoesNotCapturePreviousSessionPixels();
   await testSessionSwitchDuringPendingCaptureAborts();
   await testRecordingDownloadRouting();
+  process.exitCode = 0;
   console.log("report isolation: ok");
 })().catch(e => {
   console.error(e);
