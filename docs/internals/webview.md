@@ -153,11 +153,12 @@ page, not next to nothing. The next page that is committed, and a view that beco
 stay longer than the view for good (`aPageAfterALongOneIsAsHighAsAFirstOne`). A page that is longer than the view in the one
 layout and fits in the other (`@media (min-height)`) keeps the view's height, or it would switch with every picture
 (`stays_giant`, `aPageThatFitsAtOneHeightOnlyKeepsItsLayout`), until the next page or another size of the view; in a
-HorizontalScrollView it keeps the 1 CSS pixel instead and is pictured whole (`aPageOfTwoWidthsKeepsItsLayout`). Not done: a
-page wider than the display in a HorizontalScrollView is still one picture from its top up to 16000 pixels, as its right side
-would be missing otherwise (`aWideAndLongPageKeepsItsRightSide`); a page that loses its long part by script, without a load,
-and keeps such a `100vh` part stays as long as that; a `wrap_content` page that fits in height but is wider than its view is
-still drawn from its left edge.
+HorizontalScrollView it keeps the 1 CSS pixel instead and is pictured whole (`aPageOfTwoWidthsKeepsItsLayout`). So is one in a
+view wider or higher than its window can be, 4096 pixels (`aVeryLargeViewIsDrawnToItsEnd`): such a view does not show what the
+page has scrolled to. Not done: a page wider than the display in a HorizontalScrollView is still one picture from its top up
+to 16000 pixels, as its right side would be missing otherwise (`aWideAndLongPageKeepsItsRightSide`); a page that loses its
+long part by script, without a load, and keeps such a `100vh` part stays as long as that; a `wrap_content` page that fits in
+height but is wider than its view is still drawn from its left edge.
 
 ## Input
 What a view gets as a MotionEvent or KeyEvent goes to the page, so control commands, the window, Espresso, UiAutomator and

@@ -1382,6 +1382,34 @@ class WebViewInputTest {
     }
   }
 
+  /** A view that is wider or higher than the window its page is in (4096 pixels on Linux), and its page longer than it. */
+  @Test fun aVeryLargeViewIsDrawnToItsEnd() {
+    for ((width, height) in listOf(5000 to 1000, 600 to 5000)) {
+      page("", setUp = {
+        (it.web.parent as ViewGroup).removeView(it.web)
+        val holder = FrameLayout(it).apply { addView(it.web, FrameLayout.LayoutParams(width, WRAP_CONTENT)) }
+        it.setContentView(FrameLayout(it).apply { addView(holder, FrameLayout.LayoutParams(width, height)) })
+      }) {
+        load("""<style>body { margin: 0 } div { background: #f00; width: ${width / density}px; height: ${(height + 1000) / density}px }</style><div></div>""")
+        waitFor("a view of $width x $height") { onMain { web.width == width && web.height == height } }
+        val x = width - 10f
+        val y = height - 10f
+        var colour = 0
+        val drawn = runCatching {
+          waitFor("its end to be drawn") {
+            colour = onMain {
+              val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+              web.draw(Canvas(bitmap).apply { translate(-x, -y) })
+              bitmap.getPixel(0, 0).also { bitmap.recycle() }
+            }
+            colour == Color.RED
+          }
+        }
+        assertTrue("$width x $height at $x, $y: ${Integer.toHexString(colour)}", drawn.isSuccess)
+      }
+    }
+  }
+
   /** Made as high as its page once that is there: as high as if it had been so from the start. */
   @Test fun aViewThatTakesThePagesHeightLater() = page("<div style='height:100vh'></div><div style='height:50px'></div>", setUp = {
     (it.web.parent as ViewGroup).removeView(it.web)

@@ -606,6 +606,8 @@ static void map_error(GError *err, const char **out_domain, int64_t *out_code) {
 
 // ---------------------------------------------------------------- snapshot / picture
 
+#define WINDOW_SIDE 4096  // of the X display: a window is no larger
+
 /**
  * A page longer than the view that asks it for its height (there is no more room), or than a picture can be: it is laid out for
  * the view's height and scrolls in it, and a picture is of what it has scrolled to. A view as high as SimWebView.drawnHeight
@@ -617,6 +619,7 @@ static gboolean view_is_giant(SimView *v) {
   double h = v->content_h * d;
   if (!v->open_height) return FALSE;
   if (h > 16000.0) return TRUE;
+  if (MAX(v->width_px, v->height_px) > WINDOW_SIDE) return FALSE;  // the window is smaller: pictured whole, or its end would be missing
   if (v->stays_giant) return v->open_width <= 0;  // (at open width: pictured whole, as below)
   if (v->open_width > 0 && v->content_w * d > v->open_width + d) return FALSE;
   int drawn = MIN(16384, (16 << 20) / CLAMP(v->width_px, 1, 16384));
@@ -2900,8 +2903,8 @@ static void apply_size(SimView *v) {
   // unless the document is longer than the view or 16000 device px (view_is_giant): then the viewport is the view, and VISIBLE.
   gboolean giant = view_is_giant(v);
   int h = (v->open_height && !giant) ? (int)ceilf(d) : (v->height_px > 0 ? v->height_px : 1);
-  if (w > 4096) w = 4096;
-  if (h > 4096) h = 4096;
+  if (w > WINDOW_SIDE) w = WINDOW_SIDE;
+  if (h > WINDOW_SIDE) h = WINDOW_SIDE;
   gtk_widget_set_size_request(v->window, w, h);
   gtk_window_resize(GTK_WINDOW(v->window), w, h);
   webkit_web_view_set_zoom_level(v->web, (gdouble)d);
