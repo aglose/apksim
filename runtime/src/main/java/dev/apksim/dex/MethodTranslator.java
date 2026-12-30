@@ -2698,7 +2698,7 @@ final class MethodTranslator implements Opcodes {
     if (o >= 0x52 && o <= 0x58) {
       DexFile.FieldRef f = dex.field(rc);
       load(s, rb, K_OBJ);
-      mv.visitFieldInsn(GETFIELD, f.ownerInternal(), f.name(), f.type());
+      mv.visitFieldInsn(GETFIELD, protectedCalls == null ? f.ownerInternal() : protectedCalls.owner(f), f.name(), f.type());
       store(s, i, ra, kindOf(f.type()), o == 0x53);
       return;
     }
@@ -2706,7 +2706,7 @@ final class MethodTranslator implements Opcodes {
       DexFile.FieldRef f = dex.field(rc);
       load(s, rb, K_OBJ);
       load(s, ra, kindOf(f.type()));
-      mv.visitFieldInsn(PUTFIELD, f.ownerInternal(), f.name(), f.type());
+      mv.visitFieldInsn(PUTFIELD, protectedCalls == null ? f.ownerInternal() : protectedCalls.owner(f), f.name(), f.type());
       return;
     }
     if (o >= 0x60 && o <= 0x66) {

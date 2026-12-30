@@ -854,7 +854,7 @@ final class AppClasses {
   }
 
   /**
-   * The cache's key for a hierarchy question: {@code NUL class NUL method descriptor}; the same with a NUL after it
+   * The cache's key for a hierarchy question: {@code NUL class NUL member} ({@link #member}); the same with a NUL after it
    * holds the next bits of the answer's hash ({@link #shapeAnswer}).
    */
   private static final char HIERARCHY = '\0';
@@ -888,7 +888,12 @@ final class AppClasses {
     return field;
   }
 
-  /** A hash (32 bits) of the answer to a hierarchy question ({@code NUL class NUL method descriptor}), or -1 for none. */
+  /** A member as a hierarchy question has it: {@code name(args)ret}, or {@code name:type} for a field. No DEX name has either sign. */
+  private static String member(String name, String descriptor) {
+    return descriptor.charAt(0) == '(' ? name + descriptor : name + ':' + descriptor;
+  }
+
+  /** A hash (32 bits) of the answer to a hierarchy question ({@code NUL class NUL member}, see {@link #member}), or -1 for none. */
   private long shapeHash(String question) {
     int sep = question.indexOf(HIERARCHY, 1);
     String cls = question.substring(1, sep);
@@ -898,8 +903,8 @@ final class AppClasses {
       crc.update(enumName(cls, rest.substring(6)).getBytes(StandardCharsets.UTF_8));
       return crc.getValue();
     }
-    int paren = rest.indexOf('(');
-    var sh = shape(cls, rest.substring(0, paren), rest.substring(paren));
+    int colon = rest.indexOf(':'), at = colon >= 0 ? colon : rest.indexOf('(');
+    var sh = shape(cls, rest.substring(0, at), rest.substring(colon >= 0 ? at + 1 : at));
     if (sh == null) return -1;
     java.util.zip.CRC32 crc = new java.util.zip.CRC32();
     crc.update((sh.superclass() + "\n" + String.join("\n", sh.interfaces()) + "\n" + sh.access()
@@ -1093,7 +1098,7 @@ final class AppClasses {
         answers.computeIfAbsent(owner, o -> (byte) answer(o));
         return isInterface(owner);
       }, (cls, name, desc) -> {
-        String question = HIERARCHY + cls + HIERARCHY + name + desc;
+        String question = HIERARCHY + cls + HIERARCHY + member(name, desc);
         answers.computeIfAbsent(question, o -> (byte) answer(o));
         answers.computeIfAbsent(question + HIERARCHY, o -> (byte) answer(o));
         return shape(cls, name, desc);

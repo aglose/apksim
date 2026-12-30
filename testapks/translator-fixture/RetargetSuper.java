@@ -24,6 +24,12 @@ public class RetargetSuper {
             if (o.equals("fixture/ProtectedSibling$Asset") && mn.equals("stubReadValue")) mn = "readValue";
             super.visitMethodInsn(op, o, mn, md, itf);
           }
+
+          @Override
+          public void visitFieldInsn(int op, String o, String fn, String fd) {
+            if (o.equals("fixture/ProtectedSibling$Asset")) fn = fn.equals("stubNote") ? "note" : fn.equals("stubCount") ? "count" : fn;
+            super.visitFieldInsn(op, o, fn, fd);
+          }
         };
       }
     }, 0);

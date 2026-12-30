@@ -369,8 +369,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   method declared in the caller's own package is treated alike: with one class loader HotSpot takes either call, verified or not,
   and with two (a DexClassLoader's class) it is another package. HotSpot's verifier refuses the call as rewritten too (`VerifyError: Bad access to
   protected data`: the receiver is not the caller's class). apksim loads translated classes unverified, but recording an APK's
-  own AOT cache verifies them, so a class with such a call should be left out of that cache (tried on hand-made classes, not with `ApkAot`). Not done:
-  protected fields and constructors, a method declared by a framework class, a shared superclass that is itself
+  own AOT cache verifies them, so a class with such a call should be left out of that cache (tried on hand-made classes, not with `ApkAot`).
+  A protected instance field is treated the same, read or written: play-services-measurement's `zzgv` reads `zzjk.zzs` of
+  a `zzgw`, and Google Analytics logged `Task exception on worker thread: java.lang.IllegalAccessError` as Confetti started. (HotSpot
+  already takes a static field, as ART does.) The hierarchy is asked about a field with its type for a descriptor
+  (`Hierarchy.Shape`; `name:type` in a class cache's kept question, which `scripts/ProtectedFieldCacheCheck.java` checks, as the offline
+  tools do not go through `AppClasses`). The fixture's fields too fail only in the D8 build. In Confetti (67,573 classes) 1% more questions, translated in the same time, and two classes
+  changed: `zzgv`, and Remote Compose's `LayoutComponent`, whose field is declared in its own package. Not done:
+  protected constructors, a member declared by a framework class, a shared superclass that is itself
   package-private in another package.
 - **Reflective access** (`dev.apksim.dex.ArtAccess`): ART's `Method.invoke`, `Constructor.newInstance` and `Field`
   reads and writes check only the member's own access against the caller (reflection.cc `VerifyAccess`), so a public

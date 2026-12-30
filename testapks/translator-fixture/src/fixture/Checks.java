@@ -192,6 +192,9 @@ public final class Checks {
       expect(out, "protected method of a sibling", "asset", new ProtectedSibling.Item("item").readSibling(asset));
       expect(out, "the sibling's override", "overridden asset", new ProtectedSibling.Item("item").readSibling(overriding));
       expect(out, "protected method of a distant sibling", "asset", new ProtectedSibling.Distant("item").readSibling(asset));
+      expect(out, "protected fields of a sibling", "asset's note 5, changed 1099511627781", new ProtectedSibling.Item("item").fieldsOfSibling(asset));
+      expect(out, "protected fields of a distant sibling", "changed 1099511627781, changed 2199023255557",
+          new ProtectedSibling.Distant("item").fieldsOfSibling(asset));
     } catch (LinkageError e) {
       out.append("ProtectedSibling threw ").append(e).append('\n');
     }

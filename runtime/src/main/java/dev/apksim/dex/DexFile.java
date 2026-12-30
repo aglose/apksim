@@ -290,6 +290,26 @@ public final class DexFile {
     return m == null ? -1 : m.access();
   }
 
+  /** The access flags of the field the class declares itself, or -1 when it declares none of that name and type. */
+  int fieldAccess(int def, String name, String type) {
+    int data = i32(classDefOffset(def) + 24);
+    if (data == 0) return -1;
+    Cursor cur = new Cursor(data);
+    int[] counts = {cur.uleb(), cur.uleb()};
+    cur.uleb();
+    cur.uleb();
+    for (int n : counts) {
+      int idx = 0;
+      for (int i = 0; i < n; i++) {
+        idx += cur.uleb();
+        int access = cur.uleb();
+        FieldRef f = field(idx);
+        if (f.name().equals(name) && f.type().equals(type)) return access & 0xffff;
+      }
+    }
+    return -1;
+  }
+
   record Declaration(int access, int code) {}
 
   /** A method declared by the class itself, with its code offset (zero for a method without code). */

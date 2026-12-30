@@ -15,9 +15,12 @@ import org.objectweb.asm.Opcodes;
  *
  * <p>Such a call names the closest superclass the two share instead. The receiver is one of those, resolution finds the
  * same method from there, and the receiver's class still selects what runs. No method's access changes.
+ *
+ * <p>Reads and writes of a protected instance field are the same: play-services-measurement's {@code zzgv} reads
+ * {@code zzjk.zzs} of a {@code zzgw}. A static field needs nothing: HotSpot asks only what ART does.
  */
 final class ProtectedCalls {
-  /** What a question about a class alone, not one of its methods, asks for: no method has an empty name. */
+  /** What a question about a class alone, not one of its members, asks for: none has an empty name. */
   private static final String NO_METHOD = "", NO_DESCRIPTOR = "()V";
 
   private final Hierarchy hierarchy;
@@ -58,18 +61,27 @@ final class ProtectedCalls {
 
   /** The class an invoke-virtual of {@code m} on {@code owner} is to name. */
   String owner(String owner, DexFile.MethodRef m) {
+    return owner(owner, m.name(), m.descriptor());
+  }
+
+  /** The class a read or write of the instance field {@code f} is to name. */
+  String owner(DexFile.FieldRef f) {
+    return owner(f.ownerInternal(), f.name(), f.type());
+  }
+
+  private String owner(String owner, String name, String descriptor) {
     if (owner.equals(self) || platform(owner) || platform(superName) || supers().isEmpty()) return owner;
     String to = shared.computeIfAbsent(owner, this::closestShared);
     if (to.isEmpty()) return owner;
     // ART's own resolution: the first class from the named one up that declares it. One below the shared class is not
     // a superclass of the caller, and ART refuses that call too.
     for (String below = owner; !below.equals(to); ) {
-      Hierarchy.Shape s = hierarchy.of(below, m.name(), m.descriptor());
+      Hierarchy.Shape s = hierarchy.of(below, name, descriptor);
       if (s == null || s.declares()) return owner;
       below = s.superclass();
     }
     for (int i = supers.indexOf(to); i < supers.size(); i++) {
-      int access = hierarchy.of(supers.get(i), m.name(), m.descriptor()).access();
+      int access = hierarchy.of(supers.get(i), name, descriptor).access();
       // In this class's own package too, where HotSpot takes the call either way: only if one class loader defined both
       // is that one package to HotSpot, and code the app loads itself (DexClassLoader) has another.
       if (access >= 0) return (access & Opcodes.ACC_PROTECTED) != 0 ? to : owner;

@@ -6,7 +6,9 @@ import fixture.hidden.ProtectedBase;
  * A class calling a protected method of its superclass, which is in another package, on another subclass's instance:
  * play-services-wearable's {@code DataItemRef} calls {@code DataBufferRef.getString} on a {@code DataItemAssetRef}, a
  * shape javac refuses. ART asks only whether the caller is a subclass of the class that declares the method; HotSpot
- * also wants the class the call names to be the caller's own or related to it (IllegalAccessError).
+ * also wants the class the call names to be the caller's own or related to it (IllegalAccessError). Likewise a protected
+ * field: play-services-measurement's {@code zzgv} reads {@code zzjk.zzs} of a {@code zzgw}. Only the D8 build has the fields so: R8 names the
+ * declaring class in each access.
  */
 public class ProtectedSibling {
   /** What Item is a sibling of; R8 leaves such classes between the declaring one and both siblings. */
@@ -20,6 +22,10 @@ public class ProtectedSibling {
     public Asset(String value) {
       super(value);
     }
+
+    /** What RetargetSuper turns into ProtectedBase's note and count. */
+    public String stubNote = "wrong";
+    public long stubCount = -1;
 
     public String stubReadValue() {
       return "wrong";
@@ -50,6 +56,14 @@ public class ProtectedSibling {
       // RetargetSuper makes this fixture/ProtectedSibling$Asset.readValue.
       return other.stubReadValue();
     }
+
+    /** Reads and writes both fields, one of them two registers wide. */
+    public String fieldsOfSibling(Asset other) {
+      String before = other.stubNote + " " + other.stubCount;
+      other.stubNote = "changed";
+      other.stubCount += 1L << 40;
+      return before + ", " + other.stubNote + " " + other.stubCount;
+    }
   }
 
   /** The same from a class that shares only the declaring one with the sibling. */
@@ -60,6 +74,14 @@ public class ProtectedSibling {
 
     public String readSibling(Asset other) {
       return other.stubReadValue();
+    }
+
+    /** Reads and writes both fields, one of them two registers wide. */
+    public String fieldsOfSibling(Asset other) {
+      String before = other.stubNote + " " + other.stubCount;
+      other.stubNote = "changed";
+      other.stubCount += 1L << 40;
+      return before + ", " + other.stubNote + " " + other.stubCount;
     }
   }
 }

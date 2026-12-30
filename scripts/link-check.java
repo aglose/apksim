@@ -18,6 +18,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
@@ -37,8 +38,8 @@ import org.objectweb.asm.Opcodes;
  * APK's classes come after all of them, as on apksim's one class path: an APK class the platform has too is never
  * loaded (counted as shadowed, per jar, in `shadowedBy`), which is how the runtime's Guava once hid a Media3 player's
  * own (docs/internals/translator-and-caches.md "The runtime's libraries"). An owner found nowhere is counted as unresolved, not an error
- * (a class the app brings from outside, such as Play services); so is a lookup that ends in one. Class and field
- * accessibility and fields are not checked; invokespecial's rules are (the direct-superinterface rule, a class owner
+ * (a class the app brings from outside, such as Play services); so is a lookup that ends in one. Of fields only the
+ * access to a protected one of an instance is checked, and class accessibility is not; invokespecial's rules are (the direct-superinterface rule, a class owner
  * that is not a superclass).
  */
 public class LinkCheck {
@@ -47,7 +48,7 @@ public class LinkCheck {
     String name, superName;
     String[] ifaces = new String[0];
     int access;
-    final Map<String, Integer> methods = new HashMap<>();
+    final Map<String, Integer> methods = new HashMap<>(), fields = new HashMap<>();
     boolean isInterface() { return (access & Opcodes.ACC_INTERFACE) != 0; }
   }
 
@@ -64,6 +65,10 @@ public class LinkCheck {
     new ClassReader(b).accept(new ClassVisitor(Opcodes.ASM9) {
       @Override public void visit(int v, int acc, String n, String sig, String sup, String[] itfs) {
         in.name = n; in.access = acc; in.superName = sup; if (itfs != null) in.ifaces = itfs;
+      }
+      @Override public FieldVisitor visitField(int acc, String n, String d, String s, Object v) {
+        in.fields.put(n + ":" + d, acc);
+        return null;
       }
       @Override public MethodVisitor visitMethod(int acc, String n, String d, String s, String[] e) {
         in.methods.put(n + d, acc);
@@ -253,13 +258,34 @@ public class LinkCheck {
     if ((acc & Opcodes.ACC_PUBLIC) != 0) ok = true;
     else if ((acc & Opcodes.ACC_PRIVATE) != 0) ok = cur.name.equals(r.owner.name);
     else if ((acc & Opcodes.ACC_PROTECTED) != 0) {
-      // HotSpot asks more than the JVMS's text for resolution (Reflection::verify_member_access): from another package, the
-      // class an instance call names must also be the caller's own, a superclass of it or a subclass.
-      ok = pkg(cur.name).equals(pkg(r.owner.name))
-          || subclassOf(cur, r.owner.name) && (isStatic || cur.name.equals(owner) || subclassOf(cur, owner) || subclassOf(o, cur.name));
+      ok = protectedAccess(cur, o, r.owner, isStatic);
     }
     else ok = pkg(cur.name).equals(pkg(r.owner.name));
     if (!ok) add("illegal-access", cur.name, method, insn, "method of " + r.owner.name + " is not accessible from " + cur.name);
+  }
+
+  /**
+   * HotSpot asks more than the JVMS's text for resolution (Reflection::verify_member_access): from another package, the
+   * class that an instance call or a field access names must also be the caller's own, a superclass of it or a subclass.
+   */
+  static boolean protectedAccess(Info cur, Info named, Info declaring, boolean isStatic) {
+    return pkg(cur.name).equals(pkg(declaring.name))
+        || subclassOf(cur, declaring.name) && (isStatic || subclassOf(cur, named.name) || subclassOf(named, cur.name));
+  }
+
+  /** A getfield or putfield of a protected field: superinterfaces, asked before superclasses, have only static ones. */
+  static void checkField(Info cur, String method, int op, String owner, String name, String type) {
+    if (op != Opcodes.GETFIELD && op != Opcodes.PUTFIELD) return;
+    Info named = get(owner);
+    for (Info c = named; c != null; c = c.superName == null ? null : get(c.superName)) {
+      Integer acc = c.fields.get(name + ":" + type);
+      if (acc == null) continue;
+      if ((acc & Opcodes.ACC_PROTECTED) != 0 && !protectedAccess(cur, named, c, false)) {
+        add("illegal-access", cur.name, method, (op == Opcodes.GETFIELD ? "getfield " : "putfield ") + owner + "." + name + ":" + type,
+            "field of " + c.name + " is not accessible from " + cur.name);
+      }
+      return;
+    }
   }
 
   static String esc(String s) {
@@ -363,6 +389,9 @@ public class LinkCheck {
           return new MethodVisitor(Opcodes.ASM9) {
             @Override public void visitMethodInsn(int op, String o, String n, String d, boolean itf) {
               check(cur, method, op, o, n, d, itf);
+            }
+            @Override public void visitFieldInsn(int op, String o, String n, String d) {
+              checkField(cur, method, op, o, n, d);
             }
           };
         }
