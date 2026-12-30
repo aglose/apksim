@@ -832,6 +832,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   with only the Java wrapper left. Its Canvas locks fail too. EGL14 delivers a green frame to a native window.
   EGL14, EGL10 and native EGL report `EGL_BAD_SURFACE` once per late swap. Creating a window on the old
   wrapper reports `EGL_BAD_NATIVE_WINDOW`. With both failures on one thread, only the newest error is returned.
+  An event is waited for (10 s) after the command that causes it: the fixture has written it when the command answers,
+  but `docker run` may pass it on later than the answer.
   The test also starts EGL from Java before a native parameter error and checks the green frame with a
   red pbuffer bound for reading. After a worker destroys that pbuffer, EGL14 swaps blue with both bindings
   intact. The reverse case uses a Java destroy and a native swap of yellow. The 43 checks include 13 EGL

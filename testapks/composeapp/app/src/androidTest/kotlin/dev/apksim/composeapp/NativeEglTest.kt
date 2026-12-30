@@ -225,12 +225,14 @@ class NativeEglTest {
   @Test fun aWindowIsSharedByThreads() = onTexture { _, surface -> assertEquals("ok", EglFixture.shared(surface)) }
 
   // eglDestroySurface on another thread while a frame is shown and the window has changed size. Which moment of the swap
-  // it meets is chance, so it is tried many times, and most of them must have met one.
+  // it meets is chance, so it is tried many times, until enough have met one: on a busy computer that takes more of them.
   @Test fun aSurfaceDestroyedDuringASwapLeavesNoError() = onTexture { _, surface ->
-    val result = EglFixture.destroyedWhileSwapping(surface, 200)
+    val result = EglFixture.destroyedWhileSwapping(surface, 200, 21)
     assertTrue(result, result.startsWith("ok "))
-    assertTrue("$result of 200 met a swap", result.removePrefix("ok ").toInt() > 20)
+    assertTrue("$result met a swap", met(result) > 20)
   }
+
+  private fun met(result: String) = result.removePrefix("ok ").substringBefore(' ').toInt()
 
   // The same with the end of the display, which takes the surface with it. No round may crash or keep the next one from drawing.
   @Test fun aDisplayEndedDuringASwapIsMadeAgain() {
@@ -238,9 +240,9 @@ class NativeEglTest {
     val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     repeat(1000) { EGL14.eglTerminate(display) }  // the users other tests left
     onTexture { view, surface ->
-      val result = EglFixture.endedWhileSwapping(surface, 100)
+      val result = EglFixture.endedWhileSwapping(surface, 100, 11)
       assertTrue(result, result.startsWith("ok "))
-      assertTrue("$result of 100 met a swap", result.removePrefix("ok ").toInt() > 10)
+      assertTrue("$result met a swap", met(result) > 10)
       awaitQuarters(view, Color.BLUE)
     }
   }

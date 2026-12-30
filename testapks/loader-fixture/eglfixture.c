@@ -798,13 +798,25 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_shared(JNIEnv *e
 }
 
 // A surface that another thread destroys while its last frame is being shown, just after the window changed size: the
-// swap that was under way succeeds and leaves no error behind. [frames] times, "ok N": N swaps were under way.
+// swap that was under way succeeds and leaves no error behind. "ok N of M": N of M swaps were under way.
+//
+// A busy computer may run neither thread for longer than a swap takes, and few swaps are met then. So both tests go on
+// after their [rounds] until [wanted] have been, for half a minute at most.
+static double seconds(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec + t.tv_nsec / 1e9;
+}
+static int more_swaps(int done, int rounds, int met, int wanted, double start) {
+  return done < rounds || (met < wanted && seconds() - start < 30);
+}
+
 typedef struct {
   ANativeWindow *native;
   EGLDisplay display;
   _Atomic(EGLSurface) surface;
-  atomic_int swapping, swapped;
-  int frames, met;
+  atomic_int swapping, swapped, during;  // the last is the round whose surface was destroyed before its swap returned
+  int rounds, wanted, done, met;
   char error[256];
 } Destroyed;
 
@@ -813,7 +825,8 @@ static void *swap_destroyed(void *arg) {
   Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT};
   const char *bad = egl_open(&e);
   d->display = e.display;
-  for (int i = 0; i < d->frames && !bad; i++) {
+  double start = seconds();
+  for (int i = 0; !bad && more_swaps(i, d->rounds, d->met, d->wanted, start); i++) {
     ANativeWindow_setBuffersGeometry(d->native, 1024, 1024, 0);
     EGLSurface egl = eglCreateWindowSurface(e.display, e.config, d->native, NULL);
     if (egl == EGL_NO_SURFACE || !eglMakeCurrent(e.display, egl, egl, e.context)) {
@@ -822,6 +835,7 @@ static void *swap_destroyed(void *arg) {
     }
     draw_quarters(1024, 1024, 1);
     glFinish();
+    ANativeWindow_setBuffersGeometry(d->native, 1100, 1100, 0);  // before the swap, which reads the size as it begins
     eglGetError();
     atomic_store(&d->surface, egl);
     atomic_store(&d->swapping, i + 1);
@@ -836,6 +850,8 @@ static void *swap_destroyed(void *arg) {
     draw_quarters(1024, 1024, 1);  // still current here: legal, and shown nowhere
     glFinish();
     while (atomic_load(&d->surface)) sched_yield();
+    d->met += ok && atomic_load(&d->during) == i + 1;  // one that failed had not begun
+    d->done = i + 1;
     eglMakeCurrent(e.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   }
   if (bad) snprintf(d->error, sizeof d->error, "%s (error 0x%x)", bad, eglGetError());
@@ -844,33 +860,32 @@ static void *swap_destroyed(void *arg) {
   return NULL;
 }
 
-static const char *destroyed_while_swapping(JNIEnv *env, jobject surface, int frames) {
+static const char *destroyed_while_swapping(JNIEnv *env, jobject surface, int rounds, int wanted) {
   static char result[64];
-  Destroyed d = {.frames = frames};
+  Destroyed d = {.rounds = rounds, .wanted = wanted};
   d.native = ANativeWindow_fromSurface(env, surface);
   if (!d.native) FAIL("ANativeWindow_fromSurface returned NULL");
   pthread_t thread;
   if (pthread_create(&thread, NULL, swap_destroyed, &d)) FAIL("no thread");
-  for (int i = 1; i <= frames; i++) {
+  for (int i = 1;; i++) {
     int at;
     while ((at = atomic_load(&d.swapping)) >= 0 && at < i) sched_yield();
     if (at < 0) break;
     nanosleep(&(struct timespec){0, (i % 8) * 100000}, NULL);  // somewhere in the swap
-    ANativeWindow_setBuffersGeometry(d.native, 1100, 1100, 0);
     eglDestroySurface(d.display, atomic_load(&d.surface));
-    if (atomic_load(&d.swapped) < i) d.met++;
+    if (atomic_load(&d.swapped) < i) atomic_store(&d.during, i);
     atomic_store(&d.surface, EGL_NO_SURFACE);
   }
   pthread_join(thread, NULL);
   ANativeWindow_release(d.native);
   if (d.error[0]) FAIL("%s", d.error);
-  snprintf(result, sizeof result, "ok %d", d.met);
+  snprintf(result, sizeof result, "ok %d of %d", d.met, d.done);
   return result;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_destroyedWhileSwapping(JNIEnv *env, jobject self, jobject surface, jint frames) {
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_destroyedWhileSwapping(JNIEnv *env, jobject self, jobject surface, jint rounds, jint wanted) {
   (void)self;
-  return (*env)->NewStringUTF(env, destroyed_while_swapping(env, surface, frames));
+  return (*env)->NewStringUTF(env, destroyed_while_swapping(env, surface, rounds, wanted));
 }
 
 // The display ended by another thread during an eglSwapBuffers, with the window's size changed: the surface goes then, and
@@ -879,13 +894,14 @@ typedef struct {
   ANativeWindow *native;
   _Atomic(void *) display;
   atomic_int swapping, swapped;
-  int rounds;
+  int rounds, wanted, done, met;
   char error[256];
 } Ended;
 
 static void *swap_ended(void *arg) {
   Ended *d = arg;
-  for (int i = 1; i <= d->rounds && !d->error[0]; i++) {
+  double start = seconds();
+  for (int i = 1; !d->error[0] && more_swaps(i - 1, d->rounds, d->met, d->wanted, start); i++) {
     Egl e = {EGL_NO_DISPLAY, NULL, EGL_NO_CONTEXT, 0};
     ANativeWindow_setBuffersGeometry(d->native, 512, 512, 0);
     const char *bad = egl_open(&e);
@@ -901,39 +917,39 @@ static void *swap_ended(void *arg) {
     eglSwapBuffers(e.display, egl);
     atomic_store(&d->swapped, i);
     while (atomic_load(&d->display)) sched_yield();
+    d->done = i;
     eglReleaseThread();  // and the context with it
   }
   atomic_store(&d->swapping, -1);
   return NULL;
 }
 
-static const char *ended_while_swapping(JNIEnv *env, jobject surface, int rounds) {
+static const char *ended_while_swapping(JNIEnv *env, jobject surface, int rounds, int wanted) {
   static char result[64];
-  int met = 0;
-  Ended d = {.rounds = rounds};
+  Ended d = {.rounds = rounds, .wanted = wanted};
   d.native = ANativeWindow_fromSurface(env, surface);
   if (!d.native) FAIL("ANativeWindow_fromSurface returned NULL");
   pthread_t thread;
   if (pthread_create(&thread, NULL, swap_ended, &d)) FAIL("no thread");
-  for (int i = 1; i <= rounds; i++) {
+  for (int i = 1;; i++) {
     int at;
     while ((at = atomic_load(&d.swapping)) >= 0 && at < i) sched_yield();
     if (at < 0) break;
     nanosleep(&(struct timespec){0, (i % 16) * 50000}, NULL);  // somewhere in the swap
     eglTerminate(atomic_load(&d.display));
-    if (atomic_load(&d.swapped) < i) met++;
+    if (atomic_load(&d.swapped) < i) d.met++;  // the other thread reads it once the display is NULL
     atomic_store(&d.display, NULL);
   }
   pthread_join(thread, NULL);
   ANativeWindow_release(d.native);
   if (d.error[0]) FAIL("%s", d.error);
-  snprintf(result, sizeof result, "ok %d", met);
+  snprintf(result, sizeof result, "ok %d of %d", d.met, d.done);
   return result;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_endedWhileSwapping(JNIEnv *env, jobject self, jobject surface, jint rounds) {
+JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_EglFixture_endedWhileSwapping(JNIEnv *env, jobject self, jobject surface, jint rounds, jint wanted) {
   (void)self;
-  return (*env)->NewStringUTF(env, ended_while_swapping(env, surface, rounds));
+  return (*env)->NewStringUTF(env, ended_while_swapping(env, surface, rounds, wanted));
 }
 
 // A render thread, as an engine's: frames of draw_quarters with a white bar that moves a pixel a frame, one

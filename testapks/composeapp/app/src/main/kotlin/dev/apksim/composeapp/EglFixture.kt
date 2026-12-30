@@ -50,16 +50,16 @@ object EglFixture {
   external fun shared(surface: Surface): String
 
   /**
-   * [frames] surfaces, each destroyed by another thread during its eglSwapBuffers, just after the window changed size:
-   * "ok N", N of them met the swap under way.
+   * [rounds] surfaces, each destroyed by another thread during its eglSwapBuffers, just after the window changed size, and
+   * more, for half a minute at most, until [wanted] of them met the swap under way: "ok N of M", N of M did.
    */
-  external fun destroyedWhileSwapping(surface: Surface, frames: Int): String
+  external fun destroyedWhileSwapping(surface: Surface, rounds: Int, wanted: Int): String
 
   /**
-   * [rounds] times the display's last user ends it on another thread during an eglSwapBuffers: "ok N", N of them met the
-   * swap under way. Only where nobody else in the process has the display, as [users].
+   * [rounds] times the display's last user ends it on another thread during an eglSwapBuffers, and more until [wanted]
+   * met the swap under way, as [destroyedWhileSwapping]. Only where nobody else in the process has the display, as [users].
    */
-  external fun endedWhileSwapping(surface: Surface, rounds: Int): String
+  external fun endedWhileSwapping(surface: Surface, rounds: Int, wanted: Int): String
 
   /**
    * Two users of the EGL display: one's eglTerminate leaves the other's context and window surface working, "ok". With
