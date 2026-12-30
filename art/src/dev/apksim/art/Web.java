@@ -426,7 +426,7 @@ final class Web extends Box.Absolute {
     sentOpenWidth = openWidth();
     sentOpenHeight = openHeight();
     boolean dark = isDarkTheme();
-    PageListener listener = new PageListener();
+    PageListener listener = new PageListener(vm, this);
     browser = provider.createPage(new BrowserProvider.PageSpec(w, h, sentOpenWidth, sentOpenHeight,
         density(), userAgent(), dark, Set.of(), 0, store(profileCookies)), listener);
     listener.owner = browser;
@@ -840,19 +840,29 @@ final class Web extends Box.Absolute {
 
   // ---- PageListener (events from native/webview.m) ----
 
-  private final class PageListener implements BrowserProvider.Listener {
+  private static final class PageListener implements BrowserProvider.Listener {
+    private final Vm vm;
+    private final java.lang.ref.WeakReference<Web> ref;
     volatile BrowserProvider.Page owner;
 
+    PageListener(Vm vm, Web web) {
+      this.vm = vm;
+      this.ref = new java.lang.ref.WeakReference<>(web);
+    }
+
     @Override public void onFrame(long id, int w, int h, long seq, ByteBuffer pixels, Runnable done) {
+      Web web = ref.get();
+      if (web == null) { done.run(); return; }
       BufferedImage image = Mac.copyBgra(w, h, pixels);
       vm.framework.loopers.postMain(() -> {
         try {
-          if (browser == null || browser.id() != id) return;
-          picture = image;
-          if (!loading) painted = true;
-          receivedPicture = Math.max(receivedPicture, seq);
-          updateBusy();
-          invalidate();
+          Web current = ref.get();
+          if (current == null || current.browser == null || current.browser.id() != id) return;
+          current.picture = image;
+          if (!current.loading) current.painted = true;
+          current.receivedPicture = Math.max(current.receivedPicture, seq);
+          current.updateBusy();
+          current.invalidate();
         } finally {
           done.run();
         }
@@ -860,17 +870,24 @@ final class Web extends Box.Absolute {
     }
 
     @Override public void onEvent(long id, int type, long[] n, String[] s) {
+      Web web = ref.get();
+      if (web == null) {
+        if (type == BrowserProvider.EV_BRIDGE && owner != null) owner.answerBridge(n[2], null);
+        if (type == BrowserProvider.EV_TASK_GONE) WebRequests.gone(n[2]);
+        return;
+      }
       switch (type) {
-        case BrowserProvider.EV_TASK -> WebRequests.startFile(Web.this, n[2], s[0], s[1], n[3] != 0);
-        case BrowserProvider.EV_WEB_TASK -> WebRequests.startWeb(Web.this, id, n[2], s, n[3] != 0, n[4] != 0);
+        case BrowserProvider.EV_TASK -> WebRequests.startFile(web, n[2], s[0], s[1], n[3] != 0);
+        case BrowserProvider.EV_WEB_TASK -> WebRequests.startWeb(web, id, n[2], s, n[3] != 0, n[4] != 0);
         case BrowserProvider.EV_TASK_GONE -> WebRequests.gone(n[2]);
-        case BrowserProvider.EV_FETCH -> WebRequests.downloadFile(Web.this, id, s);
+        case BrowserProvider.EV_FETCH -> WebRequests.downloadFile(web, id, s);
         case BrowserProvider.EV_BRIDGE -> {
           if (s.length > 0 && s[0].startsWith("{\"k\":\"ws\"")) {
             if (owner != null) owner.answerBridge(n[2], "");
             Map<String, Object> msg = BrowserJson.parseObject(s[0]);
             vm.framework.loopers.postMain(() -> {
-              if (browser == owner && !destroyed) webSockets.handle(msg);
+              Web current = ref.get();
+              if (current != null && current.browser == owner && !current.destroyed) current.webSockets.handle(msg);
             });
             return;
           }
@@ -881,37 +898,41 @@ final class Web extends Box.Absolute {
             boolean mainFrame = n.length <= 3 || n[3] != 0;
             long frameToken = n.length > 4 ? n[4] : 0;
             vm.framework.loopers.postMain(() -> {
-              if (browser == owner && !destroyed) webMessages.handle(msg, origin, mainFrame, frameToken);
+              Web current = ref.get();
+              if (current != null && current.browser == owner && !current.destroyed) current.webMessages.handle(msg, origin, mainFrame, frameToken);
             });
             return;
           }
-          if (bridgeHandler == null || browser != owner) {
+          if (web.bridgeHandler == null || web.browser != owner) {
             if (owner != null) owner.answerBridge(n[2], null);
             return;
           }
-          Tasks.post(vm, bridgeHandler, () -> {
+          Tasks.post(vm, web.bridgeHandler, () -> {
             String reply = null;
             try {
-              if (owner != null && browser == owner) reply = bridge.call(s[0]);
+              Web current = ref.get();
+              if (current != null && owner != null && current.browser == owner) reply = current.bridge.call(s[0]);
             } finally {
               if (owner != null) owner.answerBridge(n[2], reply);
             }
           });
         }
         default -> vm.framework.loopers.postMain(() -> {
-          if (browser != null && browser.id() == id) event(type, n, s);
+          Web current = ref.get();
+          if (current != null && current.browser != null && current.browser.id() == id) current.event(owner, type, n, s);
         });
       }
     }
+  }
 
-    private void event(int type, long[] n, String[] s) {
-      if (type == BrowserProvider.EV_ERROR && pendingDownload != null) {
-        Runnable then = pendingDownload;
-        pendingDownload = null;
-        event(type, n, s);
-        then.run();
-        return;
-      }
+  private void event(BrowserProvider.Page owner, int type, long[] n, String[] s) {
+    if (type == BrowserProvider.EV_ERROR && pendingDownload != null) {
+      Runnable then = pendingDownload;
+      pendingDownload = null;
+      event(owner, type, n, s);
+      then.run();
+      return;
+    }
       switch (type) {
         case BrowserProvider.EV_STATE -> {
           reportProgress((int) n[2]);
@@ -1095,7 +1116,6 @@ final class Web extends Box.Absolute {
         default -> {}
       }
     }
-  }
 
   private void size(int w, int h) {
     if (w == contentWidth && h == contentHeight) return;

@@ -737,10 +737,12 @@ def suite(args, check):
             "WebViewNavigationTest": "callbacksComeInChromiumsOrder theAppIsAskedAsAndroidAsks "
                                      "aPlaceInAPageFromMemoryIsNotAsked aFrameIsAskedForOnlyWhereItIsNoWebAddress "
                                      "aNavigationTheAppTakesLeavesThePageAsItWas backWithoutANetwork "
-                                     "theAppLoadsFromWithinTheQuestion aViewThatGoesAnswersWhatIsOpen "
-                                     "aViewThatIsForgottenAnswersWhatIsOpen aPageThatChangesItsMindSettles "
-                                     "aPageThatIsRefusedAnAddressWhileItLoadsSettles theAppGoesToAPlaceInThePage "
-                                     "aStoppedLoadIsThereOrIsNot",
+                                     "theAppLoadsFromWithinTheQuestion",
+        }, flags=("--webview", "on", "-e", "webview", "true"))
+        check("WebView navigation (lifecycle and stopped loads)", {
+            "WebViewNavigationTest": "aViewThatGoesAnswersWhatIsOpen aViewThatIsForgottenAnswersWhatIsOpen "
+                                     "aPageThatChangesItsMindSettles aPageThatIsRefusedAnAddressWhileItLoadsSettles "
+                                     "theAppGoesToAPlaceInThePage aStoppedLoadIsThereOrIsNot",
         }, flags=("--webview", "on", "-e", "webview", "true"))
         check("WebView navigation (errors and load races)", {
             "WebViewNavigationTest": "aRefusedLoadEndsTheOneBefore aStoppedLoadLeavesNoPlaceBehind "
