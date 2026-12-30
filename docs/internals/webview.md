@@ -504,9 +504,10 @@ cancelled. `answerBridge` takes the answer back, as for a `@JavascriptInterface`
 - **While one is open** the page's scripts stand still, and with them `evaluateJavascript`, input and pictures, so `settle` does not wait for the page.
 - **A load of the app's cancels it** (`dismiss`), and those the page opens before that load has begun: WebKit would not begin it before the answer. The framework's AlertDialog stays on screen, and its answer is for nobody. Not a load that stays
   in the document (`within`: an entry of the same one, or a `#place`, but not one over a text): WebKit runs `popstate` before it tells of the move, so that dialog is the app's, and the move waits for its answer.
+- The page WebKit keeps behind an error page asks nobody: its dialogs are cancelled (`gone`), as they would have the failed address.
 - A tree asked for while one is open comes after the answer, and nothing waits for it before (`looking`).
 - **The address** is the page's (a text's base address). For a frame it is the frame's on a Mac; WebKitGTK does not say which frame asked, so there it is the page's.
-- `WebViewDialogsTest` (9 tests, only with `-e webview true`). Not compared with a device. The interpreter (`--engine art`) asks the client too, and dismisses what it leaves alone.
+- `WebViewDialogsTest` (11 tests, only with `-e webview true`). Not compared with a device. The interpreter (`--engine art`) asks the client too, and dismisses what it leaves alone.
 
 ## Back and forward
 `PageHistory` is the list (`canGoBack`, `goBack`, `copyBackForwardList`, `clearHistory`, `saveState`...). WebKit's own is not enough: it has no item for

@@ -240,6 +240,50 @@ class WebViewDialogsTest {
     }
   }
 
+  /** goBackOrForward(0) is a reload, not a move within the page. */
+  @Test fun aReloadLeavesTheDialogBehind() {
+    val waits = AtomicReference<JsResult>()
+    screen(page, object : WebChromeClient() {
+      override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+        waits.set(result)
+        return true
+      }
+    }) {
+      load("$AT/page")
+      later("confirm('wait')")
+      waitFor("the confirm") { waits.get() != null }
+      onMain { web.goBackOrForward(0) }
+      waitFor("the page again") { heard.count { it == "finished $AT/page" } == 2 }
+      assertEquals("undefined", js("typeof window.said"))
+    }
+  }
+
+  /** WebKit keeps the page before behind an error page, and its scripts: what they ask is not of the address that failed. */
+  @Test fun thePageBehindAnErrorPageAsksNobody() {
+    val failing = object : WebViewClient() {
+      override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+        if (request.url.path == "/none") null else page.shouldInterceptRequest(view, request)
+      override fun onPageFinished(view: WebView, url: String) { heard += "finished $url" }
+      override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) { heard += "failed ${request.url}" }
+    }
+    screen(failing, object : WebChromeClient() {
+      override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+        heard += "confirm $url"
+        result.confirm()
+        return true
+      }
+    }) {
+      load("$AT/page")
+      js("const at = Date.now() + 2000; setInterval(() => { if (Date.now() > at) confirm('still here?') }, 50); 0")
+      load("$AT/none")
+      assertTrue("$heard", "failed $AT/none" in heard)
+      Thread.sleep(2500)
+      assertEquals(listOf<String>(), heard.filter { it.startsWith("confirm") })
+      load("$AT/next")
+      assertEquals("/next", js("location.pathname"))
+    }
+  }
+
   /** The page's script goes on to its next dialog, which must not hold up the load either. */
   @Test fun aLoadLeavesTheNextDialogBehindToo() {
     val waits = AtomicReference<JsResult>()

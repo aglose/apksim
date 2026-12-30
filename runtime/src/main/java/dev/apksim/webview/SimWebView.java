@@ -741,7 +741,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
 
   /** Whether WebKit gets there in the document it shows: to an entry of the same one, or a #place in it. */
   private boolean within(String call, boolean text, String to, long item) {
-    if (item != 0) return next != null && next.document == documents;
+    if (item != 0) return next != null && next != history.current() && next.document == documents;
     if (!call.equals("loadUrl") || text || pageDataUrl != null || pageAt == null || to.indexOf('#') < 0) return false;
     String there = written(pageAt), asked = written(to);
     return !asked.equals(there) && withoutPlace(asked).equals(withoutPlace(there));
@@ -1249,7 +1249,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
       case Mac.EV_TAKE_FOCUS -> moveFocus(n[2] != 0 ? View.FOCUS_LEFT : View.FOCUS_RIGHT, n[2] != 0 ? View.FOCUS_UP : View.FOCUS_DOWN);
       case Mac.EV_DIALOG -> {
         if (n[2] == 0) KnownGaps.used("webview-dialogs", s[0] + " in a page");
-        else if (loading && !started && !arrives && !within) page.answerBridge(n[2], null);  // of the page the app's load is about to replace, and which holds it up
+        else if (!arrives && (gone != null || loading && !started && !within)) page.answerBridge(n[2], null);  // of the page behind an error page, or of one the app's load is about to replace, and which holds it up
         else dialog(arrives ? arriving : page, n[2], s[0], s[2], s[3], s.length > 4 && !s[4].isEmpty() ? s[1] : dialogAddress());
       }
       case Mac.EV_CRASHED -> {
