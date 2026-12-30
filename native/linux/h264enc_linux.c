@@ -11,6 +11,7 @@
 #include <jni.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,18 +22,44 @@
 typedef int (*CreateFn)(ISVCEncoder **);
 typedef void (*DestroyFn)(ISVCEncoder *);
 
+// The soname names the layout of the structs. OpenH264 2.6 (libopenh264.so.8) put PSNR fields at the end of
+// SSourcePicture, SEncParamExt and each SLayerBSInfo. With an older header's structs it wrote past SFrameBSInfo on the
+// first frame, which ended the process. So what the library gets has room after it, and a frame's layers are read at
+// the loaded library's distance, whichever header this is built with. A plain libopenh264.so is not tried: its layout
+// is not known.
+static const struct {
+  const char *name;
+  size_t layerSize;  // its sizeof(SLayerBSInfo), 64-bit
+} OH264_LIBS[] = {{"libopenh264.so.7", 40}, {"libopenh264.so.8", 56}, {"libopenh264.so.6", 40}};
+_Static_assert(offsetof(SLayerBSInfo, pBsBuf) == 32, "OH264_LIBS has the sizes of 64-bit OpenH264");
+
+#define OH264_ROOM 64
+typedef struct {
+  SEncParamExt p;
+  uint8_t room[OH264_ROOM];
+} OpenH264Params;
+typedef struct {
+  SSourcePicture pic;
+  uint8_t room[OH264_ROOM];
+} OpenH264Picture;
+typedef union {
+  SFrameBSInfo info;  // of its members only iLayerNum is where every version has it
+  uint8_t room[offsetof(SFrameBSInfo, sLayerInfo) + MAX_LAYER_NUM_OF_FRAME * 56 + OH264_ROOM];
+} OpenH264Frame;
+
 static CreateFn oh264Create;
 static DestroyFn oh264Destroy;
+static size_t oh264LayerSize;
 static pthread_once_t oh264Once = PTHREAD_ONCE_INIT;
 
 static void oh264LoadOnce(void) {
-  const char *names[] = {"libopenh264.so.7", "libopenh264.so.8", "libopenh264.so.6", "libopenh264.so"};
-  for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
-    void *lib = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
+  for (size_t i = 0; i < sizeof OH264_LIBS / sizeof *OH264_LIBS; i++) {
+    void *lib = dlopen(OH264_LIBS[i].name, RTLD_NOW | RTLD_LOCAL);
     if (!lib) continue;
     CreateFn c = (CreateFn)dlsym(lib, "WelsCreateSVCEncoder");
     DestroyFn d = (DestroyFn)dlsym(lib, "WelsDestroySVCEncoder");
     if (c && d) {
+      oh264LayerSize = OH264_LIBS[i].layerSize;
       oh264Destroy = d;
       oh264Create = c;
       return;
@@ -44,6 +71,18 @@ static void oh264LoadOnce(void) {
 static int oh264Load(void) {
   pthread_once(&oh264Once, oh264LoadOnce);
   return oh264Create != NULL;
+}
+
+static SLayerBSInfo oh264Layer(const OpenH264Frame *f, int i) {
+  SLayerBSInfo l;
+  memcpy(&l, f->room + offsetof(SFrameBSInfo, sLayerInfo) + (size_t)i * oh264LayerSize, sizeof l);
+  return l;
+}
+
+static EVideoFrameType oh264FrameType(const OpenH264Frame *f) {  // the member after the layers
+  EVideoFrameType t;
+  memcpy(&t, f->room + offsetof(SFrameBSInfo, sLayerInfo) + MAX_LAYER_NUM_OF_FRAME * oh264LayerSize, sizeof t);
+  return t;
 }
 
 typedef struct {
@@ -87,9 +126,10 @@ static void oh264SetRate(OpenH264Ctx *c, long long ms) {
 static ISVCEncoder *oh264OpenRaw(int w, int h, int kbps, int peakBps, const H264Colour *colour) {
   ISVCEncoder *enc = NULL;
   if (oh264Create(&enc) != 0 || !enc) return NULL;
-  SEncParamExt p;
-  memset(&p, 0, sizeof p);
-  (*enc)->GetDefaultParams(enc, &p);
+  OpenH264Params lib;
+  memset(&lib, 0, sizeof lib);
+  (*enc)->GetDefaultParams(enc, &lib.p);
+  SEncParamExt p = lib.p;
   // The camera preset, not SCREEN_CONTENT_REAL_TIME: on phone screens (scrolls, new screens, still ones) it encoded
   // 3-5x faster (2 ms against 9 a phone frame on arm64; a new screen 6 against 24-55 ms, where the screen preset's
   // scene detection encodes twice) at about the same quality for the bits, better once the rate handling below
@@ -130,7 +170,8 @@ static ISVCEncoder *oh264OpenRaw(int w, int h, int kbps, int peakBps, const H264
 #ifdef H264ENC_BENCH
   benchTune(&p);  // h264enc_bench.c: the settings it compares
 #endif
-  if ((*enc)->InitializeExt(enc, &p) == 0) return enc;
+  lib.p = p;
+  if ((*enc)->InitializeExt(enc, &lib.p) == 0) return enc;
   oh264Destroy(enc);
   return NULL;
 }
@@ -196,15 +237,16 @@ static size_t oh264Encode(void *ctx, const uint8_t *yuv, int w, int h, long long
   pic.pData[1] = (uint8_t *)(yuv + (size_t)w * h);
   pic.pData[2] = pic.pData[1] + (size_t)(w / 2) * (h / 2);
   pic.uiTimeStamp = micros / 1000;
-  SFrameBSInfo info;
-  memset(&info, 0, sizeof info);
-  if ((*c->enc)->EncodeFrame(c->enc, &pic, &info) != cmResultSuccess || info.eFrameType == videoFrameTypeSkip
-      || info.eFrameType == videoFrameTypeInvalid) {
-    return 0;
-  }
+  OpenH264Picture in = {.pic = pic};
+  OpenH264Frame frame;
+  memset(&frame, 0, sizeof frame);
+  if ((*c->enc)->EncodeFrame(c->enc, &in.pic, &frame.info) != cmResultSuccess) return 0;
+  EVideoFrameType type = oh264FrameType(&frame);
+  if (type == videoFrameTypeSkip || type == videoFrameTypeInvalid) return 0;
   size_t total = 1;
-  for (int i = 0; i < info.iLayerNum; i++) {
-    for (int j = 0; j < info.sLayerInfo[i].iNalCount; j++) total += info.sLayerInfo[i].pNalLengthInByte[j];
+  for (int i = 0; i < frame.info.iLayerNum; i++) {
+    SLayerBSInfo l = oh264Layer(&frame, i);
+    for (int j = 0; j < l.iNalCount; j++) total += l.pNalLengthInByte[j];
   }
   if (total > *outCap) {
     uint8_t *grown = realloc(*out, total);
@@ -214,11 +256,12 @@ static size_t oh264Encode(void *ctx, const uint8_t *yuv, int w, int h, long long
   }
   // Each layer's NAL units sit one after another in its buffer, with their start codes.
   size_t at = 0;
-  (*out)[at++] = info.eFrameType == videoFrameTypeIDR;  // a decoder can start only there
-  for (int i = 0; i < info.iLayerNum; i++) {
+  (*out)[at++] = type == videoFrameTypeIDR;  // a decoder can start only there
+  for (int i = 0; i < frame.info.iLayerNum; i++) {
+    SLayerBSInfo l = oh264Layer(&frame, i);
     size_t len = 0;
-    for (int j = 0; j < info.sLayerInfo[i].iNalCount; j++) len += info.sLayerInfo[i].pNalLengthInByte[j];
-    memcpy(*out + at, info.sLayerInfo[i].pBsBuf, len);
+    for (int j = 0; j < l.iNalCount; j++) len += l.pNalLengthInByte[j];
+    memcpy(*out + at, l.pBsBuf, len);
     at += len;
   }
   return at;

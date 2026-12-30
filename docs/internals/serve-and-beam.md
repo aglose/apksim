@@ -324,6 +324,10 @@ Tried and not kept (same frames, 4000 kbps unless said):
   new screens, heavy motion 5-21% further over the rate.
 - libyuv or swscale for the conversion: not needed once the C loops vectorize.
 
+`libopenh264.so.8` (OpenH264 2.6 and 2.7, Debian 13's) has larger structs than `.so.7`, so the backend keeps the size of a layer
+for each soname (`OH264_LIBS`). A new soname needs its row there: compare `SLayerBSInfo`, `SFrameBSInfo`, `SSourcePicture` and
+`SEncParamExt` in its `codec_app_def.h` first.
+
 Run it on frames of your own: `h264enc_bench SEQ WIDTH HEIGHT KBPS [--csv]` (a line per frame: raw BGRA file, present
 time in ms, 1 for a keyframe, a tag), built against libopenh264-dev and libavcodec (any FFmpeg), for example in a
 container with those packages: `gcc -O3 -I$JAVA_HOME/include -I$JAVA_HOME/include/linux -o h264enc_bench
