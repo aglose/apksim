@@ -122,7 +122,12 @@ final class WearDebugSurface {
         return null;
       }
       case "unset-complication" -> {
-        ComponentName source = component(in, "component");
+        ComponentName asked = component(in, "component"), source;
+        try {
+          source = AdbShell.onMain(() -> WearComplications.named(app, asked.flattenToString()));
+        } catch (IllegalArgumentException e) {
+          throw new Refused(e.getMessage());
+        }
         String now = AdbShell.control("watchface");
         if (now.equals("no watch face")) return null;
         if (now.contains(" not loaded ")) control("launcher", WearHome.FACE);  // after `restart`: it would have the source again

@@ -135,7 +135,7 @@ expect 'which is loaded by then' 'PlainFace shown' watchface
 expect 'the app list' 'launcher -> apps' 'launcher apps' launcher
 sent 'the watch face, shown' 'result=1' 'DEBUG_SYSUI --es operation show-watchface'
 expect 'the face' 'launcher -> face' launcher
-sent 'a face the app has not' "result=2, data=\"set-watchface failed. no watch face $app/$app.NoFace; the app has $app/.PlainFace\"" "DEBUG_SURFACE --es operation set-watchface --ecn component $app/.NoFace"
+sent 'a face the app has not' "result=2, data=\"set-watchface failed. no watch face $app/$app.NoFace; the app has $app/.BareFace, $app/.PlainFace\"" "DEBUG_SURFACE --es operation set-watchface --ecn component $app/.NoFace"
 sent 'a face without code' 'result=2, data="set-watchface failed. a face in the Watch Face Format is shown by its APK here: apksim watchface show FACE.apk"' 'DEBUG_SURFACE --es operation set-watchface --es watchFaceId dev.apksim.formatface'
 complication() { echo "DEBUG_SURFACE --es operation set-complication --ecn component '$app/$app.$1' --ecn watchface '$app/$app.$2' --ei slot $3 --ei type $4"; }
 sent 'a complication' 'result=1' "$(complication ClockComplication PlainFace 101 4)"
@@ -151,6 +151,21 @@ expect 'a restart' '.PlainFace not loaded' 'launcher apps' restart 'wait 1000' w
 sent 'taking it away' 'result=1' "DEBUG_SURFACE --es operation unset-complication --ecn component $app/$app.ClockComplication"
 expect 'the other one alone' 'CountComplication SHORT_TEXT' watchface
 if drive watchface | grep -q ClockComplication; then wrong 'the complication is still there'; fi
+unset() { echo "DEBUG_SURFACE --es operation unset-complication --ecn component $app/$1"; }
+sent 'taking away one there is not' "result=2, data=\"unset-complication failed. $(drive 'complication show NoComplication' | sed "s|.*error: ||; s| NoComp| $app/NoComp|")\"" "$(unset NoComplication)"
+# By its bare name, and out of a slot that the style has off too, which would have it once it is on.
+expect 'a slot that is off' 'slot 103 off' watchface
+sent 'taking away one by its bare name' 'result=1' "$(unset CountComplication)"
+expect 'a style with that slot' '-> ok' 'watchface style slots=count' 'settle 10000 300'
+until_it 'its slot' 'slot 103 [' watchface
+if drive watchface | grep -q CountComplication; then wrong 'the complication is still there, or came back with its slot'; fi
+expect 'one chosen for a slot that is on' '-> ok' 'watchface set 103 CountComplication'
+expect 'which goes off' '-> ok' 'watchface style slots=unread' 'settle 10000 300'
+until_it 'its slot, off' 'slot 103 off' watchface
+sent 'taking that one away' 'result=1' "$(unset .CountComplication)"
+expect 'the style again' '-> ok' 'watchface style slots=count' 'settle 10000 300'
+until_it 'its slot' 'slot 103 [' watchface
+if drive watchface | grep -q CountComplication; then wrong 'the complication came back with its slot'; fi
 sent 'no watch face' 'result=1' 'DEBUG_SURFACE --es operation unset-watchface'
 expect 'the clock' 'no watch face' watchface
 sent 'none to take away' 'result=2, data="unset-watchface failed. no watch face is set"' 'DEBUG_SURFACE --es operation unset-watchface'

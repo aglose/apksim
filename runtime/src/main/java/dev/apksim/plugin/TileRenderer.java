@@ -26,7 +26,7 @@ public interface TileRenderer {
   interface Request {
     /**
      * The screen's context, with the app's resources: the tile's activity, or the watch's home screen, whose package name is the launcher's.
-     * The app's package is {@link #service}'s.
+     * The app's package is {@link #service}'s. For a tile that is not on the screen, of which only {@link Tile#remove} is called, it is the application.
      */
     Context context();
 

@@ -305,6 +305,11 @@ final class WearComplications {
     throw new IllegalArgumentException(name(s).flattenToShortString() + " has no " + type + "; it declares " + String.join(", ", declared));
   }
 
+  /** The whole name of the app's source ASKED, as `complication show` takes one. Throws IllegalArgumentException. */
+  static ComponentName named(Application app, String asked) {
+    return name(find(app, asked));
+  }
+
   /** COMPONENT as `tile show` takes one: PKG/.Source, .Source, a full class name, or a simple name only one source has. */
   private static ServiceInfo find(Application app, String asked) {
     String pkg = app.getPackageName();

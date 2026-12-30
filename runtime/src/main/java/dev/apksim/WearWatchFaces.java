@@ -218,13 +218,17 @@ final class WearWatchFaces {
     return current != null && current.ready && !current.failed() ? current.name : null;
   }
 
-  /** The slots of the watch face shown that have SOURCE, one of the app's. */
+  /** The slots of the watch face shown that have SOURCE, one of the app's, or would have it once the style switches them on. */
   static List<Integer> slotsOf(ComponentName source) {
     resolve();
     List<Integer> out = new ArrayList<>();
-    if (current != null) current.slots.forEach((slot, filled) -> {
-      if (filled.status().startsWith(source.flattenToShortString() + " ")) out.add(slot);
-    });
+    if (loaded() == null) return out;
+    for (int slot : (int[]) current.client("slots")) {
+      WearComplications.Filled shown = current.slots.get(slot);
+      Source given = current.off(slot) ? current.given(slot, current.chosen()) : null;
+      if (shown != null ? shown.status().startsWith(source.flattenToShortString() + " ")
+          : given != null && !WearSystemComplications.has(given.name()) && WearComplications.named(current.app, given.name()).equals(source)) out.add(slot);
+    }
     return out;
   }
 
@@ -761,25 +765,41 @@ final class WearWatchFaces {
 
     /** Gives the slot what the user chose, or one of its default sources. */
     private void fill(int id, Chosen chosen) {
+      Source source = given(id, chosen);
+      if (source != null) set("" + id, source.name(), source.type());
+    }
+
+    /** What the user chose for the slot, or the first of its default sources that it takes. Null for none. */
+    private Source given(int id, Chosen chosen) {
       String slot = "" + id;
-      if (chosen.slots().containsKey(slot)) {
-        Source source = chosen.slots().get(slot);
-        if (source != null) set(slot, source.name(), source.type());
-        return;
-      }
+      if (chosen.slots().containsKey(slot)) return chosen.slots().get(slot);
       List<?> sources = (List<?>) client("defaults", id);
       int[] types = (int[]) client("defaultTypes", id);
       for (int i = 0; i < sources.size(); i++) {
         ComponentName source = (ComponentName) sources.get(i);
         if (!source.getPackageName().equals(app.getPackageName())) continue;
         String type = WearComplications.typeNames(new int[] {types[i]});
-        if (!type.isEmpty() && set(slot, source.getClassName(), type).equals("ok") || set(slot, source.getClassName(), null).equals("ok")) return;
+        Source own = taken(id, source.getClassName(), type);
+        if (own != null) return own;
       }
       int[] system = (int[]) client("systemDefault", id);  // the watch's own, by its number, and its type
-      if (system == null) return;  // a tile host of before: the face says so
+      if (system == null) return null;  // a tile host of before: the face says so
       String source = WearSystemComplications.name(system[0]), type = WearComplications.typeNames(new int[] {system[1]});
-      if (source == null || system[1] == EMPTY) return;
-      if (type.isEmpty() || !set(slot, source, type).equals("ok")) set(slot, source, null);
+      return source == null || system[1] == EMPTY ? null : taken(id, source, type);
+    }
+
+    /** SOURCE with TYPE, or with none if the slot does not take that one of it. Null if it takes nothing of it. */
+    private Source taken(int id, String source, String type) {
+      int[] types = (int[]) client("types", id);
+      for (String t : type.isEmpty() ? new String[] {null} : new String[] {type, null}) {
+        try {
+          WearComplications.typeForSlot(app, source, t, types);
+          return new Source(source, t);
+        } catch (IllegalArgumentException e) {
+          // The next one.
+        }
+      }
+      return null;
     }
 
     /** What the user has `watchface set` do. */
