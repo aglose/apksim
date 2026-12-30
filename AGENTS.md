@@ -22,6 +22,9 @@ read an area's file before changing or debugging it. The short rules that apply 
 - Run the checks for what you changed, once, and the wider suite once at the end. Benchmark when the change touches the
   launch path, the frame loop or memory, or when asked. A bug that is hard to reproduce, a translator change or a
   native loader change deserves as much checking as it needs.
+- **Both engines:** a feature or fix covers the default runtime (Robolectric, `runtime/`) and ART (`--engine art`, `art/`)
+  in the same pull request, checked on both. Where one does not need it or cannot have it yet, the PR says why and links an
+  issue for what is left. An issue says which engines it is about.
 - Think for yourself about what other agents and reviewers report: check a finding against the code before acting on it.
 - When a test passes on the emulator and fails here, find the mechanism with a trace before changing behaviour: two
   guesses broke hundreds of tests, and every fix in docs/ci-testbed.md came from a trace. `scripts/jdi/Trace.java` and

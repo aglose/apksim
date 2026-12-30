@@ -77,7 +77,10 @@ On a second review of the same PR, look at what changed since the first and whet
    `website/docs/`, `website/pages/`, `docs/`, or `README.md` where they belong), in the project's style; stale
    statements the PR makes false. AGENTS.md is loaded into every session: a PR that adds more than a line or two of
    subsystem detail to it should put that in `docs/internals/` instead.
-9. Simplification and reuse, only where it clearly matters (duplicate of an existing helper, dead code left behind).
+9. **Both engines**: a feature or fix of app or device behaviour covers the default runtime (`runtime/`) and ART (`art/`),
+   or the PR says why one does not need it or links an issue for it. Look for the same fault or gap in the other engine's
+   code yourself. One engine left out without a word is a finding (medium).
+10. Simplification and reuse, only where it clearly matters (duplicate of an existing helper, dead code left behind).
    No style nits.
 
 Verify each finding before reporting it: read the code that would have to be wrong, trace the failing input, and

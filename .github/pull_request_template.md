@@ -20,6 +20,12 @@ the section otherwise. The same fault usually has siblings: #799 came back as #8
 - Each one it lists: fixed here, or its issue number, or why it is not the same fault:
 - The check that fails for the next one of its kind (or why there is none):
 
+<!-- The default runtime (Robolectric) and ART (`--engine art`): what changed and was checked on each. Where one is left out,
+why it does not need the change, or the issue for it. Delete the section for a change to neither (docs, CI). -->
+**Both engines**
+- Default:
+- ART:
+
 **Checked locally**
 
 <!-- Commands, host and results. For app journeys, include the public build, starting state,

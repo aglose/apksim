@@ -25,6 +25,19 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      description: "Which engine shows it. Without `--engine art` it is the default one. Trying the other one helps, but is not needed."
+      options:
+        - Both
+        - Default only (ART works)
+        - ART only (the default works)
+        - Default, and ART was not tried
+        - ART, and the default was not tried
+    validations:
+      required: true
+  - type: dropdown
     id: kind
     attributes:
       label: APK
