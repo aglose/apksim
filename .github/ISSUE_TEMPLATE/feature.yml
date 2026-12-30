@@ -15,6 +15,15 @@ body:
       description: The task, not only the option or API you have in mind.
     validations:
       required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Engine
+      description: "Which engine lacks it, if you know."
+      options:
+        - Both
+        - Default
+        - ART (--engine art)
   - type: textarea
     id: today
     attributes:

@@ -28,13 +28,14 @@ body:
     id: engine
     attributes:
       label: Engine
-      description: "Which engine shows it. Without `--engine art` it is the default one. Trying the other one helps, but is not needed."
+      description: "Which engine shows it. Without `--engine` it is the default one. Trying the other one helps, but is not needed."
       options:
         - Both
         - Default only (ART works)
         - ART only (the default works)
         - Default, and ART was not tried
         - ART, and the default was not tried
+        - Another one, or not sure
     validations:
       required: true
   - type: dropdown
