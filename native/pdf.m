@@ -23,11 +23,45 @@ static PDFPage *page(jlong handle, jint index) {
   return index >= 0 && (NSUInteger)index < d.pageCount ? [d pageAtIndex:(NSUInteger)index] : nil;
 }
 
-// A page as it is shown, turned and cropped, in points. The framework is told whole ones, cut off as pdfium's are (an A4
-// page is 595 by 841), and its transform is for those.
-static CGSize shown(PDFPage *p) {
-  CGSize s = [p boundsForBox:kPDFDisplayBoxCropBox].size;
-  return p.rotation % 180 ? CGSizeMake(s.height, s.width) : s;
+typedef struct {
+  CGRect box;  // what is shown of the page: its crop box inside its media box
+  int turned;  // clockwise: 0, 90, 180 or 270
+  CGPDFPageRef bare;  // the page to draw without PDFKit, or NULL
+} Shown;
+
+// pdfium takes US Letter for an empty media box. PDFKit has a page of no size there, not turned, and draws nothing on it,
+// so such a page is read and drawn with Core Graphics, without annotations.
+static Shown shown(PDFPage *p, jlong handle, jint index) {
+  if (!CGRectIsEmpty([p boundsForBox:kPDFDisplayBoxMediaBox])) {
+    return (Shown){[p boundsForBox:kPDFDisplayBoxCropBox], (int)p.rotation, NULL};
+  }
+  CGRect letter = CGRectMake(0, 0, 612, 792);
+  CGPDFPageRef bare = CGPDFDocumentGetPage(document(handle).documentRef, (size_t)index + 1);
+  if (!bare) return (Shown){letter, 0, NULL};
+  CGRect crop = CGPDFPageGetBoxRect(bare, kCGPDFCropBox);
+  return (Shown){CGRectIsEmpty(crop) ? letter : CGRectIntersection(crop, letter),
+                 (CGPDFPageGetRotationAngle(bare) % 360 + 360) % 360, bare};
+}
+
+// Its size as it is seen, in points. The framework is told whole ones, cut off as pdfium's are (an A4 page is 595 by 841),
+// and its transform is for those. The edges are floats in pdfium, so their difference is too: a box from 18.72 to 518.72
+// is 499 wide.
+static CGSize seen(Shown s) {
+  float w = (float)CGRectGetMaxX(s.box) - (float)CGRectGetMinX(s.box);
+  float h = (float)CGRectGetMaxY(s.box) - (float)CGRectGetMinY(s.box);
+  if (CGRectIsEmpty(s.box)) w = h = 0;  // (a crop box beside the media box: their intersection is the null rectangle)
+  return s.turned % 180 ? CGSizeMake(h, w) : CGSizeMake(w, h);
+}
+
+// From the page's own space to what is seen of it, both from the bottom left.
+static void drawBare(CGContextRef ctx, Shown s) {
+  double left = CGRectGetMinX(s.box), bottom = CGRectGetMinY(s.box), right = CGRectGetMaxX(s.box), top = CGRectGetMaxY(s.box);
+  CGContextConcatCTM(ctx, s.turned == 90 ? CGAffineTransformMake(0, -1, 1, 0, -bottom, right)
+                          : s.turned == 180 ? CGAffineTransformMake(-1, 0, 0, -1, right, top)
+                          : s.turned == 270 ? CGAffineTransformMake(0, 1, -1, 0, top, -left)
+                                            : CGAffineTransformMake(1, 0, 0, 1, -left, -bottom));
+  CGContextClipToRect(ctx, s.box);
+  CGContextDrawPDFPage(ctx, s.bare);
 }
 
 // The file from its start, wherever its offset is. Nil when it cannot be read.
@@ -100,7 +134,7 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ShadowSimPdfDocument_nativePageSize(JNIE
   @autoreleasepool {
     PDFPage *p = page(handle, index);
     if (!p) return 0;
-    CGSize s = shown(p);
+    CGSize s = seen(shown(p, handle, index));
     return (jlong)(jint)s.width << 32 | (jlong)(jint)s.height;
   }
 }
@@ -131,7 +165,8 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_ShadowSimPdfDocument_nativeRender(JNI
     jfloat m[6];
     (*env)->GetFloatArrayRegion(env, matrix, 0, 6, m);
     if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
-    CGSize size = shown(p);
+    Shown s = shown(p, handle, index);
+    CGSize size = seen(s);
     jint w = (jint)size.width, h = (jint)size.height;
     if (w <= 0 || h <= 0) return JNI_FALSE;
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -148,6 +183,11 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_ShadowSimPdfDocument_nativeRender(JNI
     CGContextConcatCTM(ctx, CGAffineTransformMake(m[0], m[3], m[1], m[4], m[2], m[5]));
     CGContextTranslateCTM(ctx, 0, h);
     CGContextScaleCTM(ctx, w / size.width, -h / size.height);
+    if (s.bare) {
+      drawBare(ctx, s);
+      CGContextRelease(ctx);
+      return JNI_TRUE;
+    }
     NSMutableArray<PDFAnnotation *> *hidden = [NSMutableArray array];
     for (PDFAnnotation *a in p.annotations) {
       if (a.shouldDisplay && !drawn(a, mode, flags, fields)) {

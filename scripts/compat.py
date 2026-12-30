@@ -81,7 +81,7 @@ def dex_refs(d, stubs, surfaces, defaults):
         if name in stubs:
             owners[i] = stubs[name]
         t = name.lstrip("[")
-        if not t.startswith(("Landroid/hardware/", "Landroid/bluetooth/", "Landroid/webkit/", "Landroidx/webkit/",
+        if not t.startswith(("Landroid/hardware/", "Landroid/bluetooth/", "Landroid/webkit/", "Landroidx/webkit/", "Landroid/graphics/pdf/",
                              "Landroidx/javascriptengine/", "Landroidx/biometric/", "Landroidx/core/hardware/fingerprint/",
                              "Landroidx/camera/", "Landroidx/sqlite/driver/bundled/", "Lcom/google/android/gms/",
                              "Lorg/chromium/net/", "Lio/ktor/client/engine/cio/")):
@@ -114,7 +114,7 @@ def dex_refs(d, stubs, surfaces, defaults):
             defaults.add(names[owner][1:-1].replace("/", ".") + "." + signature)
 
 
-RULES = {k: audit.RULES_C[k] for k in ("play-services", "webview", "javascriptengine", "camera", "camera-legacy", "ble", "biometrics")}
+RULES = {k: audit.RULES_C[k] for k in ("play-services", "webview", "javascriptengine", "camera", "camera-legacy", "ble", "biometrics", "pdf")}
 NOTES = {
     "cronet": "Native Cronet traffic bypasses network recording and replay.",
     "ktor-cio": "Ktor CIO uses NIO sockets outside the network tap.",

@@ -427,24 +427,25 @@ system's PDFKit. The framework's own Java does the rest: the exceptions, the def
   it goes. PDFKit refuses it: `PDF_ERROR`, an IOException. Still locked after the password, if any: `REQUIRES_PASSWORD`, a
   SecurityException.
 - **Sizes** are the crop box inside the media box, turned by `/Rotate`, in whole points cut off as libpdfclient's are: A4 is
-  595 by 841. A transform is for those whole points, so the page is stretched to them, as pdfium does.
+  595 by 841. The edges are floats, as pdfium's: a box from 18.72 to 518.72 is 499 wide. An empty media box is US Letter,
+  612 by 792: PDFKit shows nothing of such a page, so Core Graphics draws it, without its annotations. A transform is for those whole points, so the page is stretched to them, as pdfium does.
 - **Drawing** goes over what the bitmap holds, with no paper of its own. The pixels are copied out and back
   (`NativeBitmaps` says why).
 - **Annotations** follow libpdfclient's `Page::Render` and `AnnotHider`: text, free text, highlight and stamp when
   `RenderParams` asks (`Page.render` with a mode asks for none), a form's fields when the framework asks, never links,
   shapes or ink, and only fields for print.
 
-Checked: `PdfRendererTest`, on PDFs it writes (needs `-e pdf true` in apksim, `mac-native` in CI; all 11 failed before), also
+Checked: `PdfRendererTest`, on PDFs it writes (needs `-e pdf true` in apksim, `mac-native` in CI), also
 in the beam sandbox. 400 documents opened, drawn and closed in one process left its memory level; a 7-page document's page at
 twice its size took 4-10 ms, the first ~70 ms. The behaviour is from AOSP's sources, not compared with an emulator.
 
 Not done:
-- The Linux image has no PDF library: the shadow is not registered there and the constructor still ends in that
+- The Linux image has no PDF library (issue 1710): the shadow is not registered there and the constructor still ends in that
   NullPointerException.
-- `PdfDocumentProxy`'s other natives: a page's text, search, selection, links, image descriptions, annotations, objects
+- `PdfDocumentProxy`'s other natives (issue 1709): a page's text, search, selection, links, image descriptions, annotations, objects
   and form fields (API 35 and later), and `write`. They answer null or false, and `gaps` lists them; most of them end in
   a NullPointerException in the framework. `grep 'graphics.pdf' docs/stub-census.tsv | grep unshadowed` lists them.
-- `PdfDocument` (writing a PDF: `startPage` says "document is closed!") and `PdfEditor`, other natives altogether.
+- `PdfDocument` (issue 1708; writing a PDF: `startPage` says "document is closed!") and `PdfEditor`, other natives altogether.
 - Glyph edges differ from pdfium's, so a PDF page is no golden image to share with a device.
 
 ## GLES (offscreen)

@@ -178,6 +178,43 @@ class PdfRendererTest {
   }
 
   @Test
+  fun anEmptyMediaBoxIsLetterPaper() {
+    val empty = "/MediaBox [0 0 0 0]"
+    PdfRenderer(open(pdf(Page(empty), Page("$empty /Rotate 90"), Page("$empty /CropBox [0 0 100 50]")))).use { pdf ->
+      val sizes = (0 until 3).map { i -> pdf.openPage(i).use { it.width to it.height } }
+      assertEquals(listOf(612 to 792, 792 to 612, 100 to 50), sizes)
+      pdf.openPage(0).use { page ->
+        val b = bitmap(612, 792)
+        page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        assertPixel(Color.RED, b, 5, 787)
+        assertPixel(Color.BLUE, b, 280, 600)
+        assertPixel(Color.WHITE, b, 5, 5)
+      }
+      pdf.openPage(1).use { page ->  // a quarter turn clockwise
+        val b = bitmap(792, 612)
+        page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        assertPixel(Color.RED, b, 5, 5)
+        assertPixel(Color.BLUE, b, 190, 280)
+        assertPixel(Color.WHITE, b, 5, 605)
+      }
+    }
+  }
+
+  @Test
+  fun aCropBoxBesideTheMediaBoxLeavesNothing() {
+    PdfRenderer(open(pdf(Page("$landscape /CropBox [400 400 500 500]")))).use { pdf ->
+      pdf.openPage(0).use { assertEquals(0 to 0, it.width to it.height) }
+    }
+  }
+
+  @Test
+  fun aSizeIsTheDifferenceOfFloats() {
+    PdfRenderer(open(pdf(Page("/MediaBox [18.72 18.72 518.72 518.72]")))).use { pdf ->
+      pdf.openPage(0).use { assertEquals(499 to 499, it.width to it.height) }
+    }
+  }
+
+  @Test
   @SdkSuppress(minSdkVersion = 35)
   fun annotationsAreDrawnWhenAskedFor() {
     val annotations = "/Annots [" +

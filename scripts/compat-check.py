@@ -76,6 +76,9 @@ def check_dex():
     compat["dex_refs"](synthetic_dex([("Landroidx/javascriptengine/JavaScriptSandbox;", None)]),
                        compat["framework_stubs"](), js_surfaces, js_defaults)
     assert js_surfaces == {"javascriptengine"} and not js_defaults, (js_surfaces, js_defaults)
+    pdf_surfaces = set()
+    compat["dex_refs"](synthetic_dex([("Landroid/graphics/pdf/PdfRenderer$Page;", None)]), {}, pdf_surfaces, set())
+    assert pdf_surfaces == {"pdf"}, pdf_surfaces
 
 
 def synthetic_dex(classes):
