@@ -318,6 +318,31 @@ public final class DexFile {
     return null;
   }
 
+  /** The descriptors of the native methods the class declares under that name. */
+  public java.util.List<String> nativeMethods(int def, String name) {
+    java.util.List<String> out = new java.util.ArrayList<>();
+    int data = i32(classDefOffset(def) + 24);
+    if (data == 0) return out;
+    Cursor cur = new Cursor(data);
+    int fields = cur.uleb() + cur.uleb(), direct = cur.uleb(), virtual = cur.uleb();
+    for (int i = 0; i < fields; i++) {
+      cur.uleb();
+      cur.uleb();
+    }
+    for (int n : new int[] {direct, virtual}) {
+      int idx = 0;
+      for (int i = 0; i < n; i++) {
+        idx += cur.uleb();
+        int access = cur.uleb();
+        cur.uleb();
+        if ((access & 0x100) == 0) continue;
+        MethodRef m = method(idx);
+        if (m.name().equals(name)) out.add(m.descriptor());
+      }
+    }
+    return out;
+  }
+
   /**
    * Whether the class declares this method as a static {@code ()J} that does nothing but return
    * {@code System.nanoTime()}: React Native's {@code SystemClock.nanoTime()}, whatever R8 named it. Three instructions

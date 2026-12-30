@@ -7,7 +7,9 @@ import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -599,9 +601,7 @@ final class ElfLoader {
     String methodName = demangle(body.substring(lastSep + 1));
     Class<?> cls = Class.forName(className, false, loader);
     if (loader != ElfLoader.class.getClassLoader() && cls.getClassLoader() != loader) return;  // a parent's class: its natives come from its own loader's libraries
-    for (Method m : cls.getDeclaredMethods()) {
-      if (!Modifier.isNative(m.getModifiers()) || !m.getName().equals(methodName)) continue;
-      String desc = descriptor(m);
+    for (String desc : nativeMethods(cls, methodName)) {
       if (signaturePart != null && !mangle(desc.substring(1, desc.indexOf(')'))).equals(signaturePart)) continue;
       try {
         nativeBind(handle, cls, methodName, desc, sym);
@@ -609,6 +609,21 @@ final class ElfLoader {
         // Mostly a @CriticalNative method that cannot be called (criticalnative.h, which says why in the log). It stays without a
         // function, so a call of it throws, as of a method no library has; the symbol's other overloads are bound.
       }
+    }
+  }
+
+  /** The descriptors of a class's native methods of that name. */
+  private static List<String> nativeMethods(Class<?> cls, String name) {
+    List<String> out = new ArrayList<>();
+    try {
+      for (Method m : cls.getDeclaredMethods()) {
+        if (Modifier.isNative(m.getModifiers()) && m.getName().equals(name)) out.add(descriptor(m));
+      }
+      return out;
+    } catch (LinkageError e) {  // some method of it, which need not be native, names a class the app lacks (AnnotatedMethods)
+      AppClasses.Definition at = AppClasses.definition(cls);
+      if (at == null) throw e;
+      return at.dex().nativeMethods(at.def(), name);
     }
   }
 

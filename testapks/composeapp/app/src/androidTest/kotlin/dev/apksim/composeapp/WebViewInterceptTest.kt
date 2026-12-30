@@ -175,7 +175,7 @@ class WebViewInterceptTest {
   }
 
   /** The same of an object for the page's scripts. */
-  private class NamesAMissingClassToo : ForAPage(), AlsoForAPage {
+  private class NamesAMissingClassToo : ForAPage(), ForAPageInJava, ForAPageInJava.Below, AlsoForAPage {
     companion object {
       @JvmStatic @JavascriptInterface fun version(plus: Int) = 40 + plus
     }
@@ -201,7 +201,7 @@ class WebViewInterceptTest {
     assertEquals("this", given.last)
     assertEquals("42", evaluate(web, "given.version(2)"))
     val offered = evaluate(web, "Object.keys(given).sort().join()").split(",") - "missing"  // a device may list it
-    assertEquals(listOf("fails", "hello", "inherited", "keep", "version"), offered)
+    assertEquals(listOf("fails", "fromAbove", "hello", "inherited", "keep", "version"), offered)
     assertEquals("an error", evaluate(web, "(() => { try { return given.fails() } catch (e) { return 'an error' } })()"))
   }
 

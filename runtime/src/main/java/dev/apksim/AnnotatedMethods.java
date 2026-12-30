@@ -6,8 +6,10 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -27,7 +29,7 @@ public final class AnnotatedMethods {
     for (Class<?> k = c; k != null; k = k.getSuperclass()) above.add(k);
     for (Class<?> k = c; k != null; k = k.getSuperclass()) interfaces(k, above);
     List<Found> out = new ArrayList<>();
-    List<AppClasses.Definition> below = new ArrayList<>();
+    Map<Class<?>, AppClasses.Definition> found = new LinkedHashMap<>();
     for (Class<?> k : above) {
       AppClasses.Definition at = AppClasses.definition(k);
       if (at == null) {
@@ -37,10 +39,15 @@ public final class AnnotatedMethods {
         }
         continue;
       }
+      found.put(k, at);
+    }
+    for (var e : found.entrySet()) {
+      Class<?> k = e.getKey();
+      AppClasses.Definition at = e.getValue();
       for (DexFile.MethodRef m : at.dex().methodsAnnotated(at.def(), annotation)) {
         int access = at.dex().methodAccess(at.def(), m.name(), m.descriptor());
         if (!Modifier.isPublic(access) || Modifier.isStatic(access) && k.isInterface() && k != c) continue;
-        if (below.stream().anyMatch(b -> b.dex().declaresMethod(b.def(), m.name(), m.descriptor()))) continue;  // overridden
+        if (found.entrySet().stream().anyMatch(b -> hides(b.getKey(), k) && b.getValue().dex().declaresMethod(b.getValue().def(), m.name(), m.descriptor()))) continue;
         try {
           MethodType type = MethodType.fromMethodDescriptorString(m.descriptor(), k.getClassLoader());
           MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(k, MethodHandles.lookup());
@@ -48,13 +55,17 @@ public final class AnnotatedMethods {
               ? MethodHandles.dropArguments(lookup.findStatic(k, m.name(), type), 0, Object.class)
               : lookup.findVirtual(k, m.name(), type);
           out.add(new Found(m.name(), h));
-        } catch (ReflectiveOperationException | TypeNotPresentException | LinkageError e) {
-          System.err.println("[apksim] left out: " + k.getName() + "." + m.name() + m.descriptor() + ": " + e);
+        } catch (ReflectiveOperationException | TypeNotPresentException | LinkageError x) {
+          System.err.println("[apksim] left out: " + k.getName() + "." + m.name() + m.descriptor() + ": " + x);
         }
       }
-      below.add(at);
     }
     return out;
+  }
+
+  /** Whether a method of {@code by} is there in place of the same one of {@code k}: that of a class before an interface's, and of what is below. */
+  private static boolean hides(Class<?> by, Class<?> k) {
+    return by != k && (k.isAssignableFrom(by) || k.isInterface() && !by.isInterface());
   }
 
   private static void interfaces(Class<?> c, Set<Class<?>> out) {
