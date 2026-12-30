@@ -527,9 +527,20 @@ web "text that starts it again is typed" "type again" "WebActivity text again"
 python3 "$HERE/drive.py" "$PORT" "wait 1000" > /dev/null
 MADE="$(grep -c "WEB WebActivity created" "$LOG")"
 if [ "$MADE" = 1 ]; then echo "PASS the same start again finds its task"; else FAILED=1; echo "FAIL $MADE were made"; fi
+python3 "$HERE/drive.py" "$PORT" "type large" "wait 700" > /dev/null
+LARGE="$(python3 "$HERE/drive.py" "$PORT" nodes 2>&1 | wc -c)"
+if [ "$LARGE" -gt 6000000 ]; then echo "PASS an answer of 6 million characters comes over"; else FAILED=1; echo "FAIL a large answer has $LARGE characters"; fi
 python3 "$HERE/drive.py" "$PORT" "type long" "wait 700" > /dev/null
 answers "an answer too long for the connection is said to be" "nodes" "too long: "
 answers "and leaves it" "recreate" "ok"
+python3 - "$PORT" > "$CONFIG/long.txt" <<'EOF'
+import base64, socket, sys
+with socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=30) as s:
+    s.sendall(b"replace64 " + base64.b64encode(b"x" * 7_000_000) + b"\n")
+    print(s.makefile().readline()[:200])
+EOF
+if grep -q "too long" "$CONFIG/long.txt"; then echo "PASS and a command too long for it is refused"
+else FAILED=1; echo "FAIL a command too long for the connection: $(cat "$CONFIG/long.txt")"; fi
 python3 "$HERE/drive.py" "$PORT" "rec on input" "type secret" "wait 700" "rec save $CONFIG/typed.zip" > /dev/null
 for _ in $(seq 1 40); do  # (by Python: the image has no unzip)
   TYPED="$(python3 -c 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read("input.jsonl").decode())' "$CONFIG/typed.zip" 2> /dev/null)" && break

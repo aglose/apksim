@@ -40,6 +40,12 @@ final class AwayCommands {
 
   /** Asks A's process for COMMAND's answer, given as ARGS there. Main thread. */
   static void ask(AwayActivity a, Control.Pending command, String[] args, Answer answer, Runnable again) {
+    long length = 0;
+    for (String arg : args) length += arg.length() + 8;  // with what a Parcel adds
+    if (length > BinderLink.MAX_TEXT) {
+      answer.is(Answers.failed("error: too long for the activity's process: " + length + " characters"), true);
+      return;
+    }
     Asked asked = new Asked(command, a, answer, again);
     if (a.over()) {  // it is told nothing any more
       OUTDATED.add(asked);

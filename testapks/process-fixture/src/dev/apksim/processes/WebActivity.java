@@ -118,6 +118,7 @@ public class WebActivity extends Activity {
         if (s.toString().endsWith("stuck")) SystemClock.sleep(4000);
         if (s.toString().equals("hidden")) getWindow().getDecorView().setVisibility(View.INVISIBLE);
         if (s.toString().equals("copy")) getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("web", "from :web " + Process.myPid()));
+        if (s.toString().endsWith("large")) all.setContentDescription("x".repeat(6 << 20));  // fits in a frame
         if (s.toString().endsWith("long")) all.setContentDescription("x".repeat(9 << 20));
         if (s.toString().endsWith("much")) getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("web", "x".repeat(9 << 20)));
         if (s.toString().endsWith("remove")) getSystemService(ActivityManager.class).getAppTasks().get(0).finishAndRemoveTask();

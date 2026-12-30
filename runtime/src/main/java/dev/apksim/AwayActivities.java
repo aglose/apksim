@@ -253,12 +253,9 @@ final class AwayActivities {
     t.start();
   }
 
-  /** An answer longer than this, two bytes a character, does not go over: a frame over BinderLink.MAX_FRAME ends the connection. */
-  private static final int MAX_ANSWER = 4 << 20;
-
   private static void submit(Ask ask) {
     Control.submit(new Control.Pending(ask.command, (reply, failed) -> {
-      boolean tooLong = reply != null && reply.length() > MAX_ANSWER;
+      boolean tooLong = reply != null && reply.length() > BinderLink.MAX_TEXT;  // the frame would end the connection
       String answer = tooLong ? Answers.failed("error: the answer of the activity's process is too long: " + reply.length() + " characters") : reply;
       AppProcesses.tellAway(null, ANSWER, ask.token, d -> {
         d.writeInt(ask.a);

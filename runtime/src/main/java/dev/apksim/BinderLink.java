@@ -57,6 +57,8 @@ public abstract class BinderLink<B> implements AutoCloseable {
   public static final int OK = 0, FAILED = 1, NO_HANDLE = 2, EXCEPTION = 3;
   /** The largest frame read: past it the connection is closed (a stray client's bytes, not a transaction). */
   public static final int MAX_FRAME = 16 << 20;
+  /** The longest text, two bytes a character, that a frame holds with what goes with it. */
+  public static final int MAX_TEXT = (MAX_FRAME - (64 << 10)) / 2;
   /** IBinder.FLAG_ONEWAY. */
   public static final int ONEWAY = 1;
   /** In place of a uid as a connection opens: it carries a stream's bytes, not calls. */

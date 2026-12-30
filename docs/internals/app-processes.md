@@ -133,7 +133,7 @@ with the first are counted in both.
 - The flight recorder: a recording has neither the `tap-text`, `clear-text`, `replace64` and `recreate` that such an activity's process
   answers nor its state in a checkpoint, so a replay differs from there on. All that is typed there is left out (`FlightRecorder.passwordFocused`), as only that
   process knows whether the field takes a password.
-- The answer of a command that reads the screen is an error when it has more than 4 million characters (`AwayActivities.MAX_ANSWER`).
+- A command to another process's activity, and its answer, is an error when it has more than about 8 million characters (`BinderLink.MAX_TEXT`), on both engines. (ART's control port takes no line of more than 65536 characters, so only an answer gets that long there.)
 - ProcessPhoenix's activity runs in the default process, whose end it brings about (`Restarts`).
 - When its process ends, an activity finishes with RESULT_CANCELED. A device makes one that had stopped again when the user returns to it.
 - Alarms and jobs belong to the process that makes them: they end with it, another process's JobScheduler does not list or

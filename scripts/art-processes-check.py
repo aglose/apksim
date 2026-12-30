@@ -226,6 +226,8 @@ def remote_activity(tmp):
     port = int(re.search(r"control port (\d+)", app.log())[1])
     with socket.create_connection(("127.0.0.1", port), timeout=30) as sock, sock.makefile("rb") as f:
         for command, expected in (("nodes", "EditText"), ("tap 300 900", "ok"), ("type hello", "ok"),
+                                  ("type large", "ok"), ("nodes", "x" * (6 << 20)),  # what a frame holds comes over
+                                  ("type long", "ok"), ("nodes", "is too long: "),  # and more does not end the activity
                                   ("bars nav off", "nav off"), ("bars", "nav off"), ("rotate right", "ok"),
                                   ("display", "width=1782 height=822"), ("rotate left", "ok"),
                                   ("device galaxy-z-flip7", "ok"), ("fold closed", "ok"),
@@ -233,7 +235,7 @@ def remote_activity(tmp):
                                   ("permission", "CAMERA"), ("home", "ok"), ("resume", "ok"), ("back", "ok")):
             sock.sendall((command + "\n").encode())
             got = f.readline().decode().strip()
-            report("remote activity " + command, expected in got, got)
+            report("remote activity " + command, expected in got, got[:500])
     report("remote activity handles input", "WebActivity touch ACTION_UP 1 at 300,900" in app.log()
            and "WebActivity text hello" in app.log(), app.log()[-1200:])
     report("Back ends the last remote activity and its children", until(lambda: app.process.poll() is not None, 10)
