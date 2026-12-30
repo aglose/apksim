@@ -20,21 +20,27 @@ import android.widget.TextView
  * as tester" with an "Account" button that opens [LoginAccountActivity]. A walk that never signs in finds only the
  * form and its error. With `?clipped=1`, scrolled-out duplicate "Username" and "Sign in" views inside a
  * `clipChildren=false` parent sit earlier in the view tree than the visible form (without persisting sign-in state),
- * exercising Autofill's on-screen check for direct matches. Plain views; the values are this test app's own, not
- * anyone's.
+ * exercising Autofill's preference for on-screen matches. With `?belowFold=1`, the form is in a `ScrollView` with a
+ * tall spacer pushing its only "Password" field and "Sign in" button below the fold (also without persisting sign-in
+ * state), exercising Autofill's fallback to an off-screen direct match. Plain views; the values are this test app's
+ * own, not anyone's.
  */
 class LoginActivity : Activity() {
   private var clippedMode = false
-  private var clippedUser: String? = null
+  private var belowFoldMode = false
+  private var ephemeralUser: String? = null
+
+  private val ephemeralMode: Boolean get() = clippedMode || belowFoldMode
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     clippedMode = intent?.data?.getQueryParameter("clipped") == "1"
+    belowFoldMode = intent?.data?.getQueryParameter("belowFold") == "1"
     show()
   }
 
   private fun show() {
-    val user = if (clippedMode) clippedUser else user(this)
+    val user = if (ephemeralMode) ephemeralUser else user(this)
     val page = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       setPadding(48, 160, 48, 48)
@@ -69,12 +75,15 @@ class LoginActivity : Activity() {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
       }
       page.addView(name)
+      if (belowFoldMode) {
+        page.addView(View(this), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 2000))
+      }
       page.addView(password)
       page.addView(Button(this).apply {
         text = "Sign in"
         setOnClickListener {
           if (name.text.toString() == TEST_USER && password.text.toString() == TEST_PASSWORD) {
-            if (clippedMode) clippedUser = TEST_USER
+            if (ephemeralMode) ephemeralUser = TEST_USER
             else prefs(this@LoginActivity).edit().putString("user", TEST_USER).commit()
             show()
           } else {
@@ -93,13 +102,13 @@ class LoginActivity : Activity() {
       page.addView(Button(this).apply {
         text = "Sign out"
         setOnClickListener {
-          if (clippedMode) clippedUser = null
+          if (ephemeralMode) ephemeralUser = null
           else prefs(this@LoginActivity).edit().remove("user").commit()
           show()
         }
       })
     }
-    setContentView(page)
+    setContentView(if (belowFoldMode && user == null) ScrollView(this).apply { addView(page) } else page)
   }
 
   companion object {

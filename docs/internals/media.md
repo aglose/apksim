@@ -473,7 +473,11 @@ with the audio clock, and seek. Drops with sound on (0-7%) came from the stream:
 segment joins (logcat: "Unexpected audio track timestamp discontinuity") and Media3 moves its clock to match.
 Apps that sign in on every cold start can be signed in by apksim itself (`Autofill.java`): it reads
 `work/autofill/<package>.properties` (mode 600, written by the owner), finds fields by their label/placeholder in
-the accessibility tree, fills them, checks they stuck, presses `submit`, and logs field names only; the `autofill` command answers
+the accessibility tree, fills them, checks they stuck, presses `submit`, and logs field names only. Field and submit
+matching prefer on-screen nodes (direct text/hint/description, placeholder, or label above a field) and fall back to an
+off-screen direct match when no on-screen match is present, so clipped duplicates ahead of the visible form are skipped
+(`apksim://login?clipped=1`) while a form whose only field or submit button sits below the fold still signs in
+(`apksim://login?belowFold=1`; both checked in `ui-inspect-check.py`). The `autofill` command answers
 where it is (`waiting`, `filling`, `done: filled A, B; pressed X`, `gave up: ...`, `disarmed`, `idle: ...`, or none
 saved / `--no-autofill`), `autofill off` stops it looking if nothing is typed yet, and `autofill on` has it look again
 for 10 s (nothing else re-arms it: a `restart` alone does not). `crawl.py --autofill` sees each start's sign-in through

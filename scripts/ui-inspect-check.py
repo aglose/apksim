@@ -434,19 +434,39 @@ def clipped_scroll():
         check(found["count"] == 1 and found["nodes"][0].get("offscreen") is True and vis["count"] == 0,
               f"transformed explicit clipBounds marks {label!r} offscreen ({found}, {vis})")
 
-    # Autofill direct matches must skip clipped-out offscreen fields and buttons ahead of the visible form.
+    # Autofill prefers on-screen matches (skipping clipped duplicates ahead of the visible form) and falls back to an
+    # off-screen direct match when the only field or submit button is scrolled below the fold.
+    def fill_login():
+        state = say("autofill fill Username=tester&Password=apksim-test&submit=Sign+in")
+        deadline = time.monotonic() + 12
+        while state in ("waiting", "filling") and time.monotonic() < deadline:
+            time.sleep(0.1)
+            state = say("autofill")
+        settle()
+        return state, say("nodes")
+
     say("open apksim://login?clipped=1")
     settle()
-    state = say("autofill fill Username=tester&Password=apksim-test&submit=Sign+in")
-    deadline = time.monotonic() + 12
-    while state in ("waiting", "filling") and time.monotonic() < deadline:
-        time.sleep(0.1)
-        state = say("autofill")
-    settle()
-    after_login = say("nodes")
+    state, after_login = fill_login()
     check(state.startswith("done: filled Username, Password; pressed Sign in")
           and "Signed in as tester" in after_login and "Clicked clipped Sign in" not in after_login,
-          f"`autofill fill` skips clipped direct matches and submits the visible form ({state!r}, {after_login[:200]})")
+          f"`autofill fill` prefers on-screen matches over clipped duplicates ({state!r}, {after_login[:200]})")
+
+    say("open apksim://login?belowFold=1")
+    settle()
+    fields_all = ask("ui find field=true")
+    fields_vis = ask("ui find field=true visible=true")
+    pw_node = next((n for n in fields_all["nodes"] if n.get("hint") == "Password"), None)
+    btn_all = ask("ui find text=Sign in")
+    btn_vis = ask("ui find text=Sign in visible=true")
+    check(pw_node is not None and pw_node.get("offscreen") is True
+          and all(n.get("hint") != "Password" for n in fields_vis["nodes"])
+          and btn_all["count"] == 1 and btn_all["nodes"][0].get("offscreen") is True and btn_vis["count"] == 0,
+          f"below-fold login controls start offscreen (fields={fields_all}/{fields_vis}, button={btn_all}/{btn_vis})")
+    state, after_below = fill_login()
+    check(state.startswith("done: filled Username, Password; pressed Sign in")
+          and "Signed in as tester" in after_below,
+          f"`autofill fill` falls back to off-screen direct matches below the fold ({state!r}, {after_below[:200]})")
 
 
 def main():

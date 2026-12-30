@@ -115,6 +115,7 @@ known = (  # open gaps: a default an app could notice (no apostrophes here: macO
     "GLES20._nativeClassInit(",
     "MediaCodec.setVideoScalingMode(",  # VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING does not crop
     "libcore.io.AsynchronousCloseMonitor.signalBlockedThreads(",  # a thread blocked on a descriptor another closes stays so; here a file (the diff command)
+    "SurfaceControl.nativeAddTransactionCommittedListener(",  # committed listener never runs; ViewRootImpl calls it when detaching a password field
 )
 if out.startswith("no unshadowed") or out.startswith("not counted"):
     sys.exit(0)

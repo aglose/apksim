@@ -26,8 +26,11 @@ import java.util.Properties;
  *
  * Each key names a field by the text a person would read for it: its placeholder or hint, or the label just above
  * it. Fields are found through the accessibility tree (framework API, so minified apps work too), filled with
- * ACTION_SET_TEXT, and then the button whose text is `submit` is pressed. It signs in at most once per launch, only
- * when every named field is on screen, and logs which fields it filled, never their values. The `autofill` command
+ * ACTION_SET_TEXT, and then the button whose text is `submit` is pressed. Both field and button matching prefer
+ * on-screen nodes (direct text/hint/description, placeholder, or label above a field) and fall back to an off-screen
+ * direct match when no on-screen match is present (for example, a form control scrolled below the fold). It signs in
+ * at most once per launch, only when every named field (and `submit`, if given) is found, and logs which fields it
+ * filled, never their values. The `autofill` command
  * reports where it is ({@link #state}), so a script (scripts/crawl.py --autofill) can wait for the sign-in before it
  * reads the screen; `autofill off` ({@link #disarm}) stops it looking, and `autofill on` ({@link #rearm}) has it look
  * once more, for {@link #REARM_NANOS}, say after a `restart`. Neither happens unless asked. `autofill fill FIELDS`
@@ -38,7 +41,7 @@ final class Autofill {
   private String submit;
   private boolean done;
   private long nextLookNanos;
-  private long seenSinceNanos;  // When every field was first on screen, unchanged since; 0 when not.
+  private long seenSinceNanos;  // When every field was first matched, unchanged since; 0 when not.
   private String lastTexts;
   private int fills;
   private Map<String, Nodes.Node> filled;  // The nodes filled last, found again by identity: a filled field loses its placeholder.
@@ -248,14 +251,21 @@ final class Autofill {
     return norm(n.text()).equals(k) || norm(n.hint()).equals(k) || norm(n.description()).equals(k);
   }
 
-  /** An editable on-screen node that says [key] itself, holds a placeholder saying it, or sits just below a label saying it. */
+  /**
+   * An editable node that says [key] itself, holds a placeholder saying it, or sits just below a label saying it.
+   * Prefers on-screen matches and falls back to an off-screen direct match when no on-screen match is present.
+   */
   private static Nodes.Node fieldFor(String key, List<Nodes.Node> all) {
     Rect fb = new Rect();
     Rect tb = new Rect();
+    Nodes.Node offscreen = null;
     for (Nodes.Node f : all) {
       if (!f.info.isEditable()) continue;
       Nodes.boundsInScreen(f.info, fb);
-      if (!f.onScreen(fb)) continue;
+      if (!f.onScreen(fb)) {
+        if (offscreen == null && says(f, key)) offscreen = f;
+        continue;
+      }
       if (says(f, key)) return f;
       for (Nodes.Node t : all) {
         if (t == f || t.info.isEditable() || !says(t, key)) continue;
@@ -281,17 +291,24 @@ final class Autofill {
         }
       }
     }
-    return best;
+    return best != null ? best : offscreen;
   }
 
-  /** A clickable on-screen node that says [text], or contains a node that does. */
+  /**
+   * A clickable node that says [text], or contains a node that does. Prefers on-screen matches and falls back to an
+   * off-screen direct match when no on-screen match is present.
+   */
   private static Nodes.Node buttonFor(String text, List<Nodes.Node> all) {
     Rect cb = new Rect();
     Rect tb = new Rect();
+    Nodes.Node offscreen = null;
     for (Nodes.Node c : all) {
       if (!c.info.isClickable() || c.info.isEditable()) continue;
       Nodes.boundsInScreen(c.info, cb);
-      if (!c.onScreen(cb)) continue;
+      if (!c.onScreen(cb)) {
+        if (offscreen == null && says(c, text)) offscreen = c;
+        continue;
+      }
       if (says(c, text)) return c;
       for (Nodes.Node t : all) {
         if (t == c || !says(t, text)) continue;
@@ -299,6 +316,6 @@ final class Autofill {
         if (t.onScreen(tb) && cb.contains(tb)) return c;
       }
     }
-    return null;
+    return offscreen;
   }
 }
