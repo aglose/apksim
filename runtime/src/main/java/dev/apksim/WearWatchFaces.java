@@ -222,8 +222,8 @@ final class WearWatchFaces {
   static List<Integer> slotsOf(ComponentName source) {
     resolve();
     List<Integer> out = new ArrayList<>();
-    if (loaded() == null) return out;
-    for (int slot : (int[]) current.client("slots")) {
+    if (loaded() == null || !(current.client("slots") instanceof int[] slots)) return out;  // a face without its control service has none
+    for (int slot : slots) {
       WearComplications.Filled shown = current.slots.get(slot);
       Source given = current.off(slot) ? current.given(slot, current.chosen()) : null;
       if (shown != null ? shown.status().startsWith(source.flattenToShortString() + " ")

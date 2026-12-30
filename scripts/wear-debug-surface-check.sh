@@ -166,6 +166,11 @@ sent 'taking that one away' 'result=1' "$(unset .CountComplication)"
 expect 'the style again' '-> ok' 'watchface style slots=count' 'settle 10000 300'
 until_it 'its slot' 'slot 103 [' watchface
 if drive watchface | grep -q CountComplication; then wrong 'the complication came back with its slot'; fi
+# A face whose control service has no answer is a wallpaper after 20 s, with no slots to take anything out of.
+sent 'a face without slots' 'result=1' "DEBUG_SURFACE --es operation set-watchface --ecn component $app/$app.BareFace"
+expect 'as a wallpaper' '.BareFace shown (its control service gave no face in 20 s)' watchface
+sent 'taking a complication out of it' 'result=1' "$(unset ClockComplication)"
+expect 'the face, still there' '.BareFace shown' watchface
 sent 'no watch face' 'result=1' 'DEBUG_SURFACE --es operation unset-watchface'
 expect 'the clock' 'no watch face' watchface
 sent 'none to take away' 'result=2, data="unset-watchface failed. no watch face is set"' 'DEBUG_SURFACE --es operation unset-watchface'
