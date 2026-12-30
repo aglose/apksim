@@ -3,6 +3,9 @@
 Start with one runner and the APKs your project already builds. Keep your current checks while you verify
 that apksim runs the same tests. The examples run headless on Linux or Apple Silicon.
 
+To check a build before running a suite, [launch it on several devices](smoke.md) and require a visible
+element. To decide whether the same tests passed on Android and apksim, [compare the two JUnit reports](conformance.md#compare-saved-test-results-in-ci).
+
 ## Give this to your coding agent
 
 > Set up aglose/apksim in this app following https://raw.githubusercontent.com/aglose/apksim/main/docs/skills/apksim-ci/SKILL.md.

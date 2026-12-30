@@ -34,7 +34,47 @@ The emulator: `ApksimCmp36` from AGENTS.md "Comparing with the emulator" (`syste
 `svc power stayon true` and `settings put global hide_error_dialogs 1`. With other work on the Mac its System UI
 can stop responding; the script refuses to run while that dialog has the focus (every Espresso test fails with
 RootViewWithoutFocusException otherwise). `scripts/conformance-check.py` (CI, `ci-smoke.sh`) checks the script's
-reading of `am instrument` output and its table without a device.
+reading of `am instrument` output, both reports and the CI gate without a device.
+
+## Compare saved test results in CI
+
+Save JUnit XML for the same APKs and test selection on apksim and Android. Run the comparison from the
+checkout with Python 3 alone. With both files supplied it skips the APK, build tools and device.
+
+```bash
+python3 scripts/conformance.py --here-xml results/apksim.xml --emulator-xml results/android.xml \
+  --out results/comparison --gate
+```
+
+Use a fresh output folder for each job. The script prints the Markdown table and writes `table.md` and
+`table.json` there. Without `--gate`, producing the reports exits 0 even if some tests failed.
+Add `--gate` to a saved or live comparison to require every selected test to pass on both sides.
+
+| Exit with `--gate` | JSON `verdict` | What to check |
+|---|---|---|
+| 0 | `passed` | At least one test ran and all passed on both sides. |
+| 1 | `failed` | Both runs cover the same tests and at least one failed. The counts separate failures on apksim, on the emulator and on both. |
+| 2 | `inconclusive` | A test was missing, skipped or retried (`apksim.retried` or a Surefire flaky or rerun marker), a run or listing was incomplete, or both reports were empty. Other failures remain in the table. |
+
+Invalid arguments or XML also exit 2, without writing a comparison. Use two separate files with
+`testsuite` or `testsuites` roots. Each `classname` and `name` pair must be unique within its report.
+Compare repeated runs separately. For repeated class-level results (`Class#null`), the worst outcome
+counts. The comparator ignores unnamed `sendStatus` entries only when both identifiers are empty and
+there is no failure, skip or retry marker. Other unnamed results invalidate the report.
+When a suite declares counts for tests, failures, errors or skips,
+the corresponding records must be present. Unrecognized `status` or `result` outcomes without a JUnit
+failure, error or skip element are rejected. Check stderr for input and setup errors.
+
+The JSON has `schema: 1`, `paired`, `verdict`, `reasons`, `counts` and `cases`. Each case gives its
+`classname`, `name`, `apksim` and `emulator` outcomes (`null` when absent), `retried` flag and `result`.
+The result keys for a comparison are `passed_both`, `failed_apksim`, `failed_emulator`, `failed_both`,
+`skipped` and `missing`. A run on apksim alone uses `passed`, `failed` and `skipped` with
+`paired: false` and an inconclusive verdict.
+
+Reports stay local. JSON omits failure messages, stacks, paths and logs. Test names can contain
+parameter values, and the Markdown and stdout include failure summaries. Review these before sharing.
+The comparison cannot verify that two saved reports came from matching builds or detect a test absent
+from both. Keep the APK hashes, revision, API level and selection with each run.
 
 ## Visual and motion checks
 

@@ -32,6 +32,9 @@ On a Mac, click the **stack icon** in the menu bar to see running simulators. On
 
 To check an APK before launching it, run `apksim compat app-debug.apk` (requires Python 3). Add `--json` for per-library results and missing imports.
 
+For a [smoke test](docs/smoke.md) on a phone and tablet, run `apksim smoke app-debug.apk --layout --out checks`.
+Open `checks/report.html` to inspect each screenshot and UI tree. Add `--expect 'text=Welcome'` to require a visible label.
+
 Drive the app by hand, from scripts or with `adb`. Run Compose, Espresso and UiAutomator tests on macOS or headless in Docker on Linux without KVM. If your APK contains native libraries, choose a [Linux runner](https://apksim.dev/latest/linux-and-docker/) that matches their architecture (arm64 or x86_64).
 
 ```bash

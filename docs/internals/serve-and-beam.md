@@ -690,6 +690,21 @@ typing still sends `key ENTER` for each LF and `type64` for each nonempty line. 
 Unicode. Errors omit the payload even if the instance echoes it. `mcp-check.py` checks multiline notes,
 focus changes on clear, a letter and Enter, and immediate replacement after an already satisfied wait.
 
+`t_state` waits once with `drawn` (up to 500 ms). A busy screen or a lease that blocks the wait
+still allows a read. It brackets the tree (`ui-tree mcp`, which has the activity too) and the optional `shot` with `ui rev`. The
+revision can change on any frame, so report a change and leave a retry to the caller. Scale the
+PNG after the second revision read. A supplied `since` reads the existing event ring and returns
+the last five entries, with `omitted` separate from the ring's `missed`. Update the same reference
+tree that actions use only after the reads succeed, including nodes beyond the 30 shown.
+ART has no `ui rev` and no events, so `art_tools` leaves `state` out.
+`capture_png` also serves `screenshot`. The app writes into the server's scratch folder, `mcp-tmp/PID` in the
+state folder, which ART's sandbox allows too. It is read through `Dir` and the file is removed before scaling, even if the
+command fails; the folder goes when the server ends. The default engine's `shot` takes one word, and an installed Mac's
+state path has a space (`Application Support`), where every `screenshot` failed: there the scratch folder is a private one in the system
+temp folder. Only `screenshot` with `save` copies the original PNG to the output folder.
+`scripts/mcp-state-check.py` checks this with a stand-in. `scripts/mcp-check.py` requests a
+combined read on the test app.
+
 ## Code notes
 - **An app's restart in a session** (issue 658, docs/restart.md "In a browser tab"; the instance's side is host.md
   "An app's restart"): every instance is launched with `APKSIM_RELAUNCH=session`, so a restarting app prints

@@ -188,14 +188,23 @@ def label(n):
     return n["text"] or n["desc"] or n["hint"]
 
 
-def line(n):
+def listed(n):
+    return bool(label(n) or n["click"] or n["field"])
+
+
+def line(n, limit=None):
+    def quoted(text):
+        if limit and len(text) > limit:
+            text = text[:limit] + "…"
+        return json.dumps(text, ensure_ascii=False)
+
     kind = ("pw-field" if n["pw"] else "field") if n["field"] else ("click" if n["click"] else "")
-    s = n["ref"] + (" " + json.dumps(label(n), ensure_ascii=False) if label(n) and not n.get("duplicate") else "")
+    s = n["ref"] + (" " + quoted(label(n)) if label(n) and not n.get("duplicate") else "")
     if (not label(n) or n.get("duplicate")) and n["id"]:
         tag = n["id"].rsplit("/", 1)[-1]
-        s += " #" + (tag if re.fullmatch(r"[\w.-]+", tag) else json.dumps(tag, ensure_ascii=False))
+        s += " #" + (tag if re.fullmatch(r"[\w.-]+", tag) else quoted(tag))
     if n["field"] and n["hint"] and n["text"]:
-        s += " hint=" + json.dumps(n["hint"], ensure_ascii=False)
+        s += " hint=" + quoted(n["hint"])
     return s + (" " + kind if kind else "")
 
 
@@ -612,14 +621,15 @@ class Server:
         self.apps = [os.path.realpath(os.path.expanduser(a)) for a in args.apps]
         self.out = os.path.realpath(os.path.expanduser(args.out or os.path.join(STATE, "mcp-out")))
         self.outdir = Dir(self.out)
-        # The app is sandboxed and may write under the state folder only: an output folder elsewhere is filled by copies
-        # from a scratch folder there.
-        # ART's sandbox allows the MCP server to save pictures in mcp-out and mcp-tmp.
+        # The app is sandboxed: it writes a picture into a scratch folder that its sandbox allows (ART's: mcp-tmp), and
+        # the server copies what is to be kept. The default engine's `shot` splits words, and an installed Mac's state
+        # folder has a space in it, so there the scratch folder is a temporary one.
         self.engine = getattr(args, "engine", "apksim")
-        writable = os.path.join(STATE, "mcp-out") if self.engine == "art" else STATE
-        inside = (self.out == writable or self.out.startswith(writable + os.sep)) and self.shot_path(self.out)
-        self.scratch = self.out if inside else os.path.join(STATE, "mcp-tmp", str(os.getpid()))
-        self.scratchdir = self.outdir if self.scratch == self.out else Dir(self.scratch)
+        self.scratch = os.path.join(STATE, "mcp-tmp", str(os.getpid()))
+        if not self.shot_path(self.scratch):
+            self.scratch = os.path.realpath(tempfile.mkdtemp(prefix="apksim-mcp-", dir=None if self.shot_path(tempfile.gettempdir()) else "/tmp"))
+        os.makedirs(self.scratch, mode=0o700, exist_ok=True)
+        self.scratchdir = Dir(self.scratch)
         self.shotdir = None  # where the flight recorder saves by default, opened when first needed
         self.max, self.window = args.max, args.window
         self.apksim = args.apksim or os.path.join(ROOT, "apksim")
@@ -661,7 +671,7 @@ class Server:
         after it reads the old screen. Bounded, and `tree` ends it early on a screen that never stops animating (a video
         under its controls). Whatever it answers, the lookup that follows reads the screen as it is."""
         rem = left()
-        i.cmd("settle %d 32 50 tree 100" % (500 if rem is None else max(0, min(500, int(rem * 1000) - 100))))
+        return i.cmd("settle %d 32 50 tree 100" % (500 if rem is None else max(0, min(500, int(rem * 1000) - 100))))
 
     def activity(self, i):
         a = i.cmd("activity").rsplit(".", 1)[-1]
@@ -1138,10 +1148,80 @@ class Server:
             return "%s | %d nodes%s\n%s" % (i.last_activity, len(found), more, "\n".join(
                 found_line(n) + (" @%d,%d,%d,%d" % n["b"] if a.get("bounds") and n["ref"] else "") for n in found))
         q = (a.get("text") or "").lower()
-        rows = [n for n in i.tree.nodes if (label(n) or n["click"]) and (not q or q in label(n).lower())]
+        rows = [n for n in i.tree.nodes if listed(n) and (not q or q in label(n).lower())]
         bounds = a.get("bounds")
         out = [line(n) + (" @%d,%d,%d,%d" % n["b"] if bounds else "") for n in rows]
         return "%s | %d nodes\n%s" % (i.last_activity, len(rows), "\n".join(out))
+
+    def t_state(self, a):
+        """One bounded wait and one pass over the instance, with revisions around the reads."""
+        if a.keys() - {"instance", "bounds", "screenshot", "since"}:
+            raise Fail("state accepts instance, bounds, screenshot and since")
+        if "instance" in a and not isinstance(a["instance"], str):
+            raise Fail("instance must be a string")
+        if any(type(a[k]) is not bool for k in ("bounds", "screenshot") if k in a):
+            raise Fail("bounds and screenshot must be booleans")
+        since = self.event_since(a)
+        i = self.get(a)
+        wait = self.drawn(i)
+        if wait.startswith("error: write lease"):
+            wait = "settle skipped (another writer holds the lease)"
+        elif wait.startswith("error: not settled"):
+            wait = wait[len("error: "):]
+        elif wait.startswith("error:"):
+            raise Fail(wait)
+
+        def revision():
+            try:
+                rev = json.loads(self.act(i, "ui rev"))["rev"]
+                if type(rev) is int:
+                    return rev
+            except (ValueError, KeyError, TypeError):
+                pass
+            raise Fail("ui rev: expected an integer revision")
+
+        before = revision()
+        nodes = self.nodes(i)  # with the activity, in one command
+        png = self.capture_png(i) if a.get("screenshot") else None
+        after = revision()
+        status = "UI rev %d" % before
+        if after != before:
+            status += " -> %d (changed during capture, recheck before acting)" % after
+
+        events = ""
+        if "since" in a:
+            raw = i.cmd("events %d" % since)
+            if raw.startswith("error: event feed off"):
+                events = "event feed off"
+            elif raw.startswith("error:"):
+                raise Fail(raw)
+            else:
+                try:
+                    feed = json.loads(raw)
+                    if not isinstance(feed["events"], list):
+                        raise ValueError()
+                except (ValueError, KeyError, TypeError):
+                    raise Fail("events: expected a list of events")
+                if len(feed["events"]) > 5:
+                    feed["omitted"] = len(feed["events"]) - 5
+                    feed["events"] = feed["events"][-5:]
+                events = "events " + json.dumps(feed, ensure_ascii=False, separators=(",", ":"))
+
+        image = self.image(png, 640)[0] if png is not None else None
+        i.tree.update(nodes)
+        shown = [n for n in nodes if listed(n)]
+        count = "1 node" if len(shown) == 1 else "%d nodes" % len(shown)
+        rows = [" | ".join((i.id, i.last_activity, wait, status, count))]
+        for n in shown[:ANSWER_LINES]:
+            rows.append(line(n, 160) + (" @%d,%d,%d,%d" % n["b"] if a.get("bounds") else ""))
+        if len(shown) > ANSWER_LINES:
+            rows.append("... %d more: call nodes" % (len(shown) - ANSWER_LINES))
+        if events:
+            rows.append(events)
+        content = [{"type": "text", "text": "\n".join(rows)}]
+        if image:
+            content.append(image)
+        return content
 
     def t_inspect(self, a):
         """The `ui` commands (docs/ui-inspection.md) as an outline an agent can read: the JSON tree is 100+ KB a screen."""
@@ -1216,35 +1296,35 @@ class Server:
         # ART takes the rest of the control line as the path. The default engine splits words.
         return self.engine == "art" or not re.search(r"\s", path)
 
+    def capture_png(self, i):
+        name = "shot-%s-%d.png" % (i.id, time.time_ns())
+        try:
+            r = i.cmd("shot " + os.path.join(self.scratch, name))
+            if not r.startswith("ok") or not self.scratchdir.size(name):
+                raise Fail("shot: " + r)
+            return self.scratchdir.read(name)  # the bytes of a regular file, never a link the app swapped in
+        finally:
+            self.scratchdir.unlink(name)
+
+    @staticmethod
+    def image(png, maxdim):
+        # in memory only: a converter that opens files by path would need a folder the app cannot reach, and the
+        # app shares the user and the temp folder with the server
+        data = png_scale(png, maxdim) if maxdim > 0 else png
+        return {"type": "image", "data": base64.b64encode(data).decode(), "mimeType": "image/png"}, len(data)
+
     def t_screenshot(self, a):
         i = self.get(a)
         self.settle(i)
-        if not self.shot_path(self.scratch):
-            raise Fail("screenshot needs a state folder path without spaces")
-        name = "shot-%s-%d.png" % (i.id, int(time.time() * 1000))
-        raw = os.path.join(self.scratch, name)
-        r = i.cmd("shot " + raw)
-        sd = self.scratchdir
-        if not r.startswith("ok") or not sd.size(name):
-            raise Fail("shot: " + r)
-        png = sd.read(name)  # the bytes of a regular file, never a link the app swapped in
-        data, mime = png, "image/png"
-        maxdim = int(a.get("max_size", 640))
-        if maxdim > 0:
-            # in memory only: a converter that opens files by path would need a folder the app cannot reach, and the
-            # app shares the user and the temp folder with the server
-            data = png_scale(png, maxdim)
+        png = self.capture_png(i)
+        image, size = self.image(png, int(a.get("max_size", 640)))
         if a.get("save"):
-            if self.scratchdir is not self.outdir:
-                self.outdir.write(name, png)
-            else:
-                pass  # the app wrote it in the output folder itself
+            name = "shot-%s-%d.png" % (i.id, int(time.time() * 1000))
+            self.outdir.write(name, png)
             saved = "saved " + os.path.join(self.out, name)
         else:
-            sd.unlink(name)
-            saved = ""
-        return [{"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime},
-                {"type": "text", "text": saved or "%d bytes" % len(data)}]
+            saved = "%d bytes" % size
+        return [image, {"type": "text", "text": saved}]
 
     def t_logcat(self, a):
         i = self.get(a)
@@ -1255,11 +1335,16 @@ class Server:
         n = max(1, min(int(a.get("lines", 30)), 300))
         return "\n".join(lines[-n:])[-12000:] or "(no app log lines)"
 
-    def t_events(self, a):
-        i = self.get(a)
+    @staticmethod
+    def event_since(a):
         since = a.get("since", 0)
         if type(since) is not int or not 0 <= since < 2**63:
             raise Fail("since must be a non-negative sequence number")
+        return since
+
+    def t_events(self, a):
+        i = self.get(a)
+        since = self.event_since(a)
         if i.proc.poll() == 10:
             # Fatal exceptions close the channel and the in-memory ring with it.
             return json.dumps({"exit": 10, "next": since, "missed": 0,
@@ -1341,8 +1426,7 @@ class Server:
     def shutdown(self):
         for v in self.inst.values():
             v.close()
-        if self.scratch != self.out:
-            shutil.rmtree(self.scratch, ignore_errors=True)
+        shutil.rmtree(self.scratch, ignore_errors=True)
 
 
 def S(props=None, req=()):
@@ -1363,6 +1447,10 @@ TOOLS = [
             "fresh": {"type": "boolean", "description": "empty app data first (default true)"},
             "record": {"type": "boolean", "description": "flight recorder on from the start"}}}),
     ("instances", "List instances.", S()),
+    ("state", "Read activity, settle result and up to 30 visible node refs. Flags UI changes during capture. "
+              "Optionally include bounds, a 640 px screenshot or the last five events after since.", S({
+        "bounds": {"type": "boolean"}, "screenshot": {"type": "boolean"},
+        "since": {"type": "integer", "minimum": 0}})),
     ("events", "Recent activity, dialog, toast, IME, permission, network failure and exception events. Pass next as since.",
      S({"since": {"type": "integer", "minimum": 0}})),
     ("cursor", "Show scripted touches in the Mac window. Omit value for status.", S({"value": {"enum": ["on", "off"]}})),
@@ -1420,7 +1508,7 @@ TOOLS.append(("steps", "Run actions in order on one instance. Stops on failure a
               S({"steps": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"oneOf": step_schemas}}}, ["steps"])))
 
 # Tools that only read: hints for clients that ask before acting.
-READ_ONLY = {"events", "instances", "nodes", "screenshot", "logcat", "activity"}  # not inspect: names on composes the screen again
+READ_ONLY = {"events", "instances", "state", "nodes", "screenshot", "logcat", "activity"}  # not inspect: names on composes the screen again
 
 
 ART_OPTIONS = {"--appearance", "--font-scale", "--soft-keyboard", "--device", "--activity", "--locale", "--permissions", "--data-file", "--sdcard-file"}
@@ -1432,7 +1520,7 @@ def art_tools():
     import copy
     tools = []
     for name, desc, schema in copy.deepcopy(TOOLS):
-        if name in ("cursor", "claim", "events", "record"):
+        if name in ("cursor", "claim", "events", "record", "state"):  # state needs `ui rev`
             continue
         props = schema["properties"]
         if name == "launch":
@@ -1560,7 +1648,7 @@ def main():
 
 INSTRUCTIONS = ("Drives Android apps on this Mac. launch an APK, then tap/type/key/swipe: each action answers with the "
                 "nodes that changed (+ added, - removed, ~ changed; e3 refs stay the same while a node is on screen), so "
-                "call nodes or screenshot only when you need the whole screen. record save keeps a .apkrec for replay. "
+                "call state (nodes and screenshot on ART) only when you need the whole screen, nodes for the full list. record save keeps a .apkrec for replay. "
                 "Use until to wait for a selector, read for matching nodes, and steps for a sequence of inputs. "
                 "Sign-ins are the owner's: never ask for or type passwords.")
 

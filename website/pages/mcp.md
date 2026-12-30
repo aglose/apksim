@@ -52,6 +52,7 @@ apksim mcp --apps DIR [--apps DIR]... [--out DIR] [--max 2] [--window]
 |---|---|
 | `launch` | Launch an APK from `--apps` (`apk`, `options`, `window`, `fresh`, `record`) and return the first screen |
 | `instances`, `quit` | List running instances or stop one (`instance` is optional when only one runs) |
+| `state` | Read the activity, settle result, UI revision and visible node refs in one call. Optionally include bounds, a screenshot and recent events. Not available with `--engine art` |
 | `tap` | Tap by element `ref` (`e3`), by `text` (exact or substring), by `selector` (`resId=fab`, `desc=Rename role=Button`: test tag, resource id, text, role, state), or by `x, y` coordinates |
 | `type`, `key`, `swipe`, `back`, `open_url` | Enter text (optionally tapping a target first), send keys, scroll by direction or coordinates, navigate back, or open deep links |
 | `device` | Switch `appearance`, `locale`, `fontscale`, `rotate`, `network`, `permission`, `timezone`, `animscale`, `bluetooth`, `device`, `lock`/`unlock`, `home`/`resume`, or `recreate` |
@@ -64,6 +65,27 @@ apksim mcp --apps DIR [--apps DIR]... [--out DIR] [--max 2] [--window]
 | `cursor` | Show scripted touches in the Mac window (`value` of `on` or `off`, omit for status). On by default for windowed MCP launches |
 | `claim` | Reserve writes for ten idle minutes while others keep reading. Use `action` of `acquire` (default), `status`, `release` or `force` to take over |
 | `record` | Control the [flight recorder](flight-recorder.md) (`start`, `stop`, `status`, `save` to `--out`) |
+
+### Read the screen in one call
+
+After a failed step, call `state` with `{}` to see the top activity and up to 30 visible nodes.
+You can pass the returned refs to `tap` or `type`. Call `nodes` for the complete list or for
+labels longer than 160 characters.
+
+To see where the controls are and what happened since event 12, pass these arguments to `state`.
+
+```json
+{"instance":"a1","bounds":true,"screenshot":true,"since":12}
+```
+
+Bounds use device pixels. The optional PNG is at most 640 pixels on its long side. The server
+discards the temporary file. With `since`, the reply includes the last five events after that
+number. Use `next` for the following read or call `events` with the original `since` to see earlier entries.
+Screen text, images and events can contain private app data.
+
+The server waits up to 500 ms for the screen to settle, then reads the activity, nodes and
+requested pixels in sequence. If the reply says `changed during capture`, check your target
+again before tapping. An animation can advance the UI revision between reads.
 
 ### Compact diff responses
 

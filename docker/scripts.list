@@ -21,11 +21,14 @@ gles.sh
 headless-os.py
 instrument.py
 journey.py
+layout.html
+layout.py
 launch-config.sh
 launch-options.tsv
 maestro.py
 mcp.py
 pr-evidence.py
+smoke.py
 snapshot.py
 so-imports.py
 subsystem-audit.py

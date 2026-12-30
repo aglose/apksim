@@ -264,6 +264,8 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim gles [status|install|remove]   the OpenGL ES library Flutter apps draw with on a Mac (ANGLE, from Google)
        apksim maestro [--prop NAME=VALUE]... APP.apk FLOW.yaml   run Maestro headless with cold restarts and clearState
        apksim compat [--json] [--check] APP.apk   check compatibility without launching the app (--check: exit 3 on a likely blocker)
+       apksim smoke APP.apk... [--devices phone,tablet] [--expect SELECTOR] [--layout] [--out DIR]
+       apksim layout PORT --out FILE.html   explore the screen and UI tree in one offline file
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
 
 Common options (each is listed with its values in the README, "Devices and launch options"):
@@ -461,6 +463,8 @@ EOF
   instrument) shift; exec python3 "$ROOT/scripts/instrument.py" "$@" ;;
   # An MCP server over stdio so AI agents can drive instances (docs/mcp.md): a stdlib Python script.
   mcp) shift; exec python3 "$ROOT/scripts/mcp.py" --apksim "$ROOT/apksim" "$@" ;;
+  smoke) shift; exec python3 -I "$ROOT/scripts/smoke.py" "$@" ;;
+  layout) shift; exec python3 -I "$ROOT/scripts/layout.py" "$@" ;;
   # Device skins (docs/skins.md): the local store and its commands, on a plain JVM like serve.
   skin) SERVE=1; SKIN=1; shift ;;
   # The app map (docs/app-map.md): a crawl's screens as one page in the browser, or a folder to host. A stdlib Python

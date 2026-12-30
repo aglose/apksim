@@ -5,8 +5,42 @@ each Compose host the tree of layout nodes with their modifiers and semantics, t
 (name, file and line), how often each composable recomposed, the layout XML a view was inflated from, and the node
 under a point. One tree, one id per node, JSON.
 
-They are for a client that draws an inspector beside the running app (the Greenroom Mac app does), so the format on
-this page is a contract: keys are added, never renamed or removed, and a client must ignore keys it does not know.
+Use `apksim layout` to explore a capture offline. Clients can also draw an inspector beside the running app (the
+Greenroom Mac app does). For those clients, keys are added, never renamed or removed, and a client must ignore keys
+it does not know.
+
+## Save an interactive layout
+
+Start a local instance with a control port, navigate to the screen of interest and capture it from a second terminal.
+
+```bash
+apksim --window front --control 7400 app.apk
+# In another terminal, with Python 3 installed
+apksim layout 7400 --out screen.html
+```
+
+Open `screen.html` in a browser. The screenshot and hierarchy are in the file. It works after the app quits, with no
+server or network connection. **Review the file before sharing it.** It contains the image, app text, and properties
+of nodes even when they're outside the visible screen.
+
+- Click a point in the screenshot to select a node. Click again to cycle through overlapping nodes and their parents.
+  Selection uses rectangular bounds and drawing order. An invisible part of a clipped image can still count as a hit.
+- Search for a label, ID, Compose test tag or class. In the hierarchy, use Up and Down to move, Left to collapse a
+  branch or go to its parent, and Right to expand it or visit its first child. **All bounds** outlines the visible nodes.
+- Switch between **px** and **dp** in Properties. To include Compose names, source locations and counts when available,
+  launch with `--ui-inspect names,recompositions`. For more detail on a node use `ui node ID` on the live instance.
+
+The command asks for `ui tree`, `shot` and `ui rev` in sequence. If the revision changed between reads, the page warns
+that the outlines may be out of date. Capture again after the app settles. A size change between the tree and image
+requires another capture. On Flutter, reading the tree [turns on accessibility](#flutter-and-other-views-with-nodes-of-their-own).
+
+The command needs the default engine, as ART's tree has no revision.
+
+Use `APKSIM_CONTROL_TOKEN_FILE` for an instance launched with `--control-token-file`. The default control timeout is
+30 seconds (`--timeout SEC`). A successful export replaces the output file. To get a page for each APK and device
+in a launch check, add `--layout` to [`apksim smoke`](smoke.md).
+
+## Query the running app
 
 ```bash
 ./apksim --control 7400 app.apk

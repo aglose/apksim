@@ -29,6 +29,9 @@ The kit's SystemProperties and AdbShell share that snapshot. BuildPropertiesTest
 - `apksim compat [--json] APP.apk` runs scripts/compat.py under isolated Python 3 after handing off to a
   pinned release and before standby or AOT work. It reads a local APK only. The running instance's `compat`
   command is unrelated (control-commands.md).
+- `apksim smoke APP.apk...` and `apksim layout PORT --out FILE.html` use the same dispatch point and
+  isolated Python. Only smoke starts instances. It disables default launch settings, autofill, standby
+  and training for its headless children. See [smoke tests](../smoke.md) and [scripts](scripts-docs-ci.md).
 - `apksim use [X.Y.Z|latest|default]` (`scripts/use.sh`) pins an installed release to another one; `apksim inspect
   [optional|on|off]` sets the beam inspector and restarts the agent. Both are handled before the pin's hand-off
   (docs/beam.md "Versions"). `apksim avd ...` and `apksim emulator ...` (`scripts/avd.sh`, issue 878, adb.md

@@ -181,6 +181,10 @@ check(c.ok("claim") == c.ok("claim", action="status") == "owned", "acquire a wri
 check(c.ok("cursor", value="on") == c.ok("cursor") == "cursor on", "cursor enabled")
 check(c.ok("cursor", value="off") == "cursor off", "cursor disabled")
 check(c.ok("claim", action="release") == "ok" and c.ok("claim", action="status") == "free", "release the lease")
+state, result = c.tool("state", screenshot=True, bounds=True, since=history["next"])
+check("MainActivity" in state and "UI rev " in state and "FAB clicks: 0" in state and "\nevents " in state
+      and re.search(r"^e\d+ .* @-?\d+,", state, re.M) and any(x["type"] == "image" for x in result["content"]),
+      "state returns the activity, UI revision, visible refs with bounds, events and requested image")
 screen = c.ok("nodes")
 fab = [l.split()[0] for l in screen.splitlines() if l.endswith(" click") and l.split(" ", 1)[1] == '"Add" click']
 if not fab:

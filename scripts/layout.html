@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Layout inspector · apksim</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --paper:#fff; --field:#f3f4f8; --line:#dee1e9; --grid:#cdd1dd; --text:#242634; --muted:#606778;
+  --accent:#5f3cbc; --active:#ede7ff; --teal:#00665d; --gold:#854608; --warn:#fff2d9;
+  --mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --paper:#20212b; --field:#15161f; --line:#393947; --grid:#303342; --text:#f4f5fd; --muted:#b6bbcc;
+    --accent:#c4b0ff; --active:#393157; --teal:#67dcc3; --gold:#ffcb8c; --warn:#41301c;
+  }
+}
+* {box-sizing:border-box}
+body {margin:0; height:100vh; height:100dvh; display:flex; flex-direction:column; background:var(--paper);
+  color:var(--text); font:14px/1.45 system-ui,sans-serif}
+h1,h2,h3,p,dl,dd {margin:0}
+h1 {font-size:17px; letter-spacing:-.45px; flex:none}
+h2 {font-size:14px}
+h3 {font-size:12px; color:var(--muted); font-weight:650; margin-bottom:10px}
+button,input {font:inherit; color:inherit; cursor:pointer}
+button {border:0; border-radius:5px; background:transparent; font-weight:600}
+button:not(:disabled):hover {background:var(--active)}
+:focus-visible {outline:2px solid var(--accent); outline-offset:2px}
+[hidden] {display:none!important}
+header,.bar,.identity,.label,.dimensions,label {display:flex; align-items:center; gap:10px}
+header {padding:15px 18px; border-bottom:1px solid var(--line); gap:14px}
+header svg {width:24px; height:24px; flex:none; color:var(--accent)}
+#activity {flex:1; color:var(--muted); font:13px var(--mono); direction:rtl; text-align:left}
+#meta,#count,.foot {font-size:12px; color:var(--muted); flex:none; font-variant-numeric:tabular-nums}
+#notice {background:var(--warn); color:var(--gold); padding:8px 16px; font-size:13px; max-height:15vh; overflow:auto}
+main {display:grid; grid-template-columns:clamp(275px,28vw,500px) 1fr clamp(285px,26vw,460px); flex:1; min-height:0}
+section {display:flex; flex-direction:column; min-width:0; min-height:0}
+.bar {padding:0 16px; justify-content:space-between; border-bottom:1px solid var(--line); min-height:46px; flex:none}
+#count {background:var(--field); padding:2px 8px; border-radius:5px}
+.search {margin:12px; position:relative}
+.search svg {position:absolute; top:10px; left:11px; color:var(--muted); pointer-events:none}
+#query {width:100%; border:1px solid var(--line); border-radius:8px; background:var(--field); padding:8px 10px 8px 35px;
+  font-size:13px; cursor:text; line-height:20px}
+input::placeholder {color:var(--muted)}
+#nodes,#detail {overflow:auto; scrollbar-width:thin; padding:0 8px 12px; flex:1; overscroll-behavior:contain}
+#empty {margin:10px 16px; color:var(--muted)}
+.node {display:flex; align-items:center; gap:6px; padding:7px 8px 7px var(--indent); cursor:pointer; border-radius:6px;
+  line-height:18px; font-size:13px}
+.node:focus-visible {outline-offset:-2px}
+.node:hover {background:var(--field)}
+.node[aria-selected=true] {background:var(--active); color:var(--accent)}
+.node[aria-selected=true] .name {font-weight:650}
+.node[aria-selected=true] .note {color:inherit}
+.node.off {color:var(--muted)}
+.clip {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.label {gap:7px; flex:1; min-width:0}
+.name {font-weight:500; flex-shrink:0; max-width:72%}
+.note {color:var(--muted); font-size:12px}
+.chevron {font-size:17px; width:16px; flex:none; line-height:16px; text-align:center}
+[aria-expanded=true] .chevron {transform:rotate(90deg)}
+.mark {font:600 11px/16px var(--mono); text-align:center; width:18px; flex:none; border:1px solid currentColor;
+  border-radius:5px; color:var(--teal)}
+.mark.compose {color:var(--accent)}
+.mark.window {color:var(--gold)}
+.mark.virtual {color:var(--muted)}
+.preview {border-inline:1px solid var(--line)}
+#resolution {font:12px var(--mono); color:var(--muted)}
+label {font-size:12px; cursor:pointer; gap:5px}
+input[type=checkbox] {width:16px; height:16px; margin:0; accent-color:var(--accent)}
+.stage {flex:1; min-height:0; min-width:0; display:grid; place-items:center; padding:24px;
+  background:radial-gradient(var(--grid) .8px, transparent .9px) center/15px 15px var(--field); overflow:hidden}
+#screen {position:relative; overflow:hidden; line-height:0; cursor:crosshair; box-shadow:0 4px 20px #17133120;
+  border-radius:3px; outline:1px solid var(--line)}
+#screen img {display:block; width:100%; height:100%; user-select:none}
+#screen svg {position:absolute; inset:0; width:100%; height:100%; fill:none; stroke:#6c46ef}
+#screen rect {vector-effect:non-scaling-stroke}
+#selection {stroke-width:2px; fill:#7145ff1c}
+#hover {stroke-width:2px; stroke:#068974; fill:#11ddc024}
+#bounds {stroke-opacity:.5}
+.foot {display:flex; align-items:center; justify-content:center; min-height:38px; padding:6px 10px;
+  text-align:center; border-top:1px solid var(--line)}
+.unit {display:flex; border-radius:7px; padding:3px; background:var(--field)}
+.unit button {padding:4px 11px; font:12px var(--mono); color:var(--muted)}
+.unit [aria-pressed=true] {background:var(--paper); color:var(--accent); box-shadow:0 1px 3px #1d203620}
+#detail {padding:0}
+#detail>div {padding:18px 16px; border-bottom:1px solid var(--line); overflow-wrap:anywhere}
+.identity {gap:8px}
+.identity strong {font-size:16px; line-height:1.3; letter-spacing:-.25px}
+.identity code {margin-left:auto; color:var(--muted); font:12px var(--mono)}
+.dimensions {margin-top:15px; display:grid; grid-template-columns:1fr 1fr}
+.dimensions div {padding:9px 10px; border-radius:6px; background:var(--field); font:12px/18px var(--mono)}
+.dimensions small {display:block; color:var(--muted); font:12px/20px system-ui,sans-serif}
+dl {display:grid; grid-template-columns:minmax(70px,32%) 1fr; gap:8px 12px; font:12px/1.6 var(--mono)}
+dt {color:var(--muted)}
+dd {white-space:pre-wrap}
+@media (max-width:950px) {
+  main {grid-template-columns:45% 55%; grid-template-rows:1fr 1fr}
+  .preview {grid-row:1 / span 2; grid-column:2; border-right:0}
+  .properties {border-top:1px solid var(--line)}
+}
+@media (max-width:650px) {
+  body {height:auto; min-height:100vh}
+  header {padding:11px; gap:10px}
+  #meta {display:none}
+  main {display:flex; flex-direction:column}
+  .preview {order:-1; height:55vh; min-height:300px; border:0; border-bottom:1px solid var(--line)}
+  .stage {padding:14px}
+  .hierarchy {height:40vh; min-height:240px}
+  .bar {min-height:42px; padding:0 12px}
+  .foot {min-height:32px}
+  .search {margin:8px}
+  #detail {overflow:visible}
+  #query {font-size:16px}
+}
+</style>
+</head>
+<body>
+<header>
+  <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none">
+    <path d="M2 7 12 2 22 7 12 12Z" fill="currentColor"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5"/>
+  </svg>
+  <h1>Layout inspector</h1>
+  <div id="activity" class="clip"></div><div id="meta"></div>
+</header>
+<p id="notice" hidden></p>
+<noscript>Enable JavaScript to inspect the saved layout.</noscript>
+<main>
+  <section class="hierarchy" aria-labelledby="titleTree">
+    <div class="bar"><h2 id="titleTree">Hierarchy</h2><span id="count" role="status"></span></div>
+    <div class="search">
+      <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true">
+        <circle cx="7" cy="7" r="5"/><path d="m11 11 5 5"/>
+      </svg>
+      <input type="search" id="query" aria-label="Search nodes" placeholder="Search text, ID or class" autocomplete="off">
+    </div>
+    <p id="empty" hidden>No matching nodes</p>
+    <div id="nodes" role="tree" aria-labelledby="titleTree"></div>
+  </section>
+  <section class="preview" aria-label="Screen">
+    <div class="bar"><span id="resolution"></span><label><input type="checkbox" id="all">All bounds</label></div>
+    <div class="stage">
+      <div id="screen">
+        <img draggable="false" alt="Captured app screen. Choose a node in the hierarchy to inspect its bounds." src="data:image/png;base64,__PNG__">
+        <svg aria-hidden="true" preserveAspectRatio="none"><g id="bounds" hidden></g><rect id="selection"/><rect id="hover"/></svg>
+      </div>
+    </div>
+    <p class="foot">Select a node in the image. Click again to cycle through layers.</p>
+  </section>
+  <section class="properties" aria-labelledby="titleDetail">
+    <div class="bar">
+      <h2 id="titleDetail">Properties</h2>
+      <div class="unit" role="group" aria-label="Measurement units">
+        <button id="px" aria-pressed="true">px</button><button id="dp" aria-pressed="false">dp</button>
+      </div>
+    </div>
+    <div id="detail" tabindex="0"></div>
+  </section>
+</main>
+<script type="application/json" id="snapshot">__DATA__</script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const {tree, changed} = JSON.parse(byId("snapshot").textContent);
+const {width, height, density} = tree.display;
+const screenBox = byId("screen"), nodes = byId("nodes"), details = byId("detail"), query = byId("query");
+const entries = [], rows = [], collapsed = new Set();
+let selected, filtered, unit = "px";
+byId("activity").textContent = byId("activity").title = tree.activity || "apksim";
+byId("meta").textContent = "Frame " + (tree.frame ?? "–") + "  ·  Revision " + tree.rev;
+byId("resolution").textContent = width + " × " + height + " px";
+byId("dp").disabled = !(density > 0);
+const notes = [];
+if (changed) notes.push("The screen changed during capture. Bounds may differ from the image.");
+if (tree.compose?.namesPending) notes.push("Some Compose names were still loading.");
+if (Array.isArray(tree.unavailable)) notes.push(...tree.unavailable);
+if (notes.length) {
+  byId("notice").textContent = notes.join(" ");
+  byId("notice").hidden = false;
+}
+function element(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function badge(n) {
+  const tag = element("span", String(n.type).slice(0, 1).toUpperCase(), "mark");
+  if (["compose", "window", "virtual"].includes(n.type)) tag.classList.add(n.type);
+  tag.title = n.type;
+  tag.setAttribute("aria-hidden", "true");
+  return tag;
+}
+function index(list, parent) {
+  return list.map(n => {
+    const sem = n.semantics || {};
+    const name = n.name || n.activity || String(n.class || "").split(".").pop() || sem.role || n.type;
+    const note = n.text || sem.text || n.desc || sem.desc || sem.testTag || n.resId || n.hint || n.state || n.title || n.id;
+    const visible = parent?.visible !== false && (!n.visibility || n.visibility === "visible")
+      && n.placed !== false && n.attached !== false && n.alpha !== 0;
+    const entry = {n, parent, name, note, visible, depth:parent ? parent.depth + 1 : 0, host:n.compose || parent?.host};
+    entry.words = [name, note, n.id, n.class, n.type, n.resId, n.src, n.layout, n.desc, sem.desc, sem.testTag, sem.role].join(" ").toLowerCase();
+    entries.push(entry);
+    entry.children = index(n.children || [], entry);
+    // Later siblings draw on top for equal z. Preserve the original hierarchy order in the list.
+    entry.front = entry.children.slice().reverse().sort((a, b) => (b.n.z || 0) - (a.n.z || 0));
+    return entry;
+  });
+}
+const windows = index(tree.windows, null).reverse();
+
+function rectangle(rect, entry) {
+  if (!entry?.visible) {
+    rect.setAttribute("width", 0);
+    return;
+  }
+  const [l,t,r,b] = entry.n.bounds;
+  rect.setAttribute("x", l);
+  rect.setAttribute("y", t);
+  rect.setAttribute("width", Math.max(0, r-l));
+  rect.setAttribute("height", Math.max(0, b-t));
+}
+screenBox.querySelector("svg").setAttribute("viewBox", [0,0,width,height].join(" "));
+new ResizeObserver(([{contentRect}]) => {
+  const scale = Math.min(contentRect.width / width, contentRect.height / height);
+  screenBox.style.width = width * scale + "px";
+  screenBox.style.height = height * scale + "px";
+}).observe(screenBox.parentElement);
+byId("all").onchange = () => {
+  const group = byId("bounds");
+  group.toggleAttribute("hidden", !byId("all").checked);
+  if (group.childElementCount) return;
+  for (const e of entries) if (e.visible) {
+    const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    rectangle(rect, e);
+    group.append(rect);
+  }
+};
+function hits(event) {
+  const box = screenBox.getBoundingClientRect();
+  const x = (event.clientX - box.left) * width / box.width;
+  const y = (event.clientY - box.top) * height / box.height;
+  const found = [];
+  function visit(e) {
+    const [l,t,r,b] = e.n.bounds;
+    if (!e.visible || x < l || x >= r || y < t || y >= b) return;
+    e.front.forEach(visit);
+    found.push(e);
+  }
+  windows.forEach(visit);
+  return found;
+}
+screenBox.onpointermove = ev => rectangle(byId("hover"), hits(ev)[0]);
+screenBox.onpointerleave = () => rectangle(byId("hover"));
+let previous = [];
+screenBox.onclick = ev => {
+  const at = hits(ev);
+  if (!at.length) return;
+  const same = at.length === previous.length && at.every((e, i) => e === previous[i]);
+  previous = at;
+  query.value = "";
+  rectangle(byId("hover"));
+  const pick = at[same ? (at.indexOf(selected) + 1) % at.length : 0];
+  for (let p = pick.parent; p; p = p.parent) collapsed.delete(p);
+  listNodes(pick);
+};
+
+function showDetails() {
+  details.replaceChildren();
+  if (!selected) return;
+  const {n, name, host} = selected;
+  const summary = element("div"), title = element("div", null, "identity");
+  title.append(badge(n), element("strong", name), element("code", n.id));
+  summary.append(title);
+  const [l,t,r,b] = n.bounds;
+  const size = element("div", null, "dimensions");
+  const measure = v => Math.round(v * 100 / (unit === "dp" ? density : 1)) / 100;
+  for (const [key, value] of [["Position", measure(l) + ", " + measure(t)], ["Size", measure(r-l) + " × " + measure(b-t)]]) {
+    const box = element("div");
+    box.append(element("small", key), value + " " + unit);
+    size.append(box);
+  }
+  summary.append(size);
+  details.append(summary);
+  function group(heading, values) {
+    const block = element("div"), dl = element("dl");
+    for (const [k,v] of Object.entries(values || {})) {
+      if (v == null) continue;
+      const text = Array.isArray(v) ? v.join("\n") : typeof v === "object" ? JSON.stringify(v) : String(v);
+      dl.append(element("dt", k), element("dd", text));
+    }
+    if (dl.childElementCount) {
+      block.append(element("h3", heading), dl);
+      details.append(block);
+    }
+  }
+  const {children, semantics, modifiers, compose, bounds, id, ...attributes} = n;
+  group("Node", attributes);
+  group("Semantics", semantics);
+  group("Modifiers", modifiers && {chain:modifiers});
+  if (compose) group("Compose", {source:compose.source, note:compose.note, stale:compose.stale});
+  if (n.call && host?.calls) {
+    const calls = {}, visited = new Set();
+    for (let key = n.call; key && !visited.has(key);) {
+      const call = host.calls[key];
+      if (!call) break;
+      visited.add(key);
+      const counts = host.counts?.[key];
+      const where = call.file ? "\n" + call.file + (call.line ? ":" + call.line : "") : "";
+      calls[key] = (call.name || "–") + where + (counts ? "\nCompositions " + counts[0] + " · Skips " + counts[1] : "");
+      key = call.parent;
+    }
+    group("Compose calls", calls);
+  }
+  details.scrollTop = 0;
+}
+for (const u of ["px", "dp"]) byId(u).onclick = () => {
+  unit = u;
+  for (const id of ["px", "dp"]) byId(id).setAttribute("aria-pressed", String(id === unit));
+  showDetails();
+};
+
+function select(e, focus=false) {
+  if (selected) {
+    selected.row.setAttribute("aria-selected", "false");
+    selected.row.tabIndex = -1;
+  }
+  selected = e;
+  if (e) {
+    e.row.setAttribute("aria-selected", "true");
+    e.row.tabIndex = 0;
+    if (focus) e.row.focus({preventScroll:true});
+    const top = e.row.offsetTop - nodes.offsetTop;
+    if (top < nodes.scrollTop) nodes.scrollTop = top;
+    else if (top + e.row.offsetHeight > nodes.scrollTop + nodes.clientHeight)
+      nodes.scrollTop = top + e.row.offsetHeight - nodes.clientHeight;
+  }
+  rectangle(byId("selection"), e);
+  showDetails();
+}
+function listNodes(pick, focus=false) {
+  rectangle(byId("hover"));
+  filtered = query.value.trim().toLowerCase();
+  rows.length = 0;
+  const fragment = document.createDocumentFragment();
+  for (const e of entries) {
+    e.shown = filtered ? e.words.includes(filtered) : !e.parent || e.parent.shown && !collapsed.has(e.parent);
+    if (!e.shown) continue;
+    const branch = !filtered && e.children.length;
+    const row = e.row = element("div", null, "node" + (e.visible ? "" : " off"));
+    row.tabIndex = -1;
+    row.setAttribute("role", "treeitem");
+    row.setAttribute("aria-level", filtered ? 1 : e.depth + 1);
+    row.setAttribute("aria-selected", "false");
+    row.setAttribute("aria-label", [e.n.type, e.name, e.note].join(" "));
+    if (branch) row.setAttribute("aria-expanded", String(!collapsed.has(e)));
+    row.style.setProperty("--indent", 2 + (filtered ? 0 : Math.min(e.depth, 10) * 10) + "px");
+    const chevron = element("span", branch ? "›" : "", "chevron");
+    const label = element("span", null, "label");
+    label.append(element("span", e.name, "name clip"), element("span", e.note, "note clip"));
+    row.append(chevron, badge(e.n), label);
+    row.title = e.name + " · " + e.note;
+    row.onfocus = () => { if (e !== selected) select(e); };
+    row.onclick = ev => {
+      if (ev.target === chevron && branch) toggle(e);
+      else select(e, true);
+    };
+    row.onpointerenter = () => rectangle(byId("hover"), e);
+    row.onpointerleave = () => rectangle(byId("hover"));
+    fragment.append(row);
+    rows.push(e);
+  }
+  nodes.replaceChildren(fragment);
+  byId("count").textContent = filtered ? rows.length + " of " + entries.length : entries.length + (entries.length === 1 ? " node" : " nodes");
+  byId("empty").textContent = entries.length ? "No matching nodes" : "No windows in this capture";
+  byId("empty").hidden = !!rows.length;
+  select(rows.includes(pick) ? pick : rows[0], focus);
+}
+function toggle(e) {
+  if (collapsed.has(e)) collapsed.delete(e);
+  else collapsed.add(e);
+  listNodes(e, true);
+}
+nodes.onkeydown = ev => {
+  const at = rows.indexOf(selected);
+  if (at < 0) return;
+  switch (ev.key) {
+    case "ArrowDown": select(rows[Math.min(at+1, rows.length-1)], true); break;
+    case "ArrowUp": select(rows[Math.max(0, at-1)], true); break;
+    case "Home": select(rows[0], true); break;
+    case "End": select(rows[rows.length-1], true); break;
+    case "ArrowRight":
+      if (!filtered && selected.children.length) {
+        if (collapsed.has(selected)) toggle(selected);
+        else select(selected.children[0], true);
+      }
+      break;
+    case "ArrowLeft":
+      if (!filtered && selected.children.length && !collapsed.has(selected)) toggle(selected);
+      else if (!filtered && selected.parent) select(selected.parent, true);
+      break;
+    default: return;
+  }
+  ev.preventDefault();
+};
+query.oninput = () => listNodes(selected);
+query.onkeydown = ev => {
+  if (["Enter", "ArrowDown"].includes(ev.key) && selected) {
+    ev.preventDefault();
+    select(selected, true);
+  }
+};
+listNodes(windows.find(e => e.visible && e.n.focused) || windows.find(e => e.visible));
+</script>
+</body>
+</html>

@@ -138,6 +138,7 @@ nav:
           - 'Scenes': scenes.md
   - 'Testing & CI':
       - 'CI Quick Start': ci-quickstart.md
+      - 'Smoke Tests': smoke.md
       - 'Instrumented Tests': instrumented-tests.md
       - 'Linux and Docker':
           - 'Overview': linux-and-docker.md

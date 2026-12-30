@@ -240,6 +240,21 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   and exercises them in place. Passed on Linux x86-64 with JDK 17 and 24, including file descriptors,
   registration overrides after a dependency load, JNI callbacks into Kotlin and repeated late registration.
   See docs/art-jni.md for limits.
+- [Smoke tests](../smoke.md) use `scripts/smoke.py` and the launch, control and cleanup of `snapshot.Worker`.
+  A run stages and hashes its inputs once and sets a temporary `APKSIM_HOME` for child processes. Each case
+  has fresh data and its own deadline through shutdown. A frame, a PNG, a resumed activity and clean exit
+  are required. An optional selector must be visible. Network access follows ordinary launches.
+  `smoke-check.py` uses a stand-in to exercise unhappy paths and inspect the reports.
+- [Saved layouts](../ui-inspection.md#save-an-interactive-layout) use `scripts/layout.py` from the launcher
+  and from smoke. It pairs the tree and screenshot over control, checks the revision again and embeds the
+  capture in `layout.html`. The generated page permits its own hashed script and style and no connections.
+  `layout-check.py` tests a fake control socket and file handling. Add `--chrome PATH` for browser interaction.
+- The MCP [screen read](serve-and-beam.md) has a stand-in check in `mcp-state-check.py` and a real journey in
+  `mcp-check.py`. The three stand-in checks above run in `run-quick-checks.py`. They need no APK.
+- [Saved comparisons](../conformance.md#compare-saved-test-results-in-ci) use `scripts/conformance.py`
+  to pair JUnit cases and produce Markdown and JSON. `--gate` requires every case to pass on both sides.
+  `conformance-check.py` covers invalid, incomplete and failing reports without a device.
+  See the [workflow plan](../workflow-plan.md) for what each check establishes and next steps.
 - `scripts/check-activity-results.py` (the app part of ci-smoke, on the committed `testapks/result-fixture/result-fixture.apk`;
   `build.sh` there rebuilds it with Android SDK 36) checks nested result delivery, window focus (a late dialog's window
   hidden under a stopped activity) and finish-time snapshots in a headless instance. See test-app.md, “Test APKs”.

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Runs a library's own device tests here and on an emulator, and tables where they differ (docs/conformance.md).
 
-Usage: conformance.py TEST.apk [--app APP.apk] [--out DIR] [--emulator SERIAL [--util APK]... | --emulator-xml FILE]
+Usage: conformance.py TEST.apk [--app APP.apk] [--out DIR] [--gate] [--emulator SERIAL [--util APK]... | --emulator-xml FILE]
                       [--here-xml FILE] [--name NAME] [-j N] [--isolate] [--grant-permissions] [-e KEY VALUE]... [-- APKSIM_OPTION...]
+       conformance.py --here-xml FILE --emulator-xml FILE [--out DIR] [--gate]
 
 A library's androidTest APK instruments itself, so by default it is passed as both APKs (--app for a test APK that
 targets an app). Here it runs through scripts/instrument.py (JUnit XML in DIR/here.xml); with --emulator the same APK
@@ -26,10 +27,12 @@ DIR/table.md (and stdout) gets the counts and a row per test that is not "passes
   skipped   ignored or skipped (an assumption) on either side
   missing   ran on one side only
 Failures here only are grouped by cause (the exception and its message's first line, numbers and hashes folded), so
-the biggest causes come first.
+the biggest causes come first. DIR/table.json gives each result without failure messages. --gate requires a
+nonempty set of tests passing on both sides. See docs/conformance.md for exit codes.
 """
 import argparse
 import collections
+import json
 import os
 import re
 import shlex
@@ -93,29 +96,46 @@ def installed(serial):
 
 
 CRASHED = "the process crashed while this test ran"
+CLASS = "null"  # AndroidJUnitRunner's method name for a class's own failure or assumption (@BeforeClass, @AfterClass)
+RANK = ("passed", "ignored", "skipped", "failed")
+
+
+def worse(a, b):
+    """The one of two results that must not be hidden by the other; the first when they are alike."""
+    return b if a is None or RANK.index(b[0]) > RANK.index(a[0]) else a
 
 
 def parse_raw(text):
     """am instrument -r output → {(class, method): (status, stack)}, and whether the run finished.
 
     A test that started (status 1) is failed until its own result replaces that, so the test a crash cut short keeps
-    the failure rather than being run again as if it never started."""
-    results, cur = {}, {}
+    the failure rather than being run again as if it never started. A class can report itself (Class#null) twice, from
+    @BeforeClass and @AfterClass: the worse result stays."""
+    results, cur, pending, earlier = {}, {}, set(), {}
+    announced = 0
     key = None
     code, crashed = None, False
     for line in text.splitlines():
         if line.startswith("INSTRUMENTATION_STATUS: "):
             k, _, v = line[len("INSTRUMENTATION_STATUS: "):].partition("=")
             cur[k] = v
+            if k == "numtests" and v.isdecimal():
+                announced = max(announced, int(v))
             key = k
         elif line.startswith("INSTRUMENTATION_STATUS_CODE: "):
             code = int(line.split(":", 1)[1])
             c, m = cur.get("class"), cur.get("test")
+            if m == CLASS and (c, m) in results and (c, m) not in pending:
+                earlier[c, m] = results[c, m]
+            elif (c, m) in results and (code == 1 or (c, m) not in pending):
+                raise ValueError(f"duplicate emulator test: {c}#{m}")
             if c and m and code == 1:
-                results.setdefault((c, m), ("failed", CRASHED))
+                pending.add((c, m))
+                results[c, m] = ("failed", CRASHED)
             elif c and m:
+                pending.discard((c, m))
                 status = {0: "passed", -1: "failed", -2: "failed", -3: "ignored", -4: "skipped"}.get(code, "failed")
-                results[(c, m)] = (status, cur.get("stack", ""))
+                results[(c, m)] = worse(earlier.pop((c, m), None), (status, cur.get("stack", "")))
             cur, key = {}, None
         elif line.startswith("INSTRUMENTATION_RESULT: ") or line.startswith("INSTRUMENTATION_CODE: "):
             # The run's own fields, not a test's output: am instrument reports a crash as the result's shortMsg.
@@ -126,7 +146,11 @@ def parse_raw(text):
                 crashed = True
         elif key is not None:
             cur[key] += "\n" + line
-    return results, code == "-1" and not crashed
+    # A class-level result stands for every test of its class, so the count says nothing then (instrument.py's
+    # class_level).
+    whole = len(results) >= announced or any(m == CLASS and result[0] != "passed"
+                                             for (_, m), result in results.items())
+    return results, code == "-1" and not crashed and not pending and whole
 
 
 RUN = "(run)"
@@ -275,20 +299,104 @@ def fold_runs(results):
     return out
 
 
-def read_xml(path):
+def marker(tc):
+    for tag in ("failure", "error", "skipped"):
+        if tc.find(tag) is not None:
+            return tag
+    # Reports from other runners can put the outcome in attributes alone. An unfamiliar
+    # outcome must never be silently converted into a paired pass.
+    for attr in ("status", "result"):
+        status = tc.get(attr, "").strip().lower()
+        if status in ("notrun", "skipped", "disabled", "ignored", "suppressed", "pending"):
+            return "skipped"
+        if status in ("failed", "failure", "error"):
+            return "error" if status == "error" else "failure"
+        if status not in ("", "run", "completed", "passed", "pass", "success", "successful"):
+            raise ValueError(f"unrecognized testcase {attr}: {status}")
+    return "passed"
+
+
+def read_xml(path, retried=None):
+    """Reject ambiguous input rather than letting a later pass erase an earlier failure."""
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, LookupError) as exc:
+        raise ValueError(f"{path}: {exc}") from exc
+    if root.tag not in ("testsuite", "testsuites"):
+        raise ValueError(f"{path}: expected a JUnit testsuite or testsuites")
+    markers = {tc: marker(tc) for tc in root.iter("testcase")}
+    for suite in root.iter():
+        if suite.tag not in ("testsuite", "testsuites"):
+            continue
+        if suite.find("failure") is not None or suite.find("error") is not None:
+            raise ValueError(f"{path}: suite failure outside a testcase")
+        counts = collections.Counter(markers[tc] for tc in suite.iter("testcase"))
+        for attr, tag in (("tests", None), ("failures", "failure"), ("errors", "error"), ("skipped", "skipped")):
+            declared = suite.get(attr)
+            if declared is None:
+                continue
+            count = sum(counts.values()) if tag is None else counts[tag]
+            if not declared.isdecimal() or int(declared) != count:
+                raise ValueError(f"{path}: suite declares {attr}={declared}, found {count}")
     out = {}
-    for tc in ET.parse(path).getroot().iter("testcase"):
+    for tc, tag in markers.items():
         key = (tc.get("classname"), tc.get("name"))
-        fail = tc.find("failure")
-        if fail is None:
-            fail = tc.find("error")
-        if fail is not None:
-            out[key] = ("failed", fail.text or fail.get("message") or "")
-        elif tc.find("skipped") is not None:
-            out[key] = ("skipped", "")
+        retry = (tc.find("properties/property[@name='apksim.retried']") is not None
+                 or any(tc.find(k) is not None for k in ("flakyFailure", "flakyError", "rerunFailure", "rerunError")))
+        # An unnamed sendStatus entry can be noise, but never discard an adverse outcome.
+        if key == ("", "") and tag == "passed" and not retry:
+            continue
+        if not all(part and part.strip() for part in key):
+            raise ValueError(f"{path}: testcase needs classname and name")
+        # Each isolated process of a class whose @BeforeClass fails reports that class.
+        if key in out and key[1] != CLASS:
+            raise ValueError(f"{path}: duplicate testcase {key[0]}#{key[1]}")
+        if retried is not None and retry:
+            retried.add(key)
+        if tag in ("failure", "error"):
+            fail = tc.find(tag)
+            result = ("failed", (fail.text or fail.get("message") or "") if fail is not None else "")
         else:
-            out[key] = ("passed", "")
+            result = (tag, "")
+        out[key] = worse(out.get(key), result)
     return out
+
+
+def report(rows, paired, retried):
+    """A local result for CI. Keep exception text, paths and JUnit properties out of it."""
+    names = {"both": "passed_both", "here": "failed_apksim", "neither": "failed_both",
+             "emu": "failed_emulator", "skipped": "skipped", "missing": "missing"}
+    if not paired:
+        names = {"both": "passed", "here": "failed", "skipped": "skipped"}
+    counts = {name: len(rows[k]) for k, name in names.items()}
+    cases = []
+    for k, name in names.items():
+        for (cls, method), h, e in rows[k]:
+            cases.append(dict(classname=cls, name=method, apksim=h[0] if h else None,
+                              emulator=e[0] if e else None, result=name, retried=(cls, method) in retried))
+    reasons = []
+    if not paired:
+        reasons.append("no emulator comparison")
+    if not cases:
+        reasons.append("no tests")
+    # A crash inside a test is carried by that testcase (including in a saved emulator.xml).
+    # Keep its failure in the counts without inventing a second failure for the process.
+    if (any(case["classname"] == RUN for case in cases)
+            or any(e == ("failed", CRASHED) for group in rows.values() for _, _, e in group)):
+        reasons.append("incomplete instrumentation run")
+    if rows["missing"]:
+        reasons.append("missing tests")
+    if rows["skipped"]:
+        reasons.append("skipped tests")
+    if retried:
+        reasons.append("retried tests")
+    if reasons:
+        verdict = "inconclusive"
+    elif rows["here"] or rows["emu"] or rows["neither"]:
+        verdict = "failed"
+    else:
+        verdict = "passed"
+    return dict(schema=1, paired=paired, verdict=verdict, reasons=reasons, counts=counts, cases=cases)
 
 
 def cause(stack):
@@ -312,33 +420,74 @@ def main():
         i = argv.index("--")
         argv, rest = argv[:i], argv[i + 1:]
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("test")
+    p.add_argument("test", nargs="?", help="test APK, optional with both saved XML files")
     p.add_argument("--app")
     p.add_argument("--out")
     p.add_argument("--name")
-    p.add_argument("--emulator", metavar="SERIAL")
-    p.add_argument("--emulator-xml", metavar="FILE")
+    emulator = p.add_mutually_exclusive_group()
+    emulator.add_argument("--emulator", metavar="SERIAL")
+    emulator.add_argument("--emulator-xml", metavar="FILE")
     p.add_argument("--util", action="append", default=[], metavar="APK")
     p.add_argument("--here-xml", metavar="FILE")
+    p.add_argument("--gate", action="store_true",
+                   help="require all tests to pass on both sides (exit 1 for failures, 2 for inconclusive)")
     p.add_argument("-j", type=int, default=3)
     p.add_argument("--isolate", action="store_true")
     p.add_argument("--grant-permissions", action="store_true")
     p.add_argument("-e", nargs=2, action="append", default=[], metavar=("KEY", "VALUE"))
     a = p.parse_args(argv)
+    if not a.test and not (a.here_xml and a.emulator_xml):
+        p.error("provide a test APK or both --here-xml and --emulator-xml")
+    if a.gate and not (a.emulator or a.emulator_xml):
+        p.error("--gate needs --emulator or --emulator-xml")
+    # instrument.py forwards everything after -- to the launcher. Both forms below
+    # turn instrumentation into a listing that reports every test as passing.
+    forwarded = any(flag == "-e" and key == "log" and value.lower() == "true"
+                    for flag, key, value in zip(rest, rest[1:], rest[2:]))
+    prop = any(arg.partition("=")[0] == "-Dapksim.instrument.log" and arg.partition("=")[2].lower() == "true"
+               for arg in rest)
+    if a.gate and (forwarded or prop or any(k == "log" and v.lower() == "true" for k, v in a.e)):
+        p.error("--gate cannot compare a test listing (-e log true)")
     a.e = [tuple(kv) for kv in a.e]
     a.apksim_opts = rest
-    name = a.name or re.sub(r"(-debug)?-androidTest\.apk$|\.apk$", "", os.path.basename(a.test))
+    name = a.name or re.sub(r"(-debug)?-androidTest\.apk$|\.apk$", "", os.path.basename(a.test or "comparison"))
     out = a.out or os.path.join(HERE, "..", "work", "conformance", name)
-    os.makedirs(out, exist_ok=True)
-
-    emu_xml = a.emulator_xml or (run_emulator(a, out) if a.emulator else None)
-    here = fold_runs(read_xml(a.here_xml or run_here(a, out)))
-    emu = fold_runs(read_xml(emu_xml)) if emu_xml else {}
+    retried = set()
+    try:
+        os.makedirs(out, exist_ok=True)
+        # Check saved inputs before a live run can replace them in the same directory.
+        targets = ["table.md", "table.json"]
+        if not a.here_xml:
+            targets += ["here.xml", "here.log"]
+        if a.emulator:
+            targets += ["emulator.xml", "emulator.txt"]
+        for source in filter(None, (a.here_xml, a.emulator_xml)):
+            for target in targets:
+                dest = os.path.join(out, target)
+                if os.path.exists(dest) and os.path.samefile(source, dest):
+                    p.error(f"saved XML file overlaps output: {dest}")
+        if a.here_xml and a.emulator_xml and os.path.samefile(a.here_xml, a.emulator_xml):
+            p.error("use separate apksim and emulator XML files")
+        here = read_xml(a.here_xml, retried) if a.here_xml else None
+        emu = read_xml(a.emulator_xml, retried) if a.emulator_xml else None
+        if a.emulator:
+            emu = read_xml(run_emulator(a, out), retried)
+        if here is None:
+            here = read_xml(run_here(a, out), retried)
+    except SystemExit as exc:
+        # The live runners exit with a message on setup failures. Reserve gate exit 1 for test results.
+        if a.gate and isinstance(exc.code, str):
+            p.error(exc.code)
+        raise
+    except (OSError, ValueError) as exc:
+        p.error(str(exc))
+    paired = emu is not None
+    here, emu = fold_runs(here), fold_runs(emu or {})
 
     rows = collections.defaultdict(list)
     for key in sorted(set(here) | set(emu)):
         h, e = here.get(key), emu.get(key)
-        if emu_xml is None:
+        if not paired:
             cat = {"passed": "both", "failed": "here", "skipped": "skipped"}[h[0]]
         elif h is None or e is None:
             cat = "missing"
@@ -354,11 +503,17 @@ def main():
             cat = "emu"
         rows[cat].append((key, h, e))
 
+    result = report(rows, paired, retried)
+    verdict = result["verdict"]
+    detail = ", ".join(result["reasons"])
+    summary = verdict + (f" ({detail})" if detail else "")
     lines = [f"# {name}", ""]
+    if a.gate:
+        lines += [f"**Gate verdict** — {summary}", ""]
     order = ["both", "here", "neither", "emu", "skipped", "missing"]
     label = {"both": "passes on both", "here": "fails here only", "neither": "fails on both", "emu": "passes here only",
              "skipped": "skipped", "missing": "ran on one side only"}
-    if emu_xml is None:
+    if not paired:
         label["both"], label["here"] = "passes here", "fails here (no emulator run)"
     lines.append("| " + " | ".join(label[c] for c in order) + " |")
     lines.append("|" + "---|" * len(order))
@@ -379,9 +534,15 @@ def main():
     text = "\n".join(lines) + "\n"
     with open(os.path.join(out, "table.md"), "w") as f:
         f.write(text)
+    with open(os.path.join(out, "table.json"), "w") as f:
+        json.dump(result, f, indent=2)
+        f.write("\n")
     print(text)
     print(f"table: {os.path.join(out, 'table.md')}", file=sys.stderr)
+    print(f"{os.path.join(out, 'table.json')}: {summary}", file=sys.stderr)
+    if a.gate:
+        return {"passed": 0, "failed": 1, "inconclusive": 2}[verdict]
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

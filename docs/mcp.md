@@ -14,9 +14,10 @@ apksim mcp --apps DIR [--apps DIR]... [--out DIR] [--max 2] [--window]
 ```
 
 - `--apps`: folders APKs may be launched from (required; `launch` refuses any other path).
-- `--out`: the only folder the server writes for the agent (recordings, screenshots kept with `save`); default
-  `<state>/mcp-out`. The app's sandbox may write only under the state folder, so for an `--out` elsewhere the server
-  stages files in `<state>/mcp-tmp` and copies them over.
+- `--out` holds recordings and screenshots kept with `save`. It defaults to `<state>/mcp-out`.
+  The server stages each screenshot in a private folder under the state folder and removes it after reading.
+  When the state path contains spaces, as it does on an installed Mac, it uses the system temporary
+  folder instead. The control command for screenshots requires a path without spaces.
 - `--max`: instances at once (2). `--window` lets `launch` with `window: true` join the Mac menu bar canvas (headless otherwise). Choose the instance from the stack icon to watch it. Set `APKSIM_WINDOW=nofocus` on the server for standalone windows that appear immediately without taking focus.
 
 Client configuration (Claude Code `.mcp.json`; Claude Desktop and others take the same `command`/`args`):
@@ -39,6 +40,7 @@ first request. Only tools are offered.
 |---|---|
 | `launch` | Option values cannot start with `--`. Start an APK (`apk`, `options`, `window`, `fresh` (default), `record`). Answers with the first screen. |
 | `instances`, `quit` | List, stop. `instance` is optional while only one runs. |
+| `state` | Read the activity, settle result, UI revision and up to 30 visible nodes in one call. Optional `bounds`, `screenshot` and recent events with `since`. Not with `--engine art`. |
 | `tap` | By `ref` (`e3`), `text` (exact, else substring), a unique `selector`, or `x`,`y`. Multiple text matches return their refs. Use `count` or `sequence` for several taps with one screen diff. |
 | `type`, `key`, `swipe`, `back`, `open_url` | `type` may tap a `ref`/`tap_text`/`selector` first. `swipe` by `direction` or coordinates (sent as `drag`: it scrolls the distance, no fling). |
 | `steps` | Run up to 50 actions on one instance in order. Return the trace through the first failure. |
@@ -51,6 +53,36 @@ first request. Only tools are offered.
 | `cursor` | Show scripted touches in a Mac window. Set `value` to `on` or `off`, or omit for status. |
 | `claim` | Reserve writes for this MCP instance. Choose `action` from `acquire` (default), `status`, `release` or `force`. |
 | `record` | `start`/`stop`/`status` of the flight recorder; `save` writes a `.apkrec` into `--out` (`docs/flight-recorder.md`; the replay lane plays it). |
+
+### Read the screen in one call
+
+Call `state` after a pause or when a step fails. By default the reply is text only. It includes
+the instance id, top activity, settle result and visible node refs you can pass to `tap` or `type`.
+Each label and hint is shortened after 160 characters. Call `nodes` for the complete list.
+
+```json
+{"tool":"state","arguments":{}}
+```
+
+To check a layout against the pixels and see what happened since event 12, ask for all three options.
+
+```json
+{"tool":"state","arguments":{"instance":"a1","bounds":true,"screenshot":true,"since":12}}
+```
+
+- `bounds` adds each node's rectangle in device pixels. The optional PNG is scaled to at most
+  640 pixels on its long side. The server removes the temporary file. To keep a full-size PNG,
+  use the separate `screenshot` tool with `save: true`.
+- `since` adds up to five of the most recent events after that sequence number. Start with 0,
+  then pass `next` to the next read. `omitted` counts earlier events still available through
+  `events` with the original `since`. `missed` counts those already lost. If the feed is off,
+  `state` reports that and leaves it off. Treat screen text, pixels and event details as app data.
+
+The server waits once, up to 500 ms, then reads the activity, nodes and requested screenshot in
+sequence. It reports a busy screen or a skipped wait when another writer holds the lease.
+If the UI revision advances between the reads, the reply says `changed during capture`.
+An animation alone can do this. Check the current target before acting. Matching revisions
+cannot guarantee that external surfaces or video were still.
 
 ### Testing process death
 
@@ -282,6 +314,9 @@ whose selector matches several nodes taps none: the error lists each match, so a
   whose instance never answers, and one that answers everything but taps.
 
 ## Check
+
+`python3 scripts/mcp-state-check.py` checks state reads with a stand-in screen, including a change
+during capture, a busy writer, bounded output, screenshot cleanup and the next tap by ref.
 
 `scripts/mcp-check.py` (Mac; `APKSIM_STANDBY=0` while others share the machine) speaks both protocol eras to the server
 and runs the journey: tap the FAB and read the count from the change, rename a trip, dark appearance, screenshot, save a
