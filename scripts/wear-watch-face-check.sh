@@ -101,6 +101,20 @@ says() {
   echo "wear-watch-face-check: the app never said \"$1\"" >&2
   exit 1
 }
+# slots IDS TIMES: CountComplication has begun at least TIMES, in IDS slots, and ended in each before it began there again.
+slots() {
+  logged
+  python3 - "$out/runtime.log" "$@" <<'PY'
+import re, sys
+told = re.findall(r"CountComplication: (activated|deactivated) (\d+)", open(sys.argv[1], errors="replace").read())
+on, ids = set(), []
+for what, slot in told:
+    if (what == "activated") == (slot in on): sys.exit(f"wear-watch-face-check: {what} {slot} out of turn in {told}")
+    (on.add if what == "activated" else on.remove)(slot)
+    if what == "activated": ids.append(slot)
+if len(set(ids)) != int(sys.argv[2]) or len(ids) < int(sys.argv[3]): sys.exit(f"wear-watch-face-check: not {sys.argv[2]} ids of CountComplication in {told}")
+PY
+}
 
 # Built again with another colour, and with the size and the time of the file before.
 rebuild() {
@@ -173,6 +187,8 @@ if [[ -n "${WEAR_HOME:-}" ]]; then
   # Behind the lock screen it is shown in an activity too. That one's end takes nothing from the watch's own.
   expect 'the face in an activity' 'FaceActivity' lock 'watchface show PlainFace' unlock 'wait 1000' stack
   expect 'taking that away' 'watchface -> dev.apksim.watchface/.PlainFace shown' 'watchface remove' 'wait 1000' home 'wait 500' watchface
+  # To its source the two were two slots, and only the other's has ended.
+  slots 2 3
   expect 'a source for the one that stays' '-> ok' 'watchface set 101 battery'
   until_it 'its level' 'battery LONG_TEXT shown' watchface
   expect 'none again' '-> ok' 'watchface set 101'
@@ -334,17 +350,7 @@ until_it 'the battery again' 'slot 102 [182,395][272,440] SHORT_TEXT: battery SH
 # To its source each slot is the one it was: an id for each of the two it was in, and an end before each new beginning.
 expect 'its source chosen again' '-> ok' 'watchface set 100 CountComplication'
 until_it 'asked once' '.CountComplication SHORT_TEXT shown requests=1' watchface
-logged
-python3 - "$out/runtime.log" <<'PY'
-import re, sys
-told = re.findall(r"CountComplication: (activated|deactivated) (\d+)", open(sys.argv[1], errors="replace").read())
-on, ids = set(), []
-for what, slot in told:
-    if (what == "activated") == (slot in on): sys.exit(f"wear-watch-face-check: {what} {slot} out of turn in {told}")
-    (on.add if what == "activated" else on.remove)(slot)
-    if what == "activated": ids.append(slot)
-if len(set(ids)) != 2 or len(ids) < 6: sys.exit(f"wear-watch-face-check: the two slots of CountComplication have not kept their ids in {told}")
-PY
+slots 2 6
 # A display that asks for something else of an ambient screen: the face draws the bar in white for it.
 expect 'burn-in' '-> ok' 'ambient on burnin'
 looks burnin 000000 FFFFFF left right bottom

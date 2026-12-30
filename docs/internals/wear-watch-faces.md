@@ -30,7 +30,7 @@ released then.
 - Down, up and cancel of a touch. A tap on a complication sends the data's `PendingIntent`, which the face does itself.
 - Each slot's first default source that is in the app, with the type the face names for it. Without one, the watch's own that it names (wear-complications.md "The watch's own"). `set` puts another of the app's, or one of the watch's, there, with a type both have. The data comes from
   `WearComplications` (wear-complications.md), so a face's complications are updated as that says. A source knows the slot by one id for as long as the app runs, whatever is in the slot
-  and however often the face is made again: androidx documents it as unique for the face and the slot.
+  and however often the face is made again: androidx documents it as unique for the face and the slot. A copy of the watch's own face, over the lock screen (wear-home.md), has ids of its own.
 - Only a slot that is on has a source. When the style switches one off, its source is deactivated and asked for nothing more, and when the slot is on again the source is
   activated again. A watch does so: androidx tells it the slots that are on (`setActiveComplications`), and documents `onComplicationDeactivated` for the others. `set` checks what it is given
   for a slot that is off, and keeps it for when the slot is on.

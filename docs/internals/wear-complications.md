@@ -40,7 +40,9 @@ on the app's main thread, so it is an uncaught exception there, as on a device.
   `ComplicationText`, so all that follows is the same. Without these classes the request crashed the app (`NoClassDefFoundError`), so they are
   there on every watch, and say that nothing is active until a `show`. An update names the slot only, and a source may have been replaced in it while it
   had yet to answer. So each manager the app gets keeps which sources it was told of, and an update is refused where the slot has another source or type by then
-  (`complication N is not active`). androidx gets a manager for each update. One that an app keeps, and asks again before it hands over older data, cannot be told apart.
+  (`complication N is not active`). androidx gets a manager for each update. An app that uses the Wear SDK itself may do otherwise:
+  an update by a manager that never asked is taken without this check, one that was asked again since cannot be told from a new one, and one that is kept and
+  asked only once is refused for a source that came later.
 
 ## The watch's own
 A watch has sources of its own, which a watch face asks for by number (`SystemDataSources`) and the user can choose. `WearSystemComplications` has those that need
