@@ -1419,6 +1419,44 @@ class WebViewInputTest {
     }
   }
 
+  /** A page whose height is partly the view's (100vh): with more room, higher or wider, the view is as high as it would have been at first. */
+  @Test fun aViewThatGetsMoreRoomIsMeasuredAgain() {
+    for ((width, height) in listOf(400 to 1700, 800 to 1000)) {
+      lateinit var holder: FrameLayout
+      page("", setUp = {
+        (it.web.parent as ViewGroup).removeView(it.web)
+        holder = FrameLayout(it).apply { addView(it.web, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+        it.setContentView(FrameLayout(it).apply { addView(holder, FrameLayout.LayoutParams(400, 1000)) })
+      }) {
+        load("""<style>body { margin: 0 } #a { height: 100vh } #b { height: ${1600 / density}px } @media (min-width: ${600 / density}px) { #b { height: ${600 / density}px } }</style>
+          <div id=a></div><div id=b></div>""")
+        waitFor("as high as there is room") { onMain { web.height } == 1000 }
+        Thread.sleep(500)
+        onMain { holder.layoutParams = FrameLayout.LayoutParams(width, height) }
+        val page = if (width == 400) 1600 else 600
+        waitFor("as high as its page, $width x $height") { onMain { web.height } in page..page + 10 }
+      }
+    }
+  }
+
+  /** A tap below the first pixel makes the page's window higher for a moment (Linux): that is not the page's height. */
+  @Test fun aTapDoesNotChangeTheLayout() = page("", setUp = {
+    (it.web.parent as ViewGroup).removeView(it.web)
+    it.setContentView(LinearLayout(it).apply {
+      orientation = LinearLayout.VERTICAL
+      addView(it.web, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f))
+    })
+  }) {
+    load("<style>body { margin: 0 }</style><div style='height:100vh'></div><div id=foot style='height:50px;background:#f00'></div>")
+    Thread.sleep(500)
+    val before = number("window.innerHeight")
+    repeat(5) {
+      tap(100f, 400f + it)
+      Thread.sleep(300)
+      assertEquals("the height it is laid out for, tap $it", before, number("window.innerHeight"), 0.0)
+    }
+  }
+
   /** Made as high as its page once that is there: as high as if it had been so from the start. */
   @Test fun aViewThatTakesThePagesHeightLater() = page("<div style='height:100vh'></div><div style='height:50px'></div>", setUp = {
     (it.web.parent as ViewGroup).removeView(it.web)

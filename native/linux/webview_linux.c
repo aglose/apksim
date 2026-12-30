@@ -530,6 +530,7 @@ struct SimView {
   gboolean old_facts;  // what is being told is of the page before
   gboolean leaving;  // it just fitted at the view's height: the next height is the one without it
   gboolean stays_giant;  // that one is longer than the view again, so its height depends on the view's: no more switching
+  gboolean by_view;  // the page has another height at the view's: with more room it is asked for its own again
   gboolean remeasure;  // it was laid out for the view's height, and is measured once it no longer is
 };
 
@@ -896,7 +897,7 @@ static void view_measure(SimView *v);
 
 /** The page's size. What it was laid out for changes with view_is_giant, and after a view's height it is asked once more. */
 static void view_content(SimView *v, int64_t cw, int64_t ch) {
-  if (v->old_facts) return;
+  if (v->old_facts || v->tap_resized) return;  // (the window is higher for a tap: finish_tap_click_cb asks again)
   gboolean was_giant = view_is_giant(v);
   v->content_w = cw;
   v->content_h = ch;
@@ -906,6 +907,7 @@ static void view_content(SimView *v, int64_t cw, int64_t ch) {
     is_giant = view_is_giant(v);
   }
   v->leaving = was_giant && !is_giant;
+  v->by_view = was_giant && is_giant;
   if (was_giant == is_giant) return;
   apply_size(v);
   if (was_giant) {
@@ -917,6 +919,7 @@ static void view_content(SimView *v, int64_t cw, int64_t ch) {
 static void measure_cb(SimView *v, const char *title, int64_t cw, int64_t ch, void *arg) {
   (void)title;
   (void)arg;
+  if (v->tap_resized) return;
   if (cw == v->content_w && ch == v->content_h) {
     v->leaving = FALSE;
     return;
@@ -1492,7 +1495,7 @@ static void on_load_changed(WebKitWebView *wv, WebKitLoadEvent ev, gpointer data
     // The next page is measured as a first one is: at the view's height, 100vh and a footer would stay longer than the view.
     // So is one after a page that settled on being pictured whole: without that, it counts as longer than the view, whose window is not as high.
     gboolean was_giant = view_is_giant(v);
-    v->leaving = v->stays_giant = FALSE;
+    v->leaving = v->stays_giant = v->by_view = FALSE;
     if (was_giant || view_is_giant(v)) {
       v->content_w = v->content_h = 0;
       v->remeasure = TRUE;
@@ -3189,13 +3192,15 @@ static void do_resize_ready(void *arg) {
     // The page's own size comes back as the view's: its width in a view of open width, its height a pixel or two off by rounding.
     gboolean wider = a->open_width > 0 ? v->open_width != a->open_width : v->open_width > 0 || v->width_px != MAX(a->w, 1);
     if (wider || abs(v->height_px - MAX(a->h, 1)) > ceilf(v->density)) v->leaving = v->stays_giant = FALSE;
+    gboolean more_room = v->by_view && (wider || a->h - v->height_px > ceilf(v->density));
     v->width_px = a->w > 0 ? a->w : 1;
     v->height_px = a->h > 0 ? a->h : 1;
     v->open_width = a->open_width;
     gboolean opened = a->open_height && !v->open_height;
     v->open_height = a->open_height;
     if (a->density > 0) v->density = a->density;
-    if (opened) {  // as for a page's first measurement: what is known is its height at the view's
+    if (opened || more_room) {  // as for a page's first measurement: what is known is its height at the view's
+      v->by_view = FALSE;
       v->content_w = v->content_h = 0;
       v->remeasure = TRUE;
     }
@@ -4383,6 +4388,14 @@ typedef struct TapResizeReplyCtx {
 
 static uint64_t next_tap_seq = 1;
 
+/** The window as it was before a tap, and what the page's size came to meanwhile. */
+static void end_tap_size(SimView *v) {
+  v->tap_resized = FALSE;
+  if (v->open_height && !view_is_giant(v)) v->remeasure = TRUE;
+  apply_size(v);
+  view_measure(v);
+}
+
 static void free_pending_tap(SimView *v) {
   if (v->pending_tap_click_id) {
     g_source_remove(v->pending_tap_click_id);
@@ -4416,10 +4429,7 @@ static gboolean finish_tap_click_cb(gpointer data) {
         v->pending_tap_click_id = 0;
       }
     }
-    if (v->tap_resized) {
-      v->tap_resized = FALSE;
-      apply_size(v);
-    }
+    if (v->tap_resized) end_tap_size(v);
     after_page(v, "true", c->item, c->answer, NULL);
   } else {
     cleanup_tap_data(c->item);

@@ -158,7 +158,9 @@ view wider or higher than its window can be, 4096 pixels (`aVeryLargeViewIsDrawn
 page has scrolled to. Not done: a page wider than the display in a HorizontalScrollView is still one picture from its top up
 to 16000 pixels, as its right side would be missing otherwise (`aWideAndLongPageKeepsItsRightSide`); a page that loses its
 long part by script, without a load, and keeps such a `100vh` part stays as long as that; a `wrap_content` page that fits in
-height but is wider than its view is still drawn from its left edge.
+height but is wider than its view is still drawn from its left edge. A page whose height is partly the view's is asked for its
+own again when there is more room (`aViewThatGetsMoreRoomIsMeasuredAgain`), and while the window is higher for a tap nothing
+is measured (`aTapDoesNotChangeTheLayout`).
 
 ## Input
 What a view gets as a MotionEvent or KeyEvent goes to the page, so control commands, the window, Espresso, UiAutomator and
