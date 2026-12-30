@@ -38,9 +38,11 @@ final class Interpreter {
   }
 
   /** Runs a method whose words are in the last registers. Returns a reference, or leaves a primitive in p[0]. */
-  static Object run(Vm vm, DexMethod m, long[] p, Object[] r) {
+  static Object run(Vm vm, DexMethod m, long[] p, Object[] r) { return run(vm.stack.current(), vm, m, p, r); }
+
+  private static Object run(GuestStack.Frames f, Vm vm, DexMethod m, long[] p, Object[] r) {
     try {
-      return vm.stack.interpret(vm, m, p, r);
+      return GuestStack.interpret(f, vm, m, p, r);
     } catch (UnsupportedOperationException e) {
       vm.stack.where(e, m);
       throw e;
@@ -363,8 +365,11 @@ final class Interpreter {
       if (m.insns == null) m.insns();
       size = m.registers;
     }
-    long[] np = new long[size == 0 ? 1 : size];
-    Object[] nr = new Object[size];
+    GuestStack.Frames f = vm.stack.current();
+    boolean pooled = size <= GuestStack.Frames.LARGEST && f.depth < GuestStack.Frames.POOLED;
+    int words = size == 0 ? 1 : size;
+    long[] np = pooled ? f.longs(f.depth, words) : new long[words];
+    Object[] nr = pooled ? f.refs(f.depth, words) : new Object[size];
     int to = size - n;
     if (at == 1) nr[to] = r[register(range, aa, arg, 0)];
     byte[] kinds = link.key.words;
@@ -373,8 +378,11 @@ final class Interpreter {
       if (kinds[i] == MethodKey.REF) nr[dest] = r[reg];
       else np[dest] = p[reg];
     }
-    Object result = plain ? run(vm, m, np, nr) : compiled != null ? compiled.enter(np, nr) : m != null ? vm.execute(m, np, nr) : link.hosted != null ? link.hosted.enter(np, nr) : link.platform(np, nr);
-    return result(c, pc + 3, p, r, link.key.returns, np[0], result);
+    try {
+      // What runs here copies these words or is done with them when it returns.
+      Object result = plain ? run(f, vm, m, np, nr) : compiled != null ? compiled.enter(np, nr) : m != null ? vm.execute(m, np, nr) : link.hosted != null ? link.hosted.enter(np, nr) : link.platform(np, nr);
+      return result(c, pc + 3, p, r, link.key.returns, np[0], result);
+    } finally { if (pooled) GuestStack.Frames.clear(np, nr, words); }
   }
 
   /** Stores a call's result when a move-result follows at pc. Returns the pc after it. */

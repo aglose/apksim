@@ -39,12 +39,17 @@ public final class InterpreterTest {
     expect(false, table.key("wait", "(I)V").intrinsic || table.key("name0", "()V").intrinsic);
   }
 
+  private static boolean thrown(Runnable r) {
+    try { r.run(); return false; } catch (RuntimeException e) { return true; }
+  }
+
   public static void main(String[] args) throws Exception {
     // 6,000 calls with array updates, then 40-parameter range invokes inside <clinit> and two overloads.
     for (String file : List.of("long-block.dex", "wide-calls.dex")) {
       Vm vm = new Vm(List.of(fixture(file)), "fixture");
       expect("", vm.callStatic("Lfixture/Checks;", "run", "()Ljava/lang/String;"));
       if (vm.instructions() < 6000) throw new AssertionError("missing instruction counts");
+      expect(true, vm.stack.current().clean()); // the words of its calls
       vm.trim();
       expect("", vm.callStatic("Lfixture/Checks;", "run", "()Ljava/lang/String;"));
     }
@@ -82,6 +87,11 @@ public final class InterpreterTest {
     expect(true, vm.bridgeMethods("Lfixture/Shapes;").containsKey(times.text()));
     Object impl = vm.construct("Lfixture/SuperCall3$Impl;");
     expect("impl+k", vm.call(impl, "who", "()Ljava/lang/String;"));
+    expect("impl+k", vm.call(impl, "who", "()Ljava/lang/String;"));
+    for (int i = 0; i < 2; i++) { // the second answer comes from the table of names, which has misses too
+      expect(null, thrown(() -> vm.call(impl, "nobody", "()V")) ? null : "a method that is not there");
+      expect(true, vm.stack.current().clean());
+    }
     Object klass = vm.classObject(vm.type(impl));
     Object who = vm.call(klass, "getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
         "who", new Object[0]);

@@ -94,6 +94,9 @@ final class DexClass {
   private Map<Integer, MethodLink> own;
   private String absent;
   private volatile boolean checked;
+  private static int ids;
+  /** As MethodKey.id. */
+  final int id = ids += 0x61c88647;
 
   DexClass(Vm vm, DexFile file, DexLinks links, int index) {
     this.vm = vm;

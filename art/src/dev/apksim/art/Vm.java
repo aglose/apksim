@@ -636,8 +636,7 @@ final class Vm {
     if (root == null && receiver == null && missing(owner) && !(instrumentation != null && InstrumentationApi.handles(owner)))
       throw new Thrown(new NoClassDefFoundError(binaryName(owner)));
     if (root != null) {
-      DexMethod m = root.declared(k);
-      if (m == null && receiver != null && !name.equals("<init>")) m = root.defaultMethod(k);
+      DexMethod m = named(root, k, receiver != null);
       if (m != null) {
         if (m.isStatic() != (receiver == null)) throw new Thrown(new IncompatibleClassChangeError(key));
         if (receiver == null) m.owner.initialize();
@@ -689,6 +688,22 @@ final class Vm {
       return GuestClass.forLoader(this, args[0], true, loaders.defining(caller));
     if (receiver == null && owner.equals(Handles.STATICS) && name.equals("lookup") && caller != null) return Handles.lookup(caller);
     return Core.invoke(this, owner, name, descriptor, k.params, receiver, args);
+  }
+
+  /** The method of the APK that a call by name reaches in a class, or null when the platform answers. A new path may add an interface. */
+  private record Named(DexLinks[] path, DexClass root, MethodKey key, boolean instance, DexMethod method) {}
+  private final Named[] named = new Named[1024];
+
+  /** The framework calls the same few hundred again and again, most of which the app does not have: that took every class and interface above. */
+  private DexMethod named(DexClass root, MethodKey k, boolean instance) {
+    int at = (root.id ^ k.id) >>> 22;
+    Named known = named[at];
+    DexLinks[] now = path;
+    if (known != null && known.root == root && known.key == k && known.instance == instance && known.path == now) return known.method;
+    DexMethod m = root.declared(k);
+    if (m == null && instance && !k.name.equals("<init>")) m = root.defaultMethod(k);
+    named[at] = new Named(now, root, k, instance, m);
+    return m;
   }
 
   /** Runs a DEX method with boxed words and boxes its result. */

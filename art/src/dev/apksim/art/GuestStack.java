@@ -11,9 +11,39 @@ import java.util.concurrent.ConcurrentHashMap;
  * it is interpreting, and an exception a copy of that list. Nothing is worked out until somebody reads the trace.
  */
 final class GuestStack {
-  private static final class Frames {
+  static final class Frames {
+    /** The registers of deeper calls or of larger methods are made for the call. */
+    static final int POOLED = 512, LARGEST = 256;
+    private static final long[] ZERO = new long[LARGEST];
+    private static final Object[] NULL = new Object[LARGEST];
     DexMethod[] methods = new DexMethod[64];
     int depth;
+    /**
+     * Words for what the interpreter calls from each depth, all 0 and null between calls. A call made two arrays
+     * before, a quarter of what a launch allocated. The frame at a depth waits for its callee, so nobody else can want these.
+     */
+    private final long[][] longs = new long[POOLED][];
+    private final Object[][] refs = new Object[POOLED][];
+
+    long[] longs(int at, int size) {
+      long[] have = longs[at];
+      return have != null && have.length >= size ? have : (longs[at] = new long[size + 7 & -8]);
+    }
+    Object[] refs(int at, int size) {
+      Object[] have = refs[at];
+      return have != null && have.length >= size ? have : (refs[at] = new Object[size + 7 & -8]);
+    }
+    /** For tests: nothing of a call is left once it is over. */
+    boolean clean() {
+      for (long[] p : longs) if (p != null) for (long v : p) if (v != 0) return false;
+      for (Object[] r : refs) if (r != null) for (Object v : r) if (v != null) return false;
+      return depth == 0;
+    }
+    /** After the call. References would keep what they name in memory. */
+    static void clear(long[] p, Object[] r, int size) {
+      System.arraycopy(ZERO, 0, p, 0, size);
+      System.arraycopy(NULL, 0, r, 0, size);
+    }
   }
 
   private static final DexMethod[] NONE = {};
@@ -28,7 +58,7 @@ final class GuestStack {
   /** The frames of the thread that asked last, usually the main one: a thread local is slow in C1's code, for every call. */
   private record Recent(Thread thread, Frames frames) {}
   private Recent recent;
-  private Frames current() {
+  Frames current() {
     Thread now = Thread.currentThread();
     Recent r = recent;
     if (r == null || r.thread != now) recent = r = new Recent(now, current.get());
@@ -57,8 +87,8 @@ final class GuestStack {
   private final Map<Throwable, DexMethod[]> noted = Collections.synchronizedMap(new WeakHashMap<>());
 
   /** Runs interpreted code as a frame of the calling thread. */
-  Object interpret(Vm vm, DexMethod m, long[] p, Object[] r) {
-    Frames f = current();
+  Object interpret(Vm vm, DexMethod m, long[] p, Object[] r) { return interpret(current(), vm, m, p, r); }
+  static Object interpret(Frames f, Vm vm, DexMethod m, long[] p, Object[] r) {
     int depth = f.depth;
     if (depth == f.methods.length) f.methods = Arrays.copyOf(f.methods, depth * 2);
     f.methods[depth] = m;

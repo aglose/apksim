@@ -7,7 +7,9 @@
 -XX:-DontCompileHugeMethods
 -XX:C1MaxInlineSize=12
 -XX:ReservedCodeCacheSize=128m
--Xmn16m
+-XX:NewSize=16m
+-XX:MaxNewSize=48m
+-XX:NewRatio=2
 -Xms24m
 -Xmx512m
 -Xss2m

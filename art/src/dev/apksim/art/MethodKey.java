@@ -14,6 +14,9 @@ final class MethodKey {
   final String name, descriptor, ret;
   private String text; // most keys are never asked for it
   final String[] params;
+  private static int ids;
+  /** Spreads keys over lookup tables. Equal numbers only cost speed. */
+  final int id = ids += 0x9e3779b1;
   /** Each argument word's kind, after the receiver. */
   final byte[] words;
   /** I, J, L or V. */
@@ -31,7 +34,7 @@ final class MethodKey {
       int h = 31 * name.hashCode() + descriptor.hashCode();
       for (int at = (h ^ h >>> 15) & t.length - 1; ; at = at + 1 & t.length - 1) {
         MethodKey k = t[at];
-        if (k == null || k.name.equals(name) && k.descriptor.equals(descriptor)) return k;
+        if (k == null || (k.name == name || k.name.equals(name)) && (k.descriptor == descriptor || k.descriptor.equals(descriptor))) return k;
       }
     }
 
