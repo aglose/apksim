@@ -4,6 +4,7 @@ import dev.apksim.dex.DexFile;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -47,7 +48,7 @@ public final class AnnotatedMethods {
       for (DexFile.MethodRef m : at.dex().methodsAnnotated(at.def(), annotation)) {
         int access = at.dex().methodAccess(at.def(), m.name(), m.descriptor());
         if (!Modifier.isPublic(access) || Modifier.isStatic(access) && k.isInterface() && k != c) continue;
-        if (found.entrySet().stream().anyMatch(b -> hides(b.getKey(), k) && b.getValue().dex().declaresMethod(b.getValue().def(), m.name(), m.descriptor()))) continue;
+        if (above.stream().anyMatch(b -> hides(b, k) && declaresPublic(b, found.get(b), m))) continue;
         try {
           MethodType type = MethodType.fromMethodDescriptorString(m.descriptor(), k.getClassLoader());
           MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(k, MethodHandles.lookup());
@@ -66,6 +67,22 @@ public final class AnnotatedMethods {
   /** Whether a method of {@code by} is there in place of the same one of {@code k}: that of a class before an interface's, and of what is below. */
   private static boolean hides(Class<?> by, Class<?> k) {
     return by != k && (k.isAssignableFrom(by) || k.isInterface() && !by.isInterface());
+  }
+
+  /** {@code at} is null for a class of the framework or the JDK. A private method hides none: an interface's is called past it. */
+  private static boolean declaresPublic(Class<?> c, AppClasses.Definition at, DexFile.MethodRef m) {
+    if (at != null) {
+      int access = at.dex().methodAccess(at.def(), m.name(), m.descriptor());
+      return access >= 0 && Modifier.isPublic(access);
+    }
+    try {
+      for (Method own : c.getDeclaredMethods()) {
+        if (Modifier.isPublic(own.getModifiers()) && own.getName().equals(m.name())
+            && MethodType.methodType(own.getReturnType(), own.getParameterTypes()).toMethodDescriptorString().equals(m.descriptor())) return true;
+      }
+    } catch (LinkageError e) {  // an app's class that is not in a DEX file: the log has said so
+    }
+    return false;
   }
 
   private static void interfaces(Class<?> c, Set<Class<?>> out) {

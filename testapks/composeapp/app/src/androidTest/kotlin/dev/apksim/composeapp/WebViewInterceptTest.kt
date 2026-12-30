@@ -165,7 +165,7 @@ class WebViewInterceptTest {
     assertEquals("there", evaluate(web, "document.title"))
   }
 
-  private open class ForAPage {
+  private open class ForAPage : ForAPageInJava.Base() {
     @JavascriptInterface open fun hidden() = "the one below has no annotation"
     @JavascriptInterface fun inherited(n: Int) = n + 1
   }
@@ -201,7 +201,8 @@ class WebViewInterceptTest {
     assertEquals("this", given.last)
     assertEquals("42", evaluate(web, "given.version(2)"))
     val offered = evaluate(web, "Object.keys(given).sort().join()").split(",") - "missing"  // a device may list it
-    assertEquals(listOf("fails", "fromAbove", "hello", "inherited", "keep", "version"), offered)
+    assertEquals(listOf("besideAPrivateOne", "fails", "fromAbove", "hello", "inherited", "keep", "version"), offered)
+    assertEquals("the interface's", evaluate(web, "given.besideAPrivateOne()"))
     assertEquals("an error", evaluate(web, "(() => { try { return given.fails() } catch (e) { return 'an error' } })()"))
   }
 
