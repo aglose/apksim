@@ -86,7 +86,7 @@ def timed_trace(port, record):
             answer = recording.result()
         if drawn:
             return answer
-        assert ms < 16_000, f"no frame was drawn during a trace of {ms} ms"
+        assert ms < 16_000, f"no frame was drawn during a trace of {ms} ms: {answer.stdout[:300]!r}"
         ms *= 2
         print(f"  the trace ended before the tap's frame: again, for {ms} ms")
 
