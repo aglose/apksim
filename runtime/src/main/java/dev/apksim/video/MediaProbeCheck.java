@@ -139,6 +139,26 @@ public final class MediaProbeCheck {
     check("one laced too", Math.abs(frames - (40 * 48 + 600 - 312)) <= 1, frames);
     int stated = MediaProbe.durationMs(source(webmOf(packets, new int[] {0, 40}, xiph(two), xiph(two), 27_500_000)));
     check("and its length", stated == 46, stated);
+    // 27.5 ms left out of the first block's two frames, and the next block goes on 12.5 ms after it began.
+    ByteArrayOutputStream f = webmHead(packets.tracks.get(0).csd.get(0), 0);
+    for (int at : new int[] {0, 40}) {
+      f.writeBytes(element(0xa0, element(0xa1, block(1, at, 2, xiph(two))),
+          element(0x75a2, ByteBuffer.allocate(4).putInt(at == 0 ? 0 : 27_500_000).array())));
+    }
+    f.writeBytes(element(0xa3, block(1, 53, 0x82, xiph(two))));
+    frames = all(SoundReader.open(source(f.toByteArray()))).length;
+    check("a block in the middle leaves out what it says", Math.abs(frames - (40 * 48 + 600 + 1920 - 312)) <= 48, frames);
+    byte[] several = java.util.Arrays.copyOf(packets.tracks.get(0).csd.get(0), 22);
+    several[18] = several[19] = 1;  // one stream of one channel, as family 0 has it
+    check("opus of one stream, whatever its mapping's family", opens(webmOf(webmHead(several, 0), new int[] {0, 20}, two[0], two[1], 0)), "refused");
+    several[19] = 2;
+    check("opus of several streams is not played", opens(webmOf(packets, new int[] {0, 20}, two[0], two[1], 0))
+        && !opens(webmOf(webmHead(several, 0), new int[] {0, 20}, two[0], two[1], 0)), "played");
+    byte[] mapped = java.nio.file.Files.readAllBytes(dir.resolve("files/opus.mp4"));
+    int box = new String(mapped, StandardCharsets.ISO_8859_1).indexOf("dOps") + 4;
+    boolean plain = opens(mapped) && mapped[box + 10] == 0;
+    mapped[box + 10] = 1;
+    check("nor in an mp4", plain && !opens(mapped), "played");
     // A track that begins 1 s in, whose first packet (5 ms) is all lead, then a hole.
     frames = all(SoundReader.open(source(webmOf(packets, new int[] {1000, 1100}, new byte[] {(byte) 0x88}, two[0], 0)))).length;
     check("a hole after a late start adds to its silence", Math.abs(frames - (1120 * 48 - 312)) <= 2, frames + " samples of " + (1120 * 48 - 312));
@@ -257,6 +277,12 @@ public final class MediaProbeCheck {
     for (int i = 0; i < rest.length && at + i < whole.length; i++) worst = Math.max(worst, Math.abs(rest[i] - whole[at + i]));
     check(name + ": a seek goes to the sample", Math.abs(rest.length - (whole.length - at)) <= r.channels && worst < near, rest.length + " samples of " + (whole.length - at) + ", off by " + worst);
     r.close();
+  }
+
+  private static boolean opens(byte[] file) throws Exception {
+    SoundReader r = SoundReader.open(source(file));
+    if (r != null) r.close();
+    return r != null;
   }
 
   private static short[] all(SoundReader r) throws Exception {

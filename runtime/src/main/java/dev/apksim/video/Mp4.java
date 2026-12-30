@@ -52,10 +52,32 @@ final class Mp4 {
     long endUs;
     /** An Opus stream's own gain, in 256ths of a decibel. */
     int gain;
+    /** Whether an Opus stream's channels are mapped in a way of their own ({@link #mapped}). */
+    boolean mapped;
+    /** What a WebM's blocks leave out at the end of a sample: its index to samples at 48 kHz; null for nothing. */
+    java.util.Map<Integer, Integer> trims;
 
     private long editEmpty, editStart, editLength;  // movie ticks before the media starts; media ticks skipped; movie ticks played, if one edit
     private long fragmentTicks;
     private int defDuration, defSize, defFlags;
+
+    /**
+     * Whether the channel mapping of an Opus header, from its family at [at], is more than one ordinary stream of one or two
+     * channels: several streams, or channels elsewhere. A family other than 0 may still say only that.
+     */
+    static boolean mapped(byte[] b, int at, int to, int channels) {
+      if (b[at] == 0) return false;
+      if (channels < 1 || channels > 2 || to < at + 3 + channels || b[at + 1] != 1 || b[at + 2] != channels - 1) return true;
+      for (int i = 0; i < channels; i++) if (b[at + 3 + i] != i) return true;
+      return false;
+    }
+
+    /** Whether it is Opus of several streams, which a decoder for one stream or a pair cannot play. */
+    boolean severalStreams() {
+      if (!"audio/opus".equals(mime)) return false;
+      byte[] head = csd.isEmpty() ? null : csd.get(0);
+      return head != null && head.length >= 19 && head[0] == 'O' ? mapped(head, 18, head.length, head[9] & 0xff) : mapped;
+    }
 
     boolean video() {
       return mime != null && mime.startsWith("video/");
@@ -558,6 +580,7 @@ final class Mp4 {
         case "esds" -> esds(b, x.from + 4, x.to, t);
         case "dOps" -> {
           if (x.to - x.from >= 10) t.gain = (short) be(b, x.from + 8, 2);
+          if (x.to - x.from >= 11) t.mapped = Track.mapped(b, x.from + 10, x.to, b[x.from + 1] & 0xff);
         }
         case "wave" -> {  // QuickTime
           for (Box y : boxes(b, x.from, x.to)) if (y.type.equals("esds")) esds(b, y.from + 4, y.to, t);

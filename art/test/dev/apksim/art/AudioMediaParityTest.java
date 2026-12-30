@@ -2,6 +2,7 @@ package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
 import dev.apksim.dex.DexFile.FieldRef;
+import dev.apksim.video.ContainerReader;
 import dev.apksim.video.MacCodecs;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
@@ -429,6 +430,92 @@ public final class AudioMediaParityTest {
     vm.call(pool, "release", "()V");
   }
 
+  /** What a WebM's blocks leave out is not heard, and Opus of several streams is not played. */
+  private static void opusBlocks(Vm vm) throws Exception {
+    var files = java.nio.file.Path.of("testapks/sound-fixture");
+    byte[] webm = java.nio.file.Files.readAllBytes(files.resolve("res/raw/webm.webm"));
+    var source = new ContainerReader(input(webm));
+    byte[] head = ((ByteBuffer) source.format(0).get("csd-0")).array();
+    int lead = (head[10] & 255) | (head[11] & 255) << 8;
+    source.select(0, true);
+    byte[][] packets = new byte[22][];
+    for (int i = 0; i < packets.length; i++, source.advance()) {
+      packets[i] = new byte[(int) source.size()];
+      source.read(ByteBuffer.wrap(packets[i]), 0);
+    }
+    byte[] cut = opusWebm(head, packets[20], packets[21]);
+    var reader = new ContainerReader(input(cut));
+    reader.select(0, true);
+    expect(480, reader.trim());
+    reader.advance();
+    expect(0, reader.trim());
+    byte[] one = java.util.Arrays.copyOf(head, 22), two = one.clone();
+    one[18] = one[19] = two[18] = 1;  // a mapping of another family: of one stream, and of two
+    two[19] = 2;
+    byte[] mp4 = java.nio.file.Files.readAllBytes(files.resolve("files/opus.mp4")), mapped = mp4.clone();
+    int box = new String(mp4, java.nio.charset.StandardCharsets.ISO_8859_1).indexOf("dOps") + 4;
+    mapped[box + 10] = 1;
+    expect(false, new ContainerReader(input(mp4)).severalStreams(0));
+    expect(true, new ContainerReader(input(mapped)).severalStreams(0));
+    if (!MacCodecs.supported("audio/opus", false)) {
+      System.out.println("skip Opus blocks: no decoder");
+      return;
+    }
+    expect(144_000, decoded(vm, webm));  // 3 s: its last block leaves some out too
+    expect(480 + 960 - lead, decoded(vm, cut));
+    expect(480 + 960 - lead, decoded(vm, opusWebm(one, packets[20], packets[21])));
+    expect(0, decoded(vm, opusWebm(two, packets[20], packets[21])));
+    check(decoded(vm, mp4) > 0, "Opus in an MP4");
+    expect(0, decoded(vm, mapped));
+    System.out.println("Opus blocks: what they leave out, and several streams");
+  }
+
+  /** The samples that SoundPool has of a file, 0 when it does not load. */
+  private static int decoded(Vm vm, byte[] data) throws Exception {
+    String path = vm.storage.tempDir() + "/blocks";
+    try (var file = vm.storage.new Cursor(path, true, false, true)) { file.write(0, data, 0, data.length); }
+    Object extractor = vm.construct("Landroid/media/MediaExtractor;");
+    vm.call(extractor, "setDataSource", "(Ljava/lang/String;)V", path);
+    Obj output = (Obj) vm.construct("Landroid/media/AudioOutput;");
+    int loaded = (int) vm.call(output, "load", "(Landroid/media/MediaExtractor;)Z", extractor);
+    vm.call(extractor, "release", "()V");
+    return loaded == 0 ? 0 : ((AudioMixer.Voice) output.data).clip.length;
+  }
+
+  private static ContainerReader.Input input(byte[] data) {
+    return new ContainerReader.Input() {
+      @Override public long length() { return data.length; }
+      @Override public int read(long at, byte[] out, int offset, int n) {
+        n = (int) Math.min(n, data.length - at);
+        if (n > 0) System.arraycopy(data, (int) at, out, offset, n);
+        return Math.max(-1, n);
+      }
+    };
+  }
+
+  /** Two blocks of 20 ms, the first of which leaves out its last 10. */
+  private static byte[] opusWebm(byte[] head, byte[] first, byte[] second) {
+    byte[] entry = element(0xae, element(0xd7, new byte[] {1}), element(0x86, "A_OPUS".getBytes()), element(0x63a2, head),
+        element(0xe1, element(0xb5, ByteBuffer.allocate(8).putDouble(48000).array()), element(0x9f, new byte[] {1})));
+    byte[] cluster = element(0x1f43b675, element(0xe7, new byte[] {0}),
+        element(0xa0, element(0xa1, new byte[] {(byte) 0x81, 0, 0, 0}, first), element(0x75a2, ByteBuffer.allocate(4).putInt(10_000_000).array())),
+        element(0xa3, new byte[] {(byte) 0x81, 0, 10, (byte) 0x80}, second));
+    var file = new ByteArrayOutputStream();
+    file.writeBytes(element(0x1a45dfa3, element(0x4282, "webm".getBytes())));
+    file.writeBytes(element(0x18538067, element(0x1654ae6b, entry), cluster));
+    return file.toByteArray();
+  }
+
+  private static byte[] element(int id, byte[]... parts) {
+    var out = new ByteArrayOutputStream();
+    int size = 0;
+    for (byte[] part : parts) size += part.length;
+    for (int shift = 24; shift >= 0; shift -= 8) if (id >>> shift != 0) out.write(id >>> shift);
+    out.writeBytes(ByteBuffer.allocate(4).putInt(size | 1 << 28).array());
+    for (byte[] part : parts) out.writeBytes(part);
+    return out.toByteArray();
+  }
+
   /** Hold the guest looper beyond the end of a clip. The mixer continues on its own thread. */
   private static void stalledPlayer(Vm vm, String path, int minimumFrames, int stallMs) throws Exception {
     Object player = vm.construct(PLAYER);
@@ -642,6 +729,7 @@ public final class AudioMediaParityTest {
   public static void main(String[] args) throws Exception {
     Vm vm = new Vm(List.of(), "audio-media-parity");
     vm.networkAllowed = vm.network = false;
+    opusBlocks(vm);
     if (MacCodecs.supported("audio/mp4a-latm", false)) delayedCallbacks(vm);
     if (args.length > 0) decodedPool(java.nio.file.Path.of(args[0]));
     persistentSurface(vm);

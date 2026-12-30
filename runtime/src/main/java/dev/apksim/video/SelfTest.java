@@ -330,7 +330,7 @@ public final class SelfTest {
     Thread listener = new Thread(() -> AudioTap.serve(new String[] {"audiowatch"}, asks, new java.io.PrintWriter(lines, true)), "apksim-selftest-audiowatch");
     listener.start();
     try {
-      for (int i = 0; i < 200 && !(listening.get() && AudioTap.wanted()); i++) Thread.sleep(5);
+      for (int i = 0; i < 200 && !listening.get(); i++) Thread.sleep(5);
       track.play();
       long t0 = System.nanoTime();
       int wrote = track.write(ramp, 0, frames, android.media.AudioTrack.WRITE_BLOCKING);

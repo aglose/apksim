@@ -205,6 +205,19 @@ def ways(d):
     d.play("source-late")
     length = d.heard(4.5)[2]
     check("a sound whose file is slow to open keeps to the player's clock", 1.5 < length < 2.5, f"{length:.2f} s of 3 are left after 0.8 s")
+    d.play("source-stuck")
+    d.heard(1.5)
+    m = [int(x[1]) for line in list(log) if (x := re.search(r"stuck: (\d+) threads", line))]
+    check("one start waits for a reader that is stuck, not each", bool(m) and m[-1] <= 3, f"{m} threads after 20 starts")
+    d.heard(6)
+    d.play("again")
+    before = d.heard(0.8, 0.3)[0]
+    said(log, "again: the first has ended", 5)
+    then = time.time() - d.pressed + 0.15
+    hz, _, length = d.heard(then + 0.3, then)
+    check("a player's next sound ends the one before", abs(before - 1300) < 60 and abs(hz - 500) < 30 and length < 0.4,
+          f"{before:.0f} Hz, then {hz:.0f} Hz, {length:.2f} s of sound in 0.3 s")
+    d.heard(5)
     d.play("next")
     first, second = d.heard(0.5)[0], d.heard(3, 1.3)
     check("setNextMediaPlayer", abs(first - 1100) < 60 and abs(second[0] - 600) < 20 and second[1] > 5000, f"{first:.0f} Hz, then {second[0]:.0f} Hz")
@@ -254,6 +267,9 @@ def ways(d):
     d.play("effects-big")
     m = said(log, r"big: (-?\d+) MB stay", 8)
     check("a sound unloaded while it plays is let go of at its end", m and int(m[1]) < 6, f"{m and m[1]} MB of 16")
+    d.play("effects-gone")
+    m = said(log, r"gone: loaded after (\d+) ms", 20)
+    check("a pool does not wait for the sounds of one released", m and int(m[1]) < 300, f"{m and m[1]} ms behind 60 sounds")
     d.play("effects-mix")  # last: it turns the volume down. The tone has whole cycles in each block, so the four are in step
     peak = d.heard(1.5, 0.5)[1]
     m = said(log, r"mix: volume (\d+) of (\d+)", 3)

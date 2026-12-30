@@ -74,11 +74,11 @@ public final class AudioTap {
   /** The control connection's `audiowatch [opus]`: chunks go out until the watcher hangs up. */
   public static void serve(String[] args, BufferedReader in, PrintWriter out) {
     boolean opus = args.length > 1 && args[1].equals("opus") && OpusEncoder.works();
-    out.println("ok audiowatch");
     Listener l = new Listener(out);
     l.opus = opus;
     LISTENERS.add(l);
     recount();
+    out.println("ok audiowatch");  // it misses nothing from here on
     Thread sender = new Thread(() -> {
       try {
         while (true) {

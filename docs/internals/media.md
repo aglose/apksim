@@ -56,7 +56,8 @@ extractor in order. The queue targets 1.25 seconds at normal speed or 262,144 fr
 comes first. Only a seek drops earlier PCM. When a guest callback runs late, real-time completion
 and looping wait for the remaining audio to drain. Virtual clocks still complete at guest time.
 `AudioMediaParityTest` stalls the guest looper past the end of a short AAC clip and a WAV longer
-than the queue. The mixer makes a 10 ms block at a time and makes up for late wakes, up to 90 ms on a speaker (its ring holds
+than the queue. A WebM's `DiscardPadding` is left out of each Opus block, and Opus of several streams is not heard, as in the default
+runtime (`opusBlocks`). SoundPool reports such a file as a failed load, where the default runtime loads it as a silent sound. The mixer makes a 10 ms block at a time and makes up for late wakes, up to 90 ms on a speaker (its ring holds
 100 ms) and 1 s in silence. A voice has no sound in blocks that were due before it began, or began again after a seek.
 Listeners get the time a block was due. `lateMixer` in the same test holds the thread back. Only the mixer thread opens, writes and releases
 the CoreAudio output in `libsimaudio`. A test tap sees the mixed 48 kHz stereo PCM before output
@@ -322,7 +323,7 @@ says that a sound has loaded, so a game that waits for `OnLoadCompleteListener` 
 heard, on the Mac's output and by a listener of `audiowatch` (a serve tab), as an AudioTrack is:
 
 - `SoundReader` gives a file as PCM from any place in it: WAV (8 to 32 bit, float), MP3 and ADTS (`MediaProbe.frames`; LAME's
-  delay and padding are cut, as what an MP4, Ogg Opus or a WebM's Opus (`DiscardPadding`) holds after its own end is, and the lead-in an MP4's edit list leaves out), the AAC, MP3 or Opus of the MP4 family, Ogg Opus, a WebM's Opus, and Ogg Vorbis. The codecs are `SimAudio`'s, as
+  delay and padding are cut, as what an MP4, Ogg Opus or a WebM's Opus (`DiscardPadding`, in the middle of a file too) holds after its own end is, and the lead-in an MP4's edit list leaves out), the AAC, MP3 or Opus of the MP4 family, Ogg Opus, a WebM's Opus, and Ogg Vorbis. The codecs are `SimAudio`'s, as
   MediaCodec's are. More than two channels are mixed into two (Opus with more is silent).
 - `Vorbis` is the codec in Java: AudioToolbox has none, and the Linux image's libavcodec is built without it. Compared with
   FFmpeg on six files (8 to 48 kHz, 1, 2 and 6 channels, quality -1 to 9, clicks for the short blocks): no sample differs by more
@@ -330,8 +331,8 @@ heard, on the Mac's output and by a listener of `audiowatch` (a serve tab), as a
 - `MediaSound` is a player's sound. The player's clock leads; the sound begins at the place it is told and runs beside it, on a
   thread that lives while it plays. A loop runs through and is as long as the
   player's clock has it (a codec's padding is cut, a movie's shorter sound is followed by silence), a pause is heard within 60 ms, and at the end what is left is played out, for
-  half a second at most. A track that begins later than its file, or has a hole in it, is silent there. One thread at a time reads an app's
-  MediaDataSource. It keeps one track number for `audiowatch` until the player is released: a number released is never heard
+  half a second at most, or until the same player starts another sound. A track that begins later than its file, or has a hole in it, is silent there. One thread at a time reads an app's
+  MediaDataSource, and one more waits for it, however often the player starts while that reader is stuck. It keeps one track number for `audiowatch` until the player is released: a number released is never heard
   again by a listener of Opus (`OpusTap`).
 - `ShadowSimSoundPool` decodes each sound once (the first megabyte, as a device) and mixes the pool's streams at 48 kHz into one
   output, on a thread that ends a second after the last stream. Its packets follow one another whatever their times, as in AOSP's
@@ -355,7 +356,7 @@ codec's sound begins and ends and where a seek lands (MP3 of a low bit rate, AAC
 without a hole, a WebM's end and lead-in, and a hole after a late start, and that a WebM's
 length is read without its samples (unless its header has none, as in a live recording).
 
-Not done: FLAC, AMR, MIDI, MP1 and MP2, ADPCM, A-law and mu-law WAV, Opus of more than two channels and Vorbis in a WebM (silent, with a line in the log); a MediaDataSource of unknown
+Not done: FLAC, AMR, MIDI, MP1 and MP2, ADPCM, A-law and mu-law WAV, Opus of more than two channels or of several streams, and Vorbis in a WebM (silent, with a line in the log); a MediaDataSource of unknown
 size (silent, 1 s long); a speed changes the pitch too, whatever
 `PlaybackParams.setPitch` says, and one that leaves under 1000 samples a second plays faster than the clock; VolumeShaper, aux effects and equalizers.
 Each start and seek of an MP3 or ADTS file walks its frames again from the beginning. A SoundPool resamples linearly, and a sound of a format not decoded plays silently, as loaded. A MediaPlayer's first sound in a process begins up to 0.2 s late, as its classes load.

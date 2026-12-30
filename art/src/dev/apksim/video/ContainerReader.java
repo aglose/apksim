@@ -320,6 +320,15 @@ public final class ContainerReader {
     if (i < 0) return -1;
     return wav != null ? wav.chunkTimeUs(next[0]) : track(i).pts[next[i]];
   }
+  /** Whether track [i] is Opus of several streams, for which there is no decoder here. */
+  public boolean severalStreams(int i) { return wav == null && track(i).severalStreams(); }
+
+  /** How many samples, at 48 kHz, the file leaves out at the end of the current packet (a WebM's DiscardPadding). */
+  public int trim() {
+    int i = current();
+    return wav != null || i < 0 || track(i).trims == null ? 0 : track(i).trims.getOrDefault(next[i], 0);
+  }
+
   public int flags() {
     int i = current();
     if (i < 0) return -1;

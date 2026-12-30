@@ -123,9 +123,12 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   }
 
   private void silence() {
-    if (sound != null) sound.close();
+    if (sound != null && sound.close()) tail = sound;
     sound = null;
   }
+
+  /** A sound that was let go of at its end, and may still be heard for a moment. */
+  private MediaSound tail;
 
   private final MediaSound.Player heard = new MediaSound.Player() {
     @Override public long positionMs() { return getCurrentPositionRaw(); }
@@ -182,6 +185,8 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   @Override
   public void doStart() {
     super.doStart();
+    if (tail != null) tail.pause();  // reset at its end, and already playing something else
+    tail = null;
     if (sound != null) sound.play(getCurrentPositionRaw());
   }
 

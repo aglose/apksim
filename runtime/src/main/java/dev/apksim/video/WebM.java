@@ -5,7 +5,9 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The Opus, VP8, VP9 and AV1 tracks of a WebM file, as {@link Mp4} describes tracks, for {@link ShadowSimMediaExtractor}.
@@ -28,6 +30,8 @@ final class WebM {
     /** What the block that ended with sample [padAt] leaves out at its end. */
     long padNs;
     int padAt;
+    /** The same of blocks before it. */
+    final Map<Integer, Long> pads = new HashMap<>();
   }
 
   private static final int TRACKS_MAX = 128;
@@ -149,14 +153,30 @@ final class WebM {
 
   private void pad() {
     if (padded == null || padNs <= 0) return;
+    if (padded.padNs != 0 && padded.padAt != padded.track.count) padded.pads.put(padded.padAt, padded.padNs);
     padded.padNs = padNs;
     padded.padAt = padded.track.count;
+  }
+
+  /** A block that leaves something out at its end: from its last frame, and those before it when that is shorter. */
+  private void trim(Entry e, int to, long ns) throws IOException {
+    Mp4.Track t = e.track;
+    long left = Math.round(ns * 48 / 1e6);
+    if (t.trims == null) t.trims = new HashMap<>();
+    for (int i = to - 1; i >= 0 && left > 0 && t.pts[i] == t.pts[to - 1]; i--) {
+      int samples = (int) Math.min(left, OggOpus.samples(bytes(t.offset[i], Math.min(t.size[i], 2))));
+      t.trims.put(i, samples);
+      left -= samples;
+    }
   }
 
   /** An encoder's last packet holds more than the sound: the file's last block says how much. */
   private void end(Entry e) throws IOException {
     Mp4.Track t = e.track;
-    if (e.padNs == 0 || e.padAt != t.count || t.count == 0 || !t.mime.equals("audio/opus")) return;
+    if (e.padNs == 0 || t.count == 0 || !t.mime.equals("audio/opus")) return;
+    for (Map.Entry<Integer, Long> pad : e.pads.entrySet()) trim(e, pad.getKey(), pad.getValue());
+    trim(e, e.padAt, e.padNs);
+    if (e.padAt != t.count) return;
     long last = t.pts[t.count - 1], samples = 0;
     for (int i = t.count - 1; i >= 0 && t.pts[i] == last; i--) samples += OggOpus.samples(bytes(t.offset[i], Math.min(t.size[i], 2)));
     t.endUs = Math.max(1, last + Math.round(samples * 1000 / 48.0 - e.padNs / 1000.0));

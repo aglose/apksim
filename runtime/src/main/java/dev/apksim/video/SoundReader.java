@@ -176,7 +176,7 @@ abstract class SoundReader implements Closeable {
     static SoundReader of(Mp4 file, Mp4.Track t, boolean counted) throws IOException {
       byte[] csd = t.csd.isEmpty() ? null : t.csd.get(0);
       if (t.mime.equals("audio/opus")) {
-        if (!SimAudio.opusAvailable() || t.channels > 2) return null;
+        if (!SimAudio.opusAvailable() || t.channels > 2 || t.severalStreams()) return null;
         long lead = csd != null && csd.length >= 12 && csd[0] == 'O' ? MediaProbe.opusLead(t) : t.leadUs * 48 / 1000;
         Coded c = new Coded(file, t, SimAudio.OPUS, lead);
         c.counted = counted;
@@ -296,6 +296,7 @@ abstract class SoundReader implements Closeable {
         channels = Math.max(1, SimAudio.nativeDecoderChannels(decoder));
         int frames = bytes / 2 / channels, missing = missing(i, frames);
         frames += missing;
+        if (track.trims != null) frames -= Math.min(frames, track.trims.getOrDefault(i, 0));  // the times go on from what is kept
         long time = track.pts[i], expected = base + passed * 1_000_000 / rate;
         if (begun && time == track.pts[i - 1]) time = after;  // laced in a WebM: all have their block's time
         else if (!counted && time == 0) time = -leadUs;  // Ogg's reader has no times before 0

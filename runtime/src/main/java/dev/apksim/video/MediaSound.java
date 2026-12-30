@@ -33,6 +33,7 @@ final class MediaSound {
 
   private Voice voice;
   private int running;
+  private boolean reading;  // guarded by [turn]
   private boolean closed;
   private volatile boolean unreadable;
 
@@ -62,19 +63,28 @@ final class MediaSound {
   synchronized void pause() {
     if (voice != null) voice.on = false;
     voice = null;
-    AudioTap.wake();
+    wake();
   }
 
   /** The player has come to the end: what is left of the sound, which began a moment after it, is still heard. */
   synchronized void finish() {
     if (voice != null) voice.last();
-    AudioTap.wake();
+    wake();
   }
 
-  synchronized void close() {
+  private void wake() {
+    AudioTap.wake();
+    synchronized (turn) {
+      turn.notifyAll();
+    }
+  }
+
+  /** True when the end of it is still to be heard: a player that plays something else by then cuts it with {@link #pause}. */
+  synchronized boolean close() {
     if (voice != null && !voice.last) pause();
     closed = true;
     if (running == 0) release();
+    return voice != null;
   }
 
   private synchronized void left(Voice v) {
@@ -126,9 +136,28 @@ final class MediaSound {
     @Override
     public void run() {
       long asked = System.nanoTime();
-      synchronized (turn) {
+      boolean mine = false;
+      try {
+        mine = await();
         if (System.nanoTime() - asked > 50_000_000) late = true;
-        sound(asked);
+        if (mine) sound(asked);
+      } catch (InterruptedException e) {
+        // nobody interrupts it
+      } finally {
+        synchronized (turn) {
+          if (mine) reading = false;
+          turn.notifyAll();
+        }
+        MediaSound.this.left(this);
+      }
+    }
+
+    /** Waits until nobody else reads. False when this one was replaced first: an app's reader that blocks leaves one waiting, not one a start. */
+    private boolean await() throws InterruptedException {
+      synchronized (turn) {
+        while (reading && on()) turn.wait(last ? Math.max(1, until - System.nanoTime() / 1_000_000) : 0);
+        if (reading || !on()) return false;
+        return reading = true;
       }
     }
 
@@ -205,7 +234,6 @@ final class MediaSound {
       } finally {
         drop();
         if (reader != null) reader.close();
-        MediaSound.this.left(this);
       }
     }
 

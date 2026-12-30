@@ -142,7 +142,8 @@ public class ShadowSimSoundPool extends ShadowSoundPool {
     DECODER.execute(() -> {
       Sound sound = null;
       try (in) {
-        sound = in == null ? null : decode(in);
+        // One unloaded or released before its turn is not decoded: all pools wait for this one thread.
+        sound = in == null || !loading.contains(id) ? null : decode(in);
       } catch (IOException | RuntimeException e) {
         System.err.println("[apksim] SoundPool: sound " + id + " could not be read: " + e);
       }

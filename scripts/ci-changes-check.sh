@@ -38,6 +38,7 @@ for f in testapks/{arm64-fixture/arm64-fixture,keyboard-fixture/keyboard-fixture
 done
 want "testapks/nativeinput-fixture/nativeinput-fixture.apk" "code loader package"
 want "testapks/process-fixture/process-fixture.apk" "code loader"
+want "testapks/sound-fixture/res/raw/webm.webm" "code loader"
 want "testapks/java-core-fixture/java-core.dex" "code loader"
 want "testapks/java-core-fixture/src/fixture/Net.java" "code loader"
 want "testapks/launch-priority/res/values/bools.xml" "code loader"

@@ -32,7 +32,7 @@ final class AudioMixer {
     audible = mode.equals("on") && !java.awt.GraphicsEnvironment.isHeadless();
   }
 
-  private final class Voice {
+  final class Voice {
     final int id = ++nextTrack;
     final ArrayDeque<short[]> queue = new ArrayDeque<>();
     int channels, loops, rate = 1;
@@ -312,6 +312,7 @@ final class AudioMixer {
       var format = reader.format(i);
       String mime = (String) format.get("mime");
       if (!mime.startsWith("audio/")) continue;
+      if (reader.severalStreams(i)) return false;
       v.rate = (int) format.get("sample-rate");
       v.channels = (int) format.get("channel-count");
       if (v.channels < 1 || v.channels > 2 || v.rate <= 0 || v.rate > 768000 || reader.pcmEncoding() == 0) return false;
@@ -340,7 +341,8 @@ final class AudioMixer {
       var packet = v.decoder.poll();
       bytes = packet == null ? new byte[0] : packet.bytes();
     }
+    int left = Math.min(bytes.length, reader.trim() * v.channels * 2);  // only Opus has any, and it is decoded to 16 bits at 48 kHz
     reader.advance();
-    return pcm(bytes, 0, bytes.length, reader.pcmEncoding());
+    return pcm(bytes, 0, bytes.length - left, reader.pcmEncoding());
   }
 }
