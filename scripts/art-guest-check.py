@@ -748,15 +748,18 @@ def suite(args, check):
                                      "aPageThatChangesItsMindSettles aPageThatIsRefusedAnAddressWhileItLoadsSettles "
                                      "theAppGoesToAPlaceInThePage aStoppedLoadIsThereOrIsNot",
         }, flags=("--webview", "on", "-e", "webview", "true"))
-        check("WebView navigation (errors and load races)", {
+        # A group's tests share one --timeout: the error page's fourteen languages do not fit beside all the rest.
+        check("WebView navigation (load races)", {
             "WebViewNavigationTest": "aRefusedLoadEndsTheOneBefore aStoppedLoadLeavesNoPlaceBehind "
-                                     "aFailedLoadHasAnErrorPage theAppsOwnErrorPageStays "
+                                     "aLoadThatNeverStartsIsAnError theLastOfManyLoadsIsThere "
+                                     "aLoadAsAnotherEndsIsStillTheAppsOwn aPagesOwnReloadOfWhatTheAppLoadedIsAsked",
+        }, flags=("--webview", "on", "-e", "webview", "true"))
+        check("WebView navigation (error pages)", {
+            "WebViewNavigationTest": "aFailedLoadHasAnErrorPage theAppsOwnErrorPageStays "
                                      "aFallbackThatAlsoFailsHasItsOwnErrorPage "
                                      "returningFromAnErrorRestoresTheTitleToTheApp "
                                      "aViewDestroyedInAFailedLoadIsSilent aRestoredErrorPageHasItsTitleSaid "
-                                     "theErrorPageIsNamedInTheAppsLanguage aLoadThatNeverStartsIsAnError "
-                                     "theLastOfManyLoadsIsThere aLoadAsAnotherEndsIsStillTheAppsOwn "
-                                     "aPagesOwnReloadOfWhatTheAppLoadedIsAsked",
+                                     "theErrorPageIsNamedInTheAppsLanguage",
         }, flags=("--webview", "on", "-e", "webview", "true"))
     if getattr(args, "online_webview", False):
         check("WebView localhost", {
