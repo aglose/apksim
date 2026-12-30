@@ -84,7 +84,17 @@ class WearAmbientTest {
     assertFalse(version.getMethod("isIncrementalRelease").invoke(null) as Boolean)
     assertFalse(sdk.getMethod("hasApiFeature", String::class.java).invoke(null, "wear.material3") as Boolean)
     assertNull(versionCodes.getMethod("lookup", String::class.java).invoke(null, "WEAR_VIC_1"))
-    assertFalse(sdk.getMethod("isApiVersionAtLeast", wearApiVersion).invoke(null, null) as Boolean)
+    val isApiVersionAtLeast = sdk.getMethod("isApiVersionAtLeast", wearApiVersion)
+    assertFalse(isApiVersionAtLeast.invoke(null, null) as Boolean)
+    // An app reads these to ask for a version. A constant that is missing is a NoSuchFieldError there.
+    for (name in listOf(
+      "WEAR_TIRAMISU_1", "WEAR_TIRAMISU_2", "WEAR_TIRAMISU_3", "WEAR_TIRAMISU_4", "WEAR_UDC_1", "WEAR_VIC_1",
+      "WEAR_BAKLAVA_0", "WEAR_BAKLAVA_1", "WEAR_CINNAMON_BUN_0", "WEAR_CINNAMON_BUN_1", "WEAR_CINNAMON_BUN_2",
+    )) {
+      val code = versionCodes.getField(name).get(null)
+      assertNotNull(name, code)
+      assertFalse(name, isApiVersionAtLeast.invoke(null, code) as Boolean)
+    }
 
     val ctx = ApplicationProvider.getApplicationContext<Context>()
     val getWearManager = sdk.getMethod("getWearManager", Context::class.java, Class::class.java)
