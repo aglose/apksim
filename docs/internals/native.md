@@ -225,13 +225,16 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
   `ThrowNew`, whose message ART reads with `NewStringUTF` and HotSpot still reads itself.
   The host's libraries share the table and keep HotSpot's answers (the JDK's `Class.forName` gives the JVM a class name by
   `GetStringUTFRegion`). Who calls (`jni_guest_call`) is asked only for a string in which the two differ, as a tail call takes
-  a stack walk on Linux. `GetStringUTFRegion` never lets HotSpot write such text for the app: the buffer may have the room
+  a stack walk on Linux. That walk sees the app's native method on top for a host library the method called too, so such a
+  library gets ART's answers there and HotSpot's on the Mac. apksim's own code that passes on the app's text (`assets.c`,
+  `atrace.c`, `nativeactivity.c`) therefore calls `app_new_string` and `app_string_chars` (`jniutf.h`), ART's on both. `GetStringUTFRegion` never lets HotSpot write such text for the app: the buffer may have the room
   `GetStringUTFLength` said, which is ART's.
   Cost on an M-series Mac, best of 15 rounds, HotSpot's -> ours in ns, for 11 ASCII letters / 1000 CJK characters:
   `NewStringUTF` 91 -> 98 / 2930 -> 3340, `GetStringUTFChars` 59 -> 58 / 1410 -> 1480, `GetStringUTFRegion` 32 -> 38 /
   1060 -> 1210, `GetStringUTFLength` 36 -> 61 / 420 -> 800 (one more call for the length, and a look at the chars if it differs).
   Checked by `utffixture.c` (`libloaderfixture.so`) / `NativeLoaderTest.jniTextHasFourByteCharacters`,
-  `jniTextInATailCallHasFourByteCharacters`, `jniTextThatIsNoUtf8IsReadAsArtReadsIt` and `theHostsJniTextIsUnchanged`.
+  `jniTextInATailCallHasFourByteCharacters`, `jniTextThatIsNoUtf8IsReadAsArtReadsIt` and `theHostsJniTextIsUnchanged`, and
+  `assetsReadThroughLibandroid` opens and lists an asset with an emoji in its name.
 - `System.load(path)` from the app's own code loads the file there when it is a library of this machine's and not one of
   the extracted ones; anything else is looked up in the APK by its file name, as all paths were before.
 - A native library calling `load` or `loadLibrary` on System or Runtime, or `System.mapLibraryName`, through JNI uses the same `Natives` entry

@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "elfloader.h"
+#include "jniutf.h"
 
 static JavaVM *vm;
 static jclass helper;
@@ -85,7 +86,7 @@ static void s_atrace_begin_section(const char *section_name) {
   if (!s_atrace_is_enabled()) return;
   JNIEnv *env = acquire_env();
   if (!env) return;
-  jstring name = (*env)->NewStringUTF(env, section_name ? section_name : "");
+  jstring name = app_new_string(env, section_name ? section_name : "");
   if (name) {
     jvalue args[] = {{.l = name}};
     (*env)->CallStaticVoidMethodA(env, helper, m_begin, args);
@@ -106,7 +107,7 @@ static void s_atrace_begin_async_section(const char *section_name, int32_t cooki
   if (!s_atrace_is_enabled()) return;
   JNIEnv *env = acquire_env();
   if (!env) return;
-  jstring name = (*env)->NewStringUTF(env, section_name ? section_name : "");
+  jstring name = app_new_string(env, section_name ? section_name : "");
   if (name) {
     jvalue args[] = {{.l = name}, {.i = (jint)cookie}};
     (*env)->CallStaticVoidMethodA(env, helper, m_async_begin, args);
@@ -119,7 +120,7 @@ static void s_atrace_end_async_section(const char *section_name, int32_t cookie)
   if (!s_atrace_is_enabled()) return;
   JNIEnv *env = acquire_env();
   if (!env) return;
-  jstring name = (*env)->NewStringUTF(env, section_name ? section_name : "");
+  jstring name = app_new_string(env, section_name ? section_name : "");
   if (name) {
     jvalue args[] = {{.l = name}, {.i = (jint)cookie}};
     (*env)->CallStaticVoidMethodA(env, helper, m_async_end, args);
@@ -132,7 +133,7 @@ static void s_atrace_set_counter(const char *counter_name, int64_t counter_value
   if (!s_atrace_is_enabled()) return;
   JNIEnv *env = acquire_env();
   if (!env) return;
-  jstring name = (*env)->NewStringUTF(env, counter_name ? counter_name : "counter");
+  jstring name = app_new_string(env, counter_name ? counter_name : "counter");
   if (name) {
     jvalue args[] = {{.l = name}, {.j = (jlong)counter_value}};
     (*env)->CallStaticVoidMethodA(env, helper, m_counter, args);

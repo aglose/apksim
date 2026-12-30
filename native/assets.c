@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "elfloader.h"
+#include "jniutf.h"
 
 static JavaVM *vm;
 static jclass helper;
@@ -126,7 +127,7 @@ static Asset *am_open(Manager *m, const char *name, int mode) {
   JNIEnv *env = env_for_call();
   if (!env) return NULL;
   Asset *a = NULL;
-  jstring jname = (*env)->NewStringUTF(env, name);
+  jstring jname = app_new_string(env, name);
   jobject am = (*env)->NewLocalRef(env, m->java);
   jvalue args[2] = {{.l = am}, {.l = jname}};
   jbyteArray bytes = jname && am ? (*env)->CallStaticObjectMethodA(env, helper, m_read, args) : NULL;
@@ -162,7 +163,7 @@ static Dir *am_open_dir(Manager *m, const char *name) {
   JNIEnv *env = env_for_call();
   if (!env) return NULL;
   Dir *d = calloc(1, sizeof *d);
-  jstring jname = (*env)->NewStringUTF(env, name);
+  jstring jname = app_new_string(env, name);
   jobject am = (*env)->NewLocalRef(env, m->java);
   jvalue args[2] = {{.l = am}, {.l = jname}};
   jobjectArray files = jname && am ? (*env)->CallStaticObjectMethodA(env, helper, m_files, args) : NULL;
@@ -171,7 +172,7 @@ static Dir *am_open_dir(Manager *m, const char *name) {
     d->names = calloc(n ? (size_t)n : 1, sizeof *d->names);
     for (jsize i = 0; d->names && i < n; i++) {
       jstring s = (*env)->GetObjectArrayElement(env, files, i);
-      const char *c = s ? (*env)->GetStringUTFChars(env, s, NULL) : NULL;
+      const char *c = s ? app_string_chars(env, s) : NULL;
       if (c) {
         d->names[d->count] = strdup(c);
         if (d->names[d->count]) d->count++;
@@ -238,7 +239,7 @@ static int asset_fd64(Asset *a, int64_t *start, int64_t *length) {
   JNIEnv *env = env_for_call();
   if (!env) return -1;
   int r = -1;
-  jstring jname = (*env)->NewStringUTF(env, a->name);
+  jstring jname = app_new_string(env, a->name);
   jobject am = (*env)->NewLocalRef(env, a->manager->java);
   jvalue args[2] = {{.l = am}, {.l = jname}};
   jobject afd = jname && am ? (*env)->CallStaticObjectMethodA(env, helper, m_fd, args) : NULL;

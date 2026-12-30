@@ -4,7 +4,9 @@
 // such a character is the same in both. Both JNI bridges (jnibridge.c, linux/jnibridge_linux.c) include this file.
 //
 // The table is the whole process's, and the host's own libraries keep HotSpot's answers. Who calls is asked only once a
-// string has turned out to need it: on Linux that can take a walk of the stack (jni_guest_call).
+// string has turned out to need it: on Linux that can take a walk of the stack (jni_guest_call), which cannot tell a host
+// library that the app's native method called from the app's. Where apksim's own code passes on the app's text it calls
+// the two functions of jniutf.h, which do not ask.
 #pragma once
 #include <jni.h>
 #include <stdint.h>
@@ -12,6 +14,7 @@
 #include <string.h>
 
 #include "jniload.h"
+#include "jniutf.h"
 
 static struct {
   jstring(JNICALL *new_utf)(JNIEnv *, const char *);
@@ -86,11 +89,8 @@ static int utf_chunk(JNIEnv *env, jstring s, jsize i, jsize end, jchar *chars) {
   return n < end - i && (chars[n - 1] & 0xFC00) == 0xD800 ? n - 1 : n;
 }
 
-static jstring JNICALL s_new_string_utf(JNIEnv *env, const char *utf) {
-  size_t n = utf ? strlen(utf) : 0;
-  if (utf_plain((const unsigned char *)utf, n) || !jni_guest_call(env, __builtin_return_address(0))) {
-    return jni_strings.new_utf(env, utf);
-  }
+// A string of the n bytes at utf as ART reads them, or NULL with an OutOfMemoryError.
+static jstring utf_new(JNIEnv *env, const char *utf, size_t n) {
   jchar *chars = n <= SIZE_MAX / sizeof *chars ? malloc(n * sizeof *chars) : NULL;
   size_t length = chars ? utf_decode((const unsigned char *)utf, n, chars) : 0;
   jstring s = NULL;
@@ -102,6 +102,19 @@ static jstring JNICALL s_new_string_utf(JNIEnv *env, const char *utf) {
   }
   free(chars);
   return s;
+}
+
+static jstring JNICALL s_new_string_utf(JNIEnv *env, const char *utf) {
+  size_t n = utf ? strlen(utf) : 0;
+  if (utf_plain((const unsigned char *)utf, n) || !jni_guest_call(env, __builtin_return_address(0))) {
+    return jni_strings.new_utf(env, utf);
+  }
+  return utf_new(env, utf, n);
+}
+
+jstring app_new_string(JNIEnv *env, const char *utf) {
+  size_t n = utf ? strlen(utf) : 0;
+  return utf_plain((const unsigned char *)utf, n) ? (*env)->NewStringUTF(env, utf) : utf_new(env, utf, n);
 }
 
 static jsize JNICALL s_get_string_utf_length(JNIEnv *env, jstring s) {
@@ -130,12 +143,8 @@ static char *utf_find_pair(char *s) {
   return NULL;
 }
 
-static const char *JNICALL s_get_string_utf_chars(JNIEnv *env, jstring s, jboolean *copy) {
-  if (!s) return NULL;  // as ART; HotSpot crashes
-  char *chars = (char *)jni_strings.utf_chars(env, s, copy);
-  char *from = chars ? utf_find_pair(chars) : NULL;
-  if (!from || !jni_guest_call(env, __builtin_return_address(0))) return chars;
-  // HotSpot's copy is the caller's until ReleaseStringUTFChars frees it, and four bytes fit where six were.
+// Makes four bytes of every pair from the first one, from, on. They fit where six were.
+static void utf_join_pairs(char *from) {
   char *out = from;
   while (from) {
     const unsigned char *p = (const unsigned char *)from;
@@ -147,13 +156,29 @@ static const char *JNICALL s_get_string_utf_chars(JNIEnv *env, jstring s, jboole
     out += between;
     from = next;
   }
+}
+
+static const char *JNICALL s_get_string_utf_chars(JNIEnv *env, jstring s, jboolean *copy) {
+  if (!s) return NULL;  // as ART; HotSpot crashes
+  char *chars = (char *)jni_strings.utf_chars(env, s, copy);  // the caller's own copy until ReleaseStringUTFChars frees it
+  char *pair = chars ? utf_find_pair(chars) : NULL;
+  if (pair && jni_guest_call(env, __builtin_return_address(0))) utf_join_pairs(pair);
+  return chars;
+}
+
+const char *app_string_chars(JNIEnv *env, jstring s) {
+  char *chars = s ? (char *)(*env)->GetStringUTFChars(env, s, NULL) : NULL;
+  char *pair = chars ? utf_find_pair(chars) : NULL;
+  if (pair) utf_join_pairs(pair);
   return chars;
 }
 
 // Never HotSpot's call for text with surrogates: the caller's buffer may have room for ART's four bytes only.
 static void JNICALL s_get_string_utf_region(JNIEnv *env, jstring s, jsize start, jsize length, char *buf) {
   // What fits in one chunk has its bounds checked as that is read, which saves short text a call into the JVM.
-  if (start < 0 || length <= 0 || (length > UTF_CHUNK && length > (*env)->GetStringLength(env, s) - start)) {
+  // One that ends past the last int is out of bounds too: start + length would overflow.
+  if (start < 0 || length <= 0 || start > INT32_MAX - length ||
+      (length > UTF_CHUNK && length > (*env)->GetStringLength(env, s) - start)) {
     jni_strings.utf_region(env, s, start, length, buf);  // throws, or has nothing to write
     return;
   }

@@ -124,6 +124,15 @@ const char *check_utf(JNIEnv *env) {
   if (!thrown || !(*env)->IsInstanceOf(env, thrown, (*env)->FindClass(env, "java/lang/StringIndexOutOfBoundsException")))
     FAIL("a region past the end throws no StringIndexOutOfBoundsException");
   if (buf[0] != 'k') FAIL("a region past the end is written");
+  buf[0] = 'k';
+  (*env)->GetStringUTFRegion(env, s, 1, 0x7FFFFFFF, buf);
+  thrown = (*env)->ExceptionOccurred(env);
+  (*env)->ExceptionClear(env);
+  if (!thrown || buf[0] != 'k') FAIL("a region that ends past the last int does not throw");
+  (*env)->GetStringUTFRegion(env, s, 0x7FFFFFFF, 2, buf);
+  thrown = (*env)->ExceptionOccurred(env);
+  (*env)->ExceptionClear(env);
+  if (!thrown || buf[0] != 'k') FAIL("a region from the last int does not throw");
   if ((*env)->NewStringUTF(env, NULL)) FAIL("NewStringUTF(NULL) is not NULL");
   return "ok";
 }

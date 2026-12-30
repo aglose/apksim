@@ -1066,13 +1066,15 @@ class NativeLoaderTest {
 
   // The host's own libraries share the JNI table and keep modified UTF-8: the JDK's Class.forName hands the JVM a name so.
   @Test fun theHostsJniTextIsUnchanged() {
+    LoaderFixture.emoji()  // the table is the app's from its first native library on
     val name = "dev.apksim.\uD83D\uDE00"
     val error = assertThrows(ClassNotFoundException::class.java) { Class.forName(name, false, String::class.java.classLoader) }
     assertTrue(error.message, error.message!!.replace('/', '.').contains(name))
   }
 
   // The APK's assets through AAssetManager_*/AAsset_*/AAssetDir_* (Flutter's engine reads flutter_assets so), on the
-  // test's thread and on a native thread: lengths, buffer, read, seek, a folder's files, a stored asset's descriptor.
+  // test's thread and on a native thread: lengths, buffer, read, seek, a folder's files, a stored asset's descriptor,
+  // an asset with an emoji in its name.
   @Test fun assetsReadThroughLibandroid() =
     assertEquals("ok", LoaderFixture.assets(InstrumentationRegistry.getInstrumentation().targetContext.assets))
 

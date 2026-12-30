@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "elfloader.h"
+#include "jniutf.h"
 
 typedef struct ANativeActivity ANativeActivity;
 
@@ -130,7 +131,7 @@ static void set_error(const char *message) { snprintf(g_error, sizeof g_error, "
 
 static char *copy_string(JNIEnv *env, jstring value, const char *fallback) {
   if (value == NULL) return strdup(fallback);
-  const char *chars = (*env)->GetStringUTFChars(env, value, NULL);
+  const char *chars = app_string_chars(env, value);
   if (chars == NULL) return NULL;
   char *copy = strdup(chars);
   (*env)->ReleaseStringUTFChars(env, value, chars);
@@ -139,7 +140,7 @@ static char *copy_string(JNIEnv *env, jstring value, const char *fallback) {
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_NativeActivityBridge_takeError(JNIEnv *env, jclass cls) {
   (void)cls;
-  jstring message = (*env)->NewStringUTF(env, g_error);
+  jstring message = app_new_string(env, g_error);
   g_error[0] = 0;
   return message;
 }

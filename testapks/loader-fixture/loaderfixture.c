@@ -1857,6 +1857,20 @@ static const char *assets_on(AAssetManager *am) {
   d = AAssetManager_openDir(am, "loader-fixture/no-such-folder");  // an empty folder (NULL allowed too)
   if (d && AAssetDir_getNextFileName(d)) FAIL("a missing folder listed a file");
   if (d) AAssetDir_close(d);
+
+  // A name with four-byte UTF-8, in and out.
+  a = AAssetManager_open(am, "loader-fixture/sub/\xF0\x9F\x98\x80.ogg", AASSET_MODE_BUFFER);
+  if (!a) FAIL("an asset with an emoji in its name does not open");
+  fd = AAsset_openFileDescriptor64(a, &start64, &len64);
+  if (fd < 0) FAIL("an asset with an emoji in its name gave no file descriptor");
+  close(fd);
+  if (len64 != AAsset_getLength64(a)) FAIL("its descriptor's length is %lld", (long long)len64);
+  AAsset_close(a);
+  d = AAssetManager_openDir(am, "loader-fixture/sub");
+  int emoji = 0;
+  for (const char *n; d && (n = AAssetDir_getNextFileName(d));) emoji += !strcmp(n, "\xF0\x9F\x98\x80.ogg");
+  if (d) AAssetDir_close(d);
+  if (emoji != 1) FAIL("openDir listed the emoji's name %d times", emoji);
   return "ok";
 }
 static void *assets_thread(void *am) { return (void *)assets_on(am); }
