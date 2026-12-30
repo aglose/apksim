@@ -32,7 +32,7 @@ USES = {"webview": "WebView pages do not load", "telephony-sms": "SMS are not se
         "microphone": "MediaRecorder records silence"}
 PAGES = {"webview-network": "WebView does not call shouldInterceptRequest for localhost with a port or without a network, this Mac's own addresses",
          "webview-input": "WebView pages have no date, time, colour or file picker",
-         "webview-dialogs": "WebView pages have no alert"}  # where pages load (dev.apksim.webview)
+         "webview-dialogs": "WebView does not ask about a page's beforeunload"}  # where pages load (dev.apksim.webview)
 failures = 0
 
 

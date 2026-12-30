@@ -14,6 +14,7 @@ tests    WebViewPageTest: a page from memory with its callbacks in order, its sc
          WebViewInterceptTest: pages and their parts that the app answers itself (shouldInterceptRequest), of addresses no server has.
          WebViewLocalhostTest: an app's own pages at https://localhost and http://localhost, and what they ask of servers.
          WebViewTreeTest: the page in the accessibility tree, and what is done through it.
+         WebViewDialogsTest: alert, confirm and prompt, answered by the app and in the framework's dialogs.
          WebViewProviderTest too: the WebView's package, which apps ask for
 offline  the same under --no-network
 closed   in an app without the INTERNET permission (the test app with another name for it) nothing a page tries reaches a TCP and a UDP
@@ -59,6 +60,7 @@ NAVIGATION_TEST = "dev.apksim.composeapp.WebViewNavigationTest"
 INTERCEPT_TEST = "dev.apksim.composeapp.WebViewInterceptTest"
 LOCALHOST_TEST = "dev.apksim.composeapp.WebViewLocalhostTest"
 TREE_TEST = "dev.apksim.composeapp.WebViewTreeTest"
+DIALOGS_TEST = "dev.apksim.composeapp.WebViewDialogsTest"
 NETWORK_TEST = "dev.apksim.composeapp.WebViewNetworkTest"
 # The addresses the tests' pages name have nobody there, and no resolver is asked for them.
 UNREACHED = [a for h in ("example", "other", "bank", "no") for a in ("--network-host", f"{h}.invalid=127.0.0.1:1")]
@@ -118,7 +120,7 @@ def cost(out, port):
               and "Page untouched" in nodes and node in classes.read_text(), (state, read, nodes))
 
 
-def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},{INTERCEPT_TEST},{TREE_TEST},dev.apksim.composeapp.WebViewProviderTest", least=124, skips=12, extras=(), app=APP):
+def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},{INTERCEPT_TEST},{TREE_TEST},{DIALOGS_TEST},dev.apksim.composeapp.WebViewProviderTest", least=131, skips=12, extras=(), app=APP):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
                         tests, "-e", "webview", "true", *extras, str(app)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)

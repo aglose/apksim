@@ -2091,33 +2091,43 @@ static gboolean on_script_dialog(WebKitWebView *wv, WebKitScriptDialog *dialog, 
   SimView *v = (SimView *)data;
   if (v->destroyed) return TRUE;
   WebKitScriptDialogType dt = webkit_script_dialog_get_dialog_type(dialog);
-  if (dt == WEBKIT_SCRIPT_DIALOG_ALERT) {
-    emit1(EV_DIALOG, v->ident, 0, 0, 0, "alert");
-    return TRUE;
-  }
-  if (dt == WEBKIT_SCRIPT_DIALOG_CONFIRM || dt == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM) {
+  if (dt == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM) {
     webkit_script_dialog_confirm_set_confirmed(dialog, FALSE);
-    emit1(EV_DIALOG, v->ident, 0, 0, 0, "confirm");
+    emit1(EV_DIALOG, v->ident, 0, 0, 0, "beforeunload");
     return TRUE;
   }
-  if (dt == WEBKIT_SCRIPT_DIALOG_PROMPT) {
-    const char *msg = webkit_script_dialog_get_message(dialog);
-    if (!msg || !bridge_prefix || !g_str_has_prefix(msg, bridge_prefix)) {
-      webkit_script_dialog_prompt_set_text(dialog, NULL);
-      emit1(EV_DIALOG, v->ident, 0, 0, 0, "prompt");
-      return TRUE;
-    }
-    int64_t call_id = next_call_id++;
-    BridgeCall *bc = malloc(sizeof(BridgeCall));
-    bc->view_id = v->ident;
-    bc->dialog = webkit_script_dialog_ref(dialog);
-    int64_t *kp = malloc(sizeof(int64_t));
-    *kp = call_id;
-    g_hash_table_insert(bridge_calls, kp, bc);
+  const char *msg = webkit_script_dialog_get_message(dialog);
+  if (!msg) msg = "";
+  int64_t call_id = next_call_id++;
+  BridgeCall *bc = malloc(sizeof(BridgeCall));
+  bc->view_id = v->ident;
+  bc->dialog = webkit_script_dialog_ref(dialog);  // the page's script waits until it is closed
+  int64_t *kp = malloc(sizeof(int64_t));
+  *kp = call_id;
+  g_hash_table_insert(bridge_calls, kp, bc);
+  const char *uri = webkit_web_view_get_uri(v->web);
+  char *said[4] = {"prompt", (char *)(uri ? uri : ""), (char *)msg, ""};
+  if (dt != WEBKIT_SCRIPT_DIALOG_PROMPT) {
+    said[0] = dt == WEBKIT_SCRIPT_DIALOG_ALERT ? "alert" : "confirm";
+    emit_v(EV_DIALOG, v->ident, call_id, 0, 0, 4, said);
+  } else if (bridge_prefix && g_str_has_prefix(msg, bridge_prefix)) {
     emit1(EV_BRIDGE, v->ident, call_id, 0, 0, msg + strlen(bridge_prefix));
-    return TRUE;
+  } else {
+    const char *text = webkit_script_dialog_prompt_get_default_text(dialog);
+    if (text) said[3] = (char *)text;
+    emit_v(EV_DIALOG, v->ident, call_id, 0, 0, 4, said);
   }
   return TRUE;
+}
+
+// NULL: cancelled. Frees the call.
+static void answer_dialog(BridgeCall *bc, const char *result) {
+  WebKitScriptDialogType dt = webkit_script_dialog_get_dialog_type(bc->dialog);
+  if (dt == WEBKIT_SCRIPT_DIALOG_PROMPT) webkit_script_dialog_prompt_set_text(bc->dialog, result);
+  else if (dt == WEBKIT_SCRIPT_DIALOG_CONFIRM) webkit_script_dialog_confirm_set_confirmed(bc->dialog, result != NULL);
+  webkit_script_dialog_close(bc->dialog);
+  webkit_script_dialog_unref(bc->dialog);
+  free(bc);
 }
 
 typedef struct ResCtx {
@@ -3144,17 +3154,14 @@ static void do_destroy_ready(void *arg) {
   v->destroyed = TRUE;
   g_hash_table_remove(views, &ident);
 
-  // Close any pending @JavascriptInterface prompt dialogs owned by this view.
+  // Close what this view's page still waits for: a @JavascriptInterface call, or a dialog.
   GHashTableIter it;
   gpointer k, val;
   g_hash_table_iter_init(&it, bridge_calls);
   while (g_hash_table_iter_next(&it, &k, &val)) {
     BridgeCall *bc = (BridgeCall *)val;
     if (bc->view_id == ident) {
-      webkit_script_dialog_prompt_set_text(bc->dialog, NULL);
-      webkit_script_dialog_close(bc->dialog);
-      webkit_script_dialog_unref(bc->dialog);
-      free(bc);
+      answer_dialog(bc, NULL);
       g_hash_table_iter_remove(&it);
     }
   }
@@ -4261,10 +4268,7 @@ static void do_answer(void *arg) {
   AnswerArg *a = (AnswerArg *)arg;
   BridgeCall *bc = g_hash_table_lookup(bridge_calls, &a->call_id);
   if (bc) {
-    webkit_script_dialog_prompt_set_text(bc->dialog, a->result);
-    webkit_script_dialog_close(bc->dialog);
-    webkit_script_dialog_unref(bc->dialog);
-    free(bc);
+    answer_dialog(bc, a->result);
     g_hash_table_remove(bridge_calls, &a->call_id);
   }
   free(a->result);

@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.RemoteException;
 import android.os.ServiceManager;
 import android.webkit.IWebViewUpdateService;
+import android.webkit.JsResult;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewFactoryProvider;
@@ -38,6 +39,10 @@ public final class WebViewShadows {
       return userAgent(context);
     }
   }
+
+  /** In place of Robolectric's two, whose cancel() tells nobody: here the framework's own code runs. */
+  @Implements(JsResult.class)
+  public static class ShadowSimJsResult {}
 
   /** In place of Robolectric's ShadowWebView, which answers every method itself: here WebView's own code runs. */
   @Implements(WebView.class)

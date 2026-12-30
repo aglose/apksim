@@ -172,6 +172,7 @@ On an Apple Silicon Mac (macOS 14 or later, backed by WKWebView) and in the Linu
 - A file, a PDF too, or an `<a download>` link calls the app's `DownloadListener`, also for `blob:` and `data:` addresses. The page stays.
 - Pages from the app load with their parts: `file:///android_asset/`, `file:///android_res/`, the app's files if `setAllowFileAccess` is on, and `content:` addresses.
 - `shouldInterceptRequest` is asked about a page, its parts, `fetch`, frames and workers, so pages an app answers itself (`WebViewAssetLoader`) load, without the `INTERNET` permission too.
+- `alert`, `confirm` and `prompt` ask the app's `WebChromeClient`, or else show Android's own dialog, and the page waits for the answer.
 - Copy and paste in a page use the simulated device's clipboard.
 - The page's elements are in `nodes`, `tap-text`, `ui tree`, `uiautomator dump` and UiAutomator, with their HTML ids as resource ids.
   Password fields show bullets even when the page gives them another ARIA role. The app's sign-in (`autofill`) ignores the page
@@ -198,7 +199,7 @@ What does not work yet:
   `100vh` is then the view's height; in a view that is as high as its page it is next to nothing. A page that a script makes short again, without a new load, can keep the view too high if its height depends on the view's (`100vh`, `@media (min-height)`).
   In a `HorizontalScrollView`, a page wider than the display and longer than the view shows only its top (above 16,000 pixels it scrolls, and its right side is missing). A page that fits in height but is wider than its view is drawn from its left edge, wherever it has scrolled to.
 - **Drawing a page that is in no window** (to make an image of it) works a moment after `onPageFinished`, not within it.
-- **`alert`, `confirm` and `prompt`** are dismissed at once.
+- **`beforeunload`.** `WebChromeClient.onJsBeforeUnload` is not called. With `--engine art`, a dialog the `WebChromeClient` leaves alone is dismissed, without Android's own.
 - **Algorithmic darkening, service worker settings and tracing.** `WebSettingsCompat.setAlgorithmicDarkeningAllowed`, `ServiceWorkerController` and `TracingController` can be called and keep what they are given, but a page without a dark theme of its own stays light, service workers do not follow their settings, and a trace has no events.
 
 Pages require a WebKit version on which apksim can turn off DNS prefetching or verify that the proxy prevents it. This includes macOS 15.7.7.

@@ -444,6 +444,10 @@ public final class Mac {
             nativeAnswer(key, result);
           }
         });
+        case EV_DIALOG -> {
+          if (v == null) nativeAnswer(key, null);
+          else onMain(() -> v.event(type, n, s));
+        }
         case EV_POLICY -> {
           if (!dev.apksim.HostOs.MAC && s.length > 3) {
             savePost(id, n[2], s[0], s[3].isEmpty() ? new byte[0] : java.util.Base64.getDecoder().decode(s[3]));

@@ -60,6 +60,7 @@ public interface BrowserProvider {
     void text(long token, int what, String text, int start, int length);
     void command(long token, String name, String clip);
     void key(long token, boolean down, int code, String text, int modifiers, boolean repeat, String command, String clip);
+    /** The answer to EV_BRIDGE, or to an EV_DIALOG with a call: null is cancelled, else what was typed or "". */
     void answerBridge(long callId, String jsonResult);
     @Override void close();
   }

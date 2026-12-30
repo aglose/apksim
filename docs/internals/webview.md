@@ -8,7 +8,7 @@ WebView work; issue 916 has the wider design). Before, `android.webkit.WebView` 
 what it was given and loaded nothing. `apksim beam`, Linux images built with `--build-arg ENABLE_WEBVIEW=0`, and `--jvm -Dapksim.webview=false` still have that stand-in
 (`ShadowKnownGaps$ShadowAnnouncedWebView`), which says so once.
 
-**Pages have no dialogs yet, and `shouldInterceptRequest` is not called for this Mac's own addresses and sites WebKit takes only the real certificate for.** Each of these says so when an app meets it.
+**`shouldInterceptRequest` is not called for this Mac's own addresses and sites WebKit takes only the real certificate for.** apksim says so when an app meets it.
 Message ports only reach the other end in the app ("Not done" below).
 
 ## The shared browser provider and standalone ART
@@ -494,6 +494,18 @@ there is no page. A tap and a key do give a page that right, and the clipboard i
 - `evaluateJavascript` gives JSON as Chromium does (`undefined` is `null`; numbers in their shortest form). `loadData` decodes
   percent escapes and base64, and takes a charset in the MIME type.
 
+## alert, confirm and prompt
+`EV_DIALOG`, with a call that the page's script waits for (issue 1676). `SimWebView.dialog` asks `WebChromeClient` first (`onJsAlert`, `onJsConfirm`, `onJsPrompt`), which may
+answer at once or later. If it returns false, the framework's own `JsDialogHelper` shows its AlertDialog; without a client, or an activity to show it in, the page's dialog is
+cancelled. `answerBridge` takes the answer back, as for a `@JavascriptInterface` call: null is cancelled, else what was typed, or "".
+- **Native side:** Linux keeps the `WebKitScriptDialog` (`webkit_script_dialog_ref`), a Mac the panel's completion handler, both in the table of bridge calls, so a view that is
+  destroyed answers what is open. An answer for a call that is over does nothing.
+- **Robolectric's shadows** of `JsResult` and `JsPromptResult` tell nobody of `cancel()`: `ShadowSimJsResult` is empty, so the framework's own code runs.
+- **While one is open** the page's scripts stand still, and with them `evaluateJavascript`, input and pictures, so `settle` does not wait for the page.
+- **A load of the app's cancels it** (`dismiss`), and those the page opens before that load has begun: WebKit would not begin it before the answer. The framework's AlertDialog stays on screen, and its answer is for nobody.
+- **The address** is the page's (a text's base address). For a frame it is the frame's on a Mac; WebKitGTK does not say which frame asked, so there it is the page's.
+- `WebViewDialogsTest` (7 tests, only with `-e webview true`). Not compared with a device. The interpreter (`--engine art`) asks the client too, and dismisses what it leaves alone.
+
 ## Back and forward
 `PageHistory` is the list (`canGoBack`, `goBack`, `copyBackForwardList`, `clearHistory`, `saveState`...). WebKit's own is not enough: it has no item for
 `loadDataWithBaseURL`'s texts, which leaves it at the page before, nor for a load that failed, whose error page has an entry on a device.
@@ -725,7 +737,7 @@ elements without knowing of pages. It was one empty view before.
 - This Mac's own addresses are not seen by the proxy: they are not recorded, shaped or taken offline. An address with a port browsers do not go to
   (`http://127.0.0.1:1/`) shows about:blank and no error.
 - Known gap `webview-input`: pickers for date, time, colour and files, pinch zoom, and selecting text with a long press (no handles,
-  no copy and paste menu). `alert`, `confirm`, `prompt`: `webview-dialogs`, each answered as dismissed.
+  no copy and paste menu). `beforeunload`: `webview-dialogs`; `WebChromeClient.onJsBeforeUnload` is never called.
 - Arguments of a `@JavascriptInterface` method are converted more kindly than Chromium is known to (`JsBridge.toJava`): `'2'`
   for an `int` is 2, where Chromium gives 0, and `undefined` for a `String` is null, where it gives `"undefined"`. That is
   from what is known of Chromium's code: compare with a device before changing it.

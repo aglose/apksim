@@ -42,7 +42,7 @@ enum {                 // the same numbers in Mac.java
   EV_EVAL = 8,         // callback | json
   EV_FRAME = 9,        // width, height, EV_INPUT's count when it was taken (pixels: BGRA premultiplied, freed by nativeFree)
   EV_SIZE = 10,        // content width, height (CSS px)
-  EV_DIALOG = 11,      // | alert, confirm or prompt
+  EV_DIALOG = 11,      // call | alert, confirm or prompt, address, message, default text, "frame" when it is not the page's own
   EV_CRASHED = 12,      // 1: no page could be made | why
   EV_BLOCKED = 13,      // | url
   EV_STOPPED = 14,      // nativeStop's token | url
@@ -1971,22 +1971,21 @@ static NSString *methodOf(id load) {
   done(nil);
 }
 
-- (void)webView:(WKWebView *)w runJavaScriptAlertPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(void))done {
+// The page's script waits until Java answers (nativeAnswer): nil is cancelled.
+- (void)dialog:(NSString *)type says:(NSString *)message text:(NSString *)text of:(WKFrameInfo *)frame then:(void (^)(NSString *))done {
   long long k = nextCall++;
-  void (^finish)(void) = [done copy];
-  calls[@(k)] = [^(NSString *ans) { finish(); } copy];
+  calls[@(k)] = [done copy];
   callOwner[@(k)] = @(ident);
-  NSString *u = frame.request.URL.absoluteString ?: w.URL.absoluteString ?: @"";
-  emit(EV_DIALOG, ident, k, 0, 0, @[@"alert", u, message ?: @""]);
+  NSString *at = frame.request.URL.absoluteString ?: web.URL.absoluteString ?: @"";
+  emit(EV_DIALOG, ident, k, 0, 0, @[type, at, message ?: @"", text ?: @"", frame && !frame.isMainFrame ? @"frame" : @""]);
+}
+
+- (void)webView:(WKWebView *)w runJavaScriptAlertPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(void))done {
+  [self dialog:@"alert" says:message text:nil of:frame then:^(NSString *answer) { done(); }];
 }
 
 - (void)webView:(WKWebView *)w runJavaScriptConfirmPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(BOOL))done {
-  long long k = nextCall++;
-  void (^finish)(BOOL) = [done copy];
-  calls[@(k)] = [^(NSString *ans) { finish(ans != nil); } copy];
-  callOwner[@(k)] = @(ident);
-  NSString *u = frame.request.URL.absoluteString ?: w.URL.absoluteString ?: @"";
-  emit(EV_DIALOG, ident, k, 0, 0, @[@"confirm", u, message ?: @""]);
+  [self dialog:@"confirm" says:message text:nil of:frame then:^(NSString *answer) { done(answer != nil); }];
 }
 
 static NSString *frameOrigin(WKFrameInfo *frame) {
@@ -2013,11 +2012,7 @@ static NSString *urlOrigin(NSURL *url) {
 - (void)webView:(WKWebView *)w runJavaScriptTextInputPanelWithPrompt:(NSString *)prompt defaultText:(NSString *)defaultText
     initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSString *))done {
   if (![prompt hasPrefix:bridgePrefix]) {
-    long long k = nextCall++;
-    calls[@(k)] = [done copy];
-    callOwner[@(k)] = @(ident);
-    NSString *u = frame.request.URL.absoluteString ?: w.URL.absoluteString ?: @"";
-    emit(EV_DIALOG, ident, k, 0, 0, @[@"prompt", u, prompt ?: @"", defaultText ?: @""]);
+    [self dialog:@"prompt" says:prompt text:defaultText of:frame then:done];
     return;
   }
   // A @JavascriptInterface or WebMessages call: carry the frame's real origin and main-frame bit from WebKit.
