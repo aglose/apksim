@@ -187,6 +187,11 @@ public final class AwayActivity extends Activity {
     return takes(root).length != 0 && takes(root)[0] != Integer.MIN_VALUE;
   }
 
+  /** Whether ROOT is the window of a stand-in. */
+  static boolean shows(View root) {
+    return root != null && TestActivities.activityOf(root) instanceof AwayActivity a && a.getWindow().peekDecorView() == root;
+  }
+
   /** Whether a touch at X, Y is for ROOT, if that is a stand-in's window. */
   static boolean takes(View root, float x, float y) {
     int[] t = takes(root);
@@ -406,6 +411,10 @@ public final class AwayActivity extends Activity {
       lost = status;
       finished(RESULT_CANCELED, null);
     });
+  }
+
+  boolean over() {
+    return over;
   }
 
   /** It is over and its process has ended, or never started: nothing answers for it any more. */

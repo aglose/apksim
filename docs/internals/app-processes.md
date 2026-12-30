@@ -130,6 +130,10 @@ with the first are counted in both.
   draws (`keyboard soft on`) does not come up for its text fields; typing works.
   `getTaskId`, `isTaskRoot` and `getAppTasks` there see that process's activities alone; removing the task or bringing it to the front is for the whole of it (`tellTask`). The history of a touch (`getHistorySize`) is not passed on.
 - `process-death` makes an activity of another process anew without its saved state.
+- The flight recorder: a recording has neither the `tap-text`, `clear-text`, `replace64` and `recreate` that such an activity's process
+  answers nor its state in a checkpoint, so a replay differs from there on. All that is typed there is left out (`FlightRecorder.passwordFocused`), as only that
+  process knows whether the field takes a password.
+- The answer of a command that reads the screen is an error when it has more than 4 million characters (`AwayActivities.MAX_ANSWER`).
 - ProcessPhoenix's activity runs in the default process, whose end it brings about (`Restarts`).
 - When its process ends, an activity finishes with RESULT_CANCELED. A device makes one that had stopped again when the user returns to it.
 - Alarms and jobs belong to the process that makes them: they end with it, another process's JobScheduler does not list or

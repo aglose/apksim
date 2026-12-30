@@ -33,7 +33,7 @@ public class HereDialog extends Activity {
   @Override
   protected void onResume() {
     super.onResume();
-    Log.i("Processes", "WEB HereDialog resumed");
+    Log.i("Processes", "WEB HereDialog resumed" + WebActivity.now());
   }
 
   @Override
@@ -44,7 +44,7 @@ public class HereDialog extends Activity {
 
   @Override
   protected void onNewIntent(Intent i) {
-    Log.i("Processes", "WEB HereDialog new intent");
+    Log.i("Processes", "WEB HereDialog new intent" + WebActivity.now());
     if (getIntent().hasExtra("keys")) finish();
   }
 

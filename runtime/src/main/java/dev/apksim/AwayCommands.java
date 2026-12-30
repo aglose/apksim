@@ -40,8 +40,13 @@ final class AwayCommands {
 
   /** Asks A's process for COMMAND's answer, given as ARGS there. Main thread. */
   static void ask(AwayActivity a, Control.Pending command, String[] args, Answer answer, Runnable again) {
+    Asked asked = new Asked(command, a, answer, again);
+    if (a.over()) {  // it is told nothing any more
+      OUTDATED.add(asked);
+      return;
+    }
     int number = NUMBER.incrementAndGet();
-    ASKED.put(number, new Asked(command, a, answer, again));
+    ASKED.put(number, asked);
     a.command(number, there(args, number));
   }
 
@@ -91,13 +96,15 @@ final class AwayCommands {
     return Set.of("tap-text", "recreate", "clear-text", "replace64", "backgesture").contains(a[0]);
   }
 
-  /** Every loop turn, with the stand-in in front, or null. A command whose process no longer has the screen, or has ended (the one in front may be a new one of its name), is asked again, of the one that has. */
+  /** Every loop turn, with the stand-in in front, or null. A command whose process no longer has the screen, or has ended (the one in front may be a new one of its name), is asked again, of the one that has. So is a read whose activity has finished with another of its process in front. */
   static void inFront(AwayActivity a) {
     if (ASKED.isEmpty() && OUTDATED.isEmpty()) return;
     List<Asked> left = new ArrayList<>(OUTDATED);
     OUTDATED.clear();
     ASKED.forEach((number, asked) -> {
-      if ((a == null || !a.process().equals(asked.of.process()) || asked.of.processGone()) && ASKED.remove(number) != null) {
+      // What acts may be why its activity has finished: its answer is on the way.
+      boolean finished = asked.of != a && asked.of.isFinishing() && !acts(asked.command.args);
+      if ((finished || a == null || !a.process().equals(asked.of.process()) || asked.of.processGone()) && ASKED.remove(number) != null) {
         discard(number);
         left.add(asked);
       }

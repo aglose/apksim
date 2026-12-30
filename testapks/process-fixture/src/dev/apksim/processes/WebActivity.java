@@ -69,9 +69,14 @@ public class WebActivity extends Activity {
     Log.i("Processes", "WEB " + getClass().getSimpleName() + " " + what);
   }
 
+  /** For the order of lines of two processes, which reach the log in their own time. */
+  static String now() {
+    return " at " + System.currentTimeMillis();
+  }
+
   private void state(String s) {
     state = s;
-    log(s);
+    log(s + now());
   }
 
   @Override
@@ -113,6 +118,7 @@ public class WebActivity extends Activity {
         if (s.toString().endsWith("stuck")) SystemClock.sleep(4000);
         if (s.toString().equals("hidden")) getWindow().getDecorView().setVisibility(View.INVISIBLE);
         if (s.toString().equals("copy")) getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("web", "from :web " + Process.myPid()));
+        if (s.toString().endsWith("long")) all.setContentDescription("x".repeat(9 << 20));
         if (s.toString().endsWith("much")) getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("web", "x".repeat(9 << 20)));
         if (s.toString().endsWith("remove")) getSystemService(ActivityManager.class).getAppTasks().get(0).finishAndRemoveTask();
         if (s.toString().equals("front")) text.postDelayed(() -> getSystemService(ActivityManager.class).getAppTasks().get(0).moveToFront(), 1500);

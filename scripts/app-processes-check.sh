@@ -196,8 +196,15 @@ python3 "$HERE/drive.py" "$PORT" "back" "settle" "back" "settle" > /dev/null
 FROM="$(wc -l < "$LOG")"
 web "one that takes long to pause starts" "$(am "WebActivity --es do slow")" "WebActivity resumed"
 web "and one of the default process over it" "$(am AnswerActivity)" "AnswerActivity created"
+ordered() {  # PATTERN: the lines of the activities since FROM that match, by the time in them, as another process's can be late in the log
+  tail -n "+$((FROM + 1))" "$LOG" | grep -oE "($1) at [0-9]+" | sed -E 's/^(.*) at ([0-9]+)$/\2 \1/' | sort -s -n -k 1,1 | cut -d ' ' -f 2- | tr '\n' ' '
+}
 first() {  # NAME, two lines of the activities: which one came first since FROM
-  LAST="$(tail -n "+$((FROM + 1))" "$LOG" | grep -oE "$2|$3" | head -2 | tr '\n' ' ')"
+  for _ in $(seq 1 40); do
+    LAST="$(ordered "$2|$3")"
+    [[ "$LAST" == *"$2 "* && "$LAST" == *"$3 "* ]] && break
+    sleep 0.25
+  done
   if [[ "$LAST" == "$2 $3 "* ]]; then echo "PASS $1"; else FAILED=1; echo "FAIL $1: $LAST"; fi
 }
 first "which is made once the first has paused" "WebActivity paused" "AnswerActivity created"
@@ -228,7 +235,7 @@ web "a process whose activity in front has finished is in the background" "$(am 
 python3 "$HERE/drive.py" "$PORT" "back" "settle" "back" "settle" "$(am "WebActivity --es do slow")" "wait 1500" > /dev/null
 FROM="$(wc -l < "$LOG")"
 python3 "$HERE/drive.py" "$PORT" "home" "resume" "$(am HereDialog)" "wait 1500" > /dev/null
-LAST="$(tail -n "+$((FROM + 1))" "$LOG" | grep -oE "WebActivity (paused|resumed)|HereDialog resumed" | tr '\n' ' ')"
+LAST="$(ordered "WebActivity (paused|resumed)|HereDialog resumed")"
 if [[ "$LAST" == "WebActivity paused WebActivity resumed WebActivity paused HereDialog resumed "* ]]; then echo "PASS a start waits for the last pause, not for the stop before it"
 else FAILED=1; echo "FAIL the pause after a slow stop: $LAST"; fi
 web "one that is slow to draw starts" "$(am "WebDialog --es do late")" "WebDialog resumed"
@@ -516,6 +523,17 @@ web "text that starts it again is typed" "type again" "WebActivity text again"
 python3 "$HERE/drive.py" "$PORT" "wait 1000" > /dev/null
 MADE="$(grep -c "WEB WebActivity created" "$LOG")"
 if [ "$MADE" = 1 ]; then echo "PASS the same start again finds its task"; else FAILED=1; echo "FAIL $MADE were made"; fi
+python3 "$HERE/drive.py" "$PORT" "type long" "wait 700" > /dev/null
+answers "an answer too long for the connection is said to be" "nodes" "too long: "
+answers "and leaves it" "recreate" "ok"
+python3 "$HERE/drive.py" "$PORT" "rec on input" "type secret" "wait 700" "rec save $CONFIG/typed.zip" > /dev/null
+for _ in $(seq 1 40); do  # (by Python: the image has no unzip)
+  TYPED="$(python3 -c 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read("input.jsonl").decode())' "$CONFIG/typed.zip" 2> /dev/null)" && break
+  sleep 0.25
+done
+TYPED="$(grep '"ev":"char"' <<< "$TYPED")"
+if [ "$(grep -c redacted <<< "$TYPED")" = 6 ] && ! grep -qv redacted <<< "$TYPED"; then echo "PASS a recording has none of what is typed there, which may be a password"
+else FAILED=1; echo "FAIL the recording has: $TYPED"; fi
 kill "$PID" 2>/dev/null
 wait "$PID" 2>/dev/null
 ends() {  # NAME, the activity, the launch's status, what the log must say

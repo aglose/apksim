@@ -168,6 +168,7 @@ A bundle is meant to be sent to someone else, so by default it leaves out:
   `PasswordTransformationMethod`, a focused, editable Compose node with password semantics, or any other view, such as
   Flutter's, whose text field told the input method a password input type, or a password field of a WebView's page), looked at for every
   character. In a page, what is typed into a field that apksim cannot see (in a closed shadow root) is left out too, unless the root is in a plain element that has a `tabindex` of its own. These are recorded as `{"redacted": true}`, and the manifest counts them (`counts.redactedInput`);
+- with `--processes declared`, all that is typed into an activity of another process than the default one, as only that process knows its fields;
 - pasted text (Cmd+V, `paste`), wherever it goes: `{"pasted": true, "redacted": true}` per character;
 - that same text in the requests that carried it (a sign-in's body holds the password its field was typed into): the
   recorder keeps each stretch of left-out characters in memory (the last 64; Delete takes the last one back; a touch,

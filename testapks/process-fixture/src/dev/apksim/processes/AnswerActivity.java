@@ -11,7 +11,7 @@ public class AnswerActivity extends Activity {
   @Override
   protected void onCreate(Bundle b) {
     super.onCreate(b);
-    android.util.Log.i("Processes", "WEB AnswerActivity created");
+    android.util.Log.i("Processes", "WEB AnswerActivity created" + WebActivity.now());
     if (getIntent().hasExtra("behind")) return;
     if (getIntent().hasExtra("stay")) {
       TextView text = new TextView(this);

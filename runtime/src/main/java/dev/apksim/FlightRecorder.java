@@ -603,6 +603,7 @@ final class FlightRecorder {
     try {
       // The window the characters go to (Host.sendChar's), not merely the topmost one.
       View root = Host.keyTarget(Host.rootViews());
+      if (AppProcesses.on && AwayActivity.shows(root)) return unknown;  // another process has its fields
       View f = root == null ? null : root.findFocus();
       if (f != null) {
         if (f instanceof TextView tv) {
