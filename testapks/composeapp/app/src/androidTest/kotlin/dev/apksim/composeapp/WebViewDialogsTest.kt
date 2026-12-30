@@ -210,7 +210,7 @@ class WebViewDialogsTest {
       js("setTimeout(() => { window.first = confirm('open') }); 0")
       waitFor("the open one") { waits.get() != null }
       val open = waits.getAndSet(null)
-      onMain { web.loadUrl("$AT/page#other") }
+      onMain { web.loadUrl("${AT.replace("dialogs", "DIALOGS")}/page#other") }
       onMain { open.confirm() }
       waitFor("the next confirm") { waits.get() != null }
       onMain { waits.getAndSet(null).confirm() }
@@ -219,6 +219,24 @@ class WebViewDialogsTest {
       // From one load within the page to another away from it.
       load("$AT/next")
       assertEquals("/next", js("location.pathname"))
+    }
+  }
+
+  /** WebKit loads a page of its own there, though the address is that of the text and a place in it. */
+  @Test fun aPlaceOverATextLeavesTheDialogBehind() {
+    val waits = AtomicReference<JsResult>()
+    screen(page, object : WebChromeClient() {
+      override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+        waits.set(result)
+        return true
+      }
+    }) {
+      onMain { web.loadDataWithBaseURL("$AT/base", "<body>a text</body>", "text/html", "utf-8", null) }
+      waitFor("the text") { heard.any { it.startsWith("finished") } }
+      later("confirm('wait')")
+      waitFor("the confirm") { waits.get() != null }
+      load("$AT/base#place")
+      assertEquals("a page", js("document.body.textContent"))
     }
   }
 

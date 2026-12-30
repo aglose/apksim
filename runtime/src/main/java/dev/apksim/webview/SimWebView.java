@@ -742,7 +742,9 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   /** Whether WebKit gets there in the document it shows: to an entry of the same one, or a #place in it. */
   private boolean within(String call, boolean text, String to, long item) {
     if (item != 0) return next != null && next.document == documents;
-    return call.equals("loadUrl") && !text && to.indexOf('#') >= 0 && !to.equals(pageAt) && withoutPlace(to).equals(withoutPlace(pageAt));
+    if (!call.equals("loadUrl") || text || pageDataUrl != null || pageAt == null || to.indexOf('#') < 0) return false;
+    String there = written(pageAt), asked = written(to);
+    return !asked.equals(there) && withoutPlace(asked).equals(withoutPlace(there));
   }
 
   /** What runs in each document before its own scripts. */
@@ -1683,7 +1685,7 @@ final class SimWebView implements java.lang.reflect.InvocationHandler {
   }
 
   boolean treeAwaited() {
-    return page != null && shown && tree.awaited();
+    return page != null && shown && dialog == 0 && tree.awaited();
   }
 
   /** What the page shows; without one, the view has its own node alone. */
