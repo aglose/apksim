@@ -898,8 +898,10 @@ def main():
 
         u_seed, u_diff = os.path.join(args.out, "unstable-seed"), os.path.join(args.out, "unstable-diff")
         tick_u, fail_u = "apksim://unstable?mode=tick", "apksim://unstable?mode=fail"
+        # The number changes every 100 ms. With the default 200 ms between the two reads, an app held up that long by a
+        # busy computer still shows the first one at the second read.
         ustarts = ["--start", tick_u, "--start", fail_u, "--start", "apksim://composeapp/home", "--max-depth", "1",
-                   "--matrix", "appearance=light", "-j", str(min(pj, 3))]
+                   "--matrix", "appearance=light", "-j", str(min(pj, 3)), "--stable-ms", "600"]
         doc_us, timings["u"], _ = crawl(args.apk, u_seed, *ustarts)
         by_start = {s["path"].get("start"): s for s in doc_us["screens"] if not s["path"]["steps"]}
         tick_s, fail_s, home_s = (by_start.get(u, {}) for u in (tick_u, fail_u, "apksim://composeapp/home"))
