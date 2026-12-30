@@ -1040,7 +1040,8 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
     a thread writes them (`refill`; a burst once left its rest pending until another signal came). It starts when a signal finds no room, and ends once
     there is room and all are in, or the descriptor is closed.
     So a read that does not wait can find it empty for a moment (EAGAIN) with the rest still to come, which makes it readable again.
-    A forked child starts with nothing pending, as on Linux, so it does not write its parent's there too; and a `read` of less than 128 bytes
+    A forked child starts with nothing pending, as on Linux, so it does not write its parent's there too, but it shares the pipe: a descriptor from before the fork gives it the parent's unread
+    signals, and the parent the child's, where on Linux each reads its own; and a `read` of less than 128 bytes
     takes part of a record where Linux says EINVAL.
   - System calls: the Mac's `syscall()` and raw `svc` go here too (74, 137, 138, 240 besides those of before). On Linux
     `syscall()` is a shim for these alone, which keeps a library's `rt_sigprocmask` from the JVM's thread; a raw `svc` (Go's) is still the kernel's

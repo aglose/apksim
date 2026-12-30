@@ -402,6 +402,21 @@ static const char *forked(void) {
   sigset64_t user = set_of(SIGUSR1, 0);
   if (WEXITSTATUS(status) || sigtimedwait64(&user, NULL, &at_once) != SIGUSR1) FAIL("a signal pending before a fork: %d in the child, or gone here", WEXITSTATUS(status));
 
+  // Nor is one that the parent has yet to read from a descriptor pending in it, or in the way of the same signal of its own.
+  int unread = signalfd64(-1, &alarm, 0);
+  if (unread < 0 || raise(SIGALRM) || waiting(SIGALRM) != 1) FAIL("a signal in a descriptor");
+  child = fork();
+  if (!child) {
+    if (waiting(SIGALRM)) _exit(1);
+    struct pollfd own = {signalfd64(-1, &alarm, 0), POLLIN, 0};
+    if (raise(SIGALRM) || poll(&own, 1, 0) != 1) _exit(2);
+    _exit(waiting(SIGALRM) != 1 ? 3 : tgkill(getpid(), gettid(), SIGUSR2) || waiting(SIGUSR2) != 1 ? 4 : 0);  // by its own number
+  }
+  if (child < 0 || waitpid(child, &status, 0) != child) FAIL("fork: errno %d", errno);
+  if (WIFSIGNALED(status)) FAIL("signal %d, which a forked child blocks, ended it", WTERMSIG(status));
+  if (WEXITSTATUS(status) || waiting(SIGALRM) != 1) FAIL("a signal unread before a fork: %d in the child, or gone here", WEXITSTATUS(status));
+  close(unread);
+
   // Nor does a thread of the parent's wait in it, which would come before the child's own descriptor.
   taken = sent_all = 0;
   pthread_t waits;
