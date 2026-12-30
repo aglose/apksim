@@ -8,12 +8,14 @@
   CounterDescriptor, TrackEvent slices/instants/counters, PerfSample + InternedData callstacks).
 """
 import os
+import re
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +51,44 @@ def wait_ready(port, timeout=30):
             pass
         time.sleep(0.1)
     raise RuntimeError(f"apksim on port {port} did not respond to ping")
+
+
+def frames(port):
+    """Frames drawn since the launch. The main thread answers it between two frames, so each one counted is complete."""
+    return int(re.search(r"frames=(\d+)", ctl(port, "stats"))[1])
+
+
+def draw(port, tap, timeout=30):
+    """Taps, and waits until a frame is drawn. The control channel answers a tap once it is queued: on a busy computer
+    the app handles it, and draws, a second or more later. The frame count is not the tracer's, so a trace that was on
+    all along and holds no frame has lost it."""
+    before = frames(port)
+    ctl(port, tap)
+    deadline = time.time() + timeout
+    while frames(port) == before:
+        assert time.time() < deadline, f"'{tap}' drew nothing in {timeout} s"
+        time.sleep(0.02)
+
+
+def timed_trace(port, record):
+    """The answer of record(MS), a command that traces for that long, with a frame drawn while it did. Such a command ends
+    by the clock whatever the app got to, so one that was over before the frame is run again for twice as long."""
+    ms = 500
+    while True:
+        with ThreadPoolExecutor(1) as pool:
+            recording = pool.submit(record, ms)
+            while not recording.done() and ctl(port, "trace") == "trace off":
+                time.sleep(0.02)
+            drawn = False
+            if not recording.done():
+                draw(port, "tap 733 1533")
+                drawn = ctl(port, "trace").startswith("tracing to ")
+            answer = recording.result()
+        if drawn:
+            return answer
+        assert ms < 16_000, f"no frame was drawn during a trace of {ms} ms"
+        ms *= 2
+        print(f"  the trace ended before the tap's frame: again, for {ms} ms")
 
 
 # --- Minimal protobuf decoder for perfetto.protos.Trace ---
@@ -206,10 +246,8 @@ def main():
             wait_ready(port1)
             st = ctl(port1, "trace")
             assert st.startswith("tracing to "), f"expected tracing status, got: {st}"
-            ctl(port1, "tap 733 1533")
-            time.sleep(0.3)
-            ctl(port1, "tap 720 1690")
-            time.sleep(0.3)
+            draw(port1, "tap 733 1533")
+            draw(port1, "tap 720 1690")
             ctl(port1, "quit")
             p1.wait(timeout=15)
         finally:
@@ -262,8 +300,7 @@ def check_live(port, adb_port, remote_dir, local_dir, tmp_dir):
     assert r.startswith("tracing to "), r
     r_dup = ctl(port, f"trace start {remote_trace}")
     assert r_dup.startswith("error: already tracing"), r_dup
-    ctl(port, "tap 733 1533")
-    time.sleep(0.35)
+    draw(port, "tap 733 1533")
     r = ctl(port, "trace stop")
     assert r.startswith("trace saved to "), r
     assert ctl(port, "trace") == "trace off"
@@ -280,15 +317,10 @@ def check_live(port, adb_port, remote_dir, local_dir, tmp_dir):
         serial = f"localhost:{adb_port}"
         subprocess.run([adb, "connect", serial], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            def tap_soon():
-                time.sleep(0.15)
-                ctl(port, "tap 733 1533")
-            import threading
-            threading.Thread(target=tap_soon, daemon=True).start()
-            res = subprocess.run(
-                [adb, "-s", serial, "shell", "perfetto", "-o", "/data/misc/perfetto-traces/adb.pftrace", "-t", "500ms", "--samples"],
+            res = timed_trace(port, lambda ms: subprocess.run(
+                [adb, "-s", serial, "shell", "perfetto", "-o", "/data/misc/perfetto-traces/adb.pftrace", "-t", f"{ms}ms", "--samples"],
                 check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            )
+            ))
             assert "trace saved to" in res.stdout, res.stdout
             pulled = tmp_dir / "adb.pftrace"
             subprocess.run([adb, "-s", serial, "pull", "/data/misc/perfetto-traces/adb.pftrace", str(pulled)],
@@ -296,21 +328,21 @@ def check_live(port, adb_port, remote_dir, local_dir, tmp_dir):
             s3 = parse_perfetto_trace(pulled.read_bytes())
             print(f"[check 3a] adb shell perfetto (file): packets={s3['packets']} begin={s3['slices_begin']} samples={s3['samples']}")
             assert s3["packets"] >= 5, s3
+            assert "Host.render" in s3["seen_event_names"], s3  # the stack samples alone are more than 5 packets
 
-            threading.Thread(target=tap_soon, daemon=True).start()
-            raw = subprocess.run(
+            raw = timed_trace(port, lambda ms: subprocess.run(
                 [adb, "-s", serial, "exec-out", "perfetto", "-c", "-", "--txt", "-o", "-"],
-                input=b"duration_ms: 400\n",
+                input=f"duration_ms: {ms}\n".encode(),
                 check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            ).stdout
+            )).stdout
             s4 = parse_perfetto_trace(raw)
             print(f"[check 3b] adb exec-out perfetto -c - -o -: packets={s4['packets']} begin={s4['slices_begin']}")
             assert s4["packets"] >= 3, s4
+            assert "Host.render" in s4["seen_event_names"], s4
 
             subprocess.run([adb, "-s", serial, "shell", "atrace", "--async_start", "app", "gfx"],
                            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            ctl(port, "tap 733 1533")
-            time.sleep(0.25)
+            draw(port, "tap 733 1533")
             subprocess.run([adb, "-s", serial, "shell", "atrace", "--async_stop", "-o", "/data/local/tmp/atrace.pftrace"],
                            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             pulled2 = tmp_dir / "atrace.pftrace"
@@ -319,6 +351,7 @@ def check_live(port, adb_port, remote_dir, local_dir, tmp_dir):
             s5 = parse_perfetto_trace(pulled2.read_bytes())
             print(f"[check 3c] adb shell atrace: packets={s5['packets']} begin={s5['slices_begin']}")
             assert s5["packets"] >= 3, s5
+            assert "Host.render" in s5["seen_event_names"], s5
         finally:
             subprocess.run([adb, "disconnect", serial], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     else:
