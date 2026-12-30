@@ -277,7 +277,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The copy is `new Intent` (categories, ClipData, selector) with `Bundle.deepCopy` of the extras, so a list or a nested bundle
   that the app clears afterwards arrives whole. Not a parcel, as a device's is: that would need `Parcel` here to write every
   extra an app has, in a start that works today, and would set class loaders. So a custom Parcelable, a Serializable or an intent inside the extras
-  (a chooser's) is still the app's own object, and a change to it after the call shows. In a test run Robolectric's record stays the app's object,
+  (a chooser's) is still the app's own object, and a change to it after the call shows. An `ArrayList` subclass that is a Parcelable too arrives as a plain
+  `ArrayList`, where a device keeps its class. In a test run Robolectric's record stays the app's object,
   for a test that reads it, and only the copy that a running activity gets is made this way.
   A start that a running activity takes itself is delivered to its onNewIntent, not stacked (`Host.deliverToRunning`,
   issue 336: singleTask/singleInstance, singleTop on top, CLEAR_TOP with SINGLE_TOP or a non-standard mode; those
