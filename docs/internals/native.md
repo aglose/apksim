@@ -67,6 +67,8 @@ the load. The guest sees the PID for this thread through Bionic gettid, pthread_
 syscall wrapper for SYS_gettid. Other threads keep their Linux IDs. This leaves the host kernel,
 inlined system calls and host JNI libraries untouched. The standalone bridge also exposes
 `ro.build.version.sdk` for NDK headers that inline the API level lookup (#1366).
+Interpreted ARM64 code gets every other property from the guest's `android.os.SystemProperties` (`ArmLibc.property`, #1672), so it
+reads what Java does; the host JNI path has only the API level and the codename.
 Run `python3 scripts/art-issues.py --native --case NativeIds` after rebuilding both the jar and the bridge.
 
 ### ARM64 libraries loaded by a child DEX loader
@@ -474,11 +476,13 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
 - System properties (`bionic_common.c`, both hosts): `ro.build.version.sdk` is "37", as `android_get_device_api_level`
   says, and `ro.build.version.codename` is "REL", through `__system_property_get`, `_find`, `_read` and `_read_callback`.
   So is each property `--prop` or `setprop` set, from before the app's libraries load and as it changes (`SysProps.attachNative`, adb.md "System properties"); a value over 91 bytes (`ro.` only)
-  comes whole from `_read_callback`, and from the others as bionic's "Must use __system_property_read_callback() to read". Every other name is absent ("" and NULL), which the readers take. The level was absent too but for a Mac with `APKSIM_AAUDIO=1`, and a library that cannot read it may
+  comes whole from `_read_callback`, and from the others as bionic's "Must use __system_property_read_callback() to read". The properties of the `Build` fields (`ro.build.display.id`, `ro.product.model`..., the table in `SysProps`)
+  have what Java's fields have, `--build`'s values too, as the first library loads and again when `DeviceIdentity` has set the fields (`SysProps.buildToNative`, issue 1672): Dart's
+  `Platform.operatingSystemVersion` is `ro.build.display.id` and throws when there is none. A field that is "unknown" has no property. The ABI ones are the host's, or `--build`'s, from the first library on. Every other name is absent ("" and NULL), which the readers take. The level was absent too but for a Mac with `APKSIM_AAUDIO=1`, and a library that cannot read it may
   refuse to go on: MapLibre's `JNI_OnLoad` logged "cannot read the Android API level" and registered no methods. The
   NDK's `__builtin_available` reads both: with no level it takes 10000, and with no codename a preview, so either one
-  missing makes it say yes to every version. The others stay absent: the device's identity is per instance and Java's (`DeviceIdentity`). `check_properties` in
-  `loaderfixture.c`; `propfixture.c` (`DeviceIdentityTest`, `LogTagTest`, `prop-check.py`) for the ones that are set.
+  missing makes it say yes to every version. Still absent: the serial and what no `Build` field has. `check_properties` in
+  `loaderfixture.c`; `propfixture.c` (`DeviceIdentityTest`, `LogTagTest`, `prop-check.py`) for the ones that are set and the `Build` fields'.
 - Also for Flutter (Mac only): `sched_setaffinity` succeeds and changes nothing,
   `sched_getaffinity` gives every CPU, `__sched_cpucount` (CPU_COUNT) counts them, `pthread_getschedparam` gives
   SCHED_OTHER (Linux's 0) at 0; `__openat_2`, `lseek64`, `malloc_usable_size` (`malloc_size`), and `__gnu_strerror_r`

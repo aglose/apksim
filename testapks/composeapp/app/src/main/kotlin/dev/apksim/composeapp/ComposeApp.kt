@@ -89,7 +89,8 @@ open class ComposeApp : Application() {
     // Only in apksim's default engine: the ART one has no --prop, nor native code without --allow-native.
     propAtCreate = launchProperty()
     if (propAtCreate != "") {
-      Log.i("ComposeApp", "property: java=[$propAtCreate] native=[${PropertyFixture.read("debug.apksim.launch")?.get(0)}] brand=${Build.BRAND} init=${propAtInit == propAtCreate}")
+      Log.i("ComposeApp", "property: java=[$propAtCreate] native=[${PropertyFixture.read("debug.apksim.launch")?.get(0)}] brand=${Build.BRAND} init=${propAtInit == propAtCreate} " +
+          "display=[${PropertyFixture.read("ro.build.display.id")?.get(0)}]")
     }
     uiAtCreate = describeUi(this)
     Log.i("ComposeApp", "ui: $uiAtCreate")

@@ -86,6 +86,40 @@ class DeviceIdentityTest {
   }
 
   /**
+   * Native code reads the properties that Android fills Build from (issue 1672: Dart's Platform.operatingSystemVersion is
+   * ro.build.display.id, and no value is an error there). With `--build DISPLAY=D` it is D. A field that Android calls
+   * "unknown" has no property, and a `--prop` is what the property says whatever --build made of the field.
+   */
+  @Test
+  fun nativeCodeReadsThePropertiesOfTheBuildFields() {
+    args.getString("display")?.let { assertEquals(it, Build.DISPLAY) }
+    val given = if (args.getString("prop") != null) mapOf("ro.product.model" to "PropModel") else emptyMap()
+    val fields = mapOf(
+      "ro.build.id" to Build.ID,
+      "ro.build.display.id" to Build.DISPLAY,
+      "ro.build.type" to Build.TYPE,
+      "ro.build.tags" to Build.TAGS,
+      "ro.build.fingerprint" to Build.FINGERPRINT,
+      "ro.build.version.release" to Build.VERSION.RELEASE,
+      "ro.build.version.security_patch" to Build.VERSION.SECURITY_PATCH,
+      "ro.product.name" to Build.PRODUCT,
+      "ro.product.device" to Build.DEVICE,
+      "ro.product.board" to Build.BOARD,
+      "ro.product.manufacturer" to Build.MANUFACTURER,
+      "ro.product.brand" to Build.BRAND,
+      "ro.product.model" to Build.MODEL,
+      "ro.hardware" to Build.HARDWARE,
+      "ro.product.cpu.abi" to Build.SUPPORTED_ABIS[0],
+      "ro.product.cpu.abilist" to Build.SUPPORTED_ABIS.joinToString(","),
+      "ro.product.cpu.abilist64" to Build.SUPPORTED_64_BIT_ABIS.joinToString(","),
+      "ro.product.cpu.abilist32" to Build.SUPPORTED_32_BIT_ABIS.joinToString(","),
+    )
+    val wanted = fields.mapValues { (name, field) -> given[name] ?: field.takeIf { it != Build.UNKNOWN && it != "" } }
+    assertEquals(wanted, fields.mapValues { (name, _) -> PropertyFixture.read(name)?.get(0) })
+    assertTrue(Build.DISPLAY, Build.DISPLAY.isNotEmpty() && Build.DISPLAY != Build.UNKNOWN)
+  }
+
+  /**
    * `--prop debug.apksim.launch=P`, after one that said something else; `--prop ro.apksim.long=` of 200 x's (only a ro.
    * property may be so long, and only the callback gives native code all of it); a Build field from its property, but for
    * MODEL, which --build names too; and one a later option took back.

@@ -6,7 +6,8 @@ Usage: prop-check.py APK [--apksim COMMAND] [--ports FIRST]
 Headless, on a Mac or in the Linux image, with no adb needed (it speaks to the --adb port itself):
 - a cold launch and a warm one, which a standby takes: the Application's static initializer and onCreate read each value from Java, and onCreate from native code,
   whole, with quotes, commas, `=`, a line break and what looks like an option of apksim's in it; `getprop` prints it; the
-  last of two options for one name wins, an empty one takes it back; and Build.BRAND comes from ro.product.brand;
+  last of two options for one name wins, an empty one takes it back; Build.BRAND comes from ro.product.brand; and native
+  code reads the DISPLAY that --build gave as ro.build.display.id (issue 1672);
 - `setprop` changes one, keeps to Android's limits, and gives a ro. property a value once;
 - what Android refuses ends the launch with status 2 and one line that says why;
 - the processes of an `apksim maestro` run (-Dapksim.propsFile): the second has what the first was given and what setprop
@@ -110,6 +111,12 @@ def created(app):
     return m and m.groups()
 
 
+def native_display(app):
+    """ro.build.display.id as native code read it in Application.onCreate."""
+    m = re.search(r"property: java=.*? display=\[(.*?)\]", app.log(), re.S)
+    return m and m[1]
+
+
 def standby(args):
     """Boots a standby and waits until it takes launches. Its socket's name: apksim-client sock ROOT FLAGS."""
     env = dict(os.environ, APKSIM_STANDBY="1")
@@ -130,7 +137,8 @@ def main():
     p.add_argument("--ports", type=int, default=7648, help="the control port; the adb port is the next one")
     args = p.parse_args()
     options = ("--prop", f"{NAME}=first", "--prop", f"{NAME}={TRICKY}", "--prop", "ro.product.brand=PropBrand",
-               "--prop", "debug.apksim.gone=x", "--prop", "debug.apksim.gone=", "--prop", "log.tag.PropCheck=V")
+               "--prop", "debug.apksim.gone=x", "--prop", "debug.apksim.gone=", "--prop", "log.tag.PropCheck=V",
+               "--build", "DISPLAY=Prop Check 1")
     with tempfile.TemporaryDirectory(prefix="prop-check-") as out:
         for how in ("cold", "warm"):
             if how == "warm":
@@ -140,6 +148,7 @@ def main():
             pid = re.search(r"\bpid[= ](\d+)", app.say("stats"))
             check(pid and (int(pid[1]) == app.proc.pid) == (how == "cold"), f"the launch is {how}: {pid and pid[0]}, launched as {app.proc.pid}")
             check(created(app) == (TRICKY, TRICKY, "PropBrand", "true"), f"{how}: Application.onCreate reads the values in Java and native code, and its class's initializer did: {created(app)}")
+            check(native_display(app) == "Prop Check 1", f"{how}: native code reads --build DISPLAY as ro.build.display.id: {native_display(app)}")
             check(app.shell("getprop " + NAME) == (TRICKY + "\n", 0), f"{how}: getprop prints it")
             check(app.shell("getprop debug.apksim.gone unset") == ("unset\n", 0), f"{how}: an empty value takes an earlier option back")
             app.quit()

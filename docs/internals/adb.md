@@ -240,10 +240,12 @@ setprop` set since. What reads it:
 - the `Build` fields Android fills from a property (`SysProps.buildField`: `ro.product.model` is `Build.MODEL`), as `DeviceIdentity` sets them.
   `--build` and `--serial` win for the field, being about the field; the property reads as given. A later `setprop` changes no field, as on a device.
   The fields are set just before `Application.attachBaseContext`, as `--build`'s are: a static initializer still sees the framework's.
+  Native code reads the same properties with the fields' values, unless one is set here (`SysProps.buildToNative`; native.md). `android.os.SystemProperties` and `getprop` do
+  not follow `--build`: they have their own defaults.
 - The host's ABI (`ro.product.cpu.*`, `Build.SUPPORTED_*_ABIS`, `VMRuntime`'s instruction set; issue 1400) is a default under all of these:
   `DeviceIdentity.seedBuildAndSerial` sets it just before `attachBaseContext` and publishes the map again after it. Checked by
-  `scripts/check-device-abi.sh`. Not done: a static initializer of the app's still reads Robolectric's `armeabi-v7a`, and native code reads
-  no ABI property unless `--prop` sets one.
+  `scripts/check-device-abi.sh`. Native code reads the same, also
+  before that (`SysProps.buildToNative`). Not done: a static initializer of the app's still reads Robolectric's `armeabi-v7a` in Java.
 - `debug layout` (Show layout bounds) sets `debug.layout` through it. The menu's check mark follows the property as `DisplayProperties` reads it ("1", "true"), whoever set
   it: `--prop`, the process before, `setprop`. As on a device, a `setprop` alone changes only windows made after it.
 

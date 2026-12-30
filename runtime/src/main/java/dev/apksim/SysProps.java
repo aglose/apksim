@@ -1,10 +1,12 @@
 package dev.apksim;
 
+import android.os.Build;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,6 +29,8 @@ final class SysProps {
   private static boolean kept;
   private static Path file;
   private static boolean nativeAttached;
+  /** What {@link #buildToNative} gave last. */
+  private static final Map<String, String> NATIVE_BUILD = new HashMap<>();
 
   /** The value set for NAME, or null. */
   static String get(String name) {
@@ -112,48 +116,87 @@ final class SysProps {
     synchronized (SET) {
       nativeAttached = true;
       for (Map.Entry<String, String> e : SET.entrySet()) toNative(e.getKey(), e.getValue());
+      buildToNative();
     }
+  }
+
+  /**
+   * Gives native code the properties of the Build fields, as Java has the fields now, --build's too: Dart takes no
+   * ro.build.display.id for an error (issue 1672). One that is set here stays as it was set, and a field that is empty or
+   * "unknown" has no property, as on a device. The ABI ones are what DeviceIdentity makes of the fields, also before it
+   * has (they are Robolectric's armeabi-v7a until then).
+   */
+  static void buildToNative() {
+    synchronized (SET) {
+      if (!nativeAttached) return;
+      Map<String, String> options = DeviceIdentity.buildOptions();
+      for (String[] b : BUILD) {
+        if (b[1].startsWith("SUPPORTED_")) {
+          String abis = options.getOrDefault(b[1], b[1].equals("SUPPORTED_32_BIT_ABIS") ? "" : HostOs.apkAbi());
+          buildToNative(b[0], String.join(",", DeviceIdentity.list(abis)));
+          continue;
+        }
+        try {
+          buildToNative(b[0], (String) (b[1].startsWith("VERSION.") ? Build.VERSION.class.getField(b[1].substring("VERSION.".length()))
+              : Build.class.getField(b[1])).get(null));
+        } catch (ReflectiveOperationException e) {
+          throw new IllegalStateException(e);
+        }
+      }
+      buildToNative("ro.product.cpu.abi", options.getOrDefault("CPU_ABI", HostOs.apkAbi()));  // no property sets this field
+    }
+  }
+
+  private static void buildToNative(String name, String value) {
+    if (SET.containsKey(name)) return;
+    if (value == null || value.equals(Build.UNKNOWN)) value = "";
+    if (!value.equals(NATIVE_BUILD.put(name, value))) toNative(name, value);
   }
 
   private static void toNative(String name, String value) {
     ElfLoader.nativeSetProperty(name.getBytes(StandardCharsets.UTF_8), value.getBytes(StandardCharsets.UTF_8));
   }
 
-  /** The Build field Android reads the property into as the class is initialised, or null. */
+  /** Each property Android fills a Build field from as the class is initialised, and that field. */
+  private static final String[][] BUILD = {
+    {"ro.build.id", "ID"},
+    {"ro.build.display.id", "DISPLAY"},
+    {"ro.product.name", "PRODUCT"},
+    {"ro.product.device", "DEVICE"},
+    {"ro.product.board", "BOARD"},
+    {"ro.product.manufacturer", "MANUFACTURER"},
+    {"ro.product.brand", "BRAND"},
+    {"ro.product.model", "MODEL"},
+    {"ro.soc.manufacturer", "SOC_MANUFACTURER"},
+    {"ro.soc.model", "SOC_MODEL"},
+    {"ro.bootloader", "BOOTLOADER"},
+    {"gsm.version.baseband", "RADIO"},
+    {"ro.hardware", "HARDWARE"},
+    {"ro.boot.hardware.sku", "SKU"},
+    {"ro.boot.product.hardware.sku", "ODM_SKU"},
+    {"ro.product.cpu.abilist", "SUPPORTED_ABIS"},
+    {"ro.product.cpu.abilist32", "SUPPORTED_32_BIT_ABIS"},
+    {"ro.product.cpu.abilist64", "SUPPORTED_64_BIT_ABIS"},
+    {"ro.build.type", "TYPE"},
+    {"ro.build.tags", "TAGS"},
+    {"ro.build.fingerprint", "FINGERPRINT"},
+    {"ro.build.user", "USER"},
+    {"ro.build.host", "HOST"},
+    {"ro.build.version.incremental", "VERSION.INCREMENTAL"},
+    {"ro.build.version.release", "VERSION.RELEASE"},
+    {"ro.build.version.release_or_codename", "VERSION.RELEASE_OR_CODENAME"},
+    {"ro.build.version.release_or_preview_display", "VERSION.RELEASE_OR_PREVIEW_DISPLAY"},
+    {"ro.build.version.base_os", "VERSION.BASE_OS"},
+    {"ro.build.version.security_patch", "VERSION.SECURITY_PATCH"},
+    {"ro.build.version.codename", "VERSION.CODENAME"},
+  };
+
+  /** The Build field Android reads the property into, or null. */
   private static String buildField(String name) {
-    return switch (name) {
-      case "ro.build.id" -> "ID";
-      case "ro.build.display.id" -> "DISPLAY";
-      case "ro.product.name" -> "PRODUCT";
-      case "ro.product.device" -> "DEVICE";
-      case "ro.product.board" -> "BOARD";
-      case "ro.product.manufacturer" -> "MANUFACTURER";
-      case "ro.product.brand" -> "BRAND";
-      case "ro.product.model" -> "MODEL";
-      case "ro.soc.manufacturer" -> "SOC_MANUFACTURER";
-      case "ro.soc.model" -> "SOC_MODEL";
-      case "ro.bootloader" -> "BOOTLOADER";
-      case "gsm.version.baseband" -> "RADIO";
-      case "ro.hardware" -> "HARDWARE";
-      case "ro.boot.hardware.sku" -> "SKU";
-      case "ro.boot.product.hardware.sku" -> "ODM_SKU";
-      case "ro.product.cpu.abilist" -> "SUPPORTED_ABIS";
-      case "ro.product.cpu.abilist32" -> "SUPPORTED_32_BIT_ABIS";
-      case "ro.product.cpu.abilist64" -> "SUPPORTED_64_BIT_ABIS";
-      case "ro.build.type" -> "TYPE";
-      case "ro.build.tags" -> "TAGS";
-      case "ro.build.fingerprint" -> "FINGERPRINT";
-      case "ro.build.user" -> "USER";
-      case "ro.build.host" -> "HOST";
-      case "ro.build.version.incremental" -> "VERSION.INCREMENTAL";
-      case "ro.build.version.release" -> "VERSION.RELEASE";
-      case "ro.build.version.release_or_codename" -> "VERSION.RELEASE_OR_CODENAME";
-      case "ro.build.version.release_or_preview_display" -> "VERSION.RELEASE_OR_PREVIEW_DISPLAY";
-      case "ro.build.version.base_os" -> "VERSION.BASE_OS";
-      case "ro.build.version.security_patch" -> "VERSION.SECURITY_PATCH";
-      case "ro.build.version.codename" -> "VERSION.CODENAME";
-      default -> null;
-    };
+    for (String[] b : BUILD) {
+      if (b[0].equals(name)) return b[1];
+    }
+    return null;
   }
 
   /** Adds the Build fields that come from properties set here, as {@code --build} names and writes them. */

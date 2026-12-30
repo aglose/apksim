@@ -60,6 +60,26 @@ final class ArmLibcTest {
     check(before, mem.used());
   }
 
+  /** Native code reads the properties that android.os.SystemProperties has (issue 1672: Dart needs a ro.build.display.id). */
+  private void properties() {
+    String text = "Ljava/lang/String;";
+    long value = mem.allocate(92);
+    for (String[] p : new String[][] {{"ro.build.display.id", "DISPLAY"}, {"ro.build.id", "ID"}, {"ro.build.fingerprint", "FINGERPRINT"},
+        {"ro.product.brand", "BRAND"}, {"ro.product.manufacturer", "MANUFACTURER"}, {"ro.product.model", "MODEL"},
+        {"ro.product.device", "DEVICE"}, {"ro.hardware", "HARDWARE"}}) {
+      String want = (String) rt.vm.callField("Landroid/os/Build;", p[1], text);
+      check(want.length(), call("__system_property_get", text(p[0]), value));
+      if (want.isEmpty() || !want.equals(mem.string(value, 92))) throw new AssertionError(p[0] + ": " + mem.string(value, 92) + ", not " + want);
+      if (call("__system_property_find", text(p[0])) == 0) throw new AssertionError(p[0] + " is not found");
+    }
+    check(0, call("__system_property_get", text("apksim.no.such.property"), value));
+    check(0, call("__system_property_find", text("apksim.no.such.property")));
+    rt.vm.framework.context.buildProperties = java.util.Map.of("ro.build.display.id", "TEST.123");
+    check(8, call("__system_property_get", text("ro.build.display.id"), value));
+    if (!"TEST.123".equals(mem.string(value, 92))) throw new AssertionError(mem.string(value, 92));
+    rt.vm.framework.context.buildProperties = java.util.Map.of();
+  }
+
   private void window(long out) {
     GuestSurface surface = new GuestSurface(rt.vm);
     View v = new View(rt.vm.allocate(GuestSurface.VIEW), GuestSurface.VIEW, null);
@@ -490,6 +510,7 @@ final class ArmLibcTest {
     }
     mem.free(exe);
     assets();
+    properties();
     cpu.v[0] = Double.doubleToRawLongBits(-7.5);
     cpu.v[1] = Double.doubleToRawLongBits(3.0);
     call("fmod");
