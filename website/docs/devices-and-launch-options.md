@@ -92,7 +92,8 @@ same names, with each phone's punch-hole camera reported to the app as its displ
     app's faces and `watchface show COMPONENT` draws one. Taps, screenshots and `ambient on|off` work on it. `watchface` says whether it is
     shown and what is in each complication slot, `watchface set SLOT SOURCE` puts one of the app's own complications there, or one of the watch's
     (`battery`, `date`, `time`, `day-of-week`, `day-and-date`, `world-clock`, `notifications`, `steps`, `heart-rate`), and
-    `watchface style SETTING=OPTION` changes the style. `watchface remove` takes it away. A face in the Watch Face
+    `watchface style SETTING=OPTION` changes the style. `watchface remove` takes it away. With `--launcher` the face `watchface show`
+    names takes the place of the plain clock on the watch's own screens, and `watchface remove` brings the clock back. A face in the Watch Face
     Format, which has no code, is drawn by a runtime app for that format, which apksim does not have: launch one that you may use with
     `--device watch --no-activity`, and `watchface show FACE.apk`. A `--plugin` can bring the runtime instead, beside any app.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent

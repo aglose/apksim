@@ -114,7 +114,8 @@ the recorded `home`.
   a widget after the tiles, a swipe over its button, and its container after an activity it opened.
 - `WEAR_HOME=1 scripts/wear-watch-face-check.sh`, with the fixture's `PlainFace`: picked, held, tapped, covered, ambient, another font size, behind the app, over `restart`, taken away.
 - `scripts/wear-debug-surface-check.sh`: each of the broadcasts above, sent by adb, and what each answers when it cannot be done. Android Studio itself was not tried.
-- Home Assistant's released Wear APK, signed out: the first three of its five tiles, by swipes, on an earlier version of this; the list shows its two launcher activities, and a tap returns to where it was.
+- Home Assistant's released Wear APK (2026.12.3), signed out: its five tiles, by swipes; the list shows its two launcher activities, and a tap returns to where it was.
+  Nothing failed. What it shows once signed in, and its notifications, were not tried.
 - `apksim replay` of a recording with `--launcher`: the frames of the face and of the list are the same.
 - No watch was compared. The crown's button follows Pixel Watch guides; other makers let the user assign it.
 
