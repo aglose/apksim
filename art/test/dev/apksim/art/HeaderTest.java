@@ -12,6 +12,9 @@ public final class HeaderTest {
   }
 
   public static void main(String[] args) throws Exception {
+    // Without it everything below holds as well, only slower.
+    if (System.getProperty("java.vm.name").contains("HotSpot") || System.getProperty("java.vm.name").contains("OpenJDK 64-Bit"))
+      check(Header.SHIFT != 0, "this JVM's object header is not known");
     check(Header.hash(null) == 0, "null");
     // The hash made here and the JVM's are one, in either order.
     for (Object o : new Object[]{new Object(), new Object[3], new int[2], "text", new Obj("Lp/A;")}) {

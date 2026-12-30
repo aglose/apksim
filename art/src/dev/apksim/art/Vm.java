@@ -182,6 +182,7 @@ final class Vm {
     entries.add(links[links.length - 1]); // The framework kit is never replaceable by a guest path.
     path = entries.toArray(DexLinks[]::new);
     absentClasses.clear();
+    path = path.clone(); // whatever was looked up by name in between and found absent is asked for again (named)
   }
 
   DexLinks links(DexFile dex) {

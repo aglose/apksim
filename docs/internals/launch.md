@@ -197,15 +197,16 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   for worker failures during rasterization. The EGL fixture exposed a race in one-shot launches when a
   surface callback failed after the initial check. Frame counts include layout updates without pixels.
 - `art/jvm.options` starts at 24 MiB with a young generation of 16 (`-XX:NewSize=16m -XX:SurvivorRatio=2`, 8 MiB of eden and two
-  survivor spaces of 4). It may grow to 48 (`MaxNewSize`, `NewRatio=2`), which only a full collection does, from the size of the old
+  survivor spaces of 4). It may grow to 48 (`MaxNewSize`), which only a full collection does, to a sixth of the old
   generation: a standby's last one before the hand-off (`Standby.roomForLaunch`) makes room for what a warm launch allocates, and the
-  first at rest takes it back. A scroll in Compose keeps about 3 MiB alive from one collection to the next. With the 2.4 MiB
+  first at rest takes it back. An app that keeps more than 96 MiB alive has a larger one at rest too: 33 MiB with 200. With `NewRatio=2` it was
+  48 from 100 MiB on. `-Xmx544m` keeps the old generation's limit at 496 MiB, as `MaxNewSize` is set aside from the whole. A scroll in Compose keeps about 3 MiB alive from one collection to the next. With the 2.4 MiB
   survivor spaces of `NewRatio=2` the rest became garbage of the old generation, which only a full collection frees: 124
   against 156 MB at the worst moment of the sample's scroll, for the same frame times. `-Xmn12m` was worse again. Do not raise `-Xms` for a faster launch: the serial collector never shrinks the heap below its initial
   size, and with 144 MiB the sample stayed at 132 MB at rest instead of 91. Two C1 threads, and
   `CompileThresholdScaling` 0.1 for the classes `Jit` makes: what it compiled has run 3,000 instructions already. Serial GC, C1, and
   `-XX:ReservedCodeCacheSize=128m` (virtual reservation so long multi-test Compose runs do not exhaust the
-  code cache). The heap limit is 512 MiB, and `Jit` uses up to 2 background compiler threads. `C1MaxInlineSize=12` (35 again
+  code cache). The heap limit is 544 MiB, and `Jit` uses up to 2 background compiler threads. `C1MaxInlineSize=12` (35 again
   with native code, whose page lookups must be inlined) leaves less compiled code and fewer debug tables. The launcher adds
   `MemLimit,...,8m~stop` on JDK 22 and newer (`ART_LIMIT` in `scripts/art-jdk.sh`): C1 took 35 MB for one generated method of
   the sample, and malloc keeps such pages. About six methods of it stay in the JVM's interpreter. JDK 17 does not know the command, and with `jvm-c2.options` there is no limit. Native
@@ -233,8 +234,8 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   out of line and turns uncommon traps off, which cost recompilations: 8 to 15% fewer instructions.
 - **What an app's first use costs**, on the sample's debug build. The interpreter takes a call's register arrays from a pool per call
   depth (`GuestStack.Frames`, cleared when the call returns), and a call by name from the engine finds its method in a table per VM
-  (`Vm.named`). With the room above, warm launches took 389 ms instead of 423, and 285 instead of 314 with the minified build (interleaved
-  runs). `Header` reads identity hashes from the object's header: on ARM64 `System.identityHashCode` is a native call, 31 ns against 2,
+  (`Vm.named`). With the room above, warm launches took 428 ms instead of 464, and 295 instead of 314 with the minified build (interleaved
+  runs), for the same memory at rest. `Header` reads identity hashes from the object's header: on ARM64 `System.identityHashCode` is a native call, 31 ns against 2,
   and each store of a reference into an array asked for one (`ArrayTypes`). 5% fewer cycles for swipes once the code is compiled.
   It tests the header's layout as it loads and asks the JVM where it finds another.
   Compare such changes by instructions and cycles (`proc_pid_rusage`): they repeat within 1 and 5%, CPU milliseconds within 30.

@@ -9,9 +9,9 @@
 -XX:ReservedCodeCacheSize=128m
 -XX:NewSize=16m
 -XX:MaxNewSize=48m
--XX:NewRatio=2
+-XX:NewRatio=6
 -Xms24m
--Xmx512m
+-Xmx544m
 -Xss2m
 -XX:SurvivorRatio=2
 -XX:TargetSurvivorRatio=90

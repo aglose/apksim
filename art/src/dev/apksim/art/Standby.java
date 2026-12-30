@@ -174,8 +174,8 @@ final class Standby {
     try {
       var flags = java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class);
       String least = flags.getVMOption("MinHeapFreeRatio").getValue(), most = flags.getVMOption("MaxHeapFreeRatio").getValue();
-      flags.setVMOption("MaxHeapFreeRatio", "90");
-      flags.setVMOption("MinHeapFreeRatio", "85");
+      flags.setVMOption("MaxHeapFreeRatio", "97");
+      flags.setVMOption("MinHeapFreeRatio", "95");
       System.gc();
       flags.setVMOption("MinHeapFreeRatio", least);
       flags.setVMOption("MaxHeapFreeRatio", most);

@@ -12,7 +12,7 @@ final class Header {
 
   private static final int HASH = 0x7fffffff;
   /** Where the hash starts in the first word of an object, or 0 when that is not known. */
-  private static final int SHIFT = shift();
+  static final int SHIFT = shift();
 
   private static int shift() {
     try {
