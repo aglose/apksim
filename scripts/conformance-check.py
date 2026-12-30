@@ -41,11 +41,17 @@ assert not finished, "a crashed run must not count as finished"
 assert conformance.parse_raw("INSTRUMENTATION_CODE: -1\n")[1], "a complete run counts as finished"
 partial = "INSTRUMENTATION_STATUS: numtests=2\n" + status("a.B", "one", 0) + "\nINSTRUMENTATION_CODE: -1\n"
 assert not conformance.parse_raw(partial)[1], "the final code cannot hide missing results"
-try:
-    conformance.parse_raw(status("a.B", "one", -2) + "\n" + status("a.B", "one", 0))
-    assert False, "a second result would mask the first"
-except ValueError as e:
-    assert "duplicate emulator test" in str(e)
+# Two tests of one name (Parameterized): the worse result stays, whatever the order, and the name is reported.
+for start in ("", status("a.B", "one", 1) + "\n"):
+    for codes in ((-2, 0), (0, -2)):
+        twice = "INSTRUMENTATION_STATUS: numtests=2\n" + "\n".join(start + status("a.B", "one", c) for c in codes)
+        repeated = set()
+        results, finished = conformance.parse_raw(twice + "\nINSTRUMENTATION_CODE: -1\n", repeated)
+        assert finished and results["a.B", "one"][0] == "failed" and repeated == {("a.B", "one")}, results
+        with tempfile.TemporaryDirectory() as d:
+            saved, again = os.path.join(d, "emulator.xml"), set()
+            conformance.write_xml(saved, results, repeated)
+            assert conformance.read_xml(saved, None, again)["a.B", "one"][0] == "failed" and again == repeated
 # A class whose @BeforeClass fails or assumes reports itself once for all its tests: that is no crash.
 for code, kind in ((-2, "failed"), (-4, "skipped")):
     whole = "INSTRUMENTATION_STATUS: numtests=3\n" + status("a.B", "null", code) + "\nINSTRUMENTATION_CODE: -1\n"
@@ -173,6 +179,16 @@ with tempfile.TemporaryDirectory() as d:
             path.write_text(f'<testsuite>{one}{klass}<testcase classname="" name=""/></testsuite>')
         assert len(gate(code)["cases"]) == 2
 
+    # A repeated name cannot be paired with certainty: the table keeps the worse result, and the gate does not pass.
+    for path in (local, device):
+        path.write_text(f'<testsuite>{one}</testsuite>')
+    failed = '<testcase classname="a.B" name="one"><failure/></testcase>'
+    for twice, outcome in ((one + one, "passed_both"), (failed + one, "failed_apksim"), (one + failed, "failed_apksim")):
+        local.write_text(f"<testsuite>{twice}</testsuite>")
+        result = gate(2)
+        assert result["reasons"] == ["repeated test names"] and [c["result"] for c in result["cases"]] == [outcome], result
+        run(0, *comparison)
+
     table.unlink()
     for element in ("<failure/>", "<error/>", "<skipped/>", "<flakyFailure/>", "<rerunError/>",
                     '<properties><property name="apksim.retried"/></properties>'):
@@ -183,7 +199,6 @@ with tempfile.TemporaryDirectory() as d:
             (f'<testsuite tests="2">{one}</testsuite>', "tests=2"),
             (f'<testsuites><testsuite errors="1">{one}</testsuite></testsuites>', "errors=1"),
             (f'<testsuite>{one}<error/></testsuite>', "outside a testcase"),
-            (f'<testsuite><testcase classname="a.B" name="one"><failure/></testcase>{one}</testsuite>', "duplicate"),
             ('<testsuite><testcase name="x"/></testsuite>', "classname"),
             ('<testsuite><testcase classname="a.B" name="one" status="unknown"/></testsuite>', "unrecognized"),
             ('<other/>', "expected a JUnit"), ('<testsuite>', "no element found")]:

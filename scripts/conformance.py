@@ -105,14 +105,15 @@ def worse(a, b):
     return b if a is None or RANK.index(b[0]) > RANK.index(a[0]) else a
 
 
-def parse_raw(text):
+def parse_raw(text, repeated=None):
     """am instrument -r output → {(class, method): (status, stack)}, and whether the run finished.
 
     A test that started (status 1) is failed until its own result replaces that, so the test a crash cut short keeps
     the failure rather than being run again as if it never started. A class can report itself (Class#null) twice, from
-    @BeforeClass and @AfterClass: the worse result stays."""
+    @BeforeClass and @AfterClass: the worse result stays. So it does for tests that share a name (colliding
+    Parameterized names), which are added to repeated."""
     results, cur, pending, earlier = {}, {}, set(), {}
-    announced = 0
+    announced = again = 0
     key = None
     code, crashed = None, False
     for line in text.splitlines():
@@ -128,7 +129,10 @@ def parse_raw(text):
             if m == CLASS and (c, m) in results and (c, m) not in pending:
                 earlier[c, m] = results[c, m]
             elif (c, m) in results and (code == 1 or (c, m) not in pending):
-                raise ValueError(f"duplicate emulator test: {c}#{m}")
+                earlier[c, m] = worse(earlier.get((c, m)), results[c, m])
+                again += 1
+                if repeated is not None:
+                    repeated.add((c, m))
             if c and m and code == 1:
                 pending.add((c, m))
                 results[c, m] = ("failed", CRASHED)
@@ -148,7 +152,7 @@ def parse_raw(text):
             cur[key] += "\n" + line
     # A class-level result stands for every test of its class, so the count says nothing then (instrument.py's
     # class_level).
-    whole = len(results) >= announced or any(m == CLASS and result[0] != "passed"
+    whole = len(results) + again >= announced or any(m == CLASS and result[0] != "passed"
                                              for (_, m), result in results.items())
     return results, code == "-1" and not crashed and not pending and whole
 
@@ -173,7 +177,7 @@ def note_run_crash(results, finished, raw):
         results[(RUN, "incomplete")] = ("failed", "the instrumentation process crashed outside any test")
 
 
-def am_instrument(serial, comp, extra, raw):
+def am_instrument(serial, comp, extra, raw, repeated=None):
     cmd = ["am", "instrument", "-w", "-r"]
     for k, v in extra:
         cmd += ["-e", k, v]
@@ -184,7 +188,7 @@ def am_instrument(serial, comp, extra, raw):
     if r.returncode != 0 and "INSTRUMENTATION_" not in r.stdout:
         # adb itself failed (the device went away): not a result of the tests, so no table from it.
         raise SystemExit(f"adb shell am instrument on {serial} failed ({r.returncode}): {r.stderr.strip() or r.stdout.strip()}")
-    return parse_raw(r.stdout)
+    return parse_raw(r.stdout, repeated)
 
 
 def run_emulator(a, out):
@@ -205,6 +209,7 @@ def run_emulator(a, out):
     if focus and "Not Responding" in focus[0]:
         # A loaded Mac makes the emulator's System UI ANR; its dialog keeps every test's window from the focus.
         raise SystemExit(f"{serial}: an ANR dialog has the focus ({focus[0].strip()}): answer it (Wait) and run again")
+    repeated = set()
     installed_at = {}  # package -> its lastUpdateTime right after this run installed it
     try:
         for apk in reversed(apks):
@@ -231,7 +236,7 @@ def run_emulator(a, out):
             raise SystemExit(f"{pkgs[0]} instruments {target}, which this run did not install: pass it with --app")
         comp = f"{pkgs[0]}/{runner}"
         with open(os.path.join(out, "emulator.txt"), "w") as raw:
-            results, finished = am_instrument(serial, comp, a.e, raw)
+            results, finished = am_instrument(serial, comp, a.e, raw, repeated)
             note_run_crash(results, finished, raw)
             if not finished:
                 # A crash ended the run: list the suite, then run each class with tests that never started again,
@@ -244,7 +249,7 @@ def run_emulator(a, out):
                         left.setdefault(c, []).append(m)
                 for c, ms in left.items():
                     got, done = am_instrument(serial, comp, [kv for kv in a.e if kv[0] != "class"] +
-                                              [("class", retry_selector(a.e, c))], raw)
+                                              [("class", retry_selector(a.e, c))], raw, repeated)
                     if not done and not any(got.get(k) == ("failed", CRASHED) for k in got):
                         results[(RUN, f"incomplete (re-running {c})")] = ("failed", "the process crashed outside any test")
                     for m in ms:
@@ -258,7 +263,7 @@ def run_emulator(a, out):
             else:
                 print(f"{serial}: {pkg} changed since this run installed it: left installed", file=sys.stderr)
     xml = os.path.join(out, "emulator.xml")
-    write_xml(xml, results)
+    write_xml(xml, results, repeated)
     return xml
 
 
@@ -274,11 +279,13 @@ def apk_package(apk):
     raise SystemExit("no aapt2 in the Android SDK's build-tools")
 
 
-def write_xml(path, results):
+def write_xml(path, results, repeated=()):
     with open(path, "w") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="emulator">\n')
         for (c, m), (s, st) in sorted(results.items()):
             f.write(f"  <testcase classname={quoteattr(c)} name={quoteattr(m)}>")
+            if (c, m) in repeated:
+                f.write('<properties><property name="apksim.repeated" value="true"/></properties>')
             if s == "failed":
                 f.write(f"<failure message={quoteattr(st.splitlines()[0] if st else '')}>{escape(st)}</failure>")
             elif s in ("ignored", "skipped"):
@@ -316,8 +323,9 @@ def marker(tc):
     return "passed"
 
 
-def read_xml(path, retried=None):
-    """Reject ambiguous input rather than letting a later pass erase an earlier failure."""
+def read_xml(path, retried=None, repeated=None):
+    """Reject ambiguous input. Of results that share a name the worse one stays, and the name is added to repeated:
+    a later pass must not erase an earlier failure."""
     try:
         root = ET.parse(path).getroot()
     except (ET.ParseError, LookupError) as exc:
@@ -349,8 +357,9 @@ def read_xml(path, retried=None):
         if not all(part and part.strip() for part in key):
             raise ValueError(f"{path}: testcase needs classname and name")
         # Each isolated process of a class whose @BeforeClass fails reports that class.
-        if key in out and key[1] != CLASS:
-            raise ValueError(f"{path}: duplicate testcase {key[0]}#{key[1]}")
+        if repeated is not None and (key in out and key[1] != CLASS
+                                     or tc.find("properties/property[@name='apksim.repeated']") is not None):
+            repeated.add(key)
         if retried is not None and retry:
             retried.add(key)
         if tag in ("failure", "error"):
@@ -362,7 +371,7 @@ def read_xml(path, retried=None):
     return out
 
 
-def report(rows, paired, retried):
+def report(rows, paired, retried, repeated=()):
     """A local result for CI. Keep exception text, paths and JUnit properties out of it."""
     names = {"both": "passed_both", "here": "failed_apksim", "neither": "failed_both",
              "emu": "failed_emulator", "skipped": "skipped", "missing": "missing"}
@@ -390,6 +399,8 @@ def report(rows, paired, retried):
         reasons.append("skipped tests")
     if retried:
         reasons.append("retried tests")
+    if repeated:
+        reasons.append("repeated test names")
     if reasons:
         verdict = "inconclusive"
     elif rows["here"] or rows["emu"] or rows["neither"]:
@@ -452,7 +463,7 @@ def main():
     a.apksim_opts = rest
     name = a.name or re.sub(r"(-debug)?-androidTest\.apk$|\.apk$", "", os.path.basename(a.test or "comparison"))
     out = a.out or os.path.join(HERE, "..", "work", "conformance", name)
-    retried = set()
+    retried, repeated = set(), set()
     try:
         os.makedirs(out, exist_ok=True)
         # Check saved inputs before a live run can replace them in the same directory.
@@ -468,12 +479,12 @@ def main():
                     p.error(f"saved XML file overlaps output: {dest}")
         if a.here_xml and a.emulator_xml and os.path.samefile(a.here_xml, a.emulator_xml):
             p.error("use separate apksim and emulator XML files")
-        here = read_xml(a.here_xml, retried) if a.here_xml else None
-        emu = read_xml(a.emulator_xml, retried) if a.emulator_xml else None
+        here = read_xml(a.here_xml, retried, repeated) if a.here_xml else None
+        emu = read_xml(a.emulator_xml, retried, repeated) if a.emulator_xml else None
         if a.emulator:
-            emu = read_xml(run_emulator(a, out), retried)
+            emu = read_xml(run_emulator(a, out), retried, repeated)
         if here is None:
-            here = read_xml(run_here(a, out), retried)
+            here = read_xml(run_here(a, out), retried, repeated)
     except SystemExit as exc:
         # The live runners exit with a message on setup failures. Reserve gate exit 1 for test results.
         if a.gate and isinstance(exc.code, str):
@@ -503,7 +514,7 @@ def main():
             cat = "emu"
         rows[cat].append((key, h, e))
 
-    result = report(rows, paired, retried)
+    result = report(rows, paired, retried, repeated)
     verdict = result["verdict"]
     detail = ", ".join(result["reasons"])
     summary = verdict + (f" ({detail})" if detail else "")

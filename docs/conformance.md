@@ -54,12 +54,12 @@ Add `--gate` to a saved or live comparison to require every selected test to pas
 |---|---|---|
 | 0 | `passed` | At least one test ran and all passed on both sides. |
 | 1 | `failed` | Both runs cover the same tests and at least one failed. The counts separate failures on apksim, on the emulator and on both. |
-| 2 | `inconclusive` | A test was missing, skipped or retried (`apksim.retried` or a Surefire flaky or rerun marker), a run or listing was incomplete, or both reports were empty. Other failures remain in the table. |
+| 2 | `inconclusive` | A test was missing, skipped or retried (`apksim.retried` or a Surefire flaky or rerun marker), two tests of one report share a name, a run or listing was incomplete, or both reports were empty. Other failures remain in the table. |
 
 Invalid arguments or XML also exit 2, without writing a comparison. Use two separate files with
-`testsuite` or `testsuites` roots. Each `classname` and `name` pair must be unique within its report.
-Compare repeated runs separately. For repeated class-level results (`Class#null`), the worst outcome
-counts. The comparator ignores unnamed `sendStatus` entries only when both identifiers are empty and
+`testsuite` or `testsuites` roots. When several results share a `classname` and `name`, as
+colliding `Parameterized` names do, the table keeps the worst and the gate is inconclusive. Compare repeated
+runs separately. For repeated class-level results (`Class#null`) the worst outcome counts and the gate can pass. The comparator ignores unnamed `sendStatus` entries only when both identifiers are empty and
 there is no failure, skip or retry marker. Other unnamed results invalidate the report.
 When a suite declares counts for tests, failures, errors or skips,
 the corresponding records must be present. Unrecognized `status` or `result` outcomes without a JUnit

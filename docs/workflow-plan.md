@@ -26,7 +26,7 @@ its guide and source. Peach's claims come from its site. Neither competitor was 
 
 ## Where the advantage lies
 
-| Workflow and source | apksim before this work | Decision |
+| Workflow and source | apksim at the time | Decision |
 |---|---|---|
 | [CapDroid smoke](https://github.com/itsivag/capdroid/blob/3c17a96a6dced77dff856f8d2d8ee7558b2d679a/docs/guide.md#commands) starts several APKs across profiles with empty data and returns a report. | [Snapshots](snapshots.md) cover many axes with goldens. [Fleet](parallel.md) repeats a script. The [corpus](corpus.md) tracks pinned apps. A developer with two local builds has more setup. | Implement a no-spec launch matrix, with optional visible evidence beyond the first frame. |
 | [CapDroid inspect](https://github.com/itsivag/capdroid/blob/3c17a96a6dced77dff856f8d2d8ee7558b2d679a/docs/guide.md#layout-inspector) provides live and saved browser views. | [UI inspection](ui-inspection.md) exposes Views, Compose, layout bounds, source and counts as JSON. | Implement the portable offline file first. Keep live refresh as a separate decision. |
@@ -39,7 +39,7 @@ its guide and source. Peach's claims come from its site. Neither competitor was 
 | [Peach Canvas](https://peachsim.com/docs/peach/guides/canvas) groups live sessions and ties feedback to elements. [Store screenshots](https://peachsim.com/docs/peach/guides/screenshots-app-store) compose framed exports. | Mac already groups running instances. [PR previews](pr-preview.md) drive two builds and show differences. Snapshots and skins supply raw images and frames. | Try element-specific review notes and deterministic exports on existing captures before expanding the hosted surface. |
 | [Peach doctor](https://peachsim.com/docs/peach/cli/doctor) separates installation health from app support. [CapDroid microG](https://github.com/itsivag/capdroid/blob/3c17a96a6dced77dff856f8d2d8ee7558b2d679a/docs/guide.md#microg) can satisfy selected Play APIs in its phone. | `apksim compat` scans native imports, ABI and subsystem use. [Play services pilots](internals/external-service-trace-note.md) cover specific requests. | Separate host remediation from APK findings. Keep Play behavior opt-in and tested against one real client at a time. |
 
-## First delivery on this branch
+## First delivery
 
 | Command | Contract | Regression check |
 |---|---|---|

@@ -217,7 +217,7 @@ class Worker:
         lock, stopping = self.ctx.get("spawn") or (contextlib.nullcontext(), None)
         with contextlib.ExitStack() as files:
             with lock:
-                log = files.enter_context(report_log(self.log) if "snapshot_home" in self.ctx else open(self.log, "w+"))
+                log = files.enter_context(report_log(self.log) if "snapshot_home" in self.ctx or self.ctx.get("fresh_log") else open(self.log, "w+"))
                 if stopping is not None and stopping.is_set():
                     raise Closed(f"instance {self.i}: the run is being stopped")
                 # Cold launches by default (a standby has read the GPU switches --snapshot sets before the launch);

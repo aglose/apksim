@@ -26,6 +26,8 @@ the summary's relative links.
   the report and can still pass. The element and the screenshot are read in sequence. A changing screen can
   show different content by the time the image is saved.
 - A failed condition still saves the screen if the app responds. A crash or timeout can leave only the log.
+  After a native crash it ends with the signal, the library and the first frames. The JVM's full report goes with the
+  run's app data.
   The rest of the matrix continues. For a full task like adding a note and reopening it, use a
   [journey](replay.md) or [instrumented test](ci-quickstart.md). Use [snapshot tests](snapshots.md)
   to compare exact pixels against goldens.

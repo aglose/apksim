@@ -10,18 +10,23 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FAKE = r'''#!/usr/bin/env python3
-import json, os, socket, sys, time
+import json, os, resource, socket, sys, time
 from pathlib import Path
 
 args = sys.argv[1:]
 assert {"--headless", "--no-defaults", "--no-autofill", "--fresh", "--no-relaunch-on-exit"} <= set(args)
 assert args[args.index("--control")+1] == "auto"
 assert os.environ["APKSIM_STANDBY"] == "0" and os.environ["APKSIM_DEVICE_PROFILE"] == ""
+assert args[args.index("--jvm")+1] == "-XX:-CreateCoredumpOnCrash" and not os.environ["APKSIM_NO_CORE"]
+assert resource.getrlimit(resource.RLIMIT_CORE)[0] == 0
 home = Path(os.environ["APKSIM_HOME"])
 assert home != Path(os.environ["CHECK_STATE"])
 device = args[args.index("--device")+1]
 mode = Path(args[-1]).read_text()
 print(home, flush=True)
+if mode == "plant" and device == "phone":
+    for name in ("logs/instance-2.log", "screen-2.png", "layout-2.html", "results.json", "report.html"):
+        Path("planted", name).symlink_to(Path("victim").resolve())
 if mode == "crash": sys.exit(10)
 if mode == "hang": time.sleep(15)
 with socket.create_server(("127.0.0.1", 0)) as listener:
@@ -100,6 +105,14 @@ def check(folder):
     run(0, apk("busy"), "--devices", "phone")
     r = json.loads(next(state.glob("smoke/*/results.json")).read_text())["results"][0]
     assert r["settled"] is False and r["matched"] is None and "layout" not in r
+    # An app that can write to --out must not redirect what later runs and the reports write there.
+    (folder / "victim").write_text("untouched")
+    planted = folder / "planted"
+    run(0, apk("plant"), "--layout", "--out", planted, "-j", "1")
+    assert (folder / "victim").read_text() == "untouched"
+    assert not any(p.is_symlink() for p in planted.rglob("*"))
+    assert (planted / "screen-2.png").read_bytes() == (folder / "quad.png").read_bytes()
+    assert json.loads((planted / "results.json").read_text())["total"] == 2
     modes = ["crash", "hang", "block", "late", "bad", "hidden"]
     errors = folder / "errors"
     run(1, *(apk(mode) for mode in modes), good, "--out", errors, "--devices", "tablet", "--timeout", "2", "-j", "3")

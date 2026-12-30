@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import signal
 import sys
 import tempfile
@@ -32,17 +33,25 @@ def stage_apk(path, directory):
     return copy, h.hexdigest()
 
 
+def save(path, data):
+    """Always a new file: an app still running may be able to write to --out, and must not aim a report at another file."""
+    with snapshot.report_log(path) as f:
+        f.buffer.write(data if isinstance(data, bytes) else data.encode())
+
+
 class Case(snapshot.Worker):
     """One fresh process. A wall-clock limit covers launch, hung control commands and shutdown alike."""
 
     def __init__(self, i, apk, sha, device, home, args):
         self.lock, self.stopped = threading.Lock(), threading.Event()
         options = ["--no-defaults", "--no-autofill", "--no-relaunch-on-exit"]
+        # No core file, but the launcher's crash summary stays in the log (APKSIM_NO_CORE would turn both off).
+        options += ["--jvm", "-XX:-CreateCoredumpOnCrash"]
         if args.no_network:
             options.append("--no-network")
-        ctx = {"out": args.out, "apk": str(apk.resolve()), "spec": {}, "snapshot": False, "apksim": options,
+        ctx = {"out": args.out, "apk": str(apk.resolve()), "spec": {}, "snapshot": False, "fresh_log": True, "apksim": options,
                "launch_env": {"APKSIM_HOME": home, "APKSIM_NO_TRAIN": "1", "APKSIM_APK_AOT": "0",
-                       "APKSIM_DEVICE_PROFILE": "", "APKSIM_NO_CORE": "1", "NO_SANDBOX": ""},
+                       "APKSIM_DEVICE_PROFILE": "", "APKSIM_NO_CORE": "", "NO_SANDBOX": ""},
                "spawn": (self.lock, self.stopped)}
         super().__init__(i, [{"device": device}], ctx)
         self.args = args
@@ -80,12 +89,12 @@ class Case(snapshot.Worker):
             stage = "capture"
             tree, png, changed = layout.capture(self.send, include_tree=self.args.layout)
             image = f"screen-{self.i}.png"
-            (self.args.out / image).write_bytes(png)
+            save(self.args.out / image, png)
             r["image"] = image
             if self.args.layout:
                 stage = "layout"
                 page = f"layout-{self.i}.html"
-                (self.args.out / page).write_text(layout.render(tree, png, changed=changed), encoding="utf-8")
+                save(self.args.out / page, layout.render(tree, png, changed=changed))
                 r.update(layout=page, changed=changed)
             stage = "foreground check"
             if not self.expect("stack").split(";")[0].endswith("=resumed"):
@@ -125,7 +134,7 @@ def link_cache(state, home):
 def report(out, rows, elapsed):
     failed = sum(r["status"] == "failed" for r in rows)
     data = dict(schemaVersion=1, total=len(rows), failed=failed, elapsedMs=elapsed, results=rows)
-    (out / "results.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    save(out / "results.json", json.dumps(data, indent=2) + "\n")
     cards = []
     for r in rows:
         title = escape(r["apk"])
@@ -170,7 +179,7 @@ span{{padding:3px 10px;border-radius:20px;font-weight:600;text-transform:capital
 <a href="results.json">Results JSON</a></header>
 <main>{''.join(cards)}</main><aside>Each run used fresh app data. Screens and logs can contain private information.</aside></html>
 """
-    (out / "report.html").write_text(page, encoding="utf-8")
+    save(out / "report.html", page)
     print(f"{failed} of {len(rows)} failed. Report in {out / 'report.html'}")
     return int(bool(failed))
 
@@ -201,6 +210,7 @@ def main():
     for path in args.apks:
         if not path.is_file() or path.suffix.lower() != ".apk":
             p.error(f"expected a local APK file: {path}")
+    resource.setrlimit(resource.RLIMIT_CORE, (0, resource.getrlimit(resource.RLIMIT_CORE)[1]))  # the instances inherit it
     try:
         state = Path(snapshot.state_dir())
         if args.out is None:
