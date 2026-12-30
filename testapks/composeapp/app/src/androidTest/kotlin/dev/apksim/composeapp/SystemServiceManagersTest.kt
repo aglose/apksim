@@ -30,6 +30,9 @@ import android.os.OutcomeReceiver
 import android.os.ParcelFileDescriptor
 import android.os.PerformanceHintManager
 import android.os.Process
+import android.os.ProfilingManager
+import android.os.ProfilingResult
+import android.os.ProfilingTrigger
 import android.os.SecurityStateManager
 import android.os.storage.FileManager
 import android.os.storage.operations.FileOperationRequest
@@ -79,6 +82,22 @@ class SystemServiceManagersTest {
     val games = context.getSystemService(GameManager::class.java)!!
     games.setGameState(GameState(true, GameState.MODE_GAMEPLAY_INTERRUPTIBLE))
     assertEquals("not a game", GameManager.GAME_MODE_UNSUPPORTED, games.gameMode)
+  }
+
+  /** Crashlytics adds its triggers as it starts. A device profiles what is asked for; apksim has nothing to do it with, and says so. */
+  @Test
+  fun profilingTakesTriggersAndAnswersARequest() {
+    val profiling = context.getSystemService(ProfilingManager::class.java)!!
+    profiling.addProfilingTriggers(listOf(ProfilingTrigger.Builder(ProfilingTrigger.TRIGGER_TYPE_ANR).build()))
+    profiling.clearProfilingTriggers()
+    val results = LinkedBlockingQueue<ProfilingResult>()
+    profiling.requestProfiling(ProfilingManager.PROFILING_TYPE_JAVA_HEAP_DUMP, null, "trip", null, inline) { results.add(it) }
+    val result = results.next()!!
+    assertEquals("trip", result.tag)
+    if (Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")) {
+      assertEquals(ProfilingResult.ERROR_FAILED_EXECUTING, result.errorCode)
+      assertEquals("apksim has no profiler", result.errorMessage)
+    }
   }
 
   @Test

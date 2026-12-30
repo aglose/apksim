@@ -939,6 +939,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.location.LocationManager", "dev.apksim.ServiceAnswers$ShadowSimLocationManager", "0"},
       {"android.provider.E2eeContactKeysManager", "dev.apksim.ServiceAnswers$ShadowSimContactKeys", "0"},
       {"android.media.MediaCommunicationManager", "dev.apksim.ServiceAnswers$ShadowSimMediaCommunication", "0"},
+      {"android.os.ProfilingFrameworkInitializer", "dev.apksim.ServiceAnswers$ShadowSimProfiling", "0"},
       {"android.view.autofill.AutofillManager", "dev.apksim.ServiceAnswers$ShadowSimAutofillManager", "0"},
       {"android.os.PerformanceHintManager", "dev.apksim.ServiceAnswers$ShadowSimPerformanceHint", "0"},
       // DEX code loaded at run time (DexClassLoader and the like)

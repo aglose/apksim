@@ -61,9 +61,12 @@ import android.os.CpuUsageInfo;
 import android.os.IBinder;
 import android.os.IHardwarePropertiesManager;
 import android.os.IInterface;
+import android.os.IProfilingResultCallback;
+import android.os.IProfilingService;
 import android.os.ISecurityStateManager;
 import android.os.PersistableBundle;
 import android.os.Process;
+import android.os.ProfilingResult;
 import android.os.RemoteException;
 import android.os.SecurityStateManager;
 import android.os.ServiceSpecificException;
@@ -122,6 +125,7 @@ final class SimServices {
       case "pcc_sandbox" -> { service = new PccSandbox(); descriptor = IPccSandboxManager.Stub.DESCRIPTOR; }
       case "file" -> { service = new FileOperations(); descriptor = IFileService.Stub.DESCRIPTOR; }
       case "uri_grants" -> { service = new UriGrants(); descriptor = IUriGrantsManager.Stub.DESCRIPTOR; }
+      case "profiling_service" -> { service = new Profiling(); descriptor = IProfilingService.Stub.DESCRIPTOR; }
       case "media_communication" -> { service = new MediaCommunication(); descriptor = IMediaCommunicationService.Stub.DESCRIPTOR; }
       default -> { return null; }
     }
@@ -405,6 +409,29 @@ final class SimServices {
       require("android.permission.GET_APP_GRANTED_URI_PERMISSIONS",
           "Permission Denial: getGrantedUriPermissions() requires android.permission.GET_APP_GRANTED_URI_PERMISSIONS");
       return ParceledListSlice.emptyList();
+    }
+  }
+
+  /**
+   * No profiler: triggers are taken and never fire, and a profile asked for fails as one that could not run does.
+   */
+  private static final class Profiling extends IProfilingService.Default {
+    private final List<IProfilingResultCallback> callbacks = new ArrayList<>();
+
+    @Override public synchronized void registerResultsCallback(boolean general, IProfilingResultCallback callback) { callbacks.add(callback); }
+
+    @Override public synchronized void requestProfiling(int type, Bundle params, String tag, long keyMost, long keyLeast, String pkg) {
+      // Each manager of the app's looks for the request by its key. Not from here: the caller holds its manager's lock.
+      List<IProfilingResultCallback> managers = List.copyOf(callbacks);
+      new Thread(() -> {
+        for (IProfilingResultCallback c : managers) {
+          try {
+            c.sendResult(null, keyMost, keyLeast, ProfilingResult.ERROR_FAILED_EXECUTING, tag, "apksim has no profiler", 0);
+          } catch (RemoteException e) {
+            throw e.rethrowFromSystemServer();
+          }
+        }
+      }, "apksim-profiling").start();
     }
   }
 

@@ -14,6 +14,8 @@ import android.media.MediaCommunicationManager;
 import android.os.Bundle;
 import android.os.PerformanceHintManager;
 import android.os.Process;
+import android.os.ProfilingFrameworkInitializer;
+import android.os.ProfilingServiceManager;
 import android.os.RemoteException;
 import android.provider.ContactsContract;
 import android.provider.E2eeContactKeysManager;
@@ -84,6 +86,18 @@ public final class ServiceAnswers {
     @Implementation
     protected IMediaCommunicationService getService() {
       return IMediaCommunicationService.Stub.asInterface(SimServices.binder("media_communication"));
+    }
+  }
+
+  /**
+   * A device's ActivityThread sets this and Robolectric does not, so ProfilingManager's first call was a
+   * NullPointerException, which kept Crashlytics from starting. What it leads to is {@link SimServices}' "profiling_service".
+   */
+  @Implements(ProfilingFrameworkInitializer.class)
+  public static class ShadowSimProfiling {
+    @Implementation
+    protected static ProfilingServiceManager getProfilingServiceManager() {
+      return new ProfilingServiceManager();
     }
   }
 
