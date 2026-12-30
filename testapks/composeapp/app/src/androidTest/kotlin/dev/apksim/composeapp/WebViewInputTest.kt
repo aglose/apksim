@@ -1368,17 +1368,26 @@ class WebViewInputTest {
           #tall { width: 200px; height: 3000px; animation: colours 1s infinite } @media (min-height: 300px) { #tall { width: 1000px; height: 100px } }
           @keyframes colours { from { background: #f00 } to { background: #00f } }
         </style><div id=tall></div>""", "resize")
-      Thread.sleep(1500)
-      val before = number("lines.length")
-      Thread.sleep(1500)
-      assertEquals("resized again and again", before, number("lines.length"), 0.0)
-      val right = (number("document.getElementById('tall').offsetWidth") - 10).toFloat() * density
-      val colour = onMain {
-        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-        web.draw(Canvas(bitmap).apply { translate(-right, -20f) })
-        bitmap.getPixel(0, 0).also { bitmap.recycle() }
+      for (again in listOf(false, true)) {
+        if (again) {  // and once more from the start for the page that takes its place
+          val pages = finished.size
+          onMain { web.reload() }
+          waitFor("the page again") { finished.size > pages }
+        }
+        Thread.sleep(1500)
+        val before = number("lines.length")
+        Thread.sleep(1500)
+        assertEquals("resized again and again", before, number("lines.length"), 0.0)
+        val right = (number("document.getElementById('tall').offsetWidth") - 10).toFloat() * density
+        val down = 50f * density  // (a Canvas has a density of its own)
+        val colour = onMain {
+          val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+          web.draw(Canvas(bitmap).apply { translate(-right, -down) })
+          bitmap.getPixel(0, 0).also { bitmap.recycle() }
+        }
+        assertTrue("its right side at $right is drawn, again $again: ${Integer.toHexString(colour)}",
+          Color.green(colour) == 0 && Color.red(colour) + Color.blue(colour) > 200)
       }
-      assertEquals("its right side at $right is drawn: ${Integer.toHexString(colour)}", 0, Color.green(colour))
     }
   }
 

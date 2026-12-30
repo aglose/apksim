@@ -1490,9 +1490,10 @@ static void on_load_changed(WebKitWebView *wv, WebKitLoadEvent ev, gpointer data
     v->last_bfl_item = webkit_back_forward_list_get_current_item(bfl);
     v->doc_gen++;
     // The next page is measured as a first one is: at the view's height, 100vh and a footer would stay longer than the view.
+    // So is one after a page that settled on being pictured whole: without that, it counts as longer than the view, whose window is not as high.
     gboolean was_giant = view_is_giant(v);
     v->leaving = v->stays_giant = FALSE;
-    if (was_giant) {
+    if (was_giant || view_is_giant(v)) {
       v->content_w = v->content_h = 0;
       v->remeasure = TRUE;
       apply_size(v);
