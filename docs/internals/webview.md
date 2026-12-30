@@ -575,7 +575,8 @@ Each profile has one set of cookies: what it gives `CookieManager` is in its pag
 `shouldInterceptRequest` (`PageRequests`, `SimWebView.intercept`), either form of it. WebKit has no such question for http(s). The proxy reads the requests in its place
 (network.md "Read, once somebody asks"), from the first page of a client whose class has such a method of its own (`asks`) until the test's reset. An app without one is as before: a pipe, HTTP/2.
 A client with a public method that names a class the app lacks counts as having one: the JVM resolves the types of all public methods to answer, and throws
-(`aClientMayNameAClassTheAppLacks`).
+(`aClientMayNameAClassTheAppLacks`). An object given to `addJavascriptInterface` may be of such a class too: its methods are then read in the DEX file
+(`AnnotatedMethods`, `anObjectMayNameAClassTheAppLacks`). One that itself takes or gives the missing class is not offered to the page, and the log says so.
 - **Whose request it is:** all pages share the one proxy, so each view's rule list has one more rule, which puts the header `X-Apksim-View` with the view's random number on every request
   (`modify-headers`, whose patterns `_setActiveContentRuleListActionPatterns:` allows; private). Workers, `srcdoc` frames and synchronous requests have it as well. The proxy takes it out again.
   `PageRequests` checks that the marked view belongs to the connection's profile before calling its client.
@@ -734,7 +735,7 @@ In the Linux Docker image (`docker/Dockerfile`, `ARG ENABLE_WEBVIEW=1`), `SimRun
 ## Checks and costs
 `scripts/webview-check.py` (a Mac with somebody logged in; `skipped` elsewhere, so CI does not run it), over
 `WebViewPageTest` (28 tests, only with `-e webview true`), `WebViewInputTest` (44, the same), `WebViewNavigationTest` (25, the same),
-`WebViewInterceptTest` (17, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (63, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
+`WebViewInterceptTest` (19, the same), `WebViewLocalhostTest` (18, the same), `WebViewTreeTest` (12, the same), `WebViewNetworkTest` (63, with `-e webviewWeb PORT` and the servers of `scripts/webview-fixture.py`, on this machine) and the
 test app's screen `apksim://webview`. The lines the stand-in and the pages say: `known-gaps-check.py`.
 
 A page from memory is there at once, so 8 of `WebViewNavigationTest`'s cases need pages that take their time: with

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -162,6 +163,46 @@ class WebViewInterceptTest {
     val web = web(NamesAMissingClass())
     loads(web, "https://example.invalid/")
     assertEquals("there", evaluate(web, "document.title"))
+  }
+
+  private open class ForAPage {
+    @JavascriptInterface open fun hidden() = "the one below has no annotation"
+    @JavascriptInterface fun inherited(n: Int) = n + 1
+  }
+
+  interface AlsoForAPage {
+    @JavascriptInterface fun sum(numbers: IntArray): Int
+  }
+
+  /** The same of an object for the page's scripts. */
+  private class NamesAMissingClassToo : ForAPage(), AlsoForAPage {
+    companion object {
+      @JvmStatic @JavascriptInterface fun version(plus: Int) = 40 + plus
+    }
+    override fun sum(numbers: IntArray) = numbers.sum()
+    @JavascriptInterface fun missing(pong: Pong) = pong.hashCode()
+    var last = ""
+    @Suppress("unused") fun forTheOptionalOne(pong: Pong) = pong.hashCode()
+    fun notForThePage() = "no annotation"
+    override fun hidden() = "no annotation"
+    @JavascriptInterface fun hello(name: String, times: Int) = "hello $name".repeat(times)
+    @JavascriptInterface fun keep(what: String) { last = what }
+    @JavascriptInterface fun fails(): String = throw IllegalStateException("as the test asks")
+  }
+
+  @Test fun anObjectMayNameAClassTheAppLacks() {
+    val given = NamesAMissingClassToo()
+    val web = web(NamesAMissingClass())
+    onMain { web.addJavascriptInterface(given, "given") }
+    loads(web, "https://example.invalid/")
+    assertEquals("hello youhello you", evaluate(web, "given.hello('you', 2)"))
+    assertEquals("3", evaluate(web, "given.inherited(2)"))
+    assertEquals("undefined", evaluate(web, "typeof given.keep('this')"))
+    assertEquals("this", given.last)
+    assertEquals("42", evaluate(web, "given.version(2)"))
+    val offered = evaluate(web, "Object.keys(given).sort().join()").split(",") - "missing"  // a device may list it
+    assertEquals(listOf("fails", "hello", "inherited", "keep", "version"), offered)
+    assertEquals("an error", evaluate(web, "(() => { try { return given.fails() } catch (e) { return 'an error' } })()"))
   }
 
   @Test fun anAnswerWithNothingInItIsAnError() {

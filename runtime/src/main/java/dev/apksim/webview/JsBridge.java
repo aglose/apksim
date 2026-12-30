@@ -1,7 +1,11 @@
 package dev.apksim.webview;
 
 import android.webkit.JavascriptInterface;
+import dev.apksim.AnnotatedMethods;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Array;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -53,10 +57,49 @@ final class JsBridge {
     before = Map.of();
   }
 
-  private static List<Method> methods(Object o) {
-    List<Method> out = new ArrayList<>();
-    for (Method m : o.getClass().getMethods()) {
-      if (Modifier.isPublic(m.getModifiers()) && m.isAnnotationPresent(JavascriptInterface.class)) out.add(m);
+  /** A method a page can call: {@code method}, or where reflection cannot list the class's methods {@code handle}. */
+  private record Offered(String name, Class<?>[] types, Class<?> returns, Method method, MethodHandle handle) {
+    Object call(Object target, Object[] values) throws Throwable {
+      if (method != null) {
+        method.setAccessible(true);
+        return method.invoke(target, values);
+      }
+      Object[] all = new Object[values.length + 1];
+      all[0] = target;
+      System.arraycopy(values, 0, all, 1, values.length);
+      try {
+        return handle.invokeWithArguments(all);
+      } catch (Throwable e) {
+        throw new InvocationTargetException(e);
+      }
+    }
+  }
+
+  /** By class: a listing that fails does so again each time, and a page may call often. */
+  private static final ClassValue<List<Offered>> METHODS = new ClassValue<>() {
+    @Override protected List<Offered> computeValue(Class<?> c) {
+      return methods(c);
+    }
+  };
+
+  private static List<Offered> methods(Object o) {
+    return METHODS.get(o.getClass());
+  }
+
+  private static List<Offered> methods(Class<?> c) {
+    List<Offered> out = new ArrayList<>();
+    try {
+      for (Method m : c.getMethods()) {
+        if (Modifier.isPublic(m.getModifiers()) && m.isAnnotationPresent(JavascriptInterface.class)) {
+          out.add(new Offered(m.getName(), m.getParameterTypes(), m.getReturnType(), m, null));
+        }
+      }
+    } catch (LinkageError e) {  // some public method, which need not be one of these, names a class the app lacks
+      out.clear();
+      for (AnnotatedMethods.Found f : AnnotatedMethods.of(c, "android/webkit/JavascriptInterface")) {
+        MethodType type = f.handle().type().dropParameterTypes(0, 1);
+        out.add(new Offered(f.name(), type.parameterArray(), type.returnType(), null, f.handle().asFixedArity()));
+      }
     }
     return out;
   }
@@ -72,7 +115,7 @@ final class JsBridge {
         .append("if(r.e)throw new Error(r.e);return r.v;}");
     for (Map.Entry<String, Object> e : objects.entrySet()) {
       Set<String> names = new LinkedHashSet<>();
-      for (Method m : methods(e.getValue())) names.add(m.getName());
+      for (Offered m : methods(e.getValue())) names.add(m.name());
       String object = JSONObject.quote(e.getKey());
       b.append("var o={};");
       for (String n : names) {
@@ -95,24 +138,22 @@ final class JsBridge {
       if (target == null) return error("Java bridge object is gone");
       JSONArray args = c.optJSONArray("a");
       int n = args == null ? 0 : args.length();
-      Method method = null;
-      for (Method m : methods(target)) {
-        if (m.getName().equals(c.optString("m")) && m.getParameterCount() == n) {
+      Offered method = null;
+      for (Offered m : methods(target)) {
+        if (m.name().equals(c.optString("m")) && m.types().length == n) {
           method = m;
           break;
         }
       }
       if (method == null) return error("Method not found");
-      Class<?>[] types = method.getParameterTypes();
       Object[] values = new Object[n];
-      for (int i = 0; i < n; i++) values[i] = toJava(args.opt(i), types[i]);
-      method.setAccessible(true);
-      Object result = method.invoke(target, values);
-      if (method.getReturnType() == void.class) return "{}";
+      for (int i = 0; i < n; i++) values[i] = toJava(args.opt(i), method.types()[i]);
+      Object result = method.call(target, values);
+      if (method.returns() == void.class) return "{}";
       JSONObject out = new JSONObject();
       out.put("v", toJson(result));
       return out.toString();
-    } catch (java.lang.reflect.InvocationTargetException e) {
+    } catch (InvocationTargetException e) {
       // As a device logs it; the script gets an exception.
       System.err.println("[apksim] webview: exception in a @JavascriptInterface method: " + e.getCause());
       return error("Java exception was raised during method invocation");

@@ -282,6 +282,22 @@ final class AppClasses {
    * that take and give no objects, as ART asks of them. Read in the DEX file that has the class for its loader.
    */
   static String criticalNatives(Class<?> c) {
+    Definition at = definition(c);
+    if (at == null) return null;
+    StringBuilder b = new StringBuilder();
+    for (DexFile.MethodRef m : at.dex.methodsAnnotated(at.def, "dalvik/annotation/optimization/CriticalNative")) {
+      String d = m.descriptor();
+      if (d.indexOf('L') >= 0 || d.indexOf('[') >= 0 || (at.dex.methodAccess(at.def, m.name(), d) & 0x8) == 0) continue;
+      b.append(m.name()).append(d).append('\n');
+    }
+    return b.isEmpty() ? null : b.toString();
+  }
+
+  /** Where a class of the app's is defined: a view of its DEX file for this thread, and the class definition. */
+  record Definition(DexFile dex, int def) {}
+
+  /** The one of an app's class, in the DEX file that has it for its loader, or null: not the app's. */
+  static Definition definition(Class<?> c) {
     ClassLoader of = c.getClassLoader();
     if (of == null) return null;
     List<AppClasses> all = LOADED_BY.get(of);
@@ -292,15 +308,7 @@ final class AppClasses {
     String name = c.getName().replace('.', '/');
     for (AppClasses a : all) {
       int[] at = a.find(name);
-      if (at == null) continue;
-      DexFile dex = a.dexView(at[0]);
-      StringBuilder b = new StringBuilder();
-      for (DexFile.MethodRef m : dex.methodsAnnotated(at[1], "dalvik/annotation/optimization/CriticalNative")) {
-        String d = m.descriptor();
-        if (d.indexOf('L') >= 0 || d.indexOf('[') >= 0 || (dex.methodAccess(at[1], m.name(), d) & 0x8) == 0) continue;
-        b.append(m.name()).append(d).append('\n');
-      }
-      return b.isEmpty() ? null : b.toString();
+      if (at != null) return new Definition(a.dexView(at[0]), at[1]);
     }
     return null;
   }
