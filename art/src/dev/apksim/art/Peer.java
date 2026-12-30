@@ -27,7 +27,7 @@ final class Peer extends Obj {
 
   static int hash(Vm vm, Obj self) {
     if (self.data instanceof Vm.Data value) return value.hashCode();
-    return value(vm, self, HASH) instanceof Integer hash ? hash : System.identityHashCode(self);
+    return value(vm, self, HASH) instanceof Integer hash ? hash : Header.hash(self);
   }
 
   private static Object value(Vm vm, Obj self, String method, Object... args) {

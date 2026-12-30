@@ -24,10 +24,10 @@ final class Vm {
     @Override public boolean equals(Object other) {
       return this == other || data instanceof Data && other instanceof Obj o && o.type.equals(type) && data.equals(o.data);
     }
-    @Override public int hashCode() { return data instanceof Data value ? value.hashCode() : System.identityHashCode(this); }
+    @Override public int hashCode() { return data instanceof Data value ? value.hashCode() : Header.hash(this); }
     @Override public String toString() {
       if (data instanceof Throwable || data instanceof Data || type.equals("Ljava/io/File;") && data != null) return data.toString();
-      return data instanceof CharSequence s ? s.toString() : binary(type) + "@" + Integer.toHexString(System.identityHashCode(this));
+      return data instanceof CharSequence s ? s.toString() : binary(type) + "@" + Integer.toHexString(Header.hash(this));
     }
   }
 
@@ -666,7 +666,7 @@ final class Vm {
           if (text != Platform.MISSING) return text;
         }
         if (obj.data instanceof GuestThreads.State s) return "Thread[" + s.name + "," + s.priority + ",main]";
-        if (HostApi.boot(owner)) return binaryName(obj.type) + "@" + Integer.toHexString(System.identityHashCode(obj));
+        if (HostApi.boot(owner)) return binaryName(obj.type) + "@" + Integer.toHexString(Header.hash(obj));
       }
     }
     if (framework(owner)) {
@@ -674,7 +674,7 @@ final class Vm {
       catch (UnsupportedOperationException e) {
         // Every object prints as something. Platform classes with text of their own answer before this.
         if (receiver == null || !key.equals("toString()Ljava/lang/String;") || e.getMessage() == null || !e.getMessage().endsWith("." + key)) throw e;
-        return binaryName(type(receiver)) + "@" + Integer.toHexString(System.identityHashCode(receiver));
+        return binaryName(type(receiver)) + "@" + Integer.toHexString(Header.hash(receiver));
       }
     }
     if (caller != null && caller.startsWith(GuestDex.PREFIX)

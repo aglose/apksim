@@ -822,6 +822,9 @@ without making their text, the 800 call shapes that apps share are in `art.jar`,
 and C1 has two threads and compiles the engine's generated classes after a tenth of the usual number of calls. This costs about 5 MB in a waiting standby
 and 2 to 4 MB in an app.
 
+A second round took another 8 to 9% off warm launches of the sample (423 to 389 ms, its minified build 314 to 285 ms, medians of
+interleaved runs). The default engine stays ahead of it there, with 267 and 213 ms.
+
 ## Frames per second
 
 `frames` answers how evenly frames came since it was last asked: the time from one frame to the next, and the main thread's work

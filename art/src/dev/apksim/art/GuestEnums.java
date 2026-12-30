@@ -165,7 +165,7 @@ final class GuestEnums {
     t.on(ENUM, "name()Ljava/lang/String;", (vm, self, a) -> name(self));
     t.on(ENUM, "toString()Ljava/lang/String;", (vm, self, a) -> name(self));
     t.on(ENUM, "ordinal()I", (vm, self, a) -> ordinal(vm, self));
-    t.on(ENUM, "hashCode()I", (vm, self, a) -> System.identityHashCode(Interpreter.identity(self)));
+    t.on(ENUM, "hashCode()I", (vm, self, a) -> Header.hash(Interpreter.identity(self)));
     t.on(ENUM, "equals(Ljava/lang/Object;)Z", (vm, self, a) -> Interpreter.identity(self) == Interpreter.identity(a[0]) ? 1 : 0);
     for (String arg : new String[]{ENUM, "Ljava/lang/Object;"}) t.on(ENUM, "compareTo(" + arg + ")I", (vm, self, a) -> {
       String mine = declaring(vm, vm.type(self));

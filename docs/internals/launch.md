@@ -196,8 +196,10 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   Headless mode draws the first frame and screenshots. Before reporting the frame, Main checks again
   for worker failures during rasterization. The EGL fixture exposed a race in one-shot launches when a
   surface callback failed after the initial check. Frame counts include layout updates without pixels.
-- `art/jvm.options` starts at 24 MiB with a fixed young generation of 16 (`-Xmn16m -XX:SurvivorRatio=2`, 8 MiB of eden and two
-  survivor spaces of 4). A scroll in Compose keeps about 3 MiB alive from one collection to the next. With the 2.4 MiB
+- `art/jvm.options` starts at 24 MiB with a young generation of 16 (`-XX:NewSize=16m -XX:SurvivorRatio=2`, 8 MiB of eden and two
+  survivor spaces of 4). It may grow to 48 (`MaxNewSize`, `NewRatio=2`), which only a full collection does, from the size of the old
+  generation: a standby's last one before the hand-off (`Standby.roomForLaunch`) makes room for what a warm launch allocates, and the
+  first at rest takes it back. A scroll in Compose keeps about 3 MiB alive from one collection to the next. With the 2.4 MiB
   survivor spaces of `NewRatio=2` the rest became garbage of the old generation, which only a full collection frees: 124
   against 156 MB at the worst moment of the sample's scroll, for the same frame times. `-Xmn12m` was worse again. Do not raise `-Xms` for a faster launch: the serial collector never shrinks the heap below its initial
   size, and with 144 MiB the sample stayed at 132 MB at rest instead of 91. Two C1 threads, and
@@ -229,6 +231,20 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   as the cases of a switch. Skia's stages call each other that way, the pieces grew over unrelated functions, and the first tap in
   the Flutter gallery took 1.1 s instead of 0.45 s. No app gained from it. `jvm-c2.options` keeps the slow path of a memory access
   out of line and turns uncommon traps off, which cost recompilations: 8 to 15% fewer instructions.
+- **What an app's first use costs**, on the sample's debug build. The interpreter takes a call's register arrays from a pool per call
+  depth (`GuestStack.Frames`, cleared when the call returns), and a call by name from the engine finds its method in a table per VM
+  (`Vm.named`). With the room above, warm launches took 389 ms instead of 423, and 285 instead of 314 with the minified build (interleaved
+  runs). `Header` reads identity hashes from the object's header: on ARM64 `System.identityHashCode` is a native call, 31 ns against 2,
+  and each store of a reference into an array asked for one (`ArrayTypes`). 5% fewer cycles for swipes once the code is compiled.
+  It tests the header's layout as it loads and asks the JVM where it finds another.
+  Compare such changes by instructions and cycles (`proc_pid_rusage`): they repeat within 1 and 5%, CPU milliseconds within 30.
+  The first 16 swipes still take about 30% more CPU time than in the default engine, though the main thread's work is the same as that of its
+  main and render threads: compiling takes 1.2 s instead of 0.6, and collections 0.25 s instead of 0.02. Of C1's part, 80% is guest
+  code, evenly over its phases. **Not kept:** `NewSize=24m` halved the time of collections in later swipes for 5 to 10 MB more. Other
+  tenuring thresholds changed nothing. Neither `jitUsed` from 200 to 5,000, `CompileThresholdScaling` nor `C1MaxInlineSize` gained
+  anything without a loss elsewhere. Declaring the common shapes' methods in `CallCode` saves a cast per call and 5% of the code,
+  but C1 looks through all subclasses for each call's only target, and compiled 60% longer. A class that ends that search early made up for
+  it, and 3% was left.
 - **What an app at rest holds.** Heap dumps of the sample had 36 MB alive, 10 of it strings. Now 29 (33 after a scroll, from 42):
   `MethodKey.Table` is one flat table where each descriptor had a map of names, and a key makes its joined text only when asked.
   `DexClass.Fields` keeps three numbers for a declared field until it is used. `Hierarchy.Lines` finds a line of `platform.txt` by hash

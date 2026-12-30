@@ -33,7 +33,7 @@ try {
   # those files are built apart.
   & $javac -source 17 -target 17 '-Xlint:-options' -encoding UTF-8 --add-exports 'java.base/jdk.internal.misc=ALL-UNNAMED' `
     --add-exports 'java.base/jdk.internal.access=ALL-UNNAMED' `
-    -d $classes (Join-Path $root 'art/raw/ArmRaw.java') (Join-Path $root 'art/raw/LastHook.java')
+    -d $classes (Join-Path $root 'art/raw/ArmRaw.java') (Join-Path $root 'art/raw/LastHook.java') (Join-Path $root 'art/raw/Header.java')
   if ($LASTEXITCODE -ne 0) { throw 'Compilation of the guest memory accessors failed.' }
   # The full list of source paths can exceed CreateProcess's 32K limit. javac treats
   # backslashes inside quotes as escapes. Keep the checkout path out of the file so

@@ -275,8 +275,8 @@ final class Bridge {
     if (e.declaring == Object.class) {
       switch (e.key) {
         case "equals(Ljava/lang/Object;)Z": return self == args[0] || toGuest(args[0]) == guest;
-        case "hashCode()I": return System.identityHashCode(guest);
-        case "toString()Ljava/lang/String;": return vm.binaryName(guest.type) + "@" + Integer.toHexString(System.identityHashCode(guest));
+        case "hashCode()I": return Header.hash(guest);
+        case "toString()Ljava/lang/String;": return vm.binaryName(guest.type) + "@" + Integer.toHexString(Header.hash(guest));
       }
     }
     Object result = type.callParent(self, e, args);

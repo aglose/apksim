@@ -31,8 +31,9 @@ final class ArrayTypes {
   }
 
   Entry entry(Object array) {
+    int hash = Header.known(array);
+    if (hash == 0) return null; // put would have asked for it, and most arrays are never put here
     Entry[] t = table;
-    int hash = System.identityHashCode(array);
     for (Entry e = t[hash & t.length - 1]; e != null; e = e.next) if (e.hash == hash && e.refersTo(array)) return e;
     return null;
   }
@@ -49,7 +50,7 @@ final class ArrayTypes {
       }
       table = t = grown;
     }
-    insert(t, array, System.identityHashCode(array), type);
+    insert(t, array, Header.hash(array), type);
   }
 
   private void insert(Entry[] t, Object array, int hash, String type) {
