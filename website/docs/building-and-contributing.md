@@ -33,5 +33,5 @@ VideoToolbox), so say in the PR what you checked locally. [AGENTS.md](https://gi
 running and measuring, and [docs/internals](https://github.com/aglose/apksim/tree/main/docs/internals) has the notes on how each part works.
 
 `scripts/package-release.sh VERSION` packages a release. Every code push to `main` builds a release candidate (the
-tarball, the test app and both images); pushing a `v*` tag gives the candidate its version and makes a draft release
+tarball, the test app, the JVM client jar and both images); pushing a `v*` tag gives the candidate its version and makes a draft release
 in a few minutes, and publishing the draft updates the Homebrew tap and the image.
