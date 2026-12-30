@@ -1439,6 +1439,64 @@ class WebViewInputTest {
     }
   }
 
+  private fun inRoomOf(height: Int, block: (FrameLayout) -> Unit) {
+    lateinit var holder: FrameLayout
+    page("", setUp = {
+      (it.web.parent as ViewGroup).removeView(it.web)
+      holder = FrameLayout(it).apply { addView(it.web, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+      it.setContentView(FrameLayout(it).apply { addView(holder, FrameLayout.LayoutParams(600, height)) })
+    }) { block(holder) }
+  }
+
+  /** The same where nothing at the top of the page tells that it has another height at the view's. */
+  @Test fun aViewThatGetsMoreRoomForAllOfItsPage() = inRoomOf(1000) { holder ->
+    load("<div style='height:${1600 / density}px;background:#f00'></div><div style='height:100vh'></div>")
+    waitFor("as high as there is room") { onMain { web.height } == 1000 }
+    Thread.sleep(500)
+    onMain { holder.layoutParams = FrameLayout.LayoutParams(600, 1700) }
+    waitFor("as high as its page") { onMain { web.height } in 1600..1610 }
+    Thread.sleep(1000)
+    assertTrue("and stays so: ${onMain { web.height }}", onMain { web.height } in 1600..1610)
+  }
+
+  /** A longer page after a short one, with room for it: no other height on the way. */
+  @Test fun aPageThatGrowsWhereThereIsRoomKeepsItsLayout() = inRoomOf(1700) {
+    repeat(6) { round ->
+      load("<div style='height:${200 / density}px'></div>")
+      waitFor("a small view, round $round") { onMain { web.height } in 200..204 }
+      val heights = CopyOnWriteArrayList<Int>()
+      val listener = View.OnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ -> heights += bottom - top }
+      onMain { web.addOnLayoutChangeListener(listener) }
+      load("<div style='height:100vh'></div><div style='height:${600 / density}px'></div>", "resize")
+      Thread.sleep(700)
+      onMain { web.removeOnLayoutChangeListener(listener) }
+      assertTrue("round $round: $heights, ${log()}", onMain { web.height } in 600..606 && heights.all { it <= 606 })
+    }
+  }
+
+  /** As [aPageThatFitsAtOneHeightOnlyKeepsItsLayout], where the page changes a while after its window does. */
+  @Test fun aPageThatChangesLateKeepsItsLayout() = inRoomOf(1700) {
+    load("""<style>#tall { animation: colours 1s infinite } @keyframes colours { from { background: #f00 } to { background: #00f } }</style><div id=tall style='height:3000px'></div><script>
+      let timer; addEventListener('resize', () => { say('resize'); clearTimeout(timer); timer = setTimeout(() => { tall.style.height = innerHeight > 300 ? '100px' : '3000px' }, 60) })
+      dispatchEvent(new Event('resize'))</script>""")
+    Thread.sleep(3000)
+    val before = number("lines.length")
+    Thread.sleep(1500)
+    assertEquals("resized again and again", before, number("lines.length"), 0.0)
+  }
+
+  /** The same of a page without a doctype, whose height is not at least its window's. */
+  @Test fun aPageWithoutADoctypeKeepsItsLayout() = inRoomOf(1700) {
+    onMain {
+      web.loadDataWithBaseURL("https://webview.apksim.test/quirks.html", """<body style='margin:0'><style>#tall { height: 3000px; background: #f00 } @media (min-height: 300px) { #tall { height: 100px } }</style>
+        <div id=tall></div><script>window.lines = []; addEventListener('resize', () => lines.push(innerHeight))</script>""", "text/html", "utf-8", null)
+    }
+    Thread.sleep(3000)
+    val before = number("lines.length")
+    Thread.sleep(1500)
+    assertEquals("resized again and again", before, number("lines.length"), 0.0)
+  }
+
   /** A tap below the first pixel makes the page's window higher for a moment (Linux): that is not the page's height. */
   @Test fun aTapDoesNotChangeTheLayout() = page("", setUp = {
     (it.web.parent as ViewGroup).removeView(it.web)

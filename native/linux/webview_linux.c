@@ -530,6 +530,8 @@ struct SimView {
   gboolean old_facts;  // what is being told is of the page before
   gboolean leaving;  // it just fitted at the view's height: the next height is the one without it
   gboolean stays_giant;  // that one is longer than the view again, so its height depends on the view's: no more switching
+  int left;  // how often it fitted at the view's height lately. A page that changes a while after its window does would go on for good
+  double left_at;
   gboolean by_view;  // the page has another height at the view's: with more room it is asked for its own again
   gboolean remeasure;  // it was laid out for the view's height, and is measured once it no longer is
 };
@@ -608,6 +610,7 @@ static void map_error(GError *err, const char **out_domain, int64_t *out_code) {
 // ---------------------------------------------------------------- snapshot / picture
 
 #define WINDOW_SIDE 4096  // of the X display: a window is no larger
+#define MOST_LEFT 3
 
 /**
  * A page longer than the view that asks it for its height (there is no more room), or than a picture can be: it is laid out for
@@ -621,6 +624,7 @@ static gboolean view_is_giant(SimView *v) {
   if (!v->open_height) return FALSE;
   if (h > 16000.0) return TRUE;
   if (MAX(v->width_px, v->height_px) > WINDOW_SIDE) return FALSE;  // the window is smaller: pictured whole, or its end would be missing
+  if (v->left > MOST_LEFT) return FALSE;  // it does not settle: pictured whole from its top until the next page or width
   if (v->stays_giant) return v->open_width <= 0;  // (at open width: pictured whole, as below)
   if (v->open_width > 0 && v->content_w * d > v->open_width + d) return FALSE;
   int drawn = MIN(16384, (16 << 20) / CLAMP(v->width_px, 1, 16384));
@@ -898,6 +902,10 @@ static void view_measure(SimView *v);
 /** The page's size. What it was laid out for changes with view_is_giant, and after a view's height it is asked once more. */
 static void view_content(SimView *v, int64_t cw, int64_t ch) {
   if (v->old_facts || v->tap_resized) return;  // (the window is higher for a tap: finish_tap_click_cb asks again)
+  if (cw == v->content_w && ch == v->content_h) {
+    v->leaving = FALSE;
+    return;
+  }
   gboolean was_giant = view_is_giant(v);
   v->content_w = cw;
   v->content_h = ch;
@@ -908,6 +916,11 @@ static void view_content(SimView *v, int64_t cw, int64_t ch) {
   }
   v->leaving = was_giant && !is_giant;
   v->by_view = was_giant && is_giant;
+  if (v->leaving) {
+    double now = now_sec();
+    v->left = now - v->left_at < 5 ? v->left + 1 : 1;
+    v->left_at = now;
+  }
   if (was_giant == is_giant) return;
   apply_size(v);
   if (was_giant) {
@@ -1330,10 +1343,19 @@ static gboolean view_superseded(SimView *v) {
 
 static void install_user_scripts(SimView *v, const char *bridge_js, const char *place_js);
 
+/** Tells the app's side the size that is kept, which is not one measured of the page before or during a tap. */
+static void kept_size(SimView *v, int64_t *cw, int64_t *ch) {
+  view_content(v, *cw, *ch);
+  if ((v->old_facts || v->tap_resized) && v->content_h > 0) {
+    *cw = v->content_w;
+    *ch = v->content_h;
+  }
+}
+
 static void finished_facts_cb(SimView *v, const char *title, int64_t cw, int64_t ch, void *arg) {
   char *url = (char *)arg;
   if (!v->destroyed && !view_superseded(v)) {
-    view_content(v, cw, ch);
+    kept_size(v, &cw, &ch);
     emit2(EV_FINISHED, v->ident, cw, ch, 0, url, title);
     v->force_frame = TRUE;
     view_changed(v);
@@ -1496,6 +1518,7 @@ static void on_load_changed(WebKitWebView *wv, WebKitLoadEvent ev, gpointer data
     // So is one after a page that settled on being pictured whole: without that, it counts as longer than the view, whose window is not as high.
     gboolean was_giant = view_is_giant(v);
     v->leaving = v->stays_giant = v->by_view = FALSE;
+    v->left = 0;
     if (was_giant || view_is_giant(v)) {
       v->content_w = v->content_h = 0;
       v->remeasure = TRUE;
@@ -3193,6 +3216,8 @@ static void do_resize_ready(void *arg) {
     gboolean wider = a->open_width > 0 ? v->open_width != a->open_width : v->open_width > 0 || v->width_px != MAX(a->w, 1);
     if (wider || abs(v->height_px - MAX(a->h, 1)) > ceilf(v->density)) v->leaving = v->stays_giant = FALSE;
     gboolean more_room = v->by_view && (wider || a->h - v->height_px > ceilf(v->density));
+    gboolean was_giant = view_is_giant(v);
+    if (wider) v->left = 0;
     v->width_px = a->w > 0 ? a->w : 1;
     v->height_px = a->h > 0 ? a->h : 1;
     v->open_width = a->open_width;
@@ -3200,12 +3225,13 @@ static void do_resize_ready(void *arg) {
     v->open_height = a->open_height;
     if (a->density > 0) v->density = a->density;
     if (opened || more_room) {  // as for a page's first measurement: what is known is its height at the view's
-      v->by_view = FALSE;
+      v->leaving = v->stays_giant = v->by_view = FALSE;
       v->content_w = v->content_h = 0;
       v->remeasure = TRUE;
     }
     apply_size(v);
     if (view_is_giant(v)) v->remeasure = FALSE;
+    else if (was_giant) v->remeasure = TRUE;
     v->force_frame = TRUE;
     view_measure(v);
     view_changed(v);
@@ -3762,7 +3788,7 @@ static void stop_facts_cb(SimView *v, const char *title, int64_t cw, int64_t ch,
   (void)arg;
   if (v->destroyed) return;
   emit1(EV_STATE, v->ident, 0, 0, 0, title);
-  view_content(v, cw, ch);
+  kept_size(v, &cw, &ch);
   emit0(EV_SIZE, v->ident, cw, ch, 0);
 }
 
