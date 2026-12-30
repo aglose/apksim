@@ -933,7 +933,7 @@ public class Host {
           if (emptySince == 0) emptySince = System.nanoTime();
           boolean lingered = System.nanoTime() - emptySince >= Exits.LINGER_MS * 1_000_000L;
           if ((background || lingered) && !controls.away() && DeviceControls.launcher()) {
-            controls.showWearHome();  // a watch's process stays, behind the watch face
+            controls.showHome();  // the process stays, behind the device's own screens
             continue;
           }
           if (!background) {
@@ -2063,6 +2063,7 @@ public class Host {
     return a[0].equals("open") || Main.HAS_PLUGINS && a[0].equals("plugin")
         || a.length > 1 && (a[0].equals("system") && (a[1].equals("deliver") || a[1].equals("activate"))
         || (a[0].equals("tile") || a[0].equals("watchface")) && a[1].equals("show") || a[0].equals("complication") && a[1].equals("tap")
+        || a[0].equals("launcher") && (a[1].equals("open") || a[1].equals("shortcut"))
         || a[0].equals("notifications") && (a[1].equals("open") || a[1].equals("action") || a[1].equals("reply")
             || a[1].equals("ongoing") && a.length > 2));
   }
@@ -2550,7 +2551,7 @@ public class Host {
         ? new Intent(intent).setComponent(new ComponentName(System.getProperty("apksim.package"), name)) : intent;
     String className = AppProcesses.awayActivity(started.getComponent()) == null ? AppInfo.activityClass(name)
         : AwayActivity.class.getName();  // it runs in another process of the app's
-    boolean stopped = controls.leaveWearHome();
+    boolean stopped = controls.leaveHome();
     Crashes.app(() -> {
       Class<? extends Activity> cls = Class.forName(className, true, Host.class.getClassLoader()).asSubclass(Activity.class);
       ActivityController<? extends Activity> top = stack.peek();
@@ -2902,7 +2903,7 @@ public class Host {
         ? new Intent(opened).setComponent(new ComponentName(info.packageName, info.name)) : opened;
     ActivityController<? extends Activity> running = target;
     ActivityResults results = controls.results();
-    controls.leaveWearHome();
+    controls.leaveHome();
     Crashes.app(() -> {
       // Those above it go (the finishing ones too: they would be destroyed at this turn's end anyway).
       while (stack.peek() != running) {
@@ -3612,11 +3613,11 @@ public class Host {
 
   /**
    * A window was added. One of a stopped activity (a dialog shown by a late callback) stays hidden with its activity, as
-   * on a device, where the watch's own screens are drawn; behind the still picture nothing is.
+   * on a device, where the device's own screens are drawn; behind the still picture nothing is.
    */
   static void windowAdded(View root) {
     Host h = current;
-    if (h == null || h.controls == null || !h.controls.wearHomeShown()) return;
+    if (h == null || h.controls == null || !h.controls.homeShown()) return;
     Activity a = TestActivities.activityOf(root);
     if (a == null || !isStopped(a)) return;
     setWindowVisible(a, false);

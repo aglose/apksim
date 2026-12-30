@@ -337,8 +337,19 @@ expect 'the first task' '-> tapped' 'launcher apps' 'settle 10000 300' 'tap-text
 shown 'LifeActivity csrLpTEsrLpTEsrpTEsrLpTEsr'
 expect 'the other task again' '-> tapped' 'launcher apps' 'settle 10000 300' 'tap-text Other task'
 shown 'OtherActivity csrLpTIEsr'
-expect 'finishing it' '-> tapped' 'tap-text Finish'
+# By command, as a tap: by label from the app in front, by number from the face, and by class.
+expect 'the entries' '/.LifeActivity "Life test"' 'launcher list'
+expect 'opening one' '-> ok' 'launcher open life test'
 shown 'LifeActivity csrLpTEsrLpTEsrpTEsrLpTEsrLpTEsr'
+number="$(drive 'launcher list' | grep -oE '[0-9]+: [^ ]*OtherActivity' | cut -d: -f1)"
+expect 'and the other' '-> ok' home 'settle 10000 300' "launcher open $number"
+shown 'OtherActivity csrLpTIEsrLpTIEsr'
+expect 'another package' 'no such app' 'launcher open other.app/.LifeActivity'
+expect 'by its class' '-> ok' home 'launcher open .OtherActivity'
+shown 'OtherActivity csrLpTIEsrLpTIEsrLpTIEsr'
+expect 'one that is not there' 'no such app' 'launcher open 99'
+expect 'finishing it' '-> tapped' 'tap-text Finish'
+shown 'LifeActivity csrLpTEsrLpTEsrpTEsrLpTEsrLpTEsrLpTEsr'
 # A dialog the stopped app shows stays behind the face, and is there when the app is back.
 expect 'a late dialog' 'launcher -> face' 'tap-text Dialog later' 'wait 300' home 'wait 2500' 'settle 10000 300' launcher
 got="$(drive nodes | tee -a "$out/control.log")"
@@ -361,9 +372,10 @@ expect 'a restart behind the face' 'launcher -> app' home 'settle 10000 300' res
 # Where the tile host was not built, a swipe to the tiles says so.
 expect 'the tiles without their host' 'Tile error: no tile host at /no-tile-host.apk' home 'settle 10000 300' 'swipe 380 227 100 227' 'wait 500' 'settle 10000 300' nodes
 expect 'Back from there' 'launcher -> face' back 'settle 10000 300' launcher
-# A phone has none of this: the app is in front again, and Home is the picture it is without the option.
-expect 'another device' 'launcher -> error: no launcher' home 'settle 10000 300' 'device phone' 'settle 10000 300' launcher
+# A phone has a home screen of its own: the app is in front again, and Home leads there.
+expect 'another device' 'launcher -> app' home 'settle 10000 300' 'device phone' 'settle 10000 300' launcher
 expect 'the app on it' '=resumed' stack
+expect 'its home screen' 'launcher -> home' home 'settle 10000 300' launcher
 drive quit >/dev/null
 png "$out/face.png" "$out/apps.png"
 echo "The watch face and the list of apps showed, and the app stopped behind them and came back"

@@ -165,6 +165,8 @@ app_first_checks() {
   # too (testapks/library-fixture; a hidden Joiner throws NoSuchMethodError before the first frame).
   cp "$ROOT/testapks/library-fixture/library-fixture.apk" "$OUT/"
   APKSIM="docker run --rm --platform $PLATFORM -v $OUT:/work $IMAGE" "$ROOT/scripts/library-fixture-check.sh" --launch-only
+  # The home screen behind the app: icons and shortcuts (docs/internals/phone-home.md).
+  "$ROOT/scripts/phone-home-check.sh" "$APK" "$OUT/phone-home" "$IMAGE"
   # The JVM client (client/) starts the image's launcher and drives it, on the image's JRE.
   "$ROOT/scripts/client-check.sh" --image "$IMAGE"
   # Lazy external binder registration, PackageManager service discovery, multi-service & rebind tokens, and SimRunner teardown isolation (#1051).

@@ -79,6 +79,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="apksim" android:host="composeapp" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
         <!-- Handles size and orientation changes itself (not recreated on rotation): StackWindowsTest. -->
         <activity android:name=".TripChooserActivity" android:exported="false"
@@ -792,6 +793,14 @@
         <activity android:name=".CounterWidgetSettings" android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ShortcutsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="shortcuts" />
             </intent-filter>
         </activity>
     </application>

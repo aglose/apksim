@@ -538,7 +538,7 @@ final class FlightRecorder {
     if (a[0].equals("network") && (a.length == 1 || a[1].equals("status") || a[1].equals("unmatched") || a[1].equals("save")
         || a[1].equals("failures"))) return;
     if (a[0].equals("sensor") && (a.length == 1 || a[1].equals("list"))) return;  // the status query
-    if (a[0].equals("launcher") && (a.length == 1 || a[1].equals("status"))) return;  // a query
+    if (a[0].equals("launcher") && (a.length == 1 || List.of("status", "list", "info").contains(a[1]))) return;  // queries
     if (a[0].equals("complication") && (a.length == 1 || a[1].equals("status") || a[1].equals("list"))) return;  // queries
     if (a[0].equals("watchface") && (a.length == 1 || a[1].equals("status") || a[1].equals("list") || a[1].equals("style") && a.length == 2)) return;  // queries
     if (a[0].equals("tile") && (a.length == 1 || a[1].equals("status") || a[1].equals("list"))) return;  // queries
@@ -870,7 +870,7 @@ final class FlightRecorder {
   /** From {@link #input}, before an event that begins a gesture or a key is recorded and dispatched. */
   private void beforeInput() {
     long now = System.currentTimeMillis();
-    if (checkpointEveryMs <= 0 || stack.isEmpty() || controls.wearHomeShown() || checkpoints.isEmpty() || now - lastCheckpointWall < checkpointEveryMs) return;
+    if (checkpointEveryMs <= 0 || stack.isEmpty() || controls.homeShown() || checkpoints.isEmpty() || now - lastCheckpointWall < checkpointEveryMs) return;
     if (!atRest(now)) return;
     String r = checkpoint("before input");
     if (r.startsWith("error")) System.err.println("[apksim] rec: " + r);
@@ -888,7 +888,7 @@ final class FlightRecorder {
     sampleFrames(now, frames);
     moveCutoff(now);
     // Nor behind a watch's own screens: a replay starts with the app in front, and must go there by the recorded `home`.
-    if (!input || !firstFrameDrawn || stack.isEmpty() || controls.wearHomeShown()) return;
+    if (!input || !firstFrameDrawn || stack.isEmpty() || controls.homeShown()) return;
     boolean due = wantCheckpoint
         || (checkpointEveryMs > 0 && inputSinceCheckpoint > 0 && now - lastCheckpointWall >= checkpointEveryMs);
     if (!due) dueSince = 0;
@@ -930,7 +930,7 @@ final class FlightRecorder {
    */
   String checkpoint(String why) {
     if (stack.isEmpty()) return Answers.failed("error: no activity to checkpoint");
-    if (controls.wearHomeShown()) return Answers.failed("error: the app is behind the watch's own screens; `resume` brings it back");
+    if (controls.homeShown()) return Answers.failed("error: the app is behind the home screen; `resume` brings it back");
     if (pointersDown > 0) return Answers.failed("error: a touch is down; try again after it");
     long t0 = System.nanoTime();
     long wall = System.currentTimeMillis();

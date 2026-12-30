@@ -146,6 +146,12 @@ public final class LauncherTest {
         expect("ok", vm.framework.command("back"));
         expect("face", vm.framework.command("launcher"));
 
+        // The list by command, from the face, and one of it
+        check(vm.framework.command("launcher list").startsWith("1: "), vm.framework.command("launcher list"));
+        expect("ok", vm.framework.command("launcher open 1"));
+        expect("app", vm.framework.command("launcher"));
+        expect("ok", vm.framework.command("home"));
+
         // Tap app in apps list brings app back to front
         expect("ok", vm.framework.command("launcher apps"));
         String tapped = vm.framework.command("tap-text " + apk.manifest().launcherName().substring(apk.manifest().launcherName().lastIndexOf('.') + 1));
@@ -408,6 +414,41 @@ public final class LauncherTest {
         vm.framework.tick();
         expect("app", vm.framework.command("launcher"));
         check(!vm.framework.stack.isEmpty(), "activity started from shortcut");
+
+        // The commands both engines have: the list, one of it, and a shortcut by its id
+        String name = apk.manifest().launcherName(), pkg = apk.manifest().packageName();
+        String component = pkg + "/" + (name.startsWith(pkg + ".") ? name.substring(pkg.length()) : name);
+        check(vm.framework.command("launcher list").startsWith("1: " + component + " \""), vm.framework.command("launcher list"));
+        expect("ok", vm.framework.command("home"));
+        String info = vm.framework.command("launcher info");
+        check(info.startsWith("{\"screen\":\"home\",\"apps\":[{\"component\":\"" + component + "\"") && info.contains("\"bounds\":[")
+            && info.contains("{\"id\":\"quick_open\",\"label\":\"Quick Open\"") && info.contains("\"enabled\":true,\"pinned\":false"), info);
+        String shown = vm.framework.command("launcher list");
+        String label = shown.substring(shown.indexOf('"') + 1, shown.indexOf('"', shown.indexOf('"') + 1));
+        for (String which : new String[] {"1", component, name, label, name.substring(name.lastIndexOf('.') + 1)}) {
+          expect("ok", vm.framework.command("launcher open " + which));
+          expect("app", vm.framework.command("launcher"));
+        }
+        check(vm.framework.command("launcher open nothing").startsWith("error: no such app"), "an app the list lacks");
+        expect("ok", vm.framework.command("launcher shortcut quick_open"));
+        expect("app", vm.framework.command("launcher"));
+        check(vm.framework.command("launcher shortcut nothing").startsWith("error: no shortcut nothing"), "a shortcut the app lacks");
+        // One that names no activity of the app's starts nothing
+        Obj gone = Intents.launcher(pkg + ".Gone", pkg);
+        Obj gb = vm.construct("Landroid/content/pm/ShortcutInfo$Builder;", "(" + CONTEXT + S + ")V", ctx, "gone");
+        vm.call(gb, "setShortLabel", "(" + CS + ")Landroid/content/pm/ShortcutInfo$Builder;", "Gone");
+        vm.call(gb, "setIntent", "(" + INTENT + ")Landroid/content/pm/ShortcutInfo$Builder;", gone);
+        vm.call(sm, "addDynamicShortcuts", "(Ljava/util/List;)Z", List.of((Obj) vm.call(gb, "build", "()Landroid/content/pm/ShortcutInfo;")));
+        check(vm.framework.command("launcher shortcut gone").startsWith("error: the shortcut gone names no activity"), "a shortcut of no activity");
+        expect("ok", vm.framework.command("home"));
+        check(vm.framework.command("launcher shortcut gone").startsWith("error: "), "a shortcut of no activity, from home");
+        expect("home", vm.framework.command("launcher"));
+        check(vm.framework.behind.away, "the app stays behind the home screen");
+        // A pinned one the app disables stays, and does not start
+        vm.call(sm, "requestPinShortcut", "(Landroid/content/pm/ShortcutInfo;Landroid/content/IntentSender;)Z", si, null);
+        vm.call(sm, "disableShortcuts", "(Ljava/util/List;)V", List.of("quick_open"));
+        expect("error: the shortcut quick_open is disabled", vm.framework.command("launcher shortcut quick_open"));
+        check(vm.framework.command("launcher info").contains("\"enabled\":false,\"pinned\":true"), vm.framework.command("launcher info"));
 
         // Home returns cleanly to phone home; resume brings app back
         expect("ok", vm.framework.command("home"));

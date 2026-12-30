@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_new">New trip</string>
+    <string name="shortcut_new_long">Plan a new trip</string>
+    <string name="shortcut_off">Switched off</string>
+    <string name="shortcut_gone">Gone</string>
+    <string name="shortcut_nowhere">Nowhere</string>
+</resources>

@@ -17,7 +17,9 @@ Behind an app on a watch are screens of the system: the watch face, and the list
 - The last activity finishing leaves the process running behind the face, where apksim ends without the option. So does
   `--no-activity`, which starts at the face.
 - `launcher` answers `app`, `face`, `apps`, `notifications`, `tiles` or `faces` (`home` or `lock` when the still picture is up); `launcher face|apps|notifications|tiles|faces` goes there.
-- `lock` still shows the still picture, over the face too, and `unlock` leads back. `device phone` brings the app back, as a phone has no such screens.
+- `launcher list` answers `1: PKG/.Activity "Label" ; 2: ...`, and `launcher open N|COMPONENT|LABEL` does what a tap on that entry does, from any of these
+  screens and from the app, which is then left first. For a client that drives the watch without reading its screen.
+- `lock` still shows the still picture, over the face too, and `unlock` leads back. `device phone` brings the app back; a phone has a home screen of its own (phone-home.md).
 
 ## Notifications
 A swipe up on the face, or `launcher notifications`, leads to the list of what the app has posted, newest first (`WearNotifications`; the command also from an open one), and the face has
@@ -97,7 +99,7 @@ and UiAutomator (package `com.android.launcher3`) need nothing of their own.
 Hence two questions in `DeviceControls`: `hidden()` (nothing is drawn, a tap brings the app back) and `away()` (the
 activities are stopped behind a system screen). Code that arranges the stack wants `away()`.
 
-The property is `apksim.wearHome`: `apksim.launcher` is the app's launcher activity (`AppInfo`).
+The property is `apksim.home`: `apksim.launcher` is the app's launcher activity (`AppInfo`).
 
 A dialog the stopped app shows (from a late callback) is hidden with its activity (`Host.windowAdded`), or it would be drawn
 over the face.

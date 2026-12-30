@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="new"
+        android:shortcutLongLabel="@string/shortcut_new_long"
+        android:shortcutShortLabel="@string/shortcut_new">
+        <!-- Three intents: Back from each leads to the one before. -->
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetClass="dev.apksim.composeapp.MainActivity"
+            android:targetPackage="dev.apksim.composeapp" />
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="trips"
+            android:targetClass="dev.apksim.composeapp.ShortcutsActivity"
+            android:targetPackage="dev.apksim.composeapp" />
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="new"
+            android:targetClass="dev.apksim.composeapp.ShortcutsActivity"
+            android:targetPackage="dev.apksim.composeapp" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <!-- Of an activity that is no longer there. -->
+    <shortcut
+        android:shortcutId="gone"
+        android:shortcutShortLabel="@string/shortcut_gone">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="dev.apksim.composeapp.GoneActivity"
+            android:targetPackage="dev.apksim.composeapp" />
+    </shortcut>
+    <!-- Of one that is there, and on top of it one that nothing answers. -->
+    <shortcut
+        android:shortcutId="nowhere"
+        android:shortcutShortLabel="@string/shortcut_nowhere">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="nowhere"
+            android:targetClass="dev.apksim.composeapp.ShortcutsActivity"
+            android:targetPackage="dev.apksim.composeapp" />
+        <intent android:action="dev.apksim.composeapp.NOWHERE" />
+    </shortcut>
+    <shortcut
+        android:enabled="false"
+        android:shortcutId="off"
+        android:shortcutShortLabel="@string/shortcut_off">
+        <intent android:action="android.intent.action.MAIN" />
+    </shortcut>
+</shortcuts>

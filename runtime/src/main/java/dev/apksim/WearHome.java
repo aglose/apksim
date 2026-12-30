@@ -11,11 +11,8 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.os.SystemClock;
 import android.text.TextUtils;
-import android.util.TypedValue;
-import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -42,11 +39,9 @@ import java.util.function.Supplier;
  * the choice of its watch faces ({@link WearWatchFaces}), one of which can take the place of the time. Without the option none of it is
  * shown, and only a {@code watchface} command loads this class, to ask which face is the watch's.
  *
- * <p>It is a window, not an activity: the app's activities are stopped below it, as they are for `home` without the option,
- * and the app's lifecycle callbacks see nothing of it. Host draws it and sends it input as it does any window, so `tap`,
- * `nodes`, `shot`, `settle` and `rotary` work on it. docs/internals/wear-home.md.
+ * <p>docs/internals/wear-home.md.
  */
-final class WearHome {
+final class WearHome extends SystemHome {
   static final String FACE = "face";
   static final String APPS = "apps";
   static final String NOTIFICATIONS = "notifications";
@@ -68,10 +63,8 @@ final class WearHome {
   /** The one of these that has a window, or null while the app is in front. */
   private static WearHome shown;
 
-  private final Application app;
   private final Consumer<Intent> start;
   private final Supplier<Notifications> notifications;
-  final Context context;
   private View window;
   private String screen;
   /** The notifications' screen once it has been shown; it knows which of its own parts it is on. */
@@ -90,26 +83,20 @@ final class WearHome {
 
   /** {@code start}: what a tap on an app in the list does with its launcher intent. */
   WearHome(Application app, Consumer<Intent> start, Supplier<Notifications> notifications) {
-    this.app = app;
+    super(app);
     this.start = start;
     this.notifications = notifications;
-    // Not the app's theme. The package is what the home screen's window has without the option (ShadowSimUiAutomation).
-    context = new ContextThemeWrapper(app, android.R.style.Theme_DeviceDefault) {
-      @Override
-      public String getPackageName() {
-        return "com.android.launcher3";
-      }
-
-      @Override
-      public String getOpPackageName() {
-        return getPackageName();
-      }
-    };
   }
 
   /** The screen shown: {@link #FACE}, {@link #APPS}, {@link #NOTIFICATIONS} or {@link #TILES}. */
+  @Override
   String screen() {
     return screen;
+  }
+
+  @Override
+  String first() {
+    return FACE;
   }
 
   /** Whether it has a window: not once the app is in front. */
@@ -191,6 +178,7 @@ final class WearHome {
     place = null;  // with the face's view and what was over it
   }
 
+  @Override
   void show(String which) {
     if (tile != null) tile.close();
     tile = null;
@@ -244,6 +232,7 @@ final class WearHome {
   }
 
   /** A few times a second: the face, the list's ongoing activities and the notifications follow what the app posts and takes back, not under a finger. */
+  @Override
   void tick() {
     count();
     if (screen.equals(FACE) && live != null && live.failed() && live.view().isAttachedToWindow()) show(FACE);
@@ -274,6 +263,7 @@ final class WearHome {
   }
 
   /** The app is in front again. */
+  @Override
   void leave() {
     if (live != null) live.stop();
     close();
@@ -393,14 +383,12 @@ final class WearHome {
   private View apps() {
     LinearLayout list = list("Apps");
     PackageManager pm = app.getPackageManager();
-    List<ResolveInfo> found = pm.queryIntentActivities(
-        new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.getPackageName()), 0);
     for (WearOngoing o : ongoing()) {
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
       lp.topMargin = dp(4);
       list.addView(row(o), lp);
     }
-    for (ResolveInfo r : found) list.addView(row(pm, r));
+    for (ResolveInfo r : launchable(app)) list.addView(row(pm, r));
     return scroll(list);
   }
 
@@ -468,13 +456,6 @@ final class WearHome {
     });
   }
 
-  static GradientDrawable round(int color, float radius) {
-    GradientDrawable d = new GradientDrawable();
-    d.setColor(color);
-    d.setCornerRadius(radius);
-    return d;
-  }
-
   /** A column under a title, whose first and last row can be scrolled to the middle, where a round screen is widest. */
   LinearLayout list(String name) {
     LinearLayout list = column();
@@ -504,9 +485,7 @@ final class WearHome {
     } catch (RuntimeException e) {
       // An icon the framework cannot load here: the name is enough.
     }
-    ComponentName name = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
-    return row(r.loadLabel(pm), icon, false, v -> start.accept(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        .setComponent(name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)));
+    return row(r.loadLabel(pm), icon, false, v -> start.accept(intent(name(r))));
   }
 
   private View row(CharSequence words, Drawable picture, boolean selected, View.OnClickListener tapped) {
@@ -533,16 +512,6 @@ final class WearHome {
     LinearLayout c = new LinearLayout(context);
     c.setOrientation(LinearLayout.VERTICAL);
     return c;
-  }
-
-  static void text(TextView v, int sp, int color) {
-    v.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-    v.setTextColor(color);
-    v.setGravity(Gravity.CENTER);
-  }
-
-  int dp(int n) {
-    return Math.round(n * app.getResources().getDisplayMetrics().density);
   }
 
   /** The window's view: Back goes from the others to the face, by way of the list from one notification, and nowhere from the face. */

@@ -1,6 +1,7 @@
 package dev.apksim.art;
 
 import dev.apksim.ArtFilter;
+import dev.apksim.ArtInspector.Json;
 import dev.apksim.ArtManifest.Info;
 import dev.apksim.ArtManifest.Kind;
 import dev.apksim.art.Vm.Obj;
@@ -219,7 +220,10 @@ final class ArtLauncher {
 
   // ---- Control commands ----
 
-  /** Handles {@code launcher [status|face|apps|notifications|tiles|faces|home|shortcuts]}. */
+  /**
+   * Handles {@code launcher [status|face|apps|notifications|tiles|faces|home|shortcuts]}, and as the default engine
+   * {@code launcher list|open N|COMPONENT|LABEL} and, on a phone, {@code launcher info|shortcut ID}.
+   */
   String launcherCommand(String arg) {
     String trimmed = arg.trim();
     String to = trimmed.isEmpty() ? "status" : trimmed;
@@ -229,13 +233,17 @@ final class ArtLauncher {
       if (!shown) return fw.behind.away ? "home" : "app";
       return screen;
     }
+    if (to.equals("list")) return listed();
+    if (to.equals("info") && !watch()) return info();
+    if (to.startsWith("open ")) return openListed(to.substring(5).trim());
+    if (to.startsWith("shortcut ") && !watch()) return openShortcut(to.substring(9).trim());
     boolean valid = watch()
         ? List.of(FACE, APPS, NOTIFICATIONS, TILES, FACES).contains(to)
         : List.of(HOME, SHORTCUTS, NOTIFICATIONS).contains(to);
     if (!valid) {
       return watch()
-          ? "error: usage: launcher [status|face|apps|notifications|tiles|faces]"
-          : "error: usage: launcher [status|home|shortcuts|notifications]";
+          ? "error: usage: launcher [status|face|apps|notifications|tiles|faces|list|open N|COMPONENT|LABEL]"
+          : "error: usage: launcher [status|home|shortcuts|notifications|list|info|open N|COMPONENT|LABEL|shortcut ID]";
     }
     if (fw.behind.locked) return "error: behind the lock screen";
     if (!fw.behind.away) fw.behind.leave(true);
@@ -249,6 +257,89 @@ final class ArtLauncher {
     }
     show(to);
     return "ok";
+  }
+
+  private String component(String name) {
+    String pkg = fw.manifest.packageName();
+    return pkg + "/" + (name.startsWith(pkg + ".") ? name.substring(pkg.length()) : name);
+  }
+
+  /** The app's entries, numbered as {@link #openListed} takes them. */
+  private String listed() {
+    StringBuilder out = new StringBuilder();
+    int i = 0;
+    for (LauncherApp app : launcherActivities()) {
+      out.append(out.isEmpty() ? "" : " ; ").append(++i).append(": ").append(component(app.name)).append(" \"").append(app.label).append('"');
+    }
+    return out.isEmpty() ? "none" : out.toString();
+  }
+
+  /** By its number, its component or class, or its label. */
+  private LauncherApp find(String which) {
+    String cls = which.startsWith(fw.manifest.packageName() + "/") ? which.substring(which.indexOf('/') + 1) : which;
+    LauncherApp named = null, labelled = null;
+    int i = 0, simple = 0;
+    for (LauncherApp app : launcherActivities()) {
+      if (which.equals(String.valueOf(++i)) || app.name.equals(cls)
+          || cls.startsWith(".") && app.name.equals(fw.manifest.packageName() + cls)) return app;
+      if (app.name.endsWith("." + cls) && simple++ == 0) named = app;
+      if (labelled == null && which.equalsIgnoreCase(app.label)) labelled = app;
+    }
+    return simple == 1 ? named : labelled;
+  }
+
+  private String openListed(String which) {
+    LauncherApp app = find(which);
+    if (app == null) return "error: no such app in the list (launcher list)";
+    if (fw.behind.locked) return "error: behind the lock screen";
+    if (!fw.behind.away) fw.behind.leave(true);
+    if (watch() && !APPS.equals(screen)) show(APPS);  // not from a tile, which Back would lead to
+    launchFromLauncher(app.info);
+    return "ok";
+  }
+
+  private String openShortcut(String id) {
+    for (ShortcutEntry s : allShortcuts()) {
+      if (!s.id.equals(id)) continue;
+      if (!s.enabled) return "error: the shortcut " + id + " is disabled";
+      if (fw.behind.locked) return "error: behind the lock screen";
+      if (!fw.behind.away) fw.behind.leave(true);
+      String failed = launchShortcut(s);
+      return failed == null ? "ok" : "error: " + failed;
+    }
+    return "error: no shortcut " + id + " (launcher info)";
+  }
+
+  /** What is there, as one line of JSON, as the default engine has it: bounds are those of what the screen shows now. */
+  private String info() {
+    boolean here = isShown();
+    if (here) layout();
+    Json j = new Json(512);
+    j.obj().key("screen").str(fw.behind.locked ? "lock" : here ? screen : fw.behind.away ? HOME : "app").key("apps").arr();
+    for (LauncherApp app : launcherActivities()) {
+      j.obj().key("component").str(component(app.name)).key("label").str(app.label);
+      bounds(j, here && HOME.equals(screen) ? app.name : null);
+      j.endObj();
+    }
+    j.endArr().key("shortcuts").arr();
+    for (ShortcutEntry s : allShortcuts()) {
+      j.obj().key("id").str(s.id).key("label").str(s.label);
+      if (!s.longLabel.isEmpty()) j.key("longLabel").str(s.longLabel);
+      if (!s.activity.isEmpty()) j.key("activity").str(component(s.activity));
+      j.key("enabled").bool(s.enabled).key("pinned").bool(s.pinned);
+      bounds(j, here && SHORTCUTS.equals(screen) ? s.id : null);
+      j.endObj();
+    }
+    return j.endArr().endObj().toString();
+  }
+
+  private void bounds(Json j, String desc) {
+    if (desc == null) return;
+    for (Item item : items) {
+      if (!item.clickable || !item.desc.equals(desc)) continue;
+      j.ints("bounds", item.x1, item.y1, item.x2, item.y2);
+      return;
+    }
   }
 
   /** Handles {@code key HOME} and {@code key STEM_PRIMARY} when {@code --launcher} is enabled. */
@@ -918,7 +1009,10 @@ final class ArtLauncher {
       y += dp(48);
     } else {
       for (ShortcutEntry s : shortcuts) {
-        items.add(new Item(pad, y, w - pad, y + dp(48), s.label, s.id, true, false, false, false, () -> launchShortcut(s), null));
+        items.add(new Item(pad, y, w - pad, y + dp(48), s.label, s.id, true, false, false, false, () -> {
+          String failed = launchShortcut(s);
+          if (failed != null) System.err.println("[apksim] launcher: " + failed);
+        }, null));
         y += dp(56);
       }
     }
@@ -933,7 +1027,7 @@ final class ArtLauncher {
     List<LauncherApp> out = new ArrayList<>();
     if (fw.manifest == null) return out;
     for (Info info : fw.manifest.components(Kind.ACTIVITY)) {
-      if (!info.enabled()) continue;
+      if (!Packages.of(vm).enabled(info)) continue;  // an app may switch its icon's alias
       boolean isLauncher = false;
       for (ArtFilter f : info.filters()) {
         if (f.actions.contains("android.intent.action.MAIN")
@@ -1061,7 +1155,7 @@ final class ArtLauncher {
     fw.stack.addAll(others);
   }
 
-  private record ShortcutEntry(String id, String label, Obj[] intents) {}
+  private record ShortcutEntry(String id, String label, String longLabel, String activity, boolean enabled, boolean pinned, int place, Obj[] intents) {}
 
   private Obj systemService(String name) {
     Object ctx = fw.app != null ? fw.app : vm.allocate("Landroid/content/Context;");
@@ -1070,31 +1164,53 @@ final class ArtLauncher {
   }
 
   private List<ShortcutEntry> activeShortcuts() {
+    List<ShortcutEntry> out = allShortcuts();
+    out.removeIf(s -> !s.enabled);
+    return out;
+  }
+
+  /** Also the pinned ones the app has disabled: the manifest's, then the dynamic ones by rank, then those that are only pinned. */
+  private List<ShortcutEntry> allShortcuts() {
     List<ShortcutEntry> out = new ArrayList<>();
     try {
       Obj mgr = systemService("shortcut");
       if (mgr == null) return out;
       List<?> all = Beans.list(vm, vm.call(mgr, "getShortcuts", "(I)Ljava/util/List;", 1 | 2 | 4));
       for (Object s : all) {
-        if ((int) vm.call(s, "isEnabled", "()Z") == 0) continue;
         String id = ObjectsToString(vm.call(s, "getId", "()Ljava/lang/String;"));
         String label = ObjectsToString(vm.call(s, "getShortLabel", "()Ljava/lang/CharSequence;"));
-        if (label.isEmpty()) label = ObjectsToString(vm.call(s, "getLongLabel", "()Ljava/lang/CharSequence;"));
+        String longer = ObjectsToString(vm.call(s, "getLongLabel", "()Ljava/lang/CharSequence;"));
+        if (label.isEmpty()) label = longer;
         if (label.isEmpty()) label = id;
         Object rawIntents = vm.call(s, "getIntents", "()[Landroid/content/Intent;");
         Obj[] intents = toObjArray(rawIntents);
-        if (intents.length > 0) out.add(new ShortcutEntry(id, label, intents));
+        if (intents.length > 0) {
+          Object under = vm.call(s, "getActivity", "()Landroid/content/ComponentName;");
+          String activity = under == null ? "" : ObjectsToString(vm.call(under, "getClassName", "()Ljava/lang/String;"));
+          out.add(new ShortcutEntry(id, label, longer, activity, (int) vm.call(s, "isEnabled", "()Z") != 0,
+              (int) vm.call(s, "isPinned", "()Z") != 0,
+              (int) vm.call(s, "isDeclaredInManifest", "()Z") != 0 ? -1 : (int) vm.call(s, "isDynamic", "()Z") != 0 ? (int) vm.call(s, "getRank", "()I") : Integer.MAX_VALUE, intents));
+        }
       }
     } catch (RuntimeException ignored) {}
+    out.sort(Comparator.comparingInt(ShortcutEntry::place));
     return out;
   }
 
-  private void launchShortcut(ShortcutEntry s) {
+  /** Null, or why it did not start: an intent may name an activity the app no longer has, or has switched off. Then none starts. */
+  private String launchShortcut(ShortcutEntry s) {
+    int before = fw.pending.size();
+    try {
+      Launches.background(vm, s.intents);  // checked now, started on the next turn
+    } catch (Vm.Thrown e) {
+      while (fw.pending.size() > before) fw.pending.removeLast();
+      return "the shortcut " + s.id + " names no activity there is: " + Intents.of(s.intents[s.intents.length - 1]);
+    }
     leave();
     fw.behind.away = false;
     fw.behind.locked = false;
-    Launches.background(vm, s.intents);
     fw.tick();
+    return null;
   }
 
   // ---- Notifications bridge (reads guest NotificationManager + ArtWearOngoing) ----
