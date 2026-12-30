@@ -515,8 +515,11 @@ class ProcFilesTest {
       for (line in lines) {
         val (from, to, permissions, path) = requireNotNull(form.matchEntire(line.trimEnd())) { "$name: $line" }.destructured
         val start = java.lang.Long.parseUnsignedLong(from, 16)
-        assertTrue("$name: $line after ${end.toString(16)}", java.lang.Long.compareUnsigned(start, end) >= 0)
-        end = java.lang.Long.parseUnsignedLong(to, 16)
+        val next = java.lang.Long.parseUnsignedLong(to, 16)
+        // Linux writes the list as it is read: memory that grows or merges between two reads is listed again, to its new end.
+        val follows = java.lang.Long.compareUnsigned(if (mac) start else next - 1, end) >= 0
+        assertTrue("$name: $line after ${end.toString(16)}", follows)
+        end = next
         assertTrue(line, java.lang.Long.compareUnsigned(start, end) < 0)
         if (path.endsWith("/libloaderfixture.so")) library += "$permissions $path"
       }

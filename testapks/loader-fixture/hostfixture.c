@@ -1513,6 +1513,8 @@ static int read_mapping(const char *line, Mapping *m) {
   return sscanf(line, "%lx-%lx %7s %lx %x:%x %lu %4095[^\n]", &m->lo, &m->hi, m->perms, &m->offset, &m->major, &m->minor, &m->ino, m->path) >= 7 &&
          m->lo < m->hi && strlen(m->perms) == 4 && strchr("ps", m->perms[3]);
 }
+// The kernel writes the list as it is read: memory that grows or merges between two reads is listed again, to its new end.
+static int maps_by_kernel;
 /** The mapping with [at] in it in [file]: 1, 0 when there is none, -1 when there is no file, -2 for a wrong line, -3 for lines out of order. */
 static int find_mapping(const char *file, const void *at, Mapping *found) {
   FILE *f = fopen(file, "r");
@@ -1524,7 +1526,7 @@ static int find_mapping(const char *file, const void *at, Mapping *found) {
     Mapping m;
     if (line[0] >= 'A' && line[0] <= 'Z') continue;  // smaps: what there is of the last one
     if (!read_mapping(line, &m)) r = -2;
-    else if (m.lo < end) r = -3;
+    else if (maps_by_kernel ? m.hi <= end : m.lo < end) r = -3;
     else if (end = m.hi, (unsigned long)at >= m.lo && (unsigned long)at < m.hi) *found = m, r = 1;
   }
   fclose(f);
@@ -1662,8 +1664,9 @@ static const char *check_private_writes(const char *folder, size_t page) {
   return bad ? bad : "ok";
 }
 
-/** [named]: this library's mappings have its name (in apksim's Linux image they are the loader's anonymous memory). */
-const char *check_proc_maps(const char *folder, int named) {
+/** [named]: this library's mappings have its name (in apksim's Linux image they are the loader's anonymous memory). [by_kernel]: not apksim's own list, a Mac's. */
+const char *check_proc_maps(const char *folder, int named, int by_kernel) {
+  maps_by_kernel = by_kernel;
   size_t page = (size_t)sysconf(_SC_PAGESIZE);
   maps_variable++;
   const struct { const void *at; const char *perms; int is_named; const char *what; } parts[] = {

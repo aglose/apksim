@@ -826,7 +826,7 @@ class NativeLoaderTest {
     // With extractNativeLibs=false a device maps the APK itself. Still check the addresses and all the file operations.
     val dir = InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo.nativeLibraryDir
     val named = mac || (!apksim && java.io.File(dir, "libloaderfixture.so").isFile)
-    assertEquals("ok", libc(if (named) "procMapsNamed" else "procMaps"))
+    assertEquals("ok", libc(if (mac) "procMapsMac" else if (named) "procMapsNamed" else "procMaps"))
   }
 
   // A thread that native code named from another, which macOS cannot do itself, and that Java's setName then names.
