@@ -2248,10 +2248,29 @@ public final class TestActivities {
       return ExternalBinders.BOUND;
     }
 
+    /**
+     * INTENT as the app sends it: a device writes it to a parcel inside the call, so what the app does to its object
+     * afterwards (starts another activity with it, clears a list among its extras) changes nothing. The host reads the
+     * start later, and Robolectric keeps the app's own object. The containers are copied; a Parcelable or Serializable
+     * inside them is still the app's own, as it was: only a parcel would make a new one, and it would have to be able to
+     * write every extra an app has. In a test run the start is only recorded, and stays the object the test may look for.
+     */
+    private static Intent sent(Intent intent) {
+      if (intent == null || testRun()) return intent;
+      return copyOf(intent);
+    }
+
+    private static Intent copyOf(Intent intent) {
+      Intent copy = new Intent(intent);  // its categories, ClipData and selector too
+      Bundle extras = copy.getExtras();
+      return extras == null ? copy : copy.replaceExtras(extras.deepCopy());
+    }
+
     @Implementation
     @Override
     protected Instrumentation.ActivityResult execStartActivity(Context who, IBinder contextThread, IBinder token,
-        Activity target, Intent intent, int requestCode, Bundle options) {
+        Activity target, Intent asked, int requestCode, Bundle options) {
+      Intent intent = sent(asked);
       Activity from = target != null ? target : Main.HAS_PLUGINS ? ServicePlugins.SENDING.get() : null;
       if (Main.HAS_PLUGINS && !testRun()) {
         Cameras.checkCapturePermission(who, intent);
@@ -2273,7 +2292,7 @@ public final class TestActivities {
       Restarts.started(intent);  // running instances: a start just before an exit is the app restarting (issue 658)
       AppTasks.requested(intent, who);
       if (testRun() && requestCode < 0) {
-        Intent copy = new Intent(intent);
+        Intent copy = copyOf(intent);
         AppTasks.requested(copy, who);
         post(() -> ActivityController.whenSettled(() -> deliverToRunning(copy)));  // not inside a pause or stop
       }
@@ -2284,7 +2303,8 @@ public final class TestActivities {
     @Implementation
     @Override
     protected Instrumentation.ActivityResult execStartActivity(Context who, IBinder contextThread, IBinder token,
-        String target, Intent intent, int requestCode, Bundle options) {
+        String target, Intent asked, int requestCode, Bundle options) {
+      Intent intent = sent(asked);
       Cameras.checkCapturePermission(who, intent);
       Activity from = who instanceof Activity a ? a : null;
       if (Main.HAS_PLUGINS && !testRun() && ServicePlugins.startActivity(who, from, target, intent, requestCode)) return null;

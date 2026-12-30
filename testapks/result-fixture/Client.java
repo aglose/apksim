@@ -164,7 +164,8 @@ public class Client extends Activity {
       super.onWindowFocusChanged(focus);
       if (focus && !getIntent().hasExtra("stay")) getWindow().getDecorView().postDelayed(() -> {
         if (!hasWindowFocus() || isFinishing()) return;
-        note("in front " + getIntent().getIntExtra("number", 0));
+        java.util.List<String> items = getIntent().getStringArrayListExtra("items");
+        note((this instanceof Twin ? "twin" : "in front") + " " + getIntent().getIntExtra("number", 0) + (items == null ? "" : " " + items));
         setResult(RESULT_OK);
         finish();
       }, 500);
@@ -263,6 +264,11 @@ public class Client extends Activity {
         startActivity(new Intent(this, Two.class).putExtra("number", 8));
         return;
       }
+      if (getIntent().hasExtra("glass")) {  // of no history all three: the last one covers this one and the see-through one
+        startActivity(new Intent(this, Glass.class).addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY));
+        startActivity(new Intent(this, Two.class).putExtra("number", 27).addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY));
+        return;
+      }
       if (getIntent().hasExtra("back")) {
         getWindow().getDecorView().postDelayed(() -> startActivity(new Intent(this, Again.class)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)), 500);
@@ -279,6 +285,83 @@ public class Client extends Activity {
       super.onRestart();
       note("hand-off is back");
       finish();
+    }
+  }
+
+  public static class Twin extends Two {}
+
+  /** See-through, and stays. */
+  public static class Glass extends Activity {}
+
+  /** Uses each intent again right after a start: what was asked for is what it was then. */
+  @SuppressWarnings("deprecation")
+  public static class Same extends Activity {
+    private int step;
+
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      getFragmentManager().beginTransaction().add(new Asking(), "asking").commit();
+      getFragmentManager().executePendingTransactions();
+    }
+
+    @Override protected void onResume() {
+      super.onResume();
+      java.util.ArrayList<String> items = new java.util.ArrayList<>(java.util.Arrays.asList("a", "b"));
+      Intent i = new Intent(this, Two.class);
+      switch (step++) {
+        case 0:  // one intent for two starts, with a list that is used again too
+          startActivity(i.putExtra("number", 21).putExtra("items", items));
+          items.clear();
+          startActivity(i.setClass(this, Twin.class).putExtra("number", 22));
+          break;
+        case 1:
+          startActivityForResult(i.putExtra("number", 23), 51);
+          i.setClass(this, Twin.class).putExtra("number", 0);
+          break;
+        case 2:
+          getFragmentManager().findFragmentByTag("asking").startActivityForResult(i.putExtra("number", 24), 52);
+          i.setClass(this, Twin.class).putExtra("number", 0);
+          break;
+        case 3:
+          getApplicationContext().startActivity(i.putExtra("number", 25).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+          i.setClass(this, Twin.class).putExtra("number", 0);
+          break;
+        case 4:
+          startActivities(new Intent[] {i.putExtra("number", 26)});
+          i.setClass(this, Twin.class).putExtra("number", 0);
+          break;
+        case 5:
+          startActivity(new Intent(this, HandOff.class).putExtra("glass", true).addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY));
+          break;
+        default:
+          note("done");
+          finish();
+      }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      if (request < 100) note("same result " + request + " " + result);  // a fragment's has its number in the upper bits
+    }
+
+    public static class Asking extends Fragment {
+      @Override public void onActivityResult(int request, int result, Intent data) {
+        note("same fragment result " + request + " " + result);
+      }
+    }
+  }
+
+  /** Has an answer waiting under {@link Two} when another app's comes (62 is that one). */
+  public static class Peered extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      startActivityForResult(new Intent().setClassName("dev.apksim.processes", "dev.apksim.processes.Deep"), 62);
+      startActivityForResult(new Intent(this, Page.class).putExtra("page", 4), 61);
+      startActivity(new Intent(this, Two.class).putExtra("stay", true));
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      note("peered result " + request);
     }
   }
 

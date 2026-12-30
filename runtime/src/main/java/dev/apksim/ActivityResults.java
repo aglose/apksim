@@ -154,12 +154,18 @@ final class ActivityResults {
     return id;
   }
 
-  /** `system result ID CODE DATA`: another app's answer to request ID. */
+  /** `system result ID CODE DATA`: another app's answer to request ID, which comes after those that wait already. */
   String fromElsewhere(int id, int code, Intent data) {
     Request r = elsewhere.remove(id);
     if (r == null) return Answers.failed("no request " + id);
-    deliver(r, code, data);
+    answer(r, code, data);
     return "ok";
+  }
+
+  /** In another process: the answer to request ID, now, as the stand-in in the default one had it wait if it had to. */
+  void fromStandIn(int id, int code, Intent data) {
+    Request r = elsewhere.remove(id);
+    if (r != null) deliver(r, code, data);
   }
 
   /** Answers other apps' requests RESULT_CANCELED, as when the activities they started go away (restart, rebuild). */

@@ -11,6 +11,10 @@
     <activity android:name=".Client$Page" />
     <activity android:name=".Client$DialogPage" android:theme="@android:style/Theme.Material.Light.Dialog" />
     <activity android:name=".Client$Two" />
+    <activity android:name=".Client$Twin" />
+    <activity android:name=".Client$Glass" android:theme="@android:style/Theme.Material.Light.Dialog" />
+    <activity android:name=".Client$Same" />
+    <activity android:name=".Client$Peered" />
     <activity android:name=".Client$Late" />
     <activity android:name=".Client$Again" />
     <activity android:name=".Client$HandOff" />

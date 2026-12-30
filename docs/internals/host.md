@@ -269,13 +269,23 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   which left the first one on top, and a second one's result went to the first. A result that comes while another activity is over the
   one that asked waits (`ActivityResults.finishedAway`) until that one resumes (`Host.moveTo`), after its onStart and before its onResume, or gets a new intent,
   which comes after its results. So does the cancel of a start that nothing takes. Another process's go over in order too (`AppProcesses.forwardActivities`).
+  Another app's answer (`system result`) waits behind those too (`ActivityResults.fromElsewhere`), as does its activity until the app is in front again;
+  one from the default process's stand-in does not (`fromStandIn`), as it has waited there.
+  Each start is of the intent as it was in the call (issue 1717): `ShadowSimInstrumentation.execStartActivity`, which every way of
+  starting one ends in, hands on a copy (`sent`). Robolectric keeps the app's own object, and the host reads it later: one object used for two
+  starts opened the second activity twice, and one changed after `startActivityForResult` opened what it was changed to, or lost the fragment that asked.
+  The copy is `new Intent` (categories, ClipData, selector) with `Bundle.deepCopy` of the extras, so a list or a nested bundle
+  that the app clears afterwards arrives whole. Not a parcel, as a device's is: that would need `Parcel` here to write every
+  extra an app has, in a start that works today, and would set class loaders. So a custom Parcelable, a Serializable or an intent inside the extras
+  (a chooser's) is still the app's own object, and a change to it after the call shows. In a test run Robolectric's record stays the app's object,
+  for a test that reads it, and only the copy that a running activity gets is made this way.
   A start that a running activity takes itself is delivered to its onNewIntent, not stacked (`Host.deliverToRunning`,
   issue 336: singleTask/singleInstance, singleTop on top, CLEAR_TOP with SINGLE_TOP or a non-standard mode; those
   above it finish; not a start for a result, which stacks as before. Starts that finish activities, which stayed
   stopped with their windows up (`adb-check.py` checks each): NEW_TASK | CLEAR_TASK starts a new instance and
   finishes every activity that was in the stack (issue 892: one more per app restart); CLEAR_TOP alone on a standard
   activity finishes it and those above it, then makes it again; a no-history activity (FLAG_ACTIVITY_NO_HISTORY or
-  android:noHistory) finishes once an opaque start covers it, also one asked for in the same go (a see-through one leaves it paused). Not done: one
+  android:noHistory) finishes once an opaque start covers it, also one asked for in the same go, and with it the one that asked (a see-through one leaves it paused). Not done: one
   stopped later (`home`, or an opaque start over the see-through one), which a device also finishes; `ci-smoke.sh` checks it on `apksim://signin`; an activity that finishes in onCreate, a redirect trampoline, is not arranged in `Host.start`, so the one below stays paused until the pending start's onNewIntent, issue 435: `apksim://signin?strict=1` cancels on a resume with no callback).
   An activity's `startIntentSender` sends the fill-in intent with the PendingIntent (`StartActivityTest`): Robolectric keeps
   it for a test to read and starts the activity without it. As there, the flags to set and clear are not applied.

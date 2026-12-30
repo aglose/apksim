@@ -69,8 +69,8 @@ public final class AwayActivity extends Activity {
   private int[] takes = EVERYTHING;
   /** Whether what is below shows, once it is {@link #drawn}. */
   boolean seeThrough;
-  /** The no-history activity that started it, which finishes once this one has a picture that covers it. */
-  Activity covers;
+  /** The no-history activities under it, which finish once this one has a picture that covers them. */
+  java.util.List<Activity> covers = java.util.List.of();
   /** The picture of one above it, of the same process, had it: it may have none of its own then. Main thread. */
   private boolean inOther;
   /** Its picture has a dim layer, or would have: see {@link #dimmer}. */

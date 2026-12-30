@@ -3043,7 +3043,7 @@ public class Host {
           case AwayActivities.NEW_INTENT -> to.newIntent(ask.intent());
           case AwayActivities.RESULT -> {
             if (ask.order()[0] == 1 && isStopped(to.get())) to.restart();  // between onStart and onResume, as below
-            results.fromElsewhere(ask.a(), ask.b(), ask.intent());
+            results.fromStandIn(ask.a(), ask.b(), ask.intent());
           }
           case AwayActivities.ANSWER_PERMISSIONS -> Permissions.answeredThere(app, ask.a(), ask.order());
           case AwayActivities.LEAVE -> to.userLeaving();
@@ -3110,10 +3110,10 @@ public class Host {
     Host h = current;
     if (h == null) return;
     for (ActivityController<? extends Activity> c : new ArrayList<>(h.stack)) {
-      if (!(c.get() instanceof AwayActivity a) || a.covers == null || !a.ready() || a.seeThrough) continue;
-      Activity covered = a.covers;
-      a.covers = null;
-      if (!covered.isFinishing()) Crashes.app(covered::finish);
+      if (!(c.get() instanceof AwayActivity a) || a.covers.isEmpty() || !a.ready() || a.seeThrough) continue;
+      List<Activity> covered = a.covers;
+      a.covers = List.of();
+      for (Activity below : covered) if (!below.isFinishing()) Crashes.app(below::finish);
     }
     arrange(new ArrayList<>(h.stack), h.controls.away());
   }
@@ -3240,15 +3240,19 @@ public class Host {
       // The task's earlier activities finish (issue 892), and a no-history one (a splash, a sign-in screen) once an
       // opaque start covers it, as a device finishes it on stop: the loops below stop and destroy them.
       Activity top = stack.peek().get();
-      // (The one that asked, too: a see-through one asked for with this one may be between them.)
-      Activity left = under != null && !under.isFinishing() && noHistory(under) ? under : requester != null && noHistory(requester) ? requester : null;
-      boolean leaves = left != null && left != top && !top.isFinishing();
+      // (The one that asked, too: a see-through one asked for with this one, of no history itself, may be between them.)
+      List<Activity> left = new ArrayList<>();
+      if (!top.isFinishing()) {
+        if (under != null && under != top && !under.isFinishing() && noHistory(under)) left.add(under);
+        if (requester != null && requester != top && requester != under && !requester.isFinishing() && noHistory(requester)) left.add(requester);
+      }
+      boolean leaves = !left.isEmpty();
       // Whether one of another process covers it is known with its picture: it may take another theme as it is made.
       if (leaves && top instanceof AwayActivity stand && !stand.drawn()) stand.covers = left;
       boolean covered = leaves && !(top instanceof AwayActivity stand && !stand.drawn()) && !seeThrough(top);
       Crashes.app(() -> {
         for (ActivityController<? extends Activity> old : cleared) if (!old.get().isFinishing()) old.get().finish();
-        if (covered && !left.isFinishing()) left.finish();
+        if (covered) for (Activity a : left) if (!a.isFinishing()) a.finish();
         return null;
       });
       if (forResult) results.started(stack.peek(), request);
