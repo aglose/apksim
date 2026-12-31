@@ -2104,7 +2104,7 @@ android.media.MediaRecorder	getMaxAmplitude	()I	shadowed-by dev.apksim.ShadowKno
 android.media.MediaRecorder	getSurface	()Landroid/view/Surface;	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	isPrivacySensitive	()Z	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	public
 android.media.MediaRecorder	native_enableDeviceCallback	(Z)V	unshadowed	internal
-android.media.MediaRecorder	native_finalize	()V	unshadowed	internal
+android.media.MediaRecorder	native_finalize	()V	shadowed-by dev.apksim.ShadowKnownGaps$ShadowAnnouncedMediaRecorder	internal
 android.media.MediaRecorder	native_getActiveMicrophones	(Ljava/util/ArrayList;)I	unshadowed	internal
 android.media.MediaRecorder	native_getMetrics	()Landroid/os/PersistableBundle;	unshadowed	internal
 android.media.MediaRecorder	native_getPortId	()I	unshadowed	internal
