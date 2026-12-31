@@ -73,13 +73,37 @@ public final class ArtAccess {
   /**
    * App code's {@code Class.getDeclaredFields}: exposes ART's {@code Field.accessFlags} as {@link #getDeclaredField}
    * does, while {@code FileDescriptor} keeps OpenJDK's {@code fd} (only explicit {@code "descriptor"} lookups map).
+   * The field that Robolectric adds to the framework's classes is left out: code that writes out every field of an
+   * object whose class extends one (the Car App Library's Bundler, for a span) found an Object there that no device has.
    */
   public static Field[] getDeclaredFields(Class<?> c) {
     if (c == Field.class) {
       Field flags = accessFlags();
       if (flags != null) return new Field[] {flags};
     }
-    return c.getDeclaredFields();
+    return withoutRobolectrics(c.getDeclaredFields());
+  }
+
+  /** App code's {@code Class.getFields}, likewise: the field is public, and each framework class above has its own. */
+  public static Field[] getFields(Class<?> c) {
+    Field[] fields = c.getFields();
+    int before;
+    do {
+      before = fields.length;
+      fields = withoutRobolectrics(fields);
+    } while (fields.length != before);
+    return fields;
+  }
+
+  private static Field[] withoutRobolectrics(Field[] fields) {
+    for (int i = 0; i < fields.length; i++) {
+      if (!"__robo_data__".equals(fields[i].getName())) continue;
+      Field[] own = new Field[fields.length - 1];
+      System.arraycopy(fields, 0, own, 0, i);
+      System.arraycopy(fields, i + 1, own, i, own.length - i);
+      return own;
+    }
+    return fields;
   }
 
   private static Field accessFlags() {

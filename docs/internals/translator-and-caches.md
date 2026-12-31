@@ -418,7 +418,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   it hands out the JDK's `modifiers` Field (from `Class.getDeclaredFields0`, which does not filter) under ART's name
   and flags. What the app writes is so what `getModifiers()` answers on that object, as on ART, and the JDK then lets
   the instance field be set; a field cleared but not made accessible is written as ART allows it (its own access
-  only). No JVM option changes.
+  only). No JVM option changes. `getDeclaredFields`, and `getFields`, which goes there for this alone, also leave out `__robo_data__`, which Robolectric adds to the
+  framework's classes: the Car App Library writes a span out field by field and refused the Object it found there. Its methods and
+  its `ShadowedObject` interface are still listed, and `getDeclaredField` still finds the field by name.
   - **Static final fields.** ART 17 lets `setAccessible` alone suffice while the app targets 36 or lower, and refuses
     from 37 on whatever the flags say, reading the field's own flags (`Field.cc ThrowIAEIfFieldIsNotOverwritable`,
     `art_field-inl.h IsUnmodifiable`). The JDK always refuses, and answers a read or write of one whose FINAL was

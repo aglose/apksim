@@ -3763,7 +3763,7 @@ final class MethodTranslator implements Opcodes {
       return;
     }
     if (opcode == INVOKEVIRTUAL && "java/lang/Class".equals(ownerName)
-        && ("getDeclaredField".equals(m.name()) || "getDeclaredFields".equals(m.name()))) {
+        && ("getDeclaredField".equals(m.name()) || "getDeclaredFields".equals(m.name()) || "getFields".equals(m.name()))) {
       // java.lang.reflect.Field's own accessFlags, which code written for ART clears FINAL in (ArtFields).
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtAccess", m.name(),
           "(Ljava/lang/Class;" + m.descriptor().substring(1), false);

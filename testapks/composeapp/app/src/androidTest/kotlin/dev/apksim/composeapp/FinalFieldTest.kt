@@ -59,4 +59,15 @@ class FinalFieldTest {
       assertEquals("old", Statics.name())
     }
   }
+
+  /** What writes out an object field by field, as the Car App Library's Bundler does with a span, sees Android's fields alone. */
+  @Test
+  fun theFrameworksClassesListTheirOwnFields() {
+    val names = android.text.style.ClickableSpan::class.java.declaredFields.map { it.name }
+    assertEquals(names.filterNot { it.startsWith("__") }, names)
+    val field = android.text.style.URLSpan::class.java.declaredFields.single { !Modifier.isStatic(it.modifiers) }
+    assertEquals("mURL", field.name)
+    val public = android.text.style.URLSpan::class.java.fields.map { it.name }
+    assertEquals(public.filterNot { it.startsWith("__") }, public)
+  }
 }
