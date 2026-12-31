@@ -68,7 +68,9 @@ def windows_jdk():
     tools = Path(home) / "bin"
     require(all((tools / name).is_file() for name in ("java.exe", "javac.exe", "jar.exe")),
             "set JAVA_HOME to a complete JDK 17 or newer")
-    return dict(os.environ, JAVA_HOME=home, PATH=str(tools) + os.pathsep + os.environ.get("PATH", ""))
+    env = dict(os.environ, JAVA_HOME=home, PATH=str(tools) + os.pathsep + os.environ.get("PATH", ""))
+    env.pop("APKSIM_JDK", None)  # Match probe() even on tags whose build prefers this override.
+    return env
 
 
 def install(args, root, report, mark, jdk=None):

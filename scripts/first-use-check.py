@@ -73,6 +73,11 @@ class FirstUse(unittest.TestCase):
             self.assertEqual(env["JAVA_HOME"], str(tools.parent))
             self.assertEqual(env["PATH"].split(os.pathsep)[0], str(tools))
             self.assertEqual(os.environ["PATH"], "older JDK")
+            with patch.dict(os.environ, {"JAVA_HOME": str(tools.parent), "APKSIM_JDK": "another JDK"}):
+                env = bench.windows_jdk()
+                self.assertEqual(env["JAVA_HOME"], str(tools.parent))
+                self.assertNotIn("APKSIM_JDK", env)
+                self.assertEqual(os.environ["APKSIM_JDK"], "another JDK")
             (tools / "jar.exe").unlink()
             with self.assertRaisesRegex(ValueError, "JAVA_HOME"):
                 bench.windows_jdk()
