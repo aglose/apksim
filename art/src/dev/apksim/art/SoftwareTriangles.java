@@ -75,6 +75,7 @@ final class SoftwareTriangles implements Gles.Target {
     final SimpleShader.Vertex vertex;
     final SimpleShader.Fragment fragment;
     final Map<String, Integer> attribs = new LinkedHashMap<>();
+    final SimpleShader.Attr[] attributes; // active indices are independent of bound locations
     final Map<String, Uniform> uniformsByName = new LinkedHashMap<>();
     final Uniform[] uniforms;
     final int posLoc, uvLoc, colorLoc;
@@ -86,13 +87,14 @@ final class SoftwareTriangles implements Gles.Target {
     Executable(SimpleShader.Vertex vertex, SimpleShader.Fragment fragment, Map<String, Integer> bindings) {
       this.vertex = vertex;
       this.fragment = fragment;
+      attributes = vertex.inputs().values().toArray(SimpleShader.Attr[]::new);
       boolean[] used = new boolean[ATTRIBUTES];
-      for (SimpleShader.Attr a : vertex.inputs().values()) {
+      for (SimpleShader.Attr a : attributes) {
         int loc = a.location() >= 0 ? a.location() : bindings.getOrDefault(a.name(), -1);
         if (loc >= ATTRIBUTES || loc >= 0 && used[loc]) throw new IllegalArgumentException("Invalid or duplicate attribute location");
         if (loc >= 0) { attribs.put(a.name(), loc); used[loc] = true; }
       }
-      for (SimpleShader.Attr a : vertex.inputs().values()) {
+      for (SimpleShader.Attr a : attributes) {
         if (attribs.containsKey(a.name())) continue;
         int free = 0;
         while (free < ATTRIBUTES && used[free]) free++;
@@ -590,7 +592,7 @@ final class SoftwareTriangles implements Gles.Target {
           }
         }
         case "glAttachShader", "glDetachShader", "glLinkProgram", "glUseProgram", "glDeleteProgram", "glBindAttribLocation",
-            "glGetProgramiv", "glGetProgramInfoLog", "glGetActiveUniform", "glGetAttribLocation", "glGetUniformLocation" -> {
+            "glGetProgramiv", "glGetProgramInfoLog", "glGetActiveAttrib", "glGetActiveUniform", "glGetAttribLocation", "glGetUniformLocation" -> {
           int id = (int) a[0];
           if (id == 0 && name.equals("glUseProgram")) { use(null); return null; }
           if (id == 0 && name.equals("glDeleteProgram")) return null;
@@ -622,27 +624,40 @@ final class SoftwareTriangles implements Gles.Target {
               if (program == p && p.linked != null) executable = p.linked;
             }
             case "glGetProgramInfoLog" -> { return p.log; }
-            case "glGetActiveUniform" -> {
+            case "glGetActiveAttrib", "glGetActiveUniform" -> {
               int index = (int) a[1];
-              if (p.linked == null || index < 0 || index >= p.linked.active.size()) return error(c, INVALID_VALUE);
-              String uniform = p.linked.active.get(index);
-              Uniform u = p.linked.uniformsByName.get(uniform);
+              if (p.linked == null || index < 0) return error(c, INVALID_VALUE);
+              String variable;
+              int size, type;
+              if (name.equals("glGetActiveAttrib")) {
+                if (index >= p.linked.attributes.length) return error(c, INVALID_VALUE);
+                SimpleShader.Attr attr = p.linked.attributes[index];
+                variable = attr.name();
+                size = 1;
+                type = 0x8b50 + attr.components() - 2; // GL_FLOAT_VEC2 through GL_FLOAT_VEC4
+              } else {
+                if (index >= p.linked.active.size()) return error(c, INVALID_VALUE);
+                variable = p.linked.active.get(index);
+                Uniform u = p.linked.uniformsByName.get(variable);
+                size = u.remaining;
+                type = u.glType();
+              }
               if (a.length == 11) {
                 int capacity = (int) a[2], start = (int) a[10];
                 byte[] bytes = (byte[]) a[9];
                 if (capacity < 0) return error(c, INVALID_VALUE);
-                if (start < 0 || start > bytes.length - capacity) throw new Vm.Thrown(new IllegalArgumentException("short uniform name buffer"));
-                int written = Math.min(uniform.length(), Math.max(0, capacity - 1));
-                for (int i = 0; i < written; i++) bytes[start + i] = (byte) uniform.charAt(i);
+                if (start < 0 || start > bytes.length - capacity) throw new Vm.Thrown(new IllegalArgumentException("short variable name buffer"));
+                int written = Math.min(variable.length(), Math.max(0, capacity - 1));
+                for (int i = 0; i < written; i++) bytes[start + i] = (byte) variable.charAt(i);
                 if (capacity > 0) bytes[start + written] = 0;
                 if (a[3] != null) status(a, 3, written);
-                status(a, 5, u.remaining);
-                status(a, 7, u.glType());
+                status(a, 5, size);
+                status(a, 7, type);
                 return null;
               }
-              status(a, 2, u.remaining);
-              status(a, a.length == 4 ? 3 : 4, u.glType());
-              return uniform;
+              status(a, 2, size);
+              status(a, a.length == 4 ? 3 : 4, type);
+              return variable;
             }
             case "glGetProgramiv" -> {
               int value = switch ((int) a[1]) {

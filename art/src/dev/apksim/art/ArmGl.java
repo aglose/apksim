@@ -117,7 +117,7 @@ final class ArmGl {
       "glDetachShader", "glDisable", "glDisableVertexAttribArray", "glDrawArrays", "glDrawElements",
       "glEnable", "glEnableVertexAttribArray", "glFinish", "glFlush", "glFrontFace",
       "glGenBuffers", "glGenTextures", "glGenVertexArrays", "glGenerateMipmap", "glGetAttribLocation",
-      "glEGLImageTargetTexture2DOES", "glGetActiveUniform", "glGetBooleanv", "glGetError", "glGetFloatv", "glGetIntegerv", "glGetProgramInfoLog", "glGetProgramiv", "glGetShaderInfoLog",
+      "glEGLImageTargetTexture2DOES", "glGetActiveAttrib", "glGetActiveUniform", "glGetBooleanv", "glGetError", "glGetFloatv", "glGetIntegerv", "glGetProgramInfoLog", "glGetProgramiv", "glGetShaderInfoLog",
       "glGetShaderiv", "glGetString", "glGetStringi", "glGetUniformLocation", "glHint", "glIsBuffer",
       "glIsEnabled", "glIsProgram", "glIsShader", "glIsTexture", "glIsVertexArray",
       "glLineWidth", "glLinkProgram", "glPixelStorei", "glPolygonOffset", "glReadPixels",
@@ -360,18 +360,18 @@ final class ArmGl {
         display.gl(name, new Object[]{shader, sb.toString()});
         return 0;
       }
-      case "glGetActiveUniform" -> {
+      case "glGetActiveAttrib", "glGetActiveUniform" -> {
         int capacity = (int) cpu.x[2];
         if (capacity < 0) { display.currentContext().error(0x501); return 0; }
         int[] out = new int[2];
-        String uniform = (String) display.gl(name, new Object[]{(int) cpu.x[0], (int) cpu.x[1], out, 0, out, 1});
-        if (uniform == null) return 0;
-        int written = Math.min(uniform.length(), Math.max(0, capacity - 1));
+        String variable = (String) display.gl(name, new Object[]{(int) cpu.x[0], (int) cpu.x[1], out, 0, out, 1});
+        if (variable == null) return 0;
+        int written = Math.min(variable.length(), Math.max(0, capacity - 1));
         if (cpu.x[3] != 0) mem.write(cpu.x[3], 4, written);
         if (cpu.x[4] != 0) mem.write(cpu.x[4], 4, out[0]);
         if (cpu.x[5] != 0) mem.write(cpu.x[5], 4, out[1]);
         if (capacity > 0 && cpu.x[6] != 0) {
-          mem.put(cpu.x[6], uniform.substring(0, written).getBytes(StandardCharsets.US_ASCII));
+          mem.put(cpu.x[6], variable.substring(0, written).getBytes(StandardCharsets.US_ASCII));
           mem.write(cpu.x[6] + written, 1, 0);
         }
         return 0;

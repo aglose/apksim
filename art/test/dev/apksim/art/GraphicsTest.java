@@ -90,6 +90,9 @@ public final class GraphicsTest {
     gl.linked(program, true);
     gl.call("glUseProgram", program);
     check((int) gl.call("glGetAttribLocation", program, "point") == 3, "bound location");
+    int[] attribute = new int[3];
+    check("point".equals(gl.call("glGetActiveAttrib", program, 0, attribute, 0, attribute, 1))
+        && attribute[0] == 1 && attribute[1] == 0x8b50, "active index independent of bound location");
     check((int) gl.call("glGetUniformLocation", program, "missing") == -1, "missing uniform");
     int uniform = (int) gl.call("glGetUniformLocation", program, "tint");
     gl.call("glUniform4f", uniform, one, 0, 0, one);
@@ -193,6 +196,12 @@ public final class GraphicsTest {
     check(status[0] == 2, "two active attributes");
     gl.call("glGetProgramiv", texProg, 0x8b8a, status, 0);
     check(status[0] == 5, "longest attribute includes its terminator");
+    byte[] names = {1, 1, 1, 1, 1};
+    gl.call("glGetActiveAttrib", texProg, 0, 3, attribute, 0, attribute, 1, attribute, 2, names, 1);
+    check(attribute[0] == 2 && attribute[1] == 1 && attribute[2] == 0x8b51
+        && java.util.Arrays.equals(names, new byte[]{1, 'a', 'P', 0, 1}), "truncated vec3 attribute name");
+    check("aUv".equals(gl.call("glGetActiveAttrib", texProg, 1, attribute, 0, attribute, 1))
+        && attribute[0] == 1 && attribute[1] == 0x8b50, "second active attribute");
 
     // 2x1 RGBA texture on unit 1: left pixel red (255,0,0,255), right pixel blue (0,0,255,255).
     int[] texIds = new int[1];

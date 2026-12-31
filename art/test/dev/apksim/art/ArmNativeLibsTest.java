@@ -435,6 +435,10 @@ final class ArmNativeLibsTest {
     check(0x3008, call("eglGetError"));
     check(0x3000, call("eglGetError"));
     check(0, call("glCreateShader", 0x8b31));
+    long attribute = mem.allocate(24);
+    mem.fill(attribute, 24, 0x55);
+    call("glGetActiveAttrib", 1, 0, 8, attribute, attribute + 4, attribute + 8, attribute + 12);
+    check(0x55555555, mem.read(attribute + 20, 4)); // no current context
     check(0, call("glGetError"));
     long draw = call("eglGetProcAddress", copy("glDrawArrays\0".getBytes()));
     if (draw == 0 || draw != rt.system("glDrawArrays")) throw new AssertionError("glDrawArrays at " + draw);
@@ -551,6 +555,19 @@ final class ArmNativeLibsTest {
     call("glAttachShader", prog, vs);
     call("glAttachShader", prog, fs);
     call("glLinkProgram", prog);
+    call("glGetActiveAttrib", prog, 0, 2, attribute, attribute + 4, attribute + 8, attribute + 12);
+    check(1, mem.read(attribute, 4));
+    check(1, mem.read(attribute + 4, 4));
+    check(0x8b50, mem.read(attribute + 8, 4)); // GL_FLOAT_VEC2
+    check('p', mem.read(attribute + 12, 2)); // includes the terminator
+    check(0x55, mem.read(attribute + 14, 1));
+    call("glGetActiveAttrib", prog, 0, 1, attribute, attribute + 4, attribute + 8, attribute + 16);
+    check(0, mem.read(attribute, 4));
+    check(0, mem.read(attribute + 16, 1));
+    check(0x55, mem.read(attribute + 17, 1));
+    check(0, call("glGetError"));
+    call("glGetActiveAttrib", prog, 1, 2, attribute, attribute + 4, attribute + 8, attribute + 12);
+    check(0x501, call("glGetError"));
     call("glUseProgram", prog);
     long vboId = mem.allocate(4);
     call("glGenBuffers", 1, vboId);

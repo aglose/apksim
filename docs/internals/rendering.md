@@ -158,6 +158,11 @@ are sums of products of literals, uniforms, interpolated colors and texture samp
 expressions at 64 terms including additions. Sampler arrays have up to 16 entries with constant indices.
 `glGetActiveUniform` reports each array once. Its elements have consecutive locations. A draw selects
 the 2D or external binding from each sampler's type and rejects conflicting types on one texture unit.
+For Java and translated ARM64, `glGetActiveAttrib` enumerates the linked vertex inputs in declaration
+order, independently of their bound locations. The software subset accepts vec2, vec3 and vec4 inputs
+of size one. Like `glGetActiveUniform`, it reserves a byte for the terminator when space permits.
+With no current context the ARM call leaves the caller's buffers untouched, even without ANGLE
+(`NativeLoaderTest.missingImportsFailAsTheFunctionDoes`, `ArmNativeLibsTest`, `GraphicsTest`).
 Unsupported expressions fail compilation. `SoftwareTriangles` keeps programs, buffers and textures
 in a share group and vertex array state per context. It clips triangles,
 strips and fans against six planes in homogeneous coordinates, divides by w and tests pixel
