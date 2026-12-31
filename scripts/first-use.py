@@ -58,7 +58,20 @@ def download(url, path):
     return path.stat().st_size
 
 
-def install(args, root, report, mark):
+def windows_jdk():
+    """Use the same JDK for compilation, packaging and launch, even with an older jar.exe on PATH."""
+    home = os.environ.get("JAVA_HOME")
+    if not home:
+        compiler = shutil.which("javac.exe")
+        require(compiler, "set JAVA_HOME to a JDK 17 or newer")
+        home = str(Path(compiler).resolve().parent.parent)
+    tools = Path(home) / "bin"
+    require(all((tools / name).is_file() for name in ("java.exe", "javac.exe", "jar.exe")),
+            "set JAVA_HOME to a complete JDK 17 or newer")
+    return dict(os.environ, JAVA_HOME=home, PATH=str(tools) + os.pathsep + os.environ.get("PATH", ""))
+
+
+def install(args, root, report, mark, jdk=None):
     v = args.version
     if args.route == "windows-art":
         archive = root / "source.zip"
@@ -70,7 +83,7 @@ def install(args, root, report, mark):
         folder = root / ("apksim-" + v)
         mark("extract")
         ps = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
-        run(*ps, folder / "scripts/build-art.ps1", cwd=folder)
+        run(*ps, folder / "scripts/build-art.ps1", cwd=folder, env=jdk)
         mark("build")
         return [*ps, folder / "apksim.ps1", "--engine", "art"]
 
@@ -110,8 +123,8 @@ def interact(send):
         time.sleep(0.03)
 
 
-def probe(cmd, root, apk, mark, inside=False):
-    env = dict(os.environ, APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1", APKSIM_NO_DEFAULTS="1",
+def probe(cmd, root, apk, mark, inside=False, jdk=None):
+    env = dict(jdk or os.environ, APKSIM_STANDBY="0", APKSIM_NO_TRAIN="1", APKSIM_NO_DEFAULTS="1",
                APKSIM_NO_PIN="1", APKSIM_DEVICE_PROFILE="", NO_SANDBOX="")
     if not inside:
         env["APKSIM_HOME"] = str(root / "state")
@@ -156,13 +169,14 @@ def docker(args, root, report, mark):
         arch = "amd64" if report["arch"] == "x64" else "arm64"
         image = f"ghcr.io/aglose/apksim:{args.version}-{arch}"
         report["empty_image_list"] = not run("docker", "image", "ls", "-aq").strip()
+        info = json.loads(run("docker", "manifest", "inspect", "--verbose", image))
+        descriptors = [item["Descriptor"] for item in (info if isinstance(info, list) else [info])]
+        matches = [m["digest"] for m in descriptors if m.get("platform", {}).get("os") == "linux"
+                   and m["platform"].get("architecture") == arch]
+        require(len(matches) == 1, "cannot identify the Linux image for this machine")
+        report["manifest_digest"] = matches[0]
+        image = "ghcr.io/aglose/apksim@" + matches[0]
         manifest = json.loads(run("docker", "manifest", "inspect", image))
-        if "manifests" in manifest:
-            matches = [m["digest"] for m in manifest["manifests"]
-                       if m.get("platform", {}).get("os") == "linux" and m["platform"].get("architecture") == arch]
-            require(len(matches) == 1, "cannot identify the Linux image for this machine")
-            image = "ghcr.io/aglose/apksim@" + matches[0]
-            manifest = json.loads(run("docker", "manifest", "inspect", image))
         report["compressed_layer_bytes"] = sum(layer["size"] for layer in manifest["layers"])
         run("docker", "pull", image)
         mark("pull")
@@ -170,7 +184,10 @@ def docker(args, root, report, mark):
     report.update(image_id=details["Id"], image_arch=details["Architecture"])
     require(details["Os"] == "linux", "Docker needs Linux containers")
     if not args.image:
-        require(details["Id"] == manifest["config"]["digest"], "image changed during the pull")
+        # The classic image store reports the configuration digest. The containerd image
+        # store can return the manifest digest for the very same image.
+        require(details["Architecture"] == arch and details["Id"] in
+                (report["manifest_digest"], manifest["config"]["digest"]), "image changed during the pull")
     shutil.copyfile(__file__, root / "probe.py")
     shutil.copyfile(FIXTURE, root / "app.apk")
     # No host control port, shared state or external network during the task.
@@ -215,8 +232,9 @@ def measure(args, root, report):
     if args.route == "docker":
         docker(args, root, report, mark)
     else:
-        cmd = install(args, root, report, mark)
-        probe(cmd, root, FIXTURE, mark)
+        jdk = windows_jdk() if args.route == "windows-art" else None
+        cmd = install(args, root, report, mark, jdk=jdk)
+        probe(cmd, root, FIXTURE, mark, jdk=jdk)
     report.update(outcome="passed", total_ms=round((last - start) * 1000))
 
 

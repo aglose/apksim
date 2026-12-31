@@ -62,6 +62,21 @@ class FirstUse(unittest.TestCase):
         self.assertIn("--fail-early", commands[0])
         self.assertEqual(commands[0].count("-o"), 2)
 
+    def test_mixed_windows_tools(self):
+        tools = self.root / "jdk 22" / "bin"
+        tools.mkdir(parents=True)
+        for name in ("java.exe", "javac.exe", "jar.exe"):
+            (tools / name).touch()
+        with patch.dict(os.environ, {"JAVA_HOME": "", "PATH": "older JDK"}), \
+                patch.object(bench.shutil, "which", return_value=str(tools / "javac.exe")):
+            env = bench.windows_jdk()
+            self.assertEqual(env["JAVA_HOME"], str(tools.parent))
+            self.assertEqual(env["PATH"].split(os.pathsep)[0], str(tools))
+            self.assertEqual(os.environ["PATH"], "older JDK")
+            (tools / "jar.exe").unlink()
+            with self.assertRaisesRegex(ValueError, "JAVA_HOME"):
+                bench.windows_jdk()
+
     def test_windows_build_and_launch(self):
         args = SimpleNamespace(route="windows-art", version="1.2.3")
 
@@ -94,8 +109,8 @@ class FirstUse(unittest.TestCase):
 
     def test_pull_selects_right_manifest_and_checks_image(self):
         report = {"arch": "x64"}
-        manifests = {"manifests": [{"digest": "other", "platform": {"os": "unknown"}},
-                                   {"digest": "right", "platform": {"os": "linux", "architecture": "amd64"}}]}
+        manifests = [{"Descriptor": {"digest": "other", "platform": {"os": "unknown"}}},
+                     {"Descriptor": {"digest": "right", "platform": {"os": "linux", "architecture": "amd64"}}}]
         layer = {"config": {"digest": "wanted"}, "layers": [{"size": 15}, {"size": 10}]}
         local = [{"Id": "different", "Architecture": "amd64", "Os": "linux"}]
         replies = ["", json.dumps(manifests), json.dumps(layer), "", json.dumps(local)]
@@ -103,6 +118,21 @@ class FirstUse(unittest.TestCase):
             bench.docker(SimpleNamespace(image=None, version="1.2.3"), self.root, report, lambda stage: None)
         self.assertEqual(run.call_args_list[3].args, ("docker", "pull", "ghcr.io/aglose/apksim@right"))
         self.assertEqual(report["compressed_layer_bytes"], 25)
+
+    def test_docker_image_stores(self):
+        info = {"Descriptor": {"digest": "manifest", "platform": {"os": "linux", "architecture": "arm64"}}}
+        data = {"config": {"digest": "config"}, "layers": [{"size": 11}]}
+        for digest in ("manifest", "config"):
+            local = [{"Id": digest, "Architecture": "arm64", "Os": "linux"}]
+            replies = ["", json.dumps(info), json.dumps(data), "", json.dumps(local)]
+            with patch.object(bench, "run", side_effect=replies), patch.object(bench.subprocess, "Popen") as start:
+                p = start.return_value.__enter__.return_value
+                p.wait.return_value = 0
+                p.stdout = io.BytesIO(b'{"launch": 4, "interaction": 3}\n')
+                report = {"arch": "arm64"}
+                bench.docker(SimpleNamespace(image=None, version="1.2.3"), self.root, report, lambda stage: None)
+                self.assertEqual(report["image_id"], digest)
+                self.assertEqual(report["manifest_digest"], "manifest")
 
     @unittest.skipIf(os.name == "nt", "Mac shell script")
     def test_install_checks_both_transfers(self):

@@ -143,5 +143,15 @@ the checksum alongside the archive so it needn't wait for the larger transfer. B
 and the checksum must match before extraction. Download times moved in opposite directions on the
 two hosts. These samples cannot establish a speedup. Repeat on fresh runners before comparing changes.
 
-A separate local arm64 image already present in Colima took 0.969 s through the tap, including
-container startup and excluding the pull. Neither Windows route has a measured result here.
+With Colima on the Mac, the published arm64 Docker image took 3.109 s with layers cached.
+This includes 2.311 s for manifest lookup and pull and 798 ms from starting the container to
+the verified tap. Its layers total 682,987,578 compressed bytes. That figure describes the
+image size, not bytes transferred during this run.
+
+On Windows 10 x64 with JDK 22.0.2, the same release and fixture took **26.944 s** through
+the verified tap on local ART. The source ZIP was 48,633,066 bytes. Download took 3.959 s,
+hashing and extraction 2.285 s, compilation and packaging 20.019 s, launch 624 ms and the
+tap 58 ms. This was one run of the same steps using a separate driver. An earlier attempt
+found JDK 8's `jar.exe` alongside a newer compiler. Selecting one JDK for the process fixed
+the build. The benchmark now uses `JAVA_HOME` or the JDK containing `javac.exe` for all three tools.
+The Windows test host lacked Docker Desktop, so the Windows Docker time remains unknown.
