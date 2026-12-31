@@ -441,6 +441,8 @@ class ResourcesUpgradeTest {
   fun theAppsContextIsAskedWhileAnotherApksLayoutIsInflated() {
     val app = instrumentation.targetContext
     val name = app.getString(AppR.string.app_name)
+    val appTheme = app.resources.newTheme().apply { applyStyle(AppCompatR.style.Theme_AppCompat, true) }
+    val colour = TypedValue().let { appTheme.resolveAttribute(AppCompatR.attr.colorPrimary, it, true); it.data to it.data }
     val seen = mutableListOf<String>()
     instrumentation.runOnMainSync {
       val context = uiContext(app, res, R.style.UpgTheme)
@@ -448,6 +450,12 @@ class ResourcesUpgradeTest {
       inflater.factory = LayoutInflater.Factory { _, _, _ ->
         seen += app.getString(AppR.string.app_name)
         seen += app.resources.getString(AppR.string.app_name)
+        val out = TypedValue()
+        assertTrue(appTheme.resolveAttribute(AppCompatR.attr.colorPrimary, out, true))
+        appTheme.obtainStyledAttributes(intArrayOf(AppCompatR.attr.colorPrimary)).run {
+          assertEquals(colour, getColor(0, 0) to out.data)
+          recycle()
+        }
         seen += context.getString(R.string.upg_precedence)
         null
       }

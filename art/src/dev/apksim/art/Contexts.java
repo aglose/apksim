@@ -77,7 +77,8 @@ final class Contexts {
 
   /** Of an object without a scope: whether this call reads the app's own resources, also while others are in force. */
   static boolean host(Vm vm, Obj self, String name) {
-    return self.type.equals(RES) || self.type.equals(Resources.ASSETS) || self.data instanceof Layouts || READS.contains(name) && vm.isInstance(self, TYPE);
+    return self.data instanceof Themes || self.data instanceof Layouts || self.type.equals(Themes.ARRAY) || self.type.equals(Resources.ASSETS)
+        || vm.isInstance(self, RES) || READS.contains(name) && vm.isInstance(self, TYPE);
   }
 
   /** A plain wrapper answers with its base's theme, which stays the base's. */

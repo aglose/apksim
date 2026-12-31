@@ -9,6 +9,9 @@ import java.util.prefs.Preferences;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.*;
 import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.sax.SAXSource;
+import javax.xml.transform.stream.StreamResult;
+import javax.xml.transform.stream.StreamSource;
 import javax.xml.xpath.XPath;
 import javax.xml.xpath.XPathExpression;
 
@@ -191,17 +194,20 @@ final class GuestDocuments {
 
     // Android's parsers do not fetch what a document refers to.
     String dom = "Ljavax/xml/parsers/DocumentBuilderFactory;", sax = "Ljavax/xml/parsers/SAXParserFactory;", transform = "Ljavax/xml/transform/TransformerFactory;";
-    t.on(dom, "newInstance()" + dom, (vm, self, a) -> {
-      DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
-      for (String feature : EXTERNAL) f.setFeature(feature, false);
-      return f;
+    factory(t, dom, GuestDocuments::domFactory, FactoryConfigurationError::new);
+    factory(t, sax, GuestDocuments::saxFactory, FactoryConfigurationError::new);
+    factory(t, transform, GuestDocuments::transformerFactory, javax.xml.transform.TransformerFactoryConfigurationError::new);
+    // Android has the classes of javax.xml.validation and nothing that implements them, unless the app brings Xerces.
+    String schema = "Ljavax/xml/validation/SchemaFactory;", xerces = "Lorg/apache/xerces/jaxp/validation/XMLSchemaFactory;";
+    t.on(schema, "newInstance(" + STRING + ")" + schema, (vm, self, a) -> {
+      if (Objects.requireNonNull(a[0]).equals(XMLConstants.W3C_XML_SCHEMA_NS_URI) && vm.definition(xerces) != null) return vm.construct(xerces);
+      throw new IllegalArgumentException((String) a[0]);
     });
-    t.on(sax, "newInstance()" + sax, (vm, self, a) -> saxFactory());
-    t.on(transform, "newInstance()" + transform, (vm, self, a) -> {
-      TransformerFactory f = TransformerFactory.newInstance();
-      f.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-      f.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
-      return f;
+    t.on(schema, "newInstance(" + STRING + STRING + "Ljava/lang/ClassLoader;)" + schema, (vm, self, a) -> {
+      String name = a[1] == null ? null : "L" + ((String) a[1]).replace('.', '/') + ";";
+      if (a[0] == null) throw new NullPointerException();
+      if (name == null || vm.definition(name) == null) throw new IllegalArgumentException((String) a[0]);
+      return vm.construct(name);
     });
     t.on("Lorg/xml/sax/helpers/XMLReaderFactory;", "createXMLReader()Lorg/xml/sax/XMLReader;", (vm, self, a) -> {
       SAXParserFactory f = saxFactory();
@@ -229,6 +235,27 @@ final class GuestDocuments {
     Core.Op readDocument = Core.library(org.xml.sax.XMLReader.class, reader, "parse", "(" + input + ")V");
     t.on(reader, "parse(" + input + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, a[0])}));
     t.on(reader, "parse(" + STRING + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, new org.xml.sax.InputSource((String) a[0]))}));
+    // A filter and the old kind of parser take an address too.
+    for (String owner : new String[]{"Lorg/xml/sax/helpers/XMLFilterImpl;", "Lorg/xml/sax/helpers/ParserAdapter;", "Lorg/xml/sax/helpers/XMLReaderAdapter;", "Lorg/xml/sax/Parser;"}) {
+      Core.Op library = Core.library(HostApi.type(owner), owner, "parse", "(" + input + ")V");
+      t.on(owner, "parse(" + input + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{opened(vm, a[0])}));
+      t.on(owner, "parse(" + STRING + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{opened(vm, new org.xml.sax.InputSource((String) a[0]))}));
+    }
+    // So do a stylesheet and what it is run over.
+    String from = "Ljavax/xml/transform/Source;", to = "Ljavax/xml/transform/Result;", handlers = "Ljavax/xml/transform/sax/SAXTransformerFactory;", run = "Ljavax/xml/transform/Transformer;";
+    for (String[] call : new String[][]{{transform, "newTransformer", run}, {transform, "newTemplates", "Ljavax/xml/transform/Templates;"},
+        {handlers, "newTransformer", run}, {handlers, "newTemplates", "Ljavax/xml/transform/Templates;"},
+        {handlers, "newTransformerHandler", "Ljavax/xml/transform/sax/TransformerHandler;"}, {handlers, "newXMLFilter", "Lorg/xml/sax/XMLFilter;"}}) {
+      Core.Op library = Core.library(HostApi.type(call[0]), call[0], call[1], "(" + from + ")" + call[2]);
+      t.on(call[0], call[1] + "(" + from + ")" + call[2], (vm, self, a) -> library.call(vm, self, new Object[]{source(vm, a[0])}));
+    }
+    Core.Op runs = Core.library(HostApi.type(run), run, "transform", "(" + from + to + ")V");
+    t.on(run, "transform(" + from + to + ")V", (vm, self, a) -> {
+      Object out = vm.bridge.toHost(a[1], javax.xml.transform.Result.class);
+      if (!(out instanceof StreamResult r) || r.getOutputStream() != null || r.getWriter() != null || r.getSystemId() == null)
+        return runs.call(vm, self, new Object[]{source(vm, a[0]), a[1]});
+      try (OutputStream file = written(vm, r.getSystemId())) { return runs.call(vm, self, new Object[]{source(vm, a[0]), new StreamResult(file)}); }
+    });
     // XPath makes a parser of its own for a source, and that one fetches what the document refers to.
     t.on(xpath, "evaluate(" + STRING + input + ")" + STRING, (vm, self, a) -> ((XPath) vm.bridge.toHost(self, XPath.class)).evaluate((String) a[0], read(vm, a[1])));
     t.on(xpath, "evaluate(" + STRING + input + "Ljavax/xml/namespace/QName;)Ljava/lang/Object;", (vm, self, a) ->
@@ -241,7 +268,7 @@ final class GuestDocuments {
     t.on(source, "<init>(" + FILE + ")V", (vm, self, a) -> read.call(vm, self, new Object[]{vm.storage.open(path(vm, a[0]))}));
     t.on(source, "<init>(" + STRING + ")V", (vm, self, a) -> read.call(vm, self, new Object[]{GuestNet.url(vm, null, (String) a[0]).openStream()}));
     t.on(result, "<init>(" + FILE + ")V", (vm, self, a) -> write.call(vm, self, new Object[]{vm.storage.create(path(vm, a[0]))}));
-    t.on(result, "<init>(" + STRING + ")V", (vm, self, a) -> { throw new UnsupportedOperationException("StreamResult over a URI"); });
+    t.on(result, "<init>(" + STRING + ")V", (vm, self, a) -> write.call(vm, self, new Object[]{written(vm, (String) a[0])}));
     for (String args : new String[]{"", STRING, STRING + "Z", STRING + "II", STRING + "IIZ"})
       t.on("Ljava/util/logging/FileHandler;", "<init>(" + args + ")V", (vm, self, a) -> { throw new UnsupportedOperationException("java.util.logging.FileHandler"); });
   }
@@ -261,12 +288,72 @@ final class GuestDocuments {
   /** A document for XPath, which keeps namespaces. */
   private static org.w3c.dom.Document read(Vm vm, Object given) throws javax.xml.xpath.XPathExpressionException {
     try {
-      DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+      DocumentBuilderFactory f = domFactory();
       f.setNamespaceAware(true);
-      for (String feature : EXTERNAL) f.setFeature(feature, false);
       return f.newDocumentBuilder().parse(opened(vm, java.util.Objects.requireNonNull(given)));
     } catch (NullPointerException | Vm.Thrown e) { throw e; }
     catch (Exception e) { throw new javax.xml.xpath.XPathExpressionException(e); }
+  }
+
+  /** A stylesheet or a document to transform, read by a parser that fetches nothing. */
+  private static Object source(Vm vm, Object given) throws Exception {
+    Object source = vm.bridge.toHost(given, javax.xml.transform.Source.class);
+    org.xml.sax.InputSource in;
+    org.xml.sax.XMLReader reader = null;
+    if (source instanceof SAXSource s) {
+      in = s.getInputSource();
+      reader = s.getXMLReader();
+    } else if (source instanceof StreamSource s) {
+      if (s.getInputStream() == null && s.getReader() == null && s.getSystemId() == null) return given; // an empty document
+      in = new org.xml.sax.InputSource(s.getSystemId());
+      in.setPublicId(s.getPublicId());
+      in.setByteStream(s.getInputStream());
+      in.setCharacterStream(s.getReader());
+    } else return given;
+    if (in == null) return given;
+    if (reader == null) {
+      SAXParserFactory f = saxFactory();
+      f.setNamespaceAware(true);
+      reader = f.newSAXParser().getXMLReader();
+    }
+    return new SAXSource(reader, opened(vm, in));
+  }
+
+  /** The file of the app that a result names by its address. */
+  private static OutputStream written(Vm vm, String address) throws IOException {
+    var uri = java.net.URI.create(address);
+    if (uri.getPath() == null || uri.getScheme() != null && !uri.getScheme().equals("file")) throw new UnsupportedOperationException("StreamResult over " + address);
+    return vm.storage.create(uri.getPath());
+  }
+
+  private interface Make<T> { T make() throws Exception; }
+
+  /** The ways to ask for a factory: Android's own, which read no address that a document names, or a class of the app. */
+  private static void factory(HostHooks.Table t, String owner, Make<?> own, java.util.function.Function<String, Error> missing) {
+    t.on(owner, "newInstance()" + owner, (vm, self, a) -> own.make());
+    t.on(owner, "newDefaultInstance()" + owner, (vm, self, a) -> own.make());
+    t.on(owner, "newInstance(" + STRING + "Ljava/lang/ClassLoader;)" + owner, (vm, self, a) -> {
+      if (a[0] == null) throw missing.apply("factoryClassName == null");
+      String name = (String) a[0], type = "L" + name.replace('.', '/') + ";";
+      if (vm.definition(type) != null) return vm.construct(type);
+      if (name.startsWith("org.apache.harmony.xml.parsers.") || name.startsWith("org.apache.xalan.processor.")) return own.make();
+      throw missing.apply("Provider " + name + " not found");
+    });
+  }
+
+  private static DocumentBuilderFactory domFactory() throws Exception {
+    DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+    for (String feature : EXTERNAL) f.setFeature(feature, false);
+    return f;
+  }
+
+  // A stylesheet can call Java by name on some JDKs: that would be this process, not the app.
+  private static TransformerFactory transformerFactory() throws Exception {
+    TransformerFactory f = TransformerFactory.newInstance();
+    f.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+    f.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+    f.setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "");
+    return f;
   }
 
   private static SAXParserFactory saxFactory() throws Exception {

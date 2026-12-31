@@ -50,6 +50,7 @@ import org.xml.sax.InputSource
 import org.xml.sax.SAXNotRecognizedException
 import org.xml.sax.SAXParseException
 import org.xml.sax.helpers.DefaultHandler
+import org.xml.sax.helpers.XMLFilterImpl
 
 /**
  * javax.xml's SAX and DOM parsers are Android's (issue 1169: the JDK's Xerces was handed out, which opened a document's
@@ -544,5 +545,38 @@ class JavaxXmlTest {
     assertTrue(xml, xml.contains("<!DOCTYPE properties SYSTEM \"http://java.sun.com/dtd/properties.dtd\">"))
     val read = Properties().apply { loadFromXML(ByteArrayInputStream(xml.toByteArray())) }
     assertEquals(mapOf("k" to "v <\u00e9>"), read.toMap())
+  }
+
+  /** A source, a parser and a result that have only an address read and write the app's file there. */
+  @Test
+  fun addressesAreTheAppsFiles() {
+    val folder = InstrumentationRegistry.getInstrumentation().targetContext.filesDir
+    val document = File(folder, "address.xml").apply { writeText("<a>of the app</a>") }
+    val sheet = File(folder, "address.xsl").apply {
+      writeText("<xsl:stylesheet version='1.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'><xsl:output method='text'/>" +
+        "<xsl:template match='/'>[<xsl:value-of select='a'/>]</xsl:template></xsl:stylesheet>")
+    }
+    val written = File(folder, "address.txt")
+    try {
+      val uri = document.toURI().toString()
+      fun addressed(file: File) = StreamSource().apply { systemId = file.toURI().toString() }
+      val factory = TransformerFactory.newInstance()
+      for (transformer in listOf(factory.newTransformer(addressed(sheet)), factory.newTemplates(addressed(sheet)).newTransformer())) {
+        for (source in listOf(addressed(document), SAXSource(InputSource(uri)))) {
+          val out = StringWriter()
+          transformer.transform(source, StreamResult(out))
+          assertEquals("[of the app]", out.toString())
+        }
+        written.delete()
+        transformer.transform(addressed(document), StreamResult().apply { systemId = written.toURI().toString() })
+        assertEquals("[of the app]", written.readText())
+      }
+      val events = Events()
+      XMLFilterImpl(SAXParserFactory.newInstance().apply { isNamespaceAware = true }.newSAXParser().xmlReader)
+        .apply { contentHandler = events }.parse(uri)
+      assertTrue("${events.out}", "of the app" in events.out)
+    } finally {
+      for (file in listOf(document, sheet, written)) file.delete()
+    }
   }
 }

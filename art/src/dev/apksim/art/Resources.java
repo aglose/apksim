@@ -111,7 +111,7 @@ final class Resources {
           if (copy == null) return 0;
           long content = checksum(copy);
           Source had = null;
-          for (Source s : added) if (s.content == content) had = s;
+          for (Source s : added) if (s.content == content && content != 0) had = s;
           if (had != null) {
             java.nio.file.Files.deleteIfExists(copy);
             found = new Source(had.apk, had.files, had.base);
