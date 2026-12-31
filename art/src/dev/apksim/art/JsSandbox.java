@@ -113,8 +113,15 @@ final class JsSandbox {
       List<Runnable> pending = super.shutdownNow();
       synchronized (JsSandbox.this) { isolates.remove(this); }
       Process p = process;
-      if (p != null) p.destroyForcibly();
+      if (p != null) stopEngine(p);
       return pending;
+    }
+
+    // The helper also watches EOF while executing script. A sandbox may deny the signal.
+    private static void stopEngine(Process p) {
+      p.destroyForcibly();
+      try { p.getOutputStream().close(); }
+      catch (IOException ignored) { /* already closed */ }
     }
 
     private void failed(String reason) {
@@ -134,7 +141,7 @@ final class JsSandbox {
           builder.environment().clear();
           builder.environment().put("TZ", TimeZone.getDefault().getID().replaceFirst("^(GMT[+-][0-9]+):00$", "$1"));
           process = builder.redirectError(ProcessBuilder.Redirect.INHERIT).start();
-          if (isShutdown()) { process.destroyForcibly(); return; }
+          if (isShutdown()) { stopEngine(process); return; }
           process.onExit().thenAccept(p -> {
             if (!isShutdown()) vm.framework.loopers.postMain(() -> failed("isolate exited with status " + p.exitValue()));
           });
