@@ -228,7 +228,7 @@ public final class ClassTranslator implements Opcodes {
       Object[] statics = readStaticValues(staticValues);
       readFields(cur, sf, statics);
       readFields(cur, inf, null);
-      hiddenApis = dex.namesArtMembers() && HiddenApis.isLibrary(dex, cur.p, dm);
+      hiddenApis = dex.namesArtMembers() && HiddenApiShape.isLibrary(dex, cur.p, dm);
       readMethods(cur, dm);
       readMethods(cur, vm);
     }
@@ -384,7 +384,7 @@ public final class ClassTranslator implements Opcodes {
       int access = rawAccess & 0xffff;
       DexFile.MethodRef m = dex.method(idx);
       boolean init = hiddenApis && m.name().equals("<clinit>");
-      String hidden = hiddenApis ? HiddenApis.answer(m, (access & ACC_STATIC) != 0) : null;
+      String hidden = hiddenApis ? HiddenApiShape.answer(m, (access & ACC_STATIC) != 0) : null;
       if (hidden != null) code = 0;
       String sig = null;
       String[] exceptions = null;

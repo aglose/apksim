@@ -386,7 +386,9 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   `/system`...) has the figures of the app's data folder; another that does not exist throws IllegalArgumentException, as `statvfs` failing does on a
   device (Robolectric: zeros). `getBlockCount()` and the other int getters stop at `Integer.MAX_VALUE` (8 TB). A beamed app sees a 128 GB device, half of
   it free, always: a web site's APK must not learn the size of the visitor's disk nor follow its free space (`Os.statvfs` and `Os.fstatvfs` say the same; only in part: `java.io.File`'s getTotalSpace and getFreeSpace, and native `statvfs`, still show the host's).
-  Not done: `StorageStatsManager`.
+- `ShadowSimStorageStatsManager` (and the kit's `StorageStatsManager` on ART): the volume's size is `StatFs("/data")`'s, and the app's own figures are its
+  APK, its data folders and its caches, counted when asked. Another package's or the whole user's throws SecurityException, as without usage access.
+  `ShadowSimTextToSpeech` (and the kit's `TextToSpeech`): no speech engine, so `onInit` gets ERROR, which Robolectric never sent. `PlatformAnswersTest`.
 - `ShadowSimActivityManager`: `getMemoryInfo` is a phone sold with 8 GB (7,600 MB in total, about 4,600 less this process' Java heap available, threshold
   216 MB, never `lowMemory`), on every `--device`, not the host's memory: an app on a 64 GB Mac would size its caches for it. The
   `getProcessMemoryInfo` result has one Debug.MemoryInfo per requested pid. For this process dalvikPss is

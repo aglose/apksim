@@ -853,8 +853,14 @@ final class GuestMedia {
     return Extras.peer(new Extras());
   }
 
+  /** Collections made from a scan's tags or by the user, which nothing here fills. */
+  private static final java.util.regex.Pattern UNFILLED = java.util.regex.Pattern.compile(
+      "/(?:external|external_primary|internal)/audio/(?:albums|albumart|artists|genres|playlists|media/[0-9]+/genres)(?:/.*)?");
+
   static Obj query(Vm vm, Object[] a) {
     GuestUri uri = GuestUri.of(Objects.requireNonNull(a[0], "uri"));
+    if (uri.path() != null && UNFILLED.matcher(uri.path()).matches())
+      return Cursors.of(a[1] == null ? new String[] {"_id"} : ((String[]) a[1]).clone(), List.of());
     Target target = parseTarget(uri, true);
 
     String[] columns = a[1] == null ? COLUMNS : (String[]) a[1];

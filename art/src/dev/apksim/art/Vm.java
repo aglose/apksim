@@ -738,6 +738,7 @@ final class Vm {
     try {
       if ((m.access & 0x100) != 0) {
         Object[] values = Interpreter.box(m.key, !m.isStatic(), p, r);
+        if (m instanceof DexClass.Answered known) return callStatic("Landroid/os/HiddenMembers;", known.answer, m.key.descriptor, values);
         Object result = Kit.has(m.owner.type) ? KitNatives.call(this, m.owner.type, m.key.text(), values) : natives.invoke(m.owner.type, m.key.text(), m.access, values);
         return store(result, m.key.returns, p, m);
       }

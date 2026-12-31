@@ -92,6 +92,7 @@ final class AndroidContext {
       o.fields.put(f.name(), value);
       return;
     }
+    if (receiver instanceof Obj o && Hierarchy.known(f.owner())) { ArtGaps.put(f, o, value); return; }
     throw new UnsupportedOperationException("Android field write " + f);
   }
 
@@ -188,7 +189,10 @@ final class AndroidContext {
       case "Landroid/os/Build$VERSION;.SDK_INT_FULL" -> dev.apksim.ArtManifest.DEVICE_SDK * 100_000;
       case "Landroid/content/pm/ConfigurationInfo;.reqTouchScreen" -> tv ? 1 : 3;
       case "Landroid/content/pm/ConfigurationInfo;.reqNavigation" -> tv ? 2 : 1;
-      default -> throw new UnsupportedOperationException("Android field " + f);
+      default -> {
+        if (receiver instanceof Obj o && vm.framework.gaps.on && Hierarchy.known(f.owner())) yield vm.framework.gaps.field(f, o);
+        throw new UnsupportedOperationException("Android field " + f);
+      }
     };
   }
 

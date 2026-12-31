@@ -104,6 +104,7 @@ final class Framework {
   Framework(Vm vm, String packageName) {
     this.vm = vm;
     this.launcher = new ArtLauncher(this);
+    gaps = new ArtGaps(vm);
     Views.hosts();
     windows = new Windows(this);
     commands = new Commands(this);
@@ -596,7 +597,20 @@ final class Framework {
     return out.toString();
   }
 
+  /** Calls of the platform that nothing here implements. */
+  final ArtGaps gaps;
+
   Object invoke(String owner, MethodKey called, Object receiver, Object[] a) {
+    try {
+      return inScope(owner, called, receiver, a);
+    } catch (UnsupportedOperationException e) {
+      Obj self = receiver instanceof Obj guest ? guest : null;
+      if (!gaps.covers(e, owner, called, self)) throw e;
+      return gaps.answer(owner, called, self);
+    }
+  }
+
+  private Object inScope(String owner, MethodKey called, Object receiver, Object[] a) {
     Resources.Scope scope = vm.resources.scoped && receiver instanceof Obj self ? Contexts.scope(vm, self) : null;
     if (scope == null) return answer(owner, called, receiver, a);
     Resources.Entered before = vm.resources.enter(scope);

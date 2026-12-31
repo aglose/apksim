@@ -19,25 +19,6 @@ import java.security.Security;
  * does not end where the code does) makes {@link #of} answer null, and the class is then keyed by its DEX file only.
  */
 public final class ClassHash {
-  private static final int LENGTHS_MAX = 0x100;
-  /** Units per opcode, 0 for one this walk does not know. */
-  private static final byte[] LEN = new byte[LENGTHS_MAX];
-
-  static {
-    int[][] ranges = {
-      {0x00, 0x00, 1}, {0x01, 0x01, 1}, {0x02, 0x02, 2}, {0x03, 0x03, 3}, {0x04, 0x04, 1}, {0x05, 0x05, 2},
-      {0x06, 0x06, 3}, {0x07, 0x07, 1}, {0x08, 0x08, 2}, {0x09, 0x09, 3}, {0x0a, 0x11, 1}, {0x12, 0x12, 1},
-      {0x13, 0x13, 2}, {0x14, 0x14, 3}, {0x15, 0x16, 2}, {0x17, 0x17, 3}, {0x18, 0x18, 5}, {0x19, 0x1a, 2},
-      {0x1b, 0x1b, 3}, {0x1c, 0x1c, 2}, {0x1d, 0x1e, 1}, {0x1f, 0x20, 2}, {0x21, 0x21, 1}, {0x22, 0x23, 2},
-      {0x24, 0x26, 3}, {0x27, 0x28, 1}, {0x29, 0x29, 2}, {0x2a, 0x2c, 3}, {0x2d, 0x3d, 2}, {0x44, 0x6d, 2},
-      {0x6e, 0x72, 3}, {0x74, 0x78, 3}, {0x7b, 0x8f, 1}, {0x90, 0xaf, 2}, {0xb0, 0xcf, 1}, {0xd0, 0xe2, 2},
-      {0xfa, 0xfb, 4},
-    };
-    for (int[] r : ranges) for (int o = r[0]; o <= r[1]; o++) LEN[o] = (byte) r[2];
-    // 0xfc/0xfd invoke-custom and 0xfe const-method-handle name call sites and handles: not walked (LEN 0).
-    LEN[0xff] = 2; // const-method-type (proto index)
-  }
-
   /**
    * The JDK's own provider, asked by itself: an app may put its own first (insertProviderAt(new BouncyCastleProvider(),
    * 1) is the usual line), and classes are hashed while they load. Asked through the provider list, the app's would load
@@ -53,7 +34,7 @@ public final class ClassHash {
 
   /** The length of an instruction in 16-bit units, 0 for one this walk does not know. */
   static int units(int opcode) {
-    return LEN[opcode];
+    return DexUnits.of(opcode);
   }
 
   /** Thrown inside the walk for anything it cannot read; {@link #of} turns it into null. */
@@ -353,7 +334,7 @@ public final class ClassHash {
           pc += size;
           continue;
         }
-        int len = LEN[o];
+        int len = DexUnits.of(o);
         if (len == 0 || pc + len > units) throw new Unknown("opcode " + o);
         int at = base + pc * 2;
         i(u);

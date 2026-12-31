@@ -254,6 +254,8 @@ final class Bridge {
         Object result = vm.call(guest, e.name, e.descriptor, own);
         if (e.returns == void.class) return null;
         if (!Vm.reference(e.ret)) return Core.host(result, e.ret);
+        // The JDK casts a copy to the class it copied: MessageDigest does with its implementation.
+        if (e.key.equals("clone()Ljava/lang/Object;") && result instanceof Obj copy) return peer(copy);
         return element(Vm.ref(result), e.returns);
       } catch (Vm.Thrown t) {
         throw thrown(t);

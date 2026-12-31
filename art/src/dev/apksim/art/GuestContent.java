@@ -48,6 +48,13 @@ final class GuestContent {
       case MEDIA + "Audio$Media;" -> "audio/media";
       case MEDIA + "Files;" -> "file";
       case MEDIA + "Downloads;" -> "downloads";
+      // Nothing scans tags or makes these: they are empty (GuestMedia.UNFILLED), as on the default engine.
+      case MEDIA + "Audio$Albums;" -> "audio/albums";
+      case MEDIA + "Audio$Artists;" -> "audio/artists";
+      case MEDIA + "Audio$Genres;" -> "audio/genres";
+      case MEDIA + "Audio$Playlists;" -> "audio/playlists";
+      case MEDIA + "Images$Thumbnails;" -> "images/thumbnails";
+      case MEDIA + "Video$Thumbnails;" -> "video/thumbnails";
       default -> throw new UnsupportedOperationException(owner + " collection");
     };
     if (!volume.matches("[a-z0-9_-]+")) throw new Vm.Thrown(new IllegalArgumentException("volume"));

@@ -291,7 +291,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   and work queues while the app is open. A job
   that needs a network waits when there is none, and one that needs an idle device waits for good.
 - Compose apps run the Compose version in their APK, minified or not. The engine does not recognise Compose calls, so
-  there is no list of supported components. A missing Android call below Compose stops the app and is named in the log.
+  there is no list of supported components. An Android call that ART does not implement answers with an empty value
+  (0, null, an empty list, the builder itself) and is named once in the log; the control command `gaps` lists them. A call that
+  Android does not have either still fails.
   Menus, dialogs, bottom sheets, date pickers and `AndroidView` work in the apps tried. Taps, flings and animations take real
   time, so wait for a change before checking for it. Compose costs time and memory here: see [Measuring it](#measuring-it).
 - `android.os.FileObserver` reports changes the app makes to its own files. Windows added through `WindowManager` must belong

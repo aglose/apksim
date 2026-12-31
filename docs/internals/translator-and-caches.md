@@ -475,6 +475,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - **Checks:** `testapks/translator-fixture/hidden-apis.dex` (`scripts/check-translator.sh`, fails before the fix): code in
     the library's shape, not the library. Versions 6.1 and 6.2 themselves, from the published AARs, by hand: a small caller
     through D8 and through R8. Obtainium 1.7.4 has the library renamed by R8.
+  - **On ART:** `DexClass` finds the same methods with the same code (`HiddenApiShape`, `DexUnits`) and answers them with the kit's
+    `android.os.HiddenMembers`; an initializer of the library that fails is let go. `GapsTest` runs the same fixture.
 
 - **`ThreadPoolExecutor.setCorePoolSize` above the pool's maximum** (`dev.apksim.ThreadPools`, issue 1194): the JDK throws
   IllegalArgumentException, Android took that check out for a library that sets the core size before the maximum

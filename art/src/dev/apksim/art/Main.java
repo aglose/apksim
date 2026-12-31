@@ -587,6 +587,7 @@ public final class Main {
 
     void initialize(Vm vm, Connectivity.Profile profile) {
       vm.framework.realtimeClock = realtimeClock;
+      vm.framework.gaps.on = true;
       vm.framework.graphics.gles = gles;
       if (rec != null && rec.active() && vm.recorder == null) vm.recorder = new ArtRecorder(vm, null, rec);
       if (clock != null) vm.clockOffset = java.time.Instant.parse(clock).toEpochMilli() - System.currentTimeMillis();
@@ -649,6 +650,8 @@ public final class Main {
       if (main.headless || main.testApk != null) System.setProperty("java.awt.headless", "true");
       main.run();
       Standby.returned();
+      // A native library's thread destructor that calls Java hangs a thread that ends after the VM has: this very one.
+      if (main.allowNative) Standby.exit(0);
     } catch (Throwable t) { die(running[0], t); }
   }
 

@@ -438,6 +438,7 @@ final class Commands {
         return reply;
       }
       case "bars" -> { return ArtSystemBars.of(vm).command(vm, arg); }
+      case "gaps" -> { return arg.isBlank() ? fw.gaps.command() : "error: usage: gaps"; }
       case "sysfs" -> { return ArtSysfs.of(vm).command(arg); }
       case "skin" -> { return ArtSkin.of(vm).command(fw, arg); }
       case "touchmode" -> {

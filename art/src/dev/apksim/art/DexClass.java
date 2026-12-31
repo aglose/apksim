@@ -3,6 +3,7 @@ package dev.apksim.art;
 import dev.apksim.dex.DexFile;
 import dev.apksim.dex.DexFile.FieldRef;
 import dev.apksim.dex.DexFile.MethodRef;
+import dev.apksim.dex.HiddenApiShape;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -37,6 +38,8 @@ final class DexClass {
   final long[] staticPrims;
   final Object[] staticRefs;
   final boolean overridesEquality, hasFinals;
+  /** The library that reads ART's own tables for hidden members: its methods are answered (HiddenApiShape). */
+  private final boolean hiddenApis;
   private final boolean hasDefaults;
 
   private final DexClass superclass;
@@ -117,7 +120,7 @@ final class DexClass {
     int data = file.i32(offset + 24);
     long[] sp = NO_PRIMS;
     Object[] sr = NO_REFS;
-    boolean finals = false, defaults = false;
+    boolean finals = false, defaults = false, hidden = false;
     if (data != 0) {
       DexFile.Cursor cur = file.new Cursor(data);
       int sf = cur.uleb(), inf = cur.uleb(), dm = cur.uleb(), vm1 = cur.uleb();
@@ -148,6 +151,7 @@ final class DexClass {
       }
       if (nsp < sp.length) sp = nsp == 0 ? NO_PRIMS : java.util.Arrays.copyOf(sp, nsp);
       if (nsr < sr.length) sr = nsr == 0 ? NO_REFS : java.util.Arrays.copyOf(sr, nsr);
+      hidden = dm != 0 && HiddenApiShape.possible(file) && HiddenApiShape.isLibrary(file, cur.p, dm);
       for (int n : new int[]{dm, vm1}) {
         int method = 0;
         for (int i = 0; i < n; i++) {
@@ -166,6 +170,7 @@ final class DexClass {
     staticPrims = sp;
     staticRefs = sr;
     hasFinals = finals;
+    hiddenApis = hidden;
     hasDefaults = defaults;
     // A library superclass brings its own: AbstractList's equality, an exception's text, an enum's order.
     overridesEquality = (superclass != null ? superclass.overridesEquality
@@ -213,6 +218,15 @@ final class DexClass {
     }
   }
   private static final int[] NO_FIELDS = {};
+
+  /** A static method that android.os.HiddenMembers (art/kit) answers, under another name when R8 has renamed it. */
+  static final class Answered extends DexMethod {
+    final String answer;
+    Answered(DexClass owner, MethodKey key, int access, String answer) {
+      super(owner, key, access | 0x100, 0);
+      this.answer = answer;
+    }
+  }
   private static final Field[] NONE_RESOLVED = {};
 
   /**
@@ -267,7 +281,9 @@ final class DexClass {
       if (m != null) return m;
       MethodRef ref = file.method(table[i + 1] - 1);
       MethodKey key = vm.key(ref.name(), ref.descriptor());
-      if (probe != null && table[i + 3] != 0)
+      String answer = hiddenApis ? HiddenApiShape.answer(ref, (table[i + 2] & 8) != 0) : null;
+      if (answer != null) m = new Answered(DexClass.this, key, table[i + 2], answer);
+      else if (probe != null && table[i + 3] != 0)
         m = new TestDependencies.Probed(DexClass.this, key, table[i + 2], table[i + 3]);
       else m = vm.coverage == null ? new DexMethod(DexClass.this, key, table[i + 2], table[i + 3])
           : vm.coverage.method(DexClass.this, key, table[i + 2], table[i + 3]);
@@ -545,7 +561,8 @@ final class DexClass {
         if (superclass != null && !isInterface) superclass.initialize();
         if (!isInterface) initializeInterfaces();
         DexMethod init = methods.get(vm.clinitKey);
-        if (init != null) init.invoke(vm, new long[1], NO_REFS);
+        if (init != null) try { init.invoke(vm, new long[1], NO_REFS); }
+        catch (Vm.Thrown e) { if (!hiddenApis) throw e; } // it looks for ART's memory, and nothing here needs what it finds
         ready = true;
       } catch (RuntimeException | Error e) {
         Object thrown = Interpreter.guest(e);

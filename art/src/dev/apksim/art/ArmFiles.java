@@ -425,7 +425,7 @@ final class ArmFiles {
         boolean dir = path != null && (int) rt.vm.call(rt.vm.storage.file(path), "isDirectory", "()Z") != 0;
         long bytes = entry.size(), mtime = entry.modified();
         mem.put(b, new byte[128]); // Android LP64 struct stat
-        mem.write(b + 8, 8, entry.id() != 0 ? entry.id() : Integer.toUnsignedLong(path.hashCode()));
+        mem.write(b + 8, 8, entry.id() != 0 ? entry.id() : Integer.toUnsignedLong(path != null ? path.hashCode() : ~(int) a)); // a deleted file has no path
         mem.write(b + 16, 4, dir ? 0040700 : 0100600);
         mem.write(b + 20, 4, 1);
         mem.write(b + 24, 4, 10000);

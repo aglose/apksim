@@ -26,7 +26,7 @@ $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'art/src') -Recurse -Fi
 foreach ($name in 'Axml', 'BinderLink', 'CompatTable', 'DeviceProfile', 'NodeSelector', 'JsonOut', 'PropSpec', 'net/Json', 'net/Conditions', 'video/Mp4', 'video/Mp4Writer', 'video/WebM', 'video/OggOpus', 'video/MediaProbe', 'webview/BrowserProvider', 'webview/NativeBrowser', 'webview/PageScripts', 'DataSeeds', 'SdcardSeeds') {
   $sources += Join-Path $root "runtime/src/main/java/dev/apksim/$name.java"
 }
-$sources += Join-Path $root 'runtime/src/main/java/dev/apksim/dex/DexFile.java'
+foreach ($name in 'DexFile', 'DexUnits', 'HiddenApiShape') { $sources += Join-Path $root "runtime/src/main/java/dev/apksim/dex/$name.java" }
 New-Item -ItemType Directory -Force -Path $classes | Out-Null
 try {
   # The ARM64 interpreter's memory and a standby's last shutdown hook use the JDK's own classes. --release hides them, so
