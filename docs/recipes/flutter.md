@@ -249,7 +249,7 @@ permissions:
   contents: read
 
 env:
-  APKSIM_VERSION: '0.111.0'
+  APKSIM_VERSION: '0.112.0'
   FLUTTER_VERSION: '3.50.4'
 
 jobs:
