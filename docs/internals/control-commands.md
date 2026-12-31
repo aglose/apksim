@@ -615,6 +615,9 @@ keys, which some libraries name in `Cipher.getInstance`), passes each to the fir
 (but see `KeyStoreCiphers` for one asked about itself before it has a key) tries the others anyway, and once went round through this one to a StackOverflowError with a key they all refuse. Without it Flutter's secure storage plugin threw
 NoSuchProviderException at its first read, and an app waiting for it showed a spinner for good
 (`KeyStoreTest.keystoreKeysWorkWithTheWorkaroundProvidersCiphers`, `aKeyNoCipherTakesIsRefusedAndAKeyOneTakesWorks`).
+On Windows, ART's `GuestSecurity` leaves SunMSCAPI ciphers out of this provider. Its exact `RSA/ECB/PKCS1Padding`
+registration would win over SunJCE's `RSA` and refuse the store's Java private key when unwrapping. The first test
+above checks both PKCS#1 and OAEP with the named provider.
 `record` without a Mac window (headless, Linux) writes Motion-JPEG `.avi` (`MjpegRecorder`, 30 fps, Android's JPEG
 encoder); with a window `.mov` H.264, or `.avi` if the file name says so. Configuration changes recreate activities as on a device (state not in
 `rememberSaveable`/`onSaveInstanceState` resets). A command that throws answers `error: ...` instead of ending the app.

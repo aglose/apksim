@@ -142,7 +142,12 @@ final class GuestSecurity {
       List<Provider> all = List.of(new Named("AndroidNSSP", "Android Network Security Policy Provider", s -> s.getType().equals("TrustManagerFactory")),
           new Named("AndroidOpenSSL", "Android's OpenSSL-backed security provider", s -> !s.getType().equals("KeyStore") && !s.getType().equals("TrustManagerFactory")),
           new Named("CertPathProvider", "Provider of CertPathBuilder and CertPathVerifier", s -> s.getType().startsWith("CertPath")),
-          new Named("AndroidKeyStoreBCWorkaround", "Android KeyStore security provider to work around Bouncy Castle", s -> Set.of("Cipher", "Mac", "Signature").contains(s.getType())),
+          new Named("AndroidKeyStoreBCWorkaround", "Android KeyStore security provider to work around Bouncy Castle", s -> switch (s.getType()) {
+            // SunMSCAPI's exact RSA/ECB/PKCS1Padding beats SunJCE's RSA here but can't use AndroidKeys' Java private keys.
+            case "Cipher" -> !s.getProvider().getName().equals("SunMSCAPI");
+            case "Mac", "Signature" -> true;
+            default -> false;
+          }),
           new Named("BC", "BouncyCastle Security Provider", s -> true),
           new Named("HarmonyJSSE", "Harmony JSSE Provider", s -> s.getType().equals("KeyManagerFactory")), ANDROID);
       for (Provider p : all) DEVICE.put(p.getName(), p);

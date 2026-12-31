@@ -75,6 +75,10 @@ final class TestStorageProvider {
     try {
       // Checked before it is a Path: Windows takes a backslash for a separator.
       if (rel.isBlank() || rel.endsWith("/") || rel.contains("\\")) throw new IOException("invalid test storage name");
+      // Windows cannot store the colon in JUnit names like adds[0: 1, 2]. Escape literal
+      // %3A (either case) and %25 first so distinct guest names stay distinct.
+      if (java.io.File.separatorChar == '\\')
+        rel = rel.replaceAll("%(?=25|3[aA])", "%25").replace(":", "%3A");
       Path path = Path.of("googletest", folder).resolve(rel);
       if (!TestFiles.named(path.getFileName().toString())) throw new IOException("invalid test storage name");
       Path parent = TestFiles.directory(root(vm), path.getParent(), !mode.equals("r"));

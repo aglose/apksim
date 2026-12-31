@@ -155,6 +155,8 @@ finishes with code -1.
 `TestStorageProvider` answers the storage authorities with host files (`Descriptors.openHostFile`), under
 `cache/test-outputs` in the state folder by default. `TestFiles` checks each guest path component before
 descending into it, including bundle class and method directories. File opens refuse symbolic links.
+For parameterized JUnit names, Windows stores a colon as `%3A` and quotes the percent in a literal
+`%3A`, `%3a` or `%25` first. The guest still reads and writes the original name.
 Descriptors and streams use guest numbers. Duplicates share the open channel and its position, and guest
 shutdown closes any left open. FileInputStream and FileOutputStream channels over regular descriptors
 follow that same position. For Test Storage, `TestFileChannel` restricts access to both the stream
