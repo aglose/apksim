@@ -493,7 +493,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `ShadowSimWindowlessWindowManager`: a view in a `SurfaceControlViewHost` is added as a window with no input channel, as
   Robolectric's session has none to give; adding it used to end the app ("Adding window failed"). The view is attached
   and laid out, but gets no touches, and nothing composites its surface package into another surface.
-  Checked by `SurfaceControlViewHostTest`.
+  On ART, `SurfaceHosts` attaches a `Win` on the creating looper. It stays out of the window stack, so it cannot
+  take focus or appear in screenshots. Relayout updates its root and release detaches it. A local surface package
+  holds its own reference to the host. Releasing the package leaves the host alive.
+  Checked by `SurfaceControlViewHostTest` and ART's `WindowsTest`.
 - `ShadowFastRipple`: forces the SOLID ripple with software animation. The patterned ripple's per-pixel shader
   cost ~15 ms a frame, and its render-thread animation never finished, because there is no native looper.
 - `ShadowUiThreadVectorAnimations` (running instances only): an AnimatedVectorDrawable (a framework indeterminate

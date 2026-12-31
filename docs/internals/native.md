@@ -30,6 +30,12 @@ The guest has one device. Checked with the sample's `ftsWalksAsAndroids`, `ftsLi
 `nftwAndFtwWalkAsAndroids`. `ArmLibcTest` checks glob separately because the sample's combined test also calls
 `popen`, which the engine refuses. No alternate glob directory functions, tilde or nested brace expansion.
 
+When ARM64 translation is active, `GuestFiles` lists the built-in libraries under `/system/lib64`.
+`ArmElf.systemStub` gives dependency readers an ELF header, program headers and a SONAME. The linker resolves
+the name directly. There is no executable code in those files. For direct imports, `ArmRuntime` supplies null
+cells for absent media format keys and OpenSL and OpenMAX interface IDs. The optional NDK media constructors
+in `missingImport` return null with ENOSYS. These fallbacks stay invisible to `dlsym` (`ArmNativeLibsTest`).
+
 For the APK's own libraries, `ArmElf.loadFile` looks up an exact filename first. A bare `dlopen` or
 `DT_NEEDED` may also use the first loaded image with that SONAME. Neither a path nor a Java load
 aliases a different APK entry by SONAME. `RTLD_NOLOAD` stops before opening the ZIP, and a versioned

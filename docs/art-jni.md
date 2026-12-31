@@ -102,7 +102,9 @@ Unicode code points and use UTF-8 for files. Collation follows the C locale, wit
 and month names. Column widths are approximate for some Unicode characters. `strptime` handles
 common date and 24-hour time fields, without time zones.
 
-An import that apksim lacks stops the app only when it is called, and the message names it. Read-only
+Dependency scanners can read the names of built-in libraries from ELF headers under `/system/lib64`.
+Some unavailable NDK media constructors return null, and optional media keys and interface IDs can be null.
+Other missing function imports stop the app when called, and the message names the function. Read-only
 pages of large library segments and system fonts are read on demand. For compressed libraries with
 such segments the engine first inflates the library into a temporary file, up to 256 MiB per library.
 When the app goes quiet, the engine can release those pages and read them again on demand. On large native heaps a background

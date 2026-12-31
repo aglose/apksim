@@ -348,6 +348,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   background padding. A non-modal dialog with `FLAG_WATCH_OUTSIDE_TOUCH` gets one outside event
   when a touch lands behind it. A panel needs a parent window token.
   Overlays above other apps are refused, as without the permission on a phone.
+- `SurfaceControlViewHost` attaches, lays out and resizes a view on its own looper. The view receives no input.
+  Embedding its surface in another surface and passing the surface package between processes are unsupported.
 - The built-in keyboard offers one layout for the device locale. A focused window can have an active
   input method without a text editor. Dialogs can request the soft keyboard before they open.
   The shortcut map lists the current keyboard layout. The keyboard advertises settings metadata
