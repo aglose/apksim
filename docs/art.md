@@ -738,8 +738,12 @@ frame and the highest reading during a series of swipes:
 | Clock | 117 / 69 MB | 122 / 70 MB |
 | Sample, debug build (Compose) | 89 / 73 MB | 130 / 123 MB |
 | Sample through R8 (Compose) | 74 / 63 MB | 114 / 107 MB |
+| Wikipedia (14 MB of DEX) | 94 / 70 MB | 109 / 90 MB |
+| Home Assistant (68 MB of DEX) | 128 / 91 MB | 142 / 117 MB |
+| A large debug build (Compose, 91 MB of DEX) | 131 / 138 MB | 311 / 209 MB |
 
-ART uses about a third more CPU time than the default engine while the sample scrolls.
+ART executes about 28% more instructions than the default engine while the sample scrolls, and 37% fewer in the large debug build.
+Launching the two largest apps takes it about 60% more, on background threads: the first frame comes no later.
 
 The build also writes `work/art.jsa`, the engine's own classes in the form the JDK maps (36 MB on disk), and `work/art.options`,
 which the launchers pass to the JVM. It saves about 10 MB for each app and starts it earlier. It fits only the JDK that built it.
