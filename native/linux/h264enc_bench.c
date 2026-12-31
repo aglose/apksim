@@ -9,7 +9,7 @@
 // loss included: about 44 dB on a phone screen). Settings to compare come from the environment (benchTune below), so
 // one build sweeps them. Exits non-zero when the stream is not what FrameStream needs: a KEY frame that is not an IDR
 // with SPS and PPS in front, a keyframe nobody asked for, a frame that does not decode at once (reordering, skips), or
-// with --selftest a conversion that differs from the reference, luma PSNR under H264ENC_MIN_PSNR (default 38) on a
+// with --selftest a conversion that differs from the reference, luma PSNR under H264ENC_MIN_PSNR (default 41) on a
 // keyframe or a refined still frame, or an encoder that does not open, or gives no decodable keyframe, at the highest
 // rates serve and beam use (20000 kbps, beam's default, and 100000, --bitrate's most) on a phone-size screen.
 // Built as the image's build stage builds it (docker/Dockerfile), or against the distribution's packages:
@@ -201,11 +201,11 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: h264enc_bench SEQ WIDTH HEIGHT KBPS [--csv] | --selftest\n");
     return 2;
   }
-  int w = self ? 368 : atoi(argv[2]), h = self ? 640 : atoi(argv[3]), kbps = self ? 1000 : atoi(argv[4]), csv = 0;
+  int w = self ? 368 : atoi(argv[2]), h = self ? 640 : atoi(argv[3]), kbps = self ? 2000 : atoi(argv[4]), csv = 0;
   for (int i = 5; i < argc; i++) {
     if (!strcmp(argv[i], "--csv")) csv = 1;
   }
-  double minPsnr = envInt("H264ENC_MIN_PSNR", 38);
+  double minPsnr = envInt("H264ENC_MIN_PSNR", 41);  // without oh264SetRate a refined still frame has 39.6
   FILE *seq = NULL;
   uint8_t *tall = NULL;
   int fails = 0;

@@ -27,10 +27,12 @@ typedef void (*DestroyFn)(ISVCEncoder *);
 // first frame, which ended the process. So what the library gets has room after it, and a frame's layers are read at
 // the loaded library's distance, whichever header this is built with. A plain libopenh264.so is not tried: its layout
 // is not known.
-static const struct {
-  const char *name;
-  size_t layerSize;  // its sizeof(SLayerBSInfo), 64-bit
-} OH264_LIBS[] = {{"libopenh264.so.7", 40}, {"libopenh264.so.8", 56}, {"libopenh264.so.6", 40}};
+#define OH264_LIBS(LIB) /* soname, its sizeof(SLayerBSInfo), 64-bit */ \
+  LIB("libopenh264.so.7", 40) LIB("libopenh264.so.8", 56) LIB("libopenh264.so.6", 40)
+#define OH264_LAYER_MAX 56  // the largest of them: a frame has room for layers of this size
+#define OH264_FITS(name, layerSize) \
+  _Static_assert(layerSize <= OH264_LAYER_MAX, name " needs a larger OH264_LAYER_MAX");
+OH264_LIBS(OH264_FITS)
 _Static_assert(offsetof(SLayerBSInfo, pBsBuf) == 32, "OH264_LIBS has the sizes of 64-bit OpenH264");
 
 #define OH264_ROOM 64
@@ -44,7 +46,7 @@ typedef struct {
 } OpenH264Picture;
 typedef union {
   SFrameBSInfo info;  // of its members only iLayerNum is where every version has it
-  uint8_t room[offsetof(SFrameBSInfo, sLayerInfo) + MAX_LAYER_NUM_OF_FRAME * 56 + OH264_ROOM];
+  uint8_t room[offsetof(SFrameBSInfo, sLayerInfo) + MAX_LAYER_NUM_OF_FRAME * OH264_LAYER_MAX + OH264_ROOM];
 } OpenH264Frame;
 
 static CreateFn oh264Create;
@@ -53,13 +55,18 @@ static size_t oh264LayerSize;
 static pthread_once_t oh264Once = PTHREAD_ONCE_INIT;
 
 static void oh264LoadOnce(void) {
-  for (size_t i = 0; i < sizeof OH264_LIBS / sizeof *OH264_LIBS; i++) {
-    void *lib = dlopen(OH264_LIBS[i].name, RTLD_NOW | RTLD_LOCAL);
+#define OH264_ROW(name, layerSize) {name, layerSize},
+  static const struct {
+    const char *name;
+    size_t layerSize;
+  } libs[] = {OH264_LIBS(OH264_ROW)};
+  for (size_t i = 0; i < sizeof libs / sizeof *libs; i++) {
+    void *lib = dlopen(libs[i].name, RTLD_NOW | RTLD_LOCAL);
     if (!lib) continue;
     CreateFn c = (CreateFn)dlsym(lib, "WelsCreateSVCEncoder");
     DestroyFn d = (DestroyFn)dlsym(lib, "WelsDestroySVCEncoder");
     if (c && d) {
-      oh264LayerSize = OH264_LIBS[i].layerSize;
+      oh264LayerSize = libs[i].layerSize;
       oh264Destroy = d;
       oh264Create = c;
       return;
