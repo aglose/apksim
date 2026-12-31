@@ -158,6 +158,8 @@ def launch(command, apk, tmp, *, idle=0, cycles=0, home=False):
         args += ["--activity", ".Main", "--control-token-file", token]
     env = dict(os.environ, APKSIM_T0=str(int(time.time() * 1000)), APKSIM_STANDBY="0",
                APKSIM_NO_DEFAULTS="1", APKSIM_DEVICE_PROFILE="")
+    if apk == KEYBOARD and "art" in command:
+        env["APKSIM_HOME"] = str(tmp / "keyboard-state")
     with log.open("wb") as out:
         p = subprocess.Popen([*command, *args, apk], stdout=out, stderr=subprocess.STDOUT, env=env)
     try:
@@ -211,6 +213,10 @@ def launch(command, apk, tmp, *, idle=0, cycles=0, home=False):
                 send("nodes", "ime: not checked")
                 if "art" in command:
                     send("checked settle 500 5 0", "ok settled")
+                    if apk == KEYBOARD:
+                        send("rec checkpoint now", "checkpoint #")
+                        latest = send("rec checkpoint now", "checkpoint #").split()[1]
+                        send("rec save 0", "from checkpoint " + latest + ")")
                     send("checked settle 1 1000", "failed error: not settled")
                     send("checked settle bad", "failed error: usage:")
                     send("config", "mBounds=Rect(0, 0 - 822, 1782)")

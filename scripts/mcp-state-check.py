@@ -91,12 +91,31 @@ class StateCheck(unittest.TestCase):
         apk = self.root.resolve() / "changed.apk"
         apk.write_bytes(b"changed")
         self.server.apps = [str(apk.parent)]
-        self.server.checkpoints["c1"] = ("a1", str(apk), "a" * 64, b"")
+        self.server.checkpoints["c1"] = ("a1", str(apk), "a" * 64, b"", ())
         with self.assertRaisesRegex(mcp.Fail, "unchanged APK"):
             self.server.t_restore({"checkpoint": "c1"})
         self.server.apps = []
         with self.assertRaisesRegex(mcp.Fail, "allowed folders"):
             self.server.t_restore({"checkpoint": "c1"})
+
+    def test_restore_keeps_launch_settings_but_not_seeds(self):
+        apk = self.root.resolve() / "app.apk"
+        apk.write_bytes(b"first build")
+        self.server.apps = [str(apk.parent)]
+        opts = ["--permissions", "grant", "--camera", "fake", "--soft-keyboard"]
+        with patch.object(self.server, "start") as start:
+            self.server.t_launch({"apk": str(apk), "options": opts + ["--locale", "fr-FR",
+                                 "--data-file", "files/example=text:original"]})
+            _, _, digest, saved = start.call_args.args
+            self.assertEqual(list(saved), opts)
+            self.assertEqual(digest, mcp.apk_digest(apk))
+            self.server.checkpoints["c1"] = ("a1", str(apk), digest, b"bundle", saved)
+            self.server.t_restore({"checkpoint": "c1"})
+            cmd, _, _, inherited = start.call_args.args
+            self.assertEqual(saved, inherited)
+            self.assertEqual(cmd[-len(opts)-1:-1], opts)
+            self.assertFalse(Path(cmd[cmd.index("--out") + 1]).exists())
+            self.assertFalse(Path(cmd[-1]).exists())
 
     def test_text_and_refs(self):
         tool = next(t for t in mcp.tool_list() if t["name"] == "state")

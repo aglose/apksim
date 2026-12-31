@@ -65,6 +65,20 @@ apksim mcp --apps DIR [--apps DIR]... [--out DIR] [--max 2] [--window]
 | `cursor` | Show scripted touches in the Mac window (`value` of `on` or `off`, omit for status). On by default for windowed MCP launches |
 | `claim` | Reserve writes for ten idle minutes while others keep reading. Use `action` of `acquire` (default), `status`, `release` or `force` to take over |
 | `record` | Control the [flight recorder](flight-recorder.md) (`start`, `stop`, `status`, `save` to `--out`) |
+| `checkpoint`, `checkpoints` | Save activity state and app data or list saved IDs in this session (default engine only) |
+| `restore`, `drop_checkpoint` | Start an independent headless branch or discard a saved ID (default engine only) |
+
+### Try a second path
+
+Call `checkpoint` on the running instance. If the reply says `checkpoint c1 from a1`, call
+`restore` with `{"checkpoint":"c1"}` to open a new instance. Use its new ID and node refs.
+The original keeps running. You can restore the same ID again after freeing an instance slot.
+Use `drop_checkpoint` with the same argument when finished.
+
+Capture stops and resumes the activity. Restore reconstructs Android saved state and files in
+a new process. Unsaved memory and individual permission grants may be lost. HTTP replay has
+no recorded responses. Keep test data private. The server holds up to eight checkpoints,
+each at most 64 MiB, until dropped or the session ends.
 
 ### Read the screen in one call
 
@@ -108,7 +122,7 @@ Element refs (`e1`, `e2`, ...) stay stable while an element remains on screen, a
 
 - **Allow-listed options only:** `--no-sandbox`, `--jvm`, `--adb`, `--control-bind`, and arbitrary host file options are refused.
 - **Scoped paths:** APKs load only from `--apps`, and saved artifacts write only into `--out` with sanitized filenames.
-- **Isolated data slots:** instances run with `--data-slots mcp --fresh` so your local `default` app data is never modified.
+- **Isolated data slots:** launches use `--data-slots mcp` with `--fresh` by default. Each restore gets its own replay slot.
 </div>
 <div class="beam-sec-col" markdown>
 <div class="sim-card-label">Credential protection</div>

@@ -76,14 +76,19 @@ Use the IDs in the replies.
 
 The two restores each start at `c1` in their own data slot. You can drive `a1` and the new branch
 independently. Use the branch's own node refs. Each restore needs a free place under `--max` and
-the same APK at its original path under `--apps`. The server checks its SHA-256. A failed restore
+the same APK at its original path under `--apps`. The server checks its SHA-256 against the launch-time hash. A failed restore
 leaves the source running and the checkpoint available to retry.
 
 `checkpoint` uses the [flight recorder](flight-recorder.md#checkpoints) without changing which
 channels are on. **The app sees a stop and resume.** SQLite, files, settings, the recorded device
 configuration and activity saved state carry over to the extent that Android and
 [replay](replay.md) can restore them. An app may discard unsaved edits or refresh content on resume.
-Check the returned screen before continuing. Heap objects, running threads and external effects
+Restore reuses the original launch policy for permissions, camera, system bars, keyboard,
+build properties and other launch settings absent from the recording. It leaves saved device
+configuration and app files in place instead of reseeding them. Individual grants and revocations
+made at runtime may be lost. Check the returned screen before continuing.
+
+Heap objects, running threads and external effects
 are outside the checkpoint. The new process skips the input journal, stored passwords, recorded
 network traffic and pixel comparison. Autofill is off. Intercepted HTTP requests use an empty
 [network replay](network.md) and receive a 599 response. On macOS, `--no-network` also blocks
@@ -335,7 +340,7 @@ whose selector matches several nodes taps none: the error lists each match, so a
   `record`, `rec save FILE` write paths); every tool builds its own command from validated values.
 - Files: the APK is read from `--apps`. Saved screenshots and recordings go under `--out` with
   names checked against `[A-Za-z0-9._-]`. A checkpoint uses temporary recording storage. Restore
-  passes a private temporary copy to replay and removes it after launch.
+  passes a private temporary copy to replay and removes it and its report after launch.
 - No credentials: instances start with `--no-autofill`, so `Autofill` never runs or reads its file, and the server
   has no tool for passwords. Sign-ins are the owner's. The instructions sent to the agent say so.
 - Typed text is not logged: the server prints no tool arguments, and `type` answers with a character count. (The app

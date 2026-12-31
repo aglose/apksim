@@ -624,6 +624,17 @@ class Dir:
         return st.st_size if stat.S_ISREG(st.st_mode) else 0
 
 
+def apk_digest(apk):
+    sha = hashlib.sha256()
+    with open(apk, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            remaining = left()
+            if remaining is not None and remaining <= 0:
+                raise Fail("timed out checking the APK")
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
 def checkpoint_bundle(data, number):
     """Copy only the requested activity state and data. The recorder writes in app-accessible
     scratch space. Never give the launcher an arbitrary archive, APK path, HAR or input journal."""
@@ -797,6 +808,9 @@ class Server:
             cmd.append("--fresh")
         if a.get("record"):
             cmd += ["--rec", "input,logcat,screen"]
+        # Reapply only launch settings absent from ReplayPlan. Never reseed files or override
+        # the recorded activity, device configuration, clock or Settings with launch-time values.
+        replay_options = []
         k = 0
         while k < len(opts):
             o = opts[k]
@@ -804,6 +818,7 @@ class Server:
                 raise Fail("launch option %s is not allowed on ART" % o)
             if o in LAUNCH_FLAGS:
                 cmd.append(o)
+                replay_options.append(o)
             elif o in LAUNCH_OPTIONS:
                 if k + 1 >= len(opts):
                     raise Fail("%s needs a value" % o)
@@ -817,20 +832,26 @@ class Server:
                         o == "--data-file" and not re.match(r"^(files|cache|shared_prefs|databases)/[^=]+=(text:|[A-Za-z0-9+/=]+$)", v)):
                     raise Fail("bad value for " + o)
                 cmd += [o, v]
+                if o in {"--build", "--prop", "--serial", "--bluetooth", "--status-bar", "--nav-bar",
+                         "--max-fps", "--video", "--audio", "--biometrics", "--camera", "--network-profile",
+                         "--wifi", "--cellular", "--wifi-signal", "--permissions", "--ui-inspect"}:
+                    replay_options += [o, v]
                 k += 1
             else:
                 raise Fail("launch option %s is not allowed (allowed: %s %s)" % (
                     o, " ".join(sorted(LAUNCH_OPTIONS)), " ".join(sorted(LAUNCH_FLAGS))))
             k += 1
         cmd.append(apk)
-        return self.start(cmd, apk, a.get("window") and self.window)
+        digest = apk_digest(apk) if self.engine != "art" else None
+        return self.start(cmd, apk, digest, tuple(replay_options), window=a.get("window") and self.window)
 
-    def start(self, cmd, apk, window=False, restored=None):
+    def start(self, cmd, apk, digest, options, window=False, restored=None):
         env = dict(os.environ, APKSIM_LOGCAT="1", APKSIM_NO_DEFAULTS="1")
         self.n += 1
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              env=env, start_new_session=True)
         i = Instance("a%d" % self.n, p, apk, self.engine)
+        i.apk_digest, i.replay_options = digest, options
         self.inst[i.id] = i
         try:
             if window:
@@ -1474,16 +1495,18 @@ class Server:
         finally:
             self.scratchdir.unlink(name)
         digest, bundle = checkpoint_bundle(data, int(number))
+        if digest != i.apk_digest:
+            raise Fail("the APK has changed since launch: launch it again before taking a checkpoint")
         cid = "c%d" % self.next_checkpoint
         self.next_checkpoint += 1
-        self.checkpoints[cid] = (i.id, i.apk_path, digest, bundle)
+        self.checkpoints[cid] = (i.id, i.apk_path, digest, bundle, i.replay_options)
         return "checkpoint %s from %s (%s, %d KB), %s" % (cid, i.id, i.apk, len(bundle) // 1024, answer)
 
     def t_checkpoints(self, a):
         if a:
             raise Fail("checkpoints takes no arguments")
         return "\n".join("%s from %s (%s)" % (cid, src, os.path.basename(apk))
-                         for cid, (src, apk, _, _) in self.checkpoints.items()) or "none"
+                         for cid, (src, apk, _, _, _) in self.checkpoints.items()) or "none"
 
     def checkpoint_id(self, a):
         cid = a.get("checkpoint")
@@ -1501,26 +1524,22 @@ class Server:
     def t_restore(self, a):
         cid = self.checkpoint_id(a)
         self.check_capacity()
-        _, path, digest, bundle = self.checkpoints[cid]
+        _, path, digest, bundle, options = self.checkpoints[cid]
         apk = self.allowed_apk(path)
-        sha = hashlib.sha256()
-        with open(apk, "rb") as f:
-            for chunk in iter(lambda: f.read(1 << 20), b""):
-                remaining = left()
-                if remaining is not None and remaining <= 0:
-                    raise Fail("restore timed out checking the APK")
-                sha.update(chunk)
-        if apk != path or sha.hexdigest() != digest:
+        if apk != path or apk_digest(apk) != digest:
             raise Fail("restore needs the original, unchanged APK")
         # The guest can write STATE and the system temp folder on a Mac. Hand ReplayPlan a fresh
         # copy in the server owner's home, outside the guest's writable directories.
         private = os.path.expanduser("~") if sys.platform == "darwin" else None
-        with tempfile.NamedTemporaryFile(dir=private, prefix=".mcp-", suffix=".apkrec") as f:
-            f.write(bundle)
-            f.flush()
+        with tempfile.TemporaryDirectory(dir=private, prefix=".mcp-") as folder, \
+                tempfile.TemporaryDirectory(dir=self.scratch, prefix="report-") as report:
+            recording = os.path.join(folder, "checkpoint.apkrec")
+            with open(recording, "xb") as f:
+                f.write(bundle)
             cmd = [self.apksim, "replay", "--input", "none", "--compare", "none", "--secrets", "off",
-                   "--headless", "--no-network", "--control", "auto", "--apk", apk, f.name]
-            return self.start(cmd, apk, restored=cid)
+                   "--headless", "--no-network", "--control", "auto", "--out", report, "--apk", apk,
+                   *options, recording]
+            return self.start(cmd, apk, digest, options, restored=cid)
 
     def t_record(self, a):
         i = self.get(a)
