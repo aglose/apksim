@@ -186,7 +186,9 @@ Opus (issue 958, `apksim.opus.decoder`): AudioToolbox on the Mac, `libopus0` on 
 without it the type is not listed), one or two channels, always 48 kHz out. The header in csd-0 (or Android's `AOPUSHDR`
 form of it) gives the channels and the lead-in to throw away, csd-1 and csd-2 (nanoseconds) that and what to throw away
 after a flush (80 ms without one). AudioToolbox itself drops a new converter's first 120 samples, which `native/audio.m`
-puts back as silence so the lead-in is counted once. A `BUFFER_FLAG_CODEC_CONFIG` input of an audio decoder is taken as
+puts back as silence so the lead-in is counted once; a first packet of 2.5 ms is all in them, so it is silence and no error.
+Both engines' MediaCodec refuse a header of several streams at `configure`. `AudioMediaParityTest` checks the short packet and
+ART's refusal, on a Mac. A `BUFFER_FLAG_CODEC_CONFIG` input of an audio decoder is taken as
 configuration and gives no output buffer; when the rate or channels it gives are others (HE-AAC), the app is told.
 Encoders (issue 958, `SimEncoder`): `apksim.aac.encoder` (AAC-LC, 8-48 kHz, one or two channels, 16-bit or float PCM;
 AudioToolbox, libavcodec's `aac` on Linux) and `apksim.avc.encoder` (H.264 from input buffers or an input Surface; `H264Encoder.openYuv`: an

@@ -143,6 +143,7 @@ public abstract class MacCodecs implements AutoCloseable {
     if (!supported(mime, encoder)) throw new IllegalArgumentException("Codec unavailable");
     if (videoType(mime) < 0) {
       if (rate < 8000 || rate > 96000 || channels < 1 || channels > 2) throw new IllegalArgumentException("Audio format");
+      if (!encoder && mime.equals("audio/opus") && severalStreams(config)) throw new IllegalArgumentException("Opus of several streams");
       return new Audio(mime.equals("audio/opus") ? 2 : mime.equals("audio/mpeg") ? 1 : 0, encoder, rate, channels, bitrate, floats, config, skip);
     }
     if (width < 1 || height < 1 || width > 4096 || height > 4096 || (long) width * height > 4096 * 2160)
@@ -152,6 +153,12 @@ public abstract class MacCodecs implements AutoCloseable {
       return new Avc(width, height, bitrate, fps, interval, profile, color, constant);
     }
     return new Decoder(videoType(mime), width, height, color != 0x7f000789, config, second);
+  }
+
+  /** Whether an Opus header, after the marker Android may put before it, is of more than one stream or pair (Mp4.Track). */
+  private static boolean severalStreams(byte[] config) {
+    int at = config == null ? -1 : new String(config, java.nio.charset.StandardCharsets.ISO_8859_1).indexOf("OpusHead");
+    return at >= 0 && config.length >= at + 19 && Mp4.Track.mapped(config, at + 18, config.length, config[at + 9] & 0xff);
   }
 
   private static final class Audio extends MacCodecs {

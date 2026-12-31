@@ -219,9 +219,9 @@ JNIEXPORT jint JNICALL Java_dev_apksim_video_SimAudio_nativeDecode(JNIEnv *env, 
   d->packet = NULL;
   if (s != noErr && s != 1) return -1;
   if (d->opus) {
-    if (frames == 0) return -1;  // a broken packet: the converter says nothing about it
     // The converter keeps the first 120 samples of a new decoder to itself, and has no property that stops it. They are
-    // inside every encoder's pre-skip, but what follows must stay where it is.
+    // inside every encoder's pre-skip, but what follows must stay where it is. A first packet of 2.5 ms is no more than that.
+    if (frames == 0 && (d->primed || d->packetFrames > 120)) return -1;  // a broken packet: the converter says nothing about it
     if (!d->primed && frames < (UInt32)d->packetFrames) {
       UInt32 missing = ((UInt32)d->packetFrames - frames) * bytesPerFrame;
       memmove(pcm + missing, pcm, frames * bytesPerFrame);

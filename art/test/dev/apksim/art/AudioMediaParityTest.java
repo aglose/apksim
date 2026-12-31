@@ -36,6 +36,7 @@ public final class AudioMediaParityTest {
   private static void fails(Class<?> type, Runnable op) {
     try { op.run(); }
     catch (Vm.Thrown e) { if (type.isInstance(e.getCause())) return; throw e; }
+    catch (RuntimeException e) { if (type.isInstance(e)) return; throw e; } // thrown by the engine's own code
     throw new AssertionError("Expected " + type.getName());
   }
 
@@ -467,7 +468,22 @@ public final class AudioMediaParityTest {
     expect(0, decoded(vm, opusWebm(two, packets[20], packets[21])));
     check(decoded(vm, mp4) > 0, "Opus in an MP4");
     expect(0, decoded(vm, mapped));
+    fails(IllegalArgumentException.class, () -> opus(head[9], two));
+    opus(head[9], one).close();
+    opus(head[9], head).close();
+    // 2.5 ms of silence first, which the Mac's converter keeps to itself, and then an ordinary packet.
+    MacCodecs decoder = opus(head[9], null);
+    decoder.queue(new byte[] {(byte) (head[9] == 2 ? 0xe4 : 0xe0), (byte) 0xff, (byte) 0xfe}, 0, 0);
+    decoder.queue(packets[20], 2500, 0);
+    int bytes = 0;
+    for (MacCodecs.Packet p; (p = decoder.poll()) != null;) bytes += p.bytes().length;
+    decoder.close();
+    expect((120 + 960) * 2 * head[9], bytes);
     System.out.println("Opus blocks: what they leave out, and several streams");
+  }
+
+  private static MacCodecs opus(int channels, byte[] header) {
+    return MacCodecs.open("audio/opus", false, 0, 0, 0, 0, 0, 0, 0, 48000, channels, false, header, null, 0, false);
   }
 
   /** The samples that SoundPool has of a file, 0 when it does not load. */
