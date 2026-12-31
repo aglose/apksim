@@ -5,8 +5,10 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /** Give a single-stream Opus decoder one packet per Ogg page so each write produces exactly one PCM block. */
 final class PipeOpus extends MacCodecs {
@@ -14,6 +16,7 @@ final class PipeOpus extends MacCodecs {
   private static final class Support { static final boolean AVAILABLE = probe(); }
   static boolean available() { return Support.AVAILABLE; }
   private final Process process;
+  private final CompletableFuture<Void> released;
   private final DataInputStream pcm;
   private final OutputStream ogg;
   private int skip, sequence;
@@ -23,7 +26,9 @@ final class PipeOpus extends MacCodecs {
     try { if (!FrameReader.available()) return false; }
     catch (IllegalArgumentException invalidPath) { return false; }
     try (var decoder = new PipeOpus(1, null, 0)) {
-      decoder.input(new byte[]{(byte) 0xf8, (byte) 0xff, (byte) 0xfe}, 0, 0);
+      // 20 ms of silent narrowband SILK. The default FFmpeg decoder can hold back 24
+      // samples while resampling it to 48 kHz. libopus returns the whole packet at once.
+      decoder.input(new byte[]{8, 11, (byte) 0xe4, (byte) 0xb9, (byte) 0xa0, (byte) 0xbc, (byte) 0x84}, 0, 0);
       return decoder.poll().bytes().length == 1920;
     } catch (IllegalArgumentException | IllegalStateException unsupported) { return false; }
   }
@@ -46,13 +51,13 @@ final class PipeOpus extends MacCodecs {
       Process child;
       try {
         child = FrameReader.command(System.getenv("APKSIM_ART_FFMPEG"), "-nostdin", "-v", "error", "-xerror",
-          "-protocol_whitelist", "pipe", "-max_alloc", "67108864", "-threads", "1", "-f", "ogg", "-i", "pipe:0",
+          "-protocol_whitelist", "pipe", "-max_alloc", "67108864", "-threads", "1", "-c:a", "libopus", "-f", "ogg", "-i", "pipe:0",
           "-vn", "-sn", "-dn", "-filter_threads", "1", "-flush_packets", "1", "-f", "s16le", "pipe:1").start();
       } catch (IOException | RuntimeException failed) {
         SLOTS.release();
         throw failed;
       }
-      child.onExit().thenRun(SLOTS::release);
+      released = child.onExit().thenRun(SLOTS::release);
       process = child;
       own(1, ignored -> child.destroyForcibly());
       pcm = new DataInputStream(child.getInputStream());
@@ -62,6 +67,16 @@ final class PipeOpus extends MacCodecs {
     } catch (IOException ex) {
       close();
       throw new IllegalArgumentException("Cannot open Opus decoder", ex);
+    }
+  }
+
+  @Override public synchronized void close() {
+    super.close();
+    // A flush can immediately reopen the eighth session. The child owns its slot until it exits.
+    if (released != null) {
+      try { released.get(1, TimeUnit.SECONDS); }
+      catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+      catch (ExecutionException | TimeoutException late) { /* Keep the limit even if the child is slow to exit. */ }
     }
   }
 

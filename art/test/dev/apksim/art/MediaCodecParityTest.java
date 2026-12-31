@@ -644,10 +644,17 @@ public final class MediaCodecParityTest {
     }
   }
 
-  private static void opusPipe() {
-    if (!MacCodecs.supported("audio/opus", false)) return;
+  private static void opusPipe(Vm vm) {
+    boolean required = Boolean.getBoolean("apksim.test.requirePipeOpus");
+    if (!MacCodecs.supported("audio/opus", false)) {
+      check(!required, "the configured FFmpeg did not pass the libopus probe");
+      return;
+    }
     try (MacCodecs decoder = MacCodecs.open("audio/opus", false, 0, 0, 0, 0, 0, 0, 0, 48000, 1, false, null, null, 960, false)) {
-      if (!decoder.getClass().getSimpleName().equals("PipeOpus")) return;
+      if (!decoder.getClass().getSimpleName().equals("PipeOpus")) {
+        check(!required, "expected the portable Opus backend");
+        return;
+      }
       // A rejected packet must neither stall the pipe nor consume the first frame's pre-skip.
       for (byte[] bad : new byte[][]{
           new byte[255 * 255], {3}, {3, 0}, {3, 63}, {1, 0}, {2, 1}, {2, -1}, {3, 65, -1}, {3, -126, 2, 1}}) {
@@ -682,6 +689,34 @@ public final class MediaCodecParityTest {
         decoder.queue(silence, pts + 20000, 0);
         throw new AssertionError("Queued an Opus packet after EOS");
       } catch (IllegalStateException expected) {}
+    }
+
+    // Flush at the session limit must replace the old decoder without asking for a ninth slot.
+    var decoders = new ArrayList<Object>();
+    try {
+      Object format = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/opus", 48000, 1);
+      for (int i = 0; i < 8; i++) {
+        Object dec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/opus");
+        decoders.add(dec);
+        vm.call(dec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", format, null, null, 0);
+        vm.call(dec, "start", "()V");
+      }
+      Object dec = decoders.get(0);
+      for (int i = 0; i < 3; i++) vm.call(dec, "flush", "()V");
+      // 20 ms of silence encoded at 8 kHz (SILK) and at 48 kHz (CELT). Both must produce
+      // 960 samples immediately, even when the preceding packet used the other mode.
+      byte[] silk = {8, 11, (byte) 0xe4, (byte) 0xb9, (byte) 0xa0, (byte) 0xbc, (byte) 0x84};
+      byte[] celt = {(byte) 0xf8, -1, -2};
+      var packets = new ArrayList<Packet>();
+      for (int i = 0; i < 7; i++) packets.add(new Packet(i % 2 == 0 ? silk : celt, i * 20000L, 0));
+      var out = feedAndDrain(vm, dec, packets, false);
+      expect(3, out.size()); // The first 80 ms were seek preroll.
+      for (int i = 0; i < 3; i++) {
+        expect(80000L + i * 20000L, out.get(i).ptsUs);
+        expect(1920, out.get(i).bytes.length);
+      }
+    } finally {
+      for (Object dec : decoders) vm.call(dec, "release", "()V");
     }
   }
 
@@ -796,7 +831,7 @@ public final class MediaCodecParityTest {
     asyncSurfaceEncode(vm);
     aacRoundTrip(vm);
     hevcVp9OpusDecode(vm);
-    opusPipe();
+    opusPipe(vm);
     errorPaths(vm);
     System.out.println("MediaCodec parity checks passed");
   }

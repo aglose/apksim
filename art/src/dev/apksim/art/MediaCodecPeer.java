@@ -45,6 +45,7 @@ final class MediaCodecPeer {
 
   private void open(String mime, boolean encoder, int color, boolean flushing) {
     byte[] header = bytes("csd-0");
+    MacCodecs previous = session;
     int skip = 0;
     if (mime.equals("audio/opus")) {
       byte[] delay = bytes(flushing ? "csd-2" : "csd-1");
@@ -53,6 +54,11 @@ final class MediaCodecPeer {
         skip = (int) (Math.min(10_000_000_000L, Math.max(0, ns)) * 48 / 1_000_000);
       } else if (flushing) skip = 3840;
       else if (header != null && header.length >= 12) skip = (header[10] & 255) | (header[11] & 255) << 8;
+      // Release the old Opus pipe's slot before opening its replacement at the session limit.
+      if (previous != null) {
+        previous.close();
+        previous = null;
+      }
     }
     int fps = Math.max(1, (int) Math.round(numberDouble("frame-rate", 30.0)));
     double interval = numberDouble("i-frame-interval", 1.0);
@@ -62,7 +68,7 @@ final class MediaCodecPeer {
         keyEvery, number("profile", 0), color,
         number("sample-rate", 0), number("channel-count", 0), number("pcm-encoding", 2) == 4,
         header, bytes("csd-1"), skip, number("bitrate-mode", 1) == 2);
-    if (session != null) session.close();
+    if (previous != null) previous.close();
     session = next;
   }
 

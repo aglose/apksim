@@ -13,6 +13,7 @@ import platform
 from pathlib import Path
 import re
 import runpy
+import shutil
 import socket
 import statistics
 import struct
@@ -151,6 +152,16 @@ def test_jar(tmp):
     tests += ["MediaSessionTest", "MediaSamplesTest", "MediaCodecParityTest", "AudioMediaParityTest"]
     tests.append("LooperTest")
     tests += ["FramePacingTest", "GpuTest"]
+    ffmpeg = os.environ.get("APKSIM_TEST_ART_FFMPEG")
+    if ffmpeg:
+        # A jar without an adjacent runtime directory selects the portable codec even on a Mac.
+        portable = tmp / "portable"
+        portable.mkdir()
+        standalone = portable / JAR.name
+        shutil.copyfile(JAR, standalone)
+        subprocess.run([java, "@art/jvm.options", "-Djava.awt.headless=true", "-Dapksim.test.requirePipeOpus=true",
+                        "-cp", os.pathsep.join(map(str, [standalone, tmp])), "dev.apksim.art.MediaCodecParityTest"],
+                       env=dict(os.environ, APKSIM_ART_FFMPEG=ffmpeg), check=True, timeout=90)
     if angle:
         # Match the launcher's library search and keep the software GraphicsTest as well.
         metal = os.environ.get("APKSIM_TEST_ART_METAL")
@@ -173,6 +184,8 @@ def test_jar(tmp):
             print("No Metal device, testing software GLES fallback only")
         subprocess.run([java, "@art/jvm.options", "-Djava.awt.headless=true", "-cp", os.pathsep.join(map(str, [JAR, tmp])),
                         "dev.apksim.art.GlesTest", "open"], check=True, timeout=90)
+    if sys.platform == "win32" and sqlite:  # Both foreign function adapters are built on JDK 22+.
+        tests.append("WindowsPdfTest")
     tests += ["WindowsTest", "InputEventTest", "DeviceStateTest", "DeviceSettingsTest", "BuildPropertiesTest", "WindowChromeParityTest", "LauncherTest", "BrowserProviderTest", "WebControllersTest", "WebOnlineTest"]
     if os.environ.get("APKSIM_TEST_ART_WEBVIEW") == "1":
         tests.append("WebViewTest")
