@@ -26,6 +26,9 @@ final class FdNumbers {
     return number;
   }
 
+  /** The lowest free number for a descriptor that a message brings, or -EMFILE. */
+  synchronized int open() { return used.nextClearBit(0) < LIMIT ? take() : -24; }
+
   /** Take a number that dup2 names. Whatever had it is closed by now. */
   synchronized void claim(int number) { used.set(number); }
 

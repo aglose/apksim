@@ -468,6 +468,167 @@ public final class ArmUnixTest {
     close(s);
   }
 
+  private void nonblocking(long fd) { check(0, call("fcntl", fd, 4, NONBLOCK)); } // an error instead of a test that hangs
+
+  /** Java closes a socket through its own path. What was unread goes with it, without another guest call. */
+  private void javaCloses() {
+    for (int type : new int[]{DGRAM, SEQPACKET}) for (int way = 0; way < 2; way++) {
+      long[] s = pair(type | NONBLOCK), p = pipe();
+      nonblocking(p[0]);
+      send(s[0], "x", p[1]);
+      close(p[1]);
+      ArmLooper looper = main.rt.libc.looper;
+      if (way == 0) {
+        Vm vm = main.rt.vm;
+        Object parcel = vm.callStatic(Descriptors.PFD, "adoptFd", "(I)" + Descriptors.PFD, (int) s[1]);
+        vm.call(parcel, "close", "()V");
+      } else check(0, looper.call("close", new long[]{s[1], 0, 0}, main.cpu.tls));
+      synchronized (looper) { check(0x10, looper.ready(looper.pipe((int) p[0]))); } // before a guest call can flush
+      check(0, call("read", p[0], data, 1));
+      fails(EBADF, call("fcntl", s[1], 1));
+      close(p[0], s[0]);
+    }
+  }
+
+  private void event(int mask, String name) {
+    long n = call("read", watcher, data, 4096);
+    check(16 + (name.length() + 16 & ~15), n);
+    check(mask, mem.read(data + 4, 4));
+    String got = mem.string(data + 16, 64);
+    if (!name.equals(got)) throw new AssertionError("expected " + name + ", got " + got);
+  }
+
+  private long watcher;
+
+  /** An inotify that only a message holds still watches. */
+  private void watching() {
+    GuestFiles storage = main.rt.vm.storage;
+    long[] s = pair(DGRAM | NONBLOCK);
+    String folder = "/data/data/test.unix/files/watched";
+    check(0, call("mkdir", text(folder), 0700));
+    watcher = call("inotify_init1", NONBLOCK);
+    check(1, call("inotify_add_watch", watcher, text(folder), 0x100)); // IN_CREATE
+    send(s[0], "w", watcher);
+    close(watcher);
+    check(0, call("mkdir", text(folder + "/during"), 0700));
+    watcher = receive(s[1], "w", 1, 0, 0)[0];
+    check(0, call("mkdir", text(folder + "/after"), 0700));
+    mem.write(out, 4, watcher);
+    mem.write(out + 4, 4, 1);
+    check(1, call("poll", out, 1, 0));
+    check(32, call("read", watcher, data, 40)); // one event fits
+    check(0x40000100, mem.read(data + 4, 4));
+    if (!mem.string(data + 16, 16).equals("during")) throw new AssertionError(mem.string(data + 16, 16));
+    event(0x40000100, "after");
+    long copy = call("dup", watcher);
+    close(watcher);
+    if (storage.inotify == null) throw new AssertionError("a duplicate no longer watches");
+    send(s[0], "w", copy);
+    close(copy);
+    if (storage.inotify == null) throw new AssertionError("the one in flight no longer watches");
+    read(s[1], "w"); // nobody takes it
+    if (storage.inotify != null) throw new AssertionError("a discarded inotify still watches");
+    close(s);
+  }
+
+  /** The packets that a closed socket did not read no longer fill the queue of its peer. */
+  private void room() {
+    for (int way = 0; way < 2; way++) {
+      long[] s = pair(DGRAM | NONBLOCK);
+      long poll = call("epoll_create1", 0);
+      mem.write(out, 4, 0x80000004L);
+      check(0, call("epoll_ctl", poll, 1, s[0], out));
+      check(1, call("epoll_wait", poll, out, 1, 0));
+      while (call("send", s[0], data, 4096, 0) > 0) { }
+      mem.write(out, 4, s[0]);
+      mem.write(out + 4, 4, 4);
+      check(0, call("poll", out, 1, 0));
+      if (way == 0) check(0, call("epoll_wait", poll, out, 1, 0)); // way 1: the full queue is never looked at
+      close(s[1]);
+      mem.write(out, 4, s[0]);
+      mem.write(out + 4, 4, 4);
+      check(1, call("poll", out, 1, 0));
+      check(4, mem.read(out + 6, 2));
+      check(1, call("epoll_wait", poll, out, 1, 0));
+      check(4, mem.read(out, 4));
+      fails(ECONNREFUSED, call("send", s[0], data, 1, 0));
+      close(poll, s[0]);
+    }
+  }
+
+  /** Closing a watched number also ends the watch of an epoll that only messages hold. */
+  private void polling() {
+    long[] s = pair(DGRAM | NONBLOCK);
+    long poll = call("epoll_create1", 0), old = call("eventfd", 1, NONBLOCK), kept = call("eventfd", 1, NONBLOCK);
+    mem.write(out, 4, 1);
+    mem.write(out + 8, 8, 77);
+    check(0, call("epoll_ctl", poll, 1, old, out));
+    mem.write(out + 8, 8, 78);
+    check(0, call("epoll_ctl", poll, 1, kept, out));
+    send(s[0], "one", poll);
+    send(s[0], "two", poll);
+    close(poll);
+    poll = receive(s[1], "one", 1, 0, 0)[0]; // the second message still has it after this one
+    close(poll);
+    close(old);
+    long reused = call("eventfd", 1, NONBLOCK);
+    if (reused > old) throw new AssertionError("no reuse: " + reused);
+    while (reused != old) reused = call("dup", reused);
+    poll = receive(s[1], "two", 1, 0, 0)[0];
+    check(1, call("epoll_wait", poll, out, 4, 0));
+    check(78, mem.read(out + 8, 8));
+    mem.write(out + 8, 8, 79);
+    check(0, call("epoll_ctl", poll, 1, reused, out)); // and not EEXIST
+    check(2, call("epoll_wait", poll, out, 4, 0));
+    for (long fd = 3; fd <= Math.max(Math.max(reused, kept), Math.max(poll, s[1])); fd++) call("close", fd);
+  }
+
+  /** A receiver at its limit gets MSG_CTRUNC and no number. */
+  private void limits() {
+    String[] kinds = {"eventfd", "timerfd_create", "epoll_create1", "pipe", "socket"};
+    for (String kind : kinds) {
+      long[] s = pair(kind.equals("socket") ? STREAM | NONBLOCK : DGRAM | NONBLOCK), held = kind.equals("pipe") ? pipe() : null;
+      long one = held != null ? held[1] : make(kind);
+      send(s[0], "f", one);
+      send(s[0], "g", one);
+      java.util.List<Long> all = new java.util.ArrayList<>();
+      for (long fd; (fd = make(kind)) >= 0; ) all.add(fd);
+      check(24, main.errno());
+      check(0, receive(s[1], "f", 1, 0, CTRUNC).length);
+      close(all.remove(all.size() - 1));
+      long[] got = receive(s[1], "g", 1, 0, 0);
+      check(1, got.length);
+      close(got);
+      for (long fd : all) close(fd);
+      close(one);
+      if (held != null) {
+        check(0, call("read", held[0], data, 1)); // the refused reference is gone too
+        close(held[0]);
+      }
+      close(s);
+    }
+
+    FdNumbers numbers = new FdNumbers();
+    for (int i = 3; i < FdNumbers.LIMIT; i++) check(i, numbers.open());
+    check(-24, numbers.open());
+    numbers.free(9);
+    check(9, numbers.open());
+  }
+
+  private long make(String kind) {
+    return switch (kind) {
+      case "pipe" -> { // one more end at a time: the other is closed at once
+        long made = call("pipe", out);
+        if (made < 0) yield made;
+        close(mem.read(out + 4, 4));
+        yield mem.read(out, 4);
+      }
+      case "socket" -> call("socket", 1, DGRAM, 0);
+      case "timerfd_create" -> call(kind, 1, 0);
+      default -> call(kind, 0, 0);
+    };
+  }
+
   private void netlink() {
     long socket = call("socket", 16, 3 | NONBLOCK, 0), ask = mem.allocate(24);
     mem.fill(ask, 24, 0);
@@ -514,6 +675,11 @@ public final class ArmUnixTest {
       test.errors();
       test.several();
       test.edges();
+      test.javaCloses();
+      test.watching();
+      test.room();
+      test.polling();
+      test.limits();
       test.netlink();
       threads.checkFailure();
       if (Descriptors.of(vm).openNumbers().length != before) throw new AssertionError("a descriptor was left open");

@@ -56,7 +56,7 @@ final class ArmInotify implements GuestFiles.InotifyHook {
   }
 
   final class Instance {
-    final int fd;
+    int refs = 1; // numbers, and messages in flight
     boolean nonblocking;
     boolean cloexec;
     int nextWd = 1;
@@ -67,8 +67,7 @@ final class ArmInotify implements GuestFiles.InotifyHook {
     final Map<Long, Watch> byNode = new HashMap<>();
     final ArrayDeque<Event> queue = new ArrayDeque<>();
 
-    Instance(int fd, boolean nonblocking, boolean cloexec) {
-      this.fd = fd;
+    Instance(boolean nonblocking, boolean cloexec) {
       this.nonblocking = nonblocking;
       this.cloexec = cloexec;
     }
@@ -93,7 +92,8 @@ final class ArmInotify implements GuestFiles.InotifyHook {
 
   private final ArmRuntime rt;
   private final ArmLooper looper;
-  final Map<Integer, Instance> instances = new HashMap<>();
+  private final Map<Integer, Instance> instances = new HashMap<>();
+  private final Set<Instance> open = new LinkedHashSet<>(); // also those that only a message holds: they still watch
   private int nextCookie = 1;
 
   ArmInotify(ArmRuntime rt, ArmLooper looper) {
@@ -104,10 +104,11 @@ final class ArmInotify implements GuestFiles.InotifyHook {
   /** Called with ArmLooper's monitor held. */
   long init(int flags, long tls) {
     if ((flags & ~(IN_NONBLOCK | IN_CLOEXEC)) != 0) return looper.error(tls, 22);
-    if (instances.size() >= 128) return looper.error(tls, 24);
+    if (open.size() >= 128) return looper.error(tls, 24);
     int fd = looper.newFd();
-    Instance inst = new Instance(fd, (flags & IN_NONBLOCK) != 0, (flags & IN_CLOEXEC) != 0);
+    Instance inst = new Instance((flags & IN_NONBLOCK) != 0, (flags & IN_CLOEXEC) != 0);
     instances.put(fd, inst);
+    open.add(inst);
     rt.vm.storage.inotify = this;
     return fd;
   }
@@ -218,8 +219,30 @@ final class ArmInotify implements GuestFiles.InotifyHook {
   boolean close(int fd) {
     Instance inst = instances.remove(fd);
     if (inst == null) return false;
-    if (instances.isEmpty() && rt.vm.storage.inotify == this) rt.vm.storage.inotify = null;
+    release(inst);
     return true;
+  }
+
+  /** One more reference, for a message in flight. Null if the number is no inotify. */
+  Instance share(int fd) {
+    Instance inst = instances.get(fd);
+    if (inst != null) inst.refs++;
+    return inst;
+  }
+
+  /** Another number for an instance. */
+  void install(int fd, Instance inst) {
+    inst.refs++;
+    instances.put(fd, inst);
+  }
+
+  void duplicate(int from, int to) { install(to, instances.get(from)); }
+
+  /** The last reference ends its watches. */
+  void release(Instance inst) {
+    if (--inst.refs > 0) return;
+    open.remove(inst);
+    if (open.isEmpty() && rt.vm.storage.inotify == this) rt.vm.storage.inotify = null;
   }
 
   // ---- GuestFiles.InotifyHook callbacks (invoked while GuestFiles lock is held) ----
@@ -244,16 +267,10 @@ final class ArmInotify implements GuestFiles.InotifyHook {
     }
   }
 
-  private Set<Instance> uniqueInstances() {
-    Set<Instance> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-    seen.addAll(instances.values());
-    return seen;
-  }
-
   @Override public void onDeleteSelf(long nodeId) {
     synchronized (looper) {
       boolean woke = false;
-      for (Instance inst : uniqueInstances()) {
+      for (Instance inst : open) {
         for (Watch w : new ArrayList<>(inst.byWd.values())) {
           if (inst.byWd.get(w.wd) != w || w.nodeId != nodeId) continue;
           if ((w.mask & IN_DELETE_SELF) != 0) inst.enqueue(w.wd, IN_DELETE_SELF, 0, null);
@@ -273,7 +290,7 @@ final class ArmInotify implements GuestFiles.InotifyHook {
     int dirBit = dir ? IN_ISDIR : 0;
     synchronized (looper) {
       boolean woke = false;
-      for (Instance inst : uniqueInstances()) {
+      for (Instance inst : open) {
         // Snapshot watches because ONESHOT or DELETE_SELF can remove a watch during iteration.
         for (Watch w : new ArrayList<>(inst.byWd.values())) {
           if (inst.byWd.get(w.wd) != w) continue;
@@ -306,7 +323,7 @@ final class ArmInotify implements GuestFiles.InotifyHook {
       int cookie = nextCookie++;
       if (nextCookie == 0) nextCookie = 1;
       boolean woke = false;
-      for (Instance inst : uniqueInstances()) {
+      for (Instance inst : open) {
         List<Watch> snapshot = new ArrayList<>(inst.byWd.values());
         // Linux always queues IN_MOVED_FROM before IN_MOVED_TO so listeners see the matching cookie in order.
         for (Watch w : snapshot) {

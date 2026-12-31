@@ -77,6 +77,9 @@ does not affect the recipient. Received numbers get their own close-on-exec flag
 entries outside the looper monitor. `ArmUnixTest` checks these lifetimes and the two `NativeLoaderTest`
 cases exercise transfer and batching through JNI. There is no cycle collector for sockets held only
 by each other's messages. A bound socket held only in a message loses its name until receipt.
+Inotify watches stay active during transfer. Epoll sets in transit lose a closed number's watch
+even if another number still names the open file. A full receiving table reports `MSG_CTRUNC`.
+Closing a Java wrapper drains unread rights outside the looper monitor so a waiting reader sees EOF.
 
 `ArmStreams.popen` uses the same in-memory `GuestProgram` parser as the Java process API. Only
 `r` and `re` are accepted. The writer is closed before returning the read pipe. `pclose` returns

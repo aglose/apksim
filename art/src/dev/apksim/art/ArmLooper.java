@@ -26,6 +26,8 @@ final class ArmLooper {
   // Only sockets handed to Java have a wrapper. The looper still owns the number and its only close.
   private final Map<Integer, Descriptors.Fd> adopted = new HashMap<>();
   private final Map<Integer, Map<Integer, Watch>> polls = new HashMap<>();
+  // Interest sets that messages in flight hold, by identity, and how many do. A number that closes leaves these too.
+  private final Map<Map<Integer, Watch>, Integer> sentPolls = new java.util.IdentityHashMap<>();
   private static final class Watch {
     int events, seen;
     long stamp; // of the descriptor at the last look
@@ -310,10 +312,15 @@ final class ArmLooper {
     return adopted.computeIfAbsent(fd, n -> new Descriptors.Fd(n, this));
   }
 
-  synchronized boolean releaseSocket(Descriptors.Fd fd, boolean detach) {
-    if (!adopted.remove(fd.number, fd)) return false;
-    fd.invalidate();
-    return detach || close(fd.number);
+  boolean releaseSocket(Descriptors.Fd fd, boolean detach) {
+    boolean done;
+    synchronized (this) {
+      if (!adopted.remove(fd.number, fd)) return false;
+      fd.invalidate();
+      done = detach || remove(fd.number);
+    }
+    net.unix.flush(); // as in close
+    return done;
   }
 
   Pipe pipe(int fd) { return pipes.get(fd); }
@@ -609,7 +616,12 @@ final class ArmLooper {
     return -2;
   }
 
-  synchronized long call(String name, long[] x, long tls) {
+  long call(String name, long[] x, long tls) {
+    if (name.equals("close")) return close((int) x[0]) ? 0 : error(tls, 9); // it takes the monitor itself
+    return locked(name, x, tls);
+  }
+
+  private synchronized long locked(String name, long[] x, long tls) {
     long a = x[0], b = x[1], c = x[2];
     switch (name) {
       case "ALooper_forThread": case "ALooper_prepare":
@@ -788,20 +800,25 @@ final class ArmLooper {
         listen(new Listener(a, fd, (int) c, (int) x[3], x[4], x[5]));
         return 1;
       }
-      case "close": return close((int) a) ? 0 : error(tls, 9);
       default: throw new UnsupportedOperationException("ARM64 event " + name);
     }
   }
 
+  /** A caller that holds the monitor leaves what the queues carried to the next flush without it. */
   boolean close(int fd) {
     boolean open = remove(fd);
     net.unix.flush(); // what a queue still carried, without the monitor
     return open;
   }
 
+  private void unwatch(int fd) {
+    for (var watches : polls.values()) watches.remove(fd);
+    for (var watches : sentPolls.keySet()) watches.remove(fd);
+  }
+
   private synchronized boolean remove(int fd) {
     if (inotify.contains(fd) || signalfds.contains(fd)) {
-      for (var watches : polls.values()) watches.remove(fd);
+      unwatch(fd);
       for (long id : listeners.keySet()) unlisten(id, fd);
       if (!inotify.close(fd)) signalfds.close(fd);
       notifyAll();
@@ -812,7 +829,7 @@ final class ArmLooper {
     Pipe end = pipes.get(fd);
     Timer t = timers.get(fd);
     if (socket == null && end == null && t == null && !polls.containsKey(fd) && !counters.containsKey(fd)) return false;
-    for (var watches : polls.values()) watches.remove(fd);
+    unwatch(fd);
     for (long id : listeners.keySet()) unlisten(id, fd);
     if (socket != null) {
       Descriptors.Fd owner = adopted.remove(fd);
@@ -831,7 +848,7 @@ final class ArmLooper {
   synchronized ArmUnix.Held hold(int fd) {
     if (!known(fd) && !polls.containsKey(fd)) return null;
     Map<Integer, Watch> poll = polls.get(fd);
-    ArmInotify.Instance watcher = inotify.instances.get(fd);
+    ArmInotify.Instance watcher = inotify.share(fd);
     Object signals = signalfds.shared(fd);
     ArmSockets.Socket socket = net.sockets.get(fd);
     Pipe pipe = pipes.get(fd);
@@ -839,13 +856,19 @@ final class ArmLooper {
     Timer timer = timers.get(fd);
     if (socket != null) socket.refs++;
     else if (pipe != null) pipe.refs++;
+    else if (poll != null) sentPolls.merge(poll, 1, Integer::sum);
     return new ArmUnix.Held() {
       @Override public int install(boolean cloexec) {
         synchronized (ArmLooper.this) {
-          int to = newFd();
+          // As many of a kind as the call that makes one allows. An inotify counts once, however many numbers it has.
+          Map<Integer, ?> kind = poll != null ? polls : socket != null ? net.sockets : pipe != null ? pipes
+              : counter != null ? counters : timer != null ? timers : null;
+          if (kind != null && kind.size() >= (poll != null ? 128 : 1024)) return -24;
+          int to = rt.libc.files.numbers.open();
+          if (to < 0) return to;
           if (signals != null) { signalfds.install(to, signals, cloexec); return to; }
           if (poll != null) polls.put(to, poll);
-          else if (watcher != null) inotify.instances.put(to, watcher);
+          else if (watcher != null) inotify.install(to, watcher);
           else if (socket != null) { socket.refs++; net.sockets.put(to, socket); }
           else if (pipe != null) { pipe.refs++; pipes.put(to, pipe); }
           else if (counter != null) counters.put(to, counter);
@@ -855,8 +878,10 @@ final class ArmLooper {
         }
       }
       @Override public void drop() {
-        if (socket == null && pipe == null) return;
+        if (socket == null && pipe == null && poll == null && watcher == null) return;
         synchronized (ArmLooper.this) {
+          if (poll != null) { if (sentPolls.merge(poll, -1, Integer::sum) == 0) sentPolls.remove(poll); return; }
+          if (watcher != null) { inotify.release(watcher); return; }
           if (socket != null) net.release(socket); else net.unix.release(pipe);
           changed(null);
         }
@@ -885,7 +910,7 @@ final class ArmLooper {
       if (to < 0) to = numbers.take(from);
       else numbers.claim(to);
       if (polls.containsKey(source)) polls.put(to, polls.get(source));
-      else if (inotify.contains(source)) inotify.instances.put(to, inotify.instances.get(source));
+      else if (inotify.contains(source)) inotify.duplicate(source, to);
       else if (signalfds.contains(source)) signalfds.duplicate(source, to, cloexec);
       else if (socket != null) { socket.refs++; net.sockets.put(to, socket); }
       else if (pipes.containsKey(source)) { pipes.get(source).refs++; pipes.put(to, pipes.get(source)); }

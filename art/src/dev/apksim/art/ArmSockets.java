@@ -224,6 +224,8 @@ final class ArmSockets {
     if (s.end != null) unix.release(s.end);
     if (s.backlog != null) for (Socket waiting : s.backlog) unix.release(waiting.end);
     if (s.type == SEQPACKET && s.peer != null && !s.packets.isEmpty()) s.peer.error = 104;
+    if (s.peer != null && !s.packets.isEmpty()) s.peer.freed++; // a sender that waits for room learns of the end
+    s.queued = 0;
     for (Packet p; (p = s.packets.poll()) != null; ) unix.release(p.rights);
   }
 
