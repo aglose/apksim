@@ -121,7 +121,12 @@ final class Control implements AutoCloseable {
   }
 
   /** The longest line: a set of rules with bodies (`inspect rule set`) is megabytes, a client yet to show its token sends little. */
-  private static final int LINE_MAX = 32 << 20, FIRST_LINE_MAX = 65536;
+  private static final int LINE_MAX = 32 << 20, SHORT_LINE_MAX = 65536;
+
+  // micwatch keeps its original line limit even after the client has authenticated.
+  static String read(Reader in) throws IOException {
+    return read(in, SHORT_LINE_MAX);
+  }
 
   private static String read(Reader in, int max) throws IOException {
     StringBuilder b = new StringBuilder();
@@ -137,7 +142,7 @@ final class Control implements AutoCloseable {
     try (s; var in = new BufferedReader(new InputStreamReader(s.getInputStream(), UTF_8));
          var out = new PrintWriter(s.getOutputStream(), true, UTF_8)) {
       boolean first = true;
-      for (String line; (line = read(in, first && token != null ? FIRST_LINE_MAX : LINE_MAX)) != null;) {
+      for (String line; (line = read(in, first && token != null ? SHORT_LINE_MAX : LINE_MAX)) != null;) {
         if (first) {
           first = false;
           if (line.matches("\\s*\\S+\\s+\\S+\\s+HTTP/\\d.*")) return;
