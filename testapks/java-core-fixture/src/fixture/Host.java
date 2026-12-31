@@ -31,6 +31,28 @@ public final class Host {
     network(context);
   }
 
+  private static void watch(Path dir) throws Exception {
+    try (WatchService service = dir.getFileSystem().newWatchService()) {
+      WatchKey key = dir.register(service, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_DELETE);
+      yes(service.poll() == null, "nothing yet");
+      Path made = Files.write(dir.resolve("watched"), new byte[1]);
+      same(key, service.poll(5, java.util.concurrent.TimeUnit.SECONDS));
+      WatchEvent<?> event = key.pollEvents().get(0);
+      same(StandardWatchEventKinds.ENTRY_CREATE, event.kind());
+      same("watched", event.context().toString());
+      same(dir, key.watchable());
+      yes(key.reset(), "goes on");
+      Files.delete(made);
+      same(key, service.poll(5, java.util.concurrent.TimeUnit.SECONDS));
+      same(StandardWatchEventKinds.ENTRY_DELETE, key.pollEvents().get(0).kind());
+      key.cancel();
+      yes(!key.isValid() && !key.reset(), "cancelled");
+    }
+  }
+
+  /** Text made with a constructor, asked for by a class of the library. */
+  private static final class Named { @Override public String toString() { return new String(new char[]{'n', '1'}); } }
+
   private static void files(Context context) throws Exception {
     File dir = new File(context.getFilesDir(), "sub/deep");
     yes(!dir.exists() && dir.mkdirs() && dir.isDirectory(), "made");
@@ -62,6 +84,7 @@ public final class Host {
       raf.setLength(3);
     }
     same("one", new Scanner(file).next());
+    watch(dir.toPath());
     yes(file.renameTo(new File(dir, "c.txt")) && !file.exists(), "renamed");
     same(2, dir.list().length);
     fails(NoSuchFileException.class, () -> Files.readAllBytes(path));
@@ -149,6 +172,10 @@ public final class Host {
   }
 
   private static void util(Context context) throws Exception {
+    same("[n1]", Arrays.asList(new Named()).toString());
+    // Desktop Java has it and Android has not: a library that asks catches the error, as Ktor does.
+    same("java/lang/management/ManagementFactory",
+        fails(NoClassDefFoundError.class, java.lang.management.ManagementFactory::getRuntimeMXBean).getMessage().replace('.', '/').replaceAll(".*(java/lang/management/ManagementFactory).*", "$1"));
     ArrayMap<String, Integer> map = new ArrayMap<>();
     for (String s : "the quick brown fox jumps over the lazy dog".split(" ")) map.merge(s, 1, Integer::sum);
     same(8, map.size());

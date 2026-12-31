@@ -1083,14 +1083,20 @@ loses events after the 1,024-event prefix reports overflow if nothing matched in
 selection anchor. The JDK and Android ICU can choose different boundaries.
 
 **ART: a guest for each test, and nothing left of it.** A run on ART makes a new `Vm` for each test in one process, so whatever
-keeps a finished one fills the heap: the sample's suite ran out about every 110 tests, and its process started again. Three
+keeps a finished one fills the heap: the sample's suite ran out about every 110 tests, and its process started again. Four
 things kept them. Compiled methods were `ClassOption.STRONG` hidden classes, which live as long as the engine and whose constants
 name the guest (`CallShapes.lasting` is false in a test run, as it was in a standby). The main thread's `GuestStack` frames
 were in a thread local (weak now). The JDK's cleaner has a single-thread executor until its `shutdown()` is called, which
-`shutdownNow()` is not. After 100 tests 32 to 43 MB are in use, where 60 tests had left 329 MB, and no process ends
+`shutdownNow()` is not. And the main thread's state in the ARM64 libraries' runtime (`ArmRuntime.State`) was in a thread local,
+which showed only with an app whose tests run native code: a large app's processes ran out of 544 MB after 25 tests (weak now;
+12 tests leave 109 MB of heap where they left 1.1 GB; `HostArmTest`). After 100 tests 32 to 43 MB are in use, where 60 tests had left 329 MB, and no process ends
 early any more (15 did, in 20 minutes with four shards; eight shards now take under 3). To find the next one: a heap dump shows no path to a guest that only a
 class holds (its loader, class data and compiled code are not in it), so compare `GC.class_histogram`'s `dev.apksim.art.Vm`
 with what the dump reaches. `scripts/art-suite-check.py` fails when a process dies.
+
+**An APK that tests itself** (a library's test APK, whose `<instrumentation>` targets its own package) is given as both the app and the
+test APK, by one path or as two copies. ART adds its DEX files once: twice, each class was a duplicate and no test was found
+(`manifest-fixture-self-test.apk` in `InstrumentationTest`).
 
 With the debug Compose APKs built, `python3 scripts/art-guest-check.py` checks the identity and
 outcome of each selected AndroidX test and verifies a child process starts for the remote provider.

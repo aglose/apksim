@@ -574,6 +574,16 @@ class MediaCodecsTest {
 
   private fun bytes(b: ByteBuffer) = ByteArray(b.remaining()).also { b.duplicate().get(it) }
 
+  /** Media3 asks whether a decoder covers a stream that does not say its frame rate with a rate of -1. */
+  @Test
+  fun aPerformancePointTakesAStreamThatDoesNotSay() {
+    val unknown = MediaCodecInfo.VideoCapabilities.PerformancePoint(1280, 720, -1)
+    assertEquals("PerformancePoint(1280x720@1)", unknown.toString())
+    assertEquals(MediaCodecInfo.VideoCapabilities.PerformancePoint(1280, 720, 1), unknown)
+    assertTrue(MediaCodecInfo.VideoCapabilities.PerformancePoint.FHD_30.covers(unknown))
+    assertEquals("PerformancePoint(16x16@30)", MediaCodecInfo.VideoCapabilities.PerformancePoint(0, -1, 30).toString())
+  }
+
   @Test
   fun anH264EncodersPicturesAreTheOnesThatWentIn() {
     val listed = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in it.supportedTypes }

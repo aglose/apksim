@@ -19,13 +19,17 @@ public final class MediaCodecInfo$VideoCapabilities$PerformancePoint {
 
   public MediaCodecInfo$VideoCapabilities$PerformancePoint(int width, int height, int rate) { this(width, height, rate, rate, new Size(16, 16)); }
   public MediaCodecInfo$VideoCapabilities$PerformancePoint(int width, int height, int rate, int max, Size block) {
-    if (width <= 0 || height <= 0 || rate <= 0 || block.getWidth() < 1 || block.getHeight() < 1) throw new IllegalArgumentException();
+    powerOfTwo(block.getWidth(), "block width");
+    powerOfTwo(block.getHeight(), "block height");
     blockWide = Math.max(1, (block.getWidth() + 15) / 16);
     blockHigh = Math.max(1, (block.getHeight() + 15) / 16);
-    across = up(up(width, 16), blockWide) * blockWide;
-    down = up(up(height, 16), blockHigh) * blockHigh;
-    this.rate = Math.max(rate, max);
-    blocksPerSecond = (long) rate * across * down;
+    across = up(up(Math.max(1, width), 16), blockWide) * blockWide;
+    down = up(up(Math.max(1, height), 16), blockHigh) * blockHigh;
+    this.rate = Math.max(1, Math.max(rate, max)); // Media3 asks with -1 for a stream that does not say
+    blocksPerSecond = (long) Math.max(1, rate) * across * down;
+  }
+  private static void powerOfTwo(int value, String what) {
+    if (value == 0 || (value & value - 1) != 0) throw new IllegalArgumentException(what + " (" + value + ") must be a power of 2");
   }
   private static int up(int n, int by) { return (n + by - 1) / by; }
 

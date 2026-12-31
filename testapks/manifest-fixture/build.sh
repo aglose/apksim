@@ -32,14 +32,17 @@ sed '/<application /,/enableOnBackInvokedCallback="false">/ s/ *android:enableOn
 [[ "$(grep -c 'enableOnBackInvokedCallback="false"' "$OUT/AndroidManifest.xml")" == 1 ]]  # the activity-alias keeps its own
 package "$OUT/AndroidManifest.xml" manifest-fixture-default-back.apk
 # The test APKs: their own classes only.
-tests() {  # SOURCES APK
+tests() {  # SOURCES APK [MANIFEST]
   rm -rf "$OUT/testclasses" "$OUT/dex/classes.dex"
   javac --release 11 -nowarn -cp "$ANDROID_JAR:$OUT/classes:$ROOT/work/lib/junit-4.13.2.jar:$ROOT/work/lib/monitor-1.8.0.jar" \
     -d "$OUT/testclasses" $(find "$HERE/$1" -name "*.java")
   (cd "$OUT/testclasses" && jar cf "$OUT/test.jar" .)
   java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 28 --lib "$ANDROID_JAR" --classpath "$OUT/in.jar" \
     --output "$OUT/dex" "$OUT/test.jar"
-  package "$HERE/test/AndroidManifest.xml" "$2"
+  package "${3:-$HERE/test/AndroidManifest.xml}" "$2"
 }
 tests test/src manifest-fixture-test.apk
 tests test-commands manifest-fixture-commands-test.apk  # for scripts/service-plugin-check.sh
+# One that tests itself, as a library's test APK does.
+sed 's/targetPackage="[^"]*"/targetPackage="dev.apksim.manifestfixture.test"/' "$HERE/test/AndroidManifest.xml" > "$OUT/AndroidManifest.xml"
+tests test-self manifest-fixture-self-test.apk "$OUT/AndroidManifest.xml"

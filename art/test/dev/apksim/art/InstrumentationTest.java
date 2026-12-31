@@ -448,6 +448,9 @@ public final class InstrumentationTest {
     if (!results(wrong, -2, 1).equals(List.of(ruleTest)) || !wrong.contains("the @ClassRule expected")
         || !wrong.contains("@AfterClass expected") || !wrong.contains("the @ClassRule's end expected")) throw new AssertionError(wrong);
 
+    Path self = apk("manifest", "-self-test");
+    if (!results(run(0, self, self, Map.of()), 0, 1).equals(List.of("theAppIsTheTest"))) throw new AssertionError("an APK that tests itself");
+
     Map<String, String> only = Map.of("class", CLASS + "#" + METHOD);
     String failed = run(1, apk("manifest", "-process"), TEST, only);
     if (!results(failed, -2, 1).equals(List.of(METHOD)) || !failed.contains("stack=java.lang.AssertionError")

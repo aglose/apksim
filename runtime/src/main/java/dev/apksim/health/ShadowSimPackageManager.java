@@ -53,6 +53,30 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     return info != null ? info : super.getInstrumentationInfo(name, flags);
   }
 
+  /** The system refuses a class the app's manifest lacks. Robolectric keeps a state for any name. */
+  @Implementation
+  @Override
+  protected void setComponentEnabledSetting(android.content.ComponentName component, int state, int flags) {
+    if (component.getPackageName().equals(ownPackage()) && !declared(component)) {
+      throw new IllegalArgumentException("Component class " + component.getClassName() + " does not exist in " + component.getPackageName());
+    }
+    super.setComponentEnabledSetting(component, state, flags);
+  }
+
+  private boolean declared(android.content.ComponentName component) {
+    PackageInfo all;
+    try {
+      all = super.getPackageInfo(component.getPackageName(), PackageManager.GET_ACTIVITIES | PackageManager.GET_RECEIVERS
+          | PackageManager.GET_SERVICES | PackageManager.GET_PROVIDERS | PackageManager.MATCH_DISABLED_COMPONENTS);
+    } catch (PackageManager.NameNotFoundException e) {
+      return true; // before the package is installed here: super's to answer
+    }
+    for (android.content.pm.ComponentInfo[] kind : new android.content.pm.ComponentInfo[][] {all.activities, all.receivers, all.services, all.providers}) {
+      if (kind != null) for (android.content.pm.ComponentInfo info : kind) if (component.getClassName().equals(info.name)) return true;
+    }
+    return false;
+  }
+
   @Implementation
   @Override
   protected PackageInfo getPackageInfo(String packageName, int flags) throws PackageManager.NameNotFoundException {

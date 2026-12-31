@@ -297,7 +297,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   where an empty answer could pass a test.
   Menus, dialogs, bottom sheets, date pickers and `AndroidView` work in the apps tried. Taps, flings and animations take real
   time, so wait for a change before checking for it. Compose costs time and memory here: see [Measuring it](#measuring-it).
-- `android.os.FileObserver` reports changes the app makes to its own files. Windows added through `WindowManager` must belong
+- `android.os.FileObserver` and `java.nio.file.WatchService` report changes the app makes to its own files. Windows added through `WindowManager` must belong
   to an activity. Its dialogs share its activity token. A panel needs a parent window token.
   Overlays above other apps are refused, as without the permission on a phone.
 - The built-in keyboard offers one layout for the device locale. A focused window can have an active

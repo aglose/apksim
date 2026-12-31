@@ -1,11 +1,13 @@
 package dev.apksim.composeapp
 
+import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -30,6 +32,15 @@ class PackageIconTest {
 
   @Test fun aPackageThatIsNotInstalledHasNone() {
     assertThrows(PackageManager.NameNotFoundException::class.java) { packages.getApplicationIcon("no.such.app") }
+  }
+
+  /** An app that switches its icon asks for aliases that a build of its own (a test APK) may not declare. */
+  @Test fun aComponentTheManifestLacksHasTheDefaultState() {
+    val none = ComponentName(context, "no.such.Alias")
+    assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, packages.getComponentEnabledSetting(none))
+    assertThrows(IllegalArgumentException::class.java) {
+      packages.setComponentEnabledSetting(none, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+    }
   }
 
   private fun pixels(icon: Drawable): Bitmap {

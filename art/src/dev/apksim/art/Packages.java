@@ -27,13 +27,14 @@ final class Packages {
   private static final int UID = 10000;
   private static final String WEBVIEW = "com.android.webview";
   private static final int WEBVIEW_UID = 10001;
+  private static final java.util.UUID INTERNAL = java.util.UUID.fromString("41217664-9172-527a-b3d5-edabb50a7d69"); // StorageManager.UUID_DEFAULT
 
   static boolean hasWebView(Vm vm) { return vm.nativeWebView || dev.apksim.webview.Mac.installed(); }
 
   /** Identify our installed adapter without claiming a Chromium version or browser features. */
   static Obj webView(Vm vm, boolean appOnly) {
     Obj app = Beans.make(vm, P + "ApplicationInfo;", "packageName", WEBVIEW, "enabled", 1,
-        "uid", WEBVIEW_UID, "name", "apksim WebView", "flags", 1);
+        "uid", WEBVIEW_UID, "name", "apksim WebView", "flags", 1, "storageUuid", INTERNAL);
     return appOnly ? app : Beans.make(vm, P + "PackageInfo;", "packageName", WEBVIEW,
         "versionName", "1.0-apksim", "versionCode", 1, "longVersionCode", 1L, "applicationInfo", app);
   }
@@ -225,7 +226,7 @@ final class Packages {
         "minSdkVersion", manifest.minSdk(), "descriptionRes", info.reference("description"), "category", info.number("appCategory", -1),
         "backupAgentName", info.attribute("backupAgent"), "appComponentFactory", info.attribute("appComponentFactory"),
         "enabled", of(vm).enabled.getOrDefault(pkg, 0) >= 2 ? 0 : 1, "onBackInvokedCallbackEnabled", manifest.platformBack() ? 1 : 0, "compileSdkVersion", manifest.compileSdk(),
-        "compileSdkVersionCodename", manifest.compileSdkName(), "storageUuid", java.util.UUID.fromString("41217664-9172-527a-b3d5-edabb50a7d69")};
+        "compileSdkVersionCodename", manifest.compileSdkName(), "storageUuid", INTERNAL};
     for (int i = 0; i < values.length; i += 2) Beans.set(out, (String) values[i], values[i + 1]);
     return out;
   }
@@ -384,6 +385,7 @@ final class Packages {
       Beans.set(out, "requestedPermissionsFlags", states);
     }
     if ((flags & 0x40) != 0) Beans.set(out, "signatures", signatures());
+    if ((flags & 0x100) != 0) Beans.set(out, "gids", manifest.permissions().contains("android.permission.INTERNET") ? new int[]{3003} : new int[0]); // inet
     if ((flags & 0x08000000) != 0 && !certificates().isEmpty()) Beans.set(out, "signingInfo", vm.allocate(P + "SigningInfo;"));
     return out;
   }
@@ -689,8 +691,8 @@ final class Packages {
       case "getApplicationLabel(" + P + "ApplicationInfo;)Ljava/lang/CharSequence;" -> { return label(vm, (Obj) a[0]); }
       case "getApplicationIcon(" + P + "ApplicationInfo;)" + DRAWABLE -> { return vm.call(a[0], "loadIcon", "(" + PM + ")" + DRAWABLE, vm.allocate(PM)); }
       case "getApplicationIcon(" + S + ")" + DRAWABLE -> {
-        if (!pkg(vm).equals(a[0])) throw missing(vm, a[0]);
-        return vm.call(application(vm, 0), "loadIcon", "(" + PM + ")" + DRAWABLE, vm.allocate(PM));
+        Object app = pkg(vm).equals(a[0]) ? application(vm, 0) : vm.call(vm.allocate(PM), "getApplicationInfo", "(" + S + "I)" + P + "ApplicationInfo;", a[0], 0);
+        return vm.call(app, "loadIcon", "(" + PM + ")" + DRAWABLE, vm.allocate(PM));
       }
       case "getDefaultActivityIcon()" + DRAWABLE -> { return Drawables.load(vm, 0x01080093); } // sym_def_app_icon
       case "getActivityIcon(" + Component.TYPE + ")" + DRAWABLE -> {

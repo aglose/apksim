@@ -124,8 +124,7 @@ public final class HostArmTest {
 
   private static WeakReference<Vm> ended() throws Exception {
     Vm vm = vm();
-    // Not calibrate, after which either way of running a library leaves a closed VM reachable.
-    check("Sensor", vm.callStatic(MAIN, "label", "(Ljava/lang/String;)Ljava/lang/String;", "rosneS"));
+    calls(vm); // This thread, like a test run's main one, outlives the VM whose native code it ran.
     vm.threads.close();
     return new WeakReference<>(vm);
   }
