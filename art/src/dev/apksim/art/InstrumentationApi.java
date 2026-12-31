@@ -259,14 +259,19 @@ final class InstrumentationApi {
       Framework app = vm.framework;
       while (!completion.isDone()) {
         vm.threads.checkFailure();
+        boolean worked = false;
         if (!app.finished()) app.turn();
-        else if (!app.pending.isEmpty()) Launches.run(app, app.pending.remove());
-        else {
+        else if (!app.pending.isEmpty()) {
+          Launches.run(app, app.pending.remove());
+          worked = true;
+        } else {
           // A ValueAnimator belongs to its Looper even before any activity has launched.
-          app.loopers.dispatch(app.now());
+          worked = app.loopers.dispatch(app.now());
           app.animators.animateNanos(app.nowNanos());
         }
-        FutureTask<Object> task = api.requests.poll(app.finished() ? 1 : Math.min(2, app.nextDelay()), TimeUnit.MILLISECONDS);
+        // No wait after a message: a page that posts one each millisecond would fill the queue faster than it empties.
+        long wait = !app.finished() ? Math.min(2, app.nextDelay()) : worked ? 0 : 1;
+        FutureTask<Object> task = api.requests.poll(wait, TimeUnit.MILLISECONDS);
         if (task != null) task.run();
       }
       await(completion);
