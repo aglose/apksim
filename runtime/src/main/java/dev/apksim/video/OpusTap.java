@@ -4,6 +4,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,12 +27,15 @@ import java.util.function.IntFunction;
  * stream ends (the partial frame padded with silence, then a frame of silence when the encoder's lookahead still holds
  * the sound's last samples, and the next chunk starts another) when the track pauses, stops or is flushed
  * ({@link #end}), and otherwise once the track has written nothing for {@link #QUIET_NS} and what it wrote has played,
- * {@link #END_US} past the time of its last sample, so that the end reaches the page well within its 120 ms. END_US is
- * more than {@link #JOIN_US}: on the Mac a playing track writes in bursts up to 340 ms apart, and a burst comes up to
- * 35 ms after the time its previous one's samples end (its own time moving by as much; 35 of 223 gaps came after it,
- * median 14 ms); a write later than JOIN_US past that is a new start on the page anyway. A track released, or not heard from for {@link #IDLE_NS}, has its
- * encoder closed, and a chunk of a released track still in the queue is dropped. A stream whose encoding fails is
- * closed and dropped (its next chunk opens another), so one track's failure never silences the others or the thread.
+ * {@link #END_US} past the time of its last sample, so that the end reaches the page well within its 120 ms. A track
+ * whose next write is already queued, behind another track's slow encoder, has not gone quiet ({@link #WAITING}): its
+ * stream goes on, unless that write itself came after the sound had ended. END_US is more than {@link #JOIN_US}: on
+ * the Mac a playing track writes in bursts up to 340 ms apart, and a burst comes up to 35 ms after the time its
+ * previous one's samples end (its own time moving by as much; 35 of 223 gaps came after it, median 14 ms); a write
+ * later than JOIN_US past that is a new start on the page anyway. A track released, or not heard from for {@link
+ * #IDLE_NS}, has its encoder closed, and a chunk of a released track still in the queue is dropped. A stream whose
+ * encoding fails is closed and dropped (its next chunk opens another), so one track's failure never silences the
+ * others or the thread.
  */
 final class OpusTap {
   private OpusTap() {}
@@ -45,8 +49,12 @@ final class OpusTap {
   static final long IDLE_NS = 30_000_000_000L;
   static final int MAX_QUEUED = 1000;  // 20 s of 20 ms chunks
 
-  /** One write of a track; [frames] {@link #RELEASE} or {@link #END} for those events. */
-  record Chunk(int track, int rate, int channels, short[] pcm, int frames, long presented, boolean buffered) {
+  /** One write of a track, at [at] (nanoTime); [frames] {@link #RELEASE} or {@link #END} for those events. */
+  record Chunk(int track, int rate, int channels, short[] pcm, int frames, long presented, boolean buffered, long at) {
+    Chunk(int track, int rate, int channels, short[] pcm, int frames, long presented, boolean buffered) {
+      this(track, rate, channels, pcm, frames, presented, buffered, System.nanoTime());
+    }
+
     Chunk(int track, int rate, int channels, short[] pcm, int frames, long presented) {
       this(track, rate, channels, pcm, frames, presented, false);
     }
@@ -69,6 +77,8 @@ final class OpusTap {
   // Unbounded, so a release or an end always gets in behind the chunks before it; the chunks are counted in QUEUED.
   private static final LinkedBlockingQueue<Chunk> QUEUE = new LinkedBlockingQueue<>();
   private static final AtomicInteger QUEUED = new AtomicInteger();
+  /** How many of each track's writes are in QUEUE (no entry for none): such a track has not gone quiet. */
+  private static final ConcurrentHashMap<Integer, Integer> WAITING = new ConcurrentHashMap<>();
   private static final AtomicInteger FAILURES = new AtomicInteger();
   private static Thread thread;
   private static volatile Consumer<String> out;
@@ -93,6 +103,7 @@ final class OpusTap {
       QUEUED.decrementAndGet();
       return;
     }
+    WAITING.merge(chunk.track, 1, Integer::sum);  // before it is queued: never missing for one that is
     QUEUE.offer(chunk);
   }
 
@@ -131,7 +142,10 @@ final class OpusTap {
       }
       long nowNs = System.nanoTime();
       if (c != null) {
-        if (c.frames >= 0) QUEUED.decrementAndGet();
+        if (c.frames >= 0) {
+          QUEUED.decrementAndGet();
+          WAITING.computeIfPresent(c.track, (track, n) -> n == 1 ? null : n - 1);
+        }
         try {
           take(streams, released, c, nowNs);
         } catch (RuntimeException e) {
@@ -143,6 +157,8 @@ final class OpusTap {
       waitNs = 10_000_000L;  // and less when a stream's end is due sooner, so that it goes out on time
       for (Iterator<Stream> it = streams.values().iterator(); it.hasNext(); ) {
         Stream s = it.next();
+        // Its next write waits behind a slow encoder's: the stream goes on (or ends in take, had it ended by then).
+        if (WAITING.containsKey(s.track)) continue;
         try {
           if (s.partialDue(nowUs, nowNs)) s.end();
           waitNs = Math.max(500_000L, Math.min(waitNs, s.untilDueNs(nowUs, nowNs)));
@@ -194,7 +210,10 @@ final class OpusTap {
         if (sink != null) sink.accept(line);
       }));
     }
-    s.add(c, nowNs);
+    // Written after the sound had ended, but taken before the thread, held up by another track, came to end it.
+    long atUs = System.currentTimeMillis() * 1000L - (System.nanoTime() - c.at) / 1000;
+    if (c.presented - s.writtenEnd() > JOIN_US && s.partialDue(atUs, c.at)) s.end();
+    s.add(c, c.at);
   }
 
   /** A stream whose encoding threw: closed and forgotten (the track's next chunk opens a fresh one). Reported once. */

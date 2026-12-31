@@ -107,6 +107,101 @@ public final class OpusTapCheck {
     return Long.parseLong(line.split(" ")[1]);
   }
 
+  private static short[] ones(int frames) {
+    short[] p = new short[frames];
+    java.util.Arrays.fill(p, (short) 1000);
+    return p;
+  }
+
+  private static void sleep(long ms) {
+    waitFor(() -> false, ms);
+  }
+
+  /**
+   * While one track's encoder is slow, what the others wrote waits in the queue. Track 40 + 10 n writes 10 ms, half a
+   * packet; the encoder of 41 + 10 n then holds the thread until the gate opens, 100 ms on.
+   */
+  private static void slowNeighbour(List<String> out, List<Keeper> opened) {
+    short[] half = ones(480), full = ones(960);
+    for (int n = 0; n < 5; n++) {
+      java.util.concurrent.Semaphore gate = new java.util.concurrent.Semaphore(0);
+      java.util.concurrent.atomic.AtomicInteger encoding = new java.util.concurrent.atomic.AtomicInteger();
+      java.util.concurrent.atomic.AtomicBoolean slow = new java.util.concurrent.atomic.AtomicBoolean();
+      OpusTap.opener = ch -> {
+        Keeper e = !slow.getAndSet(false) ? new Keeper() : new Keeper() {
+          @Override
+          public int encode(short[] pcm, int offset, byte[] to) {
+            encoding.incrementAndGet();
+            gate.acquireUninterruptibly();
+            return super.encode(pcm, offset, to);
+          }
+        };
+        opened.add(e);
+        return e;
+      };
+      int track = 40 + 10 * n, other = track + 1, first = opened.size();
+      long now = System.currentTimeMillis() * 1000L;
+      OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, half, 480, now));
+      waitFor(() -> opened.size() > first, 2000);
+      Keeper mine = opened.get(first);
+      slow.set(true);
+      OpusTap.offer(new OpusTap.Chunk(other, 48000, 1, full, 960, now));
+      waitFor(() -> encoding.get() > 0, 2000);  // the thread is in the other's encoder
+      // A second write of the other track: the idle check that runs after it knows how long this track was quiet.
+      if (n != 3) OpusTap.offer(new OpusTap.Chunk(other, 48000, 1, full, 960, now + 20_000));
+      switch (n) {
+        case 0 -> {
+          OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, half, 480, now + 10_000));
+          sleep(100);
+          gate.release(1000);
+          waitFor(() -> count(out, track) >= 1, 2000);
+          sleep(100);
+          check(mine.frames.size() == 2 && mine.frames.get(0)[959] == 1000 && trailingZeros(mine.frames, 1) == 960,
+              "two 10 ms writes, the second queued behind a slow track, share one packet (" + mine.frames.size()
+                  + " packets, 2 wanted: the sound's and the lookahead's)");
+        }
+        case 1 -> {
+          OpusTap.end(track);
+          OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, half, 480, now + 10_000));
+          sleep(100);
+          gate.release(1000);
+          waitFor(() -> count(out, track) >= 2, 2000);
+          check(mine.frames.size() == 2 && mine.frames.get(0)[480] == 0 && mine.frames.get(1)[0] == 1000,
+              "a stop between two queued writes still ends the stream there");
+        }
+        case 2 -> {
+          OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, half, 480, now + 10_000));
+          OpusTap.release(track);
+          sleep(100);
+          gate.release(1000);
+          waitFor(() -> mine.closed, 2000);
+          check(mine.closed && mine.frames.get(0)[959] == 1000, "a release behind a queued write: the write first, then the encoder is closed");
+        }
+        case 3 -> {
+          sleep(100);
+          OpusTap.offer(new OpusTap.Chunk(track, 48000, 1, half, 480, now + 100_000));  // written once the first was long over
+          gate.release(1000);
+          waitFor(() -> count(out, track) >= 2, 2000);
+          List<String> got;
+          synchronized (out) {
+            got = out.stream().filter(l -> l.split(" ")[2].equals("" + track)).toList();
+          }
+          check(got.size() == 2 && time(got.get(0)) == now - 6500 && time(got.get(1)) == now + 100_000 - 6500 && mine.frames.get(0)[480] == 0,
+              "a write that came after the sound had ended starts a stream of its own, however late it is taken");
+        }
+        default -> {
+          for (int i = 0; i < 8; i++) OpusTap.offer(new OpusTap.Chunk(other, 48000, 1, full, 960, now + (i + 2) * 20_000));
+          sleep(100);
+          gate.release(2);  // its first two packets, no more
+          boolean ended = waitFor(() -> count(out, track) >= 1, 2000);
+          check(ended && count(out, other) == 2, "a track with nothing queued ends though another's writes still wait ("
+              + count(out, other) + " of 10 of them done)");
+          gate.release(1000);
+        }
+      }
+    }
+  }
+
   public static void main(String[] args) {
     // The resampler on tones: exact timeline (output j at input j*rate/48000), unity gain, a clean signal.
     for (int rate : new int[] {44100, 22050, 16000, 32000, 96000, 44056}) {
@@ -317,6 +412,8 @@ public final class OpusTapCheck {
     gate.countDown();
     waitFor(() -> t23.closed, 5000);
     check(t23.closed, "a release behind " + OpusTap.MAX_QUEUED + " queued chunks still closes its track's encoder");
+
+    slowNeighbour(out, opened);
 
     // OpusEncoder itself, where it loads (the Mac's AudioToolbox, the image's libopus): mono and stereo, closed twice,
     // used after closing.

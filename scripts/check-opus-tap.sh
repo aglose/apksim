@@ -5,7 +5,8 @@
 # in, the end of a sound held while the track writes and sent padded once quiet and played (at most 66.5 ms after its
 # time), then a frame of silence when the encoder's lookahead still holds its last samples, 48 kHz mono as given. On
 # its thread: an encoder's error closes the stream and the track goes on with a new one, a write queued after its
-# track's release opens no encoder, and a release behind a full queue is not dropped. Where work/runtime has the
+# track's release opens no encoder, and a release behind a full queue is not dropped; behind another track's slow encoder,
+# a stream whose next write is queued goes on, and one with nothing queued ends. Where work/runtime has the
 # encoder (libaudioenc), OpusEncoder itself: mono and stereo, closed twice, used after closing. Exits 1 if any check
 # fails. Needs work/apksim.jar (scripts/build.sh).
 set -euo pipefail
