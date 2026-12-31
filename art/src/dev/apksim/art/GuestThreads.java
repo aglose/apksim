@@ -243,6 +243,13 @@ final class GuestThreads implements AutoCloseable {
   /** The thread's host, once started. */
   Thread running(Obj self) { return ((State) self.data).host; }
 
+  /** Called on the worker itself when allocating its ARM CPU. */
+  boolean virtualWorker() {
+    Thread host = Thread.currentThread();
+    if (host instanceof Worker) return false;
+    synchronized (live) { return virtual.containsKey(host); }
+  }
+
   Obj guest(Thread host) {
     if (host == primary) return main;
     if (host instanceof Worker w) return w.self;

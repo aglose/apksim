@@ -121,6 +121,31 @@ public final class ArmDetachedTest {
     if (expected != actual) throw new AssertionError("expected " + expected + ", got " + actual);
   }
 
+  /** One virtual pthread needs another to end its busy loop, even with just one carrier. */
+  private static long spinCode(ArmMemory mem) {
+    var code = java.nio.ByteBuffer.allocate(36).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    code.putInt(0x52800021).putInt(0x889ffc01); // mov w1, #1; stlr w1, [x0]
+    code.putInt(0x88dffc01).putInt(0x7100043f).putInt(0x54ffffc0).putInt(0xd65f03c0); // ldar w1,[x0]; cmp w1,#1; b.eq -8; ret
+    code.putInt(0x52800041).putInt(0x889ffc01).putInt(0xd65f03c0); // mov w1, #2; stlr w1, [x0]; ret
+    return mem.executable(code.array());
+  }
+
+  private static void overflow(ArmRuntime rt, long create, long out, long attr, long spin) throws Exception {
+    long flag = out + 8;
+    rt.mem.release(flag, 4, 0);
+    try {
+      for (int stage = 1; stage <= 2; stage++) {
+        check(0, rt.function(create, out, attr, stage == 1 ? spin : spin + 24, flag));
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (rt.mem.acquire(flag, 4) != stage) {
+          rt.vm.threads.checkFailure();
+          if (System.nanoTime() >= end) throw new AssertionError("virtual pthread " + stage + " did not run");
+          Thread.sleep(1);
+        }
+      }
+    } finally { rt.mem.release(flag, 4, 2); }
+  }
+
   /** The fan-out of NativeLoaderTest.threadAttributesReachTheThread through pthread_create. */
   private static void pthreads() throws Exception {
     Vm vm = new Vm(List.of(), "fixture");
@@ -129,17 +154,19 @@ public final class ArmDetachedTest {
       ArmRuntime rt = vm.natives.armRuntime();
       ArmRuntime.State state = rt.state();
       ArmMemory mem = rt.mem;
-      long attr = mem.allocate(56), sem = mem.allocate(16), out = mem.allocate(8), wait = rt.resolve("sem_wait");
+      long attr = mem.allocate(56), sem = mem.allocate(16), out = mem.allocate(16), wait = rt.resolve("sem_wait");
       check(0, rt.function(rt.resolve("pthread_attr_init"), attr));
       check(0, rt.function(rt.resolve("pthread_attr_setdetachstate"), attr, 1));
       check(0, rt.function(rt.resolve("sem_init"), sem, 0, 0));
       int count = MODERN ? 600 : 4;
+      long spin = MODERN ? spinCode(mem) : 0;
       long create = rt.resolve("pthread_create"), before = mem.used();
       for (int i = 0; i < count; i++) check(0, rt.function(create, out, attr, wait, sem));
-      var all = threads.liveThreads();
-      check(count + 1, all.size());
+      check(count + 1, threads.liveThreads().size());
       check(Math.max(0, count - GuestThreads.MAX_DETACHED), virtuals(threads));
       check(22, rt.function(rt.resolve("pthread_join"), mem.read(out, 8), 0));
+      if (MODERN) overflow(rt, create, out, attr, spin);
+      var all = threads.liveThreads();
       for (int i = 0; i < count; i++) check(0, rt.function(rt.resolve("sem_post"), sem));
       finish(threads, all);
       check(before, mem.used());
@@ -148,6 +175,8 @@ public final class ArmDetachedTest {
   }
 
   public static void main(String[] args) throws Exception {
+    // Set before the first virtual thread in this test JVM. A second carrier can hide starvation.
+    if (MODERN) System.setProperty("jdk.virtualThreadScheduler.parallelism", "1");
     limits();
     busy();
     pthreads();

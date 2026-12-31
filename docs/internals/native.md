@@ -32,8 +32,12 @@ round still needs `fork`.
 `ArmRuntime` releases the attachment after TLS and signal cleanup. Only a joinable pthread retains
 its result. The first 256 detached interpreted pthreads use platform threads when slots are available.
 On JDK 21+ additional ones use virtual threads with stable guest TIDs. They can park without tying
-up a carrier. Busy loops on all carriers can still starve other overflow workers. Their per-thread
-CPU clocks read zero. New unshared EGL contexts use software. Binding an existing GPU context
+up a carrier. To let another virtual pthread break a spin loop, the overflow CPU yields at the first
+dispatch check after 65,536 instructions. It checks after each translated region, which can itself
+run about a million instructions. Platform CPUs keep the usual 1,000-region batch. The single-carrier
+test starts two more pthreads behind 600 parked ones and needs the second to stop the first.
+Pinned host calls and separately dispatched signal handlers can still monopolize a carrier.
+Overflow workers' per-thread CPU clocks read zero. New unshared EGL contexts use software. Binding an existing GPU context
 fails with `EGL_BAD_ACCESS` and sharing one fails with `EGL_BAD_ALLOC` because the native context
 belongs to one OS thread. `ArmDetachedTest` checks a busy group, 600 simultaneous pthreads, the combined cap of
 1,024 and the Java 17 fallback. Platform workers and timers still share a limit of 512.

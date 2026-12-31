@@ -99,7 +99,7 @@ final class ArmRuntime {
 
     ArmCpu cpu() {
       if (cpus.size() == depth) {
-        ArmCpu cpu = new ArmCpu(mem);
+        ArmCpu cpu = new ArmCpu(mem, nativeThread && host == null && vm.threads.virtualWorker());
         cpu.tls = tls;
         cpu.state = this;
         cpus.add(cpu);

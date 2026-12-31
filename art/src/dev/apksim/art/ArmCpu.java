@@ -40,7 +40,18 @@ final class ArmCpu {
   /** After a fault: pc and the registers are those of the instruction that caused it. */
   boolean exact;
 
-  ArmCpu(ArmMemory mem) { this.mem = mem; }
+  // A translated loop can run a million instructions per piece. An overflow pthread must give
+  // other virtual threads a turn even if it spins without ever calling a blocking function.
+  private static final int QUANTUM = 1 << 16;
+  private final int batch;
+  private long nextCheck;
+
+  ArmCpu(ArmMemory mem) { this(mem, false); }
+
+  ArmCpu(ArmMemory mem, boolean virtual) {
+    this.mem = mem;
+    batch = virtual ? 1 : 1000;
+  }
 
   int rounding() { return fpcr >>> 22 & 3; }
 
@@ -58,6 +69,7 @@ final class ArmCpu {
     x[30] = RETURN;
     exclusiveBytes = 0;
     instructions = 0;
+    nextCheck = batch == 1 ? Math.min(QUANTUM, LIMIT) : LIMIT;
     long at = address;
     int level = depth;
     while (true) {
@@ -116,7 +128,7 @@ final class ArmCpu {
     ArmBlocks blocks = mem.blocks;
     ArmBlocks.Page[] pages = blocks.table;
     ArmSignals.Inbox inbox = state == null ? NOTHING : state.inbox;
-    int left = 1000; // pieces of translated code before the next look at what changes seldom
+    int left = batch; // pieces of translated code before the next look at what changes seldom
     while (at != ret && x[31] <= sp && at != RETURN) {
       // From one piece to the next, a few instructions each in Skia's software pipeline.
       if (at >>> 12 < pages.length && (at & 3) == 0 && inbox.pending == 0 && --left != 0) {
@@ -134,9 +146,13 @@ final class ArmCpu {
           }
         }
       }
-      left = 1000;
-      if (instructions >= LIMIT)
-        throw new UnsupportedOperationException("ARM64 instruction limit at 0x" + Long.toHexString(at));
+      left = batch;
+      if (instructions >= nextCheck) {
+        if (instructions >= LIMIT)
+          throw new UnsupportedOperationException("ARM64 instruction limit at 0x" + Long.toHexString(at));
+        nextCheck = Math.min(LIMIT, instructions + QUANTUM);
+        Thread.yield();
+      }
       if (at >>> 24 == 0x70 && (at & 3) == 0) {
         exact = false;
         trap(at);
