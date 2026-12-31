@@ -262,7 +262,11 @@ final class ArmLooper {
       case 1, 4, 6, 7, 9 -> System.nanoTime();
       case 5 -> System.currentTimeMillis() * 1_000_000L; // coarse
       case 2 -> Stats.cpuMillis() * 1_000_000L;
-      case 3 -> java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime();
+      case 3 -> {
+        // Match /proc and remote thread clocks on a JVM without CPU accounting for this worker.
+        var bean = java.lang.management.ManagementFactory.getThreadMXBean();
+        yield bean.isCurrentThreadCpuTimeSupported() ? Math.max(0, bean.getCurrentThreadCpuTime()) : 0;
+      }
       default -> throw new UnsupportedOperationException("ARM64 clock " + id);
     };
   }

@@ -306,6 +306,8 @@ final class Angle extends Gles {
     } finally { LOCK.unlock(); }
   }
 
+  @Override boolean canBind() { return !Thread.currentThread().isVirtual(); }
+
   @Override Context context(Context share) {
     Ctx made = create(share == null ? 0 : ((Ctx) share).handle);
     if (made != null && share != null) {
@@ -416,6 +418,8 @@ final class Angle extends Gles {
     }
 
     // ---- EGL ----
+
+    @Override boolean canBind() { return Angle.this.canBind(); }
 
     @Override boolean bind(SoftwareEgl.Surface draw, SoftwareEgl.Surface read) {
       LOCK.lock();

@@ -22,6 +22,7 @@ abstract class Gles {
   abstract static class Context implements Target {
     /** Makes it the calling thread's context. False if the library refuses. */
     abstract boolean bind(SoftwareEgl.Surface draw, SoftwareEgl.Surface read);
+    abstract boolean canBind();
     abstract void unbind();
     /** A call with Java's arguments. {@link Platform#MISSING} for a name it does not have. */
     abstract Object gl(String name, Object[] a);
@@ -34,6 +35,8 @@ abstract class Gles {
     abstract void release();
   }
 
+  /** A native current context belongs to an OS thread. */
+  abstract boolean canBind();
   abstract Context context(Context share);
   /** Frees a surface's buffers on the GPU. A context that has them current keeps them until it is unbound. */
   abstract void release(SoftwareEgl.Surface s);

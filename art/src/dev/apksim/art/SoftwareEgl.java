@@ -527,6 +527,9 @@ final class SoftwareEgl {
           if (version != 2 && version != 3) return fail(vm, type, BAD_MATCH);
           Context share = (Context) ((Obj) a[2]).data;
           Gles gles = share == null || share.gpu != null ? Gles.get() : null; // a group shares one kind
+          // A virtual worker may resume on a different carrier after any park. Keep its
+          // own contexts in software without disabling the GPU for platform threads.
+          if (gles != null && !gles.canBind()) gles = null;
           Gles.Context gpu = gles == null ? null : gles.context(share == null ? null : share.gpu);
           if (gpu == null && share != null && share.gpu != null) return fail(vm, type, BAD_ALLOC);
           if (gpu == null && gles != null) Gles.failed("no context");
@@ -593,6 +596,7 @@ final class SoftwareEgl {
               || b.draw == read || b.read == read)) return fail(vm, type, BAD_ACCESS);
           Context c = (Context) ctx.data;
           if (c.gpu != null) {
+            if (!c.gpu.canBind()) return fail(vm, type, BAD_ACCESS);
             if (!c.gpu.bind((Surface) draw.data, (Surface) read.data)) return fail(vm, type, BAD_ALLOC);
             drawn.add((Surface) draw.data);
             drawn.add((Surface) read.data);

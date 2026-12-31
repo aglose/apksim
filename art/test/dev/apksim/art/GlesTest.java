@@ -565,6 +565,26 @@ public final class GlesTest {
     }
   }
 
+  private void virtualWorker() throws Exception {
+    if (!gpu()) return;
+    bind(noContext);
+    var task = new java.util.concurrent.FutureTask<Void>(() -> {
+      check(ArmLooper.clock(3) >= 0, "virtual CPU clock");
+      check((int) egl("eglMakeCurrent", null, display, surface, surface, context) == 0, "GPU on a carrier");
+      check((int) egl("eglGetError", null) == 0x3002, "EGL_BAD_ACCESS");
+      Object software = context(noContext);
+      bind(software);
+      check(!gpu(), "software on a virtual worker");
+      bind(noContext);
+      egl("eglDestroyContext", null, display, software);
+      return null;
+    });
+    Thread.class.getMethod("startVirtualThread", Runnable.class).invoke(null, task);
+    task.get(5, java.util.concurrent.TimeUnit.SECONDS);
+    bind(context);
+    check(gpu() && Gles.get() != null, "GPU still available on the platform thread");
+  }
+
   public static void main(String[] args) throws Exception {
     // Simulate ANGLE holding its initialization lock as the main thread answers "renderer".
     var status = new java.util.concurrent.FutureTask<>(Gpu::status);
@@ -585,6 +605,7 @@ public final class GlesTest {
     }
     for (String s : new String[]{"clear", "corners", "triangle", "indices", "blend", "stencil", "cull", "texture", "interleaved", "depth"}) compare(s);
     GlesTest t = new GlesTest(Gpu.Renderer.AUTO);
+    t.virtualWorker();
     t.more();
     t.close();
     flutter();
