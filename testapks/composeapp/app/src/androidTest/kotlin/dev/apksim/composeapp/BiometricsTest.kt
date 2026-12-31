@@ -2,6 +2,7 @@ package dev.apksim.composeapp
 
 import android.app.KeyguardManager
 import android.hardware.biometrics.BiometricManager
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -45,6 +46,15 @@ class BiometricsTest {
     ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
       scenario.onActivity { it.startActivityForResult(confirm!!, 1) }
     }
+  }
+
+  /** What androidx.biometric asks every time. Identity Check is never on here: 20 is BIOMETRIC_ERROR_IDENTITY_CHECK_NOT_ACTIVE. */
+  @Test fun identityCheckIsNotActive() {
+    assumeTrue(Build.VERSION.SDK_INT >= 36)
+    val manager = context.getSystemService(BiometricManager::class.java)
+    val identityCheck = 1 shl 16 // newer than the SDK this is compiled with
+    assertEquals(20, manager.canAuthenticate(identityCheck))
+    assertEquals(canAuthenticate, manager.canAuthenticate(identityCheck or BiometricManager.Authenticators.BIOMETRIC_STRONG))
   }
 
   @Test fun noSecureLockMeansNoFingerprint() {

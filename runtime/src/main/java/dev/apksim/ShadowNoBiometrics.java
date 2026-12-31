@@ -24,13 +24,13 @@ public class ShadowNoBiometrics extends ShadowBiometricManager {
   @Override
   protected int canAuthenticate(int authenticators) {
     PermissionGuards.need(Manifest.permission.USE_BIOMETRIC);
-    return Biometrics.canAuthenticate();
+    return Biometrics.canAuthenticate(authenticators);
   }
 
   @Implementation
   @Override
   protected int canAuthenticate(int userId, int authenticators) {
     PermissionGuards.need(Manifest.permission.USE_BIOMETRIC);
-    return Biometrics.canAuthenticate();
+    return Biometrics.canAuthenticate(authenticators);
   }
 }

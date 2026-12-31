@@ -11,9 +11,9 @@ final class Biometrics {
   static final String KEYGUARD = "Landroid/app/KeyguardManager;";
   static final String FINGERPRINT = "Landroid/hardware/fingerprint/FingerprintManager;";
   static final String REQUEST = "Lcom/android/internal/BiometricRequest;";
-  private static final int STRONG = 0xf, WEAK = 0xff, CREDENTIAL = 0x8000;
+  private static final int STRONG = 0xf, WEAK = 0xff, CREDENTIAL = 0x8000, IDENTITY_CHECK = 0x10000;
   private static final int CANCELED = 5, LOCKOUT = 7, PERMANENT = 9, USER_CANCELED = 10,
-      NONE_ENROLLED = 11, NO_HARDWARE = 12, NO_CREDENTIAL = 14;
+      NONE_ENROLLED = 11, NO_HARDWARE = 12, NO_CREDENTIAL = 14, IDENTITY_CHECK_NOT_ACTIVE = 20;
   private record Request(long id, Obj callback, String title, int allowed, Object negative) {}
 
   private final Vm vm;
@@ -33,7 +33,13 @@ final class Biometrics {
       throw new Vm.Thrown(new SecurityException("Requires android.permission.USE_BIOMETRIC"));
   }
 
+  /**
+   * What a caller allows. Identity Check, which a user turns on for unfamiliar places, is never on here: alone it stays, and
+   * is refused as not active, and beside others it asks for nothing.
+   */
   private static int authenticators(int mask) {
+    if (mask == IDENTITY_CHECK) return mask;
+    mask &= ~IDENTITY_CHECK;
     int biometric = mask & ~CREDENTIAL;
     if (mask == 0 || biometric != 0 && biometric != STRONG && biometric != WEAK)
       throw new Vm.Thrown(new IllegalArgumentException("Unsupported authenticators: " + mask));
@@ -41,6 +47,7 @@ final class Biometrics {
   }
 
   private int availability(int allowed) {
+    if (allowed == IDENTITY_CHECK) return IDENTITY_CHECK_NOT_ACTIVE;
     if ((allowed & CREDENTIAL) != 0) return enrolled ? 0 : NONE_ENROLLED;
     if (!hardware()) return NO_HARDWARE;
     if (!enrolled) return NONE_ENROLLED;

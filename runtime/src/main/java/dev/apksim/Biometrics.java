@@ -109,6 +109,12 @@ final class Biometrics {
     }
   }
 
+  /** Identity Check, which a user turns on for unfamiliar places, is never on here. Beside other authenticators it asks for nothing. */
+  static int canAuthenticate(int authenticators) {
+    return authenticators == BiometricManager.Authenticators.IDENTITY_CHECK
+        ? BiometricManager.BIOMETRIC_ERROR_IDENTITY_CHECK_NOT_ACTIVE : canAuthenticate();
+  }
+
   static int canAuthenticate() {
     return enrolled ? BiometricManager.BIOMETRIC_SUCCESS : BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED;
   }

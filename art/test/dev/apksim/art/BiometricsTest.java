@@ -12,7 +12,7 @@ import java.util.Objects;
 public final class BiometricsTest {
   private static final String PROMPT = "Landroid/hardware/biometrics/BiometricPrompt", FP = "Landroid/hardware/fingerprint/FingerprintManager";
   private static final String BUILDER = PROMPT + "$Builder;", EXECUTOR = "Ljava/util/concurrent/Executor;";
-  private static final int STRONG = 15, WEAK = 255, CREDENTIAL = 0x8000;
+  private static final int STRONG = 15, WEAK = 255, CREDENTIAL = 0x8000, IDENTITY_CHECK = 0x10000;
   private final Vm vm = new Vm(List.of(), "fixture");
   private final List<String> events = new ArrayList<>();
   private long now = 100;
@@ -125,6 +125,11 @@ public final class BiometricsTest {
     expect(1, vm.call(reader, "hasEnrolledFingerprints", "()Z"));
     for (int mask : List.of(WEAK, STRONG, CREDENTIAL, STRONG | CREDENTIAL))
       expect(0, vm.call(manager, "canAuthenticate", "(I)I", mask));
+    // androidx.biometric asks for Identity Check alone to find out whether it is on.
+    expect(20, vm.call(manager, "canAuthenticate", "(I)I", IDENTITY_CHECK));
+    expect(0, vm.call(manager, "canAuthenticate", "(I)I", IDENTITY_CHECK | STRONG));
+    try { vm.call(manager, "canAuthenticate", "(I)I", 0x100000); throw new AssertionError("unknown authenticator accepted"); }
+    catch (Vm.Thrown e) { if (!(e.value instanceof IllegalArgumentException)) throw e; }
     expect(1, vm.call(guard, "isKeyguardSecure", "()Z"));
     expect("Use fingerprint", vm.call(labels, "getButtonLabel", "()Ljava/lang/CharSequence;"));
     expect("Touch the fingerprint sensor", vm.call(labels, "getPromptMessage", "()Ljava/lang/CharSequence;"));
