@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""PostToolUse hook: after `gh pr create` or T3 Code's pull_request_create, remind the session to run pr-reviewer.
+"""PostToolUse hook: after `gh pr create` or T3 Code's pull_request_create, remind the session of the review and its receipt.
 
 Hooks cannot start a subagent themselves, so this adds context to the conversation instead (AGENTS.md, "Git and pull
-requests": every PR gets a review by the pr-reviewer agent, on Sonnet 5.6).
+requests": every PR gets a review by the pr-reviewer agent, on Sonnet 5.6, before its first push).
 """
 import json
 import re
@@ -34,10 +34,12 @@ print(json.dumps({
         "hookEventName": "PostToolUse",
         "additionalContext": (
             "A pull request was just created: " + ", ".join(urls) + ". Per AGENTS.md (\"Git and pull requests\"), "
-            "start the `pr-reviewer` agent (Agent tool, subagent_type \"pr-reviewer\", which runs on Sonnet 5.6) on it "
-            "now, giving it the PR number and this worktree's path. When it reports, check its findings against the "
-            "code, fix those that hold up on the PR's branch and push, post the receipt with "
-            "`scripts/agent-review.py post`, and tell the user what it found and what was fixed or left (with reasons)."
+            "the `pr-reviewer` agent reviews a branch before its first push. If it has not reviewed this change, start it "
+            "now (Agent tool, subagent_type \"pr-reviewer\", which runs on Sonnet 5.6), giving it the PR number and this "
+            "worktree's path; if it has, do not start it again. Either way: check its findings against the code, fix "
+            "those that hold up and are not fixed yet, all in one push (each push starts CI again), post the receipt "
+            "for the current head with main's copy of `scripts/agent-review.py post`, and tell the user what it found "
+            "and what was fixed or left (with reasons)."
         ),
     }
 }))

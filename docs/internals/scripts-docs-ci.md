@@ -1525,6 +1525,13 @@ attempt each: 45 with the workflows of 20 December, 14 with the shorter legs alo
 the slowest tenth; 12 before `affected` ran for device tests again), and 7.5 with 40 places (GitHub Pro). It does not know how long GitHub takes to find a Mac, which on 22 December was 7 to 19 minutes in the
 median and for some jobs never.
 
+Since 30 December 2026 the review comes before the first push (AGENTS.md "Git and pull requests"). It used to start at `gh pr create`, beside
+CI, so its fixes threw away a run that was going. On 29 and 30 December 2026, 215 of 360 pull request runs of `ci.yml`
+were cancelled, and in a sample of 111 runs the cancelled ones had used 54 % of the runner minutes. Of the 132
+cancelled pushes whose commits could be compared, 98 were followed by a new commit on top, 12 minutes later in the
+median, and 10 by a rebase alone. How many of the 98 were for a review is not known (7 say so): count the cancelled
+runs again some days after the change.
+
 Not done: Macs and runners are the account's. With 40 jobs at once (GitHub Pro) the same replay gives 7.5 on average;
 with no limit it would be under 7, which is `changes`, `build` and one leg.
 

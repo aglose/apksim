@@ -1,6 +1,6 @@
 ---
 name: pr-reviewer
-description: Code review of one apksim pull request (or a branch's diff against origin/main) on Sonnet 5.6. Run it after every `gh pr create`, and on any open PR before it is merged. Read-only: it reports findings and never edits, pushes or comments.
+description: Code review of one apksim pull request (or a branch's diff against origin/main) on Sonnet 5.6. Run it on the committed branch before its first push, and on any open PR that has had no review before it is merged. Read-only: it reports findings and never edits, pushes or comments.
 model: claude-sonnet-5-6
 effort: high
 tools: Bash, Read
@@ -17,6 +17,8 @@ worktree path (resolve `SHA=$(git rev-parse HEAD)` once and review `git diff ori
 files at that resolved commit with `git show SHA:PATH` (or `git cat-file --batch`) — after `git fetch` when the commit
 is not local, or via `gh api` when needed — rather than from a potentially dirty working tree or moving `HEAD` (read
 the working tree directly only when asked to review uncommitted edits).
+A branch is usually reviewed before it is pushed: there is no PR and there are no checks to look up, and the title and text
+to judge are the draft you were given. If you were given none, say that the description was not reviewed.
 On a second review of the same PR, look at what changed since the first and whether its findings were dealt with.
 
 ## Rules
@@ -52,8 +54,8 @@ On a second review of the same PR, look at what changed since the first and whet
    title or body (names of the owner's apps, employer, servers, package names, hostnames, IPs, non-noreply emails):
    run `gh pr diff N | scripts/hooks/check-private --text` and pipe the PR's `title` and `body` (from the initial
    `gh pr view` snapshot, or `gh pr view N --json title,body -q '.title + "\n" + .body'`) to
-   `scripts/hooks/check-private --text` (or `--commits origin/main..HEAD` for a branch); it names where a
-   term is, never the term. Report any hit as the top finding. Any
+   `scripts/hooks/check-private --text` (for a branch: `--commits origin/main..HEAD`, and the draft title and text through
+   `--text`); it names where a term is, never the term. Report any hit as the top finding. Any
    `Co-Authored-By` trailer or "Generated with" line is a finding too.
 4. **Regressions and cost**: work added to the launch path or every frame, a translator change that alters output
    it did not mean to (`scripts/translate-all.java` hashes), a new allocation per frame, a cache key that no longer

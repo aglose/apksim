@@ -37,12 +37,13 @@ outside the project wrote them and no collaborator approved; do not approve them
 Oldest number first (a PR cut from another's branch merges after its parent). For each non-draft PR:
 1. Wait in the foreground until every required check passes (`gh pr checks N --required --watch`, repeated if the call
    times out). GitHub decides which are required; do not go by one name.
-2. Review it with the `pr-reviewer` agent (Sonnet 5.6; Copilot reviews are off), unless this conversation already ran it
-   on the PR's current head. Start the reviews of all PRs at once, in parallel, while you wait for checks. Also read
+2. Review it with the `pr-reviewer` agent (Sonnet 5.6; Copilot reviews are off), unless its `agent-review`
+   status on the current head already says "Reviewed" (read the text: the status passes without a review too). Most are
+   reviewed before their first push. Start the reviews of all PRs at once, in parallel, while you wait for checks. Also read
    any human review comments (`gh pr view N --comments`, `gh api repos/aglose/apksim/pulls/N/comments`). Fix
-   confirmed issues on the PR's branch in a worktree and push; ignore nits. Then post the receipt
-   (`scripts/agent-review.py post`). An outside PR whose `agent-review` status says "Reviewed" needs no
-   second one, only a look at its scope and fit.
+   confirmed issues on the PR's branch in a worktree, all in one push; ignore nits. Then post the receipt
+   (`scripts/agent-review.py post`). An outside PR that is already reviewed
+   still needs a look at its scope and fit.
 3. If it conflicts with main, rebase its branch on `origin/main` in a worktree (not a merge of main into it),
    resolve, `git push --force-with-lease`, and wait for checks again. A PR cut from one just squashed is rebased
    with `git rebase --onto origin/main OLD_PARENT_TIP` so the parent's commits are not replayed.
