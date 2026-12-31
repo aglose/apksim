@@ -2,6 +2,9 @@ package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 /** One frame per refresh of the display however often the app asks, and none for a value set to what it already is. */
 public final class FramePacingTest {
@@ -221,9 +224,37 @@ public final class FramePacingTest {
     check(layouts[0] == 4, "idle ended after " + layouts[0] + " layouts");
   }
 
+  /** Check the notification itself without racing a frame's millisecond deadline. */
+  private static void windowsWake(Control control, boolean put) throws Exception {
+    var ready = new CountDownLatch(1);
+    var waiter = new FutureTask<Void>(() -> {
+      synchronized (control.requests) {
+        ready.countDown();
+        while (control.requests.isEmpty()) control.requests.wait();
+      }
+      return null;
+    });
+    Thread thread = new Thread(waiter, "apksim-frame-wake-test");
+    thread.setDaemon(true);
+    thread.start();
+    check(ready.await(5, TimeUnit.SECONDS), "frame waiter did not start");
+    // Acquiring the monitor after the latch guarantees the waiter has released it in wait().
+    synchronized (control.requests) { }
+    var input = new Control.Request("ping");
+    if (put) control.requests.put(input);
+    else check(control.requests.offer(input), "offer failed");
+    waiter.get(5, TimeUnit.SECONDS);
+    check(control.poll(0) == input, "missing input after wake");
+    input.answer().complete("pong");
+  }
+
   public static void main(String[] args) throws Exception {
     pace();
     try (Control control = new Control(-1, null)) {
+      if (Pacing.COARSE_TIMER) {
+        windowsWake(control, true);
+        windowsWake(control, false);
+      }
       long frame = 8_333_333L, start = System.nanoTime();
       check(control.poll(frame) == null && System.nanoTime() - start >= frame, "early frame");
       var input = new Control.Request("ping");

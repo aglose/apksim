@@ -2,7 +2,6 @@
 from functools import lru_cache
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import zipfile
@@ -17,30 +16,29 @@ def home():
         if path:
             return Path(path).resolve()
     else:
-        if os.getenv("APKSIM_JDK"):
-            return Path(os.environ["APKSIM_JDK"]).resolve()
+        # Match build-art.ps1 so the runner can reuse its class archive.
+        explicit = os.getenv("APKSIM_JDK") or os.getenv("JAVA_HOME")
+        if explicit:
+            return Path(explicit).resolve()
+        compiler = shutil.which("javac.exe")
+        if compiler:
+            path = Path(compiler).resolve()
+            if path.parent.name.lower() == "bin":
+                return path.parents[1]
+            # Oracle's javapath can contain a launcher in place of a symlink.
+            settings = subprocess.check_output([compiler, "-J-XshowSettings:properties", "-version"],
+                                               stderr=subprocess.STDOUT, text=True, errors="replace")
+            for line in settings.splitlines():
+                if line.strip().startswith("java.home = "):
+                    return Path(line.split("=", 1)[1].strip()).resolve()
         saved = ROOT / "work/jdk.path"
         candidates = []
-        if os.getenv("JAVA_HOME"):
-            candidates.append(Path(os.environ["JAVA_HOME"]))
         if saved.is_file():
             candidates.append(ROOT / saved.read_text(encoding="utf-8").strip())
         candidates.append(ROOT / "work/jdk-24")
-        compiler = shutil.which("javac.exe")
-        if compiler:
-            candidates.append(Path(compiler).resolve().parents[1])
-        fallback = None
         for path in candidates:
-            if not all((path / "bin" / tool).is_file() for tool in ("java.exe", "javac.exe")):
-                continue
-            fallback = fallback or path
-            release = path / "release"
-            if release.is_file():
-                version = re.search(r'^JAVA_VERSION="(\d+)', release.read_text(encoding="utf-8"), re.M)
-                if version and int(version[1]) >= 22:
-                    return path.resolve()
-        if fallback:
-            return fallback.resolve()
+            if all((path / "bin" / tool).is_file() for tool in ("java.exe", "javac.exe")):
+                return path.resolve()
     raise SystemExit("Set APKSIM_JDK to a JDK 17+ home or put javac on PATH")
 
 
