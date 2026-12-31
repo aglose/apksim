@@ -141,6 +141,12 @@ own ("The ART sandbox" below). PowerShell dispatches before Docker.
 The JAR is built separately with the existing binary manifest reader and DEX reader. No interpreter classes
 are on the default engine's path. Rebuild with `scripts/build-art.sh` or `scripts/build-art.ps1` after edits.
 
+- On Windows PowerShell 5.1 the local ART path uses `IO.Path` and `IO.File` and loads the framework ZIP
+  assembly directly. Loading Management and Utility for path checks and `Add-Type` used to cost about 65 ms
+  per launch. Resolve the APK from PowerShell's current location, which can differ from the process directory.
+  On Windows 10 x64 with JDK 22, interleaving both launchers with direct Java gave median times to first frame
+  of 572 and 506 ms for the keyboard fixture (24 launches each), 1827 and 1731 ms for the view fixture (12 each).
+  The Java build and class archive were the same for each pair. PowerShell 7 keeps its `Add-Type` path.
 - `ArtManifest` selects an enabled activity or alias by name or MAIN/LAUNCHER filter. Within the APK it ranks
   declared priorities, then CATEGORY_DEFAULT, then manifest order, as `AppInfo` does. The filter exposed to other
   apps still caps positive priorities at zero. `Apk.manifest` opens the resource table only for a referenced

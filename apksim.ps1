@@ -62,38 +62,49 @@ for ($i = 0; $i + 1 -lt $args.Count; $i++) {
     [Console]::Error.WriteLine('--engine art requires a plain launch. Use --control PORT for the control channel.')
     exit 2
   }
-  $jar = Join-Path $PSScriptRoot 'work/art.jar'
-  $options = Join-Path $PSScriptRoot 'art/jvm.options'
-  if (-not (Test-Path -LiteralPath $jar -PathType Leaf) -or -not (Test-Path -LiteralPath $options -PathType Leaf)) {
+  # Avoid loading the PowerShell Management module just to check local files on each launch.
+  $jar = [IO.Path]::Combine($PSScriptRoot, 'work', 'art.jar')
+  $options = [IO.Path]::Combine($PSScriptRoot, 'art', 'jvm.options')
+  if (-not [IO.File]::Exists($jar) -or -not [IO.File]::Exists($options)) {
     [Console]::Error.WriteLine('Missing local engine. Run .\scripts\build-art.ps1 from the source checkout first.')
     exit 2
   }
   $java = if ($env:OS -eq 'Windows_NT') { 'java.exe' } else { 'java' }
-  if ($env:JAVA_HOME) { $java = Join-Path $env:JAVA_HOME "bin/$java" }
+  if ($env:JAVA_HOME) { $java = [IO.Path]::Combine($env:JAVA_HOME, 'bin', $java) }
   if (-not (Get-Command $java -CommandType Application -ErrorAction SilentlyContinue)) {
     [Console]::Error.WriteLine('--engine art needs a JDK 17 or newer. Set JAVA_HOME or put java on PATH.')
     exit 2
   }
   $ErrorActionPreference = 'Continue'   # Windows PowerShell may report stderr output as an error
   $state = if ($env:APKSIM_HOME) { $env:APKSIM_HOME } elseif ($env:LOCALAPPDATA) {
-    Join-Path $env:LOCALAPPDATA 'apksim'
-  } else { Join-Path $PSScriptRoot 'work' }
+    [IO.Path]::Combine($env:LOCALAPPDATA, 'apksim')
+  } else { [IO.Path]::Combine($PSScriptRoot, 'work') }
   $vm = @("@$options", "-Dapksim.state=$state")
   # The build's class archive (ClassArchive.java). A JVM it was not made by ignores it.
-  $archive = Join-Path $PSScriptRoot 'work/art.options'
-  if (Test-Path -LiteralPath $archive -PathType Leaf) { $vm += "@$archive" }
+  $archive = [IO.Path]::Combine($PSScriptRoot, 'work', 'art.options')
+  if ([IO.File]::Exists($archive)) { $vm += "@$archive" }
   # An APK's ARM64 libraries need no option (Main.chooseNative), and a larger heap. The JVM's optimizing compiler pays
   # where native code draws every frame (Flutter), or compiles a bundle of plain JavaScript (React Native without Hermes
   # bytecode, which starts with c6 1f bc 03).
   $native = ($args -ccontains '--allow-native') -or ($args -ccontains '--translate-arm64')
   $heavy = $false
-  $apk = if ($args.Count) { [string]$args[$args.Count - 1] } else { '' }
-  if ($apk -and -not ($args -ccontains '--no-native') -and (Test-Path -LiteralPath $apk -PathType Leaf)) {
-    Add-Type -AssemblyName System.IO.Compression
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $apk = $null
+  if ($args[-1] -and $args -cnotcontains '--no-native') {
+    # Resolve relative to PowerShell's current folder, which can differ from the process's.
+    try { $apk = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath([string]$args[-1]) }
+    catch [System.Management.Automation.SessionStateException] { }  # e.g. a missing drive. Let Java report the bad path.
+  }
+  if ([IO.File]::Exists($apk)) {
+    # On Windows PowerShell, Add-Type would load the Utility module for this one framework assembly.
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+      [void][Reflection.Assembly]::Load('System.IO.Compression.FileSystem, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089')
+    } else {
+      Add-Type -AssemblyName System.IO.Compression
+      Add-Type -AssemblyName System.IO.Compression.FileSystem
+    }
     $zip = $null
     try {
-      $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $apk).ProviderPath)
+      $zip = [IO.Compression.ZipFile]::OpenRead($apk)
       foreach ($entry in $zip.Entries) {
         if ($entry.FullName -clike 'lib/arm64-v8a/*.so') { $native = $true; break }
       }
