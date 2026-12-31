@@ -206,9 +206,10 @@ final class Loopers {
           case "next()" + MESSAGE -> {
             while (!main.dueNanos(vm.framework.nowNanos())) {
               if (main.quit || acquired != this) return null;
-              long nextNs = main.delayNanos(vm.framework.nowNanos());
-              if (vm.framework.skipsIdle && nextNs <= SKIP_NS && !main.posts.isEmpty()) { vm.framework.skip(nextNs); continue; }
-              long waitNs = Math.max(1_000_000L, nextNs);
+              // Not delayNanos: that is 0 while an idle handler waits, and nobody runs those while a test holds the queue.
+              long nextNs = main.posts.isEmpty() ? Long.MAX_VALUE : main.posts.peek().dueNs - vm.framework.nowNanos();
+              if (vm.framework.skipsIdle && nextNs <= SKIP_NS) { vm.framework.skip(nextNs); continue; }
+              long waitNs = Math.max(1_000_000L, main.delayNanos(vm.framework.nowNanos()));
               try { main.wait(waitNs / 1_000_000L, (int) (waitNs % 1_000_000L)); }
               catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new Vm.Thrown(e); }
             }

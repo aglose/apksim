@@ -354,6 +354,10 @@ public final class InstrumentationTest {
         for (Path file : all.sorted(Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(file);
       }
     }
+    // A failure that others or skipped time may have caused is tried again. This one fails then too, and is told once.
+    String twice = run(1, app, tests, Map.of("class", pkg + "LeftBehindTest", "failsOnPurpose", "true"));
+    if (!results(twice, -2, 1).equals(List.of("failsOnPurpose")) || !twice.contains("Tests run: 5,  Failures: 1")) throw new AssertionError(twice);
+
     // A listener that cannot be made fails the run, and no test.
     PrintStream err = System.err;
     ByteArrayOutputStream said = new ByteArrayOutputStream();

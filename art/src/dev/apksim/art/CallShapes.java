@@ -199,7 +199,7 @@ final class CallShapes {
   static CallCode instance(byte[] file) { return create(hidden(file)); }
 
   /** Whether compiled methods may stay for good, as in a process that runs one app. A standby's warm-up app may
-   * not, nor a test run's, which has a guest for each test: a class that stays keeps its constants, and by them the guest. */
+   * not, nor a test run's, which has many guests: a class that stays keeps its constants, and by them the guest. */
   static volatile boolean lasting = true;
 
   static MethodHandles.Lookup.ClassOption[] options() {

@@ -45,7 +45,7 @@ final class Framework {
   private final java.util.concurrent.atomic.AtomicBoolean posted = new java.util.concurrent.atomic.AtomicBoolean();
   /** A pre-draw listener has cancelled the last frame, as Flutter's does until its engine has drawn. It is tried again at the next one. */
   boolean held;
-  // Share System.nanoTime() with guest java.lang.System and translated CLOCK_MONOTONIC.
+  // System.nanoTime(), which guest java.lang.System and translated CLOCK_MONOTONIC have, and what a test run skipped.
   private final LongSupplier wallClock = () -> wallNanos() / 1_000_000L;
   /** A test run's clock skips time in which the app has nothing to do. The guest's System.nanoTime does not. */
   boolean skipsIdle;
@@ -585,6 +585,8 @@ final class Framework {
   private long wallNanos() { return System.nanoTime() + skippedNs.get(); }
   long nowNanos() { return clock == wallClock ? wallNanos() : clock.getAsLong() * 1_000_000L; }
 
+  boolean skipped() { return skippedNs.get() != 0; }
+
   void skip(long ns) {
     if (ns <= 0) return;
     skippedNs.addAndGet(ns);
@@ -600,15 +602,15 @@ final class Framework {
     if (vm.threads.isMain()) skip(end - nowNanos());
     else if (InstrumentationApi.isTester(vm) && !polls()) {
       while (nowNanos() < end) {
-        if (Thread.interrupted()) throw new InterruptedException();
-        boolean moved = (boolean) InstrumentationApi.main(vm, () -> {
+        Object moved = InstrumentationApi.main(vm, () -> {
           boolean held = loopers.held();
           if (!held && !finished()) turn();
           long left = end - nowNanos(), next = held ? left : Math.min(left, Math.min(nextDelayNanos(), loopers.othersDelayNanos(nowNanos())));
           skip(next);
           return next > 0;
-        });
-        if (!moved) java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
+        }, end - nowNanos());
+        if (moved == null) return; // The main thread was busy all the time, perhaps with waiting for this one.
+        if (!(boolean) moved) java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
       }
     } else loopers.sleepUntil(end);
   }

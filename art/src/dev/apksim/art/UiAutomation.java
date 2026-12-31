@@ -326,9 +326,12 @@ final class UiAutomation implements Dynamic.Target {
     if (key.equals(EXECUTE)) return execute(vm, words[1], words[2], (long) words[3]);
     if (key.equals("waitForIdle(JJ)V")) {
       long start = vm.framework.nowNanos(), quiet = (long) words[1], limit = (long) words[3];
+      // The clock of a test run skips quiet time. The app's workers get some of it for real, after each event again.
+      long seen = lastEvent, real = System.nanoTime();
       while ((vm.framework.nowNanos() - lastEvent) / 1_000_000L < quiet) {
         if ((vm.framework.nowNanos() - start) / 1_000_000L >= limit) throw new Vm.Thrown(new java.util.concurrent.TimeoutException());
-        try { vm.framework.sleep(5); }
+        if (lastEvent != seen) { seen = lastEvent; real = System.nanoTime(); }
+        try { if (System.nanoTime() - real < 50_000_000L) Thread.sleep(5); else vm.framework.sleep(5); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new Vm.Thrown(e); }
       }
     }

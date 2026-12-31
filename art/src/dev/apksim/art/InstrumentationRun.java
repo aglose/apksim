@@ -414,7 +414,7 @@ final class InstrumentationRun {
     if (!self) files.addAll(tests.files());
 
     PrintStream out = System.out;
-    CallShapes.lasting = false; // a guest for each test: what one compiled goes with it
+    CallShapes.lasting = false; // what a guest compiled goes with it
     InputStream protocolIn = null;
     if (options.pooled || options.testWorker) {
       protocolIn = new BufferedInputStream(System.in);
@@ -517,6 +517,7 @@ final class InstrumentationRun {
       if (!guest.framework.finished()) guest.framework.closeAll();
       guest.threads.checkFailure();
     } catch (RuntimeException | AssertionError e) {
+      System.err.println("[apksim] closing the app after a test: " + trace(guest, e));
       return false;
     }
     for (var pool : java.lang.management.ManagementFactory.getMemoryPoolMXBeans()) {
@@ -570,8 +571,9 @@ final class InstrumentationRun {
     Method end = lastRun;
     int brokenListeners = 0;
     // As on a phone, the tests of a process share the app: starting it for each took most of a run. What an earlier test left
-    // behind fails no test: one that fails in an app that ran others runs again in its own, and only that counts. Records of
-    // what one test alone did need a guest for each.
+    // behind fails no test, and neither does time that was skipped while a worker needed it: one that fails after others or after
+    // a skip runs once more, in an app of its own and in real time, and only that counts. Records of what one test alone did
+    // need a guest for each.
     boolean keep = !Boolean.parseBoolean(args.get("apksimFreshApp")) && deps == null && manager == null
         && environment.replay() == null && options.childFlags == null;
     Vm kept = null;
@@ -612,11 +614,13 @@ final class InstrumentationRun {
           continue;
         }
         if (!again) report.executed++;
-        boolean first = vm == null, used = !first && lasting;
+        boolean first = vm == null, used = !first, retried = again;
         boolean last = lasting ? method == end : !suite.shared() || runnable.get(runnable.size() - 1) == method;
         if (first) vm = new Vm(files, manifest.packageName());
         Vm guest = vm;
         if (options.activeVm != null) options.activeVm[0] = guest;
+        // Processes of one app share their uptime, which one of them cannot move.
+        guest.framework.skipsIdle = !retried && !environment.realtimeClock() && options.childFlags == null;
         guest.bundles = bundles;
         guest.dependencies = deps;
         guest.coverage = coverage;
@@ -636,8 +640,6 @@ final class InstrumentationRun {
             vm.nativeWebView = options.nativeWebView;
             vm.instrumentation = new InstrumentationApi(vm, testApk, locale, tests.manifest(), args, options.testOutputs);
             environment.initialize(vm, profile);
-            // Processes of one app share their uptime, which one of them cannot move.
-            vm.framework.skipsIdle = !environment.realtimeClock() && options.childFlags == null;
             vm.resources.configure(apk, locale);
             Locale.setDefault(vm.resources.locale());
             Framework app = vm.framework;
@@ -716,7 +718,8 @@ final class InstrumentationRun {
             last = true;
           }
         } finally {
-          last |= lasting && code == -2; // the next test starts afresh, and so does this one if it was not the first
+          last |= lasting && code == -2; // what runs next starts afresh
+          boolean repeats = lasting && !retried && code == -2 && (used || guest.framework.skipped());
           if (deps != null && suite.shared() && last && ready) deps.defer(method.reported(suite), method.name);
           // Teardown can still fail or leave an unmatched request. Settle the outcome while the
           // guest can still deliver testFailure before testFinished and JUnit's final Result.
@@ -747,7 +750,7 @@ final class InstrumentationRun {
               TestListeners told = listeners;
               Throwable cause = failure;
               // A test that runs again: a report must not have it failed.
-              boolean ignored = code == -3, assumption = code == -4 || used && code == -2, finish = started, close = last;
+              boolean ignored = code == -3, assumption = code == -4 || repeats, finish = started, close = last;
               finishCallbacks(guest, told, () -> {
                 if (ignored) told.ignored(described);
                 else {
@@ -755,7 +758,7 @@ final class InstrumentationRun {
                   if (finish) told.finished(described);
                 }
                 if (close) {
-                  if (method == end) trailing.forEach(told::ignored);
+                  if (method == end && !repeats) trailing.forEach(told::ignored);
                   told.runFinished();
                 }
               });
@@ -777,14 +780,14 @@ final class InstrumentationRun {
             }
           }
           guest.framework.windows.flushMovie();
-          again = used && code == -2;
+          again = lasting && !retried && code == -2 && (used || guest.framework.skipped());
           TestMovies movies = guest.movies;
           guest.movies = null;
           if (movies != null) movies.finish(code == -2 && !again);
           if (code == -3) report.executed--;
           if (bundles != null) bundles.testFinished(guest, code == 0, code == -2 && !again);
         }
-        if (lasting && vm != null && !leave(vm)) {
+        if (lasting && vm != null && (code == -2 || !leave(vm))) {
           brokenListeners += retire(vm, listeners);
           if (options.activeVm != null) options.activeVm[0] = null;
           vm = null;
@@ -793,7 +796,7 @@ final class InstrumentationRun {
         kept = lasting ? vm : null;
         keptListeners = lasting ? listeners : null;
         if (again) {
-          System.err.println("[apksim] " + method.reported(suite) + "#" + method.name + " failed in an app that had run other tests: again in its own");
+          System.err.println("[apksim] " + method.reported(suite) + "#" + method.name + " failed after other tests or skipped time: again in an app of its own, in real time");
           i--;
           continue;
         }

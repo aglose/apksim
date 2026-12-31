@@ -25,8 +25,10 @@ final class PdfPages {
 
   private PdfPages(long handle) {
     this.handle = handle;
-    free = Cleaners.ALL.register(this, () -> nativeClose(handle));
+    free = Cleaners.ALL.register(this, () -> close(handle));
   }
+
+  private static synchronized void close(long handle) { nativeClose(handle); }
 
   /** PDFKit is called from one thread at a time, as pdfium is. */
   static synchronized Object call(Vm vm, String key, Object[] a) {
@@ -56,6 +58,7 @@ final class PdfPages {
         BufferedImage image = Bitmaps.image(a[2]);
         nativeRender(file.handle, (int) a[1], Bitmaps.pixels(image), image.getWidth(), image.getHeight(),
             (int) a[3], (int) a[4], (int) a[5], (int) a[6], (float[]) a[7], (int) a[8], (int) a[9], (int) a[10] != 0);
+        java.lang.ref.Reference.reachabilityFence(file);
         Bitmaps.changed(image);
       }
       case "close" -> {

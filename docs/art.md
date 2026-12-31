@@ -61,7 +61,7 @@ custom runners. For test APKs without JUnit in their DEX, the built-in runner su
 static `@ClassRule` field declared as `ExternalResource`. Other rules require bundled JUnit.
 Discovery alone does not exercise a test. Unsupported calls and failed assertions
 fail the run. Tests share one app process, with its data, as on a phone. A test that fails in an app which has run
-other tests runs again in an app of its own, and only that result counts (the log says so). A class with class fixtures
+other tests, or after skipped time (below), runs once more in an app of its own and in real time, and only that result counts (the log says so). A class with class fixtures
 gets a process for itself. `-e apksimFreshApp true` gives every test its own.
 
 A test run's clock skips time in which the app has nothing to do, as on the default engine: `SystemClock.sleep(30_000)`

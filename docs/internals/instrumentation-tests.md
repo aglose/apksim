@@ -1085,8 +1085,9 @@ selection anchor. The JDK and Android ICU can choose different boundaries.
 **ART: tests share an app, and one that fails there gets its own.** `InstrumentationRun` keeps the guest from test to test and
 class to class: starting an app for each took over half of a large app's run. After each test `leave` closes its activities; a guest is
 replaced when that fails, when a heap pool is over half full after a collection, and for a class with class fixtures
-(their static state starts and ends with the class). What an earlier test left behind must fail no test, so a failure in a
-used guest is not told: the test runs again in a new one ("failed in an app that had run other tests: again in its own"). A test
+(their static state starts and ends with the class). `LeftBehindTest` covers both kinds and a test that always fails. What an earlier test left behind must fail no test, so a failure in a
+used guest is not told: the test runs once more in a new one ("failed after other tests or skipped time: again in an app of its
+own, in real time"). The same goes for a failure after skipped time (below), which a worker thread may have needed. A test
 that passes only because of an earlier one is not found, as on a phone. A guest for each test stays with `-e apksimFreshApp true`,
 with dependency records, service plugins, a network replay and declared processes. The sample's 2,090 tests have the same results
 either way, with 5 run again, for 236 CPU seconds instead of 362.

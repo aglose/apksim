@@ -311,6 +311,20 @@ final class InstrumentationApi {
     return await(task);
   }
 
+  /** As main, but null when the main thread has not come to it within this time. */
+  static Object main(Vm vm, Supplier<Object> action, long nanos) {
+    FutureTask<Object> task = new FutureTask<>(action::get);
+    vm.instrumentation.requests.add(task);
+    try { task.get(Math.max(0, nanos), TimeUnit.NANOSECONDS); }
+    catch (java.util.concurrent.TimeoutException e) {
+      task.cancel(false);
+      return null;
+    } catch (ExecutionException | InterruptedException e) {
+      if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+    }
+    return await(task);
+  }
+
   static Object await(Future<?> task) {
     try { return task.get(); }
     catch (ExecutionException e) {
