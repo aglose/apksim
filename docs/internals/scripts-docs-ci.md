@@ -1783,7 +1783,9 @@ failure, for a listed test that passes (take its line out, so the list measures 
 A surprise has to happen twice, the second time in a process of its own.
 A line with `~` may go either way. `--update` writes the list. About 2 to 3 minutes on an M-series Mac; CI's `mac-native` runs it.
 
-`scripts/art-guest-check.py` runs the debug Compose instrumentation headless and offline.
+`scripts/art-guest-check.py` runs the debug Compose instrumentation headless and offline. A group that fails runs once more, as in
+`art-suite-check.py`: a hosted Mac has three slow cores, and most failures of the `package` job were one late WebView, camera or
+audio test, a different one each time. The log keeps what the first run said, with its threads if it hung.
 It checks every expected method and rejects missing, skipped, duplicate and unfinished tests.
 The mac-native job uses `--webview-callbacks-only` for the same six file and navigation groups
 as the release suite. These check what the Android app hears from WebKit during a load.

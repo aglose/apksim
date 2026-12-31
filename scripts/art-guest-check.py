@@ -3,6 +3,7 @@
 import argparse
 from functools import partial
 import json
+import os
 import platform
 import runpy
 import sys
@@ -93,6 +94,23 @@ LOADER = {
 }
 
 
+def attempt_group(cmd, cwd, env, name, expected):
+    """One run of a group: what is wrong with it, or None, and its error output."""
+    try:
+        run = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, errors="replace", timeout=135)
+    except subprocess.TimeoutExpired as e:
+        return f"{name}: no end after {e.timeout} s", ""
+    if env is not None and "[apksim] experimental art engine" not in run.stderr:
+        raise AssertionError(f"{name}: installed ART did not start\n{run.stderr[-1000:]}")
+    results, _, unfinished = instrument.parse_all(run.stdout)
+    results = [result for result in results if result[0]]  # not what a test reports of itself (Instrumentation.sendStatus)
+    passed = {(cls, method) for cls, method, outcome, _ in results if outcome == "passed"}
+    if run.returncode or unfinished or len(results) != len(expected) or passed != expected:
+        return (f"{name}: missing or failed {sorted(expected - passed)}, unfinished {unfinished}\n"
+                f"{run.stdout}\n{run.stderr[-12000:]}"), run.stderr  # a run that hangs ends with its threads
+    return None, run.stderr
+
+
 def run_group(command, cwd, env, name, methods, declared=False, flags=(), network=False, fixture=False):
     if fixture:
         with tempfile.TemporaryDirectory(prefix="art-web-fixture-") as td:
@@ -116,20 +134,19 @@ def run_group(command, cwd, env, name, methods, declared=False, flags=(), networ
            "--instrument", APKS / "androidTest/debug/app-debug-androidTest.apk", "-e", "class", selector]
     if declared:
         cmd.extend(["--processes", "declared"])
-    run = subprocess.run([*cmd, *flags, APKS / "debug/app-debug.apk"], cwd=cwd, env=env, capture_output=True, text=True, timeout=135)
-    if env is not None and "[apksim] experimental art engine" not in run.stderr:
-        raise AssertionError(f"{name}: installed ART did not start\n{run.stderr[-1000:]}")
-    results, _, unfinished = instrument.parse_all(run.stdout)
-    results = [result for result in results if result[0]]  # not what a test reports of itself (Instrumentation.sendStatus)
-    passed = {(cls, method) for cls, method, outcome, _ in results if outcome == "passed"}
-    if run.returncode or unfinished or len(results) != len(expected) or passed != expected:
-        raise AssertionError(f"{name}: missing or failed {sorted(expected - passed)}, unfinished {unfinished}\n"
-                             f"{run.stdout}\n{run.stderr[-1000:]}")
-    if flags == NATIVE["flags"] and RUNS_NATIVELY not in run.stderr:
-        raise AssertionError(f"{name}: the libraries did not run natively\n{run.stderr[-1000:]}")
-    if declared and f"process {PACKAGE[:-1]}:other started, pid " not in run.stderr:
+    # As scripts/art-suite-check.py: a busy machine makes a test late, so a failure has to happen twice. The log says when it did.
+    for attempt in 1, 2:
+        failure, errors = attempt_group([*cmd, *flags, APKS / "debug/app-debug.apk"], cwd, env, name, expected)
+        if failure is None:
+            break
+        if attempt == 2:
+            raise AssertionError(failure)
+        print(f"{'::warning::' if os.environ.get('GITHUB_ACTIONS') else ''}{name}: failed once, trying again\n{failure}", flush=True)
+    if flags == NATIVE["flags"] and RUNS_NATIVELY not in errors:
+        raise AssertionError(f"{name}: the libraries did not run natively\n{errors[-1000:]}")
+    if declared and f"process {PACKAGE[:-1]}:other started, pid " not in errors:
         raise AssertionError("the other provider process did not start")
-    print(f"{name}: {len(passed)} passed", flush=True)
+    print(f"{name}: {len(expected)} passed", flush=True)
 
 
 def webview_files(check):
