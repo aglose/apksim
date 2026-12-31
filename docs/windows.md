@@ -44,6 +44,20 @@ and the loopback adb device work without starting a container. Use trusted code 
 These are separate launches. The offline WebKit bridge requires macOS. See the
 [interpreter limits](art.md) before relying on an Android test API or a plugin.
 
+For a local suite, Python starts Java directly. Give the app first, then its test APK.
+Run the checked-in fixture, or compare [parallel schedules](parallel.md#measuring-a-machine) with your own pair.
+
+```powershell
+$app = 'testapks/manifest-fixture/manifest-fixture.apk'
+$test = 'testapks/manifest-fixture/manifest-fixture-test.apk'
+python scripts/instrument.py $app $test --engine art -e fixture given --workers 2 --xml results.xml '--' --headless --no-network
+python scripts/throughput.py $app $test --arms 'one shards-2 workers-2' '--' --engine art -e fixture given '--' --headless --no-network
+```
+
+Windows supports one suite at a time with workers, shards or `--isolate -j N`. Use `--xml` for results.
+The runner's shared `APKSIM_JOBS` budget, `--suites`, bundles, recordings and coverage require Unix file locks.
+Throughput measures elapsed time and compares test outcomes. CPU, peak memory and system load are unavailable.
+
 Run `python scripts/art-check.py` for the headless checks. On Windows it uses Windows PowerShell by default.
 Pass `--windows pwsh` to check the PowerShell 7 launcher instead.
 

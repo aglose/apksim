@@ -7,7 +7,7 @@ until the queue is empty. What a worker shares is what a shard shares: the app's
 instrument.py passes itself in as [core]: it runs as __main__, so an import of it here would be a second copy with
 locks and process lists of its own. Standard library only, and shipped beside instrument.py.
 """
-import collections, os, re, shutil, signal, sys, threading, time, traceback
+import collections, os, re, shutil, sys, threading, time, traceback
 import xml.etree.ElementTree as ET
 import affected
 
@@ -71,12 +71,7 @@ class Worker:
         while not self.over.wait(min(1.0, limit / 4)):
             if self.busy and time.monotonic() - self.progress > limit:
                 self.timed_out = limit
-                self.quit_sent.set()
-                try:
-                    self.proc.p.send_signal(signal.SIGQUIT)
-                except ProcessLookupError:
-                    pass
-                self.dumped.wait(5)
+                self.core.request_dump(self.proc.p, self.quit_sent, self.dumped)
                 self.proc.kill()
                 return
 
@@ -131,7 +126,7 @@ class Worker:
         tests in the same way; else the process is over, and .died."""
         self.lines, self.seconds, self.marks = [], {}, {}
         number = self.units + 1
-        body = "".join(f"{k}\0{v}\0" for k, v in pairs).encode("utf-8")
+        body = "".join(f"{k}\0{v}\0" for k, v in [*self.proc.stdin_args, *pairs]).encode("utf-8")
         self.progress, self.busy = time.monotonic(), True
         self.first = self.first or self.progress
         self.sent = time.time()

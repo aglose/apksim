@@ -81,7 +81,7 @@ def usable_memory():
     """(bytes, the cgroup folder whose limit sets them or None), or (None, None) when the system does not say."""
     try:
         total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
-    except (ValueError, OSError):
+    except (AttributeError, ValueError, OSError):
         return None, None
     at = None
     for d in _cgroups():

@@ -40,7 +40,8 @@ process is not a child of this script: the CPU time is then the whole machine's 
 when the Docker engine is in a VM), so measure on an otherwise idle engine; the memory is that of the containers
 started meanwhile on Linux, and not measured elsewhere. Better: run this script inside one container, as instrument.py
 is run there (docs/parallel.md "Measuring a machine").
-Exits 1 when a run gave no results or ran no test. A suite's own failures are reported, not an error. SIGINT, SIGTERM and
+Windows: use -- --engine art -- --headless --no-network for local APKs. Only wall time and test results are measured.
+Exits 1 when a run gave no results or ran no test. A suite's own failures are reported, not an error. On Unix SIGINT, SIGTERM and
 SIGHUP end the run under way with all its processes first."""
 import argparse, ctypes, hashlib, json, os, platform, shlex, signal, statistics, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as ET
@@ -50,7 +51,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MB = 1024 * 1024
 GROUPS = "--isolate -j {n} --group-size 10 --retry-isolated 1"
 FAMILIES = {"workers": "--workers {n}", "shards": "--shards {n}", "isolate": "--isolate -j {n}", "groups": GROUPS}
-STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP) if os.name != "nt" else ()
 BIG_MB = 100  # a process counts as a test process above this private size (the scripts and launchers stay below it)
 
 
@@ -116,7 +117,10 @@ def sysctl(name):
 
 def machine():
     m = {"os": platform.system(), "arch": platform.machine(), "cores_host": os.cpu_count(), "cores": usable_cores()}
-    if sys.platform == "darwin":
+    if os.name == "nt":
+        import capacity
+        m["cpu"], memory = platform.processor(), capacity.machine().memory
+    elif sys.platform == "darwin":
         m["cpu"], memory = sysctl("machdep.cpu.brand_string"), int(sysctl("hw.memsize") or 0)
         fast = sysctl("hw.perflevel0.physicalcpu")
         if fast and int(fast) != m["cores_host"]:
@@ -135,7 +139,7 @@ def machine():
             except OSError:
                 out = ""
             m["cpu"] = next((x.split(":", 1)[1].strip() for x in out.splitlines() if x.startswith("Model name")), "")
-    m["memory_mb"] = memory // MB
+    m["memory_mb"] = memory // MB if memory is not None else None
     return m
 
 
@@ -145,7 +149,8 @@ def machine_text(m):
         cores += f" ({m['cores_fast']} of them performance cores)"
     if m["cores"] != m["cores_host"]:
         cores += f" usable of the host's {m['cores_host']}"
-    return f"{m['os']} {m['arch']}, {m.get('cpu') or 'unknown CPU'}, {cores}, {m['memory_mb'] / 1024:.0f} GB"
+    ram = f", {m['memory_mb'] / 1024:.0f} GB" if m["memory_mb"] is not None else ""
+    return f"{m['os']} {m['arch']}, {m.get('cpu') or 'unknown CPU'}, {cores}{ram}"
 
 
 def stat_busy(text):
@@ -366,6 +371,8 @@ def measure(spec):
     """Runs spec["cmd"] (an instrument.py run writing spec["xml"]) and returns what it took. In a process of its own
     (throughput.py --measure, under --wrap), whose clock starts when the wrapper lets it run. A signal is passed on to instrument.py, which ends its test processes,
     and this process then ends with the signal's status."""
+    if os.name == "nt":
+        return measure_windows(spec)
     child, stopped = [], []
 
     def stop(sig, _):
@@ -409,12 +416,28 @@ def measure(spec):
         out.update(rss_mb=None, private_mb=None, largest_mb=None, processes=None)
     else:
         out.update({k: round(v) for k, v in sampler.peak.items()})
+    return results(spec, out)
+
+
+def measure_windows(spec):
+    # The console sends Ctrl-C to the runner too. No Unix wait4, load average or process sampler.
+    with open(spec["log"], "wb") as log:
+        start = time.monotonic()
+        p = subprocess.run(spec["cmd"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                           env=dict(os.environ, APKSIM_TIMINGS="off"))
+        wall = time.monotonic() - start
+    return results(spec, dict(wall_s=round(wall, 3), status=p.returncode, cores=usable_cores(), cpu_s=None,
+                              others_cores=None, rss_mb=None, private_mb=None, largest_mb=None, processes=None,
+                              load_before=None, load_after=None))
+
+
+def results(spec, out):
     try:
         out["tests"], out["not_passed"], out["longest"], out["retried"], out["outcomes_sha256"] = read_xml(spec["xml"])
         if not out["tests"]:
-            out["error"] = f"no test ran (instrument.py exited with {p.returncode}): {', '.join(out['not_passed']) or 'none found'}"
+            out["error"] = f"no test ran (instrument.py exited with {out['status']}): {', '.join(out['not_passed']) or 'none found'}"
     except (OSError, ET.ParseError) as e:
-        out["error"] = f"no results (instrument.py exited with {p.returncode}): {e}"
+        out["error"] = f"no results (instrument.py exited with {out['status']}): {e}"
     return out
 
 
@@ -582,6 +605,10 @@ HEADS = ["arm", "wall s (range)", "tests/min", "CPU-s", "CPU-s/test", "cores bus
          "failed", "retried", "skipped", "others"]
 
 
+def seconds(n):
+    return f"{n:.2f}" if n < 10 else f"{n:.0f}"
+
+
 def rows(summary):
     def num(v, form, scale=1):
         return "-" if v is None else format(v / scale, form)
@@ -590,7 +617,7 @@ def rows(summary):
             yield [arm, "no results"] + ["-"] * (len(HEADS) - 2)
             continue
         busy = "-" if s["cores_busy"] is None else f"{s['cores_busy']:.1f} ({100 * s['cores_busy'] / s['cores']:.0f}%)"
-        yield [arm, f"{s['wall_s']:.0f} ({s['wall_min']:.0f}-{s['wall_max']:.0f})", num(s["tests_per_min"], ".0f"),
+        yield [arm, f"{seconds(s['wall_s'])} ({seconds(s['wall_min'])}-{seconds(s['wall_max'])})", num(s["tests_per_min"], ".0f"),
                num(s["cpu_s"], ".0f"), num(s["cpu_s_per_test"], ".3f"), busy,
                f"{num(s['rss_mb'], '.1f', 1024)} / {num(s['private_mb'], '.1f', 1024)}", num(s["processes"], ".0f"),
                span(s["failed"]), span(s["retried"]) if s["retried"] else "-", span(s["skipped"]), num(s["others_cores"], ".1f")]
@@ -633,10 +660,10 @@ def notes(doc, summary):
     if len(good) > 1:
         fast = min(good, key=lambda a: good[a]["wall_s"])
         near = [a for a in good if good[a]["wall_s"] <= 1.1 * good[fast]["wall_s"] and good[a]["cpu_s"] is not None]
-        line = f"fastest: {fast} ({good[fast]['wall_s']:.0f} s)"
+        line = f"fastest: {fast} ({seconds(good[fast]['wall_s'])} s)"
         if near:
             cheap = min(near, key=lambda a: good[a]["cpu_s"])
-            line += (f"; least CPU within 10% of it: {cheap} ({good[cheap]['wall_s']:.0f} s, "
+            line += (f"; least CPU within 10% of it: {cheap} ({seconds(good[cheap]['wall_s'])} s, "
                      f"{good[cheap]['cpu_s']:.0f} CPU-s)" if cheap != fast else ", and the least CPU within 10% of it")
         out.append(line)
     elif len(good) == 1 and len(summary) > 1:
@@ -644,9 +671,9 @@ def notes(doc, summary):
     out += [f"{a} is not compared with the others: {s['left_out']}" for a, s in summary.items() if s.get("left_out")]
     if doc.get("warm_up") and "error" not in doc["warm_up"]:
         w = doc["warm_up"]
-        out.append(f"the unmeasured first run (one process): {w['wall_s']:.0f} s"
+        out.append(f"the unmeasured first run (one process): {seconds(w['wall_s'])} s"
                    + (f", {w['cpu_s']:.0f} CPU-s" if w["cpu_s"] is not None else ""))
-    loads = [x for r in doc["runs"] for x in (r["load_before"], r["load_after"])]
+    loads = [x for r in doc["runs"] for x in (r["load_before"], r["load_after"]) if x is not None]
     if loads:
         out.append(f"load average at the runs' starts and ends: {min(loads):.1f}-{max(loads):.1f}")
     return out
@@ -762,7 +789,10 @@ def main():
     arms = parse_arms(a.arms if a.arms is not None else "" if a.arm else "one shards groups isolate", a.arm,
                       doc["machine"]["cores"])
     doc.update(arms={name: shlex.join(options) for name, options in arms}, warm_up=None, runs=[])
-    print(f"{machine_text(doc['machine'])}; load {os.getloadavg()[0]:.1f}\n"
+    if os.name == "nt" and (a.wrap or a.max_others is not None):
+        ap.error("--wrap and --max-others require Unix")
+    load = f"; load {os.getloadavg()[0]:.1f}" if os.name != "nt" else ""
+    print(f"{machine_text(doc['machine'])}{load}\n"
           f"{len(arms)} arms, {a.rounds} rounds: {' '.join(name for name, _ in arms)}", flush=True)
     with tempfile.TemporaryDirectory(prefix="throughput-") as tmp:
         logs = os.path.abspath(a.logs) if a.logs else tmp
@@ -795,8 +825,8 @@ def main():
                 print(f"{label} {name}: {got['wall_s']:.1f} s, "
                       + ("" if got["cpu_s"] is None else f"{got['cpu_s']:.0f} CPU-s, ")
                       + f"{got['tests']} tests, {kinds.count('failed')} failed, "
-                      + (f"{len(got['retried'])} retried alone, " if got["retried"] else "") + f"{kinds.count('skipped')} skipped, load "
-                      f"{got['load_before']}-{got['load_after']}"
+                      + (f"{len(got['retried'])} retried alone, " if got["retried"] else "") + f"{kinds.count('skipped')} skipped"
+                      + ("" if got["load_before"] is None else f", load {got['load_before']}-{got['load_after']}")
                       + ("" if got["others_cores"] is None else f", others {got['others_cores']:.1f} cores"), flush=True)
             return got
 

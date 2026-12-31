@@ -14,6 +14,15 @@ identity and settings checks via am instrument.
 The ART branches of `instrument.py` and `maestro.py` set `APKSIM_NO_DEFAULTS=1` for their children.
 This keeps options such as `--anim-scale` in the user's defaults from breaking a headless ART run.
 
+On Windows, `instrument.py --engine art` starts Java with `art_jdk.windows_launcher`. A timeout ends that
+JVM directly without a SIGQUIT dump. Even a cold process takes its `-e` pairs on ART's UTF-8 pooled input
+when there are any. Windows Java replaced a selector's non-ANSI characters with question marks, and
+CreateProcess limits the whole command line to 32K. An idle pool member still gets empty input to retire.
+`suitetimes.py` locks byte zero of the timing lock file with msvcrt. The shared job queue and directory
+cleanup still require Unix. Run `python scripts/art-automation-check.py` for the manifest fixture, including
+shards, isolated tests, workers and dependency selection. Windows skips the default engine and MCP.
+`throughput.py` compares the same XML outcomes there and times the runner without Unix resource counters.
+
 For grouped and worker retries, instrument.py renames the previous ART failure bundle
 within its class directory. A complete replacement or a passing retry retires the old
 capture. TestBundles adds a fixed completion line after redaction. A placeholder or

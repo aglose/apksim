@@ -14,7 +14,9 @@ Three parts, used by instrument.py:
 As a command: `capacity.py` prints the machine, what auto chooses on it and the slots in use; `capacity.py --json` the
 same for scripts.
 """
-import collections, contextlib, fcntl, json, math, os, re, subprocess, sys, threading, time
+import collections, contextlib, json, math, os, re, subprocess, sys, threading, time
+if os.name != "nt":
+    import fcntl
 
 # What a test process takes, measured on the test app's suite (docs/parallel.md "Sized to the machine").
 EFFICIENCY_CORE = 0.5  # an efficiency core counts as half a core
@@ -127,6 +129,13 @@ def machine(root="/", sysctl=None, affinity=None, count=None):
     """The Machine this process runs on. A check passes its own: [root] (a folder holding proc/ and sys/), [sysctl] (a
     dict as _sysctl's, on a Mac), [affinity] (how many CPUs the process may use) and [count] (the host's)."""
     count = count or os.cpu_count() or 1
+    if root == "/" and os.name == "nt" and sysctl is None:
+        # MEMORYSTATUSEX: two DWORDs followed by seven DWORDLONGs, total and available physical bytes first.
+        import ctypes
+        status = (ctypes.c_ulonglong * 8)()
+        status[0] = ctypes.sizeof(status)
+        total, free = status[1:3] if ctypes.windll.kernel32.GlobalMemoryStatusEx(status) else (None, None)
+        return Machine(count, count, 0, total, free, "")
     if sysctl is None and root == "/" and sys.platform == "darwin":
         sysctl = _sysctl()
     if sysctl is not None:
@@ -300,6 +309,8 @@ class Gate:
         self.slots, self.memory, self.folder = slots, memory, folder
         self._cond, self._line, self._held = threading.Condition(), collections.deque(), {}
         if folder:
+            if os.name == "nt":
+                raise ValueError("APKSIM_JOBS needs Unix file locks. Use -j, --shards or --workers on Windows.")
             os.makedirs(folder, exist_ok=True)
             with self._locked():  # (a folder that cannot be locked fails here, not at the first start)
                 pass

@@ -15,7 +15,11 @@ A record is one JSON file a suite, TESTPACKAGE-HASH.times.json:
 MB are null when not known. "shared": in a process that other tests ran in. "alone": in one of its own, where the app's
 code is cold. [D] the day it last ran (days since 1970). Standard library only, and shipped beside instrument.py.
 """
-import fcntl, hashlib, importlib.util, json, math, os, re, tempfile, time, zipfile
+import hashlib, importlib.util, json, math, os, re, tempfile, time, zipfile
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 FORMAT = 1
 KEEP = 0.5  # of a test's earlier figure, when it is measured again
@@ -111,9 +115,13 @@ class Suite:
                 late = time.monotonic() + LOCK_SECONDS
                 while True:  # (not a blocking flock: a run stopped with the lock must not hold up this one's end)
                     try:
-                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        if os.name == "nt":
+                            lock.seek(0)
+                            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                        else:
+                            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         break
-                    except BlockingIOError:
+                    except (BlockingIOError, PermissionError):
                         if time.monotonic() > late:
                             return False
                         time.sleep(0.02)

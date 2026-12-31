@@ -156,12 +156,13 @@ long tests start early but not together (stacked at the start, a machine's heavi
 test's own timeout); `longest-first`; `suite` keeps the suite's order.
 """
 import argparse, collections, concurrent.futures, functools, glob, hashlib, html, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, threading
-import contextlib, fcntl, stat, time
+import contextlib, stat, time
 import accounting
 import affected
 import capacity
 import coverage
-import suites
+if os.name != "nt":
+    import fcntl, suites
 import suitetimes
 import workers
 from xml.sax.saxutils import escape, quoteattr
@@ -275,6 +276,11 @@ def spawn(app, test, extra_args, apksim_opts, pooled=False, booted=None):
     cmd = launcher + ["--instrument", test, "--jvm", "-Dapksim.runnerStatusOnly=true"]
     if ENGINE == "art":
         cmd += ["--engine", "art", "--headless"]
+    # Windows Java can replace non-ANSI characters in argv with '?' and CreateProcess limits the whole
+    # command to 32K. Use ART's UTF-8 stdin protocol for these extras even on a cold launch.
+    stdin_args = []
+    if os.name == "nt":
+        stdin_args, extra_args = extra_args, []
     for k, v in extra_args:
         cmd += ["-e", k, v]
     # A guest may write to stdout, even after a footer. Match this ART process's own exit line.
@@ -284,7 +290,8 @@ def spawn(app, test, extra_args, apksim_opts, pooled=False, booted=None):
         cmd += ["--jvm", "-Dapksim.exitTag=" + exit_tag]
     if REAP_EARLY or EXIT_MARKS:  # the process reports its exit status ahead of its teardown, and what the teardown cost
         apksim_opts = ["--jvm", "-Dapksim.exitMarks=true"] + list(apksim_opts)
-    cmd += list(apksim_opts) + ([pooled if isinstance(pooled, str) else "--pooled"] if pooled else []) + [app]
+    pipe = bool(pooled or stdin_args)
+    cmd += list(apksim_opts) + ([pooled if isinstance(pooled, str) else "--pooled"] if pipe else []) + [app]
     # Reentrant: the signal handler runs on the main thread, and its stop() kills this process while the main thread
     # may be in kill_lock itself (the cleanup below). Other locks the handler takes: LIVE_LOCK, also reentrant.
     cid, kill_lock = [], threading.RLock()
@@ -322,7 +329,10 @@ def spawn(app, test, extra_args, apksim_opts, pooled=False, booted=None):
                     pass
             # Then the client, so that it starts no container after the ID is read, then the container.
             try:
-                os.killpg(p.pid, signal.SIGKILL)
+                if os.name == "nt":
+                    p.kill()  # windows_launcher starts Java directly
+                else:
+                    os.killpg(p.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
             if cidfile:
@@ -335,8 +345,9 @@ def spawn(app, test, extra_args, apksim_opts, pooled=False, booted=None):
         MAIN_SPAWNING[0] = main
         try:
             # Its own process group (session), so a kill ends whatever it started too, and nothing but this script's.
-            p = subprocess.Popen(cmd, stdin=subprocess.PIPE if pooled else None, stdout=subprocess.PIPE,
+            p = subprocess.Popen(cmd, stdin=subprocess.PIPE if pipe else None, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True, start_new_session=True,
+                                 encoding="utf-8" if os.name == "nt" else None,
                                  env=dict(os.environ, APKSIM_NO_DEFAULTS="1") if ENGINE == "art" else None)
             if SPAWN_DELAY:
                 time.sleep(SPAWN_DELAY)
@@ -386,7 +397,11 @@ def spawn(app, test, extra_args, apksim_opts, pooled=False, booted=None):
         if cid_dir and not STOPPING:  # (a stop's kill may still read it; this script ends with it anyway)
             shutil.rmtree(cid_dir, ignore_errors=True)
 
-    return argparse.Namespace(p=p, kill=kill, err=err, reader=reader, ready=ready, after_exit=after_exit, pooled=pooled, exit_tag=exit_tag)
+    proc = argparse.Namespace(p=p, kill=kill, err=err, reader=reader, ready=ready, after_exit=after_exit,
+                              pooled=pooled, exit_tag=exit_tag, stdin_args=stdin_args)
+    if stdin_args and not pooled:
+        hand_over(proc, stdin_args)
+    return proc
 
 
 def hand_over(proc, args):
@@ -523,7 +538,7 @@ def run_apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
     above is then the hand-over, and .pooled says so."""
     proc = pool.take() if pool else None
     if proc:
-        hand_over(proc, handed)
+        hand_over(proc, [*proc.stdin_args, *handed])
     else:
         proc = spawn(app, test, list(extra_args) + list(handed), apksim_opts)
     p, kill, err, reader = proc.p, proc.kill, proc.err, proc.reader
@@ -541,12 +556,7 @@ def run_apksim(app, test, extra_args, apksim_opts, pool=None, handed=()):
         while not done.wait(min(1.0, TEST_TIMEOUT / 4)):
             if time.monotonic() - progress[0] > TEST_TIMEOUT:
                 timed_out.append(TEST_TIMEOUT)
-                quit_sent.set()
-                try:
-                    p.send_signal(signal.SIGQUIT)  # (with docker, the client passes it on to the container's JVM)
-                except ProcessLookupError:
-                    pass
-                dumped.wait(5)
+                request_dump(p, quit_sent, dumped)
                 kill()
                 return
 
@@ -675,10 +685,23 @@ def note_ahead(marks, t):
         marks[t] = [time.time(), None]
 
 
+def request_dump(p, sent, dumped):
+    if os.name != "nt":  # Windows has no SIGQUIT. Kill at the deadline without waiting for a dump.
+        sent.set()
+        try:
+            p.send_signal(signal.SIGQUIT)
+        except ProcessLookupError:
+            pass
+        dumped.wait(5)
+
+
 def wait_cpu(p, timeout=None):
     """Waits for [p] and reaps it with os.wait4, which gives its CPU time (user + system seconds, or None when something
     else reaped it first (the watchdog's send_signal polls) or [p] is a container's client). ACCOUNT keeps that and the
     memory. Sets p.returncode as Popen.wait would, and raises subprocess.TimeoutExpired past [timeout] seconds."""
+    if os.name == "nt":
+        p.wait(timeout=timeout)
+        return ACCOUNT.reaped(p, None)
     end = None if timeout is None else time.monotonic() + timeout
     while True:
         ACCOUNT.peek(p, end is None)
@@ -1201,7 +1224,8 @@ def died(st):
 
 
 OUTPUT_RECEIPT = ".apksim-instrument"
-DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+if os.name != "nt":
+    DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 COVERAGE_FILE = r"(cov-\d+-[0-9a-f]+|universe-[0-9a-f]{16})\.cov"
 
 
@@ -2299,9 +2323,20 @@ def run(stack):
     global TEST_TIMEOUT, REAP_EARLY, EXIT_MARKS, ENGINE
     argv, passthrough = split_arguments(sys.argv[1:])
     if any(x.split("=")[0] == "--suites" for x in argv):
+        if os.name == "nt":
+            sys.exit("--suites needs Unix file locks and signals. Run one suite at a time on Windows.")
         sys.exit(suites.main(sys.modules[__name__], argv, passthrough, stack))
     p = options()
     a = p.parse_args(argv)
+    if os.name == "nt":
+        if a.engine != "art" or a.apksim:
+            p.error("on Windows use --engine art without --apksim to run the local interpreter")
+        if any(not k.strip() for k, v in a.e):
+            p.error("expected -e KEY VALUE")
+        if a.bundles or a.record_dir or a.coverage or a.suite_report:
+            p.error("--bundles, --record-dir, --coverage and --suites need Unix directory locks. Use --xml on Windows.")
+        import art_jdk
+        LAUNCHER[:] = art_jdk.windows_launcher("--allow-native" in passthrough, a.app)
     remembers = timings_given(a, p.error)
     size_run(a, p.error)  # (first: workers.check and prepares(a) read the numbers)
     check_options(p, a, argv, passthrough)
@@ -2318,9 +2353,11 @@ def run(stack):
     alone = [re.compile(rx) for rx in a.isolate_classes]
     TEST_TIMEOUT = a.test_timeout
     REAP_EARLY, EXIT_MARKS = (a.reap_early if a.isolate else 0), a.exit_marks
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, interrupted)
-    repeat_signals()
+    signal.signal(signal.SIGINT, interrupted)
+    signal.signal(signal.SIGTERM, interrupted)
+    if os.name != "nt":
+        signal.signal(signal.SIGHUP, interrupted)
+        repeat_signals()
     outputs = prepare_outputs(a, stack, p.error)
     redact = []
     if a.bundles:
@@ -2602,7 +2639,7 @@ def run(stack):
                          a.shard_label or (f"shard-{a.shard}" if a.shard is not None else "all"), redact)
     if a.xml:
         xml_dir = os.path.dirname(os.path.abspath(a.xml))
-        with open(a.xml, "w") as f:
+        with open(a.xml, "w", encoding="utf-8") as f:
             f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
             f.write(f'<testsuite name="apksim" tests="{len(results)}" failures="{len(failed)}" '
                     f'skipped="{sum(1 for r in results if r[2] in ("ignored", "skipped"))}">\n')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise both public test runners and ART's offline MCP server. Run from the source root."""
+"""Exercise both public test runners and ART's offline MCP server. On Windows check the local ART runner only."""
 import argparse
 import base64
 import gzip
@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
@@ -20,7 +21,8 @@ def suite(engine, folder, *options, app=APP, test=TEST, count=5, launch=("--no-n
         options = (*options, "-e", "fixture", "given")
     xml = folder / "results.xml"
     xml.unlink(missing_ok=True)
-    cmd = ["./apksim", "instrument", "--engine", engine, "--timings", "off", "--xml", xml,
+    runner = [sys.executable, "scripts/instrument.py"] if os.name == "nt" else ["./apksim", "instrument"]
+    cmd = [*runner, "--engine", engine, "--timings", "off", "--xml", xml,
            *options, app, test, "--", *launch, "--headless", "--timeout", "90"]
     env = os.environ.copy()
     if engine == "art":
@@ -199,9 +201,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.allow_native and not args.compose_apks:
         parser.error("--allow-native requires --compose-apks")
+    if os.name == "nt" and args.compose_apks:
+        parser.error("--compose-apks compares both engines and requires Unix")
     with tempfile.TemporaryDirectory(dir=Path("work").resolve()) as tmp:
         folder = Path(tmp)
-        expected = suite("apksim", folder)
+        expected = suite("art" if os.name == "nt" else "apksim", folder)
         dependencies(folder, expected)
         for opts in ((), ("--isolate", "-j", "1"), ("--shards", "2", "-j", "1")):
             if expected != suite("art", folder, *opts):
@@ -212,5 +216,6 @@ if __name__ == "__main__":
                   "--clock", "2024-01-01T00:00:00Z", "--anim-scale", "0.5", "--broadcast", "dev.apksim.TEST"))
         if args.compose_apks:
             compose(folder, args.compose_apks, args.allow_native)
-        mcp(folder)
-    print("Android test identities, isolated runs, sharding and offline MCP passed")
+        if os.name != "nt":
+            mcp(folder)
+    print("Android test identities, isolated runs, sharding and " + ("workers" if os.name == "nt" else "offline MCP") + " passed")
