@@ -243,9 +243,13 @@ static int put(int by, DIR *numbers, const struct stat *of, int but, int or, int
   struct stat s;
   rewinddir(numbers);
   for (struct dirent *e; (e = readdir(numbers));) {
-    int n = atoi(e->d_name), close_on_exec;
+    int n = atoi(e->d_name), status, close_on_exec;
     if (e->d_name[0] == '.' || n == but || n == or || fstat(n, &s) || !S_ISFIFO(s.st_mode) || s.st_ino != of->st_ino || s.st_dev != of->st_dev) continue;
-    *flags = fcntl(n, F_GETFL), close_on_exec = fcntl(n, F_GETFD);
+    status = fcntl(n, F_GETFL), close_on_exec = fcntl(n, F_GETFD);
+#ifdef O_PATH
+    if (status & O_PATH) continue;  // has the pipe's inode, but only names it: nothing is read by it
+#endif
+    *flags = status;
     if (dup2(by, n) < 0) return n;  // above a limit that was lowered since
     fcntl(n, F_SETFD, close_on_exec);
   }

@@ -1042,7 +1042,7 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
     there is room and all are in, or the descriptor is closed.
     So a read that does not wait can find it empty for a moment (EAGAIN) with the rest still to come, which makes it readable again.
     A forked child starts with nothing pending, as on Linux, and a descriptor from before the fork reads each one's own signals: the child
-    puts a new, empty pipe in its place, by all its numbers (`own_pipe`; once they shared it, and a signal of the child's reached the parent). An
+    puts a new, empty pipe in its place, by all its numbers (`own_pipe`; once they shared it, and a signal of the child's reached the parent). An `O_PATH` handle of the descriptor is none of them, and stays as it was. An
     `epoll` from before the fork still watches the parent's, as Linux's does (on a Mac it is a kqueue, which a child does not get). Different from Linux: a new set given to the descriptor is only for the process that gives it;
     in such an `epoll` the child's `EPOLL_CTL_MOD` and `DEL` of the descriptor answer ENOENT, where Linux's change the parent's entry; and
     a child goes on sharing the parent's pipe if it has no descriptors left for one, or cannot replace every number (one above a limit lowered since: `dup2` refuses it), as half of them would read another pipe than the rest. A `read` of less than 128 bytes takes part of a record where Linux says EINVAL.

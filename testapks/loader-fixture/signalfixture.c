@@ -393,6 +393,7 @@ const char *check_process_signals(void) { return on_a_thread(process); }
 
 // In a process of its own, whose limit this lowers: a child that cannot replace one of the descriptor's numbers replaces
 // none, whether that is its only number (0) or it has one below as well (1). 2: only the shim's end is above the limit.
+// An O_PATH handle of it is none of its numbers: the last of all (3), alone above the limit (4), below one that is (5).
 static int beyond_the_limit(int which) {
   sigset64_t alarm = set_of(SIGALRM, 0);
   struct rlimit limit;
@@ -403,18 +404,32 @@ static int beyond_the_limit(int which) {
   for (int i = 0; i < 3; i++) close(room[i]);
   if (low < 0 || high < 0 || getrlimit(RLIMIT_NOFILE, &limit) || fstat(low, &mine)) return 10;
   if (which == 0) close(low), low = -1;
+  int path = -1;
+  if (which > 2) {
+    char name[32];
+    snprintf(name, sizeof name, "/proc/self/fd/%d", low);
+    path = open(name, O_PATH | O_CLOEXEC);
+    if (which < 5) {
+      int last = fcntl(path, F_DUPFD_CLOEXEC, 1000);
+      close(path), path = last;
+    }
+    if (path < 0 || !(fcntl(path, F_GETFL) & O_PATH)) return 13;
+  }
+  if (which == 4) close(high), high = -1, above = path;
   if (which == 2) {
     close(high), high = -1;
     for (above = low + 1; above < 1000 && (fstat(above, &other) || other.st_ino != mine.st_ino || other.st_dev != mine.st_dev);) above++;
   }
   limit.rlim_cur = (rlim_t)above;
-  if (setrlimit(RLIMIT_NOFILE, &limit)) return 11;
+  if (which != 3 && setrlimit(RLIMIT_NOFILE, &limit)) return 11;
   pid_t child = fork();
   if (!child) {
     struct pollfd old[2] = {{low, POLLIN, 0}, {high, POLLIN, 0}};
     int any = low < 0 ? high : low;
     if (raise(SIGALRM) || poll(old, 2, 0) != (low >= 0) + (high >= 0)) _exit(1);
     if ((low >= 0 && fcntl(low, F_GETFD)) || (high >= 0 && fcntl(high, F_GETFD) != FD_CLOEXEC) || !(fcntl(any, F_GETFL) & O_NONBLOCK)) _exit(2);
+    if ((low >= 0 && fcntl(low, F_GETFL) & O_PATH) || (high >= 0 && fcntl(high, F_GETFL) & O_PATH)) _exit(5);
+    if (path >= 0 && (!(fcntl(path, F_GETFL) & O_PATH) || fcntl(path, F_GETFD) != FD_CLOEXEC)) _exit(6);
     if ((low >= 0 && signalfd64(low, &alarm, 0) != low) || (high >= 0 && signalfd64(high, &alarm, 0) != high)) _exit(3);
     _exit(read(any, &one, sizeof one) != sizeof one || one.ssi_pid != (uint32_t)getpid() || poll(old, 2, 0) ? 4 : 0);
   }
@@ -467,11 +482,11 @@ static const char *forked(void) {
   if (read(unread, &one, sizeof one) != sizeof one || one.ssi_signo != SIGALRM || one.ssi_pid != (uint32_t)getpid()) FAIL("the parent's signal after a fork");
   if (poll(&left, 1, 0) || waiting(SIGALRM)) FAIL("a forked child's signal in its parent's descriptor");
   close(second), close(unread);
-  for (int which = 0; which < 3; which++) {
+  for (int which = 0; which < 6; which++) {
     child = fork();
     if (!child) _exit(beyond_the_limit(which));
     if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status)) FAIL("fork: errno %d", errno);
-    if (WEXITSTATUS(status)) FAIL("a number above the limit (%d): %d in the child", which, WEXITSTATUS(status));
+    if (WEXITSTATUS(status)) FAIL("a number that cannot be replaced, or a path handle (%d): %d in the child", which, WEXITSTATUS(status));
   }
 
   // Nor does a thread of the parent's wait in it, which would come before the child's own descriptor.
