@@ -196,6 +196,19 @@ final class GuestDocuments {
     String dom = "Ljavax/xml/parsers/DocumentBuilderFactory;", sax = "Ljavax/xml/parsers/SAXParserFactory;", transform = "Ljavax/xml/transform/TransformerFactory;";
     factory(t, dom, GuestDocuments::domFactory, FactoryConfigurationError::new);
     factory(t, sax, GuestDocuments::saxFactory, FactoryConfigurationError::new);
+    for (String owner : new String[]{dom, sax}) {
+      Make<?> own = owner.equals(dom) ? GuestDocuments::domFactory : GuestDocuments::saxFactory;
+      Core.Op aware = Core.library(HostApi.type(owner), owner, "setNamespaceAware", "(Z)V");
+      for (String name : new String[]{"newNSInstance", "newDefaultNSInstance"}) t.on(owner, name + "()" + owner, (vm, self, a) -> {
+        Object f = own.make();
+        aware.call(vm, f, new Object[]{1});
+        return f;
+      });
+      // Android's parsers include nothing.
+      t.on(owner, "setXIncludeAware(Z)V", (vm, self, a) -> { throw new UnsupportedOperationException("This parser does not support specification \"Unknown\" version \"0.0\""); });
+    }
+    // Android's knows no attribute. The JDK's can name a schema to fetch.
+    t.on(dom, "setAttribute(" + STRING + "Ljava/lang/Object;)V", (vm, self, a) -> { throw new IllegalArgumentException((String) a[0]); });
     factory(t, transform, GuestDocuments::transformerFactory, javax.xml.transform.TransformerFactoryConfigurationError::new);
     // Android has the classes of javax.xml.validation and nothing that implements them, unless the app brings Xerces.
     String schema = "Ljavax/xml/validation/SchemaFactory;", xerces = "Lorg/apache/xerces/jaxp/validation/XMLSchemaFactory;";
@@ -203,6 +216,7 @@ final class GuestDocuments {
       if (Objects.requireNonNull(a[0]).equals(XMLConstants.W3C_XML_SCHEMA_NS_URI) && vm.definition(xerces) != null) return vm.construct(xerces);
       throw new IllegalArgumentException((String) a[0]);
     });
+    t.on(schema, "newDefaultInstance()" + schema, (vm, self, a) -> { throw new UnsupportedOperationException("SchemaFactory"); });
     t.on(schema, "newInstance(" + STRING + STRING + "Ljava/lang/ClassLoader;)" + schema, (vm, self, a) -> {
       String name = a[1] == null ? null : "L" + ((String) a[1]).replace('.', '/') + ";";
       if (a[0] == null) throw new NullPointerException();
@@ -235,27 +249,50 @@ final class GuestDocuments {
     Core.Op readDocument = Core.library(org.xml.sax.XMLReader.class, reader, "parse", "(" + input + ")V");
     t.on(reader, "parse(" + input + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, a[0])}));
     t.on(reader, "parse(" + STRING + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, new org.xml.sax.InputSource((String) a[0]))}));
-    // A filter and the old kind of parser take an address too.
+    // A filter and the old kind of parser take an address too. An app's class may answer either call.
     for (String owner : new String[]{"Lorg/xml/sax/helpers/XMLFilterImpl;", "Lorg/xml/sax/helpers/ParserAdapter;", "Lorg/xml/sax/helpers/XMLReaderAdapter;", "Lorg/xml/sax/Parser;"}) {
       Core.Op library = Core.library(HostApi.type(owner), owner, "parse", "(" + input + ")V");
-      t.on(owner, "parse(" + input + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{opened(vm, a[0])}));
-      t.on(owner, "parse(" + STRING + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{opened(vm, new org.xml.sax.InputSource((String) a[0]))}));
+      t.on(owner, "parse(" + input + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{
+          vm.bridge.toHost(self, Object.class) instanceof org.xml.sax.XMLFilter f && a[0] != null
+              ? opened(vm, f, (org.xml.sax.InputSource) vm.bridge.toHost(a[0], org.xml.sax.InputSource.class)) : opened(vm, a[0])}));
+      t.on(owner, "parse(" + STRING + ")V", (vm, self, a) -> vm.call(self, "parse", "(" + input + ")V", new org.xml.sax.InputSource((String) a[0])));
     }
     // So do a stylesheet and what it is run over.
-    String from = "Ljavax/xml/transform/Source;", to = "Ljavax/xml/transform/Result;", handlers = "Ljavax/xml/transform/sax/SAXTransformerFactory;", run = "Ljavax/xml/transform/Transformer;";
-    for (String[] call : new String[][]{{transform, "newTransformer", run}, {transform, "newTemplates", "Ljavax/xml/transform/Templates;"},
-        {handlers, "newTransformer", run}, {handlers, "newTemplates", "Ljavax/xml/transform/Templates;"},
-        {handlers, "newTransformerHandler", "Ljavax/xml/transform/sax/TransformerHandler;"}, {handlers, "newXMLFilter", "Lorg/xml/sax/XMLFilter;"}}) {
-      Core.Op library = Core.library(HostApi.type(call[0]), call[0], call[1], "(" + from + ")" + call[2]);
-      t.on(call[0], call[1] + "(" + from + ")" + call[2], (vm, self, a) -> library.call(vm, self, new Object[]{source(vm, a[0])}));
+    String from = "Ljavax/xml/transform/Source;", to = "Ljavax/xml/transform/Result;", handlers = "Ljavax/xml/transform/sax/SAXTransformerFactory;",
+        run = "Ljavax/xml/transform/Transformer;", handler = "Ljavax/xml/transform/sax/TransformerHandler;", resolver = "Ljavax/xml/transform/URIResolver;";
+    for (String[] call : new String[][]{{transform, "newTransformer", "", run}, {transform, "newTemplates", "", "Ljavax/xml/transform/Templates;"},
+        {transform, "getAssociatedStylesheet", STRING + STRING + STRING, from}, {handlers, "newTransformerHandler", "", handler}, {handlers, "newXMLFilter", "", "Lorg/xml/sax/XMLFilter;"}}) {
+      String desc = "(" + from + call[2] + ")" + call[3];
+      Core.Op library = Core.library(HostApi.type(call[0]), call[0], call[1], desc);
+      Core.Op op = (vm, self, a) -> {
+        Object[] args = a.clone();
+        try { args[0] = source(vm, a[0]); }
+        catch (IOException | org.xml.sax.SAXException | ParserConfigurationException e) { throw new javax.xml.transform.TransformerConfigurationException(e); }
+        return library.call(vm, self, args);
+      };
+      t.on(call[0], call[1] + desc, op);
+      if (call[0].equals(transform)) t.on(handlers, call[1] + desc, op);
     }
     Core.Op runs = Core.library(HostApi.type(run), run, "transform", "(" + from + to + ")V");
     t.on(run, "transform(" + from + to + ")V", (vm, self, a) -> {
-      Object out = vm.bridge.toHost(a[1], javax.xml.transform.Result.class);
-      if (!(out instanceof StreamResult r) || r.getOutputStream() != null || r.getWriter() != null || r.getSystemId() == null)
-        return runs.call(vm, self, new Object[]{source(vm, a[0]), a[1]});
-      try (OutputStream file = written(vm, r.getSystemId())) { return runs.call(vm, self, new Object[]{source(vm, a[0]), new StreamResult(file)}); }
+      try {
+        Object in = source(vm, a[0]), out = result(vm, a[1]);
+        try { return runs.call(vm, self, new Object[]{in, out}); }
+        finally { if (out != a[1]) ((StreamResult) out).getOutputStream().close(); }
+      } catch (IOException | org.xml.sax.SAXException | ParserConfigurationException e) { throw new javax.xml.transform.TransformerException(e); }
     });
+    Core.Op ends = Core.library(HostApi.type(handler), handler, "setResult", "(" + to + ")V");
+    t.on(handler, "setResult(" + to + ")V", (vm, self, a) -> {
+      try { return ends.call(vm, self, new Object[]{result(vm, a[0])}); }
+      catch (IOException e) { throw new IllegalArgumentException(e); }
+    });
+    // What an app's resolver answers may have only an address too.
+    for (String owner : new String[]{transform, handlers, run}) {
+      Class<?> c = HostApi.type(owner);
+      Core.Op set = Core.library(c, owner, "setURIResolver", "(" + resolver + ")V"), get = Core.library(c, owner, "getURIResolver", "()" + resolver);
+      t.on(owner, "setURIResolver(" + resolver + ")V", (vm, self, a) -> set.call(vm, self, new Object[]{a[0] == null ? null : new Resolver(vm, a[0])}));
+      t.on(owner, "getURIResolver()" + resolver, (vm, self, a) -> get.call(vm, self, a) instanceof Resolver r ? r.given : null);
+    }
     // XPath makes a parser of its own for a source, and that one fetches what the document refers to.
     t.on(xpath, "evaluate(" + STRING + input + ")" + STRING, (vm, self, a) -> ((XPath) vm.bridge.toHost(self, XPath.class)).evaluate((String) a[0], read(vm, a[1])));
     t.on(xpath, "evaluate(" + STRING + input + "Ljavax/xml/namespace/QName;)Ljava/lang/Object;", (vm, self, a) ->
@@ -263,19 +300,19 @@ final class GuestDocuments {
     t.on(expression, "evaluate(" + input + ")" + STRING, (vm, self, a) -> ((XPathExpression) vm.bridge.toHost(self, XPathExpression.class)).evaluate(read(vm, a[0])));
     t.on(expression, "evaluate(" + input + "Ljavax/xml/namespace/QName;)Ljava/lang/Object;", (vm, self, a) ->
         ((XPathExpression) vm.bridge.toHost(self, XPathExpression.class)).evaluate(read(vm, a[0]), (javax.xml.namespace.QName) vm.bridge.toHost(a[1], javax.xml.namespace.QName.class)));
-    String source = "Ljavax/xml/transform/stream/StreamSource;", result = "Ljavax/xml/transform/stream/StreamResult;";
-    Core.Op read = Core.library(HostApi.type(source), source, "<init>", "(" + IN + ")V"), write = Core.library(HostApi.type(result), result, "<init>", "(" + OUT + ")V");
-    t.on(source, "<init>(" + FILE + ")V", (vm, self, a) -> read.call(vm, self, new Object[]{vm.storage.open(path(vm, a[0]))}));
-    t.on(source, "<init>(" + STRING + ")V", (vm, self, a) -> read.call(vm, self, new Object[]{GuestNet.url(vm, null, (String) a[0]).openStream()}));
-    t.on(result, "<init>(" + FILE + ")V", (vm, self, a) -> write.call(vm, self, new Object[]{vm.storage.create(path(vm, a[0]))}));
-    t.on(result, "<init>(" + STRING + ")V", (vm, self, a) -> write.call(vm, self, new Object[]{written(vm, (String) a[0])}));
+    // A file becomes its address, which is opened when the document is read or written.
+    for (String owner : new String[]{"Ljavax/xml/transform/stream/StreamSource;", "Ljavax/xml/transform/stream/StreamResult;"}) {
+      Core.Op library = Core.library(HostApi.type(owner), owner, "<init>", "(" + STRING + ")V");
+      t.on(owner, "<init>(" + FILE + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{address(vm, a[0])}));
+      t.on(owner, "setSystemId(" + FILE + ")V", (vm, self, a) -> vm.call(self, "setSystemId", "(" + STRING + ")V", address(vm, a[0])));
+    }
     for (String args : new String[]{"", STRING, STRING + "Z", STRING + "II", STRING + "IIZ"})
       t.on("Ljava/util/logging/FileHandler;", "<init>(" + args + ")V", (vm, self, a) -> { throw new UnsupportedOperationException("java.util.logging.FileHandler"); });
   }
 
   private static final String[] EXTERNAL = {"http://xml.org/sax/features/external-general-entities",
       "http://xml.org/sax/features/external-parameter-entities", "http://apache.org/xml/features/nonvalidating/load-external-dtd"};
-  private static org.xml.sax.InputSource opened(Vm vm, Object given) throws Exception {
+  private static org.xml.sax.InputSource opened(Vm vm, Object given) throws IOException {
     var in = (org.xml.sax.InputSource) vm.bridge.toHost(given, org.xml.sax.InputSource.class);
     if (in == null || in.getCharacterStream() != null || in.getByteStream() != null || in.getSystemId() == null) return in;
     var out = new org.xml.sax.InputSource(GuestNet.url(vm, null, in.getSystemId()).openStream());
@@ -295,8 +332,20 @@ final class GuestDocuments {
     catch (Exception e) { throw new javax.xml.xpath.XPathExpressionException(e); }
   }
 
+  /** For a reader: one the app wrote gets the address as it is, and one it derived from a filter does when nothing is there. */
+  private static org.xml.sax.InputSource opened(Vm vm, org.xml.sax.XMLReader reader, org.xml.sax.InputSource in) throws IOException {
+    boolean app = false;
+    for (; reader instanceof org.xml.sax.XMLFilter f; reader = f.getParent()) app |= reader instanceof HostPeer;
+    if (reader instanceof HostPeer) return in;
+    try { return opened(vm, in); }
+    catch (IOException e) {
+      if (app) return in;
+      throw e;
+    }
+  }
+
   /** A stylesheet or a document to transform, read by a parser that fetches nothing. */
-  private static Object source(Vm vm, Object given) throws Exception {
+  private static Object source(Vm vm, Object given) throws IOException, org.xml.sax.SAXException, ParserConfigurationException {
     Object source = vm.bridge.toHost(given, javax.xml.transform.Source.class);
     org.xml.sax.InputSource in;
     org.xml.sax.XMLReader reader = null;
@@ -316,14 +365,38 @@ final class GuestDocuments {
       f.setNamespaceAware(true);
       reader = f.newSAXParser().getXMLReader();
     }
-    return new SAXSource(reader, opened(vm, in));
+    org.xml.sax.InputSource open = opened(vm, reader, in);
+    return open == in && source instanceof SAXSource s && s.getXMLReader() != null ? given : new SAXSource(reader, open);
   }
 
-  /** The file of the app that a result names by its address. */
-  private static OutputStream written(Vm vm, String address) throws IOException {
-    var uri = java.net.URI.create(address);
-    if (uri.getPath() == null || uri.getScheme() != null && !uri.getScheme().equals("file")) throw new UnsupportedOperationException("StreamResult over " + address);
-    return vm.storage.create(uri.getPath());
+  private record Resolver(Vm vm, Object given) implements javax.xml.transform.URIResolver {
+    @Override public javax.xml.transform.Source resolve(String href, String base) throws javax.xml.transform.TransformerException {
+      var app = (javax.xml.transform.URIResolver) vm.bridge.toHost(given, javax.xml.transform.URIResolver.class);
+      try { return (javax.xml.transform.Source) source(vm, app.resolve(href, base)); }
+      catch (IOException | org.xml.sax.SAXException | ParserConfigurationException e) { throw new javax.xml.transform.TransformerException(e); }
+    }
+  }
+
+  /** A result that has only an address, as the app's file there. */
+  private static Object result(Vm vm, Object given) throws IOException {
+    if (!(vm.bridge.toHost(given, javax.xml.transform.Result.class) instanceof StreamResult r)
+        || r.getOutputStream() != null || r.getWriter() != null || r.getSystemId() == null) return given;
+    String address = r.getSystemId(), path = address;
+    if (address.matches("[A-Za-z][A-Za-z0-9+.-]*:.*")) {
+      try {
+        var uri = new java.net.URI(address);
+        path = uri.getScheme().equalsIgnoreCase("file") ? uri.getPath() : null;
+      } catch (java.net.URISyntaxException e) { throw new IOException(e); }
+      if (path == null) throw new IOException("cannot write to " + address);
+    }
+    StreamResult out = new StreamResult(vm.storage.create(path));
+    out.setSystemId(address);
+    return out;
+  }
+
+  private static String address(Vm vm, Object file) {
+    try { return new java.net.URI("file", null, path(vm, file).startsWith("/") ? path(vm, file) : "/" + path(vm, file), null).toASCIIString(); }
+    catch (java.net.URISyntaxException e) { throw new IllegalArgumentException(e); }
   }
 
   private interface Make<T> { T make() throws Exception; }
@@ -356,7 +429,7 @@ final class GuestDocuments {
     return f;
   }
 
-  private static SAXParserFactory saxFactory() throws Exception {
+  private static SAXParserFactory saxFactory() throws org.xml.sax.SAXException, ParserConfigurationException {
     SAXParserFactory f = SAXParserFactory.newInstance();
     for (String feature : EXTERNAL) f.setFeature(feature, false);
     return f;

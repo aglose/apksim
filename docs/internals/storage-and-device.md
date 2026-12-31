@@ -496,12 +496,17 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
 
 ## XML on ART
 
-`GuestDocuments` gives an app the JDK's parsers and transformer with what they would do for this process taken away:
-no external DTD or entity is fetched (as Android's do not), a stylesheet cannot call Java (`FEATURE_SECURE_PROCESSING`;
-JDK 17 allows it by default), and the `javax.xml.accessExternal*` properties in `art/jvm.options` refuse the rest. A
-source, parser, filter or result that has only an address reads and writes through the app's own storage and network
-(`opened`, `source`, `written`), so network replay sees it and the Mac's files stay out of reach. `SchemaFactory` finds
-nothing, as on Android, unless the app brings Xerces; the default engine's works. `android.sax` is the kit's.
+`GuestDocuments` gives an app the JDK's parsers and transformer, less what they would do for this process:
+- **External DTDs and entities** are not fetched, as Android's parsers fetch none, and XInclude and a DOM factory's attributes are
+  refused as Android's factories refuse them.
+- **A stylesheet cannot call Java** (`FEATURE_SECURE_PROCESSING`; JDK 17 allows it by default). The `javax.xml.accessExternal*`
+  properties in `art/jvm.options` refuse what a document or stylesheet names.
+- **What has only an address** (an `InputSource`, `StreamSource` or `StreamResult`, also from an app's `URIResolver`) keeps it until it is
+  read or written, and is then opened through the app's storage and network (`opened`, `source`, `result`), so network replay
+  sees it. A reader the app wrote gets the address as it is, whatever its scheme.
+- **`SchemaFactory`** finds nothing, as on Android, unless the app brings Xerces. The default engine's works.
+- `android.sax` is the kit's.
 
-Not done: Android's own classes and words (`org.apache.harmony.xml`, expat's messages and columns), which about 25 of
-the sample's tests ask for by name (`scripts/art-suite-known.txt`).
+Checked by `JavaxXmlTest`, with a stylesheet that calls Java only on the JDK. Not done: `LSParser.parseURI` and
+`LSSerializer.writeToURI` (DOM level 3) still open addresses themselves, inside the Mac sandbox; and Android's own classes and words
+(`org.apache.harmony.xml`, expat's messages and columns), which about 25 of the sample's tests ask for (`scripts/art-suite-known.txt`).

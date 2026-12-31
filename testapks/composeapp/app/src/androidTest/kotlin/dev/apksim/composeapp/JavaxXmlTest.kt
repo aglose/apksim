@@ -20,6 +20,7 @@ import javax.xml.transform.OutputKeys
 import javax.xml.transform.Source
 import javax.xml.transform.TransformerException
 import javax.xml.transform.TransformerFactory
+import javax.xml.transform.URIResolver
 import javax.xml.transform.dom.DOMResult
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.sax.SAXSource
@@ -572,11 +573,59 @@ class JavaxXmlTest {
         assertEquals("[of the app]", written.readText())
       }
       val events = Events()
-      XMLFilterImpl(SAXParserFactory.newInstance().apply { isNamespaceAware = true }.newSAXParser().xmlReader)
+      XMLFilterImpl(reader())
         .apply { contentHandler = events }.parse(uri)
       assertTrue("${events.out}", "of the app" in events.out)
+      written.delete()
+      factory.newTransformer(StreamSource(sheet)).transform(StreamSource(document), StreamResult(written))
+      assertEquals("[of the app]", written.readText())
+      assertEquals("a name with a space", File(folder, "a b.xml").toURI().toString(), StreamSource(File(folder, "a b.xml")).systemId)
+
+      written.delete()
+      (factory as SAXTransformerFactory).newTransformerHandler(addressed(sheet)).run {
+        setResult(StreamResult(written))
+        reader().also { it.contentHandler = this }.parse(uri)
+      }
+      assertEquals("[of the app]", written.readText())
+
+      // An app's resolver may answer with an address.
+      val includes = File(folder, "includes.xsl").apply {
+        writeText("<xsl:stylesheet version='1.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'><xsl:include href='urn:sheet'/></xsl:stylesheet>")
+      }
+      val resolver = URIResolver { href, _ -> if (href == "urn:sheet") addressed(sheet) else null }
+      factory.uriResolver = resolver
+      assertSame(resolver, factory.uriResolver)
+      val out = StringWriter()
+      factory.newTransformer(addressed(includes)).transform(addressed(document), StreamResult(out))
+      includes.delete()
+      assertEquals("[of the app]", out.toString())
+
+      document.delete()
+      assertThrows(TransformerException::class.java) { factory.newTransformer().transform(addressed(document), StreamResult(StringWriter())) }
     } finally {
       for (file in listOf(document, sheet, written)) file.delete()
     }
+  }
+
+  private fun reader() = SAXParserFactory.newInstance().apply { isNamespaceAware = true }.newSAXParser().xmlReader
+
+  /** An app's own reader or filter is handed the address as it is, whatever scheme that has. */
+  @Test
+  fun anAppsReaderGetsItsAddress() {
+    val asked = mutableListOf<String>()
+    class Orders : XMLFilterImpl(reader()) {
+      override fun setFeature(name: String, value: Boolean) {}  // the transformer asks for prefixes, which Android's parser refuses
+      override fun parse(input: InputSource) {
+        asked += input.systemId
+        super.parse(InputSource(StringReader("<a>orders</a>")))
+      }
+    }
+    Orders().parse("urn:orders")
+    val out = StringWriter()
+    TransformerFactory.newInstance().newTransformer().apply { setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes") }
+      .transform(SAXSource(Orders(), InputSource("urn:orders")), StreamResult(out))
+    XMLFilterImpl(Orders()).parse(InputSource("urn:orders"))
+    assertEquals(List(3) { "urn:orders" }, asked)
+    assertEquals("<a>orders</a>", out.toString())
   }
 }
