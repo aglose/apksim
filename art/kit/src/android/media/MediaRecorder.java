@@ -9,7 +9,12 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -54,6 +59,7 @@ public class MediaRecorder {
   private static final int INITIAL = 0, PREPARED = 1, RECORDING = 2, RELEASED = 3;
 
   private int state = INITIAL;
+  private boolean cut; // by processDied(), while RECORDING: the file is finished
   private boolean hasAudio, hasVideo, formatSet, paused;
   private int audioSource, videoSource, outputFormat, audioEncoder, videoEncoder;
   private int videoWidth, videoHeight, videoFrameRate, videoBitRate;
@@ -71,10 +77,13 @@ public class MediaRecorder {
   private int videoTrack = -1, audioTrack = -1;
   private MediaFormat audioFormat;
   private long audioPackets;
+  /** With `--mic`, and the app may not record. */
+  private native boolean microphoneRefused();
   private native boolean beginMic(int rate, int channels, int bitrate);
   private native void captureMic(long elapsedUs, boolean paused);
   private native byte[] nextAac(boolean end);
   private native void closeMic();
+  private native int maxAmplitude();
   private MediaCodec videoCodec;
   private Surface surface;
   private HandlerThread drainThread;
@@ -99,7 +108,7 @@ public class MediaRecorder {
 
   public synchronized void setAudioSource(int source) throws IllegalStateException {
     when(state == INITIAL && !formatSet);
-    if (source < 0 || source > getAudioSourceMax()) throw new RuntimeException("setAudioSource failed.");
+    if (source < 0 || source > getAudioSourceMax() || microphoneRefused()) throw new RuntimeException("setAudioSource failed.");
     audioSource = source;
     hasAudio = true;
   }
@@ -413,15 +422,16 @@ public class MediaRecorder {
     maxDurationReached = false;
     maxFileSizeReached = false;
     paused = false;
+    audioPackets = 0;
+    // Opening the encoder takes time, which is not part of the recording.
+    boolean mic = hasAudio && (audioSource < AudioSource.VOICE_UPLINK || audioSource > AudioSource.VOICE_CALL && audioSource != AudioSource.REMOTE_SUBMIX)
+        && beginMic(audioSampleRate, audioChannels, audioBitRate);
     startElapsedNs = SystemClock.elapsedRealtimeNanos();
     startNanoTime = System.nanoTime();
-    audioPackets = 0;
-    if (hasAudio && (audioSource == AudioSource.DEFAULT || audioSource == AudioSource.MIC || audioSource == AudioSource.CAMCORDER)
-        && beginMic(audioSampleRate, audioChannels, audioBitRate)) {
-      callbackHandler.postDelayed(audioDrain, 100);
-    }
+    if (mic) callbackHandler.postDelayed(audioDrain, 100);
     if (videoCodec != null) videoCodec.setInputFilter(false, startNanoTime, startElapsedNs, 0L, 0L);
     state = RECORDING;
+    STARTED.add(this);
   }
 
   public synchronized void pause() throws IllegalStateException {
@@ -442,7 +452,7 @@ public class MediaRecorder {
       startNanoTime = System.nanoTime();
       paused = false;
       captureMic(elapsedUs(), false);
-      if (videoCodec != null) videoCodec.setInputFilter(false, startNanoTime, startElapsedNs, elapsedHostNs, elapsedGuestNs);
+      if (videoCodec != null && !cut) videoCodec.setInputFilter(false, startNanoTime, startElapsedNs, elapsedHostNs, elapsedGuestNs);
     }
   }
 
@@ -457,7 +467,7 @@ public class MediaRecorder {
   private final Runnable audioDrain = new Runnable() {
     @Override public void run() {
       synchronized (MediaRecorder.this) {
-        if (state != RECORDING) return;
+        if (state != RECORDING || cut) return;
         try {
           if (!paused) drainAudio(elapsedUs(), false);
           callbackHandler.postDelayed(this, 100);
@@ -499,6 +509,10 @@ public class MediaRecorder {
     CountDownLatch latch;
     synchronized (this) {
       when(state == RECORDING);
+      if (cut) {
+        resetInternal();
+        return;
+      }
       codecToFinish = videoCodec;
       latch = eosLatch;
       if (codecToFinish != null) {
@@ -515,23 +529,50 @@ public class MediaRecorder {
     }
     synchronized (this) {
       try {
-        if (drainFailure != null) throw new RuntimeException("MediaRecorder.stop failed", drainFailure);
-        long us = elapsedUs();
-        if (hasVideo) {
-          if (videoFrames == 0 || !muxerStarted) throw new RuntimeException("MediaRecorder.stop failed: no video frames");
-          MediaCodec.BufferInfo endInfo = new MediaCodec.BufferInfo();
-          endInfo.set(0, 0, Math.max(us, lastVideoPtsUs + 1), MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-          muxer.writeSampleData(videoTrack, ByteBuffer.allocate(0), endInfo);
-        }
-        if (hasAudio) drainAudio(us, true);
-        muxer.stop();
+        if (!cut) finish();
       } finally {
         resetInternal();
       }
     }
   }
 
-  public int getMaxAmplitude() throws IllegalStateException { when(true); return 0; }
+  private void finish() {
+    if (drainFailure != null) throw new RuntimeException("MediaRecorder.stop failed", drainFailure);
+    long us = elapsedUs();
+    if (hasVideo) {
+      if (videoFrames == 0 || !muxerStarted) throw new RuntimeException("MediaRecorder.stop failed: no video frames");
+      MediaCodec.BufferInfo endInfo = new MediaCodec.BufferInfo();
+      endInfo.set(0, 0, Math.max(us, lastVideoPtsUs + 1), MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+      muxer.writeSampleData(videoTrack, ByteBuffer.allocate(0), endInfo);
+    }
+    if (hasAudio) drainAudio(us, true);
+    muxer.stop();
+  }
+
+  /** Those between start() and stop(), whatever they record. */
+  private static final Set<MediaRecorder> STARTED = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+
+  /** The host's `process-death`: finishes the files, which the app may open again, and records no more. */
+  static void processDied() {
+    List<MediaRecorder> left;
+    synchronized (STARTED) { left = new ArrayList<>(STARTED); }
+    for (MediaRecorder r : left) r.cut();
+  }
+
+  /**
+   * For the app it goes on until its own stop(), which an old activity's onDestroy may still call, even one that is covered
+   * until much later. Its Surface takes pictures until then, which go nowhere.
+   */
+  private synchronized void cut() {
+    if (state != RECORDING || cut) return;
+    cut = true;
+    if (eosLatch != null) eosLatch.countDown(); // a stop() that waits on another thread
+    if (videoCodec != null) videoCodec.setInputFilter(true, startNanoTime, startElapsedNs, elapsedHostNs, elapsedGuestNs);
+    try { finish(); } catch (RuntimeException ignored) {} // nothing recorded yet
+    closeFile();
+  }
+
+  public int getMaxAmplitude() throws IllegalStateException { when(true); return maxAmplitude(); }
 
   public synchronized void reset() {
     when(true);
@@ -544,9 +585,17 @@ public class MediaRecorder {
     state = RELEASED;
   }
 
-  private void cleanupResources() {
+  private void closeFile() {
     if (callbackHandler != null) callbackHandler.removeCallbacks(audioDrain);
     closeMic();
+    if (muxer != null) {
+      try { muxer.release(); } catch (RuntimeException ignored) {}
+      muxer = null;
+    }
+  }
+
+  private void cleanupResources() {
+    closeFile();
     if (videoCodec != null) {
       try { videoCodec.release(); } catch (RuntimeException ignored) {}
       videoCodec = null;
@@ -559,10 +608,6 @@ public class MediaRecorder {
       try { surface.release(); } catch (RuntimeException ignored) {}
     }
     surface = null;
-    if (muxer != null) {
-      try { muxer.release(); } catch (RuntimeException ignored) {}
-      muxer = null;
-    }
     muxerStarted = false;
     videoTrack = -1;
     audioTrack = -1;
@@ -574,8 +619,9 @@ public class MediaRecorder {
   }
 
   private void resetInternal() {
+    STARTED.remove(this);
     cleanupResources();
-    hasAudio = hasVideo = formatSet = paused = hasLocation = false;
+    hasAudio = hasVideo = formatSet = paused = hasLocation = cut = false;
     audioSource = videoSource = outputFormat = audioEncoder = videoEncoder = 0;
     videoWidth = videoHeight = videoFrameRate = videoBitRate = 0;
     audioSampleRate = audioChannels = audioBitRate = 0;

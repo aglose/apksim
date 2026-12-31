@@ -39,7 +39,7 @@ public final class KnownGaps {
       "webview-input", "WebView pages have no date, time, colour or file picker, no pinch zoom and no text selection by touch yet",
       "webview-dialogs", "WebView does not ask about a page's beforeunload yet",
       "telephony-sms", "SMS are not sent: there is no radio, and no sent or delivered intent follows",
-      "microphone", "MediaRecorder records silence: a simulated microphone (--mic) reaches AudioRecord only");
+      "microphone", "MediaRecorder records silence without a simulated microphone (--mic)");
 
   /** The manifest's declarations apksim ignores, collected from AppInfo's parse: its tags in order. */
   static final class Declared {

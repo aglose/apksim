@@ -133,7 +133,7 @@ final class ShadowKnownGaps {
     @Implementation
     @Override
     protected void start() {
-      if (hasAudio()) KnownGaps.used("microphone", "MediaRecorder.start");
+      if (hasAudio() && !Microphone.present()) KnownGaps.used("microphone", "MediaRecorder.start");
       super.start();
     }
   }

@@ -1,21 +1,43 @@
 package dev.apksim.video;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.media.MediaRecorder;
 import android.os.SystemClock;
 import android.view.Surface;
 import dev.apksim.Descriptors;
+import dev.apksim.DesktopIpc;
+import dev.apksim.Microphone;
+import dev.apksim.PermissionGuards;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowMediaRecorder;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
-/** MP4 recording on the simulated device. The microphone supplies silence, never host microphone data. */
+/**
+ * MP4 recording on the simulated device. Its sound is what the simulated microphone hears (`--mic`, {@link MicTrack}), and
+ * without one silence; never the host's microphone.
+ */
 @Implements(MediaRecorder.class)
 public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
+  /** Those between start() and stop(), whatever they record. One that the app forgot ends as it is collected. */
+  private static final Set<ShadowSimMediaRecorder> STARTED = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+
+  @RealObject private MediaRecorder real;
+  private boolean cut;
+  private String app;
   private boolean sound, video, paused;
   private int rotation;
   private Boolean privacy;
@@ -25,6 +47,7 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
   private Mp4Writer writer;
   private Mp4Writer.Track pictures, audio;
   private H264Encoder encoder;
+  private volatile MicTrack mic;
   private InputSurface surface, persistent;
   /** The app's monotonic clock at start(), and at the last resume(): see {@link #timeUs(long)}. */
   private long startedNanos;
@@ -32,19 +55,35 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
   private final InputSurface.Taker taker = this::frame;
   private IOException failure;
 
+  /** Whose it is. Without a Context of its own the framework gives the first app's, also in a desktop's other one. */
+  @Implementation
+  protected void __constructor__(Context context) {
+    String now = DesktopIpc.currentPackage();
+    app = now != null && context == RuntimeEnvironment.getApplication() ? now : DesktopIpc.callerPackage(context);
+    Shadow.invokeConstructor(MediaRecorder.class, real, ClassParameter.from(Context.class, context));
+  }
+
   protected boolean hasAudio() { return sound; }
 
   @Implementation protected void setOutputFile(File file) { setOutputFile(file.getPath()); }
   @Implementation protected void setOutputFile(String name) { super.setOutputFile(name); path = name; fd = null; }
   @Implementation protected void setOutputFile(FileDescriptor f) { super.setOutputFile(f); fd = f; path = null; }
-  @Implementation protected void setAudioSource(int source) { super.setAudioSource(source); sound = true; }
+  @Implementation protected void setAudioSource(int source) {
+    if (Microphone.present() && !PermissionGuards.granted(android.Manifest.permission.RECORD_AUDIO, app))
+      throw new RuntimeException("setAudioSource failed.");  // as android_media_MediaRecorder says it
+    super.setAudioSource(source);
+    sound = true;
+  }
   @Implementation protected void setVideoSource(int source) { super.setVideoSource(source); video = true; }
   @Implementation protected void setPrivacySensitive(boolean value) { privacy = value; }
   @Implementation protected boolean isPrivacySensitive() {
     return privacy != null ? privacy : getAudioSource() == MediaRecorder.AudioSource.CAMCORDER
         || getAudioSource() == MediaRecorder.AudioSource.VOICE_COMMUNICATION;
   }
-  @Implementation protected int getMaxAmplitude() { return 0; }
+  @Implementation protected int getMaxAmplitude() {
+    MicTrack m = mic;
+    return m == null ? 0 : m.maxAmplitude();
+  }
 
   @Implementation
   protected void setOrientationHint(int degrees) {
@@ -54,7 +93,7 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
 
   @Implementation
   protected synchronized void prepare() {
-    if (writer != null) throw new IllegalStateException("already prepared");
+    if (writer != null || cut) throw new IllegalStateException("already prepared");
     if (getOutputFormat() != MediaRecorder.OutputFormat.MPEG_4 && getOutputFormat() != MediaRecorder.OutputFormat.THREE_GPP)
       throw new UnsupportedOperationException("MediaRecorder needs MP4 or 3GP");
     if (!sound && !video) throw new IllegalStateException("no source");
@@ -85,6 +124,7 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
         audio = new Mp4Writer.Track("audio/mp4a-latm", 0, 0, rate, channels,
             new byte[][]{{(byte) (config >> 8), (byte) config}});
         writer.tracks.add(audio);
+        if (hearsMicrophone(getAudioSource())) mic = MicTrack.open(writer, audio, getAudioEncodingBitRate());
       }
       writer.start();
       super.prepare();
@@ -93,6 +133,12 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
       if (e instanceof IOException io) ShadowSimMediaRecorder.<RuntimeException>raise(io);
       else throw (RuntimeException) e;
     }
+  }
+
+  /** Not a call's sound, or what the device plays. As in art/kit's MediaRecorder. */
+  private static boolean hearsMicrophone(int source) {
+    return (source < MediaRecorder.AudioSource.VOICE_UPLINK || source > MediaRecorder.AudioSource.VOICE_CALL)
+        && source != MediaRecorder.AudioSource.REMOTE_SUBMIX;
   }
 
   @SuppressWarnings("unchecked")
@@ -107,7 +153,7 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
 
   @Implementation
   protected synchronized void native_setInputSurface(Surface surface) {
-    if (writer != null) throw new IllegalStateException("already prepared");
+    if (writer != null || cut) throw new IllegalStateException("already prepared");
     persistent = InputSurface.of(surface);
     if (persistent == null) throw new IllegalArgumentException("the Surface is released");
   }
@@ -118,6 +164,26 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
     started = SystemClock.elapsedRealtimeNanos();
     startedNanos = System.nanoTime();
     super.start();
+    STARTED.add(this);
+    if (mic != null) mic.start();
+  }
+
+  /**
+   * Ends the recordings that [pkg] (null: any app) has not stopped, as the end of its process does: a test is over, or it
+   * crashed on a desktop or had its `process-death`. Their files are finished on return, as the app may open them again.
+   */
+  public static void appEnds(String pkg) {
+    List<ShadowSimMediaRecorder> left;
+    synchronized (STARTED) { left = new ArrayList<>(STARTED); }
+    for (ShadowSimMediaRecorder r : left) if (pkg == null || pkg.equals(r.app)) r.cut();
+  }
+
+  /** For the app it goes on until its own stop(), which a service may still call: only nothing is written any more. */
+  private synchronized void cut() {
+    if (getState() != STATE_RECORDING || writer == null) return;
+    cut = true;
+    try { finishFile(); } catch (IOException ignored) {}  // nothing recorded yet
+    closeFile();
   }
 
   private long timeUs() {
@@ -126,7 +192,10 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
 
   @Implementation protected synchronized void pause() {
     if (getState() != STATE_RECORDING) throw new IllegalStateException("not recording");
-    if (!paused) elapsed += SystemClock.elapsedRealtimeNanos() - started;
+    if (!paused) {
+      elapsed += SystemClock.elapsedRealtimeNanos() - started;
+      if (mic != null) mic.turn();
+    }
     paused = true;
   }
 
@@ -135,6 +204,7 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
     if (paused) {
       started = SystemClock.elapsedRealtimeNanos();
       startedNanos = System.nanoTime();
+      if (mic != null) mic.turn();
     }
     paused = false;
   }
@@ -158,7 +228,7 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
   }
 
   private synchronized void frame(Bitmap b, long timeNs) {
-    if (surface == null || getState() != STATE_RECORDING || paused || failure != null) return;
+    if (surface == null || getState() != STATE_RECORDING || paused || cut || failure != null) return;
     long us = timeUs(timeNs);
     if (us < 0) {
       // As Android's recorder does ("skip-frames-before", MediaCodecSource): times that count from 0 record nothing.
@@ -179,7 +249,9 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
     byte[] data = Arrays.copyOfRange(unit, 1, unit.length);
     if (pictures.count == 0) pictures.csd = new byte[][]{data};
     try {
-      writer.write(pictures, data, us, unit[0] == 1);
+      synchronized (writer) {
+        writer.write(pictures, data, us, unit[0] == 1);
+      }
     } catch (IOException e) {
       failure = e;
     }
@@ -198,26 +270,35 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
   private synchronized void finish() {
     if (getState() != STATE_RECORDING) throw new IllegalStateException("not recording");
     try {
-      if (failure != null) throw failure;
-      long us = Math.max(1, timeUs());
-      if (pictures != null) {
-        if (pictures.count == 0) throw new IOException("no video frames");
-        pictures.endUs = Math.max(us, pictures.pts[pictures.count - 1] + 1);
-      }
-      if (audio != null) {
-        // One AAC-LC raw_data_block of silence, 1024 samples, one single or channel-pair element.
-        byte[] silence = audio.channels == 1 ? new byte[]{1, 24, 32, 7} : new byte[]{33, 16, 4, 96, -116, 28};
-        for (long i = 0; i * 1024000000L / audio.rate < us; i++)
-          writer.write(audio, silence, i * 1024000000L / audio.rate, true);
-        audio.endUs = us;
-      }
-      writer.stop();
+      if (!cut) finishFile();
     } catch (IOException e) {
       throw new RuntimeException("MediaRecorder.stop failed", e);
     } finally {
       clear();
       super.stop();
     }
+  }
+
+  private void finishFile() throws IOException {
+    if (failure != null) throw failure;
+    long us = Math.max(1, timeUs());
+    if (pictures != null) {
+      if (pictures.count == 0) throw new IOException("no video frames");
+      pictures.endUs = Math.max(us, pictures.pts[pictures.count - 1] + 1);
+    }
+    if (audio != null) {
+      MicTrack m = mic;
+      mic = null;
+      if (m != null) m.stop();
+      long heardUs = audio.count * 1024000000L / audio.rate;
+      // Silence after it, or all through without a microphone: an AAC-LC raw_data_block of 1024 samples, one single or
+      // channel-pair element.
+      byte[] silence = audio.channels == 1 ? new byte[]{1, 24, 32, 7} : new byte[]{33, 16, 4, 96, -116, 28};
+      for (long i = audio.count; i * 1024000000L / audio.rate < us; i++)
+        writer.write(audio, silence, i * 1024000000L / audio.rate, true);
+      audio.endUs = Math.max(us, heardUs);
+    }
+    writer.stop();
   }
 
   @Implementation
@@ -250,20 +331,30 @@ public class ShadowSimMediaRecorder extends ShadowMediaRecorder {
     if (own != null && ownSurface() != own) ShadowSimSurface.dropFrames(own);
   }
 
+  /** An app that forgot it: the framework's finalize(). */
+  @Implementation protected synchronized void native_finalize() { clear(); }
+
+  private void closeFile() {
+    if (mic != null) try { mic.stop(); } catch (IOException ignored) {}
+    mic = null;
+    if (encoder != null) encoder.close();
+    encoder = null;
+    if (writer != null) try { writer.close(); } catch (IOException ignored) {}
+    writer = null;
+  }
+
   private void clear() {
+    STARTED.remove(this);
+    closeFile();
     if (surface != null && surface == persistent) surface.leave(taker);
     else if (surface != null) surface.close();
-    if (encoder != null) encoder.close();
-    if (writer != null) try { writer.close(); } catch (IOException ignored) {}
     surface = persistent = null;
-    encoder = null;
-    writer = null;
     pictures = audio = null;
     fd = null;
     path = null;
     failure = null;
     privacy = null;
     elapsed = rotation = 0;
-    paused = sound = video = toldEarly = false;
+    paused = sound = video = toldEarly = cut = false;
   }
 }

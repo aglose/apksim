@@ -541,8 +541,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   standalone `SurfaceTexture` receives the unrotated pixels at the decoded size. The texture matrix
   does not include the rotation. `MediaRecorder` records
   MP4 and 3GP video (from a `Surface` or persistent `Surface` with H.264) and AAC-LC audio.
-  With `RECORD_AUDIO` granted, `MIC`, `DEFAULT` and `CAMCORDER` record simulated input at 8–48 kHz
-  in mono or stereo. Other sources and unavailable input produce silence. DRM remains unavailable.
+  With `RECORD_AUDIO` granted, the sources that are a microphone record simulated input at 8–48 kHz
+  in mono or stereo. A call's sources, `REMOTE_SUBMIX` and unavailable input produce silence. DRM remains unavailable.
   Pass `--camera fake` or `--camera fake=IMAGE` (with optional `--camera-sizes`) for simulated back and
   front Camera2 devices (30 fps frames to `ImageReader`, `SurfaceTexture`, previews and encoder surfaces,
   controlled with `camera` commands; under the macOS sandbox `camera image PATH` only reads files allowed

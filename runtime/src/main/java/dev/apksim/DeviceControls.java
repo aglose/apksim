@@ -19,6 +19,7 @@ import android.os.Handler;
 import android.os.LocaleList;
 import android.os.Looper;
 import android.provider.Settings;
+import dev.apksim.video.ShadowSimMediaRecorder;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -1940,6 +1941,7 @@ final class DeviceControls {
     if (top != null && hiddenBy == null) top.pause().stop();
     for (ActivityController<? extends Activity> c : old) Host.destroyActivity(c);
     stack.clear();
+    ShadowSimMediaRecorder.appEnds(DesktopIpc.primaryPackage());  // not of a desktop's other apps
     // The system keeps the task through its process's death: the new activities are in it, with its id (AppTasks).
     AppTasks.rebuild(() -> {
       for (int i = 0; i < old.size(); i++) {

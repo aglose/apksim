@@ -1,6 +1,7 @@
 package dev.apksim;
 
 import android.media.AudioFormat;
+import dev.apksim.video.ShadowSimMediaRecorder;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintWriter;
@@ -12,11 +13,11 @@ import java.nio.file.Path;
 /**
  * The simulated microphone (`--mic off|synthetic|live|FILE.wav`, -Dapksim.mic; issue 1013). With anything but {@code off} the
  * device declares android.hardware.microphone (SystemFeatures), AudioManager lists a built-in microphone (AudioDevices)
- * and AudioRecord ({@link ShadowSimAudioRecord}) hears the input at the pace of a real one: a pattern of whole numbers a
+ * and AudioRecord ({@link ShadowSimAudioRecord}) and MediaRecorder hear the input at the pace of a real one: a pattern of whole numbers a
  * test can compute, a WAV file, or what a program sends ({@link MicFeed}; {@code live} is silence until then). Off (the
  * default) changes nothing. The `mic` command switches the input while the app runs. The host's microphone is never opened.
  */
-final class Microphone {
+public final class Microphone {
   private Microphone() {}
 
   static final String FEATURE = "android.hardware.microphone";
@@ -58,7 +59,7 @@ final class Microphone {
   private static final String NONE = "error: no microphone (launch with --mic synthetic, live or FILE.wav)";
 
   /** The launch's choice: whether the device has a microphone at all. */
-  static boolean present() {
+  public static boolean present() {
     String v = System.getProperty("apksim.mic");
     return v != null && !v.isEmpty() && !v.equals("off");
   }
@@ -66,6 +67,7 @@ final class Microphone {
   /** Puts the launch's input in front of the microphone, also before each test of a run. */
   static void install() {
     if (!present()) return;
+    ShadowSimMediaRecorder.appEnds(null);  // those that the last test left running
     String v = System.getProperty("apksim.mic");
     String error = null;
     if (v.equals("synthetic")) set(Now.SYNTHETIC, "synthetic");
@@ -189,13 +191,13 @@ final class Microphone {
   }
 
   /**
-   * One AudioRecord's hearing. A frame is there once it would have been heard, counted from startRecording() in real
+   * One recorder's hearing. A frame is there once it would have been heard, counted from startRecording() in real
    * time, and none is lost: an app that reads late gets everything, where a device's buffer would have run over. Each
    * startRecording() hears the input from its beginning, and a recording during which the input is switched hears
    * the new one's beginning from then on, also when it is read later. What a
    * program sends has no beginning: it is heard as it comes, over the input, which goes on under it.
    */
-  static final class Capture {
+  public static final class Capture {
     private final int rate;
     private final int channels;
     private final boolean floats;
@@ -207,13 +209,19 @@ final class Microphone {
     private Source heard;
     private long heardFrom;  // the frame at which [heard] began
 
-    Capture(int rate, int channels, int encoding) {
+    public Capture(int rate, int channels, int encoding) {
       this.rate = rate;
       this.channels = channels;
       floats = encoding == AudioFormat.ENCODING_PCM_FLOAT;
     }
 
-    synchronized void start() {
+    /** The frame that is heard now, counted from start(). */
+    public synchronized long now() {
+      long nanos = System.nanoTime() - startedAt;
+      return nanos / 1_000_000_000L * rate + nanos % 1_000_000_000L * rate / 1_000_000_000L;
+    }
+
+    public synchronized void start() {
       if (running) return;
       running = true;
       Now.FEED.recording(this, true);
@@ -224,7 +232,7 @@ final class Microphone {
     }
 
     /** Ends a blocked read too, with what there was. */
-    synchronized void stop() {
+    public synchronized void stop() {
       if (!running) return;
       running = false;
       Now.FEED.recording(this, false);
@@ -234,7 +242,7 @@ final class Microphone {
     }
 
     /** Fills [out] from its first byte with whole frames: how many bytes it got. */
-    synchronized int read(ByteBuffer out, int bytes, boolean blocking) {
+    public synchronized int read(ByteBuffer out, int bytes, boolean blocking) {
       int frameBytes = channels * (floats ? 4 : 2);
       int n = await(bytes / frameBytes, blocking);
       short[] sound = new short[n];

@@ -8,6 +8,7 @@ import android.content.pm.PackageParser;
 import android.content.pm.PermissionInfo;
 import android.os.Process;
 import dev.apksim.serve.ApkSigners;
+import dev.apksim.video.ShadowSimMediaRecorder;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
@@ -210,6 +211,7 @@ public final class DesktopIpc {
     if (pkg == null) return;
     TestActivities.ShadowSimInstrumentation.teardownJsSandbox(pkg);
     DesktopServices.teardown(pkg);
+    ShadowSimMediaRecorder.appEnds(pkg);
     DesktopBinders.teardown(pkg);
     DesktopProviders.teardown(pkg);
     DesktopBroadcasts.teardown(pkg);
@@ -325,7 +327,7 @@ public final class DesktopIpc {
     return app != null ? app.getPackageName() : null;
   }
 
-  static String callerPackage(Context caller) {
+  public static String callerPackage(Context caller) {
     if (caller != null) {
       String p = caller.getPackageName();
       if (p != null && !p.isEmpty()) return p;

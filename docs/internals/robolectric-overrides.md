@@ -239,7 +239,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - The first real use in a run of a subsystem with only a silent stand-in, one line (`KnownGaps.used`): a WebView page
     (`loadUrl`, `loadData`, `loadDataWithBaseURL`, `postUrl`; not `about:` or `javascript:`, nor creating the view; on a
     Mac, where pages load, `webview-network`, `webview-input` and `webview-dialogs` instead: webview.md),
-    `SmsManager.sendTextMessage`/`sendMultipartTextMessage`, `MediaRecorder.start` with audio (now writes silence, issue 940). Each was first seen to do nothing
+    `SmsManager.sendTextMessage`/`sendMultipartTextMessage`, `MediaRecorder.start` with audio (writes silence without `--mic`, issue 940). Each was first seen to do nothing
     and say nothing on `testapks/gaps-fixture`. Left out, not tried there: `AudioRecord`
     without `--mic`, `SpeechRecognizer`, classic Bluetooth sockets, the legacy
     camera, data and multimedia messages. A new entry needs a `missing` row (`partial` where only a part is) in `subsystem-audit.py`'s STATUS.

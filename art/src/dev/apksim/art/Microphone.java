@@ -228,8 +228,9 @@ final class Microphone implements AutoCloseable {
     Input input = source.input;
     final java.util.ArrayDeque<Turn> turns = new java.util.ArrayDeque<>();
     long frames, origin;
-    long began = System.nanoTime(); // where the recording's time 0 lies, as if it had not paused
-    boolean paused, drained;
+    long began; // where the recording's time 0 lies, as if it had not paused
+    boolean paused, drained, measured;
+    int peak;
 
     Recording(int rate, int channels, int bitrate) {
       this.channels = channels;
@@ -237,6 +238,21 @@ final class Microphone implements AutoCloseable {
       encoder = MacCodecs.open("audio/mp4a-latm", true, 0, 0, bitrate > 0 ? bitrate : 64000 * channels,
           0, 0, 0, 0, rate, channels, false, null, null, 0, false);
       encoder.poll(); // MediaRecorder has already supplied the AudioSpecificConfig to the muxer.
+      began = System.nanoTime();
+    }
+
+    /** What was heard until now. */
+    void catchUp() {
+      if (!paused) capture((System.nanoTime() - began) / 1000, false);
+    }
+
+    /** The loudest sample since the last call; the first call only begins to measure, as Android's does. */
+    int maxAmplitude() {
+      catchUp();
+      int loudest = measured ? peak : 0;
+      measured = true;
+      peak = 0;
+      return loudest;
     }
 
     /** The microphone hears [to] from now on. */
@@ -276,6 +292,7 @@ final class Microphone implements AutoCloseable {
         if (real) feed.over(sound, count, began, frames, rate);
         else if (feed.heard()) java.util.Arrays.fill(sound, (short) 0);
         for (short sample : sound) {
+          peak = Math.max(peak, Math.min(Math.abs(sample), Short.MAX_VALUE));
           for (int c = 0; c < channels; c++) pcm.putShort(sample);
         }
         encoder.queue(pcm.array(), frames * 1_000_000 / rate, 0);
@@ -298,6 +315,10 @@ final class Microphone implements AutoCloseable {
     Recording r = (Recording) self.data;
     try {
       switch (key) {
+        case "microphoneRefused()Z" -> {
+          return !vm.framework.context.identity.mic().mode().equals("off")
+              && vm.framework.context.permission("android.permission.RECORD_AUDIO") != 0 ? 1 : 0;
+        }
         case "beginMic(III)Z" -> {
           if (!vm.framework.context.identity.audio().equals("off")
               && vm.framework.context.permission("android.permission.RECORD_AUDIO") == 0
@@ -318,6 +339,7 @@ final class Microphone implements AutoCloseable {
           }
         }
         case "nextAac(Z)[B" -> { return r == null ? null : r.next((int) a[1] != 0); }
+        case "maxAmplitude()I" -> { return r == null ? 0 : r.maxAmplitude(); }
         case "closeMic()V" -> {
           if (r != null) {
             recordings.remove(r);

@@ -868,10 +868,11 @@ public final class AudioMediaParityTest {
       program.println("pcm 16000 " + java.util.Base64.getEncoder().encodeToString(pcm.array()));
       long until = System.nanoTime() + 3_000_000_000L;
       while (!Microphone.of(vm).command("").contains("micwatch") && System.nanoTime() < until) Thread.sleep(1);
-      recordAndPlay(vm, 0);
+      recordAndPlay(vm, 6); // VOICE_RECOGNITION
     });
     sourceWhileBehind(vm);
     clockSkips(vm);
+    processDeath(vm);
   }
 
   private static void awaitProgramsEnd(Vm vm) throws Exception {
@@ -951,6 +952,51 @@ public final class AudioMediaParityTest {
     vm.call(player, "release", "()V");
   }
 
+  private static Object memoTo(Vm vm, String path) {
+    Object recorder = vm.construct(RECORDER);
+    vm.call(recorder, "setAudioSource", "(I)V", 1);
+    vm.call(recorder, "setOutputFormat", "(I)V", 2);
+    vm.call(recorder, "setAudioEncoder", "(I)V", 3);
+    vm.call(recorder, "setOutputFile", "(Ljava/lang/String;)V", path);
+    vm.call(recorder, "prepare", "()V");
+    return recorder;
+  }
+
+  /** A recorder that `process-death` ended writes no more: not to the file of the one that takes its place either. */
+  private static void processDeath(Vm vm) throws Exception {
+    String path = vm.storage.tempDir() + "/again.mp4";
+    Microphone.of(vm).command("synthetic");
+    Object forgotten = memoTo(vm, path);
+    vm.call(forgotten, "start", "()V");
+    Thread.sleep(300);
+    vm.call(forgotten, "getMaxAmplitude", "()I"); // hands the encoder what was heard, and no turn has written any of it
+    vm.callStatic(RECORDER, "processDied", "()V");
+    Object next = memoTo(vm, path);
+    byte[] before = vm.storage.read(path);
+    Thread.sleep(200);
+    while (vm.framework.loopers.dispatch(vm.framework.clock.getAsLong())) {}
+    byte[] after = vm.storage.read(path);
+    check(java.util.Arrays.equals(before, after), "after process-death the old recorder wrote " + (after.length - before.length) + " bytes");
+    vm.call(next, "start", "()V");
+    Thread.sleep(200);
+    vm.call(next, "stop", "()V");
+    vm.call(next, "release", "()V");
+    before = vm.storage.read(path);
+    // The app may still use it, from an onDestroy that runs late.
+    vm.call(forgotten, "pause", "()V");
+    vm.call(forgotten, "resume", "()V");
+    expect(0, vm.call(forgotten, "getMaxAmplitude", "()I"));
+    vm.call(forgotten, "stop", "()V");
+    vm.call(forgotten, "release", "()V");
+    check(java.util.Arrays.equals(before, vm.storage.read(path)), "the old recorder's stop() wrote to the new one's file");
+    Microphone.of(vm).command("off");
+    Object player = vm.construct(PLAYER);
+    vm.call(player, "setDataSource", "(Ljava/lang/String;)V", path);
+    vm.call(player, "prepare", "()V");
+    expectSound(vm, () -> vm.call(player, "start", "()V"));
+    vm.call(player, "release", "()V");
+  }
+
   private static void recordAndPlay(Vm vm, int source) throws Exception {
     String path = vm.storage.tempDir() + "/mic" + source + ".mp4";
     Object recorder = vm.construct(RECORDER);
@@ -960,12 +1006,15 @@ public final class AudioMediaParityTest {
     vm.call(recorder, "setOutputFile", "(Ljava/lang/String;)V", path);
     vm.call(recorder, "prepare", "()V");
     vm.call(recorder, "start", "()V");
+    expect(0, vm.call(recorder, "getMaxAmplitude", "()I")); // the first call begins to measure
     Thread.sleep(130);
     while (vm.framework.loopers.dispatch(vm.framework.clock.getAsLong())) {}
     vm.call(recorder, "pause", "()V");
     Thread.sleep(20);
     vm.call(recorder, "resume", "()V");
     Thread.sleep(50);
+    int loudest = (int) vm.call(recorder, "getMaxAmplitude", "()I");
+    check(loudest > 8000, "the loudest sample was " + loudest);
     Microphone.of(vm).command("off"); // PCM captured before this switch must survive stop.
     Thread.sleep(30);
     vm.call(recorder, "stop", "()V");

@@ -342,6 +342,7 @@ final class Commands {
         boolean away = fw.behind.away;
         fw.behind.leave(true);
         for (Screen each : fw.stack) each.recreate = each.forgotten = true;
+        vm.callStatic("Landroid/media/MediaRecorder;", "processDied", "()V");
         if (!away) fw.behind.back();
       }
       case "camera" -> { return Camera.of(vm).command(arg); }

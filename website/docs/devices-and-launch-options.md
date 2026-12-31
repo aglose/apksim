@@ -391,7 +391,7 @@ is allowed in `serve` catalog lines and URL adds, and in beam.
 | `--serial VALUE` | `Build.getSerial()` and `Build.SERIAL`. By default 16 letters and digits, the same every launch of one data slot (and in test runs), not Robolectric's `unknown` |
 | `--feature NAME[=false]` | A system feature that `PackageManager.hasSystemFeature` reports; `=false` takes one away. Repeatable |
 | `--camera off\|fake\|fake=IMAGE` | Simulated cameras, a back and a front one (default off) |
-| `--mic off\|synthetic\|live\|FILE.wav` | A simulated microphone for `AudioRecord` (default off) |
+| `--mic off\|synthetic\|live\|FILE.wav` | A simulated microphone for `AudioRecord` and `MediaRecorder` (default off) |
 | `--bluetooth on\|off` | The Bluetooth adapter at launch (default on, as an emulator boots) |
 | `--wifi on\|off`, `--cellular on\|off` | Wi-Fi (default on) and mobile data (default off) at launch; `network wifi\|cellular on\|off` while it runs |
 | `--wifi-signal DBM\|level:N` | Wi-Fi's signal at launch (-50 dBm by default); `network wifi signal -70` while it runs |
@@ -422,13 +422,13 @@ a front one (`1`) in `CameraManager` and the older `android.hardware.Camera` API
     `off` gives black frames, as Android's camera privacy toggle does.
 
 **`--mic`** declares `android.hardware.microphone`, lists a built-in microphone in `AudioManager`, and gives `AudioRecord`
-its input. Your Mac's microphone is never used.
+and `MediaRecorder` their input. Your Mac's microphone is never used.
 
 - **Input:** a 16-bit PCM WAV file, heard once from each `startRecording()` and followed by silence, or `synthetic`, a
     fixed pattern for tests. Reads take as long as the sound they return. On a Mac, keep the file out of `~/Desktop` and
     `~/Documents`: the sandbox apksim runs in cannot read them.
-- **Recording** needs the `RECORD_AUDIO` permission. 16-bit and float PCM work, at any rate. `MediaRecorder` still
-    writes silence.
+- **Recording** needs the `RECORD_AUDIO` permission. 16-bit and float PCM work, at any rate. `MediaRecorder`
+    writes AAC, at up to 48 kHz.
 - **From a program:** `live` is silence until a program sends sound over the control port (`micwatch`), which also tells it
     when the app starts and stops recording. Sound sent that way replaces the other inputs too, until the program ends it.
 - **While the app runs:** the `mic synthetic|file PATH|off` command switches the input. `off` is silence, as with Android's

@@ -47,7 +47,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 | **JavaScript without a WebView** | `androidx.javascriptengine` runs scripts on a Mac, with the system's JavaScriptCore: values, errors, scripts from files, separate isolates, and closing an isolate or the sandbox stops a script that does not end. Awaited promises, named data, heap limits, console messages and message ports are not there, and `isFeatureSupported` says so. The sandbox ends if an isolate takes more than 1 GB or the service cannot send a result. A desktop app crash releases its connection for a relaunch even if the engine already died. Renaming AndroidX internals can prevent this cleanup. With `--peer`, scripts from an app-created pipe wait for local writers, including copies made with `ParcelFileDescriptor.fromFd`. A script’s declared length counts unread bytes only. A writer in another process or using a detached descriptor can leave the script incomplete. Scripts use the Mac's locale. For fractional time zones use a region name such as `Asia/Kolkata`. A raw offset such as `GMT+05:30` falls back to the Mac's zone. In the Linux image there is no engine: `JavaScriptSandbox.isSupported()` still answers `true`, and `createConnectedInstanceAsync()` fails ("bindService() returned false"). |
 | **Indirect relocations** | Local ELF IRELATIVE resolvers run before constructors. On a Mac, rebuild for 16 KB pages if the result slot shares a page with code. |
 | **SMS** | `SmsManager` sends nothing and calls no sent or delivered intent back. |
-| **Microphone** | Simulated for `AudioRecord` (`--mic FILE.wav`), never the Mac's own. `MediaRecorder` writes silent AAC audio. |
+| **Microphone** | Simulated for `AudioRecord` and `MediaRecorder` (`--mic FILE.wav`), never the Mac's own. Without `--mic`, `MediaRecorder` writes silent AAC audio. |
 | **Processes (`android:process`)** | One process per app: activities, services and receivers declared in another process run in the app's one process; a content provider declared in another process is not created. `--processes declared` runs them apart. See [One process per app](#one-process-per-app). |
 | **File watches** | `FileObserver` skips missing watch directories. A watch on another directory in the same list can still deliver events. On a Mac, file events can take several seconds to arrive. |
 | **PDF files** | On a Mac, `PdfRenderer` opens PDFs, with a password too, and draws their pages with the system's PDFKit, so text edges differ slightly from a device's. Reading a page's text, links, annotations and form fields (Android 15 and later) and writing PDFs with `PdfDocument` do not work. The Linux image has no PDF library: `PdfRenderer`'s constructor throws there. |
@@ -111,7 +111,7 @@ The option has no effect on Linux or in instrumentation runs.
 
 With `--camera fake`, use Camera2 and `MediaRecorder.VideoSource.SURFACE` to record the simulated
 camera. Both camcorder profile APIs report sizes up to 1080p. The recorder writes H.264 video and
-silent AAC audio in MP4 or 3GP files. It also accepts Canvas frames, and with
+AAC audio, which is silent without `--mic`, in MP4 or 3GP files. It also accepts Canvas frames, and with
 [`--gles on`](devices-and-launch-options.md) what the app draws with OpenGL. CameraX VideoCapture, the
 legacy camera API, and recording limits and file rollover are unsupported.
 
@@ -212,7 +212,7 @@ Pages are drawn by WebKit (WKWebView on macOS, WebKitGTK on Linux), not by Chrom
 When an app meets one of these limits, apksim says so on stderr instead of leaving a blank screen to explain:
 
 - At launch, one line when the manifest declares something apksim ignores (`android:process`, `isolatedProcess`, `sharedUserId`).
-- One line the first time in a run that the app meets a missing part of WebView, sends an SMS or starts a `MediaRecorder` with audio. An app that only contains such code gets no line.
+- One line the first time in a run that the app meets a missing part of WebView, sends an SMS or starts a `MediaRecorder` with audio and without `--mic`. An app that only contains such code gets no line.
 - The `gaps` command lists both, and they follow the `[apksim] exit N: ...` line. A native crash also names the functions the library called that apksim does not implement, and a library that makes Linux system calls itself is named as the cause when macOS ends the process for it.
 
 ## Key technical constraints

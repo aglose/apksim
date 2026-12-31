@@ -448,8 +448,8 @@ Recording and synchronisation (issue 940):
   what OpenGL and a Canvas draw, Camera2 frames from `FakeCamera`, and pictures a decoder
   releases to it. `H264Encoder` encodes them, timed from `start`: a picture's time counts on `System.nanoTime`'s clock or `SystemClock`'s,
   whichever it is nearer to, and one from before `start` is dropped with a line on stderr (MediaCodecSource's `skip-frames-before`). Pause time is taken out. The
-  simulated microphone does not reach MediaRecorder ("Microphone" below), so an audio track is AAC-LC silence (mono or stereo), generated at stop from the elapsed recording time.
-  An audio recording still says so through `KnownGaps`. No legacy Camera, file rollover or size
+  sound is what the simulated microphone hears (`MicTrack`, "Microphone" below). Without `--mic` the track is AAC-LC silence (mono or stereo), generated at stop from the
+  elapsed recording time, and `KnownGaps` says so. No legacy Camera, file rollover or size
   and duration callbacks. `ShadowSimCamcorderProfile` gives both profile APIs the fake cameras' listed
   sizes up to 1080p, 30 fps, H.264 and AAC. No high-speed or time-lapse profiles.
 - `ShadowSimMediaSync` leaves the audio queue, writes and callbacks to the framework. Its clock follows
@@ -642,7 +642,7 @@ startRecording() begins the input again, and a switch is heard from when it was 
 place and asks it for its source: one set with `setSource` wins, and without `--mic` everything is as below.
 
 Checked: `AudioRecordProbeTest#syntheticMicrophoneEndToEndAcceptance` and `MicrophoneTest` (`-e mic synthetic -- --mic
-synthetic`; ci-tests.sh). Not done: `MediaRecorder` (its AAC track is still silence, getMaxAmplitude 0) and AAudio or
+synthetic`; ci-tests.sh). Not done: AAudio or
 OpenSL ES input, `SpeechRecognizer`, `getTimestamp`, marker and period callbacks, `getRoutedDevice`, `getMicrophones`, a
 permission revoked while recording.
 
@@ -650,7 +650,7 @@ permission revoked while recording.
 own: a test, or a page or window that has the person's microphone. apksim never opens that one itself, so asking the
 person is the program's part. It is told `mic recording` and `mic idle` (the state now first), so it can ask only when an
 app records, and sends `pcm RATE BASE64`: 16-bit little-endian PCM of one channel, at 8 to 192 kHz. From the first such line until `end`, or until it
-hangs up, AudioRecord and ART's MediaRecorder hear that instead of `--mic`'s input, which goes on under it; what was sent before the end is still heard. `--mic live` is silence until then. The
+hangs up, every recorder hears that instead of `--mic`'s input, which goes on under it; what was sent before the end is still heard. `--mic live` is silence until then. The
 program that sent last wins, and what an earlier one had sent ahead is dropped. A wrong line is answered with `error: micwatch: ...`; right ones get no
 answer. ART ends a connection whose line is longer than 64 KB, so send tenths of a second.
 
@@ -664,13 +664,26 @@ does not pass it on to a tab.
 
 Checked: `scripts/mic-check.py` on each engine: testapks/mic-fixture's 16 kHz AudioRecord hears 700 Hz sent at 44.1 kHz, without a
 gap where a piece came 0.3 s late; a second program takes over, also from one that sent seconds ahead; `end` and a lost connection give the
-microphone back; refused without `--mic`. ART's MediaRecorder: `AudioMediaParityTest`, on a Mac. Not done: the default engine's MediaRecorder,
-which still records silence and gives no `mic recording`; an app's other processes (`android:process`), each of which has a
+microphone back; refused without `--mic`. ART's MediaRecorder: also `AudioMediaParityTest`, on a Mac. Not done: an app's other processes (`android:process`), each of which has a
 microphone of its own that no feed reaches; a call for it in the JVM client.
 
 `AudioMediaParityTest` switches to a numbered WAV while a program feeds silence. The first sample after disconnect
 shows how far the WAV advanced underneath the feed. The check reads through the disconnect plus 100 ms. A fixed
 500 ms read missed the switch on a slow runner, reproduced on Linux by delaying the switch by 175 ms.
+
+`MediaRecorder` hears the same input. On the default engine a thread reads it as it is heard (`video/MicTrack`) and encodes AAC-LC, at 64 kbit/s a
+channel when the app sets no rate. What is heard during `pause()` is left out. `getMaxAmplitude` is the loudest sample since the last call and 0 for the first, on
+both engines. A call's sound (VOICE_UPLINK, VOICE_DOWNLINK, VOICE_CALL) and REMOTE_SUBMIX stay silent. Without RECORD_AUDIO
+`setAudioSource` throws on both engines, as on a device, but only with `--mic`. On a desktop each app needs its own, for an AudioRecord
+too; one that is made on a thread of the app's own is checked against the first app's. At more than 48 kHz, with `--audio off`
+and without an AAC encoder the track stays silence (the default engine says so on stderr). It hears in real time, as an AudioRecord does: in a test run whose
+simulated clock jumps ahead, the rest of the track is silence. A recorder that a test leaves running is stopped before the
+next. `process-death` ends every one of the app's that records, whatever its source, on both engines, and on a desktop
+leaves the other apps' alone: Android's would end with the process. So does the crash of a desktop's app. Their files are finished
+before the app is made again, as it may record to the same ones. For the app such a recorder still records until its own `stop()`,
+which then writes nothing: ART destroys the old activities later, a covered one only when it is uncovered, and on either engine a
+service may hold one. A video recorder's Surface takes pictures until then too, which go nowhere. Checked: `scripts/mic-check.py`, a memo with a pause, which the app decodes itself (ART on a Mac only, as it has no AAC encoder
+elsewhere). Not done: AMR, ADTS and Ogg files (`prepare` still throws), `setMaxDuration` and `setMaxFileSize`.
 
 Without `--mic` (issue 1013): `AudioRecordProbeTest` in the test app records the no-input baseline
 (`FEATURE_MICROPHONE` is false, `GET_DEVICES_INPUTS` is empty, `AudioRecord` falls through to Robolectric's

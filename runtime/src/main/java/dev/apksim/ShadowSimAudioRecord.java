@@ -40,7 +40,7 @@ public class ShadowSimAudioRecord {
   protected int native_setup(Object weakThis, Object attributes, int[] rate, Object channelMasks, int encoding, int bufferBytes,
       int[] session, Parcel attribution, long record, int sharedHistoryMs, int halFlags) {
     if (!Microphone.present()) return AudioRecord.SUCCESS;
-    if (!PermissionGuards.granted(android.Manifest.permission.RECORD_AUDIO)) {
+    if (!PermissionGuards.granted(android.Manifest.permission.RECORD_AUDIO, DesktopIpc.callerPackage(null))) {
       return SETUP_NATIVE_INIT_FAILED;
     }
     if (encoding != AudioFormat.ENCODING_PCM_16BIT && encoding != AudioFormat.ENCODING_PCM_FLOAT) return SETUP_INVALID_FORMAT;

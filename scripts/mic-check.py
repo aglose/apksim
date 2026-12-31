@@ -3,7 +3,7 @@
 
     scripts/mic-check.py [--engine apksim|art] [LAUNCHER]
 
-On each engine, or the one named, testapks/mic-fixture records and shows the pitch and peak it heard in each second. No
+On each engine, or the one named, testapks/mic-fixture records, with AudioRecord and with MediaRecorder, and shows the pitch and peak it heard in each second. No
 sound device is needed."""
 import argparse
 import base64
@@ -25,11 +25,11 @@ failed = 0
 
 
 class Device:
-    def __init__(self, engine, mic):
+    def __init__(self, engine, mic, slot, permissions="grant"):
         self.engine = engine
         self.process = subprocess.Popen(
-            [args.launcher, "--engine", engine, "--headless", "--control", "auto", "--audio", "mute", "--fresh", "--data-slots", "mic" + mic,
-             "--mic", mic, "--permissions", "grant", str(APK)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            [args.launcher, "--engine", engine, "--headless", "--control", "auto", "--audio", "mute", "--fresh", "--data-slots", "mic" + slot,
+             "--mic", mic, "--permissions", permissions, str(APK)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         log = []
         for line in self.process.stdout:
             log.append(line)
@@ -58,19 +58,24 @@ class Device:
         failed += not right
         print(("ok   " if right else "FAIL ") + f"{self.engine}: {what}" + (f": {got}" if got != "" else ""), flush=True)
 
-    def record(self):
+    def record(self, button="Record"):
         """Presses the button. What it heard comes from heard()."""
         self.before = self.shown()
-        self("tap-text Record")
+        self("tap-text " + button)
 
     def shown(self):
         return re.search(r'text="([^"]*)" role="TextView"', self("nodes"))[1]
 
-    def heard(self):
-        """(pitch, peak) of each second."""
+    def after(self):
+        """What the app shows once it has changed."""
         until = time.time() + 15
         while (shown := self.shown()) == self.before and time.time() < until:
             time.sleep(0.1)
+        return shown
+
+    def heard(self):
+        """(pitch, peak) of each second."""
+        shown = self.after()
         return [(int(hz), int(peak)) for hz, peak in re.findall(r"(\d+) Hz peak (\d+)", shown)] if shown != self.before else []
 
     def quit(self):
@@ -166,6 +171,107 @@ def live(d):
     d.check("`mic` is as it was", d("mic") == "mic: live", d("mic"))
 
 
+def memo(d):
+    """MediaRecorder, whose file the app decodes."""
+    a = Program(d)
+    a.wait("mic idle")
+    d.record("Memo")
+    a.wait("mic recording")
+    a.tone(700, 1.5)
+    d("tap-text Pause or go on")
+    time.sleep(0.2)  # the button's press
+    a.tone(300, 1)
+    d("tap-text Pause or go on")
+    time.sleep(0.2)
+    a.tone(700, 1.5)
+    d.record("End memo")
+    heard = d.heard()
+    d.check("getMaxAmplitude only begins to measure at first", d.before.endswith("memo, amplitude 0"), d.before)
+    loudest = re.search(r"amplitude (\d+)", d.shown())
+    # The first second has the encoder's lead-in, and the second the place where the pause was cut out.
+    d.check("MediaRecorder records it, without what was said in its pause", len(heard) >= 2 and all(550 < hz < 720 and 8500 < peak < 12000 for hz, peak in heard[:3]), heard)
+    d.check("and knows how loud it was", loudest and abs(int(loudest[1]) - 9000) < 200, loudest and loudest[1])
+    a.wait("mic idle")
+    d.record("Memo")
+    a.wait("mic recording")
+    d.check("process-death", d("process-death").startswith("ok"))  # the activity forgets its recorder
+    a.wait("mic idle")
+    d("settle")
+    d.record("Memo")
+    a.wait("mic recording")
+    d.record("End memo")
+    a.wait("mic idle")
+
+
+def destroyed(d):
+    """`process-death` destroys the old activities, and theirs is still the recorder that they stop then."""
+    a = Program(d)
+    a.wait("mic idle")
+    d("tap-text Stop when destroyed")
+    d.record("Memo")
+    a.wait("mic recording")
+    a.tone(700, 2.5)
+    d("process-death")
+    a.wait("mic idle")
+    d("settle")
+    d.check("after process-death an activity stops its MediaRecorder in onDestroy", d.shown() == "stopped when destroyed", d.shown())
+    d.record("Read memo")
+    heard = d.heard()
+    d.check("and its file is whole", len(heard) >= 2 and 550 < heard[1][0] < 720, heard)
+
+    d("tap-text Stop when destroyed")
+    d.record("Memo")
+    a.wait("mic recording")
+    d("tap-text Open another")
+    d("settle")
+    d("process-death")
+    a.wait("mic idle")
+    d("settle")
+    d.record("Memo")
+    a.wait("mic recording")
+    a.tone(500, 2.5)
+    d.record("End memo")
+    heard = d.heard()
+    d.check("the one on top records to the same file as a covered one did", len(heard) >= 2 and 400 < heard[1][0] < 520, heard)
+    d("back")
+    d("settle")
+    d.check("which stops its MediaRecorder when it is uncovered", d.shown() == "stopped when destroyed", d.shown())
+    d.record("Read memo")
+    again = d.heard()
+    d.check("and leaves the file as it was", again == heard, again)
+
+
+def kept(d):
+    """A recorder that outlives its activity, as a service's does, does not touch the file of the one that takes its place."""
+    for button in ("Memo", "Call", "Film") if d.engine == "apksim" or sys.platform == "darwin" else ("Memo", "Call"):  # ART's H.264 is a Mac's
+        d.record(button)
+        shown = d.after()
+        if button == "Film" and "no H.264 encoder" in shown:
+            print(f"skip {d.engine}: Film: no H.264 encoder here")
+            continue
+        d.check(f"{button}: it records", shown.endswith(("memo, amplitude 0", "film")), shown)
+        time.sleep(0.5)
+        d.record("Keep it")
+        d.after()
+        d("process-death")
+        d("settle")
+        d.record("File")
+        d.check(f"{button}: process-death finishes its file", int(re.search(r"file of (\d+)", d.after())[1]) > 500, d.shown())
+        d.record("Memo")
+        d.after()
+        time.sleep(1.2)
+        d.record("End memo")
+        d.after()
+        d.record("File")
+        before = d.after().partition(": ")[2]
+        d.record("Stop kept")
+        shown = d.after()
+        d.check(f"{button}: the app can still use and stop it", shown.endswith("stopped the one kept"), shown)
+        d.record("File")
+        after = d.after().partition(": ")[2]
+        d.check(f"{button}: which leaves the new one's file as it was", before == after and before.startswith("file of"), f"{before}; {after}")
+
+
 def pattern(d):
     a = Program(d)
     a.wait("mic idle")
@@ -183,18 +289,46 @@ def pattern(d):
     a.feed.hang_up()  # without `end`
     heard = d.heard()
     d.check("a program that goes away gives the microphone back to --mic", len(heard) == 3 and 650 < heard[0][0] < 705 and heard[2][1] == 14000, heard)
+    silent_memo(d, "Call", "a call's sound is not the microphone's: MediaRecorder records silence")
+
+
+def silent_memo(d, button, what):
+    if d.engine == "art" and sys.platform != "darwin":
+        return  # no AAC decoder
+    d.record(button)
+    d.after()  # it records now
+    time.sleep(1.5)
+    d.record("End memo")
+    heard = d.heard()
+    d.check(what, heard[:1] == [(0, 0)] and d.shown().endswith("amplitude 0"), d.shown())
 
 
 def none(d):
     said = d("micwatch")
     d.check("without a microphone it is refused", said.startswith("error: no microphone"), said)
     d.check("and the connection still takes commands", not d("nodes").startswith("error"))
+    silent_memo(d, "Memo", "and MediaRecorder records silence")
+
+
+def refused(d):
+    d.record()
+    shown = d.after()
+    d.check("without RECORD_AUDIO an AudioRecord has no microphone", shown.endswith("no microphone"), shown)
+    d.record("Memo")
+    shown = d.after()
+    d.check("and MediaRecorder's setAudioSource throws", shown.endswith("setAudioSource failed."), shown)
+
+
+def refused_none(d):
+    d.record("Memo")
+    shown = d.after()
+    d.check("without RECORD_AUDIO and --mic MediaRecorder records", shown.endswith("memo, amplitude 0"), shown)
 
 
 def run(engine, mic, part):
     global failed
     try:
-        d = Device(engine, mic)
+        d = Device(engine, mic, part.__name__.replace("_", ""), "deny" if part in (refused, refused_none) else "grant")
         try:
             d("settle")
             part(d)
@@ -211,7 +345,8 @@ parser.add_argument("launcher", nargs="?", default=str(ROOT / "apksim"))
 args = parser.parse_args()
 # Side by side: they mostly wait.
 threads = [threading.Thread(target=run, args=(engine, mic, part)) for engine in ([args.engine] if args.engine else ["apksim", "art"])
-           for mic, part in (("live", live), ("synthetic", pattern), ("off", none))]
+           for mic, part in (("live", live), ("live", memo), ("live", destroyed), ("live", kept), ("synthetic", pattern), ("off", none), ("live", refused), ("off", refused_none))
+           if part not in (memo, destroyed) or engine == "apksim" or sys.platform == "darwin"]  # ART encodes AAC only on a Mac
 for t in threads:
     t.start()
 for t in threads:
