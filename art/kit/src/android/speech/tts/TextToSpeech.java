@@ -4,8 +4,6 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import java.io.File;
 import java.util.ArrayList;
@@ -41,7 +39,7 @@ public class TextToSpeech {
   public TextToSpeech(Context context, OnInitListener listener, String engine) {
     Objects.requireNonNull(context);
     // The app has not got this object yet while it is being made.
-    if (listener != null) new Handler(Looper.getMainLooper()).post(() -> listener.onInit(ERROR));
+    if (listener != null) listener.onInit(ERROR); // at once, as when the framework finds no engine to bind to
   }
 
   public void shutdown() {}

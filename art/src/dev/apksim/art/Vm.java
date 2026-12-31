@@ -548,9 +548,9 @@ final class Vm {
       list.set(this, (Object[]) value);
       return;
     }
-    if (platform(f.owner())) { AndroidContext.put(f, receiver, value); return; }
+    if (platform(f.owner())) { AndroidContext.put(this, f, receiver, value); return; }
     FieldRef inherited = platformField(f, receiver);
-    if (inherited != null) { AndroidContext.put(inherited, receiver, value); return; }
+    if (inherited != null) { AndroidContext.put(this, inherited, receiver, value); return; }
     java.lang.invoke.VarHandle library = libraryField(f, receiver);
     if (library != null) { Core.putField(this, library, f.type(), receiver, value); return; }
     slot(f.owner(), f.name(), f.type(), receiver).set(value);

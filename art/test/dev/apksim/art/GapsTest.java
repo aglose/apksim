@@ -40,6 +40,13 @@ public final class GapsTest {
       expect(false, covers(gaps, media, "getRouteCount", "()I", null)); // off here, as in every test of the engine
       gaps.on = true;
       expect(true, covers(gaps, media, "getRouteCount", "()I", null));
+      // Android has no such method, and silence is no answer to a permission check.
+      expect(false, covers(gaps, media, "getRouteCount", "(I)I", null));
+      expect(false, covers(gaps, media, "thereIsNoSuchMethod", "()I", null));
+      expect(false, covers(gaps, "Landroid/content/Context;", "enforcePermission", "(" + S + "II" + S + ")V", null));
+      expect(false, covers(gaps, "Landroid/content/Context;", "checkSelfPermission", "(" + S + ")I", null));
+      // Declared by a parent.
+      expect(true, covers(gaps, "Landroid/app/Activity;", "getExternalMediaDirs", "()[Ljava/io/File;", null));
       expect(false, covers(gaps, media, "toString", "()" + S, null));
       expect(false, covers(gaps, "Landroid/media/NoSuchClass;", "getRouteCount", "()I", null));
       // A hidden class that an app's class extends is there on a device.
@@ -55,6 +62,8 @@ public final class GapsTest {
       expect(List.of(), gaps.answer(media, key("all", "()Ljava/util/List;"), null));
       expect(0, ((Object[]) gaps.answer(media, key("names", "()[" + S), null)).length);
       expect(builder, gaps.answer(builder.type, key("setEncoding", "(I)" + builder.type), builder));
+      // Another class's builder is not the receiver.
+      expect(null, gaps.answer(media, key("toBuilder", "()" + builder.type), new Obj(media)));
       expect("Landroid/media/AudioFormat;", ((Obj) gaps.answer(builder.type, key("build", "()Landroid/media/AudioFormat;"), builder)).type);
 
       gaps.answer(media, key("getRouteCount", "()I"), null);
@@ -64,7 +73,9 @@ public final class GapsTest {
       var facing = new DexFile.FieldRef(FACE, "I", "facing");
       Obj info = new Obj(FACE);
       expect(0, gaps.field(facing, info));
-      ArtGaps.put(facing, info, 1);
+      expect(true, gaps.covers(facing));
+      expect(false, gaps.covers(new DexFile.FieldRef(FACE, "I", "nothing")));
+      gaps.put(facing, info, 1);
       expect(1, gaps.field(facing, info));
     }
     hiddenMembers();

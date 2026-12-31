@@ -12,10 +12,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Framework calls that this engine does not implement. One of them used to end the app with its name, though most answer
  * something the app can do without: an app that asked for a disk's size, or for a camera's facing, was gone. The default
  * engine goes on with an empty answer and counts the call, and so does this. The first call of each says so in the log, and
- * {@code gaps} lists them. A method that the platform does not have either still fails.
+ * {@code gaps} lists them. A method that the SDK does not have still fails, and so does one whose silence would be a yes:
+ * a permission check. In a test run every one fails with its name, as a test could pass for want of an answer.
  */
 final class ArtGaps {
-  /** Off in a VM that Main did not start: the engine's own tests name what is missing. */
+  /** Only in an app that Main launches. */
   volatile boolean on;
   private final Vm vm;
   private final Map<String, AtomicInteger> counts = new ConcurrentHashMap<>();
@@ -28,11 +29,25 @@ final class ArtGaps {
     if (!on || message == null || !Bridge.engine(e) || !message.endsWith("." + called.text())) return false;
     // An app's class that extends a hidden one (an AIDL stub, say) was loaded, so Android has its parent.
     if (!Hierarchy.known(owner)) return called.name.equals("<init>") && self != null && !self.type.equals(owner);
-    return switch (called.text()) {
-      // Every object has these, and the callers fall back to the plain ones.
-      case "toString()Ljava/lang/String;", "hashCode()I", "equals(Ljava/lang/Object;)Z" -> false;
-      default -> true;
-    };
+    // Every object has the last three, and the callers fall back to the plain ones.
+    if (called.name.startsWith("enforce") || called.name.startsWith("check") || List.of("toString", "hashCode", "equals").contains(called.name)) return false;
+    return declared(owner, called, new java.util.HashSet<>());
+  }
+
+  /** Whether the SDK has the method, in the class or in what it extends. */
+  private static boolean declared(String owner, MethodKey called, java.util.Set<String> seen) {
+    if (owner == null || !seen.add(owner)) return false;
+    for (Members.Member m : Members.of(owner)) if (m.name().equals(called.name) && m.type().equals(called.descriptor)) return true;
+    if (called.name.equals("<init>")) return false;
+    for (String face : Hierarchy.interfaces(owner)) if (declared(face, called, seen)) return true;
+    return declared(Hierarchy.parent(owner), called, seen);
+  }
+
+  /** A field that the SDK has. */
+  boolean covers(FieldRef f) {
+    if (on) for (String owner = f.owner(); owner != null; owner = Hierarchy.parent(owner))
+      for (Members.Member m : Members.of(owner)) if (m.name().equals(f.name()) && m.type().equals(f.type())) return true;
+    return false;
   }
 
   /** Counts the call and gives its answer. */
@@ -53,7 +68,8 @@ final class ArtGaps {
     };
   }
 
-  static void put(FieldRef f, Obj receiver, Object value) {
+  void put(FieldRef f, Obj receiver, Object value) {
+    count(vm.binaryName(f.owner()) + "." + f.name(), "what the app put there");
     synchronized (receiver) {
       if (receiver.fields == null) receiver.fields = new java.util.HashMap<>();
       receiver.fields.put(f.name(), value);
@@ -65,12 +81,12 @@ final class ArtGaps {
       System.err.println("[apksim] art: gap: " + name + " is not implemented; answered with " + answer);
   }
 
-  private static String words(MethodKey called, Obj self) {
+  private String words(MethodKey called, Obj self) {
     return called.returns == 'V' ? "nothing" : called.returns != 'L' ? "0" : chains(called, self) ? "itself" : "an empty value";
   }
 
   /** A builder's setter returns the builder. */
-  private static boolean chains(MethodKey called, Obj self) { return self != null && called.ret.endsWith("Builder;"); }
+  private boolean chains(MethodKey called, Obj self) { return self != null && called.ret.endsWith("Builder;") && vm.isInstance(self, called.ret); }
 
   private Object empty(String owner, MethodKey called, Obj self) {
     switch (called.returns) {

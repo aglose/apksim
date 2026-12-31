@@ -587,7 +587,6 @@ public final class Main {
 
     void initialize(Vm vm, Connectivity.Profile profile) {
       vm.framework.realtimeClock = realtimeClock;
-      vm.framework.gaps.on = true;
       vm.framework.graphics.gles = gles;
       if (rec != null && rec.active() && vm.recorder == null) vm.recorder = new ArtRecorder(vm, null, rec);
       if (clock != null) vm.clockOffset = java.time.Instant.parse(clock).toEpochMilli() - System.currentTimeMillis();
@@ -867,6 +866,7 @@ public final class Main {
     // A thread's failure ends the app also while its main thread waits for something, perhaps for that thread.
     vm.threads.fatal = t -> die(vm, t);
     vm.resources.configure(apk, archive.index(), locale);
+    vm.framework.gaps.on = true;
     environment.initialize(vm, profile);
     if (port >= 0) control.audio = AudioFeed.of(vm);
     if (adbPort >= 0) AdbListeners.enable(vm);

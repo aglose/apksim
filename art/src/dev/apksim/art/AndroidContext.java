@@ -82,7 +82,7 @@ final class AndroidContext {
     return known;
   }
 
-  static void put(FieldRef f, Object receiver, Object value) {
+  static void put(Vm vm, FieldRef f, Object receiver, Object value) {
     if (receiver instanceof Obj hosted && Hosts.put(hosted, f.name(), value)) return;
     if (Platform.put(f, receiver, value)) return;
     if (receiver instanceof Obj o && DataFields.handles(f.owner())) { DataFields.put(f, o, value); return; }
@@ -92,7 +92,7 @@ final class AndroidContext {
       o.fields.put(f.name(), value);
       return;
     }
-    if (receiver instanceof Obj o && Hierarchy.known(f.owner())) { ArtGaps.put(f, o, value); return; }
+    if (receiver instanceof Obj o && vm.framework.gaps.covers(f)) { vm.framework.gaps.put(f, o, value); return; }
     throw new UnsupportedOperationException("Android field write " + f);
   }
 
@@ -190,7 +190,7 @@ final class AndroidContext {
       case "Landroid/content/pm/ConfigurationInfo;.reqTouchScreen" -> tv ? 1 : 3;
       case "Landroid/content/pm/ConfigurationInfo;.reqNavigation" -> tv ? 2 : 1;
       default -> {
-        if (receiver instanceof Obj o && vm.framework.gaps.on && Hierarchy.known(f.owner())) yield vm.framework.gaps.field(f, o);
+        if (receiver instanceof Obj o && vm.framework.gaps.covers(f)) yield vm.framework.gaps.field(f, o);
         throw new UnsupportedOperationException("Android field " + f);
       }
     };

@@ -132,7 +132,7 @@ final class Textures {
       made.standaloneTexture = true;
       made.producer(self, () -> { synchronized (q) { q.producers.remove(made); } });
       if (!q.released) q.producers.add(made);
-    } else throw new UnsupportedOperationException(GuestSurface.SURFACE + ".<init>(" + TYPE + ")V");
+    } else throw new UnsupportedOperationException(GuestSurface.SURFACE + ".<init>(" + TYPE + ")V of a texture without a queue");
     return null;
   }
 

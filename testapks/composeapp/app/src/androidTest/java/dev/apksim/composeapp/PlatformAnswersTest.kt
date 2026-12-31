@@ -79,15 +79,17 @@ class PlatformAnswersTest {
   }
 
   @Test
-  fun musicCollectionsCanBeAskedFor() {
+  fun mediaCollectionsCanBeAskedFor() {
     @Suppress("DEPRECATION")
     val collections = listOf<Uri>(
       MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI,
       MediaStore.Audio.Artists.EXTERNAL_CONTENT_URI,
       MediaStore.Audio.Genres.EXTERNAL_CONTENT_URI,
       MediaStore.Audio.Playlists.EXTERNAL_CONTENT_URI,
+      MediaStore.Images.Thumbnails.EXTERNAL_CONTENT_URI,
+      MediaStore.Video.Thumbnails.EXTERNAL_CONTENT_URI,
     )
-    assertEquals(listOf("albums", "artists", "genres", "playlists"), collections.map { it.lastPathSegment })
+    assertEquals(listOf("albums", "artists", "genres", "playlists", "thumbnails", "thumbnails"), collections.map { it.lastPathSegment })
     for (uri in collections) context.contentResolver.query(uri, arrayOf("_id"), null, null, null)!!.use { assertEquals(listOf("_id"), it.columnNames.toList()) }
   }
 }

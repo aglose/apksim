@@ -855,7 +855,7 @@ final class GuestMedia {
 
   /** Collections made from a scan's tags or by the user, which nothing here fills. */
   private static final java.util.regex.Pattern UNFILLED = java.util.regex.Pattern.compile(
-      "/(?:external|external_primary|internal)/audio/(?:albums|albumart|artists|genres|playlists|media/[0-9]+/genres)(?:/.*)?");
+      "/(?:external|external_primary|internal)/(?:audio/(?:albums|albumart|artists|genres|playlists|media/[0-9]+/genres)|(?:images|video)/thumbnails)(?:/.*)?");
 
   static Obj query(Vm vm, Object[] a) {
     GuestUri uri = GuestUri.of(Objects.requireNonNull(a[0], "uri"));
