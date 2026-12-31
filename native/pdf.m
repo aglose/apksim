@@ -1,4 +1,4 @@
-// android.graphics.pdf.PdfRenderer's documents on macOS (dev.apksim.ShadowSimPdfDocument): the system's PDFKit reads and
+// android.graphics.pdf.PdfRenderer's documents on macOS (dev.apksim.ShadowSimPdfDocument and the ART engine's dev.apksim.art.PdfPages): the system's PDFKit reads and
 // draws them, where a device has its pdfium, so nothing is linked or shipped for it. Loaded when an app opens its first
 // PDF. The framework calls one function at a time (PdfProcessor's lock), from whichever thread the app renders on.
 #import <AppKit/AppKit.h>
@@ -103,31 +103,45 @@ static BOOL linearized(NSData *data) {
   return m && [dict substringWithRange:[m rangeAtIndex:1]].longLongValue == (long long)data.length;
 }
 
-// Takes the descriptor, as PdfDocumentProxy.createFromFd does. out: the document's handle (0 unless LOADED), its pages,
-// its size in bytes, whether it is linearized.
+// out: the document's handle (0 unless LOADED), its pages, its size in bytes, whether it is linearized.
+static jint openData(JNIEnv *env, NSData *data, jstring password, jlongArray out) {
+  if (!data) return FILE_ERROR;
+  jlong facts[4] = {0, 0, (jlong)data.length, 0};
+  (*env)->SetLongArrayRegion(env, out, 0, 4, facts);
+  PDFDocument *d = data.length ? [[PDFDocument alloc] initWithData:data] : nil;
+  if (!d) return PDF_ERROR;
+  if (d.isLocked && password) {
+    const jchar *chars = (*env)->GetStringChars(env, password, NULL);
+    if (!chars) return PDF_ERROR;  // OutOfMemoryError is pending
+    NSString *text = [NSString stringWithCharacters:chars length:(NSUInteger)(*env)->GetStringLength(env, password)];
+    (*env)->ReleaseStringChars(env, password, chars);
+    [d unlockWithPassword:text];
+  }
+  if (d.isLocked) return REQUIRES_PASSWORD;
+  facts[0] = (jlong)CFBridgingRetain(d);
+  facts[1] = (jlong)d.pageCount;
+  facts[3] = linearized(data);
+  (*env)->SetLongArrayRegion(env, out, 0, 4, facts);
+  return LOADED;
+}
+
+// Takes the descriptor, as PdfDocumentProxy.createFromFd does.
 JNIEXPORT jint JNICALL Java_dev_apksim_ShadowSimPdfDocument_nativeOpen(JNIEnv *env, jclass c, jint fd, jstring password,
                                                                        jlongArray out) {
   @autoreleasepool {
     NSData *data = readAll(fd);
     close(fd);
-    if (!data) return FILE_ERROR;
-    jlong facts[4] = {0, 0, (jlong)data.length, 0};
-    (*env)->SetLongArrayRegion(env, out, 0, 4, facts);
-    PDFDocument *d = data.length ? [[PDFDocument alloc] initWithData:data] : nil;
-    if (!d) return PDF_ERROR;
-    if (d.isLocked && password) {
-      const jchar *chars = (*env)->GetStringChars(env, password, NULL);
-      if (!chars) return PDF_ERROR;  // OutOfMemoryError is pending
-      NSString *text = [NSString stringWithCharacters:chars length:(NSUInteger)(*env)->GetStringLength(env, password)];
-      (*env)->ReleaseStringChars(env, password, chars);
-      [d unlockWithPassword:text];
-    }
-    if (d.isLocked) return REQUIRES_PASSWORD;
-    facts[0] = (jlong)CFBridgingRetain(d);
-    facts[1] = (jlong)d.pageCount;
-    facts[3] = linearized(data);
-    (*env)->SetLongArrayRegion(env, out, 0, 4, facts);
-    return LOADED;
+    return openData(env, data, password, out);
+  }
+}
+
+// A guest's file is no file of this process.
+JNIEXPORT jint JNICALL Java_dev_apksim_art_PdfPages_nativeOpen(JNIEnv *env, jclass c, jbyteArray file, jstring password,
+                                                               jlongArray out) {
+  @autoreleasepool {
+    NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)(*env)->GetArrayLength(env, file)];
+    if (data) (*env)->GetByteArrayRegion(env, file, 0, (jsize)data.length, data.mutableBytes);
+    return openData(env, data, password, out);
   }
 }
 
@@ -163,16 +177,11 @@ static BOOL drawn(PDFAnnotation *a, jint mode, jint flags, BOOL fields) {
 // Draws the page over what pixels (premultiplied, blue first when bgra) hold, inside the clip. matrix: scale x, skew x,
 // translate x, skew y, scale y, translate y, as android.graphics.Matrix orders them, from the page in whole points with
 // its origin at the top left to the bitmap.
-JNIEXPORT jboolean JNICALL Java_dev_apksim_ShadowSimPdfDocument_nativeRender(JNIEnv *env, jclass c, jlong handle, jint index,
-    jobject pixels, jint width, jint height, jint stride, jboolean bgra, jint left, jint top, jint right, jint bottom,
-    jfloatArray matrix, jint mode, jint flags, jboolean fields) {
+static jboolean render(jlong handle, jint index, void *bits, jint width, jint height, jint stride, jboolean bgra, jint left,
+                       jint top, jint right, jint bottom, const jfloat m[6], jint mode, jint flags, jboolean fields) {
   @autoreleasepool {
     PDFPage *p = page(handle, index);
-    void *bits = (*env)->GetDirectBufferAddress(env, pixels);
     if (!p || !bits) return JNI_FALSE;
-    jfloat m[6];
-    (*env)->GetFloatArrayRegion(env, matrix, 0, 6, m);
-    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
     Shown s = shown(p, handle, index);
     CGSize size = seen(s);
     jint w = (jint)size.width, h = (jint)size.height;
@@ -210,6 +219,31 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_ShadowSimPdfDocument_nativeRender(JNI
   }
 }
 
+JNIEXPORT jboolean JNICALL Java_dev_apksim_ShadowSimPdfDocument_nativeRender(JNIEnv *env, jclass c, jlong handle, jint index,
+    jobject pixels, jint width, jint height, jint stride, jboolean bgra, jint left, jint top, jint right, jint bottom,
+    jfloatArray matrix, jint mode, jint flags, jboolean fields) {
+  jfloat m[6];
+  (*env)->GetFloatArrayRegion(env, matrix, 0, 6, m);
+  if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
+  return render(handle, index, (*env)->GetDirectBufferAddress(env, pixels), width, height, stride, bgra, left, top, right,
+                bottom, m, mode, flags, fields);
+}
+
+// Over an ART bitmap's own pixels, whose rows have no gaps. The array is copied out and back, so that no garbage
+// collection waits for a page.
+JNIEXPORT jboolean JNICALL Java_dev_apksim_art_PdfPages_nativeRender(JNIEnv *env, jclass c, jlong handle, jint index,
+    jintArray pixels, jint width, jint height, jint left, jint top, jint right, jint bottom, jfloatArray matrix, jint mode,
+    jint flags, jboolean fields) {
+  jfloat m[6];
+  (*env)->GetFloatArrayRegion(env, matrix, 0, 6, m);
+  if ((*env)->ExceptionCheck(env) || width <= 0 || height <= 0 || (*env)->GetArrayLength(env, pixels) / width < height) return JNI_FALSE;
+  jint *bits = (*env)->GetIntArrayElements(env, pixels, NULL);
+  if (!bits) return JNI_FALSE;
+  jboolean done = render(handle, index, bits, width, height, width * 4, JNI_TRUE, left, top, right, bottom, m, mode, flags, fields);
+  (*env)->ReleaseIntArrayElements(env, pixels, bits, done ? 0 : JNI_ABORT);
+  return done;
+}
+
 // Whether the document asks to be scaled for printing: unless its viewer preferences say PrintScaling None.
 JNIEXPORT jboolean JNICALL Java_dev_apksim_ShadowSimPdfDocument_nativeScaleForPrinting(JNIEnv *env, jclass c, jlong handle) {
   @autoreleasepool {
@@ -230,4 +264,18 @@ JNIEXPORT jint JNICALL Java_dev_apksim_ShadowSimPdfDocument_nativeFormType(JNIEn
     CGPDFDictionaryGetBoolean(catalog, "NeedsRendering", &needsRendering);
     return needsRendering ? FORM_XFA_FULL : FORM_XFA_FOREGROUND;
   }
+}
+
+// The same for the ART engine.
+JNIEXPORT void JNICALL Java_dev_apksim_art_PdfPages_nativeClose(JNIEnv *env, jclass c, jlong handle) {
+  Java_dev_apksim_ShadowSimPdfDocument_nativeClose(env, c, handle);
+}
+JNIEXPORT jlong JNICALL Java_dev_apksim_art_PdfPages_nativePageSize(JNIEnv *env, jclass c, jlong handle, jint index) {
+  return Java_dev_apksim_ShadowSimPdfDocument_nativePageSize(env, c, handle, index);
+}
+JNIEXPORT jboolean JNICALL Java_dev_apksim_art_PdfPages_nativeScaleForPrinting(JNIEnv *env, jclass c, jlong handle) {
+  return Java_dev_apksim_ShadowSimPdfDocument_nativeScaleForPrinting(env, c, handle);
+}
+JNIEXPORT jint JNICALL Java_dev_apksim_art_PdfPages_nativeFormType(JNIEnv *env, jclass c, jlong handle) {
+  return Java_dev_apksim_ShadowSimPdfDocument_nativeFormType(env, c, handle);
 }

@@ -6,9 +6,6 @@ import java.io.IOException;
 import java.lang.ref.Cleaner;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -16,20 +13,8 @@ import java.util.PriorityQueue;
 
 /** Host-only sessions. A guest can supply samples, never a native address, library name or path. */
 public abstract class MacCodecs implements AutoCloseable {
-  private static boolean load(String name) {
-    if (!"Mac OS X".equals(System.getProperty("os.name")) || !"aarch64".equals(System.getProperty("os.arch"))) return false;
-    try {
-      Path jar = Path.of(MacCodecs.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath();
-      Path lib = jar.resolveSibling("runtime").resolve(name);
-      if (!Files.isRegularFile(jar) || !Files.isDirectory(lib.getParent(), LinkOption.NOFOLLOW_LINKS)
-          || !Files.isRegularFile(lib, LinkOption.NOFOLLOW_LINKS)) return false;
-      System.load(lib.toString());
-      return true;
-    } catch (Exception | LinkageError unavailable) { return false; }
-  }
-
-  private static final boolean VIDEO = load("libvtdecoder.dylib"), AUDIO = load("libsimaudio.dylib"),
-      AVC = load("libh264enc.dylib");
+  private static final boolean VIDEO = MacLibrary.load("libvtdecoder.dylib"), AUDIO = MacLibrary.load("libsimaudio.dylib"),
+      AVC = MacLibrary.load("libh264enc.dylib");
   private static final Cleaner CLEANER = Cleaner.create(r -> {
     Thread t = new Thread(r, "apksim-codec-cleaner");
     t.setDaemon(true);

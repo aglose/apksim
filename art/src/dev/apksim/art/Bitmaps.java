@@ -61,6 +61,8 @@ final class Bitmaps {
     throw new Vm.Thrown(new RuntimeException("Canvas: trying to use a recycled bitmap " + bitmap));
   }
 
+  /** Its pixels were written in place. */
+  static void changed(BufferedImage image) { if (image instanceof Pixels p) p.generation++; }
   static boolean mutable(BufferedImage image) { return !(image instanceof Pixels p) || p.mutable; }
   static int density(BufferedImage image) { return image instanceof Pixels p ? p.density : 0; }
   static boolean alphaOnly(BufferedImage image) { return image instanceof Pixels p && p.config.equals("ALPHA_8"); }

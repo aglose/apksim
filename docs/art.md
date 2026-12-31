@@ -403,7 +403,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 - An app can register SDK sandbox interfaces and preference key names. Loading an SDK reports
   that the sandbox is disabled. No third-party SDK process starts or receives app data.
 - Credential Manager has no provider: a sign-in request hears that there are no credentials. `HttpEngine` sends its requests
-  over HTTP/1.1, without a cache or two-way streams. A `PdfDocument` is written with each page as a picture.
+  over HTTP/1.1, without a cache or two-way streams. A `PdfDocument` is written with each page as a picture. `PdfRenderer` shows
+  pages on a Mac, through PDFKit, without a page's text, links or form fields as data.
 - `--network record FILE.har`, `--network replay FILE.har`, `--network-inspect`, `--network-host` and
   `--network-trust` work across `HttpURLConnection`, OkHttp, raw sockets, native sockets and `--webview on`.
   Replay supports `--network-match`, `--network-loose`, `--network-redact`, `--network-ignore-header`,

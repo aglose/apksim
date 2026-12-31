@@ -436,6 +436,10 @@ system's PDFKit. The framework's own Java does the rest: the exceptions, the def
   `RenderParams` asks (`Page.render` with a mode asks for none), a form's fields when the framework asks, never links,
   shapes or ink, and only fields for print.
 
+On ART `PdfRenderer`, `PdfRendererPreV` and their parameters are the kit's (`PdfFile` has what both share) and `PdfPages` calls the
+same `libpdf.dylib`, so both engines draw a page alike. A guest's file is no file of the process, so its bytes go over, and a page is
+drawn on the bitmap's own pixels. A document the app forgets to close is freed when it is collected.
+
 Checked: `PdfRendererTest`, on PDFs it writes (needs `-e pdf true` in apksim, `mac-native` in CI), also
 in the beam sandbox. 400 documents opened, drawn and closed in one process left its memory level; a 7-page document's page at
 twice its size took 4-10 ms, the first ~70 ms. The behaviour is from AOSP's sources, not compared with an emulator.

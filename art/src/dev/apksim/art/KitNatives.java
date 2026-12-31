@@ -20,6 +20,7 @@ final class KitNatives {
     if (owner.equals("Landroid/media/AudioOutput;")) return AudioMixer.of(vm).call(key, a);
     if (owner.equals("Landroid/media/MediaRecorder;")) return Microphone.of(vm).recorder(vm, key, a);
     if (owner.equals("Landroid/media/AudioRecord;")) return Microphone.call(vm, key, a);
+    if (owner.equals(PdfPages.TYPE)) return PdfPages.call(vm, key, a);
     if (owner.equals(MEMORY)) {
       ArmMemory mem = memory(vm, a[0]);
       synchronized (mem) { return access(mem, key, a); }
