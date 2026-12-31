@@ -96,7 +96,8 @@ final class ArmSystemFiles {
     return switch (path) {
       case "/dev/null", "/dev/zero", "/dev/urandom", "/dev/random" -> device(path);
       case "/proc/meminfo" -> text(this::meminfo);
-      case "/proc/self/maps" -> text(rt.elf::maps);
+      case "/proc/self/maps" -> text(() -> ArtProc.maps(rt.vm, false));
+      case "/proc/self/smaps" -> text(() -> ArtProc.maps(rt.vm, true));
       case "/proc/self/cmdline" -> text(() -> rt.packageName() + "\0");
       case "/proc/self/status" -> text(this::status);
       case "/proc/self/auxv" -> auxiliary();

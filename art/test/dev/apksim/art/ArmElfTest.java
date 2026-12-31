@@ -114,6 +114,35 @@ public final class ArmElfTest {
     fault(() -> mem.get(low, across));
   }
 
+  private static void mappings() {
+    ArmMemory mem = new ArmMemory();
+    ArmMaps maps = new ArmMaps(mem);
+    int page = 4096;
+    byte[] a = new byte[2 * page], b = new byte[2 * page];
+    GuestFiles.Entry file = new GuestFiles.Entry(123, "/data/guest", a.length, 0, a.length);
+    long at = maps.share(0, page, 3, 1, file, page, a);
+    eq(ArmMemory.ANONYMOUS, at);
+    mem.write(at, 1, 42);
+    eq(42, a[page]);
+    // The unused tail of the table entry must never become guest memory.
+    if (maps.protect(at + page, page, 3) || maps.protect(at, 2 * page, 3)
+        || maps.release(at + page, page)) throw new AssertionError();
+    fault(() -> mem.read(at + page, 1));
+    eq(-1, maps.map(at + page, page, 3, 18, null, 0));
+    eq(at, maps.share(at, page, 3, 17, file, 0, b));
+    mem.write(at, 1, 7);
+    eq(7, b[0]);
+    eq(42, a[page]);
+    if (!maps.snapshot().contains("rw-s 00000000 00:00 123 /data/guest\n")) throw new AssertionError();
+    eq(at, maps.map(at, page, 3, 18, null, 0));
+    eq(at + page, maps.map(at + page, page, 3, 18, null, 0));
+    mem.write(at + page, 1, 99);
+    eq(-1, maps.share(at, page, 3, 17, file, 0, a));
+    eq(99, mem.read(at + page, 1));
+    if (!maps.release(at, 2 * page) || !maps.snapshot().isEmpty()) throw new AssertionError();
+    eq(0, mem.used());
+  }
+
   private static void bss() {
     ArmMemory mem = new ArmMemory();
     ArmMaps maps = new ArmMaps(mem);
@@ -392,6 +421,7 @@ public final class ArmElfTest {
 
   public static void main(String[] args) throws Exception {
     memory();
+    mappings();
     bss();
     trim();
     constructor();

@@ -2,6 +2,8 @@ package dev.apksim.art;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -13,10 +15,22 @@ import java.util.concurrent.atomic.AtomicInteger;
  * the thread does not get back into guest code until the handler has returned. No host signal is involved: a bad
  * access by guest code is an exception, which becomes a SIGSEGV if the guest has a handler for it. */
 final class ArmSignals {
+  static final long ART_MASK = 1L << 2 | 1L << 9 | 1L << 12; // SIGQUIT, SIGUSR1, SIGPIPE
+  static final int RT_MIN = 42; // Android 16 reserves 32 through 41 for bionic
+  static final long NEVER = 1L << 8 | 1L << 18 | 0x3ffL << 31; // SIGKILL, SIGSTOP and bionic's
   /** Where a thread is: in guest code, elsewhere, or elsewhere while a handler runs in its place. */
   private static final int GUEST = 0, OUT = 1, HANDLED = 2;
 
   interface Event { void write(ArmMemory mem, long info); }
+  record ThreadEvent(int code, long value) implements Event {
+    public void write(ArmMemory mem, long info) {
+      mem.write(info + 8, 4, code);
+      mem.write(info + 16, 4, ProcessHandle.current().pid());
+      mem.write(info + 20, 4, 10000);
+      mem.write(info + 24, 8, value);
+    }
+  }
+  private static final Event TKILL = new ThreadEvent(-6, 0);
   record TimerEvent(int id, int overrun, long value) implements Event {
     public void write(ArmMemory mem, long info) {
       mem.write(info + 8, 4, -2); // SI_TIMER
@@ -37,19 +51,12 @@ final class ArmSignals {
     private final AtomicInteger phase = new AtomicInteger(OUT);
     /** One bit for each signal to deliver. Guest code reads it between regions. */
     volatile long pending;
-    private Event[] events;
-
-    private synchronized Event take(int signal) {
-      pending &= ~(1L << signal - 1);
-      if (events == null) return null;
-      Event event = events[signal];
-      events[signal] = null;
-      return event;
-    }
-    private int waiting; // in sigsuspend, where it takes signals itself
+    private HashMap<Integer, ArrayDeque<Event>> events;
+    private int waiting; // the waiting thread consumes its own signals
   }
 
   final ArmRuntime rt;
+  private final AtomicInteger queued = new AtomicInteger();
   private final ConcurrentHashMap<Long, ArmRuntime.State> live = new ConcurrentHashMap<>();
   // Until the first signal between threads the phases are plain stores, which cost a system call nothing.
   private volatile boolean on;
@@ -68,6 +75,11 @@ final class ArmSignals {
         catch (InterruptedException e) { interrupted = true; }
       }
       live.remove(state.threadId);
+      if (box.events != null) {
+        for (var queue : box.events.values()) queued.addAndGet(-queue.size());
+        box.events.clear();
+        box.pending = 0;
+      }
     }
     if (interrupted) Thread.currentThread().interrupt();
     rt.libc.time.threadEnded(state.threadId);
@@ -89,8 +101,11 @@ final class ArmSignals {
     }
   }
 
-  private void pause(Inbox box) {
-    try { box.wait(100); }
+  private void pause(Inbox box) { pause(box, 100_000_000); }
+
+  private void pause(Inbox box, long nanos) {
+    if (rt.vm.threads.closed) throw new java.util.concurrent.CancellationException("guest VM has closed");
+    try { TimeUnit.NANOSECONDS.timedWait(box, Math.min(nanos, 100_000_000)); }
     catch (InterruptedException ignored) { if (rt.vm.threads.closed) throw new java.util.concurrent.CancellationException("guest VM has closed"); }
     rt.vm.threads.checkFailure();
   }
@@ -115,20 +130,68 @@ final class ArmSignals {
       // A thread that is about to wait may just have stored its phase the plain way. Let that become visible.
       try { TimeUnit.MILLISECONDS.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
-    synchronized (target.inbox) {
+    Inbox box = target.inbox;
+    synchronized (box) {
       if (rt.vm.threads.closed || live.get(thread) != target) return 3;
       long bit = 1L << signal - 1;
-      // The first pending event supplies siginfo until the thread consumes it.
-      if (event != null && (target.inbox.pending & bit) == 0) {
-        if (target.inbox.events == null) target.inbox.events = new Event[65];
-        target.inbox.events[signal] = event;
+      // Standard signals coalesce with the first siginfo. Thread-directed real-time signals queue in order.
+      if ((box.pending & bit) == 0 || signal >= 32 && (event == null || event instanceof ThreadEvent)) {
+        if (queued.incrementAndGet() > 8192) {
+          queued.decrementAndGet();
+          return 11; // EAGAIN
+        }
+        if (box.events == null) box.events = new HashMap<>();
+        box.events.computeIfAbsent(signal, n -> new ArrayDeque<>()).add(event == null ? TKILL : event);
+        box.pending |= bit;
       }
-      target.inbox.pending |= bit;
-      target.inbox.notifyAll();
-      if (target.inbox.waiting != 0) return 0;
+      box.notifyAll();
+      if (box.waiting != 0) return 0;
     }
     kick(target);
     return 0;
+  }
+
+  private Event take(Inbox box, int signal) {
+    synchronized (box) {
+      var queue = box.events.get(signal);
+      Event event = queue.remove();
+      if (queue.isEmpty()) box.pending &= ~(1L << signal - 1);
+      queued.decrementAndGet();
+      return event;
+    }
+  }
+
+  /** sigwait, sigwaitinfo and sigtimedwait share the queue used for handler delivery. */
+  int await(ArmRuntime.State state, long set, long info, long timeout) {
+    long deadline = 0;
+    if (timeout != 0) {
+      long seconds = rt.mem.read(timeout, 8), ns = rt.mem.read(timeout + 8, 8);
+      if (seconds < 0 || ns < 0 || ns >= 1_000_000_000) return -22;
+      deadline = System.nanoTime() + Math.min(seconds, 1_000_000_000) * 1_000_000_000L + ns;
+    }
+    Inbox box = state.inbox;
+    synchronized (box) {
+      box.waiting++;
+      try {
+        while (true) {
+          long matching = box.pending & set & ~NEVER;
+          if (matching != 0) {
+            int signal = Long.numberOfTrailingZeros(matching) + 1;
+            Event event = take(box, signal);
+            if (info != 0) {
+              rt.mem.fill(info, 128, 0);
+              rt.mem.write(info, 4, signal);
+              event.write(rt.mem, info);
+            }
+            return signal;
+          }
+          if (ready(state, state.signalMask) != 0) return -4; // EINTR, delivered on return to guest code
+          long left = timeout == 0 ? Long.MAX_VALUE : deadline - System.nanoTime();
+          if (left <= 0) return -11;
+          pause(box, left);
+        }
+      } finally { box.waiting--; }
+    }
   }
 
   private static long ready(ArmRuntime.State s, long mask) { return s.inbox.pending & ~mask; }
@@ -136,7 +199,7 @@ final class ArmSignals {
   private void kick(ArmRuntime.State target) {
     Inbox box = target.inbox;
     synchronized (box) {
-      if (rt.vm.threads.closed || live.get(target.threadId) != target || ready(target, target.signalMask) == 0
+      if (rt.vm.threads.closed || live.get(target.threadId) != target || box.waiting != 0 || ready(target, target.signalMask) == 0
           || !box.phase.compareAndSet(OUT, HANDLED)) return;
     }
     try {
@@ -166,7 +229,7 @@ final class ArmSignals {
     ArmRuntime.State state = cpu.state;
     for (long ready; (ready = ready(state, state.signalMask)) != 0; ) {
       int signal = Long.numberOfTrailingZeros(ready) + 1;
-      pc = run(state, cpu, pc, signal, null, state.inbox.take(signal));
+      pc = run(state, cpu, pc, signal, null, take(state.inbox, signal));
     }
     return pc;
   }
@@ -183,12 +246,20 @@ final class ArmSignals {
 
   private boolean deliver(ArmRuntime.State target, ArmCpu at, long pc, long mask) {
     boolean any = false;
-    for (long ready; (ready = ready(target, mask)) != 0; ) {
-      int signal = Long.numberOfTrailingZeros(ready) + 1;
-      run(target, at, pc, signal, null, target.inbox.take(signal));
+    Inbox box = target.inbox;
+    while (true) {
+      int signal;
+      Event event;
+      synchronized (box) {
+        // A system call can enter sigwait after the helper started. Only one may claim the event.
+        long ready = ready(target, mask);
+        if (box.waiting != 0 || ready == 0) return any;
+        signal = Long.numberOfTrailingZeros(ready) + 1;
+        event = take(box, signal);
+      }
+      run(target, at, pc, signal, null, event);
       any = true;
     }
-    return any;
   }
 
   /** Runs the handler and gives the address to go on from: what it left in the saved registers is in the thread's now. */
@@ -208,12 +279,8 @@ final class ArmSignals {
       mem.write(info + 8, 4, 1); // SEGV_MAPERR
       mem.write(info + 16, 8, fault.address);
       mem.write(context + 176, 8, fault.address);
-    } else if (event != null) {
-      event.write(mem, info);
     } else {
-      mem.write(info + 8, 4, -6); // SI_TKILL
-      mem.write(info + 16, 4, ProcessHandle.current().pid());
-      mem.write(info + 20, 4, 10000);
+      event.write(mem, info);
     }
     mem.write(context + 40, 8, target.signalMask);
     if (at != null) for (int i = 0; i < 31; i++) mem.write(context + 184 + 8L * i, 8, at.x[i]);

@@ -38,6 +38,26 @@ including when the caller reuses one structure. This covers registration. Nested
 needs separate work. Bionic's fortified `sendto` puts the buffer size before the flags. `ArmCRuntimeTest`, `ArmLibcTest`,
 `ArmElfTest` and the sample's `NativeLoaderTest` cover these paths.
 
+`ArmSignals` starts Java threads with SIGQUIT, SIGUSR1 and SIGPIPE blocked. Pthreads inherit
+their creator's mask. The first standard signal keeps its siginfo. Thread-directed real-time
+signals queue per number. Synchronous waits consume the selected events without running their
+handlers. An exit releases undelivered entries from the guest's quota. No host signal mask changes.
+`ArmSignalsTest` checks inheritance, coalescing, timeouts and delivery order.
+
+`ArmStreams.popen` uses the same in-memory `GuestProgram` parser as the Java process API. Only
+`r` and `re` are accepted. The writer is closed before returning the read pipe. `pclose` returns
+the saved wait status. `ArmPosix` keeps the C search table and group record in guest memory.
+`ArmCRuntimeTest` covers the stream, close-on-exec, command refusal and table lifetime.
+
+`ArmSystemFiles` delegates maps and smaps to `ArtProc`, which combines the ELF ranges with
+`ArmMaps` reservations. Snapshots include guest protections, file offsets and inodes. Shared
+writable file views occupy whole 64 KiB table entries. A fixed replacement needs an aligned base
+and exclusive space through its final entry. Only a whole view can be replaced or unmapped.
+`ArmElfTest` exercises the unused tail and an adjacent reservation. The interpreter implements
+`process_vm_readv` and `process_vm_writev` only between buffers in its own guest arrays. A fault
+after an accessible page returns the number of bytes copied. The host execution path has no new
+memory access. `ArmCRuntimeTest` covers inaccessible pages, directions and foreign IDs.
+
 Translated `ASharedMemory` and Java's `SharedMemory` use the same `Descriptors.SharedRegion` array.
 `ArmMemory.mapShared` gives each `MAP_SHARED` view its own guest pages. A page keeps the region's protection
 mask at map time for `mprotect`, even after close. The array may begin before the view, so accesses use

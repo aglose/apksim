@@ -24,7 +24,8 @@ final class ArmPosix {
   private final ArmLibc libc;
   private final ArmMemory mem;
   private final Map<Long, ArrayDeque<String>> folders = new HashMap<>();
-  private long passwords;
+  private long passwords, group, entries;
+  private int slots;
 
   ArmPosix(ArmRuntime rt, ArmLibc libc) { this.rt = rt; this.libc = libc; mem = rt.mem; }
 
@@ -44,6 +45,10 @@ final class ArmPosix {
     if (same != null) return libc.bind(same);
     return switch (name) {
       case "select", "pselect", "pselect64" -> (cpu, s) -> select(cpu, s, !name.equals("select"));
+      case "process_vm_readv", "process_vm_writev" -> rt.host != null ? null : (cpu, s) -> {
+        long n = processVm(rt, cpu, s, name.equals("process_vm_writev"));
+        return n < 0 ? fail(mem, cpu, (int) -n) : n;
+      };
       case "__sendto_chk" -> (cpu, s) -> {
         long[] x = cpu.x;
         if (Long.compareUnsigned(x[2], x[3]) > 0) throw new IllegalArgumentException("ARM64 transfer exceeds buffer");
@@ -107,6 +112,8 @@ final class ArmPosix {
         } catch (ArmMemory.Fault badAddress) { return fail(mem, cpu, 14); }
         return 0;
       };
+      case "getgrgid" -> (cpu, s) -> group((int) cpu.x[0]);
+      case "hcreate", "hsearch", "hdestroy" -> (cpu, s) -> search(name, cpu);
       case "getpwuid" -> (cpu, s) -> {
         synchronized (this) { if (passwords == 0) passwords = mem.allocate(256); }
         return user((int) cpu.x[0], passwords, passwords + 64, 192) == 0 ? passwords : 0;
@@ -206,6 +213,51 @@ final class ArmPosix {
     };
   }
 
+  /** Both vector lists describe this interpreter's own guest arrays. Never use a native address. */
+  static long processVm(ArmRuntime rt, ArmCpu cpu, ArmRuntime.State state, boolean write) {
+    long[] x = cpu.x;
+    if (rt.host != null || x[0] != rt.libc.call("getpid", cpu, state)) return -EPERM;
+    if (x[5] != 0 || x[2] < 0 || x[2] > 1024 || x[4] < 0 || x[4] > 1024) return -EINVAL;
+    if (x[2] == 0 || x[4] == 0) return 0;
+    ArmMemory mem = rt.mem;
+    long done = 0;
+    try {
+      // Snapshot the two LP64 iovec arrays before writing, even if an output covers the descriptors.
+      long[] local = vectors(mem, x[1], (int) x[2]), remote = vectors(mem, x[3], (int) x[4]);
+      if (local == null || remote == null) return -EINVAL;
+      long[] from = write ? local : remote, to = write ? remote : local;
+      byte[] bytes = new byte[4096];
+      for (int i = 0, j = 0; i < from.length && j < to.length;) {
+        if (from[i + 1] == 0) { i += 2; continue; }
+        if (to[j + 1] == 0) { j += 2; continue; }
+        // Report bytes already transferred if either side reaches an inaccessible guest page.
+        long left = Math.min(from[i + 1], to[j + 1]);
+        int n = (int) Math.min(left, 4096 - Math.max(from[i] & 4095, to[j] & 4095));
+        mem.get(from[i], bytes, 0, n);
+        mem.put(to[j], bytes, 0, n);
+        from[i] += n;
+        from[i + 1] -= n;
+        to[j] += n;
+        to[j + 1] -= n;
+        done += n;
+      }
+      return done;
+    } catch (ArmMemory.Fault inaccessible) { return done == 0 ? -14 : done; }
+  }
+
+  private static long[] vectors(ArmMemory mem, long address, int count) {
+    long[] pairs = new long[2 * count];
+    long total = 0;
+    for (int i = 0; i < pairs.length; i += 2, address += 16) {
+      pairs[i] = mem.read(address, 8);
+      long size = mem.read(address + 8, 8);
+      if (size < 0 || size > Long.MAX_VALUE - total) return null;
+      total += size;
+      pairs[i + 1] = size;
+    }
+    return pairs;
+  }
+
   /** As poll sees it. The time left is written back, as Linux does for select. */
   private long select(ArmCpu cpu, ArmRuntime.State s, boolean precise) {
     int count = (int) cpu.x[0];
@@ -246,10 +298,65 @@ final class ArmPosix {
     } finally { mem.free(list); }
   }
 
+  /** A single table of LP64 ENTRY pairs per guest. Keys and values stay owned by the caller. */
+  private synchronized long search(String name, ArmCpu cpu) {
+    if (name.equals("hdestroy")) {
+      if (entries != 0) mem.free(entries);
+      entries = 0;
+      return 0;
+    }
+    if (name.equals("hcreate")) {
+      if (entries != 0) { libc.errno(cpu, EINVAL); return 0; }
+      long count = cpu.x[0];
+      if (count < 0 || count > ArmMemory.LIMIT / 32) { libc.errno(cpu, 12); return 0; }
+      slots = Math.max(3, (int) (count + count / 3 + 1));
+      try { entries = mem.allocate(16L * slots); }
+      catch (IllegalArgumentException full) { libc.errno(cpu, 12); return 0; }
+      return 1;
+    }
+    if (entries == 0) { libc.errno(cpu, EINVAL); return 0; }
+    // AArch64 passes ENTRY by value in x0 and x1. Compare the bytes, including non-UTF-8 keys.
+    long key = cpu.x[0], length = mem.find(key, 0, 8 << 20);
+    if (length == 8 << 20) { libc.errno(cpu, EINVAL); return 0; }
+    int index = Math.floorMod(java.util.Arrays.hashCode(mem.get(key, (int) length)), slots);
+    for (int i = 0; i < slots; i++, index = (index + 1) % slots) {
+      long entry = entries + 16L * index, old = mem.read(entry, 8);
+      if (old == 0) {
+        if ((int) cpu.x[2] == 0) { libc.errno(cpu, 3); return 0; } // FIND, ESRCH
+        mem.write(entry, 8, key);
+        mem.write(entry + 8, 8, cpu.x[1]);
+        return entry;
+      }
+      if (mem.find(old, 0, length + 1) == length && mem.compare(old, key, length) == 0) return entry;
+    }
+    libc.errno(cpu, (int) cpu.x[2] == 0 ? 3 : 12);
+    return 0;
+  }
+
+  private static String account(int id) {
+    int app = id % 100000;
+    return id == 0 ? "root" : id == 1000 ? "system" : id == 2000 ? "shell" : id >= 0 && app >= 10000 && app < 20000 ? "u" + id / 100000 + "_a" + (app - 10000) : null;
+  }
+
+  /** struct group, followed by its null-terminated list of members. */
+  private synchronized long group(int id) {
+    String name = account(id);
+    if (name == null) return 0;
+    if (group == 0) group = mem.allocate(80);
+    long text = group + 48;
+    mem.put(text, (name + "\0").getBytes(StandardCharsets.UTF_8));
+    mem.write(group, 8, text);
+    mem.write(group + 8, 8, text + name.length());
+    mem.write(group + 16, 4, id);
+    mem.write(group + 24, 8, group + 32);
+    mem.write(group + 32, 8, text);
+    mem.write(group + 40, 8, 0);
+    return group;
+  }
+
   /** struct passwd. 0, an error number, or -1 for a user that a phone does not have. */
   private int user(int id, long at, long text, long size) {
-    int app = id % 100000;
-    String name = id == 0 ? "root" : id == 1000 ? "system" : id == 2000 ? "shell" : id >= 0 && app >= 10000 && app < 20000 ? "u" + id / 100000 + "_a" + (app - 10000) : null;
+    String name = account(id);
     if (name == null) return -1;
     byte[] all = ("\0" + name + "\0" + (id >= 10000 ? "/data" : "/") + "\0/bin/sh\0").getBytes(StandardCharsets.UTF_8);
     if (all.length > size) return 34;

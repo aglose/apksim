@@ -296,9 +296,10 @@ final class ArmLibcTest {
   }
 
   private void masksAndLocks(long out) throws Exception {
+    long initial = 1L << 2 | 1L << 9 | 1L << 12; // ART blocks SIGQUIT, SIGUSR1 and SIGPIPE.
     mem.write(out, 8, (1L << 8) | (1L << 18) | 3);
     check(0, call("sigprocmask", 2, out, out + 8));
-    check(0, mem.read(out + 8, 8));
+    check(initial, mem.read(out + 8, 8));
     check(0, call("pthread_sigmask", -1, 0, out + 8)); // query ignores how
     check(3, mem.read(out + 8, 8)); // SIGKILL and SIGSTOP excluded
     mem.write(out, 8, 1);
@@ -331,7 +332,8 @@ final class ArmLibcTest {
         int ownClock = (int) mem.read(out, 4);
         if (ownClock >= 0 || (~ownClock >>> 3) != other.state.tid) throw new AssertionError("bad thread clock " + ownClock);
         check(0, other.call("sigprocmask", 0, 0, out));
-        check(0, mem.read(out, 8));
+        check(initial, mem.read(out, 8)); // independently attached, not a pthread of the caller
+        mem.write(out, 8, 0);
         check(0, other.call("pthread_rwlock_tryrdlock", lock));
         check(0, other.call("pthread_rwlock_unlock", lock));
         check(1, other.call("pthread_rwlock_unlock", lock));

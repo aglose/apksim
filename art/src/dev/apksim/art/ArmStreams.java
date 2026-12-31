@@ -19,6 +19,7 @@ final class ArmStreams {
     long buffer;
     int position, limit;
     int pushed = -1;
+    int waitStatus = -1; // only popen streams have a child status
     boolean end, error;
     Stream(int fd, boolean append) { this.fd = fd; this.append = append; }
   }
@@ -110,6 +111,36 @@ final class ArmStreams {
     long file = mem.allocate(SIZE);
     streams.put(file, new Stream(fd, append));
     return file;
+  }
+
+  /** Run only the guest's literal sh subset. Its complete stdout fits one pipe, so no writer thread is needed. */
+  private long popen(ArmCpu cpu) {
+    String mode = mem.string(cpu.x[1], 16);
+    if (!mode.equals("r") && !mode.equals("re")) {
+      rt.libc.errno(cpu, mode.equals("w") || mode.equals("we") ? 13 : 22);
+      return 0;
+    }
+    if (mem.find(cpu.x[0], 0, 4097) > 4096) { rt.libc.errno(cpu, 7); return 0; }
+    GuestProgram.Result result;
+    try { result = GuestProgram.shell(rt.vm, mem.string(cpu.x[0], 4097), rt.libc.files.walk.cwd, 65536); }
+    catch (java.io.IOException refused) { rt.libc.errno(cpu, 13); return 0; }
+    ArmLooper looper = rt.libc.looper;
+    long pair = mem.allocate(8);
+    try {
+      synchronized (looper) {
+        if (looper.call("pipe2", new long[]{pair, mode.equals("re") ? 0x80000 : 0, 0}, cpu.tls) < 0) return 0;
+        int fd = (int) mem.read(pair, 4);
+        looper.close((int) mem.read(pair + 4, 4));
+        try {
+          byte[] bytes = result.output();
+          if (looper.pipe(fd).put(bytes, 0, bytes.length) != bytes.length) { rt.libc.errno(cpu, 7); return 0; }
+          long file = open(fd, false);
+          stream(file).waitStatus = result.status() << 8;
+          fd = -1;
+          return file;
+        } finally { if (fd >= 0) looper.close(fd); }
+      }
+    } finally { mem.free(pair); }
   }
 
   static int flags(String mode) {
@@ -306,12 +337,16 @@ final class ArmStreams {
         return file;
       };
       case "tmpfile" -> (cpu, s) -> { rt.libc.errno(cpu, 13); return 0; }; // an app cannot write to /tmp
-      case "fclose" -> (cpu, s) -> {
-        Stream f = streams.remove(cpu.x[0]);
-        if (f == null) { rt.libc.errno(cpu, 9); return -1; }
+      case "popen" -> (cpu, s) -> popen(cpu);
+      case "pclose", "fclose" -> (cpu, s) -> {
+        boolean wait = name.equals("pclose");
+        Stream f = streams.get(cpu.x[0]);
+        if (wait && (f == null || f.waitStatus < 0)) { rt.libc.errno(cpu, 10); return -1; }
+        if (f == null || !streams.remove(cpu.x[0], f)) { rt.libc.errno(cpu, 9); return -1; }
         if (f.buffer != 0) m.free(f.buffer);
         if (!standard(cpu.x[0])) m.free(cpu.x[0]);
-        return rt.libc.close(cpu, f.fd);
+        long closed = rt.libc.close(cpu, f.fd);
+        return wait && closed == 0 ? f.waitStatus : closed;
       };
       case "fread", "fread_unlocked" -> (cpu, s) -> {
         long size = cpu.x[1], count = cpu.x[2];

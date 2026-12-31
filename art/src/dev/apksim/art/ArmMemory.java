@@ -175,7 +175,7 @@ final class ArmMemory {
   synchronized Page[] candidates() {
     var out = new java.util.ArrayList<Page>();
     for (Page[] group : pages) if (group != null) for (Page p : group) {
-      if (p != null && p.data != null && p.file == null && (p.base < IMAGE_START || p.base >= ANONYMOUS))
+      if (p != null && p.maxProt < 0 && p.data != null && p.file == null && (p.base < IMAGE_START || p.base >= ANONYMOUS))
         out.add(p);
     }
     return out.toArray(Page[]::new);
@@ -803,6 +803,13 @@ final class ArmMemory {
     }
     if (base + length > ANONYMOUS) return -1;
     shared.put(base, base + length);
+    alias(base, bytes, offset, size, access, maxProt);
+    return base;
+  }
+
+  /** ArmMaps also uses this for a file view occupying exclusive, aligned table entries. */
+  synchronized void alias(long base, byte[] bytes, int offset, int size, int access, int maxProt) {
+    int length = Math.max(PAGE, size + PAGE - 1 & -PAGE);
     for (long a = base; a < base + length; a += PAGE) {
       Page p = new Page(base - offset, bytes);
       p.maxProt = (byte) maxProt;
@@ -816,17 +823,20 @@ final class ArmMemory {
     }
     if (maxProt < 0 && length == PAGE) rd[(int) (base >>> SHIFT)] = wr[(int) (base >>> SHIFT)] = bytes; // the offsets agree
     mapped += bytes.length;
-    return base;
   }
 
   synchronized boolean releaseShared(long base) {
     if (host != null) return hostUnshare(base);
     Long end = shared.remove(base);
     if (end == null) return false;
+    unalias(base, end);
+    return true;
+  }
+
+  synchronized void unalias(long base, long end) {
     mapped -= page(base).data.length;
     rd[(int) (base >>> SHIFT)] = wr[(int) (base >>> SHIFT)] = NONE;
     for (long a = base; a < end; a += PAGE) pages[(int) (a >>> SHIFT + 9)][(int) (a >>> SHIFT) & 511] = null;
-    return true;
   }
 
   /** Map a loaded segment. Its unused tail in the last 4 KiB reads as zero, as on Android. */

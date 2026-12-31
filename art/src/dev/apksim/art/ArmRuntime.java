@@ -53,7 +53,7 @@ final class ArmRuntime {
     List<long[]> atExit; // C++ thread_local destructors: function, object
     long locale = -1; // LC_GLOBAL_LOCALE
     long dlerror, strtok;
-    volatile long signalMask;
+    volatile long signalMask = ArmSignals.ART_MASK;
     boolean nativeThread;
     final ArmSignals.Inbox inbox = new ArmSignals.Inbox();
     ArmSignals signals() { return signals; }

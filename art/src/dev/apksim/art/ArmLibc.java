@@ -16,7 +16,7 @@ final class ArmLibc {
   final ArmInput input;
   final ArmSync sync;
   private final ArmThreads threads;
-  private final ArmMaps maps;
+  final ArmMaps maps;
   private final Map<Long, Integer> mappings = new ConcurrentHashMap<>();
   final ArmFiles files;
   final ArmSyscalls kernel;
@@ -180,7 +180,7 @@ final class ArmLibc {
       case 174, 175, 176, 177 -> 10000;
       case 178 -> rt.vm.threads.tid();
       case 215 -> maps.release(a, b) ? 0 : -22;
-      case 222 -> (x[3] & 32) == 0 ? -38 : Math.max(-12, maps.map(a, b, (int) c, (x[3] & 16) != 0));
+      case 222 -> (x[3] & 32) == 0 ? -38 : Math.max(-12, maps.map(a, b, (int) c, (int) x[3], null, 0));
       case 226 -> maps.protect(a, b, (int) c) ? 0 : -13;
       case 278 -> { // getrandom can return a short read
         if (b < 0 || (c & ~3L) != 0) yield -22;
@@ -422,7 +422,7 @@ final class ArmLibc {
     int prot = (int) x[2], flags = (int) x[3];
     long result = -1;
     if ((flags & 32) != 0) { // MAP_ANONYMOUS
-      if ((flags & 3) != 0) result = maps.map(a, b, prot, (flags & 16) != 0);
+      if ((flags & 3) != 0) result = maps.map(a, b, prot, flags, null, 0);
     } else {
       Descriptors.SharedBlock sb = files.sharedBlock((int) x[4]);
       if (sb != null) {
@@ -441,7 +441,7 @@ final class ArmLibc {
           mappings.put(result, (int) b);
           return result;
         }
-        result = maps.map(a, b, 3, (flags & 16) != 0);
+        result = maps.map(a, b, 3, flags, null, 0);
         if (result == -1) return fail(cpu, 12);
         mem.put(result, Arrays.copyOfRange(sb.bytes, (int) x[5], (int) (x[5] + b)));
         if (prot != 3 && !maps.protect(result, b, prot)) { maps.release(result, b); return fail(cpu, 1); }
@@ -449,8 +449,16 @@ final class ArmLibc {
       }
       Vm.Obj file = files.descriptor((int) x[4]);
       if (file == null && !files.regular((int) x[4])) return fail(cpu, 9);
+      GuestFiles.Entry entry = file != null && file.data instanceof GuestFiles.Cursor cursor
+          ? rt.vm.storage.status(cursor.path, file) : null;
       if ((flags & 3) == 1 && (prot & 2) != 0) {
-        // A writable shared mapping aliases the guest file's own bytes, from its start.
+        // Alias the guest file itself, including when the requested view starts part way in.
+        if (mem.host == null && entry != null && entry.size() <= GuestFiles.LIMIT) {
+          byte[] data = rt.vm.storage.sharedBytes(file, (int) entry.size());
+          if (data == null) return fail(cpu, 22);
+          result = maps.share(a, b, prot, flags, entry, x[5], data);
+          return result < 0 ? fail(cpu, 22) : result;
+        }
         byte[] bytes = file != null && a == 0 && x[5] == 0 && b > 0 && b <= GuestFiles.LIMIT ? rt.vm.storage.sharedBytes(file, (int) b) : null;
         if (bytes != null) {
           result = mem.allocateShared(bytes);
@@ -460,11 +468,14 @@ final class ArmLibc {
       } else {
         ArmMemory.Backing later = x[5] >= 0 && (x[5] & 4095) == 0 && b >= 4 * ArmMemory.PAGE ? files.fixed((int) x[4]) : null;
         byte[] bytes = later != null ? null : files.contents((int) x[4], x[5], b);
-        if (bytes != null || later != null) result = maps.map(a, b, 3, (flags & 16) != 0);
-        if (result != -1) {
-          if (later != null) mem.load(result, b, later, x[5]);
-          else mem.put(result, bytes);
-          if (prot != 3 && !maps.protect(result, b, prot)) { maps.release(result, b); result = -1; }
+        // A concurrent maps reader must see the final protection, never the temporary write access.
+        synchronized (maps) {
+          if (bytes != null || later != null) result = maps.map(a, b, 3, flags, entry, x[5]);
+          if (result != -1) {
+            if (later != null) mem.load(result, b, later, x[5]);
+            else mem.put(result, bytes);
+            if (prot != 3 && !maps.protect(result, b, prot)) { maps.release(result, b); result = -1; }
+          }
         }
       }
     }
@@ -480,9 +491,10 @@ final class ArmLibc {
   byte[] registered(int signal) { synchronized (actions) { return actions[signal].clone(); } }
 
   /** A signal the guest sends itself. Without a handler, those that end a process do so here too. */
-  private long raise(ArmCpu cpu, int signal) {
+  private long raise(ArmCpu cpu, ArmRuntime.State s, int signal) {
     if (signal == 0) return 0;
     if (signal < 0 || signal >= actions.length) return fail(cpu, 22);
+    if ((s.signalMask & 1L << signal - 1) != 0) return checked(cpu, -rt.signals.send(s.threadId, signal, null));
     long handler;
     int flags;
     synchronized (actions) {
@@ -501,11 +513,11 @@ final class ArmLibc {
   }
 
   private long mask(ArmCpu cpu, ArmRuntime.State s, String name) { // sigprocmask, pthread_sigmask
-    // Bionic uses a per-thread, 64-bit mask. SIGKILL and SIGSTOP cannot be blocked.
+    // Bionic uses a per-thread, 64-bit mask.
     int how = (int) cpu.x[0];
     long b = cpu.x[1], c = cpu.x[2];
     if (b != 0 && (how < 0 || how > 2)) return name.startsWith("pthread_") ? 22 : fail(cpu, 22);
-    long mask = b == 0 ? 0 : mem.read(b, 8) & ~((1L << 8) | (1L << 18));
+    long mask = b == 0 ? 0 : mem.read(b, 8) & ~ArmSignals.NEVER;
     if (c != 0) mem.write(c, 8, s.signalMask);
     if (b == 0) return 0;
     if (how == 0) s.signalMask |= mask;
@@ -748,9 +760,9 @@ final class ArmLibc {
             && !m.string(cpu.x[0], 4096).contains("/")) return fail(cpu, 13);
         return files.call("access", cpu, cpu.x[0], 0, 0) < 0 ? -1 : fail(cpu, 13);
       };
-      case "fork", "vfork", "popen", "posix_spawn", "posix_spawnp" -> (cpu, s) ->
-          name.startsWith("posix") ? 13 : name.equals("popen") ? fail(cpu, 13) + 1 : fail(cpu, 13); // no other process is allowed
-      case "pclose", "waitpid", "wait", "wait4", "waitid" -> (cpu, s) -> fail(cpu, 10); // ECHILD
+      case "fork", "vfork", "posix_spawn", "posix_spawnp" -> (cpu, s) ->
+          name.startsWith("posix") ? 13 : fail(cpu, 13); // no other process is allowed
+      case "waitpid", "wait", "wait4", "waitid" -> (cpu, s) -> fail(cpu, 10); // ECHILD
       case "system" -> (cpu, s) -> cpu.x[0] == 0 ? 0 : fail(cpu, 13);
 
       case "getenv", "secure_getenv" -> (cpu, s) -> { Long value = environment.get(m.string(cpu.x[0], 4096)); return value == null ? 0 : value; };
@@ -917,15 +929,27 @@ final class ArmLibc {
         }
         return 0;
       };
-      case "raise" -> (cpu, s) -> raise(cpu, (int) cpu.x[0]);
-      case "kill" -> (cpu, s) -> (int) cpu.x[0] == ProcessHandle.current().pid() ? raise(cpu, (int) cpu.x[1]) : fail(cpu, 1);
-      case "tgkill" -> (cpu, s) -> (int) cpu.x[1] == s.tid ? raise(cpu, (int) cpu.x[2]) : checked(cpu, -rt.signals.send(0, (int) cpu.x[1], (int) cpu.x[2]));
+      case "raise" -> (cpu, s) -> raise(cpu, s, (int) cpu.x[0]);
+      case "kill" -> (cpu, s) -> (int) cpu.x[0] == ProcessHandle.current().pid() ? raise(cpu, s, (int) cpu.x[1]) : fail(cpu, 1);
+      case "tgkill" -> (cpu, s) -> (int) cpu.x[1] == s.tid ? raise(cpu, s, (int) cpu.x[2]) : checked(cpu, -rt.signals.send(0, (int) cpu.x[1], (int) cpu.x[2]));
       case "pthread_kill" -> (cpu, s) -> {
-        if (cpu.x[0] == s.threadId) return raise(cpu, (int) cpu.x[1]) == 0 ? 0 : 22;
-        return rt.signals.send(cpu.x[0], 0, (int) cpu.x[1]);
+        int signal = (int) cpu.x[1];
+        if (signal < 0 || signal > 64) return 22;
+        if (cpu.x[0] == s.threadId && signal != 0 && (s.signalMask & 1L << signal - 1) == 0) return raise(cpu, s, signal);
+        return rt.signals.send(cpu.x[0], signal, null);
       };
+      case "pthread_sigqueue" -> (cpu, s) -> rt.signals.send(cpu.x[0], (int) cpu.x[1], new ArmSignals.ThreadEvent(-1, cpu.x[2]));
+      case "sigpending" -> (cpu, s) -> { m.write(cpu.x[0], 8, s.inbox.pending & s.signalMask); return 0; };
+      case "sigwait", "sigwait64" -> (cpu, s) -> {
+        int result = rt.signals.await(s, m.read(cpu.x[0], 8), 0, 0);
+        if (result < 0) return -result;
+        m.write(cpu.x[1], 4, result);
+        return 0;
+      };
+      case "sigwaitinfo", "sigwaitinfo64", "sigtimedwait", "sigtimedwait64" -> (cpu, s) -> checked(cpu,
+          rt.signals.await(s, m.read(cpu.x[0], 8), cpu.x[1], name.startsWith("sigtimed") ? cpu.x[2] : 0));
       case "sigsuspend", "sigsuspend64" -> (cpu, s) -> { rt.signals.suspend(cpu, m.read(cpu.x[0], 8)); return fail(cpu, 4); };
-      case "__libc_current_sigrtmin" -> (cpu, s) -> 41;
+      case "__libc_current_sigrtmin" -> (cpu, s) -> ArmSignals.RT_MIN;
       case "__libc_current_sigrtmax" -> (cpu, s) -> 64;
 
       case "pthread_self" -> (cpu, s) -> s.threadId;

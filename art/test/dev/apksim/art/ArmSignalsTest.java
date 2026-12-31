@@ -206,11 +206,59 @@ final class ArmSignalsTest {
     check(0, mem.read(ss + 16, 8));
   }
 
+  private void blockedSignals() {
+    long set = mem.allocate(8), info = mem.allocate(128), timeout = mem.allocate(16);
+    mem.fill(timeout, 16, 0);
+    check(0, call("pthread_sigmask64", 0, 0, set));
+    check(1L << 2 | 1L << 9 | 1L << 12, mem.read(set, 8));
+    check(0, call("pthread_sigqueue", state.threadId, STOP, 123));
+    check(0, call("raise", STOP)); // the first sender's siginfo wins
+    check(0, call("syscall", 136, set, 8));
+    check(1L << STOP - 1, mem.read(set, 8));
+    check(-1, call("syscall", 137, set, info, timeout, 4));
+    check(22, mem.read(call("__errno"), 4));
+    check(STOP, call("sigtimedwait", set, info, timeout));
+    check(-1, (int) mem.read(info + 8, 4));
+    check(123, mem.read(info + 24, 8));
+    check(-1, call("sigtimedwait", set, info, timeout));
+    check(11, mem.read(call("__errno"), 4));
+
+    mem.write(set, 8, -1);
+    check(0, call("sigprocmask", 2, set, 0));
+    // A pthread inherits the current mask, then changes only its own.
+    long thread = mem.allocate(8), old = mem.allocate(8);
+    put(0xa9bf7bfd);
+    constant(0, 1); // SIG_UNBLOCK
+    constant(1, set);
+    constant(2, old);
+    library("pthread_sigmask");
+    put(0xa8c17bfd, 0xd65f03c0);
+    check(0, call("pthread_create", thread, 0, function(), 0));
+    check(0, call("pthread_join", mem.read(thread, 8), 0));
+    check(~(1L << 8 | 1L << 18 | 0x3ffL << 31), mem.read(old, 8));
+    check(mem.read(old, 8), state.signalMask);
+    check(0, call("pthread_sigqueue", state.threadId, 64, 1));
+    check(0, call("pthread_sigqueue", state.threadId, 64, 2));
+    check(0, call("pthread_sigqueue", state.threadId, 42, 3));
+    for (int value : new int[]{3, 1, 2}) {
+      check(value == 3 ? 42 : 64, call("sigtimedwait64", set, info, timeout));
+      check(value, mem.read(info + 24, 8));
+    }
+    check(0, state.inbox.pending);
+    check(0, call("sigprocmask", 1, set, 0));
+    check(0, state.signalMask);
+  }
+
   private void run() {
     alternateStack();
-    if (rt.host == null) notifications();
+    if (rt.host == null) {
+      blockedSignals();
+      notifications();
+    }
     faults();
     long stopped = semaphore(), resumed = semaphore(), gate = semaphore(), seen = mem.allocate(16), set = mem.allocate(8), flag = mem.allocate(4);
+    mem.write(set, 8, 1L << STOP - 1 | 1L << GO - 1);
+    check(0, call("pthread_sigmask", 1, set, 0)); // these handlers must run in each new pthread
     call("sigfillset", set);
     call("sigdelset", set, GO);
 

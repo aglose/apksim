@@ -20,7 +20,7 @@ final class ArmSyscalls {
         73 ppoll 78 readlinkat 79 fstatat 80 fstat 82 fsync 83 fdatasync 85 timerfd_create 86 timerfd_settime
         87 timerfd_gettime 88 utimensat 101 nanosleep 113 clock_gettime 114 clock_getres 115 clock_nanosleep
         118 sched_setparam 119 sched_setscheduler 120 sched_getscheduler 121 sched_getparam 127 sched_rr_get_interval 129 kill 131 tgkill
-        132 sigaltstack 135 sigprocmask 140 setpriority 141 getpriority
+        132 sigaltstack 140 setpriority 141 getpriority
         143 setregid 144 setgid 145 setreuid 146 setuid 147 setresuid 148 getresuid 149 setresgid 150 getresgid 151 setfsuid 152 setfsgid
         153 times 156 getsid 160 uname 163 getrlimit 164 setrlimit
         165 getrusage 166 umask 167 prctl 169 gettimeofday 173 getppid 179 sysinfo 198 socket 199 socketpair 200 bind
@@ -52,8 +52,30 @@ final class ArmSyscalls {
       case 107, 108, 110, 111 -> { return libc.time.timer((int) number, x); }
       case 130 -> { x[2] = x[1]; x[1] = x[0]; return library("tgkill", cpu, s); }
       case 134 -> { return action(cpu, s); }
+      case 135 -> {
+        if (rt.host != null) return library("sigprocmask", cpu, s);
+        if (x[3] != 8) return -22;
+        try {
+          // The kernel copies the mask before it checks how. Bionic validates how first.
+          if (x[1] != 0 && ((int) x[0] < 0 || (int) x[0] > 2)) {
+            rt.mem.read(x[1], 8);
+            return -22;
+          }
+          return library("sigprocmask", cpu, s);
+        } catch (ArmMemory.Fault badAddress) { return -14; }
+      }
+      case 136 -> { return x[1] == 8 ? library("sigpending", cpu, s) : -22; }
+      case 137 -> { return x[3] == 8 ? library("sigtimedwait", cpu, s) : -22; }
+      case 240 -> { // rt_tgsigqueueinfo
+        if ((int) x[0] != ProcessHandle.current().pid()) return -1;
+        long target = rt.signals.pthread((int) x[1]);
+        if (target == 0) return -3;
+        if (x[3] == 0) return -14;
+        return -rt.signals.send(target, (int) x[2], new ArmSignals.ThreadEvent((int) rt.mem.read(x[3] + 8, 4), rt.mem.read(x[3] + 24, 8)));
+      }
       case 178 -> { return s.tid; } // a handler can be running on behalf of another thread
       case 261 -> { return library("prlimit64", cpu, s); }
+      case 270, 271 -> { return ArmPosix.processVm(rt, cpu, s, (int) number == 271); }
       case 276 -> { return (int) x[4] != 0 ? -22 : library("renameat", cpu, s); }
       default -> {}
     }

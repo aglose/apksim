@@ -24,10 +24,12 @@ final class ArmCRuntimeTest {
       test.gzip();
       test.time();
       test.environment();
+      test.programs();
       test.streams();
       test.joined();
       test.forwarded();
       test.kernel();
+      if (test.rt.host == null) test.guestVectors();
       test.temporaryFiles();
       test.less();
       test.mapped();
@@ -329,6 +331,51 @@ final class ArmCRuntimeTest {
     check(0, call("close", fd));
   }
 
+  private void programs() {
+    long pipe = call("popen", "echo 'two words' | cat", "re");
+    long fd = call("fileno", pipe);
+    check(1, call("fcntl", fd, 1)); // FD_CLOEXEC
+    check(out, call("fgets", out, 64, pipe));
+    check("two words\n", mem.string(out, 64));
+    check(-1, (int) call("fgetc", pipe));
+    check(0, call("pclose", pipe));
+    fails(9, call("read", fd, out, 1));
+    fails(10, call("pclose", pipe));
+    pipe = call("popen", "printenv ANDROID_ROOT NO_SUCH_GUEST_VARIABLE", "r");
+    fd = call("fileno", pipe);
+    check(0, call("fcntl", fd, 1));
+    check(8, call("read", fd, out, 64));
+    check(0, call("memcmp", out, "/system\n", 8));
+    check(1 << 8, call("pclose", pipe)); // wait status of printenv
+    for (String script : List.of("echo ok; id", "echo $PATH", "/usr/bin/echo no", "cat /etc/passwd")) {
+      check(0, call("popen", script, "r"));
+      check(13, mem.read(cpu.tls + 96, 4));
+    }
+    check(0, call("popen", "echo ok", "r+"));
+    check(22, mem.read(cpu.tls + 96, 4));
+    check(0, call("popen", "echo " + "x".repeat(4096), "r"));
+    check(7, mem.read(cpu.tls + 96, 4));
+
+    check(1, call("hcreate", 3));
+    long key = text("key"), entry = call("hsearch", key, out, 1);
+    check(entry, call("hsearch", "key", 0, 1));
+    check(entry, call("hsearch", "key", 0, 0));
+    check(key, mem.read(entry, 8));
+    check(out, mem.read(entry + 8, 8));
+    check(0, call("hsearch", "missing", 0, 0));
+    call("hdestroy");
+    check("key", mem.string(key, 4));
+    check(1, call("hcreate", 3));
+    check(0, call("hsearch", key, 0, 0));
+    call("hdestroy");
+    long group = call("getgrgid", 10000), members = mem.read(group + 24, 8);
+    check("u0_a0", mem.string(mem.read(group, 8), 64));
+    check(10000, mem.read(group + 16, 4));
+    check(mem.read(group, 8), mem.read(members, 8));
+    check(0, mem.read(members + 8, 8));
+    check(0, call("getgrgid", 77));
+  }
+
   private long address(int port) {
     long at = mem.allocate(16);
     mem.put(at, new byte[]{2, 0, (byte) (port >> 8), (byte) port, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0});
@@ -494,6 +541,44 @@ final class ArmCRuntimeTest {
   private long system(long number, long... args) {
     System.arraycopy(args, 0, cpu.x, 0, args.length);
     return rt.libc.kernel.call(cpu, state, number);
+  }
+
+  private void guestVectors() {
+    long pid = call("getpid"), errno = call("__errno");
+    mem.write(errno, 4, 77);
+    // Foreign IDs and malformed counts fail before looking at either array.
+    check(-1, system(270, pid + 1, 1, 1, 1, 1, 0));
+    check(-1, system(271, pid + 1, 1, 1, 1, 1, 0));
+    check(-22, system(270, pid, 1, 1025, 1, 1, 0));
+    check(-22, system(271, pid, 1, 1, 1, 1, 1));
+    check(-14, system(270, pid, 1, 1, 1, 1, 0));
+    check(77, mem.read(errno, 4));
+    fails(1, call("process_vm_writev", pid + 1, 1, 1, 1, 1, 0));
+
+    long local = mem.allocate(32), remote = mem.allocate(16);
+    long pages = call("mmap", 0, 8192, 3, 0x22, -1, 0);
+    check(0, call("mprotect", pages + 4096, 4096, 0));
+    mem.write(local, 8, 1); // a zero-length vector has no data to read
+    mem.write(local + 8, 8, 0);
+    mem.write(local + 16, 8, out);
+    mem.write(local + 24, 8, 8);
+    mem.write(remote, 8, pages + 4093);
+    mem.write(remote + 8, 8, 8);
+    mem.write(out, 4, 0x44332211);
+    check(3, system(271, pid, local, 2, remote, 1, 0));
+    mem.write(out, 4, 0);
+    check(3, call("process_vm_readv", pid, local, 2, remote, 1, 0));
+    check(0x332211, mem.read(out, 4));
+    check(0, call("mprotect", pages, 4096, 1));
+    fails(14, call("process_vm_writev", pid, local, 2, remote, 1, 0));
+    mem.write(local + 24, 8, -1);
+    check(-22, system(270, pid, local, 2, remote, 1, 0));
+    check(-14, system(135, -1, pages + 4096, 0, 8));
+    check(-22, system(135, -1, pages, 0, 8));
+    check(-22, system(135, -1, pages + 4096, 0, 4));
+    check(0, call("munmap", pages, 8192));
+    mem.free(local);
+    mem.free(remote);
   }
 
   /** Raw system calls answer with the negative error and leave errno alone. */

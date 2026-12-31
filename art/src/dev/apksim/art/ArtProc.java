@@ -393,10 +393,10 @@ final class ArtProc {
     return "rchar: 0\nwchar: 0\nsyscr: 0\nsyscw: 0\nread_bytes: 0\nwrite_bytes: 0\ncancelled_write_bytes: 0\n";
   }
 
-  private static String maps(Vm vm, boolean smaps) {
+  static String maps(Vm vm, boolean smaps) {
     StringBuilder out = new StringBuilder();
     ArmRuntime arm = vm.natives.started();
-    String elfMaps = arm != null ? arm.elf.maps() : "";
+    String elfMaps = arm != null ? arm.elf.maps() + arm.libc.maps.snapshot() : "";
     if (!elfMaps.isEmpty()) {
       List<String> lines = new ArrayList<>();
       for (String line : elfMaps.split("\n")) if (!line.isEmpty()) lines.add(line);

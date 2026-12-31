@@ -127,8 +127,10 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
 - **C library**: memory, strings, stdio, formats, math, time, threads, mutexes, condition variables, semaphores, barriers, TLS,
   `epoll`, `poll`, `select`, timers, event and memory files, `mmap`, `dlopen`, signals between threads, zlib, and system calls made
   directly with `svc`. Guest pointers address memory of the VM only, and no system call reaches the host's kernel.
-  A timer or an asynchronous pipe can signal a specific guest thread. Signals of the same number
-  may coalesce. Process-wide notification and SIGEV_THREAD callbacks are unsupported.
+  A timer or an asynchronous pipe can signal a specific guest thread. Blocked standard signals
+  coalesce. Thread-directed real-time signals queue in order. A guest can inspect pending signals
+  and wait for a signal with or without a timeout. There is no `signalfd`, process-wide delivery
+  or SIGEV_THREAD callback.
   Condition variables and semaphores support realtime and monotonic deadlines. Threads can use
   an app-supplied guest stack (16 KiB to 8 MiB) and run cleanup handlers on `pthread_exit`.
   The interpreter supports PI futex lock, trylock and unlock within one VM, including shared
@@ -138,6 +140,10 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
   Libraries can redirect standard descriptors with `dup2`. Android log messages still go to the
   simulator log. Raw calls to change user and group IDs only accept the guest's own identity
   or the leave-unchanged value where allowed.
+  Guest `/proc/self/maps` includes anonymous and file mappings. A library can copy between its
+  own accessible guest buffers. These operations do not read any other process.
+  Read-only `popen` accepts the same limited guest commands as `Runtime.exec`. A command can
+  take up to 4 KiB and its output up to 64 KiB. There is no host shell or child process.
   Native and Java workers share the [512-thread limit](art.md).
   `TMPDIR` names the app's private cache. `mkostemp` honors append and close-on-exec flags.
   For a regular guest file, `SEEK_DATA` sees data through the last byte and `SEEK_HOLE` finds EOF.

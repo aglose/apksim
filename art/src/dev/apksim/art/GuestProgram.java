@@ -52,8 +52,18 @@ final class GuestProgram implements Bridge.Internal {
     Map<String, String> parent = vm.system.variables();
     Map<String, String> env = environment == null ? parent : new LinkedHashMap<>(environment);
     Obj process = new Obj(PROCESS);
-    process.data = run(vm, args, parent.get("PATH"), env, cwd);
+    process.data = run(vm, args, parent.get("PATH"), env, cwd, Integer.MAX_VALUE);
     return process;
+  }
+
+  record Result(byte[] output, int status) {}
+
+  /** A native popen has one guest pipe to hold the entire result. Limit expansion while building it. */
+  static Result shell(Vm vm, String script, String cwd, int limit) throws IOException {
+    var env = vm.system.variables();
+    GuestProgram child = run(vm, List.of(BIN + "sh", "-c", script), env.get("PATH"), env, cwd, limit);
+    if (child.out.available() > limit) throw refused("sh");
+    return new Result(child.out.readAllBytes(), child.status);
   }
 
   private static String program(String word, String path) throws IOException {
@@ -87,7 +97,7 @@ final class GuestProgram implements Bridge.Internal {
     return pipe;
   }
 
-  private static GuestProgram run(Vm vm, List<String> line, String path, Map<String, String> env, String cwd) throws IOException {
+  private static GuestProgram run(Vm vm, List<String> line, String path, Map<String, String> env, String cwd, int limit) throws IOException {
     boolean shell = false, pipe = false;
     while (!line.isEmpty()) {
       String name = program(line.get(0), path);
@@ -101,7 +111,7 @@ final class GuestProgram implements Bridge.Internal {
             env.put(pair.substring(0, equal), pair.substring(equal + 1));
             line = line.subList(1, line.size());
           }
-          if (line.isEmpty()) return printenv(line, env, false);
+          if (line.isEmpty()) return printenv(line, env, false, limit);
           path = env.get("PATH");
         }
         case "nice" -> { /* There is no child to renice. */ }
@@ -122,27 +132,31 @@ final class GuestProgram implements Bridge.Internal {
           boolean newline = line.isEmpty() || !line.get(0).equals("-n");
           return new GuestProgram(String.join(" ", newline ? line : line.subList(1, line.size())) + (newline ? "\n" : ""), 0);
         }
-        case "printenv" -> { return printenv(line, env, pipe); }
-        case "which" -> { return which(vm, line, path, cwd, pipe); }
+        case "printenv" -> { return printenv(line, env, pipe, limit); }
+        case "which" -> { return which(vm, line, path, cwd, pipe, limit); }
         default -> throw refused(name);
       }
     }
     throw refused("empty command");
   }
 
-  private static GuestProgram printenv(List<String> names, Map<String, String> env, boolean pipe) throws IOException {
+  private static GuestProgram printenv(List<String> names, Map<String, String> env, boolean pipe, int limit) throws IOException {
     StringBuilder out = new StringBuilder();
     int status = 0;
-    if (names.isEmpty()) env.forEach((k, v) -> out.append(k).append('=').append(v).append('\n'));
+    if (names.isEmpty()) for (var entry : env.entrySet()) {
+      out.append(entry.getKey()).append('=').append(entry.getValue()).append('\n');
+      if (out.length() > limit) throw refused("printenv");
+    }
     for (String name : names) {
       String value = env.get(name);
       if (value == null) status = 1;
       else out.append(value).append('\n');
+      if (out.length() > limit) throw refused("printenv");
     }
     return new GuestProgram(out.toString(), pipe ? 0 : status);
   }
 
-  private static GuestProgram which(Vm vm, List<String> names, String path, String cwd, boolean pipe) throws IOException {
+  private static GuestProgram which(Vm vm, List<String> names, String path, String cwd, boolean pipe, int limit) throws IOException {
     StringBuilder out = new StringBuilder();
     boolean all = !names.isEmpty() && names.get(0).equals("-a");
     if (all) names = names.subList(1, names.size());
@@ -155,6 +169,7 @@ final class GuestProgram implements Bridge.Internal {
         String file = candidate.startsWith("/") ? candidate : GuestFiles.real(cwd + "/" + candidate);
         if (!executable(vm, file)) continue;
         out.append(candidate).append('\n');
+        if (out.length() > limit) throw refused("which");
         found = true;
         if (!all) break;
       }
