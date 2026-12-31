@@ -1,6 +1,8 @@
 package dev.apksim.art;
 
 import java.util.BitSet;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * The file descriptor numbers of a process, shared by its Java and ARM64 sides. As in Linux, a new descriptor gets the
@@ -9,6 +11,7 @@ import java.util.BitSet;
 final class FdNumbers {
   static final int LIMIT = 32768; // getrlimit(RLIMIT_NOFILE) of an app
   private final BitSet used = new BitSet();
+  private final Map<Integer, Boolean> cloexec = new HashMap<>();
 
   FdNumbers() { used.set(0, 3); } // stdin, stdout and stderr
 
@@ -26,5 +29,13 @@ final class FdNumbers {
   /** Take a number that dup2 names. Whatever had it is closed by now. */
   synchronized void claim(int number) { used.set(number); }
 
-  synchronized void free(int number) { used.clear(number); }
+  synchronized void free(int number) {
+    used.clear(number);
+    cloexec.remove(number);
+  }
+
+  /** FD_CLOEXEC of a number whose open file has others too, as one from SCM_RIGHTS. Null: the file's own flag counts. */
+  synchronized Boolean cloexec(int number) { return cloexec.get(number); }
+
+  synchronized void cloexec(int number, boolean on) { cloexec.put(number, on); }
 }

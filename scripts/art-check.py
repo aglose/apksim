@@ -135,7 +135,7 @@ def test_jar(tmp):
     java, javac = art_jdk.tool("java"), art_jdk.tool("javac")
     sources = list((ROOT / "art/test").rglob("*.java"))
     subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", JAR, "-d", tmp, *sources], check=True)
-    tests = ["ArmCpuTest", "ArmLoopTest", "ArmHotTest", "ArmCallsTest", "ArmElfTest", "ArmJniTest", "StartupApiTest", "FrameworkCompatibilityTest", "InterpreterTest", "RollbackTest", "VmTest", "FrameworkTest", "GuestFilesTest", "JdkZonesTest", "ResourcesTest", "ThreadTest", "ArmDetachedTest", "ArmSignalFdTest", "GraphicsTest", "EglMappingTest", "TextTest"]
+    tests = ["ArmCpuTest", "ArmLoopTest", "ArmHotTest", "ArmCallsTest", "ArmElfTest", "ArmJniTest", "StartupApiTest", "FrameworkCompatibilityTest", "InterpreterTest", "RollbackTest", "VmTest", "FrameworkTest", "GuestFilesTest", "JdkZonesTest", "ResourcesTest", "ThreadTest", "ArmDetachedTest", "ArmUnixTest", "ArmSignalFdTest", "GraphicsTest", "EglMappingTest", "TextTest"]
     tests += ["RecoveryTest", "VerifiedApkTest"]
     tests += ["RegionTest", "IdleTrimTest", "HeapPagesTest", "ClassArchiveTest", "StatsTest"]
     tests += ["ArtMovieTest", "MovieFramesTest", "SurfaceMovieTest"]
@@ -194,7 +194,7 @@ def test_jar(tmp):
                        env=font_env if test in ("FontsTest", "DrawingTest", "MeasuresTest") else None)
     if sys.platform == "darwin" and platform.machine() == "arm64" and (ROOT / "work/runtime/libartelf.dylib").exists():
         # The runs above interpret ARM64 libraries. These run them on the processor, and fail if they do not.
-        native = ["HostArmTest", "InterpreterTest", "GuestFilesTest", "DescriptorStatusTest", "NativeActivityTest", "NativeInputTest"]
+        native = ["HostArmTest", "ArmUnixTest", "InterpreterTest", "GuestFilesTest", "DescriptorStatusTest", "NativeActivityTest", "NativeInputTest"]
         for test in native + (["ComposeTest"] if "ComposeTest" in tests else []):
             extra = [COMPOSE] if test in ("GuestFilesTest", "ComposeTest") and COMPOSE.exists() else []
             subprocess.run([java, "@art/jvm.options", "-Djava.awt.headless=true", "-Dapksim.art.test.native=true",

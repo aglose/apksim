@@ -172,6 +172,10 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
   nil pointer. Without one the app ends with a native stack trace, as on a phone. Java code cannot catch it.
 - **Sockets** between threads of the app stay inside the VM, also with `--no-network`, and so does a Java `Socket` to a
   loopback port on which native code listens. Other connections need the network.
+  `socketpair` makes Unix domain pairs of streams, datagrams or `SOCK_SEQPACKET`. `sendmsg` over a Unix socket can
+  carry up to 253 descriptors of any kind (`SCM_RIGHTS`) and the app's own credentials. `sendmmsg` and `recvmmsg` move
+  several messages a call. A `NETLINK_ROUTE` socket lists the loopback addresses and answers no other question.
+  Two sockets that only messages to each other still hold are not closed.
 - **libandroid**: loopers, assets, `ANativeWindow_lock` on surfaces, bitmaps, hardware buffers in memory, and the Choreographer.
   `ASharedMemory` and Java's `SharedMemory` share bytes through guest descriptors. A protection change limits new
   shared mappings. Earlier mappings keep their access. Map without `MAP_FIXED` and unmap the whole view at once.

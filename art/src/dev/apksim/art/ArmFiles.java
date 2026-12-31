@@ -164,6 +164,26 @@ final class ArmFiles {
     return to;
   }
 
+  /** The open file, device or directory of a number, for a Unix domain message. Null if it is none of these. */
+  ArmUnix.Held hold(int fd) {
+    Descriptors.Fd guest = descriptors.get(fd);
+    if (guest != null) return descriptors.hold(rt.vm, guest);
+    Open open = sources.get(fd);
+    String dir = dirFds.get(fd);
+    if (open == null && dir == null) return null;
+    return new ArmUnix.Held() {
+      @Override public int install(boolean cloexec) {
+        if (sources.size() >= 4096 || dirFds.size() >= 4096) return -24;
+        int number = numbers.take();
+        if (open != null) sources.put(number, open);
+        else dirFds.put(number, dir);
+        numbers.cloexec(number, cloexec);
+        return number;
+      }
+      @Override public void drop() { } // these have nothing to close
+    };
+  }
+
   private long add(Open open) {
     if (sources.size() >= 4096) return -24;
     int fd = numbers.take();

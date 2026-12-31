@@ -120,6 +120,19 @@ final class ArmSignalFd {
     numbers.put(to, copy);
   }
 
+  /** What duplicates share, for a message that carries one. Null if this is no signalfd. */
+  Object shared(int fd) {
+    Number number = numbers.get(fd);
+    return number == null ? null : number.open;
+  }
+
+  void install(int fd, Object shared, boolean cloexec) {
+    Number number = new Number((Open) shared);
+    number.cloexec = cloexec;
+    numbers.put(fd, number);
+    used = true;
+  }
+
   void close(int fd) {
     numbers.remove(fd);
     used = !numbers.isEmpty();

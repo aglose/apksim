@@ -251,6 +251,8 @@ final class GuestOs {
         boolean ce = (arg & 1) != 0;
         if (descriptor instanceof Descriptors.Handle h) {
           h.owner.cloexec = ce;
+          FdNumbers numbers = FdNumbers.of(vm);
+          if (numbers.cloexec(h.owner.number) != null) numbers.cloexec(h.owner.number, ce); // native code asks there
           if (h.owner.description != null) {
             h.owner.description.flags = (h.owner.description.flags & ~0x80000) | (ce ? 0x80000 : 0);
           }

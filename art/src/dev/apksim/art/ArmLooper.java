@@ -177,7 +177,7 @@ final class ArmLooper {
   // A worker can call ALooper_pollOnce itself even when it has a Java queue.
   // Network sockets and inotify have no transition hook for automatic Java dispatch. What a signalfd
   // has depends on the thread that asks.
-  private boolean pollOnly(int fd) { return net.sockets.containsKey(fd) || inotify.contains(fd) || signalfds.contains(fd); }
+  private boolean pollOnly(int fd) { return net.pollOnly(fd) || inotify.contains(fd) || signalfds.contains(fd); }
 
   private final class Listener implements Runnable {
     final long owner, callback, data;
@@ -295,7 +295,8 @@ final class ArmLooper {
   int newFd() { return rt.libc.files.numbers.take(); }
   synchronized boolean socket(int fd) { return net.sockets.containsKey(fd); }
   synchronized long socketInode(int fd) {
-    ArmSockets.Socket socket = net.sockets.get(fd);
+    Pipe pair = pipes.get(fd);
+    Object socket = pair != null && pair.mode == 2 ? pair : net.sockets.get(fd);
     return socket == null ? 0 : 1L << 32 | Integer.toUnsignedLong(System.identityHashCode(socket));
   }
 
@@ -389,11 +390,11 @@ final class ArmLooper {
     }
     int n = (int) Math.min(length, read ? p.count : p.queue.length - p.count);
     if (read) {
-      rt.mem.put(ptr, java.util.Arrays.copyOf(p.queue, n));
       boolean full = p.count == p.queue.length;
-      if (full) p.peer.freed++;
-      p.count -= n;
-      System.arraycopy(p.queue, n, p.queue, 0, p.count);
+      byte[] data = new byte[n];
+      n = p.take(data, 0, n, true); // a bad address leaves the bytes where they are
+      rt.mem.put(ptr, data, 0, n);
+      p.take(data, 0, n, false);
       if (full) notifyPipe(p.peer, false);
     } else {
       if (end.peer.refs == 0) return error(tls, 32);
@@ -450,7 +451,8 @@ final class ArmLooper {
     ArmSockets.Socket socket = net.sockets.get(fd);
     Pipe p = socket != null ? socket.end : pipes.get(fd);
     int arrived = (socket == null ? 0 : socket.arrived) + (p == null ? 0 : p.arrived);
-    return (long) arrived << 32 | (p == null ? 0 : p.freed & 0xffffffffL);
+    int freed = p != null ? p.freed : socket != null ? socket.freed : 0;
+    return (long) arrived << 32 | freed & 0xffffffffL;
   }
 
   boolean known(int fd) { return net.sockets.containsKey(fd) || pipes.containsKey(fd) || timers.containsKey(fd) || counters.containsKey(fd) || inotify.contains(fd) || signalfds.contains(fd); }
@@ -635,13 +637,13 @@ final class ArmLooper {
         timers.put(fd, timer);
         return fd;
       }
-      case "pipe": case "pipe2": case "socketpair": {
-        boolean duplex = name.equals("socketpair");
-        if (duplex) {
-          // Only anonymous AF_UNIX stream pairs inside this VM. No socket ever leaves it.
-          if (a != 1 || (b & ~0x80800L) != 1 || c != 0) return error(tls, 97);
-          a = x[3];
-        }
+      case "socketpair": { // AF_UNIX inside this VM. No socket ever leaves it.
+        long result = net.pair((int) a, (int) b, (int) c, x[3], tls);
+        if (result == 0) for (int i = 0; i < 2; i++)
+          rt.libc.files.numbers.cloexec((int) rt.mem.read(x[3] + 4L * i, 4), (b & 0x80000) != 0);
+        return result;
+      }
+      case "pipe": case "pipe2": {
         if (pipes.size() >= 1024) return error(tls, 24);
         if (name.equals("pipe2") && (b & ~0x80800L) != 0) return error(tls, 22);
         int fd = newFd(), other = newFd();
@@ -649,7 +651,7 @@ final class ArmLooper {
         boolean cloexec = !name.equals("pipe") && (b & 0x80000) != 0;
         rt.mem.write(a, 4, fd);
         rt.mem.write(a + 4, 4, other);
-        Pipe left = new Pipe(duplex ? 2 : 0, nonblocking, cloexec), right = new Pipe(duplex ? 2 : 1, nonblocking, cloexec);
+        Pipe left = new Pipe(0, nonblocking, cloexec), right = new Pipe(1, nonblocking, cloexec);
         left.peer = right;
         right.peer = left;
         pipes.put(fd, left);
@@ -787,7 +789,13 @@ final class ArmLooper {
     }
   }
 
-  synchronized boolean close(int fd) {
+  boolean close(int fd) {
+    boolean open = remove(fd);
+    net.unix.flush(); // what a queue still carried, without the monitor
+    return open;
+  }
+
+  private synchronized boolean remove(int fd) {
     if (inotify.contains(fd) || signalfds.contains(fd)) {
       for (var watches : polls.values()) watches.remove(fd);
       for (long id : listeners.keySet()) unlisten(id, fd);
@@ -807,12 +815,49 @@ final class ArmLooper {
       if (owner != null) owner.invalidate();
       net.close(fd);
     }
-    else if (end != null) { pipes.remove(fd); end.refs--; }
+    else if (end != null) { pipes.remove(fd); net.unix.release(end); }
     else if (t != null) timers.remove(fd);
     else { polls.remove(fd); counters.remove(fd); }
-    if (end != null) changed(null); else notifyAll();
+    if (end != null || socket != null) changed(null); else notifyAll();
     rt.libc.files.numbers.free(fd);
     return true;
+  }
+
+  /** What a Unix domain message carries for one of these numbers. Null if it is none. */
+  synchronized ArmUnix.Held hold(int fd) {
+    if (!known(fd) && !polls.containsKey(fd)) return null;
+    Map<Integer, Watch> poll = polls.get(fd);
+    ArmInotify.Instance watcher = inotify.instances.get(fd);
+    Object signals = signalfds.shared(fd);
+    ArmSockets.Socket socket = net.sockets.get(fd);
+    Pipe pipe = pipes.get(fd);
+    Counter counter = counters.get(fd);
+    Timer timer = timers.get(fd);
+    if (socket != null) socket.refs++;
+    else if (pipe != null) pipe.refs++;
+    return new ArmUnix.Held() {
+      @Override public int install(boolean cloexec) {
+        synchronized (ArmLooper.this) {
+          int to = newFd();
+          if (signals != null) { signalfds.install(to, signals, cloexec); return to; }
+          if (poll != null) polls.put(to, poll);
+          else if (watcher != null) inotify.instances.put(to, watcher);
+          else if (socket != null) { socket.refs++; net.sockets.put(to, socket); }
+          else if (pipe != null) { pipe.refs++; pipes.put(to, pipe); }
+          else if (counter != null) counters.put(to, counter);
+          else timers.put(to, timer);
+          rt.libc.files.numbers.cloexec(to, cloexec);
+          return to;
+        }
+      }
+      @Override public void drop() {
+        if (socket == null && pipe == null) return;
+        synchronized (ArmLooper.this) {
+          if (socket != null) net.release(socket); else net.unix.release(pipe);
+          changed(null);
+        }
+      }
+    };
   }
 
   /** dup, dup2 to a number, and F_DUPFD from a number on. The copies share what is open, including an epoll interest set. */

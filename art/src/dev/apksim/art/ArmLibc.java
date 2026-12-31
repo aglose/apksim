@@ -44,6 +44,7 @@ final class ArmLibc {
     threads = new ArmThreads(rt);
     maps = new ArmMaps(mem);
     files = new ArmFiles(rt);
+    looper.net.unix.tables(files::hold, looper::hold);
     kernel = new ArmSyscalls(rt, this);
     streams = new ArmStreams(rt);
     text = new ArmStrings(this, mem);
@@ -349,7 +350,8 @@ final class ArmLibc {
     if (guest != null && guest.input != null) return pipe(cpu, guest.input, ptr, count, read);
     if (guest != null || files.regular(fd)) return files.transfer(cpu, fd, ptr, count, -1, read, false);
     if (looper.socket(fd)) return looper.net.transfer(cpu, fd, ptr, count, read);
-    return looper.transfer(fd, ptr, count, read, cpu.tls);
+    try { return looper.transfer(fd, ptr, count, read, cpu.tls); }
+    finally { looper.net.unix.flush(); } // a read can pass descriptors that nobody received
   }
 
   long read(ArmCpu cpu, int fd, long to, long count) { return transfer(cpu, fd, to, count, true); }
@@ -361,7 +363,7 @@ final class ArmLibc {
   long seek(ArmCpu cpu, int fd, long offset, int whence) { return files.call("lseek", cpu, fd, offset, whence); }
   long open(ArmCpu cpu, long path, int flags) { return files.call("open", cpu, path, flags, 0666); }
 
-  long close(ArmCpu cpu, int fd) { return files.close(fd) ? 0 : looper.call("close", new long[]{fd, 0, 0}, cpu.tls); }
+  long close(ArmCpu cpu, int fd) { return files.close(fd) || looper.close(fd) ? 0 : fail(cpu, 9); }
 
   /** What dup2 replaces, if it was open. */
   void closeQuietly(int fd) { if (!files.close(fd)) looper.close(fd); }
@@ -1035,6 +1037,9 @@ final class ArmLibc {
       };
       case "fcntl", "fcntl64" -> (cpu, s) -> {
         int fd = (int) cpu.x[0];
+        Boolean cloexec = files.numbers.cloexec(fd);
+        if (cloexec != null && cpu.x[1] == 1) return cloexec ? 1 : 0;
+        if (cloexec != null && cpu.x[1] == 2) { files.numbers.cloexec(fd, (cpu.x[2] & 1) != 0); return 0; }
         if ((cpu.x[1] == 0 || cpu.x[1] == 1030) && (files.regular(fd) || files.directory(fd))) return files.duplicate(fd, -1, Math.max(0, (int) cpu.x[2]));
         if (files.directory(fd)) return cpu.x[1] == 1 ? 1 : 0;
         return files.regular(fd) ? files.call("fcntl", cpu) : looper.call("fcntl", cpu.x, cpu.tls);
@@ -1043,6 +1048,7 @@ final class ArmLibc {
         int fd = (int) cpu.x[0], request = (int) cpu.x[1];
         if (request == 0x5451 || request == 0x5450) { // FIOCLEX / FIONCLEX (ignores 3rd argument)
           long val = request == 0x5451 ? 1 : 0;
+          if (files.numbers.cloexec(fd) != null) { files.numbers.cloexec(fd, val == 1); return 0; }
           if (files.regular(fd)) return files.call("fcntl", cpu, fd, 2, val);
           if (files.directory(fd)) return 0;
           return looper.call("fcntl", new long[]{fd, 2, val}, cpu.tls);

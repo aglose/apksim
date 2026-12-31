@@ -69,6 +69,13 @@ looper. `fstat` and `/proc/self/fd` do not know the descriptor. Natively run lib
 signals are in `bionic_signals.c`, their descriptors here. Checked with `ArmSignalFdTest` and
 `NativeLoaderTest.signalfdReadsBlockedSignals`.
 
+`ArmSockets` implements local Unix pairs and batched datagrams in the interpreter. `ArmUnix` holds
+the open file behind each `SCM_RIGHTS` entry until receipt or discard, so closing the sender's number
+does not affect the recipient. Received numbers get their own close-on-exec flags. Release unread
+entries outside the looper monitor. `ArmUnixTest` checks these lifetimes and the two `NativeLoaderTest`
+cases exercise transfer and batching through JNI. There is no cycle collector for sockets held only
+by each other's messages. A bound socket held only in a message loses its name until receipt.
+
 `ArmStreams.popen` uses the same in-memory `GuestProgram` parser as the Java process API. Only
 `r` and `re` are accepted. The writer is closed before returning the read pipe. `pclose` returns
 the saved wait status. `ArmPosix` keeps the C search table and group record in guest memory.
