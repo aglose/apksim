@@ -131,6 +131,13 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
   may coalesce. Process-wide notification and SIGEV_THREAD callbacks are unsupported.
   Condition variables and semaphores support realtime and monotonic deadlines. Threads can use
   an app-supplied guest stack (16 KiB to 8 MiB) and run cleanup handlers on `pthread_exit`.
+  The interpreter supports PI futex lock, trylock and unlock within one VM, including shared
+  aliases. Waiters acquire in FIFO order. Host priorities do not change. Cross-process locking
+  and PI requeue are unsupported.
+  `MADV_DONTNEED` clears whole anonymous pages of a library's `.bss` and preserves its file pages.
+  Libraries can redirect standard descriptors with `dup2`. Android log messages still go to the
+  simulator log. Raw calls to change user and group IDs only accept the guest's own identity
+  or the leave-unchanged value where allowed.
   Native and Java workers share the [512-thread limit](art.md).
   `TMPDIR` names the app's private cache. `mkostemp` honors append and close-on-exec flags.
   For a regular guest file, `SEEK_DATA` sees data through the last byte and `SEEK_HOLE` finds EOF.

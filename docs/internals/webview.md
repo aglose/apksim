@@ -815,6 +815,12 @@ Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:
   cost about 1% of a core at rest.
 
 ## androidx.javascriptengine
+On ART, `Packages.webView` advertises a compatible version only with the Mac adapter and executable
+helper. `Services` owns a `dev.apksim.art.JsSandbox` per binding. It exposes string evaluation and isolate
+termination. Each isolate queues scripts serially, starts the packaged helper on demand with a cleared
+environment and closes its input on shutdown. Unbinding closes all isolates in that binding. The ART
+`WebControllersTest` checks state and teardown. The rest of this section describes the default engine.
+
 `JavaScriptSandbox.isSupported()` looks only at the WebView package's version, which `InstallState.standInWebView` gives, and then binds
 `org.chromium.android_webview.js_sandbox.service.JsSandboxService0` in it. On a Mac `JsSandbox` is that service (issue 1378): scripts, no pages.
 On Linux there is no engine: the bind is refused, with one line that says so, and `isSupported()` stays true, as other apps read the same version.

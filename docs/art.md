@@ -677,6 +677,12 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   the page store. `CookieManager.flush()` saves cookies in the guest's data directory.
   AndroidX profiles isolate cookies and DOM storage. Select a profile before loading a page.
   With a data slot, saved cookies survive a restart. DOM storage lasts for the current guest.
+- AndroidX `JavaScriptSandbox` can evaluate strings on a Mac with the WebKit adapter and the
+  `apksim-jsengine` helper installed. Each isolate keeps its own state until closed. File descriptor
+  evaluation is unavailable. Check `isSupported()` before connecting.
+- `Runtime.exec` and `ProcessBuilder` can run `printenv`, `which` and `echo` in memory using the guest
+  environment. Limited forms of `env`, `nice` and `sh -c` wrap these commands. They never start a host
+  shell or look up host programs. Other commands can fail with permission denied.
 - `--locale TAG` selects the device locale (default `en-US`). A context from `createConfigurationContext`
   or an activity with its own night mode reads its own values, and an `AssetManager` that the app makes can add other APKs
   (`addAssetPath`), as skins and plug-ins do. The platform's own strings that an app can name are there in every language;

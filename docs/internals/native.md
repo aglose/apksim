@@ -21,6 +21,21 @@ instructions. A translated bundled SQLite driver executed opens, prepares and st
 Guest sockets follow the network options. Loopback within the VM still works offline. EGL contexts are on the GPU
 where ANGLE is (rendering.md "ART on the GPU").
 
+In the interpreter, `ArmSyscalls` passes the calling guest TID into `ArmSync` for PI locks. Private keys
+use the guest address. Shared keys use the backing and offset so different mappings contend. A contended
+unlock installs the next owner before waking it. Waiters check for a departed owner while parked. There
+is no host priority donation, cross-VM handoff or PI requeue. `ArmRuntime` releases the attachment after
+TLS and signal cleanup. Only a joinable pthread retains its result. The worker cap still applies.
+`ArmMemory` tracks the anonymous pages beyond the last file page of each ELF segment for
+`MADV_DONTNEED`, including rollback on load failure.
+
+`ArmFiles` keeps console output on the open description, so a saved stderr survives `dup2` onto a pipe.
+C streams use the same descriptor lookup as raw writes. Android logging stays separate. `ArtProc` uses
+the open node for rename and deletion, and one pipe identity for both ends. The ID syscalls reuse the
+guest's Bionic checks. An invalid `ppoll` timespec fails before waiting, even if a descriptor is ready.
+Bionic's fortified `sendto` puts the buffer size before the flags. `ArmCRuntimeTest`, `ArmLibcTest`,
+`ArmElfTest` and the sample's `NativeLoaderTest` cover these paths.
+
 Translated `ASharedMemory` and Java's `SharedMemory` use the same `Descriptors.SharedRegion` array.
 `ArmMemory.mapShared` gives each `MAP_SHARED` view its own guest pages. A page keeps the region's protection
 mask at map time for `mprotect`, even after close. The array may begin before the view, so accesses use

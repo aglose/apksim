@@ -3,6 +3,14 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## ART guest programs
+
+`GuestSystem` gives `GuestProgram` the parent PATH for the initial lookup. A builder inherits the
+guest environment at start until `environment()` takes its snapshot. `which` checks guest files and
+`printenv` prints the child's environment. The small `sh -c` subset accepts a literal command with
+an optional pipe to `cat`. Only the tokenizer is shared with adb. No host shell runs. `JavaCoreTest`
+checks inheritance, guest directories and refused commands. The sample's `OsEnvTest` checks PATH.
+
 ## ART settings
 
 DeviceSettings applies validated launch seeds after slot restoration and before application startup.
