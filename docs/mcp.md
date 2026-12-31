@@ -84,9 +84,10 @@ channels are on. **The app sees a stop and resume.** SQLite, files, settings, th
 configuration and activity saved state carry over to the extent that Android and
 [replay](replay.md) can restore them. An app may discard unsaved edits or refresh content on resume.
 
-If an app sets the same text again on resume, the default engine keeps the selection
-in the focused activity `EditText` when the new buffer starts at offset zero. This
-applies to the source and to a branch where Android restored the field and selection.
+If an app sets the same text again during the synchronous resume callbacks, the default
+engine keeps the selection in the focused activity `EditText` when the new buffer
+starts at offset zero. This applies to the source and to a branch where Android restored
+the field and selection. Later updates posted by the app can still move the caret.
 Continue typing at the saved position. A key that moves to the end would discard a
 selection. See the [branch comparison](agent-priorities.md#p2-decision).
 

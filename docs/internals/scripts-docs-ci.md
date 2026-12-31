@@ -470,6 +470,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `external-binders-check.sh [APK] [APKSIM_ROOT]` (runs `selftest external-binders` and `dev.apksim.ExternalBindersIsolationTest` in one JVM under `SimRunner`: lazy allocation, synthetic package merge, multi-service & rebind tokens, and instrumentation teardown isolation; in `ci-smoke.sh` app leg),
   `fused-location-pilot-check.sh [APK] [TEST_APK]` (manual source-checkout check for `--experimental-gms-location` #1011; not in `ci-smoke.sh` since the Docker image does not stage `work/experimental/`: out-of-JAR check, disabled baseline, fine/coarse-only/date-line/revoked/cleared/fresh-launch fixes, and `FusedLocationInstrumentTest` under `--instrument`),
   `permission-request-check.py PORT` (runtime permission requests of a framework Fragment and of an activity on `apksim://permissions`: noticed, asked in order, answered once, and across `recreate`, `process-death` and `restart`; ci-smoke's app leg),
+  `replay-check.py --part basic` checks that typing replaces the selected range in a focused
+  editor after both capture and restore, even when the app rebinds the text during resume.
   `mcp-check.py` also restores a checkpoint twice, checking saved and transient state, isolation,
   instance limits and deletion. `mcp-state-check.py` covers bundle contents and changed APKs.
   `mcp-check.py` (both MCP protocol eras, a test-app journey including a double tap and replacing a multiline note, viewport and focus checks, a stand-in that reveals a target between taps and counts settles, the agent controls across an app restart, process death with an unsaved draft and a saved back stack, errors and timeouts.

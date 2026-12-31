@@ -47,7 +47,7 @@ PORT = int(os.environ.get("REPLAYCHECK_PORT", "7611"))  # the image's control po
 CARET = ["--threshold", "300"]
 PASSWORD = "correct horse"  # what the fixture's /v1/signin takes; typed into a password field, so left out of recordings
 # The parts --part takes, and their containers.
-PARTS = {"basic": ["rec", "replay-a", "iso-1", "iso-2", "iso-3", "takeover", "quiet", "zero", "past-end", "no-input", "undated",
+PARTS = {"basic": ["rec", "selection", "replay-a", "iso-1", "iso-2", "iso-3", "takeover", "quiet", "zero", "past-end", "no-input", "undated",
                    "replay-b", "replay-c", "replay-d"],
          "crash": ["crash", "replay-crash", "keys"],
          "signin": ["rec2", "rec3", "signin-a", "signin-b", "signin-c", "signin-d"]}
@@ -225,6 +225,8 @@ def record(fport):
         if "KB in" in d("rec"):
             break
         time.sleep(0.2)
+    # Reuse the live source after the Trips recording is complete.
+    record_selection(d)
     d("quit")
     finish(p, 60)
     z = zipfile.ZipFile(bundle)
@@ -235,6 +237,43 @@ def record(fport):
     check(any("greeting" in e["request"]["url"] or "api.apksim.test" in e["request"]["url"] for e in har), f"the fetch is in the HAR ({len(har)} entries)")
     print(f"  ..    {len(events)} input lines, {man['counts'].get('screenFrames')} frames, end screen {end[:8]}")
     return bundle, end
+
+
+def record_selection(d):
+    """A synchronous setText on resume must not lose the range covering bc in abcd."""
+    d("open apksim://edittext?resume=rebind")
+    check(d.wait_text(lambda t: t == "abcd") is not None, "editor ready for checkpoint")
+    d("settle 5000")
+    cp = d("rec checkpoint now")
+    check(cp.startswith("checkpoint #"), f"editor checkpoint: {cp}")
+    bundle = os.path.join(a.out, "selection.apkrec")
+    saved = d("rec save 0 " + wpath(bundle))
+    check(saved.startswith("saving ") and saved.endswith("from " + cp.split(" (")[0] + ")"),
+          f"saved the editor checkpoint: {saved}")
+    for _ in range(100):
+        if os.path.isfile(bundle):
+            break
+        time.sleep(0.2)
+    check(os.path.isfile(bundle), "editor bundle written")
+    d("type z")
+    check(d.wait_text(lambda t: t == "azd") is not None, "source replaced the selected range after capture")
+
+
+def replay_selection():
+    p, port = launch("replaycheck-selection", ["replay", "--out", wpath(os.path.join(a.out, "selection")),
+                      "--headless", "--input", "none", "--compare", "none",
+                      wpath(os.path.join(a.out, "selection.apkrec"))], "selection.log", port=True)
+    d = Drive(port, os.path.join(a.out, "selection.log"))
+    for _ in range(600):
+        status = d("replay")
+        if re.match(r"replay: (matched|diverged|crashed|done)", status):
+            break
+        time.sleep(0.2)
+    check(status.startswith(("replay: done", "replay: matched")), f"editor restored: {status[:160]}")
+    d("type z")
+    check(d.wait_text(lambda t: t == "azd") is not None, "restore replaced the selected range")
+    d("quit")
+    finish(p, 60)
 
 
 def replay_isolation(bundle):
@@ -881,6 +920,7 @@ def basic_checks(fport, stop):
     if a.image:
         subprocess.run(["docker", "rm", "-f", "replaycheck-rec"], capture_output=True)  # its port, for what follows
     stop()  # the fixture: from here every answer is the bundle's
+    replay_selection()
     ra = replay_control(bundle)
     replay_isolation(bundle)
     check(any(p["label"].startswith("before back") for p in ra.get("points", [])),

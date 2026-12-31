@@ -86,11 +86,16 @@ A checkpoint is what a replay starts from:
   orientation, night mode, locale) and the `config` command's text.
 
 The default engine preserves the focused activity editor's selection if the app replaces
-its text buffer with identical text and resets the caret to zero on resume. This includes
-the original window during capture and an `EditText` restored by Android during replay.
+its text buffer with identical text and resets the caret to zero during the synchronous
+resume callbacks. This covers the original window during capture and an `EditText`
+restored by Android during replay.
 It skips password fields. A deliberate move to zero *while replacing the buffer with the
 same text* is indistinguishable from that reset. Custom editors and fields with no saved
-selection may still lose their position.
+selection may still lose their position. Later updates posted by the app run normally.
+
+Older recordings may have captured typing after a caret reset. Replaying them with the
+saved selection can insert that input at a different position. Record the session again
+if the first difference is a text edit after a checkpoint.
 
 Saving instance state works as it does on Android when the user leaves for a moment and comes back. The visible
 activities are paused and stopped, every activity saves its state, and they are restarted and resumed, all in one turn
