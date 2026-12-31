@@ -679,7 +679,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   In `--webview offline`, an explicit HTTPS base with a valid host and no credentials gives in-memory
   HTML its origin on macOS, other bases use `about:blank`, and the page cannot fetch web resources.
   Add `--no-network` to also restrict the APK's own network access. ART reports `com.android.webview`
-  as the provider on every host. The portable WebText renderer stores the AndroidX darkening setting
+  as the provider on every host. Check `android.software.webview` for browser availability.
+  The portable WebText renderer stores the AndroidX darkening setting
   for each view without changing the page palette. The `android.software.webview` feature and proxy
   overrides require the macOS WebKit adapter.
   Traces include local navigation times only. Pages with an HTTPS base share cookies with the guest's

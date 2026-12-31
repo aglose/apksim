@@ -39,7 +39,7 @@ Use `--no-network` for the rest of the APK. Without opt-in, ART keeps its portab
 version `1.0-apksim` on every host. WebText exposes only the per-view AndroidX darkening preference.
 The kit checks the adapter directly before advertising proxy support, independently of guest feature
 overrides. The default `android.software.webview` feature requires `runtime/libwebview.dylib` on macOS
-or an active native view. `WebControllersTest` checks package, UID, feature and binding consistency.
+or the `--webview offline|on` launch option. `WebControllersTest` checks package, UID, feature and binding consistency.
 `--webview on` routes `http`/`https` `WKURLSchemeTask` requests and RFC 6455 WebSockets through
 `WebTransport`/`WebRequests`/`WebSockets` while keeping WebKit's direct network proxy closed.
 ART answers a pending WebKit navigation decision with a refusal if the guest view has been

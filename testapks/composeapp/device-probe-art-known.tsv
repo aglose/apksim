@@ -40,7 +40,6 @@ static.TrafficStats.getTotalRxBytes	app,activity	0	(b) guest traffic only, no ba
 static.TrafficStats.getTotalRxPackets	app,activity	0	(b) guest traffic only, no background system traffic
 static.TrafficStats.getTotalTxBytes	app,activity	0	(b) guest traffic only, no background system traffic
 static.TrafficStats.getTotalTxPackets	app,activity	0	(b) guest traffic only, no background system traffic
-static.WebView.getCurrentWebViewPackage	app,activity	null	linux: (b) no macOS WKWebView on Linux; macOS reports the WebView package when installed
 svc.accessibility.getAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.accessibility.getInstalledAccessibilityServiceList	app,activity	empty	(b) a phone without this service, or with nothing installed for it
 svc.account.getAuthenticatorTypes	app,activity	empty	(b) a phone without this service, or with nothing installed for it
