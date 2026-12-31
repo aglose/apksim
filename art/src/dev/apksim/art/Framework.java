@@ -46,7 +46,7 @@ final class Framework {
   /** A pre-draw listener has cancelled the last frame, as Flutter's does until its engine has drawn. It is tried again at the next one. */
   boolean held;
   // Share System.nanoTime() with guest java.lang.System and translated CLOCK_MONOTONIC.
-  private final LongSupplier wallClock = () -> nowNanos() / 1_000_000L;
+  private final LongSupplier wallClock = () -> wallNanos() / 1_000_000L;
   /** A test run's clock skips time in which the app has nothing to do. The guest's System.nanoTime does not. */
   boolean skipsIdle;
   private final java.util.concurrent.atomic.AtomicLong skippedNs = new java.util.concurrent.atomic.AtomicLong();
@@ -582,7 +582,8 @@ final class Framework {
   LongSupplier clock = wallClock;
   boolean usesWallClock() { return clock == wallClock; }
   long now() { return clock.getAsLong(); }
-  long nowNanos() { return clock == wallClock ? System.nanoTime() + skippedNs.get() : clock.getAsLong() * 1_000_000L; }
+  private long wallNanos() { return System.nanoTime() + skippedNs.get(); }
+  long nowNanos() { return clock == wallClock ? wallNanos() : clock.getAsLong() * 1_000_000L; }
 
   void skip(long ns) {
     if (ns <= 0) return;
