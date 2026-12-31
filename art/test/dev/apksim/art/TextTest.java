@@ -111,6 +111,36 @@ public final class TextTest {
     expect((int) vm.call(layout(vm, paint, text, 1000, 1, null), "getHeight", "()I") > plain * 2, "a size span does not grow its line");
   }
 
+  private static void spanFields(Vm vm) {
+    String url = "Landroid/text/style/URLSpan;", clickable = "Landroid/text/style/ClickableSpan;";
+    String field = "(Ljava/lang/String;)Ljava/lang/reflect/Field;";
+    Object id = vm.call(vm.classObject(clickable), "getDeclaredField", field, "mId");
+    Object counter = vm.call(vm.classObject(clickable), "getDeclaredField", field, "sIdCounter");
+    Object address = vm.call(vm.classObject(url), "getDeclaredField", field, "mURL");
+    for (Object f : List.of(id, counter, address)) vm.call(f, "setAccessible", "(Z)V", 1);
+    String getInt = "(Ljava/lang/Object;)I";
+    int next = (int) vm.call(counter, "getInt", getInt, (Object) null);
+    Obj span = vm.construct(url, "(Ljava/lang/String;)V", "before");
+    expect(next, vm.call(id, "getInt", getInt, span));
+    expect(next + 1, vm.call(counter, "getInt", getInt, (Object) null));
+    expect("before", vm.call(address, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", span));
+    vm.call(address, "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", span, "after");
+    expect("after", vm.call(span, "getURL", "()Ljava/lang/String;"));
+    Object parcel = vm.callStatic(Parcels.TYPE, "obtain", "()" + Parcels.TYPE);
+    vm.call(parcel, "writeString", "(Ljava/lang/String;)V", "parcelled");
+    vm.call(parcel, "setDataPosition", "(I)V", 0);
+    Obj copy = vm.construct(url, "(" + Parcels.TYPE + ")V", parcel);
+    vm.call(parcel, "setDataPosition", "(I)V", 0);
+    vm.call(span, "writeToParcel", "(" + Parcels.TYPE + "I)V", parcel, 0);
+    vm.call(parcel, "setDataPosition", "(I)V", 0);
+    expect("after", vm.call(parcel, "readString", "()Ljava/lang/String;"));
+    vm.call(parcel, "recycle", "()V");
+    expect("parcelled", vm.call(address, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", copy));
+    expect(next + 1, vm.call(copy, "getId", "()I"));
+    for (Object f : (Object[]) vm.call(vm.classObject(url), "getFields", "()[Ljava/lang/reflect/Field;"))
+      expect(!List.of(id, counter, address).contains(f), "a private span field in getFields()");
+  }
+
   private static void locales(Vm vm) {
     String type = "Landroid/os/LocaleList;";
     Obj list = (Obj) vm.callStatic(type, "forLanguageTags", "(Ljava/lang/String;)" + type, "pl-PL,en-GB");
@@ -258,6 +288,7 @@ public final class TextTest {
     scrolling(vm);
     layouts(vm);
     spans(vm);
+    spanFields(vm);
     locales(vm);
     iterator(vm);
     editing(vm);

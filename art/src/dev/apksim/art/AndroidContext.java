@@ -42,6 +42,7 @@ final class AndroidContext {
   // Guest I/O has no disk penalties. Preserve policy identity across nested allow/restore calls.
   private final ThreadLocal<Obj> threadPolicy = ThreadLocal.withInitial(() -> new Obj(POLICY));
   volatile int nightMode = 1;
+  int nextSpanId; // ClickableSpan.sIdCounter belongs to the guest process
 
   Obj descriptor(int number) {
     Descriptors.Fd fd = Descriptors.of(vm).get(number);
@@ -84,6 +85,11 @@ final class AndroidContext {
 
   static void put(Vm vm, FieldRef f, Object receiver, Object value) {
     if (receiver instanceof Obj hosted && Hosts.put(hosted, f.name(), value)) return;
+    if (SpanTypes.field(f, receiver)) {
+      if (receiver == null) vm.framework.context.nextSpanId = (int) value;
+      else Beans.set((Obj) receiver, f.name(), value);
+      return;
+    }
     if (Platform.put(f, receiver, value)) return;
     if (receiver instanceof Obj o && DataFields.handles(f.owner())) { DataFields.put(f, o, value); return; }
     if (receiver instanceof Obj o && (Geometry.handles(f.owner()) || f.owner().equals(Themes.VALUE) || f.owner().equals(Loopers.MESSAGE) || f.owner().equals(Processes.MEMORY)
@@ -112,6 +118,8 @@ final class AndroidContext {
       return vm.framework.graphics.constant(GridBox.ALIGN, f.name());
     if (receiver == null && f.owner().equals("Landroid/text/util/Linkify;") && f.type().startsWith("Landroid/text/util/Linkify$"))
       return vm.callStatic("Lcom/android/internal/LinkFilters;", f.name(), "()" + f.type());
+    if (SpanTypes.field(f, receiver))
+      return receiver == null ? vm.framework.context.nextSpanId : Beans.value((Obj) receiver, f.name(), f.type());
     Object known = Platform.field(vm, f, receiver);
     if (known != Platform.MISSING) return known;
     if ((f.owner().equals(Framework.BASE_STATE) || f.owner().equals(Framework.ABS_STATE)) && f.name().equals("EMPTY_STATE"))

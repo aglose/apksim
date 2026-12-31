@@ -1536,8 +1536,12 @@ In a wrapped shim `__builtin_return_address(0)` is `_esync_ret`, not the library
 The ARM64 interpreter shares one resource-limit table between getrlimit, prlimit and proc. Portable
 thread IDs fit the signed Linux clock encoding. CPU time can be queried for another live guest thread.
 Pipe owner metadata follows duplicate descriptors. The scheduler answers refer to the guest only.
-POSIX timers support SIGEV_NONE, with expiry computed on query. They do not deliver signals.
-Checked with `ArmLibcTest`, `ThreadTest` and the resource and clock cases of `NativeLoaderTest`.
+For SIGEV_NONE, `ArmTime` computes expiry on query. Armed SIGEV_THREAD_ID timers share a worker
+that sleeps until the next deadline (at least 1 ms). `ArmSignals` delivers to the original guest thread.
+Reusing its TID does not move a timer to its successor. A pipe with O_ASYNC and F_OWNER_TID can
+notify a guest thread when data arrives. Pending signals of the same number can coalesce.
+No SIGEV_THREAD callbacks or process-wide dispatch.
+Checked with `ArmLibcTest`, `ArmSignalsTest`, `ThreadTest`, `ProcFilesTest` and `NativeLoaderTest`.
 
 `ArmSync` reads bit 1 of the first word of a condition variable for CLOCK_MONOTONIC, including
 static initializers. `ArmThreads` also uses the guest's clock for monotonic and explicit-clock

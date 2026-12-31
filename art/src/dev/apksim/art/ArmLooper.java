@@ -38,6 +38,8 @@ final class ArmLooper {
     boolean shut; // shutdown(SHUT_WR): the peer reads what is left, then the end
     int refs = 1;
     int ownerType, ownerId; // F_GETOWN_EX, shared by duplicate descriptors
+    long ownerThread;
+    int signal, asyncFd = -1;
     final int mode; // read-only, write-only, or a duplex local stream
     int count;
     int arrived, freed; // times that data came in, and that a full peer got room again
@@ -346,6 +348,13 @@ final class ArmLooper {
     return 8;
   }
 
+  // Only an F_OWNER_TID within this guest can receive a pipe notification.
+  private void notifyPipe(Pipe end, boolean input) {
+    if (end.asyncFd < 0 || end.ownerThread == 0 || end.refs == 0) return;
+    int signal = end.signal == 0 ? 29 : end.signal; // SIGIO by default
+    rt.signals.send(end.ownerThread, signal, new ArmSignals.PipeEvent(end.asyncFd, input));
+  }
+
   synchronized long transfer(int fd, long ptr, long length, boolean read, long tls) {
     if (read && inotify.contains(fd)) return inotify.read(fd, ptr, length, tls);
     if (inotify.contains(fd)) return error(tls, 22);
@@ -366,14 +375,17 @@ final class ArmLooper {
     int n = (int) Math.min(length, read ? p.count : p.queue.length - p.count);
     if (read) {
       rt.mem.put(ptr, java.util.Arrays.copyOf(p.queue, n));
-      if (p.count == p.queue.length) p.peer.freed++;
+      boolean full = p.count == p.queue.length;
+      if (full) p.peer.freed++;
       p.count -= n;
       System.arraycopy(p.queue, n, p.queue, 0, p.count);
+      if (full) notifyPipe(p.peer, false);
     } else {
       if (end.peer.refs == 0) return error(tls, 32);
       System.arraycopy(rt.mem.get(ptr, n), 0, p.queue, p.count, n);
       p.count += n;
       p.arrived++;
+      notifyPipe(p, true);
     }
     changed(null);
     return n;
@@ -667,6 +679,7 @@ final class ArmLooper {
             return error(tls, 3);
           p.ownerType = type;
           p.ownerId = id;
+          p.ownerThread = type == 0 && id != 0 && rt.host == null ? rt.signals.pthread(id) : 0;
           return 0;
         }
         if (b == 16) { // F_GETOWN_EX
@@ -674,8 +687,18 @@ final class ArmLooper {
           rt.mem.write(c + 4, 4, p.ownerId);
           return 0;
         }
-        if (b == 3) return (p.nonblocking ? 0x800 : 0) | p.mode;
-        if (b == 4) { p.nonblocking = (c & 0x800) != 0; return 0; }
+        if (b == 10) { // F_SETSIG
+          if ((int) c < 0 || (int) c > 64) return error(tls, 22);
+          p.signal = (int) c;
+          return 0;
+        }
+        if (b == 11) return p.signal; // F_GETSIG
+        if (b == 3) return (p.nonblocking ? 0x800 : 0) | (p.asyncFd >= 0 ? 0x2000 : 0) | p.mode;
+        if (b == 4) {
+          p.nonblocking = (c & 0x800) != 0;
+          p.asyncFd = (c & 0x2000) != 0 ? (int) a : -1;
+          return 0;
+        }
         return error(tls, 22);
       }
       case "epoll_create": case "epoll_create1": {

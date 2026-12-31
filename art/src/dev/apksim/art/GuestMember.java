@@ -17,17 +17,20 @@ final class GuestMember implements Dynamic.Target {
 
   private final Signature method;
   private final FieldRef field;
+  // Each Field has its own copy of accessFlags. Its declaration still
+  // decides visibility, where to find the value and whether a static is immutable.
   private final int flags;
+  volatile int accessFlags;
   private volatile boolean accessible;
 
   GuestMember(MethodRef method, FieldRef field, int flags) {
     this.method = method == null ? null : new Signature(method.owner(), method.name(), method.params(), method.ret());
     this.field = field;
-    this.flags = flags;
+    this.flags = accessFlags = flags;
   }
 
   GuestMember(int flags, String owner, String name, String ret, String... params) {
-    this.flags = flags;
+    this.flags = accessFlags = flags;
     method = new Signature(owner, name, params, ret);
     field = null;
   }
@@ -68,6 +71,10 @@ final class GuestMember implements Dynamic.Target {
 
   static List<GuestMember> library(String owner, String target, boolean declared) {
     List<GuestMember> found = new ArrayList<>();
+    if (declared && target.equals(FIELD) && owner.equals(FIELD))
+      found.add(new GuestMember(null, DexFile.fieldRef(owner, "I", "accessFlags"), Modifier.PRIVATE));
+    if (declared && target.equals(FIELD) && SpanTypes.handles(owner))
+      SpanTypes.declaredFields(owner, found);
     if (declared && target.equals(FIELD) && owner.equals(GuestDexFile.TYPE))
       found.add(new GuestMember(null, DexFile.fieldRef(owner, "Ljava/lang/Object;", "mInternalCookie"), Modifier.PRIVATE));
     if (declared && target.equals(FIELD) && owner.equals(GuestLoaders.BASE))
@@ -159,6 +166,11 @@ final class GuestMember implements Dynamic.Target {
   private static final String METHOD = "Ljava/lang/reflect/Method;";
   private static final String CONSTRUCTOR = "Ljava/lang/reflect/Constructor;";
   private static final String FIELD = "Ljava/lang/reflect/Field;";
+
+  static GuestMember flagsOwner(FieldRef f, Object receiver) {
+    return FIELD.equals(f.owner()) && f.name().equals("accessFlags") && f.type().equals("I")
+        && receiver instanceof Obj o && o.data instanceof GuestMember m && m.isField() ? m : null;
+  }
 
   FieldUpdater instanceUpdater() {
     if (field == null || Modifier.isStatic(flags))
@@ -305,8 +317,13 @@ final class GuestMember implements Dynamic.Target {
   // ART checks the member's visibility, including when the declaring class is
   // package-private. Recheck each caller even when the same Method is reused.
   private void checkAccess(Vm vm, String caller, Object receiver, boolean write) {
+    // From target 37 ART checks the declared static final bits even on an
+    // accessible Field whose copy of FINAL has been cleared.
+    boolean dexWrite = write && vm.declaringDex(owner()) != null;
+    if (dexWrite && Modifier.isStatic(flags) && Modifier.isFinal(flags) && vm.framework.targetSdk() >= 37)
+      throw new Vm.Thrown(new IllegalAccessException(owner() + "." + name()));
     if (accessible) return;
-    if (!write || !Modifier.isFinal(flags)) {
+    if (!write || !Modifier.isFinal(dexWrite ? accessFlags : flags)) {
       if (Modifier.isPublic(flags) || owner().equals(caller)) return;
       if (caller != null && !Modifier.isPrivate(flags)) {
         if (packageOf(caller).equals(packageOf(owner()))) return;
@@ -335,7 +352,7 @@ final class GuestMember implements Dynamic.Target {
       case "getName()Ljava/lang/String;": return descriptor().equals(CONSTRUCTOR) ?
           vm.call(vm.classObject(owner()), "getName", "()Ljava/lang/String;") : name();
       case "getDeclaringClass()Ljava/lang/Class;": return vm.classObject(owner());
-      case "getModifiers()I": return flags & 0xffff;
+      case "getModifiers()I": return accessFlags & 0xffff;
       case "isAnnotationPresent(Ljava/lang/Class;)Z":
       case "getDeclaredAnnotation(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;":
       case "getAnnotation(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;":
@@ -376,8 +393,8 @@ final class GuestMember implements Dynamic.Target {
         vm.registerArray(params, "[Ljava/lang/Class;");
         return params;
       case "isVarArgs()Z": return (flags & 0x80) != 0 ? 1 : 0;
-      case "isSynthetic()Z": return (flags & 0x1000) != 0 ? 1 : 0;
-      case "isEnumConstant()Z": return (flags & 0x4000) != 0 ? 1 : 0;
+      case "isSynthetic()Z": return (accessFlags & 0x1000) != 0 ? 1 : 0;
+      case "isEnumConstant()Z": return (accessFlags & 0x4000) != 0 ? 1 : 0;
       case "equals(Ljava/lang/Object;)Z":
         if (!(w[1] instanceof Obj obj && obj.data instanceof GuestMember m)) return 0;
         return same(m) ? 1 : 0;
@@ -430,7 +447,7 @@ final class GuestMember implements Dynamic.Target {
 
   private String text(Vm vm) {
     StringBuilder s = new StringBuilder();
-    int shown = field != null ? flags & Modifier.fieldModifiers() : descriptor().equals(METHOD) ? flags & Modifier.methodModifiers() : flags & Modifier.constructorModifiers();
+    int shown = field != null ? accessFlags & Modifier.fieldModifiers() : descriptor().equals(METHOD) ? flags & Modifier.methodModifiers() : flags & Modifier.constructorModifiers();
     if (shown != 0) s.append(Modifier.toString(shown)).append(' ');
     if (!descriptor().equals(CONSTRUCTOR)) s.append(((Type) vm.classObject(returnType())).getTypeName()).append(' ');
     s.append(vm.binaryName(owner()));

@@ -16,10 +16,36 @@ final class ArmSignals {
   /** Where a thread is: in guest code, elsewhere, or elsewhere while a handler runs in its place. */
   private static final int GUEST = 0, OUT = 1, HANDLED = 2;
 
+  interface Event { void write(ArmMemory mem, long info); }
+  record TimerEvent(int id, int overrun, long value) implements Event {
+    public void write(ArmMemory mem, long info) {
+      mem.write(info + 8, 4, -2); // SI_TIMER
+      mem.write(info + 16, 4, id);
+      mem.write(info + 20, 4, overrun);
+      mem.write(info + 24, 8, value);
+    }
+  }
+  record PipeEvent(int fd, boolean input) implements Event {
+    public void write(ArmMemory mem, long info) {
+      mem.write(info + 8, 4, input ? 1 : 2); // POLL_IN, POLL_OUT
+      mem.write(info + 16, 8, input ? 0x41 : 0x104); // readable or writable
+      mem.write(info + 24, 4, fd);
+    }
+  }
+
   static final class Inbox {
     private final AtomicInteger phase = new AtomicInteger(OUT);
     /** One bit for each signal to deliver. Guest code reads it between regions. */
     volatile long pending;
+    private Event[] events;
+
+    private synchronized Event take(int signal) {
+      pending &= ~(1L << signal - 1);
+      if (events == null) return null;
+      Event event = events[signal];
+      events[signal] = null;
+      return event;
+    }
     private int waiting; // in sigsuspend, where it takes signals itself
   }
 
@@ -31,7 +57,21 @@ final class ArmSignals {
   ArmSignals(ArmRuntime rt) { this.rt = rt; }
 
   void started(ArmRuntime.State state) { live.put(state.threadId, state); }
-  void finished(ArmRuntime.State state) { live.remove(state.threadId); }
+  void finished(ArmRuntime.State state) {
+    // An outstanding notification can be using this thread's guest stack.
+    // Do not release that storage while its handler is running.
+    Inbox box = state.inbox;
+    boolean interrupted = false;
+    synchronized (box) {
+      while (box.phase.get() == HANDLED) {
+        try { box.wait(); }
+        catch (InterruptedException e) { interrupted = true; }
+      }
+      live.remove(state.threadId);
+    }
+    if (interrupted) Thread.currentThread().interrupt();
+    rt.libc.time.threadEnded(state.threadId);
+  }
 
   void leave(ArmRuntime.State state) {
     Inbox box = state.inbox;
@@ -55,11 +95,18 @@ final class ArmSignals {
     rt.vm.threads.checkFailure();
   }
 
+  long pthread(int tid) {
+    for (ArmRuntime.State s : live.values()) if (s.tid == tid) return s.threadId;
+    return 0;
+  }
+
   /** pthread_kill and tgkill of another thread. Returns an errno. */
   int send(long thread, int tid, int signal) {
-    ArmRuntime.State target = null;
-    if (thread != 0) target = live.get(thread);
-    else for (ArmRuntime.State s : live.values()) if (s.tid == tid) target = s;
+    return send(thread == 0 ? pthread(tid) : thread, signal, null);
+  }
+
+  int send(long thread, int signal, Event event) {
+    ArmRuntime.State target = live.get(thread);
     if (target == null) return 3; // ESRCH
     if (signal < 0 || signal > 64) return 22;
     if (signal == 0) return 0;
@@ -69,7 +116,14 @@ final class ArmSignals {
       try { TimeUnit.MILLISECONDS.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
     synchronized (target.inbox) {
-      target.inbox.pending |= 1L << signal - 1;
+      if (rt.vm.threads.closed || live.get(thread) != target) return 3;
+      long bit = 1L << signal - 1;
+      // The first pending event supplies siginfo until the thread consumes it.
+      if (event != null && (target.inbox.pending & bit) == 0) {
+        if (target.inbox.events == null) target.inbox.events = new Event[65];
+        target.inbox.events[signal] = event;
+      }
+      target.inbox.pending |= bit;
       target.inbox.notifyAll();
       if (target.inbox.waiting != 0) return 0;
     }
@@ -81,28 +135,38 @@ final class ArmSignals {
 
   private void kick(ArmRuntime.State target) {
     Inbox box = target.inbox;
-    if (ready(target, target.signalMask) == 0 || !box.phase.compareAndSet(OUT, HANDLED)) return;
-    Thread helper = new Thread(() -> {
-      try {
-        ArmCpu at = target.current;
-        deliver(target, at, at == null ? 0 : at.x[30], target.signalMask);
-      } catch (Throwable e) { rt.vm.threads.fail(e); }
-      finally {
-        synchronized (box) { box.phase.set(OUT); box.notifyAll(); }
-        kick(target); // one that arrived after the last look
-      }
-    }, "apksim-arm-signal");
-    helper.setDaemon(true);
-    helper.start();
+    synchronized (box) {
+      if (rt.vm.threads.closed || live.get(target.threadId) != target || ready(target, target.signalMask) == 0
+          || !box.phase.compareAndSet(OUT, HANDLED)) return;
+    }
+    try {
+      Thread helper = new Thread(() -> {
+        boolean active = rt.vm.threads.enterTimer();
+        try {
+          if (!active) return;
+          ArmCpu at = target.current;
+          deliver(target, at, at == null ? 0 : at.x[30], target.signalMask);
+        } catch (Throwable e) { rt.vm.threads.fail(e); }
+        finally {
+          if (active) rt.vm.threads.leaveTimer();
+          synchronized (box) { box.phase.set(OUT); box.notifyAll(); }
+          kick(target); // one that arrived after the last look
+        }
+      }, "apksim-arm-signal");
+      helper.setDaemon(true);
+      helper.start();
+    } catch (RuntimeException | Error e) {
+      synchronized (box) { box.phase.set(OUT); box.notifyAll(); }
+      throw e;
+    }
   }
 
   /** From the loop between regions of guest code: the thread takes its own signals. */
   long here(ArmCpu cpu, long pc) {
     ArmRuntime.State state = cpu.state;
     for (long ready; (ready = ready(state, state.signalMask)) != 0; ) {
-      long bit = Long.lowestOneBit(ready);
-      synchronized (state.inbox) { state.inbox.pending &= ~bit; }
-      pc = run(state, cpu, pc, Long.numberOfTrailingZeros(bit) + 1, null);
+      int signal = Long.numberOfTrailingZeros(ready) + 1;
+      pc = run(state, cpu, pc, signal, null, state.inbox.take(signal));
     }
     return pc;
   }
@@ -112,7 +176,7 @@ final class ArmSignals {
     ArmRuntime.State state = cpu.state;
     if ((state.signalMask & 1L << SEGV - 1) != 0 || ByteBuffer.wrap(rt.libc.registered(SEGV)).order(ByteOrder.LITTLE_ENDIAN).getLong(8) >>> 1 == 0)
       throw fault;
-    return run(state, cpu, pc, SEGV, fault);
+    return run(state, cpu, pc, SEGV, fault, null);
   }
 
   private static final int SEGV = 11;
@@ -120,16 +184,15 @@ final class ArmSignals {
   private boolean deliver(ArmRuntime.State target, ArmCpu at, long pc, long mask) {
     boolean any = false;
     for (long ready; (ready = ready(target, mask)) != 0; ) {
-      long bit = Long.lowestOneBit(ready);
-      synchronized (target.inbox) { target.inbox.pending &= ~bit; }
-      run(target, at, pc, Long.numberOfTrailingZeros(bit) + 1, null);
+      int signal = Long.numberOfTrailingZeros(ready) + 1;
+      run(target, at, pc, signal, null, target.inbox.take(signal));
       any = true;
     }
     return any;
   }
 
   /** Runs the handler and gives the address to go on from: what it left in the saved registers is in the thread's now. */
-  private long run(ArmRuntime.State target, ArmCpu at, long pc, int signal, ArmMemory.Fault fault) {
+  private long run(ArmRuntime.State target, ArmCpu at, long pc, int signal, ArmMemory.Fault fault, Event event) {
     ByteBuffer action = ByteBuffer.wrap(rt.libc.registered(signal)).order(ByteOrder.LITTLE_ENDIAN);
     int flags = action.getInt(0);
     long handler = action.getLong(8);
@@ -145,6 +208,8 @@ final class ArmSignals {
       mem.write(info + 8, 4, 1); // SEGV_MAPERR
       mem.write(info + 16, 8, fault.address);
       mem.write(context + 176, 8, fault.address);
+    } else if (event != null) {
+      event.write(mem, info);
     } else {
       mem.write(info + 8, 4, -6); // SI_TKILL
       mem.write(info + 16, 4, ProcessHandle.current().pid());

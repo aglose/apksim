@@ -579,6 +579,7 @@ final class Parcels implements AutoCloseable {
     switch (owner) {
       case Extras.BUNDLE, Extras.PERSISTABLE -> p.writeBundle(vm, self);
       case GuestUri.TYPE -> { p.writeInt(1); p.writeString(GuestUri.of(self).toString()); }
+      case SpanTypes.URL -> p.writeString((String) Beans.value(self, "mURL", "Ljava/lang/String;"));
       case Component.TYPE -> { p.writeString(Component.of(self).pkg()); p.writeString(Component.of(self).name()); }
       case Binders.UUID -> {
         java.util.UUID id = (java.util.UUID) self.data;
@@ -852,6 +853,7 @@ final class Parcels implements AutoCloseable {
     return switch (type) {
       case Extras.BUNDLE, Extras.PERSISTABLE -> readBundle(vm, type, null);
       case GuestUri.TYPE -> readInt() == 0 ? null : GuestUri.parse(readString());
+      case SpanTypes.URL -> vm.construct(type, "(Ljava/lang/String;)V", readString());
       case Component.TYPE -> { String pkg = readString(); yield pkg == null ? null : Component.peer(new Component(pkg, readString())); }
       case Binders.UUID -> {
         Obj id = vm.allocate(type);

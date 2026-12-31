@@ -4,7 +4,10 @@ import static dev.apksim.art.Gfx.f;
 
 import dev.apksim.art.GuestCanvas.Ink;
 import dev.apksim.art.Vm.Obj;
+import dev.apksim.dex.DexFile.FieldRef;
+import java.lang.reflect.Modifier;
 import java.util.HashMap;
+import java.util.List;
 
 /** The android.text.style classes. Each keeps its constructor arguments and applies itself to a TextPaint. */
 final class SpanTypes {
@@ -16,6 +19,26 @@ final class SpanTypes {
 
   static boolean handles(String owner) { return owner.startsWith(STYLE) || owner.equals("Landroid/text/Annotation;"); }
 
+  // The SDK table only lists public and protected members. A field-by-field
+  // serializer also needs the state declared by each class in the span hierarchy.
+  private static final String CLICKABLE = STYLE + "ClickableSpan;";
+  static final String URL = STYLE + "URLSpan;";
+
+  static void declaredFields(String owner, List<GuestMember> fields) {
+    if (owner.equals(CLICKABLE)) {
+      fields.add(new GuestMember(null, new FieldRef(owner, "I", "sIdCounter"), Modifier.PRIVATE | Modifier.STATIC));
+      fields.add(new GuestMember(null, new FieldRef(owner, "I", "mId"), Modifier.PRIVATE));
+    } else if (owner.equals(URL)) {
+      fields.add(new GuestMember(null, new FieldRef(owner, "Ljava/lang/String;", "mURL"), Modifier.PRIVATE | Modifier.FINAL));
+    }
+  }
+
+  static boolean field(FieldRef f, Object receiver) {
+    if (f.owner().equals(CLICKABLE))
+      return f.type().equals("I") && f.name().equals(receiver == null ? "sIdCounter" : "mId");
+    return receiver != null && f.owner().equals(URL) && f.name().equals("mURL") && f.type().equals("Ljava/lang/String;");
+  }
+
   private static Object[] values(Obj self) { return (Object[]) self.data; }
 
   static void put(Obj paint, String field, Object value) {
@@ -26,7 +49,10 @@ final class SpanTypes {
   static Object invoke(Vm vm, String owner, Obj self, String method, Object[] a) {
     String type = owner.startsWith(STYLE) ? owner.substring(STYLE.length(), owner.length() - 1) : "Annotation";
     if (method.startsWith("<init>(")) {
-      self.data = a.clone();
+      if (owner.equals(CLICKABLE) || owner.equals(URL)) {
+        Beans.set(self, "mId", vm.framework.context.nextSpanId++);
+        if (owner.equals(URL)) Beans.set(self, "mURL", a[0]);
+      } else self.data = a.clone();
       return null;
     }
     if (method.equals("getUnderlying()" + CHARACTER) || method.equals("getUnderlying()" + METRICS)) return self;
@@ -48,7 +74,9 @@ final class SpanTypes {
     switch (type + "." + method) {
       case "ForegroundColorSpan.getForegroundColor()I", "BackgroundColorSpan.getBackgroundColor()I",
            "StyleSpan.getStyle()I", "RelativeSizeSpan.getSizeChange()F", "ScaleXSpan.getScaleX()F",
-           "URLSpan.getURL()Ljava/lang/String;", "AbsoluteSizeSpan.getSize()I", "Annotation.getKey()Ljava/lang/String;" -> { return v[0]; }
+           "AbsoluteSizeSpan.getSize()I", "Annotation.getKey()Ljava/lang/String;" -> { return v[0]; }
+      case "URLSpan.getURL()Ljava/lang/String;" -> { return Beans.value(self, "mURL", "Ljava/lang/String;"); }
+      case "ClickableSpan.getId()I", "URLSpan.getId()I" -> { return Beans.value(self, "mId", "I"); }
       case "Annotation.getValue()Ljava/lang/String;" -> { return v[1]; }
       case "AbsoluteSizeSpan.getDip()Z" -> { return v.length > 1 ? v[1] : 0; }
       case "TypefaceSpan.getFamily()Ljava/lang/String;" -> { return v[0] instanceof String ? v[0] : null; }

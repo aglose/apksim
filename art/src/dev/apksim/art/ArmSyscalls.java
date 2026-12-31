@@ -49,6 +49,7 @@ final class ArmSyscalls {
       case 107, 108, 110, 111 -> { return libc.time.timer((int) number, x); }
       case 130 -> { x[2] = x[1]; x[1] = x[0]; return library("tgkill", cpu, s); }
       case 134 -> { return action(cpu, s); }
+      case 178 -> { return s.tid; } // a handler can be running on behalf of another thread
       case 261 -> { return library("prlimit64", cpu, s); }
       case 276 -> { return (int) x[4] != 0 ? -22 : library("renameat", cpu, s); }
       default -> {}

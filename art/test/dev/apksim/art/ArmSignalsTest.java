@@ -84,7 +84,99 @@ final class ArmSignalsTest {
     check(0, call("sigaction", 11, action, 0));
   }
 
+  private void await(boolean pending) {
+    long deadline = System.nanoTime() + 3_000_000_000L;
+    while (pending ? state.inbox.pending == 0 : rt.vm.threads.active()) {
+      rt.vm.threads.checkFailure();
+      if (System.nanoTime() > deadline) throw new AssertionError(pending ? "timer did not fire" : "timer worker still active");
+      java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+    }
+  }
+
+  /** Block the notification until its metadata can be checked on the receiving guest thread. */
+  private void notifications() {
+    long event = mem.allocate(64), out = mem.allocate(16), spec = mem.allocate(32), info = mem.allocate(24);
+    mem.fill(event, 64, 0);
+    mem.fill(spec, 32, 0);
+    mem.write(event, 8, 0x1234567887654321L);
+    mem.write(event + 8, 4, STOP);
+    mem.write(event + 12, 4, 4); // SIGEV_THREAD_ID
+    mem.write(event + 16, 4, 0x7fffffff);
+    check(-1, call("timer_create", 1, event, out));
+    check(22, mem.read(call("__errno"), 4));
+    mem.write(event + 16, 4, state.tid);
+    mem.write(out, 8, -1);
+    check(0, call("timer_create", 1, event, out));
+    long timer = mem.read(out, 8);
+    if (timer <= 0) throw new AssertionError("invalid timer_t");
+
+    // The handler copies si_code and the first 16 bytes of the siginfo union.
+    constant(9, info);
+    put(0xf940042a, 0xf940082b, 0xf9400c2c, 0xa9002d2a, 0xf900092c, 0xd65f03c0);
+    long action = mem.allocate(32);
+    mem.fill(action, 32, 0);
+    mem.write(action, 4, 4); // SA_SIGINFO
+    mem.write(action + 8, 8, function());
+    check(0, call("sigaction", STOP, action, 0));
+    cpu.state = state;
+    cpu.x[31] = state.tls + ArmRuntime.TLS + state.stack;
+    state.signalMask = 1L << STOP - 1;
+    mem.write(spec + 24, 8, 1_000_000);
+    check(0, call("timer_settime", timer, 0, spec, 0));
+    await(true);
+    rt.signals.enter(state);
+    state.signalMask = 0;
+    try { rt.signals.here(cpu, 0); }
+    finally { rt.signals.leave(state); }
+    check(-2, (int) mem.read(info, 4));
+    check(timer, mem.read(info + 8, 4));
+    check(0x1234567887654321L, mem.read(info + 16, 8));
+
+    // Cancelling a far-off timer must release the worker promptly.
+    mem.write(spec + 16, 8, 3600);
+    check(0, call("timer_settime", timer, 0, spec, 0));
+    check(0, call("timer_gettime", timer, spec));
+    if (mem.read(spec + 16, 8) <= 0) throw new AssertionError("timer not armed");
+    mem.fill(spec, 32, 0);
+    check(0, call("timer_settime", timer, 0, spec, 0));
+    await(false);
+    check(0, call("timer_gettime", timer, spec));
+    check(0, mem.read(spec + 16, 8));
+    check(0, mem.read(spec + 24, 8));
+    mem.write(spec + 16, 8, 3600);
+    check(0, call("timer_settime", timer, 0, spec, 0));
+    check(0, call("timer_delete", timer));
+    check(-1, call("timer_gettime", timer, spec));
+    check(22, mem.read(call("__errno"), 4));
+    await(false);
+
+    check(0, call("pipe", out));
+    long left = mem.read(out, 4), right = mem.read(out + 4, 4);
+    mem.write(out, 4, 0); // F_OWNER_TID
+    mem.write(out + 4, 4, state.tid);
+    check(0, call("fcntl", left, 15, out));
+    check(0, call("fcntl", left, 10, STOP));
+    check(0, call("fcntl", left, 4, 0x2000));
+    state.signalMask = 1L << STOP - 1;
+    check(1, call("write", right, out, 1));
+    check(1L << STOP - 1, state.inbox.pending);
+    rt.signals.enter(state);
+    state.signalMask = 0;
+    try { rt.signals.here(cpu, 0); }
+    finally { rt.signals.leave(state); }
+    check(1, mem.read(info, 4)); // POLL_IN
+    check(left, mem.read(info + 16, 4));
+    check(0, call("fcntl", left, 4, 0));
+    check(1, call("write", right, out, 1));
+    check(0, state.inbox.pending);
+    check(0, call("close", left));
+    check(0, call("close", right));
+    mem.fill(action, 32, 0);
+    check(0, call("sigaction", STOP, action, 0));
+  }
+
   private void run() {
+    if (rt.host == null) notifications();
     faults();
     long stopped = semaphore(), resumed = semaphore(), gate = semaphore(), seen = mem.allocate(16), set = mem.allocate(8), flag = mem.allocate(4);
     call("sigfillset", set);

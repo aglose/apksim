@@ -576,7 +576,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Vulkan are unavailable everywhere.
 - The public `java.*` and `javax.*` API of the JDK that Android has too is there for the app: its classes can extend
   and implement library types, and both sides see one object. Reflection, `Proxy`, method handles, `VarHandle`,
-  atomics, `Unsafe` fields and serialization work on the app's own classes. A type Android lacks (`java.awt`, for one)
+  atomics, `Unsafe` fields and serialization work on the app's own classes. Each reflected field has its own
+  Android `accessFlags`. Apps targeting SDK 37 or newer cannot replace static final DEX fields through reflection.
+  Private framework fields are available selectively, including those of `ClickableSpan` and `URLSpan`.
+  A type Android lacks (`java.awt`, for one)
   is missing for the app as well. Files, processes, properties, threads, class loading and `System.exit` stay inside
   the app: it cannot start a host program or read a host file. Stack traces name the app's methods without line numbers.
 - `java.io`, `java.nio.file`, `android.system.Os` and `ParcelFileDescriptor` share one set of files with modes,

@@ -449,6 +449,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     `ArtAccess.copy`) still sees HotSpot's real fields. Native `GetFieldID` has the matching map in `native/jnifields.h`
     (native.md). Checked by `FileDescriptorFieldTest` (with `fdfieldfixture.c`). Other ART-only `FileDescriptor` fields
     (`ownerId`, `releaseLock`, `NO_OWNER`) stay `NoSuchFieldException`.
+  - **ART engine:** `GuestMember` holds a separate `accessFlags` for each guest Field. A change to FINAL affects
+    that copy's check on a DEX field. The declaration still determines visibility, the storage slot and the ban on
+    static final writes from target 37. `Vm` reads and writes only the guest metadata. `InterpreterTest` runs
+    `fixture.FinalFields` at target 36 and checks the refusal at target 37. For serializers that walk a span's
+    class hierarchy, `SpanTypes` adds the private fields of ClickableSpan and URLSpan to declared lookups.
+    `TextTest` checks that they share their values with the constructors and getters. Other classes served by
+    the SDK member table still need explicit support for private fields.
   - **Checks:** `fixture.FinalFields` in the translator fixture, run for targets 36 and 37 (Expo's sequence, every
     primitive type, not accessible, refused, a class first initialized by the write), and `FinalFieldTest` in the test
     app (its `-Papksim.targetSdk=37` build too). Expo's own `setProtectedDeclaredField`, from the corpus's syncup, throws before and writes the field after.

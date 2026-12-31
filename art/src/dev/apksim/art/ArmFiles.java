@@ -453,7 +453,9 @@ final class ArmFiles {
         if (name.equals("__readlink_chk") && Long.compareUnsigned(c, x[3]) > 0)
           throw new IllegalArgumentException("ARM64 readlink exceeds buffer");
         if (c <= 0) { mem.write(cpu.tls + 96, 4, 22); return -1; }
-        String path = at(dirfd, a);
+        String path;
+        try { path = at(dirfd, a); }
+        catch (ArmMemory.Fault fault) { return error(cpu, 14); }
         if (path == null) return error(cpu, 9);
         String target = rt.vm.storage.readlink(path);
         if (target == null) {
@@ -463,7 +465,8 @@ final class ArmFiles {
         }
         byte[] bytes = target.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         int n = (int) Math.min(c, bytes.length);
-        mem.put(b, Arrays.copyOf(bytes, n)); // readlink does not include NUL
+        try { mem.put(b, bytes, 0, n); } // readlink does not include NUL
+        catch (ArmMemory.Fault fault) { return error(cpu, 14); }
         return n;
       }
       case "lstat": case "lstat64": case "fstatat": case "fstatat64": case "fstat": case "stat": {
@@ -529,7 +532,9 @@ final class ArmFiles {
       }
       case "__open_2": case "open": case "__openat_2": case "openat": case "mkdirat": case "mkdir": case "faccessat": case "access": {
         if (name.equals("open") || name.equals("__open_2") || name.equals("mkdir") || name.equals("access")) { c = b; b = a; a = -100; }
-        String path = at((int) a, b);
+        String path;
+        try { path = at((int) a, b); }
+        catch (ArmMemory.Fault fault) { return error(cpu, 14); }
         if (path == null) return error(cpu, 9);
         Source source = name.startsWith("mkdir") ? null : system.open(path);
         if (source != null) {

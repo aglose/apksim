@@ -198,6 +198,14 @@ final class ArmLibcTest {
     mem.write(out, 4, 0); // F_OWNER_TID
     mem.write(out + 4, 4, tid);
     check(0, call("fcntl", read, 15, out));
+    check(0, call("fcntl", copy, 10, 23)); // F_SETSIG
+    check(-1, call("fcntl", copy, 10, 65));
+    check(22, mem.read(errno, 4));
+    check(23, call("fcntl", read, 11)); // F_GETSIG is shared
+    check(0, call("fcntl", read, 4, 0x2800));
+    check(0x2800, call("fcntl", copy, 3));
+    check(0, call("fcntl", copy, 4, 0));
+    check(0, call("fcntl", read, 3));
     mem.write(out + 4, 4, 0x7fffffff);
     check(-1, call("fcntl", copy, 15, out));
     check(3, mem.read(errno, 4));
@@ -729,6 +737,19 @@ final class ArmLibcTest {
     events(out);
     arithmetic();
     numbers();
+    if (rt.host == null) {
+      long link = text("/proc/thread-self");
+      for (long path : new long[]{0, 3}) {
+        check(-1, call("syscall", 56, -100, path, 0, 0)); // openat
+        check(14, mem.read(call("__errno"), 4));
+        check(-1, call("readlinkat", -100, path, out, 64));
+        check(14, mem.read(call("__errno"), 4));
+      }
+      check(-1, call("syscall", 78, -100, link, 0, 64));
+      check(14, mem.read(call("__errno"), 4));
+      check(1, call("readlinkat", -100, link, out, 1));
+      mem.free(link);
+    }
     long exe = text("/proc/self/exe");
     check(0, call("lstat64", exe, out));
     check(0120000, mem.read(out + 16, 4) & 0170000);

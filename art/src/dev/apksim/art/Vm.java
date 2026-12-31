@@ -544,6 +544,8 @@ final class Vm {
     if (inherited != null) return AndroidContext.field(this, inherited, receiver);
     if (f.owner().equals(Descriptors.JAVA) && f.name().equals("descriptor") && f.type().equals("I") && receiver instanceof Obj o)
       return Descriptors.number(this, o);
+    GuestMember member = GuestMember.flagsOwner(f, receiver);
+    if (member != null) return member.accessFlags;
     if (f.owner().equals(GuestLoaders.BASE) && f.name().equals("pathList") && receiver instanceof Obj o)
       return loaders.pathList(o);
     if (f.owner().equals(GuestPathList.TYPE) && receiver instanceof Obj o && o.data instanceof GuestPathList list)
@@ -556,6 +558,8 @@ final class Vm {
   }
 
   void put(FieldRef f, Object receiver, Object value) {
+    GuestMember member = GuestMember.flagsOwner(f, receiver);
+    if (member != null) { member.accessFlags = (int) value; return; }
     if (f.owner().equals(Descriptors.JAVA) && f.name().equals("descriptor") && f.type().equals("I") && receiver instanceof Obj o) {
       Descriptors.number(o, (int) value);
       return;

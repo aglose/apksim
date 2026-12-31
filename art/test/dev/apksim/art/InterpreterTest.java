@@ -43,7 +43,33 @@ public final class InterpreterTest {
     try { r.run(); return false; } catch (RuntimeException e) { return true; }
   }
 
+  private static void finalFields() throws Exception {
+    Vm vm = new Vm(List.of(fixture("fixture-d8-debug.dex")), "fixture");
+    // The fixture exercises per-Field flags, caller visibility and primitive writes for target 36.
+    vm.framework.manifest = Apk.read(Path.of("testapks/platform-fixture/platform-fixture.apk")).manifest();
+    expect(36, vm.framework.targetSdk());
+    StringBuilder errors = new StringBuilder();
+    vm.callStatic("Lfixture/FinalFields;", "run", "(Ljava/lang/StringBuilder;)V", errors);
+    expect("", errors.toString());
+
+    // At target 37 a copy of the flags cannot make a static final writable.
+    Vm current = new Vm(List.of(fixture("fixture-d8-debug.dex")), "fixture");
+    String field = "(Ljava/lang/String;)Ljava/lang/reflect/Field;";
+    Object value = current.call(current.classObject("Lfixture/hidden/Finals;"), "getDeclaredField", field, "I");
+    Object flags = current.call(current.classObject("Ljava/lang/reflect/Field;"), "getDeclaredField", field, "accessFlags");
+    current.call(value, "setAccessible", "(Z)V", 1);
+    current.call(flags, "setAccessible", "(Z)V", 1);
+    String set = "(Ljava/lang/Object;I)V";
+    current.call(flags, "setInt", set, value, java.lang.reflect.Modifier.PRIVATE | java.lang.reflect.Modifier.STATIC);
+    try {
+      current.call(value, "setInt", set, null, 42);
+      throw new AssertionError("wrote a static final field at target 37");
+    } catch (Vm.Thrown t) { if (!(t.value instanceof IllegalAccessException)) throw t; }
+    expect(1, current.call(value, "getInt", "(Ljava/lang/Object;)I", (Object) null));
+  }
+
   public static void main(String[] args) throws Exception {
+    finalFields();
     // 6,000 calls with array updates, then 40-parameter range invokes inside <clinit> and two overloads.
     for (String file : List.of("long-block.dex", "wide-calls.dex")) {
       Vm vm = new Vm(List.of(fixture(file)), "fixture");

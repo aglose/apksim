@@ -236,12 +236,18 @@ final class ArmTime {
     };
   }
 
-  // Linux POSIX timers without notifications. Only queries observe expiration, so
-  // they need no host timer or helper thread. CPU timers stay with their creator's clock.
+  // Linux POSIX timers. SIGEV_NONE needs only a clock query. A SIGEV_THREAD_ID
+  // timer stores the guest pthread identity so a reused TID cannot inherit it.
   private static final class Timer {
-    final int clock;
+    final int clock, signal;
+    final long target, value;
     long due, interval;
-    Timer(int clock) { this.clock = clock; }
+    Timer(int clock, long target, int signal, long value) {
+      this.clock = clock;
+      this.target = target;
+      this.signal = signal;
+      this.value = value;
+    }
     long remaining(long now) {
       if (due == 0) return 0;
       if (due > now) return due - now;
@@ -250,23 +256,79 @@ final class ArmTime {
   }
   private final java.util.Map<Integer, Timer> timers = new java.util.HashMap<>();
 
-  synchronized long timer(int syscall, long[] x) {
+  private boolean running;
+
+  synchronized void threadEnded(long thread) {
+    if (!running) return;
+    for (Timer t : timers.values()) if (t.target == thread) t.due = 0;
+    notifyAll();
+  }
+
+  // One VM-managed worker while there are armed notifications. It sleeps on
+  // the nearest deadline and rechecks clocks that can advance at a different rate.
+  private synchronized void notifications() {
+    try {
+      while (!rt.vm.threads.closed) {
+        long delay = Long.MAX_VALUE;
+        for (var entry : timers.entrySet()) {
+          Timer t = entry.getValue();
+          if (t.target == 0 || t.due == 0) continue;
+          long now = now(t.clock);
+          if (now < 0) { t.due = 0; continue; }
+          if (now >= t.due) {
+            int missed = t.interval == 0 ? 0 : (int) Math.min(Integer.MAX_VALUE, (now - t.due) / t.interval);
+            long next = t.remaining(now);
+            t.due = next == 0 ? 0 : now + Math.min(next, Long.MAX_VALUE - now);
+            if (rt.signals.send(t.target, t.signal, new ArmSignals.TimerEvent(entry.getKey(), missed, t.value)) != 0)
+              t.due = 0; // target exited
+          }
+          if (t.due != 0) {
+            long left = t.due - now;
+            if (t.clock <= 0 || t.clock == 2) left = Math.min(left, 50_000_000L);
+            delay = Math.min(delay, left);
+          }
+        }
+        if (delay == Long.MAX_VALUE) return;
+        TimeUnit.NANOSECONDS.timedWait(this, Math.max(1_000_000L, delay));
+      }
+    } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    finally { running = false; }
+  }
+
+  long timer(int syscall, long[] x) { return timer(syscall, x, 4); }
+
+  private synchronized long timer(int syscall, long[] x, int width) {
+    try { return updateTimer(syscall, x, width); }
+    catch (ArmMemory.Fault fault) { return -14; }
+  }
+
+  private long updateTimer(int syscall, long[] x, int width) {
     int id = (int) x[0];
     if (syscall == 107) { // timer_create
       if (x[2] == 0) return -14;
-      if (x[1] == 0 || mem.read(x[1] + 12, 4) != 1) return -95; // SIGEV_NONE only
+      if (x[1] == 0) return -95;
+      int notify = (int) mem.read(x[1] + 12, 4), signal = 0;
+      long target = 0, value = 0;
+      if (notify == 4 && rt.host == null) { // SIGEV_THREAD_ID in the interpreter
+        signal = (int) mem.read(x[1] + 8, 4);
+        int tid = (int) mem.read(x[1] + 16, 4);
+        if (signal < 1 || signal > 64 || tid <= 0) return -22;
+        target = rt.signals.pthread(tid);
+        if (target == 0) return -22;
+        value = mem.read(x[1], 8);
+      } else if (notify != 1) return -95; // SIGEV_NONE
       if (id == 3) id = threadClock(rt.vm.threads.tid());
       if (now(id) < 0) return -22;
       if (timers.size() >= 1024) return -11;
-      int key = 0;
+      int key = 1;
       while (timers.containsKey(key)) key++;
-      mem.write(x[2], 4, key);
-      timers.put(key, new Timer(id));
+      mem.write(x[2], width, key);
+      timers.put(key, new Timer(id, target, signal, value));
       return 0;
     }
     Timer t = timers.get(id);
     if (t == null) return -22;
-    if (syscall == 111) { timers.remove(id); return 0; }
+    if (syscall == 111) { timers.remove(id); notifyAll(); return 0; }
     long now = now(t.clock);
     if (now < 0) return -22;
     long interval = 0, due = 0, old = x[1];
@@ -284,8 +346,15 @@ final class ArmTime {
       libc.looper.putTime(old + 16, t.remaining(now));
     }
     if (syscall == 110) {
+      if (due != 0 && t.target != 0 && rt.signals.send(t.target, 0, 0) != 0) return -3;
+      if (due != 0 && t.target != 0 && !running) {
+        try { rt.vm.threads.serviceWorker("POSIX timers", this::notifications).start(); }
+        catch (java.util.concurrent.RejectedExecutionException | OutOfMemoryError e) { return -11; }
+        running = true;
+      }
       t.interval = interval;
       t.due = due;
+      notifyAll();
     }
     return 0;
   }
@@ -293,6 +362,18 @@ final class ArmTime {
   ArmImport bind(String name) {
     ArmMemory m = mem;
     return switch (name) {
+      case "timer_create", "timer_settime", "timer_gettime", "timer_delete" -> (cpu, s) -> {
+        // Bionic's timer_t is pointer-sized. The kernel writes a 32-bit timer ID.
+        int op = switch (name) {
+          case "timer_create" -> 107;
+          case "timer_gettime" -> 108;
+          case "timer_settime" -> 110;
+          default -> 111;
+        };
+        long result = timer(op, cpu.x, 8);
+        if (result < 0) { libc.errno(cpu, (int) -result); return -1; }
+        return result;
+      };
       case "time" -> (cpu, s) -> {
         long now = Math.floorDiv(System.currentTimeMillis(), 1000);
         if (cpu.x[0] != 0) m.write(cpu.x[0], 8, now);
