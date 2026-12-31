@@ -112,13 +112,20 @@ class Drawables {
     });
   }
 
+  private void paint(GuestCanvas c) {
+    draw(c);
+    // A custom view can draw an animated drawable without registering a callback.
+    // Its next frame then invalidates the window alone.
+    if (asked) c.liveContent();
+  }
+
   // ---- calls on any drawable, the app's own classes included ----
 
   private static Drawables plain(Obj d) { return d.type.startsWith(PACKAGE) ? (Drawables) d.data : null; }
 
   static void draw(Vm vm, Obj d, GuestCanvas c) {
     Drawables host = plain(d);
-    if (host != null) host.draw(c);
+    if (host != null) host.paint(c);
     else vm.call(d, "draw", GuestCanvas.DRAW, c.peer);
   }
   static int width(Vm vm, Obj d) { Drawables h = plain(d); return h != null ? h.width() : (int) vm.call(d, "getIntrinsicWidth", "()I"); }
@@ -290,7 +297,7 @@ class Drawables {
         Geometry.set(out, left, top, right, bottom);
         return a.length == 0 ? out : null;
       }
-      case "draw" -> draw((GuestCanvas) Gfx.data(a[0]));
+      case "draw" -> paint((GuestCanvas) Gfx.data(a[0]));
       case "getIntrinsicWidth" -> { return width(); }
       case "getIntrinsicHeight" -> { return height(); }
       case "getMinimumWidth", "getMinimumHeight" -> {

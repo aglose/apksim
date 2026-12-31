@@ -126,6 +126,8 @@ final class Windows {
     if (recording != null && vm.threads.isMain()) recording.flush(this);
   }
 
+  // Committed onDraw commands have their own budget, independent of test recording.
+  final MovieFrames content = new MovieFrames(null);
   volatile MovieFrames movie;
   boolean captureChild;
   private Screen remoteTouch;

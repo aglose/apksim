@@ -63,6 +63,7 @@ final class ArmMemory {
     Backing file;     // where the contents come from at the first access
     long offset;
     boolean exposedToWrites;
+    byte maxProt = -1; // Linux protection mask at mmap of a SharedMemory, unrestricted elsewhere
     Page(long base, byte[] data) { this.base = base; this.data = data; }
   }
 
@@ -137,6 +138,8 @@ final class ArmMemory {
   }
 
   private void publish(Page p) {
+    // A SharedMemory view can start part way into a larger array. Only slow() knows its array offset.
+    if (p.maxProt >= 0) return;
     int index = (int) (p.base >>> SHIFT);
     if (p.file != null && p.data != null && (p.prot & (WRITE * 0x1111111111111111L)) != 0)
       p.exposedToWrites = true;
@@ -261,6 +264,15 @@ final class ArmMemory {
     return true;
   }
 
+  /** mprotect below the anonymous mappings. Check the entire range before changing any page. */
+  synchronized boolean reprotect(long start, long end, int prot) {
+    if (!mapped(start, end)) return false;
+    for (long a = start; a < end; a = (a & -PAGE) + PAGE)
+      if ((prot & ~page(a).maxProt) != 0) return false;
+    protect(start, end, ArmMaps.readable(prot));
+    return true;
+  }
+
   /** The access of the 4 KiB at this address. */
   synchronized int access(long address) {
     Page p = page(address);
@@ -288,7 +300,7 @@ final class ArmMemory {
   /** Code that cannot change without a mprotect first. A guest compiler's writable code stays with the interpreter. */
   boolean fixedCode(long address) {
     Page p = page(address);
-    return p != null && (p.prot >>> (int) (address >>> 12 & 15) * 4 & (EXEC | WRITE)) == EXEC;
+    return p != null && p.maxProt < 0 && (p.prot >>> (int) (address >>> 12 & 15) * 4 & (EXEC | WRITE)) == EXEC;
   }
 
   boolean mapped(long address) {
@@ -299,7 +311,7 @@ final class ArmMemory {
 
   boolean readOnly(long address) {
     Page p = page(address);
-    return p != null && (p.prot >>> (int) (address >>> 12 & 15) * 4 & (READ | WRITE)) == READ;
+    return p != null && p.maxProt < 0 && (p.prot >>> (int) (address >>> 12 & 15) * 4 & (READ | WRITE)) == READ;
   }
 
   /** The page behind an access that the tables do not answer: one whose 4 KB parts differ in what they allow. */
@@ -600,7 +612,8 @@ final class ArmMemory {
   int fetch(long address) {
     if ((address & 3) != 0) throw fault("unaligned fetch", address);
     Page p = page(address);
-    if (p == null || p.data == null || (p.prot >>> (int) (address >>> 12 & 15) * 4 & EXEC) == 0) p = slow(address, 4, EXEC);
+    if (p == null || p.data == null || p.maxProt >= 0 || (p.prot >>> (int) (address >>> 12 & 15) * 4 & EXEC) == 0)
+      p = slow(address, 4, EXEC);
     return (int) ArmRaw.r4(p.data, (int) (address - p.base));
   }
 
@@ -761,22 +774,36 @@ final class ArmMemory {
   /** Give an existing array a guest address, e.g. a file that two descriptors map. Java and guest see each other's writes. */
   synchronized long allocateShared(byte[] bytes) {
     if (host != null) return hostShare(bytes);
-    int length = Math.max(PAGE, bytes.length + PAGE - 1 & -PAGE);
+    if (mapped + bytes.length > LIMIT) throw new IllegalArgumentException("ARM64 guest memory limit exceeded");
+    long base = mapShared(bytes, 0, bytes.length, READ | WRITE, -1);
+    if (base == -1) throw new IllegalArgumentException("ARM64 shared mapping space exhausted");
+    return base;
+  }
+
+  /** A translated mapping of a guest array. Each view has its own page permissions and lifetime. */
+  synchronized long mapShared(byte[] bytes, int offset, int size, int access, int maxProt) {
+    java.util.Objects.checkFromIndexSize(offset, size, bytes.length);
+    if (mapped + bytes.length > LIMIT) return -1;
+    int length = Math.max(PAGE, size + PAGE - 1 & -PAGE);
     long base = IMAGE_END + (256L << 20);
     for (Map.Entry<Long, Long> r : shared.entrySet()) {
       if (r.getKey() - base >= length) break;
       base = r.getValue();
     }
-    if (base + length > ANONYMOUS) throw new IllegalArgumentException("ARM64 shared mapping space exhausted");
-    if (mapped + bytes.length > LIMIT) throw new IllegalArgumentException("ARM64 guest memory limit exceeded");
+    if (base + length > ANONYMOUS) return -1;
     shared.put(base, base + length);
     for (long a = base; a < base + length; a += PAGE) {
-      Page p = new Page(base, bytes);
-      p.prot = 0xeeeeeeeeeeeeeeeeL; // MAPPED, READ and WRITE. slow() checks the array's own length.
+      Page p = new Page(base - offset, bytes);
+      p.maxProt = (byte) maxProt;
+      p.prot = (MAPPED | access) * 0x1111111111111111L;
+      if (maxProt >= 0 && base + size - a < PAGE) {
+        int parts = (int) (base + size - a + 4095) >>> 12;
+        p.prot >>>= 64 - parts * 4;
+      }
       create(a);
       pages[(int) (a >>> SHIFT + 9)][(int) (a >>> SHIFT) & 511] = p;
     }
-    if (length == PAGE) rd[(int) (base >>> SHIFT)] = wr[(int) (base >>> SHIFT)] = bytes; // the offsets agree
+    if (maxProt < 0 && length == PAGE) rd[(int) (base >>> SHIFT)] = wr[(int) (base >>> SHIFT)] = bytes; // the offsets agree
     mapped += bytes.length;
     return base;
   }

@@ -121,14 +121,52 @@ final class GuestCanvas implements AutoCloseable {
   MovieFrames.Picture beginChild(Widget w) {
     if (!(log instanceof MovieFrames.Picture parent)) return null;
     MovieFrames frames = movie;
-    parent.add(out -> Drawing.replay(w, out, frames));
+    parent.live = true; // a child has its own display list, outside the parent's onDraw
+    if (frames != null) parent.add(out -> Drawing.replay(w, out, frames));
     log = DISCARD;
     return parent;
   }
 
   void endChild(MovieFrames.Picture parent) { if (parent != null) log = parent; }
 
+  // A movie may still use this frame, but a later window draw needs live content.
+  void liveContent() { if (log instanceof MovieFrames.Picture picture) picture.live = true; }
+
+  private Widget rendering;
+
   void render(Widget w, Animations.Transform moving) {
+    Widget parent = rendering;
+    rendering = w;
+    try { renderView(w, moving); }
+    finally { rendering = parent; }
+  }
+
+  // Retain the app's drawing on a View or ViewGroup. Background, decorations, clips and
+  // properties are outside onDraw. Platform widgets can also draw live surfaces,
+  // selections and drawables that the dry traversal skips.
+  void onDraw(Widget w) {
+    if (w == rendering && (w.getClass() == Widget.class || w instanceof Group) && w.attached) {
+      MovieFrames content = w.vm.framework.windows.content;
+      if (dry) {
+        List<Consumer<GuestCanvas>> outer = log;
+        content.forget(w);
+        MovieFrames.Picture picture = content.new Picture(null);
+        log = picture;
+        try { w.up("onDraw", DRAW, peer); }
+        finally { log = outer; }
+        if (!picture.live) content.keep(w, picture);
+        if (outer instanceof MovieFrames.Picture capture) capture.append(picture);
+        return;
+      }
+      if (!recording() && peer.type.equals(RenderNodes.CANVAS)) {
+        MovieFrames.Picture picture = content.get(w);
+        if (picture != null) { play(picture); return; }
+      }
+    }
+    w.up("onDraw", DRAW, peer);
+  }
+
+  private void renderView(Widget w, Animations.Transform moving) {
     MovieFrames frames = movie;
     if (frames == null) { w.vRender(peer); return; }
     frames.forget(w);
@@ -594,7 +632,11 @@ final class GuestCanvas implements AutoCloseable {
     }
     if (state.clip.isEmpty()) return;
     Mat t = total();
-    if (ink.pathEffect != null) shape = Paths.effect(shape, ink);
+    // A stamp turns a stroke into a fill. Keep the recorded paint intact for the next playback.
+    if (ink.pathEffect != null) {
+      ink = new Ink(ink);
+      shape = Paths.effect(shape, ink);
+    }
     if (ink.style == 0) {
       boolean inverse = shape instanceof Paths.Trace trace && trace.inverse;
       Shape device = t.map(shape);

@@ -28,6 +28,7 @@ final class MovieFrames {
     final Animations.Transform moving;
     private long images;
     private boolean full, playing;
+    boolean live;
 
     Picture(Animations.Transform moving) { this.moving = moving; }
 
@@ -35,6 +36,12 @@ final class MovieFrames {
       if (playing) return; // a custom group can reference an ancestor that was clean when it drew
       playing = true;
       try { c.play(this); } finally { playing = false; }
+    }
+
+    void append(Picture part) {
+      images += part.images;
+      if (!full && !part.full && fits(part.size())) addAll(part);
+      else { clear(); full = true; }
     }
 
     void image(BufferedImage source) { images += (long) source.getWidth() * source.getHeight(); }

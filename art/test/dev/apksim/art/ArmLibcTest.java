@@ -470,6 +470,34 @@ final class ArmLibcTest {
     check(0, call("close", source));
   }
 
+  /** A map keeps its original protection limit after the region loses write access and its descriptors close. */
+  private void sharedMemory() {
+    int before = mem.used();
+    int size = ArmMemory.PAGE + 4096;
+    check(-22, call("ASharedMemory_create", 0, 0));
+    long fd = call("ASharedMemory_create", 0, size);
+    check(-1, call("mmap", 0, Long.MAX_VALUE, 1, 1, fd, 4096));
+    check(22, mem.read(call("__errno"), 4));
+    long first = call("mmap", 0, size, 1, 1, fd, 0);
+    check(0, call("ASharedMemory_setProt", fd, 1));
+    long view = call("mmap", 0, ArmMemory.PAGE, 1, 1, fd, 4096);
+    check(0, call("close", fd));
+    check(-1, call("mprotect", first + size, 4096, 3)); // the unused part of the last 64 KiB
+    check(0, call("mprotect", first + ArmMemory.PAGE, 4096, 3));
+    mem.write(first + ArmMemory.PAGE, 4, 123);
+    check(123, mem.read(view + ArmMemory.PAGE - 4096, 4));
+    check(-1, call("mprotect", view + 4096, 4096, 3));
+    check(13, mem.read(call("__errno"), 4));
+    try {
+      mem.write(view, 4, 1);
+      throw new AssertionError("write through a read-only shared mapping");
+    } catch (ArmMemory.Fault expected) {}
+    check(0, call("munmap", first, size));
+    check(123, mem.read(view + ArmMemory.PAGE - 4096, 4));
+    check(0, call("munmap", view, ArmMemory.PAGE));
+    check(before, mem.used());
+  }
+
   private void events(long out) {
     long fd = call("eventfd", 0, 0x80800);
     long poll = call("epoll_create1", 0);
@@ -697,6 +725,7 @@ final class ArmLibcTest {
     nativeFiles(out);
     glob(out);
     sharedDescriptors(out);
+    if (mem.host == null) sharedMemory();
     events(out);
     arithmetic();
     numbers();

@@ -27,7 +27,7 @@ final class ArmMaps {
 
   // Linux allows a write-only or executable mapping to be read too. An app may have writable code: its JIT needs it.
   private static boolean valid(int prot) { return (prot & ~7) == 0; }
-  private static int readable(int prot) { return prot == 0 ? 0 : access(prot | 1); }
+  static int readable(int prot) { return prot == 0 ? 0 : access(prot | 1); }
 
   private boolean room(long length) { return length <= ArmMemory.LIMIT - mem.used(); }
 
@@ -105,11 +105,7 @@ final class ArmMaps {
     if (mem.host != null) return length > 0 && mem.host.protect(base, length, prot);
     if (length <= 0 || (base & 4095) != 0 || base < 0 || length > HIGH - base || !valid(prot)) return false;
     long end = base + pages(length);
-    if (base < LOW) {
-      if (!mem.mapped(base, end)) return false;
-      mem.protect(base, end, readable(prot));
-      return true;
-    }
+    if (base < LOW) return mem.reprotect(base, end, prot);
     if (!contains(base, end)) return false;
     if (prot == 0) mem.revoke(base, end);
     else {

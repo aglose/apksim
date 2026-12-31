@@ -25,6 +25,7 @@ final class Drawing {
 
   static void draw(Vm vm, Obj d, GuestCanvas c) {
     if (c.dry && d.type.startsWith("Landroid/")) {
+      c.liveContent();
       if (c.recordingView()) MovieFrames.drawable(d, c);
       return;
     }
@@ -45,6 +46,8 @@ final class Drawing {
     boolean draw = w.drawDirty;
     w.drawDirty = w.childDirty = false;
     w.vComputeScroll();
+    // Query guest overrides during traversal, never from PixelCopy or movie playback.
+    if (draw || w.drawDirty) w.overlapping = w.getHasOverlappingRendering();
     return draw || w.drawDirty;
   }
 
@@ -73,7 +76,10 @@ final class Drawing {
     Vm vm = w.vm;
     boolean dry = c.dry;
     if (dry && !w.drawDirty && !w.childDirty && w.animation == null) return false; // a hidden one still ends its animation
-    beginDraw(w);
+    // Reading window pixels or explicitly drawing into a bitmap must not consume
+    // a pending invalidation before traversal records the new content.
+    if (dry) beginDraw(w);
+    else w.vComputeScroll();
     boolean more = false;
     Animations.Transform moving = null;
     if (w.animation != null) {
@@ -86,7 +92,10 @@ final class Drawing {
         moving = null;
       }
     }
-    if (w.visibility != 0 && moving == null && !w.fading || w.width <= 0 || w.height <= 0) { w.drawDirty = w.childDirty = false; return more; }
+    if (w.visibility != 0 && moving == null && !w.fading || w.width <= 0 || w.height <= 0) {
+      if (dry) w.drawDirty = w.childDirty = false;
+      return more;
+    }
     if (paint(w, c, moving, null) && more && !dry) vm.framework.invalidate();
     return more;
   }
@@ -104,6 +113,7 @@ final class Drawing {
     float alpha = Math.max(0, Math.min(1, w.alphaF * w.transitionAlpha * (moving == null ? 1 : moving.alpha)));
     if (alpha <= 0 && !dry) return false;
     int count = c.save();
+    float before = c.fade(1);
     try {
       AffineTransform place = AffineTransform.getTranslateInstance(w.l, w.t);
       if (moving != null) place.concatenate(moving.matrix);
@@ -129,15 +139,18 @@ final class Drawing {
       if (w.reveal != null) c.clip(w.reveal, "INTERSECT");
       if (w.clipOutline && outline != null) c.clip(outline, "INTERSECT");
       // A view with a layer paints into an image of its own size, so a blend mode it paints with sees only its own pixels.
-      if (!dry && (alpha < 1 || w.renderEffect != null || w.layerType != 0)) {
+      if (!dry && (w.renderEffect != null || w.layerType != 0 || alpha < 1 && w.overlapping)) {
         GuestCanvas.Ink ink = w.layerPaint == null ? new GuestCanvas.Ink() : new GuestCanvas.Ink(GuestCanvas.ink(w.layerPaint));
         ink.color = Math.round((w.layerPaint == null ? 255 : ink.color >>> 24) * alpha) << 24;
         c.saveLayer(clip || w.layerType != 0 ? bounds : null, ink, w.renderEffect == null ? null : Effects.effect(w.renderEffect));
-      }
+      } else if (!dry) c.fade(alpha);
       if ((w.scrollX | w.scrollY) != 0) c.concat(AffineTransform.getTranslateInstance(-w.scrollX, -w.scrollY));
       if (replay != null) replay.play(c);
       else c.nested(w.width, w.height, () -> c.render(w, moving));
-    } finally { while (c.saveCount() > count) c.restore(); }
+    } finally {
+      while (c.saveCount() > count) c.restore();
+      c.unfade(before);
+    }
     return true;
   }
 

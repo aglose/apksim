@@ -428,8 +428,16 @@ final class ArmLibc {
     } else {
       Descriptors.SharedBlock sb = files.sharedBlock((int) x[4]);
       if (sb != null) {
-        if ((flags & 3) == 0 || b <= 0 || x[5] < 0 || (x[5] & 4095) != 0 || x[5] + b > sb.size()) return fail(cpu, 22);
-        if ((prot & ~sb.protection()) != 0) return fail(cpu, 1);
+        if ((flags & 3) == 0 || b <= 0 || x[5] < 0 || (x[5] & 4095) != 0 || b > sb.size() - x[5]) return fail(cpu, 22);
+        int may = sb.protection(); // setProtect limits future maps, never the ones already made
+        if ((prot & ~may) != 0) return fail(cpu, 1);
+        if ((flags & 3) == 1 && mem.host == null) {
+          if ((flags & 16) != 0) return fail(cpu, 22); // an array alias cannot replace an arbitrary address
+          result = mem.mapShared(sb.bytes, (int) x[5], (int) b, ArmMaps.readable(prot), may);
+          if (result == -1) return fail(cpu, 12);
+          mappings.put(result, (int) b);
+          return result;
+        }
         if ((flags & 3) == 1 && a == 0 && x[5] == 0) {
           result = mem.allocateShared(sb.bytes);
           mappings.put(result, (int) b);
@@ -936,6 +944,7 @@ final class ArmLibc {
       };
       case "ASharedMemory_create" -> (cpu, s) -> {
         long size = cpu.x[1];
+        if (size == 0) return -22; // libandroid returns -EINVAL directly for an empty region
         if (size < 0 || size > (256L << 20)) return fail(cpu, 22);
         return files.addShared(cpu, new Descriptors.SharedRegion((int) size), 0x80002);
       };
@@ -947,16 +956,20 @@ final class ArmLibc {
         Descriptors.SharedBlock sb = files.sharedBlock((int) cpu.x[0]);
         if (sb == null) return fail(cpu, 22);
         int prot = (int) cpu.x[1];
-        if ((prot & ~7) != 0 || !sb.setProtect(prot)) return fail(cpu, 13);
+        if (!sb.setProtect(prot)) return fail(cpu, 22);
         return 0;
       };
       case "ASharedMemory_dupFromJava" -> (cpu, s) -> {
         Object obj = s.refs.ref(cpu.x[1]);
-        if (obj == null) return -1;
+        if (!(obj instanceof Vm.Obj memory) || !memory.type.equals("Landroid/os/SharedMemory;")) return -1;
         Object pfd;
-        try { pfd = rt.vm.call(obj, "getFdDup", "()Landroid/os/ParcelFileDescriptor;"); }
+        try { pfd = rt.vm.call(memory, "getFdDup", "()Landroid/os/ParcelFileDescriptor;"); }
         catch (Vm.Thrown t) { return -1; }
         if (!(pfd instanceof Vm.Obj o) || !(o.data instanceof Descriptors.Fd fd)) return -1;
+        if (!(fd.input instanceof Descriptors.SharedBlock)) {
+          Descriptors.close(rt.vm, fd);
+          return -1;
+        }
         return (int) rt.vm.call(o, "detachFd", "()I");
       };
       case "copy_file_range", "splice", "close_range" -> (cpu, s) -> fail(cpu, 38); // newer than what callers can rely on

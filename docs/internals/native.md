@@ -21,6 +21,12 @@ instructions. A translated bundled SQLite driver executed opens, prepares and st
 Guest sockets follow the network options. Loopback within the VM still works offline. EGL contexts are on the GPU
 where ANGLE is (rendering.md "ART on the GPU").
 
+Translated `ASharedMemory` and Java's `SharedMemory` use the same `Descriptors.SharedRegion` array.
+`ArmMemory.mapShared` gives each `MAP_SHARED` view its own guest pages. A page keeps the region's protection
+mask at map time for `mprotect`, even after close. The array may begin before the view, so accesses use
+the checked path with the array offset. No fixed placement or partial unmap for these views.
+Checked by `ArmLibcTest` (offset aliases and page protection) and `NativeLoaderTest`'s three shared memory tests.
+
 `ArmWalk` uses `GuestFiles` for `fts_*`, `ftw`, `nftw` and `glob`. The guest reads Android LP64 structures
 and supplies the comparator and callbacks. The walk keeps each parent entry through its second visit and updates
 all live entries when their shared path buffer moves. A walk that changes directory sets the base of relative

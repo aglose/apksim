@@ -12,6 +12,7 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.LocalTime;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.imageio.*;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
 
@@ -23,7 +24,8 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
 final class ScreenStream implements FrameStream.Engine {
   private static final long BAR_CHECK_MS = 50;
   private final Control control;
-  private volatile boolean round, wanted;
+  private volatile boolean round;
+  private final AtomicBoolean wanted = new AtomicBoolean();
   private volatile String drawn; // what the bars were last drawn for
   private long checked;
   private ByteBuffer surface;
@@ -43,8 +45,7 @@ final class ScreenStream implements FrameStream.Engine {
     round = fw.profile.watch();
     boolean away = fw.behind.away && !fw.launcher.isShown();
     FrameStream.hidden(away);
-    boolean send = wanted | changed;
-    wanted = false;
+    boolean send = wanted.getAndSet(false) || changed;
     long now = System.nanoTime() / 1_000_000;
     if (FrameStream.drawsBars() && (send || now - checked >= BAR_CHECK_MS)) {
       checked = now;
@@ -241,7 +242,7 @@ final class ScreenStream implements FrameStream.Engine {
   }
   @Override public boolean round() { return round; }
   @Override public void redraw() {
-    wanted = true;
+    wanted.set(true);
     control.requests.offer(new Control.Request(null)); // a full queue wakes the main thread already
   }
   @Override public void streaming(boolean now) {}

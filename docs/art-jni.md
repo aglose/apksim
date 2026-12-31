@@ -141,6 +141,8 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
 - **Sockets** between threads of the app stay inside the VM, also with `--no-network`, and so does a Java `Socket` to a
   loopback port on which native code listens. Other connections need the network.
 - **libandroid**: loopers, assets, `ANativeWindow_lock` on surfaces, bitmaps, hardware buffers in memory, and the Choreographer.
+  `ASharedMemory` and Java's `SharedMemory` share bytes through guest descriptors. A protection change limits new
+  shared mappings. Earlier mappings keep their access. Map without `MAP_FIXED` and unmap the whole view at once.
   Native frame callbacks and callbacks for pipes, socket pairs, eventfds and timerfds run
   on the main looper, a HandlerThread or a native thread calling `ALooper_pollOnce`.
   Vsync callbacks report one frame timeline. Network sockets and inotify require native polling.

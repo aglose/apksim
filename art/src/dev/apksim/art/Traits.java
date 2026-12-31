@@ -73,7 +73,11 @@ abstract class Traits extends View {
   // ---------------------------------------------------------------- drawing details
 
   long getDrawingTime() { return attached ? vm.framework.now() : 0; }
-  boolean getHasOverlappingRendering() { return (int) vm.call(peer, "hasOverlappingRendering", "()Z") != 0; }
+  Boolean forcedOverlap;
+  boolean getHasOverlappingRendering() {
+    if (forcedOverlap != null) return forcedOverlap;
+    return has("hasOverlappingRendering", "()Z") ? (int) up("hasOverlappingRendering", "()Z") != 0 : self().hasOverlappingRendering();
+  }
   Obj getAnimationMatrix() { return self().matrixPeer; }
   int getDrawingCacheQuality() { return 0; }
   int getDrawingCacheBackgroundColor() { return 0; }

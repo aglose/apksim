@@ -280,6 +280,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   shadows, `RenderNode`, `RenderEffect` and `Picture`. PNG, JPEG, GIF and WebP decode, and WebP is written without
   loss whatever quality is asked. In software, `RuntimeShader` compiles the AGSL language to JVM code that runs on all processor
   cores. A costly shader over the whole screen (several layers of noise) takes about a tenth of a second a frame. Every XML drawable is supported, including ripples, adaptive icons and animated vectors.
+- Window captures reuse a custom View's last drawn content across changes to its position,
+  rotation, scale or alpha. Call `invalidate()` when its drawing changes. Views that report
+  no overlapping content apply alpha to each draw unless they have a layer or render effect.
+  Platform widgets, live drawables and very large recordings can still redraw during capture.
 - Software bitmap drawing converts between sRGB, its linear and extended variants, Display P3,
   BT.709, BT.2020 and Adobe RGB. `ImageDecoder` applies the target space before post-processing
   and honors the returned opacity. The decoders assume sRGB input. Solid fills with `SRC` or

@@ -39,11 +39,23 @@ to a hyphen-minus when the font lacks U+2010.
 `GuestGraphics` connects View drawing to guest DEX callbacks. `GuestCanvas` supplies a Java2D software
 canvas translated into view coordinates, including during a custom group's `super.dispatchDraw`.
 TextureView uses a premultiplied ARGB buffer and calls the app's surface listener after layout, on resize,
-post and detach. The first draw and screenshots rasterize immediately. An idle headless app retains only
-its requested texture buffers. ObjectAnimator advances float properties from the framework clock.
+post and detach. The first draw and screenshots rasterize immediately. Headless traversal keeps drawing commands
+without allocating a window-sized raster per view. ObjectAnimator advances float properties from the framework clock.
 The software path approximates elevation and normal blur masks with three moving averages on the shape's
 alpha. It has no hardware RenderNode display lists or hardware layer effects. Y rotation uses orthographic
-projection and grouped alpha can differ on overlapping children.
+projection. A view with overlapping content, a layer or an effect fades as one image.
+Otherwise `Drawing.paint` modulates each draw and restores the inherited alpha before the
+next sibling. Read `hasOverlappingRendering` during traversal so playback needs no guest call.
+
+`GuestCanvas` records a custom View or ViewGroup's `onDraw` commands during traversal.
+`Windows.content` uses the command and bitmap limits of `MovieFrames` separately from test movies.
+`PixelCopy` used to invoke `onDraw` again for clean children, exposing changes nobody had
+invalidated. Window rasterization now plays those commands under the current transform.
+A bitmap draw still runs the callback. Detach drops the list. Platform widgets with their
+own drawing, oversized lists, nested child drawing in `onDraw` and drawables asking for
+another frame use live drawing. Mutable bitmap and shader sources can still change.
+`RenderingUpgradeTest` checks sibling invalidation, transform-only updates and both alpha
+paths. `DrawingTest` covers repeated path stamps and an animated vector without a callback.
 
 `GraphicsTest` in `scripts/art-check.py` launches the unmodified shadow and picture fixtures. It checks
 pixels of all twelve cards, movement and reversal at fixed times, matching path and round rectangle

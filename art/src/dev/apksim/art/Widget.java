@@ -634,6 +634,7 @@ class Widget extends Traits implements Hosts.Peer {
       attached = false;
       MovieFrames movie = vm.framework.windows.movie;
       if (movie != null) movie.forget(this);
+      vm.framework.windows.content.forget(this);
       laidOut = false;
       forceLayout = true;
     }
@@ -1191,7 +1192,8 @@ class Widget extends Traits implements Hosts.Peer {
   void setLayerPaint(Obj paint) { layerPaint = paint; invalidate(); }
   void buildLayer() {}
   boolean hasOverlappingRendering() { return true; }
-  void forceHasOverlappingRendering(boolean v) {}
+  boolean overlapping = true;
+  void forceHasOverlappingRendering(boolean v) { forcedOverlap = v; overlapping = v; }
   void setDrawingCacheEnabled(boolean v) { cache = v; }
   boolean isDrawingCacheEnabled() { return cache; }
   private int cacheQuality, cacheColor;
@@ -1236,7 +1238,7 @@ class Widget extends Traits implements Hosts.Peer {
     GuestCanvas c = (GuestCanvas) canvas.data;
     background(c);
     FadingEdges.around(this, c, () -> {
-      if (has("onDraw", CANVAS)) up("onDraw", CANVAS, canvas); else onDraw(canvas);
+      if (has("onDraw", CANVAS)) c.onDraw(this); else onDraw(canvas);
       if (this instanceof Group || this instanceof Surfaces.Surface || has("dispatchDraw", CANVAS)) vDispatchDraw(canvas);
     });
     if (overlay != null) ((Overlay) overlay.data).draw(canvas);
