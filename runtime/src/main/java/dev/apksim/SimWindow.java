@@ -467,6 +467,9 @@ final class SimWindow {
     return headless ? null : nativeTakeText();
   }
 
+  /** Show the control owner and take a pending menu request (1 take, 2 release, 0 none). */
+  static native int nativeInputControl(int owner);
+
   /** Shows a menu item as on or off (a checkmark). */
   static void setMenuState(int tag, boolean on) {
     if (!headless) nativeSetMenuState(tag, on);

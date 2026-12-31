@@ -5,6 +5,10 @@ translates Windows paths. It runs an APK headless, takes screenshots, opens the 
 tests, and `apksim serve` gives an interactive session in your browser. To try a local window, use the optional
 interpreter below.
 
+To measure time through the first successful tap, run the [first-use benchmark](https://github.com/aglose/apksim/blob/main/website/docs/installation.md#measure-time-to-the-first-successful-tap)
+twice on Windows. Use `--route windows-art` for the local build and `--route docker` for a Linux
+container on Docker Desktop. Each route starts with fresh app data.
+
 ## Optional local interpreter
 
 The experimental [`--engine art` interpreter](art.md) runs DEX directly in a Windows Java process.

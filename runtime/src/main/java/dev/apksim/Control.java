@@ -19,6 +19,8 @@ final class Control {
   /** A command waiting to run on the Android main thread. */
   static class Pending {
     final String[] args;
+    // A socket thread waits until this command finishes before it admits another on this client.
+    WriteLease.Client client;
     private final CountDownLatch done = new CountDownLatch(1);
     private String result = "ok";
     private boolean failed;
@@ -60,18 +62,18 @@ final class Control {
     Host.wake();
   }
 
-  private static final WriteLease leases = new WriteLease();
+  static final WriteLease leases = new WriteLease();
 
   private Control() {}
 
   private static void serve(Socket socket) {
+    WriteLease.Client client = new WriteLease.Client();
     try (Socket s = socket;
         BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream()));
         PrintWriter out = new PrintWriter(s.getOutputStream(), true)) {
       s.setTcpNoDelay(true);  // replies are small and a tool may wait on each one
       String line;
       boolean first = true;
-      WriteLease.Client client = new WriteLease.Client();
       while ((line = in.readLine()) != null) {
         if (first) {
           first = false;
@@ -212,12 +214,20 @@ final class Control {
           }
         }
         Pending p = new Pending(args);
+        p.client = client;
         submit(p);
         String reply = p.await();
         out.println(answer(reply, p.failed, checked));
       }
     } catch (IOException | InterruptedException | RuntimeException e) {
       // The client went away (or sent a bad stream request).
+    } finally {
+      // Human possession belongs to this connection, unlike an automation lease resumed with an ID.
+      if (leases.holding(client)) {
+        Pending release = new Pending(new String[] {"claim", "release"});
+        release.client = client;
+        submit(release);
+      }
     }
   }
 

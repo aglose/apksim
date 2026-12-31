@@ -386,6 +386,13 @@ final class Session {
    * ends when the app does (the window closing, quit, a crash), by the instance's own exit.
    */
   private WebSocket nextTab(WebSocket closed) {
+    // A held session reuses its control socket. The next tab must not inherit a human lock or
+    // finish the previous tab's gesture. Order release before anything from its replacement.
+    if (tabClaim) {
+      lastTouch = null;
+      send("claim release", null);
+      tabClaim = false;
+    }
     WebSocket next = awaitRejoin(closed);
     if (next != null) return next;
     synchronized (this) {
@@ -3026,6 +3033,30 @@ final class Session {
 
   // ---------------------------------------------------------------- input
 
+  // Only the controlling tab reaches onMessage. Viewers never share the control socket.
+  // Set on the tab thread before submitting the claim, so a disconnect before the reply also releases it.
+  private boolean tabClaim;
+
+  private void inputOwner(String action) {
+    WebSocket tab = ws;
+    boolean change = !action.equals("status");
+    if (change) {
+      lastInput = System.currentTimeMillis();
+      lastTouch = null;
+      tabClaim = action.equals("take");
+      send(tabClaim ? "claim human" : "claim release", r -> {
+        if (!r.equals("ok")) tab.sendText("r input: handoff refused");
+      });
+    }
+    // Ordered on the same command connection after the runtime's acknowledgement. No lease ID
+    // ever crosses the WebSocket. Older runtimes do not know claim source, so hide the controls.
+    send("claim source", owner -> {
+      if (owner.matches("free|busy|mac|owned")) {
+        tab.sendText("d {\"inputOwner\":" + Http.q(owner) + ",\"handoff\":" + change + "}");
+      }
+    });
+  }
+
   private void onMessage(String text) {
     if (deviceSerial() != null) {
       // Issue 626: words only a simulated device has meaning for.
@@ -3075,6 +3106,10 @@ final class Session {
     }
     if (text.startsWith("y ")) {
       relayAnswer(text);
+      return;
+    }
+    if (text.startsWith("input ") && text.matches("input (status|take|release)")) {
+      if (deviceSerial() == null) inputOwner(text.substring(6));
       return;
     }
     if (text.equals("stats")) {

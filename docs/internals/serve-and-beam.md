@@ -193,6 +193,14 @@ with a kept session) whose port the tab hears as `d {"adb": PORT}`. The page has
 `scripts/shell-page-check.py URL` (the card, in Chrome), `scripts/beam-check.py APK --only adb` (the beam side, with the
 `adb` client when there is one). AdbServer now closes a connection whose packet header is not adb's (the command's
 complement in its last word), so a browser's request to the port is never read as a command.
+Input ownership (docs/serve.md "Take control from automation"). The page asks for `input status`
+when it gets stats. `Session.inputOwner` sends `claim source` on the same socket as the tab's writes.
+A take or release goes first so the page only enables input after Host has dealt with the change.
+The page drops pending wheel, pointer and text composition work. A held or detached session reuses
+the control connection, so `nextTab` queues release before any new tab can write. This also covers
+a tab closing while its claim is in flight. Viewers have their own read-only protocol. See
+`scripts/shell-page-check.py`, `serve-check.py --rejoin-only` and `share-check.py`.
+
 Shared sessions (docs/serve.md "Shared sessions"): with `--allow-share` (off by default) a session's tab is told a key
 (`i`'s `share`) and its link `/?join=ID&key=KEY` lets others watch, view only, without the server's token (the page and
 `/ws?join=` only; `Serve.joinTarget`, `joinSocket`); `--max-viewers N` (100) a session. `serve/Viewers`: every frame

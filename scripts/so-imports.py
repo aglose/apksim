@@ -102,13 +102,14 @@ def answered(mac, arch="arm64"):
     return names
 
 
-def loader_tables(mac):
+def loader_tables(mac, only_abi=None):
     """Match is_system_lib: every other DT_NEEDED name must come from the APK."""
     source = (ROOT / "native/elfloader.c").read_text()
     table = re.search(r"static int is_system_lib\([^)]*\)\s*\{\s*static const char \*sys\[\] = \{([^}]+)\}", source)
     if not table or not re.fullmatch(r'(?:\s*"[^"]+",)+\s*NULL', table[1]):
         raise ValueError("cannot read is_system_lib in native/elfloader.c")
-    return {"system": re.findall(r'"([^"]+)"', table[1]), "symbols": {abi: sorted(answered(mac, arch)) for abi, arch in ABIS.items()}}
+    return {"system": re.findall(r'"([^"]+)"', table[1]), "symbols": {abi: sorted(answered(mac, arch)) for abi, arch in ABIS.items()
+                                                       if only_abi is None or only_abi == abi}}
 
 
 def missing(libs, names):

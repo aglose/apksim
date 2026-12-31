@@ -312,9 +312,13 @@ def parse_axml(d, ends=False):
 
 
 def manifest_info(d):
+    return manifest_tags(parse_axml(d))
+
+
+def manifest_tags(tags):
     info = {'package': None, 'minSdk': None, 'targetSdk': None, 'permissions': [], 'features': [], 'actions': [],
             'activities': []}
-    for el, a in parse_axml(d):
+    for el, a in tags:
         if el == 'manifest':
             info['package'] = a.get('package')
         elif el == 'uses-sdk':

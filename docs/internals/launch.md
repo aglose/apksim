@@ -26,9 +26,14 @@ The kit's SystemProperties and AdbShell share that snapshot. BuildPropertiesTest
   `apksim.harness` and `apksim.agent` name the two apart for the canvas row, also beside an `APKSIM_OWNER`. The whole
   session ID and the agent's folder (`apksim.agentSession`, `apksim.agentHome`) go only to a canvas instance
   (mac-window.md), never to a headless, served or beamed one, a test run without a typed `--window`, or on Linux. All four are passed on every launch, as the owner is.
-- `apksim compat [--json] APP.apk` runs scripts/compat.py under isolated Python 3 after handing off to a
-  pinned release and before standby or AOT work. It reads a local APK only. The running instance's `compat`
-  command is unrelated (control-commands.md).
+- `apksim compat [--json] [--check] [--cache DIR] [--profile] APP.apk` runs scripts/compat.py under isolated
+  Python 3 after handing off to a pinned release and before standby or AOT work. It scans a local APK.
+  The optional report cache keys the file's SHA-256 with Python, OS, ABI, the chosen GL library, the scanner
+  sources, stub table and either the packaged loader table or the C sources and native census it reads.
+  A cache hit skips all three phases. A miss decodes manifest tags once, shares type names between the
+  superclass and reference checks one DEX at a time and derives source loader symbols for the selected
+  ABI only. The profile goes to stderr. See [corpus timings](../corpus.md#time-static-compatibility-reports).
+  The running instance's `compat` command is unrelated (control-commands.md).
 - `apksim smoke APP.apk...` and `apksim layout PORT --out FILE.html` use the same dispatch point and
   isolated Python. Only smoke starts instances. It disables default launch settings, autofill, standby
   and training for its headless children. See [smoke tests](../smoke.md) and [scripts](scripts-docs-ci.md).

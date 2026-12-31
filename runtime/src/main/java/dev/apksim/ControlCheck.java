@@ -99,6 +99,30 @@ final class ControlCheck {
     expect("answers: its state has not", !Answers.isFailed(lease.admit(reader, new String[] {"claim", "status"}, 1)));
   }
 
+  private static void handoff() {
+    WriteLease lease = new WriteLease();
+    WriteLease.Client agent = new WriteLease.Client(), tab = new WriteLease.Client();
+    String[] claim = {"claim"}, source = {"claim", "source"}, take = {"claim", "human"}, tap = {"tap", "1", "2"};
+    lease.admit(agent, claim, 0);
+    expect("observing the owner does not extend a lease", "owned".equals(lease.admit(agent, source, WriteLease.IDLE - 1))
+        && "free".equals(lease.admit(agent, source, WriteLease.IDLE)));
+    lease.admit(agent, claim);
+    expect("menu shows automation", lease.menuState() == 1 && lease.admit(agent, tap) == null);
+    expect("takeover queues on the main thread", lease.admit(tab, take) == null);
+    lease.handoff(tab, true);
+    expect("an admitted tap is stale", lease.stale(agent));
+    expect("menu shows remote user", lease.menuState() == 2 && lease.admit(tab, tap) == null);
+    expect("the Mac can take over from the browser", lease.window(true) && lease.stale(tab)
+        && lease.menuState() == 3 && "mac".equals(lease.admit(tab, source)));
+    expect("the Mac keeps control, even against force", "busy".equals(lease.admit(agent, new String[]{"claim", "status"}))
+        && lease.admit(agent, new String[]{"claim", "--force"}).startsWith("error:")
+        && lease.admit(tab, take).startsWith("error:") && lease.admit(agent, tap).startsWith("error:"));
+    expect("inspect during takeover", lease.admit(tab, new String[]{"nodes"}) == null);
+    expect("return to shared control does not restore the stale writer", lease.window(false) && lease.menuState() == 0
+        && lease.admit(agent, tap).startsWith("error:") && lease.admit(agent, claim).startsWith("ok ")
+        && lease.admit(agent, tap) == null);
+  }
+
   // An adb shot with two pixels of different colours. The renderer can keep them in either order.
   private static void screencap() {
     for (boolean bgra : new boolean[] {false, true}) {
@@ -118,6 +142,7 @@ final class ControlCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    handoff();
     screencap();
     log();
     answers();

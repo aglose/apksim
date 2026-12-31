@@ -219,6 +219,10 @@ body.viewer #screen { cursor: default; }
     </div>
     <div class="card">
       <h2>Device</h2>
+      <div class="row" id="inputRow" hidden>
+        <span id="inputOwner" role="status"></span>
+        <button id="takeInput" aria-describedby="inputOwner">Take control</button>
+      </div>
       <div class="row">
         <button id="back" title="Back (Esc)"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M18 4 5 12l13 8z"/></svg>Back</button>
         <button id="home" title="Home"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0"/></svg>Home</button>
@@ -779,7 +783,34 @@ function stop() {
 }
 $("start").onclick = start;
 $("stop").onclick = stop;
+// Discard pending moves, wheel deltas and IME commits at each change of control.
+let inputEpoch = 0, owner = null, switchingInput = false;
+function discardInput() {
+  inputEpoch++;
+  down = false; move = wheelAt = null; wheel = 0;
+  keys.blur(); resetKeys();
+}
+function showOwner(next, handoff) {
+  if (viewer || (switchingInput && !handoff && next !== null)) return;
+  if (switchingInput || next === null || (owner !== next && (owner || next !== "free"))) discardInput();
+  switchingInput = false;
+  owner = next;
+  $("inputRow").hidden = !owner;
+  $("inputOwner").textContent = ({ free: "Input shared", busy: "Another client", mac: "Mac window", owned: "You control input" })[owner] || "";
+  $("takeInput").textContent = owner === "owned" ? "Release control" : "Take control";
+  $("takeInput").disabled = !owner || owner === "mac";
+}
+$("takeInput").onclick = () => {
+  if (!ws || ended || !owner || switchingInput) return;
+  switchingInput = true;
+  discardInput();
+  $("takeInput").disabled = true;
+  $("inputOwner").textContent = "Switching…";
+  send(owner === "owned" ? "input release" : "input take");
+};
 function send(cmd) {
+  if ((switchingInput || owner === "busy" || owner === "mac") &&
+      /^(touch |wheel |type |key |back$|home$|resume$)/.test(cmd)) return;
   if (viewer && cmd !== "ack" && cmd !== "key" && !cmd.startsWith("t ")) return;  // a viewer only watches
   if (ws && ws.readyState === 1 && !ended) ws.send(cmd);
 }
@@ -1009,6 +1040,7 @@ function onText(t) {
   }
   else if (kind === "d") {
     const d = JSON.parse(body);
+    if ("inputOwner" in d) { showOwner(d.inputOwner, d.handoff); return; }
     if ("skin" in d) {  // the skin the session started with (the page's, or the app's own): its frame is drawn
       // On this Mac the agent may not have the server's skin (it starts on that skin's device without it): the page
       // still draws the frame it chose, unless the choice was No skin.
@@ -1094,6 +1126,7 @@ function onText(t) {
   }
 }
 function stats(s) {
+  if (!viewer && !switchingInput && ws) send("input status");
   window.apksimSession = s;  // for scripts: the instance's pid among them
   if (s.firstFrameMs >= 0) $("ff").textContent = (s.firstFrameMs / 1000).toFixed(2) + " s";
   $("mem").textContent = s.rssMb > 0 ? s.rssMb + " MB (heap " + s.heapMb + ")" : "–";
@@ -1459,7 +1492,7 @@ function socketClosed(sock) {
   for (let i = ready.length - 1; i >= 0; i--) {
     if (ready[i].sock === sock) ready.splice(i, 1)[0].image.close();
   }
-  if (sock === ws || !ws) resetPlayout();
+  if (sock === ws || !ws) { showOwner(null); resetPlayout(); }
   if (decoderSock === sock) { closeDecoder(); decoderSock = null; }
   if (opusSock === sock) { opusClose(); audioTracks.clear(); }  // the sound's decoders go with it too
 }
@@ -2074,7 +2107,10 @@ keys.addEventListener("beforeinput", e => {
   markInput();
 });
 keys.addEventListener("input", takeText);
-keys.addEventListener("compositionend", () => setTimeout(takeText, 0));
+keys.addEventListener("compositionend", () => {
+  const epoch = inputEpoch;
+  setTimeout(() => { if (epoch === inputEpoch) takeText(); }, 0);
+});
 
 // ---------------------------------------------------------------- device controls
 $("back").onclick = () => { send("back"); markInput(); };

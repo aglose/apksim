@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check one APK against this host without starting apksim or executing app code."""
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -9,6 +10,8 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
+import time
 import zipfile
 import zlib
 
@@ -72,10 +75,12 @@ def dex_header(d):
     return ns, strings, nt, types, np, protos, nm, methods, string
 
 
-def dex_refs(d, stubs, surfaces, defaults):
-    """Only the type and method ID tables. Decode prototypes just for potential census hits."""
+def dex_refs(d, stubs, surfaces, defaults, parents=None):
+    """Share the type table with class_defs. Decode prototypes just for potential census hits."""
     ns, strings, nt, types, np, protos, nm, methods, string = dex_header(d)
     names = [string(i) for i, in struct.iter_unpack("<I", d[types:types+nt*4])]
+    if parents is not None:
+        add_superclasses(d, names, parents)
     owners = {}
     for i, name in enumerate(names):
         if name in stubs:
@@ -123,6 +128,10 @@ NOTES = {
 
 
 def declared(manifest):
+    return declared_tags(audit.parse_axml(manifest))
+
+
+def declared_tags(tags):
     """What the manifest declares and apksim ignores, as KnownGaps.java words it on the launch's line."""
     pkg = own = None
     shared = False
@@ -139,7 +148,7 @@ def declared(manifest):
         short = [re.sub(r"[^\x21-\x7e]", "?", n) for n in l[:3]]
         return ", ".join(n[:60] + "..." if len(n) > 60 else n for n in short) + (f" and {len(l)-3} more" if len(l) > 3 else "")
 
-    for tag, a in audit.parse_axml(manifest):
+    for tag, a in tags:
         if tag == "manifest" and pkg is None:
             own = pkg = str(a.get("package") or "")
             cap = a.get("sharedUserMaxSdkVersion")
@@ -221,7 +230,7 @@ def native(z, entries, abi, add, gles=None):
         return []
     add(0, "abi", f"{len(selected)} libraries for {abi}.")
     packed = HERE / "compat-loader.json"
-    tables = json.loads(packed.read_text()) if packed.exists() else so.loader_tables(sys.platform == "darwin")
+    tables = json.loads(packed.read_text()) if packed.exists() else so.loader_tables(sys.platform == "darwin", abi)
     available = set(tables["system"]) | {e.filename.split("/")[-1] for e in selected}
     libs, rows = {}, []
     for entry in selected:
@@ -283,21 +292,16 @@ NATIVE_ACTIVITY = "Landroid/app/NativeActivity;"
 NO_INDEX = 0xFFFFFFFF
 
 
-def dex_superclasses(files):
-    """{class descriptor: superclass descriptor or None} from each DEX file's class_defs."""
-    parents = {}
-    for d in files:
-        _, _, nt, types, _, _, _, _, string = dex_header(d)
-        count, offset = struct.unpack_from("<2I", d, 96)
-        if offset + count * 32 > len(d):
-            raise ValueError("truncated DEX table")
-        names = [string(i) for i, in struct.iter_unpack("<I", d[types:types+nt*4])]
-        for i in range(count):
-            class_idx, _, super_idx = struct.unpack_from("<3I", d, offset + i * 32)
-            if class_idx >= nt or (super_idx != NO_INDEX and super_idx >= nt):
-                raise ValueError("bad DEX class index")
-            parents.setdefault(names[class_idx], None if super_idx == NO_INDEX else names[super_idx])
-    return parents
+def add_superclasses(d, names, parents):
+    """Keep the first definition in numeric classes*.dex order."""
+    count, offset = struct.unpack_from("<2I", d, 96)
+    if offset + count * 32 > len(d):
+        raise ValueError("truncated DEX table")
+    for i in range(count):
+        class_idx, _, super_idx = struct.unpack_from("<3I", d, offset + i * 32)
+        if class_idx >= len(names) or (super_idx != NO_INDEX and super_idx >= len(names)):
+            raise ValueError("bad DEX class index")
+        parents.setdefault(names[class_idx], None if super_idx == NO_INDEX else names[super_idx])
 
 
 def activity_descriptor(name, package):
@@ -385,7 +389,66 @@ def requires_splits(tags):
     return False
 
 
-def scan(path, abi=ABI):
+def cache_key(apk, abi, gles):
+    """Include both the installed loader tables and their source-checkout equivalent, as applicable."""
+    h = hashlib.sha256()
+    for block in iter(lambda: apk.read(1 << 20), b""):
+        h.update(block)
+    apk.seek(0)
+    files = [Path(__file__), HERE / "subsystem-audit.py", HERE / "so-imports.py", HERE / "compat-stubs.tsv"]
+    packed = HERE / "compat-loader.json"
+    if packed.exists():
+        files.append(packed)
+    else:
+        native = HERE.parent / "native"
+        files.extend([HERE / "native-census.tsv", *sorted(native.glob("*.c"))])
+        if sys.platform != "darwin":
+            files.append(native / "linux/bionic_linux.c")
+    stamps = [(p.name, hashlib.sha256(p.read_bytes()).hexdigest()) for p in files]
+    env = [sys.platform, abi, gles, sys.version, stamps]
+    return hashlib.sha256(h.digest() + json.dumps(env).encode()).hexdigest()
+
+
+def scan(path, abi=ABI, cache=None, timings=None):
+    if Path(path).is_dir():
+        raise ValueError("compat scans one APK, not a folder of splits")
+    if timings is None:
+        timings = {}
+    start = time.perf_counter()
+    timings.update(cache="off", manifest_ms=0, dex_ms=0, native_ms=0)
+    gles = gles_dir() if sys.platform == "darwin" else None
+    with open(path, "rb") as apk:
+        if cache is not None:
+            before = os.fstat(apk.fileno())
+            key = cache_key(apk, abi, gles)
+            dest = Path(cache) / (key + ".json")
+            timings["cache"] = "miss"
+            try:
+                entry = json.loads(dest.read_bytes())
+                payload = entry["report"]
+                if entry["checksum"] == hashlib.sha256((key + payload).encode()).hexdigest():
+                    result = json.loads(payload)
+                    timings["cache"] = "hit"
+            except (OSError, KeyError, TypeError, ValueError, RecursionError):
+                pass  # missing or incomplete entry
+        if timings["cache"] != "hit":
+            result = analyze(apk, abi, gles, timings)
+        if cache is not None:
+            after = os.fstat(apk.fileno())
+            if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise ValueError("APK changed during the scan")
+            if timings["cache"] == "miss":
+                dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                payload = json.dumps(result, sort_keys=True)
+                checksum = hashlib.sha256((key + payload).encode()).hexdigest()
+                with tempfile.NamedTemporaryFile(mode="w", dir=dest.parent, delete=False) as tmp:
+                    json.dump(dict(checksum=checksum, report=payload), tmp)
+                os.replace(tmp.name, dest)
+    timings["total_ms"] = round((time.perf_counter() - start) * 1000, 3)
+    return result
+
+
+def analyze(apk, abi, gles, timings):
     findings = []
 
     def add(level, key, message, more=()):
@@ -394,26 +457,33 @@ def scan(path, abi=ABI):
             found["fallbacks"] = FALLBACKS[key] + list(more)
         findings.append(found)
 
-    if Path(path).is_dir():
-        raise ValueError("compat scans one APK, not a folder of splits")
-    with zipfile.ZipFile(path) as z:
+    with zipfile.ZipFile(apk) as z:
         files = z.infolist()
         if len(files) != len(set(z.namelist())):
             raise ValueError("duplicate ZIP entries")
         if "AndroidManifest.xml" not in z.namelist():
             raise ValueError("compat scans one APK with AndroidManifest.xml, not a split archive")
-        manifest = z.read("AndroidManifest.xml")
-        info = audit.manifest_info(manifest)
+        start = time.perf_counter()
+        tags = list(audit.parse_axml(z.read("AndroidManifest.xml"), ends=True))
+        starts = [(tag, attrs) for tag, attrs in tags if attrs is not None]
+        info = audit.manifest_tags(starts)
         if not isinstance(info["package"], str) or not info["package"]:
             raise ValueError("missing manifest package")
-        tags = list(audit.parse_axml(manifest, ends=True))
+        ignored = declared_tags(starts)
+        if requires_splits(tags):
+            add(2, "splits", "Split package. Launch the complete .apks archive or folder of APKs.")
+        timings["manifest_ms"] = round((time.perf_counter() - start) * 1000, 3)
+        start = time.perf_counter()
         # Android's DEX order is classes.dex, classes2.dex, ...; a class's first definition wins across them.
         dex = sorted((e for e in files if re.fullmatch(r"classes[0-9]*\.dex", e.filename)),
                      key=lambda e: int(e.filename[len("classes"):-len(".dex")] or "1"))
-        dex_data = [z.read(e) for e in dex]
-        if requires_splits(tags):
-            add(2, "splits", "Split package. Launch the complete .apks archive or folder of APKs.")
-        activities = native_activities(tags, dex_superclasses(dex_data), info["package"])
+        surfaces, defaults, parents = set(), set(), {}
+        stubs = framework_stubs()
+        for entry in dex:
+            dex_refs(z.read(entry), stubs, surfaces, defaults, parents)
+        activities = native_activities(tags, parents, info["package"])
+        del parents
+        timings["dex_ms"] = round((time.perf_counter() - start) * 1000, 3)
         if activities:
             launcher = any(is_launcher for _, is_launcher in activities)
             add(
@@ -424,16 +494,11 @@ def scan(path, abi=ABI):
                 "surface callbacks and ANativeActivity_* helpers work, while input-queue callbacks (AInputQueue), "
                 "AConfiguration_* and Vulkan are unsupported; library/import failures are reported separately.",
             )
-        ignored = declared(manifest)
         if ignored:
             add(1, "manifest", f"apksim ignores what the manifest declares: {ignored}.")
         minimum = info["minSdk"]
         if isinstance(minimum, int) and minimum > 37:
             add(2, "sdk", f"Requires API {minimum}. apksim runs API 37.")
-        surfaces, defaults = set(), set()
-        stubs = framework_stubs()
-        for d in dex_data:
-            dex_refs(d, stubs, surfaces, defaults)
         if dex:
             add(0, "dex", f"Read type and method tables in {len(dex)} DEX files.")
         else:
@@ -443,10 +508,11 @@ def scan(path, abi=ABI):
                 if ((kind == "p" and any(rx.search(p) for p in info["permissions"])) or
                         (kind == "u" and any(rx.search(f) for f, _ in info["features"]))):
                     surfaces.add(key)
+        start = time.perf_counter()
         libraries = [e for e in files if re.fullmatch(r"lib/[^/]+/[^/]+\.so", e.filename)]
         abis = sorted({e.filename.split("/")[1] for e in libraries})
-        gles = gles_dir() if sys.platform == "darwin" else None
         rows = native(z, libraries, abi, add, gles)
+        timings["native_ms"] = round((time.perf_counter() - start) * 1000, 3)
         if any("libsqliteJni.so" == row["name"] for row in rows):
             surfaces.add("bundled-sqlite")
         if any(row["name"].startswith("libcronet") for row in rows):
@@ -477,10 +543,15 @@ def main():
     p = argparse.ArgumentParser(prog="apksim compat", description=__doc__)
     p.add_argument("--json", action="store_true", help="include per-library results and all missing symbols")
     p.add_argument("--check", action="store_true", help="exit 3 when a likely blocker is found (0 without this)")
+    p.add_argument("--cache", type=Path, metavar="DIR", help="reuse reports in a trusted private directory")
+    p.add_argument("--profile", action="store_true", help="write JSON phase timings to stderr")
     p.add_argument("apk")
     args = p.parse_args()
     try:
-        result = scan(args.apk)
+        timings = {}
+        result = scan(args.apk, cache=args.cache, timings=timings)
+        if args.profile:
+            print(json.dumps(timings, sort_keys=True), file=sys.stderr)
     except (OSError, ValueError, IndexError, KeyError, struct.error, zipfile.BadZipFile, zlib.error, RuntimeError) as exc:
         p.error(printable(str(exc)))
     if args.json:

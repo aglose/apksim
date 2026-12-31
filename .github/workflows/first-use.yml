@@ -1,0 +1,44 @@
+name: First useful screen
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release number, without v
+        type: string
+        required: true
+        default: '0.111.0'
+
+permissions:
+  contents: read
+
+jobs:
+  first-use:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, route: macos }
+          - { runner: ubuntu-24.04, route: linux }
+          - { runner: ubuntu-24.04, route: docker }
+          - { runner: windows-latest, route: windows-art }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Download, install and verify a headless tap
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          ROUTE: ${{ matrix.route }}
+        run: |
+          py=python3
+          if [[ "$RUNNER_OS" == Windows ]]; then py=python; fi
+          "$py" scripts/first-use.py --route "$ROUTE" --version "$VERSION" --json first-use.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-use-${{ matrix.runner }}-${{ matrix.route }}
+          path: first-use.json
+          retention-days: 14

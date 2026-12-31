@@ -119,6 +119,7 @@ If you pinned a release with `apksim use`, that release must include the scanner
 apksim compat app.apk
 apksim compat --json app.apk
 apksim compat --check app.apk   # exit 3 when there is a likely blocker
+apksim compat --cache "$HOME/.cache/apksim-compat" --profile app.apk
 ```
 
 The report lists the package, SDK levels, available native ABIs and the host ABI inferred from Python.
@@ -159,6 +160,22 @@ The scanner reads manifest declarations and DEX references, including unused dep
 renamed classes, reflection, dynamically loaded code and imports resolved at run time. It assumes the APK's
 matching libraries are loaded together. A successful scan exits 0 even with likely blockers, unless
 you pass `--check`, which makes them exit 3. Invalid input or usage exits 2. The separate `compat` control command reports compatibility gates hit by a running app.
+
+### Timing and reusing a report
+
+`--profile` writes one JSON object to stderr on a successful scan. The report still goes to stdout.
+`manifest_ms`, `dex_ms` and `native_ms` time manifest decoding, DEX analysis and native library
+checks respectively. `total_ms` also includes opening the archive, looking up OpenGL ES and
+processing the cache. It excludes Python startup and printing the report.
+
+`--cache DIR` saves reports for repeated checks. A hit still reads the whole APK to check its
+SHA-256. A changed APK, scanner, loader tables, host ABI or OpenGL ES selection gets a fresh
+scan. The profile's `cache` field is `off`, `miss` or `hit`. On a hit, all three analysis times
+are zero. `--check` applies the same exit codes on a hit.
+
+Use a private directory you trust. Its reports contain app names, library and method details
+and may include local paths. Other writers could change a verdict. Caching is off by default.
+Entries stay until you delete the directory.
 
 ## Launch options
 

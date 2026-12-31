@@ -1002,6 +1002,16 @@ def wait_held(url, token, sid, want=True, seconds=10):
     return session_state(url, token, sid)
 
 
+def input_owner(s, action, expected):
+    n = len(s.texts)
+    s.ws.send("input " + action)
+    prefix = 'd {"inputOwner"'
+    s.pump(8, until=lambda: any(t.startswith(prefix) for t in s.texts[n:]))
+    reply = next((json.loads(t[2:]) for t in s.texts[n:] if t.startswith(prefix)), {})
+    check(reply == {"inputOwner": expected, "handoff": action != "status"},
+          f"input {action}: expected {expected}, got {reply}")
+
+
 def rejoin_check(url, token, app, device, first_frame_timeout):
     """Issue 529: `hold`, a closed socket, and /ws?rejoin=ID&hold=TOKEN taking the session back."""
     status, body = http(url, "/api/status", token)
@@ -1079,6 +1089,17 @@ def rejoin_check(url, token, app, device, first_frame_timeout):
     again = WS(url, f"/ws?rejoin={sid}&hold={hold}", {"Origin": parts(url)[2], **({"Cookie": "apksim_token=" + token} if token else {})})
     check(again.status == 409, f"rejoin: the token works once ({again.status})")
     again.s.close()
+
+    # A hold keeps the runtime's socket, but cannot give the next tab the previous one's claim.
+    input_owner(r, "status", "free")
+    input_owner(r, "take", "owned")
+    input_owner(r, "release", "free")
+    input_owner(r, "take", "owned")
+    h = arm_hold(r)
+    close_ws(r)
+    wait_held(url, token, sid)
+    r = rejoin_ws(url, token, sid, h["hold"])
+    input_owner(r, "status", "free")
 
     # Held, and nobody comes back: the session ends once the grace is over.
     h = arm_hold(r)

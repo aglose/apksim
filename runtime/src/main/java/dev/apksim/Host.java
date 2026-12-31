@@ -719,6 +719,11 @@ public class Host {
           }
         }
         long start = System.nanoTime();
+        // A menu handoff must interrupt scripted typing even while it has priority over window input.
+        if (!SimWindow.isHeadless() && Control.port() != 0) {
+          int request = SimWindow.nativeInputControl(Control.leases.menuState());
+          if (request != 0 && Control.leases.window(request == 1)) cancelQueuedInput();
+        }
         // About one event per 8 ms: a gesture needs time and looper turns between its events, or the app's
         // gesture detectors see no movement. Real mouse input rarely hits this limit.
         // A timed drag's move goes out once a vsync (moveDue): while one runs the loop turns at each vsync (pace), and the
@@ -784,6 +789,24 @@ public class Host {
         }
         Control.Pending cmd;
         while ((cmd = heldQuery != null ? heldQuery : Control.QUEUE.poll()) != null) {
+          if (cmd.client != null) {
+            if (Control.leases.stale(cmd.client)) {
+              heldQuery = null;
+              cmd.fail("error: dropped by an input handoff");
+              continue;
+            }
+            if (cmd.args[0].equals("claim")) {
+              // Only a human takeover or release reaches the queue. A disconnected socket's
+              // release can have lost a race with the Mac taking over.
+              boolean take = cmd.args[1].equals("human");
+              if (take || Control.leases.holding(cmd.client)) {
+                Control.leases.handoff(cmd.client, take);
+                cancelQueuedInput();
+              }
+              cmd.finish("ok");
+              continue;
+            }
+          }
           // A query of a screen that builds its accessibility tree only once asked (Flutter's) waits for it, and what came after with it.
           heldQuery = LateTrees.reads(cmd.args) && !controls.hidden() && LateTrees.waking(rootViews(), !cmd.args[0].equals("autofill")) ? cmd : null;
           if (heldQuery != null) break;
@@ -2220,6 +2243,21 @@ public class Host {
     });
     settledTreeRev = -1;
     if (gridHz() < 120) postInputFrames = 4;
+  }
+
+  private boolean contact;
+
+  /** Called on the dispatch thread before acknowledging a change of human ownership. */
+  private void cancelQueuedInput() {
+    if (replacement != null) endReplacement().fail("error: typing interrupted by an input handoff");
+    pendingScript.clear();
+    for (AfterInput a; (a = afterInput.poll()) != null; ) a.cmd.fail("error: dropped by an input handoff");
+    drags.clear();
+    drag = null;
+    pendingHighSurrogate = 0;
+    committingRun = null;
+    if (contact) dispatch(new SimWindow.Event(SimWindow.CANCEL, 0, 0, 0));
+    SimWindow.cursor(null);
   }
 
   /** The next input to dispatch: a timed drag's, else scripted input, else the window's. */
@@ -3796,6 +3834,8 @@ public class Host {
   /** {@code now}: the event's time, which is not the clock's for a swipe's ({@link Drag#swipe}) and the window's ({@link WindowTimes}), whose missed moves go with it. */
   private boolean dispatch(SimWindow.Event e, long now, List<Due> missed) {
     settledTreeRev = -1;
+    if (e.type() == SimWindow.DOWN) contact = true;
+    if (e.type() == SimWindow.UP || e.type() == SimWindow.CANCEL) contact = false;
     FlightRecorder.input(e, now, missed);
     if (Updates.stopAsked && !focusedStack().isEmpty() && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
     // Show taps: drawn above the app, the event goes on unchanged. A move of a further finger that is not down goes nowhere (below).

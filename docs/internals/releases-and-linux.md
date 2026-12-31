@@ -4,6 +4,12 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Releases (Homebrew, install.sh)
+`install.sh` uses one curl invocation with `--fail-early` for the tarball and SHA256SUMS. curl
+7.66 and later can request both in parallel. Check the archive before extracting even on an
+offline mirror. `scripts/first-use-check.py` runs the installer against a local mirror with
+both files, each missing in turn, and a wrong checksum. For the measured download and action times
+see [installation](../../website/docs/installation.md#measure-time-to-the-first-successful-tap).
+
 The Mac package and both Linux images ship `scripts/throughput.py` beside `instrument.py` so an app can
 measure its own suites without a checkout. The release checks run `--machine` from the package and the
 images. The manual throughput workflow uses the image's own copy.

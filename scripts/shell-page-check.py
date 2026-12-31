@@ -64,6 +64,11 @@ try:
     cdp.call("Page.navigate", {"url": f"{url}/?app={app}"}, s)
     check(until(lambda: cdp.ev(s, "window.apksimStats().frames > 0"), 90), "the page streams the session")
     check(until(lambda: cdp.ev(s, "!document.getElementById('shellCard').hidden"), 10), "the adb shell card shows")
+    check(until(lambda: cdp.ev(s, "!document.getElementById('inputRow').hidden"), 10), "input owner visible")
+    for expected in ("You control input", "Input shared"):
+        cdp.ev(s, "document.getElementById('takeInput').click(); true")
+        check(until(lambda: cdp.ev(s, "document.getElementById('inputOwner').textContent") == expected, 10),
+              "input handoff confirmed: " + expected)
     hint = cdp.ev(s, "document.getElementById('shellHint').textContent")
     check("am start" in hint and "settings" in hint, f"its hint says what may run ({hint})")
 

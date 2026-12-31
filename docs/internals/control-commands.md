@@ -757,15 +757,27 @@ forget it; a damaged file counts as none. `scripts/check-launch-locale.sh` check
 
 ## Shared control and agent feedback
 
-- `claim [status|release|--force|use ID]` (`WriteLease`) runs after authentication, before
+- `claim [status|source|release|--force|use ID|human]` (`WriteLease`) runs after authentication, before
   tabshell, network rules, UI inspection or Host's queue. Streams (including relaywatch and fwdwatch)
   and the immediate reply to an outstanding provider request pass first. Otherwise a lease can block the
   thread waiting in RemoteServices.acquire (`crossapp-check.py` takes a lease while routing that reply).
   Other system commands and input from the shell or a tab count as writes. Use leases on standalone instances.
   Only listed reads pass for another client. Even `settle` and `wait` would
-  replace the writer's pending wait. Existing streams and admitted work continue. A UUID lets a later
+  replace the writer's pending wait. Existing streams and admitted work continue on a normal automation takeover. A UUID lets a later
   `ctl.py --lease ID` resume the lease. The ten-minute idle clock uses nanoTime, including across disconnects.
   `ControlCheck` advances a test clock. No lease on adb, the Mac window or internal Control.submit calls.
+- `claim human` takes control on a persistent socket. Host answers `ok` after retiring the old
+  writer and its input. A human hold has no resumable ID or idle timeout. The same connection
+  can write and send `claim release`. Closing it also queues a release. Other clients can read
+  but cannot take over, even with `claim --force`. The Mac menu can preempt either kind of
+  claim and explicitly return control. A displaced automation writer needs a new claim.
+  Unclaimed connections may write again once the hold ends.
+  `claim source` reports `free`, `owned`, `busy` or `mac` without extending a lease. The older
+  `claim status` reports `busy` for a Mac hold.
+  On each human handoff the main thread advances the write generation. It rejects socket writes
+  admitted under an older generation, interrupts a replacement, fails commands deferred behind
+  input and discards pending script keys, taps and drags. A finger already down gets CANCEL.
+  The gate cannot undo work already dispatched to app code or to another process.
 - `events on|off`, `events [SEQUENCE]` (alias `what-happened`) (`AgentEvents`, docs/mcp.md).
   Host samples its existing roots for a focused application window over the activity, the top activity and
   ShadowToast's count. Weak references keep no previous screen alive. DeviceControls, Permissions, SoftKeyboard
@@ -775,7 +787,7 @@ forget it; a damaged file counts as none. `scripts/check-launch-locale.sh` check
 - `mode cursor [on|off]` overrides the input recording default. MCP enables it for windowed launches and
   Host for replay. SimWindow sends only scripted one-finger events to a layer on the Mac window, separate
   from app pixels. The trace viewer already draws the input track. No overlay on a headless stream.
-- `scripts/agent-controls-check.py PORT` (ci-smoke app) drives two clients on the test app, including
+- `scripts/agent-controls-check.py PORT` (ci-smoke app) tests typing interrupted by a takeover, queued taps, explicit release, a disconnected human and
   `apksim://dialogs?toast=1&open=modal`, a permission request and a failed load. `scripts/mcp-check.py`
   checks the three tools. On Mac, compare `wshot` with a scripted finger down before and after `mode cursor off`.
 

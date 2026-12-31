@@ -152,6 +152,25 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
 - A session ends when its tab closes (WebSocket closed; after a grace period if the tab armed a hold, below), on `--idle`, or when the app exits (Back on its last
   activity). The instance is asked to `quit`; if it is still running 5 s later, it is killed.
 
+### Take control from automation
+
+In a simulator session, the **Device** card shows who has input. **Input shared** means
+no one has reserved writes. Choose **Take control** and wait for **You control input**.
+An agent on another control connection can still inspect the screen. A takeover cancels
+queued keys, taps and gestures. Input already delivered to the app stays delivered.
+Choose **Release control** to return to shared input. An agent whose lease was displaced
+must claim again. Closing the tab releases its hold even if the session survives a reload.
+
+The Mac window can take priority. If the card reads **Mac window**, return to shared control
+from its Device menu first. View-only links cannot take control. The gate applies to the
+simulator control channel. It does not distinguish a script driving the same browser tab
+from the person using it, or govern adb, physical devices or app code.
+
+On the controlling WebSocket send `input status`, `input take` or `input release`. Wait for
+`d {"inputOwner":"owned","handoff":true}` before assuming control. A status reply sets
+`handoff` to false. Other values are `free`, `busy` (another connection) and `mac`.
+The server can refuse a handoff. Check the owner in the reply.
+
 ### Rejoining after a reload (issue 529)
 
 A site that deploys a new page wants open tabs to pick it up, and a tab cannot reload without closing its `/ws`

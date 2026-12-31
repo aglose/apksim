@@ -27,8 +27,12 @@ mkdir -p "$PREFIX" "$BIN"
 TMP="$(mktemp -d "$PREFIX/.download.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 echo "Downloading apksim $VERSION..."
-curl -fL --progress-bar -o "$TMP/$NAME.tar.gz" "$BASE/$NAME.tar.gz"
-curl -fsSL -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
+# Start the checksum request while the archive downloads. --fail-early makes either failure fatal.
+# Older system curl (before 7.66) accepts multiple transfers but runs them in sequence.
+parallel=""
+if curl --parallel --version >/dev/null 2>&1; then parallel=--parallel; fi
+curl -fL --progress-bar --fail-early ${parallel:+"$parallel"} \
+  -o "$TMP/$NAME.tar.gz" "$BASE/$NAME.tar.gz" -o "$TMP/SHA256SUMS" "$BASE/SHA256SUMS"
 (cd "$TMP" && grep " \*\{0,1\}$NAME.tar.gz\$" SHA256SUMS | shasum -a 256 -c -) >/dev/null \
   || fail "checksum mismatch for $NAME.tar.gz"
 tar -xzf "$TMP/$NAME.tar.gz" -C "$TMP"

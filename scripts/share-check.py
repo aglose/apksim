@@ -451,6 +451,11 @@ def main():
     if second >= 57 or second < 1:
         owner.pump((1 - second) % 60)
     n_owner = len(owner.frames)
+    # Only the first eight refusals are sent. Check takeover before that limit.
+    for cmd in ("input take", "input release"):
+        one.ws.send(cmd)
+    one.pump(2, until=lambda: len(said(one, "r refused")) >= 2)
+    check(len(said(one, "r refused")) == 2, "a viewer cannot take or release input")
     for cmd in ("tap 733 1533", "touch down 733 1533", "touch up 733 1533", "type hello", "back", "rotate left",
                 "shell s1 getprop", "rec save", "stats", "handoff", "maxfps 1", "device tablet"):
         one.ws.send(cmd)

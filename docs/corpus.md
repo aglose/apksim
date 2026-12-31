@@ -63,6 +63,49 @@ everything (per app: counts, every finding with class, method and instruction, u
 symbols; a finding list is capped at 200,000 per app and `linkErrorsTruncated` says when it was). Exit 0 whatever was found, 1 on a tool error (no build, a download or hash failure, the Java tool failing),
 3 when `--fail-on-new` finds something the baseline (or a previous `--json` file of the same OS) lacks.
 
+## Time static compatibility reports
+
+Measure `apksim compat` on the same pinned APKs without installing them. This needs only
+Python 3 and a source checkout. The default is to use the local corpus cache. Add `--fetch` to
+download missing APKs. Use `--only markor,opencalculator` for a smaller run.
+
+```bash
+python3 scripts/compat-bench.py --runs 3 --json work/compat-times.json
+```
+
+For a before-and-after comparison, add `--baseline /path/to/old/checkout/scripts/compat.py`.
+Use a trusted checkout with the same host setup. The script runs the old and new scanners in
+alternating order, each in its own Python process. The new scanner also runs twice per round
+with a fresh report cache. `cold` disables the report cache, `fill` creates the entry and `hit`
+reads it back. No run flushes the operating system's file cache.
+
+The JSON records APK hashes, per-phase timings and wall time including Python startup.
+The script checks every complete report and the exit code for `--check`. Missing inputs,
+changed findings or an unexpected cache status leave an error on that APK, suppress the
+summary and exit 1. Only use a report with `complete` true and no errors.
+
+### Results on macOS arm64, 2026-12-31
+
+In three rounds on all 50 APKs, every report matched the
+[earlier scanner](https://github.com/aglose/apksim/tree/62acb6a783b513c4c82706f0695c781981035e8e)
+including its verdict, fallbacks, library rows and framework defaults. This is a source
+checkout with Python 3.11.6 on a shared machine. Each number is the median of the 50
+per-app medians, in milliseconds.
+
+| Scan | Wall time | Manifest | DEX | Native libraries |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier scanner | 363.3 | — | — | — |
+| Cold | 218.8 | 0.43 | 18.01 | 150.91 |
+| Fill | 221.9 | 0.43 | 17.29 | 147.62 |
+| Hit | 52.7 | 0 | 0 | 0 |
+
+Cold scans were faster on 42 of 50 apps. A hit was faster than a cold scan on 48 of 50.
+Native checks dominated in this checkout. They now derive loader symbols only for the
+selected ABI. Releases already ship the precomputed tables, so expect different times there.
+The scanner also reads each manifest once and shares DEX type names across checks. A cache
+hit still pays for process startup, checking the APK hash and looking up the host configuration.
+Phase medians exclude those costs and need not add up to the wall time.
+
 ## The baseline
 
 `scripts/corpus-baseline.json` has each app's known findings (code findings, the same on every OS, and missing imports

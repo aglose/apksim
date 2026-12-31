@@ -71,9 +71,9 @@ release is published. Releases made before the tarballs were added have only the
 ```bash
 V=VERSION ARCH=x64   # a release's version; ARCH=arm64 on arm64
 URL=https://github.com/aglose/apksim/releases/download/v$V
-curl -fLO "$URL/apksim-$V-linux-$ARCH.tar.gz" && curl -fLO "$URL/apksim-$V-linux-$ARCH.tar.gz.sha256"
-sha256sum -c "apksim-$V-linux-$ARCH.tar.gz.sha256"
-tar -xzf "apksim-$V-linux-$ARCH.tar.gz" -C /opt
+curl -fL --parallel --fail-early -O "$URL/apksim-$V-linux-$ARCH.tar.gz" -O "$URL/apksim-$V-linux-$ARCH.tar.gz.sha256" &&
+sha256sum -c "apksim-$V-linux-$ARCH.tar.gz.sha256" &&
+tar -xzf "apksim-$V-linux-$ARCH.tar.gz" -C /opt &&
 "/opt/apksim-$V-linux-$ARCH/apksim" --headless --control 7400 app.apk
 ```
 

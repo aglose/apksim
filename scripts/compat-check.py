@@ -196,12 +196,17 @@ def axml_manifest(activities, application_enabled=True, aliases=(), queries_laun
 
 
 def check_native_activity():
+    def parents_of(d):
+        parents = {}
+        compat["dex_refs"](d, {}, set(), set(), parents)
+        return parents
+
     dex = synthetic_dex([
         ("Lcom/example/Main;", "Lcom/example/Base;"),
         ("Lcom/example/Base;", "Landroid/app/NativeActivity;"),
         ("Lcom/example/Other;", "Ljava/lang/Object;"),
     ])
-    parents = compat["dex_superclasses"]([dex])
+    parents = parents_of(dex)
     assert parents == {
         "Lcom/example/Main;": "Lcom/example/Base;",
         "Lcom/example/Base;": "Landroid/app/NativeActivity;",
@@ -210,10 +215,10 @@ def check_native_activity():
     assert compat["is_native_activity"]("Lcom/example/Main;", parents)
     assert compat["is_native_activity"]("Landroid/app/NativeActivity;", {})
     assert not compat["is_native_activity"]("Lcom/example/Other;", parents)
-    assert compat["dex_superclasses"]([synthetic_dex([("Lcom/example/Root;", None)])]) == {
+    assert parents_of(synthetic_dex([("Lcom/example/Root;", None)])) == {
         "Lcom/example/Root;": None}
     cycle = synthetic_dex([("Lcom/example/A;", "Lcom/example/B;"), ("Lcom/example/B;", "Lcom/example/A;")])
-    assert not compat["is_native_activity"]("Lcom/example/A;", compat["dex_superclasses"]([cycle]))
+    assert not compat["is_native_activity"]("Lcom/example/A;", parents_of(cycle))
     def events(*args, **kwargs):
         return list(compat["audit"].parse_axml(axml_manifest(*args, **kwargs), ends=True))
 
@@ -353,6 +358,17 @@ def check_inputs(apk, tmp, launcher):
         soname_dep = z.read(f"lib/{abi}/libsonamedep.so")
         egl = z.read(f"lib/{abi}/libeglfixture.so")
         app_manifest = z.read("AndroidManifest.xml")
+    cache = tmp / "report cache"
+
+    def cached(expected, status):
+        result = run("--json", "--check", "--profile", "--cache", cache, path)
+        assert result.returncode == (3 if expected["verdict"] == "likely blocker" else 0), result
+        assert json.loads(result.stdout) == expected
+        stats = json.loads(result.stderr)
+        assert stats["cache"] == status and stats["total_ms"] >= 0, stats
+        for key in ("manifest_ms", "dex_ms", "native_ms"):
+            assert stats[key] >= 0 and (status != "hit" or stats[key] == 0), stats
+
     # The dependency is packaged, but only for a different ABI.
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("AndroidManifest.xml", manifest)
@@ -363,6 +379,12 @@ def check_inputs(apk, tmp, launcher):
     report = json.loads(result.stdout)
     assert report["libraries"][0]["missingDependencies"] == ["libonloadchild.so"], report
     assert any(f["check"] == "dependencies" and f["status"] == "likely blocker" for f in report["findings"]), report
+    cached(report, "miss")
+    cached(report, "hit")
+    entry, = cache.glob("*.json")
+    entry.write_text("{}")
+    cached(report, "miss")
+    cached(report, "hit")
     # Versioned DT_NEEDED satisfied by DT_SONAME of a packaged .so for the matching ABI, but not another ABI.
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("AndroidManifest.xml", manifest)
@@ -373,6 +395,14 @@ def check_inputs(apk, tmp, launcher):
     report = json.loads(result.stdout)
     assert not [lib for lib in report["libraries"] if lib["missingDependencies"]], report
     assert not [f for f in report["findings"] if f["check"] == "dependencies"], report
+    cached(report, "miss")  # rebuilt at the same path
+    cached(report, "hit")
+    # Results also depend on the inferred host ABI and selected OpenGL ES library.
+    with path.open("rb") as f:
+        key = compat["cache_key"](f, abi, None)
+        assert key != compat["cache_key"](f, "other", None)
+        assert key != compat["cache_key"](f, abi, "another-library")
+
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("AndroidManifest.xml", manifest)
         z.writestr(f"lib/{abi}/libsonameuser.so", soname_user)

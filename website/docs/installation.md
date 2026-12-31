@@ -88,3 +88,60 @@ The [configuration reference](configuration-reference.md) lists the environment 
 `APKSIM_HOME`, and every file and folder it keeps there.
 
 To build apksim from a source checkout instead, see [Building from source](building-and-contributing.md).
+
+## Measure time to the first successful tap
+
+Run the [first-use benchmark](https://github.com/aglose/apksim/blob/main/scripts/first-use.py) from a source
+checkout with Python 3.9+ and the prerequisites below. It downloads a published release, installs it into
+a temporary directory and starts the pinned keyboard fixture headlessly. It checks the initial status,
+taps **Check keyboard** once, and reads the updated visibility flag from the app. A first frame or a
+successful tap command alone cannot pass. A failed attempt returns nonzero and leaves `total_ms` null.
+
+| Route | Prerequisites already installed | What the timer includes |
+| --- | --- | --- |
+| `macos` | Apple Silicon, Bash, curl 7.66+, tar | Mac release download, checksum, extraction, launch and tap |
+| `linux` | x64 or arm64, Bash, curl 7.66+, tar, [Linux system libraries](linux-docker.md#without-docker) | Linux release download, checksum, extraction, launch and tap |
+| `windows-art` | Windows PowerShell, curl.exe and a HotSpot JDK 17+ | Official tagged source ZIP download, extraction, local interpreter build, launch and tap |
+| `docker` | Docker running Linux containers, including Docker Desktop on Windows | Image lookup, pinned pull, fresh offline container, launch and tap |
+
+Choose the command for your host. On Windows, run the last two commands separately. The Docker probe
+runs inside the container, without the Windows PowerShell wrapper or any published ports.
+
+```sh
+python3 scripts/first-use.py --route macos --version 0.111.0 --json work/first-mac.json
+python3 scripts/first-use.py --route linux --version 0.111.0 --json work/first-linux.json
+python scripts/first-use.py --route windows-art --version 0.111.0 --json work/first-art.json
+python scripts/first-use.py --route docker --version 0.111.0 --json work/first-docker.json
+```
+
+The [First useful screen workflow](https://github.com/aglose/apksim/actions/workflows/first-use.yml)
+runs by hand on hosted macOS, Ubuntu, Windows with local ART, and Ubuntu with Docker. For Windows Docker
+Desktop, run locally on a disposable machine. The report names the host and route separately.
+
+Each sample starts with fresh app data. It excludes acquiring prerequisites, the benchmark checkout,
+background training, standby launches and cleanup. The Docker image retains its packaged startup cache.
+`download_bytes` counts file bodies including checksum files. Docker reports `compressed_layer_bytes`
+from the image manifest separately because the daemon can reuse layers. Use a clean daemon to assess
+a cold pull. The benchmark leaves pulled images in place. To skip download, pass `--archive` with an
+already downloaded tarball and its checksum file alongside, or replace `--version` with `--image`
+and a trusted local image on the Docker route. These runs say `acquisition: local`.
+
+### Example runs
+
+On 2026-12-31, version 0.111.0 on arm64 gave the following single samples. Linux ran in fresh Ubuntu
+24.04 containers on a Mac using Colima. Each pair downloaded identical archive bytes.
+
+| Host and request order | Download bytes | Download | Verify and extract | Launch and tap | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| macOS, sequential | 349,387,990 | 6.293 s | 1.691 s | 4.774 s | 12.759 s |
+| macOS, parallel | 349,387,990 | 8.736 s | 1.147 s | 2.573 s | 12.457 s |
+| Linux, sequential | 422,303,293 | 11.392 s | 3.504 s | 1.142 s | 16.037 s |
+| Linux, parallel | 422,303,293 | 9.673 s | 3.615 s | 1.222 s | 14.511 s |
+
+The download took the most time on each route. The Mac installer and Linux instructions now request
+the checksum alongside the archive so it needn't wait for the larger transfer. Both files must arrive
+and the checksum must match before extraction. Download times moved in opposite directions on the
+two hosts. These samples cannot establish a speedup. Repeat on fresh runners before comparing changes.
+
+A separate local arm64 image already present in Colima took 0.969 s through the tap, including
+container startup and excluding the pull. Neither Windows route has a measured result here.

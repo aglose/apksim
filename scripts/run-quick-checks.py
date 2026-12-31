@@ -116,6 +116,7 @@ CHECKS = [
     ("recording passwords check", ["scripts/check-secrets.sh"]),
     ("Pinned releases (apksim use)", ["scripts/check-use.sh"]),
     ("The OpenGL ES library (apksim gles)", [sys.executable, "scripts/gles-check.py"]),
+    ("First-use benchmark and installer", [sys.executable, "scripts/first-use-check.py"]),
     ("State folders of an installed release", ["scripts/check-state-folders.sh"]),
     ("State migration and retries", ["scripts/check-migrate-state.sh"]),
     ("Temporary directory cleanup", [sys.executable, "scripts/check-temp-cleanup.py"]),

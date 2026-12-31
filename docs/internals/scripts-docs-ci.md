@@ -373,6 +373,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   manifest attributes by resource id (and activity classes), `lib/*/*.so` imports, `--json`; a no-DEX APK is read
   from its manifest and libraries only; update the table when a stand-in lands;
   `subsystem-audit-check.py` in CI's quick checks, with `testapks/subsystem-audit-fixture`'s binary manifest),
+  `first-use.py` times release acquisition through an asserted keyboard fixture tap (website/docs/installation.md).
+  The manual first-use workflow runs the four routes. `first-use-check.py` checks the installer and
+  benchmark offline in the quick suite.
+  `compat-bench.py` checks pinned APK reports against an optional baseline and times uncached scans,
+  cache fills and hits. `compat.py --profile` writes stage times on stderr and `--cache DIR` opts into reuse.
   `compat.py` (apksim compat, website/docs/devices-and-launch-options.md "Check an APK before launch"):
   reuse subsystem-audit's binary manifest reader, subsystem rules and status, read DEX type and method IDs
   instead of walking instructions, decode prototypes for candidate native methods and look up exact signatures.
@@ -461,7 +466,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   or `--metal APP.apk` on a Mac for two isolated launches recording and reusing the Shader tab's pipeline, a
   `fast-drag` that must stay on the GPU, and unchanged pixels after evicting scaled bitmap copies),
   `input-order-check.py PORT [--limits]` (Back, keys and text before and after an `open` reach the screen they were sent to, Back on the root activity and in the three-button bar too, reads answered meanwhile; ci-smoke's app leg; `--limits`: the 5 s and 20 s waits instead, the first on `apksim://edittext?window=never`, which takes its window away before its first layout, on the `--sysfs` instance of the leg's shorter lane; the log line for text no window takes is in `crossapp-check.py`),
-  `agent-controls-check.py PORT` (two clients, lease takeover, cursor toggle, IME transfer to and from an editor and retention under a confirmation alert, independent event reads in ci-smoke's app leg),
+  `agent-controls-check.py PORT` (two clients, human takeover during typing, disconnect during a drag, lease takeover, cursor toggle, IME transfer to and from an editor and retention under a confirmation alert, independent event reads in ci-smoke's app leg),
   `control-echo-check.py` (CI quick check, no instance: `drive.py` and `ctl.py` against a fake control socket with a made-up string; the instance must get each command whole, and the clients print its length, not the text; control-commands.md),
   `check-control-failures.py` (CI quick check, reads the source: an `error: ` or `usage: ` answer of a control command that is not marked with `Answers.failed`; `--self-test` alone needs no source; control-commands.md),
   `service-plugin-check.sh` (Mac native CI and locally, JDK 24 after build.sh, optional ANDROID_JAR for SDK stubs):
@@ -706,6 +711,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `report-isolation-check.cjs` (Node, CI quick-checks job via `run-quick-checks.py`, serve.html + report.html session switch
   isolation: canvas clearing and per-session frame ownership before screenshot capture, draft note and inspector detail reset,
   in-flight capture cancellation, and hosted vs Beam agent recording download routing),
+  `shell-page-check.py` also verifies taking and releasing control in Chrome. `share-check.py` checks
+  viewer refusals and `serve-check.py --rejoin-only` checks that a held session drops the old tab's claim.
   `serve-check.py` (a running `apksim serve` driven as a browser tab, see
   "apksim serve"; `check_still`: still frames, docs/serve.md "Stream"), `netem-check.py` (measures `apksim serve` VP9 and
   H.264 streams, adaptive vs pinned bitrate, across `tc netem` RTT/loss/bandwidth grids in two Docker containers on a

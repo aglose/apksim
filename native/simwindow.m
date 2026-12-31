@@ -11,6 +11,7 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #import "canvas.h"
 
 enum { EV_DOWN = 0, EV_UP = 1, EV_MOVE = 2, EV_WHEEL = 3, EV_BACK = 4, EV_CLOSE = 5, EV_CHAR = 6, EV_KEY = 7, EV_COMMAND = 8,
@@ -240,10 +241,39 @@ static void applyFloat(void) {
   w.level = floatOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
 }
 
+// The menu and its title are Cocoa's. A handoff bypasses the ordinary event queue:
+// long runs of scripted input would otherwise keep a takeover behind the last key.
+static NSMenuItem *inputOwnerItem, *inputActionItem;
+static atomic_int inputRequest;
+JNIEXPORT jint JNICALL Java_dev_apksim_SimWindow_nativeInputControl(JNIEnv *env, jclass c, jint owner) {
+  static int shown = -1; // Host thread only
+  int request = atomic_exchange(&inputRequest, 0);
+  if (owner != shown) {
+    shown = owner;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      inputOwnerItem.title = owner == 3 ? @"Control: This Mac" : owner == 2 ? @"Control: Remote User" :
+                             owner == 1 ? @"Control: Automation" : @"Control: Shared";
+      inputActionItem.title = owner == 3 ? @"Return to Shared Control" : @"Take Control";
+      inputActionItem.tag = owner == 3 ? 2 : 1;
+      inputActionItem.enabled = YES;
+      inputOwnerItem.hidden = inputActionItem.hidden = NO;
+    });
+  }
+  return request;
+}
+
 @interface MenuTarget : NSObject <NSApplicationDelegate>
 @end
 static void setZoom(int how);
 @implementation MenuTarget
+- (void)inputControl:(NSMenuItem *)sender {
+  sender.enabled = NO;
+  atomic_store(&inputRequest, (int)sender.tag);
+  pthread_mutex_lock(&qLock);
+  qSeq++;
+  pthread_cond_broadcast(&qPosted);
+  pthread_mutex_unlock(&qLock);
+}
 - (void)fire:(NSMenuItem *)item { post(EV_COMMAND, (float)item.tag, 0, 0); }
 - (void)zoom:(NSMenuItem *)item { setZoom((int)item.tag); }
 - (void)toggleFloat:(NSMenuItem *)item {
@@ -339,6 +369,12 @@ static void buildMenus(NSMenu *bar) {
   addItem(file, @"Save Replay", TAG_SAVE_REPLAY, @"s", cmd | shift);
   addItem(file, @"Show Screenshots and Recordings", TAG_SCREENSHOTS_FOLDER, nil, 0);
   NSMenu *device = submenu(bar, @"Device");
+  inputOwnerItem = [device addItemWithTitle:@"Control: Shared" action:nil keyEquivalent:@""];
+  inputActionItem = [device addItemWithTitle:@"Take Control" action:@selector(inputControl:) keyEquivalent:@""];
+  inputActionItem.target = menuTarget;
+  inputOwnerItem.enabled = NO;
+  inputOwnerItem.hidden = inputActionItem.hidden = YES; // visible only for a window with --control
+
   // The display's shape, as Android Studio's device picker; dragging the window's edges resizes it freely.
   NSMenuItem *typeItem = [[NSMenuItem alloc] initWithTitle:@"Device Type" action:nil keyEquivalent:@""];
   NSMenu *type = [[NSMenu alloc] initWithTitle:@"Device Type"];

@@ -134,7 +134,7 @@ A write lease is optional. While one client holds it, other control clients can 
 are refused. A lease expires after ten idle minutes or when the process ends. Use `claim` with
 `action: release` to finish early. A forced takeover leaves already admitted work, including a swipe
 in progress, to finish. Leases coordinate control clients only. Window input and adb still work.
-Anyone with control access can take over, so keep using control authentication where needed.
+Any control client can take over an automation lease. Keep using control authentication where needed.
 Use leases on standalone instances. Claiming an instance managed by `apksim os`, `serve` or `beam`
 also blocks input from the shell or browser tab and can interrupt cross-app commands.
 
@@ -152,6 +152,23 @@ python3 scripts/ctl.py @7400 events off                # discards history
 
 A persistent control connection can send `claim` once and keep writing. Use `claim use ID` to
 resume on another connection, `claim status` to check ownership or `claim --force` to take over.
+
+### Take control from an agent
+
+In the default engine’s Mac window with `--control`, open **Device** to see who holds control.
+Choose **Take Control** to pause control clients while you use the app. Wait for **Control: This Mac**
+before typing. Choose **Return to Shared Control** when finished. A displaced agent with a write
+lease must claim again. The remote user in a browser session can take control from automation
+too. Neither an agent’s forced claim nor a browser takeover can displace a Mac hold.
+
+Taking or returning human control cancels queued script input, including the rest of a string
+being typed, and interrupts an active drag. Keys already delivered to the app stay delivered.
+This coordinates control clients. It does not block adb or undo work sent to another process.
+
+A browser uses `claim human` on a persistent control socket. It receives `ok` after the handoff
+and can send `claim release` or disconnect to give control back. `claim source` reports `free`,
+`owned`, `busy` or `mac` without renewing the lease. These are control protocol commands.
+The MCP `claim` tool remains an automation client.
 
 ### Disambiguating repeated actions after screen changes
 
