@@ -353,6 +353,10 @@ bad = [c.get("name") for c in cases if c.find("skipped") is not None or c.find("
 assert len(cases) == 2 and not bad, f"tests: {[c.get('name') for c in cases]}, skipped or failed {bad}"
 print(f"{len(cases)} animation scale tests")
 EOF
+  # Only a proxy to the outside, no network interface: the app still has a Wi-Fi (HostNetworks.proxied)
+  python3 scripts/instrument.py --apksim "docker run --rm --network none -v $PWD/tests:/work $IMAGE" app.apk test.apk \
+    --xml tests/junit-proxy-only.xml -e class dev.apksim.composeapp.SystemSourcesTest \
+    -- --jvm -Dhttps.proxyHost=127.0.0.1 --jvm -Dhttps.proxyPort=9
   # WebView pages on Linux (WebKitGTK): lifecycle, JS, @JavascriptInterface, cookies, navigation, input, tree, dialogs, files, intercept, localhost
   local wvp=dev.apksim.composeapp
   python3 scripts/instrument.py --apksim "docker run --rm --init -v $PWD/tests:/work $IMAGE" app.apk test.apk \

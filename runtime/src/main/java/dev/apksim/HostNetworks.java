@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.List;
 import org.robolectric.shadows.ShadowNetwork;
 import org.robolectric.shadows.ShadowNetworkCapabilities;
 
@@ -29,6 +30,7 @@ import org.robolectric.shadows.ShadowNetworkCapabilities;
  * name, so without this a WebRTC call only ever offered loopback candidates. The interface with the
  * default route becomes Wi-Fi; tunnel interfaces with an IPv4 address (WireGuard-style VPNs) become VPNs that also carry the
  * underlying Wi-Fi's transport, WifiInfo and signal, as a device's VPN network does (issue 347); VPN-only without one.
+ * Without any interface but the loopback, and with a proxy for the JVM, a stand-in Wi-Fi is there ({@link #proxied}).
  */
 final class HostNetworks {
   private HostNetworks() {}
@@ -70,7 +72,7 @@ final class HostNetworks {
     // A device's VPN network carries the underlying network's transports too (WIFI|VPN), and an app classifying the
     // last callback's transports must see Wi-Fi there (issue 347). The underlying one is the first non-tunnel network.
     NetworkInterface underlying = null;
-    var interfaces = Collections.list(NetworkInterface.getNetworkInterfaces());
+    var interfaces = interfaces();
     for (NetworkInterface ni : interfaces) {
       if (isDirect(ni)) { underlying = ni; break; }
     }
@@ -90,34 +92,12 @@ final class HostNetworks {
       Network network = ShadowNetwork.newInstance(active == null && !tunnel ? type : netId++);
       shadow.addNetwork(network, info);
 
-      NetworkCapabilities caps = ShadowNetworkCapabilities.newInstance();
-      var capsShadow = shadowOf(caps);
-      if (tunnel) capsShadow.addTransportType(NetworkCapabilities.TRANSPORT_VPN);
-      if (!tunnel || underlying != null) capsShadow.addTransportType(NetworkCapabilities.TRANSPORT_WIFI);
-      capsShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
-      capsShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-      if (!tunnel) capsShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
-      // What a device's Wi-Fi network also has, and a NetworkRequest asks for by default (NOT_RESTRICTED, TRUSTED,
-      // NOT_VPN, NOT_VCN_MANAGED): without them no request matched the network (ShadowSimConnectivityManager).
-      for (int c : new int[] {NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED, NetworkCapabilities.NET_CAPABILITY_TRUSTED,
-          NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING, NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED,
-          NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED, NetworkCapabilities.NET_CAPABILITY_FOREGROUND,
-          NetworkCapabilities.NET_CAPABILITY_NOT_VCN_MANAGED}) {
-        capsShadow.addCapability(c);
+      // A VPN network over Wi-Fi shows the underlying network's address.
+      InetAddress v4 = null;
+      for (InterfaceAddress a : (tunnel && underlying != null ? underlying : ni).getInterfaceAddresses()) {
+        if (a.getAddress() instanceof Inet4Address && !a.getAddress().isLinkLocalAddress()) v4 = a.getAddress();
       }
-      if (!tunnel || underlying != null) {
-        capsShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
-        // As ConnectivityService shows a Wi-Fi network to an app: its WifiInfo (location fields redacted) and signal;
-        // a VPN network over it shows the underlying network's.
-        InetAddress v4 = null;
-        for (InterfaceAddress a : (tunnel ? underlying : ni).getInterfaceAddresses()) {
-          if (a.getAddress() instanceof Inet4Address && !a.getAddress().isLinkLocalAddress()) v4 = a.getAddress();
-        }
-        caps.setTransportInfo(SimWifi.connected(false, v4));
-        caps.setSignalStrength(Radios.rssi);
-      }
-      caps.setLinkDownstreamBandwidthKbps(installedDownKbps);
-      caps.setLinkUpstreamBandwidthKbps(installedUpKbps);
+      NetworkCapabilities caps = capabilities(tunnel, !tunnel || underlying != null, v4);
       shadow.setNetworkCapabilities(network, caps);
 
       LinkProperties lp = new LinkProperties();
@@ -127,7 +107,7 @@ final class HostNetworks {
         LinkAddress address = new LinkAddress(a.getAddress(), a.getNetworkPrefixLength());
         lp.addLinkAddress(address);
         lp.addRoute(new RouteInfo(address, null, ni.getName()));
-        if (!tunnel && a.getAddress() instanceof Inet4Address) lease(lp, a);
+        if (!tunnel && a.getAddress() instanceof Inet4Address) lease(lp, address);
       }
       shadow.setLinkProperties(network, lp);
       if (active == null && !tunnel) {
@@ -136,6 +116,20 @@ final class HostNetworks {
         activeLinks = lp;
       }
       if (Boolean.getBoolean("apksim.verbose")) System.err.println("[apksim] network " + ni.getName() + " as " + info.getTypeName());
+    }
+    if (noInterface(interfaces) && proxied()) {
+      active = NetInfos.connected(ConnectivityManager.TYPE_WIFI);
+      LinkAddress address = new LinkAddress(InetAddress.ofLiteral("10.0.2.16"), 24);  // as an emulator's Wi-Fi
+      activeCaps = capabilities(false, true, address.getAddress());
+      activeLinks = new LinkProperties();
+      activeLinks.setInterfaceName("wlan0");
+      activeLinks.addLinkAddress(address);
+      activeLinks.addRoute(new RouteInfo(address, null, "wlan0"));
+      lease(activeLinks, address);
+      Network network = ShadowNetwork.newInstance(ConnectivityManager.TYPE_WIFI);
+      shadow.addNetwork(network, active);
+      shadow.setNetworkCapabilities(network, activeCaps);
+      shadow.setLinkProperties(network, activeLinks);
     }
     if (active != null) {
       shadow.setActiveNetworkInfo(active);
@@ -157,12 +151,68 @@ final class HostNetworks {
     }
   }
 
+  /** The host's network interfaces: none in a sandbox whose loopback is down too, which the JDK throws for. */
+  private static List<NetworkInterface> interfaces() {
+    try {
+      return Collections.list(NetworkInterface.getNetworkInterfaces());
+    } catch (java.net.SocketException e) {
+      return List.of();
+    }
+  }
+
+  /** Only a loopback, as in a sandbox or container without a network: not a computer whose Wi-Fi is off. */
+  private static boolean noInterface(List<NetworkInterface> interfaces) throws java.net.SocketException {
+    for (NetworkInterface ni : interfaces) if (ni.isUp() && !ni.isLoopback()) return false;
+    return true;
+  }
+
+  /**
+   * Whether requests leave through a proxy the JVM was given (`--jvm -Dhttps.proxyHost=...`). A sandbox or container
+   * with no interface of its own but such a proxy is online, and its app has to be told so: WorkManager runs nothing
+   * that needs a network without one, and an app that picks a network for its requests finds none.
+   */
+  private static boolean proxied() {
+    for (String p : new String[] {"https.proxyHost", "http.proxyHost", "socksProxyHost"}) {
+      if (!System.getProperty(p, "").isEmpty()) return true;
+    }
+    return false;
+  }
+
+  /** A connected Wi-Fi's capabilities (v4: its address), a VPN's over it, or a VPN's alone. */
+  private static NetworkCapabilities capabilities(boolean tunnel, boolean wifi, InetAddress v4) {
+    NetworkCapabilities caps = ShadowNetworkCapabilities.newInstance();
+    var capsShadow = shadowOf(caps);
+    if (tunnel) capsShadow.addTransportType(NetworkCapabilities.TRANSPORT_VPN);
+    if (wifi) capsShadow.addTransportType(NetworkCapabilities.TRANSPORT_WIFI);
+    capsShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    capsShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    if (!tunnel) capsShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
+    // What a device's Wi-Fi network also has, and a NetworkRequest asks for by default (NOT_RESTRICTED, TRUSTED,
+    // NOT_VPN, NOT_VCN_MANAGED): without them no request matched the network (ShadowSimConnectivityManager).
+    for (int c : new int[] {NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED, NetworkCapabilities.NET_CAPABILITY_TRUSTED,
+        NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING, NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED,
+        NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED, NetworkCapabilities.NET_CAPABILITY_FOREGROUND,
+        NetworkCapabilities.NET_CAPABILITY_NOT_VCN_MANAGED}) {
+      capsShadow.addCapability(c);
+    }
+    if (wifi) {
+      capsShadow.addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+      // As ConnectivityService shows a Wi-Fi network to an app: its WifiInfo (location fields redacted) and signal;
+      // a VPN network over it shows the underlying network's.
+      caps.setTransportInfo(SimWifi.connected(false, v4));
+      caps.setSignalStrength(Radios.rssi);
+    }
+    caps.setLinkDownstreamBandwidthKbps(installedDownKbps);
+    caps.setLinkUpstreamBandwidthKbps(installedUpKbps);
+    return caps;
+  }
+
   /**
    * What DHCP gives a device with this address: the router (the subnet's first address, not asked of the host's routing
    * table) as its default route and DHCP server, and a DNS server that an app's own resolver can ask.
    */
-  private static void lease(LinkProperties lp, InterfaceAddress a) {
-    int prefix = a.getNetworkPrefixLength();
+  private static void lease(LinkProperties lp, LinkAddress a) {
+    int prefix = a.getPrefixLength();
     if (prefix < 1 || prefix > 30 || lp.getDhcpServerAddress() != null) return;
     byte[] b = a.getAddress().getAddress();
     int ip = (b[0] & 255) << 24 | (b[1] & 255) << 16 | (b[2] & 255) << 8 | b[3] & 255;

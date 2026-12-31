@@ -33,6 +33,8 @@ command).
 
 To watch the app's HTTPS traffic in a debugging proxy such as Charles or mitmproxy, point the JVM at the proxy and give it a trust store: `apksim --jvm -Dhttps.proxyHost=127.0.0.1 --jvm -Dhttps.proxyPort=8888 --jvm -Djavax.net.ssl.trustStore=/path/to/proxy-trust.p12 --jvm -Djavax.net.ssl.trustStorePassword=PASSWORD app.apk` (add the `http.proxy...` pair for plain HTTP). Only `--jvm` options are honoured, not `JAVA_TOOL_OPTIONS` or other environment settings. A trust store replaces the JDK's certificates, so make it a copy of the JDK's `lib/security/cacerts` with the proxy's certificate authority imported into it. A file under your home folder, even in `~/.config`, is readable by the launch, and so is a link to one, as long as every link on the way lies under the home folder (system links such as `/var` are fine) and in no folder the app can write; otherwise the file gets no such rule. A missing or refused trust store prints one line on stderr. Without a readable trust store the JDK quietly falls back to its own certificates, and every connection through the proxy fails with a certificate error.
 
+In a sandbox or container with no network interface at all, such a proxy is the way out, and the app is shown a connected Wi-Fi network. A WebView's pages go through the proxy as well.
+
 Recorded and replayed: OkHttp 3-5 and everything on it (Retrofit, Ktor's OkHttp engine, Coil), `HttpURLConnection`,
 Ktor's Android engine and Volley, including requests through the app's own proxy. Recorded but not replayed:
 WebSockets (the upgrade and each message) and HTTP/2-only clients such as gRPC on OkHttp. Not recorded: Cronet's native stack and Ktor CIO, which bring their own TLS and sockets

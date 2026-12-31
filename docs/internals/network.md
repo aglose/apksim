@@ -240,6 +240,20 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   VOLUME_CHANGED_ACTION (STREAM_MUTE_CHANGED_ACTION) when setStreamVolume or adjustStreamVolume changes a stream, and
   in running instances applies the change to the sound (docs/internals/media.md, `StreamGains`, issue 755).
   Robolectric prints every broadcast it sends to stderr, so a sticky nobody listens for yet is only kept.
+- A sandbox or container with no network interface but the loopback, whose JVM has a proxy (`--jvm -Dhttps.proxyHost=...`, `http.` or
+  `socksProxyHost`), is online: `HostNetworks` shows a stand-in Wi-Fi there (`wlan0`, 10.0.2.16/24). Without it the app was
+  told of no network, so WorkManager never ran work that needs one, and an app that picks a network for its requests
+  sent none. Checked: `SystemSourcesTest` in a container with `--network none` (`scripts/ci-tests.sh`): 11 of its 18
+  tests failed before. With neither an interface nor a proxy there is still no network, as before. Not done: the app's own
+  `NetworkInterface` and native `getifaddrs` calls, which still see only the loopback.
+  `--engine art` needs none of this: its Wi-Fi is simulated whatever the host has, and it takes no proxy for its JVM.
+  A WebView's pages go through that proxy too: `PageProxy.connected` asks it for the host with a CONNECT, by name, for
+  https and (`http.proxyHost`) for http, not for this machine nor for `http.nonProxyHosts`. Before, the page proxy looked
+  the name up itself, which nothing in such a sandbox answers (`net::ERR_NAME_NOT_RESOLVED`). What the proxy refuses is
+  `ERR_CONNECTION_REFUSED`. Checked: `check-page-proxy.sh` (live) and, by hand, a sign-in page on Linux x64 in a sandbox
+  with no interface. Not done: `socksProxyHost`, a proxy with a password, a proxy that takes no CONNECT for port 80. `network
+  offline` refuses such a page's new connections but leaves its open ones; `network 3g`, `record` and inspector rules do
+  not reach it.
 - WifiManager as a connected API 31+ device's (`SimWifi`; issue 96's actual cause): getMaxSignalLevel() 4 and
   calculateSignalLevel(rssi) on RssiUtil's default thresholds (-88/-77/-66/-55), the static
   calculateSignalLevel(rssi, n) by the classic -100..-55 formula, getConnectionInfo at -50 dBm, 5180 MHz, 866 Mbps while
@@ -346,8 +360,8 @@ options), and no link on the way lies in such a folder or outside the home folde
 `/` and are trusted), so a link an app planted there gets nothing. A file outside the home folder is readable already
 and gets no rule. A refused or missing trust store, or one with a `"` or `\`, prints one line on stderr; `NONE` prints
 nothing. Never a folder; not in a beamed app's profile. Not done: a folder that only an earlier run could write (another `--test-outputs`, another checkout's `work/`) is not known to this run, so a link planted there is not refused. `scripts/check-sandbox-writes.sh` checks it. A warm standby is
-not used for such a launch (the option is not one a standby takes), so its profile is never stale. Not done: the proxy
-for WebKit pages (webview.md).
+not used for such a launch (the option is not one a standby takes), so its profile is never stale. A WebView's pages use
+the proxy as well.
 
 ## The page proxy
 `net/PageProxy` is the way a WebView's pages reach the network (issue 916), started by the first one that needs it: webview.md "The network" has
