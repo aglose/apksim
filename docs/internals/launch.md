@@ -251,7 +251,8 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   3.1 MB. A register takes up to four locals, one per kind, so `LocalSharing` gives registers of one kind that are never needed at the same time one local,
   leaves an argument in the local it arrives in, and drops stores that nothing reads. It works on the finished bytecode in place
   (`ClassBytes.Code.events`), so methods written in place of a call are covered. A call whose method is not known goes through a static
-  method of its `CallShape` (`virtual`, `fixed`), which finds the code: written out each time, that was a sixth of the code. **Not kept:** the
+  method of its `CallShape` (`virtual`, `fixed`), which finds the code: written out each time, that was a sixth of the code. It adds a frame to each such call,
+  hence `MaxJavaStackTraceDepth=2048`. **Not kept:** the
   same for calls to a known method saves 0.6 MB more, but costs 1% more instructions and 4% more cycles in later swipes. The first 16 swipes
   take 4.5% fewer instructions, later ones as many as before (within 1%). The footprint is the same at rest, and 3 to 6 MB lower during and after a scroll. What is left
   per method is 1.8 KB of instructions, 1.5 KB of debug tables and 0.9 KB of the rest. `LocalSharingTest` compares random methods with and without.

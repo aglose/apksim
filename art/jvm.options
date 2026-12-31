@@ -13,6 +13,7 @@
 -Xms24m
 -Xmx544m
 -Xss2m
+-XX:MaxJavaStackTraceDepth=2048
 -XX:SurvivorRatio=2
 -XX:TargetSurvivorRatio=90
 -XX:MaxHeapFreeRatio=4

@@ -8,7 +8,7 @@ import java.util.Random;
 
 /** Random methods do the same with their locals shared as without. */
 public final class LocalSharingTest {
-  private static final int SLOTS = 24, STEPS = 60, FIRST = 6; // this, int, long, Object, and the fuel
+  private static final int STEPS = 60, FIRST = 6; // this, int, long, Object, and the fuel
   private static final int[] LOAD = {0x15, 0x16, 0x19, 0x19}, STORE = {0x36, 0x37, 0x3a, 0x3a};
   private static final String O = "Ljava/lang/Object;", DESC = "(IJ" + O + ")Ljava/lang/String;";
   private static final int[] KINDS = {0, 1, 2}, WHERE = {1, 2, 4};
@@ -29,6 +29,8 @@ public final class LocalSharingTest {
 
   private byte[] make(long seed, boolean share) {
     Random random = new Random(seed);
+    // Some with more than one word of locals in a set, some with numbers above 255, which take longer instructions.
+    int SLOTS = seed % 10 == 0 ? 300 : seed % 10 == 1 ? 90 : 24;
     ClassBytes file = new ClassBytes("dev/apksim/art/Shared", "java/lang/Object", ClassBytes.PUBLIC | ClassBytes.SUPER);
     ClassBytes.Code body = file.new Code(0);
     int[] kinds = new int[SLOTS], at = new int[SLOTS], home = new int[SLOTS];
@@ -73,7 +75,7 @@ public final class LocalSharingTest {
         body.local(STORE[kind], at[to]);
         last[kind] = to;
       }
-      int where = random.nextInt(8), target = random.nextInt(STEPS);
+      int where = random.nextInt(9), target = random.nextInt(STEPS);
       if (target <= i && where < 3) { body.increment(FIRST - 1, -1); body.local(0x15, FIRST - 1); body.jump(0x9b, out); body.bind(new ClassBytes.Label()); }
       if (where < 2) {
         int test = random.nextInt(SLOTS);
@@ -81,6 +83,18 @@ public final class LocalSharingTest {
         body.local(LOAD[kinds[test]], at[test]);
         body.jump(kinds[test] == 0 ? 0x99 : 0xc6, labels[target]);
       } else if (where == 2) body.jump(0xa7, labels[target]);
+      else if (where == 8) {
+        int test = random.nextInt(SLOTS), far = random.nextInt(STEPS - i) + i + 1; // forward, so it costs no fuel
+        while (kinds[test] != 0) test = random.nextInt(SLOTS);
+        body.local(0x15, at[test]);
+        int from = body.length;
+        body.op(0xaa);
+        while ((body.length & 3) != 0) body.u1(0);
+        body.target(from, labels[i + 1]);
+        body.u4(0);
+        body.u4(2);
+        for (int c = 0; c < 3; c++) body.target(from, labels[c == 1 ? i + 1 : far]);
+      }
       else if (where == 3) tries.add(new ClassBytes.Label[]{labels[Math.max(0, i - random.nextInt(6))], labels[i + 1], labels[target]});
     }
     body.bind(labels[STEPS]);
@@ -103,10 +117,11 @@ public final class LocalSharingTest {
       body.range(t[0], t[1], handler);
     }
 
-    int[] locals = at.clone(), value = new int[SLOTS];
+    int[] locals = at.clone();
     int count = SLOTS;
+    int[] first = new int[SLOTS]; // by local: the register whose value it starts with
+    Arrays.setAll(first, i -> i);
     int[] types = kinds;
-    Arrays.setAll(value, i -> i < 3 ? i : -1);
     if (share) {
       int[] nodes = new int[next];
       Arrays.fill(nodes, -1);
@@ -115,6 +130,12 @@ public final class LocalSharingTest {
       count = sharing.groups;
       types = sharing.groupKinds;
       locals = new int[count];
+      first = new int[count];
+      Arrays.fill(first, -1);
+      for (int i = 0; i < SLOTS; i++) if (sharing.entry[i]) {
+        if (first[sharing.group[i]] >= 0) throw new AssertionError("two values from the start in one local");
+        first[sharing.group[i]] = i;
+      }
       next = FIRST;
       for (int g = 0; g < 3; g++) locals[g] = WHERE[g];
       // As JitMethod gives them out.
@@ -146,10 +167,15 @@ public final class LocalSharingTest {
     for (int i = 0; i < count; i++) if (locals[i] >= FIRST) order[locals[i]] = i;
     int entries = 5;
     for (int i : order) if (i >= 0) {
+      // Each register starts with a value of its own, as where compiled code takes over a running loop.
       if (!share && i < 3) code.local(LOAD[types[i]], WHERE[i]);
-      else if (types[i] == 0) code.constant(0);
-      else if (types[i] == 1) code.constant(0L);
-      else code.op(1);
+      else if (types[i] == 0) code.constant(first[i] * 7);
+      else if (types[i] == 1) code.constant(first[i] * 7L);
+      else if (first[i] < 0) code.op(1);
+      else {
+        code.constant(first[i] * 7);
+        code.invoke(0xb8, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;");
+      }
       code.local(STORE[types[i]], locals[i]);
       if (types[i] == 2) frame.writeBytes(ref); else frame.write(types[i] == 0 ? 1 : 4);
       entries++;
