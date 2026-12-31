@@ -929,7 +929,7 @@ final class Framework {
         if (method.equals("uptimeMillis()J") || method.equals("elapsedRealtime()J")) return now();
         if (method.equals("elapsedRealtimeNanos()J") || method.equals("uptimeNanos()J")) return nowNanos();
         if (method.equals("currentThreadTimeMillis()J"))
-          return java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime() / 1_000_000L;
+          return ArmLooper.clock(3) / 1_000_000L;
       }
     }
     return context(owner, method, self, a);

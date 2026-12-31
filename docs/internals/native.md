@@ -30,10 +30,12 @@ from the condition to the target lock under the same monitor. One deadline cover
 round still needs `fork`.
 
 `ArmRuntime` releases the attachment after TLS and signal cleanup. Only a joinable pthread retains
-its result. On JDK 21+ an initially detached interpreted pthread can park without occupying a platform
-thread. `GuestThreads` assigns a stable guest TID before starting it. Per-thread CPU time for these
-workers is unavailable. `ArmDetachedTest` checks the combined cap of 1,024 and the Java 17 fallback.
-Platform workers and timers still share a limit of 512.
+its result. The first 256 detached interpreted pthreads use platform threads when slots are available.
+On JDK 21+ additional ones use virtual threads with stable guest TIDs. They can park without tying
+up a carrier. Busy loops on all carriers can still starve other overflow workers. Their per-thread
+CPU clocks read zero and their EGL contexts use software because a native context belongs to one
+OS thread. `ArmDetachedTest` checks a busy group, 600 simultaneous pthreads, the combined cap of
+1,024 and the Java 17 fallback. Platform workers and timers still share a limit of 512.
 
 `ArmDns` handles a single IN address question. Localhost and unmapped .invalid names stay in the VM.
 A bounded executor uses `GuestNet.addresses` for external A, AAAA and address-only ANY queries.
@@ -1649,5 +1651,5 @@ semaphore and thread-exit cases of `NativeLoaderTest`.
 
 A stack supplied with `pthread_attr_setstack` stays in guest memory. Only TLS belongs to the
 interpreter in that case. `ArmLibcTest` checks the initial stack pointer and that the caller can
-free the stack after joining. `threadAttributesReachTheThread` gets through that part but asks
-for 600 simultaneous detached threads. At the VM's 512-worker limit `pthread_create` returns EAGAIN.
+free the stack after joining. `threadAttributesReachTheThread` also starts 600 simultaneous detached
+threads. It passes on JDK 21+ and exceeds the 512-worker limit on Java 17.

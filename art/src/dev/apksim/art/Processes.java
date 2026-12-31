@@ -218,7 +218,7 @@ final class Processes {
       case "getNativeHeapAllocatedSize()J" -> heap.totalMemory() - heap.freeMemory();
       case "getNativeHeapFreeSize()J" -> heap.freeMemory();
       case "getPss()J", "getRss()J" -> heap.totalMemory() - heap.freeMemory() >> 10;
-      case "threadCpuTimeNanos()J" -> java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime();
+      case "threadCpuTimeNanos()J" -> ArmLooper.clock(3);
       case "attachJvmtiAgent(Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V" -> GuestMocks.agent((String) a[0]) ? null : Platform.MISSING;
       case "getMemoryInfo(Landroid/os/Debug$MemoryInfo;)V" -> { memory((Obj) a[0], heapKiB()); yield null; }
       default -> Platform.MISSING;

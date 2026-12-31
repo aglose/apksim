@@ -22,7 +22,6 @@ abstract class Gles {
   abstract static class Context implements Target {
     /** Makes it the calling thread's context. False if the library refuses. */
     abstract boolean bind(SoftwareEgl.Surface draw, SoftwareEgl.Surface read);
-    abstract boolean canBind();
     abstract void unbind();
     /** A call with Java's arguments. {@link Platform#MISSING} for a name it does not have. */
     abstract Object gl(String name, Object[] a);
@@ -35,8 +34,19 @@ abstract class Gles {
     abstract void release();
   }
 
-  /** A native current context belongs to an OS thread. */
-  abstract boolean canBind();
+  // The first probe also makes a context current. Check before initializing ANGLE.
+  // The core still builds on Java 17, which has no virtual threads.
+  private static final java.lang.reflect.Method IS_VIRTUAL = virtualMethod();
+  private static java.lang.reflect.Method virtualMethod() {
+    try { return Thread.class.getMethod("isVirtual"); }
+    catch (NoSuchMethodException older) { return null; }
+  }
+
+  static boolean canBind() {
+    try { return IS_VIRTUAL == null || !(boolean) IS_VIRTUAL.invoke(Thread.currentThread()); }
+    catch (ReflectiveOperationException unavailable) { return false; }
+  }
+
   abstract Context context(Context share);
   /** Frees a surface's buffers on the GPU. A context that has them current keeps them until it is unbound. */
   abstract void release(SoftwareEgl.Surface s);
@@ -49,7 +59,7 @@ abstract class Gles {
 
   /** The GPU's OpenGL ES, or null. The first context looks for it. */
   static Gles get() {
-    if (Gpu.chosen() == Gpu.Renderer.SOFTWARE) return null;
+    if (Gpu.chosen() == Gpu.Renderer.SOFTWARE || !canBind()) return null;
     if (looked) return found;
     synchronized (Gles.class) {
       if (looked) return found;

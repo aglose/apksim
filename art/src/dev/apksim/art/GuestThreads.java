@@ -9,13 +9,16 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 
 /** Guest Thread identities never expose a host Thread. Workers are real, daemon host threads and the
- * limit is shared by application threads, loopers and pool workers belonging to this VM. */
+ * limit is shared by application threads, loopers and pool workers belonging to this VM. Only detached,
+ * interpreted pthreads beyond their own budget are virtual. */
 final class GuestThreads implements AutoCloseable {
   private static final String TIMER = "Ljava/util/Timer;";
   private static final String PARK = "Ljava/util/concurrent/locks/LockSupport;";
   static final String THREAD = "Ljava/lang/Thread;";
   // A phone's limit is far higher (tens of thousands). This one stops a runaway app from exhausting the host.
   static final int MAX_WORKERS = 512;
+  // Detached pthreads are real threads up to here, so that a fan-out of them leaves slots for Java threads and loopers.
+  static final int MAX_DETACHED = MAX_WORKERS / 2;
   // A parked virtual thread gives up its carrier. Bound guest stacks and live identities too.
   static final int MAX_TOTAL = 2 * MAX_WORKERS;
   private static final ThreadFactory VIRTUAL = virtualFactory();
@@ -225,6 +228,7 @@ final class GuestThreads implements AutoCloseable {
   /** A worker's host thread knows its guest identity. */
   private static class Worker extends Thread {
     final Obj self;
+    boolean detached; // counts towards MAX_DETACHED, guarded by live
     Worker(Obj self, Runnable body, String name) { super(body, name); this.self = self; }
   }
 
@@ -366,11 +370,23 @@ final class GuestThreads implements AutoCloseable {
     return (platform && workers >= MAX_WORKERS) || workers + virtual.size() >= MAX_TOTAL;
   }
 
-  /** Only interpreted, detached pthreads. Native execution needs a stable OS thread. */
+  /** Under the lock of live. */
+  private boolean detachedFits() {
+    int detached = 0;
+    for (Thread t : live) if (t instanceof Worker w && w.detached) detached++;
+    return detached < MAX_DETACHED && !full(true);
+  }
+
+  /** Only interpreted, detached pthreads: native execution always needs a stable OS thread. These get one too while there
+   * is room, as a render thread (native_app_glue's, for example) is detached. The rest are virtual. */
   void startDetached(Obj self, Runnable task) {
-    if (VIRTUAL == null) {
-      worker(self, task).start();
-      return;
+    synchronized (live) {
+      if (VIRTUAL == null || detachedFits()) {
+        Worker thread = (Worker) worker(self, task);
+        thread.detached = true;
+        thread.start();
+        return;
+      }
     }
     State state = (State) self.data;
     // Pick a portable TID before starting. A carrier's kernel TID can change at every park.
