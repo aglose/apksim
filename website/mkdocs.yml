@@ -115,6 +115,7 @@ nav:
       - 'Debugging': debugging.md
       - 'App Restarts': restart.md
       - 'Exit Statuses and Timeouts': exit-statuses.md
+      - 'Crash Reports': crash-reports.md
       - 'Optional DEX Interpreter': art.md
       - 'JNI in the Interpreter': art-jni.md
       - 'Google''s droidsim as the Engine': droidsim-engine.md

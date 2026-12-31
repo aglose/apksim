@@ -37,8 +37,9 @@ manifest declarations it ignores, and WebView pages, SMS or recordings the app a
 ([Limitations](https://apksim.dev/latest/limitations/#what-apksim-says-about-it)).
 
 When an app ends before its first frame for a reason that is likely apksim's (a missing class or method, or a native crash
-after a missing function), one more line suggests trying it with Google's simulator, `--engine droidsim`. A run with that
-option ends with droidsim's statuses, not these ([droidsim as the engine](droidsim-engine.md)).
+after a missing function), one more line suggests another engine: `--engine art`, or Google's simulator, `--engine droidsim`, for a native library
+([crash reports](crash-reports.md)). A run with `--engine droidsim`
+ends with droidsim's statuses, not these ([droidsim as the engine](droidsim-engine.md)).
 
 ## `--timeout SEC`
 

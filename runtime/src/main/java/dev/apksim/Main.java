@@ -50,7 +50,11 @@ public final class Main {
         t.printStackTrace();
         Exits.log(1, "the launch failed: " + t);
         String hint = EngineHint.of(t);
-        if (hint != null) System.err.println(hint);
+        if (hint != null) {
+          if (CrashRecord.wanted()) System.err.println(EngineHint.REPORT);
+          System.err.println(hint);
+        }
+        CrashRecord.write(1, t);
       } catch (Throwable ignored) {
         // Ending anyway.
       }

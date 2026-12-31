@@ -681,6 +681,9 @@ public final class Main {
     }
     if (t instanceof Vm.Thrown e) {
       System.err.println("[apksim] art: app exception: " + e.getMessage());
+      StringWriter trace = new StringWriter();
+      if (vm != null) try { vm.stack.print(vm, e.value, new PrintWriter(trace)); } catch (RuntimeException | Error ignored) {}
+      CrashRecord.write(10, vm, trace.toString().isEmpty() ? e.getMessage() : trace.toString(), CrashRecord.enginesOwn(trace.toString()));
       if (vm != null) try { vm.stack.print(vm, e.value, new PrintWriter(System.err)); }
       catch (RuntimeException | Error ignored) { System.err.println("  its stack trace failed: " + ignored); }
       // One that the engine's own Java threw: where, since the app has no part in it.
@@ -692,9 +695,12 @@ public final class Main {
     if (t instanceof IOException || t instanceof IllegalArgumentException || t instanceof UnsupportedOperationException || t instanceof IndexOutOfBoundsException) {
       System.err.println("[apksim] art: " + t.getMessage());
       for (Throwable frame : t.getSuppressed()) System.err.println("  " + frame.getMessage());
+      // A bad APK or option is the other two's.
+      if (vm != null && !(t instanceof IOException || t instanceof IllegalArgumentException)) CrashRecord.write(2, vm, t, true);
       Standby.exit(2);
     }
     t.printStackTrace();
+    if (vm != null) CrashRecord.write(1, vm, t, true);
     Standby.exit(1);
   }
 

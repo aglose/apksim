@@ -184,7 +184,11 @@ final class Crashes {
       }
       Exits.log(10, "the app crashed (FATAL EXCEPTION above)" + (refusal == null ? "" : "; earlier, " + refusal));
       String hint = lastCrash != null && ElfLoader.notApksims(lastCrash) ? null : EngineHint.of(lastCrash);
-      if (hint != null) say(hint);
+      if (hint != null) {
+        if (CrashRecord.wanted()) say(EngineHint.REPORT);
+        say(hint);
+      }
+      CrashRecord.write(10, lastCrash);
     } catch (Throwable ignored) {
       // Exits may not initialize (out of memory): the halt below must still run.
     }

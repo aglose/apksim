@@ -88,7 +88,7 @@ esac
 # A pinned release (`apksim use X.Y.Z`) runs in place of this one. Only for a Homebrew or install.sh install: a copy of
 # apksim bundled in another app keeps its own version. `beam install|uninstall` stay here, so launchd's jobs name this
 # launcher, which survives a change of pin, as do the calls a running instance of this install makes to itself
-# (--spawn-standby, --standby, --crash-summary). The pin and the releases are run unsandboxed, so they are kept where no
+# (--spawn-standby, --standby, --crash-summary) and --after-crash. The pin and the releases are run unsandboxed, so they are kept where no
 # app's sandbox may write: never in STATE, which every instance may. APKSIM_NO_PIN=1 runs this install (use.sh,
 # install.sh).
 VERSIONS="${HOME:-}/.apksim-versions"
@@ -102,7 +102,7 @@ fi
 if [[ -z "${APKSIM_NO_PIN:-}" && -f "$VERSIONS/use" \
       && ( "$ROOT" == */Caskroom/apksim/* || "$ROOT" == "${HOME:-}/.local/share/apksim/"* ) \
       && ! ( "${1:-}" == beam && ( "${2:-}" == install || "${2:-}" == uninstall ) ) \
-      && "${1:-}" != --spawn-standby && "${1:-}" != --standby && "${1:-}" != --crash-summary && "${1:-}" != --build-apk-aot ]]; then
+      && "${1:-}" != --spawn-standby && "${1:-}" != --standby && "${1:-}" != --crash-summary && "${1:-}" != --after-crash && "${1:-}" != --build-apk-aot ]]; then
   PIN=""; { read -r PIN < "$VERSIONS/use"; } 2>/dev/null || true
   # Not one before 0.71.0 (MIN in scripts/use.sh), pinned while `use` still took it: its sandbox lets an app rewrite a
   # Homebrew install of apksim.
@@ -264,6 +264,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim gles [status|install|remove]   the OpenGL ES library Flutter apps draw with on a Mac (ANGLE, from Google)
        apksim maestro [--prop NAME=VALUE]... APP.apk FLOW.yaml   run Maestro headless with cold restarts and clearState
        apksim compat [--json] [--check] APP.apk   check compatibility without launching the app (--check: exit 3 on a likely blocker)
+       apksim report [--print]             the last crash as a GitHub issue: shown first, without the app's names (docs/crash-reports.md)
        apksim smoke APP.apk... [--devices phone,tablet] [--expect SELECTOR] [--layout] [--out DIR]
        apksim layout PORT --out FILE.html   explore the screen and UI tree in one offline file
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
@@ -339,7 +340,12 @@ EOF
     if [[ ! -e "${2%/*}/first-frame" && ( "$OS" == Darwin || "$HOSTTYPE" == x86_64 ) ]]; then
       HINT="[apksim] another engine may run this app: apksim --engine droidsim APP.apk (Google's Android CLI, which you install; docs/droidsim-engine.md)"
     fi
-    exec awk -v file="$2" -v status="${3:-134}" -v hint="$HINT" '
+    # Its copy for `apksim report` (CrashRecord.java): FILE is in STATE/tmp/PID. In a file of this process first, as what is
+    # there may be a link of the app's.
+    RECORD="${2%/tmp/*}/cache/crashes" RECORD_TMP=/dev/null
+    [[ "$2" == */tmp/* ]] && mkdir -p "$RECORD" 2>/dev/null && RECORD_TMP="$(mktemp "$RECORD/native.XXXXXX" 2>/dev/null)" || RECORD_TMP=/dev/null
+    trap '[[ "$RECORD_TMP" == /dev/null ]] || rm -f "$RECORD_TMP"' EXIT
+    awk -v file="$2" -v status="${3:-134}" -v hint="$HINT" -v record="$RECORD_TMP" '
       function hex(s,   i, n, c) { n = 0; s = tolower(s); sub(/^0x/, "", s); for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1)); if (!c) return -1; n = n * 16 + c - 1 } return n }
       function tohex(n,   r, d) { if (n < 1) return "0"; r = ""; while (n >= 1) { d = n - 16 * int(n / 16); r = substr("0123456789abcdef", d + 1, 1) r; n = int(n / 16) } return r }
       # An address in a library the ELF loader mapped (anonymous memory to the JVM) as ENTRY+0xOFFSET, from the loader'"'"'s list.
@@ -444,8 +450,38 @@ EOF
         if (applib != "" && gles != "") print gles
         else if (applib != "" && ncalled && hint != "") print hint
         printf "[apksim] the full report: %s\n", file
+        # apksim has a part in it when the library had called a function that is not there.
+        if (record == "/dev/null") exit
+        printf "engine: native\nexit: %s\nlikely: %s\nother: none\n\n[apksim] exit %s: native crash: %s%s\n", status, (applib != "" && ncalled && gles == "" ? "apksim" : "app"), status, what, (where != "" ? " in " where : "") > record
+        if (info != "") printf "[apksim]   %s\n", info > record
+        printf "%s%s", body["n"], body["j"] > record
+        if (applib != "" && ncalled) printf "[apksim]   missing functions native code called before this, the last one first: %s\n", s > record
+        close(record)
       }' "$2" >&2 2>/dev/null
+    [[ "$RECORD_TMP" == /dev/null || ! -s "$RECORD_TMP" ]] || mv -f "$RECORD_TMP" "$RECORD/native.txt" 2>/dev/null
     exit 0 ;;
+  # The last crash as a GitHub issue, and the questions after a crash (docs/crash-reports.md): a plain JVM, no sandbox.
+  report) shift; find_java
+    exec "$JAVA" -XX:+UseSerialGC -Xmx64m -XX:TieredStopAtLevel=1 -cp "$ROOT/work/apksim.jar" dev.apksim.CrashReport report "$STATE" "$("$ROOT/apksim" --version)" "$@" ;;
+  # --after-crash STATUS RECORD art|default|none ARG...: from `apksim-client offer`, for the launch with ARG... that ended so.
+  --after-crash)
+    [[ $# -ge 4 ]] || exit 2
+    ENDED="$2" RECORD="$3" OTHER="$4"; shift 4
+    [[ " ${APKSIM_TRIED:-} " != *" $OTHER "* ]] || OTHER=none
+    find_java
+    SAID=0
+    "$JAVA" -XX:+UseSerialGC -Xmx64m -XX:TieredStopAtLevel=1 -cp "$ROOT/work/apksim.jar" dev.apksim.CrashReport after "$STATE" "$("$ROOT/apksim" --version)" "$RECORD" "$OTHER" || SAID=$?
+    [[ "$SAID" == 75 ]] || exit "$ENDED"
+    # The same launch without the engine it named, if any. Each engine is offered once.
+    AGAIN=()
+    while [[ $# -gt 1 ]]; do
+      if [[ "$1" == --engine ]]; then shift 2; else AGAIN+=("$1"); shift; fi
+    done
+    AGAIN+=("$@")
+    if [[ "$OTHER" == art ]]; then APKSIM_TRIED="${APKSIM_TRIED:-} default"; AGAIN=(--engine art "${AGAIN[@]}")
+    else APKSIM_TRIED="${APKSIM_TRIED:-} art"; fi
+    export APKSIM_TRIED
+    exec "$ROOT/apksim" "${AGAIN[@]}" ;;
   # APKs in a browser tab (docs/serve.md): an HTTP server that starts an instance per tab. Runs on a plain JVM below.
   serve) refuse_engine "$@"; SERVE=1; shift ;;
   # Several apps sharing SystemLink (docs/multi-app.md). Only the windowed shell needs the Mac's shared IOSurfaces.
@@ -693,6 +729,15 @@ if [[ "${1:-}" == --stop-standbys ]]; then
   exit 0
 fi
 ORIG=("$@")
+# A person at a terminal is asked after a crash that is likely apksim's (docs/crash-reports.md): this launch then runs again
+# under `apksim-client offer`, which outlives it, as a process of its own (folders and sockets are named by its PID).
+# Scripts, tests, CI, headless launches, serve and beam only get the lines on stderr. APKSIM_ASK=0: never.
+if [[ -t 0 && -t 1 && -t 2 && $# -ge 1 && -x "$CLIENT" && "${APKSIM_ASK:-1}" != 0 && ! -e "$STATE/crash-questions-off" &&
+      -z "${CI:-}${APKSIM_OFFERED:-}${APKSIM_BEAM_SANDBOX:-}${APKSIM_RELAUNCH:-}${APKSIM_RESTART:-}${APKSIM_SANDBOX_TEST:-}${APKSIM_SANDBOXED:-}${STANDBY_SOCK:-}${SERVE:-}" ]]; then
+  # (/dev/fd/N, of a process substitution, cannot be read twice.)
+  OFFER_NOT=' (--headless|--instrument|--timeout|--exit-after-first-frame|--prepare[a-z-]*|--replay[a-z-]*|--engine droidsim) |/dev/fd/'
+  if [[ ! " $* " =~ $OFFER_NOT ]]; then exec "$CLIENT" offer "$ROOT/apksim" "$STATE" $# "$@" "$ROOT/apksim" "$@"; fi
+fi
 EXTRA=()
 PROPS=()
 PLUGIN_COUNT=0

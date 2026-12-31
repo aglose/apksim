@@ -84,8 +84,9 @@ different ([exit statuses](exit-statuses.md)): a script that reads 10 for a cras
 
 ## When apksim suggests it
 
-When an app ends before its first frame for a reason that is likely apksim's and not the app's (a class or method that is missing,
-code that does not verify, or a native crash after the app's library called a function apksim does not have), apksim adds one line:
+When an app ends before its first frame because a native library did not load, or crashed after it called a function apksim does
+not have, apksim adds one line. It does so for a missing class or method too where the [ART engine](art.md), which it suggests
+first, is not there ([crash reports](crash-reports.md)):
 
 ```
 [apksim] another engine may run this app: apksim --engine droidsim APP.apk (Google's Android CLI, which you install; docs/droidsim-engine.md)

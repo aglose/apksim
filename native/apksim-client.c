@@ -10,6 +10,10 @@
 //                                                        as launch, for `--engine art`: the last ARG is the APK, which
 //                                                        goes along open, and the next standby is started from here
 //   apksim-client listen SOCK CMD ARG...                 run CMD in this process with SOCK listening on descriptor 3
+//   apksim-client offer LAUNCHER STATE N ORIG... CMD ARG...
+//                                                        run CMD (a launch) and end as it does, but when it leaves a new
+//                                                        crash record that is likely apksim's, run LAUNCHER --after-crash,
+//                                                        which asks the person at the terminal. ORIG: the launch's N arguments
 //
 // The ART engine's standby runs in that engine's sandbox, whose profile is fixed before the APK is known and lets it
 // neither write the socket's folder nor read an APK. So the name is bound here, outside the sandbox, the launch brings
@@ -34,6 +38,7 @@
 #include <sys/time.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 
 // Pool slots a launch looks in (APKSIM_STANDBYS is capped to this by the launcher). A connect to a name nobody
@@ -66,16 +71,18 @@ static long long now_ms(void) {
   return (long long) tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
+static long long written_ms(const struct stat *st) {
+#ifdef __APPLE__
+  return (long long) st->st_mtimespec.tv_sec * 1000 + st->st_mtimespec.tv_nsec / 1000000;
+#else
+  return (long long) st->st_mtim.tv_sec * 1000 + st->st_mtim.tv_nsec / 1000000;
+#endif
+}
+
 // How long ago a standby started booting (its pid file's age), in ms, or -1.
 static long long age_ms(const char *pidfile) {
   struct stat st;
-  if (stat(pidfile, &st) != 0) return -1;
-#ifdef __APPLE__
-  long long t = (long long) st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000;
-#else
-  long long t = (long long) st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000;
-#endif
-  return now_ms() - t;
+  return stat(pidfile, &st) != 0 ? -1 : now_ms() - written_ms(&st);
 }
 
 static int pid_alive(const char *pidfile) {
@@ -457,6 +464,132 @@ static int launch(int argc, char **argv) {
   return cold(launcher, t0, argc, argv, sep);
 }
 
+// The value of a line `NAME: value` in a crash record's head, or "" (CrashRecord.java). An app may have written the file.
+static void field(const char *head, const char *name, char *out, size_t n) {
+  size_t len = strlen(name);
+  out[0] = 0;
+  for (const char *p = head; p && *p && *p != '\n'; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
+    if (strncmp(p, name, len) != 0 || strncmp(p + len, ": ", 2) != 0) continue;
+    snprintf(out, n, "%.*s", (int) strcspn(p + len + 2, "\n"), p + len + 2);
+    return;
+  }
+}
+
+// The crash record that a launch begun at since (ms) and ended with code left, if there is something to ask about it.
+static const char *asked_about(const char *state, long long since, int code, char *other, size_t n) {
+  static const char *const names[] = {"default.txt", "art.txt", "native.txt"};
+  const char *found = NULL;
+  since -= 20;  // Linux stamps files with a clock that ticks only every few milliseconds
+  for (int i = 0; i < 3; i++) {
+    char path[4096], head[1024], value[32], engine[32];
+    struct stat st;
+    snprintf(path, sizeof path, "%s/cache/crashes/%s", state, names[i]);
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) continue;
+    ssize_t r = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && written_ms(&st) >= since ? read(fd, head, sizeof head - 1) : 0;
+    close(fd);
+    if (r <= 0) continue;
+    head[r] = 0;
+    field(head, "exit", value, sizeof value);
+    if (atoi(value) != code) continue;
+    since = written_ms(&st);  // the newest: the engine before this one may have crashed a moment ago
+    found = NULL;
+    field(head, "other", engine, sizeof engine);
+    // droidsim is another download with another license: it is only named.
+    if (strcmp(engine, "art") != 0 && strcmp(engine, "default") != 0) strcpy(engine, "none");
+    field(head, "likely", value, sizeof value);
+    if (strcmp(value, "apksim") == 0 || strcmp(engine, "none") != 0) found = names[i], snprintf(other, n, "%s", engine);
+  }
+  return found;
+}
+
+static volatile pid_t offered;
+static void pass_on(int sig) {
+  // The terminal's own (Ctrl-C) reach the launch by themselves.
+  if (offered > 0 && sig != SIGINT && sig != SIGQUIT) kill(offered, sig);
+}
+
+static int offer(int argc, char **argv) {
+  const char *launcher = argv[2], *state = argv[3];
+  int n = atoi(argv[4]), cmd = 5 + n;
+  if (n < 0 || cmd >= argc) return 2;
+  long long since = now_ms();
+  setenv("APKSIM_OFFERED", "1", 1);  // the launchers under this one leave the asking to it
+  static const int passed[] = {SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2};
+  enum { PASSED = sizeof passed / sizeof *passed };
+  sigset_t all, before;
+  sigfillset(&all);
+  sigprocmask(SIG_BLOCK, &all, &before);  // none may come between the fork and `offered`
+  int life[2];
+  if (pipe(life) != 0) life[0] = life[1] = -1;
+  pid_t pid = fork();
+  if (pid <= 0) {  // the launch, or no room for another process: the launch without the questions
+    if (life[0] >= 0) close(life[0]), close(life[1]);
+    sigprocmask(SIG_SETMASK, &before, NULL);
+    execvp(argv[cmd], argv + cmd);
+    perror("apksim-client: exec");
+    if (pid < 0) return 127;
+    _exit(127);
+  }
+  offered = pid;
+  // Killed with SIGKILL this process can pass nothing on: a second one waits for its end, and ends the launch then.
+  pid_t guard = life[0] >= 0 ? fork() : -1;
+  if (guard == 0) {
+    char b;
+    close(life[1]);
+    setsid();
+    for (int i = 0; i < 256; i++) if (i != life[0]) close(i);  // nobody waits for an end of a terminal or pipe of ours
+    if (read_full(life[0], &b, 1) != 0) kill(pid, SIGTERM);
+    _exit(0);
+  }
+  if (life[0] >= 0) close(life[0]), fcntl(life[1], F_SETFD, FD_CLOEXEC);
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_handler = pass_on;
+  sa.sa_flags = SA_RESTART;
+  struct sigaction old[PASSED];
+  for (int i = 0; i < PASSED; i++) {
+    sigaction(passed[i], NULL, &old[i]);
+    if (old[i].sa_handler != SIG_IGN) sigaction(passed[i], &sa, NULL);  // nohup's stays
+  }
+  sigprocmask(SIG_SETMASK, &before, NULL);
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  offered = 0;
+  if (guard > 0) {
+    signal(SIGPIPE, SIG_IGN);
+    if (write(life[1], "q", 1) != 1) kill(guard, SIGKILL);
+    close(life[1]);
+    while (waitpid(guard, NULL, 0) < 0 && errno == EINTR) {}
+    signal(SIGPIPE, SIG_DFL);
+  }
+  for (int i = 0; i < PASSED; i++) sigaction(passed[i], &old[i], NULL);
+  int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+  char other[32];
+  const char *record = code != 0 ? asked_about(state, since, code, other, sizeof other) : NULL;
+  if (record) {
+    tcflush(0, TCIFLUSH);  // keys meant for the app are no answers
+    char codes[16];
+    snprintf(codes, sizeof codes, "%d", code);
+    unsetenv("APKSIM_OFFERED");
+    char **args = calloc((size_t) n + 6, sizeof(char *));
+    int k = 0;
+    args[k++] = (char *) launcher;
+    args[k++] = "--after-crash";
+    args[k++] = codes;
+    args[k++] = (char *) record;
+    args[k++] = other;
+    for (int i = 0; i < n; i++) args[k++] = argv[5 + i];
+    execv(launcher, args);
+    return code;
+  }
+  if (WIFSIGNALED(status)) {
+    signal(WTERMSIG(status), SIG_DFL);
+    raise(WTERMSIG(status));
+  }
+  return code;
+}
+
 int main(int argc, char **argv) {
   if (argc >= 4 && strcmp(argv[1], "sock") == 0) {
     char path[1024];
@@ -487,7 +620,8 @@ int main(int argc, char **argv) {
   }
   if (argc >= 6 && strcmp(argv[1], "launch") == 0 && strcmp(argv[5], "--") == 0) return launch(argc, argv);
   if (argc >= 7 && strcmp(argv[1], "launch-art") == 0 && strcmp(argv[5], "--") == 0) return launch_art(argc, argv);
+  if (argc >= 6 && strcmp(argv[1], "offer") == 0) return offer(argc, argv);
   if (argc >= 4 && strcmp(argv[1], "listen") == 0) return listen_for(argc, argv);
-  fprintf(stderr, "usage: apksim-client launch|launch-art LAUNCHER ROOT FLAGS -- ARG... [-- ORIG...] | listen SOCK CMD... | sock ROOT FLAGS [N] | detach LOG CMD...\n");
+  fprintf(stderr, "usage: apksim-client launch|launch-art LAUNCHER ROOT FLAGS -- ARG... [-- ORIG...] | listen SOCK CMD... | offer LAUNCHER STATE N ORIG... CMD... | sock ROOT FLAGS [N] | detach LOG CMD...\n");
   return 2;
 }

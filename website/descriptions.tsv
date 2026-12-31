@@ -8,6 +8,7 @@
 restart.md	Apps that restart their own process	How apksim handles an Android app that restarts its own process, as ProcessPhoenix does: what counts as a restart and what the new launch keeps.
 art.md	Optional DEX interpreter	Try Android Views, Compose and background workers on Windows, Linux or macOS with the optional DEX interpreter. Measure memory on your APK.
 art-jni.md	JNI in the optional DEX interpreter	Enable native methods for trusted APKs, load Android libraries on Linux and package JNI builds for Windows, Linux and macOS.
+crash-reports.md		What apksim offers after a crash that is likely its own: the app on the other engine, and a report for a public GitHub issue with the app's names left out.
 droidsim-engine.md	Run an App with Google's droidsim	Run an APK in the simulator of Google's Android CLI with apksim's options and control commands: setup, what is supported, and whose program it is.
 exit-statuses.md		The exit status apksim gives for each way a run ends (finished, crashed, hung, timed out, native crash), with --timeout and the ANR watchdog for scripts and CI.
 jvm-client.md		Start an Android APK from a JVM program, drive it over its control channel, take screenshots and learn how it ended: a small client jar with no dependencies.

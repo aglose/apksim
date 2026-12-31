@@ -787,6 +787,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   cold and warm, its memory, where a page goes and what the app is asked and answers itself, loads that hang or replace each other,
   touches, scrolling, keys and typing in it by control commands, with the Mac's clipboard and
   secure keyboard entry left alone, that it reaches no listener without the INTERNET permission and only the proxy with `--no-network`, and that an app without a WebView loads nothing of it; webview.md),
+  `crash-offer-check.py` (a CI quick check: what a crash report leaves out, who is asked after a crash, what the answers do,
+  signals through `apksim-client offer`; `--apk APK` on a Mac, an app that crashes on the default engine only),
   `droidsim-engine.py` (`--engine droidsim`, run by the launcher and shipped with it; launch.md "Other engines") /
   `droidsim-engine-check.py` (`--offline [APK]`, a CI quick check, needs no JVM but for the hint's own check: a stand-in
   `android` in a scratch home, so option mapping, refusals, a missing or never-run CLI, the download question on a pty,

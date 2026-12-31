@@ -654,6 +654,7 @@ apply to host JNI libraries and plugins.
   The rest of the checkout, home folders, mounted volumes and temporary folders are private.
 - **Writes.** Each launch gets its own temporary folder, normally removed on exit. `--data-slots NAME` lets the
   app read and write that package's slots with that name. The launcher protects its options and class archive.
+  ART can also write one file of apksim's state folder, the record of its last crash ([crash reports](crash-reports.md)).
 - **Shader cache.** Unless you pass `--renderer software`, ART can write Metal's cache of compiled shaders for the `java` it runs on,
   in macOS's cache folder for your user. Other programs that run on the same JDK's `java` and use Metal share that folder.
 - **Test artifacts.** During instrumentation, ART can read and write the folders you name with

@@ -308,13 +308,28 @@ docs/droidsim-engine.md is the user's page. `--engine droidsim` hands the whole 
   control channel follows `Control` (loopback, `auth`, HTTP request lines refused, one line an answer). Commands wait
   for the first frame (the log line `DROIDSIM-GPU first frame`, or `windows` after 15 s without it).
 - `EngineHint`: the one-line suggestion when apksim itself could not start an app. Java ends (`Crashes` exit 10, `Main`
-  exit 1) give it for a `LinkageError`, `ClassNotFoundException` or their kin in the causes; native ends (the launcher's
+  exit 1) give it for a `LinkageError`, `ClassNotFoundException` or their kin in the causes, or when `org.robolectric` or
+  apksim itself threw a `NullPointerException` or its kind. They name `--engine art` where it is installed, drawn or not,
+  and droidsim only before the first frame and for a library that does not load (ART has the same loader); native ends (the launcher's
   `--crash-summary`, `crashnotes.c` for an abort) when native code had called a missing import. Neither suggests it when what was
   missing is OpenGL ES: they say `apksim gles install` (native.md "Flutter", host.md "Fatal signals"), nor when the APK has the library for another CPU only (native.md "An APK for another CPU"). `Host` creates
   `first-frame` in the scratch folder at the first frame, and none speaks once it exists (`Main` creates it at once for `--instrument`, which the engine does not take). The text is in three places
   (Java, C, the launcher); `droidsim-engine-check.py --offline` fails when they differ. `serve/Crash` and
   `pr-evidence.py` skip the line, so it is never a run's reason. Never switch engines by itself: the exit status, the
   sandbox and the data would silently be another program's.
+- Crash records and questions (docs/crash-reports.md): each engine leaves its last crash in `STATE/cache/crashes/`
+  (`CrashRecord`, one per engine: `default.txt`, `art.txt`; `--crash-summary`: `native.txt`), head lines, then the trace.
+  The ART sandbox may write that one file. A launch by a person (stdin, stdout and stderr are terminals, no `--headless`,
+  `--instrument`, `--timeout`, `CI`...) is started again under `apksim-client offer`, before the launcher does anything
+  that is named by its PID, so the launch's own PID stays the JVM's. The parent passes signals and the status on, and a
+  second process ends the launch if the parent is killed with SIGKILL. After a new record with `likely: apksim` or another
+  engine to try it becomes `apksim --after-crash`, which asks (`CrashReport`, a plain JVM outside the sandbox) and
+  starts the launch again with the other engine. `APKSIM_TRIED` holds what has crashed, so each is offered once.
+  An app can write the records: they are read without following links, and shown without control characters. The report
+  keeps names by an allowlist of packages (`CrashReport.PUBLIC`) and messages only of the runtime's own exceptions.
+  `scripts/crash-offer-check.py` checks all of it on a pseudo-terminal; `--apk APK` with an app that needs ART.
+  It costs such a launch about 7 ms (the launcher's start, once more); scripts' and headless launches pay one test.
+  Not done: a library's `abort()` (`crashnotes.c`) leaves no record, and a launch from Finder has no terminal to ask in.
 
 Checked on a Mac: the test app in droidsim 0.1.0, every command above; the hint on `testapks/gaps-fixture`
 (`known-gaps-check.py`). Not checked: droidsim on Linux, the download question with the real CLI (only with the stand-in).
