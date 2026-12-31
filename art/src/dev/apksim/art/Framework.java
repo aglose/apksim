@@ -244,8 +244,9 @@ final class Framework {
 
   void resume(Screen s) {
     if (!s.finishing) {
+      boolean front = stack.peek() == s; // else it is resumed in passing, as when a covered one is recreated: its results wait
       if (s.remote != null) {
-        while (!s.results.isEmpty()) {
+        while (front && !s.results.isEmpty()) {
           Result r = s.results.remove();
           vm.processes.screen(s, "result", r.data, r.request, r.code);
         }
@@ -254,7 +255,7 @@ final class Framework {
         return;
       }
       s.saved = null;
-      deliver(s);
+      if (front) deliver(s);
       s.lifecycle.run("Resume", null);
       vm.call(s.activity, "onPostResume", "()V");
       s.resumed = true;
@@ -289,6 +290,7 @@ final class Framework {
     lastStarted = screen;
     if (replaced == null) stack.push(screen);
     else replace(replaced, screen);
+    if (replaced != null) screen.results.addAll(replaced.results); // it hears them before it resumes in front
     if (remote) {
       screen.started = screen.resumed = true;
       vm.processes.launch(screen);
@@ -356,7 +358,6 @@ final class Framework {
     screen.lifecycle.run("Destroy", null);
     screen.closeWindows();
     Screen next = start(new Start(screen.launched, screen.info, screen.request, screen.caller), saved, retained, kept, screen);
-    next.results.addAll(screen.results);
     if (covered) {
       pause(next);
       if (!visible) stop(next);
@@ -512,6 +513,7 @@ final class Framework {
   /** Destroys every activity on the stack and starts the launcher (or deep link) fresh. */
   String restartFresh(String url) {
     closeAll();
+    ArtWidgets.restarted(vm);
     if (url != null && !url.isBlank()) {
       String r = AdbShell.view(this, url.trim());
       if (r.startsWith("error:")) return r;

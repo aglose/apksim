@@ -1737,6 +1737,12 @@ apksim with `--no-sandbox` when they run without IMAGE: on a Mac the sandbox den
 `minified` build, and against a checkout without IMAGE
 (with `--no-sandbox`, as above).
 
+## Home screen widgets
+
+`scripts/widget-check.sh APK OUT [IMAGE]` places, resizes, configures, taps and pins the test app's widgets with the
+`widget` command (app-widgets.md), in `ci-smoke.sh`'s part `app` and against a checkout without IMAGE. `WIDGET_ENGINE=art` runs the same on the ART
+engine (`mac-native`).
+
 ## Wear activity checks
 
 `scripts/wear-check.sh APK OUT [IMAGE]` drives a round watch without plugins, checks the visible

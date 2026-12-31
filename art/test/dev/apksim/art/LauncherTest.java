@@ -466,6 +466,34 @@ public final class LauncherTest {
     }
   }
 
+  /** With the widgets' home screen over a singleTop activity: a start gets that one, but not one whose result another app waits for. */
+  private static void testStartForAnotherAppOverWidgets() throws Exception {
+    Apk apk = Apk.read(VIEW_APK);
+    Vm vm = new Vm(apk.files(), apk.manifest().packageName());
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
+      Framework fw = vm.framework;
+      fw.manifest = apk.manifest();
+      vm.resources.configure(VIEW_APK, apk.index(), "en-US");
+      DisplayControls.device(fw, "phone");
+      fw.application(apk.manifest().application());
+      String name = apk.manifest().launcherName();
+      for (int peer : new int[] {0, 5}) {
+        Obj intent = Intents.launcher(name, apk.manifest().packageName());
+        Intents.of(intent).flags |= 0x20000000;  // SINGLE_TOP
+        if (fw.stack.isEmpty()) fw.launch(apk.launchTarget(null));
+        waitUntil(fw, 5000, () -> !fw.stack.isEmpty() && fw.stack.peek().resumed, "the first screen");
+        Screen first = fw.stack.peek();
+        expect("ok", fw.command("widget show"));
+        waitUntil(fw, 5000, () -> fw.stack.peek() != first && fw.stack.peek().resumed, "the widgets' home screen");
+        Screen home = fw.stack.peek();
+        fw.pending.add(new Framework.Start(Intents.copy(intent), fw.manifest.component(false, name), -1, null, peer));
+        waitUntil(fw, 5000, () -> fw.stack.peek() != home && fw.stack.peek().resumed, "the activity over it");
+        expect(peer == 0, fw.stack.peek() == first);
+        expect(peer, fw.stack.peek().peerToken);
+      }
+    }
+  }
+
   private interface Cond { boolean ok() throws Exception; }
 
   private static void waitUntil(Framework fw, long timeoutMs, Cond cond, String what) throws Exception {
@@ -761,6 +789,7 @@ public final class LauncherTest {
     testWearTilesAndWatchFaces();
     testWearNotificationsAndInlineReply();
     testPhoneHomeAndShortcuts();
+    testStartForAnotherAppOverWidgets();
     testPlainFaceCanvasPixels();
     testNativeGlanceWearWidgets();
     testWffFormatFacePixels();

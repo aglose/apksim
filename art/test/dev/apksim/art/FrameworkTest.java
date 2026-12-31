@@ -364,7 +364,9 @@ public final class FrameworkTest {
     if (f.stack.element() == child || f.stack.getLast() != parent)
       throw new AssertionError("Activity.recreate must only replace its caller");
     child = f.stack.element();
+    parent.results.add(new Framework.Result(99, -1, null)); // one that finished between them
     f.command("recreate");
+    if (f.stack.getLast().results.size() != 1) throw new AssertionError("a covered activity heard a result as it was recreated");
     expect(f.command("stack"), ".Second=resumed; dev.apksim.backfixture.Main=stopped");
     Screen next = f.stack.element(), caller = f.stack.getLast();
     if (f.stack.size() != 2 || next == child || caller == parent || !next.resumed || caller.started || caller.resumed)

@@ -153,6 +153,12 @@ public final class ArtManifest implements Axml.Visitor {
     return name.contains(".") ? name : pkg + "." + name;
   }
 
+  /** An activity of apksim's own among the app's, from now on. */
+  public void addActivity(String name, int theme) {
+    components.get(Kind.ACTIVITY).putIfAbsent(name, new Info(Kind.ACTIVITY, name,
+        Map.of("android:name", name, "android:theme", "@0x" + Integer.toHexString(theme), "android:exported", "false")));
+  }
+
   private void component(Kind kind, String name, Map<String, String> attrs) {
     if (kind != Kind.APPLICATION) name = qualify(name);
     current = new Info(kind, name, attrs);

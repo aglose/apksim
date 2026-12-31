@@ -13,7 +13,7 @@ import java.util.List;
  * open a notice that says this device has none.
  */
 final class Launches {
-  private static final int SINGLE_TOP = 0x20000000, NEW_TASK = 0x10000000, CLEAR_TOP = 0x04000000, FORWARD = 0x02000000;
+  private static final int SINGLE_TOP = 0x20000000, MULTIPLE_TASK = 0x08000000, NEW_DOCUMENT = 0x00080000, NEW_TASK = 0x10000000, CLEAR_TOP = 0x04000000, FORWARD = 0x02000000;
   private static final int REORDER = 0x00020000, CLEAR_TASK = 0x00008000, NO_HISTORY = 0x40000000, NO_USER_ACTION = 0x00040000;
 
   private Launches() {}
@@ -188,6 +188,17 @@ final class Launches {
     String name = declared == null ? info.target() : declared.name();
     int mode = declared == null ? 0 : declared.launchMode(), flags = i.flags;
     Screen top = fw.stack.peek();
+    int document = declared == null ? 0 : declared.number("documentLaunchMode", 0);  // intoExisting and always are starts, as AppTasks.bringsToFront has it
+    // A singleTop one on top of the app's task, with the widgets' home screen over it, gets the intent. Not one for a task of its own.
+    // (As AppTasks.apart: "never", 3, takes no notice of the flags, nor do singleTask and singleInstance.)
+    boolean apart = document != 3 && mode != 2 && mode != 3
+        && (document == 1 || document == 2 || (flags & NEW_DOCUMENT) != 0 || (flags & (NEW_TASK | MULTIPLE_TASK)) == (NEW_TASK | MULTIPLE_TASK));
+    Screen front = apart ? null : ArtWidgets.under(fw);
+    if (front != null && start.request() < 0 && start.peerToken() == 0 && (mode == 1 || (flags & SINGLE_TOP) != 0) && (flags & CLEAR_TASK) == 0 && front.name().equals(name)) {
+      renew(fw, front, start, above(fw, front));
+      return;
+    }
+    if (document != 1 && document != 2 && start.peerToken() == 0 && ArtWidgets.leavesHome(fw, i, name, mode, start.request())) return;
     if (top != null && (flags & NO_USER_ACTION) == 0 && top.resumed) top.leaving = true;
     boolean reuse = start.request() < 0 && start.peerToken() == 0 && top != null;
     if (reuse && (flags & CLEAR_TASK) != 0 && (flags & NEW_TASK) != 0) {
@@ -200,6 +211,7 @@ final class Launches {
       }
       fw.start(start, null, null, null);
       for (Screen s : gone) fw.destroy(s);
+      if ((flags & NO_HISTORY) != 0 && fw.stack.peek() != null) fw.stack.element().noHistory = true;
       return;
     }
     if (reuse) {

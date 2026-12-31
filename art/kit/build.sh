@@ -7,9 +7,11 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # The Mac CI runner has no Android SDK. Record both inputs and output when D8 runs so it can
 # catch a forgotten rebuild without comparing bytecode produced by different SDK versions.
 cd "$HERE"
+# The home screen for widgets is one source for both engines.
+SHARED="../../runtime/src/main/java/dev/apksim/WidgetScreen.java ../../runtime/src/main/java/dev/apksim/JsonOut.java"
 DEX=../res/dev/apksim/art/kit.dex
 fingerprint() {
-  find src "$DEX" -type f \( -name '*.java' -o -name kit.dex \) -print0 |
+  find src $SHARED "$DEX" -type f \( -name '*.java' -o -name kit.dex \) -print0 |
     xargs -0 shasum -a 256 | LC_ALL=C sort | shasum -a 256
 }
 if [[ "${1:-}" == --check ]]; then
@@ -22,7 +24,7 @@ ANDROID_JAR="$(ls -d "$SDK"/platforms/android-* | sort -V | tail -1)/android.jar
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 # JDK 24 or newer: older compilers lose a source named like a nested class (A$B.java) once they read A from the SDK.
-"${APKSIM_JDK:+$APKSIM_JDK/bin/}javac" --release 17 -g:source,lines -nowarn -encoding UTF-8 -cp "$ANDROID_JAR" -d "$OUT/classes" $(find "$HERE/src" -name '*.java')
+"${APKSIM_JDK:+$APKSIM_JDK/bin/}javac" --release 17 -g:source,lines -nowarn -encoding UTF-8 -cp "$ANDROID_JAR" -d "$OUT/classes" $(find "$HERE/src" -name '*.java') $SHARED
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$ANDROID_JAR" \
   --output "$OUT" $(find "$OUT/classes" -name '*.class')
 # D8's own helper classes, which records bring, would hide an app's copies: R8 merges the app's methods into them.

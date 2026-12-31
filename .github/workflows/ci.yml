@@ -1058,6 +1058,7 @@ jobs:
           python3 scripts/art-automation-check.py --compose-apks testapks/composeapp/app/build/outputs/apk
           python3 scripts/picker-check.py art testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
           python3 scripts/engine-answers-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
+          WIDGET_ENGINE=art scripts/widget-check.sh testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk work/art-widget-check
           python3 scripts/art-issues.py --engine apksim
           python3 scripts/art-issues.py --engine art
       - name: Native loader check

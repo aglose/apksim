@@ -1630,6 +1630,7 @@ public class Host {
       }
     });
     if (Device.glassesConnected) Glasses.empty(null);
+    if (onRestart != null) onRestart.run();
     controls.results().clear();
     controls.permissions().clear();
     if (replacement != null) endReplacement().fail("error: dropped by a restart");
@@ -2095,6 +2096,7 @@ public class Host {
         || (a[0].equals("tile") || a[0].equals("watchface")) && a[1].equals("show") || a[0].equals("complication") && a[1].equals("tap")
         || a[0].equals("launcher") && (a[1].equals("open") || a[1].equals("shortcut"))
         || a[0].equals("car") && List.of("show", "back", "finish").contains(a[1])  // leaving a screen is as `open`: the input is for it
+        || a[0].equals("widget") && List.of("show", "add", "configure", "pin").contains(a[1])
         || a[0].equals("notifications") && (a[1].equals("open") || a[1].equals("action") || a[1].equals("reply")
             || a[1].equals("ongoing") && a.length > 2));
   }
@@ -2875,6 +2877,18 @@ public class Host {
     org.robolectric.shadows.ShadowViewConfiguration.setHasPermanentMenuKey(false);  // again: the last test may have set it
   }
 
+  /** What a `restart` ends beside the activities: a widget's settings ({@link WidgetScreen}). Null until those are used. */
+  static Runnable onRestart;
+
+  /** As Activity.finishActivity: what A started for the result REQUEST. */
+  static void finishChild(Activity a, int request) {
+    current.takeStarts();
+    current.asked.removeIf(ask -> ask.start.requestCode == request && ask.by != null && ask.by.get() == a);  // not there yet
+    for (ActivityController<? extends Activity> c : List.copyOf(current.stack)) {
+      if (current.controls.results().startedBy(c, a, request)) c.get().finish();
+    }
+  }
+
   /** Honours startActivity() and finish(), which the framework leaves to the system server. */
   /** The activity that last left the top of the stack by finishing: the exit line names it once none is left. */
   private Activity lastFinished;
@@ -2907,14 +2921,15 @@ public class Host {
       DesktopTasks.TaskSlot slot, ActivityInfo info, String className, Intent original, Intent opened,
       String callerPkg) throws Exception {
     ActivityController<? extends Activity> target = null;
-    boolean onTop = true;
+    boolean onTop = true, apart = AppTasks.apart(original, info);
     for (ActivityController<? extends Activity> c : stack) {  // top first
       if (c.get().isFinishing()) continue;
       if ((slot == null || c.get().getPackageName().equals(info.packageName)) && AwayActivity.className(c.get()).equals(className)) {
         target = c;
         break;
       }
-      onTop = false;
+      // (The widgets' home screen has a task of its own on a device, which is over the app's.)
+      if (apart || !c.get().getClass().getName().equals(WidgetScreen.HOME)) onTop = false;
     }
     boolean singleTop = info.launchMode == android.content.pm.ActivityInfo.LAUNCH_SINGLE_TOP
         || (original.getFlags() & Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0;
@@ -2926,8 +2941,13 @@ public class Host {
           return true;
         }
       } else if (stack == this.stack && AppTasks.bringsToFront(original, className, info)) {
-        controls.taskToFront();
-        return true;
+        Activity covering = stack.isEmpty() ? null : stack.peek().get();
+        boolean home = covering != null && covering.getClass().getName().equals(WidgetScreen.HOME);
+        if (!home || stack.stream().anyMatch(c -> c.get() != covering && !c.get().isFinishing())) {
+          if (home) covering.finish();  // its task goes behind the app's
+          controls.taskToFront();
+          return true;
+        }  // else the app's own are gone (noHistory), and it starts
       }
     }
     if (target == null) return false;
@@ -3020,8 +3040,12 @@ public class Host {
 
   /** The next start the app asked for, or null. */
   private Asked nextStart() {
-    for (ApksimResults.Start s : ApksimResults.started()) asked.add(new Asked(s.start(), s.target(), stack.peek()));
+    takeStarts();
     return asked.poll();
+  }
+
+  private void takeStarts() {
+    for (ApksimResults.Start s : ApksimResults.started()) asked.add(new Asked(s.start(), s.target(), stack.peek()));
   }
 
   // The activities another process of the app runs (AwayActivity in the default one, AwayActivities in that one).

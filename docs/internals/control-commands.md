@@ -563,6 +563,9 @@ component as `--activity` does, for a widget also its container, and answers at 
 stopped app; `launcher` answers `app` or one of them. `launcher list` numbers the apps in that list, and `launcher open N|COMPONENT|LABEL` starts one as a tap on it does.
 See wear-home.md. On a phone with `--launcher` (`PhoneHome`) it is `launcher [status|home|apps|list|info|open WHAT|shortcut ID]`: the home screen with its icons,
 the list of apps, both as JSON (`info`), and starting one of the app's shortcuts. See phone-home.md.
+`widget [status|info|list|show|add PROVIDER [WxH] [X,Y]|resize ID WxH|move ID X,Y|update [ID]|configure ID|remove ID|pin accept|reject]` (`WidgetScreen`, on both
+engines): the app's home screen widgets, on a home screen that draws them; see app-widgets.md. PROVIDER is as `--activity`'s component, `add` answers the widget's id, and
+`info` is JSON.
 `watch [step-goal N]` (`dev.apksim.wear.WatchState`): on a watch, whether it is worn, the heart rate, the steps of the
 step goal, and ambient or interactive. `sensor` and `ambient` set those; the step goal, which nothing else has, is set here
 (10000 at launch and in each test). `WatchState` is for what the system draws from them, a watch face or a complication; the

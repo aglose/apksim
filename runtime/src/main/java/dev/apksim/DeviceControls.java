@@ -1047,6 +1047,11 @@ final class DeviceControls {
           }
         }, a);
       }
+      case "widget" -> {
+        // widget [status|info|list|show|add PROVIDER [WxH] [X,Y]|resize|move|update|configure|remove ID|pin accept|reject]:
+        // the app's home screen widgets, on a home screen that draws them (WidgetScreen).
+        return WidgetScreen.command(app, this::startScreen, a);
+      }
       case "complication" -> {
         // complication [status | list | show COMPONENT [TYPE] | refresh | tap | remove]: a Wear OS complication of the app's, asked for its
         // data as a watch face's slot asks (WearComplications). The source runs from the main looper, so a crash there is that looper's.

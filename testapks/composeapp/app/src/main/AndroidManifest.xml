@@ -774,7 +774,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".FaultsViewsActivity" android:exported="false" />
-        <!-- Home screen widgets (Widgets.kt): AppWidgetTest. -->
+        <!-- Home screen widgets (Widgets.kt): AppWidgetTest, scripts/widget-check.sh. -->
         <receiver android:name=".CounterWidget" android:exported="false" android:label="Trip counter">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -801,6 +801,17 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="apksim" android:host="shortcuts" />
+            </intent-filter>
+        </activity>
+        <!-- One task of it, whatever the intent's flags say. -->
+        <activity android:name=".WidgetHelpActivity" android:documentLaunchMode="never" android:exported="false" />
+        <receiver android:name=".PinnedReceiver" android:exported="false" />
+        <activity android:name=".PinWidgetActivity" android:documentLaunchMode="always" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="pin-widget" />
             </intent-filter>
         </activity>
     </application>

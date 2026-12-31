@@ -25,6 +25,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Process;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
@@ -55,8 +56,8 @@ import org.xmlpull.v1.XmlPullParserException;
  * App widgets: the system's part, as AppWidgetService plays it for an app that offers widgets and for one that hosts them.
  * The framework's own AppWidgetManager, AppWidgetHost and AppWidgetHostView run on top of it, in place of Robolectric's
  * stand-ins, which know no provider of the app's, refuse an update for a widget no test made, and draw none. The one
- * provider is the app itself (its manifest), and every caller too, so there is no caller to check. Made when the app
- * first asks for its AppWidgetManager. docs/internals/app-widgets.md.
+ * provider is the app itself (its manifest), and every caller too, so there is no caller to check. The launcher that
+ * shows them is {@link WidgetScreen}. Made when the app first asks for its AppWidgetManager. docs/internals/app-widgets.md.
  */
 final class AppWidgets extends IAppWidgetService.Default {
   private static final String TAG = "AppWidgetService";
@@ -79,6 +80,8 @@ final class AppWidgets extends IAppWidgetService.Default {
     /** What the app last sent, with its partial updates merged in. */
     RemoteViews views;
     boolean configuring;
+    int updates;
+    long lastUpdate = -1;
     /** The number of the last news of each kind: what a host that listens again has missed. */
     final Map<Integer, Long> news = new HashMap<>();
 
@@ -405,10 +408,11 @@ final class AppWidgets extends IAppWidgetService.Default {
     hosts.remove(hostId);
   }
 
+  /** The calling app's: not the home screen's, which is another app on a device. */
   @Override
   public synchronized void deleteAllHosts() {
-    for (int id : ids(new ArrayList<>(widgets.values()))) deleteAppWidgetId(null, id);
-    hosts.clear();
+    for (Widget w : new ArrayList<>(widgets.values())) if (w.hostId != WidgetScreen.HOST_ID) deleteAppWidgetId(null, w.id);
+    hosts.keySet().removeIf(host -> host != WidgetScreen.HOST_ID);
   }
 
   @Override
@@ -470,6 +474,10 @@ final class AppWidgets extends IAppWidgetService.Default {
   }
 
   // Widgets
+
+  synchronized Widget widget(int id) {
+    return widgets.get(id);
+  }
 
   private Widget widget(int id, int hostId) {
     Widget w = widgets.get(id);
@@ -552,6 +560,8 @@ final class AppWidgets extends IAppWidgetService.Default {
         throw new IllegalArgumentException("RemoteViews for widget update exceeds maximum bitmap memory usage (used: " + used
             + ", max: " + getMaxBitmapMemory() + ")");
       }
+      w.updates++;
+      w.lastUpdate = SystemClock.uptimeMillis();
       tell(w, VIEWS);
     }
   }
@@ -568,6 +578,20 @@ final class AppWidgets extends IAppWidgetService.Default {
       Widget w = widgets.get(id);
       if (w != null) tell(w, viewId);
     }
+  }
+
+  /** A home screen that takes widgets is there in a live launch. A test run has none, and nobody to ask. */
+  @Override
+  public boolean isRequestPinAppWidgetSupported(String caller) {
+    return !TestActivities.testRun();
+  }
+
+  @Override
+  public boolean requestPinAppWidget(String caller, ComponentName name, Bundle extras, IntentSender result) {
+    AppWidgetProviderInfo info = provider(name);
+    if (info == null || !isRequestPinAppWidgetSupported(caller)) return false;
+    if ((info.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) == 0) return false;
+    return WidgetScreen.requestPin(RuntimeEnvironment.getApplication(), info.provider, extras, result);
   }
 
   /** News for the widget's host, now if it listens and when it next does otherwise. The AppWidgetHost posts it on. */

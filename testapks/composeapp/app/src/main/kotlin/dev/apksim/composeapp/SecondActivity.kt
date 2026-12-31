@@ -18,6 +18,13 @@ import android.widget.TextView
  */
 class SecondActivity : Activity() {
   private var taps = 0
+  private var fromWidget = 0
+
+  /** From a widget ([CounterWidget]), while this is on top. */
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (intent.getStringExtra("from") == "widget") findViewById<TextView>(R.id.stack_label).text = "From a widget ${++fromWidget}"
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)

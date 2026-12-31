@@ -136,7 +136,7 @@ svc.account.getAuthenticatorTypes	all	empty	(b) no account authenticators (no Go
 svc.app_function	all	null	(a) app functions are indexed by AppSearch, which is not simulated: `getSystemService(X)!!` throws
 svc.app_search	all	null	(a) the platform's document index is not simulated, and a service that failed every session would be no better: `getSystemService(X)!!` throws (androidx.appsearch's LocalStorage needs no service)
 svc.appwidget.getInstalledProviders	app,activity	empty	(b) by design: the probe app has no widget, and no other app is installed
-svc.appwidget.isRequestPinAppWidgetSupported	all	false	(b) no widgets and no launcher to pin them
+svc.appwidget.isRequestPinAppWidgetSupported	test	false	(b) by design: a test run has no home screen, and nobody to answer it (docs/internals/app-widgets.md)
 svc.audio.getAllowedCapturePolicy	all	0	(b) AudioManager default: 0 where a device says >0
 svc.audio.getMicrophones	all	empty	(b) no microphone unless `--mic`, so AudioManager lists no input
 svc.audio.isBluetoothScoAvailableOffCall	all	false	(b) AudioManager default: false where a device says true

@@ -98,7 +98,7 @@ final class Behind {
       "activity", "stack", "open", "logcat", "stats", "permission", "process-death", "shot", "redraw", "nodes", "ping",
       "jobs", "services", "alarms", "clipboard", "memory", "tasks", "windows", "network", "biometrics", "camera", "sensor", "appearance", "locale", "fontscale", "timezone",
       "animscale", "clock", "sysbars", "system", "tabshell", "settings", "device", "rotate", "launcher", "notifications", "tile",
-      "watchface", "complication", "ambient", "restart", "autofill");
+      "watchface", "complication", "widget", "ambient", "restart", "autofill");
   private static final Set<String> LAUNCHER_INPUT = Set.of("tap", "tap-text", "swipe", "drag", "touch", "rotary", "wheel",
       "back", "key", "type", "type64");
   boolean refuses(String verb) {

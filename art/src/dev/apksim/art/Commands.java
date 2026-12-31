@@ -318,6 +318,7 @@ final class Commands {
       case "launcher" -> { return fw.launcher.launcherCommand(arg); }
       case "notifications" -> { return fw.launcher.notificationsCommand(arg); }
       case "tile" -> { return ArtWearTiles.of(vm).command(arg); }
+      case "widget" -> { return ArtWidgets.command(vm, arg); }
       case "watchface" -> { return ArtWearWatchFaces.of(vm).command(arg); }
       case "complication" -> { return ArtWearComplications.of(vm).command(arg); }
       case "rotary" -> {

@@ -14,11 +14,13 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.os.SystemClock;
 import android.os.UserHandle;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.Xml;
 import android.widget.RemoteViews;
+import dev.apksim.WidgetSystem;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -102,6 +104,8 @@ public class AppWidgetManager {
     Bundle options = new Bundle();
     RemoteViews views;
     boolean configuring;
+    int updates;
+    long lastUpdate = -1;
     final Map<Integer, Long> news = new HashMap<>();
 
     Widget(int id, int hostId) {
@@ -125,6 +129,8 @@ public class AppWidgetManager {
   private final Handler main = new Handler(Looper.getMainLooper());
   private final Map<Integer, Widget> widgets = new LinkedHashMap<>();
   private final Map<Integer, Listener> hosts = new HashMap<>();
+  /** dev.apksim.WidgetScreen.HOST_ID. */
+  private static final int HOME_HOST = Integer.MIN_VALUE;
   private final Map<ComponentName, Changed> changed = new HashMap<>();
   private int lastId;
   private long lastNews;
@@ -140,6 +146,20 @@ public class AppWidgetManager {
 
   public static AppWidgetManager getInstance(Context context) {
     return (AppWidgetManager) context.getSystemService(Context.APPWIDGET_SERVICE);
+  }
+
+  static boolean configuresFirst(AppWidgetProviderInfo info) {
+    return info.configure != null && (info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) == 0;
+  }
+
+  synchronized int updates(int id) {
+    Widget w = widgets.get(id);
+    return w == null ? 0 : w.updates;
+  }
+
+  synchronized long lastUpdate(int id) {
+    Widget w = widgets.get(id);
+    return w == null ? -1 : w.lastUpdate;
   }
 
   static void configured(int id) {
@@ -251,6 +271,7 @@ public class AppWidgetManager {
   public List<AppWidgetProviderInfo> getInstalledProvidersForPackage(String packageName, UserHandle profile) {
     List<AppWidgetProviderInfo> out = new ArrayList<>();
     for (AppWidgetProviderInfo info : providers()) {
+      if ((info.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) == 0) continue;
       if (packageName == null || packageName.equals(info.provider.getPackageName())) out.add(info.clone());
     }
     return out;
@@ -319,8 +340,7 @@ public class AppWidgetManager {
     if (!w.options.containsKey(OPTION_APPWIDGET_HOST_CATEGORY)) {
       w.options.putInt(OPTION_APPWIDGET_HOST_CATEGORY, AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN);
     }
-    w.configuring = info.configure != null
-        && (info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) == 0;
+    w.configuring = configuresFirst(info);
     if (first) send(new Intent(ACTION_APPWIDGET_ENABLED), provider);
     askForUpdate(provider, appWidgetId);
     return true;
@@ -388,6 +408,8 @@ public class AppWidgetManager {
         throw new IllegalArgumentException("RemoteViews for widget update exceeds maximum bitmap memory usage (used: "
             + used + ", max: " + limit + ")");
       }
+      w.updates++;
+      w.lastUpdate = SystemClock.uptimeMillis();
       tell(w, VIEWS);
     }
   }
@@ -405,11 +427,14 @@ public class AppWidgetManager {
   }
 
   public boolean isRequestPinAppWidgetSupported() {
-    return true;
+    return !WidgetSystem.testRun();
   }
 
   public boolean requestPinAppWidget(ComponentName provider, Bundle extras, PendingIntent successCallback) {
-    return false;
+    AppWidgetProviderInfo info = provider(provider);
+    if (info == null || !isRequestPinAppWidgetSupported()) return false;
+    if ((info.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) == 0) return false;
+    return WidgetSystem.requestPin(context, info.provider, extras, successCallback == null ? null : successCallback.getIntentSender());
   }
 
   public List<AppWidgetEvent> queryAppWidgetEvents(long start, long end) {
@@ -480,9 +505,10 @@ public class AppWidgetManager {
     hosts.remove(hostId);
   }
 
+  /** The app's: not the home screen's, which is another app on a device. */
   private synchronized void deleteAllHostsInternal() {
-    for (int id : ids(new ArrayList<>(widgets.values()))) deleteAppWidgetId(id);
-    hosts.clear();
+    for (Widget w : new ArrayList<>(widgets.values())) if (w.hostId != HOME_HOST) deleteAppWidgetId(w.id);
+    hosts.keySet().removeIf(host -> host != HOME_HOST);
   }
 
   private synchronized void setConfigActivityComplete(int id) {
@@ -492,7 +518,7 @@ public class AppWidgetManager {
     askForUpdate(w.info.provider, id);
   }
 
-  private void askForUpdate(ComponentName provider, int... ids) {
+  void askForUpdate(ComponentName provider, int... ids) {
     send(new Intent(ACTION_APPWIDGET_UPDATE).putExtra(EXTRA_APPWIDGET_IDS, ids), provider);
   }
 

@@ -208,6 +208,9 @@ corresponding portable JARs next to the engine in `work/experimental/`. A plugin
 code. On a Mac [the sandbox](#the-mac-sandbox) limits it as it does the engine, so it is offline when the launch is.
 Elsewhere it can access host files and the network even when the guest runs offline.
 
+`widget add PROVIDER` puts one of the app's home screen widgets on a home screen, as on the default engine and with the same
+commands ([app-widgets.md](internals/app-widgets.md)).
+
 For an interactive instance add `--adb auto` to a launch. Connect adb to the printed loopback port.
 Try `adb shell input tap 100 200`, `adb exec-out screencap -p`, `adb shell uiautomator dump` or
 `adb pull /sdcard/window_dump.xml`. Use `adb forward tcp:0 tcp:PORT` or

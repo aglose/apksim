@@ -234,6 +234,8 @@ final class Vm {
     Gpu.idle();
   }
   int loaded() { return classes.size(); }
+  /** Whether the class TYPE is loaded. */
+  boolean known(String type) { return classes.containsKey(type); }
   static Object ref(Object value) { return value instanceof Integer i && i == 0 ? null : value; }
   static boolean reference(String t) { return t.startsWith("L") || t.startsWith("["); }
   static boolean wide(String t) { return t.equals("J") || t.equals("D"); }

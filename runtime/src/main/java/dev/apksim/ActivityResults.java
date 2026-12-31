@@ -206,6 +206,12 @@ final class ActivityResults {
     forOther.put(c, token);
   }
 
+  /** Whether A started C for the result CODE. */
+  boolean startedBy(ActivityController<? extends Activity> c, Activity a, int code) {
+    Request r = inApp.get(c);
+    return r != null && r.requester() == a && r.code() == code;
+  }
+
   /** A direct return to a live requester, rather than a task clear or an activity finishing under another. */
   boolean returnsTo(ActivityController<? extends Activity> done, Activity caller) {
     Request r = inApp.get(done);

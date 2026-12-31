@@ -67,7 +67,7 @@ command or issue number, `grep -rn NAME docs/internals docs`.
 - `robolectric-overrides.md`: apksim's copies of Robolectric classes, direct call sites, the gap tripwire (`Gaps`).
 - `rendering.md`: `HwRenderer`, AGSL on Metal, `GpuBitmaps`, "GLES". `hwui-gpu-spike.md`: the HWUI-on-GPU go/no-go.
 - `media.md`: "Video", audio, "Camera", "Per-instance costs", `Autofill`.
-- `app-widgets.md`: home screen widgets: the widget service.
+- `app-widgets.md`: home screen widgets: the widget service, the `widget` command and its home screen.
 - `phone-home.md`: `--launcher` on a phone: the home screen with icons, the list of apps and shortcuts.
 - `car-apps.md`: Car App Library apps: the `car` command, the host it is, the library's wire format.
 - `xr.md`: headsets (`--device xr`): Android XR's system library, panels in Full Space, the room, the `xr` command.
