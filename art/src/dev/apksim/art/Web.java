@@ -2094,7 +2094,7 @@ final class Web extends Box.Absolute {
   Obj getWebViewRenderProcess() { return null; }
   static Obj getSafeBrowsingPrivacyPolicyUrl(Vm vm) { return GuestUri.parse("https://policies.google.com/privacy"); }
   static Object getWebViewClassLoader(Vm vm) { return vm.call(vm.framework.app, "getClassLoader", "()Ljava/lang/ClassLoader;"); }
-  static Obj getCurrentWebViewPackage(Vm vm) { return Packages.hasWebView(vm) ? Packages.webView(vm, false) : null; }
+  static Obj getCurrentWebViewPackage(Vm vm) { return Packages.webView(vm, false); }
 
   String getUrl() { return url; }
   String getOriginalUrl() {

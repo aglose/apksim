@@ -35,8 +35,11 @@ For a page replacement, pending script callbacks receive JSON null once. Destroy
 discards them. `WebViewTest` exercises reentrant loads and late script replies. It never uses the host browser’s cookie store.
 Use `--no-network` for the rest of the APK. Without opt-in, ART keeps its portable WebText path.
 
-When `runtime/libwebview.dylib` is installed on macOS (or `--webview offline|on` is active), `Packages`
-reports the adapter as `com.android.webview` version `1.0-apksim` and `android.software.webview`.
+`WebView.getCurrentWebViewPackage` and `Packages` expose the built-in provider as `com.android.webview`
+version `1.0-apksim` on every host. WebText exposes only the per-view AndroidX darkening preference.
+The kit checks the adapter directly before advertising proxy support, independently of guest feature
+overrides. The default `android.software.webview` feature requires `runtime/libwebview.dylib` on macOS
+or an active native view. `WebControllersTest` checks package, UID, feature and binding consistency.
 `--webview on` routes `http`/`https` `WKURLSchemeTask` requests and RFC 6455 WebSockets through
 `WebTransport`/`WebRequests`/`WebSockets` while keeping WebKit's direct network proxy closed.
 ART answers a pending WebKit navigation decision with a refusal if the guest view has been
@@ -49,7 +52,7 @@ registration and dispatches fetch events. Worker script requests use the guest's
 client and transport. There is no separate worker thread or interception of HTML resource tags.
 `WebViewTest` and `WebOnlineTest` exercise the adapter and its transport.
 Tracing records at most 1,024 local navigation timestamps, without URLs or page contents.
-There are no Chromium events. The plain markup renderer advertises no browser package.
+There are no Chromium events.
 AndroidX loads the kit's `SupportLibReflectionUtil` in the guest. In offline mode the converter
 shares the algorithmic darkening preference with each view's framework settings.
 For apps targeting API 33 or later, an explicitly dark view theme and opt-in let WebKit
@@ -816,7 +819,8 @@ Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:
 
 ## androidx.javascriptengine
 On ART, `Packages.webView` advertises a compatible version only with the Mac adapter and executable
-helper. `Services` owns a `dev.apksim.art.JsSandbox` per binding. It exposes string evaluation and isolate
+helper. Otherwise the provider reports version code 1 and refuses binding.
+`Services` owns a `dev.apksim.art.JsSandbox` per binding. It exposes string evaluation and isolate
 termination. Each isolate queues scripts serially, starts the packaged helper on demand with a cleared
 environment and closes its input on shutdown. Unbinding closes all isolates in that binding.
 A helper exit at the 1 GiB limit disconnects the binding. ART does not deliver the default engine's

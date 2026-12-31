@@ -29,12 +29,13 @@ final class Packages {
   private static final int WEBVIEW_UID = 10001;
   static final java.util.UUID INTERNAL = java.util.UUID.fromString("41217664-9172-527a-b3d5-edabb50a7d69"); // StorageManager.UUID_DEFAULT
 
+  /** The browser feature and proxy support need the native adapter. WebText still has a provider identity. */
   static boolean hasWebView(Vm vm) { return vm.nativeWebView || dev.apksim.webview.Mac.installed(); }
 
   /** AndroidX uses the version code to decide whether to bind the JavaScript sandbox. */
   static Obj webView(Vm vm, boolean appOnly) {
     Obj app = Beans.make(vm, P + "ApplicationInfo;", "packageName", WEBVIEW, "enabled", 1,
-        "uid", WEBVIEW_UID, "name", "apksim WebView", "flags", 1, "storageUuid", INTERNAL);
+        "uid", WEBVIEW_UID, "name", hasWebView(vm) ? "apksim WebView" : "apksim WebText", "flags", 1, "storageUuid", INTERNAL);
     if (appOnly) return app;
     int code = JsSandbox.engine() == null ? 1 : 672310233; // same compatibility level as InstallState.standInWebView
     return Beans.make(vm, P + "PackageInfo;", "packageName", WEBVIEW,
@@ -655,7 +656,7 @@ final class Packages {
       }
       case "getApplicationInfo" -> {
         if (pkg(vm).equals(a[0])) return application(vm, flags);
-        if (hasWebView(vm) && WEBVIEW.equals(a[0])) return webView(vm, true);
+        if (WEBVIEW.equals(a[0])) return webView(vm, true);
         Obj app = SystemApps.application(vm, (String) a[0]);
         if (app == null && vm.framework.peers != null) app = vm.framework.peers.describe((String) a[0], true);
         if (app == null && vm.framework.plugins != null) app = vm.framework.plugins.packageInfo((String) a[0], true, flags);
@@ -665,7 +666,7 @@ final class Packages {
       case "getPackageInfo" -> {
         String wanted = a[0] instanceof Obj versioned ? (String) vm.call(versioned, "getPackageName", "()" + S) : (String) a[0];
         if (pkg(vm).equals(wanted)) return packages.describe(flags);
-        if (hasWebView(vm) && WEBVIEW.equals(wanted)) return webView(vm, false);
+        if (WEBVIEW.equals(wanted)) return webView(vm, false);
         Obj info = SystemApps.pkg(vm, wanted);
         if (info == null && vm.framework.peers != null) info = vm.framework.peers.describe(wanted, false);
         if (info == null && vm.framework.plugins != null) info = vm.framework.plugins.packageInfo(wanted, false, flags);
@@ -676,7 +677,7 @@ final class Packages {
         boolean app = name.equals("getInstalledApplications");
         ArrayList<Object> result = new ArrayList<>();
         result.add(app ? application(vm, flags) : packages.describe(flags));
-        if (hasWebView(vm) && !WEBVIEW.equals(pkg(vm))) result.add(webView(vm, app));
+        if (!WEBVIEW.equals(pkg(vm))) result.add(webView(vm, app));
         SystemApps.installed(vm, result, app);
         if (vm.framework.peers != null) vm.framework.peers.installed(result, app);
         if (vm.framework.plugins != null) vm.framework.plugins.installed(result, app, flags);
@@ -686,7 +687,7 @@ final class Packages {
       case "getInstalledModules" -> { return new ArrayList<>(); }
       case "getPackageUid" -> {
         if (pkg(vm).equals(a[0])) return UID;
-        if (hasWebView(vm) && WEBVIEW.equals(a[0])) return WEBVIEW_UID;
+        if (WEBVIEW.equals(a[0])) return WEBVIEW_UID;
         if (SystemApps.uid((String) a[0]) != null) return SystemApps.uid((String) a[0]);
         Integer pluginUid = vm.framework.plugins == null ? null : vm.framework.plugins.packageUid((String) a[0]);
         if (pluginUid != null) return pluginUid;
@@ -770,13 +771,13 @@ final class Packages {
       }
       case "getPackagesForUid(I)[" + S -> {
         if ((int) a[0] == UID) return new String[]{pkg(vm)};
-        if (hasWebView(vm) && (int) a[0] == WEBVIEW_UID) return new String[]{WEBVIEW};
+        if ((int) a[0] == WEBVIEW_UID) return new String[]{WEBVIEW};
         if (SystemApps.owner((int) a[0]) != null) return new String[]{SystemApps.owner((int) a[0])};
         return vm.framework.plugins == null ? null : vm.framework.plugins.packagesForUid((int) a[0]);
       }
       case "getNameForUid(I)" + S -> {
         if ((int) a[0] == UID) return pkg(vm);
-        if (hasWebView(vm) && (int) a[0] == WEBVIEW_UID) return WEBVIEW;
+        if ((int) a[0] == WEBVIEW_UID) return WEBVIEW;
         if (SystemApps.owner((int) a[0]) != null) return SystemApps.owner((int) a[0]);
         String[] names = vm.framework.plugins == null ? null : vm.framework.plugins.packagesForUid((int) a[0]);
         return names != null && names.length > 0 ? names[0] : null;

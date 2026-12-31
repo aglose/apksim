@@ -28,11 +28,7 @@ public final class SupportLibReflectionUtil {
 
   public static InvocationHandler createWebViewProviderFactory() {
     return (self, method, args) -> switch (method.getName()) {
-      case "getSupportedFeatures" -> WebView.getCurrentWebViewPackage() == null
-          ? new String[0] : profiles()
-          ? new String[]{"ALGORITHMIC_DARKENING", "MULTI_PROCESS_QUERY", "MULTI_PROFILE", "WEB_MESSAGE_LISTENER",
-              "PROXY_OVERRIDE", "PROXY_OVERRIDE_REVERSE_BYPASS"}
-          : new String[]{"ALGORITHMIC_DARKENING", "PROXY_OVERRIDE", "PROXY_OVERRIDE_REVERSE_BYPASS"};
+      case "getSupportedFeatures" -> supportedFeatures();
       case "getStatics" -> (InvocationHandler) (s, m, a) -> {
         if (m.getName().equals("isMultiProcessEnabled")) return profiles();
         throw missing(m.getName());
@@ -45,6 +41,15 @@ public final class SupportLibReflectionUtil {
     };
   }
 
+  private static String[] supportedFeatures() {
+    if (!browser()) return new String[]{"ALGORITHMIC_DARKENING"};
+    return profiles()
+        ? new String[]{"ALGORITHMIC_DARKENING", "MULTI_PROCESS_QUERY", "MULTI_PROFILE", "WEB_MESSAGE_LISTENER",
+            "PROXY_OVERRIDE", "PROXY_OVERRIDE_REVERSE_BYPASS"}
+        : new String[]{"ALGORITHMIC_DARKENING", "PROXY_OVERRIDE", "PROXY_OVERRIDE_REVERSE_BYPASS"};
+  }
+
+  private static native boolean browser();
   private static native boolean profiles();
   private static native Object[] managers(String key);
   private static native InvocationHandler profile(WebView view, String name);

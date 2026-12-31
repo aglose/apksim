@@ -676,8 +676,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   via `onLayout`/`onWrite`; interactive PDF viewing and a system print spooler remain unsupported.
   In `--webview offline`, an explicit HTTPS base with a valid host and no credentials gives in-memory
   HTML its origin on macOS, other bases use `about:blank`, and the page cannot fetch web resources.
-  Add `--no-network` to also restrict the APK's own network access. When the macOS WebKit adapter is
-  installed, `Packages` reports `com.android.webview` and `android.software.webview`.
+  Add `--no-network` to also restrict the APK's own network access. ART reports `com.android.webview`
+  as the provider on every host. The portable WebText renderer stores the AndroidX darkening setting
+  for each view without changing the page palette. The `android.software.webview` feature and proxy
+  overrides require the macOS WebKit adapter.
   Traces include local navigation times only. Pages with an HTTPS base share cookies with the guest's
   `CookieManager`. A change may take a moment to appear in an open page. HttpOnly values stay in
   the guest. Script can briefly see its own write under the same name until the manager next reads

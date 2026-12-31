@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
-/** WebView controller state is local to each guest. No browser package is required to run this check. */
+/** WebView controller state is local to each guest. No native browser is required to run this check. */
 public final class WebControllersTest {
   private static final String CONFIG = "Landroid/webkit/TracingConfig;", BUILDER = "Landroid/webkit/TracingConfig$Builder;";
   private static final String TRACE = "Landroid/webkit/TracingController;", WORKERS = "Landroid/webkit/ServiceWorkerController;";
@@ -75,12 +75,36 @@ public final class WebControllersTest {
     check(!vm.threads.active() && answers.isEmpty());
   }
 
+  private static void provider(Vm vm, boolean browser) {
+    String name = "com.android.webview";
+    Obj current = Web.getCurrentWebViewPackage(vm);
+    check(name.equals(Beans.value(current, "packageName", "L")));
+    Object pm = vm.allocate(Packages.PM);
+    Obj info = (Obj) vm.call(pm, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", name, 0);
+    check(vm.call(current, "getLongVersionCode", "()J").equals(vm.call(info, "getLongVersionCode", "()J")));
+    Obj app = (Obj) vm.call(pm, "getApplicationInfo", "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;", name, 0);
+    int uid = (int) vm.call(pm, "getPackageUid", "(Ljava/lang/String;I)I", name, 0);
+    check(uid == (int) Beans.value(app, "uid", "I"));
+    check(name.equals(vm.call(pm, "getNameForUid", "(I)Ljava/lang/String;", uid)));
+    check(List.of((String[]) vm.call(pm, "getPackagesForUid", "(I)[Ljava/lang/String;", uid)).equals(List.of(name)));
+    for (String method : List.of("getInstalledPackages", "getInstalledApplications")) {
+      List<?> entries = (List<?>) vm.call(pm, method, "(I)Ljava/util/List;", 0);
+      check(entries.stream().filter(e -> name.equals(Beans.value((Obj) e, "packageName", "L"))).count() == 1);
+    }
+    check(Packages.hasFeature(vm, "android.software.webview") == browser);
+    check(Packages.features(vm).contains("android.software.webview") == browser);
+    List<String> features = List.of((String[]) vm.callStatic(Web.GLUE, "supportedFeatures", "()[Ljava/lang/String;"));
+    check(features.contains("ALGORITHMIC_DARKENING"));
+    check(features.contains("PROXY_OVERRIDE") == browser);
+    if (!browser) check(features.size() == 1);
+  }
+
   public static void main(String[] args) throws Exception {
     Vm vm = new Vm(List.of(), "fixture");
-    check((Web.getCurrentWebViewPackage(vm) != null) == dev.apksim.webview.Mac.installed());
-    vm.nativeWebView = true;
-    check(Web.getCurrentWebViewPackage(vm) != null);
+    provider(vm, dev.apksim.webview.Mac.installed());
     sandbox(vm);
+    vm.nativeWebView = true;
+    provider(vm, true);
     vm.call(settings(vm), "setCacheMode", "(I)V", 2);
     check((int) vm.call(settings(vm), "getCacheMode", "()I") == 2);
     Vm fresh = new Vm(List.of(), "fixture");
