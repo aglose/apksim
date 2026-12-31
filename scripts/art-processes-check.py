@@ -126,13 +126,13 @@ def instrumentation(tmp):
     launch = [*CMD, "--processes", "declared", "--instrument", test, "--timeout", "60"]
     offline = [*launch, "--no-network"]
     listing = subprocess.run([*offline, "-e", "log", "true", FIXTURE], capture_output=True, text=True, timeout=70)
-    report("discovery lists both tests without starting a child",
-           listing.returncode == 0 and listing.stdout.count("INSTRUMENTATION_STATUS_CODE: 1") == 2
+    report("discovery lists the tests without starting a child",
+           listing.returncode == 0 and listing.stdout.count("INSTRUMENTATION_STATUS_CODE: 1") == 3
            and not STARTED.search(listing.stderr), listing.stderr[-500:])
     run = subprocess.run([*offline, FIXTURE], capture_output=True, text=True, timeout=70)
     pids = {int(pid) for _, pid in STARTED.findall(run.stderr)}
-    report("two isolated guests each use a remote provider and bound service",
-           run.returncode == 0 and "OK (2 tests)" in run.stdout and len(pids) == 2 and not any(map(alive, pids)),
+    report("isolated guests: two use a remote provider and bound service, one has a command too long for its remote activity",
+           run.returncode == 0 and "OK (3 tests)" in run.stdout and len(pids) == 4 and not any(map(alive, pids)),
            (run.stderr + run.stdout)[-1500:])
 
     # The worker can stay up for hours. Check its children before closing its input or exiting the JVM.
@@ -146,8 +146,8 @@ def instrumentation(tmp):
             until(lambda: marker in log.read_text() or worker.poll() is not None, 65)
             output = log.read_text()
             report(f"worker unit {number} ends with no child alive",
-                   marker in output and output.count("INSTRUMENTATION_STATUS_CODE: 0") == 2 * number
-                   and len(STARTED.findall(output)) == 2 * number and not children(worker.pid), output[-1200:])
+                   marker in output and output.count("INSTRUMENTATION_STATUS_CODE: 0") == 3 * number
+                   and len(STARTED.findall(output)) == 4 * number and not children(worker.pid), output[-1200:])
             if marker not in output:
                 break
         worker.stdin.close()

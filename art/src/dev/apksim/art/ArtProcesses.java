@@ -1556,6 +1556,8 @@ final class ArtProcesses implements AutoCloseable {
 
   String control(Screen s, String verb, String line) {
     if (!UI.contains(verb) && !(verb.equals("bars") && line.trim().equals("bars"))) return null;
+    if (line.length() > BinderLink.MAX_TEXT)  // from a test: the control port takes no line this long
+      return "error: too long for the activity's process: " + line.length() + " characters";
     return (String) exchange(s, "control", line, null, 0, 0);
   }
 
