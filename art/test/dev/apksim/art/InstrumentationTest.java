@@ -361,7 +361,7 @@ public final class InstrumentationTest {
     // Without a second run there is no skipped time that a worker may have needed.
     results(run(0, app, tests, Map.of("class", pkg + "LeftBehindFixtureTest")), 0, 1);
     // A crash that a test leaves behind ends no run, at an ignored test either.
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 12; i++) { // at another moment each time: also as a listener hears that the third starts
       String left = run(0, app, tests, Map.of("class", pkg + "LeftBehindIgnoredTest", "failsOnPurpose", "true", "listener", pkg + "ReplayListener"));
       results(left, 0, 2);
       results(left, -3, 1);

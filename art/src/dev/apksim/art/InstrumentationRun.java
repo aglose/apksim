@@ -497,10 +497,12 @@ final class InstrumentationRun {
     }
   }
 
+  /** The app may fail on its own thread as its listeners are told something: the seconds they have to finish, or one half way through would fail too. */
+  private static final int LISTENERS = 10;
+
   private static void finishCallbacks(Vm guest, TestListeners listeners, Runnable callbacks) {
     try {
-      // The app may still fail on its own thread here. The guest closes then, and a listener half way through would fail too.
-      InstrumentationApi.test(guest, callbacks, 10);
+      InstrumentationApi.test(guest, callbacks, LISTENERS);
     } finally {
       // JUnit already has this test's outcome. Drain new misses before a shared guest starts its next test.
       String missed = HarReplay.takeUnmatched(guest);
@@ -684,7 +686,7 @@ final class InstrumentationRun {
               InstrumentationApi.test(guest, () -> {
                 told.runStarted(runner, suite.shared() ? suite.methods.stream().map(m -> m.described(suite)).toList() : List.of(described));
                 unheard.forEach(told::ignored);
-              });
+              }, LISTENERS);
               unheard.clear();
             }
             if (suite.shared()) {
@@ -698,7 +700,7 @@ final class InstrumentationRun {
           if (listeners != null) {
             TestListeners told = listeners;
             started = true;
-            InstrumentationApi.test(guest, () -> told.started(described));
+            InstrumentationApi.test(guest, () -> told.started(described), LISTENERS); // a crash that the test before left behind
           }
           InstrumentationApi.test(guest, () -> {
             try { suite.test(guest, method); }
