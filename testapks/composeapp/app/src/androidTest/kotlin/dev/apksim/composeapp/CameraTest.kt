@@ -8,6 +8,7 @@ import android.hardware.camera2.CameraMetadata
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
+import android.hardware.Camera
 import android.hardware.HardwareBuffer
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -53,6 +54,7 @@ import org.junit.runner.RunWith
  * permission, a Camera2 repeating request fills an ImageReader with changing YUV frames whose timestamps match the
  * capture results, and CameraX binds a Preview and an ImageAnalysis (apksim://camera) and gets frames. apksim only.
  */
+@Suppress("DEPRECATION")
 @RunWith(AndroidJUnit4::class)
 class CameraTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -74,6 +76,7 @@ class CameraTest {
     val device = open(context.getSystemService(Context.CAMERA_SERVICE) as CameraManager)
     val recorder = android.media.MediaRecorder()
     val movie = java.io.File(context.cacheDir, "camera.mp4")
+    var input: android.view.Surface? = null
     var session: CameraCaptureSession? = null
     try {
       recorder.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE)
@@ -82,7 +85,7 @@ class CameraTest {
       recorder.setVideoSize(640, 480)
       recorder.setOutputFile(movie.path)
       recorder.prepare()
-      val surface = recorder.surface
+      val surface = recorder.surface.also { input = it }
       device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
         override fun onConfigured(s: CameraCaptureSession) { session = s }
         override fun onConfigureFailed(s: CameraCaptureSession) { fail("recorder session") }
@@ -103,6 +106,7 @@ class CameraTest {
       session?.close()
       device.close()
       recorder.release()
+      input?.release()
     }
     val reader = android.media.MediaExtractor()
     try {
@@ -346,6 +350,126 @@ class CameraTest {
       drained.await(5, java.util.concurrent.TimeUnit.SECONDS)
       reader.close()
     }
+  }
+
+  @Test
+  fun legacyCamerasFollowTheOptionAndNeedPermission() {
+    if (mode != "fake") {
+      assertEquals(0, Camera.getNumberOfCameras())
+      assertNull(Camera.open())
+      return
+    }
+    assertEquals(2, Camera.getNumberOfCameras())
+    for (id in 0..1) {
+      val info = Camera.CameraInfo()
+      Camera.getCameraInfo(id, info)
+      assertEquals(id, info.facing)
+      assertEquals(if (id == 0) 90 else 270, info.orientation)
+    }
+    shell("pm revoke ${context.packageName} ${Manifest.permission.CAMERA}")
+    try {
+      Camera.open().release()
+      fail("opened a legacy camera without CAMERA permission")
+    } catch (_: SecurityException) {}
+  }
+
+  @Test
+  fun camera2TakesOverALegacyCameraWithoutAFreeInterval() {
+    assumeTrue(mode == "fake")
+    shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
+    val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    val events = CopyOnWriteArrayList<String>()
+    val callback = object : CameraManager.AvailabilityCallback() {
+      override fun onCameraAvailable(cameraId: String) { events.add("available $cameraId") }
+      override fun onCameraUnavailable(cameraId: String) { events.add("unavailable $cameraId") }
+    }
+    cm.registerAvailabilityCallback(Executor { it.run() }, callback)
+    try {
+      events.clear()
+      val legacy = Camera.open()
+      try {
+        waitFor("the legacy camera to become unavailable") { "unavailable 0" in events }
+        try {
+          Camera.open(0).release()
+          fail("opened the same legacy camera twice")
+        } catch (_: RuntimeException) {}
+        val errors = CopyOnWriteArrayList<Int>()
+        legacy.setErrorCallback { code, _ -> errors += code }
+        val replacement = open(cm)
+        try {
+          waitFor("Camera2 to replace the legacy camera") { Camera.CAMERA_ERROR_SERVER_DIED in errors }
+          assertEquals(listOf("unavailable 0"), events.toList())
+        } finally { replacement.close() }
+        waitFor("the replacement to close") { "available 0" in events }
+      } finally { legacy.release() }
+    } finally { cm.unregisterAvailabilityCallback(callback) }
+  }
+
+  @Test
+  fun legacyPreviewUsesTheSuppliedBufferAndRestartsAfterTheJpeg() {
+    assumeTrue(mode == "fake")
+    shell("pm grant ${context.packageName} ${Manifest.permission.CAMERA}")
+    val camera = Camera.open()
+    val texture = SurfaceTexture(false)
+    try {
+      val p = camera.parameters
+      assertEquals(ImageFormat.NV21, p.previewFormat)
+      p.setPreviewSize(640, 480)
+      p.setPictureSize(640, 480)
+      p.setRotation(90)
+      camera.parameters = p
+      p.setPreviewSize(1280, 720)
+      assertEquals(640, camera.parameters.previewSize.width)
+      p.set("preview-size-values", "20x20")
+      p.setPreviewSize(20, 20)
+      try {
+        camera.parameters = p
+        fail("accepted a size outside the device list")
+      } catch (_: RuntimeException) {}
+      camera.setPreviewTexture(texture)
+      camera.setDisplayOrientation(90)
+      val buffer = ByteArray(640 * 480 * 3 / 2)
+      val events = CopyOnWriteArrayList<String>()
+      val looper = android.os.Looper.myLooper() ?: android.os.Looper.getMainLooper()
+      camera.setPreviewCallbackWithBuffer { data, c ->
+        assertTrue("camera instance", camera === c)
+        assertTrue("opening looper or main", looper === android.os.Looper.myLooper())
+        assertTrue("supplied preview buffer", data === buffer)
+        assertTrue("NV21 luma and chroma", data[0] != 0.toByte() && data[640 * 480] != 0.toByte())
+        events += "buffer"
+        if (events.size == 1) c.addCallbackBuffer(buffer)
+        else c.setOneShotPreviewCallback { next, cam ->
+          assertTrue(next !== buffer && next.size == buffer.size)
+          events += "one shot"
+          cam.autoFocus { ok, focused ->
+            assertTrue(ok)
+            events += "focus"
+            focused.takePicture({ events += "shutter" }, null) { bytes, captured ->
+              val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+              assertEquals(640, bitmap.width)
+              assertEquals(480, bitmap.height)
+              bitmap.recycle()
+              events += "jpeg"
+              captured.setPreviewCallback { _, restarted ->
+                restarted.stopPreview()
+                events += "restart"
+              }
+              captured.startPreview()
+            }
+          }
+        }
+      }
+      camera.addCallbackBuffer(buffer)
+      camera.startPreview()
+      waitFor("the preview to restart") { "restart" in events }
+      assertEquals(listOf("buffer", "buffer", "one shot", "focus", "shutter", "jpeg", "restart"), events.toList())
+      texture.updateTexImage()
+      assertTrue(texture.timestamp > 0)
+    } finally {
+      camera.release()
+      texture.release()
+    }
+    Camera.open(1).release()
   }
 
   @Test

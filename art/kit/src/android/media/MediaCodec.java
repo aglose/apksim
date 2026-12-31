@@ -36,6 +36,7 @@ public final class MediaCodec {
   private static native Surface persistentInputSurface();
   private static native boolean isPersistentSurface(Surface surface);
   private static native int[][] decode(boolean hevc, byte[] bytes, int width, int height, int start, int count);
+  private static native boolean renderFrame(Surface surface, int[] pixels, int width, int height, int rotation, long timestampNs);
   private native void open(MediaFormat format, String mime, boolean encoder, int color);
   private native void dispose();
   private native boolean room();
@@ -119,19 +120,28 @@ public final class MediaCodec {
     return new IllegalArgumentException("Failed to initialize " + name + ", error 0xfffffffe (NAME_NOT_FOUND)");
   }
 
-  public static MediaCodec createDecoderByType(String type) throws IOException {
-    if (type == null) throw new NullPointerException("type is null");
-    MediaCodecInfo found = MediaCodecList.lookup(type, false, false);
-    if (found == null) throw none(type);
-    return new MediaCodec(found);
+  // An app can ask for a standard codec's name even on a host without its backend. Keep such handles
+  // out of MediaCodecList and reject configuration before they can reach a different codec.
+  private MediaCodec(String type, boolean encoder) {
+    this.info = null;
+    this.mimeType = type;
+    this.encoder = encoder;
+    this.nativeCodec = false;
+    this.codecName = "apksim." + type.substring(type.indexOf('/') + 1) + (encoder ? ".encoder" : ".decoder");
   }
 
-  public static MediaCodec createEncoderByType(String type) throws IOException {
+  private static MediaCodec byType(String type, boolean encoder) {
     if (type == null) throw new NullPointerException("type is null");
-    MediaCodecInfo found = MediaCodecList.lookup(type, true, false);
-    if (found == null) throw none(type);
-    return new MediaCodec(found);
+    MediaCodecInfo found = MediaCodecList.lookup(type, encoder, false);
+    if (found != null) return new MediaCodec(found);
+    if (MediaFormat.MIMETYPE_AUDIO_FLAC.equalsIgnoreCase(type)) return new MediaCodec(MediaFormat.MIMETYPE_AUDIO_FLAC, encoder);
+    // A missing video decoder must still fail at creation so players can fall back.
+    if (encoder && MediaFormat.MIMETYPE_VIDEO_VP8.equalsIgnoreCase(type)) return new MediaCodec(MediaFormat.MIMETYPE_VIDEO_VP8, true);
+    throw none(type);
   }
+
+  public static MediaCodec createDecoderByType(String type) throws IOException { return byType(type, false); }
+  public static MediaCodec createEncoderByType(String type) throws IOException { return byType(type, true); }
 
   public static MediaCodec createByCodecName(String name) throws IOException {
     if (name == null) throw new NullPointerException("name is null");
@@ -248,6 +258,7 @@ public final class MediaCodec {
 
   public void configure(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {
     requireState(UNINITIALIZED);
+    if (info == null) throw none(mimeType);
     boolean detached = (flags & CONFIGURE_FLAG_DETACHED_SURFACE) != 0;
     if (format == null || crypto != null || (flags & ~(CONFIGURE_FLAG_ENCODE | CONFIGURE_FLAG_DETACHED_SURFACE | CONFIGURE_FLAG_USE_CRYPTO_ASYNC)) != 0)
       throw new IllegalArgumentException("Expected clear format and supported flags");
@@ -681,7 +692,7 @@ public final class MediaCodec {
     leased[index] = null;
     if (render && frame.pixels != null && surface != null && surface.isValid()) {
       long surfaceTime = timestampNs == null ? frame.ptsUs * 1000L : timestampNs;
-      if (MediaPlayer.postFrame(surface, frame.pixels, width, height, surfaceTime)) {
+      if (renderFrame(surface, frame.pixels, width, height, inputFormat.getInteger(MediaFormat.KEY_ROTATION, 0), surfaceTime)) {
         OnFrameRenderedListener listener = renderedListener;
         if (listener != null) {
           long pts = frame.ptsUs;

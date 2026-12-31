@@ -65,7 +65,12 @@ public final class BlobsTest {
       filler.resize(free - DATA.length);
       check(vm.call(dir, "getUsableSpace", "()J").equals(0L));
       commit(vm, session, 1);
-      check(vm.call(dir, "getUsableSpace", "()J").equals((long) DATA.length));
+      // File and StatFs report whole blocks. Verify that exactly the five session bytes
+      // became writable even though there is still less than a block of space.
+      check(vm.call(dir, "getUsableSpace", "()J").equals(0L));
+      filler.resize(free);
+      try { filler.resize(free + 1); throw new AssertionError("exceeded the guest quota"); }
+      catch (IOException expected) { check(expected.getMessage().contains("ENOSPC")); }
     }
     check(vm.call(dir, "getUsableSpace", "()J").equals(free));
     fails(SecurityException.class, () -> vm.call(manager, "openSession", "(J)" + SESSION, id));

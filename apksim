@@ -233,21 +233,28 @@ start_training() {
 refuse_engine() {
   local what="$1" a; shift
   for a in "$@"; do
+    if [[ "$what" == beam && "$a" == --engine ]]; then
+      echo "apksim beam: not supported by the droidsim engine. Use --engine apksim|art only when starting the agent." >&2
+      exit 2
+    fi
     [[ "$a" == --engine ]] && { echo "apksim $what: not supported by the droidsim engine or the art engine" >&2; exit 2; }
   done
   return 0
 }
+if [[ "${1:-}" == --engine && "${3:-}" == os ]]; then
+  set -- os --engine "$2" "${@:4}"
+fi
 case "${1:-}" in
   --version) if [[ -f "$ROOT/work/release" ]]; then echo "apksim $(< "$ROOT/work/release")"; else echo "apksim (source checkout $ROOT)"; fi; exit 0 ;;
   -h|--help)
     cat <<'EOF'
 Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, APP.apkm, or a folder of APKs)
        apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle S] [--apps DIR|FILE]...
-       apksim beam [--port N] [--max N]    run browser sessions' apps on this Mac; beam saved|run ID: kept ones (docs/beam.md)
+       apksim beam [--engine apksim|art] [--port N] [--max N]    run browser sessions' apps on this Mac; beam saved|run ID: kept ones (docs/beam.md)
        apksim --instrument TEST.apk [-e KEY VALUE]... APP.apk
        apksim os --shared-jvm TRUSTED_DIR   experimental Mac desktop from scripts/shared_jvm.py (source checkout only, one sandbox)
-       apksim os --headless APP.apk PEER.apk [THIRD.apk]   start peers on demand, one control port per app
-       apksim os [--window front|background] [--control PORT|auto] APP.apk [APP.apk...]   several apps in one window: home, recents, switching
+       apksim os [--engine apksim|art] --headless APP.apk PEER.apk [THIRD.apk]   start peers on demand, one control port per app
+       apksim os [--engine apksim|art] [--window front|background] [--control PORT|auto] APP.apk [APP.apk...]   several apps in one window: home, recents, switching
        apksim skin add|list|show|preview|remove|export   device skins (docs/skins.md)
        apksim map CRAWL_DIR [--site DIR|--file FILE.html]   a crawl's screens as a map in the browser (docs/app-map.md)
        apksim replay [--apk APK] [--live-network] [OPTIONS] BUNDLE.apkrec   a flight recording replayed (docs/replay.md)
@@ -283,14 +290,15 @@ Common options (each is listed with its values in the README, "Devices and launc
   --engine apksim|art|droidsim  art: experimental standalone DEX interpreter (docs/art.md)
                                 droidsim: run the app with your own Android CLI's preview simulator instead, for an app
                                 apksim cannot run; Google's tool, not part of apksim (docs/droidsim-engine.md)
-  --allow-native                art only: run trusted APK native code (inside the Mac sandbox by default). ARM64 libraries
-                                run on an Apple silicon processor, or are interpreted when one cannot
+  --no-native                   art only: keep the APK's native libraries out. Without it ARM64 ones run: on an Apple silicon
+                                processor inside the Mac sandbox, else interpreted, with no access to this computer
+  --allow-native                art only: let trusted native code run outside the sandbox too, and host JNI builds
   --es KEY STRING               art only: string extra for the launch intent (repeatable)
   --ez KEY true|false           art only: boolean extra for the launch intent (repeatable)
   --renderer auto|metal|software
                                 art only: what draws (docs/art.md, "Metal"). auto: shaders and OpenGL ES on the GPU,
                                 a window once its frames are slow. metal: windows from the first frame, and Flutter
-  --translate-arm64             with --allow-native, interpret the ARM64 libraries: no host access, also offline
+  --translate-arm64             art only: interpret the ARM64 libraries: no host access, also offline
   --control PORT|auto           command channel (scripts/drive.py, scripts/ctl.py)
   --control-token-file FILE     the channel answers only connections that first send `auth` and FILE's token
   --no-relaunch-on-exit         an app that restarts its own process ends the instance (default: it is launched again)
@@ -481,22 +489,44 @@ EOF
     done
     AGAIN+=("$@")
     if [[ "$OTHER" == art ]]; then
-      # The default engine ran the app's native libraries. ART asks for a word.
-      if [[ $# -eq 1 && -f "$1" ]] && tail -c 4000000 "$1" | LC_ALL=C grep -qa 'lib/arm64-v8a/'; then AGAIN=(--allow-native "${AGAIN[@]}"); fi
       AGAIN=(--engine art "${AGAIN[@]}")
     else AGAIN=(--engine apksim "${AGAIN[@]}"); fi
     exec "$ROOT/apksim" "${AGAIN[@]}" ;;
   # APKs in a browser tab (docs/serve.md): an HTTP server that starts an instance per tab. Runs on a plain JVM below.
-  serve) refuse_engine "$@"; SERVE=1; shift ;;
+  # The server's own --engine (Serve.java): what its apps run in.
+  serve) case " $* " in *" --engine droidsim "*) refuse_engine "$@" ;; esac; SERVE=1; shift ;;
   # Several apps sharing SystemLink (docs/multi-app.md). Only the windowed shell needs the Mac's shared IOSurfaces.
-  os) refuse_engine "$@"; shift
-    if [[ "${1:-}" == --headless ]]; then
+  os) shift
+    # Either order of the two common options. Never send a headless request to the Mac window.
+    os_args=() os_engine="" os_headless="" os_shared=""
+    while (( $# )); do
+      case "$1" in
+        --headless) os_headless=1 ;;
+        --engine=*) echo "apksim os: use --engine apksim or --engine art" >&2; exit 2 ;;
+        --engine)
+          [[ -z "$os_engine" ]] || { echo "apksim os: choose one engine" >&2; exit 2; }
+          case "${2:-}" in
+            apksim|art) os_engine="$2" ;;
+            droidsim) echo "apksim os: not supported by the droidsim engine" >&2; exit 2 ;;
+            *) echo "apksim os: --engine takes apksim or art" >&2; exit 2 ;;
+          esac
+          shift ;;
+        *) [[ "$1" != --shared-jvm ]] || os_shared=1; os_args+=("$1") ;;
+      esac
       shift
+    done
+    set -- ${os_args[@]+"${os_args[@]}"}
+    if [[ "$os_engine" == art ]]; then
+      [[ -z "$os_shared" ]] || { echo "apksim os: --shared-jvm requires the apksim engine" >&2; exit 2; }
+      [[ -r "$ROOT/work/art.jar" && -r "$ROOT/art/jvm.options" ]] || { echo "apksim os: missing ART engine (scripts/build-art.sh)" >&2; exit 2; }
+      set -- --engine art "$@"
+    fi
+    if [[ -n "$os_headless" ]]; then
       exec python3 -I "$ROOT/scripts/headless-os.py" "$ROOT/apksim" "$@"
     fi
     [[ "$(uname)" == Darwin ]] || { echo "apksim os: Mac only (the shell composites the apps' shared IOSurfaces)" >&2; exit 2; }
     [[ -x "$ROOT/work/runtime/apksim-shell" ]] || { echo "apksim os: work/runtime/apksim-shell is missing (scripts/build-native.sh)" >&2; exit 2; }
-    [[ $# -gt 0 ]] || { echo "usage: apksim os [--window front|background] [--control PORT|auto] [--theme light|dark] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] (APP.apk [APP.apk...] | --shared-jvm TRUSTED_DIR)" >&2; exit 2; }
+    [[ $# -gt 0 ]] || { echo "usage: apksim os [--engine apksim|art] [--window front|background] [--control PORT|auto] [--theme light|dark] [--wallpaper IMAGE] [--nav gestures|buttons] [--weather off|LAT,LON] (APP.apk [APP.apk...] | --shared-jvm TRUSTED_DIR)" >&2; exit 2; }
     # The shell exits this launcher before the JVM's malloc setting below. Return its wallpaper
     # and snapshot scratch buffers too, even when no app has been opened yet.
     export MallocSpaceEfficient="${MallocSpaceEfficient:-1}"
@@ -527,7 +557,10 @@ EOF
   # `apksim rec secrets`: passwords kept apart from recordings, for replays (docs/replay.md).
   rec) if [[ "${2:-}" == view ]]; then SERVE=1; TRACEVIEW=1; shift 2
        elif [[ "${2:-}" == secrets ]]; then SERVE=1; RECSECRETS=1; shift 2; fi ;;
-  beam) refuse_engine "$@"; SERVE=1; shift; set -- --beam "$@"
+  beam)
+    case " $* " in *" --engine droidsim "*) refuse_engine "$@" ;; esac
+    if [[ -n "${2:-}" && "$2" != --* ]]; then refuse_engine "$@"; fi
+    SERVE=1; shift; set -- --beam "$@"
     if [[ "$OS" != Darwin && ( "${2:-}" == install || "${2:-}" == uninstall ) ]]; then
       echo "apksim beam $2: Mac only (launchd starts the agent)" >&2; exit 2
     fi
@@ -535,7 +568,7 @@ EOF
     export APKSIM_LAUNCHER_PATH
     # The agent itself (not `beam config`, `beam saved`...) is not sandboxed: it builds the startup cache after an
     # upgrade, which a beamed launch cannot (issue 559).
-    [[ ( -z "${2:-}" || "${2:-}" == --* ) && "${2:-}" != --help && "${2:-}" != -h ]] && start_training ;;
+    [[ ( -z "${2:-}" || "${2:-}" == --* ) && "${2:-}" != --help && "${2:-}" != -h && " $* " != *" --engine art "* ]] && start_training ;;
 esac
 # Builds a per-APK framed JAR and Leyden AOT cache in STATE/cache/cds so cold launches map startup APK classes from
 # clean shared file pages instead of private Metaspace (dev.apksim.ApkAot). Exits 0 only when that cache is there and
@@ -779,7 +812,7 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -ge 1 ]]; then
       [[ ( "$CL" == --engine* || "$CL" == --renderer* || "$CL" == --ez* ) && "$CF" == "$CONF_DIR/defaults.conf" ]] && {
         echo "$CF: $CL: not allowed in the defaults (save it under a name: apksim config set NAME $CL)" >&2; exit 2; }
       case "$CL" in
-        --config*|--no-defaults*|--plugin*|--es|--es[[:space:]]*|--watchface-apk*|--webview*|--allow-native*|--translate-arm64*) echo "$CF: $CL: not allowed in a saved file" >&2; exit 2 ;;
+        --config*|--no-defaults*|--plugin*|--es|--es[[:space:]]*|--watchface-apk*|--webview*|--allow-native*|--no-native*|--translate-arm64*) echo "$CF: $CL: not allowed in a saved file" >&2; exit 2 ;;
         # --ez KEY VALUE: three words (a key has no spaces).
         --ez|--ez[[:space:]]*)
           read -r CK CV CX <<< "${CL#--ez}"
@@ -791,7 +824,7 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -ge 1 ]]; then
         --*[[:space:]]*)
           CV="${CL#*[[:space:]]}"; CV="${CV#"${CV%%[![:space:]]*}"}"
           # A second word after a flag must not introduce another launcher option.
-          case "$CV" in --engine|--renderer|--ez|--es|--config|--no-defaults|--plugin|--watchface-apk|--webview|--allow-native|--translate-arm64) echo "$CF: $CV: not allowed in a saved file" >&2; exit 2 ;; esac
+          case "$CV" in --engine|--renderer|--ez|--es|--config|--no-defaults|--plugin|--watchface-apk|--webview|--allow-native|--no-native|--translate-arm64) echo "$CF: $CV: not allowed in a saved file" >&2; exit 2 ;; esac
           CONF_ARGS+=("${CL%%[[:space:]]*}" "$CV") ;;
         --*) CONF_ARGS+=("$CL") ;;
         *) echo "$CF: expected --option [value], got: $CL" >&2; exit 2 ;;
@@ -811,7 +844,7 @@ if [[ -t 0 && -t 1 && -t 2 && $# -ge 1 && -x "$CLIENT" && "${APKSIM_ASK:-1}" != 
   OFFER_NOT=' (--headless|--instrument|--timeout|--exit-after-first-frame|--prepare[a-z-]*|--replay[a-z-]*|--engine droidsim|--header) |/dev/fd/'
   if [[ ! " $* " =~ $OFFER_NOT ]]; then
     # The default engine refuses the options that only ART has: it is not offered then.
-    OFFER_ART=' --(allow-native|translate-arm64|renderer|webview|plugin[a-z-]*|watchface-apk|es|ez) '
+    OFFER_ART=' --(allow-native|no-native|translate-arm64|renderer|webview|plugin[a-z-]*|watchface-apk|es|ez) '
     if [[ " $* " =~ $OFFER_ART ]]; then export APKSIM_TRIED="${APKSIM_TRIED:-} default"; fi
     exec "$CLIENT" offer "$ROOT/apksim" "$STATE" ${#ORIG[@]} "${ORIG[@]}" "$ROOT/apksim" "${ORIG[@]}"
   fi
@@ -833,6 +866,7 @@ ART_JVM_ARG=()  # Raw --jvm values never grant the ART sandbox access to a path.
 ART_BARE=""
 ART_WEBVIEW=""
 ART_NATIVE=""
+ART_NO_NATIVE=""
 ART_TRANSLATE=""
 ART_RENDERER=""
 ART_EXTRAS=""
@@ -875,6 +909,7 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
       ART_EXTRAS=--ez; shift 3 ;;
     --webview) ART_WEBVIEW=1; shift 2 ;;
     --allow-native) ART_NATIVE=1; shift ;;
+    --no-native) ART_NO_NATIVE=1; shift ;;
     --translate-arm64) ART_TRANSLATE=1; shift ;;
     --renderer)
       [[ "$2" == auto || "$2" == metal || "$2" == software ]] || { echo "--renderer takes auto, metal or software" >&2; exit 2; }
@@ -882,7 +917,11 @@ while [[ -z "${SERVE:-}" && $# -gt 1 ]]; do
     --engine)
       case "$2" in apksim) ENGINE="" ;; art|droidsim) ENGINE="$2" ;; *) echo "--engine takes apksim, art or droidsim" >&2; exit 2 ;; esac
       shift 2
-      case "$ENGINE:${1:-}" in ?*:serve|?*:beam|?*:mcp|?*:os) refuse_engine "$1" --engine ;; esac ;;
+      case "$ENGINE:${1:-}" in
+        art:serve|art:beam) exec "$ROOT/apksim" "$1" --engine art "${@:2}" ;;
+        *:os) echo "apksim os: put os before its options" >&2; exit 2 ;;
+        ?*:serve|?*:beam|?*:mcp) refuse_engine "$1" --engine ;;
+      esac ;;
     --exit-after-first-frame) EXTRA+=("-Dapksim.exitAfterFirstFrame=true"); shift ;;
     --control) EXTRA+=("-Dapksim.control=$2"); shift 2 ;;
     --control-bind) EXTRA+=("-Dapksim.controlBind=$2"); shift 2 ;;
@@ -1273,10 +1312,13 @@ if [[ -n "$ART_EXTRAS" && "$ENGINE" != art ]]; then
   echo "$ART_EXTRAS requires --engine art" >&2; exit 2
 fi
 if [[ -n "$ART_TRANSLATE" && "$ENGINE" != art ]]; then
-  echo "--translate-arm64 requires --engine art and --allow-native with a trusted APK" >&2; exit 2
+  echo "--translate-arm64 requires --engine art" >&2; exit 2
 fi
-if [[ -n "$ART_TRANSLATE" && -z "$ART_NATIVE" ]]; then
-  echo "--translate-arm64 requires --allow-native" >&2; exit 2
+if [[ -n "$ART_NO_NATIVE" && "$ENGINE" != art ]]; then
+  echo "--no-native requires --engine art" >&2; exit 2
+fi
+if [[ -n "$ART_NO_NATIVE" && -n "$ART_NATIVE$ART_TRANSLATE" ]]; then
+  echo "--no-native cannot be combined with --allow-native or --translate-arm64" >&2; exit 2
 fi
 if [[ -n "$ART_NATIVE" && "$ENGINE" != art ]]; then
   echo "--allow-native requires --engine art and a trusted APK" >&2; exit 2
@@ -1301,7 +1343,7 @@ if [[ -n "${HEADERS_FILE:-}" ]]; then
   REST=(--header-file "$HEADERS_FILE" ${CLEAN_REST[@]+"${CLEAN_REST[@]}"})
 fi
 # The name of the standby that can take this ART launch, in ART_WARM: a, then n no network, s no sandbox, c a control
-# port (its files are in the sandbox's rules), j --allow-native (its JVM options), t --instrument (its test storage), d a
+# port (its files are in the sandbox's rules), j native libraries (its JVM options), t --instrument (its test storage), d a
 # window (its JVM starts without headless mode). ART_WARM_ARGS is what only a standby needs to know. Empty when it must be cold: a
 # standby's sandbox, JVM options and environment were fixed before this launch was typed, so only options that change
 # none of them are listed. Everything not here launches as if there were no standby. Builtins only.
@@ -1315,13 +1357,14 @@ art_warm() {
   [[ -z "${APKSIM_NOCACHE:-}${APKSIM_SANDBOX_TEST:-}${APKSIM_JAVA:-}${APKSIM_ART_FFMPEG:-}${APKSIM_STANDBY_SLOT:-}${TZ:-}${APKSIM_GLES_DIR:-}" &&
      -z "${JAVA_TOOL_OPTIONS:-}${JDK_JAVA_OPTIONS:-}${_JAVA_OPTIONS:-}" ]] || return 0
   local -a a=(${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"})
-  local n=$((${#a[@]} - 1)) i=0 headless="" net="" control="" native="" test="" window=""
+  local n=$((${#a[@]} - 1)) i=0 headless="" net="" control="" native=q test="" window=""
   ((n > 0)) && [[ -f "${a[n]}" ]] || return 0
   while ((i < n)); do
     case "${a[i]}" in
       --headless) headless=1 ;;
       --no-network) net=n ;;
       --allow-native) native=j ;;
+      --no-native) native="" ;;
       --control) control=c; i=$((i + 1)) ;;
       --instrument) test=t; i=$((i + 1)) ;;
       -e) i=$((i + 2)) ;;
@@ -1348,12 +1391,21 @@ art_warm() {
     [[ "$OS" != Darwin || "${APKSIM_ART_WINDOW_STANDBY:-}" == 1 ]] || return 0
     window=d ART_WARM_ARGS=("-Dapksim.art.display=${DISPLAY:-}")
   fi
-  # Apps that need the optimizing compiler have other JVM options. Their files are listed at the APK's end.
-  if [[ -n "$native" ]] && tail -c 4000000 "${a[n]}" | LC_ALL=C grep -qaE 'lib/arm64-v8a/libflutter\.so|assets/index\.android\.bundle'; then return 0; fi
+  # q: the client looks in the APK, and makes it j, or nothing without a library. It launches cold what needs the
+  # optimizing compiler, which has other JVM options.
   ART_WARM="a$net${ART_BARE:+s}$control$native$test$window"
 }
+# ART on beam must pass through the beam profile below. Neither engine's ordinary standby has that profile.
+BEAM_ART=""
+if [[ "$ENGINE" == art && -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then
+  [[ -z "$STANDBY_SOCK$ART_NATIVE$ART_TRANSLATE$ART_WEBVIEW$ART_DEBUG" ]] || {
+    echo "apksim beam: ART requires a cold launch without native code, WebView or a debugger" >&2; exit 2; }
+  BEAM_ART=1
+  APKSIM_STANDBY=0
+  NO_NET=1
+  unset APKSIM_BEAM_LOOPBACK
 # Optional engines read the merged options again, refusing any they do not implement.
-if [[ -n "${ENGINE:-}" ]]; then
+elif [[ -n "${ENGINE:-}" ]]; then
   [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]] && { echo "--engine $ENGINE: a beamed instance always runs in apksim" >&2; exit 2; }
   if [[ "$ENGINE" == art ]]; then
     [[ -r "$ROOT/work/art.jar" && -r "$ROOT/art/jvm.options" ]] || {
@@ -1366,6 +1418,11 @@ if [[ -n "${ENGINE:-}" ]]; then
     if [[ -n "$ART_WARM" ]]; then
       exec "$CLIENT" launch-art "$ROOT/apksim" "$KEY" "$ART_WARM" -- "-Dapksim.owner=${APKSIM_OWNER:-Local}" ${ART_WARM_ARGS[@]+"${ART_WARM_ARGS[@]}"} \
         ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"} -- ${ORIG[@]+"${ORIG[@]}"}
+    fi
+    # bench.py must not count a failed hand-off (or options that excluded a standby) as a warm sample.
+    if [[ "${APKSIM_ART_REQUIRE_WARM:-}" == 1 && -z "$STANDBY_SOCK" ]]; then
+      echo "apksim: this ART launch did not reach a standby" >&2
+      exit 1
     fi
     JAVA="${APKSIM_JAVA:-}"
     if [[ -z "$JAVA" ]]; then
@@ -1380,10 +1437,12 @@ if [[ -n "${ENGINE:-}" ]]; then
     # Translated ARM64 code needs room for a second runtime's heap. The JVM's optimizing compiler doubles an app's CPU
     # time and adds 13 to 70 MB, which only pays where native code draws every frame (Flutter), or compiles a bundle of
     # plain JavaScript (React Native without Hermes bytecode). An APK's list of files is at its end, in plain text.
+    # Its libraries need no option (Main.chooseNative).
     ART_C2=""
-    if [[ -n "$ART_NATIVE" && ${#REST[@]} -gt 0 && -r "${REST[${#REST[@]}-1]}" ]] &&
-        ART_FILES="$(tail -c 4000000 "${REST[${#REST[@]}-1]}" | LC_ALL=C grep -aoE 'lib/arm64-v8a/libflutter\.so|assets/index\.android\.bundle' || true)"; then
-      case "$ART_FILES" in
+    if [[ -z "$ART_NO_NATIVE" && ${#REST[@]} -gt 0 && -f "${REST[${#REST[@]}-1]}" && -r "${REST[${#REST[@]}-1]}" ]] &&
+        ART_FILES="$(tail -c 4000000 "${REST[${#REST[@]}-1]}" | LC_ALL=C grep -aoE 'lib/arm64-v8a/[^/]*\.so|assets/index\.android\.bundle' || true)"; then
+      [[ "$ART_FILES" != *lib/arm64-v8a/* ]] || ART_NATIVE="${ART_NATIVE:-auto}"
+      [[ -z "$ART_NATIVE" ]] || case "$ART_FILES" in
         *libflutter.so*) ART_C2=1 ;;
         *bundle*)
           ART_MAGIC="$({ unzip -p "${REST[${#REST[@]}-1]}" assets/index.android.bundle 2>/dev/null || true; } | head -c 4 | od -An -tx1 | tr -d ' \n')"
@@ -1784,9 +1843,16 @@ unset APKSIM_RESTART APKSIM_RELAUNCH
 # The runtime's class path is work/runtime/lib: work/lib's jars with the runtime's own libraries relocated, so an app's
 # copy of Guava is the one its code gets (scripts/build.sh, relocate-libs.java). Robolectric mishandles spaces in its
 # dependency path, so always go through a link without any.
-build_base_cp
 # `exec` keeps this PID, which is how a later launch knows whether this scratch dir is still in use.
-mkdir -p "$STATE/tmp/$$"
+if [[ -n "$BEAM_ART" ]]; then
+  TMP="${TMPDIR:-/tmp}"
+  LIBDIR="$ROOT/work/runtime/lib"
+  mkdir -p "$STATE/tmp"
+  mkdir -m 700 "$STATE/tmp/$$"  # never reuse another process's scratch
+else
+  build_base_cp
+  mkdir -p "$STATE/tmp/$$"
+fi
 # An APK runs as ordinary code in this process, with no VM around it, so confine it: it can only
 # write under its state folder (work/, or the install's state folder) and temp, and cannot read credentials. Network stays on unless --no-network.
 SANDBOX=()
@@ -2060,6 +2126,13 @@ ${BEAM_LB_RULES}(deny network-outbound (remote unix-socket))
 (deny job-creation)
 (deny mach-lookup (global-name-prefix \"com.apple.lsd.\") (global-name \"com.apple.coreservices.quarantine-resolver\")
   (global-name-prefix \"com.apple.SafariLaunchAgent\") (global-name-prefix \"com.apple.AuthenticationServices\"))"
+    if [[ -n "$BEAM_ART" ]]; then
+      # ART sessions have no data slot, recorder output or shared caches. No outbound connections, even
+      # to a port the owner opened for the default engine. Control and stream connections come in.
+      PROFILE="$PROFILE
+(deny network-outbound)
+(deny file-read* file-write* (subpath \"$RS/cache\") (subpath \"$RS/beam/cache\") (subpath \"$RS/beam/out\"))"
+    fi
     # The profile's own check (beam-check.py) runs a shell script in it, in place of an app, whose tools may run. The JVM
     # probe runs with the exact rules an app gets. Serve.instanceEnvironment strips this test hook from launches.
     if [[ -n "${APKSIM_SANDBOX_TEST:-}" && "$APKSIM_SANDBOX_TEST" != java:/*.java ]]; then
@@ -2098,7 +2171,9 @@ fi
 if [[ "$OS" == Darwin && -n "${NO_NET:-}" && -z "${NO_SANDBOX:-}" && -f "$ROOT/work/runtime/libloopback.dylib" ]]; then
   PRELOAD="${PRELOAD:+$PRELOAD:}$ROOT/work/runtime/libloopback.dylib"
 fi
-if [[ -n "$PRELOAD" && "$OS" == Darwin ]]; then
+if [[ -n "$BEAM_ART" ]]; then
+  PRELOAD=""  # no device path or loopback interposer in ART
+elif [[ -n "$PRELOAD" && "$OS" == Darwin ]]; then
   # libdevicepaths makes tmpfile streams beside java.io.tmpdir's other files, writable even in the beam sandbox.
   # Keep the path valid across chdir, including a standby taking a launch from another directory.
   TMPFILE_DIR="$STATE/tmp/$$"
@@ -2133,6 +2208,15 @@ if [[ -n "${APKSIM_BEAM_SANDBOX:-}" && "${APKSIM_SANDBOX_TEST:-}" == java:/*.jav
   exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" --enable-native-access=ALL-UNNAMED "${APKSIM_SANDBOX_TEST#java:}" "$ROOT/work/runtime"
 fi
 if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
+if [[ -n "$BEAM_ART" ]]; then
+  # Only the ART jar and its own options. Close inherited descriptors as in a local ART launch.
+  source "$ROOT/scripts/art-sandbox.sh"
+  cd /
+  art_exec "${SANDBOX[@]}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "@$ROOT/art/jvm.options" \
+    -Djava.awt.headless=true -Djava.net.preferIPv4Stack=true -Dapksim.sandbox=true -Dapksim.beamSandbox=true \
+    "-Dapksim.state=$RS" "-Djava.io.tmpdir=$RS/tmp/$$" "-XX:ErrorFile=$RS/tmp/$$/hs_err_pid%p.log" \
+    -jar "$ROOT/work/art.jar" --headless --no-native --no-network "${REST[@]}"
+fi
 # Cold launches, standbys and test runs stop at C1: after B2 framework flattening, C1 keeps the same 120 fps on flings
 # and GPU shaders while cutting launch time, CPU, CodeCache, Metaspace and C2 compiler arenas.
 # At C1 alone the JVM reserves a 48 MB code cache instead of tiered's 240 MB, and SweeperThreshold (15% of it) then

@@ -141,6 +141,8 @@ final class Views {
     Animators.hosts();
     Drags.hosts();
     Magnifiers.hosts();
+    Hosts.host("Landroid/graphics/HardwareRenderer;", SurfaceRenderer.class);
+    Hosts.host(SurfaceRenderer.REQUEST, SurfaceRenderer.Request.class);
     PixelCopies.hosts();
     Reveals.hosts();
     Web.hosts();

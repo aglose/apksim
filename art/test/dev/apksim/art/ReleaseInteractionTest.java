@@ -36,7 +36,7 @@ public final class ReleaseInteractionTest {
     vm.resources.configure(path, "en-US");
     app.device("phone");
     try (var db = app.database; var threads = vm.threads) {
-      vm.natives.enable(path, true);
+      vm.natives.enable(path, GuestNatives.Mode.INTERPRET);
       app.application(app.manifest.application());
       app.launch(app.manifest.activity(null));
       if (apk.manifest().packageName().equals("org.fossify.clock")) {

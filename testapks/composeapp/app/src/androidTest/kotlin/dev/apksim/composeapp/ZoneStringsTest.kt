@@ -22,7 +22,8 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class ZoneStringsTest {
-  @Before fun onApksim() = assumeTrue("hidden API", Build.FINGERPRINT == "robolectric")
+  @Before fun onApksim() = assumeTrue("hidden API",
+    Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/"))
 
   private val names = Class.forName("libcore.icu.TimeZoneNames")
 

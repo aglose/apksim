@@ -34,6 +34,21 @@ final class Providers {
 
   static Providers of(Vm vm) { return vm.state(Providers.class, v -> new Providers()); }
 
+  /** What a picker's answer lets the app keep. */
+  synchronized void grant(Intents answer) {
+    if ((answer.flags & 0x40) == 0) return; // PERSISTABLE
+    grant(answer.data, answer.flags);
+    if (answer.clip != null) for (Obj item : ((Clips.Clip) answer.clip.data).items())
+      grant(GuestUri.of(((Clips.Item) item.data).uri()), answer.flags);
+  }
+
+  private void grant(GuestUri uri, int flags) {
+    if (uri == null) return;
+    // The intent has one set of flags for every file. Only the device's files can be written in a mixed pick.
+    int modes = flags & (SystemApps.PICKED.equals(uri.authority()) ? 1 : 3);
+    granted.merge(uri.text(), modes, (x, y) -> x | y);
+  }
+
   /** Before Application.onCreate: every enabled provider of this process, highest initOrder first. */
   static void start(Vm vm) {
     var manifest = vm.framework.manifest;
@@ -54,11 +69,17 @@ final class Providers {
     return provider;
   }
 
-  /** The live local provider for an authority, or null when this device has none. */
+  /** Only a multiprocess provider can be made on demand outside its declared process. */
+  private static boolean local(Vm vm, Info info) {
+    return info.process().equals(Processes.name(vm)) || info.flag("multiprocess", false);
+  }
+
+  /** Also used when another process asks this one for a provider binder. */
   static Obj findLocal(Vm vm, String authority) {
     if (TestStorageProvider.handles(vm, authority)) return TestStorageProvider.provider(vm, authority);
     Info info = Packages.provider(vm, authority);
-    if (info == null || !Packages.of(vm).enabled(info)) return null;
+    if (info == null) return SystemApps.provider(vm, authority);
+    if (!Packages.of(vm).enabled(info) || !local(vm, info)) return null;
     Providers all = of(vm);
     synchronized (all) {
       Obj known = all.running.get(info.name());
@@ -67,39 +88,42 @@ final class Providers {
     return create(vm, info);
   }
 
-  /** Remote provider binder if this authority runs in another process, else null. */
-  private static Obj remote(Vm vm, String authority) {
-    if (vm.processes == null) return null;
-    String target = vm.processes.awayProviderProcess(authority);
-    return target == null ? null : vm.processes.remoteProvider(target, authority);
+  private static Info remoteInfo(Vm vm, String authority) {
+    Info info = Packages.provider(vm, authority);
+    return info != null && Packages.of(vm).enabled(info) && !local(vm, info) ? info : null;
   }
 
-  /** The live local provider for an authority (when not routed to another process), or null. */
-  private static Obj find(Vm vm, String authority) {
-    if (vm.processes != null && vm.processes.awayProviderProcess(authority) != null) return null;
-    return findLocal(vm, authority);
+  private static Obj remote(Vm vm, String authority) {
+    if (vm.processes == null) return null;
+    Info info = remoteInfo(vm, authority);
+    return info == null ? null : vm.processes.remoteProvider(info.process(), authority);
   }
 
   static String type(Vm vm, GuestUri uri) {
     Obj remote = remote(vm, uri.authority());
     if (remote != null) return (String) vm.processes.invokeRemoteProvider(remote, "getType", new Object[]{GuestUri.peer(uri)});
-    Obj provider = find(vm, uri.authority());
+    Obj provider = findLocal(vm, uri.authority());
     if (provider != null) return (String) vm.call(provider, "getType", "(" + U + ")" + S, GuestUri.peer(uri));
     return "media".equals(uri.authority()) ? GuestMedia.type(vm, uri) : null;
   }
 
-  /** What a clip item with only an address reads as: the provider's text, else the address. */
+  /** A local clip supplies text through its asset descriptor. Other addresses are pasted as they are. */
   static Object text(Vm vm, Obj peer) {
     GuestUri uri = GuestUri.of(peer);
-    if ("content".equals(uri.scheme())) {
-      String type = type(vm, uri);
-      if (type != null && type.startsWith("text/")) {
-        Object in = open(vm, peer, "r");
-        try { return new String((byte[]) vm.call(Descriptors.stream(vm, ((Obj) in), false), "readAllBytes", "()[B"), java.nio.charset.StandardCharsets.UTF_8); }
-        catch (Vm.Thrown e) { return ""; }
+    try {
+      Object asset;
+      switch (String.valueOf(uri.scheme())) {
+        case "content" -> asset = typedAsset(vm, uri, new Object[]{peer, "text/*", null});
+        case "file" -> asset = asset(vm, peer, "r");
+        case "android.resource" -> { return ""; }
+        default -> { return uri.text(); }
       }
-    }
-    return uri.text();
+      if (asset == null) return "";
+      try { // The provider may share only a slice of the file.
+        Object in = vm.call(asset, "createInputStream", "()Ljava/io/FileInputStream;");
+        return new String((byte[]) vm.call(in, "readAllBytes", "()[B"), java.nio.charset.StandardCharsets.UTF_8);
+      } finally { vm.call(asset, "close", "()V"); }
+    } catch (Vm.Thrown e) { return ""; }
   }
 
   static Object call(Vm vm, String owner, String method, Obj self, Object[] a) {
@@ -218,7 +242,7 @@ final class Providers {
       out.data = new RemoteClient(authority, remote);
       return out;
     }
-    Obj provider = find(vm, authority);
+    Obj provider = findLocal(vm, authority);
     if (provider == null) return null;
     Obj out = new Obj(CLIENT);
     out.data = provider;
@@ -266,7 +290,7 @@ final class Providers {
         Obj remote = remote(vm, uri.authority());
         if (remote != null)
           return (Obj) vm.processes.invokeRemoteProvider(remote, "openAssetFile", new Object[]{peer, mode});
-        Obj provider = find(vm, uri.authority());
+        Obj provider = findLocal(vm, uri.authority());
         if (provider != null)
           return (Obj) vm.call(provider, "openAssetFile", "(" + U + S + SIGNAL + ")" + ASSET, peer, mode, null);
         if ("media".equals(uri.authority())) {
@@ -276,6 +300,18 @@ final class Providers {
       }
       default -> throw absent("Not a file or content address: " + uri.text());
     }
+  }
+
+  private static Object typedAsset(Vm vm, GuestUri uri, Object[] a) {
+    Obj remote = remote(vm, uri.authority());
+    if (remote != null) return vm.processes.invokeRemoteProvider(remote, "openTypedAssetFile", a);
+    Obj provider = findLocal(vm, uri.authority());
+    if (provider != null) return vm.call(provider, "openTypedAssetFile", "(" + U + S + B + SIGNAL + ")" + ASSET, a[0], a[1], a[2], null);
+    if ("media".equals(uri.authority()) && !"*/*".equals(a[1])) {
+      String type = GuestMedia.type(vm, uri);
+      if (type == null || !fits(type, (String) a[1])) throw absent("Can't open " + uri.text() + " as type " + a[1]);
+    }
+    return asset(vm, a[0], "r");
   }
 
   private static Object input(Vm vm, Object peer) {
@@ -302,7 +338,7 @@ final class Providers {
       case "query" -> {
         Obj remote = remote(vm, uri.authority());
         if (remote != null) return vm.processes.invokeRemoteProvider(remote, "query", a);
-        Obj provider = find(vm, uri.authority());
+        Obj provider = findLocal(vm, uri.authority());
         if (provider != null) {
           if (signature.equals(QUERY)) return vm.call(provider, name, "(" + U + "[" + S + S + "[" + S + S + SIGNAL + ")" + CURSOR, a[0], a[1], a[2], a[3], a[4], null);
           return vm.call(provider, name, signature, a);
@@ -320,7 +356,7 @@ final class Providers {
       case "insert", "delete", "update", "bulkInsert" -> {
         Obj remote = remote(vm, uri.authority());
         if (remote != null) return vm.processes.invokeRemoteProvider(remote, name, a);
-        Obj provider = find(vm, uri.authority());
+        Obj provider = findLocal(vm, uri.authority());
         if (provider != null) return vm.call(provider, name, signature, a);
         if ("media".equals(uri.authority())) {
           return switch (name) {
@@ -342,13 +378,13 @@ final class Providers {
       case "getStreamTypes" -> {
         Obj remote = remote(vm, uri.authority());
         if (remote != null) return vm.processes.invokeRemoteProvider(remote, name, a);
-        Obj provider = find(vm, uri.authority());
+        Obj provider = findLocal(vm, uri.authority());
         return provider == null ? null : vm.call(provider, name, signature, a);
       }
       case "canonicalize", "uncanonicalize", "refresh" -> {
         Obj remote = remote(vm, uri.authority());
         if (remote != null) return vm.processes.invokeRemoteProvider(remote, name, a);
-        Obj provider = find(vm, uri.authority());
+        Obj provider = findLocal(vm, uri.authority());
         return provider == null ? name.equals("refresh") ? (Object) 0 : null : vm.call(provider, name, signature, a);
       }
       case "call" -> {
@@ -356,8 +392,10 @@ final class Providers {
         String authority = byUri ? uri.authority() : (String) a[0];
         Obj remote = remote(vm, authority);
         if (remote != null) return vm.processes.invokeRemoteProvider(remote, "call", a);
-        Obj provider = find(vm, authority);
+        Obj provider = findLocal(vm, authority);
         if (provider == null) {
+          // The authority exists, but in single-process mode there is no process to answer the call.
+          if (vm.processes == null && remoteInfo(vm, authority) != null) return null;
           if ("media".equals(authority)) return GuestMedia.call(vm, (String) a[1], (String) a[2], (Obj) a[3]);
           throw new Vm.Thrown(new IllegalArgumentException("Unknown authority " + authority));
         }
@@ -366,7 +404,7 @@ final class Providers {
       case "applyBatch" -> {
         Obj remote = remote(vm, (String) a[0]);
         if (remote != null) return vm.processes.invokeRemoteProvider(remote, "applyBatch", a);
-        Obj provider = find(vm, (String) a[0]);
+        Obj provider = findLocal(vm, (String) a[0]);
         if (provider == null) throw new Vm.Thrown(new IllegalArgumentException("Unknown authority " + a[0]));
         return vm.call(provider, "applyBatch", "(" + S + "Ljava/util/ArrayList;)[Landroid/content/ContentProviderResult;", a[1]);
       }
@@ -403,13 +441,7 @@ final class Providers {
       }
       case "openFileDescriptor", "openFile" -> { return open(vm, a[0], (String) a[1]); }
       case "openAssetFileDescriptor", "openAssetFile" -> { return asset(vm, a[0], (String) a[1]); }
-      case "openTypedAssetFileDescriptor", "openTypedAssetFile" -> {
-        Obj remote = remote(vm, uri.authority());
-        if (remote != null) return vm.processes.invokeRemoteProvider(remote, "openTypedAssetFile", a);
-        Obj provider = find(vm, uri.authority());
-        if (provider == null) return asset(vm, a[0], "r");
-        return vm.call(provider, "openTypedAssetFile", "(" + U + S + B + SIGNAL + ")" + ASSET, a[0], a[1], a[2], null);
-      }
+      case "openTypedAssetFileDescriptor", "openTypedAssetFile" -> { return typedAsset(vm, uri, a); }
       case "acquireContentProviderClient", "acquireUnstableContentProviderClient" -> { return client(vm, a); }
       case "takePersistableUriPermission", "releasePersistableUriPermission" -> {
         Providers all = of(vm);

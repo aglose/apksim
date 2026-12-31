@@ -27,6 +27,10 @@ public final class ArtManifest implements Axml.Visitor {
   private final Set<String> permissions = new LinkedHashSet<>();
   private final Map<String, Integer> permissionFlags = new LinkedHashMap<>();
   private final Map<String, Integer> definedPermissions = new LinkedHashMap<>();
+  private final Set<String> queriedPackages = new LinkedHashSet<>();
+  public boolean queriesPackage(String name) {
+    return targetSdk < 30 || requests("android.permission.QUERY_ALL_PACKAGES") || queriedPackages.contains(name);
+  }
   private final List<ArtFilter> queries = new ArrayList<>();
   private Info appInfo, current;
   private ArtFilter filter;
@@ -173,6 +177,7 @@ public final class ArtManifest implements Axml.Visitor {
         }
       }
       case "queries" -> inQueries = true;
+      case "package" -> { if (inQueries && name != null) queriedPackages.add(name); }
       case "uses-sdk" -> {
         minSdk = Math.max(1, integer(attrs.get("android:minSdkVersion")));
         targetSdk = attrs.containsKey("android:targetSdkVersion") ? integer(attrs.get("android:targetSdkVersion")) : minSdk;

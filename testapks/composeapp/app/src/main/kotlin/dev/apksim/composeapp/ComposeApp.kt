@@ -86,7 +86,7 @@ open class ComposeApp : Application() {
     Log.i("ComposeApp", "identity: serial=$serialAtCreate SERIAL=${Build.SERIAL} camera.any=$cameraAnyAtCreate " +
         "model=$modelAtCreate release=${Build.VERSION.RELEASE} bluetooth=$bluetoothOnAtCreate")
     // apksim's `--prop debug.apksim.launch=VALUE` (scripts/prop-check.py reads the line); native code sees the same.
-    // Only in apksim's default engine: the ART one has no --prop, nor native code without --allow-native.
+    // Only in apksim's default engine: the ART one has no --prop.
     propAtCreate = launchProperty()
     if (propAtCreate != "") {
       Log.i("ComposeApp", "property: java=[$propAtCreate] native=[${PropertyFixture.read("debug.apksim.launch")?.get(0)}] brand=${Build.BRAND} init=${propAtInit == propAtCreate} " +

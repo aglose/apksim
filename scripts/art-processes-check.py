@@ -178,6 +178,9 @@ def no_activity(tmp):
                               ("tap 5 5", "error: no activity"), ("ping", "pong")):
         got = adb_shell(port, "apksim " + command)
         report("adb without an activity: " + command, got == expected, got)
+    for command in "pick /etc/hosts", "pick /sdcard/../../etc/hosts":
+        got = adb_shell(port, "apksim " + command)
+        report("adb gives the app no file of the Mac: " + command, "only /sdcard paths" in got, got)
     port = int(re.search(r"control port (\d+)", app.log())[1])
     with socket.create_connection(("127.0.0.1", port), timeout=30) as sock, sock.makefile("rb") as f:
         for command, expected in (("back", "error: no activity"), ("ping", "pong")):
@@ -226,8 +229,11 @@ def remote_activity(tmp):
     port = int(re.search(r"control port (\d+)", app.log())[1])
     with socket.create_connection(("127.0.0.1", port), timeout=30) as sock, sock.makefile("rb") as f:
         for command, expected in (("nodes", "EditText"), ("tap 300 900", "ok"), ("type hello", "ok"),
+                                  ("clipboard set here", "ok"), ("paste", "pasted 4 characters"),
                                   ("type large", "ok"), ("nodes", "x" * (6 << 20)),  # what a frame holds comes over
                                   ("type long", "ok"), ("nodes", "is too long: "),  # and more does not end the activity
+                                  ("clear-text", "ok"), ("type copy", "ok"), ("clipboard", "from :web"), ("memory low", "ok"),
+                                  ("clear-text", "ok"), ("type much", "ok"), ("clipboard", "from :web"),
                                   ("bars nav off", "nav off"), ("bars", "nav off"), ("rotate right", "ok"),
                                   ("display", "width=1782 height=822"), ("rotate left", "ok"),
                                   ("device galaxy-z-flip7", "ok"), ("fold closed", "ok"),
@@ -238,6 +244,8 @@ def remote_activity(tmp):
             report("remote activity " + command, expected in got, got[:500])
     report("remote activity handles input", "WebActivity touch ACTION_UP 1 at 300,900" in app.log()
            and "WebActivity text hello" in app.log(), app.log()[-1200:])
+    report("the app's processes have one clipboard", "WebActivity starts with nothing copied" in app.log()
+           and "WebActivity hears of copied here" in app.log() and "WebActivity text hellohere" in app.log(), app.log()[-2000:])
     report("Back ends the last remote activity and its children", until(lambda: app.process.poll() is not None, 10)
            and app.process.returncode == 0 and until(lambda: not any(map(alive, app.others())), 10), app.log()[-1200:])
     app.end()

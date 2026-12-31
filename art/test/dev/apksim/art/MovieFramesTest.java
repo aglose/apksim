@@ -14,14 +14,17 @@ public final class MovieFramesTest {
   private static final class Probe extends Widget {
     final List<String> seen;
     int color = RED;
-    boolean overflow;
+    boolean overflow, scrolling;
 
     Probe(Vm vm, Obj context, List<String> seen) {
       super(vm, vm.allocate(Framework.VIEW));
       init(context);
       this.seen = seen;
     }
-    @Override void computeScroll() { seen.add("scroll"); }
+    @Override void computeScroll() {
+      seen.add("scroll");
+      if (scrolling) invalidate();
+    }
     @Override void onDraw(Obj canvas) {
       GuestCanvas c = (GuestCanvas) canvas.data;
       seen.add("draw " + c.width + "x" + c.height + " " + c.saveCount() + " " + c.deviceClip());
@@ -115,6 +118,20 @@ public final class MovieFramesTest {
     view.invalidate();
     windows.frame();
     if (record) pixel(windows.movieFrame(), x + 54, y, BLUE);
+    // The draw following computeScroll must leave its request for another frame intact,
+    // both when drawing the panel and when only the child has asked to draw.
+    panel.invalidate();
+    view.scrolling = true;
+    view.invalidate();
+    windows.frame();
+    check(view.drawDirty && panel.childDirty, "lost scroll request while drawing the panel");
+    windows.frame();
+    check(view.drawDirty && panel.childDirty, "lost scroll request while drawing the child");
+    view.scrolling = false;
+    view.color = RED;
+    windows.frame();
+    if (record) pixel(windows.movieFrame(), x + 54, y, RED);
+    check(!view.drawDirty && !panel.childDirty, "scroll did not settle");
     windows.remove(win);
     if (record) check(windows.movie.get(view) == null && windows.movie.get(panel) == null, "detached lists retained");
     if (record) vm.movies.finish(false);

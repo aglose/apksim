@@ -30,7 +30,9 @@ final class Configs {
 
   private final Vm vm;
   private final Obj shared, metrics;
-  private final Set<Object> listeners = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+  private record Listener(Object handler, Object executor, long events) {}
+  private final Map<Object, Listener> listeners = java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
+  private int displayWidth, displayHeight, displayDpi, rotation;
   private Object languages; // LocaleManager.setOverrideLocaleConfig
   private List<Locale> override = List.of(); // LocaleManager.setApplicationLocales
   private volatile ResConfig wanted;
@@ -73,6 +75,13 @@ final class Configs {
     setMetrics(metrics);
     Resources.units(units(shared));
     wanted = settings(now, null);
+    if (displayWidth != width || displayHeight != height || displayDpi != vm.framework.dpi || rotation != vm.framework.rotation) {
+      displayWidth = width;
+      displayHeight = height;
+      displayDpi = vm.framework.dpi;
+      rotation = vm.framework.rotation;
+      displayChanged();
+    }
     return before == null ? 0 : diff(before, now);
   }
 
@@ -449,6 +458,19 @@ final class Configs {
     };
   }
 
+  private void displayChanged() {
+    listeners.forEach((listener, registration) -> {
+      if ((registration.events & 4) == 0) return; // EVENT_TYPE_DISPLAY_CHANGED
+      Runnable changed = () -> {
+        if (listeners.get(listener) == registration) vm.call(listener, "onDisplayChanged", "(I)V", 0);
+      };
+      // A guest executor can run inline. Submit to it after leaving the configuration lock.
+      if (registration.executor != null)
+        vm.framework.loopers.postMain(() -> Tasks.execute(vm, registration.executor, changed));
+      else Tasks.post(vm, registration.handler, changed);
+    });
+  }
+
   private Object displays(String method, Object[] a) {
     Obj display = vm.framework.context.instance(DISPLAY);
     switch (method) {
@@ -458,11 +480,16 @@ final class Configs {
         if (Interpreter.length(all) == 1) Interpreter.arrayPut(vm, all, 0, display);
         return all;
       }
-      // One display that never changes, so nothing is ever reported.
       case "registerDisplayListener(" + LISTENER + "Landroid/os/Handler;)V", "registerDisplayListener(Ljava/util/concurrent/Executor;J" + LISTENER + ")V" -> {
         Object listener = a.length == 2 ? a[0] : a[2];
         if (listener == null) throw new Vm.Thrown(new IllegalArgumentException("listener must not be null"));
-        listeners.add(listener);
+        if (a.length == 2) {
+          Object handler = a[1] == null ? vm.framework.loopers.looper() : a[1];
+          listeners.put(listener, new Listener(handler, null, 4));
+        } else {
+          if (a[0] == null) throw new Vm.Thrown(new NullPointerException("executor"));
+          listeners.put(listener, new Listener(null, a[0], (long) a[1]));
+        }
         return null;
       }
       case "unregisterDisplayListener(" + LISTENER + ")V" -> {
@@ -492,12 +519,12 @@ final class Configs {
     return made;
   }
 
-  private Object windows(String method, Object[] a) {
+  private Object windows(String method, Obj self, Object[] a) {
     return switch (method) {
       case "getDefaultDisplay()" + DISPLAY -> vm.framework.context.instance(DISPLAY);
       case "getCurrentWindowMetrics()" + BOUNDS, "getMaximumWindowMetrics()" + BOUNDS -> bounds();
       case "isCrossWindowBlurEnabled()Z" -> 1;
-      default -> AddedWindows.invoke(vm, method, a);
+      default -> AddedWindows.invoke(vm, self, method, a);
     };
   }
 
@@ -572,7 +599,7 @@ final class Configs {
       case PRODUCT -> self == vm.framework.context.instance(PRODUCT) ? configs.product(method) : Platform.MISSING;
       case EDID -> self == vm.framework.context.instance(EDID) ? edid(method) : Platform.MISSING;
       case MANAGER -> configs.displays(method, a);
-      case WINDOW -> configs.windows(method, a);
+      case WINDOW -> configs.windows(method, self, a);
       case BOUNDS -> configs.windowMetrics(method, self, a);
       case UI -> configs.uiMode(method, a);
       case LOCALES -> configs.languages(method, a);

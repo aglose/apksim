@@ -11,11 +11,11 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Explicitly enabled JNI for trusted APKs. ArmRuntime handles ARM64 libraries, interpreted or, on a Mac, run natively
+ * JNI. ArmRuntime handles ARM64 libraries, interpreted or, on a Mac, run natively
  * (HostArm). On the host path
  * the JVM owns JNI conversion, JNI_OnLoad, RegisterNatives
  * and symbol mangling. JNI peers and reverse calls belong to a loader private to this VM.
- * Native code has unrestricted host access. The guest cannot give the JVM an arbitrary load path.
+ * Host JNI builds load only with --allow-native, with the simulator's host access. The guest cannot give the JVM an arbitrary load path.
  */
 final class GuestNatives {
   private final Vm vm;
@@ -53,7 +53,7 @@ final class GuestNatives {
   }
 
   synchronized GuestDexNative child(String owner) {
-    if (!childArm || vm.networkAllowed || !translates()) throw failure("child JNI requires --allow-native --translate-arm64 --no-network");
+    if (!childArm || vm.networkAllowed || !translates()) throw failure("child JNI requires --translate-arm64 --no-network");
     Vm.Obj loader = vm.loaders.defining(owner);
     if (loader == vm.loaders.app()) throw failure("unknown child class loader");
     return children.computeIfAbsent(loader, l -> new GuestDexNative(vm, l));
@@ -111,16 +111,14 @@ final class GuestNatives {
 
   GuestNatives(Vm vm) { this.vm = vm; }
 
-  void enable(Path apk) throws IOException {
-    enable(apk, false);
-  }
+  enum Mode { OFF, ARM64, INTERPRET, ALLOW_HOST }
 
-  // Choose a single ABI for the entire VM. Never pass an ARM address to a host native method.
-  void enable(Path apk, boolean forceArm) throws IOException {
+  // Choose a single ABI for the entire VM. Only --allow-native may prefer a host build to Android ARM64.
+  void enable(Path apk, Mode mode) throws IOException {
+    if (mode == Mode.OFF) return;
     String os = System.getProperty("os.name");
-    boolean x64 = abi().equals("x86_64");
-    boolean translate = forceArm;
-    if (!forceArm && (os.equals("Mac OS X") || x64 && (os.equals("Linux") || os.startsWith("Windows")))) {
+    boolean translate = mode != Mode.ALLOW_HOST;
+    if (!translate && (os.equals("Mac OS X") || abi().equals("x86_64") && (os.equals("Linux") || os.startsWith("Windows")))) {
       String host = hostEntry("probe");
       String prefix = host.substring(0, host.lastIndexOf('/') + 1);
       String suffix = host.substring(host.lastIndexOf('.'));
@@ -136,8 +134,8 @@ final class GuestNatives {
       }
     }
     if (translate) {
-      childArm = forceArm && !vm.networkAllowed;
-      forced = forceArm;
+      forced = mode == Mode.INTERPRET;
+      childArm = forced && !vm.networkAllowed;
       translated = apk;
       if (forced || !HostArm.possible()) System.err.println("[apksim] art: interpreting ARM64 Android libraries");
     } else libraries = new Libraries(vm, apk);
@@ -145,7 +143,7 @@ final class GuestNatives {
 
   private Libraries enabled() {
     Libraries l = libraries;
-    if (l == null) throw failure("JNI disabled (trusted APKs only, --allow-native)");
+    if (l == null) throw failure("no ARM64 library to load: the APK has none, or --no-native keeps them out");
     return l;
   }
 

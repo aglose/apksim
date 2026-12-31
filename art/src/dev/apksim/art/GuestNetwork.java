@@ -343,6 +343,17 @@ final class GuestNetwork {
     scheduleFlush();
   }
 
+  /** A name without an address: a row of the inspector, as a recording has no exchange to show for it. */
+  void recordLookupFailure(String host, Throwable error) {
+    noteFailure("DNS " + host + ": " + error);
+    HarFile.Entry e = new HarFile.Entry();
+    e.wallMs = System.currentTimeMillis();
+    e.method = "DNS";
+    e.url = host;
+    e.respBody = ("DNS lookup failed: " + error.getMessage()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    inspector.exchange(e, java.util.Set.of(), 0, 0, false, null);
+  }
+
   void recordConnectFailure(String host, int port, Throwable error, long startWall, long ms) {
     if (host == null) return;
     String msg = error.getClass().getName() + (error.getMessage() == null ? "" : ": " + error.getMessage());

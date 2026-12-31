@@ -97,7 +97,7 @@ public final class NativeActivityTest {
       run(false, null, null);
       throw new AssertionError("native code ran without opt-in");
     } catch (Vm.Thrown expected) {
-      if (!(expected.value instanceof UnsatisfiedLinkError) || !expected.getMessage().contains("--allow-native")) throw expected;
+      if (!(expected.value instanceof UnsatisfiedLinkError) || !expected.getMessage().contains("--no-native")) throw expected;
     }
     List<String> events = events(null);
     String fields = " internal=1 env=1 clazz=1 assets=1";

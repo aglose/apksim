@@ -17,7 +17,7 @@ Moving or upgrading the installation causes the archive to be rebuilt.
 
 A resource-only APK with `android:hasCode="false"` can launch `android.app.Activity` directly or
 through an activity alias. A custom activity still needs its class in the APK. Launching
-`android.app.NativeActivity` without DEX requires `--allow-native`.
+`android.app.NativeActivity` without DEX runs its ARM64 library.
 
 For a source checkout, use a HotSpot JDK 17 or newer. No Android SDK, Gradle build or apksim setup is needed.
 On macOS and Linux, the build and launcher prefer a JDK 22+ installation for SQLite. Set
@@ -45,6 +45,10 @@ On Windows the Python command may be `python`. The APK's click listener reads th
 the text to `ime: visible=true`. Omit `--headless` for a Swing window where a display is available.
 Click to tap, use Tab or the arrow keys for focus, Enter to click and Escape for Back.
 
+On macOS or Linux, `apksim os --engine art --headless APP.apk PEER.apk` runs a trusted
+pair with one interpreter per process. On a Mac omit `--headless` for the system shell.
+See [several apps at once](multi-app.md#using-the-art-engine) for supported intents and limits.
+
 ## Test an app and drive it from another process
 
 Use a trusted app and the test APK built against it. These two forms run the same tests. The second
@@ -64,12 +68,17 @@ fail the run. Tests share one app process, with its data, as on a phone. Each st
 other tests, or after skipped time (below), runs once more in an app of its own and in real time, and only that result counts (the log says so). That is not done for a class with class
 fixtures, or with `--replay`, dependency records or service plugins. A class with class fixtures
 gets a process for itself. `-e apksimFreshApp true` gives every test its own.
+Instrumentation starts with system bars off. Add `--status-bar on --nav-bar gesture` to test a phone
+with both bars, including the insets an app sees as it hides and shows them.
 
 A test run's clock skips time in which the app has nothing to do, as on the default engine: `SystemClock.sleep(30_000)`
 takes no time, and the timers due meanwhile run in order. `System.nanoTime`, `Thread.sleep`, network and media stay real.
 `--realtime-clock` turns the skipping off. So does anything above that rules out a second run.
 The main looper can be driven by Espresso. UiAutomator can inspect views and virtual
-nodes, rotate the display, set text and send keys and gestures. Espresso can inject Back while it drives
+nodes, rotate the display, set text and send keys and gestures. A node with empty bounds or wholly
+outside the display stays available to direct accessibility searches by text or exact resource ID,
+but is invisible to UiAutomator. WebView keeps offscreen elements searchable so a test can scroll them
+into view. Espresso can inject Back while it drives
 the main looper. UiAutomation can capture the display and returns null if a secure window is visible.
 Gaps remain in AndroidX test APIs and accessibility events. Instrumentation takes seed files but
 does not write to a persistent slot.
@@ -87,6 +96,8 @@ ART instrumentation supports the following reporting and scheduling options.
 - AndroidX Test Storage files and test arguments. Use `--test-outputs DIR` for the storage root.
   Output files go under `DIR/googletest/test_outputfiles`. The default root is `cache/test-outputs`
   in the state folder. Use a dedicated directory without symbolic links.
+- Mockito (mockito-android) and MockK, including mocks of final classes, objects, static methods, constructors and
+  Android's own classes, with the libraries' device code. So do `dexmaker-mockito-inline` and its `-extended` (static methods).
 - JUnit run listeners named by `-e listener` or added by the runner's `onCreate`. Each guest is a run of its own,
   and a listener hears a new run start when a test gets an app of its own. The first try of a test that runs again is told as
   an assumption failure.
@@ -116,6 +127,13 @@ for a simulated serial. Without it, unprivileged calls to `Build.getSerial()` ra
 exception. Declaring a feature does not provide physical hardware. Explicit identity values
 also feed guest system property reads and `adb shell getprop`. Native property reads and
 the adb connection banner keep their defaults.
+
+The legacy `android.text.format.Time` converts between wall time and instants using the JDK's
+zone rules and Android's signed 32-bit seconds. Unknown zones fall back to GMT. Parsing and
+formatting with this class are unsupported. ICU zone display names and the hidden libcore
+zone table use current JDK locale data. Abbreviations, aliases and historical names can differ
+from a phone. On hosts with `/usr/share/zoneinfo`, ART also supplies read-only Android
+`tzdata` files under `/apex/com.android.tzdata/etc/tz` and `/system/usr/share/zoneinfo`.
 
 Use `--setting global:KEY=VALUE`, `secure:KEY=VALUE` or `system:KEY=VALUE` to initialize
 Settings before the application starts. Repeat the option for more keys. Explicit
@@ -216,6 +234,8 @@ The ART runners for `apksim instrument` and `apksim maestro` skip `defaults.conf
 On macOS or Linux, `./apksim maestro --engine art APP.apk flow.yaml` uses the installed Maestro 2.2.0
 libraries to run one flow headlessly. `./apksim mcp --engine art --apps DIR` serves a smaller set
 of [MCP tools](mcp.md) for trusted local APKs offline. Neither command switches engines on failure.
+On a Mac, [`apksim beam --engine art`](beam.md#local-pages-with-art) runs trusted APKs from local
+pages in fresh, offline sessions with the beam sandbox and no native app code.
 
 ## Run the Compose sample
 
@@ -245,8 +265,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 
 - Single local APK, binary Android manifest, multidex, programmatic Views, explicit activity launches,
   bundles, activity results and lifecycle callbacks. Dialogs can stack and restore basic view state
-  on recreation. Touch listeners can receive taps, drags and two-finger pinches. Gesture controls
-  deliver a short event sequence without replaying every intermediate position.
+  on recreation. Touch listeners can receive taps, drags and two-finger pinches. When a view group
+  splits a gesture among children, each receives the history of its own pointers in local coordinates.
+  Gesture controls deliver a short event sequence without replaying every intermediate position.
 - On Apple Silicon, `--renderer auto` starts the window canvas in software. When live frames
   repeatedly take too long to draw, it prepares Metal in the background. Use `--renderer metal`
   to request GPU drawing immediately or `--renderer software` for the reference renderer.
@@ -259,16 +280,25 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   shadows, `RenderNode`, `RenderEffect` and `Picture`. PNG, JPEG, GIF and WebP decode, and WebP is written without
   loss whatever quality is asked. In software, `RuntimeShader` compiles the AGSL language to JVM code that runs on all processor
   cores. A costly shader over the whole screen (several layers of noise) takes about a tenth of a second a frame. Every XML drawable is supported, including ripples, adaptive icons and animated vectors.
+- Software bitmap drawing converts between sRGB, its linear and extended variants, Display P3,
+  BT.709, BT.2020 and Adobe RGB. `ImageDecoder` applies the target space before post-processing
+  and honors the returned opacity. The decoders assume sRGB input. Solid fills with `SRC` or
+  `SRC_OVER` preserve extended values on `RGBA_F16`. Bitmap draws and shaders still
+  sample at eight bits per channel.
 - Text has a phone's metrics: whole-pixel advances, kerning, ligatures and other font features, weighed line
   breaks, justification, right-to-left text, spans and joined emoji. The engine brings its own Roboto, Noto Serif,
   Droid Sans Mono, Noto symbols, the signs of Noto Sans CJK (card suits, sun, telephone) and Noto Color Emoji, so text
   wraps and looks alike on every host, in Flutter apps too. Characters they lack, such as Chinese, Arabic and emoji newer than Unicode 12, come from the host's fonts and
   look different on each. The first such character takes a fraction of a second while the host loads its fonts. Apps' own TrueType, OpenType, icon and variable
   fonts work. Private-use characters use only app and bundled fonts, so a Windows system icon cannot take the
-  place of a missing app glyph. There is no hyphenation dictionary: only hyphens in the text break a word.
+  place of a missing app glyph. There is no hyphenation dictionary. A soft hyphen takes up space
+  only where the line breaks, using a hyphen-minus if the font lacks U+2010.
 - Text larger than its view is scrolled to its cursor or its start, with or without focus. Taps and selection
   use the same scroll position as the text. Icons tinted from a color selector use its themed default color
   when the app requests a single color.
+- `android.util.Xml.parse`, `android.sax` and the Java XML factories use Android's namespace and entity handling over
+  the JDK parser. External DTDs and entities are never fetched. A SAX resolver can supply content as a stream.
+  DOM, XPath and XSLT share documents. XML limits are the JDK's, and some error messages and locations differ from Expat's.
 - An attached view and its window share a root surface control. It reports rotation hints,
   supports touch regions and clips child surfaces. Arbitrary layer transactions and input
   transfer between processes are unsupported.
@@ -298,6 +328,14 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   JobScheduler, and with it WorkManager, handles latency, deadlines, periods, back-off, content triggers
   and work queues while the app is open. A job
   that needs a network waits when there is none, and one that needs an idle device waits for good.
+  Each ART guest allows 99 outstanding network requests, 500 alarms, 151 pending jobs and 1,000
+  registered receivers. Destroying an activity or service releases its receivers. The API 37 exact
+  alarm listener runs on its supplied executor. Check pending alarms with `adb shell dumpsys alarm`.
+- Instrumentation activity monitors can count launches, wait for an activity or block a launch and
+  return a result. Use an explicit component to intercept by class name before launch.
+  `am broadcast` reports the ordered result from receivers in the running process.
+  The activity's window manager can attach a panel to its decor. Large text uses Android's
+  nonlinear font scaling. StrictMode can report a view built with a non-UI context.
 - Compose apps run the Compose version in their APK, minified or not. The engine does not recognise Compose calls, so
   there is no list of supported components. A call of the Android SDK that ART does not implement answers with an
   empty value (0, null, an empty list, the builder itself) and is named once in the log; the control command `gaps` lists them.
@@ -306,12 +344,16 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Menus, dialogs, bottom sheets, date pickers and `AndroidView` work in the apps tried. Taps, flings and animations take real
   time, so wait for a change before checking for it. Compose costs time and memory here: see [Measuring it](#measuring-it).
 - `android.os.FileObserver` and `java.nio.file.WatchService` report changes the app makes to its own files. Windows added through `WindowManager` must belong
-  to an activity. Its dialogs share its activity token. A panel needs a parent window token.
+  to an activity. Its dialogs share its activity token. A dialog's content follows changes to its size and
+  background padding. A non-modal dialog with `FLAG_WATCH_OUTSIDE_TOUCH` gets one outside event
+  when a touch lands behind it. A panel needs a parent window token.
   Overlays above other apps are refused, as without the permission on a phone.
 - The built-in keyboard offers one layout for the device locale. A focused window can have an active
   input method without a text editor. Dialogs can request the soft keyboard before they open.
   The shortcut map lists the current keyboard layout. The keyboard advertises settings metadata
-  but does not open a settings screen.
+  but does not open a settings screen. The `key` command accepts Android key names. For example,
+  `key NUMPAD_ADD` types a plus and `key NUMPAD_7 numlock` types a digit. Caps Lock reverses
+  the case of letters only. In an `EditText`, Backspace removes a joined emoji in one press.
 - The battery broadcast and BatteryManager report a full battery on mains power.
   Use `thermal` to read the simulated thermal state and `thermal severe` to change it.
   The status, headroom and listener callbacks follow the same state. Each test starts at `none`.
@@ -339,8 +381,13 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   library runs.
 - The app looper reports the process ID through `Process.myTid()` and `Os.gettid()`. Workers
   use Linux thread IDs when available and distinct guest IDs elsewhere.
-- `Parcel` carries every type a phone's does, Parcelable classes, bundles, binders and descriptors among them, up to
-  16 MiB each. `Binder`, `Messenger`, bound and started services, broadcasts, content providers and pending intents
+- `Parcel` carries Parcelable classes, bundles, binders and descriptors. The local buffer holds up to 64 MiB.
+  A Binder transaction between processes can carry up to 16 MiB including encoded attachments.
+  The cursor counts bytes. A short read leaves it in place. A read across a live binder
+  or raw descriptor advances and returns zero or null. Writing over one throws. `appendFrom` copies a
+  reference only when the range contains its whole 24-byte slot. A strong binder also needs its four-byte
+  stability word to be read back. Some platform Parcelables still use engine-specific layouts.
+- `Binder`, `Messenger`, bound and started services, broadcasts, content providers and pending intents
   work inside the app. With `--processes declared`, activities, services, providers and receivers run in the
   processes named by `android:process`. Each starts on demand in a headless JVM and exits with the app.
   The default process composites visible activities across processes. A non-modal dialog can receive
@@ -352,7 +399,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Deleting a notification channel clears its posts for processes that start later too. A notification
   larger than 8 MiB as a Parcel or 16 MiB with encoded attachments stays in the posting process.
   Smaller posts transfer separately at startup.
-  The default is `--processes one`. With `--processes declared --instrument TEST.apk`, each test guest starts its own child processes. Only the target APK
+  With the default `--processes one`, a provider that belongs to another process stays unavailable.
+  For its authority, `ContentResolver.call`, `query` and `acquireContentProviderClient` return null.
+  A provider with `android:multiprocess="true"` can run in each process that asks for it.
+  With `--processes declared --instrument TEST.apk`, each test guest starts its own child processes. Only the target APK
   loads in a child. Test runs use isolated data. For apps declaring secondary processes, coverage, dependency recording and
   network replay require `--processes one` because the runner cannot combine child results.
   See the [process implementation and limits](internals/app-processes.md#the-art-engine-devapksimartartprocesses).
@@ -366,6 +416,12 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   (`android.app.Fragment`), their dialogs, lists, back stack and loaders work, without transitions between them. So do the
   platform's preferences (`android.preference`: settings activities with headers, fragments, dialogs, nested screens).
   Equalizers and the other audio effects keep their settings, as nothing plays through them.
+- Display listeners receive changes to size, density and rotation. Each activity gets its own window
+  manager. Both `timezone ZONE` and `adb shell cmd alarm set-timezone ZONE` update the default time
+  zone and notify registered receivers when it changes.
+- A job's network type is visible as a network request and controls which radio can run it.
+  `MediaSession2` supports local sessions and tokens without controller connections. Profiling requests
+  report failure because the device has no profiler. There is no active autofill classification service.
 - Notifications have channels, groups, styles and actions, and the app can read its active ones. Alarms, clipboard, shortcuts,
   app settings, storage volumes, media routes, HTML text and cookies answer as on a phone. A simulated launcher accepts
   shortcut pins for the current guest and sends the success callback. The app can query and
@@ -438,6 +494,13 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Use `ble notify ADDRESS CHAR HEX`, `ble set ADDRESS CHAR HEX` and `ble disconnect ADDRESS`
   to drive a connection. Pairing simulates bond state and interruptions without PIN exchange.
   Host radio access, GATT server mode and periodic advertising remain unavailable.
+- An app can ask for files, photos, a folder or a place to save a file. ART draws the chooser over the app, with what is
+  in the device's `/sdcard`: tap one, or answer with the control command `pick FILE...`, `pick` or `pick cancel`. A kept
+  folder is granted as on a device, so an app that never got one is refused, but not remembered at the next launch.
+  A photo picker returns up to the number of photos the app requested. The app can keep read access to each until the next launch.
+  With `--camera fake`, `ACTION_IMAGE_CAPTURE` offers "Take photo". The Mac's own files are outside
+  [the sandbox](#the-mac-sandbox): a `pick` of one says which folder of this launch to copy it to. With `--no-sandbox`, a window
+  shows the Mac's file panel. A share is written to the log and cancelled: the Mac's share menu does not open.
 - `MediaExtractor` reads local MP4, M4A, 3GP, WebM and Ogg Opus samples. `MediaMuxer` writes
   encoded H.264, HEVC, MPEG-4 video and AAC samples into guest MP4 and 3GP files.
   Writing through a file descriptor preserves the caller's file position.
@@ -454,14 +517,23 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   On Apple Silicon Macs, `MediaCodecList` and `MediaCodec` use VideoToolbox and AudioToolbox directly
   (no FFmpeg required) for H.264 decode and encode (buffer, `Surface` and persistent `Surface` input, sync
   and async callbacks), HEVC decode, VP9 decode, AAC decode and encode, and Opus decode. On Linux and
-  Windows, optional FFmpeg enables software H.264 and HEVC `Surface` decoding. `MediaRecorder` records
+  Windows, optional FFmpeg enables software H.264 and HEVC `Surface` decoding. A `TextureView` or
+  `SurfaceView` shows the decoder's rotation, including through `MediaSync`. An `ImageReader` or
+  standalone `SurfaceTexture` receives the unrotated pixels at the decoded size. The texture matrix
+  does not include the rotation. `MediaRecorder` records
   MP4 and 3GP video (from a `Surface` or persistent `Surface` with H.264) and AAC-LC audio.
   With `RECORD_AUDIO` granted, `MIC`, `DEFAULT` and `CAMCORDER` record simulated input at 8–48 kHz
   in mono or stereo. Other sources and unavailable input produce silence. DRM remains unavailable.
   Pass `--camera fake` or `--camera fake=IMAGE` (with optional `--camera-sizes`) for simulated back and
   front Camera2 devices (30 fps frames to `ImageReader`, `SurfaceTexture`, previews and encoder surfaces,
   controlled with `camera` commands; under the macOS sandbox `camera image PATH` only reads files allowed
-  by the launch profile). Pass `--mic synthetic`, `--mic live` or `--mic FILE.wav` (and `mic` commands, or a program's sound over `micwatch`) for a simulated
+  by the launch profile). On both engines, the deprecated `android.hardware.Camera` API sees the same two
+  cameras. Grant `CAMERA` to open one. Preview goes to a `SurfaceHolder` or `SurfaceTexture` and to
+  NV21 callbacks, including one-shot and app-supplied buffers. `takePicture` stops preview and delivers
+  a JPEG. Restart preview from the JPEG callback. Focus always succeeds and there is no hardware flash,
+  zoom, raw capture or recording through `MediaRecorder.setCamera`. With the camera option off, the
+  legacy API lists no cameras.
+  Pass `--mic synthetic`, `--mic live` or `--mic FILE.wav` (and `mic` commands, or a program's sound over `micwatch`) for a simulated
   microphone (`PackageManager.FEATURE_MICROPHONE`, `AudioRecord`, `Visualizer`); `--audio on|mute|off`
   controls playback. On Apple Silicon Macs, windowed `--audio on` plays `AudioTrack`, `SoundPool` and
   `MediaPlayer` through the default speaker. Headless and muted runs stay silent. Off also disables
@@ -473,11 +545,15 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   configured with `--biometrics enrolled|auto` and driven with `biometrics` control or adb commands.
 - On an Apple Silicon Mac, OpenGL ES runs on the GPU when the Android SDK's emulator is installed: see [Metal](#metal). The rest
   of this item is about the software contexts, which every other computer has.
-  Java EGL10, EGL14 and translated ARM64 EGL share the selected GLES backend. The reported OpenGL ES
+  Java EGL10, EGL14 and translated ARM64 EGL share the selected GLES backend. Java offers RGBA 8888
+  and RGBX 8888 configs for both windows and pbuffers. Both use RGBA storage, so readback and blending
+  still see the alpha written by the app. Native EGL lists only RGBA. The reported OpenGL ES
   version is 3.0. ES 2 and 3 contexts support a subset of the API. Pbuffers, windows and textures
   are limited to 4096 pixels per side. `GLSurfaceView` runs its renderer on its own thread.
   A native window can request a fixed buffer size. ART scales that buffer to the window.
-  A SurfaceTexture receives the buffer at the size the app drew.
+  A SurfaceTexture receives the buffer at the size the app drew. A Surface made from it can pass
+  through a Parcel within one process. Each copy can be released independently.
+  `HardwareRenderer` can draw a recorded `RenderNode` into a Surface synchronously.
   `--gles off` (the default is `on`) gives no display from `eglGetDisplay`, in Java and in native code, so that you can
   check how an app does without OpenGL.
   The CPU renderer draws indexed and non-indexed triangles, strips and fans, with matrix transforms,
@@ -500,6 +576,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 - `java.io`, `java.nio.file`, `android.system.Os` and `ParcelFileDescriptor` share one set of files with modes,
   symbolic links, FIFOs, pipes, in-VM `mmap`/`SharedMemory`, Linux `inotify` (for translated ARM64 code) and
   the `/proc` and `/sys` files apps read. `Os` sockets and `FileStore` are refused with their name.
+- `ZipFile` and `JarFile` open the installed APKs and the app's own files. `JarFile` uses the JDK's
+  signature checks. Read a signed entry to its end before asking for its signers. A relative resource
+  URL can name another entry with `../` or a section of the same entry with `#`.
 - SQLite is the host's own library through `java.lang.foreign`, so it needs a JDK 22 or newer. Transactions,
   write-ahead logging, cursor windows, triggers, bound types and Android's exceptions work as Room and SQLDelight use
   them. Functions written in Java for SQL and `SQLiteRawStatement` do not.
@@ -511,9 +590,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   can differ from a phone's for rare locales, and unit names are translated for Latin-script languages only. There are
   no calendars other than the Gregorian one.
 - Network service discovery finds the services the app itself registers, not those on your network.
-- [JNI](art-jni.md) needs a separate `--allow-native` opt-in. Linux can load some same-architecture
-  Android ELF libraries with the optional bridge. An Apple silicon Mac runs an APK's ARM64 libraries on its processor.
-  macOS, Linux amd64 and Windows x64 can also interpret them. Pass `--translate-arm64` to interpret them on a Mac and to select ARM64 in a multi-ABI app.
+- An APK's ARM64 [native libraries](art-jni.md) load without an option. An Apple silicon Mac runs them on its processor inside the
+  sandbox. macOS, Linux and Windows x64 can also interpret them, with no access to the computer. `--no-native` keeps them out,
+  `--translate-arm64` always interprets them. Host JNI builds, and native code outside the sandbox, need `--allow-native`. With it,
+  Linux can load some same-architecture Android ELF libraries with the optional bridge.
   The [coverage and release APK checks](art-jni.md) describe which calls work. Host JNI builds also work
   on Windows, macOS and Linux.
 - Layouts, styles, theme attributes, menus, animations and drawables come from the app's compiled resources, or from the
@@ -525,7 +605,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   list: one that scrolls past its end glows. The keyboard and the system bars come and go in one step, so an app that
   asks to move them itself is told no. No text classifier is installed.
   Text is selected and its handles moved by hand, with the platform's bar of actions, and `setTextFilterEnabled` lists
-  filter by typing. A long list with `setFastScrollEnabled` has its handle, with the section it passes. Apps that target Android 15 or later draw behind the system bars, as they must on a phone. Control and a letter
+  filter by typing. Home and End select the first and last enabled rows. A long list with `setFastScrollEnabled`
+  has its handle, with the section it passes. Apps that target Android 15 or later draw behind the system bars,
+  as they must on a phone. Control and a letter
   reaches the view with focus, the screen and then the options menu. `viewtree`
   prints the views with their sizes in the default engine's format. A web page or a contact that an app hands to another
   app gets a notice on the screen, since no such app is installed.
@@ -583,7 +665,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   in [a sandbox](#the-mac-sandbox). On Linux run it in a container. On Windows nothing confines it. Guest files, SQLite databases and preferences live for one launch unless
   you choose `--data-slots NAME`. ART keeps its own files separate from the default runtime.
   Use `--fresh` to start that slot empty and `--data-file` or `--sdcard-file` for initial files.
-  The app's files may take 1 GiB in 100,000 entries. Large ones are kept in temporary files. Host JNI has your account's
+  The app's files may take 1 GiB in 100,000 entries. Large ones are kept in temporary files.
+  `File` and `StatFs` report a 64 GiB volume with the remaining guest quota available.
+  Internal data and emulated storage share that volume. Host JNI has your account's
   access to the host, on a Mac less what the sandbox denies.
   The control client can write a screenshot to a path on the host. Use a token on a shared machine.
 - Supported launch options include `--activity NAME`, `--es KEY STRING`, `--ez KEY true|false`, `--device NAME`, `--appearance light|dark`, `--font-scale FACTOR`, `--soft-keyboard`, `--permissions ask|screen|grant|deny`, `--headless`, `--shot FILE`,
@@ -593,13 +677,15 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   `--no-activity` starts the application headlessly, with adb and control available on request. Commands such as `back`
   return an error until an activity opens. Omit `--activity`, `--es`, `--ez`, `--shot`, `--exit-after-first-frame` and
   `--instrument` in this mode.
-  There is no host autofill. For an offline run, leave native code disabled or explicitly select
-  `--allow-native --translate-arm64 --no-network`. This combination forces the Java interpreter for guest
-  ARM64 libraries and excludes host JNI. There is no translation cache or dependency on the normal runtime's jars.
+  There is no host autofill. `--no-network` holds for native code inside the sandbox too.
+  `--translate-arm64` adds the Java interpreter for guest ARM64 libraries and excludes host JNI. There is no translation cache or dependency on the normal runtime's jars.
   `--gles off` gives the app a device without an EGL display, as described above. `--move-shared-data` lets a Mac run
   [a library made for 4 KB pages](art-jni.md#arm64-android-libraries-on-an-apple-silicon-mac) natively. Interpreted libraries do not need it.
 - Control listens on IPv4 loopback. Try `ping`, `ui tree`, `ui find text=Save`, `settle`, `config`, `display`, `device tablet`, `rotate`, `appearance dark`, `fontscale 1.3`, `network offline`, `frames`, `fps`, `activity`, `stack`, `nodes`, `viewtree`, `insets`, `tap X Y`, `tap-text LABEL`,
   `drag X Y X2 Y2`, `hover X Y` (the mouse with no button down), `pinch CX CY FROM TO`, `key NAME [COUNT] [ctrl|shift|alt|meta]`, `type TEXT`, `keyboard status`, `back`, `backgesture start X Y left|right`, `backgesture progress X Y P`, `backgesture cancel|commit`, `recreate`, `home`, `resume`, `process-death`, `lock`, `unlock`, `timezone ZONE`, `clock TIME`, `animscale N`, `jobs [run ID]`, `services`, `logcat on|off`, `shot FILE`, `redraw`, `stats` and `quit`.
+  `clipboard set TEXT` sets the app's clipboard. `clipboard` reads it and `paste` types it into the focused field.
+  A copied content URI supplies just the text its provider shares. The Mac's clipboard stays separate.
+  `windows`, `tasks [PACKAGE]`, `alarms`, `memory [moderate|low|critical]`, `a11y` and `clear-text` also work on ART.
   `backgesture` is a back swipe: an app that opted in to platform back gets its progress, and `start` answers where Back
   would go (`target=app|activity|home`).
   `redraw` draws the current screen and answers with a checksum of its pixels, without writing a file.
@@ -731,7 +817,9 @@ idle interval and comparison from `scripts/startup-gate.py`. For each APK the me
 `scripts/footprint-gate.json` idle allowance of 5% plus 2 MiB above the local default engine. The optional
 `--min-saving 50` also requires the interpreter's median to be at least 50% lower on **each** screen. Build the sample and enable SQLite for
 both of the sample's activities to take part. The Mac startup gate remains separate. Without `--cold`, `bench.py --engine art
---headless` measures cold and warm launches in turn.
+--headless` measures cold and warm launches for each APK with a compatible standby. Windows launches and ARM64
+apps with Flutter or an Android JavaScript bundle run cold only. An explicit `--warm` fails for those launches.
+A failed hand-off never contributes a warm time.
 
 An example on Linux x86-64 with JDK 24.0.2, using three pairs per screen and standby disabled, gave these
 process medians. Results depend on the host, JDK and APK.

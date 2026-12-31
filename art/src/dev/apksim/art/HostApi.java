@@ -19,6 +19,10 @@ final class HostApi {
     try (InputStream in = HostApi.class.getResourceAsStream("boot.txt")) {
       new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().forEach(name -> ANDROID.add("L" + name + ";"));
     } catch (IOException e) { throw new UncheckedIOException(e); }
+    // Libcore implementations that apps also construct by name, outside the public SDK.
+    ANDROID.add("Lorg/apache/harmony/xml/ExpatReader;");
+    ANDROID.add("Lorg/apache/harmony/xml/parsers/SAXParserFactoryImpl;");
+    ANDROID.add("Lorg/apache/harmony/xml/parsers/DocumentBuilderFactoryImpl;");
   }
 
   // Classes with a virtual implementation. The last ones only matter to Class.forName and metadata.
@@ -72,7 +76,7 @@ final class HostApi {
   /** Names the platform reserves. An APK may still bundle classes below javax, such as javax.inject. */
   static boolean bootNamed(String descriptor) {
     return descriptor.startsWith("Ljava/") || descriptor.startsWith("Ljavax/") || descriptor.startsWith("Lorg/w3c/dom/")
-        || descriptor.startsWith("Lorg/xml/sax/");
+        || descriptor.startsWith("Lorg/xml/sax/") || descriptor.startsWith("Lorg/apache/harmony/xml/");
   }
 
   /** A class of the boot library, whether or not this engine can supply it. */

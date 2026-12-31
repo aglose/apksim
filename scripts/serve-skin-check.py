@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Skins on `apksim serve` (issue 246, docs/serve.md "Skins"), its API and its page in Chrome over the DevTools protocol:
 
-    scripts/serve-skin-check.py APK
+    scripts/serve-skin-check.py APK [--engine art]
     scripts/serve-skin-check.py --write-fixture DIR             (the fixture skin into DIR/fixture, for a server's --skins)
     scripts/serve-skin-check.py --api URL [--token FILE]          (the endpoints only, on a running serve --skins DIR)
 
@@ -159,7 +159,7 @@ def main():
     url = f"http://127.0.0.1:{sp}"
     env = dict(os.environ, APKSIM_SKINS_DIR=empty, APKSIM_SKINS="")
     prof = os.path.join(tmp, "chrome")
-    procs = [subprocess.Popen([os.path.join(ROOT, "apksim"), "serve", "--port", str(sp), "--skins", skins, "--apps", catalog],
+    procs = [subprocess.Popen([os.path.join(ROOT, "apksim"), "serve", *(["--engine", "art"] if "art" in sys.argv[2:] else []), "--port", str(sp), "--skins", skins, "--apps", catalog],
                               stdout=subprocess.DEVNULL, stderr=open(os.path.join(tmp, "serve.log"), "w"), env=env)]
     try:
         until(lambda: get(url + "/api/health")[0] == 200, 60)
@@ -167,7 +167,7 @@ def main():
         app = api_checks(url)
 
         # ---- the page
-        procs.append(subprocess.Popen([bp.CHROME, f"--remote-debugging-port={cp}", f"--user-data-dir={prof}", "--no-first-run",
+        procs.append(subprocess.Popen([bp.CHROME, "--headless=new", f"--remote-debugging-port={cp}", f"--user-data-dir={prof}", "--no-first-run",
                                        "--no-default-browser-check", "--disable-backgrounding-occluded-windows",
                                        "--disable-renderer-backgrounding", "--window-size=1000,1000", "about:blank"],
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))

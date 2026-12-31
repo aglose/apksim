@@ -14,6 +14,37 @@ also runs trusted APKs side by side, with [two to six windows in the Mac shell](
 
 ## Using it
 
+### Using the ART engine
+
+Choose one engine for the whole session. Omit `--engine` for the default runtime. For the
+experimental [DEX interpreter](art.md), use trusted local APKs with distinct package names.
+
+```bash
+apksim os --engine art --headless APP.apk PEER.apk [THIRD.apk]
+apksim os --engine art APP.apk PEER.apk     # Mac window
+```
+
+Each app gets its own JVM, control port and temporary data. The Mac sandbox allows each child
+to read the specified APKs. Each interpreter reads the other apps' manifests and loads only
+its own DEX. ART sessions skip saved defaults, standby processes and automatic relaunch on exit.
+A source checkout needs `scripts/build-art.sh` and, for the Mac window, `scripts/build-native.sh`.
+
+The headless command prints the [same control ports](#two-or-three-apps-without-a-window)
+as the default engine. An explicit activity or matching DEFAULT intent can start a peer, including
+for a result. Nested requests work. If the peer exits, its caller gets a cancelled result.
+An unordered broadcast naming a package or component can start a manifest receiver without
+opening an activity. Only enabled, exported components without a permission requirement are
+available. Basic package and application lookups respect explicit `<queries><package>` entries,
+`QUERY_ALL_PACKAGES` and pre-30 target SDKs. Activity starts can also target an unseen app.
+
+ART's cross-app support is narrower than the default engine's. There is no cross-app service
+binding, provider access, URI grant, dynamic receiver delivery, ordered broadcast, caller identity
+or forwarding a result to a third app. Use self-contained Intent parcels up to 1 MiB, without
+file descriptors or Binder handles. The Mac shell can display ART frames and switch tasks.
+It uses fallback icons unless already cached and does not mirror ART notifications. The shared
+JVM desktop below requires the default engine. The remaining examples and measurements on
+this page use that engine.
+
 ### One shared task in the Mac shell
 
 From a built Mac checkout with JDK 24, choose two to six **trusted standalone APKs**. Give

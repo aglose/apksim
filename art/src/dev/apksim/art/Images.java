@@ -297,7 +297,9 @@ final class Images {
   static byte[] encode(Pixels p, String format, int quality) {
     int w = p.getWidth(), h = p.getHeight();
     int[] argb = Bitmaps.pixels(p).clone();
-    for (int i = 0; i < argb.length; i++) argb[i] = p.alpha ? Blend.straight(argb[i]) : argb[i] | 0xff000000;
+    // Our encoders emit untagged eight-bit images. Write their sRGB appearance.
+    if (p.spaceId() != 0) for (int i = 0; i < argb.length; i++) argb[i] = p.pixel(i);
+    else for (int i = 0; i < argb.length; i++) argb[i] = p.alpha ? Blend.straight(argb[i]) : argb[i] | 0xff000000;
     // Nothing here writes lossy WebP. A lossless file holds the same picture for any quality.
     if (format.startsWith("WEBP")) return WebPLossless.encode(argb, w, h, p.alpha);
     ByteArrayOutputStream out = new ByteArrayOutputStream();

@@ -500,6 +500,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     app, not run on a device. `translate-all.java`: one of the test app's 34,904 classes changes, CameraX's
     `CameraExecutor`, which makes such a call.
 
+- The ART engine routes guest iterator calls through `HostHooks` and `GuestListIterators`. A JDK list iterator
+  keeps the cursor and checks for concurrent edits. The guest adapter captures the size for `hasNext` and adjusts
+  it on its own adds and removals. Calls internal to JDK helpers still follow the JDK. `InterpreterTest` runs
+  the same list-iterators DEX as the translator check.
 - **Limit-bounded `ArrayList` and `Vector` iterators** (`dev.apksim.ArtListIterators`): Android's `ojluni` `ArrayList.Itr`
   and `Vector.Itr` capture `int limit = size` at iterator creation and test `cursor < limit` in `hasNext()`
   ("Android-changed" in libcore, preserved from Apache Harmony for app compatibility), whereas OpenJDK tests

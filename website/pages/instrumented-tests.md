@@ -155,7 +155,7 @@ Runs up to `N` tests of one class per process, then exits. Combine with `--isola
 
 ### What the tests of one process share
 
-A run without `--isolate` is one process, as `am instrument` is on a device: test classes run in name order and a class's tests in JUnit's order, app statics carry over, and so do the system's limits on an app. Each test gets a fresh `Application`; the tests of a class with a third-party runner (TestParameterInjector, `MockitoJUnitRunner`) share one, and so do those of a `@RunWith(JUnit4::class)` class that has a `@BeforeClass`, `@AfterClass` or `@ClassRule`.
+On the default engine, a run without `--isolate` is one process, as `am instrument` is on a device: test classes run in name order and a class's tests in JUnit's order, app statics carry over, and so do the system's limits on an app. Each test gets a fresh `Application`; the tests of a class with a third-party runner (TestParameterInjector, `MockitoJUnitRunner`) share one, and so do those of a `@RunWith(JUnit4::class)` class that has a `@BeforeClass`, `@AfterClass` or `@ClassRule`.
 
 - **Class fixtures with `AndroidJUnit4`, `Parameterized` or no `@RunWith`:** each test's fresh `Application` comes after `@BeforeClass` and `@ClassRule` have run, so preferences, files and permissions they set up are gone by then (statics stay). Set those up in `@Before` or a `@Rule`, or run the class with `JUnit4`. `InstrumentationRegistry.getArguments()` works in `@BeforeClass` and `@ClassRule` too. If your own runner overrides `onCreate`, the fixtures of the first class in each process share its first test's `Application`: its `onCreate` runs before `@BeforeClass`, as on a device, and what your runner's `onCreate` stored reaches both.
 - **Leaked registrations add up:** Android refuses an app its 100th outstanding network callback (`TooManyRequestsException`) and its 1001st broadcast receiver, whichever test asks for it. What a test class's own code leaves registered counts in the next tests here too. What the app's code leaves is not counted, because a leak cannot be told from a singleton that each test's fresh `Application` registers again. Within a test, all of it counts, and the 501st alarm and the 152nd job are refused as well.
@@ -187,8 +187,9 @@ A run without `--isolate` is one process, as `am instrument` is on a device: tes
 
 - **Runtime permissions** start denied, as after a plain `adb install`. Android Gradle's connected tests may install with `-g`, which grants them all: `instrument.py --grant-permissions` (`apksim --permissions grant`) does the same, so the suite takes the path it took there.
 - **Match CI emulators:** pass `--timezone` and `--device tablet` after `--` to mirror your existing emulator config.
-- **Mockito:** `--mock-maker auto` (default) swaps ART mock makers (`dexmaker`/`mockito-android`) for Mockito's JVM subclass maker automatically.
-- **MockK and inline mocks:** `mockk-android`'s final-class, `mockkObject`, `mockkStatic` and `mockkConstructor` mocks, Mockito's inline mock maker, and a test's own `ByteBuddyAgent.install()` get a Java agent that apksim loads in the test process the first time one asks (under 0.1 s, once per process). Nothing to set up.
+- **Mockito on the default engine:** `--mock-maker auto` (default) swaps ART mock makers (`dexmaker`/`mockito-android`) for Mockito's JVM subclass maker automatically.
+- **MockK and inline mocks on the default engine:** `mockk-android`'s final-class, `mockkObject`, `mockkStatic` and `mockkConstructor` mocks, Mockito's inline mock maker, and a test's own `ByteBuddyAgent.install()` get a Java agent that apksim loads in the test process the first time one asks (under 0.1 s, once per process). Nothing to set up.
+- **Mocks with `--engine art` on the development branch:** Mockito, Dexmaker and MockK use the mock makers in the test APK. Leave out `--mock-maker`. A method already running when it is mocked finishes with its original code.
 - **Not supported:** multi-process tests waiting on another process, and `adb shell am instrument` of external test APKs.
 </div>
 </div>

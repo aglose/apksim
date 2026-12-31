@@ -59,9 +59,16 @@ record CameraFrames(String source, BufferedImage image, Color solid) {
 
   /** Limited-range BT.601, Y followed by interleaved VU. Round odd sizes up for the chroma row. */
   static byte[] yuv(BufferedImage frame) {
+    byte[] bytes = new byte[yuvSize(frame.getWidth(), frame.getHeight())];
+    yuv(frame, bytes);
+    return bytes;
+  }
+
+  static int yuvSize(int w, int h) { return w * h + ((w + 1) & ~1) * ((h + 1) / 2); }
+
+  static void yuv(BufferedImage frame, byte[] bytes) {
     int[] pixels = Bitmaps.pixels(frame);
     int w = frame.getWidth(), h = frame.getHeight(), uv = w * h;
-    byte[] bytes = new byte[uv + ((w + 1) & ~1) * ((h + 1) / 2)];
     for (int y = 0, i = 0; y < h; y++) for (int x = 0; x < w; x++, i++) {
       int p = pixels[i], r = p >>> 16 & 255, g = p >>> 8 & 255, b = p & 255;
       bytes[i] = (byte) (16 + ((66 * r + 129 * g + 25 * b + 128) >> 8));
@@ -70,7 +77,6 @@ record CameraFrames(String source, BufferedImage image, Color solid) {
         bytes[uv++] = (byte) (128 + ((-38 * r - 74 * g + 112 * b + 128) >> 8));
       }
     }
-    return bytes;
   }
 
   static byte[] jpeg(Bitmaps.Pixels frame, int quality, int degrees) {
@@ -91,11 +97,14 @@ record CameraFrames(String source, BufferedImage image, Color solid) {
     return out;
   }
 
+  static int sensorTurn(boolean front, int rotation) {
+    return Math.floorMod(front ? -270 - rotation * 90 : rotation * 90 - 90, 360);
+  }
+
   boolean deliver(GuestSurface surface, CameraMetadata request, boolean front, int rotation, long frame, long time) {
     int w = surface.width(), h = surface.height();
     if (!surface.valid() || w <= 0 || h <= 0 || (long) w * h > 8192 * 8192) return false;
-    int turn = Math.floorMod(rotation * 90 - (front ? 270 : 90), 360);
-    if (front) turn = Math.floorMod(-270 - rotation * 90, 360);
+    int turn = sensorTurn(front, rotation);
     boolean preview = surface.watched || surface.standaloneTexture;
     if (preview) {
       turn = surface.textureView() || surface.standaloneTexture ? Math.floorMod((front ? -1 : 1) * rotation * 90, 360) : 0;

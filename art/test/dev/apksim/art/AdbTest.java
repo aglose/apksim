@@ -261,6 +261,15 @@ public final class AdbTest {
     shell.run("mkdir -p /sdcard/adb/test");
     expect(new String(shell.run("ls /sdcard/adb"), UTF_8).equals("test\n"));
     shell.run("rm -f /sdcard/adb/missing");
+    shell.run("touch '/sdcard/adb/.a b'");
+    try (OutputStream out = vm.storage.create("/sdcard/adb/.a b")) { out.write(42); }
+    shell.run("/system/bin/touch '/sdcard/adb/.a b'");
+    expect(Arrays.equals(new byte[]{42}, shell.run("cat '/sdcard/adb/.a b'")));
+    expect(new String(shell.run("ls /sdcard/adb"), UTF_8).equals("test\n"));
+    expect(new String(shell.run("ls -a /sdcard/adb"), UTF_8).lines().toList().contains(".a b"));
+    shell.run("rm '/sdcard/adb/.a b'");
+    expect(new String(shell.run("am broadcast -a fixture.NO_RECEIVER --es key 'a b'"), UTF_8)
+        .equals("Broadcast completed: result=0\n"));
     for (String line : List.of("pm grant other " + permission, "pm grant --user 2 " + pkg + " " + permission,
         "pm grant " + pkg + " android.permission.UNKNOWN", "pm install -t /sdcard/tests.apk",
         "svc data invalid", "cmd wifi set-wifi-enabled invalid", "cmd uimode night invalid",
@@ -270,6 +279,18 @@ public final class AdbTest {
       catch (IOException expected) { }
     }
     expect(!vm.network && vm.framework.context.permission(permission) == -1);
+    String normal = "android.permission.ACCESS_WIFI_STATE";
+    String revoke = "pm revoke " + pkg + " " + normal;
+    try { shell.run(revoke); throw new AssertionError(revoke); }
+    catch (IOException expected) { }
+    var tests = java.nio.file.Path.of("testapks/manifest-fixture/manifest-fixture-test.apk");
+    vm.instrumentation = new InstrumentationApi(vm, tests, "en-US", Apk.read(tests).manifest(), Map.of());
+    expect(vm.framework.context.permission(normal) == 0);
+    shell.run(revoke);
+    expect(vm.framework.context.permission(normal) == -1);
+    shell.run("pm grant " + pkg + " " + normal);
+    expect(vm.framework.context.permission(normal) == 0);
+    vm.instrumentation = null;
     var image = new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB);
     image.setRGB(0, 0, 0x88442211);
     var png = new ByteArrayOutputStream();
@@ -330,6 +351,7 @@ public final class AdbTest {
     var unused = java.nio.file.Path.of("unused");
     List<String> command = AdbTests.of(vm).runnerCommand(unused, unused);
     expect(command.contains("--no-network"));
+    expect(command.contains("--no-native"));
     expect(Collections.indexOfSubList(command, List.of("--bluetooth", power)) >= 0);
   }
 
@@ -455,6 +477,8 @@ public final class AdbTest {
     vm.network = false;
     scratch(vm);
     var shell = new AdbShell(vm, null);
+    expect(new String(shell.run("dumpsys window"), UTF_8).equals("mCurrentFocus=null\n"));
+    expect(new String(shell.run("dumpsys activity activities"), UTF_8).equals("mResumedActivity: null\n"));
     new Main.Environment(false, 1, 1, null, List.of("light 345", "proximity near"), List.of(), List.of()).apply(vm);
     expect(new String(shell.run("pm list features"), UTF_8).contains("feature:android.hardware.bluetooth_le\n"));
     AdbTests.configure(vm, java.nio.file.Path.of("unused"), "en-US", "phone", "ask", List.of());

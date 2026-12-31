@@ -249,6 +249,14 @@ public final class FakeCamera {
   }
 
   private static final Map<CameraDevice, DeviceState> DEVICES = new ConcurrentHashMap<>();
+  private static final java.util.Set<ShadowSimLegacyCamera> LEGACY = ConcurrentHashMap.newKeySet();
+
+  static synchronized void streaming(ShadowSimLegacyCamera camera, boolean on) {
+    if (on) {
+      LEGACY.add(camera);
+      start();
+    } else LEGACY.remove(camera);
+  }
   private static final AtomicInteger SEQUENCES = new AtomicInteger();
   private static volatile ScheduledExecutorService thread;
 
@@ -441,7 +449,7 @@ public final class FakeCamera {
    * request starts a new one.
    */
   private static synchronized void stopIfIdle(long gen) {
-    if (gen != generation || !DEVICES.isEmpty() || thread == null) return;
+    if (gen != generation || !DEVICES.isEmpty() || !LEGACY.isEmpty() || thread == null) return;
     thread.shutdown();
     thread = null;
   }
@@ -476,6 +484,7 @@ public final class FakeCamera {
       }
     }
     DEVICES.clear();
+    LEGACY.clear();
     SESSIONS.clear();
     outputs.clear();
     pattern();
@@ -568,7 +577,11 @@ public final class FakeCamera {
         frame(gen, device, seq, request, frameNumber, timestamp, monotonic, wall, lastOfSequence);
         states(d);
       }
-      if (DEVICES.isEmpty()) stopIfIdle(gen);
+      for (ShadowSimLegacyCamera device : LEGACY) {
+        if (stale(gen)) return;
+        device.frame(WORKER.get().sceneFrame++, wall, now);
+      }
+      if (DEVICES.isEmpty() && LEGACY.isEmpty()) stopIfIdle(gen);
     } catch (Throwable t) {
       System.err.println("[apksim] camera: " + t);
     }
@@ -605,7 +618,7 @@ public final class FakeCamera {
   }
 
   /** The clockwise turn an app gives the camera's image to show it upright on the display, as CameraX computes it. */
-  private static int imageRotation(String cameraId) {
+  static int imageRotation(String cameraId) {
     int displayRotation = WORKER.get().displayRotation;
     int sensor = sensorOrientation(cameraId);
     return front(cameraId) ? (sensor + displayRotation) % 360 : (sensor - displayRotation + 360) % 360;
@@ -659,6 +672,11 @@ public final class FakeCamera {
     int sw = stream != null ? stream[0] : PREVIEW_W, sh = stream != null ? stream[1] : PREVIEW_H;
     int pw = surfaceView && sideways ? sw : sh, ph = surfaceView && sideways ? sh : sw;
     int turn = surfaceView ? 0 : (sensorOrientation(cameraId) - imageRotation(cameraId) + 360) % 360;
+    preview(texture, cameraId, pw, ph, turn, n, wall, timestamp);
+  }
+
+  static void preview(SurfaceTexture texture, String cameraId, int pw, int ph, int turn, long n, long wall, long timestamp) {
+    Worker w = WORKER.get();
     outputs.put("preview@" + Integer.toHexString(System.identityHashCode(texture)), pw + "x" + ph);
     // Three pictures per preview, used in turn: the view may still be drawing the last one.
     Bitmap[] pool = w.previews.computeIfAbsent(texture, k -> new Bitmap[3]);
@@ -674,7 +692,7 @@ public final class FakeCamera {
 
   /** The scene as the sensor's buffer holds it, w x h, drawn once per frame and size (camera thread only). */
 
-  private static Bitmap raw(int w, int h, int rotation, long n, long wall) {
+  static Bitmap raw(int w, int h, int rotation, long n, long wall) {
     long key = (long) w << 32 | h;
     Worker worker = WORKER.get();
     Bitmap b = worker.raw.get(key);
@@ -747,7 +765,7 @@ public final class FakeCamera {
 
   /** For the `camera` command. */
   public static String report() {
-    int open = 0, streaming = 0;
+    int open = ShadowSimCameraManager.legacyCount(), streaming = LEGACY.size();
     for (Map.Entry<CameraDevice, DeviceState> e : DEVICES.entrySet()) {
       if (closing(e.getKey())) continue;
       open++;

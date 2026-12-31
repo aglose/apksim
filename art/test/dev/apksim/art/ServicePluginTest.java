@@ -70,7 +70,7 @@ public final class ServicePluginTest {
 
   // Cross the boundary in both directions. A plugin reading back its own writes would miss
   // a disagreement with the guest's Parcelable layout, such as a lost Messenger acknowledgement.
-  private static void typedParcels(Vm vm, ServicePlugins plugins) {
+  private static void typedParcels(Vm vm, ServicePlugins plugins) throws Exception {
     var message = new ServicePlugins.MessageWire(2, 42, 7, null, Map.of("ack", true), null);
     var intent = new ServicePlugins.Request(null, "sample", PKG, null, null, Set.of("category"), 123,
         Map.of("payload", "hello"));
@@ -93,6 +93,32 @@ public final class ServicePluginTest {
       if (!message.equals(adapter.readMessageWire())) throw new AssertionError("message fields");
       if (!intent.equals(adapter.readIntentRequest())) throw new AssertionError("intent fields");
       if (data.readInt() != 400) throw new AssertionError("plugin parcel alignment");
+      Obj binder = vm.construct(Binders.BINDER);
+      int start = data.position();
+      data.writeBinder(binder);
+      data.setPosition(start);
+      var handle = adapter.readBinderHandle();
+      if (handle == null || data.position() != start + 28) throw new AssertionError("plugin binder read");
+      adapter.writeBinderHandle(handle);
+      data.setPosition(start + 28);
+      if (data.readBinder(vm) != binder) throw new AssertionError("plugin binder write");
+
+      int before = Descriptors.of(vm).openNumbers().length;
+      int at = data.position();
+      try (var source = plugins.createReadableFd(new byte[]{42})) {
+        adapter.writeFileDescriptorBox(source);
+      }
+      data.setPosition(at);
+      Obj file = (Obj) data.readPlatform(vm, Descriptors.PFD);
+      int reply = data.position();
+      try { Parcels.write(vm, Descriptors.PFD, file, data, 0); }
+      finally { Descriptors.release(vm, file); }
+      data.setPosition(reply);
+      try (var reader = adapter.readFileDescriptorBox()) {
+        vm.call(parcel, "setDataSize", "(I)V", at);
+        if (!Arrays.equals(new byte[]{42}, reader.readAllBytes())) throw new AssertionError("plugin descriptor");
+      }
+      if (Descriptors.of(vm).openNumbers().length != before) throw new AssertionError("leaked plugin descriptor");
     } finally {
       vm.call(parcel, "recycle", "()V");
     }

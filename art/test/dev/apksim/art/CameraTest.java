@@ -18,6 +18,7 @@ import javax.imageio.ImageIO;
 
 /** Camera2 manager, characteristics, capture sessions, frame delivery, controls, and test reset. */
 public final class CameraTest {
+  private static final String LEGACY = LegacyCamera.TYPE, PARAMS = CameraParameters.TYPE;
   private static final String CM = Camera.P + "CameraManager;";
   private static final String CHARS = Camera.P + "CameraCharacteristics;";
   private static final String DEV = Camera.P + "CameraDevice;";
@@ -104,6 +105,8 @@ public final class CameraTest {
       Object cm = vm.framework.context.instance(CM);
       String[] ids = (String[]) vm.call(cm, "getCameraIdList", "()[Ljava/lang/String;");
       check(ids.length == 0, "empty id list");
+      check((int) vm.callStatic(LEGACY, "getNumberOfCameras", "()I") == 0, "no legacy cameras");
+      check(vm.callStatic(LEGACY, "open", "()" + LEGACY) == null, "no default camera");
       check((int) vm.callStatic("Landroid/media/CamcorderProfile;", "hasProfile", "(II)Z", 0, 1) == 0, "no profile");
       check(Camera.of(vm).command("").startsWith("error:"), "camera command fails when off");
       try {
@@ -112,6 +115,97 @@ public final class CameraTest {
       } catch (Vm.Thrown t) {
         check(t.value instanceof IllegalArgumentException, "expected IAE");
       }
+    }
+  }
+
+  private static void testLegacyControls() throws Exception {
+    var manifest = Apk.read(Path.of("testapks/legacy-camera-fixture/legacy-camera-fixture.apk")).manifest();
+    Vm vm = new Vm(List.of(), manifest.packageName());
+    try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
+      vm.framework.manifest = manifest;
+      new DeviceIdentity(List.of(), List.of(), null, new Camera.Options("fake", "64x48")).initialize(vm);
+      try {
+        vm.callStatic(LEGACY, "open", "()" + LEGACY);
+        throw new AssertionError("legacy open without CAMERA");
+      } catch (Vm.Thrown t) { check(t.value instanceof SecurityException, "expected SecurityException"); }
+      vm.framework.context.permissions.installGrants();
+      Object manager = vm.framework.context.instance(CM);
+      List<String> events = new CopyOnWriteArrayList<>();
+      vm.call(manager, "registerAvailabilityCallback", "(" + EXEC + AVAIL_CB + ")V", directExecutor(), availabilityCallback(events));
+      Obj legacy = (Obj) vm.callStatic(LEGACY, "open", "(I)" + LEGACY, 1);
+      check(events.equals(List.of("available 0", "available 1", "unavailable 1")), "legacy availability " + events);
+      try {
+        vm.callStatic(LEGACY, "open", "(I)" + LEGACY, 1);
+        throw new AssertionError("duplicate open");
+      } catch (Vm.Thrown t) { check(t.value instanceof RuntimeException, "expected camera busy"); }
+      Object p = vm.call(legacy, "getParameters", "()" + PARAMS);
+      String flat = (String) vm.call(p, "flatten", "()Ljava/lang/String;");
+      vm.call(p, "setPreviewSize", "(II)V", 100000, 100000);
+      try {
+        vm.call(legacy, "setParameters", "(" + PARAMS + ")V", p);
+        throw new AssertionError("unlisted preview size");
+      } catch (Vm.Thrown t) { check(t.value instanceof RuntimeException, "expected invalid size"); }
+      vm.call(p, "unflatten", "(Ljava/lang/String;)V", flat);
+      vm.call(legacy, "setParameters", "(" + PARAMS + ")V", p);
+
+      Camera camera = Camera.of(vm);
+      camera.command("off");
+      GuestSurface display = new GuestSurface(vm);
+      display.follow(32, 24);
+      vm.call(legacy, "setPreviewDisplay", "(" + GuestSurface.HOLDER + ")V", display.holder);
+      List<Integer> errors = new ArrayList<>();
+      List<byte[]> frames = new ArrayList<>();
+      Obj listener = new Obj("Landroid/hardware/Camera$PreviewCallback;");
+      listener.data = new Dynamic.Target() {
+        public boolean matches(String key) { return key.startsWith("on"); }
+        public Object call(Vm guest, String key, Object[] words) {
+          if (key.startsWith("onPreviewFrame")) frames.add((byte[]) Vm.ref(words[1]));
+          else if (key.startsWith("onError")) errors.add((int) words[1]);
+          else throw new AssertionError("stale callback " + key);
+          return null;
+        }
+      };
+      vm.call(legacy, "setErrorCallback", "(Landroid/hardware/Camera$ErrorCallback;)V", listener);
+      vm.call(legacy, "setOneShotPreviewCallback", "(" + listener.type + ")V", listener);
+      vm.call(legacy, "startPreview", "()V");
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (frames.isEmpty() && System.nanoTime() < deadline) {
+        if (!vm.framework.loopers.dispatch(vm.framework.now())) Thread.sleep(5);
+      }
+      check(display.painted() && frames.size() == 1, "display and one-shot callback");
+      byte[] black = frames.get(0);
+      check(black.length == 64 * 48 * 3 / 2 && black[0] == 16 && (black[64 * 48] & 255) == 128, "black NV21");
+      check(camera.command("").contains("devices 1 streaming 1"), "legacy streaming");
+      vm.call(legacy, "autoFocus", "(Landroid/hardware/Camera$AutoFocusCallback;)V", listener);
+      vm.call(legacy, "cancelAutoFocus", "()V");
+      camera.command("error 1 42");
+      camera.command("disconnect 1");
+      while (vm.framework.loopers.dispatch(vm.framework.now())) {}
+      check(errors.equals(List.of(42, 100)), "legacy errors " + errors);
+      check(events.get(events.size() - 1).equals("available 1") && display.valid(), "disconnect leaves app's surface");
+      Obj fresh = (Obj) vm.callStatic(LEGACY, "open", "(I)" + LEGACY, 1);
+      vm.call(legacy, "release", "()V");
+      check(camera.command("").contains("devices 1 streaming 0"), "stale release");
+      vm.call(fresh, "startPreview", "()V");
+      camera.reset();
+      check(camera.command("").contains("devices 0 streaming 0"), "legacy reset");
+      check(events.get(events.size() - 1).equals("available 1"), "reset availability");
+
+      // Taking over a busy camera must not invite another client to open it between owners.
+      events.clear();
+      Obj first = (Obj) vm.callStatic(LEGACY, "open", "(I)" + LEGACY, 1);
+      vm.call(first, "setErrorCallback", "(Landroid/hardware/Camera$ErrorCallback;)V", listener);
+      AtomicReference<Obj> opened = new AtomicReference<>();
+      List<String> states = new ArrayList<>();
+      for (int i = 0; i < 2; i++) {
+        vm.call(manager, "openCamera", "(Ljava/lang/String;" + EXEC + DEV_CB + ")V", "1", directExecutor(), deviceCallback(opened, states));
+        check(events.equals(List.of("unavailable 1")), "camera takeover " + events);
+      }
+      while (vm.framework.loopers.dispatch(vm.framework.now())) {}
+      check(errors.equals(List.of(42, 100, 100)) && states.equals(List.of("disconnected")), "displaced owners " + errors + states);
+      vm.call(first, "release", "()V");
+      vm.call(opened.get(), "close", "()V");
+      check(events.equals(List.of("unavailable 1", "available 1")), "last close " + events);
     }
   }
 
@@ -340,6 +434,7 @@ public final class CameraTest {
   public static void main(String[] args) throws Exception {
     testOptionsValidation();
     testOffMode();
+    testLegacyControls();
     testFakeCameraLifecycleAndFrames();
     System.out.println("camera checks passed");
   }

@@ -71,7 +71,12 @@ final class GuestSystem {
         "java.specification.vendor", "The Android Project", "java.specification.version", "0.9",
         "java.vendor", "The Android Project", "java.vendor.url", "http://www.android.com/", "java.version", "0",
         "java.class.version", "50.0", "java.class.path", ".", "java.home", "/apex/com.android.art", "java.ext.dirs", "",
-        "java.library.path", "/system/lib64:/system_ext/lib64", "java.boot.class.path", "",
+        "java.library.path", "/system/lib64:/system_ext/lib64", "java.boot.class.path",
+        // What a device names. Objenesis tells the OpenJDK library by its core-oj.jar.
+        "/apex/com.android.art/javalib/core-oj.jar:/apex/com.android.art/javalib/core-libart.jar:/apex/com.android.art/javalib/okhttp.jar"
+            + ":/apex/com.android.art/javalib/bouncycastle.jar:/apex/com.android.art/javalib/apache-xml.jar:/system/framework/framework.jar"
+            + ":/system/framework/framework-graphics.jar:/system/framework/ext.jar:/system/framework/telephony-common.jar"
+            + ":/system/framework/voip-common.jar:/system/framework/ims-common.jar",
         "java.runtime.name", "Android Runtime", "java.runtime.version", "0.9", "java.net.preferIPv6Addresses", "false",
         "file.separator", "/", "path.separator", ":", "line.separator", "\n", "file.encoding", "UTF-8",
         "os.name", "Linux", "os.version", "6.6.0-android", "os.arch", vm.natives.abi().equals("arm64-v8a") ? "aarch64" : "x86_64",
@@ -79,6 +84,8 @@ final class GuestSystem {
         "user.region", vm.resources.locale().getCountry(), "http.agent",
         "Dalvik/2.1.0 (Linux; U; Android " + release + "; " + model + ")"};
     for (int i = 0; i < values.length; i += 2) p.setProperty(values[i], values[i + 1]);
+    // Dexmaker reads the app's folder out of an install path with a device's random parts, which this engine's has not.
+    if (vm.instrumentation != null) p.setProperty("dexmaker.dexcache", vm.storage.tempDir());
     return properties = p;
   }
 

@@ -17,7 +17,7 @@ final class HostImports {
       malloc calloc realloc reallocarray free cfree sdallocx malloc_usable_size posix_memalign memalign aligned_alloc valloc
       mallopt malloc_trim mremap mprotect madvise posix_madvise mlock munlock mincore qsort qsort_r bsearch abs labs llabs
       imaxabs div ldiv lldiv imaxdiv rand random lrand48 srand srandom srand48 drand48 rand_r arc4random arc4random_uniform
-      arc4random_buf getrandom getentropy __errno sched_yield sched_getaffinity sched_setaffinity __sched_cpucount
+      arc4random_buf getrandom getentropy __errno __get_h_errno sched_yield sched_getaffinity sched_setaffinity __sched_cpucount
       sched_get_priority_max sched_get_priority_min sched_getcpu sched_getscheduler sched_setscheduler getpid gettid
       setpriority getpriority getrusage getcpu process_vm_readv process_vm_writev sysconf getpagesize getauxval syscall prctl sigaction sigaction64 signal bsd_signal sysv_signal
       sigfillset sigemptyset sigaddset sigdelset sigismember sigprocmask sigprocmask64 pthread_sigmask pthread_sigmask64

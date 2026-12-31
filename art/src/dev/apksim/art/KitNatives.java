@@ -20,6 +20,7 @@ final class KitNatives {
     if (owner.equals("Landroid/media/AudioOutput;")) return AudioMixer.of(vm).call(key, a);
     if (owner.equals("Landroid/media/MediaRecorder;")) return Microphone.of(vm).recorder(vm, key, a);
     if (owner.equals("Landroid/media/AudioRecord;")) return Microphone.call(vm, key, a);
+    if (owner.equals(Pickers.REQUEST)) return Pickers.call(vm, key, a);
     if (owner.equals(PdfPages.TYPE)) return PdfPages.call(vm, key, a);
     if (owner.equals(MEMORY)) {
       ArmMemory mem = memory(vm, a[0]);
@@ -116,6 +117,8 @@ final class KitNatives {
       case Connectivity.WIFI + ".signal()I" -> Connectivity.radios(vm).signal();
       case Connectivity.WIFI + ".setEnabled(Z)Z" -> Connectivity.setWifiFromApp(vm, (int) a[0] != 0) ? 1 : 0;
       case Connectivity.MANAGER + ".permitted()V" -> { Connectivity.permitted(vm); yield null; }
+      case "Landroid/icu/util/TimeZone;.canonical(Ljava/lang/String;)Ljava/lang/String;" ->
+          ZoneLinks.ids.get((String) Interpreter.identity(a[0]));
       case "Landroid/icu/text/DateTimePatternGenerator;.pattern(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;" -> pattern(Locale.forLanguageTag((String) a[0]), (String) a[1]);
       case "Landroid/icu/text/CompactDecimalFormat;.compact(Ljava/lang/String;ZLjava/lang/String;I)Ljava/lang/String;" -> {
         NumberFormat f = NumberFormat.getCompactNumberInstance(Locale.forLanguageTag((String) a[0]), (int) a[1] != 0 ? NumberFormat.Style.SHORT : NumberFormat.Style.LONG);
@@ -144,10 +147,6 @@ final class KitNatives {
         out[times.length] = times;
         yield out;
       }
-      case "Landroid/media/MediaPlayer;.postCanvas(Landroid/view/Surface;Landroid/graphics/Canvas;J)V" -> {
-        ((GuestSurface) ((Vm.Obj) a[0]).data).unlock(a[1], (long) a[2]);
-        yield null;
-      }
       case "Landroid/media/ImageReader$Pixels;.buffer(Ljava/nio/ByteBuffer;IIIJ)Landroid/hardware/HardwareBuffer;" -> HardwareBuffers.image(vm, a);
       case "Landroid/media/CamcorderProfile;.dimensions(I)[I" ->
           Camera.enabled(vm) && ((int) a[0] == 0 || (int) a[0] == 1) ? Camera.of(vm).sizes.clone() : new int[0];
@@ -156,6 +155,24 @@ final class KitNatives {
       case "Landroid/media/ImageWriter;.post(Landroid/view/Surface;[BII)V" -> { ((GuestSurface) ((Vm.Obj) a[0]).data).post((byte[]) a[1], (int) a[2], (int) a[3]); yield null; }
       default -> throw new UnsupportedOperationException("kit native " + owner + "." + key);
     };
+  }
+
+  /** The host's tzdb links. Only resolve to a zone whose rules are also available to the JDK. */
+  private static final class ZoneLinks {
+    static final Map<String, String> ids = load();
+    private static Map<String, String> load() {
+      Map<String, String> zones = new HashMap<>();
+      for (String id : TimeZone.getAvailableIDs()) zones.put(id, id);
+      try (var in = java.nio.file.Files.newBufferedReader(dev.apksim.ZoneData.system().zones().resolve("tzdata.zi"))) {
+        for (String line; (line = in.readLine()) != null;) {
+          if (!line.startsWith("L")) continue;
+          String[] link = line.split("\\s+");
+          if (link.length >= 3 && (link[0].equals("L") || link[0].equals("Link")) && zones.containsKey(link[1]))
+            zones.put(link[2], link[1]);
+        }
+      } catch (java.io.IOException | SecurityException unavailable) { /* Some hosts only have the JDK's ids. */ }
+      return zones;
+    }
   }
 
   private static Object sharedMemory(Vm vm, String key, Object[] a) {

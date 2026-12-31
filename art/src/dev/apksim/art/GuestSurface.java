@@ -27,6 +27,7 @@ final class GuestSurface {
   private BufferedImage image;
   interface FrameSink { void accept(BufferedImage frame, long timestamp); }
   private volatile FrameSink sink;
+  private volatile Obj texture;
   private Runnable unregister;
   private boolean released;
   private final boolean persistent;
@@ -111,6 +112,34 @@ final class GuestSurface {
   int width() { return width; }
   int height() { return height; }
 
+  /** Rotation belongs to the display. A reader or a standalone texture gets the actual decoder
+   * buffer, even when its default size differs. An encoder fits that picture to its input size. */
+  synchronized boolean video(int[] argb, int w, int h, int degrees, long timestamp) {
+    if (!valid) return false;
+    if (w <= 0 || h <= 0 || (long) w * h != argb.length) throw new IllegalArgumentException("Invalid video buffer");
+    BufferedImage decoded = Scratch.over(argb, w, h);
+    if (imageReader() || standaloneTexture) {
+      posted(decoded, timestamp);
+      return true;
+    }
+    int rotation = watched && degrees % 90 == 0 ? Math.floorMod(degrees, 360) : 0;
+    if (image == null) image = GuestCanvas.buffer(width, height);
+    Graphics2D g = image.createGraphics();
+    try {
+      g.setComposite(java.awt.AlphaComposite.Src);
+      switch (rotation) {
+        case 90 -> g.translate(width, 0);
+        case 180 -> g.translate(width, height);
+        case 270 -> g.translate(0, height);
+      }
+      g.rotate(Math.toRadians(rotation));
+      boolean sideways = rotation == 90 || rotation == 270;
+      g.drawImage(decoded, 0, 0, sideways ? height : width, sideways ? width : height, null);
+    } finally { g.dispose(); }
+    posted(image, timestamp);
+    return true;
+  }
+
   /** A frame of premultiplied ARGB words. The caller keeps the array. */
   void post(int[] argb, int w, int h, int stride) {
     post(argb, w, h, stride, vm.framework.nowNanos());
@@ -191,10 +220,7 @@ final class GuestSurface {
     if (!valid && activityWindow()) throw new Vm.Thrown(new IllegalArgumentException("Window disconnected"));
     if (!valid) return null;
     if (locked != null) throw new Vm.Thrown(new IllegalArgumentException("Surface was already locked"));
-    if (back == null || back.getWidth() != width || back.getHeight() != height) back = GuestCanvas.buffer(width, height);
-    int[] to = pixels(back);
-    if (hardware || image == null) java.util.Arrays.fill(to, 0);
-    else System.arraycopy(pixels(image), 0, to, 0, to.length);
+    prepareBack(hardware);
     locked = hardware ? GuestCanvas.window(back) : new GuestCanvas(GuestCanvas.graphics(back), width, height, null);
     if (dirty != null) {
       if (image == null) vm.call(dirty, "set", "(IIII)V", 0, 0, width, height); // there is no last frame around it
@@ -204,7 +230,24 @@ final class GuestSurface {
   }
   private static int[] pixels(BufferedImage i) { return ((java.awt.image.DataBufferInt) i.getRaster().getDataBuffer()).getData(); }
 
-  synchronized void unlock(Object canvas, long timestamp) {
+  private void prepareBack(boolean hardware) {
+    if (back == null || back.getWidth() != width || back.getHeight() != height) back = GuestCanvas.buffer(width, height);
+    int[] to = pixels(back);
+    if (hardware || image == null) java.util.Arrays.fill(to, 0);
+    else System.arraycopy(pixels(image), 0, to, 0, to.length);
+  }
+
+  /** Use the same back buffer as lockHardwareCanvas, with a software retry on GPU failure. */
+  synchronized boolean render(RenderNodes.Node root) {
+    if (!valid) return false;
+    if (locked != null) throw new Vm.Thrown(new IllegalStateException("Surface is locked"));
+    prepareBack(true);
+    GuestCanvas.window(back, canvas -> { if (root != null) canvas.node(root); });
+    swap();
+    return true;
+  }
+
+  private synchronized void unlock(Object canvas) {
     if (locked == null || locked.peer != canvas)
       throw new Vm.Thrown(new IllegalArgumentException("canvas object must be the same instance that was previously returned by lockCanvas"));
     try { locked.close(); }
@@ -215,9 +258,20 @@ final class GuestSurface {
       return;
     }
     locked = null;
-    BufferedImage drawn = back;
+    if (released) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
     // follow() retires both buffers on resize, even if a canvas is still locked.
-    if (!valid || drawn == null || drawn.getWidth() != width || drawn.getHeight() != height) return;
+    if (!valid || back == null || back.getWidth() != width || back.getHeight() != height) return;
+    swap();
+  }
+
+  private void swap() {
+    long timestamp;
+    if (consumer == ConsumerType.ENCODER) {
+      long now = System.nanoTime();
+      timestamp = lastUnlockNs == Long.MIN_VALUE ? now : Math.max(lastUnlockNs + 1000L, now);
+      lastUnlockNs = timestamp;
+    } else timestamp = vm.framework.nowNanos();
+    BufferedImage drawn = back;
     back = image;
     image = drawn;
     posted(image, timestamp);
@@ -283,24 +337,31 @@ final class GuestSurface {
 
   /** A Surface constructed from a texture owns its producer, even when the framework
    * allocated its Java peer separately. A native toSurface wrapper only borrows it. */
-  void producer(Obj peer, Runnable unregister) {
+  void producer(Obj peer, Obj texture, Runnable unregister) {
+    this.texture = texture;
     this.unregister = unregister;
+    if (peer instanceof Wrapper wrapper) wrapper.borrowed = false; // readFromParcel replaced the borrowed producer
     peer.data = this;
   }
 
+  Obj texture() { return texture; }
+
   private static final class Wrapper extends Obj {
+    boolean borrowed = true;
     Wrapper(GuestSurface owner) { super(SURFACE); data = owner; }
   }
 
   Obj wrapper() { return new Wrapper(this); }
 
-  private void releaseProducer() {
+  void release(Obj peer) {
+    if (peer instanceof Wrapper wrapper && wrapper.borrowed) { peer.data = null; return; }
     Runnable remove;
     synchronized (this) {
       released = true;
       release();
       remove = unregister;
       unregister = null;
+      texture = null;
       sink = null;
     }
     // A texture resize takes the queue lock before the producer lock.
@@ -317,20 +378,10 @@ final class GuestSurface {
       case "lockCanvas(Landroid/graphics/Rect;)Landroid/graphics/Canvas;", "lockHardwareCanvas()Landroid/graphics/Canvas;",
           "lockHardwareWideColorGamutCanvas()Landroid/graphics/Canvas;" -> {
         Object canvas = lock(a.length == 0 ? null : (Obj) a[0], a.length == 0);
-        if (canvas == null && self == surface) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
+        if (canvas == null && self != holder) throw new Vm.Thrown(new IllegalStateException("Surface has already been released."));
         return canvas;
       }
-      case "unlockCanvasAndPost(Landroid/graphics/Canvas;)V" -> {
-        long ts;
-        if (consumer == ConsumerType.ENCODER) {
-          long now = System.nanoTime();
-          ts = lastUnlockNs == Long.MIN_VALUE ? now : Math.max(lastUnlockNs + 1000L, now);
-          lastUnlockNs = ts;
-        } else {
-          ts = vm.framework.nowNanos();
-        }
-        unlock(a[0], ts);
-      }
+      case "unlockCanvasAndPost(Landroid/graphics/Canvas;)V" -> unlock(a[0]);
       // The app's say in the display's rate and its frame queue: this display keeps its own rate.
       case "setFrameRate(FI)V", "setFrameRate(FII)V", "clearFrameRate()V", "setProducerThrottlingEnabled(Z)V" -> {}
       case "setKeepScreenOn(Z)V", "setType(I)V" -> {} // the screen never sleeps, and a type has meant nothing since Android 3
@@ -348,10 +399,7 @@ final class GuestSurface {
       }
       case "isCreating()Z" -> { return creating ? 1 : 0; }
       case "isValid()Z" -> { return valid ? 1 : 0; }
-      case "release()V" -> {
-        if (self instanceof Wrapper) self.data = null;
-        else releaseProducer();
-      }
+      case "release()V" -> release(self);
       default -> throw new UnsupportedOperationException("Surface." + method);
     }
     return null;

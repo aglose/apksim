@@ -1,5 +1,6 @@
 package dev.apksim.art;
 
+import dev.apksim.video.AudioTap;
 import dev.apksim.video.ContainerReader;
 import dev.apksim.video.MacCodecs;
 import java.io.IOException;
@@ -16,7 +17,6 @@ import java.util.function.Consumer;
 final class AudioMixer {
   private final Set<Voice> playing = Collections.newSetFromMap(new WeakHashMap<>());
   private final boolean audible, enabled;
-  private final AudioFeed feed;
   private final Framework framework;
   private int nextTrack;
   private boolean running;
@@ -26,14 +26,14 @@ final class AudioMixer {
 
   private AudioMixer(Vm vm) {
     framework = vm.framework;
-    feed = AudioFeed.of(vm);
     String mode = vm.framework.context.identity.audio();
     enabled = !mode.equals("off");
     audible = mode.equals("on") && !java.awt.GraphicsEnvironment.isHeadless();
   }
 
   final class Voice {
-    final int id = ++nextTrack;
+    int id = ++nextTrack; // for who listens; a released one never comes back
+    boolean once; // one playing of a loaded clip
     final ArrayDeque<short[]> queue = new ArrayDeque<>();
     int channels, loops, rate = 1;
     float left = 1, right = 1, speed = 1;
@@ -56,8 +56,8 @@ final class AudioMixer {
     // and channels lets clients distinguish concurrent tracks and reconstruct a long write.
     void mix(int[] samples, long micros) {
       int hz = Math.max(1, Math.round(rate * speed));
-      ByteBuffer capture = feed.wanted() && hz <= 768000 && channels <= 32
-          ? ByteBuffer.allocate((hz / 100 + 2) * channels * 2).order(ByteOrder.LITTLE_ENDIAN) : null;
+      ByteBuffer capture = AudioTap.wanted() && hz <= 768000 && channels <= 32
+          ? ByteBuffer.allocate((hz / 100 + 2) * channels * 2).order(ByteOrder.nativeOrder()) : null;
       int copied = (int) Math.ceil(position);
       short[] block = queue.peek();
       for (int i = 0; i < samples.length && block != null; i += 2) {
@@ -80,7 +80,9 @@ final class AudioMixer {
         }
       }
       if (capture != null && block != null) copy(capture, block, copied, (int) Math.ceil(position));
-      if (capture != null) feed.publish(micros, id, hz, channels, capture);
+      if (capture != null && capture.position() > 0) {
+        AudioTap.offer(id, hz, channels, capture.flip(), capture.limit(), 0, micros, !queue.isEmpty());
+      }
     }
 
     private void copy(ByteBuffer out, short[] block, int from, int end) {
@@ -126,7 +128,9 @@ final class AudioMixer {
               if (due < v.since) return false;
               mixed[0] = true;
               v.mix(sum, micros);
-              return v.queue.isEmpty();
+              if (!v.queue.isEmpty()) return false;
+              if (v.once) { AudioTap.released(v.id); v.id = ++nextTrack; }
+              return true;
             });
             sound = mixed[0];
           }
@@ -224,8 +228,8 @@ final class AudioMixer {
         }
         activate(v);
       }
-      case "clear" -> { playing.remove(v); v.clear(); }
-      case "pause" -> { playing.remove(v); v.started = false; }
+      case "clear" -> { playing.remove(v); v.clear(); AudioTap.ended(v.id); }
+      case "pause" -> { playing.remove(v); v.started = false; AudioTap.ended(v.id); }
       case "resume" -> activate(v);
       // A virtual guest clock can jump directly to completion without advancing host time.
       case "draining" -> { return framework.usesWallClock() && !v.queue.isEmpty() ? 1 : 0; }
@@ -235,6 +239,7 @@ final class AudioMixer {
       case "loops" -> v.loops = (int) a[1];
       case "stream" -> {
         Voice s = new Voice();
+        s.once = true;
         s.channels = v.channels;
         s.rate = v.rate;
         s.clip = v.clip;

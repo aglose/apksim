@@ -27,6 +27,11 @@ if (apksimTargetSdk != null) {
   }
 }
 
+// -Papksim.mocks=dexmaker builds a test APK of src/androidTestDexmaker alone into app/build-dexmaker/: Dexmaker's inline
+// mock maker cannot be in one APK with MockK and mockito-android, which bring files of the same names.
+val dexmaker = findProperty("apksim.mocks") == "dexmaker"
+if (dexmaker) layout.buildDirectory.set(layout.projectDirectory.dir("build-dexmaker"))
+
 android {
   namespace = "dev.apksim.composeapp"
   compileSdk = 37
@@ -36,7 +41,7 @@ android {
     targetSdk = apksimTargetSdk ?: 36
     versionCode = 1
     versionName = "1.0"
-    testInstrumentationRunner = "dev.apksim.composeapp.HarnessRunner"
+    testInstrumentationRunner = if (dexmaker) "androidx.test.runner.AndroidJUnitRunner" else "dev.apksim.composeapp.HarnessRunner"
   }
 
   buildTypes {
@@ -67,7 +72,8 @@ android {
 
   sourceSets.getByName("main").aidl.srcDir("../peer/src/main/aidl")
   // The device-difference probe (DeviceProbeTest), shared with the :probe app.
-  sourceSets.getByName("androidTest").kotlin.directories.add("../probe/src/shared/kotlin")
+  if (dexmaker) sourceSets.getByName("androidTest").kotlin.directories.run { clear(); add("src/androidTestDexmaker/kotlin") }
+  else sourceSets.getByName("androidTest").kotlin.directories.add("../probe/src/shared/kotlin")
 
   packaging {
     resources {
@@ -187,9 +193,9 @@ dependencies {
   androidTestUtil(libs.androidx.test.services)
   androidTestImplementation(libs.androidx.test.espresso.core)
   androidTestImplementation(libs.androidx.test.uiautomator)
-  androidTestImplementation(libs.mockito.android)
+  if (dexmaker) androidTestImplementation(libs.dexmaker.mockito.inline.extended) else androidTestImplementation(libs.mockito.android)
   // MockK: inline, object, static and constructor mocks, which on the JVM need Byte Buddy's agent (MockkTest).
-  androidTestImplementation(libs.mockk.android)
+  if (!dexmaker) androidTestImplementation(libs.mockk.android)
   // Conformance tests (docs/conformance.md): fragments and navigation as the libraries document them.
   implementation(libs.androidx.fragment.ktx)
   implementation(libs.androidx.lifecycle.process)

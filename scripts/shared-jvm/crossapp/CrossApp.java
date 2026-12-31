@@ -16,6 +16,19 @@ public class CrossApp extends Activity {
   private static final String BETA = "dev.apksim.crossbeta";
   private static final String GAMMA = "dev.apksim.crossgamma";
 
+  private static String ping;
+
+  public static final class Ping extends android.content.BroadcastReceiver {
+    @Override public void onReceive(android.content.Context context, Intent intent) {
+      ping = intent.getStringExtra("message");
+    }
+  }
+
+  private boolean installed(String pkg) {
+    try { return getPackageManager().getPackageInfo(pkg, 0).packageName.equals(pkg); }
+    catch (android.content.pm.PackageManager.NameNotFoundException missing) { return false; }
+  }
+
   private String me;
   private String nextPkg, nextTag;
   private String otherPkg, otherTag;
@@ -100,7 +113,7 @@ public class CrossApp extends Activity {
     layout.setPadding(6, 4, 6, 4);
     status = new TextView(this);
     status.setTextSize(11f);
-    status.setText(me + " ready");
+    status.setText(me + " ready" + (ping == null ? "" : " ping=" + ping));
     layout.addView(status);
 
     addRow(this, layout,
@@ -156,7 +169,11 @@ public class CrossApp extends Activity {
                 .putExtra("targetClass", Secret.class.getName())
                 .putExtra("ask", me + "-fwdsec"), 58));
 
-    addRow(this, layout, me + " Finish", v -> finish(), null, null);
+    addRow(this, layout, me + " Finish", v -> finish(), me + " Ping", v -> {
+      status.setText("beta=" + installed(BETA) + " gamma=" + installed(GAMMA));
+      sendBroadcast(new Intent("dev.apksim.cross.PING").setClassName(nextPkg, Ping.class.getName())
+          .putExtra("message", me));
+    });
 
     setContentView(layout);
   }

@@ -22,7 +22,7 @@ final class ArmLibc {
   final ArmSyscalls kernel;
   private final ArmStreams streams;
   private final ArmStrings text;
-  private final ArmTime time;
+  final ArmTime time;
   final ArmAssets assets;
   private final ArmPosix posix;
   final ArmWindow windows;
@@ -74,10 +74,21 @@ final class ArmLibc {
     mem.write(environCell, 8, list);
   }
 
+  // The public signal text tables use Android's numbering, including a null slot at zero.
+  private static final String[] SIGNAL_NAMES = {null,
+      "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM",
+      "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS"};
+  private static final String[] SIGNAL_TEXT = {null,
+      "Hangup", "Interrupt", "Quit", "Illegal instruction", "Trap", "Aborted", "Bus error", "Floating point exception",
+      "Killed", "User signal 1", "Segmentation fault", "User signal 2", "Broken pipe", "Alarm clock", "Terminated", "Stack fault",
+      "Child exited", "Continue", "Stopped (signal)", "Stopped", "Stopped (tty input)", "Stopped (tty output)",
+      "Urgent I/O condition", "CPU time limit exceeded", "File size limit exceeded", "Virtual timer expired",
+      "Profiling timer expired", "Window size changed", "I/O possible", "Power failure", "Bad system call"};
+
   /** Whether the name is a variable, whose import is its address and not a call. */
   boolean data(String name) {
     return switch (name) {
-      case "stdin", "stdout", "stderr", "__sF", "environ", "_ctype_", "timezone", "daylight", "tzname", "in6addr_any",
+      case "sys_siglist", "sys_signame", "stdin", "stdout", "stderr", "__sF", "environ", "_ctype_", "timezone", "daylight", "tzname", "in6addr_any",
           "in6addr_loopback", "__progname" -> true;
       default -> false;
     };
@@ -86,6 +97,12 @@ final class ArmLibc {
   long dataSymbol(String name) {
     if (!data(name)) return 0;
     if (name.equals("__sF")) return streams.standard;
+    if (name.equals("sys_siglist") || name.equals("sys_signame")) {
+      String[] values = name.equals("sys_siglist") ? SIGNAL_TEXT : SIGNAL_NAMES;
+      long table = mem.allocate(65 * 8);
+      for (int i = 1; i < values.length; i++) mem.write(table + i * 8L, 8, literal(values[i]));
+      return table;
+    }
     if (name.startsWith("in6addr")) {
       long at = mem.allocate(16);
       if (name.endsWith("loopback")) mem.write(at + 15, 1, 1);
@@ -150,7 +167,6 @@ final class ArmLibc {
     long a = x[0], b = x[1], c = x[2];
     return switch ((int) number) {
       case 98 -> sync.futex(a, (int) b, (int) c, x[3], (int) x[5]);
-      case 113 -> { looper.putTime(b, ArmLooper.clock((int) a)); yield 0; }
       case 123 -> affinity((int) a, b, c);
       case 124 -> { Thread.yield(); yield 0; }
       case 172 -> ProcessHandle.current().pid();
@@ -287,7 +303,7 @@ final class ArmLibc {
       case "ro.product.cpu.abi", "ro.product.cpu.abilist", "ro.product.cpu.abilist64" -> "arm64-v8a";
       default -> {
         String value = (String) rt.vm.callStatic("Landroid/os/SystemProperties;", "get", "(Ljava/lang/String;)Ljava/lang/String;", key);
-        yield value.equals("unknown") ? "" : value;
+        yield value.isEmpty() || value.equals("unknown") ? null : value;
       }
     };
   }
@@ -512,15 +528,35 @@ final class ArmLibc {
     return 1;
   }
 
+  private long limits(ArmCpu cpu, int pid, int resource, long set, long old) {
+    if (pid != 0 && pid != ProcessHandle.current().pid()) return fail(cpu, 1);
+    if (resource < 0 || resource >= ArtProc.LIMITS.size()) return fail(cpu, 22);
+    ArtProc.Limit pair = ArtProc.LIMITS.get(resource);
+    try {
+      // Read both inputs before touching the output, which can be the same struct.
+      if (set != 0) {
+        long soft = mem.read(set, 8), hard = mem.read(set + 8, 8);
+        if (Long.compareUnsigned(soft, hard) > 0) return fail(cpu, 22);
+        // The VM's resource limits are fixed.
+        if (soft != pair.soft() || hard != pair.hard()) return fail(cpu, 1);
+      }
+      if (old != 0) {
+        mem.put(old, java.nio.ByteBuffer.allocate(16).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putLong(pair.soft()).putLong(pair.hard()).array());
+      }
+      return 0;
+    } catch (ArmMemory.Fault fault) { return fail(cpu, 14); }
+  }
+
   static long configuration(int key) { // sysconf
     return switch (key) {
       case 0x00 -> 131072; // _SC_ARG_MAX
       case 0x06 -> 100;    // _SC_CLK_TCK
-      case 0x0b -> 32768;  // _SC_OPEN_MAX
+      case 0x0b -> FdNumbers.LIMIT;  // _SC_OPEN_MAX
       case 0x27, 0x28 -> 4096; // page size
       case 0x01, 0x02, 0x03 -> 99; // _SC_BC_BASE_MAX, DIM and SCALE
       case 0x04 -> 1000;   // _SC_BC_STRING_MAX
-      case 0x05 -> 999;    // _SC_CHILD_MAX
+      case 0x05 -> ArtProc.LIMITS.get(6).soft(); // _SC_CHILD_MAX
       case 0x07 -> 2;      // _SC_COLL_WEIGHTS_MAX
       case 0x08 -> 32;     // _SC_EXPR_NEST_MAX
       case 0x09 -> 2048;   // _SC_LINE_MAX
@@ -565,6 +601,7 @@ final class ArmLibc {
     if (f == null) f = time.bind(name);
     if (f == null) f = ArmJump.bind(name);
     if (f == null) f = input.bind(name);
+    if (f == null) f = looper.frames.bind(name);
     if (f == null) f = gl.bind(name);
     if (f == null) f = zlib.bind(name);
     if (f == null) f = bitmaps.bind(name);
@@ -677,6 +714,7 @@ final class ArmLibc {
       };
 
       case "__errno" -> (cpu, s) -> cpu.tls + 96;
+      case "__get_h_errno" -> (cpu, s) -> cpu.tls + 100; // resolver errors have their own per-thread int
       case "__stack_chk_fail" -> (cpu, s) -> { throw new IllegalArgumentException("ARM64 stack protector failure" + rt.elf.backtrace(cpu)); };
       case "abort" -> (cpu, s) -> { throw abort(cpu, "abort"); };
       case "android_set_abort_message" -> (cpu, s) -> { abortMessage = cpu.x[0] == 0 ? 0 : literal(m.string(cpu.x[0], 4096)); return 0; };
@@ -740,8 +778,22 @@ final class ArmLibc {
       };
       case "sched_get_priority_max", "sched_get_priority_min" -> (cpu, s) -> (int) cpu.x[0] == 1 || (int) cpu.x[0] == 2 ? name.endsWith("max") ? 99 : 1 : 0;
       case "sched_getcpu" -> (cpu, s) -> 0;
-      case "sched_getscheduler" -> (cpu, s) -> 0;
-      case "sched_setscheduler" -> (cpu, s) -> fail(cpu, 1);
+      case "sched_getscheduler", "sched_setscheduler", "sched_getparam", "sched_setparam", "sched_rr_get_interval" ->
+          (cpu, s) -> {
+            int tid = (int) cpu.x[0];
+            if (tid < 0) return fail(cpu, 22);
+            if (tid != 0 && tid != s.tid && rt.vm.threads.findByTid(tid) == null) return fail(cpu, 3);
+            // Guest threads have the normal scheduling policy and priority zero.
+            if (name.equals("sched_getscheduler")) return 0;
+            boolean policy = name.equals("sched_setscheduler");
+            if (policy && (int) cpu.x[1] != 0) return fail(cpu, 1);
+            long arg = cpu.x[policy ? 2 : 1];
+            if (arg == 0) return fail(cpu, 22);
+            if (name.equals("sched_getparam")) m.write(arg, 4, 0);
+            else if (name.equals("sched_rr_get_interval")) looper.putTime(arg, 0);
+            else if (m.read(arg, 4) != 0) return fail(cpu, 22);
+            return 0;
+          };
       case "getpid", "getpgrp", "getpgid", "getsid" -> (cpu, s) -> ProcessHandle.current().pid();
       case "getppid" -> (cpu, s) -> 1;
       case "gettid" -> (cpu, s) -> s.tid;
@@ -757,13 +809,9 @@ final class ArmLibc {
       };
       case "nice" -> (cpu, s) -> (int) cpu.x[0] >= 0 ? 0 : fail(cpu, 1);
       case "umask" -> (cpu, s) -> 077;
-      case "getrlimit", "getrlimit64" -> (cpu, s) -> {
-        long limit = switch ((int) cpu.x[0]) { case 3 -> 8L << 20; case 4 -> 0; case 7 -> FdNumbers.LIMIT; default -> -1; };
-        m.write(cpu.x[1], 8, limit);
-        m.write(cpu.x[1] + 8, 8, limit);
-        return 0;
-      };
-      case "setrlimit", "setrlimit64" -> (cpu, s) -> 0; // the VM has limits of its own
+      case "getrlimit", "getrlimit64" -> (cpu, s) -> cpu.x[1] == 0 ? fail(cpu, 14) : limits(cpu, 0, (int) cpu.x[0], 0, cpu.x[1]);
+      case "setrlimit", "setrlimit64" -> (cpu, s) -> cpu.x[1] == 0 ? fail(cpu, 14) : limits(cpu, 0, (int) cpu.x[0], cpu.x[1], 0);
+      case "prlimit", "prlimit64" -> (cpu, s) -> limits(cpu, (int) cpu.x[0], (int) cpu.x[1], cpu.x[2], cpu.x[3]);
       case "getrusage" -> (cpu, s) -> {
         m.fill(cpu.x[1], 144, 0);
         long us = Stats.cpuMillis() * 1000;
@@ -779,7 +827,11 @@ final class ArmLibc {
         return 0;
       };
       case "sysconf" -> (cpu, s) -> { long r = configuration((int) cpu.x[0]); return r < 0 ? fail(cpu, 22) : r; };
-      case "pathconf", "fpathconf" -> (cpu, s) -> switch ((int) cpu.x[1]) { case 3 -> 255; case 4 -> 4096; default -> fail(cpu, 22); };
+      case "pathconf", "fpathconf" -> (cpu, s) -> switch ((int) cpu.x[1]) {
+        case 2, 3, 4 -> 255; // _PC_MAX_CANON, _PC_MAX_INPUT, _PC_NAME_MAX
+        case 5 -> 4096; // _PC_PATH_MAX
+        default -> fail(cpu, 22);
+      };
       case "getpagesize" -> (cpu, s) -> 4096;
       case "getauxval" -> (cpu, s) -> auxiliary((int) cpu.x[0]);
       case "syscall" -> (cpu, s) -> {
@@ -942,13 +994,15 @@ final class ArmLibc {
           return 0;
         } catch (Vm.Thrown ignored) { return fail(cpu, 22); }
       };
+      case "fts_open", "fts_read", "fts_children", "fts_set", "fts_close", "ftw", "ftw64", "nftw", "nftw64",
+          "glob", "globfree" -> (cpu, s) -> files.walk.call(name, cpu);
       case "getcwd" -> (cpu, s) -> {
-        // Relative paths resolve at / in GuestFiles, independent of the host.
         long a = cpu.x[0], b = cpu.x[1];
         if (a != 0 && b == 0) { errno(cpu, 22); return 0; }
-        if (b == 1) { errno(cpu, 34); return 0; }
-        long result = a == 0 ? m.allocate(b == 0 ? 2 : size(b)) : a;
-        m.write(result, 2, 47);
+        byte[] path = (files.walk.cwd + "\0").getBytes(StandardCharsets.UTF_8);
+        if (b != 0 && b < path.length) { errno(cpu, 34); return 0; }
+        long result = a == 0 ? m.allocate(b == 0 ? path.length : size(b)) : a;
+        m.put(result, path);
         return result;
       };
       case "chdir", "fchdir" -> (cpu, s) -> fail(cpu, 13);
@@ -983,7 +1037,7 @@ final class ArmLibc {
       case "ALooper_pollOnce" -> (cpu, s) -> looper.poll((int) cpu.x[0], cpu.tls, cpu.x[1], cpu.x[2], cpu.x[3]);
       case "ALooper_forThread", "ALooper_prepare", "ALooper_acquire", "ALooper_release", "ALooper_wake", "ALooper_addFd",
           "ALooper_removeFd", "socketpair", "eventfd", "epoll_create", "epoll_create1", "epoll_ctl", "epoll_wait", "epoll_pwait",
-          "pipe", "pipe2", "poll", "ppoll", "__poll_chk", "clock_gettime", "clock_getres", "timerfd_create", "timerfd_settime",
+          "pipe", "pipe2", "poll", "ppoll", "__poll_chk", "timerfd_create", "timerfd_settime",
           "timerfd_gettime" -> (cpu, s) -> looper.call(name, cpu.x, cpu.tls);
       case "socket", "bind", "listen", "accept", "accept4", "connect", "getsockname", "getpeername", "shutdown", "setsockopt",
           "getsockopt", "send", "sendto", "sendmsg", "sendmmsg", "recv", "recvfrom", "__recvfrom_chk", "recvmsg", "recvmmsg",
@@ -1021,7 +1075,8 @@ final class ArmLibc {
         log(7, cpu.x[1], why);
         throw abort(cpu, "log assertion: " + why);
       };
-      case "__android_log_is_loggable" -> (cpu, s) -> (int) cpu.x[0] >= 4 ? 1 : 0;
+      case "__android_log_is_loggable" -> (cpu, s) -> ArtProps.of(rt.vm).isLoggable(
+          cpu.x[1] == 0 ? null : m.string(cpu.x[1], 4096), (int) cpu.x[0], (int) cpu.x[2]) ? 1 : 0;
       case "openlog", "closelog" -> (cpu, s) -> 0;
       case "syslog" -> (cpu, s) -> { log(5 - Math.min(3, ((int) cpu.x[0] & 7) / 2) + 1, 0, new String(ArmFormat.print(m, cpu.x[1], new ArmArgs(cpu, 2), 0), StandardCharsets.UTF_8)); return 0; };
 
@@ -1030,27 +1085,34 @@ final class ArmLibc {
       case "android_getCpuFamily" -> (cpu, s) -> 4;
       case "__system_property_find" -> (cpu, s) -> {
         String key = m.string(cpu.x[0], 256);
-        return property(key).isEmpty() ? 0 : literal(key);
+        return property(key) == null ? 0 : literal(key);
       };
       case "__system_property_read_callback" -> (cpu, s) -> {
         String key = m.string(cpu.x[0], 256), value = property(key);
-        if (value.isEmpty() || cpu.x[0] != literal(key)) throw new IllegalArgumentException("invalid ARM64 property");
-        rt.function(cpu.x[1], cpu.x[2], cpu.x[0], literal(value), (long) value.length() << 24);
+        if (value == null || cpu.x[0] != literal(key)) throw new IllegalArgumentException("invalid ARM64 property");
+        rt.function(cpu.x[1], cpu.x[2], cpu.x[0], literal(value), (long) value.getBytes(StandardCharsets.UTF_8).length << 24);
         return 0;
       };
       case "__system_property_read" -> (cpu, s) -> {
         String key = m.string(cpu.x[0], 256), value = property(key);
-        if (value.isEmpty()) return 0;
+        if (value == null) return 0;
         if (cpu.x[1] != 0) m.put(cpu.x[1], (key + "\0").getBytes(StandardCharsets.US_ASCII));
-        if (cpu.x[2] != 0) m.put(cpu.x[2], (value + "\0").getBytes(StandardCharsets.US_ASCII));
-        return value.length();
+        byte[] bytes = (value + "\0").getBytes(StandardCharsets.UTF_8);
+        if (cpu.x[2] != 0) m.put(cpu.x[2], bytes);
+        return bytes.length - 1;
       };
       case "__system_property_get" -> (cpu, s) -> {
         String value = property(m.string(cpu.x[0], 256));
-        m.put(cpu.x[1], (value + "\0").getBytes(StandardCharsets.US_ASCII));
-        return value.length();
+        byte[] bytes = ((value == null ? "" : value) + "\0").getBytes(StandardCharsets.UTF_8);
+        m.put(cpu.x[1], bytes);
+        return bytes.length - 1;
       };
 
+      case "strsignal" -> (cpu, s) -> {
+        int n = (int) cpu.x[0];
+        return literal(n > 0 && n < SIGNAL_TEXT.length ? SIGNAL_TEXT[n]
+            : n >= 32 && n <= 64 ? "Real-time signal " + (n - 32) : "Unknown signal " + n);
+      };
       case "__ctype_get_mb_cur_max" -> (cpu, s) -> s.locale == -1 ? 4 : m.read(s.locale, 4);
       case "newlocale" -> (cpu, s) -> {
         String locale = m.string(cpu.x[1], 256);
@@ -1096,7 +1158,7 @@ final class ArmLibc {
         String file = path.substring(path.lastIndexOf('/') + 1);
         try {
           if (ArmElf.systemLibrary(file)) return rt.elf.systemHandle(file);
-          if (s.child == null) return rt.elf.load(file);
+          if (s.child == null) return rt.elf.loadFile(file, path.equals(file), (int) cpu.x[1]);
           GuestDexNative.Entry entry = s.child.entry(s.child.resolve(path));
           return rt.elf.loadChild(s.child, entry, (cpu.x[1] & 4) != 0); // RTLD_NOLOAD
         }
@@ -1105,7 +1167,8 @@ final class ArmLibc {
           return 0;
         }
       };
-      case "dlsym" -> (cpu, s) -> {
+      // As in the native shim, the version is ignored. Both lookups see only guest symbols.
+      case "dlsym", "dlvsym" -> (cpu, s) -> {
         String symbol = m.string(cpu.x[1], 4096);
         long handle = cpu.x[0];
         long found = rt.elf.isSystem(handle) ? 0
@@ -1115,7 +1178,6 @@ final class ArmLibc {
         if (found == 0) s.dlerror = literal("undefined symbol: " + symbol);
         return found;
       };
-      case "dlvsym" -> (cpu, s) -> rt.elf.symbol(cpu.x[0] == -2 ? 0 : cpu.x[0], m.string(cpu.x[1], 4096), s.child);
       case "dlclose" -> (cpu, s) -> 0;
       case "dlerror" -> (cpu, s) -> { long error = s.dlerror; s.dlerror = 0; return error; };
       case "dladdr" -> (cpu, s) -> rt.elf.describe(cpu.x[0], cpu.x[1], this);

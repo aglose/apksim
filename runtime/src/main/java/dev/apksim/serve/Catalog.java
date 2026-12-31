@@ -49,14 +49,14 @@ final class Catalog {
   static final Set<String> LAUNCH_OPTIONS = Set.of("--activity", "--build", "--setting", "--prop", "--feature", "--timezone",
       "--clock", "--anim-scale", "--serial", "--bluetooth", "--status-bar", "--nav-bar", "--max-fps", "--video",
       "--audio", "--biometrics", "--camera", "--network-profile", "--wifi", "--cellular", "--wifi-signal", "--device", "--rec", "--sdcard-file", "--data-file", "--broadcast", "--skin",
-      "--device-kind", "--fold", "--sysfs", "--network-host", "--network-trust");
+      "--device-kind", "--fold", "--sysfs", "--network-host", "--network-trust", "--engine");
   /**
    * Those of {@link #LAUNCH_OPTIONS} that a server's own list and the people it serves may use, and a page may not ask of
    * the agent. A system property is a device owner's word: debug builds take the address of their backend from one
    * (issue 1627), which a page may only change with a target the Mac's owner allowed (`--network-host`), and a page has
    * no setprop either, without the whole `adb shell`, which that owner allows too ({@code TabShell}).
    */
-  static final Set<String> SERVE_ONLY = Set.of("--prop");
+  static final Set<String> SERVE_ONLY = Set.of("--prop", "--engine");
   /**
    * The addresses a `--network-host` may point at (issue 429): the server's `--network-host-allow` list, or on the agent
    * the Mac's owner's (`apksim beam config allow-host`, read at every check). None by default.
@@ -82,9 +82,14 @@ final class Catalog {
   /** `--move-shared-data` only changes how the app's own native libraries are mapped (macOS; a no-op on Linux). */
   /** The launch options and flags as a JSON array, sorted: `/beam/hello`'s `options` (what a start may carry). */
   static String optionsJson() {
+    return optionsJson(Set.of());
+  }
+
+  static String optionsJson(Set<String> unsupported) {
     java.util.TreeSet<String> all = new java.util.TreeSet<>(LAUNCH_OPTIONS);
     all.addAll(LAUNCH_FLAGS);
     if (agent) all.removeAll(SERVE_ONLY);
+    all.removeAll(unsupported);
     StringBuilder b = new StringBuilder("[");
     for (String o : all) b.append(b.length() > 1 ? "," : "").append(Http.q(o));
     return b.append(']').toString();
@@ -277,6 +282,7 @@ final class Catalog {
       if (o.equals("--device-kind") && !v.matches("phone|foldable|tablet|desktop|tv|watch")) {
         throw new IOException("--device-kind takes phone, foldable, tablet, desktop, tv or watch");
       }
+      if (o.equals("--engine") && !v.matches("apksim|art")) throw new IOException("--engine takes apksim or art");
       if (o.equals("--camera") && !v.matches("off|fake")) {
         throw new IOException("--camera takes off or fake (no image file here)");
       }

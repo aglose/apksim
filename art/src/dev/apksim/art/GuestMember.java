@@ -62,12 +62,18 @@ final class GuestMember implements Dynamic.Target {
       new GuestMember(Modifier.PUBLIC | Modifier.STATIC, Compat.COMPAT, "isChangeEnabled", "Z", "J"));
 
   // Calls on these answer for the guest. Other library members are listed from the JDK's public API.
-  private static List<GuestMember> library(String owner, String target, boolean declared) {
+  /** A method or constructor with code, as a class's own list has it. */
+  boolean concrete() { return method != null && !Modifier.isAbstract(flags); }
+  String signature() { return method.descriptor(); }
+
+  static List<GuestMember> library(String owner, String target, boolean declared) {
     List<GuestMember> found = new ArrayList<>();
     if (declared && target.equals(FIELD) && owner.equals(GuestDexFile.TYPE))
       found.add(new GuestMember(null, DexFile.fieldRef(owner, "Ljava/lang/Object;", "mInternalCookie"), Modifier.PRIVATE));
     if (declared && target.equals(FIELD) && owner.equals(GuestLoaders.BASE))
       found.add(new GuestMember(null, DexFile.fieldRef(owner, GuestPathList.TYPE, "pathList"), Modifier.PRIVATE | Modifier.FINAL));
+    if (declared && target.equals(FIELD) && owner.equals(Descriptors.JAVA))
+      found.add(new GuestMember(null, DexFile.fieldRef(owner, "I", "descriptor"), Modifier.PRIVATE));
     if (declared && target.equals(FIELD) && owner.equals(GuestPathList.TYPE)) {
       found.add(new GuestMember(null, DexFile.fieldRef(owner, "[" + GuestPathList.ELEMENT, "dexElements"), Modifier.PRIVATE));
       found.add(new GuestMember(null, DexFile.fieldRef(owner, "Ljava/util/List;", "nativeLibraryDirectories"), Modifier.PRIVATE));
@@ -116,7 +122,6 @@ final class GuestMember implements Dynamic.Target {
     String target = isField ? FIELD : name.equals("<init>") ? CONSTRUCTOR : METHOD;
     List<GuestMember> all = library(owner, target, true);
     all.addAll(owner.equals(GuestAtomics.TYPE) ? UnsafeMemory.MEMBERS : BOOT);
-    if (isField && owner.equals(Descriptors.JAVA)) all.add(new GuestMember(null, DexFile.fieldRef(owner, "I", "descriptor"), Modifier.PRIVATE));
     for (GuestMember m : all)
       if (m.owner().equals(owner) && m.isField() == isField && m.name().equals(name) && m.descriptorText().equals(descriptor)
           && Modifier.isStatic(m.flags) == isStatic) return m;

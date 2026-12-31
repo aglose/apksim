@@ -54,7 +54,7 @@ public class ImageReader implements AutoCloseable {
   private native Surface open(int width, int height);
 
   /** A phone makes who draws wait when nobody takes the frames. Here the oldest that waits is lost. */
-  void posted(byte[] pixels, long timestamp) {
+  void posted(byte[] pixels, int width, int height, long timestamp) {
     if (format != ImageFormat.YUV_420_888 && format != ImageFormat.JPEG && format != ImageFormat.PRIVATE && format != PixelFormat.RGBA_8888 && format != PixelFormat.RGBX_8888 && format != PixelFormat.RGB_565)
       throw new UnsupportedOperationException("ImageReader format " + format + " drawn on with a surface");
     OnImageAvailableListener to;
@@ -70,7 +70,7 @@ public class ImageReader implements AutoCloseable {
   }
   synchronized boolean cameraFrame(byte[] pixels, long timestamp) {
     if (closed || waiting.size() + taken >= max) return false;
-    posted(pixels, timestamp);
+    posted(pixels, width, height, timestamp);
     return true;
   }
   synchronized void gone() { taken--; }

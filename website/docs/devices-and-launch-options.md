@@ -214,8 +214,9 @@ Finder (opt-in). Details: [saved options](https://github.com/aglose/apksim/blob/
 | `--processes one\|declared` | `declared` runs the app's `android:process` activities, services, receivers and providers in processes of their own ([limits](limitations.md#processes-of-their-own)); `one`, the default, runs them in the app's |
 | `--peer OTHER.apk` | Another app on this app's device, in its PackageManager from its first line (repeatable) |
 | `--engine apksim\|art\|droidsim` | [`art`](art.md) runs the experimental DEX interpreter for trusted APKs. The Apple Silicon macOS package includes it. Robolectric remains the default. `droidsim` runs the app in the simulator of Google's Android CLI, which you install yourself, with the options and control commands it has an equivalent for ([Google's droidsim as the engine](droidsim-engine.md)) |
-| `--allow-native` | The optional `art` engine may load [JNI libraries](art-jni.md) with full host access, on a Mac inside its sandbox. An Apple silicon Mac runs the APK's ARM64 libraries on its processor. Use only for a trusted APK. With `--no-network`, also pass `--translate-arm64` to keep native code inside the interpreter. |
-| `--translate-arm64` | Interpret the ARM64 libraries with `--engine art --allow-native`, without access to the host. ARM64-only APKs select this automatically on Linux amd64 and Windows x64, and on a Mac when a library cannot run natively. |
+| `--no-native` | Keep the APK's ARM64 [native libraries](art-jni.md) out of the optional `art` engine. Without it they load: on an Apple silicon Mac's processor inside the sandbox, elsewhere interpreted without access to the computer. |
+| `--allow-native` | Let the `art` engine run native code outside the Mac sandbox (`--no-sandbox`), and load JNI builds for the host from the APK, with full host access. Use only for a trusted APK. |
+| `--translate-arm64` | Always interpret the ARM64 libraries with `--engine art`, without access to the computer. This happens by itself on Linux and Windows, and on a Mac when a library cannot run natively. |
 | `--no-relaunch-on-exit` | An app that restarts its own process ends the instance instead of being launched again ([App restarts](restart.md)) |
 
 **`--activity`** takes an activity that is exported or not, named by package and class, as `.Act`, by its full
@@ -401,12 +402,15 @@ simulates: Bluetooth and BLE, Wi-Fi, location, multitouch, a fingerprint sensor 
 and no touchscreen), and no camera or microphone.
 
 **`--camera fake`** declares `android.hardware.camera`, `.any` and `.front`, and lists a back camera (id `0`) and
-a front one (`1`) in `CameraManager`.
+a front one (`1`) in `CameraManager` and the older `android.hardware.Camera` API.
 
 - **Streams:** 16:9 and 4:3 in YUV_420_888, JPEG and PRIVATE: 1920x1080, 1440x1080, 1280x720, 1024x768, 960x720
     and 640x480. `--camera-sizes WxH[,WxH...]` lists exactly the sizes named instead.
 - **Frames:** opening a camera needs the `CAMERA` permission. Camera2 sessions and CameraX (`Preview`,
     `ImageAnalysis`, `ImageCapture`) get 30 fps frames of a moving test pattern, or of the still `IMAGE`.
+- **Legacy camera** apps can preview the same scene on a SurfaceTexture or SurfaceView, receive NV21 frames
+    through regular, one-shot or buffered callbacks, and take JPEG photos with EXIF orientation. Autofocus
+    reports success. Raw and postview callbacks receive no image data. Legacy video recording is unsupported.
 - **Taking a photo with another app:** `ACTION_IMAGE_CAPTURE` (`ActivityResultContracts.TakePicture`) shows a
     "Take photo / Cancel" dialog over the app and also accepts the `pick` command: `pick` uses the still image at its
     own size (or the camera's largest size turned to the display), `pick FILE` uses an image and `pick cancel` cancels.
@@ -529,7 +533,7 @@ under `/sdcard` and change or delete Settings values. Neither is backed up or re
 | `--mock-maker auto\|keep\|subclass\|inline\|NAME` | Mockito's mock maker for the tests; `auto` is the default |
 | `--bundles DIR` | In test runs, a [failure bundle](instrumented-tests.md) in DIR for each failing test. `--bundles-on all` for passing tests too, `--bundles-max N` (default 50 a process), `--bundles-redact REGEX` |
 
-**`--mock-maker`** values: `auto` swaps the ART makers a test APK names (mockito-android, dexmaker) for Mockito's
+**`--mock-maker`** (default engine; on `--engine art` mockito-android and mockk-android work as on a device) values: `auto` swaps the ART makers a test APK names (mockito-android, dexmaker) for Mockito's
 subclass maker. `keep` leaves the APK's. `subclass` and `inline` force `mock-maker-subclass` and
 `mock-maker-inline`; `inline` mocks the APK's final classes too, through Byte Buddy's agent, which apksim loads in the
 test process at the first such mock (a Byte Buddy older than the JVM also needs

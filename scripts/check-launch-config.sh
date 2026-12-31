@@ -23,7 +23,7 @@ $C "$T/c" add art --ez second fAlSe >/dev/null
 [[ "$(run --no-defaults --config art a.apk)" == "--engine|art|--renderer|software|--ez|first|TRUE|--ez|second|fAlSe|a.apk|" ]] || fail "art extras"
 echo "--ez broken" >> "$T/c/configs/art.conf"
 run --config art a.apk 2>/dev/null && fail "incomplete saved extra"
-for opt in --allow-native --translate-arm64 --webview; do
+for opt in --allow-native --no-native --translate-arm64 --webview; do
   for line in "$opt" "--headless  $opt" "--ez $opt true" "--ez key $opt"; do
     echo "$line" > "$T/c/configs/art.conf"
     run --config art a.apk 2>/dev/null && fail "accepted saved $line"
@@ -81,6 +81,7 @@ for cmd in set add; do
   reject "$cmd" fast --ez key 1
   reject "$cmd" fast --ez "two words" true
   reject "$cmd" fast --allow-native
+  reject "$cmd" fast --no-native
   reject "$cmd" fast --translate-arm64
   reject "$cmd" fast --webview offline
   reject "$cmd" --webview offline

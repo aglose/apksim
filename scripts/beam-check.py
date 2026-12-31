@@ -25,6 +25,8 @@ key, or on the debug-signed saved session.
 
 And a detached session taken back by a later tab (`--only attach`): attach_checks.
 
+With --only art, pass testapks/keyboard-fixture/keyboard-fixture.apk. Only loopback, no browser or window.
+
 Everything runs in a state folder of its own (`APKSIM_HOME`, removed at the end), so the Mac's own agent, trusted
 sites and builds are not touched; its instances therefore start without the class cache or startup cache.
 """
@@ -2053,15 +2055,103 @@ def attach_checks(apksim, apk, sha, size):
         subprocess.run([apksim, "--stop-standbys"], capture_output=True, env=env, timeout=60)
 
 
+def art_checks(apksim, apk):
+    """An offline ART agent. Use the real upload and session grants and type into the keyboard fixture."""
+    ENV.update(APKSIM_NO_DEFAULTS="1", APKSIM_NO_TRAIN="1", APKSIM_STANDBY="0")
+    with open(apk, "rb") as f:
+        data = f.read()
+    launch = [apksim, "--engine", "art", "--headless"]
+    env = dict(ENV, APKSIM_BEAM_SANDBOX="1", APKSIM_SANDBOXED="1", APKSIM_NOCACHE="1")
+    for flag in ("--no-sandbox", "--allow-native", "--translate-arm64"):
+        refused = subprocess.run([*launch, flag, "--exit-after-first-frame", apk], env=env, capture_output=True, timeout=30)
+        check(refused.returncode == 2, f"launcher refuses {flag} even with inherited sandbox flags")
+    # A live listener of this check's own, on a port deliberately opened for the default engine.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        env.update(APKSIM_BEAM_LOOPBACK=str(port), APKSIM_SANDBOX_TEST=f'nc -z -w 2 127.0.0.1 {port}; echo $?')
+        probe = subprocess.run([*launch, apk], env=env, text=True, capture_output=True, timeout=30)
+        check(probe.returncode == 0 and probe.stdout.strip() == "1", "offline even on a permitted loopback port")
+    origin = "http://127.0.0.1:8080"
+    start = dict(protocol=3, name="keyboard", sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+    # These agents never use the user's state, consent dialog, external network or a real device.
+    port = free_port()
+    p = agent(apksim, port, "deny", "--no-network")
+    try:
+        hello = json.loads(req(port, "GET", "/beam/hello", origin)[2])
+        check(hello["relay"] and hello["attach"] and "--engine" not in hello["options"], "default agent unchanged")
+        check(req(port, "POST", "/beam/start", origin, dict(start, options=["--engine", "art"]))[0] == 400,
+              "a page cannot select ART")
+    finally:
+        stop(p)
+    check(trust(apksim, "allow", origin).returncode == 0, "allow only the fixture's origin")
+    check(beam(apksim, "config", "inspect-network", "on").returncode == 0, "set inspection on in the test state")
+    port = free_port()
+    p = agent(apksim, port, "deny", "--engine", "art", "--codec", "jpeg")
+    try:
+        hello = json.loads(req(port, "GET", "/beam/hello", origin)[2])
+        check(hello["engine"] == "art" and hello["trusted"] and not hello["attach"] and not hello["relay"]
+              and hello["inspect"] == "off" and not hello["adb"] and not hello["loopback"]
+              and not {"--engine", "--network-host", "--rec"}.intersection(hello["options"]), "ART capabilities")
+        check(req(port, "POST", "/beam/start", A, start)[0] == 403, "only local pages")
+        check(req(port, "POST", "/beam/start", "http://localhost:8081", start)[0] == 403, "consent still required")
+        for options in (["--engine", "apksim"], ["--allow-native"], ["--no-sandbox"], ["--rec", "all"]):
+            check(req(port, "POST", "/beam/start", origin, dict(start, options=options))[0] == 400,
+                  f"refused {options[0]}")
+        for key in ("saved", "dataFrom", "data", "device", "relay", "inspect", "adb"):
+            check(req(port, "POST", "/beam/start", origin, dict(start, **{key: True}))[0] == 409, f"refused {key}")
+        for first in (True, False):
+            grant, sent = begin(port, origin, dict(start, options=["--device", "phone"], inspect=False), data)
+            check(sent == first and "token" in grant, "upload once, then reuse the build")
+            s = open_session(port, grant, origin)
+            try:
+                pid = s.stats.get("pid", 0)
+                if not pid or not s.frames:
+                    raise AssertionError(f"no running instance: {s.texts[-5:]}")
+                info = session_info(s)
+                check(info["engine"] == "art" and info["shell"] == "off" and not info["inspectAllowed"]
+                      and "keep" not in info and not info["rec"] and "engine=art" in control(pid, "stats"),
+                      "ART instance streamed frames with the advertised limits")
+                check("beamtest" not in control(pid, "nodes"), "fresh data")
+                if first:
+                    s.ws.send("type beamtest")
+                    check(until(lambda: "beamtest" in control(pid, "nodes"), 5), "tab input reaches the guest")
+                    s.ws.send("keep on")
+                    s.ws.send("detach")
+                    check(s.pump(5, until=lambda: "k off" in s.texts and any(t.startswith('d {"error"') for t in s.texts)),
+                          "cannot save or detach")
+                    bad = os.path.join(STATE, "beam", "probe.png")
+                    good = os.path.join(STATE, "tmp", str(pid), "probe.png")
+                    check(control(pid, "shot " + bad).startswith("error") and not os.path.exists(bad),
+                          "guest cannot write into the agent's state")
+                    control(pid, "shot " + good)
+                    check(os.path.isfile(good), "guest can write its own scratch")
+            finally:
+                check(close_session(s), "closing the tab ends its process")
+        check(not glob.glob(os.path.join(STATE, "cache/data/*/*")) and not saved_ids(apksim), "no slots or saves")
+    finally:
+        stop(p)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("apk")
     ap.add_argument("--apksim", default=os.path.join(os.path.dirname(HERE), "apksim"))
     ap.add_argument("--server-port", type=int, default=47480)
     ap.add_argument("--agent-port", type=int, default=47481)
-    ap.add_argument("--only", choices=["sandbox", "adb", "forward", "loopback", "allow", "crash", "rejoin", "attach", "env"], help="run only this part")
+    ap.add_argument("--only", choices=["art", "sandbox", "adb", "forward", "loopback", "allow", "crash", "rejoin", "attach", "env"], help="run only this part")
     a = ap.parse_args()
     sp, gp, apksim = a.server_port, a.agent_port, a.apksim
+    if a.only == "art":
+        try:
+            art_checks(apksim, a.apk)
+        finally:
+            shutil.rmtree(STATE, ignore_errors=True)
+        if sc.FAILED:
+            sys.exit(f"{len(sc.FAILED)} check(s) failed")
+        print("beam check passed (art)")
+        return
     if a.only == "allow":
         allow_checks(apksim)
         if sc.FAILED:

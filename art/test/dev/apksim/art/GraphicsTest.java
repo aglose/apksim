@@ -381,7 +381,27 @@ public final class GraphicsTest {
     Object[] configs = new Object[2];
     int[] attrs = {0x3040, 0x40, 0x3033, 1, 0x3024, 8, 0x3026, 8, 0x3038}; // ES3, eight stencil bits
     check((int) gl.call("eglChooseConfig", "Z", d, attrs, 0, configs, 1, 1, out, 0) == 1 && out[0] == 1, "ES3 config");
+    Object rgba = configs[1];
+    check((int) gl.call("eglGetConfigs", "Z", d, null, 0, 0, out, 0) == 1 && out[0] == 2, "count both configs");
+    Object[] both = new Object[3];
+    check((int) gl.call("eglGetConfigs", "Z", d, both, 1, 2, out, 0) == 1 && out[0] == 2
+        && both[0] == null && both[1] == rgba && both[2] != rgba, "RGBA first, then RGBX");
+    Object rgbx = both[2];
+    for (int[] want : new int[][]{{0x3021, 1, 0x3038}, {0x3020, 32, 0x3038}}) {
+      check((int) gl.call("eglChooseConfig", "Z", d, want, 0, both, 0, 2, out, 0) == 1
+          && out[0] == 1 && both[0] == rgba, "alpha and 32-bit requests exclude RGBX");
+    }
+    check((int) gl.call("eglGetConfigAttrib", "Z", d, rgbx, 0x3028, out, 0) == 1, "RGBX ID");
+    int rgbxId = out[0];
+    check((int) gl.call("eglChooseConfig", "Z", d, new int[]{0, 0x3028, rgbxId, 0x3038}, 1, both, 0, 2, out, 0) == 1
+        && out[0] == 1 && both[0] == rgbx, "choose RGBX by ID");
     Object empty = vm.framework.context.instance(context);
+    Object opaque = gl.call("eglCreateContext", context, d, rgbx, empty, new int[]{0x3098, 2, 0x3038}, 0);
+    Object opaqueBuffer = gl.call("eglCreatePbufferSurface", surface, d, rgbx, new int[]{0x3057, 1, 0x3056, 1, 0x3038}, 0);
+    check((int) gl.call("eglQueryContext", "Z", d, opaque, 0x3028, out, 0) == 1 && out[0] == rgbxId, "context config");
+    check((int) gl.call("eglQuerySurface", "Z", d, opaqueBuffer, 0x3028, out, 0) == 1 && out[0] == rgbxId, "pbuffer config");
+    gl.call("eglDestroyContext", "Z", d, opaque);
+    gl.call("eglDestroySurface", "Z", d, opaqueBuffer);
     Object c = gl.call("eglCreateContext", context, d, configs[1], empty, new int[]{0x3098, 2, 0x3038}, 0);
     check((int) gl.call("eglQueryContext", "Z", d, c, 0x3098, out, 0) == 1 && out[0] == 2, "ES 2 context version");
     Object c3 = gl.call("eglCreateContext", context, d, configs[1], empty, new int[]{0x3098, 3, 0x3038}, 0);
@@ -546,6 +566,16 @@ public final class GraphicsTest {
     }
     vm.call(buffer.wrapper(), "release", "()V");
     check(buffer.valid() && buffer.painted(), "a wrapper does not own the texture producer");
+    Vm.Obj wrapper = buffer.wrapper();
+    try (Parcels parcel = new Parcels()) {
+      Parcels.write(vm, GuestSurface.SURFACE, producer, parcel, 0);
+      parcel.setPosition(0);
+      vm.call(wrapper, "readFromParcel", "(" + Parcels.TYPE + ")V", Parcels.peer(vm, parcel));
+    }
+    GuestSurface copy = (GuestSurface) wrapper.data;
+    check(copy != buffer && copy.valid(), "a parcel gives a wrapper its own producer");
+    vm.call(wrapper, "release", "()V");
+    check(!copy.valid() && buffer.valid(), "the wrapper releases only its new producer");
     vm.call(producer, "release", "()V");
     check(!buffer.valid() && !buffer.painted(), "release frees texture producer pixels");
     vm.call(texture, "setDefaultBufferSize", "(II)V", 17, 9);

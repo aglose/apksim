@@ -55,16 +55,16 @@ and reports `-1` when it cannot be read. Windows PowerShell 5.1 and PowerShell 7
 Use `--control PORT` directly. The wrapper's `control`, `instrument` and `serve` subcommands belong to Docker.
 A local engine error ends the launch without falling back to the image.
 
-With a trusted ARM64-only APK on Windows x64, run the local interpreter as follows.
+An APK's ARM64 libraries run in the local interpreter.
 
 ```powershell
 .\scripts\build-art.ps1
-.\apksim.ps1 --engine art --allow-native --headless --control 7400 app.apk
+.\apksim.ps1 --engine art --headless --control 7400 app.apk
 ```
 
 The [ARM64 interpreter](art-jni.md) reads Android ELF libraries directly from the APK. It supports a
-subset of ARM64, Android native APIs and JNI. A matching Windows DLL takes priority. Use
-`--translate-arm64` alongside `--allow-native` to force the Android ARM64 path.
+subset of ARM64, Android native APIs and JNI, and gives them no access to the computer. `--no-native` keeps them out. With
+`--allow-native` a matching Windows DLL takes priority, unless you add `--translate-arm64`.
 
 For a trusted app with a Windows JNI build, [`--allow-native`](art-jni.md) enables native methods from
 the DLL in the APK. The DLL runs with full host access. Windows keeps loaded DLLs locked, so the

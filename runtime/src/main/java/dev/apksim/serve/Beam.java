@@ -178,7 +178,7 @@ final class Beam {
    * Whether this origin may run this app now: saved "always", else the prompt's answer ("Always Allow" is saved,
    * "Allow Once" is this start only). "never" and a recent "Don't Allow" refuse without asking. One prompt at a time.
    */
-  boolean allowed(String origin, String name, long size) throws IOException {
+  boolean allowed(String origin, String name, long size, boolean art) throws IOException {
     String saved = trust().get(origin);
     if ("always".equals(saved)) return true;
     if ("never".equals(saved)) return false;
@@ -200,7 +200,7 @@ final class Beam {
             sleep(2000);
             yield "Allow Once";
           }
-          default -> prompt(origin, name, size);
+          default -> prompt(origin, name, size, art);
         };
       } finally {
         askingFor = null;
@@ -208,7 +208,7 @@ final class Beam {
       System.err.printf("[beam] %s asked to run %s: %s%n", origin, name, answer);
       switch (answer) {
         case "Always Allow" -> {
-          setTrust(origin, "always");
+          if (!art) setTrust(origin, "always");  // an offline ART grant cannot authorise later online launches
           return true;
         }
         case "Allow Once" -> {
@@ -314,16 +314,17 @@ final class Beam {
   }
 
   /** The native prompt (AppleScript's dialog, in its own process: the agent's JVM has no window server connection). */
-  private static String prompt(String origin, String name, long size) {
+  private static String prompt(String origin, String name, long size, boolean art) {
     notifyOwner(origin);
     String what = name == null || name.isBlank() ? "an app" : "“" + name + "”";
     String sz = size > 0 ? " (" + Math.max(1, size >> 20) + " MB)" : "";
     String text = origin + " wants to run " + what + sz + " on this Mac.\n\n"
-        + "The page sends the APK here and shows the app in its tab. The app runs in apksim's sandbox and can reach the "
-        + "network this Mac reaches.";
+        + "The page sends the APK here and shows the app in its tab. "
+        + (art ? "The app runs offline in the beam sandbox with experimental ART. Only allow APKs you trust."
+            : "The app runs in apksim's sandbox and can reach the network this Mac reaches.");
     // Brought to the front first: a dialog from a process in the background opens behind the window in use.
-    String script = "tell current application to activate\ndisplay dialog " + appleScriptString(text) + " with title \"apksim\" buttons {\"Don't Allow\", \"Allow Once\", "
-        + "\"Always Allow\"} default button \"Allow Once\" cancel button \"Don't Allow\" with icon caution giving up after 120";
+    String script = "tell current application to activate\ndisplay dialog " + appleScriptString(text) + " with title \"apksim\" buttons {\"Don't Allow\", \"Allow Once\""
+        + (art ? "" : ", \"Always Allow\"") + "} default button \"Allow Once\" cancel button \"Don't Allow\" with icon caution giving up after 120";
     try {
       Process p = new ProcessBuilder("osascript", "-e", script).redirectErrorStream(true).start();
       // Read on a thread of its own: reading here waited for osascript to end before the timeout was looked at, so

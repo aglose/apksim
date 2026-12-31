@@ -1,11 +1,14 @@
 package android.net;
 
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Handler;
 import android.os.HandlerThread;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -72,7 +75,10 @@ public class ConnectivityManager {
   private static final Network WIFI = new Network(100), MOBILE = new Network(101);
   private static Handler background;
   private volatile Network bound;
-  private final Map<NetworkCallback, Registration> callbacks = new IdentityHashMap<>();
+  public static class TooManyRequestsException extends RuntimeException {}
+
+  // Each callback registration consumes a request, even when the callback is reused.
+  private final ArrayList<Registration> callbacks = new ArrayList<>();
   private final Map<OnNetworkActiveListener, Boolean> listeners = new IdentityHashMap<>();
 
   private final Context context;
@@ -195,6 +201,41 @@ public class ConnectivityManager {
   public void requestNetwork(NetworkRequest request, NetworkCallback callback, int timeoutMs) { register(given(request), callback, null, timeout(timeoutMs), true); }
   public void requestNetwork(NetworkRequest request, NetworkCallback callback, Handler handler, int timeoutMs) { register(given(request), callback, given(handler), timeout(timeoutMs), true); }
 
+  private final class Operation extends NetworkCallback {
+    final NetworkRequest request;
+    final PendingIntent intent;
+
+    Operation(NetworkRequest request, PendingIntent intent) {
+      this.request = request;
+      this.intent = intent;
+    }
+
+    @Override public void onAvailable(Network network) {
+      Intent fill = new Intent().putExtra(EXTRA_NETWORK, network).putExtra(EXTRA_NETWORK_REQUEST, request);
+      try {
+        intent.send(context, 0, fill);
+      } catch (PendingIntent.CanceledException canceled) {
+        unregisterNetworkCallback(this);
+      }
+    }
+  }
+
+  public void registerNetworkCallback(NetworkRequest request, PendingIntent operation) {
+    permitted();
+    if (operation == null) throw new NullPointerException("PendingIntent cannot be null.");
+    register(given(request), new Operation(request, operation), null, 0);
+  }
+
+  public void unregisterNetworkCallback(PendingIntent operation) { releaseNetworkRequest(operation); }
+
+  public void releaseNetworkRequest(PendingIntent operation) {
+    if (operation == null) throw new NullPointerException("PendingIntent cannot be null.");
+    synchronized (callbacks) {
+      for (int i = callbacks.size() - 1; i >= 0; i--)
+        if (callbacks.get(i).callback instanceof Operation op && operation.equals(op.intent)) callbacks.remove(i);
+    }
+  }
+
   private static <T> T given(T value) { if (value == null) throw new IllegalArgumentException("null NetworkRequest or Handler"); return value; }
   private static int timeout(int ms) { if (ms <= 0) throw new IllegalArgumentException("Non-positive timeout"); return ms; }
 
@@ -206,15 +247,16 @@ public class ConnectivityManager {
     if (callback == null) throw new IllegalArgumentException("null NetworkCallback");
     Handler on = handler == null ? background() : handler;
     synchronized (callbacks) {
+      if (callbacks.size() >= 99) throw new TooManyRequestsException();
+      if (callback instanceof Operation op) releaseNetworkRequest(op.intent);
       callback.known = true;
       long deadline = timeout > 0 ? android.os.SystemClock.uptimeMillis() + timeout : 0L;
       Registration registration = new Registration(request, callback, on, best, deadline);
-      callbacks.put(callback, registration);
+      callbacks.add(registration);
       registration.update(false, false);
       if (timeout > 0 && !registration.satisfied) on.postDelayed(() -> {
         synchronized (callbacks) {
-          if (registration.satisfied || callbacks.get(callback) != registration) return;
-          callbacks.remove(callback);
+          if (registration.satisfied || !callbacks.remove(registration)) return;
         }
         callback.onUnavailable();
       }, timeout);
@@ -239,7 +281,7 @@ public class ConnectivityManager {
       if (request == null) return active() == network;
       return connected(network) && request.canBeSatisfiedBy(capabilities(network));
     }
-    private boolean registered() { synchronized (callbacks) { return callbacks.get(callback) == this; } }
+    private boolean registered() { synchronized (callbacks) { return callbacks.contains(this); } }
     private void lost(Network network) { handler.post(() -> { if (registered()) callback.onLost(network); }); }
     private void available(Network network, boolean signalOnly) {
       NetworkCapabilities snapshot = capabilities(network);
@@ -268,7 +310,7 @@ public class ConnectivityManager {
   private void radiosChanged(boolean signal, boolean becameActive, boolean rates) {
     synchronized (callbacks) {
       if (!connected(bound)) bound = null;
-      for (Registration r : callbacks.values()) r.update(signal, rates);
+      for (Registration r : callbacks) r.update(signal, rates);
       if (becameActive) for (OnNetworkActiveListener listener : listeners.keySet())
         background().post(listener::onNetworkActive);
     }
@@ -278,7 +320,8 @@ public class ConnectivityManager {
     if (callback == null) throw new IllegalArgumentException("null NetworkCallback");
     synchronized (callbacks) {
       if (!callback.known) throw new IllegalArgumentException("NetworkCallback was not registered");
-      callbacks.remove(callback); // a second time is only logged
+      for (int i = callbacks.size() - 1; i >= 0; i--)
+        if (callbacks.get(i).callback == callback) callbacks.remove(i);
     }
   }
 }

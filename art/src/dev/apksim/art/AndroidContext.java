@@ -19,7 +19,7 @@ final class AndroidContext {
   private static final String DISPLAY = "Landroid/view/Display;";
   private static final String CONFIG = "Landroid/content/res/Configuration;";
   private static final String VM_POLICY = "Landroid/os/StrictMode$VmPolicy;";
-  private volatile Obj vmPolicy;
+  volatile Obj vmPolicy;
   private static final String POLICY = "Landroid/os/StrictMode$ThreadPolicy;";
   private static final String AUTOFILL = "Landroid/view/autofill/AutofillManager;";
   private static final String UI = "Landroid/app/UiModeManager;";
@@ -384,7 +384,7 @@ final class AndroidContext {
         case "getWindowManager()" + Configs.WINDOW -> { return instance(Configs.WINDOW); }
         case "createPackageContext(Ljava/lang/String;I)Landroid/content/Context;" -> {
           if (!pkg.equals(a[0])) throw new Vm.Thrown(vm.allocate("Landroid/content/pm/PackageManager$NameNotFoundException;"));
-          return vm.allocate("Landroid/content/Context;");
+          return Contexts.derived(vm, self);
         }
         case "getContentResolver()Landroid/content/ContentResolver;" -> { return instance("Landroid/content/ContentResolver;"); }
         case "shouldShowRequestPermissionRationale(Ljava/lang/String;)Z" -> {
@@ -418,7 +418,6 @@ final class AndroidContext {
         threadPolicy.set((Obj) a[0]);
         return null;
       }
-      // The policy only reports what the app does to a developer's log.
       case "Landroid/os/StrictMode;.getVmPolicy()" + VM_POLICY -> { return vmPolicy != null ? vmPolicy : instance(VM_POLICY); }
       case "Landroid/content/Intent$ShortcutIconResource;.fromContext(Landroid/content/Context;I)Landroid/content/Intent$ShortcutIconResource;" ->
           { return Beans.make(vm, "Landroid/content/Intent$ShortcutIconResource;", "packageName", vm.call(a[0], "getPackageName", "()Ljava/lang/String;"), "resourceName", vm.resources.name((int) a[1], "getResourceName")); }
@@ -432,6 +431,7 @@ final class AndroidContext {
       case AUTOFILL + ".isEnabled()Z", AUTOFILL + ".isAutofillSupported()Z",
            AUTOFILL + ".hasEnabledAutofillServices()Z" -> { return 0; }
       case AUTOFILL + ".getAutofillServiceComponentName()Landroid/content/ComponentName;",
+           AUTOFILL + ".setUserData(Landroid/service/autofill/UserData;)V", // only the selected autofill service can supply data
            AUTOFILL + ".commit()V", AUTOFILL + ".cancel()V",
            AUTOFILL + ".registerCallback(Landroid/view/autofill/AutofillManager$AutofillCallback;)V",
            AUTOFILL + ".unregisterCallback(Landroid/view/autofill/AutofillManager$AutofillCallback;)V",

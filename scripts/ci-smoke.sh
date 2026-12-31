@@ -1090,6 +1090,7 @@ capture() {  # HOW ANSWER WANT
 }
 capture file pick 'file 1080x1920, a picture'
 capture thumbnail pick 'thumbnail 90x160, a picture'
+capture chooser pick 'chooser 90x160, a picture'
 capture file 'tap-text Take photo' 'file 1080x1920, a picture'
 capture file 'tap-text Cancel' cancelled
 capture file 'pick cancel' cancelled
@@ -1103,6 +1104,8 @@ docker run -d --name "$CAM_NAME" --platform "$PLATFORM" -p "127.0.0.1:$CAM_PORT:
 wait_ping "$CAM_PORT" || { echo "camera-denied instance never answered" >&2; exit 1; }
 cam 'open apksim://camera?capture=file' 'wait until textContains=SecurityException present 10000' nodes | grep -Fq 'text="capture: SecurityException"' \
   || { echo "ACTION_IMAGE_CAPTURE without CAMERA grant did not throw SecurityException" >&2; cam nodes >&2; exit 1; }
+cam 'open apksim://camera?capture=chooser' 'wait until textContains=capture: cancelled present 10000' nodes | grep -Fq 'text="capture: cancelled"' \
+  || { echo "a chooser offered a camera capture without CAMERA permission" >&2; cam nodes >&2; exit 1; }
 cam quit >/dev/null 2>&1 || true
 docker logs "$CAM_NAME" > "$OUT/camera-denied.log" 2>&1 || true
 docker rm -f "$CAM_NAME" >/dev/null 2>&1 || true

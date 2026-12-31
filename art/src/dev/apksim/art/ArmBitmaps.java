@@ -71,8 +71,8 @@ final class ArmBitmaps {
 
   private static int dataSpace(Bitmaps.Pixels p, int format) {
     if (format == ALPHA) return 0; // ADATASPACE_UNKNOWN
-    if (p != null && p.space instanceof Obj cs && cs.data instanceof Integer id) {
-      return switch (id) {
+    if (p != null) {
+      return switch (p.spaceId()) {
         case 0 -> 142671872; // SRGB
         case 1 -> 138477568; // LINEAR_SRGB
         case 2 -> 146866176; // EXTENDED_SRGB
@@ -130,6 +130,15 @@ final class ArmBitmaps {
   }
 
   private void copy(BufferedImage image, long address, int format, boolean out) {
+    if (format == RGBA_F16) {
+      Bitmaps.Pixels p = (Bitmaps.Pixels) image;
+      long[] halves = p.halves();
+      for (int i = 0; i < halves.length; i++, address += 8) {
+        if (out) mem.write(address, 8, halves[i]);
+        else p.putHalf(i, mem.read(address, 8));
+      }
+      return;
+    }
     copyPixels(Bitmaps.pixels(image), image.getWidth(), image.getHeight(), image.getWidth() * bytes(format), address, format, out);
   }
 
@@ -143,15 +152,6 @@ final class ArmBitmaps {
           int c = pixels[at + x], r = c >>> 16 & 255, g = c >>> 8 & 255, l = c & 255, a = c >>> 24;
           if (format == RGBA) { row[b] = (byte) r; row[b + 1] = (byte) g; row[b + 2] = (byte) l; row[b + 3] = (byte) a; continue; }
           if (format == ALPHA) { row[b] = (byte) a; continue; }
-          if (format == RGBA_F16) {
-            int[] ch = {r, g, l, a};
-            for (int k = 0; k < 4; k++) {
-              int h = Tones.half(ch[k] / 255f);
-              row[b + 2 * k] = (byte) h;
-              row[b + 2 * k + 1] = (byte) (h >> 8);
-            }
-            continue;
-          }
           if (format == RGBA_1010102) {
             int v = ((a * 3 + 127) / 255) << 30 | ((l * 1023 + 127) / 255) << 20
                 | ((g * 1023 + 127) / 255) << 10 | (r * 1023 + 127) / 255;

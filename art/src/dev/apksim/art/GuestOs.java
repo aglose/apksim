@@ -9,8 +9,9 @@ import java.io.OutputStream;
 final class GuestOs {
   static final String OS = "Landroid/system/Os;";
   private static final String S = "Ljava/lang/String;", FD = "Ljava/io/FileDescriptor;";
-  private static final int PERM = 1, NOENT = 2, SRCH = 3, INTR = 4, IO = 5, BADF = 9, AGAIN = 11, ACCES = 13, EXIST = 17, NOTDIR = 20, ISDIR = 21, INVAL = 22,
-      MFILE = 24, FBIG = 27, NOSPC = 28, SPIPE = 29, PIPE = 32, NAMETOOLONG = 36, NOTEMPTY = 39, LOOP = 40;
+  private static final int PERM = 1, NOENT = 2, SRCH = 3, INTR = 4, IO = 5, BIG = 7, BADF = 9, AGAIN = 11, ACCES = 13, EXIST = 17, NOTDIR = 20, ISDIR = 21, INVAL = 22,
+      MFILE = 24, FBIG = 27, NOSPC = 28, SPIPE = 29, PIPE = 32, RANGE = 34, NAMETOOLONG = 36, NOTEMPTY = 39, LOOP = 40,
+      NODATA = 61, OPNOTSUPP = 95;
   private static final int WRONLY = 1, RDWR = 2, CREAT = 0100, EXCL = 0200, TRUNC = 01000, APPEND = 02000, NONBLOCK = 04000, DIRECTORY = 040000, NOFOLLOW = 0100000;
   private static final int F_DUPFD = 0, F_GETFD = 1, F_SETFD = 2, F_GETFL = 3, F_SETFL = 4, F_DUPFD_CLOEXEC = 1030, F_GET_SEALS = 1034;
   private int mask = 077;
@@ -84,6 +85,8 @@ final class GuestOs {
           }
           yield files.info((String) a[0]) == null ? -NOENT : files.mode((String) a[0], (int) a[2]) ? 0 : -PERM;
         }
+        case "attribute(" + S + S + S + "[BI[Ljava/lang/Object;)I" ->
+            attribute(files, (String) a[0], (String) a[1], (String) a[2], (byte[]) a[3], (int) a[4], (Object[]) a[5]);
         case "status(" + S + FD + "[JZ)I" -> status(vm, (String) a[0], a[1], (long[]) a[2], (int) a[3] != 0);
         case "doSymlink(" + S + S + ")I" -> files.symlink((String) a[0], (String) a[1]);
         case "doMkfifo(" + S + "I)I" -> files.mkfifo((String) a[0], (int) a[1] & ~of(vm).mask);
@@ -314,6 +317,43 @@ final class GuestOs {
     return 0;
   }
 
+  /** The same per-node user attributes as the guest NIO view. The simulator reserves user.apksim.*. */
+  private static int attribute(GuestFiles files, String op, String path, String name, byte[] value, int flags, Object[] out) {
+    synchronized (files) {
+      GuestFiles.Resolved resolved = files.resolvePath(path, true);
+      if (resolved.errno() != 0) return -resolved.errno();
+      if (resolved.node() == null) return -NOENT;
+      path = resolved.path();
+      if (op.equals("listxattr")) {
+        out[0] = files.listAttrs(path).stream().filter(n -> !n.startsWith("apksim."))
+            .map(n -> "user." + n).toArray(String[]::new);
+        return 0;
+      }
+      boolean get = op.equals("getxattr"), set = op.equals("setxattr");
+      if (!get && !set && !op.equals("removexattr")) return -INVAL;
+      if (flags < 0 || flags > 2) return -INVAL;
+      if (name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 255) return -RANGE;
+      if (name.startsWith("user.apksim.") || name.startsWith("trusted.") || name.startsWith("security."))
+        return set ? -PERM : -NODATA;
+      if (!name.startsWith("user.")) return -OPNOTSUPP;
+      String key = name.substring(5);
+      if (key.isEmpty() || key.indexOf(0) >= 0) return -INVAL;
+      GuestFiles.Info info = files.info(path);
+      if (info == null) return -NOENT;
+      if (get) {
+        if ((info.mode() & (info.own() ? 0400 : 0004)) == 0) return -ACCES;
+        out[0] = files.getAttr(path, key);
+        return out[0] == null ? -NODATA : 0;
+      }
+      if (!info.own() || !files.mayWrite(path) || (info.mode() & 0200) == 0) return -ACCES;
+      boolean present = files.getAttr(path, key) != null;
+      if (!present && (!set || flags == 2)) return -NODATA;
+      if (present && flags == 1) return -EXIST;
+      if (set && value.length > 65536) return -BIG;
+      return files.setAttr(path, key, set ? value : null) ? 0 : -NOENT;
+    }
+  }
+
   private static int status(Vm vm, String path, Object descriptor, long[] out, boolean follow) {
     GuestFiles files = vm.storage;
     GuestFiles.Info i;
@@ -329,6 +369,7 @@ final class GuestOs {
       if (fd == null) return -BADF;
       if (fd instanceof GuestFiles.Cursor c) i = files.info(c);
       else if (fd instanceof Folder f) i = files.info(f.path);
+      else if (fd instanceof GuestFiles.DeviceInput device) i = files.info(device.path);
       else if (fd instanceof Descriptors.SharedBlock sb) {
         out[0] = 64768;
         out[1] = Integer.toUnsignedLong(System.identityHashCode(sb.region)) | 1L;
@@ -348,7 +389,7 @@ final class GuestOs {
     out[0] = 64768;
     out[1] = i.id();
     out[2] = i.kind() | i.mode();
-    out[3] = i.own() ? Processes.UID : 1000;
+    out[3] = i.own() ? Processes.uid(vm) : 0;
     out[4] = i.folder() ? 4096 : i.size();
     out[5] = i.modified(); // reads leave no mark, as with noatime
     out[6] = i.modified();

@@ -19,6 +19,7 @@ final class Scrollers {
     Config(Vm vm, Obj peer) { this.peer = peer; }
     @Override public Obj peer() { return peer; }
     static Obj get(Vm vm, Obj context) {
+      StrictModes.context(vm, context, false, "ViewConfiguration.get");
       Obj peer = vm.allocate("Landroid/view/ViewConfiguration;");
       peer.data = new Config(vm, peer);
       return peer;

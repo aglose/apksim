@@ -1,11 +1,15 @@
 package android.os.storage;
 
+import android.app.ActivityThread;
+import android.app.usage.StorageStatsManager;
 import android.net.Uri;
+import android.os.Process;
 import android.os.Environment;
 import android.system.ErrnoException;
 import android.system.Os;
 import java.io.File;
 import java.io.FileDescriptor;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -41,7 +45,11 @@ public class StorageManager {
     String path = file.getAbsolutePath(), top = folder.getAbsolutePath();
     return path.equals(top) || path.startsWith(top + "/");
   }
-  public UUID getUuidForPath(File path) throws IOException { return UUID_DEFAULT; }
+  public UUID getUuidForPath(File path) throws IOException {
+    File resolved = path.getCanonicalFile();
+    if (inside(resolved, Environment.getDataDirectory()) || inside(resolved, VOLUME.getDirectory())) return UUID_DEFAULT;
+    throw new FileNotFoundException("Failed to find a storage device for " + path);
+  }
   public void registerStorageVolumeCallback(Executor executor, StorageVolumeCallback callback) {}
   public void unregisterStorageVolumeCallback(StorageVolumeCallback callback) {}
   public static class StorageVolumeCallback { public void onStateChanged(StorageVolume volume) {} }
@@ -59,7 +67,10 @@ public class StorageManager {
     catch (ErrnoException e) { throw new IOException(e.getMessage(), e); }
   }
   public long getCacheQuotaBytes(UUID volume) throws IOException { return 64L << 20; }
-  public long getCacheSizeBytes(UUID volume) throws IOException { return 0; }
+  public long getCacheSizeBytes(UUID volume) throws IOException {
+    StorageStatsManager stats = ActivityThread.currentApplication().getSystemService(StorageStatsManager.class);
+    return stats.queryStatsForUid(volume, Process.myUid()).getCacheBytes();
+  }
 
   public boolean isObbMounted(String path) { return false; }
   public String getMountedObbPath(String path) { return null; }

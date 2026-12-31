@@ -322,6 +322,41 @@ static int cold(const char *launcher, long long t0, int argc, char **argv, int s
   return 127;
 }
 
+static unsigned le(const unsigned char *p, int n) {
+  unsigned v = 0;
+  while (n-- > 0) v = v << 8 | p[n];
+  return v;
+}
+
+// What an APK's native code asks of the JVM: 0 it has none, 1 the options for it, 2 the optimizing compiler (Flutter, or
+// a JavaScript bundle), or that its list of files cannot be read here. The launcher does the same for a cold launch.
+static int native_code(int fd, off_t size) {
+  unsigned char tail[22 + 65535], *dir = NULL;
+  size_t n = size < (off_t) sizeof tail ? (size_t) size : sizeof tail;
+  if (n < 22 || pread(fd, tail, n, size - (off_t) n) != (ssize_t) n) return 2;
+  long end = (long) n - 22;
+  while (end >= 0 && memcmp(tail + end, "PK\5\6", 4) != 0) end--;
+  if (end < 0) return 2;
+  size_t length = le(tail + end + 12, 4);
+  off_t at = le(tail + end + 16, 4);
+  static const char LIB[] = "lib/arm64-v8a/", FLUTTER[] = "lib/arm64-v8a/libflutter.so", BUNDLE[] = "assets/index.android.bundle";
+  if (at + (off_t) length > size || !(dir = malloc(length + 1)) || pread(fd, dir, length, at) != (ssize_t) length) {
+    free(dir);
+    return 2;
+  }
+  int native = 0, heavy = 0;
+  for (size_t p = 0; p + 46 <= length && memcmp(dir + p, "PK\1\2", 4) == 0;) {
+    size_t name = le(dir + p + 28, 2);
+    const char *s = (const char *) dir + p + 46;
+    if (p + 46 + name > length) break;
+    if (name > sizeof LIB + 2 && memcmp(s, LIB, sizeof LIB - 1) == 0 && memcmp(s + name - 3, ".so", 3) == 0) native = 1;
+    if ((name == sizeof FLUTTER - 1 && memcmp(s, FLUTTER, name) == 0) || (name == sizeof BUNDLE - 1 && memcmp(s, BUNDLE, name) == 0)) heavy = 1;
+    p += 46 + name + le(dir + p + 30, 2) + le(dir + p + 32, 2);
+  }
+  free(dir);
+  return !native ? 0 : heavy ? 2 : 1;
+}
+
 static int launch_art(int argc, char **argv) {
   const char *launcher = argv[2], *root = argv[3], *flags = argv[4], *why = "no standby is waiting";
   int sep = argc;
@@ -333,9 +368,7 @@ static int launch_art(int argc, char **argv) {
   }
   const char *t0env = getenv("APKSIM_T0");
   long long t0 = t0env && *t0env ? atoll(t0env) : now_ms();
-  char path[1024], pidfile[1100];
-  sock_path(path, sizeof path, root, flags, 0);
-  snprintf(pidfile, sizeof pidfile, "%s.pid", path);
+  char path[1024], pidfile[1100], name[32];
   struct stat st;
   // The app's APK is the last argument. The launcher names a test APK in one of the options in front.
   const char *names[2] = {sep > 6 ? argv[sep - 1] : "", NULL}, test[] = "-Dapksim.art.test=";
@@ -346,6 +379,17 @@ static int launch_art(int argc, char **argv) {
     apks[i] = open(names[i], O_RDONLY | O_CLOEXEC);
     if (apks[i] < 0 || fstat(apks[i], &st) != 0 || !S_ISREG(st.st_mode)) return cold(launcher, t0, argc, argv, sep);  // which says what is wrong
   }
+  // j: the JVM options for native libraries. q: only if the APK has any.
+  char *mark = snprintf(name, sizeof name, "%s", flags) < (int) sizeof name ? strpbrk(name, "jq") : NULL;
+  if (mark) {
+    int native = fstat(apks[0], &st) == 0 ? native_code(apks[0], st.st_size) : 2;
+    if (native == 2) return cold(launcher, t0, argc, argv, sep);
+    if (*mark == 'q' && native) *mark = 'j';
+    else if (*mark == 'q') memmove(mark, mark + 1, strlen(mark));
+    flags = argv[4] = name;  // also what the next standby is started as
+  }
+  sock_path(path, sizeof path, root, flags, 0);
+  snprintf(pidfile, sizeof pidfile, "%s.pid", path);
   int fd = try_connect(path);
   if (fd >= 0) {
     // One just started saves nothing, and one that takes far longer than a cold launch is on a busy machine.

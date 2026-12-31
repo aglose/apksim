@@ -26,6 +26,7 @@ final class ArmFiles {
     Open(Vm.Obj file, Source source, int flags) { this.file = file; this.source = source; this.flags = flags; }
   }
   final ArmSystemFiles system;
+  final ArmWalk walk;
   private final Map<Integer, Open> sources = new ConcurrentHashMap<>();
   final Descriptors descriptors;
   final FdNumbers numbers;
@@ -53,7 +54,7 @@ final class ArmFiles {
     if (path == null) return regular(fd) ? -20 : -9;
     Directory at = reading.get(fd);
     if (at == null || at.path != path) {
-      String[] names = (String[]) rt.vm.call(rt.vm.storage.file(path), "list", "()[Ljava/lang/String;");
+      String[] names = path.length() > 4096 ? rt.vm.storage.walkChildren(path) : rt.vm.storage.children(path);
       if (names == null) return -2;
       reading.put(fd, at = new Directory(path, names));
     }
@@ -74,16 +75,17 @@ final class ArmFiles {
 
   /** A path given to one of the *at functions. */
   private String at(int dir, long path) {
-    String text = mem.string(path, 1024);
-    if (text.startsWith("/") || dir == -100) return text;
+    String text = mem.string(path, 4096);
+    if (text.startsWith("/") || dir == -100) return walk.resolve(text);
     String base = dirFds.get(dir);
-    return base == null ? null : base + "/" + text;
+    return base == null ? null : base.equals("/") ? "/" + text : base + "/" + text;
   }
 
   ArmFiles(ArmRuntime rt) {
     this.rt = rt;
     mem = rt.mem;
     system = new ArmSystemFiles(rt);
+    walk = new ArmWalk(rt);
     numbers = FdNumbers.of(rt.vm);
     descriptors = Descriptors.of(rt.vm);
   }
@@ -328,21 +330,16 @@ final class ArmFiles {
         }
         return error(cpu, 22);
       }
-      case "unlink": case "rmdir": case "utimes": {
-        Vm.Obj file = rt.vm.storage.file(mem.string(a, 1024));
+      case "utimes": {
+        Vm.Obj file = rt.vm.storage.file(at(-100, a));
         if ((int) rt.vm.call(file, "exists", "()Z") == 0) return error(cpu, 2);
-        if (name.equals("utimes")) {
-          long mtime = System.currentTimeMillis();
-          if (b != 0) {
-            long sec = mem.read(b + 16, 8), us = mem.read(b + 24, 8);
-            if (sec < 0 || sec > (Long.MAX_VALUE - 999) / 1000 || us < 0 || us >= 1000000) return error(cpu, 22);
-            mtime = sec * 1000 + us / 1000;
-          }
-          return (int) rt.vm.call(file, "setLastModified", "(J)Z", mtime) != 0 ? 0 : error(cpu, 13);
+        long mtime = System.currentTimeMillis();
+        if (b != 0) {
+          long sec = mem.read(b + 16, 8), us = mem.read(b + 24, 8);
+          if (sec < 0 || sec > (Long.MAX_VALUE - 999) / 1000 || us < 0 || us >= 1000000) return error(cpu, 22);
+          mtime = sec * 1000 + us / 1000;
         }
-        boolean dir = (int) rt.vm.call(file, "isDirectory", "()Z") != 0;
-        if (dir != name.equals("rmdir")) return error(cpu, dir ? 21 : 20);
-        return (int) rt.vm.call(file, "delete", "()Z") != 0 ? 0 : error(cpu, dir ? 39 : 13);
+        return (int) rt.vm.call(file, "setLastModified", "(J)Z", mtime) != 0 ? 0 : error(cpu, 13);
       }
       case "readlink": case "__readlink_chk": case "readlinkat": {
         int dirfd = -100;
@@ -350,12 +347,8 @@ final class ArmFiles {
         if (name.equals("__readlink_chk") && Long.compareUnsigned(c, x[3]) > 0)
           throw new IllegalArgumentException("ARM64 readlink exceeds buffer");
         if (c <= 0) { mem.write(cpu.tls + 96, 4, 22); return -1; }
-        String path = mem.string(a, 1024);
-        if (name.equals("readlinkat") && !path.startsWith("/") && dirfd != -100) {
-          String dir = dirFds.get(dirfd);
-          if (dir == null) { mem.write(cpu.tls + 96, 4, 9); return -1; }
-          path = dir.equals("/") ? "/" + path : dir + "/" + path;
-        }
+        String path = at(dirfd, a);
+        if (path == null) return error(cpu, 9);
         String target = rt.vm.storage.readlink(path);
         if (target == null) {
           boolean exists = (int) rt.vm.call(rt.vm.storage.file(path), "exists", "()Z") != 0;
@@ -370,14 +363,10 @@ final class ArmFiles {
       case "lstat": case "lstat64": case "fstatat": case "fstatat64": case "fstat": case "stat": {
         String path;
         if (name.startsWith("fstatat")) {
-          path = mem.string(b, 1024);
-          if (!path.startsWith("/") && (int) a != -100) {
-            String dir = dirFds.get((int) a);
-            if (dir == null) { mem.write(cpu.tls + 96, 4, 9); return -1; }
-            path = dir + "/" + path;
-          }
+          path = at((int) a, b);
+          if (path == null) return error(cpu, 9);
           b = c;
-        } else path = name.equals("fstat") ? dirFds.get((int) a) : mem.string(a, 1024);
+        } else path = name.equals("fstat") ? dirFds.get((int) a) : at(-100, a);
         Open open = path == null ? opened((int) a) : null;
         Source source = open != null ? open.source : path == null ? null : system.open(path);
         if (source != null) {
@@ -420,53 +409,45 @@ final class ArmFiles {
           mem.write(b + 20, 4, 1);
           return 0;
         }
-        GuestFiles.Entry entry = rt.vm.storage.status(path, handle);
-        if (entry == null) return error(cpu, path == null ? 9 : 2);
-        boolean dir = path != null && (int) rt.vm.call(rt.vm.storage.file(path), "isDirectory", "()Z") != 0;
-        long bytes = entry.size(), mtime = entry.modified();
-        mem.put(b, new byte[128]); // Android LP64 struct stat
-        mem.write(b + 8, 8, entry.id() != 0 ? entry.id() : Integer.toUnsignedLong(path != null ? path.hashCode() : ~(int) a)); // a deleted file has no path
-        mem.write(b + 16, 4, dir ? 0040700 : 0100600);
-        mem.write(b + 20, 4, 1);
-        mem.write(b + 24, 4, 10000);
-        mem.write(b + 28, 4, 10000);
-        mem.write(b + 48, 8, bytes);
-        mem.write(b + 56, 4, 4096);
-        mem.write(b + 64, 8, (bytes + 511) / 512);
-        mem.write(b + 88, 8, mtime / 1000);
-        mem.write(b + 96, 8, (mtime % 1000) * 1_000_000);
+        if (path != null) {
+          boolean follow = !name.startsWith("lstat") && !(name.startsWith("fstatat") && (x[3] & 0x100) != 0);
+          GuestFiles.Resolved r = rt.vm.storage.resolveAt(path, follow);
+          if (r.errno() != 0) return error(cpu, r.errno());
+          walk.stat(b, r);
+        } else {
+          GuestFiles.Entry entry = rt.vm.storage.status(null, handle);
+          if (entry == null) return error(cpu, 9);
+          walk.stat(b, entry.id() != 0 ? entry.id() : Integer.toUnsignedLong(~(int) a), 0100600, 1, entry.size(), entry.modified());
+        }
         return 0;
       }
       case "__open_2": case "open": case "__openat_2": case "openat": case "mkdirat": case "mkdir": case "faccessat": case "access": {
         if (name.equals("open") || name.equals("__open_2") || name.equals("mkdir") || name.equals("access")) { c = b; b = a; a = -100; }
-        String path = mem.string(b, 1024);
-        if (!path.startsWith("/") && (int) a != -100) {
-          String dir = dirFds.get((int) a);
-          if (dir == null) { mem.write(cpu.tls + 96, 4, 9); return -1; }
-          path = dir + "/" + path;
-        }
+        String path = at((int) a, b);
+        if (path == null) return error(cpu, 9);
         Source source = name.startsWith("mkdir") ? null : system.open(path);
         if (source != null) {
           if (name.endsWith("ccess") || name.equals("faccessat")) return (c & 3) == 0 || (c & 1) == 0 && source.length() < 0 ? 0 : error(cpu, 13);
           if ((c & 3) != 0 && source.length() >= 0) return error(cpu, 13);
           return add(new Open(null, source, (int) c));
         }
-        Vm.Obj file = rt.vm.storage.file(path);
-        boolean exists = (int) rt.vm.call(file, "exists", "()Z") != 0;
         if (name.startsWith("mkdir")) {
-          if ((int) rt.vm.call(file, "mkdir", "()Z") != 0) return 0;
-          mem.write(cpu.tls + 96, 4, exists ? 17 : 13);
-          return -1;
+          if (rt.vm.storage.mkdirAt(path)) return 0;
+          GuestFiles.Resolved r = rt.vm.storage.resolveAt(path, false);
+          return error(cpu, r.errno() == 0 ? 17 : r.errno() == 2 ? 13 : r.errno());
         }
-        boolean dir = (int) rt.vm.call(file, "isDirectory", "()Z") != 0;
+        GuestFiles.Resolved target = rt.vm.storage.resolveAt(path, true);
+        boolean exists = target.errno() == 0;
+        boolean dir = exists && target.node().folder();
         if (name.equals("access") || name.equals("faccessat")) {
-          if (!exists) return error(cpu, 2);
+          if (!exists) return error(cpu, target.errno());
           if ((c & ~7) != 0) return error(cpu, 22);
-          if (!dir && (c & 1) != 0 || (c & 2) != 0 && (int) rt.vm.call(file, "canWrite", "()Z") == 0)
+          if (!dir && (c & 1) != 0 || (c & 2) != 0 && (int) rt.vm.call(rt.vm.storage.file(path), "canWrite", "()Z") == 0)
             return error(cpu, 13);
           return 0;
         }
         if (!dir && (c & 0x4000) == 0) {
+          if (path.length() > 4096) return error(cpu, 36);
           boolean nofollow = (c & 0x8000) != 0; // arm64 O_NOFOLLOW
           boolean exclCreate = (c & 192) == 192; // O_CREAT | O_EXCL
           if (nofollow || exclCreate) {
@@ -477,22 +458,20 @@ final class ArmFiles {
               if (nofollow && linkCheck.node().target != null) return error(cpu, 40); // ELOOP
             }
           }
-          GuestFiles.Resolved res = rt.vm.storage.resolvePath(path, true);
-          if (res.errno() == 36 || res.errno() == 20 || res.errno() == 40) return error(cpu, res.errno());
-          return open(cpu, file, (int) c);
+          if (target.errno() == 36 || target.errno() == 20 || target.errno() == 40) return error(cpu, target.errno());
+          return open(cpu, rt.vm.storage.file(path), (int) c);
         }
         if (!dir) return error(cpu, exists ? 20 : 2);
         if ((c & 3) != 0) return error(cpu, 21);
         if (dirFds.size() >= 4096) { mem.write(cpu.tls + 96, 4, 24); return -1; }
         int fd = numbers.take();
-        dirFds.put(fd, path);
+        dirFds.put(fd, target.path());
         return fd;
       }
       case "opendir": case "fdopendir": {
-        String path = name.equals("opendir") ? mem.string(a, 1024) : dirFds.get((int) a);
+        String path = name.equals("opendir") ? at(-100, a) : dirFds.get((int) a);
         if (path == null) { mem.write(cpu.tls + 96, 4, 9); return 0; }
-        Vm.Obj dir = rt.vm.storage.file(path);
-        String[] names = (String[]) rt.vm.call(dir, "list", "()[Ljava/lang/String;");
+        String[] names = path.length() > 4096 ? rt.vm.storage.walkChildren(path) : rt.vm.storage.children(path);
         if (names == null) { mem.write(cpu.tls + 96, 4, 2); return 0; }
         if (directories.size() >= 1024) { mem.write(cpu.tls + 96, 4, 24); return 0; }
         long handle = mem.allocate(304);
@@ -547,24 +526,25 @@ final class ArmFiles {
         }
       }
       case "rename": case "renameat": {
-        String from = name.equals("rename") ? mem.string(a, 1024) : at((int) a, b);
-        String to = name.equals("rename") ? mem.string(b, 1024) : at((int) c, x[3]);
+        String from = name.equals("rename") ? at(-100, a) : at((int) a, b);
+        String to = name.equals("rename") ? at(-100, b) : at((int) c, x[3]);
         if (from == null || to == null) return error(cpu, 9);
         Vm.Obj file = rt.vm.storage.file(from);
         if ((int) rt.vm.call(file, "exists", "()Z") == 0) return error(cpu, 2);
         return (int) rt.vm.call(file, "renameTo", "(Ljava/io/File;)Z", rt.vm.storage.file(to)) != 0 ? 0 : error(cpu, 13);
       }
-      case "remove": case "unlinkat": {
-        String path = name.equals("remove") ? mem.string(a, 1024) : at((int) a, b);
+      case "remove": case "unlink": case "rmdir": case "unlinkat": {
+        String path = name.equals("unlinkat") ? at((int) a, b) : at(-100, a);
         if (path == null) return error(cpu, 9);
-        Vm.Obj file = rt.vm.storage.file(path);
-        if ((int) rt.vm.call(file, "exists", "()Z") == 0) return error(cpu, 2);
-        boolean dir = (int) rt.vm.call(file, "isDirectory", "()Z") != 0;
-        if (name.equals("unlinkat") && dir != ((c & 0x200) != 0)) return error(cpu, dir ? 21 : 20);
-        return (int) rt.vm.call(file, "delete", "()Z") != 0 ? 0 : error(cpu, dir ? 39 : 13);
+        GuestFiles.Resolved r = rt.vm.storage.resolveAt(path, false);
+        if (r.errno() != 0) return error(cpu, r.errno());
+        boolean dir = r.node().folder();
+        boolean removeDir = name.equals("rmdir") || name.equals("unlinkat") && (c & 0x200) != 0;
+        if (!name.equals("remove") && dir != removeDir) return error(cpu, dir ? 21 : 20);
+        return rt.vm.storage.removeAt(path) ? 0 : error(cpu, dir ? 39 : 13);
       }
       case "realpath": {
-        String path = mem.string(a, 1024);
+        String path = at(-100, a);
         if (system.open(path) == null) {
           Vm.Obj file = rt.vm.storage.file(path);
           if ((int) rt.vm.call(file, "exists", "()Z") == 0) { error(cpu, 2); return 0; }
@@ -576,7 +556,7 @@ final class ArmFiles {
         return out;
       }
       case "chmod": case "fchmodat": {
-        String path = name.equals("chmod") ? mem.string(a, 1024) : at((int) a, b);
+        String path = name.equals("chmod") ? at(-100, a) : at((int) a, b);
         int mode = (int) (name.equals("chmod") ? b : c);
         if (path == null) return error(cpu, 9);
         if (rt.vm.storage.info(path) == null) return error(cpu, 2);
@@ -586,13 +566,13 @@ final class ArmFiles {
       case "link": return error(cpu, 13); // as SELinux answers an app
       case "symlink": case "symlinkat": {
         String target = mem.string(a, 4096);
-        String linkPath = name.equals("symlink") ? mem.string(b, 4096) : at((int) b, c);
+        String linkPath = name.equals("symlink") ? at(-100, b) : at((int) b, c);
         if (linkPath == null) return error(cpu, 9);
         int rc = rt.vm.storage.symlink(target, linkPath);
         return rc == 0 ? 0 : error(cpu, -rc);
       }
       case "utimensat": case "futimens": case "utime": {
-        String path = name.equals("utimensat") ? at((int) a, b) : name.equals("utime") ? mem.string(a, 1024) : null;
+        String path = name.equals("utimensat") ? at((int) a, b) : name.equals("utime") ? at(-100, a) : null;
         long times = name.equals("utimensat") ? c : b, millis = System.currentTimeMillis();
         if (times != 0) {
           long at = name.equals("utime") ? times + 8 : times + 16, sec = mem.read(at, 8), ns = name.equals("utime") ? 0 : mem.read(at + 8, 8);
@@ -613,7 +593,7 @@ final class ArmFiles {
             : (int) rt.vm.call(file, "setLastModified", "(J)Z", millis) != 0 ? 0 : error(cpu, 13);
       }
       case "truncate": {
-        long fd = open(cpu, rt.vm.storage.file(mem.string(a, 1024)), 1);
+        long fd = open(cpu, rt.vm.storage.file(at(-100, a)), 1);
         if (fd < 0) return -1;
         try { rt.vm.call(opened((int) fd).file, "setLength", "(J)V", b); return 0; }
         catch (Vm.Thrown e) { return error(cpu, 22); }
@@ -638,11 +618,10 @@ final class ArmFiles {
           int fd = (int) a;
           if (!regular(fd) && !dirFds.containsKey(fd) && sharedBlock(fd) == null) return error(cpu, 9);
         } else {
-          String path = mem.string(a, 1024);
+          String path = at(-100, a);
           if (system.open(path) == null && rt.vm.storage.info(path) == null) return error(cpu, 2);
         }
-        // The file system of a phone with room left. GuestFiles keeps its own quota.
-        long blocks = DeviceStorage.BLOCKS, free = DeviceStorage.FREE;
+        long blocks = DeviceStorage.BLOCKS, free = rt.vm.storage.freeBlocks();
         boolean vfs = name.contains("vfs");
         mem.put(b, new byte[vfs ? 112 : 120]);
         long[] words = vfs ? new long[]{4096, 4096, blocks, free, free, 1 << 20, 1 << 19, 1 << 19, 0, 0, 255}

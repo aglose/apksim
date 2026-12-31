@@ -39,6 +39,7 @@ final class AccessPrompts {
 
   /** No one can answer for an activity gone for good unless a driver can still decide for the package. */
   void finished(Screen owner) {
+    Pickers.of(vm).finished(owner);
     returned(owner);
     if (hasControl || requests.isEmpty()) return;
     boolean first = requests.element().screen == owner;
@@ -52,7 +53,9 @@ final class AccessPrompts {
 
   /** Preserve the in-flight request before onCreate can ask for the same permission again. */
   void replace(Screen old, Screen next) {
-    returned(old);
+    // The moved picker still covers its new owner. Only closing it releases queued permission requests.
+    if (Pickers.of(vm).replace(old, next) && away == old) away = next;
+    else returned(old);
     for (Request r : requests) if (r.screen == old) {
       r.screen = next;
       next.permissionRequest = old.permissionRequest;
@@ -67,13 +70,15 @@ final class AccessPrompts {
   }
 
   /** The front activity goes to a system screen. A permission it asks for in the same breath is answered after that. */
-  void leave(java.util.function.Consumer<Screen> open) {
+  void leave(java.util.function.Consumer<Screen> open) { leave(open, () -> {}); }
+  /** gone: when that activity ended or was made again first. */
+  void leave(java.util.function.Consumer<Screen> open, Runnable gone) {
     Screen screen = away = fw.stack.element();
-    fw.loopers.postMain(() -> { if (away == screen) open.accept(screen); });
+    fw.loopers.postMain(() -> { if (away == screen) open.accept(screen); else gone.run(); });
   }
 
   /** The system screen over an activity closed, or went with the activity. What was asked for meanwhile goes on. */
-  private void returned(Screen screen) {
+  void returned(Screen screen) {
     if (away != screen) return;
     away = null;
     if (!requests.isEmpty()) fw.loopers.postMain(this::ask);

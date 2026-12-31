@@ -63,6 +63,23 @@ public final class ResourcesTest {
     System.out.println("Asset checks passed");
   }
 
+  private static void dimensions(Vm vm) {
+    String value = "Landroid/util/TypedValue;", convert = "(IF" + Configs.METRICS + ")F";
+    for (float scale : new float[] {0.85f, 1, 1.25f, 1.5f, 1.8f, 2}) {
+      Resources.Units units = Resources.Units.of(240, scale);
+      var metrics = Configs.of(vm).metrics(units);
+      for (float sp : new float[] {-16, 0, 10, 14, 19, 24, 45, 101}) {
+        int px = (int) vm.callStatic(value, "applyDimension", convert, 2, Float.floatToIntBits(sp), metrics);
+        if (Float.intBitsToFloat(px) != units.pixels(2, sp)) throw new AssertionError("resource and TypedValue disagree");
+        int back = (int) vm.callStatic(value, "deriveDimension", convert, 2, px, metrics);
+        if (Math.abs(Float.intBitsToFloat(back) - sp) > .001f) throw new AssertionError("round trip " + scale + " " + sp);
+      }
+    }
+    var large = Resources.Units.of(240, 1.5f);
+    if (large.pixels(2, 24) != 42 || large.pixels(1, 24) != 36 || large.pixels(2, 10) != 22.5f)
+      throw new AssertionError("nonlinear text size at density 1.5");
+  }
+
   private static void frameworkActivity() throws IOException {
     Path path = Path.of("testapks/framework-activity/framework-activity.apk");
     Apk apk = Apk.read(path);
@@ -81,6 +98,7 @@ public final class ResourcesTest {
       Framework app = vm.framework;
       app.manifest = apk.manifest();
       app.device("phone");
+      dimensions(vm);
       app.application(app.manifest.application());
       app.launch(apk.launchTarget(null));
       Screen screen = app.stack.peek();

@@ -20,6 +20,7 @@ import javax.net.ssl.X509TrustManager;
 
 /** The android.* classes an HTTP client asks on a device: network security policy, trust and TLS sockets. */
 final class NetPlatform {
+  private static final String VPN_BUILDER = "Landroid/net/VpnService$Builder;";
   private static final String POLICY = "Landroid/security/NetworkSecurityPolicy;", TRUST = "Landroid/net/http/X509TrustManagerExtensions;",
       SOCKETS = "Landroid/net/ssl/SSLSockets;", ADDRESSES = "Landroid/net/InetAddresses;", TRAFFIC = "Landroid/net/TrafficStats;";
   private static final String CHECK_HOST_DESC = "([Ljava/security/cert/X509Certificate;Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;";
@@ -84,6 +85,29 @@ final class NetPlatform {
         case "isSupportedSocket(Ljavax/net/ssl/SSLSocket;)Z" -> vm.bridge.toHost(a[0], SSLSocket.class) instanceof HostPeer ? 0 : 1;
         // Session tickets are the JDK's default for its client sockets.
         case "setUseSessionTickets(Ljavax/net/ssl/SSLSocket;Z)V" -> null;
+        default -> Platform.MISSING;
+      };
+      case VPN_BUILDER -> switch (method) {
+        case "<init>(Landroid/net/VpnService;)V" -> null;
+        case "addAddress(Ljava/lang/String;I)" + VPN_BUILDER, "addAddress(Ljava/net/InetAddress;I)" + VPN_BUILDER,
+            "addRoute(Ljava/lang/String;I)" + VPN_BUILDER, "addRoute(Ljava/net/InetAddress;I)" + VPN_BUILDER,
+            "addDnsServer(Ljava/lang/String;)" + VPN_BUILDER, "addDnsServer(Ljava/net/InetAddress;)" + VPN_BUILDER -> {
+          // Only validate the builder arguments. No tunnel or host routing changes.
+          InetAddress address = a[0] instanceof String text ? numeric(text) : (InetAddress) a[0];
+          if (address == null || address.isLoopbackAddress()
+              || !method.startsWith("addRoute") && address.isAnyLocalAddress())
+            throw new Vm.Thrown(new IllegalArgumentException("Invalid address: " + a[0]));
+          if (a.length == 2) {
+            byte[] bytes = address.getAddress();
+            int prefix = (int) a[1];
+            if (prefix < 0 || prefix > bytes.length * 8)
+              throw new Vm.Thrown(new IllegalArgumentException("Bad prefix length: " + prefix));
+            if (method.startsWith("addRoute")) for (int i = prefix; i < bytes.length * 8; i++)
+              if ((bytes[i / 8] & (128 >> (i % 8))) != 0)
+                throw new Vm.Thrown(new IllegalArgumentException("Non-prefix bits in route"));
+          }
+          yield self;
+        }
         default -> Platform.MISSING;
       };
       case ADDRESSES -> switch (method) {

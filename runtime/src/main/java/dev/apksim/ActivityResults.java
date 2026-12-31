@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -56,6 +57,12 @@ final class ActivityResults {
       return android.provider.MediaStore.ACTION_IMAGE_CAPTURE.equals(intent.getAction());
     }
 
+    int limit() {
+      if (MediaStore.ACTION_PICK_IMAGES.equals(intent.getAction()))
+        return Math.max(1, Math.min(MediaStore.getPickImagesMaxLimit(), intent.getIntExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 1)));
+      return intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) ? Integer.MAX_VALUE : 1;
+    }
+
     /** The type of the file to save. */
     String type() {
       return intent.getType() == null ? "*/*" : intent.getType();
@@ -83,7 +90,6 @@ final class ActivityResults {
   private int nextId = 1;
   private Request picking;
   private int pickTicket = -1;
-  private boolean pickingMultiple;
   private DocumentChooser chooser;
   private android.app.AlertDialog captureDialog;
   private Activity captureOver;
@@ -340,9 +346,26 @@ final class ActivityResults {
     return false;
   }
 
+  /** A chooser over a picker or the camera asks nothing, as there is one of each to choose from: what it holds. */
+  private static Request unwrapped(Request r) {
+    if (!Intent.ACTION_CHOOSER.equals(r.intent().getAction())) return r;
+    Intent inner = r.intent().getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
+    if (inner == null || inner.getComponent() != null || inner.getAction() == null) return r;
+    boolean known = List.of(Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT, Intent.ACTION_PICK, "android.provider.action.PICK_IMAGES",
+        Intent.ACTION_OPEN_DOCUMENT_TREE, Intent.ACTION_CREATE_DOCUMENT, android.provider.MediaStore.ACTION_IMAGE_CAPTURE).contains(inner.getAction());
+    if (!known) return r;
+    try {
+      Cameras.checkCapturePermission(r.requester(), inner);
+    } catch (SecurityException denied) {
+      // The app has already started the chooser. Its denied capture leaves the chooser to answer RESULT_CANCELED.
+      return r;
+    }
+    return new Request(r.record(), inner, r.code(), r.target());
+  }
+
   /** A for-result intent no activity here handles: a picker, something the Mac opens, or cancelled. */
   void outside(Request request) {
-    Request r = request;
+    Request r = unwrapped(request);
     Intent intent = r.intent();
     String action = String.valueOf(intent.getAction());
     if (action.equals("android.content.pm.action.REQUEST_PERMISSIONS")) return;  // Permissions answers these
@@ -376,14 +399,12 @@ final class ActivityResults {
     }
     if (picker && !SimWindow.isHeadless() && picking == null) {
       picking = r;
-      pickingMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) || intent.hasExtra("android.provider.extra.PICK_IMAGES_MAX");
-      pickTicket = SimWindow.pickFiles(offered(mime, intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)), pickingMultiple);
+      pickTicket = SimWindow.pickFiles(offered(mime, intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)), r.limit() > 1);
       System.err.println("[apksim] file picker for " + action + " (" + mime + "); or answer with `pick FILE...` / `pick cancel`");
       return;
     }
     if (picker && SimWindow.isHeadless() && picking == null) {
       picking = r;
-      pickingMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
       String[] extra = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
       if ("screen".equals(System.getProperty("apksim.picker"))) {
         String types = offered(mime, extra);
@@ -682,6 +703,7 @@ final class ActivityResults {
       return "cancelled";
     }
     List<Uri> uris = new ArrayList<>();
+    int limit = r.limit();
     for (String p : paths) {
       Path file = Path.of(p);
       if (!Files.isReadable(file)) {
@@ -690,14 +712,15 @@ final class ActivityResults {
         continue;
       }
       uris.add(PickedFiles.add(file));
-      if (!pickingMultiple) break;
+      if (uris.size() == limit) break;
     }
     if (uris.isEmpty()) {
       deliver(r, Activity.RESULT_CANCELED, null);
       return Answers.failed("nothing readable picked: cancelled");
     }
     Intent data = new Intent().setData(uris.get(0)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-    if (uris.size() > 1 || pickingMultiple) {
+    if (MediaStore.ACTION_PICK_IMAGES.equals(r.intent().getAction())) data.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+    if (limit > 1) {
       ClipData clip = ClipData.newRawUri("picked", uris.get(0));
       for (int i = 1; i < uris.size(); i++) clip.addItem(new ClipData.Item(uris.get(i)));
       data.setClipData(clip);

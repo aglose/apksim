@@ -38,7 +38,7 @@ public final class InstrumentationTest {
     try (PrintStream out = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
       System.setOut(out);
       var profile = replay == null ? Connectivity.Profile.BLOCKED : Connectivity.Profile.ONLINE;
-      code = InstrumentationRun.run(app, tests, args, "en-US", "phone", "ask", profile, false, false, List.of(),
+      code = InstrumentationRun.run(app, tests, args, "en-US", "phone", "ask", profile, GuestNatives.Mode.OFF, List.of(),
           new Main.Environment(false, 1, 1, null, List.of(), List.of(), List.of(), true, List.of(), List.of(), replay, null, null, 1, List.of(), 120, DeviceIdentity.DEFAULT, List.of(), false, false), options);
     } finally {
       System.setOut(original);
@@ -68,6 +68,26 @@ public final class InstrumentationTest {
     return tests;
   }
 
+  /** IDs in both APKs start at 0x7f. The test resources and an existing theme follow device changes. */
+  private static void packageResources(Vm vm) {
+    var runner = vm.construct("Landroid/app/Instrumentation;");
+    Object context = vm.call(runner, "getContext", "()" + Contexts.TYPE);
+    Object resources = vm.call(context, "getResources", "()Landroid/content/res/Resources;");
+    Object theme = vm.call(resources, "newTheme", "()" + Themes.THEME);
+    String string = "Ljava/lang/String;";
+    Object id = vm.call(resources, "getIdentifier", "(" + string + string + string + ")I",
+        "upg_rendering_vector", "drawable", vm.call(context, "getPackageName", "()" + string));
+    int original = vm.framework.dpi;
+    for (int dpi : new int[] {original, 160, original}) {
+      vm.framework.dpi = dpi;
+      Configs.of(vm).refresh();
+      Object vector = vm.call(resources, "getDrawable", "(I" + Themes.THEME + ")" + Drawables.BASE, id, theme);
+      if (!vm.isInstance(vector, "Landroid/graphics/drawable/VectorDrawable;")
+          || (int) vm.call(vector, "getIntrinsicWidth", "()I") != Math.round(50 * dpi / 160f))
+        throw new AssertionError("test APK's 50dp vector at density " + dpi);
+    }
+  }
+
   private static void compose(Path app, Path tests) throws Exception {
     // The app and the test APK each contribute one handler. Missing the second prevents
     // kotlinx.coroutines.test from entering a TestScope, before the test gets to its body.
@@ -80,6 +100,7 @@ public final class InstrumentationTest {
       vm.framework.manifest = target.manifest();
       vm.resources.configure(app, "en-US");
       vm.instrumentation = new InstrumentationApi(vm, tests, "en-US", test.manifest(), Map.of());
+      packageResources(vm);
       Object service = vm.findClass("kotlinx.coroutines.CoroutineExceptionHandler", false);
       Object loader = vm.callStatic("Ljava/util/ServiceLoader;", "load",
           "(Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", service, vm.loaders.app());
@@ -259,6 +280,41 @@ public final class InstrumentationTest {
       try (var all = Files.walk(dir)) {
         for (Path file : all.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
       }
+    }
+  }
+
+  /** A blocked start counts, but has no activity. A reported activity can be consumed exactly once. */
+  private static void monitors() throws Exception {
+    String monitor = "Landroid/app/Instrumentation$ActivityMonitor;", result = "Landroid/app/Instrumentation$ActivityResult;";
+    String activity = "Landroid/app/Activity;", byFilter = "(" + IntentFilters.TYPE + result + "Z)";
+    Vm vm = new Vm(List.of(), "fixture");
+    try (Database databases = vm.framework.database; GuestThreads threads = vm.threads) {
+      InstrumentationApi api = vm.instrumentation = new InstrumentationApi(vm, TEST, "en-US", Apk.read(TEST).manifest(), Map.of());
+      var runner = vm.construct("Landroid/app/Instrumentation;");
+      var filter = vm.construct(IntentFilters.TYPE, "(Ljava/lang/String;Ljava/lang/String;)V", "pick", "image/*");
+      var intent = vm.construct(Intents.TYPE, "(Ljava/lang/String;)V", "pick");
+      var block = vm.call(runner, "addMonitor", byFilter + monitor, filter, null, 1);
+      if (api.intercept(vm, null, intent, -1)) throw new AssertionError("matched without the requested MIME type");
+      Intents.of(intent).mimeType = "image/png";
+      if (!api.intercept(vm, null, intent, -1) || vm.call(block, "getLastActivity", "()" + activity) != null
+          || (int) vm.call(runner, "checkMonitorHit", "(" + monitor + "I)Z", block, 2) != 0
+          || !api.intercept(vm, null, intent, -1) || (int) vm.call(runner, "checkMonitorHit", "(" + monitor + "I)Z", block, 2) != 1
+          || api.intercept(vm, null, intent, -1)) throw new AssertionError("blocking or hit count");
+
+      var watch = vm.construct(monitor, byFilter + "V", filter, null, 0);
+      vm.call(runner, "addMonitor", "(" + monitor + ")V", watch);
+      Screen screen = new Screen(vm.framework, new Vm.Obj(activity), intent);
+      if (api.intercept(vm, null, intent, -1)) throw new AssertionError("blocked a nonblocking launch");
+      api.activity(vm, screen.activity, "Created");
+      if (vm.call(watch, "waitForActivityWithTimeout", "(J)" + activity, 50L) != screen.activity
+          || vm.call(watch, "getLastActivity", "()" + activity) != null) throw new AssertionError("monitor did not consume activity");
+      api.activity(vm, screen.activity, "Resumed");
+      if (vm.call(watch, "waitForActivityWithTimeout", "(J)" + activity, 50L) != screen.activity
+          || (int) vm.call(watch, "getHits", "()I") != 1) throw new AssertionError("lifecycle callback changed launch count");
+      if (vm.call(runner, "waitForMonitorWithTimeout", "(" + monitor + "J)" + activity, watch, 1L) != null)
+        throw new AssertionError("timed-out monitor returned an activity");
+      api.activity(vm, screen.activity, "Resumed");
+      if (vm.call(watch, "getLastActivity", "()" + activity) != null) throw new AssertionError("timed-out monitor still installed");
     }
   }
 
@@ -470,6 +526,7 @@ public final class InstrumentationTest {
         || !failed.contains(CLASS + "." + METHOD)) throw new AssertionError(failed);
     observed(only);
     storage();
+    monitors();
     finishDuringCapture();
     workerListenerFailure();
     // The process variant fails if a listing ever executes the test.

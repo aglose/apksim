@@ -125,6 +125,8 @@ limits, listed above.
 - **Speed:** on a Mac a session's first frame comes in 0.2-0.4 s, a tap shows in ~30 ms on the same machine, and
     animations stream at up to 120 fps.
 - **Access:** loopback only, unless a token is set.
+- **Engine:** `apksim serve --engine art` runs the apps in the ART engine, which executes the APK's own code
+    without Robolectric. The tab works the same; a session starts in about a second.
 - **Sessions:** a session ends when its tab closes or after 10 minutes idle, and its app data is erased. If the
     server keeps sessions (`--keep-max N`) and the session named a key (`keep=KEY`), the next session with that key
     starts signed in where the last one left off.

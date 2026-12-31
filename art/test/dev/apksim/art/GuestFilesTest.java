@@ -116,16 +116,45 @@ public final class GuestFilesTest {
     expect(0, other.call(other.storage.file("/sdcard/one"), "exists", "()Z"));
   }
 
+  private static void deepDirectories() throws IOException {
+    GuestFiles files = new Vm(List.of(), "guest").storage;
+    String dir = files.tempDir(), name = "x".repeat(200);
+    for (int i = 0; i < 22; i++) {
+      dir += "/" + name;
+      expect(true, files.mkdirAt(dir));
+    }
+    expect(36, files.resolvePath(dir, true).errno()); // too long for a single syscall
+    expect(36, files.resolveAt(dir + "/" + "y".repeat(256), true).errno());
+    var bytes = new java.io.ByteArrayOutputStream();
+    files.save(new java.io.DataOutputStream(bytes));
+    GuestFiles restored = new Vm(List.of(), "guest").storage;
+    restored.restore(new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray())));
+    expect(0, restored.walkChildren(dir).length);
+    expect(true, restored.removeAt(dir));
+    expect(2, restored.resolveAt(dir, false).errno());
+  }
+
   private static void quota() {
     Vm vm = new Vm(List.of(), "guest");
     String desc = "(Ljava/lang/String;Ljava/lang/String;)V";
     Object a = create(vm, RAF, desc, "/sdcard/a", "rw");
     Object b = create(vm, RAF, desc, "/sdcard/b", "rw");
+    Object stats = vm.construct(DeviceStorage.STATS, "(Ljava/lang/String;)V", "/sdcard");
+    Object dir = vm.storage.file("/sdcard");
+    long initial = (long) vm.call(dir, "getUsableSpace", "()J");
+    expect((long) GuestFiles.LIMIT, initial);
+    expect(vm.call(dir, "getTotalSpace", "()J"), vm.call(stats, "getTotalBytes", "()J"));
     vm.call(a, "setLength", "(J)V", (long) GuestFiles.LIMIT);
+    expect(0L, vm.call(dir, "getUsableSpace", "()J"));
+    fails(IllegalArgumentException.class, () -> vm.call(stats, "restat", "(Ljava/lang/String;)V", "/sdcard/missing"));
+    expect(initial, vm.call(stats, "getAvailableBytes", "()J"));
+    vm.call(stats, "restat", "(Ljava/lang/String;)V", "/sdcard/a");
+    expect(0L, vm.call(stats, "getFreeBlocksLong", "()J"));
     expect(1, vm.call(vm.storage.file("/sdcard/a"), "delete", "()Z"));
     fails(IOException.class, () -> vm.call(b, "write", "(I)V", 42));
     expect(0L, vm.call(b, "length", "()J"));
     vm.call(a, "close", "()V");
+    expect(initial, vm.call(dir, "getUsableSpace", "()J"));
     vm.call(b, "seek", "(J)V", 1L);
     vm.call(b, "write", "(I)V", 42);
     vm.call(b, "seek", "(J)V", 0L);
@@ -146,11 +175,22 @@ public final class GuestFilesTest {
     Object fd = vm.call(open, "getFileDescriptor", "()" + owner);
     var field = dev.apksim.dex.DexFile.fieldRef(owner, "I", "descriptor");
     expect(vm.call(open, "getFd", "()I"), vm.get(field, fd));
-    expect(-1, vm.get(field, create(vm, owner, "()V")));
+    Vm.Obj detached = create(vm, owner, "()V");
+    expect(-1, vm.get(field, detached));
+    vm.put(field, detached, vm.get(field, fd));
+    expect(1, vm.call(detached, "valid", "()Z"));
+    expect(vm.get(field, fd), vm.get(field, detached));
+    // A number written to a fresh descriptor has no backing file. It cannot rebind another open handle.
+    expect(null, GuestOs.openOf(detached));
+    fails(IllegalStateException.class, () -> vm.put(field, fd, -1));
+    vm.put(field, detached, -1);
+    expect(0, vm.call(detached, "valid", "()Z"));
+    vm.call(open, "close", "()V");
   }
 
   public static void main(String[] args) throws Exception {
     isolation();
+    deepDirectories();
     quota();
     if (args.length == 1) kotlin(Path.of(args[0]));
     silence();

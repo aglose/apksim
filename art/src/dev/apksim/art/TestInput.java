@@ -84,7 +84,7 @@ final class TestInput {
       if (k.action == 1 && (k.flags & 32) == 0) app.commands.back();
       return true;
     }
-    if (k.action == 0 && (k.isPrintingKey() || k.code >= 19 && k.code <= 23 || k.code == 61 || k.code == 66 || k.code == 67))
+    if (k.action == 0 && (k.isPrintingKey() || Keys.isConfirmKey(k.code) || k.code >= 19 && k.code <= 22 || k.code == 61 || k.code == 67))
       app.windows.touchMode(false);
     app.windows.keyEvent(window, k);
     return true;

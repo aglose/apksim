@@ -479,6 +479,13 @@ The ART transport handles `shell:`, `exec:` and single-command shell v2 with sep
 `uiautomator dump [--compressed] [/dev/tty|FILE]` and `apksim nodes`. Dump walks the real and virtual accessibility
 children, masks password fields and omits invisible nodes. An implicit VIEW launch pins the
 exported activity or alias before resuming the task and checks that it remains enabled afterward.
+Before the first activity, ART answers `dumpsys window` and `dumpsys activity` with null focus and
+resumed activity. This lets an instrumentation fixture inspect focus during teardown (`Target28Test`).
+ART also accepts a leading `/system/bin/`, `touch`, `ls -a` and `ls -A` within the simulated file system.
+`am broadcast` waits up to ten seconds for the local ordered result, including asynchronous completion.
+`dumpsys alarm` shows the guest's alarm tags, windows and flags. The simulated shell has its own serial.
+Java log filtering uses tag and default log properties. Native property reads report UTF-8 byte lengths
+(`ShellCommandTest`, `LogTagTest`, `BuildPropertiesTest`, `AdbTest` and `ArmJniTest`).
 `AdbSync` implements v1 STAT/LIST/SEND/RECV on `/sdcard` and `/storage/emulated/0` (shared guest storage)
 and `/data/local/tmp` (a separate GuestFiles map for this adb server). Each push stages a hidden sibling
 until DONE. The latter volume never enters the app's data slot or file observers, is unavailable to guest

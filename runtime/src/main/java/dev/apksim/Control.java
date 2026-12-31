@@ -99,25 +99,14 @@ final class Control {
           }
         }
         if (args[0].equals("stream")) {
-          // stream [QUALITY] [CODEC [KBPS] [still]] [bars]: this connection becomes a stream of frames (FrameStream)
-          // until it closes: JPEG, or the first supported video codec from CODEC (e.g. `h264`, `vp9`, `vp9,h264`);
-          // the answer names the chosen codec when one was asked. With `bars`, the system bars are drawn into the
-          // frames (StreamBars). With `still` (video only), a settled screen is sent once more as a lossless PNG.
-          boolean bars = args.length > 1 && args[args.length - 1].equals("bars");
-          if (bars) args = java.util.Arrays.copyOf(args, args.length - 1);
-          boolean still = args.length > 4 && args[args.length - 1].equals("still");
-          if (still) args = java.util.Arrays.copyOf(args, args.length - 1);
-          String asked = args.length > 2 ? args[2] : null;
-          String chosen = asked == null ? "jpeg" : FrameStream.pickCodec(asked);
-          out.println(asked != null ? "ok stream " + chosen : "ok stream");
-          FrameStream.serve(s.getInputStream(), s.getOutputStream(), args.length > 1 ? Integer.parseInt(args[1]) : 80,
-              chosen, args.length > 3 ? Integer.parseInt(args[3]) : 4000, bars, still);
+          StreamEngine.install();
+          FrameStream.serve(args, s.getInputStream(), s.getOutputStream(), out);
           return;
         }
         if (args[0].equals("surfacewatch")) {
           // surfacewatch NAME: this connection becomes a feed of the screen as shared IOSurfaces, their Mach rights sent
           // to the host's service NAME (SharedSurface; Mac only).
-          if (!SharedSurface.serve(args, s, in, out)) continue;  // refused: still a control connection
+          if (!SharedSurface.serve(args, s, in, out, () -> submit(new Pending(new String[] {"redraw"})))) continue;  // refused: still a control connection
           return;
         }
         if (args[0].equals("framewatch")) {

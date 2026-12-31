@@ -29,7 +29,13 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
   /** Registered availability callbacks and the executor each hears on. */
   private static final Map<CameraManager.AvailabilityCallback, Executor> CALLBACKS = new LinkedHashMap<>();
   /** The cameras a client has open, by id: the device, so that closing an older one does not free a camera opened since. */
-  private static final Map<String, CameraDevice> OPEN = new LinkedHashMap<>();
+  private static final Map<String, Object> OPEN = new LinkedHashMap<>(); // CameraDevice or ShadowSimLegacyCamera
+
+  static int legacyCount() {
+    synchronized (CALLBACKS) {
+      return (int) OPEN.values().stream().filter(d -> d instanceof ShadowSimLegacyCamera).count();
+    }
+  }
 
   /** What the app asked of CameraManager, shown by the `camera` command and logged on stderr (issue 402). */
   private static final java.util.concurrent.atomic.AtomicInteger ID_LISTS = new java.util.concurrent.atomic.AtomicInteger();
@@ -65,13 +71,14 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
    * opens the camera again.
    */
   public static void reset() {
-    List<CameraDevice> left;
+    List<Object> left;
     synchronized (CALLBACKS) {
       left = new ArrayList<>(OPEN.values());
     }
-    for (CameraDevice device : left) {
+    for (Object device : left) {
       try {
-        closed(device);
+        if (device instanceof ShadowSimLegacyCamera legacy) legacy.release();
+        else closed((CameraDevice) device);
       } catch (java.util.concurrent.RejectedExecutionException e) {
         log("a callback's executor has ended: " + e);
       }
@@ -142,18 +149,27 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
     }
   }
 
-  private static void announce(CameraDevice device, boolean available) {
-    String id = device.getId();
+  static void announce(String id, Object device, boolean available) {
     List<Map.Entry<CameraManager.AvailabilityCallback, Executor>> to;
+    Object previous = null;
     synchronized (CALLBACKS) {
       if (available) {
         if (!OPEN.remove(id, device)) return;
       } else {
         // Closed in onOpened already, and opened again there: that one is listed.
-        if (OPEN.containsKey(id) && FakeCamera.closing(device)) return;
-        if (OPEN.put(id, device) != null) return;
+        if (OPEN.containsKey(id)) {
+          if (device instanceof ShadowSimLegacyCamera) throw new RuntimeException("Camera already in use");
+          if (FakeCamera.closing((CameraDevice) device)) return;
+        }
+        previous = OPEN.put(id, device);
+        if (device instanceof ShadowSimLegacyCamera) OPENS.incrementAndGet();
       }
       to = new ArrayList<>(CALLBACKS.entrySet());
+    }
+    if (previous != null) {
+      // Camera2 took the device. It is still busy, so there is no change to announce.
+      if (previous instanceof ShadowSimLegacyCamera legacy) legacy.disconnected();
+      return;
     }
     for (Map.Entry<CameraManager.AvailabilityCallback, Executor> e : to) {
       CameraManager.AvailabilityCallback cb = e.getKey();
@@ -167,13 +183,24 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
 
   /** ShadowSimCameraDevice: the camera was closed (or disconnected). */
   static void closed(CameraDevice device) {
-    announce(device, true);
+    announce(device.getId(), device, true);
   }
 
   /** Every openCamera overload Robolectric shadows ends here. */
   @Override
   protected CameraDevice openCameraDeviceUserAsync(String cameraId, CameraDevice.StateCallback callback,
       Executor executor, int uid, int oomScoreOffset) {
+    checkPermission(cameraId);
+    CameraDevice device = super.openCameraDeviceUserAsync(cameraId, callback, executor, uid, oomScoreOffset);
+    OPENS.incrementAndGet();
+    log("openCamera " + cameraId);
+    announce(cameraId, device, false);
+    // onOpened may have run already, on the app's executor, and closed the camera before it was listed as open.
+    if (FakeCamera.closing(device)) closed(device);
+    return device;
+  }
+
+  static void checkPermission(String cameraId) {
     Context app = RuntimeEnvironment.getApplication();
     if (app != null && app.checkPermission(Manifest.permission.CAMERA, Process.myPid(), Process.myUid())
         != PackageManager.PERMISSION_GRANTED) {
@@ -181,12 +208,5 @@ public class ShadowSimCameraManager extends ShadowCameraManager {
       throw new SecurityException("validateClientPermissionsLocked: Permission Denial: can't use the camera pid="
           + Process.myPid() + ", uid=" + Process.myUid());
     }
-    CameraDevice device = super.openCameraDeviceUserAsync(cameraId, callback, executor, uid, oomScoreOffset);
-    OPENS.incrementAndGet();
-    log("openCamera " + cameraId);
-    announce(device, false);
-    // onOpened may have run already, on the app's executor, and closed the camera before it was listed as open.
-    if (FakeCamera.closing(device)) closed(device);
-    return device;
   }
 }

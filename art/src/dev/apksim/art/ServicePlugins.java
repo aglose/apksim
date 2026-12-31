@@ -846,33 +846,29 @@ public final class ServicePlugins implements AutoCloseable {
       Parcels.of(peer).writeObject(w);
     }
 
+    // The portable API sends a ParcelFileDescriptor. The platform codec already duplicates
+    // it once for the Parcel and once for each reader, including readers in a plugin.
     @Override public FdBox readFileDescriptorBox() {
-      Object o = Parcels.of(peer).readObject(current);
-      if (!(o instanceof Obj obj)) return null;
-      Obj dup = (Obj) current.call(obj, "dup", "()" + Descriptors.PFD);
-      return new GuestFd(current, dup);
+      Object o = Parcels.of(peer).readPlatform(current, Descriptors.PFD);
+      return o instanceof Obj obj ? new GuestFd(current, obj) : null;
     }
 
     @Override public void writeFileDescriptorBox(FdBox fd) {
-      if (fd == null) {
-        Parcels.of(peer).writeObject(null);
-      } else {
-        Obj dup = (Obj) current.call(((GuestFd) fd).pfd, "dup", "()" + Descriptors.PFD);
-        Parcels.of(peer).writeObject(dup);
-      }
+      if (fd == null) Parcels.of(peer).writeObject(null);
+      else Parcels.write(current, Descriptors.PFD, ((GuestFd) fd).pfd, Parcels.of(peer), 0);
     }
 
     @Override public BinderHandle readBinderHandle() {
-      Object o = Parcels.of(peer).readObject(current);
-      return o instanceof Obj obj ? new GuestBinder(current, obj) : null;
+      Obj obj = Parcels.of(peer).readBinder(current);
+      return obj != null ? new GuestBinder(current, obj) : null;
     }
 
     @Override public void writeEndpointBinder(Endpoint endpoint) {
-      Parcels.of(peer).writeObject(endpoint == null ? null : Binders.external(current, endpoint));
+      Parcels.of(peer).writeBinder(endpoint == null ? null : Binders.external(current, endpoint));
     }
 
     @Override public void writeBinderHandle(BinderHandle handle) {
-      Parcels.of(peer).writeObject(handle == null ? null : ((GuestBinder) handle).binder);
+      Parcels.of(peer).writeBinder(handle == null ? null : ((GuestBinder) handle).binder);
     }
 
     @Override public void writeExceptionValue(RuntimeException exception) {

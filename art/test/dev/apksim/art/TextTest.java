@@ -152,6 +152,51 @@ public final class TextTest {
     expect("two,  42", field.getText().toString());
     press(field, 279, 0, 10, 10);
     expect("two,  two 42", field.getText().toString());
+
+    field.setText("");
+    press(field, 29, 0x100000, 1, 1); // Caps Lock
+    press(field, 29, 0x100040, 2, 2); // Caps Lock and left Shift
+    press(field, 157, 0, 3, 3);
+    expect(!field.onKeyDown(151, Keys.make(vm, 0, 151, 0)), "numpad digit without Num Lock");
+    press(field, 151, 0x200000, 4, 4);
+    expect("Aa+7", field.getText().toString());
+    field.setText("a\ud83c\udde6\ud83c\udde7\ud83c\udde8b"); // pair, then an unpaired regional indicator
+    field.setSelection(7);
+    press(field, 67, 0, 5, 5);
+    press(field, 67, 0, 1, 1);
+    expect("ab", field.getText().toString());
+
+    field.setText("a\ud83d\udc4d\ud83c\udffd");
+    field.setSelection(5);
+    Obj connection = (Obj) field.onCreateInputConnection(vm.construct(InputConnections.INFO));
+    expect(2, InputConnections.backspaceCount(connection));
+    vm.call(connection, "deleteSurroundingTextInCodePoints", "(II)Z", 1, 0);
+    expect("a\ud83d\udc4d", field.getText().toString());
+  }
+
+  private static void editorInfo(Vm vm) {
+    Obj peer = vm.construct("Landroid/widget/EditText;", "(Landroid/content/Context;)V", vm.framework.stack.element().activity);
+    Text.Edit field = (Text.Edit) peer.data;
+    Obj info = vm.construct(InputConnections.INFO);
+    String selected = "(I)Ljava/lang/CharSequence;", adjacent = "(II)Ljava/lang/CharSequence;";
+    field.setText("before sample after");
+    field.setSelection(13, 7);
+    field.onCreateInputConnection(info);
+    field.setText("replacement");
+    expect("sample", vm.call(info, "getInitialSelectedText", selected, 0));
+    expect(!info.toString().contains("sample"), "surrounding text in diagnostics");
+    field.setInputType(0x81);
+    field.setSelection(0, 3);
+    field.onCreateInputConnection(info);
+    expect(null, vm.call(info, "getInitialSelectedText", selected, 0));
+    expect(null, vm.call(info, "getInitialTextAfterCursor", adjacent, 5, 0));
+    field.setInputType(1);
+    field.setText("a".repeat(2000) + "b".repeat(1100) + "c".repeat(500));
+    field.setSelection(2000, 3100);
+    field.onCreateInputConnection(info);
+    expect(null, vm.call(info, "getInitialSelectedText", selected, 0));
+    expect("a".repeat(1638), vm.call(info, "getInitialTextBeforeCursor", adjacent, 3000, 0));
+    expect("c".repeat(410), vm.call(info, "getInitialTextAfterCursor", adjacent, 3000, 0));
   }
 
   /** What a keyboard does to the text behind a BaseInputConnection. */
@@ -217,6 +262,7 @@ public final class TextTest {
     iterator(vm);
     editing(vm);
     keyboard(vm);
+    editorInfo(vm);
     String utils = "Landroid/text/TextUtils;", cs = "Ljava/lang/CharSequence;", text = "Ljava/lang/String;";
     Object[] checks = {
         "a, b", vm.callStatic(utils, "join", "(" + cs + "Ljava/lang/Iterable;)" + text, ", ", new java.util.ArrayList<>(java.util.List.of("a", "b"))),

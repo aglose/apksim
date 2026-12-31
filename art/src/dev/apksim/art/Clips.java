@@ -185,15 +185,16 @@ final class Clips {
 
   private static Object board(Vm vm, String method, Object[] a) {
     Board board = vm.state(Board.class, v -> new Board());
+    Obj clip = method.startsWith("get") || method.startsWith("has") ? current(vm) : null;
     switch (method) {
-      case "setPrimaryClip(" + CLIP + ")V" -> set(vm, board, (Obj) Objects.requireNonNull(a[0], "clip"));
-      case "clearPrimaryClip()V" -> set(vm, board, null);
-      case "getPrimaryClip()" + CLIP -> { return board.clip; }
-      case "getPrimaryClipDescription()" + ABOUT -> { return board.clip == null ? null : ((Clip) board.clip.data).description; }
-      case "hasPrimaryClip()Z" -> { return board.clip == null ? 0 : 1; }
-      case "getText()" + C -> { return board.clip == null ? null : vm.call(((Clip) board.clip.data).items.get(0), "coerceToText", "(" + CONTEXT + ")" + C, vm.framework.app); }
-      case "hasText()Z" -> { return board.clip != null && ((Item) ((Clip) board.clip.data).items.get(0).data).text != null ? 1 : 0; }
-      case "setText(" + C + ")V" -> set(vm, board, a[0] == null ? null : clip(null, List.of("text/plain"), entry(a[0], null, null, null)));
+      case "setPrimaryClip(" + CLIP + ")V" -> set(vm, (Obj) Objects.requireNonNull(a[0], "clip"));
+      case "clearPrimaryClip()V" -> set(vm, null);
+      case "getPrimaryClip()" + CLIP -> { return clip; }
+      case "getPrimaryClipDescription()" + ABOUT -> { return clip == null ? null : ((Clip) clip.data).description; }
+      case "hasPrimaryClip()Z" -> { return clip == null ? 0 : 1; }
+      case "getText()" + C -> { return clip == null ? null : vm.call(((Clip) clip.data).items.get(0), "coerceToText", "(" + CONTEXT + ")" + C, vm.framework.app); }
+      case "hasText()Z" -> { return clip != null && ((Item) ((Clip) clip.data).items.get(0).data).text != null ? 1 : 0; }
+      case "setText(" + C + ")V" -> set(vm, a[0] == null ? null : clip(null, List.of("text/plain"), entry(a[0], null, null, null)));
       case "addPrimaryClipChangedListener(" + LISTENER + ")V" -> { synchronized (board) { board.listeners.add(a[0]); } }
       case "removePrimaryClipChangedListener(" + LISTENER + ")V" -> { synchronized (board) { board.listeners.removeIf(l -> l == a[0]); } }
       default -> { return Platform.MISSING; }
@@ -201,12 +202,26 @@ final class Clips {
     return null;
   }
 
-  private static void set(Vm vm, Board board, Obj clip) {
+  /** The device has one clipboard: with several processes of the app, the default one holds it. */
+  static Obj current(Vm vm) {
+    if (vm.processes != null && vm.processes.isOther()) return vm.processes.clip();
+    Board board = vm.state(Board.class, v -> new Board());
+    synchronized (board) { return board.clip; }
+  }
+
+  static void set(Vm vm, Obj clip) {
+    if (vm.processes != null && vm.processes.isOther()) { vm.processes.setClip(clip); return; }
+    Board board = vm.state(Board.class, v -> new Board());
+    synchronized (board) { board.clip = clip; }
+    changed(vm);
+    if (vm.processes != null) vm.processes.clipChanged();
+  }
+
+  /** Tells this process's listeners. */
+  static void changed(Vm vm) {
+    Board board = vm.state(Board.class, v -> new Board());
     List<Object> told;
-    synchronized (board) {
-      board.clip = clip;
-      told = List.copyOf(board.listeners);
-    }
+    synchronized (board) { told = List.copyOf(board.listeners); }
     for (Object listener : told) vm.framework.loopers.postMain(() -> vm.call(listener, "onPrimaryClipChanged", "()V"));
   }
 }

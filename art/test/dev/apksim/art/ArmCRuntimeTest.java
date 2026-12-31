@@ -19,6 +19,7 @@ final class ArmCRuntimeTest {
       NativeWay.enable(vm, apk);
       ArmCRuntimeTest test = new ArmCRuntimeTest(vm.natives.armRuntime());
       test.text();
+      test.wide();
       test.numbers();
       test.time();
       test.environment();
@@ -106,6 +107,88 @@ final class ArmCRuntimeTest {
     check("hello", mem.string(c, 16));
     check(3, call("strlen", "a\u00e9"));
     check(0, call("strcasecmp", "HeLLo", "hEllO"));
+    check(7, call("regcomp", out, "[abc", 1));
+    check(8, call("regcomp", out, "(abc", 1));
+    check(11, call("regcomp", out, "[z-a]", 1));
+    mem.fill(out, 8, 0x55);
+    check(out, call("__gnu_strerror_r", 99999, out, 4));
+    check("Unk", mem.string(out, 4));
+    check(0x55, mem.read(out + 4, 1));
+    check(4096, call("pathconf", "/", 5));
+
+    // The last byte completes the character. Only the next call returns its low
+    // surrogate, without touching the following character or the rest of the buffer.
+    long rocket = text("\ud83d\ude80x"), state = mem.allocate(8);
+    mem.fill(out, 8, 0x55);
+    check(-2, call("mbrtoc16", out, rocket, 3, state));
+    check(1, call("mbrtoc16", out, rocket + 3, 2, state));
+    check(0, call("mbsinit", state));
+    check(-3, call("mbrtoc16", out + 2, rocket + 4, 1, state));
+    check(0x55555555de80d83dL, mem.read(out, 8));
+    check(1, call("mbsinit", state));
+    check(1, call("mbrtoc16", out, rocket + 4, 1, state));
+    check((int) 'x', mem.read(out, 2));
+    check(0, call("c16rtomb", out, 0xd83d, state));
+    fails(84, call("c16rtomb", out, (int) 'x', state));
+    check(1, call("mbsinit", state));
+    // Each function has its own implicit state on a thread.
+    check(4, call("mbrtoc16", out, rocket, 4, 0));
+    check(1, call("mbrtoc32", out + 4, rocket + 4, 1, 0));
+    check(-3, call("mbrtoc16", out + 2, rocket + 4, 1, 0));
+    check(0x00000078de80d83dL, mem.read(out, 8));
+    check(0, call("c16rtomb", out, 0xd83d, 0));
+    check(4, call("c16rtomb", out, 0xde80, 0));
+    check(mem.read(rocket, 4), mem.read(out, 4));
+  }
+
+  private long wide(String value) {
+    int[] points = value.codePoints().toArray();
+    long ptr = mem.allocate(4 * (points.length + 1));
+    for (int i = 0; i < points.length; i++) mem.write(ptr + 4L * i, 4, points[i]);
+    return ptr;
+  }
+
+  private void wide() {
+    long count = mem.allocate(4), word = wide("é🚀a");
+    check("UTF-8", mem.string(call("nl_langinfo_l", 1, -1)));
+    check("", mem.string(call("nl_langinfo", 999)));
+    check(0, call("wcsncasecmp_l", word, wide("É🚀Z"), 2, -1));
+    check(3, call("wcswidth", wide("e\u0301中a"), 3));
+    check(-1, call("wcswidth", wide("a\n"), 2));
+    check(3, call("wcsxfrm", 0, word, 0));
+    mem.fill(out, 12, 0x55);
+    check(3, call("wcsxfrm_l", out, word, 2, -1));
+    check(0xe9, mem.read(out, 8));
+    check(0x55, mem.read(out + 8, 1));
+    prints("é|é🚀", "%.5ls|%.6ls", word, word); // precision in bytes, no half-character
+    check(8, call("swprintf", out, 9, wide("€%4.2ls|%.1s%n!"), word, "中b", count));
+    check(7, mem.read(count, 4));
+    check(0, call("wcscmp", out, wide("€  é🚀|中!")));
+    check(-1, call("swprintf", out, 3, wide("%ls"), word));
+    check(2, call("swscanf", wide("é🚀 中ab"), wide("%2ls %2s%n"), out, out + 16, count));
+    check(0, call("wcscmp", out, wide("é🚀")));
+    check("中a", mem.string(out + 16));
+    check(5, mem.read(count, 4));
+    check(1, call("sscanf", "é🚀!", "%2ls%n", out, count));
+    check(6, mem.read(count, 4));
+    check(0, call("wcscmp", out, wide("é🚀")));
+    check(1, call("swscanf", wide("é漢字"), wide("%l[é漢]"), out));
+    check(0, call("wcscmp", out, wide("é漢")));
+    mem.write(out + 100, 2, 0xc2); // incomplete UTF-8, terminated
+    fails(84, call("swprintf", out, 4, wide("%s"), out + 100));
+
+    // A character spanning two reads stays available after a scanset stops before it.
+    long path = text(rt.vm.storage.tempDir() + "/wide.txt");
+    long file = call("fopen", path, "w");
+    check(8193, call("fwprintf", file, wide("%ls🚀!"), wide("a".repeat(8191))));
+    check(file, call("freopen", path, "r", file));
+    check(0, call("fwscanf", file, wide("%*l[a]%n"), count));
+    check(8191, mem.read(count, 4));
+    check(0x1f680, call("fgetwc", file));
+    check((int) '!', call("fgetwc", file));
+    check(-1, call("fgetwc", file));
+    check(0, call("fclose", file));
+    check(0, call("unlink", path));
   }
 
   private void numbers() {
@@ -136,6 +219,15 @@ final class ArmCRuntimeTest {
     check(951_782_400L, call("timegm", tm));
     check(19, call("strftime", out, 64, "%Y-%m-%d %H:%M:%S", tm));
     check("2000-02-29 00:00:00", mem.string(out, 64));
+    long date = text("Sun 7 MAY 2023!");
+    check(date + 14, call("strptime", date, "%a %d %B %Y", tm));
+    check(4, mem.read(tm + 16, 4));
+    check(123, mem.read(tm + 20, 4));
+    check(0, call("strptime", "13", "%m", tm));
+    long stamp = text("2026-12-31 12:34:56");
+    check(stamp + 19, call("strptime_l", stamp, "%F %T", tm, -1));
+    check(56, mem.read(tm, 4));
+    check(11, mem.read(tm + 16, 4));
   }
 
   private void environment() {

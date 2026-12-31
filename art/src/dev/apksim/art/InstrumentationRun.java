@@ -342,8 +342,8 @@ final class InstrumentationRun {
   }
 
   static int run(Path apk, Path testApk, Map<String, String> args, String locale, String device, String permissions,
-      Connectivity.Profile profile, boolean allowNative, boolean translateArm, List<Path> plugins, Main.Environment environment) throws Exception {
-    return run(apk, testApk, args, locale, device, permissions, profile, allowNative, translateArm, plugins, environment, Options.NONE);
+      Connectivity.Profile profile, GuestNatives.Mode nativeMode, List<Path> plugins, Main.Environment environment) throws Exception {
+    return run(apk, testApk, args, locale, device, permissions, profile, nativeMode, plugins, environment, Options.NONE);
   }
 
   private record WorkerUnit(String nonce, String number, Map<String, String> args) {}
@@ -393,7 +393,7 @@ final class InstrumentationRun {
   }
 
   static int run(Path apk, Path testApk, Map<String, String> args, String locale, String device, String permissions,
-      Connectivity.Profile profile, boolean allowNative, boolean translateArm, List<Path> plugins, Main.Environment environment,
+      Connectivity.Profile profile, GuestNatives.Mode nativeMode, List<Path> plugins, Main.Environment environment,
       Options options) throws Exception {
     // A library's test APK tests itself: it is the app too.
     boolean self = java.nio.file.Files.isSameFile(apk, testApk) || java.nio.file.Files.size(apk) == java.nio.file.Files.size(testApk) && java.nio.file.Files.mismatch(apk, testApk) == -1;
@@ -445,7 +445,7 @@ final class InstrumentationRun {
           unitArgs.putAll(unit.args);
           boolean list = Boolean.parseBoolean(unitArgs.get("log"));
           Outcome result = runOnce(apk, testApk, archive, tests, manifest, runner, files, unitArgs, locale, device,
-              permissions, profile, allowNative, translateArm, manager, environment, options,
+              permissions, profile, nativeMode, manager, environment, options,
               list ? null : bundles, list ? null : coverage, out, false);
           totalFailures += result.failures;
           brokenListeners += result.brokenListeners;
@@ -471,7 +471,7 @@ final class InstrumentationRun {
     Outcome result;
     try (ServicePlugins manager = plugins.isEmpty() || list ? null : ServicePlugins.open(null, plugins)) {
       result = runOnce(apk, testApk, archive, tests, manifest, runner, files, args, locale, device, permissions,
-          profile, allowNative, translateArm, manager, environment, options, bundles, coverage, out, true);
+          profile, nativeMode, manager, environment, options, bundles, coverage, out, true);
     } finally {
       if (coverage != null) coverage.write();
     }
@@ -545,7 +545,7 @@ final class InstrumentationRun {
 
   private static Outcome runOnce(Path apk, Path testApk, Apk archive, Apk tests, ArtManifest manifest, String runner,
       List<DexFile> files, Map<String, String> args, String locale, String device, String permissions,
-      Connectivity.Profile profile, boolean allowNative, boolean translateArm, ServicePlugins manager,
+      Connectivity.Profile profile, GuestNatives.Mode nativeMode, ServicePlugins manager,
       Main.Environment environment, Options options, TestBundles bundles, TestCoverage coverage,
       PrintStream out, boolean emitFooter) throws Exception {
     long start = System.nanoTime();
@@ -558,6 +558,7 @@ final class InstrumentationRun {
       environment.initialize(scanner, profile);
       scanner.framework.manifest = manifest;
       scanner.instrumentation = new InstrumentationApi(scanner, testApk, locale, tests.manifest(), args, options.testOutputs);
+      scanner.instrumentation.publish(scanner);
       suites = discover(scanner, tests, args);
     }
     if (deps != null) deps.finish("*", null);
@@ -675,7 +676,7 @@ final class InstrumentationRun {
             environment.apply(vm);
             if (manager != null) manager.attach(vm);
             vm.natives.moveSharedData = options.moveSharedData;
-            if (allowNative) vm.natives.enable(apk, translateArm);
+            vm.natives.enable(apk, nativeMode);
             vm.instrumentation.start(vm, runner, manifest.application());
             vm.instrumentation.grants = app.context.permissions.keep();
             for (String b : environment.broadcasts()) Broadcasts.sendShell(vm, b);

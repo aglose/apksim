@@ -17,6 +17,7 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
              [--allow-origin ORIGIN]... [--warm auto|on|off] [--warm-standby 0|1] [--core-dumps] [--move-shared-data] [--trust-proxy]
              [--public-origin URL] [--base-path /PATH] [--device-size NAME=WxH@DENSITY]... [--skins DIR]...
              [--allow-beam] [--beam-port N] [--offer-install] [--keep-max N] [--keep-days N] [--allow-share] [--max-viewers N]
+             [--engine apksim|art]
 ```
 
 - `--port` (default 8080) and `--bind` (default `127.0.0.1`). Binding anywhere but loopback needs `--token`, or
@@ -31,6 +32,11 @@ apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] 
   not a built-in one. The page's Device menu lists each (`GET /api/devices`), and `/ws?device=NAME` and the tab's
   `device NAME` accept it. `device` stays a checked name: a size spelled out by a client, or any other name, is refused
   (`/ws` falls back to the app's default device, else the phone; a command is answered `r refused`).
+- `--engine apksim|art` (default `apksim`): what runs the apps. With `art` every session runs in the ART engine
+  (docs/art.md); a catalog line's own ` -- --engine art` chooses it for that app alone. The tab has the same stream, sound, controls,
+  skins, links, sign-ins and network inspector. Not there yet: a warm standby (a first frame takes about 1.1 s), and H.264 and Opus on a
+  server that is not a Mac (JPEG and PCM there). A [local beam agent](beam.md#local-pages-with-art)
+  chooses its engine independently with `apksim beam --engine art`.
 - `--skins DIR` (repeatable): more folders of skins (docs/skins.md), searched after the store (docs/skins.md "Where skins are",
   `APKSIM_SKINS_DIR`) and `APKSIM_SKINS`. See "Skins" below.
 - `--idle SECONDS` (default 600): a session with no input for that long is stopped and its tab told so.
@@ -978,8 +984,10 @@ taken from the page's 120 ms margin, not added to when the sound plays. The end 
 it goes padded with silence as soon as the track pauses, stops or is flushed (ahead of its time: a player stops its
 track once it has written the last samples), and otherwise once the track has written nothing for 25 ms and what it
 wrote has played 40 ms ago, at most about 67 ms after its time, so a link of 40 ms each way still leaves it within the
-120. The page keeps a decoder per track for at most 30 s of silence (16 at most), and closes them all when its socket
-closes or the app restarts its process.
+120. With `--engine art`, the mixer copies sound in 10 ms blocks. While more samples are queued it can catch up
+after a late wake without the encoder putting silence in the middle of a clip. The page still drops late packets.
+It keeps a decoder per track for at most 30 s of silence (16 at most), and closes them all when its socket closes
+or the app restarts its process.
 
 Not done: a per-session switch for viewers, a beam session in a tab (the agent's route is not checked), sound in
 compare mode's panes, and a seekable resync beyond dropping late chunks. `scripts/audio-tap-check.py PORT CLIP.aac`

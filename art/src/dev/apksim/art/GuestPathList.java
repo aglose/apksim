@@ -58,7 +58,7 @@ final class GuestPathList implements Bridge.Internal, Vm.Data {
     for (Object item : elements) {
       if (!(item instanceof Obj o && o.data instanceof Element element)) continue;
       if (element.code == null) {
-        try (var in = vm.resources.classResource(name)) { if (in != null) out.add(GuestNet.apkUrl(vm, name)); }
+        vm.loaders.apkResources(name, out);
       } else element.code.resources(vm, name, out);
     }
   }

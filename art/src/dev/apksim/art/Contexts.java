@@ -15,6 +15,30 @@ final class Contexts {
 
   private Contexts() {}
 
+  // A display context knows its display but, unlike a window or activity, is not a UI context.
+  private enum Visual { NONE, DISPLAY, UI }
+  private static final String VISUAL = "@visual";
+
+  private static Visual visual(Obj context) {
+    for (Obj at = context; at != null; at = at.data instanceof Obj base ? base : null) {
+      if (at.data instanceof Screen || at.data instanceof Dialogs) return Visual.UI;
+      if (at.fields != null && at.fields.get(VISUAL) instanceof Visual kind) return kind;
+    }
+    return Visual.NONE;
+  }
+
+  static boolean ui(Obj context) { return visual(context) == Visual.UI; }
+  static boolean configured(Obj context) { return ui(context) || own(context) != null; }
+
+  private static Obj make(Vm vm, Visual kind) {
+    Obj made = vm.allocate(TYPE);
+    if (kind != Visual.NONE) Beans.set(made, VISUAL, kind);
+    return made;
+  }
+
+  static Obj activityBase(Vm vm) { return make(vm, Visual.UI); }
+  static Obj derived(Vm vm, Obj base) { return make(vm, visual(base)); }
+
   /** The resources of a context: its own for another configuration, or those of what it wraps. Null is the app's. */
   private static Obj own(Obj context) {
     for (Obj at = context; at != null; at = at.data instanceof Obj base ? base : null)
@@ -153,7 +177,8 @@ final class Contexts {
       case "grantUriPermission", "revokeUriPermission" -> { return null; }
       case "checkUriPermission", "checkCallingUriPermission", "checkCallingOrSelfUriPermission" -> {
         String authority = GuestUri.of(a[0]).authority();
-        return Packages.provider(vm, authority) != null ? 0 : -1;
+        if (SystemApps.PICKED.equals(authority)) return ((int) a[a.length - 1] & 2) == 0 ? 0 : -1; // the Mac's files are only read
+        return Packages.provider(vm, authority) != null || SystemApps.providerInfo(vm, authority) != null ? 0 : -1;
       }
     }
     switch (method) {
@@ -165,7 +190,9 @@ final class Contexts {
       case "getSystemService(" + S + ")Ljava/lang/Object;", "getSystemService(Ljava/lang/Class;)Ljava/lang/Object;" -> {
         if (a[0] == null) return null;
         String type = a[0] instanceof Vm.Type wanted ? wanted.descriptor() : Answers.service((String) a[0]);
+        if (Configs.WINDOW.equals(type)) StrictModes.context(vm, self, true, "WindowManager");
         if ("layout_inflater".equals(a[0]) || "Landroid/view/LayoutInflater;".equals(type)) return Platform.MISSING; // one per context: Layouts
+        if (Configs.WINDOW.equals(type) && self.data instanceof Screen screen) return screen.window.localWindowManager();
         if ("Lcom/google/wear/services/tiles/TilesManager;".equals(type) && vm.framework.profile.watch() && vm.framework.plugins != null)
           return vm.framework.plugins.tilesManager();
         if (type == null || Answers.service(Answers.serviceName(type)) == null) return null;
@@ -189,7 +216,7 @@ final class Contexts {
       }
       case "checkCallingPermission(" + S + ")I" -> { return context.permission((String) a[0]); }
       case "getDisplay()" + Configs.DISPLAY -> {
-        if (self == vm.framework.app) throw new Vm.Thrown(new UnsupportedOperationException("Tried to obtain display from a Context not associated with one. Only visual Contexts (such as "
+        if (visual(self) == Visual.NONE) throw new Vm.Thrown(new UnsupportedOperationException("Tried to obtain display from a Context not associated with one. Only visual Contexts (such as "
             + "Activity or one created with Context#createWindowContext) or ones created with Context#createDisplayContext are associated with displays. Other types of Contexts are typically related "
             + "to background entities and may return an arbitrary display."));
         return context.instance(Configs.DISPLAY);
@@ -198,14 +225,12 @@ final class Contexts {
       case "getDeviceId()I" -> { return 0; } // the default device, there are no virtual ones
       case "registerDeviceIdChangeListener(Ljava/util/concurrent/Executor;Ljava/util/function/IntConsumer;)V",
            "unregisterDeviceIdChangeListener(Ljava/util/function/IntConsumer;)V" -> { return null; } // so it never changes
-      case "isUiContext()Z" -> {
-        return Launches.screen(self) != null || self.fields != null && self.fields.containsKey("@windowType") ? 1 : 0;
-      }
+      case "isUiContext()Z" -> { return ui(self) ? 1 : 0; }
+      case "isConfigurationContext()Z" -> { return configured(self) ? 1 : 0; }
       case "getResources()" + RES -> { return resources(vm, self); }
       case "createConfigurationContext(" + Configs.CONFIG + ")" + TYPE -> {
-        Obj made = vm.allocate(TYPE);
+        Obj made = derived(vm, self);
         configure(vm, made, self, (Obj) java.util.Objects.requireNonNull(a[0]));
-        if (method.startsWith("createWindowContext(")) Beans.set(made, "@windowType", a[a.length - 2]);
         Themes.set(made, vm.framework.manifest == null || vm.framework.manifest.appInfo() == null ? 0 : vm.framework.manifest.appInfo().theme());
         return made;
       }
@@ -218,8 +243,15 @@ final class Contexts {
            "createWindowContext(Landroid/view/Display;ILandroid/os/Bundle;)" + TYPE,
            "createDisplayContext(Landroid/view/Display;)" + TYPE, "createWindowContext(ILandroid/os/Bundle;)" + TYPE -> {
         // One user, one display and one storage area: the same files and resources behind another object.
-        Obj made = vm.allocate(TYPE);
-        if (method.startsWith("createWindowContext(")) Beans.set(made, "@windowType", a[a.length - 2]);
+        Obj made = switch (name) {
+          case "createWindowContext" -> make(vm, Visual.UI);
+          case "createDisplayContext" -> {
+            if (a[0] == null) throw new Vm.Thrown(new IllegalArgumentException("display must not be null"));
+            yield make(vm, Visual.DISPLAY);
+          }
+          default -> derived(vm, self);
+        };
+        if (name.equals("createWindowContext")) Beans.set(made, "@windowType", a[a.length - 2]);
         Themes.set(made, vm.framework.manifest == null || vm.framework.manifest.appInfo() == null ? 0 : vm.framework.manifest.appInfo().theme());
         return made;
       }

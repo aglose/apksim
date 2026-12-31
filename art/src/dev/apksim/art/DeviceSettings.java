@@ -212,7 +212,7 @@ final class DeviceSettings {
            "secure.lock_screen_lock_after_timeout", "secure.default_input_method_subtype", "secure.skip_first_use_hints" -> "0";
       case "secure.long_press_timeout" -> "400";
       case "secure.default_input_method", "secure.enabled_input_methods" -> "com.android.inputmethod.latin/.LatinIME";
-      case "secure.immersive_mode_confirmations" -> "";
+      case "secure.immersive_mode_confirmations" -> "confirmed"; // no first-use prompt on this device
       case "secure.show_ime_with_hard_keyboard" -> "1";
       case "system.volume_music" -> String.valueOf(vm.call(context.instance(Sound.MANAGER), "getStreamVolume", "(I)I", 3));
       case "secure.navigation_mode" -> ArtSystemBars.of(vm).navButtons(vm.framework) ? "0" : "2";

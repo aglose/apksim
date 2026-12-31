@@ -4,6 +4,7 @@ import static dev.apksim.art.Gfx.bits;
 import static dev.apksim.art.Gfx.data;
 import static dev.apksim.art.Gfx.f;
 import static dev.apksim.art.Gfx.illegal;
+import dev.apksim.art.Tones.Value;
 import dev.apksim.art.Vm.Obj;
 import java.awt.Rectangle;
 import java.awt.geom.AffineTransform;
@@ -24,7 +25,8 @@ final class Bitmaps {
   private static final String OPTIONS = "Landroid/graphics/BitmapFactory$Options;";
   static final int DENSITY = 320; // of the display, and of bitmaps that name no other
 
-  /** The pixels behind a Bitmap. Every config keeps 8 bits per channel in memory. */
+  /** Premultiplied channels in the bitmap's space. F16 also keeps the actual half words:
+   * Java2D and the shader sampler can only see an eight-bit projection of those pixels. */
   static final class Pixels extends BufferedImage {
     String config = "ARGB_8888";
     int density = DENSITY, generation = 1;
@@ -32,6 +34,118 @@ final class Bitmaps {
     Patch patch;
     Object space;
     ArmBitmaps.Hardware hardware;
+    private long[] halves;
+
+    int spaceId() {
+      if (space == null) return config.equals("RGBA_F16") ? 2 : 0;
+      if (config.equals("ALPHA_8")) return 0;
+      int id = (int) data(space);
+      return config.equals("RGBA_F16") && id <= 1 ? id + 2 : id;
+    }
+
+    // Leave the old sRGB approximation for spaces for which we have no transfer or primaries.
+    int drawingSpace() {
+      int id = spaceId();
+      return Tones.rgbSpace(id) ? id : 0;
+    }
+
+    /** The codecs currently produce sRGB. Convert before any decoder-supplied drawing. */
+    void decodedSpace(Object target) {
+      if (target == null) return;
+      int to = (int) data(target);
+      if (to == 14 || to == 15 || to == 18) throw illegal("The color space must be RGB");
+      if (to == 0 || !Tones.rgbSpace(to)) return;
+      int[] dst = pixels(this);
+      for (int i = 0; i < dst.length; i++) dst[i] = recolor(dst[i], 0, to);
+      space = target;
+    }
+
+    boolean needsFit() { return config.equals("RGB_565") || config.equals("ALPHA_8") || config.equals("RGBA_F16"); }
+
+    // Lazily materialize the full-precision plane when starting from an eight-bit image.
+    long[] halves() {
+      if (halves == null) {
+        int[] src = pixels(this);
+        halves = new long[src.length];
+        for (int i = 0; i < src.length; i++) halves[i] = rgba(src[i]);
+      }
+      return halves;
+    }
+
+    void putHalf(int i, long rgba) {
+      halves()[i] = rgba;
+      pixels(this)[i] = projection(rgba);
+    }
+
+    Value color(int i) {
+      if (!config.equals("RGBA_F16")) return Tones.channels(Blend.straight(pixels(this)[i]), drawingSpace());
+      long v = halves()[i];
+      float a = component(v, 3), scale = a == 0 ? 0 : 1 / a;
+      int id = drawingSpace();
+      return new Value(new float[]{Tones.clamp(component(v, 0) * scale, id), Tones.clamp(component(v, 1) * scale, id),
+          Tones.clamp(component(v, 2) * scale, id), a}, id);
+    }
+
+    int pixel(int i) {
+      return drawingSpace() == 0 && !config.equals("RGBA_F16") ? Blend.straight(pixels(this)[i]) : color(i).argb();
+    }
+
+    void set(int i, int argb) {
+      if (config.equals("RGBA_F16")) putHalf(i, rgba(Tones.value(argb).convert(drawingSpace()), 1));
+      else {
+        if (drawingSpace() != 0) argb = Tones.value(argb).convert(drawingSpace()).channels();
+        pixels(this)[i] = fit(this, Blend.premultiply(argb));
+      }
+    }
+
+    /** Source and source-over with coverage, in premultiplied half-float channels. */
+    void fillHalf(Rectangle area, int[] mask, Value value, float fade, Blend mode) {
+      long[] dst = halves();
+      int[] view = pixels(this);
+      long src = rgba(value, fade);
+      float opacity = mode == Blend.SRC ? 1 : component(src, 3);
+      for (int y = 0, m = 0; y < area.height; y++) {
+        int i = (area.y + y) * getWidth() + area.x;
+        for (int x = 0; x < area.width; x++, i++, m++) {
+          float coverage = mask == null ? 1 : mask[m] / 255f;
+          if (coverage == 0) continue;
+          float keep = 1 - coverage * opacity;
+          long out = src;
+          if (keep != 0) {
+            out = 0;
+            for (int k = 0; k < 4; k++) {
+              float v = component(src, k) * coverage + component(dst[i], k) * keep;
+              out |= (long) Tones.half(v) << (16 * k);
+            }
+          }
+          dst[i] = out;
+          view[i] = projection(out);
+        }
+      }
+    }
+
+    /** Quantize the covered pixels after each eight-bit blend, before the next draw reads them. */
+    void finish(Rectangle area, int[] mask) {
+      int[] dst = pixels(this);
+      for (int y = 0, m = 0; y < area.height; y++) {
+        int i = (area.y + y) * getWidth() + area.x;
+        for (int x = 0; x < area.width; x++, i++, m++) {
+          if (mask != null && mask[m] == 0) continue;
+          dst[i] = fit(this, dst[i]);
+          if (halves != null) halves[i] = rgba(dst[i]);
+        }
+      }
+    }
+
+    void erase(Value value) {
+      value = value.convert(drawingSpace());
+      if (config.equals("RGBA_F16")) {
+        long v = rgba(value, 1);
+        if (halves == null) halves = new long[pixels(this).length];
+        Arrays.fill(halves, v);
+        Arrays.fill(pixels(this), projection(v));
+      } else Arrays.fill(pixels(this), fit(this, Blend.premultiply(value.channels())));
+    }
 
     Pixels(int w, int h) { super(w, h, TYPE_INT_ARGB_PRE); }
 
@@ -44,6 +158,41 @@ final class Bitmaps {
       patch = other.patch;
       return this;
     }
+  }
+
+  // Android's little-endian RGBA_F16 layout, including a full half for alpha.
+  private static long rgba(float r, float g, float b, float a) {
+    return Tones.half(r) | (long) Tones.half(g) << 16 | (long) Tones.half(b) << 32 | (long) Tones.half(a) << 48;
+  }
+
+  private static long rgba(Value value, float fade) {
+    float[] c = value.c();
+    float a = c[3] * fade;
+    return rgba(c[0] * a, c[1] * a, c[2] * a, a);
+  }
+
+  private static long rgba(int v) {
+    return rgba((v >> 16 & 255) / 255f, (v >> 8 & 255) / 255f, (v & 255) / 255f, (v >>> 24) / 255f);
+  }
+
+  private static float component(long v, int k) { return Tones.half((short) (v >>> (16 * k))); }
+
+  private static int projection(long v) {
+    int result = 0;
+    for (int i = 0; i < 4; i++) {
+      int channel = Math.max(0, Math.min(255, Math.round(component(v, i) * 255)));
+      result |= channel << (i == 3 ? 24 : 16 - i * 8);
+    }
+    return result;
+  }
+
+  static int drawingSpace(BufferedImage image) { return image instanceof Pixels p ? p.drawingSpace() : 0; }
+
+  static int recolor(int premultiplied, int from, int to) {
+    if (from == to || premultiplied == 0) return premultiplied;
+    // For 8-bit components sRGB and its extended variant coincide, as do the linear pair.
+    if (from <= 3 && to <= 3 && from % 2 == to % 2) return premultiplied;
+    return Blend.premultiply(Tones.channels(Blend.straight(premultiplied), from).convert(to).channels());
   }
 
   /** What is left of a recycled bitmap: it still answers its size. */
@@ -116,10 +265,12 @@ final class Bitmaps {
     if (from instanceof Pixels p) out.like(p);
     out.config = config;
     if (config.equals("RGB_565")) out.alpha = false;
+    if (config.equals("ALPHA_8")) out.space = null;
     out.mutable = mutable;
     int[] src = pixels(from), dst = pixels(out);
     if (config.equals("ALPHA_8") || config.equals("RGB_565")) for (int i = 0; i < src.length; i++) dst[i] = fit(out, src[i]);
     else System.arraycopy(src, 0, dst, 0, src.length);
+    if (config.equals("RGBA_F16") && from instanceof Pixels p && p.halves != null) out.halves = p.halves.clone();
     return out;
   }
 
@@ -129,6 +280,10 @@ final class Bitmaps {
     out.patch = null;
     int[] from = pixels(src), to = pixels(out);
     for (int row = 0; row < h; row++) System.arraycopy(from, (y + row) * src.getWidth() + x, to, row * w, w);
+    if (src instanceof Pixels p && p.halves != null) {
+      out.halves = new long[w * h];
+      for (int row = 0; row < h; row++) System.arraycopy(p.halves, (y + row) * src.getWidth() + x, out.halves, row * w, w);
+    }
     return out;
   }
 
@@ -144,7 +299,16 @@ final class Bitmaps {
     from.filter = filter;
     int[] to = pixels(out);
     double dx = (double) src.getWidth() / w, dy = (double) src.getHeight() / h;
-    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) to[y * w + x] = from.at((x + .5) * dx, (y + .5) * dy);
+    if (!filter && src instanceof Pixels p && p.halves != null) {
+      int[] view = pixels(src);
+      out.halves = new long[w * h];
+      for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        int at = (int) ((y + .5) * dy) * src.getWidth() + (int) ((x + .5) * dx);
+        out.halves[y * w + x] = p.halves[at];
+        to[y * w + x] = view[at];
+      }
+    } else for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+      to[y * w + x] = fit(out, from.at((x + .5) * dx, (y + .5) * dy));
     return out;
   }
 
@@ -250,7 +414,7 @@ final class Bitmaps {
       case "setHasMipMap" -> p.mipmap = (int) a[0] != 0;
       case "hasGainmap" -> { return 0; }
       case "getGainmap" -> { return null; }
-      case "getColorSpace" -> { return p.space != null ? p.space : Tones.space(vm, 0); }
+      case "getColorSpace" -> { return alphaOnly(p) ? null : Tones.space(vm, p.spaceId()); }
       case "setColorSpace" -> p.space = a[0];
       case "getRowBytes" -> { return w * bytes(p.config); }
       case "getByteCount", "getAllocationByteCount" -> { return w * h * bytes(p.config); }
@@ -261,26 +425,25 @@ final class Bitmaps {
       case "getNinePatchChunk" -> { return p.patch == null ? null : p.patch.chunk().clone(); }
       case "eraseColor" -> {
         writable(p);
-        int argb = a[0] instanceof Long l ? Tones.argb(l) : (int) a[0];
-        Arrays.fill(pixels(p), fit(p, Blend.premultiply(argb)));
+        p.erase(a[0] instanceof Long l ? Tones.value(l) : Tones.value((int) a[0]));
         p.generation++;
       }
       case "getPixel" -> {
         check(p, (int) a[0], (int) a[1]);
-        return Blend.straight(pixels(p)[(int) a[1] * w + (int) a[0]]);
+        return p.pixel((int) a[1] * w + (int) a[0]);
       }
       case "getColor" -> {
         check(p, (int) a[0], (int) a[1]);
-        return Tones.color(vm, Blend.straight(pixels(p)[(int) a[1] * w + (int) a[0]]));
+        return Tones.peer(vm, p.color((int) a[1] * w + (int) a[0]));
       }
       case "setPixel" -> {
         writable(p);
         check(p, (int) a[0], (int) a[1]);
-        pixels(p)[(int) a[1] * w + (int) a[0]] = fit(p, Blend.premultiply((int) a[2]));
+        p.set((int) a[1] * w + (int) a[0], (int) a[2]);
         p.generation++;
       }
       case "getPixels", "setPixels" -> {
-        int[] list = (int[]) a[0], own = pixels(p);
+        int[] list = (int[]) a[0];
         int at = (int) a[1], stride = (int) a[2], x = (int) a[3], y = (int) a[4], cw = (int) a[5], ch = (int) a[6];
         boolean set = name.startsWith("set");
         if (set) writable(p);
@@ -292,10 +455,13 @@ final class Bitmaps {
         if (Math.abs(stride) < cw) throw illegal("abs(stride) must be >= width");
         int last = at + (ch - 1) * stride;
         if (at < 0 || at + cw > list.length || last < 0 || last + cw > list.length) throw new Vm.Thrown(new ArrayIndexOutOfBoundsException());
+        int[] own = p.spaceId() == 0 ? pixels(p) : null;
         for (int j = 0; j < ch; j++) for (int i = 0; i < cw; i++) {
           int from = at + j * stride + i, to = (y + j) * w + x + i;
-          if (set) own[to] = fit(p, Blend.premultiply(list[from]));
-          else list[from] = Blend.straight(own[to]);
+          if (set) {
+            if (own == null) p.set(to, list[from]);
+            else own[to] = fit(p, Blend.premultiply(list[from]));
+          } else list[from] = own == null ? p.pixel(to) : Blend.straight(own[to]);
         }
         if (set) p.generation++;
       }
@@ -323,7 +489,8 @@ final class Bitmaps {
       case "extractAlpha" -> { return peer(vm, alpha(p, a)); }
       case "sameAs" -> {
         return a[0] instanceof Obj o && o.data instanceof Pixels q && q.getWidth() == w && q.getHeight() == h
-            && q.config.equals(p.config) && Arrays.equals(pixels(p), pixels(q)) ? 1 : 0;
+            && q.config.equals(p.config) && (p.config.equals("RGBA_F16") ? Arrays.equals(p.halves(), q.halves())
+                : Arrays.equals(pixels(p), pixels(q))) ? 1 : 0;
       }
       case "compress" -> {
         int quality = (int) a[1];
@@ -403,11 +570,8 @@ final class Bitmaps {
           else { int v = bytes.getShort(i * 2); own[i] = (v & 15) * 17 << 24 | (v >> 12 & 15) * 17 << 16 | (v >> 8 & 15) * 17 << 8 | (v >> 4 & 15) * 17; }
         }
         case "RGBA_F16" -> {
-          for (int k = 0; k < 4; k++) {
-            int shift = k == 3 ? 24 : 16 - 8 * k;
-            if (out) bytes.putShort(i * 8 + 2 * k, (short) Tones.half((c >>> shift & 255) / 255f));
-            else own[i] = own[i] & ~(255 << shift) | Math.min(255, Math.max(0, Math.round(Tones.half(bytes.getShort(i * 8 + 2 * k)) * 255))) << shift;
-          }
+          if (out) bytes.putLong(i * 8, p.halves()[i]);
+          else p.putHalf(i, bytes.getLong(i * 8));
         }
         default -> {
           if (out) bytes.putInt(i * 4, al << 24 | bl << 16 | g << 8 | r);
@@ -600,11 +764,16 @@ final class Bitmaps {
         p.density = to;
       }
       if (resourceDensity < 0) p.density = 0; // drawable-nodpi
+      p.decodedSpace(option(options, "inPreferredColorSpace", null));
       String config = option(options, "inPreferredConfig", null) instanceof Obj c ? (String) c.data : "ARGB_8888";
       if (config.equals("RGB_565") && !p.alpha || config.equals("RGBA_F16") || config.equals("HARDWARE")) p = convert(p, config, false);
       p.mutable = (int) option(options, "inMutable", 0) != 0;
       p.premultiplied = (int) option(options, "inPremultiplied", 1) != 0;
-      if (options != null) describe(vm, options, new Images.Info(image.mime(), p.getWidth(), p.getHeight()), p.getWidth(), p.getHeight());
+      if (options != null) {
+        describe(vm, options, new Images.Info(image.mime(), p.getWidth(), p.getHeight()), p.getWidth(), p.getHeight());
+        Beans.set(options, "outColorSpace", Tones.space(vm, p.spaceId()));
+        Beans.set(options, "outConfig", vm.framework.graphics.constant(CONFIG, p.config));
+      }
       if (option(options, "inBitmap", null) instanceof Obj reuse) {
         if (!(reuse.data instanceof Pixels old) || !old.mutable) throw illegal("Problem decoding into existing bitmap");
         if ((long) old.getWidth() * old.getHeight() * bytes(old.config) < (long) p.getWidth() * p.getHeight() * bytes(p.config))

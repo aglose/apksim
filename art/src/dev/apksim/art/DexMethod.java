@@ -21,6 +21,10 @@ class DexMethod extends CallTarget {
   long limit = Jit.USED;
   /** Set together with entry once the method has been compiled. */
   CallCode compiled;
+  /** The question that a mocking library put ahead of this method. Its {@code compiled} then asks it. */
+  volatile GuestMocks.Advised advised;
+  /** The method's own compiled code while it is advised. */
+  CallCode own;
   /** Compiled versions that start at a loop header, for a method which stays in one invocation. */
   Jit.Osr osr;
 
@@ -58,9 +62,26 @@ class DexMethod extends CallTarget {
   }
 
   @Override Object run(Vm vm, long[] p, Object[] r) {
+    GuestMocks.Advised a = advised;
+    if (a != null) {
+      int n = words(), from = plain ? registers - ins : 0;
+      long[] np = new long[Math.max(1, n)];
+      Object[] nr = new Object[n];
+      System.arraycopy(p, from, np, 0, n);
+      System.arraycopy(r, from, nr, 0, n);
+      Object result = a.run(np, nr);
+      p[0] = np[0];
+      return result;
+    }
     return plain ? Interpreter.run(vm, this, p, r) : vm.execute(this, p, r);
   }
 
+  /** The method's own code, whatever a mocking library put ahead of it. Leaves p and r as they were but for the result. */
+  Object original(Vm vm, long[] p, Object[] r) {
+    CallCode c = own;
+    if (c != null) return c.enter(p, r);
+    return !plain ? vm.execute(this, p, r) : interpret(vm, p, r);
+  }
 
 
   long executed() {
@@ -88,10 +109,13 @@ class DexMethod extends CallTarget {
 
   /** Runs with words in caller-owned arrays of at least {@code words()}. */
   Object invoke(Vm vm, long[] p, Object[] r) {
-    int n = words();
     CallCode c = compiled;
     if (c != null) return c.enter(p, r);
-    if (!plain) return vm.execute(this, p, r);
+    return !plain ? vm.execute(this, p, r) : interpret(vm, p, r);
+  }
+
+  private Object interpret(Vm vm, long[] p, Object[] r) {
+    int n = words();
     insns();
     long[] np = new long[Math.max(1, registers)];
     Object[] nr = new Object[registers];

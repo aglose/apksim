@@ -112,8 +112,14 @@ final class Processes {
         return null;
       }
       case "getProcessMemoryInfo([I)[Landroid/os/Debug$MemoryInfo;" -> {
-        Object all = Interpreter.newArray(vm, "[Landroid/os/Debug$MemoryInfo;", ((int[]) a[0]).length);
-        for (int i = 0; i < ((int[]) a[0]).length; i++) Interpreter.arrayPut(vm, all, i, memory(vm.allocate("Landroid/os/Debug$MemoryInfo;")));
+        int[] pids = (int[]) a[0];
+        Object all = Interpreter.newArray(vm, "[Landroid/os/Debug$MemoryInfo;", pids.length);
+        int mine = pid(), used = heapKiB();
+        for (int i = 0; i < pids.length; i++) {
+          Obj entry = vm.allocate("Landroid/os/Debug$MemoryInfo;");
+          memory(entry, pids[i] == mine ? used : 0);
+          Interpreter.arrayPut(vm, all, i, entry);
+        }
         return all;
       }
       // Every run is a fresh install: no earlier process of this app has ended.
@@ -144,14 +150,16 @@ final class Processes {
     return Platform.MISSING;
   }
 
-  private static Obj memory(Obj info) {
+  private static int heapKiB() {
     Runtime heap = Runtime.getRuntime();
-    int used = (int) (heap.totalMemory() - heap.freeMemory() >> 10);
+    return (int) (heap.totalMemory() - heap.freeMemory() >> 10);
+  }
+
+  private static void memory(Obj info, int used) {
     Beans.set(info, "dalvikPss", used);
     Beans.set(info, "dalvikPrivateDirty", used);
     Beans.set(info, "totalPss", used);
     Beans.set(info, "totalPrivateDirty", used);
-    return info;
   }
 
   private static Object process(Vm vm, String method, Object[] a) {
@@ -211,7 +219,8 @@ final class Processes {
       case "getNativeHeapFreeSize()J" -> heap.freeMemory();
       case "getPss()J", "getRss()J" -> heap.totalMemory() - heap.freeMemory() >> 10;
       case "threadCpuTimeNanos()J" -> java.lang.management.ManagementFactory.getThreadMXBean().getCurrentThreadCpuTime();
-      case "getMemoryInfo(Landroid/os/Debug$MemoryInfo;)V" -> { memory((Obj) a[0]); yield null; }
+      case "attachJvmtiAgent(Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V" -> GuestMocks.agent((String) a[0]) ? null : Platform.MISSING;
+      case "getMemoryInfo(Landroid/os/Debug$MemoryInfo;)V" -> { memory((Obj) a[0], heapKiB()); yield null; }
       default -> Platform.MISSING;
     };
   }

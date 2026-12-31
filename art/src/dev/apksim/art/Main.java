@@ -4,10 +4,11 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.concurrent.TimeUnit;
 
-/** Entry point of the optional standalone interpreter. Native APK libraries require explicit consent. */
+/** Entry point of the optional standalone interpreter. Host JNI requires explicit consent. */
 public final class Main {
   private Path apk, token, shot, testApk, bundlesDir, coverageDir, testOutputs;
   private String apkSpec;
+  private final java.util.List<Path> peers = new java.util.ArrayList<>();
   private boolean bundlesAll, testWorker, pooled;
   private boolean waiting; // a standby's own launch
   private int bundlesMax = 50;
@@ -68,7 +69,8 @@ public final class Main {
   private boolean gles = true, moveSharedData;
   private boolean gapsFail;
   private Gpu.Renderer renderer = Gpu.Renderer.AUTO;
-  private boolean once, headless, quit, allowNative, translateArm, noNetwork, snapshot, realtimeClock, debug, traceSamples, launcher;
+  private boolean once, headless, quit, allowNative, noNative, translateArm, noNetwork, snapshot, realtimeClock, debug, traceSamples, launcher;
+  private GuestNatives.Mode nativeMode;
   private Path traceFile;
   private String preciseWaits;
   private final java.util.Set<String> uiInspect = new java.util.LinkedHashSet<>();
@@ -133,6 +135,7 @@ public final class Main {
       else if (arg.equals("--move-shared-data")) moveSharedData = true;
       else if (arg.equals("--gaps-fail")) gapsFail = true; // a test run's to its processes
       else if (arg.equals("--allow-native")) allowNative = true;
+      else if (arg.equals("--no-native")) noNative = true;
       else if (arg.equals("--no-network")) noNetwork = true;
       else if (arg.equals("--network-inspect")) networkInspect = true;
       else if (arg.equals("--no-network-inspect")) networkInspect = false;
@@ -364,6 +367,11 @@ public final class Main {
           case "--clock" -> clockSpec = value;
           case "--anim-scale" -> { animScale = Float.parseFloat(value); explicitAnimScale = true; }
           case "--broadcast" -> broadcasts.add(value);
+          case "--peer" -> {
+            if (peers.size() >= 32 || !value.endsWith(".apk") || value.contains("\n") || value.contains("\r"))
+              throw new IllegalArgumentException("--peer takes up to 32 local APKs");
+            peers.add(Path.of(value).toAbsolutePath());
+          }
           case "--processes" -> {
             if (!value.equals("one") && !value.equals("declared"))
               throw new IllegalArgumentException("--processes takes one or declared");
@@ -470,7 +478,7 @@ public final class Main {
     identity = new DeviceIdentity(features, build, serial, biometrics, new Camera.Options(camera, cameraSizes),
         new Microphone.Options(mic), audio, props);
     if (!engine.equals("art")) throw new IllegalArgumentException("expected --engine art");
-    if (translateArm && !allowNative) throw new IllegalArgumentException("--translate-arm64 requires --allow-native");
+    if (noNative && (allowNative || translateArm)) throw new IllegalArgumentException("--no-native cannot be combined with " + (allowNative ? "--allow-native" : "--translate-arm64"));
     if (wifiOpt != null || cellularOpt != null || wifiSignalOpt != null) {
       boolean w = wifiOpt != null ? wifiOpt : profile.initial().wifi();
       boolean c = cellularOpt != null ? cellularOpt : profile.initial().mobile();
@@ -487,8 +495,8 @@ public final class Main {
     }
     if (recording != null && allowNative && !translateArm)
       throw new IllegalArgumentException("--network replay cannot control host native code");
-    if (allowNative && noNetwork && !translateArm)
-      throw new IllegalArgumentException("--allow-native grants host access and cannot enforce --no-network");
+    if (allowNative && noNetwork && !translateArm && !Boolean.getBoolean("apksim.sandbox"))
+      throw new IllegalArgumentException("--allow-native grants host access and cannot enforce --no-network outside the Mac sandbox");
     if (apkSpec == null || (!ArtDownloader.isUrl(apkSpec) && (apk == null || !Files.isRegularFile(apk))))
       throw new IllegalArgumentException("expected a local APK, got " + apkSpec);
     if (!arguments.isEmpty() && testApk == null) throw new IllegalArgumentException("-e needs --instrument TEST.apk");
@@ -500,6 +508,8 @@ public final class Main {
       if ("mp4".equals(movieFormat)) System.err.println("[apksim] ART has no H.264 encoder, recording AVI instead");
     }
     if (testWorker && pooled) throw new IllegalArgumentException("--test-worker and --pooled cannot be combined");
+    if (!peers.isEmpty() && (declaredProcesses || child || testApk != null))
+      throw new IllegalArgumentException("--peer requires one process per app and no --instrument");
     if (noActivity && (activity != null || !launchFlags.isEmpty() || shot != null || once || testApk != null))
       throw new IllegalArgumentException("--no-activity cannot be combined with --activity, --ez, --es, --shot, --exit-after-first-frame or --instrument");
     if (noActivity) headless = true;
@@ -652,7 +662,7 @@ public final class Main {
       main.run();
       Standby.returned();
       // A native library's thread destructor that calls Java hangs a thread that ends after the VM has: this very one.
-      if (main.allowNative) Standby.exit(0);
+      if (main.nativeMode != GuestNatives.Mode.OFF) Standby.exit(0);
     } catch (Throwable t) { die(running[0], t); }
   }
 
@@ -688,6 +698,9 @@ public final class Main {
       StringWriter trace = new StringWriter();
       if (vm != null) try { vm.stack.print(vm, e.value, new PrintWriter(trace)); } catch (RuntimeException | Error ignored) {}
       CrashRecord.write(10, vm, trace.toString().isEmpty() ? e.getMessage() : trace.toString(), CrashRecord.enginesOwn(trace.toString()));
+      // As Android's own log has it: scripts, crash reporters and `apksim serve` look for these lines.
+      if (vm != null) System.err.println("E/AndroidRuntime: FATAL EXCEPTION: " + (vm.threads.isMain() ? "main" : Thread.currentThread().getName())
+          + "\nProcess: " + vm.framework.context.pkg + ", PID: " + ProcessHandle.current().pid());
       if (vm != null) try { vm.stack.print(vm, e.value, new PrintWriter(System.err)); }
       catch (RuntimeException | Error ignored) { System.err.println("  its stack trace failed: " + ignored); }
       // One that the engine's own Java threw: where, since the app has no part in it.
@@ -767,6 +780,7 @@ public final class Main {
     if (ArtDownloader.isUrl(apkSpec)) {
       apk = ArtDownloader.download(apkSpec, downloadHeaders, downloadNetrc, networkTrust);
     }
+    nativeMode = chooseNative();
     dev.apksim.net.HarFile.MatchConfig matchConfig = buildMatchConfig();
     Environment environment = new Environment(soft, nightMode, fontScale, location, sensors, dataFiles, sdcardFiles,
         bluetooth, peripherals, health, loadReplay(matchConfig), clockSpec, timezone, animScale, broadcasts, maxFps, identity,
@@ -783,8 +797,8 @@ public final class Main {
       var options = new InstrumentationRun.Options(bundleConfig, coverageDir, testOutputs, testWorker, pooled, running, nativeWebView, moveSharedData,
           declaredProcesses ? testChildFlags() : null, movieDir == null ? null
               : new TestMovies.Config(movieDir, movieMode.equals("all"), movieWidth, movieHeight, movieFps));
-      int code = InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, allowNative,
-          translateArm, plugins, environment, options);
+      int code = InstrumentationRun.run(apk, testApk, arguments, locale, device, permissions, profile, nativeMode,
+          plugins, environment, options);
       ArtRecorder.resetStaticFlags();
       if (Boolean.getBoolean("apksim.exitMarks")) exitMarks(code, watchdog);
       Standby.exit(code);
@@ -824,6 +838,7 @@ public final class Main {
     String target = noActivity ? null : archive.launchTarget(activity);
     Vm vm = new Vm(archive.files(), manifest.packageName());
     vm.framework.manifest = manifest;
+    if (!peers.isEmpty()) vm.framework.peers = new PeerApps(vm, peers);
     vm.framework.snapshot = snapshot;
     if (!uiInspect.isEmpty()) {
       vm.state(Inspection.class, unused -> new Inspection()).configureStartup(vm.framework, uiInspect);
@@ -870,8 +885,11 @@ public final class Main {
     vm.resources.configure(apk, archive.index(), locale);
     vm.framework.gaps.on = !gapsFail;
     environment.initialize(vm, profile);
-    if (port >= 0) control.audio = AudioFeed.of(vm);
-    if (port >= 0 && !mic.equals("off")) control.microphone = Microphone.of(vm);
+    if (control != null) {
+      if (port >= 0 && !mic.equals("off")) control.microphone = Microphone.of(vm);
+      if (control.inspector != null) vm.net.inspector.adopt(control.inspector);
+      control.inspector = vm.net.inspector;
+    }
     if (adbPort >= 0) AdbListeners.enable(vm);
     // One process runs one app. Its library formats and compares with the app's locale.
     java.util.Locale.setDefault(vm.resources.locale());
@@ -892,7 +910,7 @@ public final class Main {
     ArtSkin.of(vm).launch(app, environment.skin(), environment.explicitDevice(), environment.deviceKind());
     try (Database databases = app.database;
          AutoCloseable data = restarts.enter(vm, child ? null : slots, fresh,
-             !noRelaunch && !once && !allowNative && !nativeWebView && plugins.isEmpty()
+             !noRelaunch && !once && !allowNative && !translateArm && !nativeWebView && plugins.isEmpty()
                  && vm.processes == null && adbPort < 0 && recording == null);
          GuestThreads threads = vm.threads;
          ServicePlugins installed = plugins.isEmpty() ? null : ServicePlugins.open(vm, plugins);
@@ -900,11 +918,11 @@ public final class Main {
       // Share the control wait with guest loopers. A full queue already guarantees a wakeup.
       Control.Request wake = new Control.Request(null);
       vm.wakeup = () -> { if (!control.requests.contains(wake)) control.requests.offer(wake); };
-      if (allowNative) {
+      if (nativeMode != GuestNatives.Mode.OFF) {
         vm.natives.moveSharedData = moveSharedData;
-        vm.natives.enable(apk, translateArm);
+        vm.natives.enable(apk, nativeMode);
         if (!vm.natives.translates())
-          System.err.println("[apksim] --allow-native: APK native code has " +
+          System.err.println("[apksim] APK native code has " +
               (Boolean.getBoolean("apksim.sandbox") ? "this account's access to the host, inside the sandbox" : "unrestricted access to this host"));
       }
       environment.apply(vm, restarts.restarted());
@@ -945,6 +963,7 @@ public final class Main {
            Display window = headless || java.awt.GraphicsEnvironment.isHeadless() ? null :
           new Display(manifest.packageName(), control.requests, winOpts)) {
         activeWindow = window;
+        Pickers.of(vm).window = window == null ? null : window.frame();
         if (!noActivity || app.launcher.isShown()) {
           // The app can hold its first frame back until it has something to show.
           long hold = System.currentTimeMillis() + 15_000;
@@ -998,13 +1017,14 @@ public final class Main {
           threads.checkFailure();
           app.turn();
           if (app.finished()) break;
+          control.stream.turn(app, shown != app.frames());
           if (shown != app.frames()) {
             if (window != null) window.show(app, app.render());
             trim.drawn();
             shown = app.frames();
           }
           if (vm.recorder != null) vm.recorder.maybeCheckpoint(app, false);
-          long waitNs = app.nextDelayNanos();
+          long waitNs = SignIn.tick(vm, ScreenStream.limit(app.nextDelayNanos()));
           long waitMs = (waitNs + 999_999L) / 1_000_000L;
           long trimMs = trim.poll(waitMs);
           if (trimMs < waitMs) waitNs = trimMs * 1_000_000L;
@@ -1020,8 +1040,10 @@ public final class Main {
           if (r == null) continue;
           String line = r.line();
           if (r.window() && app.behind.away && !app.launcher.isShown()) line = "resume"; // a click on the home screen's place
+          else line = control.stream.input(app, line);
           boolean checked = line.startsWith("checked ");
           if (checked) line = line.substring(8);
+          if (held == null && !r.window()) log(line);
           held = LateTrees.of(vm).holds(vm, line) ? r : null;
           if (held != null) continue;
           String result;
@@ -1073,6 +1095,12 @@ public final class Main {
     };
   }
 
+  /** So that a scripted session can be followed afterwards. Not each move of a drag, nor what is typed. */
+  private static void log(String line) {
+    if (line.startsWith("touch move") || line.equals("redraw")) return;
+    System.err.printf("[apksim] control %tT %s%n", System.currentTimeMillis(), dev.apksim.CommandLog.shown(line.strip().split("\\s+")));
+  }
+
   private String answer(Vm vm, String line) throws IOException {
     if (line.equals("package")) return vm.framework.context.pkg;
     if (line.equals("ping")) return "pong";
@@ -1085,7 +1113,7 @@ public final class Main {
       if (activeWindow == null) return arg.isEmpty() ? "none" : "error: no window";
       return activeWindow.command(arg);
     }
-    if (line.equals("stats")) return Stats.read(vm.framework.frames(), vm.loaded(), vm.instructions()) + vm.jit.stats() + vm.natives.stats();
+    if (line.equals("stats")) return Stats.read(vm.framework.frames(), vm.loaded(), vm.instructions()) + " lastDown=" + vm.framework.windows.lastAt + vm.jit.stats() + vm.natives.stats();
     if (line.equals("uiautomator dump --compressed")) return AdbShell.dump(vm.framework, true);
     if (line.equals("uiautomator dump")) return AdbShell.dump(vm.framework);
     if (line.startsWith("settings ")) return DeviceSettings.shell(vm, AdbShell.words(line)).stripTrailing();
@@ -1095,6 +1123,20 @@ public final class Main {
     return vm.framework.command(line);
   }
 
+  /**
+   * As on a phone, and on the default engine, an app's libraries load without an option: on a Mac's processor inside the
+   * sandbox, else in the interpreter, which gives them no access to the host.
+   */
+  GuestNatives.Mode chooseNative() throws IOException {
+    // Leave the parsed options alone. Children get the same options and restarts reuse the same mode.
+    if (translateArm) return GuestNatives.Mode.INTERPRET;
+    if (allowNative) return GuestNatives.Mode.ALLOW_HOST;
+    if (noNative || java.util.Arrays.stream(new ApkIndex(apk).list("lib/arm64-v8a/")).noneMatch(name -> name.endsWith(".so")))
+      return GuestNatives.Mode.OFF;
+    return recording == null && HostArm.possible() && Boolean.getBoolean("apksim.sandbox")
+        ? GuestNatives.Mode.ARM64 : GuestNatives.Mode.INTERPRET;
+  }
+
   /** A call without an implementation fails in the processes of an app under test too, not only in the test's own. */
   private java.util.List<String> testChildFlags() {
     java.util.List<String> flags = childBaseFlags();
@@ -1102,7 +1144,7 @@ public final class Main {
     return flags;
   }
 
-  private java.util.List<String> childBaseFlags() {
+  java.util.List<String> childBaseFlags() {
     java.util.List<String> flags = new java.util.ArrayList<>();
     if (noNetwork) {
       flags.add("--no-network");
@@ -1117,6 +1159,7 @@ public final class Main {
     flags.add("--max-fps");
     flags.add(Integer.toString(maxFps));
     if (allowNative) flags.add("--allow-native");
+    if (noNative) flags.add("--no-native");
     if (translateArm) flags.add("--translate-arm64");
     if (moveSharedData) flags.add("--move-shared-data");
     if (!gles) { flags.add("--gles"); flags.add("off"); }

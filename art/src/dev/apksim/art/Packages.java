@@ -16,8 +16,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
- * PackageManager on a device with one installed package: the app. Everything it says comes from the app's manifest
- * and resource table. Another package's name is not found, as on a phone that does not have it.
+ * PackageManager uses the app's manifest and resource table. Under apksim os, PeerApps also
+ * supplies basic package and application information for visible peers.
  */
 final class Packages {
   static final String PM = "Landroid/content/pm/PackageManager;";
@@ -27,7 +27,7 @@ final class Packages {
   private static final int UID = 10000;
   private static final String WEBVIEW = "com.android.webview";
   private static final int WEBVIEW_UID = 10001;
-  private static final java.util.UUID INTERNAL = java.util.UUID.fromString("41217664-9172-527a-b3d5-edabb50a7d69"); // StorageManager.UUID_DEFAULT
+  static final java.util.UUID INTERNAL = java.util.UUID.fromString("41217664-9172-527a-b3d5-edabb50a7d69"); // StorageManager.UUID_DEFAULT
 
   static boolean hasWebView(Vm vm) { return vm.nativeWebView || dev.apksim.webview.Mac.installed(); }
 
@@ -139,21 +139,26 @@ final class Packages {
     if (manifest == null) return List.of();
     if (intent.component == null && intent.selector != null) intent = Intents.of(intent.selector);
     Packages packages = of(vm);
+    return resolve(vm, manifest, intent, kind, flags, packages);
+  }
+
+  /** A peer has its own enabled state. Only its manifest defaults are known until it receives the intent. */
+  static List<Found> resolve(Vm vm, ArtManifest manifest, Intents intent, Kind kind, int flags, Packages packages) {
     List<Found> found = new ArrayList<>();
     if (intent.component != null) {
-      Info info = intent.component.pkg().equals(pkg(vm)) ? manifest.component(kind, intent.component.name()) : null;
+      Info info = intent.component.pkg().equals(manifest.packageName()) ? manifest.component(kind, intent.component.name()) : null;
       // ActivityScenario's helpers and other explicitly named test activities live in the instrumentation APK.
-      if (info == null && kind == Kind.ACTIVITY && vm.instrumentation != null &&
+      if (packages != null && info == null && kind == Kind.ACTIVITY && vm.instrumentation != null &&
           intent.component.pkg().equals(vm.instrumentation.manifest.packageName()))
         info = vm.instrumentation.manifest.component(kind, intent.component.name());
-      if (info != null && (packages.enabled(info) || (flags & DISABLED) != 0)) found.add(new Found(info, null, 0));
+      if (info != null && ((packages == null ? info.enabled() : packages.enabled(info)) || (flags & DISABLED) != 0)) found.add(new Found(info, null, 0));
       return found;
     }
-    if (intent.packageName != null && !intent.packageName.equals(pkg(vm))) return found;
+    if (intent.packageName != null && !intent.packageName.equals(manifest.packageName())) return found;
     String type = intent.resolveType(vm);
     ArtFilter.Address address = address(intent.data);
     for (Info info : manifest.components(kind)) {
-      if (!packages.enabled(info) && (flags & DISABLED) == 0) continue;
+      if (!(packages == null ? info.enabled() : packages.enabled(info)) && (flags & DISABLED) == 0) continue;
       Found best = null;
       for (ArtFilter filter : info.filters()) {
         if ((flags & DEFAULT_ONLY) != 0 && !filter.categories.contains("android.intent.category.DEFAULT")) continue;
@@ -309,8 +314,8 @@ final class Packages {
           "applicationInfo", Beans.make(vm, P + "ApplicationInfo;", "packageName", "com.google.android.wearable.app", "enabled", 1));
       out.add(Beans.make(vm, P + "ResolveInfo;", "serviceInfo", svc, "priority", 0, "isDefault", 1));
     }
-    if (kind == Kind.ACTIVITY && Camera.capture(vm, Intents.of(intent)))
-      out.add(Beans.make(vm, P + "ResolveInfo;", "activityInfo", Camera.activityInfo(vm), "priority", -1, "isDefault", 1));
+    Component system = kind == Kind.ACTIVITY ? SystemApps.activity(vm, Intents.of(intent)) : null;
+    if (system != null) out.add(Beans.make(vm, P + "ResolveInfo;", "activityInfo", SystemApps.activityInfo(vm, system), "priority", -1, "isDefault", 1));
     return out;
   }
 
@@ -578,6 +583,8 @@ final class Packages {
           Obj service = vm.framework.plugins.serviceInfo(Component.of(a[0]));
           if (service != null) return service;
         }
+        Component wanted = name.equals("getActivityInfo") ? Component.of(a[0]) : null;
+        if (wanted != null && wanted.equals(SystemApps.PICKER)) return SystemApps.activityInfo(vm, wanted);
         return info(vm, component(vm, a[0], kind.get(), flags), flags);
       }
       case "queryIntentActivities", "queryIntentServices", "queryBroadcastReceivers", "queryIntentContentProviders" -> {
@@ -594,7 +601,8 @@ final class Packages {
       }
       case "resolveContentProvider" -> {
         Info info = provider(vm, (String) a[0]);
-        return info == null || !packages.enabled(info) && (flags & DISABLED) == 0 ? null : info(vm, info, flags);
+        if (info == null) return SystemApps.providerInfo(vm, (String) a[0]);
+        return !packages.enabled(info) && (flags & DISABLED) == 0 ? null : info(vm, info, flags);
       }
       case "queryContentProviders" -> {
         List<Object> found = new ArrayList<>();
@@ -605,7 +613,9 @@ final class Packages {
       case "getApplicationInfo" -> {
         if (pkg(vm).equals(a[0])) return application(vm, flags);
         if (hasWebView(vm) && WEBVIEW.equals(a[0])) return webView(vm, true);
-        Obj app = vm.framework.plugins == null ? null : vm.framework.plugins.packageInfo((String) a[0], true, flags);
+        Obj app = SystemApps.application(vm, (String) a[0]);
+        if (app == null && vm.framework.peers != null) app = vm.framework.peers.describe((String) a[0], true);
+        if (app == null && vm.framework.plugins != null) app = vm.framework.plugins.packageInfo((String) a[0], true, flags);
         if (app == null) throw missing(vm, a[0]);
         return app;
       }
@@ -613,7 +623,9 @@ final class Packages {
         String wanted = a[0] instanceof Obj versioned ? (String) vm.call(versioned, "getPackageName", "()" + S) : (String) a[0];
         if (pkg(vm).equals(wanted)) return packages.describe(flags);
         if (hasWebView(vm) && WEBVIEW.equals(wanted)) return webView(vm, false);
-        Obj info = vm.framework.plugins == null ? null : vm.framework.plugins.packageInfo(wanted, false, flags);
+        Obj info = SystemApps.pkg(vm, wanted);
+        if (info == null && vm.framework.peers != null) info = vm.framework.peers.describe(wanted, false);
+        if (info == null && vm.framework.plugins != null) info = vm.framework.plugins.packageInfo(wanted, false, flags);
         if (info == null) throw missing(vm, wanted);
         return info;
       }
@@ -622,6 +634,8 @@ final class Packages {
         ArrayList<Object> result = new ArrayList<>();
         result.add(app ? application(vm, flags) : packages.describe(flags));
         if (hasWebView(vm) && !WEBVIEW.equals(pkg(vm))) result.add(webView(vm, app));
+        SystemApps.installed(vm, result, app);
+        if (vm.framework.peers != null) vm.framework.peers.installed(result, app);
         if (vm.framework.plugins != null) vm.framework.plugins.installed(result, app, flags);
         return result;
       }
@@ -630,6 +644,7 @@ final class Packages {
       case "getPackageUid" -> {
         if (pkg(vm).equals(a[0])) return UID;
         if (hasWebView(vm) && WEBVIEW.equals(a[0])) return WEBVIEW_UID;
+        if (SystemApps.uid((String) a[0]) != null) return SystemApps.uid((String) a[0]);
         Integer pluginUid = vm.framework.plugins == null ? null : vm.framework.plugins.packageUid((String) a[0]);
         if (pluginUid != null) return pluginUid;
         throw missing(vm, a[0]);
@@ -713,11 +728,13 @@ final class Packages {
       case "getPackagesForUid(I)[" + S -> {
         if ((int) a[0] == UID) return new String[]{pkg(vm)};
         if (hasWebView(vm) && (int) a[0] == WEBVIEW_UID) return new String[]{WEBVIEW};
+        if (SystemApps.owner((int) a[0]) != null) return new String[]{SystemApps.owner((int) a[0])};
         return vm.framework.plugins == null ? null : vm.framework.plugins.packagesForUid((int) a[0]);
       }
       case "getNameForUid(I)" + S -> {
         if ((int) a[0] == UID) return pkg(vm);
         if (hasWebView(vm) && (int) a[0] == WEBVIEW_UID) return WEBVIEW;
+        if (SystemApps.owner((int) a[0]) != null) return SystemApps.owner((int) a[0]);
         String[] names = vm.framework.plugins == null ? null : vm.framework.plugins.packagesForUid((int) a[0]);
         return names != null && names.length > 0 ? names[0] : null;
       }

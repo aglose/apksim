@@ -154,6 +154,17 @@ The background agent is socket-activated by `launchd`: it uses 0 MB of memory un
             src="https://serve.example/..."></iframe>
     ```
 
+## Local pages with ART
+
+To try a trusted APK on the experimental ART engine, start `apksim beam --engine art` on your Mac.
+In a second terminal, run `apksim serve --allow-beam --apps APP.apk`. Open the localhost page and
+choose **On this Mac**. If you are moving a session from the server, clear **With its data** first.
+
+Only local pages can start these sessions. Beam still asks for permission unless you already trust the site.
+Each session starts fresh in the tab. The app runs offline, without native APK libraries, local backend
+forwarding or the tab relay. You cannot save the session, record it or move it into a simulator window.
+For the other features on this page, run the default agent with `apksim beam`.
+
 ## Security and the beam sandbox
 
 A beamed APK comes from a website, so Beam runs every instance inside a dedicated, fail-closed macOS `sandbox-exec` profile — stricter than a normal local launch.
@@ -185,6 +196,7 @@ A beamed APK comes from a website, so Beam runs every instance inside a dedicate
 |---|---|
 | `apksim beam install` / `uninstall` | Install or remove the socket-activated `launchd` agent and daily cache sweep |
 | `apksim beam` | Run the local Beam agent in the foreground |
+| `apksim beam --engine art` | Run trusted APKs offline from [local pages with ART](#local-pages-with-art) |
 | `apksim beam status` | Show whether the agent is installed, running, and list active sessions |
 | `apksim beam stop [--force]` | Stop the running agent (`--force` also ends detached sessions) |
 | `apksim beam saved` | List sessions you chose to keep on this Mac |

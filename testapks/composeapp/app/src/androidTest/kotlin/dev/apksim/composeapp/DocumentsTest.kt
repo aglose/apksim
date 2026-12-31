@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 /**
  * What an app does with a folder it was given (ACTION_OPEN_DOCUMENT_TREE): the system's documents provider over
  * /sdcard. The URI is written here as the chooser would give it; a device refuses one nobody granted, so all but the
- * app's own provider is for apksim, which does not check grants. ci-smoke chooses one (apksim://documents).
+ * app's own provider is for apksim, which does not check who reads. ci-smoke chooses one (apksim://documents).
  */
 @RunWith(AndroidJUnit4::class)
 class DocumentsTest {
@@ -39,7 +39,7 @@ class DocumentsTest {
   private val tree = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "primary:Saf Trips")
 
   @Before fun aFolder() {
-    assumeTrue("a device wants a grant", Build.FINGERPRINT == "robolectric")
+    assumeTrue("a device wants a grant", Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/"))
     folder.deleteRecursively()
     assertTrue(folder.mkdirs())
   }
@@ -155,6 +155,11 @@ class DocumentsTest {
   }
 
   @Test fun aFolderIsKept() {
+    if (Build.FINGERPRINT.startsWith("apksim/standalone/")) {  // that engine keeps what a chooser gave, as a device does (scripts/picker-check.py)
+      assertThrows(SecurityException::class.java) { resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+      assertEquals(listOf<Uri>(), resolver.persistedUriPermissions.map { it.uri })
+      return
+    }
     resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
     assertEquals(listOf(tree), resolver.persistedUriPermissions.map { it.uri })
   }

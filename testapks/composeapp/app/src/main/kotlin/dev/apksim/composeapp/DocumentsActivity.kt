@@ -1,14 +1,17 @@
 package dev.apksim.composeapp
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -47,6 +50,13 @@ class DocumentsActivity : androidx.activity.ComponentActivity() {
       val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         saved = "#${++saves} " + (if (uri == null) "cancelled" else runCatching { write(uri) }.getOrElse { "$it" })
       }
+      var files by rememberSaveable { mutableStateOf("none") }
+      var picks by rememberSaveable { mutableIntStateOf(0) }
+      val picked = { uris: List<Uri> ->
+        files = "#${++picks} " + (if (uris.isEmpty()) "cancelled" else runCatching { keep(uris) }.getOrElse { "$it" })
+      }
+      val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
+      val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(2), picked)
       var shared by rememberSaveable { mutableStateOf("none") }
       var shares by rememberSaveable { mutableIntStateOf(0) }
       val share = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { shared = "#${++shares} result ${it.resultCode}" }
@@ -58,6 +68,12 @@ class DocumentsActivity : androidx.activity.ComponentActivity() {
             Text("folder: $folder")
             Button({ save.launch("trip report.txt") }, Modifier.padding(top = 12.dp)) { Text("Export report") }
             Text("saved: $saved")
+            Row {
+              Button({ pick.launch(arrayOf("*/*")) }) { Text("Pick files") }
+              Button({ repeat(2) { pick.launch(arrayOf("*/*")) } }) { Text("Ask twice") }  // the second is cancelled
+            }
+            Button({ photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Pick two photos") }
+            Text("files: $files")
             Button({ share.launch(chooser("trip report words")) }, Modifier.padding(top = 12.dp)) { Text("Share report") }
             Button({ share.launch(chooser(null)) }) { Text("Share nothing") }
             Text("shared: $shared")
@@ -67,6 +83,15 @@ class DocumentsActivity : androidx.activity.ComponentActivity() {
         }
       }
     }
+  }
+
+  /** Keeps files chosen together, and says how many of them it may read and has kept. */
+  private fun keep(uris: List<Uri>): String {
+    for (uri in uris) contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    val kept = contentResolver.persistedUriPermissions.count { it.uri in uris && it.isReadPermission }
+    val read = uris.count { contentResolver.openInputStream(it)!!.use { s -> s.readBytes().isNotEmpty() } }
+    val may = uris.count { checkCallingOrSelfUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED }
+    return "${uris.size} files, $kept kept, $read read, $may allowed"
   }
 
   private fun chooser(text: String?) = Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share report")

@@ -41,7 +41,7 @@ def phoenix(java):
     # The helper needs the caller PID and a list of intents. Run the library's public
     # entry point via ExitActivity, not a bare start of the helper with empty extras.
     args = [java, "@art/jvm.options", "-jar", JAR, "--engine", "art", "--headless", "--no-network",
-            "--no-activity", "--control", "auto", "--timeout", "25", SAMPLE]
+            "--no-native", "--no-activity", "--control", "auto", "--timeout", "25", SAMPLE]
     with tempfile.TemporaryDirectory() as folder:
         log = Path(folder) / "restart.log"
         with log.open("wb") as out:
@@ -90,8 +90,7 @@ def phoenix(java):
 def launch(java, apk, name, arm64=False):
     args = [java, "@art/jvm.options", "-jar", JAR, "--engine", "art", "--headless", "--no-network",
             "--exit-after-first-frame", "--timeout", "25"]
-    if arm64:
-        args.extend(["--allow-native", "--translate-arm64"])
+    args.append("--translate-arm64" if arm64 else "--no-native")
     if name:
         args.extend(["--activity", name])
     try:

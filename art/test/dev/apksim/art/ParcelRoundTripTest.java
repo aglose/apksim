@@ -112,6 +112,30 @@ public final class ParcelRoundTripTest {
     expect(List.of(11, 13), Beans.list(to, ids).stream().map(Interpreter::identity).toList());
   }
 
+  private static void binders(Vm from, Vm to) throws Exception {
+    Obj binder = from.construct(Binders.BINDER);
+    try (Parcels out = new Parcels(); Parcels in = new Parcels()) {
+      Obj parcel = Parcels.peer(from, out);
+      from.call(parcel, "writeBinderList", "(Ljava/util/List;)V", java.util.Arrays.asList(binder, null));
+      from.call(parcel, "writeValue", "(Ljava/lang/Object;)V", binder);
+      out.writeInt(1234);
+      expect(4 + 2 * 28 + 4 + 28 + 4, out.rawSize());
+      to.processes.binders.decode(from.processes.binders.encode(out), in);
+      Obj copy = Parcels.peer(to, in);
+      Object[] values = (Object[]) to.call(copy, "createBinderArray", "()[" + Binders.IBINDER);
+      expect(2, values.length);
+      if (values[0] == null) throw new AssertionError("lost binder");
+      expect(null, values[1]);
+      expect(values[0], to.call(copy, "readValue", "(Ljava/lang/ClassLoader;)Ljava/lang/Object;", (Object) null));
+      expect(1234, in.readInt());
+      in.setPosition(4 + 24);
+      in.writeInt(0); // The stability word is ordinary data, checked when the binder is read.
+      in.setPosition(4);
+      expect(null, in.readBinder(to));
+      expect(32, in.position());
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     Vm from = new Vm(List.of(), "fixture"), to = new Vm(List.of(), "fixture");
     roundTrip(from, from);
@@ -120,6 +144,7 @@ public final class ParcelRoundTripTest {
       from.processes = local;
       to.processes = remote;
       roundTrip(from, to);
+      binders(from, to);
     }
     System.out.println("ParcelRoundTripTest passed");
   }

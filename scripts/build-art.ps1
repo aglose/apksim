@@ -23,10 +23,6 @@ $out = Join-Path $work 'art.jar'
 $new = Join-Path $scratch 'art.jar'
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'art/src') -Recurse -Filter '*.java' -File |
              Select-Object -ExpandProperty FullName)
-foreach ($name in 'Axml', 'BinderLink', 'CompatTable', 'DeviceProfile', 'NodeSelector', 'JsonOut', 'PropSpec', 'net/Json', 'net/Conditions', 'video/Mp4', 'video/Mp4Writer', 'video/WebM', 'video/OggOpus', 'video/MediaProbe', 'webview/BrowserProvider', 'webview/NativeBrowser', 'webview/PageScripts', 'DataSeeds', 'MicFeed', 'SdcardSeeds') {
-  $sources += Join-Path $root "runtime/src/main/java/dev/apksim/$name.java"
-}
-foreach ($name in 'DexFile', 'DexUnits', 'HiddenApiShape') { $sources += Join-Path $root "runtime/src/main/java/dev/apksim/dex/$name.java" }
 New-Item -ItemType Directory -Force -Path $classes | Out-Null
 try {
   # The ARM64 interpreter's memory and a standby's last shutdown hook use the JDK's own classes. --release hides them, so
@@ -43,7 +39,7 @@ try {
     Set-Content -LiteralPath $list -Encoding ascii
   Push-Location -LiteralPath $root
   try {
-    & $javac --release 17 -encoding UTF-8 -classpath $classes -d $classes "@$list"
+    & $javac --release 17 -encoding UTF-8 -classpath $classes -d $classes '@art/src/runtime-sources.args' "@$list"
   } finally {
     Pop-Location
   }

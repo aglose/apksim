@@ -463,6 +463,33 @@ public final class GuestNetworkParityTest {
       HttpURLConnection fw = (HttpURLConnection) GuestNet.url(vm, null, "http://insp.example.test/alias").openConnection();
       expect(200, fw.getResponseCode());
       expect("{\"a\":1,\"b\":\"old\"}", new String(fw.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+      expect("1", String.valueOf(fw.getHeaderField("X-Apksim-Rule") == null ? 0 : 1));
+      // What the target is sent: where the app meant it to go, without the headers recordings redact. Its redirect is the app's.
+      var asked = new java.util.concurrent.atomic.AtomicReference<com.sun.net.httpserver.Headers>();
+      var target = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+      target.createContext("/", ex -> {
+        asked.set(ex.getRequestHeaders());
+        ex.getResponseHeaders().add("Location", "/elsewhere");
+        ex.sendResponseHeaders(302, -1);
+        ex.close();
+      });
+      target.start();
+      String to = Base64.getEncoder().encodeToString(("http://127.0.0.1:" + target.getAddress().getPort() + "/t").getBytes(StandardCharsets.UTF_8));
+      Connectivity.command(vm, "rule clear");
+      Connectivity.command(vm, "rule add GET */alias forward 0 - " + to + " -");
+      HttpURLConnection sent = (HttpURLConnection) GuestNet.url(vm, null, "http://insp.example.test/alias").openConnection();
+      sent.setInstanceFollowRedirects(false);
+      sent.setRequestProperty("Authorization", "Bearer app-secret");
+      sent.setRequestProperty("X-Kept", "yes");
+      expect(302, sent.getResponseCode());
+      expect("http://insp.example.test/alias", asked.get().getFirst("X-Apksim-Original-Url"));
+      expect("yes", asked.get().getFirst("X-Kept"));
+      check(!asked.get().containsKey("Authorization"), "a forward rule passed on a redacted header");
+      target.stop(0);
+      HttpURLConnection gone = (HttpURLConnection) GuestNet.url(vm, null, "http://insp.example.test/alias").openConnection();
+      expect(502, gone.getResponseCode());
+      check(gone.getHeaderField("X-Apksim-Error") != null, "a forward target that is gone says why");
+      Connectivity.command(vm, "failures clear");
       expect("ok", Connectivity.command(vm, "rule clear"));
       expect("[]", Connectivity.command(vm, "rule list"));
 

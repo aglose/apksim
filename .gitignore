@@ -4,6 +4,7 @@ work/
 .gradle/
 build/
 build-t*/
+build-dexmaker/
 local.properties
 .DS_Store
 *.class

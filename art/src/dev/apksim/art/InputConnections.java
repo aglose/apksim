@@ -34,6 +34,21 @@ final class InputConnections {
     return self;
   }
 
+  /** The simulated keyboard's DEL on a platform field. Keep explicit requests from an IME
+   * in code points, and leave a custom editor in charge of its own buffer. */
+  static int backspaceCount(Obj connection) {
+    if (!(connection.data instanceof Base base) || base.field == null) return 1;
+    Text field = base.field;
+    Obj editable = field.getEditableText();
+    if (editable == null) return 1;
+    int end = field.getSelectionStart();
+    int[] composing = composing(field.vm, editable);
+    if (composing != null) end = Math.min(end, composing[0]);
+    if (end <= 0) return 1;
+    String text = editable.toString();
+    return text.codePointCount(Text.backspace(text, end), end);
+  }
+
   static boolean handles(String owner) { return owner.equals(INFO) || owner.equals(TYPE) || owner.equals(BASE) || owner.equals(WRAPPER); }
 
   static Object call(Vm vm, String owner, String method, Obj self, Object[] a) {
@@ -188,7 +203,32 @@ final class InputConnections {
     return 1;
   }
 
-  /** The text around the selection that an editor hands over at the start, from an offset into the whole. */
+  // Keep the snapshot out of the public fields printed by EditorInfo.toString().
+  private record Initial(String text, int offset, int from, int to) {}
+
+  /** Snapshot the text around the selection, never a password or a live Editable. */
+  static void initialText(Obj info, Object source, int offset) {
+    int start = (int) Beans.value(info, "initialSelStart", "I"), end = (int) Beans.value(info, "initialSelEnd", "I");
+    info.data = null;
+    if (Text.password((int) Beans.value(info, "inputType", "I")) || offset < 0 || start < offset || end < offset) return;
+    int from = Math.min(start, end) - offset, to = Math.max(start, end) - offset;
+    String text = source.toString();
+    if (to > text.length()) return;
+    if (text.length() > 2048) {
+      // EditorInfo keeps up to 2K UTF-16 units, preferring the text before the cursor.
+      int selection = to - from > 1024 ? 0 : to - from, room = 2048 - selection;
+      int after = Math.min(text.length() - to, room - Math.min(from, room * 4 / 5));
+      int first = Math.max(0, from - (room - after)), last = to + after;
+      if (first < from && Character.isLowSurrogate(text.charAt(first))) first++;
+      if (last > to && Character.isHighSurrogate(text.charAt(last - 1))) last--;
+      text = selection == to - from ? text.substring(first, last) : text.substring(first, from) + text.substring(to, last);
+      offset += first;
+      from -= first;
+      to = from + selection;
+    }
+    info.data = new Initial(text, offset, from, to);
+  }
+
   private static Object info(Vm vm, String method, Obj self, Object[] a) {
     if (method.equals("dump(Landroid/util/Printer;Ljava/lang/String;)V")) {
       // Diagnostic metadata only. Never include the initial surrounding text.
@@ -207,21 +247,20 @@ final class InputConnections {
       return null;
     }
     if (method.equals("setInitialSurroundingText(" + SEQUENCE + ")V") || method.equals("setInitialSurroundingSubText(" + SEQUENCE + "I)V")) {
-      Beans.set(self, "initialText", java.util.Objects.requireNonNull(a[0]).toString());
-      Beans.set(self, "initialOffset", a.length > 1 ? a[1] : 0);
+      initialText(self, java.util.Objects.requireNonNull(a[0]), a.length > 1 ? (int) a[1] : 0);
       return null;
     }
     if (!method.startsWith("getInitialText") && !method.startsWith("getInitialSelectedText") && !method.startsWith("getInitialSurroundingText"))
       return Beans.call(vm, INFO, method, self, a);
-    String text = (String) Beans.value(self, "initialText", SEQUENCE);
-    int offset = (int) Beans.value(self, "initialOffset", "I");
-    int start = (int) Beans.value(self, "initialSelStart", "I"), end = (int) Beans.value(self, "initialSelEnd", "I");
-    if (text == null || start < 0 || end < 0) return null;
-    int from = Math.min(start, end) - offset, to = Math.max(start, end) - offset;
-    if (from < 0 || to > text.length()) return null;
+    if (!(self.data instanceof Initial initial)) return null;
+    String text = initial.text;
+    int offset = initial.offset, from = initial.from, to = initial.to;
     if (method.startsWith("getInitialTextBefore")) return text.substring(Math.max(0, from - (int) a[0]), from);
     if (method.startsWith("getInitialTextAfter")) return text.substring(to, (int) Math.min(text.length(), (long) to + (int) a[0]));
-    if (method.startsWith("getInitialSelected")) return from == to ? null : text.substring(from, to);
+    if (method.startsWith("getInitialSelected")) {
+      int start = (int) Beans.value(self, "initialSelStart", "I"), end = (int) Beans.value(self, "initialSelEnd", "I");
+      return start < 0 || end < 0 || Math.abs(end - start) != to - from ? null : text.substring(from, to);
+    }
     int first = Math.max(0, from - (int) a[0]), last = (int) Math.min(text.length(), (long) to + (int) a[1]);
     return Beans.make(vm, SURROUNDING, "text", text.substring(first, last), "selectionStart", from - first, "selectionEnd", to - first, "offset", first + offset);
   }

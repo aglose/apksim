@@ -281,13 +281,13 @@ final class Commands {
     if (vm.recorder != null) {
       if (verb.equals("tap") || verb.equals("tap-text") || verb.equals("swipe") || verb.equals("drag")
           || verb.equals("touch") || verb.equals("key") || verb.equals("type") || verb.equals("type64")
-          || verb.equals("back") || verb.equals("open")) {
+          || verb.equals("back") || verb.equals("open") || verb.equals("paste")) {
         vm.recorder.maybeCheckpoint(fw, true);
       }
       if (ArtRecorder.inputOn && !verb.equals("tap") && !verb.equals("tap-text") && !verb.equals("swipe")
           && !verb.equals("drag") && !verb.equals("touch") && !verb.equals("key") && !verb.equals("type")
           && !verb.equals("type64")) {
-        vm.recorder.recordCommand(verb, arg);
+        vm.recorder.recordCommand(verb.equals("pick-device") ? "pick" : verb, arg);
       }
     }
     switch (verb) {
@@ -333,14 +333,8 @@ final class Commands {
       case "push" -> { return Broadcasts.of(vm).push(arg); }
       case "ble" -> { return Bluetooth.ble(vm, arg); }
       case "health" -> { return HealthConnect.of(vm).command(vm, arg); }
-      case "timezone" -> {
-        if (arg.isEmpty()) return TimeZone.getDefault().getID();
-        if (!java.util.Set.of(TimeZone.getAvailableIDs()).contains(arg.trim())) return "error: no time zone " + arg.trim();
-        TimeZone.setDefault(TimeZone.getTimeZone(arg.trim()));
-        if (fw.launcher.isShown()) fw.dirty = true;
-        if (vm.processes != null) vm.processes.deviceChanged("timezone", arg, "ok");
-        return "ok";
-      }
+      case "autofill" -> { return SignIn.command(vm, arg); }
+      case "timezone" -> { return timezone(vm, arg.trim()); }
       case "animscale" -> {
         if (arg.isEmpty()) return Float.toString(fw.animScale);
         try {
@@ -412,7 +406,9 @@ final class Commands {
         }
         return sb.length() == 0 ? "none" : sb.toString().replace('\n', ';');
       }
+      case "sysbars" -> { return ScreenStream.sysbars(fw); }
       case "system" -> {
+        if (fw.peers != null) return fw.peers.command(arg);
         if (arg.startsWith("broadcast ")) {
           byte[] raw = Base64.getDecoder().decode(arg.substring(10).trim());
           int n = vm.processes != null ? vm.processes.peerBroadcast(raw) : 0;
@@ -483,6 +479,29 @@ final class Commands {
         return result;
       }
       case "activity" -> { return s == null ? "none" : s.name(); }
+      case "pick", "pick-device" -> { return Pickers.of(vm).command(arg, verb.equals("pick-device")); }
+      case "clipboard" -> { return AppCommands.clipboard(vm, arg); }
+      case "memory" -> {
+        String done = AppCommands.memory(fw, arg);
+        if (vm.processes != null && done.equals("ok")) vm.processes.queryWork(new String[] {"memory", arg});
+        return done;
+      }
+      case "windows" -> { return AppCommands.windows(fw); }
+      case "tasks" -> { return AppCommands.tasks(fw, arg); }
+      case "a11y" -> { return arg.isBlank() ? AppCommands.audit(fw) : "error: usage: a11y"; }
+      case "alarms" -> { return AppCommands.work(vm, "alarms", GuestAlarms.of(vm).describe()); }
+      case "clear-text" -> { return arg.isBlank() ? AppCommands.clearText(fw) : "error: usage: clear-text"; }
+      case "paste" -> {
+        // A copied password often ends with a line break, which would be Enter.
+        String text = AppCommands.clipboardText(vm);
+        text = text == null ? "" : text.replace("\n", "").replace("\r", "");
+        if (!text.isEmpty()) {
+          if (fw.launcher.isShown() ? !fw.launcher.type(text) : !fw.input.type(text)) return "error: no focused text field";
+          if (vm.recorder != null) vm.recorder.recordType(text, fw.input.isPasswordInput(), true); // never what it says
+          if (!fw.finished()) fw.tick();
+        }
+        return "pasted " + text.length() + " characters";
+      }
       case "permission" -> { return fw.prompts.command(arg); }
       case "open" -> {
         String result = AdbShell.view(fw, arg);
@@ -608,6 +627,21 @@ final class Commands {
       }
     }
     return "ok";
+  }
+
+  static String timezone(Vm vm, String id) {
+    if (id.isEmpty()) return TimeZone.getDefault().getID();
+    if (!Arrays.asList(TimeZone.getAvailableIDs()).contains(id)) return "error: no time zone " + id;
+    applyTimezone(vm, id);
+    if (vm.processes != null) vm.processes.deviceChanged("timezone", id, "ok");
+    return "ok";
+  }
+
+  static void applyTimezone(Vm vm, String id) {
+    if (TimeZone.getDefault().getID().equals(id)) return;
+    TimeZone.setDefault(TimeZone.getTimeZone(id));
+    if (vm.framework.launcher.isShown()) vm.framework.dirty = true;
+    Broadcasts.of(vm).registered("android.intent.action.TIMEZONE_CHANGED", Map.of("time-zone", id));
   }
 
   private static final String WAC = "Lcom/google/android/wearable/compat/WearableActivityController;";

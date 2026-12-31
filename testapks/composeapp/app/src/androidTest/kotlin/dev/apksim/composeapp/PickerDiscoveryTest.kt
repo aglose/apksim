@@ -64,7 +64,7 @@ class PickerDiscoveryTest {
     )
     assertEquals(emptyList<Intent>(), picks.filter { it.resolveActivity(context.packageManager) == null })
     // Not a yes to every pick: nothing here has contacts.
-    assumeTrue("a device's contacts app", Build.FINGERPRINT == "robolectric")
+    assumeTrue("a device's contacts app", Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/"))
     assertNull(Intent(Intent.ACTION_PICK, Uri.parse("content://com.android.contacts/contacts")).resolveActivity(context.packageManager))
   }
 
@@ -84,7 +84,7 @@ class PickerDiscoveryTest {
     val pick = Intent(Intent.ACTION_PICK).setType("image/vnd.apksim.sample")
     val all = context.packageManager.queryIntentActivities(pick, PackageManager.MATCH_DEFAULT_ONLY).map { it.activityInfo.packageName }
     assertTrue("$all", context.packageName in all)
-    assumeTrue("a device asks which of several", Build.FINGERPRINT == "robolectric")
+    assumeTrue("a device asks which of several", Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/"))
     assertEquals(listOf(context.packageName, DOCUMENTS), all)
     assertEquals(SamplePickerActivity::class.java.name, pick.resolveActivity(context.packageManager).className)
   }

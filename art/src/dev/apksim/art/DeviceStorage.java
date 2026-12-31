@@ -5,7 +5,7 @@ import dev.apksim.art.Vm.Obj;
 /** android.os.Environment's folders and StatFs: the partitions of a phone with room left. ARM64 statfs() reports the same numbers. */
 final class DeviceStorage {
   static final String ENVIRONMENT = "Landroid/os/Environment;", STATS = "Landroid/os/StatFs;";
-  static final long BLOCK = 4096, BLOCKS = 16L << 20, FREE = 8L << 20;
+  static final long BLOCK = 4096, BLOCKS = 16L << 20;
   private static final String FILE = ")Ljava/io/File;";
 
   static Object call(Vm vm, String owner, String method, Obj self, Object[] a) {
@@ -22,13 +22,15 @@ final class DeviceStorage {
     };
     switch (method) {
       case "<init>(Ljava/lang/String;)V", "restat(Ljava/lang/String;)V" -> {
-        if (a[0] == null || !((String) a[0]).startsWith("/")) throw new Vm.Thrown(new IllegalArgumentException("Invalid path: " + a[0]));
+        if (a[0] == null || vm.storage.info((String) a[0]) == null)
+          throw new Vm.Thrown(new IllegalArgumentException("Invalid path: " + a[0]));
+        self.data = vm.storage.freeBlocks(); // StatFs holds a snapshot until restat succeeds.
         return null;
       }
       case "getBlockSize()I", "getBlockSizeLong()J" -> { return number(method, BLOCK); }
       case "getBlockCount()I", "getBlockCountLong()J" -> { return number(method, BLOCKS); }
-      case "getFreeBlocks()I", "getFreeBlocksLong()J", "getAvailableBlocks()I", "getAvailableBlocksLong()J" -> { return number(method, FREE); }
-      case "getFreeBytes()J", "getAvailableBytes()J" -> { return FREE * BLOCK; }
+      case "getFreeBlocks()I", "getFreeBlocksLong()J", "getAvailableBlocks()I", "getAvailableBlocksLong()J" -> { return number(method, (long) self.data); }
+      case "getFreeBytes()J", "getAvailableBytes()J" -> { return (long) self.data * BLOCK; }
       case "getTotalBytes()J" -> { return BLOCKS * BLOCK; }
       default -> { return Platform.MISSING; }
     }

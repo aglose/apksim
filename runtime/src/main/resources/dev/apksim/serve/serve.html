@@ -621,6 +621,11 @@ async function moveSession(to) {
     $("runOn").value = "mac"; pref("mac");
     return;
   }
+  if (to === "mac" && beam.art && $("moveData").checked) {
+    $("runOn").value = "server"; pref("server");
+    log("ART on this Mac starts fresh. Uncheck “With its data” to move without the app’s data.");
+    return;  // before handoff, which quits the app on the server
+  }
   dropHold(ws);  // the old side's session ends by the move: nothing to hold
   const gen = startGen, where = to === "mac" ? "this Mac" : "the server", q = sessionQuery();
   chip("Moving to " + where + "…");
@@ -1022,7 +1027,7 @@ function onText(t) {
     if (i.viewer) document.getElementById("watching").textContent = "Watching " + (i.app || "a session") + " (view only)";
     // Only the agent says it (docs/beam.md): a session on this Mac may keep its data when it ends.
     $("keepBox").hidden = typeof i.keep !== "boolean"; $("keep").checked = i.keep === true;
-    $("moveDataBox").hidden = typeof i.keep === "boolean" || $("runOn").hidden;  // a server session's move to this Mac
+    $("moveDataBox").hidden = ws.onMac || $("runOn").hidden;  // a server session's move to this Mac
     $("macRow").hidden = typeof i.keep !== "boolean";
     if (ws) ws.greeted = true;
     inWindow(i.attached === true);  // one taken back is the window's until this tab shows it (present): its `d` says so then
@@ -2255,6 +2260,7 @@ async function beamHello(asked) {
       return null;
     }
     beam.attach = h.attach === true && !embed;  // what runs in an embedded page is its host's to say
+    beam.art = h.engine === "art";
     beam.protocol = common; beam.ok = true; beam.inspect = h.inspect === "optional" || h.inspect === "on"; beam.adb = h.adb === true;
     if (asked) listDetached();
     if (h.trusted) loadMacSkins();  // found (now, or again after the browser's prompt): its skins, if it trusts this site

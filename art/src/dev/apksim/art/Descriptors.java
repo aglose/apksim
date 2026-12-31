@@ -843,11 +843,19 @@ final class Descriptors {
   }
 
   static final String JAVA = "Ljava/io/FileDescriptor;";
+  /** A number assigned to an empty descriptor is only a guest field. It never grants access to a host or guest file. */
+  static void number(Obj descriptor, int number) {
+    if (descriptor instanceof Handle || !(descriptor.data == null || "".equals(descriptor.data) || descriptor.data instanceof Integer))
+      throw new Vm.Thrown(new IllegalStateException("FileDescriptor is already in use"));
+    descriptor.data = number == -1 ? "" : Integer.valueOf(number);
+  }
+
   /** FileDescriptor.descriptor, a hidden field that native libraries read. */
   static int number(Vm vm, Obj descriptor) {
     if (descriptor instanceof Handle h) return h.owner.closed ? -1 : h.owner.number;
     Object data = descriptor.data;
     if (data == null || data.equals("")) return -1;
+    if (data instanceof Integer number) return number;
     if (data instanceof Fd fd) return fd.closed ? -1 : fd.number;
     if (data instanceof String standard) return java.util.List.of("in", "out", "err").indexOf(standard);
     Descriptors all = of(vm);

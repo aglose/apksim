@@ -101,6 +101,7 @@ final class Nodes {
     Beans.set(info, "focused", bit(w.focused));
     Beans.set(info, "selected", bit(w.selected));
     Beans.set(info, "heading", bit(w.heading));
+    Beans.set(info, "liveRegion", w.accessibilityLive);
     Beans.set(info, "visibleToUser", bit(w.attached && w.isShown() && w.getGlobalVisibleRect(vm.construct(Rects.TYPE))));
     int actions = 0x40 | 4 | 8; // accessibility focus, select and clear the selection, which any view may support
     if (w.enabled) {

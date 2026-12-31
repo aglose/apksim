@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit;
  * watcher at a time; it ends when its connection closes. Spike S1 (PR 585) measured the path: 0.2 ms
  * from present to the host against 7 ms over H.264.
  */
-final class SharedSurface {
+public final class SharedSurface {
   /** Lines and rings a watch may have waiting for its writer: about a quarter second of frames. */
   private static final int QUEUE = 32;
   /** After a dropped frame, how often the writer asks for the screen again until a surface is free. */
@@ -69,7 +69,7 @@ final class SharedSurface {
 
   private record Ring(int gen, int w, int h, int[] ports) {}
 
-  static boolean active() {
+  public static boolean active() {
     return current != null;
   }
 
@@ -95,7 +95,7 @@ final class SharedSurface {
   private static native void nativeDropPorts(int[] ports);
 
   /** From the raster thread, after {@link SimWindow#present}. */
-  static void frame(ByteBuffer pixels, int w, int h) {
+  public static void frame(ByteBuffer pixels, int w, int h) {
     Watch watch = current;
     if (watch == null || watch.ended) return;
     Instant i = Instant.now();  // the present time, on the clock FrameStream's header uses
@@ -157,7 +157,7 @@ final class SharedSurface {
   }
 
   /** The watch's writer: sends rings and lines in order until the watch ends, then frees what it still holds. */
-  private static void write(Watch watch) {
+  private static void write(Watch watch, Runnable redraw) {
     try {
       boolean redrawing = false;  // asking for the screen again after a drop, every `wait` ms
       long wait = REDRAW_MS;
@@ -178,7 +178,7 @@ final class SharedSurface {
           watch.dropSignalled = false;
           if (nativeTakeDropped(watch.id)) {
             watch.dropSignalled = true;
-            Control.submit(new Control.Pending(new String[] {"redraw"}));
+            redraw.run();
             wait = Math.min(wait * 2, REDRAW_MAX_MS);
           } else {
             redrawing = false;
@@ -214,7 +214,7 @@ final class SharedSurface {
    * `surfacewatch NAME`: runs on the control connection's thread until it closes. Returns false at once, having
    * answered with the error, when there is no watch, so the connection stays a control connection.
    */
-  static boolean serve(String[] args, Socket socket, BufferedReader in, PrintWriter out) throws IOException {
+  public static boolean serve(String[] args, Socket socket, BufferedReader in, PrintWriter out, Runnable redraw) throws IOException {
     if (!HostOs.MAC) {
       out.println("error: surfacewatch is Mac only (use `stream` for frames over the connection)");
       return false;
@@ -248,10 +248,10 @@ final class SharedSurface {
       out.println("ok surfacewatch");
       current = watch;
     }
-    Thread writer = new Thread(() -> write(watch), "apksim-surfacewatch");
+    Thread writer = new Thread(() -> write(watch, redraw), "apksim-surfacewatch");
     writer.setDaemon(true);
     writer.start();
-    Control.submit(new Control.Pending(new String[] {"redraw"}));  // the current screen, even if nothing changes
+    redraw.run();  // the current screen, even if nothing changes
     try {
       for (String line; (line = in.readLine()) != null && !watch.ended; ) {
         String[] w = line.trim().split("\\s+");

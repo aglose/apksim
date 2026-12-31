@@ -113,7 +113,26 @@ public final class MediaCodecParityTest {
     fails(IllegalArgumentException.class, () -> vm.callStatic(LIST, "getCodecInfoAt", "(I)" + CODEC_INFO, -1));
     fails(IllegalArgumentException.class, () -> vm.callStatic(LIST, "getCodecInfoAt", "(I)" + CODEC_INFO, infos.length));
     fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "video/av01"));
-    fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createEncoderByType", "(Ljava/lang/String;)" + CODEC, "audio/flac"));
+    fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createEncoderByType", "(Ljava/lang/String;)" + CODEC, "audio/unsupported"));
+    // Unlisted types with an identity can be named and released. They cannot be configured or found by name.
+    for (String mime : List.of("audio/flac", "video/x-vnd.on2.vp8")) {
+      Object format = mime.startsWith("audio/")
+          ? vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, mime, 44100, 2)
+          : vm.callStatic(FORMAT, "createVideoFormat", "(Ljava/lang/String;II)" + FORMAT, mime, 320, 240);
+      for (boolean enc : mime.startsWith("audio/") ? List.of(false, true) : List.of(true)) {
+        String name = "apksim." + mime.substring(mime.indexOf('/') + 1) + (enc ? ".encoder" : ".decoder");
+        Object codec = vm.callStatic(CODEC, enc ? "createEncoderByType" : "createDecoderByType", "(Ljava/lang/String;)" + CODEC, mime);
+        try {
+          expect(name, vm.call(codec, "getName", "()Ljava/lang/String;"));
+          expect(name, vm.call(codec, "getCanonicalName", "()Ljava/lang/String;"));
+          expect(null, vm.call(codec, "getCodecInfo", "()" + CODEC_INFO));
+          expect(null, vm.call(list, enc ? "findEncoderForFormat" : "findDecoderForFormat", "(" + FORMAT + ")Ljava/lang/String;", format));
+          fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createByCodecName", "(Ljava/lang/String;)" + CODEC, name));
+          fails(IllegalArgumentException.class, () -> vm.call(codec, "configure",
+              "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", format, null, null, enc ? 1 : 0));
+        } finally { vm.call(codec, "release", "()V"); }
+      }
+    }
     fails(IllegalArgumentException.class, () -> vm.callStatic(CODEC, "createByCodecName", "(Ljava/lang/String;)" + CODEC, "c2.apksim.missing"));
 
     if (!MacCodecs.supported("video/avc", false)) return;

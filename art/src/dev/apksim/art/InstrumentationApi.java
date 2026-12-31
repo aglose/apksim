@@ -4,6 +4,7 @@ import dev.apksim.ArtManifest;
 import dev.apksim.art.Vm.Obj;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /** The test APK and the app share one registry, installed before either can initialize a class. */
@@ -15,10 +16,13 @@ final class InstrumentationApi {
   private Obj instrumentation = new Obj(INSTRUMENTATION);
   private static final String MONITOR = "Landroid/app/Instrumentation$ActivityMonitor;";
   private static final String RESULT = "Landroid/app/Instrumentation$ActivityResult;";
+  private static final String ACTIVITY = "Landroid/app/Activity;";
+  private static final String BY_NAME = "(Ljava/lang/String;" + RESULT + "Z)";
+  private static final String BY_FILTER = "(" + IntentFilters.TYPE + RESULT + "Z)";
   private static final String INTENTS = "Landroidx/test/runner/intent/";
   private final List<Obj> monitors = new CopyOnWriteArrayList<>();
   private Obj activityMonitor, applicationMonitor, intentMonitor;
-  private final Obj testContext = new Obj("Landroid/content/Context;");
+  private Obj testContext;
   private Obj arguments;
   private volatile Thread tester;
   static boolean isTester(Vm vm) { return vm.instrumentation != null && vm.instrumentation.tester == Thread.currentThread(); }
@@ -48,25 +52,27 @@ final class InstrumentationApi {
       var value = test.resolve(id, 0);
       return value == null ? 0 : value.data();
     };
-    Obj resources = new Obj("Landroid/content/res/Resources;");
-    resources.data = test;
     Extras extras = new Extras();
     extras.values.putAll(args);
     arguments = Extras.peer(extras);
-    testContext.data = new Dynamic.Target() {
+  }
+
+  // Install the package after the target and its device configuration are ready. Both APKs
+  // may use the same IDs, including inside the drawable or style returned to app code.
+  private synchronized Obj testContext(Vm guest) {
+    if (testContext != null) return testContext;
+    Obj context = new Obj(Contexts.TYPE);
+    Contexts.keep(context, guest.resources.packageScope(test.path));
+    context.data = new Dynamic.Target() {
       public boolean matches(String key) {
-        return key.equals("getPackageName()Ljava/lang/String;") || key.equals("getPackageCodePath()Ljava/lang/String;") || key.equals("getPackageResourcePath()Ljava/lang/String;") || key.equals("getResources()Landroid/content/res/Resources;")
-            || test.handles("Landroid/content/Context;", key, testContext, null);
+        return key.equals("getPackageName()Ljava/lang/String;") || key.equals("getPackageCodePath()Ljava/lang/String;")
+            || key.equals("getPackageResourcePath()Ljava/lang/String;");
       }
       public Object call(Vm vm, String key, Object[] words) {
-        return switch (key) {
-          case "getPackageName()Ljava/lang/String;" -> testPackage;
-          case "getPackageCodePath()Ljava/lang/String;", "getPackageResourcePath()Ljava/lang/String;" -> test.path;
-          case "getResources()Landroid/content/res/Resources;" -> resources;
-          default -> test.lookup(resources, key, java.util.Arrays.copyOfRange(words, 1, words.length));
-        };
+        return key.equals("getPackageName()Ljava/lang/String;") ? manifest.packageName() : test.path;
       }
     };
+    return testContext = context;
   }
 
   // Supply only the runner base. A subclass in the test APK keeps its DEX, including newApplication
@@ -75,9 +81,28 @@ final class InstrumentationApi {
     return owner.equals(RUNNER) || owner.equals("Landroid/support/test/runner/AndroidJUnitRunner;");
   }
 
-  static boolean registry(String owner) {
-    return isRunner(owner) || owner.equals("Landroidx/test/platform/app/InstrumentationRegistry;")
-        || owner.equals("Landroidx/test/InstrumentationRegistry;") || owner.equals("Landroid/support/test/InstrumentationRegistry;");
+  private static final List<String> REGISTRIES = List.of("Landroidx/test/platform/app/InstrumentationRegistry;", "Landroidx/test/InstrumentationRegistry;",
+      "Landroid/support/test/InstrumentationRegistry;");
+  private static final String REGISTER = "(Landroid/app/Instrumentation;Landroid/os/Bundle;)V";
+
+  /** Registries of the test APK that a shrinker took registerInstance from: the engine answers for them, as nothing can fill them in. */
+  private final Set<String> stripped = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  boolean answersFor(String type) { return stripped.contains(type); }
+  /** Whether an APK's class is such a registry. */
+  boolean stripped(Vm vm, DexClass c) {
+    if (!REGISTRIES.contains(c.type) || c.declared(vm.key("registerInstance", REGISTER)) != null) return false;
+    stripped.add(c.type);
+    return true;
+  }
+
+  /** The test APK's own registries, which libraries also ask by reflection, get what the runner's onCreate gives them. */
+  void publish(Vm vm) {
+    for (String registry : REGISTRIES) {
+      DexClass c = vm.definition(registry);
+      if (c != null && c.declared(vm.key("registerInstance", REGISTER)) != null)
+        vm.callStatic(registry, "registerInstance", REGISTER, instrumentation, arguments);
+    }
   }
 
   Obj peer() { return instrumentation; }
@@ -109,17 +134,83 @@ final class InstrumentationApi {
     }
     String type = "L" + runner.replace('.', '/') + ";";
     if (type.equals(RUNNER) || type.equals("Landroid/support/test/runner/AndroidJUnitRunner;")) {
+      publish(vm);
       vm.framework.application(application);
       return;
     }
     if (!vm.assignable(type, RUNNER) && !vm.assignable(type, INSTRUMENTATION))
       throw new UnsupportedOperationException("unsupported instrumentation " + runner);
     instrumentation = vm.construct(type);
+    publish(vm);
     String name = application == null ? "android.app.Application" : vm.binaryName(application);
     Object app = vm.call(instrumentation, "newApplication", NEW_APP, vm.loaders.app(), name, vm.allocate("Landroid/content/Context;"));
     if (app == null || app != vm.framework.app) throw new UnsupportedOperationException("runner must delegate newApplication to Instrumentation");
     vm.call(instrumentation, "onCreate", "(Landroid/os/Bundle;)V", arguments);
   }
+
+  /** A start counts as a hit even when blocked. Only a real creation or resume can wake a waiter. */
+  private static final class Monitor {
+    final boolean custom, block;
+    final Obj filter, result;
+    final String name;
+    final AtomicInteger hits = new AtomicInteger();
+    volatile Obj last;
+
+    Monitor(Object[] args) {
+      custom = args.length == 0;
+      filter = !custom && args[0] instanceof Obj obj ? obj : null;
+      name = !custom && args[0] instanceof String cls ? cls : null;
+      result = custom ? null : (Obj) args[1];
+      block = !custom && (int) args[2] != 0;
+    }
+
+    boolean matches(Vm vm, Obj activity, Obj intent) {
+      if (custom) return false;
+      if (filter != null) {
+        if (intent == null) return false;
+        Intents i = Intents.of(intent);
+        return IntentFilters.of(filter).match(i.action, i.resolveType(vm), i.data == null ? null : i.data.scheme(),
+            Packages.address(i.data), i.categories) >= 0;
+      }
+      if (name == null) return true;
+      if (activity != null) return name.equals(vm.binaryName(activity.type));
+      Component component = Intents.of(intent).component;
+      return component != null && name.equals(component.name());
+    }
+
+    synchronized void report(Obj activity) {
+      last = activity;
+      notifyAll();
+    }
+
+    Obj take(Vm vm, long timeout) {
+      if (timeout < 0) throw new Vm.Thrown(new IllegalArgumentException("negative timeout"));
+      long start = System.nanoTime();
+      // Only small fixtures run the test on the UI thread. Dispatch their pending launches outside the lock.
+      boolean shared = vm.threads.isMain() && vm.instrumentation.tests == null;
+      for (;;) {
+        if (shared && last == null && !Thread.currentThread().isInterrupted()) idle(vm);
+        synchronized (this) {
+          if (last != null) {
+            Obj activity = last;
+            last = null;
+            return activity;
+          }
+          long left = timeout == 0 ? Long.MAX_VALUE : TimeUnit.MILLISECONDS.toNanos(timeout) - (System.nanoTime() - start);
+          if (left <= 0) return null;
+          try {
+            TimeUnit.NANOSECONDS.timedWait(this, shared ? Math.min(left, 1_000_000) : left);
+          } catch (InterruptedException e) {
+            // A JUnit timeout interrupts its worker. Never leave it waiting after the test ends.
+            Thread.currentThread().interrupt();
+            return null;
+          }
+        }
+      }
+    }
+  }
+
+  private static Monitor monitor(Object obj) { return (Monitor) ((Obj) obj).data; }
 
   /** Consult the guest runner and any ActivityMonitors before resolving a start, even for external intents. */
   boolean intercept(Vm vm, Screen from, Obj intent, int request) {
@@ -133,16 +224,26 @@ final class InstrumentationApi {
           return vm.call(stubber, "getActivityResultForIntent", "(Landroid/content/Intent;)" + RESULT, intent);
         });
     }
-    if (result == null) for (Obj monitor : monitors) {
-      result = (Obj) vm.call(monitor, "onStartActivity", "(Landroid/content/Intent;)" + RESULT, intent);
-      if (result != null) break;
+    if (result == null) for (Obj peer : monitors) {
+      Monitor watch = monitor(peer);
+      if (watch.custom) {
+        result = (Obj) vm.call(peer, "onStartActivity", "(Landroid/content/Intent;)" + RESULT, intent);
+        if (result == null) continue;
+      } else {
+        if (!watch.matches(vm, null, intent)) continue;
+        result = watch.result;
+      }
+      watch.hits.incrementAndGet();
+      if (!watch.custom && !watch.block) return false;
+      if (result == null) return true;
+      break;
     }
     if (result == null) return false;
     if (request >= 0 && from != null) {
       int code = (int) vm.call(result, "getResultCode", "()I");
       Obj data = (Obj) vm.call(result, "getResultData", "()Landroid/content/Intent;");
       Framework.Result reply = new Framework.Result(request, code, Intents.copy(data));
-      vm.framework.loopers.postMain(() -> vm.framework.answer(from, reply));
+      vm.framework.postAnswer(from, reply);
     }
     return true;
   }
@@ -157,6 +258,13 @@ final class InstrumentationApi {
   }
 
   void activity(Vm vm, Obj activity, String event) {
+    if (!monitors.isEmpty() && (event.equals("Created") || event.equals("Resumed"))) {
+      Obj intent = Launches.screen(activity).intent;
+      for (Obj peer : monitors) {
+        Monitor watch = monitor(peer);
+        if (watch.matches(vm, activity, intent)) watch.report(activity);
+      }
+    }
     if (activityMonitor == null) return;
     String stage = LIFECYCLE + "Stage;";
     Object value = vm.callField(stage, event.toUpperCase(Locale.ROOT), stage);
@@ -172,8 +280,9 @@ final class InstrumentationApi {
 
   static final String RESOURCE = "Lorg/junit/rules/ExternalResource;";
 
+  /** Asked where no APK has the class: a test APK without a registry is answered here. */
   static boolean handles(String owner) {
-    return registry(owner) || owner.equals(MONITOR) || owner.equals(RESOURCE) || owner.equals(INSTRUMENTATION) || owner.equals("Landroidx/test/core/app/ApplicationProvider;")
+    return isRunner(owner) || REGISTRIES.contains(owner) || owner.equals(MONITOR) || owner.equals(RESOURCE) || owner.equals(INSTRUMENTATION) || owner.equals("Landroidx/test/core/app/ApplicationProvider;")
         || owner.equals("Lorg/junit/Assert;") || owner.equals("Lorg/junit/Assume;");
   }
 
@@ -183,9 +292,37 @@ final class InstrumentationApi {
     if (owner.equals(RESOURCE) && (k.text().equals("before()V") || k.text().equals("after()V"))) return null;
     if (owner.equals("Lorg/junit/Assert;") || owner.equals("Lorg/junit/Assume;")) return assertion(vm, k, args);
     switch (k.text()) {
-      case "<init>()V" -> { return null; }
+      case "<init>()V", "<init>" + BY_NAME + "V", "<init>" + BY_FILTER + "V" -> {
+        if (owner.equals(MONITOR)) ((Obj) receiver).data = new Monitor(args);
+        return null;
+      }
       case "equals(Ljava/lang/Object;)Z" -> { return receiver == args[0] ? 1 : 0; }
       case "hashCode()I" -> { return Header.hash(receiver); }
+      case "addMonitor" + BY_NAME + MONITOR, "addMonitor" + BY_FILTER + MONITOR -> {
+        Obj peer = new Obj(MONITOR);
+        peer.data = new Monitor(args);
+        monitors.add(peer);
+        return peer;
+      }
+      case "checkMonitorHit(" + MONITOR + "I)Z" -> {
+        main(vm, () -> { idle(vm); return null; });
+        if (monitor(args[0]).hits.get() < (int) args[1]) return 0;
+        monitors.remove(args[0]);
+        return 1;
+      }
+      case "waitForMonitor(" + MONITOR + ")" + ACTIVITY, "waitForMonitorWithTimeout(" + MONITOR + "J)" + ACTIVITY -> {
+        Obj activity = monitor(args[0]).take(vm, args.length == 1 ? 0 : (long) args[1]);
+        monitors.remove(args[0]);
+        return activity;
+      }
+      case "getFilter()" + IntentFilters.TYPE -> { return monitor(receiver).filter; }
+      case "getResult()" + RESULT -> { return monitor(receiver).result; }
+      case "isBlocking()Z" -> { return monitor(receiver).block ? 1 : 0; }
+      case "getHits()I" -> { return monitor(receiver).hits.get(); }
+      case "getLastActivity()" + ACTIVITY -> { return monitor(receiver).last; }
+      case "waitForActivity()" + ACTIVITY, "waitForActivityWithTimeout(J)" + ACTIVITY -> {
+        return monitor(receiver).take(vm, args.length == 0 ? 0 : (long) args[0]);
+      }
       case "addMonitor(" + MONITOR + ")V" -> { monitors.add((Obj) args[0]); return null; }
       case "removeMonitor(" + MONITOR + ")V" -> { monitors.remove(args[0]); return null; }
       case "onStartActivity(Landroid/content/Intent;)" + RESULT -> { return null; } // no interception by default
@@ -194,12 +331,12 @@ final class InstrumentationApi {
         app.application(name.equals("android.app.Application") ? null : "L" + name.replace('.', '/') + ";");
         return app.app;
       }
-      case "onCreate(Landroid/os/Bundle;)V" -> { arguments = (Obj) args[0]; return null; }
+      case "onCreate(Landroid/os/Bundle;)V" -> { arguments = (Obj) args[0]; publish(vm); return null; }
       case "getInstrumentation()Landroid/app/Instrumentation;" -> { return instrumentation; }
       case "getArguments()Landroid/os/Bundle;" -> { return Extras.peer(Extras.of(arguments).copy()); }
       case "getTargetContext()Landroid/content/Context;", "getApplicationContext()Landroid/content/Context;" -> { return app.app; }
       case "getUiAutomation()Landroid/app/UiAutomation;", "getUiAutomation(I)Landroid/app/UiAutomation;" -> { return UiAutomation.of(vm); }
-      case "getContext()Landroid/content/Context;" -> { return testContext; }
+      case "getContext()Landroid/content/Context;" -> { return testContext(vm); }
       case "acquireLooperManager(Landroid/os/Looper;)Landroid/os/TestLooperManager;" -> {
         return main(vm, () -> app.loopers.acquire((Obj) args[0]));
       }
@@ -218,13 +355,17 @@ final class InstrumentationApi {
         return await(task);
       }
       case "waitForIdleSync()V" -> {
-        return main(vm, () -> { idle(vm); return null; });
+        return main(vm, () -> { idle(vm, true); return null; });
       }
       case "startActivitySync(Landroid/content/Intent;)Landroid/app/Activity;",
            "startActivitySync(Landroid/content/Intent;Landroid/os/Bundle;)Landroid/app/Activity;" -> {
         return main(vm, () -> {
+          // This launch has no caller for Launches.start to consult the monitors on behalf of.
+          Obj intent = Intents.copy((Obj) args[0]);
+          if (intercept(vm, null, intent, -1))
+            throw new Vm.Thrown(new IllegalStateException("startActivitySync blocked by instrumentation"));
           app.lastStarted = null;
-          Launches.start(vm, null, (Obj) args[0], -1);
+          Launches.start(vm, null, intent, -1);
           idle(vm);
           if (!app.stack.isEmpty()) return app.stack.element().activity;
           if (app.lastStarted != null) return app.lastStarted.activity;
@@ -368,7 +509,9 @@ final class InstrumentationApi {
     }
   }
 
-  static void idle(Vm vm) {
+  static void idle(Vm vm) { idle(vm, false); }
+
+  private static void idle(Vm vm, boolean waitForLayouts) {
     Framework app = vm.framework;
     // The ordinary launcher's loop ends with the last activity. A test can start its first one from an empty stack.
     for (int turn = 0; turn < 64 && app.finished(); turn++) {
@@ -377,7 +520,9 @@ final class InstrumentationApi {
     }
     if (!app.finished()) {
       boolean shared = vm.instrumentation == null || vm.instrumentation.tests == null;
-      if (app.realtimeClock) {
+      // A layout can post the request for the next one. waitForIdleSync follows those
+      // requests on either test clock, bounded in case the view never stops.
+      if (app.realtimeClock || waitForLayouts && app.usesWallClock()) {
         long deadline = System.nanoTime() + 5_000_000_000L;
         for (int pass = 0; pass < 64 && !app.finished(); pass++) {
           app.idleTurn(shared);

@@ -30,9 +30,10 @@ final class ArmStrings {
     return 0;
   }
 
-  private int compareWide(long a, long b, long max, boolean stop) {
-    for (long i = 0; i < max; i++, a += 4, b += 4) {
+  private int compareWide(long a, long b, long max, boolean stop, boolean fold) {
+    for (long i = 0; Long.compareUnsigned(i, max) < 0; i++, a += 4, b += 4) {
       int x = wide(a), y = wide(b);
+      if (fold) { x = Character.toLowerCase(x); y = Character.toLowerCase(y); }
       if (x != y) return x < y ? -1 : 1;
       if (x == 0 && stop) return 0;
     }
@@ -46,10 +47,29 @@ final class ArmStrings {
     return n;
   }
 
-  private String wideText(long p, long max) {
-    StringBuilder out = new StringBuilder();
-    for (int c; max-- > 0 && (c = wide(p)) != 0; p += 4) out.appendCodePoint(c);
-    return out.toString();
+  // Bionic uses code-point widths, not the font's advances. Common fullwidth, East Asian
+  // and emoji blocks are two columns. The JDK has no complete East_Asian_Width table.
+  private static int width(int c) {
+    if (c == 0) return 0;
+    if (!is("print", c) || Character.getType(c) == Character.SURROGATE) return -1;
+    switch (Character.getType(c)) {
+      case Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.FORMAT: return 0;
+    }
+    return c >= 0x1100 && (c <= 0x115f || c == 0x2329 || c == 0x232a
+        || c >= 0x2e80 && c <= 0xa4cf && c != 0x303f || c >= 0xac00 && c <= 0xd7a3
+        || c >= 0xf900 && c <= 0xfaff || c >= 0xfe10 && c <= 0xfe19 || c >= 0xfe30 && c <= 0xfe6f
+        || c >= 0xff01 && c <= 0xff60 || c >= 0xffe0 && c <= 0xffe6 || c >= 0x1f300 && c <= 0x1faff
+        || c >= 0x20000 && c <= 0x3fffd) ? 2 : 1;
+  }
+
+  private long transform(long out, long src, long capacity, int unit) {
+    long n = unit == 1 ? length(src) : wideLength(src);
+    if (capacity != 0) {
+      long copied = capacity < 0 ? n : Math.min(n, capacity - 1);
+      mem.copy(out, src, copied * unit);
+      mem.write(out + copied * unit, unit, 0);
+    }
+    return n;
   }
 
   private long search(long hay, long size, long needle, long length) {
@@ -187,63 +207,106 @@ final class ArmStrings {
     return cpu.x[0];
   }
 
-  /** A code point from at most {@code size} bytes: its length, -1 if invalid or -2 if cut short. */
-  private int decode(long src, long size, int[] out) {
-    if (size == 0) return -2;
-    int first = at(src);
-    int n = first < 128 ? 1 : first < 0xc2 ? 0 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : first < 0xf5 ? 4 : 0;
-    if (n == 0) return -1;
-    int cp = n == 1 ? first : first & (0x7f >> n);
-    for (int i = 1; i < n; i++) {
-      if (i >= size) return -2;
-      int next = at(src + i);
+  static int utf8Length(int first) {
+    return first < 128 ? 1 : first < 0xc2 ? 0 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : first < 0xf5 ? 4 : 0;
+  }
+
+  static int utf8Bytes(int cp) { return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4; }
+
+  // Decode a contiguous character, stopping at an invalid continuation (including a terminator).
+  static int utf8Scalar(ArmMemory mem, long at, int first, int length) {
+    if (length == 1) return first;
+    int cp = first & (0x7f >> length);
+    for (int i = 1; i < length; i++) {
+      int next = (int) mem.read(at + i, 1);
       if ((next & 0xc0) != 0x80) return -1;
       cp = cp << 6 | next & 63;
     }
-    if (cp < (n <= 2 ? 0 : n == 3 ? 0x800 : 0x10000) || cp > 0x10ffff || cp >= 0xd800 && cp <= 0xdfff) return -1;
-    out[0] = cp;
-    return n;
+    return utf8Bytes(cp) != length || invalidScalar(cp) ? -1 : cp;
+  }
+
+  static boolean invalidScalar(int cp) {
+    return cp < 0 || cp > 0x10ffff || cp >= 0xd800 && cp <= 0xdfff;
   }
 
   private byte[] encode(int cp) {
-    if (cp < 0 || cp > 0x10ffff || cp >= 0xd800 && cp <= 0xdfff) return null;
+    if (invalidScalar(cp)) return null;
     return Character.toString(cp).getBytes(StandardCharsets.UTF_8);
   }
 
-  // mbstate_t is 8 bytes on Android. The bytes of an unfinished character wait there: a count, then the bytes.
+  // Android's eight-byte mbstate_t holds a count and up to three unfinished UTF-8 bytes,
+  // or a marker and one half of a UTF-16 pair. A null state uses thread-local storage.
+  private static final int SURROGATE = 255;
+
+  private long illegal(ArmCpu cpu, long state) {
+    if (state != 0) mem.write(state, 8, 0);
+    libc.errno(cpu, 84); // EILSEQ
+    return -1;
+  }
+
   private long mbrtowc(ArmCpu cpu, long dst, long src, long size, long state) {
-    if (src == 0) { if (state != 0) mem.write(state, 8, 0); return 0; }
-    int waiting = state == 0 ? 0 : at(state);
-    if (waiting == 0) {
-      int[] cp = new int[1];
-      int n = decode(src, size, cp);
-      if (n > 0) {
-        if (dst != 0) mem.write(dst, 4, cp[0]);
-        return cp[0] == 0 ? 0 : n;
-      }
-      if (n == -2 && state != 0 && size > 0) {
-        mem.write(state, 1, size);
-        mem.copy(state + 1, src, size);
-      }
-      if (n == -1) libc.errno(cpu, 84);
-      return n;
+    return decode(cpu, dst, src, size, state, false);
+  }
+
+  private long decode(ArmCpu cpu, long dst, long src, long size, long state, boolean utf16) {
+    int have = state == 0 ? 0 : at(state);
+    if (utf16 && have == SURROGATE) {
+      if (dst != 0) mem.write(dst, 2, mem.read(state + 2, 2));
+      mem.write(state, 8, 0);
+      return -3; // no input consumed
     }
-    long buffer = mem.allocate(8);
-    try {
-      mem.copy(buffer, state + 1, waiting);
-      int more = (int) Math.min(size, 4 - waiting);
-      mem.copy(buffer + waiting, src, more);
-      int[] cp = new int[1];
-      int n = decode(buffer, waiting + more, cp);
-      if (n > 0) {
-        mem.write(state, 8, 0);
-        if (dst != 0) mem.write(dst, 4, cp[0]);
-        return cp[0] == 0 ? 0 : n - waiting;
+    if (src == 0) return have == 0 ? 0 : illegal(cpu, state);
+    if (size == 0) return -2;
+    if (have > 3) return illegal(cpu, state);
+    int first = at(have == 0 ? src : state + 1);
+    int n = utf8Length(first);
+    if (n <= have) return illegal(cpu, state);
+    int cp = n == 1 ? first : first & (0x7f >> n);
+    for (int i = 1; i < n; i++) {
+      if (i >= have && i - have == size) {
+        if (state != 0) {
+          mem.copy(state + 1 + have, src, size);
+          mem.write(state, 1, i);
+        }
+        return -2;
       }
-      if (n == -2) { mem.copy(state + 1 + waiting, src, more); mem.write(state, 1, waiting + more); }
-      else { mem.write(state, 8, 0); libc.errno(cpu, 84); }
-      return n;
-    } finally { mem.free(buffer); }
+      int next = at(i < have ? state + 1 + i : src + i - have);
+      if ((next & 0xc0) != 0x80) return illegal(cpu, state);
+      cp = cp << 6 | next & 63;
+    }
+    if (utf8Bytes(cp) != n || invalidScalar(cp)) return illegal(cpu, state);
+    if (have != 0) mem.write(state, 8, 0);
+    if (utf16 && cp >= 0x10000) {
+      mem.write(state, 1, SURROGATE);
+      mem.write(state + 2, 2, Character.lowSurrogate(cp));
+      cp = Character.highSurrogate(cp);
+    }
+    if (dst != 0) mem.write(dst, utf16 ? 2 : 4, cp);
+    return cp == 0 ? 0 : n - have;
+  }
+
+  private long c16rtomb(ArmCpu cpu, long dst, char unit, long state) {
+    int cp = unit;
+    if (dst == 0) { mem.write(state, 8, 0); return 1; }
+    if (at(state) == SURROGATE) {
+      char high = (char) mem.read(state + 2, 2);
+      if (!Character.isSurrogatePair(high, unit)) return illegal(cpu, state);
+      mem.write(state, 8, 0);
+      cp = Character.toCodePoint(high, unit);
+    } else if (Character.isHighSurrogate(unit)) {
+      mem.write(state, 1, SURROGATE);
+      mem.write(state + 2, 2, unit);
+      return 0;
+    }
+    return wcrtomb(cpu, dst, cp);
+  }
+
+  private long wcrtomb(ArmCpu cpu, long dst, int cp) {
+    if (dst == 0) return 1;
+    byte[] bytes = encode(cp);
+    if (bytes == null) return illegal(cpu, 0);
+    mem.put(dst, bytes);
+    return bytes.length;
   }
 
   private long toWide(ArmCpu cpu, long dst, long source, long bytes, long limit, long state) { // mbsnrtowcs
@@ -303,6 +366,7 @@ final class ArmStrings {
             out.append(d);
           }
         }
+        if (end == p.length()) throw new PatternSyntaxException("Unclosed character class", p, i);
         out.append(']');
         i = end;
       } else if (c == '\\' && i + 1 < p.length()) {
@@ -323,7 +387,14 @@ final class ArmStrings {
       mem.write(reg + 8, 8, p.matcher("").groupCount()); // re_nsub
       patterns.put(reg, p);
       return 0;
-    } catch (PatternSyntaxException | IndexOutOfBoundsException e) { return 2; } // REG_BADPAT
+    } catch (PatternSyntaxException e) {
+      return switch (e.getDescription()) {
+        case "Unclosed character class" -> 7; // REG_EBRACK
+        case "Unclosed group", "Unmatched closing ')'" -> 8; // REG_EPAREN
+        case "Illegal character range" -> 11; // REG_ERANGE
+        default -> 2; // REG_BADPAT
+      };
+    } catch (IndexOutOfBoundsException e) { return 2; }
   }
 
   private long regexec(long reg, long text, long count, long match, int flags) {
@@ -341,6 +412,10 @@ final class ArmStrings {
     return 0;
   }
 
+  static boolean matches(String pattern, String name, boolean noEscape) {
+    return glob(pattern, 0, name, 0, noEscape ? 1 : 0);
+  }
+
   private static boolean glob(String p, int i, String s, int k, int flags) { // fnmatch
     for (; i < p.length(); i++, k++) {
       char c = p.charAt(i);
@@ -355,7 +430,8 @@ final class ArmStrings {
       if (k >= s.length()) return false;
       char d = s.charAt(k);
       if (c == '?') { if (d == '/' && (flags & 2) != 0) return false; continue; }
-      if (c == '[' && p.indexOf(']', i + 2) > 0) {
+      if (c == '[' && i + 1 < p.length()
+          && p.indexOf(']', i + (p.charAt(i + 1) == '!' || p.charAt(i + 1) == '^' ? 3 : 2)) > 0) {
         int j = i + 1;
         boolean not = p.charAt(j) == '!' || p.charAt(j) == '^', hit = false;
         if (not) j++;
@@ -393,7 +469,28 @@ final class ArmStrings {
       case "towupper" -> (cpu, s) -> Character.toUpperCase((int) cpu.x[0]);
       case "wctype" -> (cpu, s) -> Arrays.asList(CLASSES).indexOf(m.string(cpu.x[0], 32)) + 1;
       case "iswctype" -> (cpu, s) -> cpu.x[1] > 0 && cpu.x[1] <= CLASSES.length && is(CLASSES[(int) cpu.x[1] - 1], (int) cpu.x[0]) ? 1 : 0;
-      case "wcwidth" -> (cpu, s) -> { int c = (int) cpu.x[0]; return c == 0 ? 0 : is("print", c) ? 1 : -1; };
+      case "wctrans" -> (cpu, s) -> switch (m.string(cpu.x[0], 32)) {
+        case "tolower" -> 1;
+        case "toupper" -> 2;
+        default -> 0;
+      };
+      case "towctrans" -> (cpu, s) -> switch ((int) cpu.x[1]) {
+        case 1 -> Character.toLowerCase((int) cpu.x[0]);
+        case 2 -> Character.toUpperCase((int) cpu.x[0]);
+        default -> cpu.x[0];
+      };
+      case "wcwidth" -> (cpu, s) -> width((int) cpu.x[0]);
+      case "wcswidth" -> (cpu, s) -> {
+        int total = 0;
+        for (long i = 0; Long.compareUnsigned(i, cpu.x[1]) < 0; i++) {
+          int c = wide(cpu.x[0] + 4 * i);
+          if (c == 0) break;
+          int columns = width(c);
+          if (columns < 0) return -1;
+          total += columns;
+        }
+        return total;
+      };
 
       case "memcpy", "memmove" -> (cpu, s) -> { m.copy(cpu.x[0], cpu.x[1], cpu.x[2]); return cpu.x[0]; };
       case "__memcpy_chk", "__memmove_chk" -> (cpu, s) -> {
@@ -525,19 +622,18 @@ final class ArmStrings {
         m.write(cpu.x[0], 8, c == 0 ? 0 : p + 1);
         return start;
       };
-      case "strxfrm" -> (cpu, s) -> {
-        long n = length(cpu.x[1]);
-        if (n < cpu.x[2]) m.copy(cpu.x[0], cpu.x[1], n + 1);
-        return n;
-      };
-      case "strerror", "__gnu_strerror_r" -> (cpu, s) -> libc.literal(ArmLibc.errorText((int) cpu.x[0]));
-      case "strerror_r" -> (cpu, s) -> {
+      case "strxfrm" -> (cpu, s) -> transform(cpu.x[0], cpu.x[1], cpu.x[2], 1);
+      case "strerror" -> (cpu, s) -> libc.literal(ArmLibc.errorText((int) cpu.x[0]));
+      case "strerror_r", "__gnu_strerror_r" -> (cpu, s) -> {
+        boolean gnu = type.equals("__gnu_strerror_r");
         long c = cpu.x[2];
-        if (c <= 0) return 34;
+        if (gnu && (cpu.x[1] == 0 || c == 0)) return libc.literal("");
+        if (c == 0) return 34;
         byte[] msg = ArmLibc.errorText((int) cpu.x[0]).getBytes(StandardCharsets.UTF_8);
-        int n = (int) Math.min(msg.length, c - 1);
-        m.put(cpu.x[1], Arrays.copyOf(msg, n + 1));
+        int n = c < 0 ? msg.length : (int) Math.min(msg.length, c - 1);
+        m.put(cpu.x[1], msg, 0, n);
         m.write(cpu.x[1] + n, 1, 0);
+        if (gnu) return cpu.x[1];
         return n == msg.length ? 0 : 34;
       };
 
@@ -553,9 +649,9 @@ final class ArmStrings {
       case "strtold", "wcstold" -> (cpu, s) -> quad(cpu, real(cpu, cpu.x[0], cpu.x[1], name.startsWith("w")));
 
       case "wcslen" -> (cpu, s) -> wideLength(cpu.x[0]);
-      case "wcscmp", "wcscoll" -> (cpu, s) -> compareWide(cpu.x[0], cpu.x[1], Long.MAX_VALUE, true);
-      case "wcsncmp" -> (cpu, s) -> compareWide(cpu.x[0], cpu.x[1], cpu.x[2], true);
-      case "wmemcmp" -> (cpu, s) -> compareWide(cpu.x[0], cpu.x[1], cpu.x[2], false);
+      case "wcscmp", "wcscoll", "wcscasecmp" -> (cpu, s) -> compareWide(cpu.x[0], cpu.x[1], Long.MAX_VALUE, true, type.equals("wcscasecmp"));
+      case "wcsncmp", "wcsncasecmp" -> (cpu, s) -> compareWide(cpu.x[0], cpu.x[1], cpu.x[2], true, type.equals("wcsncasecmp"));
+      case "wmemcmp" -> (cpu, s) -> compareWide(cpu.x[0], cpu.x[1], cpu.x[2], false, false);
       case "wmemcpy", "wmemmove" -> (cpu, s) -> { m.copy(cpu.x[0], cpu.x[1], 4 * cpu.x[2]); return cpu.x[0]; };
       case "wmemset" -> (cpu, s) -> { for (long i = 0; i < cpu.x[2]; i++) m.write(cpu.x[0] + 4 * i, 4, cpu.x[1]); return cpu.x[0]; };
       case "wcscpy" -> (cpu, s) -> { m.copy(cpu.x[0], cpu.x[1], 4 * wideLength(cpu.x[1]) + 4); return cpu.x[0]; };
@@ -570,11 +666,7 @@ final class ArmStrings {
           if (c == 0) return 0;
         }
       };
-      case "wcsxfrm" -> (cpu, s) -> {
-        long n = wideLength(cpu.x[1]);
-        if (n < cpu.x[2]) m.copy(cpu.x[0], cpu.x[1], 4 * n + 4);
-        return n;
-      };
+      case "wcsxfrm" -> (cpu, s) -> transform(cpu.x[0], cpu.x[1], cpu.x[2], 4);
       case "btowc" -> (cpu, s) -> (int) cpu.x[0] >= 0 && (int) cpu.x[0] < 128 ? cpu.x[0] : -1;
       case "wctob" -> (cpu, s) -> (int) cpu.x[0] >= 0 && (int) cpu.x[0] < 128 ? cpu.x[0] : -1;
       case "mbtowc" -> (cpu, s) -> {
@@ -584,39 +676,32 @@ final class ArmStrings {
         return n < 0 ? -1 : n;
       };
       case "mblen" -> (cpu, s) -> cpu.x[0] == 0 ? 0 : Math.max(-1, mbrtowc(cpu, 0, cpu.x[0], cpu.x[1], 0));
-      case "mbrtowc" -> (cpu, s) -> mbrtowc(cpu, cpu.x[0], cpu.x[1], cpu.x[2], cpu.x[3]);
-      case "mbrlen" -> (cpu, s) -> mbrtowc(cpu, 0, cpu.x[0], cpu.x[1], cpu.x[2]);
+      // Independent default states after the thread's struct tm (TLS + 160 through 215).
+      case "mbrtowc", "mbrtoc32" -> (cpu, s) -> mbrtowc(cpu, cpu.x[0], cpu.x[1], cpu.x[2],
+          cpu.x[3] != 0 ? cpu.x[3] : cpu.tls + (type.equals("mbrtowc") ? 216 : 224));
+      case "mbrtoc16" -> (cpu, s) -> decode(cpu, cpu.x[0], cpu.x[1], cpu.x[2], cpu.x[3] == 0 ? cpu.tls + 232 : cpu.x[3], true);
+      case "c16rtomb" -> (cpu, s) -> c16rtomb(cpu, cpu.x[0], (char) cpu.x[1], cpu.x[2] == 0 ? cpu.tls + 240 : cpu.x[2]);
+      case "mbrlen" -> (cpu, s) -> mbrtowc(cpu, 0, cpu.x[0], cpu.x[1], cpu.x[2] == 0 ? cpu.tls + 248 : cpu.x[2]);
       case "mbsinit" -> (cpu, s) -> cpu.x[0] == 0 || at(cpu.x[0]) == 0 ? 1 : 0;
       case "mbsrtowcs" -> (cpu, s) -> toWide(cpu, cpu.x[0], cpu.x[1], -1, cpu.x[2], cpu.x[3]);
       case "mbsnrtowcs" -> (cpu, s) -> toWide(cpu, cpu.x[0], cpu.x[1], cpu.x[2], cpu.x[3], cpu.x[4]);
       case "wcsrtombs" -> (cpu, s) -> fromWide(cpu, cpu.x[0], cpu.x[1], -1, cpu.x[2]);
       case "wcsnrtombs" -> (cpu, s) -> fromWide(cpu, cpu.x[0], cpu.x[1], cpu.x[2], cpu.x[3]);
-      case "wcrtomb", "wctomb" -> (cpu, s) -> {
-        if (cpu.x[0] == 0) return name.equals("wctomb") ? 0 : 1;
-        byte[] b = encode((int) cpu.x[1]);
-        if (b == null) { libc.errno(cpu, 84); return -1; }
-        m.put(cpu.x[0], b);
-        return b.length;
-      };
-      case "swprintf" -> (cpu, s) -> {
-        // The wide format has the narrow one's meaning, with %ls for wide text.
-        byte[] format = wideText(cpu.x[2], Long.MAX_VALUE).getBytes(StandardCharsets.UTF_8);
-        long copy = m.allocate(format.length + 1);
-        try {
-          m.put(copy, format);
-          int[] out = new String(ArmFormat.print(m, copy, new ArmArgs(cpu, 3), 0), StandardCharsets.UTF_8).codePoints().toArray();
-          if (out.length >= cpu.x[1]) return -1;
-          for (int i = 0; i < out.length; i++) m.write(cpu.x[0] + 4L * i, 4, out[i]);
-          m.write(cpu.x[0] + 4L * out.length, 4, 0);
-          return out.length;
-        } finally { m.free(copy); }
-      };
+      case "wcrtomb", "c32rtomb", "wctomb" -> (cpu, s) ->
+          cpu.x[0] == 0 && type.equals("wctomb") ? 0 : wcrtomb(cpu, cpu.x[0], (int) cpu.x[1]);
 
       case "regcomp" -> (cpu, s) -> regcomp(cpu.x[0], cpu.x[1], (int) cpu.x[2]);
       case "regexec" -> (cpu, s) -> regexec(cpu.x[0], cpu.x[1], cpu.x[2], cpu.x[3], (int) cpu.x[4]);
       case "regfree" -> (cpu, s) -> { patterns.remove(cpu.x[0]); return 0; };
       case "regerror" -> (cpu, s) -> {
-        byte[] text = ((int) cpu.x[0] == 1 ? "No match" : "Invalid regular expression").getBytes(StandardCharsets.UTF_8);
+        String message = switch ((int) cpu.x[0]) {
+          case 1 -> "No match";
+          case 7 -> "Unbalanced brackets";
+          case 8 -> "Unbalanced parentheses";
+          case 11 -> "Invalid character range";
+          default -> "Invalid regular expression";
+        };
+        byte[] text = message.getBytes(StandardCharsets.UTF_8);
         if (cpu.x[3] > 0) { m.put(cpu.x[2], Arrays.copyOf(text, (int) Math.min(text.length, cpu.x[3] - 1))); m.write(cpu.x[2] + Math.min(text.length, cpu.x[3] - 1), 1, 0); }
         return text.length + 1;
       };

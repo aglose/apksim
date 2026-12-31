@@ -18,6 +18,36 @@ public final class NativeParityTest {
     if (!ok) throw new AssertionError(why);
   }
 
+  // Automatic ARM64 selection must never turn into a host JNI grant on a fresh guest or a child.
+  private static void nativeOptions() throws Exception {
+    String app = "testapks/arm64-fixture/arm64-fixture.apk";
+    for (boolean instrument : new boolean[]{false, true}) {
+      for (String option : List.of("", "--no-native", "--translate-arm64", "--allow-native")) {
+        var args = new java.util.ArrayList<String>(List.of("--headless", "--processes", "declared"));
+        if (instrument) args.addAll(List.of("--instrument", "testapks/manifest-fixture/manifest-fixture-test.apk"));
+        if (!option.isEmpty()) args.add(option);
+        args.add(app);
+        Main main = new Main();
+        main.parse(args.toArray(String[]::new));
+        var mode = main.chooseNative();
+        expect(switch (option) {
+          case "--allow-native" -> GuestNatives.Mode.ALLOW_HOST;
+          case "--no-native" -> GuestNatives.Mode.OFF;
+          case "--translate-arm64" -> GuestNatives.Mode.INTERPRET;
+          default -> HostArm.possible() && Boolean.getBoolean("apksim.sandbox")
+              ? GuestNatives.Mode.ARM64 : GuestNatives.Mode.INTERPRET;
+        }, mode);
+        var flags = main.childBaseFlags();
+        for (String flag : List.of("--allow-native", "--no-native", "--translate-arm64"))
+          expect(option.equals(flag), flags.contains(flag));
+        flags.add(app);
+        Main child = new Main();
+        child.parse(flags.toArray(String[]::new));
+        expect(mode, child.chooseNative());
+      }
+    }
+  }
+
   private static void skipLibrary(Vm vm) {
     vm.natives.skipLibraries(List.of("foo", "libbar.so", "alpha,libbeta"));
     check(vm.natives.skipped("foo"), "bare name");
@@ -158,6 +188,7 @@ public final class NativeParityTest {
   }
 
   public static void main(String[] args) throws Exception {
+    nativeOptions();
     var apk = Apk.read(Path.of("testapks/manifest-fixture/manifest-fixture.apk"));
     Vm vm = new Vm(apk.files(), apk.manifest().packageName());
     vm.networkAllowed = vm.network = false;

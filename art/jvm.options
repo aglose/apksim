@@ -20,7 +20,7 @@
 -XX:MinHeapFreeRatio=2
 -XX:-ShrinkHeapInSteps
 -XX:MarkSweepAlwaysCompactCount=1
--XX:SoftRefLRUPolicyMSPerMB=0
+-XX:SoftRefLRUPolicyMSPerMB=5
 -XX:-ShowCodeDetailsInExceptionMessages
 --enable-native-access=ALL-UNNAMED
 --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED

@@ -18,7 +18,7 @@ public final class HostArmTest {
   private static Vm vm() throws Exception {
     Apk apk = Apk.read(APK);
     Vm vm = new Vm(apk.files(), apk.manifest().packageName());
-    vm.natives.enable(APK);
+    vm.natives.enable(APK, GuestNatives.Mode.ARM64);
     if (vm.natives.armRuntime().host == null) throw new AssertionError("the libraries are interpreted");
     vm.natives.load("sensor");
     return vm;
@@ -112,7 +112,7 @@ public final class HostArmTest {
     for (int i = 0; i < 300 && interpreted < 3; i++) {
       Apk apk = Apk.read(APK);
       Vm vm = new Vm(apk.files(), apk.manifest().packageName());
-      vm.natives.enable(APK);
+      vm.natives.enable(APK, GuestNatives.Mode.ARM64);
       if (vm.natives.armRuntime().host == null) interpreted++;
       vm.natives.load("sensor");
       check("Sensor", vm.callStatic(MAIN, "label", "(Ljava/lang/String;)Ljava/lang/String;", "rosneS"));

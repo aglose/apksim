@@ -227,6 +227,51 @@ public final class DeviceStateTest {
     expect(-1, vm.call(wifi, "getSubtype", "()I")); // TYPE_NONE, as NetworkAgentConfig has it for all but cellular networks
   }
 
+  private static Object roundTrip(Object value) {
+    try (Parcels p = new Parcels()) {
+      p.writeParcelable(vm, value, 0);
+      p.setPosition(0);
+      return p.readParcelable(vm, null, vm.type(value));
+    }
+  }
+
+  private static void sessions() {
+    String session = "Landroid/media/MediaSession2;", builder = "Landroid/media/MediaSession2$Builder;";
+    Object b = vm.construct(builder, "(" + Contexts.TYPE + ")V", activity);
+    vm.call(b, "setId", "(" + TEXT + ")" + builder, "radio");
+    Object first = vm.call(b, "build", "()" + session);
+    Object token = vm.call(first, "getToken", "()Landroid/media/Session2Token;");
+    expect(1, vm.call(token, "equals", "(Ljava/lang/Object;)Z", roundTrip(token)));
+    vm.call(first, "setPlaybackActive", "(Z)V", 1);
+    expect(1, vm.call(first, "isPlaybackActive", "()Z"));
+    try {
+      vm.call(b, "build", "()" + session);
+      throw new AssertionError("duplicate session ID");
+    } catch (Vm.Thrown e) {
+      if (!vm.isInstance(e.value, "Ljava/lang/IllegalStateException;")) throw e;
+    }
+    vm.call(first, "close", "()V");
+    Object next = vm.call(b, "build", "()" + session);
+    expect(0, vm.call(token, "equals", "(Ljava/lang/Object;)Z", vm.call(next, "getToken", "()Landroid/media/Session2Token;")));
+    vm.call(next, "close", "()V");
+  }
+
+  private static void classification() {
+    String builder = "Landroid/service/autofill/UserData$Builder;";
+    Object b = vm.construct(builder, "(" + TEXT + TEXT + TEXT + ")V", "record", "value", "category");
+    vm.call(b, "setFieldClassificationAlgorithmForCategory", "(" + TEXT + TEXT + Extras.BUNDLE + ")" + builder,
+        "category", "exact", null);
+    Object data = roundTrip(vm.call(b, "build", "()Landroid/service/autofill/UserData;"));
+    expect("record", vm.call(data, "getId", "()" + TEXT));
+    expect("exact", vm.call(data, "getFieldClassificationAlgorithmForCategory", "(" + TEXT + ")" + TEXT, "category"));
+    try {
+      vm.call(b, "build", "()Landroid/service/autofill/UserData;");
+      throw new AssertionError("reused a consumed UserData builder");
+    } catch (Vm.Thrown e) {
+      if (!vm.isInstance(e.value, "Ljava/lang/IllegalStateException;")) throw e;
+    }
+  }
+
   private static void display() {
     Object screen = vm.call(activity, "getDisplay", "()Landroid/view/Display;");
     Object overlay = vm.call(screen, "getOverlaySupport", "()Landroid/hardware/OverlayProperties;");
@@ -252,6 +297,42 @@ public final class DeviceStateTest {
     Object edid = vm.call(info, "getEdidStructureMetadata", "()Landroid/hardware/display/DeviceProductInfo$EdidStructureMetadata;");
     expect(1, vm.call(edid, "getVersion", "()I"));
     expect(4, vm.call(edid, "getRevision", "()I"));
+  }
+
+  private static void displayEvents() {
+    Object manager = service("display");
+    Obj listener = new Obj("Landroid/hardware/display/DisplayManager$DisplayListener;");
+    int[] calls = {0};
+    listener.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("onDisplayChanged(I)V"); }
+      public Object call(Vm guest, String key, Object[] args) {
+        expect(0, args[1]);
+        calls[0]++;
+        return null;
+      }
+    };
+    String executor = "Ljava/util/concurrent/Executor;";
+    Object main = vm.call(activity, "getMainExecutor", "()" + executor);
+    String register = "(" + executor + "J" + listener.type + ")V", unregister = "(" + listener.type + ")V";
+    // A half turn leaves the screen size and orientation unchanged.
+    vm.call(manager, "registerDisplayListener", register, main, 1L, listener); // added only
+    vm.framework.rotation = 2;
+    Configs.of(vm).refresh();
+    frame();
+    expect(0, calls[0]);
+    vm.call(manager, "registerDisplayListener", register, main, 4L, listener);
+    vm.framework.rotation = 0;
+    Configs.of(vm).refresh();
+    Configs.of(vm).refresh();
+    frame();
+    expect(1, calls[0]);
+    vm.framework.rotation = 2;
+    Configs.of(vm).refresh();
+    vm.call(manager, "unregisterDisplayListener", unregister, listener);
+    vm.framework.rotation = 0;
+    Configs.of(vm).refresh();
+    frame();
+    expect(1, calls[0]);
   }
 
   /** A guest's system properties do not change those of the host. */
@@ -325,7 +406,8 @@ public final class DeviceStateTest {
     activity = vm.framework.stack.element().activity;
     Object window = vm.call(activity, "getWindow", "()Landroid/view/Window;");
     for (Runnable part : new Runnable[] {() -> windows(window), () -> bars(window), DeviceStateTest::keyboard, DeviceStateTest::dialogKeyboard, DeviceStateTest::overlay, DeviceStateTest::missingProperty,
-        DeviceStateTest::animationScale, DeviceStateTest::battery, DeviceStateTest::network, DeviceStateTest::display, DeviceStateTest::properties}) {
+        DeviceStateTest::animationScale, DeviceStateTest::battery, DeviceStateTest::network, DeviceStateTest::display,
+        DeviceStateTest::displayEvents, DeviceStateTest::sessions, DeviceStateTest::classification, DeviceStateTest::properties}) {
       try { part.run(); }
       catch (Throwable e) { failed++; e.printStackTrace(); }
     }

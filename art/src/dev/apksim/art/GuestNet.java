@@ -19,8 +19,8 @@ final class GuestNet {
   // ---- URLs ----
 
   /** The path of an APK entry, as ClassLoader.getResource names it. */
-  static URL apkUrl(Vm vm, String entry) throws IOException {
-    return url(vm, null, "jar:file:" + vm.framework.context.sourceDir() + "!/" + entry);
+  static URL apkUrl(Vm vm, String apk, String entry) throws IOException {
+    return url(vm, null, "jar:file:" + apk + "!/" + entry);
   }
 
   static URL url(Vm vm, URL context, String spec) throws IOException {
@@ -60,8 +60,19 @@ final class GuestNet {
         String base = u.getFile(), rest = spec.substring(start, limit);
         int bang = base.indexOf("!/");
         if (bang < 0) throw new IllegalArgumentException("no !/ in " + base);
-        setURL(u, "jar", "", -1, "", null, rest.startsWith("/") ? base.substring(0, bang + 1) + rest
-            : base.substring(0, Math.max(bang + 1, base.lastIndexOf('/')) + 1) + rest, null, u.getRef());
+        // URL has already set a lone fragment on the same entry. An empty relative path, by itself, names its folder.
+        if (start == limit && limit < spec.length() && spec.charAt(limit) == '#') return;
+        String entry = rest.startsWith("/") ? rest : base.substring(bang + 1, Math.max(bang + 1, base.lastIndexOf('/')) + 1) + rest;
+        // As the platform's own handler: what leads above the archive's root stays there.
+        java.util.ArrayDeque<String> parts = new java.util.ArrayDeque<>();
+        String[] all = entry.substring(1).split("/", -1);
+        for (int i = 0; i < all.length; i++) {
+          boolean up = all[i].equals("..");
+          if (up) parts.pollLast();
+          if (!up && !all[i].equals(".")) parts.add(all[i]);
+          else if (i == all.length - 1) parts.add("");
+        }
+        setURL(u, "jar", "", -1, "", null, base.substring(0, bang + 2) + String.join("/", parts), null, u.getRef());
         return;
       }
       super.parseURL(u, spec, start, limit);
@@ -323,7 +334,7 @@ final class GuestNet {
     if (host == null || literal(host)) return InetAddress.getAllByName(host);
     if (!Connectivity.online(vm)) {
       IOException err = unknown(host);
-      vm.net.noteFailure("DNS " + host + ": " + err);
+      vm.net.recordLookupFailure(host, err);
       throw err;
     }
     InetAddress[] mapped = vm.net.resolveMapped(host);
@@ -333,12 +344,12 @@ final class GuestNet {
     if (vm.network) {
       try { return InetAddress.getAllByName(host); }
       catch (UnknownHostException e) {
-        vm.net.noteFailure("DNS " + host + ": " + e);
+        vm.net.recordLookupFailure(host, e);
         throw e;
       }
     }
     IOException err = unknown(host);
-    vm.net.noteFailure("DNS " + host + ": " + err);
+    vm.net.recordLookupFailure(host, err);
     throw err;
   }
 

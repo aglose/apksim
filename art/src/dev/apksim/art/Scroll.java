@@ -21,6 +21,7 @@ final class Scroll extends Box.Frame {
     skipDraw = false;
   }
   @Override int defaultStyle() { return across ? A.horizontalScrollViewStyle : A.scrollViewStyle; }
+  @Override boolean shouldDelayChildPressedState() { return true; }
   @Override Object getAccessibilityClassName() { return across ? "android.widget.HorizontalScrollView" : "android.widget.ScrollView"; }
   @Override void styled(Attrs a) { super.styled(a); fill = a.b(A.fillViewport, false); }
 

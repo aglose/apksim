@@ -48,11 +48,7 @@ android.graphics.pdf.PdfDocumentProxy	setFormFieldText(IILjava/lang/String;)Ljav
 android.graphics.pdf.PdfDocumentProxy	updatePageAnnotation(IILandroid/graphics/pdf/component/PdfAnnotation;)Z
 android.graphics.pdf.PdfDocumentProxy	updatePageObject(IILandroid/graphics/pdf/component/PdfPageObject;)Z
 android.hardware.Camera	getAudioRestriction()I
-android.hardware.Camera	lock()V
-android.hardware.Camera	previewEnabled()Z
 android.hardware.Camera	setAudioRestriction(I)V
-android.hardware.Camera	setPreviewSurface(Landroid/view/Surface;)V
-android.hardware.Camera	setPreviewTexture(Landroid/graphics/SurfaceTexture;)V
 android.hardware.Camera	startSmoothZoom(I)V
 android.hardware.Camera	stopSmoothZoom()V
 android.media.AudioSystem	canBeSpatialized(Landroid/media/AudioAttributes;Landroid/media/AudioFormat;[Landroid/media/AudioDeviceAttributes;)Z

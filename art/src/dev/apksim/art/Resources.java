@@ -6,7 +6,6 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /** Scalar resources. Resolve individual entries in the APK's table without expanding its string pool. */
@@ -109,6 +108,8 @@ final class Resources {
         else {
           Path copy = vm.storage.archive(name);
           if (copy == null) return 0;
+          // An added APK lives with the guest. Ordinary ZipFiles use OPEN_DELETE and need no JVM-lifetime record.
+          copy.toFile().deleteOnExit();
           long content = checksum(copy);
           Source had = null;
           for (Source s : added) if (s.content == content && content != 0) had = s;
@@ -246,6 +247,44 @@ final class Resources {
   /** What a dp and an sp are in pixels. An app can ask for resources of another density or font size. */
   record Units(int dpi, float dp, float sp) {
     static final Units DEVICE = new Units(Configs.DPI, Configs.DPI / 160f, Configs.DPI / 160f);
+
+    // Android's FontScaleConverter control points. The intermediate tables through 1.5 are
+    // linear blends of 1 and 1.5, and 1.8 is a blend of 1.5 and 2. Small text scales in full.
+    private static final float[] SP = {0, 12, 14, 18, 20, 24, 30, 100};
+    private static final float[] LARGE = {0, 18, 22, 24, 26, 28, 30, 100};
+    private static final float[] LARGEST = {0, 24, 26, 30, 34, 36, 38, 100};
+
+    /** Map sp to pixels, or invert the same piecewise linear curve for TypedValue. */
+    static float font(float value, float density, float scaled, boolean inverse) {
+      float scale = scaled / density;
+      if (!(scale >= 1.05f && scale <= 2f)) return inverse ? (scaled == 0 ? 0 : value / scaled) : value * scaled;
+      float[] from = scale <= 1.5f ? SP : LARGE, to = scale <= 1.5f ? LARGE : LARGEST;
+      float fraction = (scale - (scale <= 1.5f ? 1 : 1.5f)) * 2;
+      float n = Math.abs(value) / (inverse ? density : 1), previous = 0;
+      for (int i = 1; i < SP.length; i++) {
+        float dp = from[i] + (to[i] - from[i]) * fraction;
+        if (n <= (inverse ? dp : SP[i])) {
+          float step = SP[i] - SP[i - 1];
+          float result = inverse ? SP[i - 1] + (n - previous) * step / (dp - previous)
+              : previous + (n - SP[i - 1]) * (dp - previous) / step;
+          return Math.copySign(result * (inverse ? 1 : density), value);
+        }
+        previous = dp;
+      }
+      return inverse ? value / density : value * density;
+    }
+
+    float pixels(int unit, float n) {
+      return switch (unit) {
+        case 0 -> n;
+        case 1 -> n * dp;
+        case 2 -> font(n, dp, sp, false);
+        case 3 -> n * dpi * (1f / 72);
+        case 4 -> n * dpi;
+        case 5 -> n * dpi * (1f / 25.4f);
+        default -> throw new IllegalArgumentException("invalid dimension");
+      };
+    }
     static Units of(int dpi, float fontScale) {
       return dpi == Configs.DPI && fontScale == 1 ? DEVICE : new Units(dpi, dpi / 160f, dpi / 160f * fontScale);
     }
@@ -482,14 +521,7 @@ final class Resources {
     float number = Math.scalb((float) (complex >> 8), -switch ((complex >> 4) & 3) {
       case 0 -> 0; case 1 -> 7; case 2 -> 15; default -> 23;
     });
-    if ((complex & 15) == 3 || (complex & 15) == 5) return number * units().dpi * (1f / ((complex & 15) == 3 ? 72 : 25.4f));
-    return number * switch (complex & 15) {
-      case 0 -> 1f;
-      case 1 -> units().dp;
-      case 2 -> units().sp;
-      case 4 -> units().dpi;
-      default -> throw new IllegalArgumentException("invalid dimension");
-    };
+    return units().pixels(complex & 15, number);
   }
 
   /** The items of an array resource, with references followed. */
@@ -605,12 +637,8 @@ final class Resources {
 
   // SoLoader enumerates the installed APK to find uncompressed ABI entries. The path
   // comes from ApplicationInfo. Never pass a guest-supplied filename to the host.
-  /** The installed APK's entries, or null when the path is another file. */
-  List<ZipEntry> archive(String path) throws IOException {
-    if (own.apk == null || !vm.framework.context.sourceDir().equals(path)) return null;
-    try (ZipFile zip = new ZipFile(own.apk.toFile())) { return zip.stream().map(ZipEntry::new).toList(); }
-  }
-
+  /** The installed APK on the host, or null when the path is another file. */
+  Path archive(String path) { return own.apk == null || !own.path().equals(path) ? null : own.apk; }
 
   /** A resource's file, or null: the platform's own for a platform ID, else one of the APK that has the resource. */
   InputStream file(int id) {
@@ -681,7 +709,7 @@ final class Resources {
   final class Scope {
     private Vm.Obj config;
     private final Assets set;
-    private ResConfig wanted;
+    private ResConfig wanted, device;
     private Units units;
 
     Scope(Vm.Obj config, Assets set) {
@@ -694,12 +722,17 @@ final class Resources {
 
     /** Its contexts and themes follow. */
     synchronized void configure(Vm.Obj to) {
+      Configs all = Configs.of(vm);
       config = to;
-      wanted = Configs.of(vm).settings(to, set);
+      device = to == all.shared() ? all.wanted() : null;
+      wanted = all.settings(to, set);
       units = Configs.units(to);
     }
 
     private synchronized void enter() {
+      // The shared Configuration changes in place. Package resources and themes follow it,
+      // while explicit configuration contexts retain their own snapshot.
+      if (device != null && device != Configs.of(vm).wanted()) configure(config);
       scope.set(wanted);
       if (units != shared) mixed = true;
       UNITS.set(units);
@@ -711,6 +744,15 @@ final class Resources {
   static boolean same(Scope a, Scope b) {
     Assets one = a == null ? null : a.set, two = b == null ? null : b.set;
     return one == two || one != null && two != null && one.sources.equals(two.sources);
+  }
+
+  /** A package with its own ID space. Its nested XML, styles and strings must all see the same APK. */
+  Scope packageScope(String path) {
+    Assets set = new Assets(new Vm.Obj(ASSETS));
+    set.manager.data = set;
+    if (add(set, path) == 0) throw new IllegalArgumentException("No resources at " + path);
+    scoped = true;
+    return scope(set);
   }
 
   /** The languages that the app's resources have, or those of a set. */

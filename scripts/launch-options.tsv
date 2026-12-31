@@ -1,7 +1,7 @@
 option	value	cli	serve	beam	mcp	note
 --activity	value	yes	yes	yes	yes	
 --adb	value	yes	no: the beam agent's own, while the Mac's owner allows adb	server-only	no: opens a port	
---allow-native	flag	yes	no: unrestricted local JNI	no: unrestricted local JNI	no: unrestricted local JNI	art engine only, trusted APKs
+--allow-native	flag	yes	no: unrestricted local JNI	no: unrestricted local JNI	no: unrestricted local JNI	art engine only, trusted APKs: native code outside the Mac sandbox, and host JNI builds
 --anim-scale	value	yes	yes	yes	yes	
 --anr-timeout	value	yes	no: sessions run with the default 5	no: sessions run with the default 5	no: sessions run with the default 5	
 --appearance	value	yes	yes	yes	yes	as a session option on serve and beam
@@ -32,7 +32,7 @@ option	value	cli	serve	beam	mcp	note
 --device	value	yes	yes	yes	yes	
 --device-kind	value	yes	yes	yes	no: undecided	
 --device-profile	value	yes	no: reads a host file	no: reads a host file	no: reads a host file	
---engine	value	yes	no: a session's streaming and controls are apksim's own	no: a session's streaming, sandbox and controls are apksim's own	server-only	optional DEX interpreter (docs/art.md) or the user's Android CLI (docs/droidsim-engine.md)
+--engine	value	yes	yes	server-only	server-only	optional DEX interpreter (docs/art.md) or the user's Android CLI (docs/droidsim-engine.md)
 --exit-after-first-frame	flag	yes	no: a one-shot script mode	no: a one-shot script mode	no: a one-shot script mode	
 --es	pair	yes	no: art only	no: art only	no: art only	string extra for the art launch intent
 --ez	pair	yes	no: art only	no: art only	no: art only	boolean extra for the art launch intent
@@ -45,13 +45,14 @@ option	value	cli	serve	beam	mcp	note
 --gles	value	yes	no: undecided	no: undecided	no: undecided	
 --header	value	yes	no: serve passes download headers in POST /api/apps	no: beam never downloads from CLI URLs	no: carries credentials	
 --header-file	value	yes	no: internal, a warm launch's client passes it for --header	no: internal, reads a host file	no: internal, reads a host file	
---headless	flag	yes	server-only	no: beam runs a hidden window	server-only	
+--headless	flag	yes	server-only	server-only	server-only	beam uses headless mode with ART and a hidden window with apksim
 --health	value	yes	no: reads a host file	no: reads a host file	no: reads a host file	
 --instrument	value	yes	no: test runs only	no: test runs only	no: test runs only	
 --jvm	value	yes	no: the beam agent's own (its build cache)	server-only	no: changes the JVM	
 --launcher	flag	yes	no: a session is one app, with no system beside it	no: a session is one app, with no system beside it	no: a session is one app, with no system beside it	the home screen behind the app, or a watch's face and list of apps (docs/internals/phone-home.md, wear-home.md)
 --locale	value	yes	yes	yes	yes	as a session option on serve and beam
 --location	value	yes	no: a device profile field; an app on serve or beam sets it with the `location` command	no: a device profile field; an app on serve or beam sets it with the `location` command	no: a device profile field; mcp has the `location` command	
+--no-native	flag	yes	no: no explicit native opt-out	no: forced by the launcher for ART	no: no explicit native opt-out	art engine only: keeps the APK's native libraries out
 --plugin	value	yes	no: trusted local code	no: trusted local code	no: trusted local code	local service JAR
 --experimental-gms-location	flag	yes	no: opt-in local pilot (#1011)	no: opt-in local pilot (#1011)	no: opt-in local pilot (#1011)	
 --max-fps	value	yes	yes	yes	yes	
@@ -116,7 +117,7 @@ option	value	cli	serve	beam	mcp	note
 --test-outputs	value	yes	no: writes files	no: writes files	no: writes files	
 --test-worker	flag	yes	no: test runs only	no: test runs only	no: test runs only	
 --timeout	value	yes	no: the session's own limit	no: the session's own limit	no: the session's own limit	
---translate-arm64	flag	yes	no: local JNI	no: local JNI	no: local JNI	interpret ARM64 libraries on the art engine with --allow-native
+--translate-arm64	flag	yes	no: local JNI	no: local JNI	no: local JNI	interpret ARM64 libraries on the art engine
 --timezone	value	yes	yes	yes	yes	
 --trace	value	yes	no: writes a file	no: writes a file	no: writes a file	Perfetto .perfetto-trace output file (docs/internals/recording.md)
 --trace-samples	flag	yes	no: only with --trace	no: only with --trace	no: only with --trace	runnable-thread stack samples alongside --trace

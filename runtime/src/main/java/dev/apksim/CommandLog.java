@@ -8,9 +8,9 @@ import java.util.Set;
  * A control command as the instance's log shows it. What is typed (passwords, pasted tokens) is told by its length only,
  * by whatever command it comes: `type`, or a `key` per character as UiAutomation's injectInputEvent and `adb shell input
  * keyevent` send it (issue 1129). So are the text of `clipboard set` and the token of an `auth` line (issue 1241).
- * scripts/drive.py and ctl.py print the same (`shown_command`).
+ * Both engines log with it, and scripts/drive.py and ctl.py print the same (`shown_command`).
  */
-final class CommandLog {
+public final class CommandLog {
   private CommandLog() {}
 
   /** Where the text of `notifications reply N|KEY|last TEXT` starts: right after `reply` when the notification was forgotten. drive.py and ctl.py have the same. */
@@ -18,7 +18,7 @@ final class CommandLog {
     return a.length > 3 && a[2].matches("last|\\+?\\d+|b64:.*|.*\\|.*") ? 3 : 2;
   }
 
-  static String shown(String[] a) {
+  public static String shown(String[] a) {
     String all = String.join(" ", a);
     switch (a[0]) {
       case "checked" -> {

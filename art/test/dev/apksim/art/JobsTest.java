@@ -64,10 +64,31 @@ public final class JobsTest {
     expect(false, next.networkAllowed);
   }
 
+  private static void networkTypes(Vm vm) {
+    String network = "Landroid/net/NetworkRequest;";
+    Obj builder = vm.construct(BUILDER, "(I" + Component.TYPE + ")V", 9, Component.peer(new Component("fixture", "fixture.Work")));
+    for (int type : new int[]{1, 2, 3, 4, 0}) {
+      vm.call(builder, "setRequiredNetworkType", "(I)" + BUILDER, type);
+      Object job = vm.call(builder, "build", "()" + INFO);
+      Object request = vm.call(job, "getRequiredNetwork", "()" + network);
+      if (type == 0) expect(null, request);
+      else {
+        expect(1, vm.call(request, "hasCapability", "(I)Z", 12)); // internet
+        expect(1, vm.call(request, "hasCapability", "(I)Z", 16)); // validated
+        expect(type == 2 ? 1 : 0, vm.call(request, "hasCapability", "(I)Z", 11));
+        expect(type == 3 ? 1 : 0, vm.call(request, "hasCapability", "(I)Z", 18));
+        expect(type == 4 ? 1 : 0, vm.call(request, "hasTransport", "(I)Z", 0));
+      }
+      vm.call(builder, "setRequiredNetwork", "(" + network + ")" + BUILDER, request);
+      expect(type, vm.call(vm.call(builder, "build", "()" + INFO), "getNetworkType", "()I"));
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     blockedLaunch();
     Vm vm = new Vm(List.of(), "fixture");
     vm.framework.launch("Landroid/app/Activity;");
+    networkTypes(vm);
     Obj manager = (Obj) vm.call(vm.framework.app, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "connectivity");
     Object network = vm.call(manager, "getActiveNetwork", "()" + Connectivity.NETWORK);
     Object can = vm.call(manager, "getNetworkCapabilities", "(" + Connectivity.NETWORK + ")" + "Landroid/net/NetworkCapabilities;", network);

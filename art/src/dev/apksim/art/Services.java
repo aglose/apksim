@@ -197,6 +197,7 @@ final class Services {
     for (Bound b : r.bound.values()) if (b.asked && !b.unbound) vm.call(r.service, "onUnbind", "(" + INTENT + ")Z", b.intent);
     if (r.foreground != 0) foreground(vm, r.foreground, null);
     vm.call(r.service, "onDestroy", "()V");
+    Broadcasts.of(vm).destroyed(r.service);
   }
 
   private Obj name(Running r) { return Component.peer(new Component(vm.framework.context.pkg, r.name)); }

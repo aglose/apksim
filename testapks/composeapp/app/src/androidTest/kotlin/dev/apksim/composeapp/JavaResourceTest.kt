@@ -44,6 +44,15 @@ class JavaResourceTest {
   }
 
   @Test
+  fun aFragmentNamesTheSameEntryInTheArchive() {
+    val base = loader.getResource(RESOURCE)!!
+    val section = java.net.URL(base, "#section")
+    assertEquals(base.path, section.path)
+    assertEquals("section", section.ref)
+    assertEquals(base.openStream().use { it.readBytes() }.toList(), section.openStream().use { it.readBytes() }.toList())
+  }
+
+  @Test
   fun aMissingResourceHasNoAddress() {
     assertNull(loader.getResource("dev/apksim/composeapp/missing.txt"))
   }

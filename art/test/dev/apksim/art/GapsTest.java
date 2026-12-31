@@ -9,7 +9,7 @@ import java.util.List;
 
 /** Calls that the engine does not implement: which go on with an empty answer, and which still fail. */
 public final class GapsTest {
-  private static final String S = "Ljava/lang/String;", FACE = "Landroid/hardware/Camera$CameraInfo;";
+  private static final String S = "Ljava/lang/String;", FACE = "Landroid/hardware/Camera$Face;";
 
   private static Vm vm;
 
@@ -72,13 +72,13 @@ public final class GapsTest {
       expect("android.media.MediaRouter.getRouteCount()I: x2", gaps.command().lines().findFirst().get());
 
       // A field no subject knows is zero, and then what the app put there.
-      var facing = new DexFile.FieldRef(FACE, "I", "facing");
-      Obj info = new Obj(FACE);
-      expect(0, gaps.field(facing, info));
-      expect(true, gaps.covers(facing));
+      var id = new DexFile.FieldRef(FACE, "I", "id");
+      Obj face = new Obj(FACE);
+      expect(0, gaps.field(id, face));
+      expect(true, gaps.covers(id));
       expect(false, gaps.covers(new DexFile.FieldRef(FACE, "I", "nothing")));
-      gaps.put(facing, info, 1);
-      expect(1, gaps.field(facing, info));
+      gaps.put(id, face, 1);
+      expect(1, gaps.field(id, face));
     }
     hiddenMembers();
     System.out.println("gaps checks passed");

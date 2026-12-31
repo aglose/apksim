@@ -627,8 +627,8 @@ final class Inspection {
     n.type = type;
     n.id = cid;
     n.hostId = hostId;
-    Rectangle r = (Rectangle) Beans.value(info, "BoundsInScreen", "Landroid/graphics/Rect;");
-    if (r != null) { n.l = r.x; n.t = r.y; n.r = r.x + r.width; n.b = r.y + r.height; }
+    Rectangle r = AccessNodes.screenBounds(info);
+    n.l = r.x; n.t = r.y; n.r = r.x + r.width; n.b = r.y + r.height;
     if (a11y) n.flags |= A11Y;
     Sem s = new Sem();
     n.sem = s;

@@ -342,7 +342,7 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
   }
 
   /** BT.601 limited range, as camera YUV is: Y, then V and U interleaved (NV21), which the U and V planes view. */
-  private static void yuv(Bitmap raw, int w, int h, ByteBuffer out) {
+  static void yuv(Bitmap raw, int w, int h, ByteBuffer out) {
     int[] p = pixels(raw, w, h);
     for (int y = 0; y < h; y++) {
       int row = y * w;

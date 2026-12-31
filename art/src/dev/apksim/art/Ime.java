@@ -98,7 +98,7 @@ final class Ime {
     if (!ready()) return false;
     Object selected = vm.call(connection, "getSelectedText", "(I)Ljava/lang/CharSequence;", 0);
     if (selected != null && !selected.toString().isEmpty()) vm.call(connection, "commitText", "(Ljava/lang/CharSequence;I)Z", "", 1);
-    else vm.call(connection, "deleteSurroundingTextInCodePoints", "(II)Z", 1, 0);
+    else vm.call(connection, "deleteSurroundingTextInCodePoints", "(II)Z", InputConnections.backspaceCount(connection), 0);
     return true;
   }
 

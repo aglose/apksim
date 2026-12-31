@@ -181,6 +181,10 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 - `testapks/reader-fixture`: a scrolled column of what a screen reader stops on and what it reads with something else: a
   clickable card with focusable rows in it, a focusable row of texts, a text whose two links are nodes of its own, a
   control with no name. Built by its `build.sh`, the APK committed. `scripts/screenreader-check.py` (control-commands.md, `screenreader`).
+- `testapks/legacy-camera-fixture`: both engines' `android.hardware.Camera` check. Its `build.sh` rebuilds the
+  committed APK with the Android SDK. Run headless with `--camera fake --camera-sizes 160x120,64x48
+  --permissions grant`. It checks the preview callbacks and a SurfaceTexture, focus and capture,
+  then restarts preview and opens the front camera. See media.md "Camera".
 - `testapks/split-fixture`: an app delivered as splits, `split-fixture.apks` in bundletool's layout (base-master plus
   config.de, config.xhdpi, config.arm64_v8a, config.x86_64 and a code-only `feature` split): its German greeting, its
   xhdpi value, its native library and its `Feature` class are each only in a split, so the base alone throws before
@@ -302,6 +306,10 @@ API 30, API 36 and apksim, with the full-suite comparison). On API 33+ a target-
 which takes the focus from later tests of an emulator run: close it (Back) while the run goes. `scripts/target-gate-check.sh
 DEFAULT.apk T28.apk` checks the notification gate of a running instance (`Notifications.allowed()`); CI's `options` leg runs
 Target28Test, BleTest, BluetoothTest and InstallPermissionsTest on the target-28 pair.
+
+Dexmaker's inline mock maker cannot share a test APK with MockK and mockito-android (files of the same names). `./gradlew
+-Papksim.mocks=dexmaker :app:assembleDebugAndroidTest` builds one with `src/androidTestDexmaker` alone (`DexmakerInlineTest`) into
+`app/build-dexmaker/`; run it with the usual `app-debug.apk`. No script or CI leg builds it.
 
 ## Visual and motion checks
 

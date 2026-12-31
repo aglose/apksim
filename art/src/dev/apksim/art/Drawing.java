@@ -39,19 +39,26 @@ final class Drawing {
     try { run.run(); } finally { while (c.saveCount() > count) c.restore(); }
   }
 
+  /** Consume the current frame's request before computeScroll. A scroller (for example
+   * NumberPicker's wheel) can invalidate itself there to request the next frame. */
+  private static boolean beginDraw(Widget w) {
+    boolean draw = w.drawDirty;
+    w.drawDirty = w.childDirty = false;
+    w.vComputeScroll();
+    return draw || w.drawDirty;
+  }
+
   /** Run the drawing callbacks of views that asked for it, without rasterizing. */
   static void refresh(Widget w, MovieFrames movie) {
     if (w.visibility != 0 || w.width == 0 || w.height == 0) return;
     if (!w.drawDirty && !w.childDirty) return;
-    w.vComputeScroll();
-    if (w.drawDirty) {
+    if (beginDraw(w)) {
       try (GuestCanvas c = GuestCanvas.traversal(w.width, w.height, movie)) {
         if ((w.scrollX | w.scrollY) != 0) c.concat(AffineTransform.getTranslateInstance(-w.scrollX, -w.scrollY));
         c.render(w, null);
       }
       return;
     }
-    w.childDirty = false;
     for (View c : java.util.List.copyOf(w.children)) if (c instanceof Widget k && (k.drawDirty || k.childDirty)) refresh(k, movie);
   }
 
@@ -66,7 +73,7 @@ final class Drawing {
     Vm vm = w.vm;
     boolean dry = c.dry;
     if (dry && !w.drawDirty && !w.childDirty && w.animation == null) return false; // a hidden one still ends its animation
-    w.vComputeScroll();
+    beginDraw(w);
     boolean more = false;
     Animations.Transform moving = null;
     if (w.animation != null) {

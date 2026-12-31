@@ -1,9 +1,6 @@
 package dev.apksim;
 
-import android.graphics.Bitmap;
-import dev.apksim.video.H264Encoder;
 import dev.apksim.video.VideoEncoder;
-import dev.apksim.video.Vp9Encoder;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -15,7 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * The screen as a stream of frames, for `apksim serve` (a control connection that sent `stream`): JPEG, or H.264 when
- * asked for and an encoder exists here ({@link H264Encoder}). The raster thread hands over each presented frame (BGRA,
+ * asked for and an encoder exists here ({@link Engine#open}). The raster thread hands over each presented frame (BGRA,
  * as Skia lays it out here); one encoder thread encodes the latest one, skipping frames that match the last one
  * encoded, and each subscriber's own thread writes what it has not sent yet. A JPEG subscriber gets the newest frame,
  * so a slow reader gets fewer frames, never older ones. An H.264 subscriber gets every frame from its first keyframe on
@@ -33,7 +30,53 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * frames smaller than the device's (see {@link #setViewport}); the header's width and height are then the frame's own
  * in their lower 16 bits and the device's in their upper 16 ({@link #sized}).
  */
-final class FrameStream {
+public final class FrameStream {
+  /** What the stream needs of the engine it runs in: both engines use this class, and this has no Android type. */
+  public interface Engine {
+    /** Whether `stream ... CODEC` (h264 or vp9) gets that codec here: an encoder that opened and encoded a test frame. */
+    boolean works(String codec);
+
+    /** An encoder of BGRA frames, or null where there is none for this size. */
+    VideoEncoder open(String codec, int w, int h, int kbps);
+
+    /** Encodes w x h BGRA pixels. The encoder thread's own: it keeps what it can use again until {@link Pictures#close}. */
+    Pictures pictures();
+
+    /** A lossless PNG of opaque w x h BGRA pixels. */
+    void png(byte[] bgra, int w, int h, java.io.OutputStream out) throws IOException;
+
+    /** Whether the screen is round: what is outside its circle is black. */
+    boolean round();
+
+    /** Draws a frame at once, from any thread, so that a still screen is sent too. */
+    void redraw();
+
+    /** A stream began, or the last one ended (closing the window then hides it). Called with the stream's lock held. */
+    void streaming(boolean now);
+
+    /** The first stream with bars began: they are drawn again even if nothing changed. */
+    void barsWanted();
+
+    /** The calling thread gives way to the others, where the machine can do that for one thread. */
+    default void lowerPriority() {}
+  }
+
+  /** JPEG frames, one after another. */
+  public interface Pictures extends AutoCloseable {
+    void jpeg(byte[] bgra, int w, int h, int quality, java.io.OutputStream out) throws IOException;
+
+    @Override
+    void close();
+  }
+
+  /** The system bars for a width x height display: the strip along its top and the one along its bottom, premultiplied
+   * BGRA (null: that bar is not drawn). */
+  public record Overlay(int width, int height, byte[] top, byte[] bottom) {}
+
+  /** Set by the engine before anything asks for a stream. */
+  public static volatile Engine engine;
+
+
   private static final CopyOnWriteArrayList<Subscriber> SUBSCRIBERS = new CopyOnWriteArrayList<>();
   private static final Object LOCK = new Object();
   /** H.264 frames a subscriber may have waiting before it drops them and waits for a keyframe. */
@@ -60,21 +103,21 @@ final class FrameStream {
 
   private FrameStream() {}
 
-  static boolean active() {
+  public static boolean active() {
     return !SUBSCRIBERS.isEmpty();
   }
 
   /** Whether a subscriber asked for the system bars in its frames: DeviceControls draws them, and their buttons act. */
-  static boolean drawsBars() {
+  public static boolean drawsBars() {
     for (Subscriber s : SUBSCRIBERS) if (s.bars) return true;
     return false;
   }
 
-  private static StreamBars.Overlay bars;  // guarded by LOCK
+  private static Overlay bars;  // guarded by LOCK
   private static boolean barsChanged;  // guarded by LOCK: the screen is to be sent again with them
 
   /** The bars changed (shown, hidden, their color, the clock): the current screen goes out again, even if still. */
-  static void setBars(StreamBars.Overlay o) {
+  public static void setBars(Overlay o) {
     synchronized (LOCK) {
       if (SUBSCRIBERS.isEmpty()) return;  // the last one went while they were drawn
       bars = o;
@@ -86,12 +129,12 @@ final class FrameStream {
 
   /** Whether `stream ... h264` gets H.264 here: an encoder that opened and encoded a test frame. */
   static boolean h264Available() {
-    return H264Encoder.works();
+    return engine.works("h264");
   }
 
   /** Whether `stream ... vp9` gets VP9 here (Linux libvpx). */
   static boolean vp9Available() {
-    return Vp9Encoder.works();
+    return engine.works("vp9");
   }
 
   /**
@@ -99,7 +142,7 @@ final class FrameStream {
    * Because FrameStream runs a single video encoder at a time, an already-active video subscriber pins the codec: a
    * second subscriber that accepts the active codec joins it, otherwise it falls back to {@code "jpeg"}.
    */
-  static String pickCodec(String requested) {
+  public static String pickCodec(String requested) {
     if (requested == null || requested.isEmpty()) return "jpeg";
     String active = activeVideoCodec();
     if (active != null) {
@@ -120,7 +163,7 @@ final class FrameStream {
   private static boolean hidden;
 
   /** The app went to the background, or came back: hidden, none of its own frames is sent. */
-  static void hidden(boolean now) {
+  public static void hidden(boolean now) {
     synchronized (LOCK) {
       hidden = now;
     }
@@ -130,24 +173,44 @@ final class FrameStream {
    * From the raster thread: the frame of the app just presented. One drawn while it is hidden is not for a stream: a
    * screenshot's, or one that was under way as it went.
    */
-  static void frame(ByteBuffer pixels, int w, int h) {
+  public static void frame(ByteBuffer pixels, int w, int h) {
     publish(pixels, w, h, false);
   }
 
+  /** The same, as ints of premultiplied ARGB. The caller may reuse them once this returns. */
+  public static void frame(int[] argb, int w, int h) {
+    publish(argb, w, h, false);
+  }
+
+  /** What is shown for a hidden app, as ints of premultiplied ARGB. */
+  public static void placeholder(int[] argb, int w, int h) {
+    publish(argb, w, h, true);
+  }
+
   /** What is shown for a hidden app: the home or lock screen. */
-  static void placeholder(ByteBuffer pixels, int w, int h) {
+  public static void placeholder(ByteBuffer pixels, int w, int h) {
     publish(pixels, w, h, true);
   }
 
   private static void publish(ByteBuffer pixels, int w, int h, boolean placeholder) {
-    if (SUBSCRIBERS.isEmpty() || pixels.remaining() != w * h * 4) return;
+    if (pixels.remaining() != w * h * 4) return;
+    publish(w, h, placeholder, to -> pixels.duplicate().get(to));
+  }
+
+  private static void publish(int[] argb, int w, int h, boolean placeholder) {
+    if (argb.length < w * h) return;
+    publish(w, h, placeholder, to -> ByteBuffer.wrap(to).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(argb, 0, w * h));
+  }
+
+  private static void publish(int w, int h, boolean placeholder, java.util.function.Consumer<byte[]> copy) {
+    if (SUBSCRIBERS.isEmpty()) return;
     long micros = epochMicros();
     synchronized (LOCK) {
       if (hidden != placeholder) return;
       if (SUBSCRIBERS.isEmpty()) return;  // the last one went meanwhile: nothing is kept for the next
-      if (latest == null || latest.length != pixels.remaining()) latest = new byte[pixels.remaining()];
-      pixels.duplicate().get(latest);
-      if (Device.peek().watch()) roundMask(latest, w, h);
+      if (latest == null || latest.length != w * h * 4) latest = new byte[w * h * 4];
+      copy.accept(latest);
+      if (engine.round()) roundMask(latest, w, h);
       latestW = w;
       latestH = h;
       latestMicros = micros;
@@ -327,11 +390,31 @@ final class FrameStream {
   }
 
   /**
+   * `stream [QUALITY] [CODEC [KBPS] [still]] [bars]`: this connection becomes a stream of frames until it closes: JPEG,
+   * or the first supported video codec from CODEC (e.g. `h264`, `vp9`, `vp9,h264`); the answer names the chosen codec
+   * when one was asked. With `bars`, the system bars are drawn into the frames. With `still` (video only), a settled
+   * screen is sent once more as a lossless PNG.
+   */
+  public static void serve(String[] args, java.io.InputStream in, OutputStream out, java.io.PrintWriter answers)
+      throws InterruptedException {
+    boolean bars = args.length > 1 && args[args.length - 1].equals("bars");
+    if (bars) args = Arrays.copyOf(args, args.length - 1);
+    boolean still = args.length > 4 && args[args.length - 1].equals("still");
+    if (still) args = Arrays.copyOf(args, args.length - 1);
+    String asked = args.length > 2 ? args[2] : null;
+    String chosen = asked == null ? "jpeg" : pickCodec(asked);
+    int quality = args.length > 1 ? Integer.parseInt(args[1]) : 80;
+    int kbps = args.length > 3 ? Integer.parseInt(args[3]) : 4000;
+    answers.println(asked != null ? "ok stream " + chosen : "ok stream");
+    serve(in, out, quality, chosen, kbps, bars, still);
+  }
+
+  /**
    * Streams frames to this connection until it closes. Runs on the connection's own thread; asks the Host to draw a
    * frame at once (`redraw`), so a still screen is sent too. With h264 (only when {@link #h264Available}), the stream
    * is H.264 at about kbps kilobits a second. With bars, the system bars are drawn into the frames.
    */
-  static void serve(java.io.InputStream in, OutputStream out, int quality, String codec, int kbps, boolean bars,
+  private static void serve(java.io.InputStream in, OutputStream out, int quality, String codec, int kbps, boolean bars,
       boolean still) throws InterruptedException {
     boolean video = !"jpeg".equals(codec);
     int initKbps = video ? Math.max(100, Math.min(100_000, kbps)) : 0;
@@ -364,19 +447,19 @@ final class FrameStream {
     synchronized (LOCK) {
       FrameStream.quality = Math.max(10, Math.min(100, quality));
       // A first stream with bars: they are drawn afresh at the next tick (the overlay kept may be an old one's).
-      if (bars && !drawsBars()) StreamBars.invalidate();
+      if (bars && !drawsBars()) engine.barsWanted();
       s.era = era;
       SUBSCRIBERS.add(s);
       startEncoder();
       recomputePace();
       recomputeBitrate();
-      SimWindow.closeHides(true);
+      engine.streaming(true);
       // The new subscriber needs the current screen even if it does not change (s.needsFrame): the last frame is
       // encoded again for it, and the redraw below covers a first subscriber, before any frame was kept.
       wake = true;
       LOCK.notifyAll();
     }
-    Control.submit(new Control.Pending(new String[] {"redraw"}));
+    engine.redraw();
     try {
       s.run();
     } finally {
@@ -394,7 +477,7 @@ final class FrameStream {
         recomputePace();  // its pace goes with it
         recomputeBitrate();
         if (s.still && !wantsStill()) Stills.release();
-        SimWindow.closeHides(!SUBSCRIBERS.isEmpty());
+        engine.streaming(!SUBSCRIBERS.isEmpty());
         wake = true;  // the encoder lets go of an H.264 encoder no one needs any more, or ends
         LOCK.notifyAll();
       }
@@ -440,7 +523,7 @@ final class FrameStream {
   }
 
   private static void encodeLoop() {
-    Bitmap bitmap = null;
+    Pictures pictures = null;
     ByteArrayOutputStream jpeg = new ByteArrayOutputStream(1 << 20);
     VideoEncoder video = null;
     String videoCodec = null;
@@ -473,7 +556,7 @@ final class FrameStream {
       boolean needy;
       int taken;
       boolean redraw;  // the bars changed
-      StreamBars.Overlay over;
+      Overlay over;
       int ew;
       int eh;
       int ek;
@@ -485,7 +568,7 @@ final class FrameStream {
             keyWanted = wake = barsChanged = false;
             failures = 0;
             if (video != null) video.close();
-            if (bitmap != null) bitmap.recycle();
+            if (pictures != null) pictures.close();
             encoder = null;
             return;
           }
@@ -587,12 +670,12 @@ final class FrameStream {
       if (topLen > 0) {
         if (underTop == null || underTop.length != topLen) underTop = new byte[topLen];
         System.arraycopy(raw, 0, underTop, 0, topLen);
-        StreamBars.blend(raw, 0, over.top());
+        blend(raw, 0, over.top());
       }
       if (bottomLen > 0) {
         if (underBottom == null || underBottom.length != bottomLen) underBottom = new byte[bottomLen];
         System.arraycopy(raw, raw.length - bottomLen, underBottom, 0, bottomLen);
-        StreamBars.blend(raw, raw.length - bottomLen, over.bottom());
+        blend(raw, raw.length - bottomLen, over.bottom());
       }
       byte[] pix = raw;  // what is encoded: raw itself, or raw scaled down to the viewport
       if (ek > 1) {
@@ -606,13 +689,13 @@ final class FrameStream {
       // before was being encoded, which then was not offered to it).
       if (hasCodec(false) && (!repeat || (!refine && (redraw || anyNeedsFrame(false))))) {
         long t0 = System.nanoTime();
-        if (bitmap == null || bitmap.getWidth() != ew || bitmap.getHeight() != eh) {
-          if (bitmap != null) bitmap.recycle();
-          bitmap = Bitmap.createBitmap(ew, eh, Bitmap.Config.ARGB_8888);
-        }
-        bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pix, 0, ew * eh * 4));
+        if (pictures == null) pictures = engine.pictures();
         jpeg.reset();
-        bitmap.compress(Bitmap.CompressFormat.JPEG, q, jpeg);
+        try {
+          pictures.jpeg(pix, ew, eh, q, jpeg);
+        } catch (IOException e) {
+          throw new java.io.UncheckedIOException(e);  // into memory: no such failure is known
+        }
         int encodeMicros = (int) ((System.nanoTime() - t0) / 1000);
         Frame f = new Frame(jpeg.toByteArray(), sized(ew, w, ek > 1), sized(eh, h, ek > 1), micros,
             encodeMicros, true);
@@ -635,7 +718,7 @@ final class FrameStream {
           }
         }
         if (video == null) {
-          video = "vp9".equals(activeVideo) ? Vp9Encoder.open(ew, eh, rate) : H264Encoder.open(ew, eh, rate);
+          video = engine.open(activeVideo, ew, eh, rate);
           videoCodec = video == null ? null : activeVideo;
           videoKbps = rate;
           key = true;
@@ -803,28 +886,6 @@ final class FrameStream {
     }
 
     /**
-     * Linux: this thread's nice value raised to 10, so that on a container's one or two cores a still being encoded
-     * (~30-45 ms of CPU) gives way to the next motion frame rather than sharing the core with it. With one core and a
-     * tap just as a still's encode starts, the slowest tap-to-frame of 60 was 50 ms with stills at the default
-     * priority (16 ms without stills), 15 ms with this. On Linux the nice value is a thread's own (setpriority on the
-     * calling thread); the Mac's would be the whole process's, and there the threads a person waits for are raised
-     * instead (ThreadQos).
-     */
-    private static void lowerPriority() {
-      if (HostOs.MAC) return;
-      try {
-        java.lang.foreign.Linker l = java.lang.foreign.Linker.nativeLinker();
-        java.lang.invoke.MethodHandle set = l.downcallHandle(l.defaultLookup().find("setpriority").orElseThrow(),
-            java.lang.foreign.FunctionDescriptor.of(java.lang.foreign.ValueLayout.JAVA_INT,
-                java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.JAVA_INT,
-                java.lang.foreign.ValueLayout.JAVA_INT));
-        int unused = (int) set.invokeExact(0, 0, 10);  // PRIO_PROCESS, the calling thread
-      } catch (Throwable e) {
-        // left at the default priority
-      }
-    }
-
-    /**
      * The newest job, waiting for one; null once no subscriber wants stills and none is pending (the thread then ends,
      * cleared here under the lock, so a post after it starts another).
      */
@@ -849,7 +910,7 @@ final class FrameStream {
     }
 
     private static void loop() {
-      lowerPriority();
+      engine.lowerPriority();
       try {
         while (one()) {
           // one job at a time; nothing of the last one is held while the next is awaited
@@ -883,7 +944,7 @@ final class FrameStream {
     }
 
     /** Encodes one job (or reuses the last encoding of the same pixels) and offers it, if it is still the newest. */
-    private static void send(Job j) {
+    private static void send(Job j) throws IOException {
       if (j.seq != videoSeq || !wantsStill()) return;
       byte[] seen, seenImage;
       int seenMicros;
@@ -899,23 +960,14 @@ final class FrameStream {
         encodeMicros = seenMicros;
       } else {
         long t0 = System.nanoTime();
-        // A bitmap for each still (they are seconds apart): its native pixels go at once, not when HotSpot collects.
-        Bitmap bitmap = Bitmap.createBitmap(j.w, j.h, Bitmap.Config.ARGB_8888);
-        // A buffer for each still too, rather than 1 MB kept between them.
+        // A buffer for each still, rather than 1 MB kept between them.
         ByteArrayOutputStream out = new ByteArrayOutputStream(j.w * j.h / 2 + 1024);
-        try {
-          bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(j.pix, 0, j.w * j.h * 4));
-          // Opaque, as the video is (H.264 has no alpha): an RGB PNG, ~8% smaller than RGBA, and drawn over the canvas
-          // rather than blended with the frame before it.
-          bitmap.setHasAlpha(false);
-          out.write(2);  // the flag byte: a still frame
-          // PNG: lossless, and smaller than Skia's lossless WebP on every screen measured (docs/serve.md "Still
-          // frames": 91-128 KB against 145-163 KB for the test app's, encoded in about the same 25-45 ms); lossy WebP
-          // is 4:2:0 like the video, which is what a still is for not to be.
-          bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-        } finally {
-          bitmap.recycle();
-        }
+        out.write(2);  // the flag byte: a still frame
+        // Opaque, as the video is (H.264 has no alpha): an RGB PNG, ~8% smaller than RGBA, and drawn over the canvas
+        // rather than blended with the frame before it. PNG: lossless, and smaller than Skia's lossless WebP on every
+        // screen measured (docs/serve.md "Still frames": 91-128 KB against 145-163 KB for the test app's, encoded in
+        // about the same 25-45 ms); lossy WebP is 4:2:0 like the video, which is what a still is for not to be.
+        engine.png(j.pix, j.w, j.h, out);
         image = out.toByteArray();
         encodeMicros = (int) ((System.nanoTime() - t0) / 1000);
         synchronized (JOBS) {
@@ -1063,6 +1115,18 @@ final class FrameStream {
         } catch (IOException e) {
           return;  // the reader went away
         }
+      }
+    }
+  }
+
+  /** Lays a strip of premultiplied pixels over the opaque frame's bytes from offset. */
+  static void blend(byte[] frame, int offset, byte[] strip) {
+    for (int i = 0; i < strip.length; i += 4) {
+      int a = strip[i + 3] & 0xFF;
+      if (a == 0) continue;
+      for (int k = 0; k < 3; k++) {
+        int under = frame[offset + i + k] & 0xFF;
+        frame[offset + i + k] = (byte) Math.min(255, (strip[i + k] & 0xFF) + (under * (255 - a) + 127) / 255);
       }
     }
   }

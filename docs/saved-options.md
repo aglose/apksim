@@ -22,7 +22,7 @@ Order: defaults, then each `--config`, then the command line. The saved options 
 command line wins over them. Repeatable options (`--feature`, `--setting`, `--prop`, `--peer`...) add to the saved ones.
 Of two `--prop` options for one name the last wins, so `--prop NAME=` on the command line takes a saved one away.
 Save `--engine` and ART's `--ez KEY true|false` only in a named configuration. The default file applies to both engines.
-`--config`, `--no-defaults`, `--plugin`, `--allow-native`, `--translate-arm64`, `--webview` and `-e KEY VALUE` cannot be saved.
+`--config`, `--no-defaults`, `--plugin`, `--allow-native`, `--no-native`, `--translate-arm64`, `--webview` and `-e KEY VALUE` cannot be saved.
 Serve, beam and
 the MCP server do not read these files, nor do the instances they start (`APKSIM_NO_DEFAULTS`); set it (or pass
 `--no-defaults`) in scripts that need the same launch on every machine. A value that starts with `--` cannot be saved.

@@ -107,6 +107,8 @@ final class Display extends JPanel implements AutoCloseable {
     });
   }
 
+  Frame frame() { return window; }
+
   private boolean ready() { return frame != null && getWidth() > 0 && getHeight() > 0; }
 
   private int[] toScreen(int panelX, int panelY) {

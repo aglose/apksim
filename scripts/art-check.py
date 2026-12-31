@@ -21,6 +21,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from unittest import mock
 
 import art_jdk
 from art_plugin_check import check_plugins
@@ -36,6 +37,60 @@ COMPOSE = ROOT / "testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk"
 def check(condition, detail):
     if not condition:
         raise AssertionError(detail)
+
+
+def native_drivers(tmp):
+    """Check launch arguments without timing the machine or starting the sample's Phoenix helper."""
+    corpus = runpy.run_path(str(ROOT / "scripts/art-corpus.py"))
+    arm = ROOT / "testapks/arm64-fixture/arm64-fixture.apk"
+    with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stderr="")) as run:
+        for trusted in (False, True):
+            corpus["launch"]("java", arm, None, trusted)
+            cmd = run.call_args.args[0]
+            check(("--no-native" in cmd) != trusted and ("--translate-arm64" in cmd) == trusted
+                  and "--no-network" in cmd and "--allow-native" not in cmd, cmd)
+    with mock.patch.object(subprocess, "Popen") as start:
+        start.return_value.poll.return_value = 1
+        corpus["phoenix"]("java")
+        cmd = start.call_args.args[0]
+        check("--no-native" in cmd and "--no-network" in cmd, cmd)
+
+    if os.name == "nt":
+        return  # No standby client.
+    heavy = []
+    for entry in ("lib/arm64-v8a/libflutter.so", "assets/index.android.bundle"):
+        apk = tmp / (Path(entry).name + ".apk")
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("lib/arm64-v8a/libsample.so", b"")
+            z.writestr(entry, b"")
+        heavy.append(apk)
+    # The launcher also has to reject an unexpected cold fallback, even when a standby looked ready.
+    result = subprocess.run([ROOT / "apksim", "--engine", "art", "--headless", "--no-network", "--exit-after-first-frame", FOCUS],
+                            env=dict(os.environ, APKSIM_ART_REQUIRE_WARM="1", APKSIM_STANDBY="0", APKSIM_NO_DEFAULTS="1"),
+                            capture_output=True, timeout=30)
+    check(result.returncode == 1 and b"did not reach a standby" in result.stderr, result.stderr)
+    sock = tmp / "standby"
+    sock.touch()
+    (tmp / "standby.log").write_text("standby: ready")
+    flags = []
+
+    def client(cmd, **kwargs):
+        if cmd[1] == "sock":
+            flags.append(cmd[-1])
+            return subprocess.CompletedProcess(cmd, 0, stdout=str(sock))
+        check(kwargs["env"].get("APKSIM_ART_REQUIRE_WARM") == "1", cmd)
+        return subprocess.CompletedProcess(cmd, 0, stderr="first-frame 1 ms")
+
+    # Only the two light APKs can run warm. Explicit --warm must fail for each of the other two.
+    argv = ["bench.py", "--engine", "art", "--headless", "--warm", "1", *map(str, [FOCUS, arm, *heavy])]
+    with mock.patch.object(sys, "argv", argv), mock.patch.object(subprocess, "run", client), \
+            mock.patch.object(time, "sleep"), mock.patch.object(os.path, "exists", return_value=True), mock.patch("builtins.print"):
+        try:
+            runpy.run_path(str(ROOT / "scripts/bench.py"))
+        except SystemExit as exit:
+            check(exit.code == 1 and flags == ["an", "anj"], (exit.code, flags))
+        else:
+            raise AssertionError("bench.py did not report its status")
 
 
 def font_test_env(tmp):
@@ -57,8 +112,15 @@ def test_jar(tmp):
     with zipfile.ZipFile(JAR) as jar:
         sqlite = "dev/apksim/art/Sqlite.class" in jar.namelist()
         angle = sys.platform == "darwin" and "dev/apksim/art/Angle.class" in jar.namelist()
+        # Android exposes these XML implementation names through the public JAXP factories.
+        # Only admit our own classes and their nested classes under org/.
+        xml = "org/apache/harmony/xml/"
+        adapters = {path.relative_to(ROOT / "art/src").with_suffix("").as_posix()
+                    for path in (ROOT / "art/src" / xml).rglob("*.java")}
         for name in jar.namelist():
-            check(name.startswith(("META-INF/", "dev/")), name)
+            adapter = (name.endswith("/") and (xml.startswith(name) or name.startswith(xml))
+                       or name.endswith(".class") and name[:-6].split("$", 1)[0] in adapters)
+            check(name.startswith(("META-INF/", "dev/")) or adapter, name)
             check("Translator" not in name and "robolectric" not in name, name)
     java, javac = art_jdk.tool("java"), art_jdk.tool("javac")
     sources = list((ROOT / "art/test").rglob("*.java"))
@@ -328,6 +390,16 @@ def facts(cmd):
         print(name, len(got), "facts as a device gives them")
 
 
+def legacy_camera(cmd):
+    apk = ROOT / "testapks/legacy-camera-fixture/legacy-camera-fixture.apk"
+    result = subprocess.run([*cmd, "--headless", "--no-network", "--timeout", "40", "--permissions", "grant",
+                             "--camera", "fake", "--camera-sizes", "160x120,64x48", apk],
+                            capture_output=True, timeout=60)
+    check(result.returncode == 0 and b"I/legacycamera: preview and JPEG passed" in result.stderr,
+          result.stderr[-2000:])
+    print("Legacy camera preview callbacks, texture and JPEG capture passed")
+
+
 def platform_facts(cmd):
     """Platform classes as an app uses them. testapks/platform-fixture/expected.txt is what a device gives."""
     folder = ROOT / "testapks/platform-fixture"
@@ -348,6 +420,7 @@ def platform_facts(cmd):
         got = re.findall(r"^I/parts: (.*?)\r?$", text, re.M)
         check(result.returncode == 0 and got == want, (activity, next((pair for pair in zip(got, want) if pair[0] != pair[1]), (len(got), len(want))), text[-2000:]))
         print("platform-fixture", len(got), what)
+    legacy_camera(cmd)
     platform_http(cmd, folder / "platform-fixture.apk")
     credentials(cmd)
     device_probe(cmd)
@@ -583,7 +656,7 @@ def view_drag(cmd):
 
 
 def bad_inputs(cmd, tmp):
-    for flags in (["--translate-arm64"], ["--allow-native", "--no-network"], ["--ez", "flag", "yes"],
+    for flags in (["--no-native", "--allow-native"], ["--no-native", "--translate-arm64"], ["--ez", "flag", "yes"],
                   ["--ez", "flag"], ["--instrument", FOCUS], ["--activity", "Missing"], ["--device", "unsupported"],
                   ["--control-token-file", tmp / "test token"], ["--timeout", "0"], ["--max-fps", "0"], ["--max-fps", "121"], ["--gles", "maybe"], ["-e", "class", "Missing"],
                   ["--bluetooth", "maybe"], ["--biometrics", "maybe"], ["--ble", "invalid-peripheral"], ["--health", "unknown"],
@@ -658,6 +731,7 @@ def main():
                 if args.windows else [str(ROOT / "apksim")])
     with tempfile.TemporaryDirectory(dir=ROOT / "work", prefix="art checks ") as temp:
         tmp = Path(temp)
+        native_drivers(tmp)
         sqlite = test_jar(tmp)
         cmd = [*launcher, "--engine", "art"]
         check_plugins(tmp, [cmd], os.pathsep.join(map(str, [JAR, tmp])))

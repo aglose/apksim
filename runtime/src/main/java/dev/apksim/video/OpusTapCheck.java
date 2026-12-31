@@ -229,6 +229,19 @@ public final class OpusTapCheck {
           "a sound of " + c[0] + " samples ends in " + got.size() + " packet(s), its last sample before the lookahead's 312");
     }
 
+    // ART mixes 10 ms at a time. An 80 ms stall between blocks while a voice has more buffered must not pad
+    // the first half of the frame. The last block still has the ordinary 40 ms deadline.
+    Keeper mixed = new Keeper();
+    OpusTap.Stream voice = new OpusTap.Stream(11, 48000, 1, mixed, line -> {});
+    short[] block = new short[480];
+    java.util.Arrays.fill(block, (short) 123);
+    voice.add(new OpusTap.Chunk(11, 48000, 1, block, 480, t0, true), 0);
+    check(!voice.partialDue(t0 + 80_000, 80_000_000) && voice.untilDueNs(t0 + 80_000, 80_000_000) == 50_000_000
+        && voice.partialDue(t0 + 130_000, 130_000_000), "a buffered voice stays open while the mixer catches up, up to the page's delay");
+    voice.add(new OpusTap.Chunk(11, 48000, 1, block, 480, t0 + 10_000), 80_000_000);
+    check(mixed.frames.size() == 1 && trailingZeros(mixed.frames, 1) == 0 && voice.partialDue(t0 + 110_000, 110_000_000),
+        "the next block completes the frame and a drained voice ends as usual");
+
     // A released track: OpusTap.release before anything was encoded is a no-op (no thread started for it).
     OpusTap.release(123);
     boolean started = false;
@@ -273,9 +286,9 @@ public final class OpusTapCheck {
 
     // A failing encoder is dropped (closed, reported once) and the track's next chunk opens one that works.
     failNext.set(true);
-    OpusTap.offer(20, 48000, 1, new short[960 * 3], 960 * 3, now);
+    OpusTap.offer(new OpusTap.Chunk(20, 48000, 1, new short[960 * 3], 960 * 3, now));
     waitFor(() -> opened.size() == 1 && opened.get(0).closed, 2000);
-    OpusTap.offer(20, 48000, 1, new short[960 * 3], 960 * 3, now + 60_000);
+    OpusTap.offer(new OpusTap.Chunk(20, 48000, 1, new short[960 * 3], 960 * 3, now + 60_000));
     waitFor(() -> count(out, 20) >= 3, 2000);
     check(opened.size() == 2 && opened.get(0).closed && OpusTap.failures() == 1 && count(out, 20) >= 3,
         "a failed encoder is closed (" + opened.get(0).closed + "), reported once (" + OpusTap.failures() + "), and the track goes on with a new one ("
@@ -283,23 +296,23 @@ public final class OpusTapCheck {
 
     // A write that raced its track's release (queued after it): it opens no encoder for the released track.
     int before2 = opened.size();
-    OpusTap.offer(21, 48000, 1, new short[960], 960, now);
+    OpusTap.offer(new OpusTap.Chunk(21, 48000, 1, new short[960], 960, now));
     OpusTap.release(21);
-    OpusTap.offer(21, 48000, 1, new short[960], 960, now + 20_000);
-    OpusTap.offer(22, 48000, 1, new short[960], 960, now);  // a marker: everything before it has been taken
+    OpusTap.offer(new OpusTap.Chunk(21, 48000, 1, new short[960], 960, now + 20_000));
+    OpusTap.offer(new OpusTap.Chunk(22, 48000, 1, new short[960], 960, now));  // a marker: everything before it has been taken
     waitFor(() -> count(out, 22) >= 1, 2000);
     check(opened.size() == before2 + 2 && opened.get(before2).closed, "a chunk of a released track opens no encoder ("
         + (opened.size() - before2 - 1) + " opened for it, 1 wanted)");
 
     // A release behind a full queue (one track's burst while the thread is busy) is never dropped.
-    OpusTap.offer(23, 48000, 1, new short[960], 960, now);
+    OpusTap.offer(new OpusTap.Chunk(23, 48000, 1, new short[960], 960, now));
     waitFor(() -> count(out, 23) >= 1, 2000);
     Keeper t23 = opened.get(opened.size() - 1);
     blockNext.set(true);
-    OpusTap.offer(24, 48000, 1, new short[960], 960, now);  // the thread waits in its encoder's open
+    OpusTap.offer(new OpusTap.Chunk(24, 48000, 1, new short[960], 960, now));  // the thread waits in its encoder's open
     waitFor(() -> opened.size() > 0 && Thread.getAllStackTraces().keySet().stream().anyMatch(t -> t.getName().equals("apksim-audio-opus")
         && t.getState() == Thread.State.WAITING), 2000);
-    for (int i = 0; i < OpusTap.MAX_QUEUED + 200; i++) OpusTap.offer(25, 48000, 1, new short[48], 48, now + i * 1000L);
+    for (int i = 0; i < OpusTap.MAX_QUEUED + 200; i++) OpusTap.offer(new OpusTap.Chunk(25, 48000, 1, new short[48], 48, now + i * 1000L));
     OpusTap.release(23);
     gate.countDown();
     waitFor(() -> t23.closed, 5000);

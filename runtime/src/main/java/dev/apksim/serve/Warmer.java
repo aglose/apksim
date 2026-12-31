@@ -150,7 +150,10 @@ final class Warmer {
     List<String> cmd = new ArrayList<>();
     if (Files.isExecutable(Path.of("/usr/bin/nice"))) cmd.addAll(List.of("/usr/bin/nice", "-n", "10"));
     // Background work, as the nice says: not at an app's own priority (ThreadQos).
-    cmd.addAll(List.of(serve.launcher.toString(), "--jvm", "-Dapksim.noBoost=true", "--headless", "--fresh", "--no-autofill", "--data-slots", serve.home,
+    boolean art = serve.art(j.app.launch());
+    cmd.add(serve.launcher.toString());
+    cmd.addAll(art ? List.of("--engine", "art") : List.of("--jvm", "-Dapksim.noBoost=true"));
+    cmd.addAll(List.of("--headless", "--fresh", "--no-autofill", "--data-slots", serve.home,
         "--exit-after-first-frame", "--control", "auto"));  // its control port: how its JVM is known (below)
     if (serve.noNetwork) cmd.add("--no-network");
     if (serve.moveSharedData) cmd.add("--move-shared-data");

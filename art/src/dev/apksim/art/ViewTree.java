@@ -11,14 +11,15 @@ final class ViewTree {
     List<Win> all = fw.windows.all;
     for (int i = 0; i < all.size(); i++) {
       Win w = all.get(i);
-      b.append(i == 0 ? "" : " ").append("window ").append(i).append(": ").append(name(w.root)).append('@').append(w.x).append(',').append(w.y)
-          .append(' ').append(w.width).append('x').append(w.height).append(w.focused ? " focused" : "").append(w.visible ? "" : " invisible");
-      if (w.owner != null) b.append(' ').append(w.owner.name()).append(w.owner.resumed ? "{resumed}" : w.owner.started ? "{paused}" : "{stopped}");
-      b.append("; ");
+      b.append(i == 0 ? "" : " ").append("window ").append(i).append(": ").append(window(w)).append("; ");
       int count = walk(fw, w.root, w, 1, b);
       b.append("  (").append(count).append(count == 1 ? " view); " : " views); ");
     }
     return b.length() == 0 ? "(no windows)" : b.substring(0, b.length() - 2);
+  }
+  static String window(Win w) {
+    return name(w.root) + '@' + w.x + ',' + w.y + ' ' + w.width + 'x' + w.height + (w.focused ? " focused" : "") + (w.visible ? "" : " invisible")
+        + (w.owner == null ? "" : " " + w.owner.name() + (w.owner.resumed ? "{resumed}" : w.owner.started ? "{paused}" : "{stopped}"));
   }
   private static int walk(Framework fw, Widget v, Win w, int depth, StringBuilder b) {
     b.append("  ".repeat(depth)).append(name(v));

@@ -37,6 +37,7 @@ final class GuestInspector {
   private final ArrayDeque<String> events = new ArrayDeque<>();
   private final Map<Long, Detail> details = new LinkedHashMap<>();
   private long detailBytes;
+  private Set<Viewer> viewers = java.util.concurrent.ConcurrentHashMap.newKeySet();
   private volatile List<Rule> rules = List.of();
   private final Object rulesLock = new Object();
 
@@ -158,7 +159,12 @@ final class GuestInspector {
     byte[] shown = e.status == 0 && e.error != null && (e.respBody == null || e.respBody.length == 0)
         ? e.error.getBytes(StandardCharsets.UTF_8) : (e.respBody == null ? new byte[0] : e.respBody);
     long reqBytes = e.reqBody == null ? 0 : e.reqBody.length;
+    // A body too big to keep has only its Content-Length to say how big; without one the size is unknown (-1).
     long respBytes = e.respBody == null ? 0 : e.respBody.length;
+    if (e.truncated) {
+      String length = e.header(e.respHeaders, "Content-Length");
+      respBytes = length != null && length.strip().matches("[0-9]{1,18}") ? Long.parseLong(length.strip()) : -1;
+    }
     boolean longUrl = e.url.length() > URL_SHOWN;
     String url = longUrl ? e.url.substring(0, URL_SHOWN) + "\u2026" : e.url;
     String line = "{\"id\":" + id + ",\"t\":" + e.wallMs + ",\"method\":" + q(e.method) + ",\"url\":" + q(url)
@@ -184,6 +190,75 @@ final class GuestInspector {
           detailBytes -= it.next().getValue().size();
           it.remove();
         }
+      }
+      for (Viewer v : viewers) v.offer(line);
+    }
+  }
+
+  /** One `netwatch` connection: a bounded queue its own thread writes out. One that stops reading is closed, never waited for. */
+  private static final class Viewer {
+    final java.util.concurrent.ArrayBlockingQueue<String> queue = new java.util.concurrent.ArrayBlockingQueue<>(KEEP * 2);
+    final java.net.Socket socket;
+    volatile boolean dead;
+
+    Viewer(java.net.Socket socket) { this.socket = socket; }
+
+    void offer(String line) {
+      if (dead || queue.offer(line)) return;
+      dead = true;
+      try { socket.close(); } catch (IOException ignored) {}
+    }
+  }
+
+  /** `netwatch`: this connection hears of each exchange, the remembered ones first, until its other end closes it. */
+  void watch(java.net.Socket s, java.io.BufferedReader in, java.io.PrintWriter out) {
+    if (!on) {
+      out.println("error: the network inspector is off (--network-inspect)");
+      return;
+    }
+    out.println("ok netwatch");
+    Viewer v = new Viewer(s);
+    synchronized (events) {
+      for (String line : events) v.queue.offer(line);
+      viewers.add(v);
+    }
+    Thread writer = new Thread(() -> {
+      try {
+        while (!v.dead) {
+          out.println(v.queue.take());
+          if (out.checkError()) v.dead = true;
+        }
+      } catch (InterruptedException closed) {
+        // its reader ended
+      }
+    }, "apksim-art-netwatch");
+    writer.setDaemon(true);
+    writer.start();
+    try {
+      while (in.readLine() != null) {
+        // nothing is expected
+      }
+    } catch (IOException e) {
+      // the watcher went away
+    } finally {
+      v.dead = true;
+      viewers.remove(v);
+      writer.interrupt();
+    }
+  }
+
+  /** The app started again in this process: its watchers go on watching, with the rules and the exchanges they know. */
+  void adopt(GuestInspector before) {
+    if (before == this || !on) return;
+    rules = before.rules;
+    ruleIds.set(before.ruleIds.get());
+    synchronized (before.events) {
+      ids.set(before.ids.get());
+      events.addAll(before.events);
+      viewers = before.viewers;
+      synchronized (before.details) {
+        details.putAll(before.details);
+        detailBytes = before.detailBytes;
       }
     }
   }

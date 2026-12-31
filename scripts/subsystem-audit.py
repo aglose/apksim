@@ -42,7 +42,7 @@ STATUS = {
     'telephony-sms': ('missing', '', 'Robolectric TelephonyManager/SmsManager stubs: no radio, SMS or calls'),
     'usb': ('missing', '', 'no USB host or accessory'),
     'camera': ('partial', '--camera fake, camera', 'Camera2 and CameraX see a test pattern or image, not a webcam; MediaRecorder records it, and an encoder\'s Surface takes it with --gles on; CameraX\'s VideoCapture does not work yet'),
-    'camera-legacy': ('missing', '', 'android.hardware.Camera (the deprecated API) is not simulated'),
+    'camera-legacy': ('partial', '--camera fake', 'Both engines support android.hardware.Camera preview and JPEG capture. Legacy recording is unavailable'),
     'microphone': ('partial', '--mic FILE.wav, mic, micwatch', 'AudioRecord hears a WAV file, a test pattern or what a program sends; MediaRecorder records silence, SpeechRecognizer has no service'),
     'location-manager': ('simulated', 'location, --permissions', 'LocationManager fed by `location LAT LNG|run|bike|drive|gpx`'),
     'special-access': ('partial', 'Settings intents', 'overlay and accessibility switches for the running APK, no service binding or cross-app windows'),

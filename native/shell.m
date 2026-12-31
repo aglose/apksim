@@ -57,7 +57,7 @@ static int devW = 822, devH = 1782;  // device pixels; the window shows them at 
 static const CGFloat barPt = 24;     // the status bar, as an instance's (SystemBars: 24 dp)
 // The navigation bar: 24 dp with gesture navigation, 48 dp with three buttons (--nav buttons), as SystemBars has them.
 static BOOL navButtonsMode;
-static BOOL backgroundWindow;
+static BOOL backgroundWindow, artEngine;
 static NSArray<NSString *> *sharedPeers;
 static NSString *sharedDesktop;  // explicit local workspace directory, never inferred from ordinary APKs
 static CGFloat navPt = 24;
@@ -688,6 +688,8 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
                                                                       navButtonsMode ? @"buttons" : @"gesture",
                                                                       // Also when `--processes declared` is saved: not made for several apps (app-processes.md).
                                                                       @"--processes", @"one", nil];
+  if (artEngine) [args addObjectsFromArray:@[@"--engine", @"art", @"--no-defaults", @"--no-relaunch-on-exit",
+                                            @"--device", [NSString stringWithFormat:@"%dx%dpx@320dpi", devW, devH]]];
   [args addObjectsFromArray:[self launchOptions]];
   if (sharedDesktop) {
     [args addObjectsFromArray:@[@"--no-defaults", @"--no-network", @"--no-autofill", @"--data-slots", @"sharedjvm",
@@ -805,10 +807,10 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
   }
   if (a.layer) [self attachDisplay:a];
   // The other apps, for its PackageManager and its intents (SystemLink), then what was waiting for it.
-  for (ShellApp *o in self.apps)
+  if (!artEngine) for (ShellApp *o in self.apps)
     if (o != a) [self send:a command:[@"system peer " stringByAppendingString:o.apk]];
   [self send:a command:navButtonsMode ? @"bars nav buttons" : @"bars nav gesture"];  // (changed while it started)
-  [self send:a command:@"notifications watch"];  // the shell draws its notifications (status bar, heads-up, shade)
+  if (!artEngine) [self send:a command:@"notifications watch"];  // the shell draws its notifications (status bar, heads-up, shade)
   for (NSString *c in a.waiting) [self send:a command:c];
   [a.waiting removeAllObjects];
   if (a.background && a.layer) [self backgroundTask:a sendHome:YES];  // left before it was up: `home` was not sent then
@@ -961,7 +963,7 @@ static CGPathRef chevronPath(CGFloat s, BOOL pointsLeft) {
   t.qualityOfService = NSQualityOfServiceUserInteractive;
   a.feed = t;
   [t start];
-  if (!sharedDesktop && [self iconStale:a]) [self readIcon:a];
+  if (!sharedDesktop && !artEngine && [self iconStale:a]) [self readIcon:a];
 }
 
 - (void)show:(ShellApp *)a surface:(IOSurfaceRef)s seq:(int64_t)seq gen:(int)gen width:(int)w height:(int)h {
@@ -5426,7 +5428,10 @@ int main(int argc, char **argv) {
       NSString *a = [NSString stringWithUTF8String:argv[i]];
       if ([a isEqualToString:@"--root"] && i + 1 < argc) root = [NSString stringWithUTF8String:argv[++i]];
       else if ([a isEqualToString:@"--cache"] && i + 1 < argc) cacheDir = [NSString stringWithUTF8String:argv[++i]];
-      else if ([a isEqualToString:@"--control"] && i + 1 < argc) {
+      else if ([a isEqualToString:@"--engine"] && i + 1 < argc && !strcmp(argv[i + 1], "art")) {
+        artEngine = YES;
+        i++;
+      } else if ([a isEqualToString:@"--control"] && i + 1 < argc) {
         NSString *p = [NSString stringWithUTF8String:argv[++i]];
         int port = p.intValue;
         if ([p isEqualToString:@"auto"]) port = 0;
@@ -5484,6 +5489,13 @@ int main(int argc, char **argv) {
         fprintf(stderr, "apksim-shell: unknown option %s\n", a.UTF8String);
         return 2;
       } else [apks addObject:a];
+    }
+    if (artEngine) {
+      if (sharedDesktop) {
+        fprintf(stderr, "apksim-shell: --shared-jvm requires the apksim engine\n");
+        return 2;
+      }
+      setenv("APKSIM_STANDBY", "0", 1);  // no default JVM pool, each child needs its own peer file list
     }
     if (sharedDesktop) {
       if (apks.count || explicitSize) {

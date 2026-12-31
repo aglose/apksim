@@ -110,6 +110,26 @@ public final class ThreadTest {
     }
   }
 
+  private static void durationSleep() {
+    Vm vm = new Vm(List.of(), "fixture");
+    String duration = "(Ljava/time/Duration;)V";
+    try (var workers = vm.threads) {
+      long start = System.nanoTime();
+      vm.callStatic(THREAD, "sleep", duration, java.time.Duration.ofNanos(500_000));
+      expect(true, System.nanoTime() - start >= 500_000);
+      try {
+        Thread.currentThread().interrupt();
+        vm.callStatic(THREAD, "sleep", duration, java.time.Duration.ofNanos(-1));
+        expect(true, Thread.currentThread().isInterrupted());
+        vm.callStatic(THREAD, "sleep", duration, java.time.Duration.ZERO);
+        throw new AssertionError("zero-duration sleep ignored an interrupt");
+      } catch (Vm.Thrown t) {
+        if (!(t.value instanceof InterruptedException)) throw t;
+        expect(false, Thread.currentThread().isInterrupted());
+      } finally { Thread.interrupted(); }
+    }
+  }
+
   private static void localsAndInterrupts() throws Exception {
     Vm vm = new Vm(List.of(), "fixture");
     try (var workers = vm.threads) {
@@ -404,6 +424,7 @@ public final class ThreadTest {
     timers();
     constants();
     contend();
+    durationSleep();
     localsAndInterrupts();
     serviceLocals();
     mainQueue();

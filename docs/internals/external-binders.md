@@ -150,7 +150,9 @@ unbind, rebind and one destruction per endpoint at teardown. The portable fixtur
 a nested Bundle with bytes and a boolean on an explicit bind, writes a long into a separate
 Parcel and reads both back from the test-only `PortableExtras` service. The plugin adapter uses
 the same field layout as `Parcels` for Message and Intent in both directions. `ServicePluginTest`
-checks their fields and the following word. The offline Messaging pilot also exercises a reply
+checks their fields and the following word. It also checks strong binder alignment and that a plugin
+handling a typed file descriptor leaves no extra duplicate after the Parcel is truncated and the
+reader closes its copy. The offline Messaging pilot also exercises a reply
 to the guest's Messenger through this path.
 
 `PortableRuntimeRegistry` and `PortableArtRegistry` translate the same `PortablePlugin` API.

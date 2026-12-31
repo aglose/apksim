@@ -118,6 +118,9 @@ final class MediaCodecPeer {
       }
       if (key.startsWith("decode("))
         return FrameReader.group((int) a[0] != 0, (byte[]) a[1], (int) a[2], (int) a[3], (int) a[4], (int) a[5]);
+      if (key.equals("renderFrame(Landroid/view/Surface;[IIIIJ)Z"))
+        return a[0] instanceof Vm.Obj o && o.data instanceof GuestSurface target
+            && target.video((int[]) a[1], (int) a[2], (int) a[3], (int) a[4], (long) a[5]) ? 1 : 0;
       if (key.equals("persistentInputSurface()Landroid/view/Surface;"))
         return GuestSurface.persistent(vm).surface;
       if (key.equals("isPersistentSurface(Landroid/view/Surface;)Z"))

@@ -380,7 +380,8 @@ final class Interpreter {
     }
     try {
       // What runs here copies these words or is done with them when it returns.
-      Object result = plain ? run(f, vm, m, np, nr) : compiled != null ? compiled.enter(np, nr) : m != null ? vm.execute(m, np, nr) : link.hosted != null ? link.hosted.enter(np, nr) : link.platform(np, nr);
+      CallCode hosted = link.hosted; // a mock takes it away
+      Object result = plain ? run(f, vm, m, np, nr) : compiled != null ? compiled.enter(np, nr) : m != null ? vm.execute(m, np, nr) : hosted != null ? hosted.enter(np, nr) : link.platform(np, nr);
       return result(c, pc + 3, p, r, link.key.returns, np[0], result);
     } finally { if (pooled) GuestStack.Frames.clear(np, nr, words); }
   }

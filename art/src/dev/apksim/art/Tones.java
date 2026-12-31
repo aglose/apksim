@@ -4,24 +4,63 @@ import static dev.apksim.art.Gfx.bits;
 import static dev.apksim.art.Gfx.f;
 import dev.apksim.art.Vm.Obj;
 
-/** android.graphics.Color, packed color longs and the named color spaces. Output is always sRGB. */
+/** android.graphics.Color, packed color longs and the named color spaces. */
 final class Tones {
   static final String COLOR = "Landroid/graphics/Color;";
   static final String SPACE = "Landroid/graphics/ColorSpace;";
   private static final String NAMED = "Landroid/graphics/ColorSpace$Named;";
 
   /** Components in a color space, from Color.valueOf or a color long. */
-  private record Value(float[] c, int space) {
+  record Value(float[] c, int space) {
     long pack() {
       if (space == 0) return (long) argb() << 32;
       return (long) half(c[0]) << 48 | (long) half(c[1]) << 32 | (long) half(c[2]) << 16
           | (long) Math.round(Math.min(1, Math.max(0, c[3])) * 1023) << 6 | space;
     }
+
+    /** Convert through unclipped linear sRGB so a wider target can still represent the source. */
+    Value convert(int to) {
+      if (to == space) return this;
+      float[] rgb = srgb(c, space);
+      float[] out = {rgb[0], rgb[1], rgb[2], c[3]};
+      if (to != 0 && to != 2) {
+        double[] matrix = switch (to) {
+          case 1, 3, 4 -> null;
+          case 5 -> TO_BT2020;
+          case 7 -> TO_P3;
+          case 10 -> TO_ADOBE;
+          default -> throw new UnsupportedOperationException("color conversion to space " + to);
+        };
+        double[] linear = {decode(rgb[0]), decode(rgb[1]), decode(rgb[2])};
+        for (int i = 0; i < 3; i++) {
+          double v = matrix == null ? linear[i] : row(matrix, i, linear);
+          out[i] = (float) switch (to) {
+            case 4 -> v < .018 ? v * 4.5 : 1.099 * Math.pow(v, .45) - .099;
+            case 5 -> v < .0181 ? v * 4.5 : 1.0993 * Math.pow(v, .45) - .0993;
+            case 7 -> encode(v);
+            case 10 -> Math.pow(Math.max(0, v), 1 / 2.2);
+            default -> v;
+          };
+        }
+      }
+      for (int i = 0; i < 3; i++) out[i] = clamp(out[i], to);
+      return new Value(out, to);
+    }
+
+    /** Straight 8-bit channels in this space, for a bitmap with those primaries. */
+    int channels() {
+      return channel(c[3]) << 24 | channel(c[0]) << 16 | channel(c[1]) << 8 | channel(c[2]);
+    }
+
     int argb() {
       float[] rgb = srgb(c, space);
       return channel(c[3]) << 24 | channel(rgb[0]) << 16 | channel(rgb[1]) << 8 | channel(rgb[2]);
     }
   }
+
+  private static float min(int id) { return id == 2 ? -.799f : id == 3 ? -.5f : 0; }
+  private static float max(int id) { return id == 2 ? 2.399f : id == 3 ? 7.499f : 1; }
+  static float clamp(float v, int space) { return Math.max(min(space), Math.min(max(space), v)); }
 
   private static int channel(float v) { return Math.min(255, Math.max(0, Math.round(v * 255))); }
 
@@ -59,6 +98,18 @@ final class Tones {
       -.0181507634, -.1005788980, 1.1187296614};
   private static final double[] ADOBE = {1.3983557440, -.3983557440, 0, 0, 1, 0, 0, -.0429289893, 1.0429289893};
 
+  // Inverse matrices, from linear sRGB to the corresponding RGB primaries.
+  private static final double[] TO_P3 = {.8224619687, .1775380313, 0, .0331941988, .9668058012, 0, .0170826307, .0723974407, .9105199286};
+  private static final double[] TO_BT2020 = {.6274038959, .3292830384, .0433130657, .0690972893, .9195403951, .0113623156,
+      .0163914389, .0880133079, .8955952532};
+  private static final double[] TO_ADOBE = {.7151256068, .2848743932, 0, 0, 1, 0, 0, .0411619485, .9588380515};
+
+  static boolean rgbSpace(int id) { return id >= 0 && id <= 5 || id == 7 || id == 10; }
+
+  private static double row(double[] m, int i, double[] v) {
+    return m[i * 3] * v[0] + m[i * 3 + 1] * v[1] + m[i * 3 + 2] * v[2];
+  }
+
   private static float[] srgb(float[] c, int space) {
     double[] m;
     double[] v = {c[0], c[1], c[2]};
@@ -81,19 +132,21 @@ final class Tones {
     }
     float[] out = new float[3];
     for (int i = 0; i < 3; i++)
-      out[i] = (float) encode(m == null ? v[i] : m[i * 3] * v[0] + m[i * 3 + 1] * v[1] + m[i * 3 + 2] * v[2]);
+      out[i] = (float) encode(m == null ? v[i] : row(m, i, v));
     return out;
   }
 
-  private static Value value(long color) {
+  static Value value(long color) {
     int space = (int) (color & 63);
     if (space == 0) return value((int) (color >>> 32));
     return new Value(new float[]{half((short) (color >>> 48)), half((short) (color >>> 32)), half((short) (color >>> 16)),
         (color >>> 6 & 1023) / 1023f}, space);
   }
 
-  private static Value value(int argb) {
-    return new Value(new float[]{(argb >> 16 & 255) / 255f, (argb >> 8 & 255) / 255f, (argb & 255) / 255f, (argb >>> 24) / 255f}, 0);
+  static Value value(int argb) { return channels(argb, 0); }
+
+  static Value channels(int argb, int space) {
+    return new Value(new float[]{(argb >> 16 & 255) / 255f, (argb >> 8 & 255) / 255f, (argb & 255) / 255f, (argb >>> 24) / 255f}, space);
   }
 
   static int argb(Obj color) { return ((Value) color.data).argb(); }
@@ -105,7 +158,7 @@ final class Tones {
     return (float) Math.min(1, Math.max(0, .2126 * decode(c[0]) + .7152 * decode(c[1]) + .0722 * decode(c[2])));
   }
 
-  private static Obj peer(Vm vm, Value value) {
+  static Obj peer(Vm vm, Value value) {
     Obj o = vm.allocate(COLOR);
     o.data = value;
     return o;
@@ -150,6 +203,7 @@ final class Tones {
         case "green()F" -> { return bits(v.c[1]); }
         case "blue()F" -> { return bits(v.c[2]); }
         case "alpha()F" -> { return bits(v.c[3]); }
+        case "convert(" + SPACE + ")" + COLOR -> { return peer(vm, v.convert((int) Gfx.data(a[0]))); }
         case "toArgb()I" -> { return v.argb(); }
         case "pack()J" -> { return v.pack(); }
         case "luminance()F" -> { return bits(luminance(v)); }
@@ -196,13 +250,7 @@ final class Tones {
       }
       case "convert(J" + SPACE + ")J", "convert(I" + SPACE + ")J" -> {
         Value v = a[0] instanceof Long l ? value(l) : value((int) a[0]);
-        int to = (int) Gfx.data(a[1]);
-        if (to == v.space) return v.pack();
-        float[] rgb = srgb(v.c, v.space);
-        float[] out = {rgb[0], rgb[1], rgb[2], v.c[3]};
-        if (to == 1 || to == 3) for (int i = 0; i < 3; i++) out[i] = (float) decode(rgb[i]);
-        else if (to != 0 && to != 2) throw new UnsupportedOperationException("color conversion to space " + to);
-        return new Value(out, to).pack();
+        return v.convert((int) Gfx.data(a[1])).pack();
       }
       case "luminance(I)F" -> { return bits(luminance(value((int) a[0]))); }
       case "luminance(J)F" -> { return bits(luminance(value((long) a[0]))); }
@@ -243,8 +291,8 @@ final class Tones {
       case "getComponentCount()I" -> 3;
       case "getModel()Landroid/graphics/ColorSpace$Model;" -> vm.framework.graphics.constant("Landroid/graphics/ColorSpace$Model;",
           id == 14 ? "XYZ" : id == 15 || id == 18 ? "LAB" : "RGB");
-      case "getMinValue(I)F" -> bits(id == 2 || id == 3 ? -.799 : 0);
-      case "getMaxValue(I)F" -> bits(id == 2 || id == 3 ? 2.399 : 1);
+      case "getMinValue(I)F" -> bits(min(id));
+      case "getMaxValue(I)F" -> bits(max(id));
       case "equals(Ljava/lang/Object;)Z" -> a[0] instanceof Obj o && o.type.startsWith("Landroid/graphics/ColorSpace") && id.equals(o.data) ? 1 : 0;
       case "hashCode()I" -> id;
       default -> throw new UnsupportedOperationException(owner + "." + method);
@@ -252,7 +300,6 @@ final class Tones {
   }
 
   static long pack(int argb) { return (long) argb << 32; }
-  static Obj color(Vm vm, int argb) { return peer(vm, value(argb)); }
 
   private record Spaces(java.util.Map<Integer, Obj> all) {}
 

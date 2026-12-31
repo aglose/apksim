@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  * BeamSandbox). REDIRECT is the link's `redirect_uri` when one of the app's own filters takes it: a sign-in, whose final
  * address the watcher's user can hand back with `open URL`. The watcher's tab shows the link; nothing is opened here.
  */
-final class HostLinks {
+public final class HostLinks {
   private HostLinks() {}
 
   /** What became of a link: a watcher was told, it waits for one, or it is none a tab could be told of. */
@@ -38,7 +38,7 @@ final class HostLinks {
   static LongSupplier clock = System::nanoTime;
 
   /** The control connection's `hostwatch`: lines go out until the watcher hangs up. */
-  static void serve(BufferedReader in, PrintWriter out) {
+  public static void serve(BufferedReader in, PrintWriter out) {
     out.println("ok hostwatch");
     synchronized (EARLY) {
       // What the app opened before anyone watched (serve attaches as the app starts): told now, if recent.
@@ -88,7 +88,7 @@ final class HostLinks {
    * token. True when the link needs no other way: told, or in Beam, where there is none, waiting. Elsewhere a waiting
    * link is not said to be, as it lasts {@link #EARLY_NANOS} only, and the caller goes on as with no tab.
    */
-  static boolean handOver(String url, String redirect) {
+  public static boolean handOver(String url, String redirect) {
     switch (offer(url, redirect)) {
       case TOLD -> {
         System.err.println("[apksim] link handed to the watching tab: " + site(url)

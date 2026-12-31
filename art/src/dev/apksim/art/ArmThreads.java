@@ -57,8 +57,8 @@ final class ArmThreads {
     final Vm.Obj peer = new Vm.Obj(GuestThreads.THREAD);
     Thread thread;
     long result;
-    volatile int tid;
-    boolean detached, done;
+    volatile boolean detached;
+    boolean done;
   }
 
   /** pthread_exit unwinds the thread's own guest frames. */
@@ -86,7 +86,6 @@ final class ArmThreads {
       rt.mem.write(out, 8, id);
       w.thread = threads.worker(w.peer, () -> {
         rt.attach(state);
-        w.tid = threads.tid();
         try { w.result = rt.function(function, arg); }
         catch (Exit e) { w.result = e.value; }
         finally {
@@ -111,6 +110,14 @@ final class ArmThreads {
     }
   }
 
+  private int tid(long pthread, ArmRuntime.State state) {
+    if (pthread == state.threadId) return state.tid;
+    Worker w = workers.get(pthread);
+    Vm.Obj peer = w == null ? rt.peerOf(pthread) : w.peer;
+    if (peer == null || ((GuestThreads.State) peer.data).ended) return -1;
+    return rt.vm.threads.tidOf(peer);
+  }
+
   private long fail(long tls, int error) {
     rt.mem.write(tls + 96, 4, error);
     return -1;
@@ -124,6 +131,8 @@ final class ArmThreads {
       case "pthread_getattr_np":
         if (a != state.threadId) return 3;
         rt.mem.put(b, new byte[56]);
+        Worker current = workers.get(a);
+        if (current != null && current.detached) rt.mem.write(b, 4, 1);
         rt.mem.write(b + 8, 8, tls + ArmRuntime.TLS);
         rt.mem.write(b + 16, 8, state.stack);
         return 0;
@@ -148,10 +157,12 @@ final class ArmThreads {
         rt.mem.put(b, text);
         return 0;
       }
-      case "pthread_getcpuclockid":
-        if (a != state.threadId && !workers.containsKey(a)) return 3;
-        rt.mem.write(b, 4, 3); // CLOCK_THREAD_CPUTIME_ID, right for the calling thread
-        return a == state.threadId ? 0 : 38;
+      case "pthread_getcpuclockid": {
+        int tid = tid(a, state);
+        if (tid <= 0) return 3;
+        rt.mem.write(b, 4, ArmTime.threadClock(tid));
+        return 0;
+      }
       case "pthread_attr_getstack":
         rt.mem.write(b, 8, rt.mem.read(a + 8, 8));
         rt.mem.write(c, 8, rt.mem.read(a + 16, 8));
@@ -183,10 +194,7 @@ final class ArmThreads {
         ((GuestThreads.State) peer.data).name = text;
         return 0;
       }
-      case "pthread_gettid_np": {
-        Worker w = workers.get(a);
-        return a == state.threadId ? rt.vm.threads.tid() : w == null ? -1 : w.tid;
-      }
+      case "pthread_gettid_np": return tid(a, state);
       case "pthread_detach": case "pthread_join": {
         Worker w = workers.get(a);
         if (w == null) return 3;

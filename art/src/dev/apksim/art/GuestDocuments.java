@@ -9,11 +9,16 @@ import java.util.prefs.Preferences;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.*;
 import javax.xml.transform.TransformerFactory;
+import javax.xml.transform.dom.DOMResult;
 import javax.xml.transform.sax.SAXSource;
 import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stream.StreamSource;
 import javax.xml.xpath.XPath;
 import javax.xml.xpath.XPathExpression;
+import org.apache.harmony.xml.dom.DocumentImpl;
+import org.apache.harmony.xml.parsers.DocumentBuilderFactoryImpl;
+import org.apache.harmony.xml.parsers.SAXParserFactoryImpl;
+import org.w3c.dom.Node;
 
 /**
  * Library calls that open a file or a resource by name on their own: printers and scanners over a file, XML
@@ -239,6 +244,37 @@ final class GuestDocuments {
             a[0] instanceof String uri ? GuestNet.url(vm, null, uri).openStream() : vm.storage.open(path(vm, a[0])), a[1]}));
       }
     }
+    // A node returned by a transformer, XPath or a child of a document can lead back to
+    // the same Android document. Leave an app's own DOM and an explicitly chosen provider alone.
+    String node = "Lorg/w3c/dom/Node;", domResult = "Ljavax/xml/transform/dom/DOMResult;";
+    for (String method : new String[]{"getParentNode", "getOwnerDocument"}) {
+      String desc = method.equals("getParentNode") ? "()" + node : "(" + document;
+      Core.Op original = Core.library(Node.class, node, method, desc);
+      t.on(node, method + desc, (vm, self, a) -> {
+        Object result = original.call(vm, self, a);
+        return result instanceof Node n ? DocumentImpl.guest(n) : result;
+      });
+    }
+    Core.Op compare = Core.library(Node.class, node, "compareDocumentPosition", "(" + node + ")S");
+    t.on(node, "compareDocumentPosition(" + node + ")S", (vm, self, a) -> {
+      if (androidNode(self)) throw new Vm.Thrown(new UnsupportedOperationException("compareDocumentPosition"));
+      return compare.call(vm, self, a);
+    });
+    // DOMResult checks that the next sibling belongs to its target via compareDocumentPosition.
+    for (String tail : new String[]{"", STRING}) {
+      String desc = "(" + node + node + tail + ")V";
+      Core.Op init = Core.library(DOMResult.class, domResult, "<init>", desc);
+      t.on(domResult, "<init>" + desc, (vm, self, a) -> {
+        if (a[1] != null && androidNode(a[0])) throw new Vm.Thrown(new UnsupportedOperationException("compareDocumentPosition"));
+        return init.call(vm, self, a);
+      });
+    }
+    Core.Op next = Core.library(DOMResult.class, domResult, "setNextSibling", "(" + node + ")V");
+    t.on(domResult, "setNextSibling(" + node + ")V", (vm, self, a) -> {
+      DOMResult target = (DOMResult) vm.bridge.toHost(self, DOMResult.class);
+      if (a[0] != null && androidNode(target.getNode())) throw new Vm.Thrown(new UnsupportedOperationException("compareDocumentPosition"));
+      return next.call(vm, self, a);
+    });
     // A document that has only an address is opened as the app would, not as this process can.
     String input = "Lorg/xml/sax/InputSource;", reader = "Lorg/xml/sax/XMLReader;", expression = "Ljavax/xml/xpath/XPathExpression;", xpath = "Ljavax/xml/xpath/XPath;";
     t.on(builder, "parse(" + input + document, (vm, self, a) -> ((DocumentBuilder) vm.bridge.toHost(self, DocumentBuilder.class)).parse(opened(vm, a[0])));
@@ -246,9 +282,22 @@ final class GuestDocuments {
       Core.Op library = Core.library(SAXParser.class, parser, "parse", "(" + input + handler + ")V");
       t.on(parser, "parse(" + input + handler + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{opened(vm, a[0]), a[1]}));
     }
+    // The property takes Object, so the ordinary bridge does not know to pass a guest
+    // handler's LexicalHandler peer. The parser invokes it from Java during the parse.
+    for (String owner : new String[]{reader, parser, "Lorg/apache/harmony/xml/ExpatReader;"}) {
+      Core.Op property = Core.library(HostApi.type(owner), owner, "setProperty", "(" + STRING + "Ljava/lang/Object;)V");
+      t.on(owner, "setProperty(" + STRING + "Ljava/lang/Object;)V", (vm, self, a) -> {
+        if ("http://xml.org/sax/properties/lexical-handler".equals(a[0]) && a[1] instanceof Obj o
+            && vm.isInstance(o, "Lorg/xml/sax/ext/LexicalHandler;"))
+          return property.call(vm, self, new Object[]{a[0], vm.bridge.toHost(o, org.xml.sax.ext.LexicalHandler.class)});
+        return property.call(vm, self, a);
+      });
+    }
     Core.Op readDocument = Core.library(org.xml.sax.XMLReader.class, reader, "parse", "(" + input + ")V");
-    t.on(reader, "parse(" + input + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, self, a[0])}));
-    t.on(reader, "parse(" + STRING + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, self, new org.xml.sax.InputSource((String) a[0]))}));
+    for (String owner : new String[]{reader, "Lorg/apache/harmony/xml/ExpatReader;"}) {
+      t.on(owner, "parse(" + input + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, self, a[0])}));
+      t.on(owner, "parse(" + STRING + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, self, new org.xml.sax.InputSource((String) a[0]))}));
+    }
     // A filter and the old kind of parser take an address too. An app's class may answer either call.
     for (String owner : new String[]{"Lorg/xml/sax/helpers/XMLFilterImpl;", "Lorg/xml/sax/helpers/ParserAdapter;", "Lorg/xml/sax/helpers/XMLReaderAdapter;", "Lorg/xml/sax/Parser;"}) {
       Core.Op library = Core.library(HostApi.type(owner), owner, "parse", "(" + input + ")V");
@@ -306,6 +355,11 @@ final class GuestDocuments {
     }
     for (String args : new String[]{"", STRING, STRING + "Z", STRING + "II", STRING + "IIZ"})
       t.on("Ljava/util/logging/FileHandler;", "<init>(" + args + ")V", (vm, self, a) -> { throw new UnsupportedOperationException("java.util.logging.FileHandler"); });
+  }
+
+  private static boolean androidNode(Object value) {
+    return value instanceof DocumentImpl || value instanceof Node node && node.getClass().getClassLoader() == null
+        && DocumentImpl.guest(node.getOwnerDocument()) instanceof DocumentImpl;
   }
 
   private static final String[] EXTERNAL = {"http://xml.org/sax/features/external-general-entities",
@@ -370,8 +424,10 @@ final class GuestDocuments {
     } else return given;
     if (in == null) return given;
     if (reader == null) {
-      SAXParserFactory f = saxFactory();
-      f.setNamespaceAware(true);
+      // Xalan asks for both namespaces and prefixes when copying a stream. Only an
+      // explicit Android SAXSource is subject to ExpatReader's restriction on that pair.
+      SAXParserFactory f = SAXParserFactory.newDefaultNSInstance();
+      for (String feature : EXTERNAL) f.setFeature(feature, false);
       reader = f.newSAXParser().getXMLReader();
     }
     org.xml.sax.InputSource open = opened(vm, reader, in);
@@ -388,7 +444,12 @@ final class GuestDocuments {
 
   /** A result that has only an address, as the app's file there. */
   private static Object result(Vm vm, Object given) throws IOException {
-    if (!(vm.bridge.toHost(given, javax.xml.transform.Result.class) instanceof StreamResult r)
+    Object target = vm.bridge.toHost(given, javax.xml.transform.Result.class);
+    if (target instanceof DOMResult dom && dom.getNode() == null) {
+      try { dom.setNode(domFactory().newDocumentBuilder().newDocument()); }
+      catch (ParserConfigurationException e) { throw new IOException(e); }
+    }
+    if (!(target instanceof StreamResult r)
         || r.getOutputStream() != null || r.getWriter() != null || r.getSystemId() == null) return given;
     String address = r.getSystemId(), path = address;
     if (address.matches("[A-Za-z][A-Za-z0-9+.-]*:.*")) {
@@ -418,15 +479,17 @@ final class GuestDocuments {
       if (a[0] == null) throw missing.apply("factoryClassName == null");
       String name = (String) a[0], type = "L" + name.replace('.', '/') + ";";
       if (vm.definition(type) != null) return vm.construct(type);
+      // A caller explicitly choosing the JDK's built-in DOM gets its ordinary nodes, still
+      // parsed with the same external access restrictions. Do not load an arbitrary provider.
+      if (owner.equals("Ljavax/xml/parsers/DocumentBuilderFactory;") && name.equals(DocumentBuilderFactory.newDefaultInstance().getClass().getName()))
+        return new DocumentBuilderFactoryImpl(false);
       if (name.startsWith("org.apache.harmony.xml.parsers.") || name.startsWith("org.apache.xalan.processor.")) return own.make();
       throw missing.apply("Provider " + name + " not found");
     });
   }
 
-  private static DocumentBuilderFactory domFactory() throws Exception {
-    DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
-    for (String feature : EXTERNAL) f.setFeature(feature, false);
-    return f;
+  private static DocumentBuilderFactory domFactory() {
+    return new DocumentBuilderFactoryImpl();
   }
 
   // A stylesheet can call Java by name on some JDKs: that would be this process, not the app.
@@ -438,9 +501,7 @@ final class GuestDocuments {
     return f;
   }
 
-  private static SAXParserFactory saxFactory() throws org.xml.sax.SAXException, ParserConfigurationException {
-    SAXParserFactory f = SAXParserFactory.newInstance();
-    for (String feature : EXTERNAL) f.setFeature(feature, false);
-    return f;
+  private static SAXParserFactory saxFactory() {
+    return new SAXParserFactoryImpl();
   }
 }

@@ -47,8 +47,8 @@ An [optional DEX interpreter](docs/art.md) runs a subset of View and Compose app
 with `--engine art`. The Apple Silicon macOS package includes this experimental engine. It uses its own interpreter
 and Android API subset on a JDK.
 It needs no Robolectric, Docker or Android CLI. The Compose sample home screen needs JDK 22+ and system SQLite.
-[JNI](docs/art-jni.md) is a separate opt-in for trusted APKs. On Apple Silicon macOS, Linux amd64 and Windows x64 the
-interpreter can also execute a subset of ARM64 Android native libraries.
+An APK's ARM64 [native libraries](docs/art-jni.md) run on an Apple Silicon Mac's processor inside the sandbox. macOS, Linux amd64 and Windows x64
+can also interpret them.
 
 The first launch builds a startup cache in the background. See the [quick start](https://apksim.dev/latest/quickstart/), [installation options](https://apksim.dev/latest/installation/) and [Linux image](https://apksim.dev/latest/linux-and-docker/) for CI.
 

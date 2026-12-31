@@ -49,9 +49,18 @@ final class Insets {
     StringBuilder b = new StringBuilder();
     for (Win w : fw.windows.all) {
       Obj i = w.insets();
-      b.append(ViewTree.name(w.root)).append(' ').append(sides(type(i, 1 | 2 | 4))).append(" ime=").append(sides(type(i, 8))).append("; ");
+      b.append(ViewTree.name(w.root)).append(' ').append(sides(type(i, 1 | 2 | 4))).append(" ime=").append(sides(type(i, 8))).append(cutoutAndCorners(i)).append("; ");
     }
     return b.length() == 0 ? "(no windows)" : b.substring(0, b.length() - 2);
+  }
+  private static String cutoutAndCorners(Obj insets) {
+    StringBuilder b = new StringBuilder(), corners = new StringBuilder();
+    if (insets.fields == null) return "";
+    if (insets.fields.get("cutout") instanceof Obj c && c.fields.get("bounds") instanceof int[] r)
+      b.append(" cutout=[").append(r[0]).append(',').append(r[1]).append("][").append(r[2]).append(',').append(r[3]).append("] safe=").append(sides(type(insets, 128)));
+    for (int p = 0; p < 4; p++)
+      corners.append(p > 0 ? "," : "").append(insets.fields.get("corner" + p) instanceof Obj c ? c.fields.get("radius") : 0);
+    return corners.toString().equals("0,0,0,0") ? b.toString() : b + " corners=" + corners;
   }
   private static String sides(int[] v) { return "Insets{left=" + v[0] + ", top=" + v[1] + ", right=" + v[2] + ", bottom=" + v[3] + "}"; }
   static int[] type(Obj insets, int mask) {

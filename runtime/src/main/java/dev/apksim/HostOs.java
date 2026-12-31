@@ -14,7 +14,13 @@ public final class HostOs {
 
   /** One of apksim's own native libraries, by base name ("libelfloader"). */
   public static Path runtimeLib(String baseName) {
-    return Path.of(System.getProperty("apksim.runtime"), baseName + (MAC ? ".dylib" : ".so"));
+    String dir = System.getProperty("apksim.runtime"), name = baseName + (MAC ? ".dylib" : ".so");
+    if (dir != null) return Path.of(dir, name);
+    try { // the ART engine is not told: the folder is beside its jar
+      return Path.of(HostOs.class.getProtectionDomain().getCodeSource().getLocation().toURI()).resolveSibling("runtime").resolve(name);
+    } catch (java.net.URISyntaxException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /** The APK's native code directory that matches this CPU. */

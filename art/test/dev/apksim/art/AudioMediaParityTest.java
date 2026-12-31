@@ -428,7 +428,7 @@ public final class AudioMediaParityTest {
          var socket = server.accept()) {
       client.setSoTimeout(5000);
       var watcher = new java.util.concurrent.FutureTask<Void>(() -> {
-        AudioFeed.of(vm).serve(socket, new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream())),
+        dev.apksim.video.AudioTap.serve(new String[] {"audiowatch"}, new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream())),
             new java.io.PrintWriter(socket.getOutputStream(), true));
         return null;
       });
@@ -457,7 +457,7 @@ public final class AudioMediaParityTest {
       expect(ramp.length, write.get(3, java.util.concurrent.TimeUnit.SECONDS));
       client.shutdownOutput();
       watcher.get(3, java.util.concurrent.TimeUnit.SECONDS);
-      check(!AudioFeed.of(vm).wanted(), "leaked audio listener");
+      check(!dev.apksim.video.AudioTap.wanted(), "leaked audio listener");
     } finally { vm.call(track, "release", "()V"); }
   }
 

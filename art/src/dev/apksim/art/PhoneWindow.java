@@ -27,6 +27,7 @@ final class PhoneWindow implements Hosts.Attached {
   Obj background;
   Object insetsAnimation;
   private Attrs theme;
+  private Obj manager;
 
   PhoneWindow(Vm vm, Obj peer) { this.vm = vm; fw = vm.framework; this.peer = peer; }
   @Override public Obj peer() { return peer; }
@@ -199,7 +200,9 @@ final class PhoneWindow implements Hosts.Attached {
     decor.setLayoutParams(Lp.make(vm, "Landroid/widget/FrameLayout$LayoutParams;", Lp.Frame.class));
     frame = Views.make(vm, "Landroid/widget/LinearLayout;", context, Box.Linear.class);
     frame.setOrientation(1);
-    decor.addView(frame, -1, Views.frame(vm, Lp.MATCH, floating ? Lp.WRAP : Lp.MATCH));
+    // A wrapping decor measures MATCH_PARENT children with a limit. An exact height (also
+    // after setLayout or setAttributes) gives the content all the space below the title.
+    decor.addView(frame, -1, Views.frame(vm, Lp.MATCH, Lp.MATCH));
     content = Views.make(vm, Framework.FRAME, context, Box.Frame.class);
     content.id = CONTENT;
     if (actionBar) {
@@ -208,7 +211,7 @@ final class PhoneWindow implements Hosts.Attached {
       else decor.addView(bar.container, -1, Views.frame(vm, Lp.MATCH, Lp.WRAP));
     } else if (hasFeature(7)) customTitle(a);
     else if (!noTitle && dialog != null && (title.toString().length() > 0 || (features & 0b11000) != 0)) titleView();
-    frame.addView(content, -1, Views.linear(vm, Lp.MATCH, floating ? Lp.WRAP : 0, floating ? 0 : 1));
+    frame.addView(content, -1, Views.linear(vm, Lp.MATCH, floating ? Lp.MATCH : 0, floating ? 0 : 1));
     if (background == null) {
       Obj bg = a.drawable(A.windowBackground);
       background = bg != null ? bg : Drawables.vmColor(vm, floating ? 0 : 0xffffffff);
@@ -376,7 +379,17 @@ final class PhoneWindow implements Hosts.Attached {
   boolean isWideColorGamut() { return false; }
   void setElevation(float v) { install(); decor.setElevation(v); }
   void setClipToOutline(boolean v) { install(); decor.setClipToOutline(v); }
-  void setBackgroundDrawable(Obj d) { background = d == null ? Drawables.vmColor(vm, 0) : d; if (decor != null) { decor.setBackground(d); barsOver(background); } }
+  void setBackgroundDrawable(Obj d) {
+    background = d == null ? Drawables.vmColor(vm, 0) : d;
+    if (decor == null) return;
+    // Decor padding belongs to the window background. A plain drawable supplies none,
+    // so setting it like an ordinary View background would leave the old dialog inset.
+    if (decor.getBackground() != d) {
+      decor.setPadding(0, 0, 0, 0);
+      decor.setBackground(d);
+    }
+    barsOver(background);
+  }
   void setBackgroundDrawableResource(int id) { setBackgroundDrawable(id == 0 ? null : Attrs.drawable(vm, Themes.of(vm, context), id)); }
   void setBackgroundBlurRadius(int v) {} // blur behind is off, as isCrossWindowBlurEnabled reports
   boolean requestFeature(int id) {
@@ -485,6 +498,14 @@ final class PhoneWindow implements Hosts.Attached {
     setFeatureDrawable(feature, i.getDrawable());
   }
   void setFeatureDrawableAlpha(int feature, int v) { requested(feature); alphas.put(feature, v); picture(feature); }
+  synchronized Obj localWindowManager() {
+    if (manager == null) {
+      manager = vm.allocate(SystemManagers.implementation(Configs.WINDOW));
+      manager.data = new AddedWindows.LocalManager(this);
+    }
+    return manager;
+  }
+
   Obj getWindowManager() { return (Obj) vm.call(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", "window"); }
   Obj getOnBackInvokedDispatcher() {
     return (Obj) vm.call(dialog != null ? dialog.peer : screen.activity, "getOnBackInvokedDispatcher", "()Landroid/window/OnBackInvokedDispatcher;");

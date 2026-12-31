@@ -22,6 +22,44 @@ public final class ParcelDescriptorTest {
     if (!((Descriptors.Fd) file.data).closed) throw new AssertionError("parcel retained a descriptor");
   }
 
+  /** Raw descriptors have protected slots even alongside the engine's compact typed descriptors. */
+  private static void raw(Vm sender, Vm receiver, Obj original) throws Exception {
+    Object fd = sender.call(original, "getFileDescriptor", "()" + Descriptors.JAVA);
+    try (Parcels sent = new Parcels(); Parcels received = new Parcels()) {
+      Obj peer = Parcels.peer(sender, sent);
+      sender.call(peer, "writeFileDescriptor", "(" + Descriptors.JAVA + ")V", fd);
+      Parcels.write(sender, Descriptors.PFD, original, sent, 0);
+      sent.writeInt(42);
+      sent.setPosition(0);
+      try {
+        sender.call(peer, "writeFileDescriptor", "(" + Descriptors.JAVA + ")V", fd);
+        throw new AssertionError("replaced a raw descriptor");
+      } catch (Vm.Thrown e) {
+        if (!(e.value instanceof SecurityException)) throw e;
+      }
+      // Neither the failed write above nor this rejected self-copy may retain a duplicate.
+      try {
+        sender.call(peer, "appendFrom", "(" + Parcels.TYPE + "II)V", peer, 0, sent.rawSize());
+        throw new AssertionError("overwrote a protected range ending in an ordinary marker");
+      } catch (Vm.Thrown e) {
+        if (!(e.value instanceof SecurityException)) throw e;
+      }
+      receiver.processes.binders.decode(sender.processes.binders.encode(sent), received);
+      Obj copy = Parcels.peer(receiver, received);
+      if (received.readBinder(receiver) != null || received.position() != 24) throw new AssertionError("descriptor as binder");
+      received.setPosition(0);
+      Obj raw = (Obj) receiver.call(copy, "readFileDescriptor", "()" + Descriptors.PFD);
+      Obj typed = (Obj) received.readPlatform(receiver, Descriptors.PFD);
+      if (received.readInt() != 42) throw new AssertionError("misaligned transfer");
+      receiver.call(copy, "setDataSize", "(I)V", 23);
+      if (!received.sideObjects().isEmpty()) throw new AssertionError("partial descriptor retained");
+      for (Obj reader : List.of(raw, typed)) {
+        checkOpen(receiver, reader);
+        Descriptors.release(receiver, reader);
+      }
+    }
+  }
+
   private static void truncate(Vm vm, Obj original) {
     Parcels p = new Parcels();
     Obj peer = Parcels.peer(vm, p);
@@ -367,6 +405,7 @@ public final class ParcelDescriptorTest {
       appendDuplicate(client, server);
       Obj original = file(client);
       server.call(file(server), "close", "()V");
+      raw(client, server, original);
       calls(client, server, original);
       truncate(client, original);
       reuse(client, original);

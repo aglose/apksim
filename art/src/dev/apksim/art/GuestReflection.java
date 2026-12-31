@@ -363,7 +363,8 @@ final class GuestReflection {
         return name.substring(0, Math.max(0, name.lastIndexOf('.')));
       case "getClassLoader()Ljava/lang/ClassLoader;":
         if (d.startsWith("[")) return vm.call(vm.classObject(d.substring(1)), "getClassLoader", "()Ljava/lang/ClassLoader;");
-        return f != null && !Kit.has(d) || vm.proxies.containsKey(d) ? vm.loaders.defining(d) : null;
+        if (d.length() == 1) return null;
+        return f != null && !Kit.has(d) || vm.proxies.containsKey(d) ? vm.loaders.defining(d) : vm.loaders.boot(); // which the JVM gives as null
       case "getInterfaces()[Ljava/lang/Class;":
         Object[] types = Arrays.stream(d.length() == 1 ? new String[0] : vm.interfacesOf(d)).map(vm::classObject).toArray();
         vm.registerArray(types, "[Ljava/lang/Class;");

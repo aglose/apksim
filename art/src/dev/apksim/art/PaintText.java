@@ -236,9 +236,11 @@ final class PaintText {
     return sum;
   }
 
+  static String hyphen(Ink ink) { return Typefaces.strand(ink).shows(0x2010) ? "\u2010" : "-"; }
+
   /** What the paint's hyphens add to a run. */
   private static String hyphenated(String text, int start, int end, Ink ink) {
-    String part = text.substring(start, end), hyphen = Typefaces.strand(ink).shows(0x2010) ? "\u2010" : "-";
+    String part = text.substring(start, end), hyphen = hyphen(ink);
     if (ink.startHyphen != 0) part = hyphen + part;
     return switch (ink.endHyphen) {
       case 0 -> part;

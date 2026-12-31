@@ -79,12 +79,25 @@ static ApksimSurfaceClient *attach(void) {
 }
 
 int main(int argc, char **argv) {
-  if (argc != 2) {
-    fprintf(stderr, "usage: surfacewatch-check PORT\n");
+  if (argc != 2 && !(argc == 3 && !strcmp(argv[2], "--still"))) {
+    fprintf(stderr, "usage: surfacewatch-check PORT [--still]\n");
     return 2;
   }
   port = atoi(argv[1]);
   char answer[512];
+
+  // An idle app, including an ART peer. No taps, window or assumption about the screen it shows.
+  if (argc == 3) {
+    ApksimSurfaceClient *client = attach();
+    ApksimSurfaceFrame frame;
+    if (apksim_surface_next(client, &frame, 5000) != 1) die("no frame from the app");
+    if (frame.width != 822 || frame.height != 1782 || IOSurfaceGetWidth(frame.surface) != frame.width ||
+        IOSurfaceGetHeight(frame.surface) != frame.height) die("unexpected size %dx%d", frame.width, frame.height);
+    printf("surfacewatch-check: ok %dx%d, sample %08x\n", frame.width, frame.height, sample(frame.surface));
+    apksim_surface_release(client, frame.seq);
+    apksim_surface_close(client);
+    return 0;
+  }
 
   // 1. The feed at 120 fps.
   ctl("tap 720 1690", answer, sizeof answer);  // the Shader tab

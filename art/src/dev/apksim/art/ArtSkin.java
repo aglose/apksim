@@ -397,6 +397,12 @@ final class ArtSkin {
     };
   }
 
+  /** The camera's {left, top, right, bottom} in the screen's pixels, or null. */
+  int[] cutout(Framework fw) {
+    Layout l = layout(fw);
+    return l == null ? null : l.cutout;
+  }
+
   /** Safe insets {left, top, right, bottom} of the active skin's cutout, or null if none. */
   int[] cutoutSafeInsets(Framework fw) {
     Layout l = layout(fw);

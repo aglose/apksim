@@ -31,6 +31,8 @@ final class ArmStreams {
     for (int i = 0; i < 3; i++) streams.put(standard + i * SIZE, new Stream(i, false));
   }
 
+  private boolean standard(long file) { return file >= standard && file < standard + 3 * SIZE; }
+
   private Stream stream(long file) {
     Stream s = streams.get(file);
     if (s == null) throw new IllegalArgumentException("invalid ARM64 FILE 0x" + Long.toHexString(file));
@@ -79,6 +81,11 @@ final class ArmStreams {
     s.position = s.limit = 0;
     s.pushed = -1;
     if (ahead != 0) rt.libc.seek(cpu, s.fd, -ahead, 1);
+  }
+
+  private long tell(ArmCpu cpu, Stream f) {
+    long at = rt.libc.seek(cpu, f.fd, 0, f.append && f.limit == 0 ? 2 : 1);
+    return at < 0 ? -1 : at - (f.limit - f.position) - (f.pushed >= 0 ? 1 : 0);
   }
 
   private long write(ArmCpu cpu, Stream s, long from, long count) {
@@ -172,15 +179,63 @@ final class ArmStreams {
     };
   }
 
-  private ArmFormat.Input input(long text) {
+  // Keep a complete UTF-8 character in the read buffer until scanf accepts it. A
+  // delimiter can straddle two reads, and still belongs to the next call.
+  private ArmFormat.Input wideInput(ArmCpu cpu, long file) {
+    Stream s = stream(file);
+    return new ArmFormat.Input() {
+      int length;
+      private int invalid() { s.error = true; rt.libc.errno(cpu, 84); return -1; }
+      public int peek() {
+        if (s.pushed >= 0) return s.pushed;
+        if (fill(cpu, s) == 0) return -1;
+        int first = (int) mem.read(s.buffer + s.position, 1);
+        length = ArmStrings.utf8Length(first);
+        if (length == 1) return first;
+        while (s.limit - s.position < length) {
+          s.limit -= s.position;
+          mem.copy(s.buffer, s.buffer + s.position, s.limit);
+          s.position = 0;
+          long n = rt.libc.read(cpu, s.fd, s.buffer + s.limit, 8192 - s.limit);
+          if (n == 0) return invalid();
+          if (n < 0) { s.error = true; return -1; }
+          s.limit += (int) n;
+        }
+        int cp = ArmStrings.utf8Scalar(mem, s.buffer + s.position, first, length);
+        return cp < 0 ? invalid() : cp;
+      }
+      public void advance() { if (s.pushed >= 0) s.pushed = -1; else s.position += length; }
+    };
+  }
+
+  private ArmFormat.Input input(long text, int step) {
     return new ArmFormat.Input() {
       long at = text;
-      public int peek() { int c = (int) mem.read(at, 1); return c == 0 ? -1 : c; }
-      public void advance() { at++; }
+      public int peek() { int c = (int) mem.read(at, step); return c == 0 ? -1 : c; }
+      public void advance() { at += step; }
     };
   }
 
   private byte[] format(ArmCpu cpu, long format, ArmArgs args) { return ArmFormat.print(mem, format, args, (int) mem.read(cpu.tls + 96, 4)); }
+
+  // The format follows zero (stdout), one (FILE*) or two (buffer, capacity) fixed arguments.
+  private long widePrint(ArmCpu cpu, long file, int index, boolean list) {
+    ArmArgs args = list ? new ArmArgs(mem, cpu.x[index + 1]) : new ArmArgs(cpu, index + 1);
+    byte[] text = ArmFormat.print(mem, cpu.x[index], args, (int) mem.read(cpu.tls + 96, 4), true);
+    if (text == null) { rt.libc.errno(cpu, 84); return -1; }
+    int count = ArmFormat.characters(text);
+    if (index != 2) return write(cpu, file, text) < 0 ? -1 : count;
+    if (Long.compareUnsigned(count, cpu.x[1]) >= 0) return -1;
+    String value = new String(text, StandardCharsets.UTF_8);
+    long at = cpu.x[0];
+    for (int i = 0; i < value.length(); at += 4) {
+      int cp = value.codePointAt(i);
+      mem.write(at, 4, cp);
+      i += Character.charCount(cp);
+    }
+    mem.write(at, 4, 0);
+    return count;
+  }
 
   /** snprintf. The size is unbounded for sprintf. */
   private long into(long to, long size, byte[] text) {
@@ -202,6 +257,15 @@ final class ArmStreams {
   ArmImport bind(String name) {
     ArmMemory m = mem;
     return switch (name) {
+      case "swprintf", "vswprintf" -> (cpu, s) -> widePrint(cpu, 0, 2, name.startsWith("v"));
+      case "fwprintf", "vfwprintf" -> (cpu, s) -> widePrint(cpu, cpu.x[0], 1, name.startsWith("v"));
+      case "wprintf", "vwprintf" -> (cpu, s) -> widePrint(cpu, standard + SIZE, 0, name.startsWith("v"));
+      case "swscanf", "vswscanf" -> (cpu, s) -> ArmFormat.scan(m, input(cpu.x[0], 4), cpu.x[1],
+          name.startsWith("v") ? new ArmArgs(m, cpu.x[2]) : new ArmArgs(cpu, 2), true);
+      case "fwscanf", "vfwscanf" -> (cpu, s) -> ArmFormat.scan(m, wideInput(cpu, cpu.x[0]), cpu.x[1],
+          name.startsWith("v") ? new ArmArgs(m, cpu.x[2]) : new ArmArgs(cpu, 2), true);
+      case "wscanf", "vwscanf" -> (cpu, s) -> ArmFormat.scan(m, wideInput(cpu, standard), cpu.x[0],
+          name.startsWith("v") ? new ArmArgs(m, cpu.x[1]) : new ArmArgs(cpu, 1), true);
       case "printf" -> (cpu, s) -> write(cpu, standard + SIZE, format(cpu, cpu.x[0], new ArmArgs(cpu, 1)));
       case "vprintf" -> (cpu, s) -> write(cpu, standard + SIZE, format(cpu, cpu.x[0], new ArmArgs(m, cpu.x[1])));
       case "fprintf" -> (cpu, s) -> write(cpu, cpu.x[0], format(cpu, cpu.x[1], new ArmArgs(cpu, 2)));
@@ -222,8 +286,8 @@ final class ArmStreams {
       case "__vsnprintf_chk" -> (cpu, s) -> into(cpu.x[0], cpu.x[1], format(cpu, cpu.x[4], new ArmArgs(m, cpu.x[5])));
       case "asprintf" -> (cpu, s) -> allocated(cpu.x[0], format(cpu, cpu.x[1], new ArmArgs(cpu, 2)));
       case "vasprintf" -> (cpu, s) -> allocated(cpu.x[0], format(cpu, cpu.x[1], new ArmArgs(m, cpu.x[2])));
-      case "sscanf" -> (cpu, s) -> ArmFormat.scan(m, input(cpu.x[0]), cpu.x[1], new ArmArgs(cpu, 2));
-      case "vsscanf" -> (cpu, s) -> ArmFormat.scan(m, input(cpu.x[0]), cpu.x[1], new ArmArgs(m, cpu.x[2]));
+      case "sscanf" -> (cpu, s) -> ArmFormat.scan(m, input(cpu.x[0], 1), cpu.x[1], new ArmArgs(cpu, 2));
+      case "vsscanf" -> (cpu, s) -> ArmFormat.scan(m, input(cpu.x[0], 1), cpu.x[1], new ArmArgs(m, cpu.x[2]));
       case "fscanf" -> (cpu, s) -> ArmFormat.scan(m, input(cpu, cpu.x[0]), cpu.x[1], new ArmArgs(cpu, 2));
       case "vfscanf" -> (cpu, s) -> ArmFormat.scan(m, input(cpu, cpu.x[0]), cpu.x[1], new ArmArgs(m, cpu.x[2]));
 
@@ -235,14 +299,31 @@ final class ArmStreams {
         return fd < 0 ? 0 : open((int) fd, mode.startsWith("a"));
       };
       case "fdopen" -> (cpu, s) -> open((int) cpu.x[0], m.string(cpu.x[1], 16).startsWith("a"));
-      case "freopen" -> (cpu, s) -> { throw new UnsupportedOperationException("ARM64 freopen"); };
+      case "freopen", "freopen64" -> (cpu, s) -> {
+        long file = cpu.x[2];
+        Stream old = stream(file);
+        if (cpu.x[0] == 0) { rt.libc.errno(cpu, 22); return 0; }
+        String mode = m.string(cpu.x[1], 16);
+        int flags = flags(mode);
+        if (old.buffer != 0) m.free(old.buffer);
+        if (old.fd > 2) rt.libc.close(cpu, old.fd);
+        long fd = flags < 0 ? -1 : rt.libc.open(cpu, cpu.x[0], flags);
+        if (fd < 0) {
+          if (flags < 0) rt.libc.errno(cpu, 22);
+          streams.remove(file);
+          if (!standard(file)) m.free(file);
+          return 0;
+        }
+        streams.put(file, new Stream((int) fd, mode.startsWith("a")));
+        return file;
+      };
       case "tmpfile" -> (cpu, s) -> { rt.libc.errno(cpu, 13); return 0; }; // an app cannot write to /tmp
       case "fclose" -> (cpu, s) -> {
         Stream f = streams.remove(cpu.x[0]);
         if (f == null) { rt.libc.errno(cpu, 9); return -1; }
         if (f.buffer != 0) m.free(f.buffer);
         if (f.fd <= 2) return 0;
-        m.free(cpu.x[0]);
+        if (!standard(cpu.x[0])) m.free(cpu.x[0]);
         return rt.libc.close(cpu, f.fd);
       };
       case "fread", "fread_unlocked" -> (cpu, s) -> {
@@ -278,12 +359,10 @@ final class ArmStreams {
         return cpu.x[0];
       };
       case "getwc", "fgetwc" -> (cpu, s) -> {
-        Stream f = stream(cpu.x[0]);
-        int c = get(cpu, f);
-        if (c < 128) return c;
-        int n = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3, cp = c & 0x3f >> n;
-        while (n-- > 0) cp = cp << 6 | get(cpu, f) & 63;
-        return cp;
+        ArmFormat.Input in = wideInput(cpu, cpu.x[0]);
+        int c = in.peek();
+        if (c >= 0) in.advance();
+        return c;
       };
       case "ungetwc" -> (cpu, s) -> {
         if ((int) cpu.x[0] >= 128) throw new UnsupportedOperationException("ARM64 ungetwc above ASCII");
@@ -300,10 +379,20 @@ final class ArmStreams {
         f.end = false;
         return rt.libc.seek(cpu, f.fd, cpu.x[1], (int) cpu.x[2]) < 0 ? -1 : 0;
       };
-      case "ftell", "ftello", "ftello64" -> (cpu, s) -> {
+      case "ftell", "ftello", "ftello64" -> (cpu, s) -> tell(cpu, stream(cpu.x[0]));
+      case "fgetpos", "fgetpos64" -> (cpu, s) -> {
+        long at = tell(cpu, stream(cpu.x[0]));
+        if (at < 0) return -1;
+        m.write(cpu.x[1], 8, at); // Both Bionic position types hold one off_t.
+        return 0;
+      };
+      case "fsetpos", "fsetpos64" -> (cpu, s) -> {
         Stream f = stream(cpu.x[0]);
-        long at = rt.libc.seek(cpu, f.fd, 0, f.append && f.limit == 0 ? 2 : 1);
-        return at < 0 ? -1 : at - (f.limit - f.position) - (f.pushed >= 0 ? 1 : 0);
+        if (rt.libc.seek(cpu, f.fd, m.read(cpu.x[1], 8), 0) < 0) return -1;
+        f.end = false;
+        f.position = f.limit = 0;
+        f.pushed = -1;
+        return 0;
       };
       case "rewind" -> (cpu, s) -> {
         Stream f = stream(cpu.x[0]);

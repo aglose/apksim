@@ -32,7 +32,7 @@ import org.robolectric.shadows.ShadowCameraManager;
  * command (and Features > Camera) switches what the cameras see while the app runs: `pattern`, `image PATH`, or `off`
  * (black frames, as Android's camera privacy toggle gives an app whose camera is open).
  */
-final class Cameras {
+public final class Cameras {
   private Cameras() {}
 
   static final String[] FEATURES = {
@@ -42,7 +42,7 @@ final class Cameras {
   private static final String CAPTURE_ACTIVITY = "com.android.camera.CameraActivity";
 
   /** The launch's choice: true for {@code fake} and {@code fake=IMAGE}. */
-  static boolean fake() {
+  public static boolean fake() {
     String v = System.getProperty("apksim.camera");
     return v != null && (v.equals("fake") || v.startsWith("fake="));
   }

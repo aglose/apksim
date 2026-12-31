@@ -11,6 +11,7 @@ final class GuestDexFile implements Bridge.Internal {
   private final String path;
   private GuestDex.Input input;
   private final Map<Obj, GuestDex> loaders = new IdentityHashMap<>();
+  private boolean defined; // in the app's own loader
   Obj cookie = new Obj("Ljava/lang/Object;");
 
   private GuestDexFile(Vm vm, Object source) throws IOException {
@@ -37,7 +38,7 @@ final class GuestDexFile implements Bridge.Internal {
     switch (key) {
       case "getName()Ljava/lang/String;", "toString()Ljava/lang/String;": return path;
       case "close()V":
-        if (loaders.isEmpty()) { input = null; cookie = null; }
+        if (loaders.isEmpty() && !defined) { input = null; cookie = null; }
         return null;
       case "entries()Ljava/util/Enumeration;":
         if (input == null) throw new Vm.Thrown(new IllegalStateException("DexFile closed"));
@@ -49,6 +50,10 @@ final class GuestDexFile implements Bridge.Internal {
         if (input == null || !(a[1] instanceof Obj loader)) return null;
         String name = ((String) a[0]).replace('.', '/');
         if (input.files.stream().noneMatch(f -> f.classDefIndex(name) >= 0)) return null;
+        if (loader == vm.loaders.app() && (defined || loaders.isEmpty() && vm.loaders.define(input))) {
+          defined = true;
+          return vm.classObject("L" + name + ";");
+        }
         GuestDex dex = loaders.computeIfAbsent(loader, l -> vm.loaders.attach(l, input));
         String type = dex.local("L" + name + ";");
         return type == null ? null : vm.classObject(type);

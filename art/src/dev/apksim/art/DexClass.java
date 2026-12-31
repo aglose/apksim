@@ -263,6 +263,12 @@ final class DexClass {
       table[i + 3] = code;
     }
 
+    List<DexMethod> all() {
+      List<DexMethod> out = new ArrayList<>();
+      for (int i = 0; i < table.length; i += STRIDE) if (table[i + 1] != 0) out.add(resolve(i));
+      return out;
+    }
+
     boolean containsKey(MethodKey key) { return get(key) != null; }
 
     DexMethod get(MethodKey key) {

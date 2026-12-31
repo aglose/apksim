@@ -21,6 +21,8 @@ public abstract class MacCodecs implements AutoCloseable {
     return t;
   });
 
+  static boolean h264Library() { return AVC; }
+
   static int videoType(String mime) {
     return switch (mime) {
       case "video/avc" -> 0;
@@ -457,6 +459,7 @@ final class VideoToolbox {
 }
 
 final class H264Encoder {
+  static native long nativeOpen(int w, int h, int kbps);
   static native long nativeOpenYuv(int w, int h, int bps, int fps, int profile, boolean constant, boolean fullRange,
       int primaries, int transfer, int matrix);
   static native byte[] nativeEncodeYuv(long handle, ByteBuffer frame, int y, int stride, int u, int v,

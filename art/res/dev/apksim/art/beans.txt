@@ -181,3 +181,8 @@ android/os/storage/operations/FileOperationEnqueueResult successful errorCode re
 android/os/storage/operations/FileOperationResult status errorCode errorMessage requestId source target failedPaths*
 android/telecom/PhoneAccount$Builder accountHandle label capabilities address extras shortDescription icon : (Landroid/telecom/PhoneAccountHandle;Ljava/lang/CharSequence;)=accountHandle,label >android/telecom/PhoneAccount
 android/telecom/PhoneAccount accountHandle label capabilities address extras shortDescription icon
+
+# android.hardware.Camera
+android/hardware/Camera$CameraInfo facing orientation canDisableShutterSound
+android/hardware/Camera$Size ~ width height : (Landroid/hardware/Camera;II)=-,width,height
+android/hardware/Camera$Area ~ rect weight : (Landroid/graphics/Rect;I)=rect,weight

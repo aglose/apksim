@@ -197,9 +197,34 @@ public final class FramePacingTest {
     once(app, frame, "setClipToPadding", "(Z)V", 0, 1);
   }
 
+  /** A post at the end of layout requests a second traversal, even on the clock that skips idle time. */
+  private static void postedLayouts(Path file) throws Exception {
+    Apk apk = Apk.read(file);
+    Vm vm = new Vm(apk.files(), apk.manifest().packageName());
+    vm.framework.manifest = apk.manifest();
+    vm.resources.configure(file, "en-US");
+    vm.instrumentation = new InstrumentationApi(vm, file, "en-US", apk.manifest(), java.util.Map.of());
+    vm.framework.skipsIdle = true;
+    vm.framework.launch("Landroid/app/Activity;");
+    Obj activity = vm.framework.stack.element().activity;
+    Obj peer = vm.allocate("Landroid/view/View;");
+    int[] layouts = {0};
+    Widget view = new Widget(vm, peer) {
+      @Override void onLayout(boolean changed, int l, int t, int r, int b) {
+        if (++layouts[0] < 4) vm.framework.loopers.postMain(this::requestLayout);
+      }
+    };
+    peer.data = view;
+    view.init(activity);
+    vm.call(activity, "setContentView", "(Landroid/view/View;)V", peer);
+    vm.call(vm.construct("Landroid/app/Instrumentation;"), "waitForIdleSync", "()V");
+    check(layouts[0] == 4, "idle ended after " + layouts[0] + " layouts");
+  }
+
   public static void main(String[] args) throws Exception {
     pace();
     Path file = Path.of("testapks/graphics-fixture/graphics-fixture.apk");
+    postedLayouts(file);
     var apk = Apk.read(file);
     Vm vm = new Vm(apk.files(), apk.manifest().packageName());
     vm.resources.configure(file, "en-US");

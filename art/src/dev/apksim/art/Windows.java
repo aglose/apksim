@@ -282,6 +282,7 @@ final class Windows {
 
   /** Send a pointer event given in screen coordinates. */
   boolean touch(int action, long down, long at, int[] ids, float[] xs, float[] ys) {
+    if ((action & 255) == 0) lastAt = Math.round(xs[0]) + "," + Math.round(ys[0]);
     if (vm.processes != null && !vm.processes.isOther()) {
       if ((action & 255) == 0) {
         remoteTouch = null;
@@ -336,6 +337,8 @@ final class Windows {
   }
 
   private long lastDown;
+  /** Where the last touch went down, in the display's pixels: `stats` tells what a click reached. */
+  String lastAt = "none";
   /** What is touched hears that the gesture is no longer its own. */
   void cancelTouch() {
     Win win = touched;

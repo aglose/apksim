@@ -343,7 +343,8 @@ final class ArmJni {
     return 0;
   }
 
-  // JNI uses modified UTF-8 (encoded NUL and UTF-16 surrogate pairs).
+  // As in native/jnistrings.h, ART keeps modified UTF-8 for NUL and single surrogates,
+  // but writes four bytes for a pair. A region can end halfway through one.
   private static byte[] encode(String text, boolean utf) {
     byte[] out = new byte[Math.multiplyExact(text.length(), utf ? 3 : 2)];
     int n = 0;
@@ -351,7 +352,13 @@ final class ArmJni {
       char c = text.charAt(i);
       if (!utf) { out[n++] = (byte) c; out[n++] = (byte) (c >> 8); }
       else if (c > 0 && c < 128) out[n++] = (byte) c;
-      else {
+      else if (Character.isHighSurrogate(c) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
+        int cp = Character.toCodePoint(c, text.charAt(++i));
+        out[n++] = (byte) (240 | cp >> 18);
+        out[n++] = (byte) (128 | (cp >> 12 & 63));
+        out[n++] = (byte) (128 | (cp >> 6 & 63));
+        out[n++] = (byte) (128 | (cp & 63));
+      } else {
         if (c < 2048) out[n++] = (byte) (192 | c >> 6);
         else { out[n++] = (byte) (224 | c >> 12); out[n++] = (byte) (128 | (c >> 6 & 63)); }
         out[n++] = (byte) (128 | (c & 63));
@@ -365,15 +372,19 @@ final class ArmJni {
     for (int n = 0; n < 8 << 20; n++) {
       int c = (int) mem.read(ptr++, 1);
       if (c == 0) return result.toString();
-      int extra = c < 128 ? 0 : c < 224 ? 1 : c < 240 ? 2 : 3;
-      if (c >= 128 && (c < 192 || c > 244)) throw new IllegalArgumentException("invalid JNI UTF-8");
-      if (extra > 0) c &= 63 >> extra;
-      while (extra-- > 0) {
+      // NewStringUTF and ThrowNew take the length from the lead byte alone. ART
+      // substitutes '?' for a character cut off by the terminating NUL.
+      int extra = c < 128 ? 0 : (c & 32) == 0 ? 1 : (c & 16) == 0 ? 2 : 3;
+      if (extra > 0) c &= extra == 1 ? 31 : 15;
+      for (int i = 0; i < extra; i++) {
         int next = (int) mem.read(ptr++, 1);
-        if ((next & 192) != 128) throw new IllegalArgumentException("invalid JNI UTF-8 continuation");
+        if (next == 0) return result.append('?').toString();
         c = c << 6 | next & 63;
       }
-      result.appendCodePoint(c);
+      if (extra == 3) {
+        int bits = c - 0x10000;
+        result.append((char) (0xd800 | (bits >> 10 & 1023))).append((char) (0xdc00 | (bits & 1023)));
+      } else result.append((char) c);
     }
     throw new IllegalArgumentException("oversized JNI string");
   }
@@ -469,9 +480,13 @@ final class ArmJni {
       case 31: return refs.local(vm.classObject(vm.type(refs.ref(x[1]))));
       case 32: return x[1] == 0 || vm.isInstance(refs.ref(x[1]), refs.type(x[2])) ? 1 : 0;
       case 33: case 94: case 113: case 144: return id(slot, refs, x);
-      case 163: return refs.local(new String(mem.get(x[1], Math.multiplyExact((int) x[2], 2)), java.nio.charset.StandardCharsets.UTF_16LE));
+      case 163: { // NewString takes UTF-16 units, including unpaired surrogates.
+        byte[] bytes = mem.get(x[1], Math.multiplyExact((int) x[2], 2));
+        return refs.local(ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asCharBuffer().toString());
+      }
       case 164: return ((String) refs.ref(x[1])).length();
       case 165: case 169: case 224: {
+        if (slot == 169 && x[1] == 0) return 0;
         byte[] bytes = encode((String) refs.ref(x[1]), slot == 169);
         long addr = refs.copy(bytes.length + 2, x[2]);
         mem.put(addr, bytes);
@@ -501,8 +516,13 @@ final class ArmJni {
       case 218: vm.monitors.exit(refs.ref(x[1])); return 0;
       case 219: mem.write(x[1], 8, rt.javaVM); return 0;
       case 220: case 221: {
-        String part = ((String) refs.ref(x[1])).substring((int) x[2], (int) x[2] + (int) x[3]);
-        mem.put(x[4], encode(part, slot == 221));
+        String text = (String) refs.ref(x[1]);
+        int start = (int) x[2], length = (int) x[3];
+        if (start < 0 || length < 0 || start > text.length() - length)
+          throw new Vm.Thrown(new StringIndexOutOfBoundsException());
+        byte[] bytes = encode(text.substring(start, start + length), slot == 221);
+        mem.put(x[4], bytes);
+        if (slot == 221) mem.write(x[4] + bytes.length, 1, 0);
         return 0;
       }
       case 228: return refs.pending == null ? 0 : 1;

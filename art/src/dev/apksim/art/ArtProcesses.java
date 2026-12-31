@@ -40,10 +40,10 @@ final class ArtProcesses implements AutoCloseable {
   // Node transaction codes.
   private static final int BIND = 1, UNBIND = 2, START = 3, STOP = 4, PROVIDER = 5, BROADCAST = 6,
       RUNNING = 7, PERMISSIONS = 8, NOTIFICATIONS = 9, DEVICE = 10, OBSERVERS = 11, JOB = 12, WORK = 13,
-      CALLBACK = 14, STOP_JOB = 15, SCREEN = 16, PICTURE_ROWS = 17;
+      CALLBACK = 14, STOP_JOB = 15, SCREEN = 16, PICTURE_ROWS = 17, CLIP_CHANGED = 18;
   // Hub-only transaction codes.
   private static final int ATTACH = 20, PROCESS = 21, ROUTE = 22, ACTIVITY = 23, KILL = 24,
-      FS_OP = 25, KS_OP = 26, NEXT_NOTIFICATION = 27, SCREEN_EVENT = 28;
+      FS_OP = 25, KS_OP = 26, NEXT_NOTIFICATION = 27, SCREEN_EVENT = 28, CLIP = 29;
   // Bound callback codes.
   private static final int CONNECTED = Services.CONNECTED, DISCONNECTED = Services.DISCONNECTED, DIED = Services.DIED;
   // Job callbacks to the scheduling process.
@@ -477,8 +477,12 @@ final class ArtProcesses implements AutoCloseable {
 
   private Obj started(String name, boolean start) {
     if (closed) return null;
-    Other o;
+    Other o, dead;
     boolean mine = false;
+    synchronized (others) { dead = others.get(name); }
+    // One that has just ended, which nobody has said yet: the next is started, as Android does.
+    if (dead != null && dead.node.isDone() && !dead.node.isCompletedExceptionally()
+        && dead.node.join().data instanceof ArtBinders.Proxy proxy && !proxy.isAlive()) gone(dead);
     synchronized (others) {
       o = others.get(name);
       if (o == null) {
@@ -1055,27 +1059,26 @@ final class ArtProcesses implements AutoCloseable {
 
   // ---------------------------------------------------------------- providers
 
-  /** Returns target process name if authority belongs to another process (and is not multiprocess), else null. */
-  String awayProviderProcess(String authority) {
-    Info info = Packages.provider(vm, authority);
-    if (info == null || !Packages.of(vm).enabled(info)) return null;
-    if (info.flag("multiprocess", false)) return null;
-    String target = info.process();
-    return target.equals(processName()) ? null : target;
-  }
-
   /** Gets (and caches while alive) the remote provider binder for AUTHORITY in PROCESS. */
   Obj remoteProvider(String process, String authority) {
     Obj cached = remoteProviders.get(authority);
     if (cached != null && (!(cached.data instanceof ArtBinders.Proxy p) || p.isAlive())) return cached;
+    Obj stub;
+    try { stub = askProvider(process, authority); }
+    catch (Vm.Thrown e) { // it ended meanwhile: asked again, of a new one
+      if (!vm.isInstance(e.value, "Landroid/os/DeadObjectException;")) throw e;
+      stub = askProvider(process, authority);
+    }
+    if (stub != null) remoteProviders.put(authority, stub);
+    return stub;
+  }
+
+  private Obj askProvider(String process, String authority) {
     Obj n = nodeOf(process, true);
     if (n == null) return null;
     Parcels data = request();
     data.writeString(authority);
-    Parcels reply = call(n, PROVIDER, data);
-    Obj stub = reply.readBinder(vm);
-    if (stub != null) remoteProviders.put(authority, stub);
-    return stub;
+    return call(n, PROVIDER, data).readBinder(vm);
   }
 
   private Obj ownProviderStub(String authority) {
@@ -1527,8 +1530,8 @@ final class ArtProcesses implements AutoCloseable {
   private int nextScreen;
   int creatingScreen;
   private static final Set<String> UI = Set.of("back", "backgesture", "key", "tap-text",
-      "hover", "type", "type64", "keyboard", "ui", "nodes", "insets",
-      "viewtree", "recreate", "permission", "config", "display", "touchmode", "ambient");
+      "hover", "type", "type64", "paste", "keyboard", "ui", "nodes", "insets",
+      "viewtree", "recreate", "permission", "pick", "pick-device", "clear-text", "windows", "a11y", "config", "display", "touchmode", "ambient");
 
   boolean away(Info info) {
     // AppRestarts recognizes ProcessPhoenix by the original PID on the default stack.
@@ -2314,7 +2317,7 @@ final class ArtProcesses implements AutoCloseable {
           }
           case "bars" -> reply = ArtSystemBars.of(vm).command(vm, arg);
           case "clock" -> vm.clockOffset = Long.parseLong(arg);
-          case "timezone" -> TimeZone.setDefault(TimeZone.getTimeZone(arg));
+          case "timezone" -> Commands.applyTimezone(vm, arg);
           case "animscale" -> vm.framework.animScale = Float.parseFloat(arg);
           case "settings" -> DeviceSettings.shell(vm, Arrays.asList(c));
           default -> reply = Commands.device(vm, c[0], arg);
@@ -2331,6 +2334,37 @@ final class ArtProcesses implements AutoCloseable {
     Parcels data = request();
     writer.accept(data);
     return call(hub(), FS_OP, data);
+  }
+
+  // ---------------------------------------------------------------- the clipboard, which the default process holds
+
+  Obj clip() {
+    try (Parcels data = request()) {
+      data.writeInt(0);
+      try (Parcels reply = call(hub(), CLIP, data)) { return readClip(reply); }
+    } catch (Vm.Thrown e) { // more than a transaction holds
+      System.err.println("[apksim] art: the clipboard did not reach this process: " + e.getMessage());
+      return null;
+    }
+  }
+  void setClip(Obj clip) {
+    try (Parcels data = request()) {
+      data.writeInt(1);
+      writeClip(data, clip);
+      call(hub(), CLIP, data).close();
+    } catch (Vm.Thrown e) { // more than a transaction holds
+      System.err.println("[apksim] art: the copy did not reach the clipboard: " + e.getMessage());
+    }
+  }
+  private void writeClip(Parcels to, Obj clip) {
+    to.writeInt(clip == null ? 0 : 1);
+    if (clip != null) Parcels.write(vm, Clips.CLIP, clip, to, 0);
+  }
+  private Obj readClip(Parcels from) { return from.readInt() == 0 ? null : (Obj) from.readPlatform(vm, Clips.CLIP); }
+  void clipChanged() {
+    for (var e : runningOthers(null).entrySet()) later(e.getKey(), () -> {
+      try (Parcels data = request()) { call(e.getValue(), CLIP_CHANGED, data).close(); }
+    });
   }
 
   // ---------------------------------------------------------------- shared AndroidKeyStore RPC
@@ -2524,6 +2558,10 @@ final class ArtProcesses implements AutoCloseable {
         applyDeviceCommand(cmd);
         reply.writeInt(0);
       }
+      case CLIP_CHANGED -> {
+        Clips.changed(vm);
+        reply.writeInt(0);
+      }
       case OBSERVERS -> {
         String from = data.readString();
         String uriText = data.readString();
@@ -2642,6 +2680,11 @@ final class ArtProcesses implements AutoCloseable {
         files.serve(data, reply, (int) Binders.call(vm, Binders.BINDER, "getCallingPid()I", null, new Object[0]));
       }
       case KS_OP -> serveKeyStore(data, reply);
+      case CLIP -> {
+        if (data.readInt() != 0) Clips.set(vm, readClip(data));
+        reply.writeInt(0);
+        writeClip(reply, Clips.current(vm));
+      }
       default -> throw new Vm.Thrown(new IllegalArgumentException("call " + code));
     }
   }
@@ -2714,6 +2757,8 @@ final class ArtProcesses implements AutoCloseable {
         yield Jobs.of(vm).describe();
       }
       case "services" -> Services.of(vm).describe();
+      case "alarms" -> GuestAlarms.of(vm).describe();
+      case "memory" -> AppCommands.memory(vm.framework, args.length < 2 ? "" : args[1]);
       default -> "";
     };
   }

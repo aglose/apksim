@@ -2,7 +2,9 @@ package dev.apksim.composeapp
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.res.AssetFileDescriptor
 import android.net.Uri
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import java.io.File
 
@@ -12,6 +14,11 @@ import java.io.File
  */
 class SharedProvider : ContentProvider() {
   override fun onCreate() = true
+
+  override fun openTypedAssetFile(uri: Uri, mimeTypeFilter: String, opts: Bundle?): AssetFileDescriptor? {
+    if (uri.lastPathSegment != "excerpt" || mimeTypeFilter != "text/*") return super.openTypedAssetFile(uri, mimeTypeFilter, opts)
+    return AssetFileDescriptor(openFile(uri, "r"), 10, 8) // Only "the test" of "shared by the test app".
+  }
 
   override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
     if (uri.lastPathSegment == "clip.mp4") {  // WebViewFilesTest

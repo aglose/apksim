@@ -2,6 +2,8 @@ package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -130,11 +132,125 @@ public final class BitmapTest {
     } catch (Vm.Thrown e) { check(e.value instanceof IllegalStateException, String.valueOf(e.value)); }
   }
 
+  private static Obj canvas(Obj bitmap) {
+    return vm.construct("Landroid/graphics/Canvas;", "(" + BITMAP + ")V", bitmap);
+  }
+
+  private static Obj color(Obj bitmap, int x) {
+    return (Obj) vm.call(bitmap, "getColor", "(II)" + Tones.COLOR, x, 0);
+  }
+
+  private static void components(Obj color, float... expected) {
+    float[] got = (float[]) vm.call(color, "getComponents", "()[F");
+    for (int i = 0; i < expected.length; i++)
+      check(Math.abs(got[i] - expected[i]) < .0025f, "expected " + Arrays.toString(expected) + ", got " + Arrays.toString(got));
+  }
+
+  private static void precision() {
+    Obj rgb = bitmap(2, 1, "RGB_565");
+    vm.call(canvas(rgb), "drawColor", "(I)V", 0xff9357d1);
+    same("canvas 565", 0xff9455d6, pixel(rgb, 0, 0));
+    Obj mask = bitmap(2, 1, "ALPHA_8");
+    vm.call(canvas(mask), "drawColor", "(I)V", 0x80ffff00);
+    same("mask stores alpha alone", 0x80000000, pixel(mask, 0, 0));
+
+    Obj linear = Tones.space(vm, 3);
+    Obj high = (Obj) vm.callStatic(BITMAP, "createBitmap", "(II" + CONFIG + "Z" + Tones.SPACE + ")" + BITMAP,
+        2, 1, constant(CONFIG, "RGBA_F16"), 1, linear);
+    long packed = (long) vm.callStatic(Tones.COLOR, "pack", "(FFFF" + Tones.SPACE + ")J",
+        Gfx.bits(2.5), Gfx.bits(.5), Gfx.bits(-.25), Gfx.bits(1), linear);
+    vm.call(high, "eraseColor", "(J)V", packed);
+    ByteBuffer raw = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+    vm.call(high, "copyPixelsToBuffer", "(Ljava/nio/Buffer;)V", raw);
+    same("half words RGBA", 0x3c00b40038004100L, raw.getLong(0));
+    raw.putLong(8, 0x3800000034003c00L); // premultiplied (1, .25, 0, .5)
+    vm.call(high, "copyPixelsFromBuffer", "(Ljava/nio/Buffer;)V", raw.rewind());
+    components(color(high, 1), 2, .5f, 0, .5f);
+    Obj copy = (Obj) vm.call(high, "copy", "(" + CONFIG + "Z)" + BITMAP, constant(CONFIG, "RGBA_F16"), 1);
+    vm.call(high, "setPixel", "(III)V", 0, 0, 0xff000000);
+    components(color(copy, 0), 2.5f, .5f, -.25f, 1);
+    Obj crop = (Obj) vm.callStatic(BITMAP, "createBitmap", "(" + BITMAP + "IIII)" + BITMAP, high, 1, 0, 1, 1);
+    components(color(crop, 0), 2, .5f, 0, .5f);
+    Obj scaled = (Obj) vm.callStatic(BITMAP, "createScaledBitmap", "(" + BITMAP + "IIZ)" + BITMAP, high, 4, 2, 0);
+    components(color(scaled, 3), 2, .5f, 0, .5f);
+    vm.call(canvas(high), "drawColor", "(J)V", packed);
+    components(color(high, 0), 2.5f, .5f, -.25f, 1);
+    vm.call(canvas(high), "drawColor", "(I)V", 0x80000000);
+    components(color(high, 0), 2.5f * 127 / 255, .5f * 127 / 255, -.25f * 127 / 255, 1);
+  }
+
+  private static void spaces() {
+    Obj p3 = Tones.space(vm, 7);
+    Obj wide = (Obj) vm.callStatic(BITMAP, "createBitmap", "(II" + CONFIG + "Z" + Tones.SPACE + ")" + BITMAP,
+        2, 1, constant(CONFIG, "ARGB_8888"), 1, p3);
+    for (int space : new int[]{1, 2, 3, 4, 5, 7, 10}) {
+      long packed = (long) vm.callStatic(Tones.COLOR, "convert", "(I" + Tones.SPACE + ")J", 0xff336699, Tones.space(vm, space));
+      same("space " + space + " round trip", 0xff336699, vm.callStatic(Tones.COLOR, "toArgb", "(J)I", packed));
+    }
+    Obj red = (Obj) vm.callStatic(Tones.COLOR, "valueOf", "(I)" + Tones.COLOR, 0xffff0000);
+    // D65 sRGB red expressed in Display P3. Check independent values on both paths.
+    components((Obj) vm.call(red, "convert", "(" + Tones.SPACE + ")" + Tones.COLOR, p3), .91749f, .20029f, .13856f, 1);
+    vm.call(canvas(wide), "drawColor", "(I)V", 0xffff0000);
+    components(color(wide, 0), .91749f, .20029f, .13856f, 1);
+    long green = (long) vm.callStatic(Tones.COLOR, "pack", "(FFFF" + Tones.SPACE + ")J",
+        Gfx.bits(0), Gfx.bits(1), Gfx.bits(0), Gfx.bits(1), p3);
+    Obj paint = vm.construct("Landroid/graphics/Paint;");
+    vm.call(paint, "setColor", "(J)V", green);
+    same("packed paint", green, vm.call(paint, "getColorLong", "()J"));
+    vm.call(canvas(wide), "drawPaint", "(Landroid/graphics/Paint;)V", paint);
+    components(color(wide, 1), 0, 1, 0, 1);
+    vm.call(wide, "setPixel", "(III)V", 0, 0, 0xff336699);
+    Obj srgb = bitmap(2, 1, "ARGB_8888");
+    vm.call(canvas(srgb), "drawBitmap", "(" + BITMAP + "FFLandroid/graphics/Paint;)V", wide, 0, 0, null);
+    components(color(srgb, 0), .2f, .4f, .6f, 1);
+    same("clipped P3 green", 0xff00ff00, pixel(srgb, 1, 0));
+  }
+
+  private static void postProcess() {
+    String decoder = "Landroid/graphics/ImageDecoder;", sourceType = "Landroid/graphics/ImageDecoder$Source;",
+        listenerType = "Landroid/graphics/ImageDecoder$OnHeaderDecodedListener;", processorType = "Landroid/graphics/PostProcessor;";
+    Obj red = bitmap(1, 1, "ARGB_8888"), p3 = Tones.space(vm, 7);
+    vm.call(red, "eraseColor", "(I)V", 0xffff0000);
+    byte[] png = Images.encode((Bitmaps.Pixels) red.data, "PNG", 100);
+    Obj source = (Obj) vm.callStatic(decoder, "createSource", "(Ljava/nio/ByteBuffer;)" + sourceType, ByteBuffer.wrap(png));
+    Obj options = vm.construct(OPTIONS);
+    options.fields.put("inPreferredColorSpace", p3);
+    Obj decoded = decode(png, options);
+    components(color(decoded, 0), .91749f, .20029f, .13856f, 1);
+    same("preferred space", p3, options.fields.get("outColorSpace"));
+    for (int result : new int[]{-1, -3, 0, -2}) {
+      Obj processor = vm.allocate(processorType), listener = vm.allocate(listenerType);
+      processor.data = new Dynamic.Target() {
+        public boolean matches(String key) { return key.startsWith("onPostProcess("); }
+        public Object call(Vm vm, String key, Object[] words) { return result; }
+      };
+      listener.data = new Dynamic.Target() {
+        public boolean matches(String key) { return key.startsWith("onHeaderDecoded("); }
+        public Object call(Vm vm, String key, Object[] words) {
+          vm.call(words[1], "setTargetColorSpace", "(" + Tones.SPACE + ")V", p3);
+          vm.call(words[1], "setPostProcessor", "(" + processorType + ")V", processor);
+          return null;
+        }
+      };
+      try {
+        Obj image = (Obj) vm.callStatic(decoder, "decodeBitmap", "(" + sourceType + listenerType + ")" + BITMAP, source, listener);
+        check(result != -2, "accepted PixelFormat.TRANSPARENT");
+        same("post-processed alpha " + result, result == -1 ? 0 : 1, vm.call(image, "hasAlpha", "()Z"));
+        components(color(image, 0), .91749f, .20029f, .13856f, 1);
+      } catch (Vm.Thrown e) {
+        if (result != -2 || !(e.value instanceof IllegalArgumentException)) throw e;
+      }
+    }
+  }
+
   public static void main(String[] args) throws IOException {
     vm = new Vm(java.util.List.of(), "bitmap");
     formats();
     options();
     pixels();
+    precision();
+    spaces();
+    postProcess();
     System.out.println("bitmap checks passed");
   }
 }

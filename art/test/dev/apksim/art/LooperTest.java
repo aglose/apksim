@@ -142,6 +142,7 @@ public final class LooperTest {
       vm.call(node, "setText", "(Ljava/lang/CharSequence;)V", "Save");
       vm.call(node, "setClassName", "(Ljava/lang/CharSequence;)V", "android.widget.Button");
       vm.call(node, "setEnabled", "(Z)V", 1);
+      vm.call(node, "setVisibleToUser", "(Z)V", 1);
       vm.call(node, "addAction", "(" + AccessNodes.ACTION + ")V",
           vm.get(new dev.apksim.dex.DexFile.FieldRef(AccessNodes.ACTION, AccessNodes.ACTION, "ACTION_CLICK"), null));
       expect(16, vm.call(node, "getActions", "()I"));
@@ -156,6 +157,15 @@ public final class LooperTest {
     expect(new java.awt.Rectangle(10, 20, 100, 40), save.bounds());
     save.perform(vm, AccessNodes.CLICK);
     expect(List.of("7:16"), performed);
+    // A provider can report a visible node even after it moves past the display edge.
+    Rects.set(rect, -20, 10, 1, 30);
+    expect(true, AccessNodes.read(vm, host, provider).get(0).visible());
+    Rects.set(rect, -20, 10, 0, 30);
+    expect(false, AccessNodes.read(vm, host, provider).get(0).visible());
+    Rects.set(rect, 20, 10, 10, 30);
+    AccessNodes.Node inverted = AccessNodes.read(vm, host, provider).get(0);
+    expect(new java.awt.Rectangle(), inverted.bounds());
+    expect(false, inverted.visible());
   }
 
   public static void main(String[] args) {

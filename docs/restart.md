@@ -26,8 +26,9 @@ wait can return `error: app restarted`. Send the next command on the same connec
 timeout covers the entire run. ART allows three restarts in a minute. Use
 `--no-relaunch-on-exit` to let the original exit stand. Alarm restarts, arbitrary activity
 targets and worker-thread exits are outside this support. First-frame-only launches,
-instrumentation, secondary processes, adb, native code, plugins, offline WebKit and network
-replay also keep the original exit behavior.
+instrumentation, secondary processes, adb, explicit `--allow-native` or `--translate-arm64`, plugins,
+offline WebKit and network replay also keep the original exit behavior. ARM64 libraries selected
+automatically use the same mode in the new guest.
 
 ## What counts as a restart on the default engine
 

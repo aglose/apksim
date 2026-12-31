@@ -47,7 +47,8 @@ final class SoftwareEgl {
     return surface;
   }
 
-  private Obj display, config;
+  private static final int RGBA = 1, RGBX = 2, CONFIG_ID = 0x3028;
+  private Obj display, rgba, rgbx;
   private int serial, generation, users;
   // Java EGL14 and translated native callers exchange the same opaque IDs. Keep an
   // exported object alive until destruction, even if Java drops its last reference.
@@ -61,7 +62,7 @@ final class SoftwareEgl {
 
   synchronized long createImage(Obj dpy, long context, int target, ArmBitmaps buffers, long handle, int[] attrs) {
     if (display == null || display != dpy) { setError(BAD_DISPLAY); return 0; }
-    if (config == null) { setError(NOT_INITIALIZED); return 0; }
+    if (rgba == null) { setError(NOT_INITIALIZED); return 0; }
     if (context != 0) { setError(BAD_CONTEXT); return 0; }
     if (target != 0x3140) { setError(BAD_PARAMETER); return 0; } // EGL_NATIVE_BUFFER_ANDROID
     if (attrs != null) for (int i = 0; i < attrs.length && attrs[i] != NONE; i += 2) {
@@ -79,7 +80,7 @@ final class SoftwareEgl {
 
   synchronized int destroyImage(Obj dpy, long id) {
     if (display == null || display != dpy) { setError(BAD_DISPLAY); return 0; }
-    if (config == null) { setError(NOT_INITIALIZED); return 0; }
+    if (rgba == null) { setError(NOT_INITIALIZED); return 0; }
     Image image = images.remove(id);
     if (image == null) { setError(BAD_PARAMETER); return 0; }
     image.release();
@@ -102,7 +103,7 @@ final class SoftwareEgl {
 
   synchronized int nativeHandle(Object value) {
     if (!(value instanceof Obj obj) || !(obj.data instanceof Handle h)) return 0;
-    if (obj == display || config != null && h.generation == generation) exported.put(h.id, obj);
+    if (obj == display || rgba != null && h.generation == generation) exported.put(h.id, obj);
     return h.id;
   }
 
@@ -115,13 +116,14 @@ final class SoftwareEgl {
     int id, generation;
   }
   static final class Context extends Handle {
-    final int major;
+    final int major, configId;
     final SoftwareTriangles triangles; // null on the GPU
     final Gles.Context gpu; // null in software
     Gles.Target target() { return gpu != null ? gpu : triangles; }
     final GlFramebuffers fb = new GlFramebuffers();
-    Context(Context share, int major, Gles.Context gpu) {
+    Context(Context share, int major, Gles.Context gpu, int configId) {
       this.major = major;
+      this.configId = configId;
       this.gpu = gpu;
       triangles = gpu != null ? null : new SoftwareTriangles(share == null ? null : share.triangles);
     }
@@ -229,6 +231,7 @@ final class SoftwareEgl {
   }
 
   static final class Surface extends Handle {
+    int configId;
     Pictures pictures;
     GuestSurface window;
     ArmWindow.Producer producer;
@@ -310,32 +313,38 @@ final class SoftwareEgl {
     return fallback;
   }
 
-  private static int configValue(int key) {
+  // Both choices use the same backing store. The Java chooser can also request a visual without alpha.
+  private int configId(Object value) {
+    return value == rgba ? RGBA : value == rgbx ? RGBX : 0;
+  }
+
+  private static int configValue(int id, int key) {
     return switch (key) {
-      case 0x3020 -> 32; // buffer size
-      case 0x3021, 0x3022, 0x3023, 0x3024 -> 8; // RGBA
+      case 0x3020 -> id == RGBA ? 32 : 24; // buffer size
+      case 0x3021 -> id == RGBA ? 8 : 0; // alpha
+      case 0x3022, 0x3023, 0x3024 -> 8; // RGB
       case 0x3025 -> 24; // depth
       case 0x3026 -> 8; // stencil
       case 0x3031, 0x3032, 0x303d -> 0; // samples, luminance
-      case 0x3028 -> 1; // ID
+      case CONFIG_ID -> id;
       case 0x302a, 0x302c -> MAX_SIDE;
       case 0x302b -> MAX_SIDE * MAX_SIDE;
       case 0x3033 -> 1 | 4 | 0x400; // pbuffer, window, preserved swap
       case 0x3040 -> 4 | 0x40; // ES 2 | ES 3
       case 0x3042 -> 0; // no conformant renderer
       case 0x3027, 0x302f, 0x3034 -> NONE;
-      case 0x302e, 0x303c -> 1; // native visual, max swap interval
+      case 0x302e -> id; // Android RGBA_8888 (1) or RGBX_8888 (2)
+      case 0x303c -> 1; // max swap interval
       case 0x3142 -> 1; // EGL_RECORDABLE_ANDROID: window buffers can be read by consumers
       case 0x302d, 0x3039, 0x303a, 0x303b -> 0;
       default -> -1;
     };
   }
 
-  private static boolean accepts(Object[] a) {
-    int[] attrs = (int[]) a[1];
+  private static boolean accepts(int[] attrs, int offset, int id) {
     if (attrs == null) return true;
-    for (int i = (int) a[2]; i < attrs.length && attrs[i] != NONE; i += 2) {
-      int key = attrs[i], want = attrs[i + 1], have = configValue(key);
+    for (int i = offset; i < attrs.length && attrs[i] != NONE; i += 2) {
+      int key = attrs[i], want = attrs[i + 1], have = configValue(id, key);
       if (want == -1) continue;
       if (have < 0) throw new IllegalArgumentException();
       if (key == 0x3033 || key == 0x3040 || key == 0x3042) {
@@ -345,6 +354,23 @@ final class SoftwareEgl {
       } else if (have != want) return false;
     }
     return true;
+  }
+
+  /** Native EGL enumerates only the backing RGBA config. Return the count or -1 on error. */
+  synchronized int nativeConfigs(Obj dpy, int[] attrs, Obj[] dest) {
+    try {
+      if (display == null || display != dpy) { setError(BAD_DISPLAY); return -1; }
+      if (rgba == null) { setError(NOT_INITIALIZED); return -1; }
+      setError(SUCCESS);
+      if (!accepts(attrs, 0, RGBA) || dest != null && dest.length == 0) return 0;
+      if (dest != null) dest[0] = rgba;
+      return 1;
+    } catch (IndexOutOfBoundsException | IllegalArgumentException e) {
+      setError(BAD_ATTRIBUTE);
+      return -1;
+    } finally {
+      if (!pending.isEmpty() || !doomed.isEmpty()) collect();
+    }
   }
 
   private static void put(Object[] a, int index, int value) {
@@ -423,7 +449,11 @@ final class SoftwareEgl {
       if (a.length == 0 || display == null || a[0] != display) return fail(vm, type, BAD_DISPLAY);
       if (name.equals("eglInitialize")) {
         users++; // the display stays until the last of them has terminated it
-        if (config == null) { generation++; config = make(vm, configType, new Handle()); }
+        if (rgba == null) {
+          generation++;
+          rgba = make(vm, configType, new Handle());
+          rgbx = make(vm, configType, new Handle());
+        }
         put(a, 1, 1);
         put(a, 3, 4);
         return 1;
@@ -432,7 +462,7 @@ final class SoftwareEgl {
         if (users > 0 && --users == 0) {
           pending.addAll(contexts);
           contexts.clear();
-          config = null;
+          rgba = rgbx = null;
           for (Obj obj : exported.values()) if (obj.data instanceof Surface s) s.disconnect();
           doomed.addAll(drawn);
           drawn.clear();
@@ -445,7 +475,7 @@ final class SoftwareEgl {
         }
         return 1;
       }
-      if (config == null) return fail(vm, type, NOT_INITIALIZED);
+      if (rgba == null) return fail(vm, type, NOT_INITIALIZED);
       switch (name) {
         case "eglQueryString" -> {
           return switch ((int) a[1]) {
@@ -460,21 +490,31 @@ final class SoftwareEgl {
         case "eglChooseConfig", "eglGetConfigs" -> {
           int n = name.equals("eglChooseConfig") ? 3 : 1;
           Object[] dest = (Object[]) a[n];
-          int count = n == 1 || accepts(a) ? 1 : 0;
-          if (dest != null && (int) a[n + 2] == 0) count = 0;
-          if (dest != null && count > 0) dest[(int) a[n + 1]] = config;
+          int size = (int) a[n + 2], count = 0;
+          if (size < 0) return fail(vm, type, BAD_PARAMETER);
+          // Keep RGBA first for callers that take a single result. A null array asks for the full count.
+          for (int id = RGBA; id <= RGBX; id++) {
+            if (n == 3 && !accepts((int[]) a[1], (int) a[2], id)) continue;
+            if (dest != null) {
+              if (count == size) break;
+              dest[(int) a[n + 1] + count] = id == RGBA ? rgba : rgbx;
+            }
+            count++;
+          }
           put(a, n + 3, count);
           return 1;
         }
         case "eglGetConfigAttrib" -> {
-          if (a[1] != config) return fail(vm, type, BAD_CONFIG);
-          int value = configValue((int) a[2]);
+          int id = configId(a[1]);
+          if (id == 0) return fail(vm, type, BAD_CONFIG);
+          int value = configValue(id, (int) a[2]);
           if (value < 0) return fail(vm, type, BAD_ATTRIBUTE);
           put(a, 3, value);
           return 1;
         }
         case "eglCreateContext" -> {
-          if (a[1] != config) return fail(vm, type, BAD_CONFIG);
+          int id = configId(a[1]);
+          if (id == 0) return fail(vm, type, BAD_CONFIG);
           if (a[2] != vm.framework.context.instance(contextType) && !live(a[2], Context.class)) return fail(vm, type, BAD_CONTEXT);
           int version = attr(a, 3, VERSION, 1);
           if (version != 2 && version != 3) return fail(vm, type, BAD_MATCH);
@@ -483,13 +523,15 @@ final class SoftwareEgl {
           Gles.Context gpu = gles == null ? null : gles.context(share == null ? null : share.gpu);
           if (gpu == null && share != null && share.gpu != null) return fail(vm, type, BAD_ALLOC);
           if (gpu == null && gles != null) Gles.failed("no context");
-          Context c = new Context(share, version, gpu);
+          Context c = new Context(share, version, gpu, id);
           contexts.add(c);
           return make(vm, contextType, c);
         }
         case "eglCreatePbufferSurface", "eglCreateWindowSurface" -> {
-          if (a[1] != config) return fail(vm, type, BAD_CONFIG);
+          int id = configId(a[1]);
+          if (id == 0) return fail(vm, type, BAD_CONFIG);
           Surface s = new Surface();
+          s.configId = id;
           if (name.equals("eglCreatePbufferSurface")) {
             if (!s.resize(attr(a, 2, WIDTH, 0), attr(a, 2, HEIGHT, 0))) return fail(vm, type, BAD_ALLOC);
           } else {
@@ -558,8 +600,10 @@ final class SoftwareEgl {
         }
         case "eglQueryContext" -> {
           if (!live(a[1], Context.class)) return fail(vm, type, BAD_CONTEXT);
-          if ((int) a[2] != VERSION) return fail(vm, type, BAD_ATTRIBUTE);
-          put(a, 3, ((Context) ((Obj) a[1]).data).major);
+          Context c = (Context) ((Obj) a[1]).data;
+          int key = (int) a[2];
+          if (key != VERSION && key != CONFIG_ID) return fail(vm, type, BAD_ATTRIBUTE);
+          put(a, 3, key == VERSION ? c.major : c.configId);
           return 1;
         }
         case "eglSurfaceAttrib" -> {
@@ -589,7 +633,7 @@ final class SoftwareEgl {
             int value = switch (key) {
               case WIDTH -> s.width;
               case HEIGHT -> s.height;
-              case 0x3028 -> configValue(key);
+              case CONFIG_ID -> s.configId;
               case 0x3093 -> s.swap;
               default -> -1;
             };

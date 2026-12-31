@@ -289,6 +289,48 @@ public final class FrameworkTest {
       throw new AssertionError("the control command did not answer the visible question");
   }
 
+  private static void pickerRecreation() throws Exception {
+    Vm vm = launchVm("back", "phone");
+    Framework f = vm.framework;
+    f.prompts.showDialogs = false;
+    f.manifest.startTag("uses-permission", java.util.Map.of("android:name", Pickers.CAMERA));
+    Screen first = f.stack.element();
+    Intents open = new Intents();
+    open.action = "android.intent.action.OPEN_DOCUMENT";
+    open.mimeType = "*/*";
+    Launches.start(vm, first.activity, Intents.peer(open), 12);
+    settle(f);
+    vm.call(first.activity, "requestPermissions", "([Ljava/lang/String;I)V", new String[]{Pickers.CAMERA}, 13);
+    f.recreateStack();
+    settle(f);
+    expect(f.command("permission"), "waiting: none");
+    expect(f.command("pick cancel"), "cancel");
+    expect(f.command("permission"), "waiting: CAMERA");
+    expect(f.command("permission deny"), "ok");
+  }
+
+  private static void shareRecreation() throws Exception {
+    Vm vm = launchVm("back", "phone");
+    Framework f = vm.framework;
+    Intents share = new Intents();
+    share.action = "android.intent.action.SEND";
+    share.mimeType = "text/plain";
+    Screen first = f.stack.element();
+    Launches.start(vm, first.activity, Intents.peer(share), 14);
+    f.recreateStack();
+    // A caller off the main thread can have read the old screen before recreation and post its reply after.
+    Thread sender = new Thread(() -> f.postAnswer(first, new Framework.Result(15, 0, null)), "apksim-test-share");
+    sender.start();
+    sender.join();
+    f.recreateStack();
+    Screen replacement = f.stack.element();
+    f.pause(replacement);
+    f.tick();
+    if (replacement.results.size() != 2 ||
+        !replacement.results.containsAll(java.util.List.of(new Framework.Result(14, 0, null), new Framework.Result(15, 0, null))))
+      throw new AssertionError("lost or repeated share cancellation after recreation: " + replacement.results);
+  }
+
   private static void abandonedPermission() throws Exception {
     Vm vm = launchVm("back", "phone");
     Framework f = vm.framework;
@@ -407,6 +449,8 @@ public final class FrameworkTest {
     permissionPolicy();
     permissionControl();
     abandonedPermission();
+    shareRecreation();
+    pickerRecreation();
     recreateStack();
     guestMedia();
     Framework tags = launchVm("issues", "phone", ".Ids").framework;

@@ -21,9 +21,57 @@ public final class SurfaceMovieTest {
     check(actual == color, x + "," + y + " got " + Integer.toHexString(actual) + " expected " + Integer.toHexString(color));
   }
 
+  /** A non-square decoder frame, even on hosts without a video codec. */
+  private static void video(Vm vm) {
+    int[] frame = {RED, GREEN, BLUE, BLUE, RED, GREEN};
+    BufferedImage[] shown = new BufferedImage[1];
+    GuestSurface display = new GuestSurface(vm, 2, 3, image -> shown[0] = image, true);
+    display.video(frame, 3, 2, -90, 1);
+    pixel(shown[0], 0, 0, BLUE);
+    pixel(shown[0], 1, 2, BLUE);
+    pixel(shown[0], 1, 0, GREEN);
+    display.video(frame, 3, 2, 45, 2); // only whole quarter turns count
+    pixel(shown[0], 0, 0, RED);
+
+    String type = "Landroid/media/ImageReader;";
+    Object reader = vm.callStatic(type, "newInstance", "(IIII)" + type, 1, 1, 35, 2);
+    Obj surface = (Obj) vm.call(reader, "getSurface", "()" + GuestSurface.SURFACE);
+    ((GuestSurface) surface.data).video(frame, 3, 2, 90, 2345);
+    Object image = vm.call(reader, "acquireNextImage", "()Landroid/media/Image;");
+    check((int) vm.call(reader, "getWidth", "()I") == 1, "reader default changed");
+    check((int) vm.call(image, "getWidth", "()I") == 3 && (int) vm.call(image, "getHeight", "()I") == 2, "decoded size");
+    check((long) vm.call(image, "getTimestamp", "()J") == 2345, "decoded timestamp");
+    Object[] planes = (Object[]) vm.call(image, "getPlanes", "()[Landroid/media/Image$Plane;");
+    java.nio.ByteBuffer y = (java.nio.ByteBuffer) vm.call(planes[0], "getBuffer", "()Ljava/nio/ByteBuffer;");
+    check(y.remaining() == 6 && y.get(0) == 82 && y.get(2) == 41, "unrotated red and blue luma");
+    check((int) vm.call(planes[1], "getRowStride", "()I") == 4, "odd chroma stride");
+    vm.call(image, "close", "()V");
+    vm.call(reader, "close", "()V");
+  }
+
+  private static void renderer(Vm vm) {
+    List<String> events = new ArrayList<>();
+    GuestSurface target = new GuestSurface(vm, 4, 3, image -> events.add("post"));
+    String type = "Landroid/graphics/HardwareRenderer;";
+    Obj renderer = vm.construct(type);
+    vm.call(renderer, "setSurface", "(" + GuestSurface.SURFACE + ")V", target.surface);
+    Object request = vm.call(renderer, "createRenderRequest", "()" + SurfaceRenderer.REQUEST);
+    vm.call(request, "setFrameCommitCallback", "(Ljava/util/concurrent/Executor;Ljava/lang/Runnable;)" + SurfaceRenderer.REQUEST,
+        (java.util.concurrent.Executor) Runnable::run, (Runnable) () -> events.add("commit"));
+    vm.call(renderer, "stop", "()V");
+    check((int) vm.call(request, "syncAndDraw", "()I") == 4 && events.isEmpty(), "stopped renderer drew");
+    vm.call(renderer, "start", "()V");
+    check((int) vm.call(request, "syncAndDraw", "()I") == 0, "render failed");
+    check(events.equals(List.of("post", "commit")), "commit order " + events);
+    vm.call(renderer, "destroy", "()V");
+    check((int) vm.call(request, "syncAndDraw", "()I") == 2 && target.valid(), "destroy lost the app's Surface");
+  }
+
   public static void main(String[] args) {
     Vm vm = new Vm(List.of(), "fixture");
     vm.networkAllowed = vm.network = false;
+    video(vm);
+    renderer(vm);
     Windows windows = vm.framework.windows;
     vm.framework.launch(Framework.ACTIVITY);
     Screen screen = vm.framework.stack.element();

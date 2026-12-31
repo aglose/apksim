@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.apksim.crossalpha">
   <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+  <queries><package android:name="dev.apksim.crossbeta" /></queries>
   <application android:label="Alpha" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <receiver android:name="dev.apksim.crossapp.CrossApp$Ping" android:exported="true" />
     <activity android:name="dev.apksim.crossapp.CrossApp" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />

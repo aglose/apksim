@@ -4,7 +4,6 @@ import dev.apksim.dex.DexFile;
 import dev.apksim.ArtManifest;
 import dev.apksim.art.Vm.Obj;
 import java.awt.image.BufferedImage;
-import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -32,10 +31,12 @@ public final class LauncherTest {
     if (!cond) throw new AssertionError(detail);
   }
 
-  /** Builds a minimal in-memory ArtManifest with launcher activities, tiles, and watch face services. */
-  private static ArtManifest syntheticWearManifest() {
-    // Use real APK manifest for activity launch tests; for service discovery tests, construct via Axml or direct startTag/endTag.
-    ArtManifest m = new ArtManifest(minimalManifestBytes());
+  // The carousel binds the selected service. Use real, null-binding services from the
+  // quiet fixture for navigation. The optional Wear APKs exercise actual tile and face rendering.
+  private static final Path SERVICES_APK = Path.of("testapks/gaps-fixture/gaps-fixture-quiet.apk");
+  private static final String CLOCK_TILE = ".Parts$Same", STEPS_TILE = ".Parts$Remote", PLAIN_FACE = ".Parts$Off";
+
+  private static ArtManifest syntheticWearManifest(ArtManifest m) {
     m.startTag("uses-permission", Map.of("android:name", "android.permission.POST_NOTIFICATIONS"));
     m.endTag("uses-permission");
     // Add a second launcher activity, two tile services, and a watch face service via Axml.Visitor callbacks.
@@ -53,34 +54,25 @@ public final class LauncherTest {
     m.endTag("intent-filter");
     m.endTag("activity");
 
-    m.startTag("service", Map.of("android:name", ".ClockTile", "android:label", "Clock Tile"));
+    m.startTag("service", Map.of("android:name", CLOCK_TILE, "android:label", "Clock Tile"));
     m.startTag("intent-filter", Map.of());
     m.startTag("action", Map.of("android:name", "androidx.wear.tiles.action.BIND_TILE_PROVIDER"));
     m.endTag("intent-filter");
     m.endTag("service");
 
-    m.startTag("service", Map.of("android:name", ".StepsTile", "android:label", "Steps Tile"));
+    m.startTag("service", Map.of("android:name", STEPS_TILE, "android:label", "Steps Tile"));
     m.startTag("intent-filter", Map.of());
     m.startTag("action", Map.of("android:name", "androidx.wear.tiles.action.BIND_TILE_PROVIDER"));
     m.endTag("intent-filter");
     m.endTag("service");
 
-    m.startTag("service", Map.of("android:name", ".PlainFace", "android:label", "Plain Face"));
+    m.startTag("service", Map.of("android:name", PLAIN_FACE, "android:label", "Plain Face"));
     m.startTag("intent-filter", Map.of());
     m.startTag("action", Map.of("android:name", "android.service.wallpaper.WallpaperService"));
     m.startTag("category", Map.of("android:name", "com.google.android.wearable.watchface.category.WATCH_FACE"));
     m.endTag("intent-filter");
     m.endTag("service");
     return m;
-  }
-
-  private static byte[] minimalManifestBytes() {
-    try (var zip = new java.util.zip.ZipFile(VIEW_APK.toFile());
-         var in = zip.getInputStream(zip.getEntry("AndroidManifest.xml"))) {
-      return in.readAllBytes();
-    } catch (IOException e) {
-      throw new RuntimeException(e);
-    }
   }
 
   private static void testDisabledWithoutFlag() throws Exception {
@@ -192,9 +184,10 @@ public final class LauncherTest {
   }
 
   private static void testWearTilesAndWatchFaces() throws Exception {
-    Vm vm = new Vm(List.of(), "fixture");
+    Apk apk = Apk.read(SERVICES_APK);
+    Vm vm = new Vm(apk.files(), apk.manifest().packageName());
     try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
-      vm.framework.manifest = syntheticWearManifest();
+      vm.framework.manifest = syntheticWearManifest(apk.manifest());
       vm.framework.prompts.policy("grant");
       vm.framework.context.permissions.answer(List.of(AndroidContext.NOTIFY), true);
       DisplayControls.device(vm.framework, "watch");
@@ -219,32 +212,32 @@ public final class LauncherTest {
 
       expect("face", vm.framework.command("launcher"));
       String tileList = vm.framework.command("tile list");
-      check(tileList.contains(".ClockTile") && tileList.contains(".StepsTile"), "tile list: " + tileList);
+      check(tileList.contains(CLOCK_TILE) && tileList.contains(STEPS_TILE), "tile list: " + tileList);
 
       // Swipe left from face -> first tile
       expect("ok", vm.framework.command("swipe 380 227 100 227"));
       expect("tiles", vm.framework.command("launcher"));
-      check(vm.framework.command("tile").contains(".ClockTile"), "first tile: " + vm.framework.command("tile"));
+      check(vm.framework.command("tile").contains(CLOCK_TILE), "first tile: " + vm.framework.command("tile"));
 
       // Swipe left -> second tile
       expect("ok", vm.framework.command("swipe 380 227 100 227"));
-      check(vm.framework.command("tile").contains(".StepsTile"), "second tile: " + vm.framework.command("tile"));
+      check(vm.framework.command("tile").contains(STEPS_TILE), "second tile: " + vm.framework.command("tile"));
 
       // Swipe right -> back to first tile, then right again -> face
       expect("ok", vm.framework.command("swipe 100 227 380 227"));
-      check(vm.framework.command("tile").contains(".ClockTile"), "back to first tile");
+      check(vm.framework.command("tile").contains(CLOCK_TILE), "back to first tile");
       expect("ok", vm.framework.command("swipe 100 227 380 227"));
       expect("face", vm.framework.command("launcher"));
 
       // tile show / tile remove
-      expect("ok dev.apksim.viewfixture/.StepsTile", vm.framework.command("tile show .StepsTile"));
-      check(vm.framework.command("tile").contains(".StepsTile"), "shown StepsTile");
+      expect("ok " + apk.manifest().packageName() + "/" + STEPS_TILE, vm.framework.command("tile show " + STEPS_TILE));
+      check(vm.framework.command("tile").contains(STEPS_TILE), "shown StepsTile");
       expect("ok", vm.framework.command("tile remove"));
       expect("face", vm.framework.command("launcher"));
 
       // Watch face picker via long-press / launcher faces
       String wfList = vm.framework.command("watchface list");
-      check(wfList.contains(".PlainFace"), "watchface list: " + wfList);
+      check(wfList.contains(PLAIN_FACE), "watchface list: " + wfList);
       expect("clock", vm.framework.command("watchface"));
       expect("ok", vm.framework.command("launcher faces"));
       expect("faces", vm.framework.command("launcher"));
@@ -253,7 +246,7 @@ public final class LauncherTest {
       String tapFace = vm.framework.command("tap-text Plain Face");
       check(tapFace.startsWith("tapped "), "tap Plain Face: " + tapFace);
       expect("face", vm.framework.command("launcher"));
-      check(vm.framework.command("watchface").contains(".PlainFace"), "picked face status: " + vm.framework.command("watchface"));
+      check(vm.framework.command("watchface").contains(PLAIN_FACE), "picked face status: " + vm.framework.command("watchface"));
       expect("ok 0=battery RANGED_VALUE", vm.framework.command("watchface set 0 battery"));
       check(vm.framework.command("watchface").contains("slots=0:battery(100%)"), "slot status: " + vm.framework.command("watchface"));
       expect("ok", vm.framework.command("watchface style color=blue"));
@@ -273,9 +266,10 @@ public final class LauncherTest {
   }
 
   private static void testWearNotificationsAndInlineReply() throws Exception {
-    Vm vm = new Vm(List.of(), "fixture");
+    Apk apk = Apk.read(SERVICES_APK);
+    Vm vm = new Vm(apk.files(), apk.manifest().packageName());
     try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
-      vm.framework.manifest = syntheticWearManifest();
+      vm.framework.manifest = syntheticWearManifest(apk.manifest());
       vm.framework.prompts.policy("grant");
       vm.framework.context.permissions.answer(List.of(AndroidContext.NOTIFY), true);
       DisplayControls.device(vm.framework, "watch");

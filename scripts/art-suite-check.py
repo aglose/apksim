@@ -55,7 +55,7 @@ def run(apks, folder, label, *options):
     xml.unlink(missing_ok=True)
     command = [sys.executable, ROOT / "scripts/instrument.py", apks / "debug/app-debug.apk",
                apks / "androidTest/debug/app-debug-androidTest.apk", "--engine", "art", "--xml", xml, *options,
-               "--", "--headless", "--allow-native"]
+               "--", "--headless"]
     with log.open("w") as out:
         subprocess.run([str(word) for word in command], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
     if not xml.exists():

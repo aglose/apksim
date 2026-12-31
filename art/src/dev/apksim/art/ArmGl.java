@@ -174,36 +174,19 @@ final class ArmGl {
         Object str = egl().call(rt.vm, "eglQueryString", "Ljava/lang/String;", new Object[]{fromNative(cpu.x[0], DISP), (int) cpu.x[1]});
         return str == null ? 0 : libc.literal((String) str);
       };
-      case "eglChooseConfig" -> (cpu, s) -> {
+      case "eglChooseConfig", "eglGetConfigs" -> (cpu, s) -> {
         Obj dpy = fromNative(cpu.x[0], DISP);
-        int[] attrs = readAttribs(cpu.x[1]);
-        long configsPtr = cpu.x[2];
-        int configSize = (int) cpu.x[3];
-        long numPtr = cpu.x[4];
+        int n = name.equals("eglChooseConfig") ? 2 : 1;
+        int[] attrs = n == 2 ? readAttribs(cpu.x[1]) : null;
+        long configsPtr = cpu.x[n], numPtr = cpu.x[n + 2];
+        int configSize = (int) cpu.x[n + 1];
         if (configSize < 0 || numPtr == 0) { egl().setError(BAD_PARAMETER); return 0; }
-        Object[] dest = configsPtr == 0 ? null : new Object[1]; // one software config
-        int[] num = new int[1];
-        int ok = (int) egl().call(rt.vm, "eglChooseConfig", "Z", new Object[]{dpy, attrs, 0, dest, 0, configSize, num, 0});
-        if (ok == 1) {
-          if (numPtr != 0) mem.write(numPtr, 4, num[0]);
-          if (dest != null) for (int i = 0; i < num[0]; i++) mem.write(configsPtr + 8L * i, 8, toNative(dest[i]));
-        }
-        return ok;
-      };
-      case "eglGetConfigs" -> (cpu, s) -> {
-        Obj dpy = fromNative(cpu.x[0], DISP);
-        long configsPtr = cpu.x[1];
-        int configSize = (int) cpu.x[2];
-        long numPtr = cpu.x[3];
-        if (configSize < 0 || numPtr == 0) { egl().setError(BAD_PARAMETER); return 0; }
-        Object[] dest = configsPtr == 0 ? null : new Object[1]; // one software config
-        int[] num = new int[1];
-        int ok = (int) egl().call(rt.vm, "eglGetConfigs", "Z", new Object[]{dpy, dest, 0, configSize, num, 0});
-        if (ok == 1) {
-          if (numPtr != 0) mem.write(numPtr, 4, num[0]);
-          if (dest != null) for (int i = 0; i < num[0]; i++) mem.write(configsPtr + 8L * i, 8, toNative(dest[i]));
-        }
-        return ok;
+        Obj[] dest = configsPtr == 0 ? null : new Obj[Math.min(1, configSize)];
+        int count = egl().nativeConfigs(dpy, attrs, dest);
+        if (count < 0) return 0;
+        mem.write(numPtr, 4, count);
+        if (dest != null && count != 0) mem.write(configsPtr, 8, toNative(dest[0]));
+        return 1;
       };
       case "eglGetConfigAttrib" -> (cpu, s) -> {
         int[] val = new int[1];

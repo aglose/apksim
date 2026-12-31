@@ -24,11 +24,15 @@ done
 want "scripts/native-tmpfile-check.c" "code loader"
 want "scripts/native-maps-check.c" "code loader"
 # Cross-engine checks and the installed Mac package.
-for f in art/src/dev/apksim/art/Main.java art/res/dev/apksim/art/kit.dex art/kit/build.sh art/jvm.options scripts/{art-jdk,art-sandbox,build-art,build-native}.sh \
-         runtime/src/main/java/dev/apksim/{BinderLink,plugin/PortablePlugin,webview/{BrowserProvider,NativeBrowser,PageScripts}}.java; do
+for f in art/src/runtime-sources.args art/src/dev/apksim/art/Main.java art/res/dev/apksim/art/kit.dex art/kit/build.sh art/jvm.options scripts/{art-jdk,art-sandbox,build-art,build-native}.sh \
+         runtime/src/main/java/dev/apksim/{BinderLink,SharedSurface,plugin/PortablePlugin,webview/{BrowserProvider,NativeBrowser,PageScripts}}.java; do
   exists "$f"
   want "$f" "code startup loader package"
 done
+want "scripts/art-os-check.py" "code loader"
+want "scripts/art-serve-check.py" "code loader"
+want "runtime/src/main/java/dev/apksim/FrameStream.java" "code startup loader package"
+want "runtime/src/main/java/dev/apksim/video/AudioTap.java" "code startup loader flutter package"
 want "art/res/dev/apksim/art/boot.txt" "code loader package"
 want "runtime/src/main/java/dev/apksim/video/Mp4.java" "code startup loader flutter package"
 want "native/webview.m" "code startup arm64 loader package"
@@ -39,6 +43,7 @@ done
 want "testapks/nativeinput-fixture/nativeinput-fixture.apk" "code loader package"
 want "testapks/process-fixture/process-fixture.apk" "code loader"
 want "testapks/sound-fixture/res/raw/webm.webm" "code loader"
+want "testapks/legacy-camera-fixture/legacy-camera-fixture.apk" "code loader"
 want "testapks/java-core-fixture/java-core.dex" "code loader"
 want "testapks/java-core-fixture/src/fixture/Net.java" "code loader"
 want "testapks/launch-priority/res/values/bools.xml" "code loader"

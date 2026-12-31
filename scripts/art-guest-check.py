@@ -549,13 +549,16 @@ def suite(args, check):
     }, flags=("--network", "replay", ROOT / "testapks/composeapp/app/src/androidTest/network/greeting.har",
               "--network-profile", "offline", "-e", "networkReplay", "true", "-e", "networkProfile", "offline"), network=True)
     check("Simulated camera disabled", {
-        "CameraTest": "theCameraFeaturesFollowTheOption aCameraAppIsThereOnlyWithACamera cameraManagerListsABackAndAFrontCameraOrNone",
+        "CameraTest": ("theCameraFeaturesFollowTheOption aCameraAppIsThereOnlyWithACamera "
+                       "cameraManagerListsABackAndAFrontCameraOrNone legacyCamerasFollowTheOptionAndNeedPermission"),
     }, flags=("--camera", "off", "-e", "camera", "off"))
     # Recorder and encoder surface tests run on macOS ARM64 below.
     check("Simulated camera", {
         "CameraTest": (
             "recordingProfilesMatchTheFakeCameras theCameraFeaturesFollowTheOption "
             "aCameraAppIsThereOnlyWithACamera cameraManagerListsABackAndAFrontCameraOrNone "
+            "legacyCamerasFollowTheOptionAndNeedPermission camera2TakesOverALegacyCameraWithoutAFreeInterval "
+            "legacyPreviewUsesTheSuppliedBufferAndRestartsAfterTheJpeg "
             "switchingCameraOffAndBackToPatternRecoversInSameSession "
             "availabilityCallbacksReportEveryCameraThenOpenAndClose openingTheCameraNeedsThePermission "
             "aPreviewFillsAnOpaqueReaderAndASurfaceTexture "
@@ -565,7 +568,8 @@ def suite(args, check):
             "cameraXAnalysesFramesAtARequiredFourByThreeSize"),
     }, flags=("--camera", "fake", "-e", "camera", "fake"))
     check("Simulated camera left-open cleanup", {
-        "CameraLeftOpenTest": "a_leavesACameraAndACallbackOpen b_findsEveryCameraFree c_openedAgainInOnOpenedIsOpen",
+        "CameraLeftOpenTest": ("a_leavesACameraAndACallbackOpen b_findsEveryCameraFree c_openedAgainInOnOpenedIsOpen "
+                               "d_leavesALegacyPreviewRunning e_reopensTheLegacyCameraAfterReset"),
     }, flags=("--camera", "fake", "-e", "camera", "fake", "-e", "apksimShareClass", "true"))
     check("Sensor registration and device controls", {
         "SensorsTest": (

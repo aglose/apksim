@@ -116,7 +116,7 @@ public final class ArmElfTest {
 
   private static void trim() throws Exception {
     Vm vm = new Vm(List.of(), "fixture");
-    vm.natives.enable(Path.of("testapks/arm64-fixture/arm64-fixture.apk"), true);
+    vm.natives.enable(Path.of("testapks/arm64-fixture/arm64-fixture.apk"), GuestNatives.Mode.INTERPRET);
     ArmMemory mem = vm.natives.armRuntime().mem;
     int page = ArmMemory.PAGE;
     long base = ArmMemory.IMAGE_START + 16 * page;

@@ -470,6 +470,7 @@ def check_app(b):
         return answers(app.log, cases)
 
     judge("an app's native method", native(), native("--no-sandbox"), {"options", "tcp"})
+    judge("an app's native method, --no-network", native("--no-network"), native("--no-sandbox"), {"options"})
 
     def java(*options):
         run = b.run("--plugin", plugin, *options, env=env)
@@ -479,25 +480,32 @@ def check_app(b):
     judge("Java in the engine's process, --no-network", java("--no-network"), java("--no-network", "--no-sandbox"), {"options"})
     judge("Java in the engine's process, replay", java("--network", "replay", b.home / "replay.har"),
           java("--network", "replay", b.home / "replay.har", "--no-sandbox"), {"options"})
-    for flags in (("--no-network",), ("--network", "replay", b.home / "replay.har")):
+    for flags in (("--no-network", "--no-sandbox"), ("--network", "replay", b.home / "replay.har")):
         run = b.run("--allow-native", *flags, apk=apk, env=env)
         check(run.returncode == 2 and "host" in run.stderr and "probe " not in run.stderr, run.stderr)
-    print("ok   host JNI rejected for offline and replay launches")
-    # Without the opt-in the method has no code to run.
+    print("ok   host JNI rejected for replay launches, and for offline ones without the sandbox")
+    # A host build needs the opt-in: without it the method has no code to run.
     with Instance(b, apk=apk, env=env, fails=True) as app:
         app.send("open gapsfixture://syscall")
     check("probe " not in app.log and app.code == 10, (app.code, app.log[-800:]))
-    print("ok   no native code without --allow-native")
+    print("ok   no host JNI without --allow-native")
     arm = ROOT / "testapks/arm64-fixture/arm64-fixture.apk"
     run = b.run("--allow-native", "--translate-arm64", "--no-network", apk=arm)
     check(run.returncode == 0 and "interpreting ARM64" in run.stderr and "first-frame" in run.stderr, run.stderr[-1500:])
-    print("ok   offline ARM64 translation with explicit opt-in")
+    print("ok   offline ARM64 translation")
+    run = b.run("--no-native", apk=arm)
+    check("ARM64 Android libraries" not in run.stderr and "--no-native keeps them out" in run.stderr, run.stderr[-1500:])
+    print("ok   --no-native")
     if platform.machine() == "arm64":
         for options in ((), ("--no-sandbox",)):
             run = b.run("--allow-native", *options, apk=arm)
             check(run.returncode == 0 and "running ARM64 Android libraries natively" in run.stderr and "first-frame" in run.stderr
                   and ("inside the sandbox" in run.stderr) == (not options), run.stderr[-1500:])
-        print("ok   ARM64 Android libraries on the processor, in the sandbox and without it")
+        # Without the option too, but never outside the sandbox.
+        for options, way in ((), "natively, with this account's access to the host, inside the sandbox"), (("--no-sandbox",), "interpreting ARM64"):
+            run = b.run(*options, apk=arm)
+            check(run.returncode == 0 and way in run.stderr and "first-frame" in run.stderr, run.stderr[-1500:])
+        print("ok   ARM64 Android libraries on the processor, in the sandbox and, when asked for, without it")
         check_android_library(b, arm, folder, probes)
     check_standby(b, apk, cases={**probes, "lsopen": ("l", "-")}, environment=environment)
 
@@ -530,6 +538,7 @@ def check_android_library(b, arm, folder, probes):
         return {label: "ok" if c == "y" else "refused" for label, c in zip(cases, shown[1])}
 
     judge("an Android library's own macOS system calls", native(), native("--no-sandbox"), {"options", "tcp"})
+    judge("an Android library's own macOS system calls, --no-network", native("--no-network"), native("--no-sandbox"), {"options"})
 
 
 class Instance:
@@ -758,10 +767,11 @@ def check_features(b, compose):
     check(set((b.state / "tmp").iterdir()) == before, "the launch left its scratch folder")
     print("ok   relative names in a denied folder, --shot, and nothing left behind")
 
-    run = b.run("--allow-native", "--no-network")
+    run = b.run("--allow-native", "--network", "replay", b.home / "replay.har")
     check(run.returncode == 2 and set((b.state / "tmp").iterdir()) == before, "a rejected launch left scratch data")
-    for _ in range(2):
-        run = b.run("--no-network", "--data-slots", "alpha")
+    # A diagnostic such as a stale CDS archive warning must not become part of the package name.
+    for env in ({}, {"JAVA_TOOL_OPTIONS": "-Xlog:cds=info:stdout"}):
+        run = b.run("--no-network", "--data-slots", "alpha", env=env)
         check(run.returncode == 0 and (b.state / SLOTS / "alpha-0.bin").stat().st_size, run.stderr[-1500:])
     print("ok   a data slot written and read again")
 

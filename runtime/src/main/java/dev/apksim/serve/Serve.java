@@ -36,10 +36,10 @@ public final class Serve {
       usage: apksim serve [--port N] [--bind ADDR] [--token FILE] [--max N] [--idle SECONDS] [--apps DIR|FILE]...
                           [--max-upload MB] [--max-push MB] [--allow-rec] [--allow-logcat] [--no-shell] [--issue-url TEMPLATE] [--inspect-network [optional]] [--inspect-max-rules N] [--quality Q] [--bitrate KBPS] [--codec auto|vp9|h264|jpeg] [--no-network]
                           [--inspect-forward-allow URL_PREFIX]... [--network-host-allow ADDR[:PORT]]... [--allow-origin ORIGIN]... [--warm auto|on|off] [--warm-standby 0|1] [--core-dumps] [--move-shared-data] [--in-flight N]
-                          [--allow-share] [--max-viewers N] [--rejoin-grace SECONDS]
+                          [--engine apksim|art] [--allow-share] [--max-viewers N] [--rejoin-grace SECONDS]
                           [--trust-proxy] [--public-origin URL] [--base-path /PATH] [--device-size NAME=WxH@DENSITY]...
                           [--skins DIR]... [--allow-beam] [--beam-port N] [--offer-install] [--keep-max N] [--keep-days N]
-             apksim beam [--port N] [--max N] [--idle SECONDS] [--rejoin-grace SECONDS] [--quality Q] [--bitrate KBPS] [--codec auto|vp9|h264|jpeg]
+             apksim beam [--engine apksim|art] [--port N] [--max N] [--idle SECONDS] [--rejoin-grace SECONDS] [--quality Q] [--bitrate KBPS] [--codec auto|vp9|h264|jpeg]
                          [--keep-days N] [--save-sessions on|off] [--keep-saved-days N|never]
              apksim beam trust [list | allow ORIGIN | deny ORIGIN | revoke ORIGIN]
              apksim beam saved | run ID [OPTIONS] | to-device ID [OPTIONS] | forget ID | sweep | status | device-proxy
@@ -52,6 +52,19 @@ public final class Serve {
   final Path root;
   final Path state;
   final Path launcher;
+  /** `--engine art`: what runs the apps whose own launch options name no engine. */
+  private boolean artEngine;
+
+  /** Only the owner can choose the agent's engine. A server catalog may choose per app. */
+  boolean art(List<String> launch) {
+    if (beam) return artEngine;
+    int i = launch.lastIndexOf("--engine");
+    return i >= 0 && i + 1 < launch.size() ? launch.get(i + 1).equals("art") : artEngine;
+  }
+
+  boolean artBeam() {
+    return beam && artEngine;
+  }
   /** Sessions' logs: `STATE/serve/logs`, or `STATE/beam/logs` for the agent. */
   Path logs;
   Catalog catalog;
@@ -311,6 +324,10 @@ public final class Serve {
         case "--idle" -> s.idleSeconds = Integer.parseInt(need(a, v));
         case "--rejoin-grace" -> s.rejoinGraceSeconds = Math.max(0, Math.min(MAX_REJOIN_GRACE, Integer.parseInt(need(a, v))));
         case "--apps" -> s.apps.add(need(a, v));
+        case "--engine" -> {
+          if (!need(a, v).matches("apksim|art")) usage("--engine takes apksim or art");
+          s.artEngine = v.equals("art");
+        }
         case "--max-upload" -> s.maxUploadMb = Long.parseLong(need(a, v));
         case "--max-push" -> s.maxPushMb = Math.max(1, Math.min(32, Long.parseLong(need(a, v))));
         case "--allow-rec" -> {
@@ -560,7 +577,7 @@ public final class Serve {
       // catalog, proxy or framing of its own.
       if (!bind.equals("127.0.0.1") || token != null || !apps.isEmpty() || trustProxy || publicOrigin != null
           || !basePath.isEmpty() || !allowedOrigins.isEmpty() || allowBeam || offerInstall) {
-        System.err.println("apksim beam: takes only --port, --max, --idle, --rejoin-grace, --quality, --bitrate, --codec, --in-flight,"
+        System.err.println("apksim beam: takes only --engine, --port, --max, --idle, --rejoin-grace, --quality, --bitrate, --codec, --in-flight,"
             + " --max-upload, --no-network, --launch-timeout, --keep-days, --save-sessions, --keep-saved-days, --launchd, --agent-idle (it listens"
             + " on 127.0.0.1 and asks before a site runs an app)");
         System.exit(2);
@@ -569,6 +586,16 @@ public final class Serve {
         System.err.println("apksim beam: runs only on macOS for now: a site's app runs in macOS's sandbox (docs/beam.md),"
             + " and there is none on this system yet");
         System.exit(2);
+      }
+      if (artEngine) {
+        if (!Files.isReadable(root.resolve("work/art.jar")) || !Files.isReadable(root.resolve("art/jvm.options")))
+          usage("beam --engine art needs the ART engine (scripts/build-art.sh)");
+        if (Boolean.TRUE.equals(saveSessions) || launchd || warmStandby == 1 || warm.equals("on") || inspectNetwork || inspectOptional || moveSharedData)
+          usage("beam --engine art runs fresh, offline sessions only, without launchd, warm-up, native libraries or network inspection");
+        noNetwork = true;
+        warmStandby = 0;
+        saveSessions = false;
+        System.err.println("[beam] ART: trusted apps from local pages only, headless, offline, no saved data or native code");
       }
       home = "beam";
       if (!portGiven) port = Beam.DEFAULT_PORT;
@@ -628,7 +655,7 @@ public final class Serve {
     Crash.sweepRecordings(logs, 7);
     Crash.sweep(logs, 7);  // core files and crash reports an earlier run left, and old logs
     warmer = new Warmer(this);
-    catalog.onReady = warmer::enqueue;
+    if (!artBeam()) catalog.onReady = warmer::enqueue;  // no translated class cache on ART
     if (!beam) {
       kept = new KeptStore(state.resolve(home + "/kept"), token, keepMax, keepDays != null ? keepDays : 14);
     }
@@ -847,7 +874,7 @@ public final class Serve {
   private volatile long ownStandby = -1;
 
   private void spawnStandby() {
-    if (!standbys() || shuttingDown) return;
+    if (!standbys() || shuttingDown || artEngine) return;  // the ART engine's launches start their own
     if (releaseReplaced()) return;  // no launcher to start it from; the agent exits once idle
     synchronized (sessions) {
       if (switching) return;  // it would be one of the release being left
@@ -1013,7 +1040,7 @@ public final class Serve {
       // Issue 428: the loopback ports its owner opened (`apksim beam config allow-loopback`), read now: the launcher puts
       // them in the sandbox profile and in the standby's name, so a change reaches the instances started after it.
       pb.environment().remove("APKSIM_BEAM_LOOPBACK");
-      if (store != null) {
+      if (store != null && !artBeam()) {
         String ports = store.loopbackNow(port).stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
         if (!ports.isEmpty()) pb.environment().put("APKSIM_BEAM_LOOPBACK", ports);
       }
@@ -2332,7 +2359,7 @@ public final class Serve {
    */
   private String info(Session x, String shareKey, boolean rejoined, boolean attached) {
     return "i {\"id\":" + Http.q(x.id) + ",\"app\":" + Http.q(x.app.name()) + (x.deviceSerial() != null ? deviceSizeField(x.deviceSerial()) : ",\"device\":" + Http.q(x.device))
-        + ",\"idleLimitS\":" + idleSeconds + ",\"logcat\":" + (beam || allowLogcat) + (beam && x.deviceSerial() == null ? ",\"keep\":" + x.keep : "")
+        + ",\"idleLimitS\":" + idleSeconds + ",\"logcat\":" + (beam || allowLogcat) + (artBeam() ? ",\"engine\":\"art\"" : beam && x.deviceSerial() == null ? ",\"keep\":" + x.keep : "")
         // Issue 626: a session on a real device says so, and which.
         + (x.deviceSerial() != null ? ",\"target\":\"device\",\"targetDevice\":" + deviceInfoJson(x.deviceSerial()) : "")
         // What the page may offer: the report (a recording, needs --allow-rec) and the network inspector.
@@ -2462,7 +2489,11 @@ public final class Serve {
     // the skin's device (unless the app names one); the page draws the server's frame either way (issue 246).
     List<String> launch = skinAsDevice(a.launch());
     StringBuilder opts = new StringBuilder("[");
-    for (String o : launch) opts.append(opts.length() > 1 ? "," : "").append(Http.q(o));
+    for (int i = 0; i < launch.size(); i++) {
+      String o = launch.get(i);
+      if (o.equals("--engine")) { i++; continue; }  // the server's choice never travels to an agent
+      opts.append(opts.length() > 1 ? "," : "").append(Http.q(o));
+    }
     String sha = catalog.sha256(apk);
     Http.json(out, 200, "{\"id\":" + Http.q(a.id()) + ",\"name\":" + Http.q(a.name()) + ",\"size\":" + Files.size(apk)
         + ",\"sha256\":" + Http.q(sha) + ",\"options\":" + opts.append(']') + ",\"ticket\":" + Http.q(tickets.mint(a.id(), sha))
@@ -2859,6 +2890,10 @@ public final class Serve {
     String o = sent == null ? null : origin(sent);
     // A page's own answers only, so any page may read them (each says nothing beyond what that page may know).
     if (o != null && o.equals(sent)) Http.CORS_ORIGIN.set(o);  // only an origin that is already its validated form
+    if (artEngine && o != null && !Set.of("127.0.0.1", "localhost", "[::1]").contains(java.net.URI.create(o).getHost())) {
+      Http.text(out, 403, "beam --engine art runs trusted apps from local pages only");
+      return;
+    }
     if (r.method().equals("OPTIONS")) {
       // The browser's preflight for the JSON start and the upload; and Private Network Access's, for browsers that send it.
       Http.respond(out, 204, "text/plain", new byte[0], "Access-Control-Allow-Methods: GET, POST, DELETE",
@@ -2869,6 +2904,14 @@ public final class Serve {
     if (r.method().equals("GET") && r.path().equals("/beam/hello")) {
       if (o != null && agent.trusted(o)) warmStandbyOnHello();  // only a site the owner trusts may cause a JVM to boot
       int[] pr = Beam.protocols();
+      if (artEngine) {
+        Http.json(out, 200, "{\"apksim\":" + Http.q(Beam.version(root)) + ",\"protocol\":" + pr[1] + ",\"minProtocol\":" + pr[0]
+            + ",\"trusted\":" + (o != null && agent.trusted(o)) + ",\"asking\":" + agent.asking(o) + ",\"engine\":\"art\",\"max\":" + max
+            + ",\"switchVersion\":false,\"relay\":false,\"inspect\":\"off\",\"adb\":false,\"devices\":\"off\",\"devicesInspect\":\"off\""
+            + ",\"attach\":false,\"allowRequest\":[],\"forward\":[],\"loopback\":[],\"hosts\":[],\"maxBroadcasts\":" + dev.apksim.BroadcastSpec.COUNT_MAX
+            + ",\"rejoinS\":" + rejoinGraceSeconds + ",\"options\":" + Catalog.optionsJson(ART_BEAM_UNSUPPORTED) + "}");
+        return;
+      }
       Http.json(out, 200, "{\"apksim\":" + Http.q(Beam.version(root)) + ",\"protocol\":" + pr[1] + ",\"minProtocol\":" + pr[0] + ",\"trusted\":"
           + (o != null && agent.trusted(o)) + ",\"asking\":" + agent.asking(o) + ",\"switchVersion\":" + versionSwitch.offered() + ",\"switchWhen\":" + Http.q(store.readConfig().switchVersion()) + ",\"relay\":true,\"inspect\":" + Http.q(store.config.inspectNetwork()) + ",\"inspectOptOut\":true,\"max\":" + max + ",\"allowRequest\":[\"forward\",\"loopback\",\"host\"],\"forward\":" + (o != null && agent.trusted(o) ? forwardJson() : "[]") + ",\"adb\":" + store.allowAdbNow() + ",\"devices\":" + Http.q(store.devicesNow() ? "on" : "off") + ",\"devicesInspect\":" + Http.q(store.devicesInspectNow() ? "on" : "off") + ",\"loopback\":" + (o != null && agent.trusted(o) ? store.loopbackNow(port) : List.of()) + ",\"hosts\":" + (o != null && agent.trusted(o) ? hostsJson() : "[]") + ",\"maxBroadcasts\":" + dev.apksim.BroadcastSpec.COUNT_MAX + ",\"rejoinS\":" + rejoinGraceSeconds + ",\"attach\":true,\"options\":" + Catalog.optionsJson() + "}");
       return;
@@ -2911,6 +2954,19 @@ public final class Serve {
     if (o == null) {
       Http.text(out, 403, "the agent runs apps for browser pages only (a request with its page's Origin)");
       return;
+    }
+    if (artEngine) {
+      if (r.method().equals("GET") && r.path().equals("/beam/saved")) {
+        Http.json(out, 200, "[]");
+        return;
+      }
+      // No device, agent configuration or saved-session operations on this agent.
+      if (!(r.method().equals("POST") && Set.of("/beam/start", "/beam/upload").contains(r.path()))
+          && !(r.method().equals("GET") && (r.path().equals("/ws") || r.path().startsWith("/beam/skins")
+              || r.path().matches("/beam/sessions/[0-9a-f]{12}/log")))) {
+        Http.text(out, 409, "unavailable with beam --engine art");
+        return;
+      }
     }
     // Issue 418: the tail of a session's log, for the page that started it (its origin and the key its socket sent),
     // while the session runs and after it ended, as long as the log is kept (a week).
@@ -3330,6 +3386,8 @@ public final class Serve {
         + Http.q(agent.grant(Beam.Kind.ATTACH, o, x.app.id(), null, x.app.name(), List.of(), id)) + "}");
   }
 
+  private static final Set<String> ART_BEAM_UNSUPPORTED = Set.of("--network-host", "--network-trust", "--video", "--rec", "--move-shared-data");
+
   private void beamStart(Http.Request r, String o, OutputStream out) throws IOException {
     long length = r.chunked() ? -1 : r.contentLength();
     byte[] raw = r.content().readNBytes((int) Math.min(BODY_MAX + 1, length < 0 ? Long.MAX_VALUE : length));
@@ -3344,6 +3402,13 @@ public final class Serve {
     boolean namesDevice = false;  // issue 519: a reopened save's start whose options name a --device
     try {
       if (!(Json.parse(new String(raw, StandardCharsets.UTF_8)) instanceof Map<?, ?> body)) throw new IOException("expected a JSON object");
+      if (artEngine) {
+        for (String key : List.of("attach", "saved", "dataFrom", "data", "device", "relay", "inspect", "adb")) {
+          if (body.get(key) == null || Boolean.FALSE.equals(body.get(key))) continue;
+          Http.text(out, 409, key + " is unavailable with beam --engine art");
+          return;
+        }
+      }
       if (body.get("attach") != null) {
         attachStart(body, o, out);
         return;
@@ -3351,6 +3416,8 @@ public final class Serve {
       ticket = body.get("ticket") instanceof String t && t.length() <= 300 ? t : null;
       from = body.get("url") instanceof String u && u.length() <= 2000 ? u : null;
       source = body.get("source") instanceof String u && u.length() <= 4000 ? u : null;
+      // A local page can always upload the bytes. Do not fetch them on its behalf in offline mode.
+      if (artEngine) source = ticket = null;
       // A ticket as the server mints them (BeamTicket: letters, digits, '.', '_', '-'): nothing else, so a site's ticket
       // can never be read as the agent's own marker for saved data ("@saved ID", "@from ID") once it rides in a grant.
       data = body.get("data") instanceof Map<?, ?> d && d.get("ticket") instanceof String dt && dt.matches("[A-Za-z0-9._-]{1,300}")
@@ -3403,6 +3470,9 @@ public final class Serve {
         }
       }
       launch = Catalog.launchOptions(given);
+      if (artEngine) for (String option : launch) {
+        if (ART_BEAM_UNSUPPORTED.contains(option)) throw new IOException(option + " is unavailable with beam --engine art");
+      }
       namesDevice = !fromSaved && launch.contains("--device");
       // Issue 371: the network inspector for this session, if this Mac's owner allows it (`inspect-network optional|on`).
       Object inspect = body.get("inspect");
@@ -3504,7 +3574,7 @@ public final class Serve {
       Http.text(out, 413, "too large: " + (size >> 20) + " MB (this Mac takes up to " + maxUploadMb + " MB)");
       return;
     }
-    if (!agent.allowed(o, name, size)) {
+    if (!agent.allowed(o, name, size, artEngine)) {
       Http.text(out, 403, "this Mac's owner did not allow " + o + " to run apps here");
       return;
     }

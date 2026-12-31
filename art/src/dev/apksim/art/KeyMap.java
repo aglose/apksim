@@ -18,15 +18,12 @@ final class KeyMap implements Hosts.Attached {
     out.data = map;
     return map;
   }
-  int get(int code, int meta) { return (meta & 0x1002) != 0 ? 0 : Keys.character(code, (meta & 0x100001) != 0); }
-  char getNumber(int code) { return code >= 7 && code <= 16 ? (char) ('0' + code - 7) : 0; }
-  char getDisplayLabel(int code) { return (char) Keys.character(code, code >= 29 && code <= 54); }
+  int get(int code, int meta) { return Keys.unicode(code, meta); }
+  char getNumber(int code) { return Keys.number(code); }
+  char getDisplayLabel(int code) { return Keys.label(code); }
   char getMatch(int code, char[] of) { return getMatch(code, of, 0); }
-  char getMatch(int code, char[] of, int meta) {
-    for (char c : of) if (c != 0 && (c == get(code, meta) || c == get(code, 1) || c == getNumber(code))) return c;
-    return 0;
-  }
-  boolean isPrintingKey(int code) { int c = Keys.character(code, false); return c > ' '; }
+  char getMatch(int code, char[] of, int meta) { return Keys.match(code, of, meta); }
+  boolean isPrintingKey(int code) { return getDisplayLabel(code) > ' '; }
   int getKeyboardType() { return 4; } // FULL
   int getModifierBehavior() { return 0; }
   static int getDeadChar(int accent, int c) { return 0; }

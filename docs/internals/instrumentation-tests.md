@@ -38,6 +38,35 @@ is no activity yet. The registry supplies the target, arguments and a separate t
 resources. A runner subclass's newApplication and onCreate run in the guest. AndroidX lifecycle monitors hear
 the application and activity events, and ActivityScenario can launch helpers declared in the test manifest.
 
+`InstrumentationApi` counts matching launches for class and intent-filter monitors. A blocking monitor can
+supply a result without creating an activity. A blocked synchronous launch throws IllegalStateException.
+Matching by class before resolution needs an explicit component. Waiting monitors also see implicit launches
+at creation and resume. An instrumentation wait consumes the activity and removes the monitor, even on timeout.
+`ActivityMonitorWaitTest` and `InstrumentationTest` cover both waits, hits, blocking and removal.
+
+ART counts 99 network requests, 500 alarms, 151 jobs and 1,000 distinct broadcast receivers per guest.
+A receiver follows the context it registered through, including activity and service wrappers. AndroidX
+ActivityScenario's transient helper receivers stay outside the app quota so the runner can still close
+a scenario at capacity. ART does not aggregate counts across fresh VMs or sibling processes.
+`SystemLimitsTest` covers exhaustion and release. `AlarmTimeZoneTest` checks the API 37 executor listener
+and cancellation through `dumpsys alarm`.
+
+An instrumentation helper can temporarily cover an activity to finish it. For targets 28 and up
+the ART engine defers state capture for such a cover until recreation. Other covers retain the normal
+stop and save order. Activity contexts carry a display, and their local window manager can supply an
+attached decor token to a panel. Application contexts cannot. StrictMode can report incorrect use of
+a UI context. `penaltyDeath` raises a guest exception. Font conversion uses a piecewise curve at large
+scales and the same curve in reverse for pixel conversions. Checked by `UiContextTest`, `ResourcesTest`,
+`WindowsTest` and `LifecycleUpgradeTest`.
+
+On wall-clock runs `waitForIdleSync` follows layouts that request another layout for at most 64 turns
+or five seconds. A sleeping test thread leaves the main looper free, including `Thread.sleep(Duration)`
+on JDK 17. Checked by `FramePacingTest`, `MainThreadSleepTest`, `RealTimeClockTest` and `IdleZooTest`.
+
+The test context gets its own asset scope on first resource use. Its theme and nested drawable XML
+resolve against the test APK even when the app has the same resource IDs. `InstrumentationTest` reloads
+a vector after density changes. `RenderingUpgradeTest` checks the theme and vector paths.
+
 Each ordinary test gets a fresh VM, including its statics. Ordinary class fixtures share a guest within the
 class. Filtered custom runner leaves can repeat class setup. Arbitrary custom
 runners, full Espresso and UiAutomator coverage, and per-method hard timeouts for fixture APKs without JUnit
@@ -991,6 +1020,28 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   the old error, after `[apksim] Java agent not loaded: ...`; an agent another library loads after apksim's runs after
   the frames pass, so its classes keep no frames; a live `am instrument` through `--adb` in a running instance (not a
   test run) loads it too but prints the JDK's dynamic-agent warning.
+- **ART: mocks** (`GuestMocks`). The ART libraries take their device path there, and nothing of an APK is swapped, so
+  `--mock-maker` does not apply. Mockito's maker and Dexmaker write DEX files that the engine loads: a class that a
+  `DexFile` defines in the app's own loader joins the app's path (`GuestLoaders.define`), one named into a platform
+  package belongs to its loader (`GuestDex.descriptor`). They needed what `MockingLibraryNeedsTest` lists: the test
+  APK's Java resources in the app's loader, `InstrumentationRegistry` as the APK's own class, which `publish` fills in
+  (Mockito asks it by reflection), POSIX permissions (a DEX file must not be writable), `StackWalker`
+  (`GuestStackWalker`), and a boot class loader that is not null. Dexmaker finds its folder by a device's random
+  install path, which this engine has not: test runs set `dexmaker.dexcache`.
+  MockK's inline mocks attach a JVMTI agent that puts a question ahead of each method of a class. `GuestMocks` answers the
+  agent's natives and asks MockK's dispatcher itself. An app's method carries it as `DexMethod.advised`: `run()` asks, then
+  goes on with `original()`. Compiled code reads a method's `entry` at each call, so swapping that is enough, but for
+  callers that have the method inlined: `Jit.takers` knows them in test runs, and `replaced` has them compiled again.
+  Dexmaker's two inline agents (instance and static methods) go the same way with a dispatcher of their own
+  (`GuestMocks.Library`): `DexmakerInlineTest`, in a test APK of its own (test-app.md).
+  Classes the engine implements itself have no code to change: `Vm.dispatch` asks when the call's name and descriptor
+  belong to a changed class (`GuestMocks.asks`), and calls with direct code lose it then (`Jit.unhost`). A run that
+  mocks no platform class pays a null check. Checked with `MockkTest`, `MockitoTest`, `PlatformMocksTest` (a Context,
+  an Intent, a final Bitmap, a View, `Uri.parse`) and methods that are hot before they are mocked, on both engines.
+  Not done: a call that runs already as its method is mocked finishes on the code it has (a loop of the test method itself, once
+  compiled, goes on with what was inlined into it); `java.lang.Object`'s own methods are not asked about (equality of a mock is identity anyway; its
+  `toString` is the plain one), calls of the library that the compiler has as instructions, and calls that the engine
+  makes in its own Java code.
 - Kotlin's metadata: a test process keeps every APK's `@kotlin.Metadata`, which launches of an app that does not read it
   leave out (translator-and-caches.md, "Kotlin's metadata"): MockK, which brings kotlin-reflect in the test APK only,
   tells an app's suspend function by it, and failed every `coEvery` on one with a concrete argument ("no answer found",
@@ -1149,6 +1200,20 @@ as control gestures. UiAutomation shares this dispatcher, the permission manager
 ADB command parser. Shell output uses a guest descriptor. Only the simulated settings tables are
 writable. No host process is spawned to interpret a test command.
 
+On ART, `Keys` names Android 17's key codes and shares the virtual US keyboard map with
+`KeyMap` and `Text`. Num Lock affects typing a digit or decimal point, but a number field can
+still match its label. Backspace in an EditText and the keyboard's `key DEL` count a joined emoji
+or flag as one character. Explicit InputConnection deletes still count the units the caller asked for.
+An editor hands the IME a plain-text snapshot around the initial selection (up to 2,048 UTF-16 units,
+omitted for password input types). A single-line editor passes its configured action to the Enter
+listener on key down and, if consumed, key up. An IME action has no key event.
+
+`Motion.split` keeps the chosen pointers' historical samples in window coordinates so that each
+child gets the same transform for past and current positions. ScrollView and HorizontalScrollView
+delay the pressed state until the tap timeout. A handled long click requests the long-press haptic
+unless its listener opts out. This calls the virtual vibrator only. Checked with `InputUpgradeTest`
+on both engines and ART's `InputEventTest` and `TextTest`.
+
 GuestLoaders reads service provider declarations from the target and test APKs in DEX order,
 deduplicating provider names. This matters for coroutine tests. A TestLooperManager holds
 the main message queue for Espresso. It can take, execute and recycle real messages while
@@ -1167,7 +1232,9 @@ written was told to Compose after the step (`ComposeBlockingReadTest`).
 
 UiAutomation verifies the target package and applies normal or dangerous permission changes
 inside its test VM. A declared runtime permission follows the ordinary grant set. Other
-test overrides are private to Permissions.check and never go to a data slot. The external
+test overrides are private to Permissions.check and never go to a data slot. The UiAutomation shell
+can also revoke and restore a declared normal permission there, including BLUETOOTH and BLUETOOTH_ADMIN
+in the target-28 build (`BleTest`). The external
 `permission` command still requires declared runtime permissions. Telephony checks each call
 against current grants, including accesses on concurrent threads. The kit supplies separate
 no-SIM snapshots for ServiceState and SignalStrength and the matching sticky SIM broadcast.

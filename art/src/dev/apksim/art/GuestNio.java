@@ -397,10 +397,25 @@ final class GuestNio extends FileSystem {
           }
         });
       }
-      if (type != BasicFileAttributeView.class) return null; // what the API says for a view this file system lacks
-      return type.cast(new BasicFileAttributeView() {
-        @Override public String name() { return "basic"; }
-        @Override public BasicFileAttributes readAttributes() throws IOException { return attributes(p); }
+      if (type != BasicFileAttributeView.class && type != PosixFileAttributeView.class && type != FileOwnerAttributeView.class)
+        return null; // what the API says for a view this file system lacks
+      return type.cast(new PosixFileAttributeView() {
+        @Override public String name() { return type == BasicFileAttributeView.class ? "basic" : type == PosixFileAttributeView.class ? "posix" : "owner"; }
+        @Override public PosixFileAttributes readAttributes() throws IOException { return attributes(p, options); }
+        @Override public UserPrincipal getOwner() throws IOException { return readAttributes().owner(); }
+        @Override public void setOwner(UserPrincipal owner) throws IOException { denied(); }
+        @Override public void setGroup(GroupPrincipal group) throws IOException { denied(); }
+        private void denied() throws IOException { // only root gives files away
+          attributes(p);
+          throw new FileSystemException(p.toString(), null, "Operation not permitted");
+        }
+        @Override public void setPermissions(Set<PosixFilePermission> permissions) throws IOException {
+          GuestFiles.Info info = info(p);
+          if (info == null) throw new NoSuchFileException(p.toString());
+          int mode = 0; // The permissions are declared from the owner's read to the others' execute, as in the mode.
+          for (PosixFilePermission each : permissions) mode |= 0400 >> each.ordinal();
+          if (!info.own() || !vm.storage.mode(text(p), mode)) denied();
+        }
         @Override public void setTimes(FileTime modified, FileTime access, FileTime created) throws IOException {
           attributes(p);
           if (modified != null && !vm.storage.modified(text(p), modified.toMillis())) throw new AccessDeniedException(p.toString());
@@ -413,6 +428,10 @@ final class GuestNio extends FileSystem {
             getFileAttributeView(p, BasicFileAttributeView.class).setTimes((FileTime) value, null, null);
         // The other times are not kept, as on file systems without them.
         case "lastAccessTime", "basic:lastAccessTime", "creationTime", "basic:creationTime" -> attributes(p);
+        case "posix:permissions" -> {
+          @SuppressWarnings("unchecked") Set<PosixFilePermission> permissions = (Set<PosixFilePermission>) value;
+          getFileAttributeView(p, PosixFileAttributeView.class).setPermissions(permissions);
+        }
         default -> throw new UnsupportedOperationException("file attribute " + name);
       }
     }

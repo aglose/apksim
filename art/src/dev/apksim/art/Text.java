@@ -456,9 +456,9 @@ class Text extends Widget implements GuestText.Watcher {
   float getTextSize() { return ink.textSize; }
   void setTextSize(float sp) { setTextSize(2, sp); }
   void setTextSize(int unit, float v) {
-    autoMode = 0 == autoMode ? 0 : autoMode;
     if (autoMode != 0) return;
-    size(v * switch (unit) { case 0 -> 1; case 1, 2 -> 2; case 3 -> 320 / 72f; case 4 -> 320; case 5 -> 320 / 25.4f; default -> throw new Vm.Thrown(new IllegalArgumentException("unit " + unit)); });
+    if (unit < 0 || unit > 5) throw new Vm.Thrown(new IllegalArgumentException("unit " + unit));
+    size(Contexts.within(vm, (Obj) context, () -> Resources.units().pixels(unit, v)));
   }
   private void size(float px) { if (px != ink.textSize) { ink.textSize = px; relayout(); } }
   float getTextScaleX() { return ink.scaleX; }
@@ -1139,17 +1139,25 @@ class Text extends Widget implements GuestText.Watcher {
   boolean showSoftInput = true;
   void setShowSoftInputOnFocus(boolean v) { showSoftInput = v; }
   boolean getShowSoftInputOnFocus() { return showSoftInput; }
-  void setOnEditorActionListener(Object o) { editorListener = o; }
+  private boolean enterDown;
+  void setOnEditorActionListener(Object o) { editorListener = o; enterDown = false; }
+  private boolean notifyEditor(int action, Obj event) {
+    return editorListener != null && (int) vm.call(editorListener, "onEditorAction",
+        "(Landroid/widget/TextView;ILandroid/view/KeyEvent;)Z", peer, action, event) != 0;
+  }
   void onEditorAction(int action) {
-    if (editorListener != null && (int) vm.call(editorListener, "onEditorAction", "(Landroid/widget/TextView;ILandroid/view/KeyEvent;)Z", peer, action, null) != 0) return;
-    if (action == 5 || action == 7) {
-      View next = focusSearch(action == 5 ? 2 : 1);
-      if (next instanceof Widget w) w.vRequestFocus(action == 5 ? 2 : 1, null);
-    } else if (action == 6) vm.framework.keyboard(false);
+    if (notifyEditor(action, null)) return;
+    if (action == 5 || action == 7 || action == 6) finishEditing(action);
     else {
       // Other actions reach the app as the Enter key.
       for (int k = 0; k < 2; k++) vKey(Keys.make(vm, k, 66, 0));
     }
+  }
+  private void finishEditing(int action) {
+    if (action == 5 || action == 7) {
+      View next = focusSearch(action == 5 ? 2 : 1);
+      if (next instanceof Widget w) w.vRequestFocus(action == 5 ? 2 : 1, null);
+    } else if (action == 6) vm.framework.keyboard(false);
   }
   int action() {
     int action = imeOptions & 255;
@@ -1171,10 +1179,21 @@ class Text extends Widget implements GuestText.Watcher {
   }
 
   @Override boolean onKeyDown(int code, Keys e) {
+    if (enabled && (code == 66 || code == 160) && e.hasNoModifiers()) {
+      enterDown = notifyEditor(singleLine ? imeOptions & 255 : 0, e.peer);
+      if (enterDown) return true;
+    }
     if (keys != null && enabled && editKey(code, e)) return true;
     if (movement != null && layout != null && keys == null
         && (int) vm.call(movement, "onKeyDown", "(Landroid/widget/TextView;Landroid/text/Spannable;ILandroid/view/KeyEvent;)Z", peer, buf, code, e.peer) != 0) return true;
     return super.onKeyDown(code, e);
+  }
+  @Override boolean onKeyUp(int code, Keys e) {
+    if ((code == 66 || code == 160) && enterDown) {
+      enterDown = false;
+      if (enabled && notifyEditor(singleLine ? imeOptions & 255 : 0, e.peer)) return true;
+    }
+    return super.onKeyUp(code, e);
   }
   private boolean editKey(int code, Keys e) {
     GuestText t = chars();
@@ -1205,8 +1224,8 @@ class Text extends Widget implements GuestText.Watcher {
       case 279 -> { return e.hasNoModifiers() && canPaste() && onTextContextMenuItem(0x01020022); } // PASTE
       case 67, 112 -> {
         if (from == to) {
-          if (code == 67) { if (from == 0) return true; from = all.offsetByCodePoints(from, -1); }
-          else { if (to == all.length()) return true; to = all.offsetByCodePoints(to, 1); }
+          if (code == 67) { if (from == 0) return true; from = backspace(all, from); }
+          else { if (to == all.length()) return true; to = Shaping.cluster(all, to, all.length()); }
         }
         replace(from, to, "");
         return true;
@@ -1230,11 +1249,7 @@ class Text extends Widget implements GuestText.Watcher {
       case 123 -> { t.select(shift ? t.selectionStart() : all.length(), all.length()); return true; }
       case 66, 160 -> {
         if (!multiline(inputType) || singleLine) {
-          int action = action();
-          if (editorListener != null || action != 1) {
-            if (editorListener != null && (int) vm.call(editorListener, "onEditorAction", "(Landroid/widget/TextView;ILandroid/view/KeyEvent;)Z", peer, 0, e.peer) != 0) return true;
-            onEditorAction(action);
-          }
+          finishEditing(action());
           return true;
         }
         replace(from, to, "\n");
@@ -1242,12 +1257,27 @@ class Text extends Widget implements GuestText.Watcher {
       }
       case 61, 23 -> { return false; }
       default -> {
-        int ch = Keys.character(code, shift);
+        int ch = e.getUnicodeChar();
+        if (ch == 0 && (inputType & 15) >= 2 && (inputType & 15) <= 4 && e.hasNoModifiers()) ch = e.getNumber();
         if (ch == 0) return false;
         replace(from, to, String.valueOf((char) ch));
         return true;
       }
     }
+  }
+
+  // Android backspaces ordinary text a code point at a time, but keeps emoji sequences
+  // together. Match the final grapheme up to the caret, including the parity of flag pairs.
+  private static final java.util.regex.Pattern CLUSTER = java.util.regex.Pattern.compile("\\X");
+  @Hosts.Internal static int backspace(String text, int end) {
+    int cp = text.codePointBefore(end), start = end - Character.charCount(cp);
+    if (cp == '\n' && start > 0 && text.charAt(start - 1) == '\r') return start - 1;
+    if (cp != 0x20e3 && cp != 0xe007f && !(cp >= 0xfe00 && cp <= 0xfe0f)
+        && !(cp >= 0x1f1e6 && cp <= 0x1f1ff) && !(cp >= 0x1f3fb && cp <= 0x1f3ff)
+        && (start == 0 || text.charAt(start - 1) != 0x200d)) return start;
+    var clusters = CLUSTER.matcher(text).region(text.lastIndexOf('\n', start) + 1, end);
+    while (clusters.find()) start = clusters.start();
+    return start;
   }
 
   // Android's WordIterator skips punctuation and spaces. Left stops before a letter
@@ -1481,16 +1511,14 @@ class Text extends Widget implements GuestText.Watcher {
     return found.isEmpty() ? null : found.get(0).what();
   }
 
-  @Override boolean performLongClick() {
-    boolean handled = longClick != null && (int) vm.call(longClick, "onLongClick", "(Landroid/view/View;)Z", peer) != 0;
-    if (handled) return true;
+  @Override boolean defaultLongClick() {
     if ((keys != null || selectable) && layout != null && chars() != null) {
       if (!focused) requestFocus(130);
       selectWord(at(downX, downY));
       ActionModes.text(this);
       return true;
     }
-    return super.performLongClick();
+    return super.defaultLongClick();
   }
   @Override boolean onDragEvent(Drags.Event e) {
     if (getEditableText() == null || !enabled) return false;
@@ -1554,7 +1582,7 @@ class Text extends Widget implements GuestText.Watcher {
       else if (t.selectionStart() < 0) t.select(t.length(), t.length());
       if (!vm.framework.windows.touchMode && t.selectionStart() == t.selectionEnd() && direction != 0 && !selectAllOnFocus) t.select(t.length(), t.length());
     }
-    if (!gain) { clearComposingText(); ActionModes.close(this); }
+    if (!gain) { enterDown = false; clearComposingText(); ActionModes.close(this); }
     super.onFocusChanged(gain, direction, rect);
   }
   @Override boolean takesFocus() { return keys != null || selectable; }
@@ -1583,6 +1611,7 @@ class Text extends Widget implements GuestText.Watcher {
     Beans.set(info, "hintText", hintValue);
     Beans.set(info, "initialSelStart", getSelectionStart());
     Beans.set(info, "initialSelEnd", getSelectionEnd());
+    InputConnections.initialText(info, buf, 0);
     Beans.set(info, "initialCapsMode", vm.callStatic("Landroid/text/TextUtils;", "getCapsMode", "(" + CHARS + "II)I", buf, Math.max(0, getSelectionStart()), inputType));
     return InputConnections.over(vm, this);
   }

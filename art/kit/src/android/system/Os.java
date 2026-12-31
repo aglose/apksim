@@ -108,10 +108,25 @@ public final class Os {
   public static void link(String from, String to) throws ErrnoException { stat(from); throw new ErrnoException("link", OsConstants.EACCES); }
   public static void symlink(String from, String to) throws ErrnoException { check("symlink", doSymlink(Objects.requireNonNull(from), Objects.requireNonNull(to))); }
   public static void mkfifo(String path, int mode) throws ErrnoException { check("mkfifo", doMkfifo(Objects.requireNonNull(path), mode)); }
-  public static byte[] getxattr(String path, String name) throws ErrnoException { stat(path); throw new ErrnoException("getxattr", OsConstants.ENODATA); }
-  public static String[] listxattr(String path) throws ErrnoException { throw missing("listxattr"); }
-  public static void setxattr(String path, String name, byte[] value, int flags) throws ErrnoException { throw missing("setxattr"); }
-  public static void removexattr(String path, String name) throws ErrnoException { stat(path); throw new ErrnoException("removexattr", OsConstants.ENODATA); }
+  private static native int attribute(String function, String path, String name, byte[] value, int flags, Object[] out);
+
+  public static byte[] getxattr(String path, String name) throws ErrnoException {
+    Object[] out = new Object[1];
+    check("getxattr", attribute("getxattr", Objects.requireNonNull(path), Objects.requireNonNull(name), null, 0, out));
+    return (byte[]) out[0];
+  }
+  public static String[] listxattr(String path) throws ErrnoException {
+    Object[] out = new Object[1];
+    check("listxattr", attribute("listxattr", Objects.requireNonNull(path), null, null, 0, out));
+    return (String[]) out[0];
+  }
+  public static void setxattr(String path, String name, byte[] value, int flags) throws ErrnoException {
+    check("setxattr", attribute("setxattr", Objects.requireNonNull(path), Objects.requireNonNull(name),
+        Objects.requireNonNull(value), flags, null));
+  }
+  public static void removexattr(String path, String name) throws ErrnoException {
+    check("removexattr", attribute("removexattr", Objects.requireNonNull(path), Objects.requireNonNull(name), null, 0, null));
+  }
 
   // Descriptors
 

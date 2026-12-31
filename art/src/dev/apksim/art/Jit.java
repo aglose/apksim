@@ -1,5 +1,11 @@
 package dev.apksim.art;
 
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -70,6 +76,21 @@ final class Jit {
         if (TRACE) e.printStackTrace();
       }
     });
+  }
+
+  /** In a test run: the calls that have direct code. */
+  private final Set<MethodLink> hosted = Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+  /** Notes a call that is about to get direct code. False when a mock has to be asked first. */
+  boolean hosts(MethodLink link) {
+    if (vm.instrumentation == null) return true;
+    hosted.add(link);
+    return !vm.mocks.asks(link.key);
+  }
+
+  /** Mocks may answer more calls than before: those lose their direct code. A link's lock orders this with host. */
+  void unhost() {
+    for (MethodLink link : hosted) if (vm.mocks.asks(link.key)) { hosted.remove(link); link.unhost(); }
   }
 
   /** Somebody uses the app. A test has a guest of its own and is soon over. */
@@ -159,8 +180,9 @@ final class Jit {
   private void compile(DexMethod m, int osr) {
     long start = System.nanoTime();
     CallCode code;
+    JitMethod compiler;
     try {
-      JitMethod compiler = JitMethod.of(vm, m, osr);
+      compiler = JitMethod.of(vm, m, osr);
       byte[] file = compiler.file();
       HANDOFF.set(compiler.constants());
       code = CallShapes.instance(file);
@@ -168,7 +190,7 @@ final class Jit {
       if (osr < 0 || !compiler.inlined().isEmpty()) vm.stack.compiled(code.getClass(), osr < 0 ? m : null, compiler.inlined());
       bytes.addAndGet(file.length);
       methods.incrementAndGet();
-      if (TRACE) System.err.printf("[jit] %s%s %d units, %d bytes, %.2f ms%n", m, osr < 0 ? "" : " at " + osr,
+      if (TRACE) System.err.printf("[jit] %s = %s%s %d units, %d bytes, %.2f ms%n", code.getClass().getName(), m, osr < 0 ? "" : " at " + osr,
           m.insns().length - 1, file.length, (System.nanoTime() - start) / 1e6);
     } catch (RuntimeException | LinkageError e) {
       // Whatever a compile fails with, the method stays interpreted and the compiler thread goes on.
@@ -179,14 +201,67 @@ final class Jit {
     } finally {
       nanos.addAndGet(System.nanoTime() - start);
     }
-    if (osr >= 0) synchronized (m) {
-      m.osr = new Osr(osr, code, m.osr);
-      return;
+    if (vm.instrumentation == null) { install(m, osr, code); return; }
+    synchronized (takers) { // until the code is in place, or replaced() could miss it
+      // Code of a method that was mocked meanwhile must not go on in its callers.
+      for (DexMethod d : compiler.taken()) if (d.advised != null) {
+        synchronized (m) { again(m); }
+        return;
+      }
+      for (DexMethod d : compiler.taken()) takers.computeIfAbsent(d, k -> new HashSet<>()).add(m);
+      install(m, osr, code);
     }
+  }
+
+  /** The method is interpreted until it is hot once more. */
+  private static void again(DexMethod m) {
+    m.osr = null;
+    m.limit = m.count + THRESHOLD;
+  }
+
+  private static void install(DexMethod m, int osr, CallCode code) {
     synchronized (m) {
+      if (osr >= 0) { m.osr = new Osr(osr, code, m.osr); return; }
+      if (m.advised != null) { m.own = code; return; }
       // Adapters made for callers stay valid: they reach the method through run() and invoke().
       m.compiled = code;
       m.entry = code;
+    }
+  }
+
+  /** In a test run: the compiled methods that have a method's code in them. */
+  private final Map<DexMethod, Set<DexMethod>> takers = new HashMap<>();
+
+  /** A mocking library put a question ahead of these methods, or took it away. */
+  void replaced(Collection<DexMethod> methods) {
+    Set<DexMethod> stale = new HashSet<>();
+    synchronized (takers) {
+      for (DexMethod m : methods) {
+        Set<DexMethod> in = takers.remove(m);
+        if (in != null) stale.addAll(in);
+      }
+    }
+    // Their own code is right: only what calls them by a copy is not. It is interpreted again, and compiled when it is hot.
+    for (DexMethod m : stale) synchronized (m) {
+      again(m);
+      m.own = null;
+      // One that is asked about keeps its question. When both were mocked at once this is still its code, copy and all.
+      if (m.compiled != null && (m.advised == null || m.compiled.target != m)) m.compiled = null;
+      m.prepare();
+      m.entry = CallShapes.adapter(CallShapes.of(m.key, !m.isStatic()), m, vm);
+    }
+    for (DexMethod m : methods) synchronized (m) {
+      CallShapes.Shape shape = CallShapes.of(m.key, !m.isStatic());
+      m.prepare();
+      CallCode code = CallShapes.adapter(shape, m, vm);
+      if (m.advised != null) {
+        if (m.own == null && !(m.compiled != null && m.compiled.target == m)) m.own = m.compiled;
+        m.compiled = m.entry = code; // DexMethod.run asks
+      } else {
+        m.compiled = m.own;
+        m.entry = m.own == null ? code : m.own;
+        m.own = null;
+      }
     }
   }
 

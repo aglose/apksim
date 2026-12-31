@@ -43,11 +43,29 @@ final class Peer extends Obj {
     return result;
   }
 
-  @Override public boolean equals(Object other) { return same(vm, this, other) != 0; }
-  @Override public int hashCode() { return hash(vm, this); }
+  /** The platform's text for an object, or MISSING, or UNMADE for one whose constructor never ran, as a mock's. */
+  static Object text(Vm vm, String owner, Obj self) {
+    try { return Platform.invoke(vm, owner, "toString()Ljava/lang/String;", self, new Object[0]); }
+    catch (NullPointerException e) {
+      if (self.data != null) throw e;
+      return UNMADE;
+    }
+  }
+  static final Object UNMADE = new Object();
+
+  /** A host collection or string builder asks a mock too. NOT_MOCKED where the platform has to answer. */
+  private Object mocked(MethodKey k, Object[] words) { return vm.mocks.ask(type, k, this, words); }
+  private boolean asks(MethodKey k) { return vm.mocks.asks(k); }
+
+  @Override public boolean equals(Object other) {
+    return (asks(vm.equalsKey) && mocked(vm.equalsKey, new Object[]{this, other}) instanceof Integer same ? same : same(vm, this, other)) != 0;
+  }
+  @Override public int hashCode() { return asks(vm.hashKey) && mocked(vm.hashKey, new Object[]{this}) instanceof Integer hash ? hash : hash(vm, this); }
   @Override public String toString() {
+    Object mock = asks(vm.toStringKey) ? mocked(vm.toStringKey, new Object[]{this}) : GuestMocks.NOT_MOCKED;
+    if (mock != GuestMocks.NOT_MOCKED) return String.valueOf(Vm.ref(mock));
     if (data == null || !UNNAMED.contains(type)) {
-      if (Hierarchy.known(type) && Platform.invoke(vm, type, "toString()Ljava/lang/String;", this, new Object[0]) instanceof String text) return text;
+      if (Hierarchy.known(type) && text(vm, type, this) instanceof String text) return text;
       if (data != null) UNNAMED.add(type);
     }
     return super.toString();

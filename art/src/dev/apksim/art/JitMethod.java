@@ -75,6 +75,7 @@ final class JitMethod {
   /** One more than the index in {@link #inlined}, or 0. */
   private int number;
   private List<GuestStack.Inlined> inlined = new ArrayList<>();
+  private final Set<DexMethod> taken = new HashSet<>();
   private Set<DexMethod> refused = new HashSet<>();
   private byte[] bytes;
   /** Where a method in place of a call goes on, and its result's local. Null when its one return is at its end. */
@@ -108,6 +109,8 @@ final class JitMethod {
 
   byte[] file() { return bytes; }
   List<GuestStack.Inlined> inlined() { return inlined; }
+  /** The methods whose code stands in this one's, also those that no stack trace names. */
+  Set<DexMethod> taken() { return taken; }
 
   /** A method in place of a call in another one. */
   private JitMethod(JitMethod from, DexMethod m) {
@@ -1163,6 +1166,7 @@ final class JitMethod {
     } else if (op != 0x0e && (returns != 'I' || result != (op == 0x12 ? a : i[0] >>> 8))) return false;
 
     if (receiver && !(op >= 0x52 && op <= 0x5f)) check(register(pc, 0)); // a field access checks by itself
+    out.taken.add(d);
     body.increment(countLocal, op == 0x0e ? 1 : 2);
     if (op >= 0x59 && op <= 0x5f) putField(f, register(pc, value), register(pc, 0));
     else if (op >= 0x52 && op <= 0x58) getField(f, register(pc, 0));
@@ -1176,7 +1180,7 @@ final class JitMethod {
   }
 
   /** Whether a method's code can stand in place of a call. Nothing may watch it, and its class is initialized. */
-  private static boolean open(DexMethod d) { return d.plain && d.limit >= 0 && (!d.isStatic() || d.owner.ready); }
+  private static boolean open(DexMethod d) { return d.plain && d.limit >= 0 && d.advised == null && (!d.isStatic() || d.owner.ready); }
 
   /** Fails as a call on null does. */
   private void check(int r) {
@@ -1240,6 +1244,7 @@ final class JitMethod {
     int kind = returns == 'L' ? 2 : returns == 'J' ? 1 : 0;
     if (in.done != null && in.wanted) in.resultLocal = take(kind, -1);
     out.inlined.add(new GuestStack.Inlined(d, number));
+    out.taken.add(d);
     in.number = out.inlined.size();
     body.line(in.number);
     try { in.code(); }

@@ -50,6 +50,19 @@ public final class InputEventTest {
       setDisplay(vm, copy, -1);
       expect(9, vm.call(event, "getDisplayId", "()I"));
     }
+
+    // Pointer IDs need not be consecutive or sorted. Splitting must leave the source intact.
+    Motion move = Motion.make(vm, 2, 10, 20, new int[]{8, 3, 5}, new float[]{20, 40, 60}, new float[]{10, 30, 50});
+    Object[] points = new Object[3];
+    for (int i = 0; i < points.length; i++) points[i] = Beans.make(vm, Motion.COORDS, "x", one, "y", half);
+    move.addBatch(30, points, 0);
+    Motion split = move.split(1 << 8 | 1 << 5);
+    split.offsetLocation(-5, -6);
+    expect(5, split.getPointerId(1));
+    expect(20L, split.getHistoricalEventTime(0));
+    expect(15f, split.getHistoricalX(0, 0));
+    expect(44f, split.getHistoricalY(1, 0));
+    expect(30f, move.getHistoricalY(1, 0));
   }
 
   private static void keys(Vm vm) {
@@ -78,12 +91,35 @@ public final class InputEventTest {
     expect(30_000_000L, vm.call(event, "getEventTimeNanos", "()J"));
   }
 
+  private static void keyboard(Vm vm) {
+    for (int code = 0; code <= Keys.getMaxKeyCode(); code++) {
+      String name = Keys.keyCodeToString(code);
+      expect(true, name.startsWith("KEYCODE_"));
+      expect(code, Keys.keyCodeFromString(name));
+    }
+    expect(7, Keys.keyCodeFromString("KEYCODE_0"));
+    expect(0, Keys.keyCodeFromString("0"));
+    expect(157, Keys.keyCodeFromString("NUMPAD_ADD"));
+    expect(0, Keys.keyCodeFromString("9999"));
+    expect("KEYCODE_F24", Keys.keyCodeToString(337));
+    KeyMap map = KeyMap.load(vm, -1);
+    for (int code = 144; code <= 163; code++) {
+      Keys event = Keys.make(vm, 0, code, 0x200000);
+      expect(map.getDisplayLabel(code), event.getDisplayLabel());
+      expect(map.getNumber(code), event.getNumber());
+      expect(map.isPrintingKey(code), event.isPrintingKey());
+      expect((int) event.getDisplayLabel(), event.getUnicodeChar());
+      expect(0, event.getUnicodeChar(0x200010)); // left Alt, Num Lock
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     Vm vm = new Vm(List.of(), "fixture");
     try (Database db = vm.framework.database; GuestThreads threads = vm.threads) {
       vm.networkAllowed = vm.network = false;
       motion(vm);
       keys(vm);
+      keyboard(vm);
     }
     System.out.println("input event checks passed");
   }

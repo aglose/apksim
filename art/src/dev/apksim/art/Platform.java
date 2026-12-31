@@ -108,6 +108,8 @@ final class Platform {
       case "Landroid/os/Trace;" -> ArtTracer.call(vm, method, args);
       case Motion.PROPERTIES -> Motion.properties(method, self, args);
       case Compat.CHANGES, Compat.COMPAT -> Compat.call(vm, method, args);
+      case LegacyCamera.TYPE -> LegacyCamera.call(vm, method, self, args);
+      case CameraParameters.TYPE -> CameraParameters.call(vm, method, self, args);
       case HardwareBuffers.TYPE -> HardwareBuffers.call(vm, owner, method, self, args);
       case VoiceInteraction.TYPE -> VoiceInteraction.call(vm, method);
       case WebApps.TYPE, WebApps.INSTALL, WebApps.BUILDER, WebApps.QUERY -> WebApps.call(vm, owner, method, self, args);
@@ -181,7 +183,7 @@ final class Platform {
       case Cancellation.TYPE -> Cancellation.call(vm, method, self, args);
       case DeviceStorage.ENVIRONMENT, DeviceStorage.STATS -> DeviceStorage.call(vm, owner, method, self, args);
       case GlMatrix.TYPE -> GlMatrix.call(method, args);
-      case "Landroid/os/StrictMode$ThreadPolicy$Builder;", "Landroid/os/StrictMode$VmPolicy$Builder;" -> StrictModes.call(vm, owner, method, self);
+      case "Landroid/os/StrictMode$ThreadPolicy$Builder;", "Landroid/os/StrictMode$VmPolicy$Builder;" -> StrictModes.call(vm, owner, method, self, args);
       case Parcels.TYPE, Parcels.CREATOR, "Landroid/os/Parcelable$ClassLoaderCreator;" -> Parcels.call(vm, owner, method, self, args);
       case Binders.BINDER, Binders.IBINDER, Binders.MESSENGER, Binders.RECEIVER, Binders.CALLBACKS, Binders.UUID -> Binders.call(vm, owner, method, self, args);
       case Configs.CONFIG, Configs.METRICS, Configs.DISPLAY, Configs.MODE, Configs.HDR, Configs.PRODUCT, Configs.EDID,

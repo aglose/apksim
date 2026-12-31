@@ -1042,6 +1042,13 @@ final class ArtLauncher {
     return out;
   }
 
+  /** The app's own name. */
+  String appLabel() {
+    Info app = fw.manifest == null ? null : fw.manifest.appInfo();
+    String label = app == null ? null : resolveInfoLabel(app);
+    return label == null ? fw.context.pkg : label;
+  }
+
   private String componentLabel(Kind kind, String name) {
     if (name == null) return "";
     if (fw.manifest == null) return shortName(name);

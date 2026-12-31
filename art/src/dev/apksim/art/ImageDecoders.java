@@ -178,10 +178,17 @@ final class ImageDecoders {
     p.density = Bitmaps.DENSITY;
     p.premultiplied = !r.straight;
     if (r.mask) p = Bitmaps.convert(p, "ALPHA_8", r.mutable);
+    else p.decodedSpace(r.space);
     if (r.processor != null) {
+      if (r.straight) throw new Vm.Thrown(new IllegalStateException("Cannot draw to unpremultiplied pixels!"));
       try (GuestCanvas c = new GuestCanvas(GuestCanvas.graphics(p), p.getWidth(), p.getHeight(), null)) {
         int opacity = (int) vm.call(r.processor, "onPostProcess", "(Landroid/graphics/Canvas;)I", c.peer);
-        if (opacity == -3) p.alpha = true; // PixelFormat.TRANSLUCENT
+        switch (opacity) {
+          case -1 -> p.alpha = false; // PixelFormat.OPAQUE
+          case -3 -> p.alpha = true;  // TRANSLUCENT
+          case 0 -> {}               // UNKNOWN leaves the decoder's alpha type alone
+          default -> throw illegal("Invalid return from PostProcessor: " + opacity);
+        }
       }
     }
     p.mutable = r.mutable;

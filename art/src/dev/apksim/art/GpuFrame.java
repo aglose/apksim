@@ -354,7 +354,7 @@ final class GpuFrame {
 
   private synchronized int[] read(Layer l) {
     if (l.read != null) return l.read;
-    int[] out = new int[l.width * l.height];
+    int[] out = Scratch.take(l.width * l.height);
     if (failure != null || l.memory == null) return out;
     try {
       end(l);
@@ -366,14 +366,14 @@ final class GpuFrame {
   }
 
   private static void copy(Layer l, int[] out) {
-    if (l.stride == l.width) l.memory.ints.get(0, out, 0, out.length);
+    if (l.stride == l.width) l.memory.ints.get(0, out, 0, l.width * l.height);
     else for (int y = 0; y < l.height; y++) l.memory.ints.get(y * l.stride, out, y * l.width, l.width);
   }
 
   /** The frame as it is so far, for something that enlarges a part of it. */
   void copy(BufferedImage to) {
     int[] now = read(root);
-    System.arraycopy(now, 0, Bitmaps.pixels(to), 0, now.length);
+    System.arraycopy(now, 0, Bitmaps.pixels(to), 0, root.width * root.height);
   }
 
   /** Draws what is left and puts the frame into an image of its size. */

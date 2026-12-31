@@ -134,6 +134,42 @@ public final class FrameworkCompatibilityTest {
     expect(null, vm.call(clipboard, "getPrimaryClip", "()Landroid/content/ClipData;"));
   }
 
+  private static void mixedPick(Vm vm, Obj app) {
+    Obj host = GuestUri.parse("content://dev.apksim.files/0/a.txt");
+    Obj device = GuestUri.parse("content://com.android.externalstorage.documents/document/primary%3Ab.txt");
+    Intents answer = new Intents();
+    answer.flags = 0x40 | 3; // persistable, read and write
+    answer.data = GuestUri.of(host);
+    answer.clip = (Obj) vm.callStatic(Clips.CLIP, "newRawUri", "(Ljava/lang/CharSequence;Landroid/net/Uri;)" + Clips.CLIP, "picked", host);
+    vm.call(answer.clip, "addItem", "(" + Clips.ITEM + ")V", vm.construct(Clips.ITEM, "(Landroid/net/Uri;)V", device));
+    Providers.of(vm).grant(answer);
+    Object resolver = vm.call(app, "getContentResolver", "()" + Providers.RESOLVER);
+    String take = "takePersistableUriPermission", signature = "(Landroid/net/Uri;I)V";
+    vm.call(resolver, take, signature, device, 3);
+    vm.call(resolver, take, signature, host, 1);
+    rejects(SecurityException.class, () -> vm.call(resolver, take, signature, host, 2));
+  }
+
+  /** The fixture asks for :remote during provider startup. In one process its authority is known but unavailable. */
+  private static void providerProcesses() throws Exception {
+    Apk apk = Apk.read(java.nio.file.Path.of("testapks/process-fixture/process-fixture.apk"));
+    String pkg = apk.manifest().packageName();
+    Vm vm = new Vm(apk.files(), pkg);
+    try (var threads = vm.threads) {
+      vm.framework.manifest = apk.manifest();
+      vm.framework.application(null);
+      Object resolver = vm.call(vm.framework.app, "getContentResolver", "()" + Providers.RESOLVER);
+      String call = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Landroid/os/Bundle;)Landroid/os/Bundle;";
+      expect(null, vm.call(resolver, "call", call, pkg + ".remote", "ask", "process", null));
+      rejects(IllegalArgumentException.class, () -> vm.call(resolver, "call", call, pkg + ".unknown", "ask", "process", null));
+      String acquire = "(Ljava/lang/String;)" + Providers.CLIENT;
+      expect(null, vm.call(resolver, "acquireContentProviderClient", acquire, pkg + ".web"));
+      expect(null, Providers.findLocal(vm, pkg + ".remote"));
+      Obj response = (Obj) vm.call(resolver, "call", call, pkg + ".local", "ask", "process", null);
+      expect(pkg, Extras.values(response).get("answer"));
+    }
+  }
+
   private static void broadcasts(Vm vm, Obj app) {
     List<Object> received = new ArrayList<>();
     Obj receiver = callback("onReceive", received);
@@ -319,8 +355,9 @@ public final class FrameworkCompatibilityTest {
     expect("OVERLAY", modes[modes.length - 1]);
   }
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws Exception {
     platformTable();
+    providerProcesses();
     Vm vm = new Vm(List.of(), "fixture");
     vm.framework.launch("Landroid/app/Activity;");
     Obj app = vm.allocate("Landroid/app/Application;");
@@ -329,6 +366,7 @@ public final class FrameworkCompatibilityTest {
     disabledAutofill(vm, app);
     guestDevices(vm, app);
     guestClipboard(vm, app);
+    mixedPick(vm, app);
     broadcasts(vm, app);
     channels(vm);
     weightedRow(vm, app);

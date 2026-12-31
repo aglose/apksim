@@ -82,30 +82,37 @@ for ($i = 0; $i + 1 -lt $args.Count; $i++) {
   # The build's class archive (ClassArchive.java). A JVM it was not made by ignores it.
   $archive = Join-Path $PSScriptRoot 'work/art.options'
   if (Test-Path -LiteralPath $archive -PathType Leaf) { $vm += "@$archive" }
-  if ($args -ccontains '--allow-native') {
-    $vm += '@' + (Join-Path $PSScriptRoot 'art/jvm-native.options')
-    # The JVM's optimizing compiler pays where native code draws every frame (Flutter), or compiles a bundle of plain
-    # JavaScript (React Native without Hermes bytecode, which starts with c6 1f bc 03).
-    $apk = [string]$args[$args.Count - 1]
-    if (Test-Path -LiteralPath $apk -PathType Leaf) {
-      Add-Type -AssemblyName System.IO.Compression.FileSystem
-      $zip = $null
-      try {
-        $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $apk).ProviderPath)
-        $heavy = [bool]$zip.GetEntry('lib/arm64-v8a/libflutter.so')
-        $bundle = $zip.GetEntry('assets/index.android.bundle')
-        if (-not $heavy -and $bundle) {
-          $in = $bundle.Open()
-          try { $heavy = $in.ReadByte() -ne 0xc6 -or $in.ReadByte() -ne 0x1f -or $in.ReadByte() -ne 0xbc -or $in.ReadByte() -ne 0x03 }
-          finally { $in.Dispose() }
-        }
-        if ($heavy) { $vm += '@' + (Join-Path $PSScriptRoot 'art/jvm-c2.options') }
-      } catch [IO.InvalidDataException] {
-        # Not an APK. The engine says so.
-      } finally {
-        if ($zip) { $zip.Dispose() }
+  # An APK's ARM64 libraries need no option (Main.chooseNative), and a larger heap. The JVM's optimizing compiler pays
+  # where native code draws every frame (Flutter), or compiles a bundle of plain JavaScript (React Native without Hermes
+  # bytecode, which starts with c6 1f bc 03).
+  $native = ($args -ccontains '--allow-native') -or ($args -ccontains '--translate-arm64')
+  $heavy = $false
+  $apk = if ($args.Count) { [string]$args[$args.Count - 1] } else { '' }
+  if ($apk -and -not ($args -ccontains '--no-native') -and (Test-Path -LiteralPath $apk -PathType Leaf)) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = $null
+    try {
+      $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $apk).ProviderPath)
+      foreach ($entry in $zip.Entries) {
+        if ($entry.FullName -clike 'lib/arm64-v8a/*.so') { $native = $true; break }
       }
+      $heavy = [bool]$zip.GetEntry('lib/arm64-v8a/libflutter.so')
+      $bundle = $zip.GetEntry('assets/index.android.bundle')
+      if ($native -and -not $heavy -and $bundle) {
+        $in = $bundle.Open()
+        try { $heavy = $in.ReadByte() -ne 0xc6 -or $in.ReadByte() -ne 0x1f -or $in.ReadByte() -ne 0xbc -or $in.ReadByte() -ne 0x03 }
+        finally { $in.Dispose() }
+      }
+    } catch [IO.InvalidDataException] {
+      # Not an APK. The engine says so.
+    } finally {
+      if ($zip) { $zip.Dispose() }
     }
+  }
+  if ($native) {
+    $vm += '@' + (Join-Path $PSScriptRoot 'art/jvm-native.options')
+    if ($heavy) { $vm += '@' + (Join-Path $PSScriptRoot 'art/jvm-c2.options') }
     # A loaded DLL stays locked until java.exe exits, past the JVM's deleteOnExit hook.
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('apksim-art-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null

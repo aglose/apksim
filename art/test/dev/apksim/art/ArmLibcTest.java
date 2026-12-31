@@ -78,6 +78,21 @@ final class ArmLibcTest {
     check(8, call("__system_property_get", text("ro.build.display.id"), value));
     if (!"TEST.123".equals(mem.string(value, 92))) throw new AssertionError(mem.string(value, 92));
     rt.vm.framework.context.buildProperties = java.util.Map.of();
+    ArtProps props = ArtProps.of(rt.vm);
+    String key = "debug.property";
+    props.set(rt.vm, key, "café", java.util.Map.of());
+    long info = call("__system_property_find", text(key));
+    if (info == 0) throw new AssertionError(key);
+    check(5, call("__system_property_get", text(key), value));
+    check(5, call("__system_property_read", info, 0, value));
+    if (!"café".equals(mem.string(value, 92))) throw new AssertionError(mem.string(value, 92));
+    props.set(rt.vm, key, "", java.util.Map.of());
+    check(info, call("__system_property_find", text(key)));
+    check(0, call("__system_property_read", info, 0, value));
+    check(0, mem.read(value, 1));
+    check(0, call("__android_log_is_loggable", 4, text("Native"), 5));
+    props.set(rt.vm, "log.tag.Native", "D", java.util.Map.of());
+    check(1, call("__android_log_is_loggable", 3, text("Native"), 5));
   }
 
   private void window(long out) {
@@ -147,6 +162,78 @@ final class ArmLibcTest {
     }
     check(before, mem.used());
     mem.free(out);
+  }
+
+  private void limitsAndClocks(long out) {
+    long errno = call("__errno"), pid = call("getpid"), tid = call("gettid");
+    mem.write(out + 16, 8, 123);
+    check(0, call("prlimit", pid, 7, 0, out));
+    check(call("sysconf", 0x0b), mem.read(out, 8));
+    check(FdNumbers.LIMIT, mem.read(out + 8, 8));
+    check(123, mem.read(out + 16, 8));
+    check(0, call("syscall", 261, 0, 7, out, out));
+    mem.write(out, 8, -1);
+    check(-1, call("prlimit64", 0, 7, out, out));
+    check(22, mem.read(errno, 4));
+    check(-1, mem.read(out, 8)); // invalid input and aliased output
+    check(-1, call("getrlimit64", 16, out));
+    check(22, mem.read(errno, 4));
+    check(-1, call("getrlimit", 7, 0));
+    check(14, mem.read(errno, 4));
+    check(0, call("getrlimit", 3, out));
+    check(8L << 20, mem.read(out, 8));
+    check(-1, mem.read(out + 8, 8));
+
+    check(0, call("sched_getparam", tid, out));
+    check(0, mem.read(out, 4));
+    check(0, call("syscall", 119, tid, 0, out));
+    mem.write(out, 4, 1);
+    check(-1, call("sched_setparam", tid, out));
+    check(22, mem.read(errno, 4));
+    check(-1, call("syscall", 120, 0x7fffffff));
+    check(3, mem.read(errno, 4));
+
+    check(0, call("pipe", out));
+    long read = mem.read(out, 4), write = mem.read(out + 4, 4), copy = call("dup", read);
+    mem.write(out, 4, 0); // F_OWNER_TID
+    mem.write(out + 4, 4, tid);
+    check(0, call("fcntl", read, 15, out));
+    mem.write(out + 4, 4, 0x7fffffff);
+    check(-1, call("fcntl", copy, 15, out));
+    check(3, mem.read(errno, 4));
+    check(0, call("syscall", 25, copy, 16, out));
+    check(tid, mem.read(out + 4, 4));
+    for (long fd : new long[]{read, write, copy}) check(0, call("close", fd));
+
+    check(0, call("pthread_getcpuclockid", call("pthread_self"), out));
+    int clock = (int) mem.read(out, 4);
+    check((~(int) tid << 3) | 6, clock);
+    check(0, call("clock_gettime", clock, out));
+    check(0, call("syscall", 114, clock, 0));
+    check(22, call("clock_nanosleep", clock, 0, out, 0));
+    check(-1, call("syscall", 115, clock, 0, out, 0));
+    check(22, mem.read(errno, 4));
+    check(3, call("pthread_getcpuclockid", -1, out));
+
+    // A disarmed timer, then an absolute deadline already past. The kernel writes a 32-bit ID.
+    mem.fill(out, 128, 0);
+    mem.write(out + 12, 4, 1); // SIGEV_NONE
+    mem.write(out + 68, 4, 123);
+    check(0, call("syscall", 107, clock, out, out + 64));
+    long timer = mem.read(out + 64, 4);
+    check(123, mem.read(out + 68, 4));
+    mem.write(out + 8, 8, 1_000_000_000);
+    check(-1, call("syscall", 110, timer, 1, out, 0));
+    check(22, mem.read(errno, 4));
+    mem.write(out + 8, 8, 0);
+    mem.write(out + 24, 8, 1);
+    check(0, call("syscall", 110, timer, 1, out, 0));
+    check(0, call("syscall", 108, timer, out));
+    check(0, mem.read(out + 16, 8));
+    check(0, mem.read(out + 24, 8));
+    check(0, call("syscall", 111, timer));
+    check(-1, call("syscall", 108, timer, out));
+    check(22, mem.read(errno, 4));
   }
 
   private void process(long out) {
@@ -219,6 +306,13 @@ final class ArmLibcTest {
     var task = new java.util.concurrent.FutureTask<Void>(() -> {
       ArmLibcTest other = new ArmLibcTest(rt);
       try {
+        check(state.tid, other.call("pthread_gettid_np", state.threadId));
+        check(0, other.call("pthread_getcpuclockid", state.threadId, out));
+        check((~state.tid << 3) | 6, (int) mem.read(out, 4));
+        check(0, other.call("clock_gettime", mem.read(out, 4), out));
+        check(0, other.call("pthread_getcpuclockid", other.state.threadId, out));
+        int ownClock = (int) mem.read(out, 4);
+        if (ownClock >= 0 || (~ownClock >>> 3) != other.state.tid) throw new AssertionError("bad thread clock " + ownClock);
         check(0, other.call("sigprocmask", 0, 0, out));
         check(0, mem.read(out, 8));
         check(0, other.call("pthread_rwlock_tryrdlock", lock));
@@ -245,6 +339,37 @@ final class ArmLibcTest {
     check(0, call("pthread_rwlock_unlock", lock));
     check(0, call("pthread_rwlock_destroy", lock));
     mem.free(lock);
+  }
+
+  // The device test for glob also starts a shell. Exercise the guest-only part independently.
+  private void glob(long out) {
+    String dir = rt.vm.storage.tempDir() + "/names";
+    check(0, call("mkdir", text(dir), 0700));
+    for (String name : List.of("a", "b", ".hidden")) check(0, call("mkdir", text(dir + "/" + name), 0700));
+    long pattern = text(dir + "/[a-z]"), extra = text(dir + "/.h*"), missing = text(dir + "/no*");
+    int before = mem.used();
+    mem.write(out + 16, 8, 1);
+    check(0, call("glob", pattern, 2 | 8, 0, out)); // DOOFFS | MARK
+    check(2, mem.read(out, 8));
+    check(2, mem.read(out + 8, 8));
+    check(0, call("glob", extra, 1 | 2, 0, out)); // APPEND | DOOFFS
+    long vector = mem.read(out + 32, 8);
+    check(3, mem.read(out, 8));
+    check(1, mem.read(out + 8, 8));
+    check(0, mem.read(vector, 8));
+    int at = 1;
+    for (String suffix : List.of("a/", "b/", ".hidden")) {
+      String name = mem.string(mem.read(vector + 8L * at++, 8));
+      if (!name.equals(dir + "/" + suffix)) throw new AssertionError(name);
+    }
+    check(0, mem.read(vector + 32, 8));
+    call("globfree", out);
+    check(-3, call("glob", missing, 0, 0, out));
+    check(0, call("glob", missing, 16, 0, out)); // NOCHECK
+    check(1, mem.read(out, 8));
+    check(0, mem.read(out + 8, 8));
+    call("globfree", out);
+    check(before, mem.used());
   }
 
   private void nativeFiles(long out) {
@@ -481,13 +606,59 @@ final class ArmLibcTest {
     for (long fd : new long[]{a, b, event, poll}) check(0, call("close", fd));
   }
 
+  private void looperCallbacks(long main, long callback, long out) {
+    Loopers loops = rt.vm.framework.loopers;
+    long fd = call("eventfd", 1, 0x800);
+    // A descriptor already ready at addFd must be delivered, unless removed before dispatch.
+    check(1, call("ALooper_addFd", main, fd, -1, 1, callback, 0));
+    check(1, call("ALooper_removeFd", main, fd));
+    if (loops.dispatch(rt.vm.framework.now())) throw new AssertionError("removed callback still queued");
+    check(1, call("ALooper_addFd", main, fd, -1, 1, callback, 0));
+    check(8, call("read", fd, out, 8));
+    loops.dispatch(rt.vm.framework.now());
+    check(1, call("ALooper_removeFd", main, fd)); // the stale event never ran the zero-returning callback
+    check(1, call("ALooper_addFd", main, fd, -1, 1, callback, 0));
+    check(8, call("write", fd, out, 8));
+    check(8, call("write", fd, out, 8));
+    if (!loops.dispatch(rt.vm.framework.now())) throw new AssertionError("eventfd not dispatched");
+    check(0, call("ALooper_removeFd", main, fd));
+    if (loops.dispatch(rt.vm.framework.now())) throw new AssertionError("duplicate eventfd dispatch");
+    check(1, call("ALooper_addFd", main, fd, -1, 1, callback, 0));
+    check(0, call("close", fd));
+    if (loops.dispatch(rt.vm.framework.now())) throw new AssertionError("closed descriptor still queued");
+
+    // The timer outlives its original fd. Its duplicate has an independent registration.
+    long timer = call("timerfd_create", 1, 0x800);
+    long other = call("dup", timer);
+    check(1, call("ALooper_addFd", main, other, -1, 1, callback, 0));
+    long spec = mem.allocate(32);
+    mem.write(spec + 24, 8, 1);
+    check(0, call("timerfd_settime", timer, 1, spec, 0));
+    check(0, call("close", timer));
+    check(-2, call("ALooper_pollOnce", 0, 0, 0, 0));
+    check(0, call("ALooper_removeFd", main, other));
+    check(0, call("close", other));
+    mem.free(spec);
+
+    long clock = call("AChoreographer_getInstance");
+    if (clock == 0) throw new AssertionError("no main choreographer");
+    call("AChoreographer_registerRefreshRateCallback", clock, callback, out);
+    call("AChoreographer_unregisterRefreshRateCallback", clock, callback, out);
+    check(-3, call("ALooper_pollOnce", 25, 0, 0, 0));
+    call("AChoreographer_postFrameCallback", clock, callback, out);
+    check(-2, call("ALooper_pollOnce", 1000, 0, 0, 0));
+    if (loops.dispatch(rt.vm.framework.now())) throw new AssertionError("pollOnce left its frame queued");
+  }
+
   private void run() throws Exception {
     edges();
     aligned();
     long out = mem.allocate(128);
+    limitsAndClocks(out);
     process(out);
     masksAndLocks(out);
     nativeFiles(out);
+    glob(out);
     sharedDescriptors(out);
     events(out);
     arithmetic();
@@ -582,6 +753,7 @@ final class ArmLibcTest {
     long time = mem.allocate(32);
     mem.write(time + 24, 8, 1);
     long callback = mem.executable(new byte[]{0, 0, (byte) 0x80, 0x52, (byte) 0xc0, 3, 0x5f, (byte) 0xd6}); // return 0
+    looperCallbacks(main, callback, out);
     check(1, call("ALooper_addFd", main, fd, -1, 1, callback, 0));
     check(0, call("timerfd_settime", fd, 1, time, 0));
     if (!rt.vm.framework.loopers.dispatch(rt.vm.framework.now())) throw new AssertionError("timer not dispatched");

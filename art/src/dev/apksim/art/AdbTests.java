@@ -190,7 +190,7 @@ final class AdbTests {
     List<String> cmd = new ArrayList<>(List.of(java.toString(), "-Xmx512m", "-XX:TieredStopAtLevel=1",
         "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"), "-Djava.awt.headless=true", "-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
         "-D" + RADIO_PROPERTY + "=" + radios.snapshot(), "-D" + SETTINGS_PROPERTY + "=true",
-        "-jar", jar.toString(), "--headless", "--timeout", "90", "--no-network", "--network-profile", profile,
+        "-jar", jar.toString(), "--headless", "--timeout", "90", "--no-network", "--no-native", "--network-profile", profile,
         "--bluetooth", Bluetooth.enabled(vm) ? "on" : "off", "--permissions", launch.permissions,
         "--device", launch.device, "--locale", launch.locale, "--instrument", tests.toString()));
     vm.framework.context.identity.appendTo(cmd);

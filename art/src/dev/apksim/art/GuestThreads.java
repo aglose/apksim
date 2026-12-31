@@ -40,7 +40,7 @@ final class GuestThreads implements AutoCloseable {
     volatile Object loader;
     Object group;
     final long id;
-    int tid; // Only read and written by the thread itself.
+    volatile int tid;
     volatile String name;
     volatile int priority = Thread.NORM_PRIORITY;
     int nice; // android.os.Process priority is independent of Java's 1..10 scale. Never renice the host.
@@ -82,11 +82,12 @@ final class GuestThreads implements AutoCloseable {
     int pid = (int) ProcessHandle.current().pid();
     if (thread == main) return pid;
     State state = (State) thread.data;
-    if (state.tid == 0) {
-      if (thread == current.get()) state.tid = kernelTid();
+    if (state.tid == 0) synchronized (state) {
+      if (state.tid == 0 && thread == current.get()) state.tid = kernelTid();
       if (state.tid == 0) {
-        // Portable guest IDs outside Linux's kernel PID range, in the 30 bits that a futex word has for one. Skip the process ID.
-        int id = 0x3fffffff - Math.toIntExact(state.id);
+        // Portable guest IDs above Linux's PID range, leaving space for a CPU clock's
+        // low three bits and sign bit. A futex owner has room for these IDs too.
+        int id = 0x0fffffff - Math.toIntExact(state.id);
         state.tid = id <= pid ? id - 1 : id;
       }
     }
@@ -615,6 +616,12 @@ final class GuestThreads implements AutoCloseable {
         case "interrupted()Z": return Thread.interrupted() ? 1 : 0;
         case "sleep(J)V": Thread.sleep((long) a[0]); return null;
         case "sleep(JI)V": Thread.sleep((long) a[0], (int) a[1]); return null;
+        case "sleep(Ljava/time/Duration;)V":
+          // Thread.sleep(Duration) arrived after the interpreter's minimum JDK.
+          if (a[0] == null) throw new Vm.Thrown(new NullPointerException());
+          long ns = TimeUnit.NANOSECONDS.convert((java.time.Duration) a[0]);
+          if (ns >= 0) Thread.sleep(ns / 1_000_000, (int) (ns % 1_000_000));
+          return null;
         case "yield()V": Thread.yield(); return null;
         case "getDefaultUncaughtExceptionHandler()Ljava/lang/Thread$UncaughtExceptionHandler;": return handler;
         case "setDefaultUncaughtExceptionHandler(Ljava/lang/Thread$UncaughtExceptionHandler;)V": handler = a[0]; return null;

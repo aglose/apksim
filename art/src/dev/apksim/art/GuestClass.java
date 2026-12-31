@@ -79,6 +79,9 @@ final class GuestClass {
       case "descriptorString()Ljava/lang/String;": return GuestDex.original(d);
       case "isInstance(Ljava/lang/Object;)Z": return vm.isInstance(args[0], d) ? 1 : 0;
       case "isEnum()Z": return "Ljava/lang/Enum;".equals(vm.superType(d)) ? 1 : 0;
+      case "getRecordComponents()[Ljava/lang/reflect/RecordComponent;":
+        if ("Ljava/lang/Record;".equals(vm.superType(d))) throw new UnsupportedOperationException("Ljava/lang/Class;." + key + " of a record");
+        return null;
       case "isRecord()Z": return "Ljava/lang/Record;".equals(vm.superType(d)) || "Lcom/android/tools/r8/RecordTag;".equals(vm.superType(d)) ? 1 : 0;
       case "isHidden()Z": case "isSealed()Z": return 0;
       case "getSuperclass()Ljava/lang/Class;":

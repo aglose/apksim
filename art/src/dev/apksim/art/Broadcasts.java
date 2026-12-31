@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Broadcasts inside the one app: receivers registered in code and in the manifest, ordered and sticky ones. Nothing
@@ -31,6 +32,7 @@ final class Broadcasts {
     final boolean ordered, sticky;
     boolean aborted, async, finished;
     Runnable next;
+    CompletableFuture<String> shellResult;
     Pending(boolean ordered, boolean sticky) { this.ordered = ordered; this.sticky = sticky; }
   }
 
@@ -178,7 +180,16 @@ final class Broadcasts {
     if (filter.actions.stream().anyMatch(each -> each.startsWith("android.net."))) network();
     synchronized (this) {
       for (Obj intent : sticky.values()) if (matches(vm, filter, Intents.of(intent))) held.add(intent);
-      if (receiver != null) receivers.add(new Registration(context, receiver, copy(filter), handler, permission));
+      if (receiver != null) {
+        // Several filters of the same receiver use one registration in the activity manager.
+        if (receivers.size() >= 1000 && !runnerReceiver(receiver)) {
+          Set<Obj> distinct = Collections.newSetFromMap(new IdentityHashMap<>());
+          for (Registration r : receivers) if (!runnerReceiver(r.receiver)) distinct.add(r.receiver);
+          if (distinct.size() >= 1000 && !distinct.contains(receiver))
+            throw new Vm.Thrown(new IllegalStateException("Too many receivers, total of 1000, registered for pid: " + Processes.pid()));
+        }
+        receivers.add(new Registration(context, receiver, copy(filter), handler, permission));
+      }
     }
     if (receiver != null) for (Obj intent : held)
       Tasks.post(vm, handler, () -> deliver(context, receiver, Intents.copy(intent), new Pending(false, true)));
@@ -190,6 +201,25 @@ final class Broadcasts {
     from.data = filter;
     IntentFilters.call(vm, IntentFilters.TYPE, "<init>(" + IntentFilters.TYPE + ")V", to, new Object[]{from});
     return (ArtFilter) to.data;
+  }
+
+  // ActivityScenario uses transient receivers to drive its helper activities, even to close a
+  // scenario. Keep this test-runner traffic outside the app's quota so teardown remains possible.
+  private boolean runnerReceiver(Obj receiver) {
+    return vm.instrumentation != null && receiver.type.startsWith("Landroidx/test/core/app/InstrumentationActivityInvoker$");
+  }
+
+  // Follow ContextWrappers, not fields captured by the receiver. An Application registration outlives the screen.
+  synchronized void destroyed(Obj owner) {
+    if (receivers.isEmpty()) return;
+    Object base = owner.data instanceof Screen s ? s.base : owner.data;
+    Set<Obj> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+    receivers.removeIf(r -> {
+      seen.clear();
+      for (Obj at = r.context; at != null && seen.add(at); at = at.data instanceof Obj next ? next : null)
+        if (at == owner || at == base) return true;
+      return false;
+    });
   }
 
   synchronized void unregister(Obj receiver) {
@@ -312,6 +342,14 @@ final class Broadcasts {
       Tasks.post(vm, t.handler, () -> run(t, Intents.copy(peer), pending));
     }
     if (vm.processes != null) vm.processes.broadcast(peer, permission, false);
+    if (vm.framework.peers != null && permission == null && !ordered) vm.framework.peers.broadcast(peer);
+  }
+
+  /** Only the exported, unguarded manifest receiver selected again by the receiving app. */
+  void receivePeer(Obj intent, Info info) {
+    checkedAction(Intents.of(intent).action);
+    Target t = new Target(vm.framework.app instanceof Obj app ? app : null, null, info, null, 0);
+    Tasks.post(vm, null, () -> run(t, intent, new Pending(false, false)));
   }
 
   /** Delivers a broadcast originating from another process or shell/peer to this process's receivers. */
@@ -382,12 +420,26 @@ final class Broadcasts {
     deliver(target.context, Factory.make(vm, Kind.RECEIVER, target.declared.name(), intent), intent, pending);
   }
 
+  /** am broadcast uses the ordered result of the final receiver, including goAsync and abortBroadcast. */
+  void shell(Obj intent, CompletableFuture<String> result) {
+    Pending start = new Pending(true, false);
+    start.shellResult = result;
+    send(intent, null, true, start, null, null);
+  }
+
   private void chain(List<Target> targets, int index, Obj intent, Pending before) {
+    if (before.shellResult != null && (before.aborted || index >= targets.size())) {
+      Extras extras = before.extras == null ? null : Extras.of(before.extras);
+      before.shellResult.complete("result=" + before.code + (before.data == null ? "" : ", data=\"" + before.data + "\"")
+          + (extras == null || extras.values.isEmpty() ? "" : ", extras: " + extras));
+      return;
+    }
     boolean stopped = before.aborted && index < targets.size();
     int at = stopped ? targets.size() - 1 : index;
     if (at >= targets.size() || stopped && at < index) return;
     Target target = targets.get(at);
     Pending pending = new Pending(true, false);
+    pending.shellResult = before.shellResult;
     pending.code = before.code;
     pending.data = before.data;
     pending.extras = before.extras;

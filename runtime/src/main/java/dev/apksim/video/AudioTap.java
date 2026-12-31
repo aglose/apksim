@@ -49,7 +49,7 @@ public final class AudioTap {
   }
 
   /** Whether anyone is listening and wants audio now: the track's write path asks before it copies a byte. */
-  static boolean wanted() {
+  public static boolean wanted() {
     return active;
   }
 
@@ -115,7 +115,12 @@ public final class AudioTap {
    * One write of a track: [pcm16] holds [bytes] bytes of 16-bit PCM (little-endian, native order of a direct buffer),
    * [queuedFrames] frames were still waiting to play at [atMicros] (epoch), just before it was written.
    */
-  static void offer(int track, int rate, int channels, ByteBuffer pcm16, int bytes, long queuedFrames, long atMicros) {
+  public static void offer(int track, int rate, int channels, ByteBuffer pcm16, int bytes, long queuedFrames, long atMicros) {
+    offer(track, rate, channels, pcm16, bytes, queuedFrames, atMicros, false);
+  }
+
+  /** A mixer copying a write in parts knows when more samples are still buffered after this one. */
+  public static void offer(int track, int rate, int channels, ByteBuffer pcm16, int bytes, long queuedFrames, long atMicros, boolean buffered) {
     if (!active || rate <= 0 || channels <= 0) return;
     long presented = atMicros + queuedFrames * 1_000_000L / rate;
     // Who wants which: Opus for a listener that asked, of a track an encoder takes (OpusEncoder.works() probed mono and
@@ -135,7 +140,7 @@ public final class AudioTap {
       ByteBuffer src = pcm16.duplicate().order(ByteOrder.nativeOrder());
       src.position(pcm16.position()).limit(pcm16.position() + frames * frameBytes);
       src.asShortBuffer().get(samples);
-      if (frames > 0) OpusTap.offer(track, rate, channels, samples, frames, presented);
+      if (frames > 0) OpusTap.offer(new OpusTap.Chunk(track, rate, channels, samples, frames, presented, buffered));
     }
     if (!wantPcm) return;
     int chunk = Math.max(1, rate / 50) * frameBytes;  // 20 ms
@@ -157,12 +162,12 @@ public final class AudioTap {
   }
 
   /** The track was released, its writes all returned: its Opus stream (if it has one) ends and its encoder is closed. */
-  static void released(int track) {
+  public static void released(int track) {
     OpusTap.release(track);
   }
 
   /** The track paused, stopped or was flushed: its Opus stream (if it has one) ends, the end of the sound sent now. */
-  static void ended(int track) {
+  public static void ended(int track) {
     OpusTap.end(track);
   }
 

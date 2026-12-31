@@ -46,11 +46,20 @@ final class GuestPaint {
       case "getHinting" -> { return ink.hinting; }
       case "setHinting" -> ink.hinting = (int) a[0];
       case "getColor" -> { return ink.color; }
-      case "getColorLong" -> { return Tones.pack(ink.color); }
-      case "setColor" -> ink.color = a[0] instanceof Long l ? Tones.argb(l) : (int) a[0];
+      case "getColorLong" -> { return ink.packed(); }
+      case "setColor" -> {
+        ink.wide = a[0] instanceof Long l ? l : 0;
+        ink.color = a[0] instanceof Long l ? Tones.argb(l) : (int) a[0];
+      }
       case "getAlpha" -> { return ink.color >>> 24; }
-      case "setAlpha" -> ink.color = (int) a[0] << 24 | ink.color & 0xffffff;
-      case "setARGB" -> ink.color = (int) a[0] << 24 | (int) a[1] << 16 | (int) a[2] << 8 | (int) a[3];
+      case "setAlpha" -> {
+        ink.color = (int) a[0] << 24 | ink.color & 0xffffff;
+        if ((ink.wide & 63) != 0) ink.wide = ink.wide & ~(1023L << 6) | Math.round((ink.color >>> 24) * 1023f / 255) << 6;
+      }
+      case "setARGB" -> {
+        ink.wide = 0;
+        ink.color = (int) a[0] << 24 | (int) a[1] << 16 | (int) a[2] << 8 | (int) a[3];
+      }
       case "getStrokeWidth" -> { return bits(ink.width); }
       case "setStrokeWidth" -> { if (f(a[0]) >= 0) ink.width = f(a[0]); }
       case "getStrokeMiter" -> { return bits(ink.miter); }

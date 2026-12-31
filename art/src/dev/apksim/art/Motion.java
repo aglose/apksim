@@ -111,24 +111,30 @@ final class Motion implements Hosts.Attached {
     for (int id : ids) if ((bits & 1 << id) != 0) n++;
     if (n == 0) return null;
     if (n == ids.length) return this;
-    int[] own = new int[n];
-    float[] px = new float[n], py = new float[n];
+    int[] own = new int[n], indices = new int[n];
     int at = 0, index = -1;
     for (int i = 0; i < ids.length; i++) if ((bits & 1 << ids[i]) != 0) {
       if (i == actionIndex()) index = at;
       own[at] = ids[i];
-      px[at] = xs[i];
-      py[at++] = ys[i];
+      indices[at++] = i;
     }
     Motion m = copy();
     m.ids = own;
-    m.xs = px;
-    m.ys = py;
-    m.history = new ArrayList<>();
+    m.xs = select(xs, indices);
+    m.ys = select(ys, indices);
+    // Samples stay in window coordinates until the receiving view asks for them.
+    if (!history.isEmpty()) m.history.replaceAll(old ->
+        new Old(old.when, select(old.xs, indices), select(old.ys, indices)));
     int masked = masked();
     if (masked == 5 || masked == 6)
       m.action = index < 0 ? 2 : n == 1 ? masked == 5 ? 0 : 1 : masked | index << 8;
     return m;
+  }
+
+  private static float[] select(float[] values, int[] indices) {
+    float[] out = new float[indices.length];
+    for (int i = 0; i < indices.length; i++) out[i] = values[indices[i]];
+    return out;
   }
 
   // ---- the platform's methods ----

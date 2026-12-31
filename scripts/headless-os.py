@@ -51,6 +51,8 @@ class App:
         if self.session.stop.is_set():
             return None
         args = [self.session.launcher, "--no-defaults", "--headless", "--control", "auto"]
+        if self.session.engine == "art":
+            args.extend(("--engine", "art", "--processes", "one", "--no-relaunch-on-exit"))
         for apk in self.session.installed:
             if apk != self.apk:
                 args.extend(("--peer", apk))
@@ -211,7 +213,8 @@ class Route:
 
 
 class Session:
-    def __init__(self, launcher, app, peer, third=None):
+    def __init__(self, launcher, app, peer, third=None, *, engine="apksim"):
+        self.engine = engine
         self.launcher = launcher
         self.stop = asyncio.Event()
         self.failure = None
@@ -341,8 +344,8 @@ class Session:
             dst.send(f"system bind {token} {payload}", token=token)
 
 
-async def run(launcher, *paths):
-    session = Session(launcher, *paths)
+async def run(launcher, *paths, engine="apksim"):
+    session = Session(launcher, *paths, engine=engine)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         asyncio.get_running_loop().add_signal_handler(sig, session.stop.set)
     try:
@@ -360,7 +363,8 @@ async def run(launcher, *paths):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(prog="apksim os --headless", description=__doc__)
+    parser = argparse.ArgumentParser(prog="apksim os --headless", description=__doc__, allow_abbrev=False)
+    parser.add_argument("--engine", choices=("apksim", "art"), default="apksim")
     parser.add_argument("app", type=Path)
     parser.add_argument("peer", type=Path)
     parser.add_argument("third", type=Path, nargs="?")
@@ -371,6 +375,6 @@ if __name__ == "__main__":
     if any(os.path.samefile(a, b) for a, b in itertools.combinations(paths, 2)):
         parser.error("choose different APKs")
     try:
-        sys.exit(asyncio.run(run(sys.argv[1], *paths)))
+        sys.exit(asyncio.run(run(sys.argv[1], *paths, engine=args.engine)))
     except (OSError, RuntimeError, ValueError) as e:
         sys.exit(f"apksim os --headless: {e}")

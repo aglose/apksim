@@ -27,6 +27,7 @@ import android.hardware.display.DisplayManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.Uri
 import android.os.LocaleList
 import android.os.PersistableBundle
 import android.os.Process
@@ -283,6 +284,12 @@ class SystemServicesUpgradeTest {
   }
 
   // ---- The clipboard
+
+  @Test
+  fun aCopiedUriReadsOnlyTheTextTheProviderShares() {
+    val item = ClipData.Item(Uri.parse("content://${app.packageName}.shared/excerpt"))
+    assertEquals("the test", item.coerceToText(app).toString())
+  }
 
   /** Text copied through one context's ClipboardManager is pasted by an EditText, over its selection; listeners hear it. */
   @Test

@@ -16,7 +16,7 @@ final class CrashRecord {
 
   private static final Pattern OWN = Pattern.compile("(?m)^(?:Caused by: )?java\\.lang\\.(?:NoClassDefFoundError(?!: Could not initialize class)"
       + "|NoSuchMethodError|NoSuchFieldError|AbstractMethodError|VerifyError|IllegalAccessError|IncompatibleClassChangeError|ClassFormatError|ClassNotFoundException)\\b");
-  /** The default engine loads an app's native libraries without being asked to (`--allow-native`). */
+  /** The other engine may load a library that this one cannot. */
   private static final Pattern LIBRARY = Pattern.compile("(?m)^(?:Caused by: )?java\\.lang\\.UnsatisfiedLinkError\\b");
 
   /** Whether an app's exception is of a kind that is likely the engine's fault. */

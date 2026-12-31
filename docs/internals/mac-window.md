@@ -8,6 +8,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 `apksim os` uses `native/shell.m`. With `--window background` it orders the window behind the active one
 as an accessory app. `APKSIM_STANDBY=0` skips the shell's pool as well as the launcher's standby handoff.
 
+With `os --engine art` the shell skips the default standby pool and supplies the other APKs
+on the command line. No dynamic `system peer`, `appicon` output file or notification watch.
+ART's Control accepts `surfacewatch` after authentication. SharedSurface takes the engine's
+redraw callback for first attach and back pressure. ScreenStream copies the guest image into
+a reusable direct BGRA buffer only while watched and visible. Home and an empty stack leave
+the shell's last frame intact. `sysbars` supplies contrast and hidden state. The shell's
+`--size` is in pixels, hence `px@320dpi` on the child's command line. Checked without a
+window through surfaceclient.m on both engines, including a peer started without an activity.
+Task switching, input and presentation in the actual Mac window have not been checked on ART.
+
 With `os --shared-jvm TRUSTED_DIR` the shell has one ShellApp named Workspace and one surface feed.
 The three-pane icon, slot, card and open/close operations belong to the whole group. The launcher
 starts Workspace.apk headless with desktop.jar and one to five peer manifests. The single ASCII digit

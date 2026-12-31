@@ -39,11 +39,18 @@ final class OpusTap {
   static final long JOIN_US = 30_000;
   static final long QUIET_NS = 25_000_000L;
   static final long END_US = 40_000;
+  // ART copies a voice as it mixes it. While samples remain queued, a late wake is not an end: it will catch up.
+  // Bound the wait by the page's playout delay in case the listener switches codecs or the mixer goes away.
+  static final long BUFFERED_US = 120_000;
   static final long IDLE_NS = 30_000_000_000L;
   static final int MAX_QUEUED = 1000;  // 20 s of 20 ms chunks
 
   /** One write of a track; [frames] {@link #RELEASE} or {@link #END} for those events. */
-  record Chunk(int track, int rate, int channels, short[] pcm, int frames, long presented) {}
+  record Chunk(int track, int rate, int channels, short[] pcm, int frames, long presented, boolean buffered) {
+    Chunk(int track, int rate, int channels, short[] pcm, int frames, long presented) {
+      this(track, rate, channels, pcm, frames, presented, false);
+    }
+  }
 
   private static final int RELEASE = -1, END = -2;
 
@@ -74,7 +81,7 @@ final class OpusTap {
   }
 
   /** One write of a track, its 16-bit samples interleaved: queued for the encoding thread (dropped when it is behind). */
-  static void offer(int track, int rate, int channels, short[] pcm, int frames, long presented) {
+  static void offer(Chunk chunk) {
     synchronized (OpusTap.class) {
       if (thread == null || !thread.isAlive()) {
         thread = new Thread(OpusTap::run, "apksim-audio-opus");
@@ -86,7 +93,7 @@ final class OpusTap {
       QUEUED.decrementAndGet();
       return;
     }
-    QUEUE.offer(new Chunk(track, rate, channels, pcm, frames, presented));
+    QUEUE.offer(chunk);
   }
 
   /** The app released the track ({@link ShadowSimAudioTrack}), its writes all done: its stream ends and its encoder is closed, in turn. */
@@ -216,6 +223,7 @@ final class OpusTap {
     long inFrames;  // input frames since
     long outFrames;  // 48 kHz frames sent since (whole packets)
     long lastInputNs;
+    long endDelayUs;
     final byte[] packet = new byte[1500];
 
     Stream(int track, int rate, int channels, Encoder enc, Consumer<String> sink) {
@@ -232,6 +240,7 @@ final class OpusTap {
     void add(Chunk c, long nowNs) {
       long expected = inBase + inFrames * 1_000_000L / rate;
       lastInputNs = nowNs;
+      endDelayUs = c.buffered ? BUFFERED_US : END_US;
       // Times set again from this chunk's, the samples going on: a packet in progress takes the new times.
       if (open && Math.abs(c.presented - expected) > JOIN_US) inBase = c.presented - inFrames * 1_000_000L / rate;
       if (!open) {
@@ -252,17 +261,17 @@ final class OpusTap {
 
     /**
      * Whether the track stopped writing ({@link #QUIET_NS}) and what it wrote has played ({@link #END_US} past the time of
-     * its last sample): the sound has ended, and its partial frame goes out padded.
+     * its last sample, or {@link #BUFFERED_US} with more sound queued): its partial frame goes out padded.
      */
     boolean partialDue(long nowUs, long nowNs) {
       if (!open || nowNs - lastInputNs < QUIET_NS) return false;
-      return writtenEnd() + END_US <= nowUs;
+      return writtenEnd() + endDelayUs <= nowUs;
     }
 
     /** How long until {@link #partialDue} would say so, in ns (Long.MAX_VALUE with no stream going). */
     long untilDueNs(long nowUs, long nowNs) {
       if (!open) return Long.MAX_VALUE;
-      return Math.max(QUIET_NS - (nowNs - lastInputNs), (writtenEnd() + END_US - nowUs) * 1000L);
+      return Math.max(QUIET_NS - (nowNs - lastInputNs), (writtenEnd() + endDelayUs - nowUs) * 1000L);
     }
 
     /** When the stream's last input sample plays. */

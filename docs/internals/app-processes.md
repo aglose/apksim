@@ -180,6 +180,19 @@ dump and listening ports for both cases.
   the target APK. The last test closes the hub after its listener callbacks and before the guest threads and database.
   A surviving child stops the run before a worker can accept another unit. Closing a hub unregisters its shutdown
   hook so the worker can collect the old guest. The default engine's test restriction above still applies to it.
+- **Clipboard.** The default process holds it (`Clips.current`, `Clips.set`). The others ask it each time and hear of a
+  change. A copy too large for a transaction stays off the clipboard, with a line in the log, as on the default engine.
+- **Parcel bytes.** `Parcels` keeps the cursor apart from the written size. A seek past the end raises
+  the reported size until the cursor comes back. A write there must fit the existing capacity.
+  A short read stays put. A read across a live object advances but returns zero or null, and a write
+  across it throws. These rules, the UTF-16 terminator and array padding follow the API 37 measurements
+  in `ParcelBufferTest`. Only the default engine reads its old Java stream format.
+  Strong binders and raw descriptors have 24-byte slots. A binder also has a four-byte stability word.
+  The handle and descriptor tags distinguish those slots from the four-byte markers for platform
+  objects (including typed `ParcelFileDescriptor`s). Only a whole slot with its side entry carries
+  a reference through `appendFrom` or Binder. Truncating the slot releases the entry, even if the same
+  bytes later become visible again. `ParcelDescriptorTest` checks mixed descriptor transfers and failed
+  overwrites. `ParcelRoundTripTest` checks a binder list and a binder value across processes.
 - **Calls.** `ArtBinders` keeps guest handles and proxies over `BinderLink`. With nested calls enabled, a callback in a
   synchronous call chain runs on the waiting thread, so it can take a monitor that thread holds. `linkToDeath` connects
   even for a proxy that has never been called. The recipient gets the dead proxy if it implements `binderDied(IBinder)`.
@@ -211,6 +224,12 @@ dump and listening ports for both cases.
   opened only by a killed child. A recovery or checkpoint failure leaves the previous slot image intact.
 - **Components.** The same process rules as above apply to services, providers, broadcasts, jobs, notifications,
   permissions and Keystore keys. Provider clients keep the authority with the remote binder for `call` and `applyBatch`.
+  `Providers.findLocal` checks the provider's process before consulting the cache or creating an instance,
+  including when another process requests its binder. Only `android:multiprocess` allows a local copy elsewhere.
+  In single-process mode `vm.processes` is null, so the old check in the remote routing code missed first use
+  (`ContentProviderStartupTest`, issue 799). A call to an enabled provider whose process cannot run in this mode
+  returns null, while an unknown authority still throws. `FrameworkCompatibilityTest` checks both with the
+  process fixture, whose local provider asks for the remote one during startup.
   Service callbacks use a fresh registration number on the process binder after each bind. Unbind and death remove
   that registration and its death listener, so a delayed callback cannot reach the next binding.
   The scheduling process keeps the work queue. A remote `JobService` calls back on each `dequeueWork` and

@@ -43,6 +43,10 @@ its icon and status, and all are above the apps in the list with their titles to
 - Timers count with SystemClock.elapsedRealtime, from `WearHome.tick`. A message posted for the next second would keep `settle` from ever answering.
 
 ## Tiles
+
+ART's `LauncherTest` declares its synthetic tiles and watch face on the quiet gaps fixture. Their
+services return null on binding, so navigation and selection run without a renderer. The optional
+Wear APKs test rendered pixels separately. A manifest alone cannot serve the carousel's bind request.
 A swipe to the left on the face, or `launcher tiles`, leads to the app's tiles and Wear widgets (`WearTiles.carousel`): all of them, in the order of `tile list`,
 which has the widgets last. A
 swipe goes to the next or the one before, and before the first is the face. `tile show` puts one there too and needs no activity for it, so

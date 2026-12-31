@@ -50,6 +50,23 @@ public final class ArmJniTest {
   /** A string made with a constructor is the app's object until native code reads it. A wrong reference ends the call. */
   private static void strings(ArmRuntime rt, ArmJni.Refs refs, ArmCpu cpu) throws Exception {
     int outer = refs.push();
+    long bytes = rt.mem.allocate(8);
+    cpu.x[1] = bytes;
+    cpu.x[2] = 1;
+    rt.mem.write(bytes, 2, 0xd83d);
+    check("\ud83d".equals(refs.ref(rt.jni.call(163, cpu, refs)))); // a UTF-16 unit on its own
+    rt.mem.put(bytes, new byte[]{'a', (byte) 0xf0, (byte) 0x9f, 0});
+    check("a?".equals(refs.ref(rt.jni.call(167, cpu, refs)))); // incomplete character
+    rt.mem.put(bytes, new byte[]{(byte) 0xed, (byte) 0xa0, (byte) 0xbd, (byte) 0xed, (byte) 0xba, (byte) 0x80, 0});
+    cpu.x[1] = rt.jni.call(167, cpu, refs); // modified UTF-8 in, standard UTF-8 out
+    check(rt.jni.call(168, cpu, refs) == 4);
+    cpu.x[2] = 0;
+    cpu.x[3] = 2;
+    cpu.x[4] = bytes;
+    rt.mem.fill(bytes, 8, 0x55);
+    rt.jni.call(221, cpu, refs);
+    check(rt.mem.read(bytes, 8) == 0x55555500809a9ff0L);
+    rt.mem.free(bytes);
     Vm.Obj made = rt.vm.allocate("Ljava/lang/String;");
     rt.vm.call(made, "<init>", "([C)V", (Object) "own".toCharArray());
     check("own".equals(refs.ref(refs.local(made))));
@@ -69,7 +86,7 @@ public final class ArmJniTest {
   public static void main(String[] args) throws Exception {
     Path apk = Path.of("testapks/arm64-fixture/arm64-fixture.apk");
     Vm vm = new Vm(List.of(), "test.jni");
-    vm.natives.enable(apk, true);
+    vm.natives.enable(apk, GuestNatives.Mode.INTERPRET);
     ArmRuntime rt = vm.natives.armRuntime();
     ArmCpu cpu = new ArmCpu(rt.mem);
     ArmJni.Refs refs = rt.jni.new Refs();
@@ -103,7 +120,7 @@ public final class ArmJniTest {
     String value = "a\0\u00e9\u6c34\ud83d\ude80";
     long string = refs.local(value);
     cpu.x[1] = string;
-    check(rt.jni.call(168, cpu, refs) == 14);
+    check(rt.jni.call(168, cpu, refs) == 12); // ART uses four bytes for a pair, two for NUL.
     long buffer = rt.jni.call(169, cpu, refs);
     cpu.x[1] = buffer;
     long decoded = rt.jni.call(167, cpu, refs);

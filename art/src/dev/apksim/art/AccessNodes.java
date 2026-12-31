@@ -205,12 +205,24 @@ final class AccessNodes {
     return new Rectangle(edge[0], edge[1], edge[2] - edge[0], edge[3] - edge[1]);
   }
 
-  /** One node behind a view, as a screen reader would get it. Bounds are in window pixels. */
+  /** Scrolling past an edge can invert either axis. Keep the position of an exact edge contact. */
+  static Rectangle screenBounds(Obj info) {
+    Rectangle r = (Rectangle) Beans.value(info, "BoundsInScreen", RECT);
+    return r == null || r.width < 0 || r.height < 0 ? new Rectangle() : r;
+  }
+
+  static boolean offscreen(Vm vm, Obj info) {
+    Object extras = Beans.value(info, "extras", "Landroid/os/Bundle;");
+    return extras != null && (int) vm.call(extras, "getBoolean", "(Ljava/lang/String;)Z", "AccessibilityNodeInfo.offscreen") != 0;
+  }
+
+  /** One node behind a view, as a screen reader would get it. Bounds are in screen pixels. */
   record Node(Obj view, Object provider, int id, Rectangle bounds, String text, String hint, String description, String type,
               String role, String resource, String state, boolean clickable, boolean enabled, boolean editable, boolean password, boolean scrollable,
               boolean selected, boolean checkable, boolean checked, boolean focused, boolean visible, boolean holds) {
-    boolean perform(Vm vm, int action) {
-      return (int) vm.call(provider, "performAction", "(IILandroid/os/Bundle;)Z", id, action, null) != 0;
+    boolean perform(Vm vm, int action) { return perform(vm, action, null); }
+    boolean perform(Vm vm, int action, Obj args) {
+      return (int) vm.call(provider, "performAction", "(IILandroid/os/Bundle;)Z", id, action, args) != 0;
     }
     int x() { return bounds.x + bounds.width / 2; }
     int y() { return bounds.y + bounds.height / 2; }
@@ -230,31 +242,57 @@ final class AccessNodes {
   /** Every node of a view's provider in reading order, without the view's own. */
   static List<Node> read(Vm vm, Obj view, Object provider) {
     List<Node> nodes = new ArrayList<>();
-    walk(vm, view, provider, HOST, nodes, new HashSet<>());
+    walk(vm, view, provider, HOST, nodes, new HashSet<>(), hostClip(view));
     return nodes;
   }
 
-  private static void walk(Vm vm, Obj view, Object provider, int id, List<Node> out, Set<Integer> seen) {
+  // A provider reports screen coordinates even when a scroller clips its host. Compute the clip once
+  // for the whole tree. Children may overflow a non-clipping parent, but explicit clips always apply.
+  private static Rectangle hostClip(Obj view) {
+    if (!(view.data instanceof Widget host)) return null;
+    Win win = host.attachedWin();
+    if (win == null) return null;
+    Rectangle clip = new Rectangle(-win.x, -win.y, host.vm.framework.width, host.vm.framework.height);
+    for (View v = host; v instanceof Widget w && !clip.isEmpty(); v = v.parent) {
+      if (w != host && w instanceof Group g && g.clipChildren)
+        clip = clip.intersection(w.global().createTransformedShape(new Rectangle(w.width, w.height)).getBounds());
+      if (w.clipBounds != null) {
+        Rectangle local = rect(w.vm, w.clipBounds);
+        if (local.isEmpty()) return new Rectangle(); // rotating a line can give it a nonempty bounding box
+        clip = clip.intersection(w.global().createTransformedShape(local).getBounds());
+      }
+    }
+    clip.translate(win.x, win.y);
+    return clip;
+  }
+
+  private static void walk(Vm vm, Obj view, Object provider, int id, List<Node> out, Set<Integer> seen, Rectangle clip) {
     if (!seen.add(id)) return;
     Obj info = (Obj) vm.call(provider, "createAccessibilityNodeInfo", "(I)" + INFO, id);
     if (info == null) return;
-    if (id != HOST) out.add(node(vm, view, provider, id, info));
+    if (id != HOST) out.add(node(vm, view, provider, id, info, clip));
     // A child that is a real view is among the views already.
-    for (Object child : new ArrayList<>(children(info))) if (child instanceof Integer next) walk(vm, view, provider, next, out, seen);
+    for (Object child : new ArrayList<>(children(info))) if (child instanceof Integer next) walk(vm, view, provider, next, out, seen, clip);
   }
 
   static Node node(Vm vm, Obj view, Object provider, int id, Obj info) {
-    Rectangle bounds = (Rectangle) Beans.value(info, "BoundsInScreen", RECT);
+    return node(vm, view, provider, id, info, id == HOST ? null : hostClip(view));
+  }
+
+  private static Node node(Vm vm, Obj view, Object provider, int id, Obj info, Rectangle clip) {
+    Rectangle bounds = screenBounds(info);
+    boolean visible = flag(info, "visibleToUser") && bounds.intersects(0, 0, vm.framework.width, vm.framework.height)
+        && (clip == null || bounds.intersects(clip)) && !offscreen(vm, info);
     Object extras = Beans.value(info, "extras", "Landroid/os/Bundle;");
     Object role = extras == null ? null : vm.call(extras, "getCharSequence", "(Ljava/lang/String;)Ljava/lang/CharSequence;",
         "AccessibilityNodeInfo.roleDescription");
     String type = text(info, "className");
     type = type.substring(type.lastIndexOf('.') + 1);
-    return new Node(view, provider, id, bounds == null ? new Rectangle() : bounds, text(info, "text"), text(info, "hintText"),
+    return new Node(view, provider, id, bounds, text(info, "text"), text(info, "hintText"),
         text(info, "contentDescription"), type, role != null ? Framework.text(role) : type, text(info, "viewIdResourceName"), text(info, "stateDescription"),
         flag(info, "clickable") || has(info, CLICK), flag(info, "enabled"), flag(info, "editable"), flag(info, "password"),
         flag(info, "scrollable") || has(info, SCROLL_FORWARD) || has(info, SCROLL_BACKWARD), flag(info, "selected"), flag(info, "checkable"),
-        (int) Beans.value(info, "checked", "I") == 1, flag(info, "focused"), flag(info, "visibleToUser"), has(info, LONG_CLICK));
+        (int) Beans.value(info, "checked", "I") == 1, flag(info, "focused"), visible, has(info, LONG_CLICK));
   }
 
   private static String text(Obj info, String name) { return Framework.text(Beans.value(info, name, "Ljava/lang/CharSequence;")); }

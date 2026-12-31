@@ -59,6 +59,34 @@ def fixture_apk(folder, jdk, name):
         z.write(out / "classes.dex", "classes.dex")
 
 
+def cross_apks(folder):
+    fixture_apk(folder, local_jdk(), "crossapp")
+    aapt, android = android_sdk()
+    template = (ROOT / "scripts/shared-jvm/crossapp/AndroidManifest.xml").read_text()
+    specs = [
+        ("dev.apksim.crossalpha", "Alpha", "ALPHA"),
+        ("dev.apksim.crossbeta", "Beta", "BETA"),
+        ("dev.apksim.crossgamma", "Gamma", "GAMMA"),
+    ]
+    packages = [pkg for pkg, _, _ in specs]
+    apks = [folder / "crossapp.apk"]
+    for pkg, label, suffix in specs[1:]:
+        manifest = folder / f"{pkg}.xml"
+        manifest.write_text(
+            template
+            .replace("dev.apksim.crossalpha", pkg)
+            .replace('android:label="Alpha"', f'android:label="{label}"')
+            .replace("_ALPHA", f"_{suffix}")
+        )
+        apk = folder / f"{pkg}.apk"
+        subprocess.run([aapt, "link", "-I", android, "--manifest", manifest, "-o", apk],
+                       check=True, timeout=10)
+        with ZipFile(apk, "a") as out:
+            out.write(folder / "crossapp/classes.dex", "classes.dex")
+        apks.append(apk)
+    return packages, apks
+
+
 def local_jdk():
     return subprocess.check_output(['bash', '-c', 'ROOT=$PWD; source scripts/jdk.sh; printf %s "$JDK"'],
                                   cwd=ROOT, text=True)

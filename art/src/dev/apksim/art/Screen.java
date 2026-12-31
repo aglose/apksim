@@ -33,11 +33,12 @@ final class Screen {
   Obj resultData;
   ArtManifest.Info info;
   Screen caller;
-  int processId;
+  int processId, peerToken;
   Obj remote; // process Binder, only on the hub's stand-in
   boolean remoteEnded, remoteTransparent;
   Screen parent; // an embedded activity lives in a parent's content, outside the task stack
   boolean childDestroyed;
+  Object resultKey = new Object(); // follows the activity through replacement, read only on the main thread
   final ArrayDeque<Framework.Result> results = new ArrayDeque<>();
   boolean leaving, noHistory, wantsFocus;
   Boolean outsideFinishes; // unless set, the theme decides
@@ -153,6 +154,7 @@ final class Screen {
   }
 
   void closeWindows() {
+    Broadcasts.of(vm).destroyed(activity);
     window.close();
     for (Win w : List.copyOf(fw.windows.all)) if (w.owner == this) fw.windows.remove(w);
   }

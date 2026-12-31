@@ -65,6 +65,7 @@ final class AdbShell {
         }
         return Bluetooth.ble(app.vm, arg);
       }
+      if (line.equals("timezone") || line.startsWith("timezone ")) return Commands.timezone(app.vm, line.substring(8).trim());
       if (line.equals("thermal") || line.startsWith("thermal ")) return Commands.device(app.vm, "thermal", line.substring(7).trim());
       if (line.equals("sensor") || line.startsWith("sensor ")) return Commands.device(app.vm, "sensor", line.substring(6).trim());
       if (line.equals("location") || line.startsWith("location ")) return Commands.device(app.vm, "location", line.substring(8).trim());
@@ -151,6 +152,8 @@ final class AdbShell {
     String redirect = " </dev/null";
     if (transport != null && line.startsWith("rm ") && line.endsWith(redirect))
       line = line.substring(0, line.length() - redirect.length());
+    line = line.stripLeading();
+    if (line.startsWith("/system/bin/")) line = line.substring("/system/bin/".length());
     List<String> a = words(line);
     if (a.size() >= 2 && a.get(0).equals("cmd") && a.get(1).equals("package")) {
       a.remove(0);
@@ -490,10 +493,13 @@ final class AdbShell {
             return command("rec" + (trimmed.isEmpty() ? "" : " " + trimmed)) + "\n";
           }
           case "ping", "quit", "device", "fold", "bars", "sysfs", "skin", "touchmode", "window", "ambient",
-              "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "locale", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "renderer", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
+              "sensor", "thermal", "bluetooth", "biometrics", "ble", "health", "location", "locale", "timezone", "rotate", "appearance", "fontscale", "config", "display", "frames", "fps", "renderer", "settle", "type64", "package", "stats", "activity", "stack", "nodes", "viewtree", "insets", "redraw",
               "tap", "tap-text", "swipe", "drag", "touch", "pinch", "wheel", "hover", "key", "type",
               "keyboard", "permission", "back", "backgesture", "home", "resume", "lock", "unlock", "recreate", "process-death",
-              "open", "logcat" -> { return command(String.join(" ", a.subList(1, n))) + "\n"; }
+              "open", "logcat", "clipboard", "memory", "windows", "tasks", "a11y", "alarms", "clear-text", "paste" -> { return command(String.join(" ", a.subList(1, n))) + "\n"; }
+          case "pick" -> { // of the device's files only: `pick` itself also lends the app one of the Mac's
+            return command(("pick-device " + String.join(" ", a.subList(2, n))).strip()) + "\n";
+          }
           default -> throw new IOException("unsupported adb control command");
         }
       }
@@ -517,6 +523,11 @@ final class AdbShell {
         return "";
       }
       case "svc", "cmd" -> {
+        if (a.get(0).equals("cmd") && n == 4 && verb.equals("alarm") && a.get(2).equals("set-timezone")) {
+          if (!a.get(3).matches("[A-Za-z0-9_+./-]+")) throw new IOException("invalid time zone");
+          command("timezone " + a.get(3));
+          return "";
+        }
         // Only fixed translations. Never pass arbitrary shell text to the control channel.
         String request = switch (String.join(" ", a)) {
           case "cmd connectivity airplane-mode enable" -> "network offline";
@@ -552,7 +563,14 @@ final class AdbShell {
             throw new IOException("unknown package");
           }
           if (n != i + 2 || !a.get(i).equals(pkg) || !a.get(i + 1).matches("[A-Za-z0-9_.]+")) break;
-          command("permission " + verb + " " + a.get(i + 1));
+          String permission = a.get(i + 1);
+          Permissions permissions = app.context.permissions;
+          // UiAutomation can simulate a lost install-time permission (e.g. pre-31 Bluetooth).
+          // External adb and the control channel can still change only declared runtime grants.
+          if (control == null && app.vm.instrumentation != null && permissions.declared(permission)
+              && Objects.equals(Permissions.level(permission), Permissions.NORMAL))
+            permissions.automate(permission, verb.equals("grant"));
+          else command("permission " + verb + " " + permission);
           return "";
         }
         if (n == 3 && verb.equals("list") && args.equals("features")) {
@@ -598,6 +616,7 @@ final class AdbShell {
         return "Events injected: 1\n";
       }
       case "am" -> {
+        if (verb.equals("broadcast")) return broadcast(a.subList(2, n));
         if (verb.equals("start")) {
           String target = null, action = null, category = null;
           boolean scoped = false;
@@ -632,20 +651,38 @@ final class AdbShell {
       case "dumpsys" -> {
         // The default process's only, as on the default engine; `apksim jobs` lists every process's.
         if (verb.equals("jobscheduler") && n == 2) return Jobs.of(app.vm).dumpsys();
+        if (verb.equals("alarm") && n == 2) return GuestAlarms.of(app.vm).dumpsys();
         if (verb.equals("bluetooth_manager") && n == 2) return command("bluetooth") + "\n";
-        if (verb.equals("activity") && (n == 2 || args.equals("activities") || args.equals("top")))
-          return "mResumedActivity: ActivityRecord{u0 " + pkg + "/" + command("activity") + "}\n";
-        if (verb.equals("window") && (n == 2 || args.equals("windows")))
-          return "mCurrentFocus=Window{u0 " + pkg + "/" + command("activity") + "}\n";
+        boolean window = verb.equals("window") && (n == 2 || args.equals("windows"));
+        if (window || verb.equals("activity") && (n == 2 || args.equals("activities") || args.equals("top"))) {
+          // Instrumentation can inspect the window manager before launching its first activity.
+          String activity = dispatch("activity");
+          if (activity.equals("error: no activity") || activity.equals("none"))
+            return window ? "mCurrentFocus=null\n" : "mResumedActivity: null\n";
+          if (activity.startsWith("error:")) throw new IOException(activity.substring(6).strip());
+          return (window ? "mCurrentFocus=Window{u0 " : "mResumedActivity: ActivityRecord{u0 ") + pkg + "/" + activity + "}\n";
+        }
         if (verb.equals("package") && args.equals(pkg) && app.manifest != null)
           return "Package [" + pkg + "]\n  versionCode=" + app.manifest.longVersionCode()
               + " targetSdk=" + app.manifest.targetSdk() + "\n  versionName=" + app.manifest.versionName() + "\n";
       }
+      case "touch" -> {
+        if (n < 2) break;
+        for (String name : a.subList(1, n)) {
+          AdbSync.Location path = location(name);
+          if (!path.files().create(path.path(), false) && !path.files().modified(path.path(), System.currentTimeMillis()))
+            throw new IOException("cannot touch file");
+        }
+        return "";
+      }
       case "ls" -> {
-        if (n != 2) break;
-        String[] names = location(verb).children();
+        boolean all = n == 3 && (verb.equals("-a") || verb.equals("-A"));
+        if (!all && n != 2) break;
+        String[] names = location(a.get(n - 1)).children();
         if (names == null) throw new IOException("not a directory");
-        return names.length == 0 ? "" : String.join("\n", names) + "\n";
+        StringBuilder out = new StringBuilder(verb.equals("-a") ? ".\n..\n" : "");
+        for (String name : names) if (all || !name.startsWith(".")) out.append(name).append('\n');
+        return out.toString();
       }
       case "mkdir" -> {
         boolean parents = n == 3 && verb.equals("-p");
@@ -671,13 +708,77 @@ final class AdbShell {
     throw new IOException("unsupported shell command or arguments: " + a.get(0));
   }
 
+  private String broadcast(List<String> args) throws IOException {
+    Intents intent = new Intents();
+    try {
+      Iterator<String> words = args.iterator();
+      while (words.hasNext()) {
+        String option = words.next(), value = words.next();
+        switch (option) {
+          case "-a" -> intent.action = value;
+          case "-p" -> intent.packageName = value;
+          case "-n" -> {
+            intent.component = Component.parse(value);
+            if (intent.component == null) throw new IOException("invalid broadcast component");
+          }
+          case "-d" -> intent.data = new GuestUri(value);
+          case "-t" -> intent.mimeType = value;
+          case "-c" -> {
+            if (intent.categories == null) intent.categories = new LinkedHashSet<>();
+            intent.categories.add(value);
+          }
+          case "--user" -> {
+            if (!Set.of("0", "current", "all").contains(value)) throw new IOException("unknown user");
+          }
+          case "--es" -> intent.extras().values.put(value, words.next());
+          case "--ei" -> intent.extras().values.put(value, Integer.decode(words.next()));
+          case "--el" -> intent.extras().values.put(value, Long.decode(words.next()));
+          case "--ef" -> intent.extras().values.put(value, Float.valueOf(words.next()));
+          case "--ez" -> intent.extras().values.put(value, Boolean.valueOf(words.next()));
+          default -> throw new IOException("unsupported am broadcast option: " + option);
+        }
+      }
+    } catch (NoSuchElementException | NumberFormatException e) {
+      throw new IOException("missing or invalid broadcast argument");
+    }
+    if (intent.action == null && intent.component == null) throw new IOException("expected broadcast action or component");
+
+    // UiAutomation can run on main. Pump the guest queue there so onReceive and finish can return a result.
+    boolean main = app.vm.threads.isMain();
+    if (main && app.loopers.held()) throw new IOException("main looper is paused");
+    CompletableFuture<String> result = new CompletableFuture<>();
+    Runnable send = () -> {
+      try { Broadcasts.of(app.vm).shell(Intents.peer(intent), result); }
+      catch (RuntimeException e) { result.completeExceptionally(e); }
+    };
+    if (main) send.run();
+    else app.loopers.postMain(send);
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    try {
+      while (main && !result.isDone() && System.nanoTime() < end) {
+        if (!app.loopers.dispatch(app.now())) Thread.sleep(1);
+      }
+      return "Broadcast completed: " + result.get(Math.max(0, end - System.nanoTime()), TimeUnit.NANOSECONDS) + "\n";
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("broadcast interrupted", e);
+    } catch (ExecutionException | TimeoutException e) {
+      throw new IOException("broadcast failed", e);
+    }
+  }
+
   private Map<String, String> defaultProps() {
     String device = "apksim_" + app.profile.kind();
     Map<String, String> props = new TreeMap<>(Map.of("ro.product.name", "apksim", "ro.product.model", device,
         "ro.product.device", device, "ro.build.version.sdk", Integer.toString(ArtManifest.DEVICE_SDK),
         "ro.build.version.release", "17", "ro.product.cpu.abi", "arm64-v8a", "ro.product.cpu.abilist", "arm64-v8a",
         "ro.product.cpu.abilist64", "arm64-v8a", "ro.sf.lcd_density", Integer.toString(app.dpi), "sys.boot_completed", "1"));
+    // The shell sees a simulated serial even when apps have no serial permission.
+    props.put("ro.serialno", "apksim-" + Processes.pid());
+    props.put("ro.boot.serialno", props.get("ro.serialno"));
+    props.put("ro.build.display.id", "ART");
     props.put("apksim.package", pkg);
+    for (String key : List.of("ro.product.locale", "persist.sys.locale")) props.put(key, ArtProps.of(app.vm).get(app.vm, key));
     return props;
   }
 

@@ -76,7 +76,7 @@ public final class GuestDexTest {
       Obj first = vm.construct(DEX, init, path, null, path + "!/lib/arm64-v8a", vm.loaders.app());
       String owner = load(vm, first, type).descriptor();
       denied(() -> vm.natives.loadChild(owner, "sensor", false));
-      vm.natives.enable(installed, true);
+      vm.natives.enable(installed, GuestNatives.Mode.INTERPRET);
       vm.networkAllowed = true;
       denied(() -> vm.natives.loadChild(owner, "sensor", false));
       vm.networkAllowed = false;

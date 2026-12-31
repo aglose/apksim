@@ -181,11 +181,19 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   See [two apps](../multi-app.md#two-app-measurements) and [three apps](../multi-app.md#three-app-measurements).
   `crossapp-check.py` also starts a peer with `--no-activity` after a launch that populated its class hints.
   HotSpot's class-load log must show its MainActivity only after `system activate`, with the binding intact.
+- `scripts/art-os-check.py` (by hand, both engines built and the Android SDK installed) builds
+  the three CrossApp fixtures in a directory with spaces. Checks headless lazy startup, separate
+  PIDs, nested results and extras, implicit launch, peer death, package visibility, a cold broadcast
+  and activation in place. On a Mac it attaches the shell's IOSurface client to the first and
+  third apps (`surfacewatch-check --still`). It opens no window.
 - `scripts/build-art.sh` compiles the optional DEX engine from `art/src`, `Axml` and `DexFile`, separately
-  from the runtime build. The PowerShell build gives javac an argument file of relative source paths
+  from the runtime build. Both builds give javac `@art/src/runtime-sources.args` for the classes shared with the default engine,
+  so a new dependency such as the frame stream or audio tap reaches Windows too. PowerShell passes the ART sources in a second file of relative paths
   so a deep checkout stays under the Windows command line limit. `scripts/art-jdk.sh` selects a JDK for Bash and the Unix checks in
   `scripts/art_jdk.py`. An explicit `APKSIM_JDK` wins. Otherwise prefer a compiler with the stable foreign
   API for SQLite. The Python launcher checks can use Windows PowerShell or pwsh on Windows.
+  Outside `dev/` and jar metadata, only the XML adapters built from `art/src/org/apache/harmony/xml/`
+  and their nested classes are allowed. Android exposes their names through the JAXP factories.
   `scripts/art-check.py` checks that jar, runs the instruction, framework, asset and
   guest file, worker, graphics and optional SQLite and Compose tests, then uses real APKs for control, authentication, screenshots, locale and failure cases.
   `testapks/platform-fixture` prints what platform classes answer (`expected.txt`) and the calls on its fragments (`parts.txt`, the
@@ -233,7 +241,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   The checked-in APK contains no native code. `testapks/issues-fixture/build.sh` rebuilds it
   with SDK 36. The regular interpreter check also runs its four managed activities in FrameworkTest.
   `scripts/focus-check.py --engine art` repeats the existing phone and TV focus check on the interpreter.
-- `scripts/art-corpus.py` runs tracked fixtures or local trusted APKs in fresh interpreter processes.
+- `scripts/art-corpus.py` runs tracked fixtures or local trusted APKs in fresh interpreter processes with `--no-native`,
+  including the Phoenix helper. `--trusted-arm64` replaces it with `--translate-arm64` for the three native fixtures and
+  the sample native surface only. `native_drivers` in `art-check.py` checks these arguments and the standby names in `bench.py`.
   `--pinned` selects named builds using `corpus.py`’s verified fetcher and cache.
   `--sample-activities` enumerates the binary manifest in the built APK. `--rounds N` flags inconsistent
   outcomes. `--jobs N` bounds simultaneous JVMs. `--require-all` also fails on known unsupported inputs and guest exceptions.
@@ -1770,6 +1780,10 @@ third changes the installation path and keeps the state folder. Both paths conta
 JDK catches accidental use of JAVA_HOME. The check also verifies the SQLite, service plugin, WebView and
 Maestro files in the package.
 
+scripts/art-serve-check.py (Mac, in `mac-native`) starts `apksim serve --engine art` and runs serve-link, serve-skin (with Chrome),
+inspector-check, serve-audio and serve-check on it, about 5 minutes. `--only link,skin` takes 10 s.
+The `beam` leg runs `beam-check.py --only art` on the keyboard fixture with a loopback agent and temporary state.
+
 scripts/art-sandbox-check.py (Mac, in `mac-native`) tries what ART's sandbox forbids from a shell with the launch's exact
 profile, from an app's JNI method and from a plugin, and each again with `--no-sandbox`, where it must succeed. It then
 checks native opt-in, offline ARM64 translation, ARM64 libraries on the processor, outputs, slot isolation during saves and a read-only release with its
@@ -1790,6 +1804,11 @@ lifetime and Parcel arrays. The CI job `portable-clients` builds Android clients
 On the Mac, `scripts/portable-pilot-check.py` runs the fusedloc,
 wearable and portable debug fixtures sequentially with networking disabled. See
 `examples/service-plugin/README.md` for offline builds and the client versions.
+scripts/picker-check.py ENGINE APP.apk answers the test app's file, folder, save and camera requests and
+counts its shares, on either engine (about 30 s). It starts its own headless instance. CI runs it on ART here,
+and ci-smoke.sh runs the longer list on the default engine.
+scripts/engine-answers-check.py APP.apk sends the same control commands to both engines and compares the
+answers. Add a command there when ART learns it. What may differ is listed at its top.
 scripts/art-automation-check.py compares JUnit XML
 test identities with the default engine for whole, isolated and sharded ART runs, then drives
 the offline MCP server over stdio. With --compose-apks pointing to the sample's outputs/apk

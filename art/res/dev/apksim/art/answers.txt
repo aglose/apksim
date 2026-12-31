@@ -233,11 +233,6 @@ getDefaultAdapter()Landroid/nfc/NfcAdapter; null
 [android/nfc/NfcAdapter]
 getDefaultAdapter(Landroid/content/Context;)Landroid/nfc/NfcAdapter; null
 
-# Camera2 is handled by Camera. No legacy camera.
-[android/hardware/Camera]
-getNumberOfCameras()I 0
-open()Landroid/hardware/Camera; null
-
 # No USB or companion devices. Biometrics handles the simulated reader and screen lock.
 [android/hardware/usb/UsbManager]
 getDeviceList()Ljava/util/HashMap; []

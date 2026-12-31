@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Times launches: Enter to window, and Enter to first app frame.
-Usage: bench.py RUNS APK [APK...] [--engine apksim|art] [--allow-native] [--translate-arm64] [--cold|--warm] [--mem] [--headless] [--load N[,N...]]
+Usage: bench.py RUNS APK [APK...] [--engine apksim|art] [--allow-native] [--translate-arm64] [--no-native] [--cold|--warm] [--mem] [--headless] [--load N[,N...]]
 
 Cold launches start a JVM (APKSIM_STANDBY=0). Warm ones are handed to a standby (Standby.java), the normal case on a
 Mac once anything has launched from this folder: each waits until the standby is ready, as it is when launches are
@@ -10,8 +10,9 @@ seconds apart. Both are measured unless --cold or --warm is given.
 `stats` footprintMb (the physical footprint, as `footprint PID` shows it) before quitting; with warm launches, the
 standby's footprint too. With --engine art on a Mac, warm launches need --headless, or APKSIM_ART_WINDOW_STANDBY=1
 for a window; otherwise a window measures cold ones. On Windows, where every launch is cold, the benchmark
-starts the jar directly so a waiting PowerShell process is not needed per launch.
---allow-native opts into native code for a trusted ART APK. Host JNI has unrestricted access and drops --no-network.
+starts the jar directly so a waiting PowerShell process is not needed per launch. ARM64 APKs containing Flutter or
+an Android JS bundle also run cold only. Asking for --warm explicitly on a cold-only APK fails.
+--no-native disables APK libraries. --allow-native permits host JNI for a trusted ART APK and omits --no-network unless requested.
 Add --translate-arm64 to force ARM64 interpretation and keep --no-network. Any failed launch makes the benchmark exit nonzero.
 
 --load N[,N...] also times launches on a busy machine: N processes each spinning on a core while the launch runs (N a
@@ -20,7 +21,7 @@ Each round takes one quiet launch and one for each N, in turn, so a loaded figur
 minute beside it; the standby for a loaded launch boots before the load starts, as one that waited for its launch has.
 --load-qos background|utility|default starts the spinners at that QoS (default: default, what a build's compilers
 and another session's JVMs run at; macOS only). --headless launches without a window."""
-import os, re, socket, statistics, subprocess, sys, threading, time
+import os, re, socket, statistics, subprocess, sys, threading, time, zipfile
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 argv = sys.argv[1:]
 cores = os.cpu_count() or 1
@@ -54,12 +55,13 @@ if engine not in ("apksim", "art"):
     sys.exit("--engine apksim|art")
 native = "--allow-native" in argv
 translate = "--translate-arm64" in argv
-if native and engine != "art":
-    sys.exit("--allow-native requires --engine art and a trusted APK")
-if translate and not native:
-    sys.exit("--translate-arm64 requires --allow-native")
-if native and not translate and "--no-network" in argv:
-    sys.exit("--allow-native cannot enforce --no-network")
+disabled = "--no-native" in argv
+if (native or translate or disabled) and engine != "art":
+    sys.exit("native options require --engine art")
+if disabled and (native or translate):
+    sys.exit("--no-native cannot be combined with --allow-native or --translate-arm64")
+if native and not translate and "--no-network" in argv and sys.platform != "darwin":
+    sys.exit("--allow-native cannot enforce --no-network outside the Mac sandbox")
 if engine == "art":
     if "--headless" not in argv and "--mem" not in argv and (sys.platform != "linux" and os.environ.get("APKSIM_ART_WINDOW_STANDBY") != "1"):
         if "--warm" in argv:
@@ -68,6 +70,8 @@ if engine == "art":
 args = [a for a in argv if not a.startswith("--")]
 headless = "--headless" in argv
 if engine == "art" and os.name == "nt":
+    if "--warm" in argv:
+        sys.exit("ART launches on Windows are cold only")
     argv.append("--cold")
 modes = [m for m in ("cold", "warm") if "--" + m in argv] or ["cold", "warm"]
 if len(args) < 2 or not args[0].isdigit() or int(args[0]) < 1:
@@ -76,18 +80,37 @@ runs = int(args[0])
 launcher = os.path.join(root, "apksim")
 client = os.path.join(root, "work", "runtime", "apksim-client")
 mem = "--mem" in argv
-launch_cmd = [launcher]
-if engine == "art":
+
+
+def launch_plan(apk):
+    """Command and standby name for this APK, or None for a cold-only launch (art_warm and the client's native_code)."""
+    if engine != "art":
+        return [launcher, "--no-network"], "n"
+    arm = heavy = False
+    if not disabled:
+        try:
+            with zipfile.ZipFile(apk) as archive:
+                names = set(archive.namelist())
+            arm = any(n.startswith("lib/arm64-v8a/") and n.endswith(".so") for n in names)
+            heavy = arm and ("lib/arm64-v8a/libflutter.so" in names or "assets/index.android.bundle" in names)
+        except (OSError, zipfile.BadZipFile):
+            heavy = True  # The client leaves unreadable APKs to the cold launcher.
+    cmd = [launcher]
     if os.name == "nt":
         import art_jdk
-        launch_cmd = art_jdk.windows_launcher(native, next((a for a in args[1:] if art_jdk.computes_natively(a)), None))
-    launch_cmd += ["--engine", "art"]
-if not native or translate:
-    launch_cmd.append("--no-network")
-if native:
-    launch_cmd.append("--allow-native")
-if translate:
-    launch_cmd.append("--translate-arm64")
+        cmd = art_jdk.windows_launcher(native or translate or arm, apk)
+    cmd += ["--engine", "art"]
+    if not native or translate or "--no-network" in argv:
+        cmd.append("--no-network")
+    if native:
+        cmd.append("--allow-native")
+    if translate:
+        cmd.append("--translate-arm64")
+    if disabled:
+        cmd.append("--no-native")
+    flags = "a" + ("n" if "--no-network" in cmd else "") + ("c" if mem else "")
+    flags += ("j" if native or arm else "") + ("" if mem or headless else "d")
+    return cmd, None if heavy or os.name == "nt" else flags
 
 
 def ctl(port, cmd):
@@ -103,7 +126,7 @@ def footprint_mb(pid):
     return None if not m else float(m[1]) * {"KB": 1 / 1024, "MB": 1, "GB": 1024}[m[2]]
 
 
-def launch_mem(apk, env):
+def launch_mem(launch_cmd, apk, env):
     """One launch, held 5 s past its first frame: (window ms, first frame ms, footprint MB)."""
     p = subprocess.Popen(launch_cmd + ["--headless", "--control", "auto", apk], stderr=subprocess.PIPE,
                          stdout=subprocess.DEVNULL, text=True, env=env)
@@ -165,17 +188,15 @@ class Load:
             p.wait()
 
 
-# The standby's name (the launcher's FLAGS, or art_warm's for --engine art). Its key has the state folder in it.
-flags = "n" if engine == "apksim" else "a" + ("n" if "--no-network" in launch_cmd else "") + ("c" if mem else "") + ("j" if native else "") + ("" if mem or "--headless" in argv else "d")
 key = root + (":" + os.environ["APKSIM_HOME"] if os.environ.get("APKSIM_HOME") else "")
 
 
-def standby_socket():
+def standby_socket(flags):
     return subprocess.run([client, "sock", key, flags], capture_output=True, text=True).stdout.strip()
 
 
-def standby_ready(timeout=20):
-    sock = standby_socket()
+def standby_ready(flags, timeout=20):
+    sock = standby_socket(flags)
 
     def ready():
         # The ART engine's has its name before its JVM has started. Its log says when it waits.
@@ -193,19 +214,20 @@ def standby_ready(timeout=20):
     return ready()
 
 
-def launch(apk, mode, load):
+def launch(launch_cmd, flags, apk, mode, load):
     """One launch under `load` spinners: (window ms, first frame ms, footprint MB, standby MB), each None if unknown."""
     env = dict(os.environ)
     standby = None
     if mode == "cold":
         env["APKSIM_STANDBY"] = "0"
     elif engine == "art":
+        env["APKSIM_ART_REQUIRE_WARM"] = "1"
         env["APKSIM_STANDBY"] = "1"  # on Linux only launches that ask for one use it
-    if mode == "warm" and not standby_ready():
+    if mode == "warm" and not standby_ready(flags):
         print("standby did not come up", file=sys.stderr)
         return None
     if mem and mode == "warm":
-        sock = standby_socket()
+        sock = standby_socket(flags)
         try:
             standby = footprint_mb(int(open(sock + ".pid").read().strip()))
         except (OSError, ValueError):
@@ -213,7 +235,7 @@ def launch(apk, mode, load):
     with Load(load):
         env["APKSIM_T0"] = str(int(time.time() * 1000))
         if mem:
-            w, f, fp = launch_mem(apk, env)
+            w, f, fp = launch_mem(launch_cmd, apk, env)
         else:
             cmd = launch_cmd + ["--exit-after-first-frame"] + (["--headless"] if headless else []) + [apk]
             p = subprocess.run(cmd, capture_output=True, text=True, env=env)
@@ -228,7 +250,12 @@ def launch(apk, mode, load):
 
 failed = False
 for apk in args[1:]:
+    launch_cmd, flags = launch_plan(apk)
     for mode in modes:
+        if mode == "warm" and flags is None:
+            print(f"{os.path.basename(apk):32} cold only (no compatible ART standby)")
+            failed |= "--warm" in argv
+            continue
         if mode == "warm" and not os.path.exists(client):
             failed = True
             print(f"{os.path.basename(apk):32} warm: no standby client (scripts/build-native.sh)")
@@ -237,7 +264,7 @@ for apk in args[1:]:
         window, frame, fps, standbys = ({c: [] for c in conditions} for _ in range(4))
         for _ in range(runs):
             for load in conditions:
-                got = launch(apk, mode, load)
+                got = launch(launch_cmd, flags, apk, mode, load)
                 if got is None:
                     break
                 w, f, fp, standby = got

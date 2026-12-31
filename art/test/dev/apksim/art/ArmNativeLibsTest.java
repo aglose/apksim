@@ -178,6 +178,17 @@ final class ArmNativeLibsTest {
     check(0xfc00, mem.read(mem.read(out, 8), 2));
     call("AndroidBitmap_unlockPixels", state.env, ref);
     check(0xffff8200, pixels[0]);
+    image.config = "RGBA_F16";
+    image.space = Tones.space(vm, 3);
+    image.putHalf(1, 0x3c00b40038004100L);
+    check(406913024, call("AndroidBitmap_getDataSpace", state.env, ref));
+    check(0, call("AndroidBitmap_lockPixels", state.env, ref, out));
+    at = mem.read(out, 8);
+    check(0x3c00b40038004100L, mem.read(at + 8, 8));
+    mem.write(at, 8, 0x3c0000003c004000L);
+    check(0, call("AndroidBitmap_unlockPixels", state.env, ref));
+    check(0x3c0000003c004000L, image.halves()[0]);
+    check(0xffffff00, pixels[0]);
     check(-1, call("AndroidBitmap_getInfo", state.env, state.refs.local("text"), out));
   }
 
@@ -396,6 +407,10 @@ final class ArmNativeLibsTest {
     mem.write(cfgAttrs + 8, 4, 0x3033); mem.write(cfgAttrs + 12, 4, 1); // PBUFFER
     mem.write(cfgAttrs + 16, 4, 0x3038); // EGL_NONE
     long cfgs = mem.allocate(8), numCfg = mem.allocate(4);
+    check(1, call("eglChooseConfig", dpy, cfgAttrs, 0, 0, numCfg));
+    check(1, mem.read(numCfg, 4)); // Only the backing RGBA config is enumerated in native EGL.
+    check(1, call("eglGetConfigs", dpy, 0, 0, numCfg));
+    check(1, mem.read(numCfg, 4));
     check(1, call("eglChooseConfig", dpy, cfgAttrs, cfgs, 1, numCfg));
     check(1, mem.read(numCfg, 4));
     check(1, call("eglGetConfigs", dpy, cfgs, 0, numCfg));

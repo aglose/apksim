@@ -31,6 +31,7 @@ final class HostHooks {
     GuestDocuments.install(TABLE);
     GuestSecurity.install(TABLE);
     GuestStack.install(TABLE);
+    GuestStackWalker.install(TABLE);
     GuestSerial.install(TABLE);
     GuestRegex.install(TABLE);
     install(TABLE);
@@ -50,6 +51,10 @@ final class HostHooks {
     if (FieldUpdater.handles(owner)) return (vm, self, a) -> FieldUpdater.invoke(vm, owner, name, self, a);
     if (Handles.handles(owner)) return Handles.op(owner, name, desc);
     if (GuestLoaders.handles(owner)) return (vm, self, a) -> vm.loaders.invoke(owner, name, key, self, a);
+    if (name.equals("iterator") || name.equals("listIterator")) {
+      Core.Op iterator = GuestListIterators.op(owner, name, desc);
+      if (iterator != null) return iterator;
+    }
     Class<?> c = name.equals("toArray") ? HostApi.type(owner) : null;
     if (c != null && Collection.class.isAssignableFrom(c)) {
       return switch (desc) {
@@ -276,12 +281,17 @@ final class HostHooks {
     t.on(field, "<init>(Ljava/lang/String;Ljava/lang/Class;Z)V", (vm, self, a) -> { ((Obj) self).data = new StreamField((String) Objects.requireNonNull(a[0]), (Vm.Type) Objects.requireNonNull(a[1]), (int) a[2] != 0); return null; });
     // The guest's archives come from its own files and from the APK, never from a host path.
     for (String zip : new String[]{"Ljava/util/zip/ZipFile;", "Ljava/util/jar/JarFile;"})
-      for (String args : new String[]{"Ljava/lang/String;", "Ljava/io/File;", "Ljava/io/File;I", "Ljava/lang/String;Z", "Ljava/io/File;Z",
-          "Ljava/io/File;Ljava/nio/charset/Charset;", "Ljava/lang/String;Ljava/nio/charset/Charset;"})
+      for (String args : new String[]{"Ljava/lang/String;", "Ljava/io/File;", "Ljava/io/File;I", "Ljava/lang/String;Z", "Ljava/io/File;Z", "Ljava/io/File;ZI",
+          "Ljava/io/File;ILjava/nio/charset/Charset;", "Ljava/io/File;Ljava/nio/charset/Charset;", "Ljava/lang/String;Ljava/nio/charset/Charset;"}) {
+        int mode = args.indexOf('I', args.indexOf(';')), verify = args.indexOf(";Z");
+        boolean charset = args.endsWith("Charset;");
         t.on(zip, "<init>(" + args + ")V", (vm, self, a) -> {
-          GuestZip.open(vm, (Obj) self, a[0] instanceof String path ? path : vm.storage.pathOf(Objects.requireNonNull(a[0])));
+          GuestZip.open(vm, (Obj) self, a[0] instanceof String path ? path : vm.storage.pathOf(Objects.requireNonNull(a[0])), verify < 0 || (int) a[1] != 0,
+              mode < 0 ? java.util.zip.ZipFile.OPEN_READ : (int) a[verify < 0 ? 1 : 2],
+              charset ? (java.nio.charset.Charset) vm.bridge.toHost(Objects.requireNonNull(a[a.length - 1], "charset"), java.nio.charset.Charset.class) : java.nio.charset.StandardCharsets.UTF_8);
           return null;
         });
+      }
   }
 
   /** ClassValue over guest classes: the values each instance has computed. */

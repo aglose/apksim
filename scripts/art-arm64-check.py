@@ -40,10 +40,10 @@ def check_apk(launcher):
         for name in names:
             header = apk.read(name)[:20]
             check(header.startswith(b"\x7fELF\x02\x01") and header[18:20] == b"\xb7\0", name)
-    # A launch without consent must leave the native libraries disabled.
-    result = subprocess.run([*launcher, "--engine", "art", "--headless", "--exit-after-first-frame", APK],
+    # The libraries stay out when asked to.
+    result = subprocess.run([*launcher, "--engine", "art", "--headless", "--no-native", "--exit-after-first-frame", APK],
                             cwd=ROOT, env=ENV, capture_output=True, timeout=45)
-    check(result.returncode == 10 and b"JNI disabled" in result.stderr, (result.returncode, result.stderr))
+    check(result.returncode == 10 and b"--no-native" in result.stderr, (result.returncode, result.stderr))
 
 
 def reference(tmp):
@@ -139,16 +139,25 @@ def run(tmp, launcher, apk, cycles=0, warmup=False, native=False):
 
 
 def check_native_choices(launcher, tmp):
-    """What keeps the libraries off the processor: an offline launch, a missing loader."""
-    result = subprocess.run([*launcher, "--engine", "art", "--headless", "--allow-native", "--no-network", "--exit-after-first-frame", APK],
+    """Check sandbox policy, ABI selection for a mixed APK, and fallback without the Mac loader."""
+    result = subprocess.run([*launcher, "--engine", "art", "--headless", "--allow-native", "--no-network", "--no-sandbox", "--exit-after-first-frame", APK],
                             cwd=ROOT, env=ENV, capture_output=True, timeout=45)
     check(result.returncode == 2 and b"first-frame" not in result.stderr, (result.returncode, result.stderr))
+    # A matching host asset in a mixed APK must not divert the default launch to host JNI.
+    mixed = tmp / "mixed.apk"
+    shutil.copy(APK, mixed)
+    with zipfile.ZipFile(mixed, "a") as apk:
+        apk.writestr("assets/apksim/jni/macos-arm64/libother.dylib", b"unused")
+    for flags, expected in (([], b"running ARM64 Android libraries natively"), (["--no-sandbox"], b"interpreting ARM64")):
+        result = subprocess.run([*launcher, "--engine", "art", "--headless", "--no-network", *flags, "--exit-after-first-frame", mixed],
+                                cwd=ROOT, env=ENV, capture_output=True, timeout=60)
+        check(result.returncode == 0 and expected in result.stderr and b"first-frame" in result.stderr, result.stderr[-2000:])
     shutil.copy(ROOT / "work/art.jar", tmp / "art.jar")  # without runtime/libartelf.dylib beside it
     result = subprocess.run([art_jdk.tool("java"), "@art/jvm.options", "-Djava.awt.headless=true", "-jar", tmp / "art.jar", "--headless",
                              "--allow-native", "--exit-after-first-frame", APK], cwd=ROOT, env=ENV, capture_output=True, timeout=60)
     check(result.returncode == 0 and b"first-frame" in result.stderr
           and b"interpreting ARM64 Android libraries: this installation has no runtime/libartelf.dylib" in result.stderr, result.stderr[-2000:])
-    print("An offline launch without --translate-arm64 is refused, and a missing loader leaves the libraries to the interpreter")
+    print("Host JNI refused offline outside the sandbox, mixed APK used ARM64, missing loader used the interpreter")
 
 
 def main():

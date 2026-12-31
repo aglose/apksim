@@ -176,8 +176,8 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
 - `android:paddingStart` and `paddingEnd` win over `padding`. An app without `android:supportsRtl` stays left to right,
   and its start and end values only fill in for a missing left or right (`Framework.relative`).
 - `Core` restricts host calls to selected public library types. `GuestReflection` reads DEX metadata
-  and APK resources. The private JNI loader is opt-in (native.md). `--translate-arm64` requires
-  `--allow-native` and interprets the APK's ARM64 slice even when it could run on the processor. `GuestFiles` caps each virtual filesystem
+  and APK resources. The private loader of host JNI builds is opt-in (native.md). `--translate-arm64`
+  interprets the APK's ARM64 slice even when it could run on the processor. `GuestFiles` caps each virtual filesystem
   at 1,024 entries and 8 MiB. `Resources` reads scalar entries and small assets. A JDK 22+ build adds
   `art/ffm/Sqlite.java`. On macOS, the string form of the library lookup reaches SQLite even when it
   is only in the dyld shared cache. The adapter binds system SQLite on demand, uses memory-only databases and denies ATTACH,
@@ -201,6 +201,10 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   Headless mode draws the first frame and screenshots. Before reporting the frame, Main checks again
   for worker failures during rasterization. The EGL fixture exposed a race in one-shot launches when a
   surface callback failed after the initial check. Frame counts include layout updates without pixels.
+- `-XX:SoftRefLRUPolicyMSPerMB=5` in `art/jvm.options` keeps a `SoftReference` for about 2 s after its last use. With 0, two young
+  collections without a use cleared it. Kotlin's reflection keeps all it has read of a class that way, and reading it again
+  can fill the 8 MiB eden twice: MockK, which reflects at each call, then never got on (half the runs of its tests with
+  10,000 calls of one mock; none of 9 since). Idle memory of the test app is the same (81 MB).
 - `art/jvm.options` starts at 24 MiB with a young generation of 16 (`-XX:NewSize=16m -XX:SurvivorRatio=2`, 8 MiB of eden and two
   survivor spaces of 4). It may grow to 48 (`MaxNewSize`), which only a full collection does, to a sixth of the old
   generation: a standby's last one before the hand-off (`Standby.roomForLaunch`) makes room for what a warm launch allocates, and the
@@ -926,11 +930,23 @@ sizes and a round watch display is rectangular in the interpreter.
 Warm launches for `--engine art`: headless ones, `--instrument` runs and, on Linux, windows. User page: docs/art.md "Warm launches". They share the default engine's
 names, claims, pool and refill rules ("Warm launches" above) and nothing of its JVM.
 
+- `apksim os --engine art` keeps each child cold. The Mac sandbox must name each `--peer`
+  APK individually as a read-only input. PeerApps reads those manifests before Application.onCreate.
+  It uses the same system lines and routing tokens as the default runtime but ART's own Intent
+  parcel bytes, so do not mix engines in a session. The receiving JVM resolves the explicit target
+  again and checks export, enabled state and permissions. The system token stays on Screen across
+  recreation. The caller tracks its own request code independently. See [the limits](../multi-app.md#using-the-art-engine).
+
 - **Who may be warm** is `art_warm` in the launcher: an allow-list of options, because a standby's sandbox, JVM options and
   environment were fixed before the launch was typed. An option missing from it launches cold. When adding one, ask whether the
   sandbox profile, a JVM option or a file access depends on it. The name says what was fixed: `a`, then `n` no network, `s` no
-  sandbox, `c` a control port, `j` `--allow-native`, `t` an instrumentation run, `d` a window. `t` and `d` never share a
+  sandbox, `c` a control port, `j` native libraries, `t` an instrumentation run, `d` a window. `t` and `d` never share a
   standby with an ordinary launch.
+- **Native libraries** load without an option (`Main.chooseNative`), and need other JVM options (`art/jvm-native.options`). The launcher
+  asks for `q`, and the client reads the APK's list of files (`native_code`): `j` with an ARM64 library, no letter without,
+  and a cold launch for what needs C2 as well (Flutter, a JavaScript bundle). The next standby has the settled name. A cold
+  launch looks with `tail | grep`. `bench.py` picks the same standby for each APK. It sets `APKSIM_ART_REQUIRE_WARM=1`
+  for a warm measurement so the launcher fails if it would start a JVM, including after a failed hand-off.
 - **Instrumentation** (`t`). Its sandbox adds the default Test Storage folder and nothing else, so `--bundles`, `--coverage`,
   `--record`, `--test-outputs` and movies start cold. The launcher names the test APK in `-Dapksim.art.test=`, the client
   opens it as a second descriptor, and the standby makes a copy as it does of the app's. `Standby.testApk` is what `Main` then
@@ -973,6 +989,9 @@ without a check in CI.
 
 ### The ART sandbox
 
+For `apksim beam --engine art`, the launcher instead takes the beam profile, offline with no slot grants.
+It uses only `art_exec` from the script below to close open descriptors (serve-and-beam.md).
+
 `scripts/art-sandbox.sh` (sourced only for `--engine art` on a Mac, `--no-sandbox` not typed) writes the profile and the
 launcher execs `sandbox-exec -p PROFILE java ...`, which keeps the PID. User page: docs/art.md "The Mac sandbox".
 It is not the default engine's profile, whose rules forbid a list of places: this one denies all writes and the private
@@ -996,6 +1015,8 @@ is no second parser of the options. The launcher marks raw `--jvm` arguments by 
   `ioctl`s are denied, as `TIOCSTI` types into it.
 - **Data slots.** The rule names the package's folder, and only the APK knows the package. With `--data-slots` alone a short
   JVM (`Apk.main`) reads it first, in the same sandbox without network, with the regular manifest reader's size limit.
+  The reader sends JVM warnings to stderr. A class archive left over during a build can otherwise put a
+  warning on stdout beside the package name and make a valid name fail validation.
   `DataSlot.save` prefixes the temporary file with the slot image name, so another slot name cannot read the pending write.
 - **Instrumentation.** The launcher resolves test outputs before changing folders. Only the two named report directories
   and the Test Storage `googletest` subtree get read and write grants. Broad output roots and linked storage are refused.

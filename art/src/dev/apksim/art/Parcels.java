@@ -12,8 +12,8 @@ import java.util.TreeMap;
 
 /**
  * android.os.Parcel in Android's own layout: little endian, everything padded to four bytes, UTF-16 strings with their
- * length and a terminator. What has no bytes of its own on a phone either (binders, file descriptors) sits in a side table,
- * and so do platform objects this engine keeps in its own form. marshall() turns what it can into bytes and refuses the rest, by name.
+ * length and a terminator. A side table holds the live references behind binder and file descriptor slots, and
+ * platform objects this engine keeps in its own form. marshall() turns what it can into bytes and refuses the rest.
  */
 final class Parcels implements AutoCloseable {
   static final String TYPE = "Landroid/os/Parcel;", CREATOR = "Landroid/os/Parcelable$Creator;", PARCELABLE = "Landroid/os/Parcelable;";
@@ -25,7 +25,12 @@ final class Parcels implements AutoCloseable {
       "Ljava/lang/NullPointerException;", "Ljava/lang/IllegalStateException;", "Landroid/os/NetworkOnMainThreadException;",
       "Ljava/lang/UnsupportedOperationException;"};
 
-  private ByteBuffer data = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+  // The existing platform marker OBJECT is also Android's null binder type. Live references use
+  // flat_binder_object handles, so their width survives ArtBinders' byte and side-table transfer.
+  private static final int HANDLE = 0x73682a85, FD = 0x66642a85, FLAT = 24, STABILITY = 12;
+  // A zero-length array can be read at the end of even a zero-size buffer, but not before allocation.
+  private static final ByteBuffer UNALLOCATED = ByteBuffer.allocate(0);
+  private ByteBuffer data = UNALLOCATED;
   private int position, size;
   private final TreeMap<Integer, Object> objects = new TreeMap<>();
 
@@ -61,21 +66,22 @@ final class Parcels implements AutoCloseable {
   @Override public void close() { discard(objects); }
 
   int rawSize() { return Math.max(size, position); }
-  byte[] rawBytes() { return Arrays.copyOf(data.array(), rawSize()); }
+  byte[] rawBytes() {
+    if (rawSize() > LIMIT) throw new Vm.Thrown(new IllegalArgumentException(TOO_LARGE));
+    return Arrays.copyOf(data.array(), rawSize());
+  }
   TreeMap<Integer, Object> sideObjects() { return objects; }
   int position() { return position; }
   void setPosition(int pos) { position = pos; }
 
   void restoreRaw(byte[] raw, Map<Integer, Object> restored) {
-    data = ByteBuffer.wrap(raw.length == 0 ? new byte[64] : raw.clone()).order(ByteOrder.LITTLE_ENDIAN);
+    data = ByteBuffer.wrap(raw.clone()).order(ByteOrder.LITTLE_ENDIAN);
     size = raw.length;
     position = 0;
     discard(objects);
     objects.putAll(restored);
   }
 
-  void writeBinder(Object binder) { writeObject(binder); }
-  Obj readBinder(Vm vm) { return (Obj) readObject(vm); }
   void writeRawBytes(byte[] bytes) { writeBytes(bytes, 0, bytes == null ? 0 : bytes.length); }
   byte[] readRawBytes() { return readBytes(); }
   void writeStrings(String[] values) { writeArray(values, 4); }
@@ -109,43 +115,87 @@ final class Parcels implements AutoCloseable {
     return error instanceof Vm.Thrown t && t.value instanceof IllegalArgumentException e && TOO_LARGE.equals(e.getMessage());
   }
 
+  /** Platform values have a four-byte placeholder. Only flat objects protect their bytes. */
+  private int width(int at) {
+    int type = data.getInt(at);
+    return type == HANDLE || type == FD ? FLAT : 4;
+  }
+
+  private boolean guarded(int start, int end) {
+    if (objects.isEmpty()) return false;
+    for (Integer at = objects.lowerKey(end); at != null && at + FLAT > start; at = objects.lowerKey(at))
+      if (width(at) == FLAT) return true;
+    return false;
+  }
+
   private void reserve(int count) {
     if (count < 0 || position > LIMIT - count) throw new Vm.Thrown(new IllegalArgumentException(TOO_LARGE));
     int end = position + count;
-    ensureCapacity(end);
-    // Each side object occupies a four-byte marker. Even a partial overwrite invalidates it.
-    if (position < size && count > 0 && !objects.isEmpty()) discard(objects.subMap(position - 3, end));
+    if (end > data.capacity()) {
+      if (position > size) throw new Vm.Thrown(new IllegalArgumentException("write past Parcel capacity"));
+      allocate(Math.min(LIMIT, Math.max(128, (size + count) * 3 / 2)));
+    }
+    if (position < size && count > 0 && !objects.isEmpty()) {
+      if (guarded(position, end)) throw new Vm.Thrown(new SecurityException("write over Parcel object"));
+      discard(objects.subMap(position - 3, end));
+    }
     size = Math.max(size, end);
   }
 
-  private void ensureCapacity(int end) {
-    if (end > data.capacity())
-      data = ByteBuffer.wrap(Arrays.copyOf(data.array(), Math.min(LIMIT, Math.max(end, data.capacity() * 2)))).order(ByteOrder.LITTLE_ENDIAN);
+  private void allocate(int capacity) {
+    if (capacity < 0 || capacity > LIMIT) throw new Vm.Thrown(new IllegalArgumentException(TOO_LARGE));
+    if (data != UNALLOCATED && capacity <= data.capacity()) return;
+    if (data == UNALLOCATED) position = 0;
+    data = ByteBuffer.wrap(Arrays.copyOf(data.array(), capacity)).order(ByteOrder.LITTLE_ENDIAN);
+  }
+
+  private void resize(int end) {
+    allocate(end);
+    if (end < size && !objects.isEmpty()) {
+      Integer last = objects.lowerKey(end);
+      discard(objects.tailMap(last != null && last + width(last) > end ? last : end));
+    }
+    size = end;
+    position = Math.min(position, end);
   }
 
   private static int pad(int count) { return count + 3 & ~3; }
   private int available() { return Math.max(0, size - position); }
 
+  // Short reads stay put. A read across a descriptor or binder advances but returns no data.
+  private int take(int count) {
+    if (data == UNALLOCATED || count < 0 || position > size - count) return -1;
+    int start = position;
+    position += count;
+    return guarded(start, position) ? -1 : start;
+  }
+
   void writeInt(int value) { reserve(4); data.putInt(position, value); position += 4; }
   void writeLong(long value) { reserve(8); data.putLong(position, value); position += 8; }
 
   int readInt() {
-    if (available() < 4) return 0;
-    position += 4;
-    return data.getInt(position - 4);
+    int at = take(4);
+    return at < 0 ? 0 : data.getInt(at);
   }
 
   long readLong() {
-    if (available() < 8) return 0;
-    position += 8;
-    return data.getLong(position - 8);
+    int at = take(8);
+    return at < 0 ? 0 : data.getLong(at);
+  }
+
+  // Android reports a failed string write or byte array payload allocation as a guest OOME.
+  // Keep the engine's size limit distinguishable for callers that fall back to local delivery.
+  private static Vm.Thrown noRoom(Vm.Thrown failure) {
+    return exceedsLimit(failure) ? failure : new Vm.Thrown(new OutOfMemoryError("Parcel write failed"));
   }
 
   void writeString(String text) {
     if (text == null) { writeInt(-1); return; }
-    writeInt(text.length());
     int bytes = pad((text.length() + 1) * 2);
-    reserve(bytes);
+    try {
+      writeInt(text.length());
+      reserve(bytes);
+    } catch (Vm.Thrown t) { throw noRoom(t); }
     data.putInt(position + bytes - 4, 0);
     for (int i = 0; i < text.length(); i++) data.putChar(position + i * 2, text.charAt(i));
     position += bytes;
@@ -154,17 +204,20 @@ final class Parcels implements AutoCloseable {
   String readString() {
     int length = readInt();
     if (length < 0 || length > (available() >> 1) - 1) return null;
+    int at = take(pad((length + 1) * 2));
+    if (at < 0 || data.getChar(at + length * 2) != 0) return null;
     char[] text = new char[length];
-    for (int i = 0; i < length; i++) text[i] = data.getChar(position + i * 2);
-    position += pad((length + 1) * 2);
+    for (int i = 0; i < length; i++) text[i] = data.getChar(at + i * 2);
     return new String(text);
   }
 
   private void writeBytes(byte[] b, int offset, int count) {
     if (b == null) { writeInt(-1); return; }
-    Objects.checkFromIndexSize(offset, count, b.length);
+    if ((offset | count) < 0 || offset > b.length - count)
+      throw new Vm.Thrown(new ArrayIndexOutOfBoundsException("invalid byte array range"));
     writeInt(count);
-    reserve(pad(count));
+    try { reserve(pad(count)); }
+    catch (Vm.Thrown t) { throw noRoom(t); }
     Arrays.fill(data.array(), position + count, position + pad(count), (byte) 0);
     System.arraycopy(b, offset, data.array(), position, count);
     position += pad(count);
@@ -173,9 +226,8 @@ final class Parcels implements AutoCloseable {
   private byte[] readBytes() {
     int count = readInt();
     if (count < 0 || count > available()) return null;
-    byte[] b = Arrays.copyOfRange(data.array(), position, position + count);
-    position += pad(count);
-    return b;
+    int at = take(pad(count));
+    return at < 0 ? null : Arrays.copyOfRange(data.array(), at, at + count);
   }
 
   /** A synthetic Parcelable written by a plugin into a Bundle by class name and raw body writer. */
@@ -191,29 +243,80 @@ final class Parcels implements AutoCloseable {
     int at = position;
     if (readInt() != OBJECT) return null;
     Object value = objects.get(at);
-    if (value instanceof Held h) {
-      Obj copy = Descriptors.duplicate(vm, h.descriptor);
-      if (pendingReaders != null) pendingReaders.add(new Held(vm, copy));
-      return copy;
-    }
+    if (value instanceof Held h) return readerCopy(vm, h);
     if (value instanceof Frozen f) objects.put(at, value = thaw(vm, f));
     return value;
   }
 
+  private Obj readerCopy(Vm vm, Held held) {
+    Obj copy = Descriptors.duplicate(vm, held.descriptor);
+    if (pendingReaders != null) pendingReaders.add(new Held(vm, copy));
+    return copy;
+  }
+
+  // Only the side table confers a live reference. The bytes themselves can be copied in part,
+  // or survive a truncation, but cannot turn back into an object.
+  private void writeFlat(int type, Object value) {
+    reserve(FLAT);
+    data.putInt(position, type);
+    data.putInt(position + 4, 0x13);
+    data.putLong(position + 8, value == null ? 0 : 1); // opaque handle, never a host address or fd
+    data.putLong(position + 16, 0);
+    if (value != null) objects.put(position, value);
+    position += FLAT;
+  }
+
+  void writeBinder(Object binder) {
+    writeFlat(binder == null ? OBJECT : HANDLE, binder);
+    writeInt(binder == null ? 0 : STABILITY);
+  }
+
+  Obj readBinder(Vm vm) {
+    if (available() < FLAT) return null;
+    int at = position;
+    position += FLAT;
+    Object value = objects.get(at);
+    if (data.getInt(at) == HANDLE && value instanceof Obj binder)
+      return readInt() == STABILITY ? binder : null;
+    // A null binder has no side entry, but still carries the stability word.
+    if (value == null && data.getInt(at) == OBJECT && data.getLong(at + 8) == 0 && data.getLong(at + 16) == 0)
+      readInt();
+    return null;
+  }
+
+  private void writeDescriptor(Vm vm, Object fd) {
+    Held copy = fd == null ? null : new Held(vm, (Obj) Descriptors.call(vm, Descriptors.PFD,
+        "dup(Ljava/io/FileDescriptor;)" + Descriptors.PFD, null, new Object[]{fd}));
+    try { writeFlat(FD, copy); }
+    catch (Throwable t) {
+      if (copy != null) copy.release();
+      throw t;
+    }
+  }
+
+  private Obj readDescriptor(Vm vm) {
+    if (available() < FLAT) return null;
+    int at = position;
+    position += FLAT;
+    return data.getInt(at) == FD && objects.get(at) instanceof Held h ? readerCopy(vm, h) : null;
+  }
+
   private void append(Vm vm, Parcels from, int offset, int count) {
     if (offset < 0 || count < 0 || offset > from.size - count) throw new Vm.Thrown(new IllegalArgumentException("invalid Parcel range"));
-    byte[] bytes = Arrays.copyOfRange(from.data.array(), offset, offset + count);
+    if (count == 0) return;
     // Duplicate before reserve: a parcel can append from an overlapping range of itself.
     Map<Integer, Object> moved = new TreeMap<>();
     try {
-      if (count >= 4) from.objects.subMap(offset, offset + count - 3).forEach((at, value) ->
-          moved.put(at - offset + position, value instanceof Held h ? new Held(vm, Descriptors.duplicate(vm, h.descriptor)) : value));
+      from.objects.subMap(offset, offset + count).forEach((at, value) -> {
+        if (at + from.width(at) <= offset + count)
+          moved.put(at - offset + position, value instanceof Held h ? new Held(vm, Descriptors.duplicate(vm, h.descriptor)) : value);
+      });
       reserve(count);
     } catch (Throwable t) {
       discard(moved);
       throw t;
     }
-    System.arraycopy(bytes, 0, data.array(), position, count);
+    System.arraycopy(from.data.array(), offset, data.array(), position, count);
     objects.putAll(moved);
     position += count;
   }
@@ -238,20 +341,21 @@ final class Parcels implements AutoCloseable {
   static Object thawObject(Vm vm, Frozen f) { return thaw(vm, f); }
 
   private byte[] marshall(Vm vm) {
-    byte[] own = Arrays.copyOf(data.array(), size);
+    byte[] own = rawBytes();
     if (objects.isEmpty()) return own;
     Parcels tail = new Parcels();
     for (var e : objects.entrySet()) {
+      if (width(e.getKey()) == FLAT) throw bad("Tried to marshall a Parcel that contained Binder objects or file descriptors.");
       Frozen f = freeze(vm, e.getValue());
       tail.writeInt(e.getKey());
       tail.writeInt(f.kind);
       tail.writeBytes(f.bytes, 0, f.bytes.length);
     }
     tail.writeInt(objects.size());
-    tail.writeInt(size);
+    tail.writeInt(own.length);
     tail.writeInt(TRAILER);
-    byte[] all = Arrays.copyOf(own, size + tail.size);
-    System.arraycopy(tail.data.array(), 0, all, size, tail.size);
+    byte[] all = Arrays.copyOf(own, own.length + tail.size);
+    System.arraycopy(tail.data.array(), 0, all, own.length, tail.size);
     return all;
   }
   private static Frozen freeze(Vm vm, Object value) {
@@ -299,15 +403,19 @@ final class Parcels implements AutoCloseable {
   private Frozen frozen(Vm vm, int kind) { return new Frozen(kind, marshall(vm)); }
 
   private void unmarshall(byte[] from, int offset, int count) {
+    resize(pad(count));
     discard(objects);
-    position = size = 0;
-    reserve(count);
     System.arraycopy(from, offset, data.array(), 0, count);
+    Arrays.fill(data.array(), count, size, (byte) 0);
     if (count >= 12 && data.getInt(count - 4) == TRAILER) {
       int own = data.getInt(count - 8), n = data.getInt(count - 12);
       if (own < 0 || own > count) throw new Vm.Thrown(new IllegalArgumentException("not the bytes of a Parcel"));
       position = own;
-      for (int i = 0; i < n; i++) { int at = readInt(), kind = readInt(); objects.put(at, new Frozen(kind, readBytes())); }
+      for (int i = 0; i < n; i++) {
+        int at = readInt(), kind = readInt();
+        if (at < 0 || at > own - 4 || data.getInt(at) != OBJECT) throw bad("invalid Parcel object offset");
+        objects.put(at, new Frozen(kind, readBytes()));
+      }
       size = own;
     }
     position = size;
@@ -374,9 +482,10 @@ final class Parcels implements AutoCloseable {
   private void into(Vm vm, Object array, String type) {
     int length = Interpreter.length(array);
     if (type.equals("[B")) {
-      byte[] b = readBytes();
-      if (b == null || b.length != length) throw bad("bad array lengths");
-      System.arraycopy(b, 0, array, 0, length);
+      if (readInt() != length) throw bad("bad array lengths");
+      int at = take(pad(length));
+      if (at < 0) throw bad("bad array lengths");
+      System.arraycopy(data.array(), at, array, 0, length);
       return;
     }
     if (readInt() != length) throw bad("bad array lengths");
@@ -477,6 +586,12 @@ final class Parcels implements AutoCloseable {
         p.writeLong(id.getLeastSignificantBits());
       }
       case Processes.USER -> p.writeInt(self.data instanceof Integer id ? id : 0);
+      case GuestSurface.SURFACE -> {
+        GuestSurface surface = (GuestSurface) self.data;
+        Obj texture = surface == null ? null : surface.texture();
+        p.writeObject(texture != null ? texture : own(vm, owner, self));
+        if (texture != null && (flags & 1) != 0) surface.release(self); // PARCELABLE_WRITE_RETURN_VALUE
+      }
       case Descriptors.PFD, Descriptors.ASSET -> {
         Held copy = new Held(vm, Descriptors.duplicate(vm, self));
         try { p.writeObject(copy); }
@@ -744,6 +859,7 @@ final class Parcels implements AutoCloseable {
         yield id;
       }
       case Processes.USER -> vm.callStatic(Processes.USER, "getUserHandleForUid", "(I)" + Processes.USER, readInt() * 100000);
+      case GuestSurface.SURFACE -> Textures.readSurface(vm, vm.allocate(type), this);
       case Clips.ABOUT -> {
         Obj description = vm.allocate(type);
         Object label = readValue(vm, null);
@@ -869,7 +985,7 @@ final class Parcels implements AutoCloseable {
     else if (vm.isInstance(value, LIST)) { writeInt(11); int at = begin(); writeList(vm, value); end(at); }
     else if (type.equals("Landroid/util/SparseArray;")) { writeInt(12); int at = begin(); writeSparse(vm, (Obj) value); end(at); }
     else if (type.equals("Landroid/util/SparseBooleanArray;")) { writeInt(22); writeObject(vm.cloneObject((Obj) value)); }
-    else if (vm.isInstance(value, Binders.IBINDER)) { writeInt(15); writeObject(value); }
+    else if (vm.isInstance(value, Binders.IBINDER)) { writeInt(15); writeBinder(value); }
     else if (type.equals("Landroid/util/Size;") || type.equals("Landroid/util/SizeF;")) { writeInt(26); writeObject(value); }
     else if (vm.isInstance(value, "Ljava/io/Serializable;")) { writeInt(21); int at = begin(); writeObject(value); end(at); }
     else throw new Vm.Thrown(new IllegalArgumentException("Parcel: unknown type for value " + vm.text(value)));
@@ -911,7 +1027,8 @@ final class Parcels implements AutoCloseable {
       case 7 -> Interpreter.boxed(Float.intBitsToFloat(readInt()));
       case 8 -> Interpreter.boxed(Double.longBitsToDouble(readLong()));
       case 9 -> Interpreter.boxed(readInt() == 1);
-      case 10, 15, 21, 22, 24, 26 -> Interpreter.boxed(readObject(vm));
+      case 15 -> readBinder(vm);
+      case 10, 21, 22, 24, 26 -> Interpreter.boxed(readObject(vm));
       case 11 -> readList(vm, loader);
       case 12 -> readSparse(vm, loader);
       case 13 -> create(vm, "[B");
@@ -1068,22 +1185,19 @@ final class Parcels implements AutoCloseable {
         p.close();
       }
       case "dataPosition" -> { return p.position; }
-      case "dataSize" -> { return Math.max(p.size, p.position); }
+      case "dataSize" -> { return p.rawSize(); }
       case "dataAvail" -> { return p.available(); }
       case "dataCapacity" -> { return p.data.capacity(); }
       case "setDataPosition" -> {
         if ((int) first < 0) throw new Vm.Thrown(new IllegalArgumentException("negative position"));
         p.position = (int) first;
       }
-      case "setDataSize" -> {
-        int size = (int) first;
-        if (size < 0 || size > LIMIT) throw new Vm.Thrown(new IllegalArgumentException(TOO_LARGE));
-        p.ensureCapacity(size);
-        if (size < p.size) discard(p.objects.tailMap(size - 3));
-        p.size = size;
-        p.position = Math.min(p.position, size);
+      case "setDataSize" -> p.resize((int) first);
+      case "setDataCapacity" -> {
+        int capacity = (int) first;
+        if (capacity < 0 || capacity > p.data.capacity()) p.allocate(capacity);
       }
-      case "setDataCapacity", "setPropagateAllowBlocking" -> {} // hints
+      case "setPropagateAllowBlocking" -> {}
       case "appendFrom" -> p.append(vm, of(first), (int) a[1], (int) a[2]);
       case "marshall" -> { if (!args.isEmpty()) return Platform.MISSING; return p.marshall(vm); }
       case "unmarshall" -> {
@@ -1124,16 +1238,16 @@ final class Parcels implements AutoCloseable {
       case "writeArray" -> writeItems(vm, (Object[]) first);
       case "writeSparseArray" -> writeSparse(vm, (Obj) first);
       case "writeSparseBooleanArray" -> writeObject(first == null ? null : vm.cloneObject((Obj) first));
-      case "writeSize", "writeSizeF", "writeSerializable", "writeStrongBinder" -> writeObject(Interpreter.identity(first));
-      case "writeFileDescriptor" -> writeObject(first == null ? null
-          : new Held(vm, (Obj) Descriptors.call(vm, Descriptors.PFD, "dup(Ljava/io/FileDescriptor;)" + Descriptors.PFD, null, new Object[]{first})));
-      case "writeStrongInterface" -> writeObject(first == null ? null : vm.call(first, "asBinder", "()" + Binders.IBINDER));
+      case "writeSize", "writeSizeF", "writeSerializable" -> writeObject(Interpreter.identity(first));
+      case "writeStrongBinder" -> writeBinder(first);
+      case "writeFileDescriptor" -> writeDescriptor(vm, first);
+      case "writeStrongInterface" -> writeBinder(first == null ? null : vm.call(first, "asBinder", "()" + Binders.IBINDER));
       case "writeBinderArray", "writeBinderList", "writeInterfaceArray", "writeInterfaceList" -> {
         if (first == null) { writeInt(-1); return true; }
         List<Object> all = first instanceof Object[] array ? Arrays.asList(array) : Beans.list(vm, first);
         writeInt(all.size());
         for (Object item : all)
-          writeObject(item != null && name.contains("Interface") ? vm.call(item, "asBinder", "()" + Binders.IBINDER) : item);
+          writeBinder(item != null && name.contains("Interface") ? vm.call(item, "asBinder", "()" + Binders.IBINDER) : item);
       }
       case "writeParcelable" -> writeParcelable(vm, first, (int) a[1]);
       case "writeParcelableArray" -> writeParcelables(vm, first, (int) a[1]);
@@ -1196,27 +1310,28 @@ final class Parcels implements AutoCloseable {
       case "readList" -> { List<Object> all = readList(vm, a[1]); if (all != null) for (Object v : all) add(vm, first, v); }
       case "readArray" -> { return readItems(vm, first); }
       case "readSparseArray" -> { return readSparse(vm, first); }
-      case "readSparseBooleanArray", "readSize", "readSizeF", "readSerializable", "readStrongBinder" -> { return Interpreter.boxed(readObject(vm)); }
-      case "readFileDescriptor" -> { return objects.get(position) instanceof Held ? readObject(vm) : vm.call(readObject(vm), "dup", "()" + Descriptors.PFD); }
+      case "readSparseBooleanArray", "readSize", "readSizeF", "readSerializable" -> { return Interpreter.boxed(readObject(vm)); }
+      case "readStrongBinder" -> { return readBinder(vm); }
+      case "readFileDescriptor" -> { return readDescriptor(vm); }
       case "createBinderArray", "createBinderArrayList" -> {
         int count = readInt();
         if (count < 0) return null;
         List<Object> all = new ArrayList<>();
-        for (int i = 0; i < count; i++) all.add(readObject(vm));
+        for (int i = 0; i < count; i++) all.add(readBinder(vm));
         return name.endsWith("List") ? all : array(vm, "[" + Binders.IBINDER, all);
       }
       case "createInterfaceArrayList" -> {
         int count = readInt();
         if (count < 0) return null;
         List<Object> all = new ArrayList<>();
-        for (int i = 0; i < count; i++) all.add(vm.call(first, "apply", "(" + OBJ + ")" + OBJ, readObject(vm)));
+        for (int i = 0; i < count; i++) all.add(vm.call(first, "apply", "(" + OBJ + ")" + OBJ, readBinder(vm)));
         return all;
       }
       case "createInterfaceArray" -> {
         int count = readInt();
         if (count < 0) return null;
         Object all = vm.call(first, "apply", "(I)" + OBJ, count);
-        for (int i = 0; i < count; i++) Interpreter.arrayPut(vm, all, i, vm.call(a[1], "apply", "(" + OBJ + ")" + OBJ, readObject(vm)));
+        for (int i = 0; i < count; i++) Interpreter.arrayPut(vm, all, i, vm.call(a[1], "apply", "(" + OBJ + ")" + OBJ, readBinder(vm)));
         return all;
       }
       case "readParcelable" -> { return readParcelable(vm, first, a.length > 1 ? wanted(a[1]) : null); }

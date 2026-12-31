@@ -30,7 +30,10 @@ final class GuestDex {
     private int remaining = LIMIT;
     final String description;
 
-    Input(Vm vm, Object input, boolean strict) throws IOException {
+    Input(Vm vm, Object input, boolean strict) throws IOException { this(vm, input, strict, false); }
+
+    /** The runtime itself, asked by an agent to add to the boot class path, reads a writable file too. */
+    Input(Vm vm, Object input, boolean strict, boolean boot) throws IOException {
       description = "DexPathList[" + (input instanceof String path ? path : "in-memory DEX") + "]";
       if (input instanceof String path) {
         for (String file : path.split(":")) {
@@ -41,7 +44,7 @@ final class GuestDex {
             continue;
           }
           // The installed APK is 0644 and owned by the installer. Test guest access, not its owner's.
-          if (vm.framework.targetSdk() >= 34 && (info.mode() & (info.own() ? 0200 : 0002)) != 0)
+          if (!boot && vm.framework.targetSdk() >= 34 && (info.mode() & (info.own() ? 0200 : 0002)) != 0)
             throw new Vm.Thrown(new SecurityException("Writable dex file '" + file + "' is not allowed."));
           try (InputStream in = new BufferedInputStream(vm.storage.open(file))) {
             in.mark(4);
@@ -144,8 +147,10 @@ final class GuestDex {
       int n = type.lastIndexOf('[') + 1;
       return type.substring(0, n) + descriptor(vm, parent, type.substring(n));
     }
-    if (!type.startsWith("L") || HostApi.boot(type) || Vm.platform(type) || Kit.has(type) || GuestLoaders.handles(type)) return type;
+    if (!type.startsWith("L") || HostApi.boot(type) || Kit.has(type) || GuestLoaders.handles(type)) return type;
     boolean own = classes.contains(type);
+    // Dexmaker puts the class it derives from one of the platform's in the same package.
+    if (Vm.platform(type) && !(own && !Hierarchy.known(type))) return type;
     if (!delegateLast || !own) {
       String inherited = vm.loaders.inherited(parent, type);
       if (inherited != null) return inherited;

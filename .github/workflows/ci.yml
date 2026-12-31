@@ -1025,6 +1025,9 @@ jobs:
       - name: ART's sandbox, what it refuses and what works inside it
         if: ${{ !cancelled() }}
         run: python3 scripts/art-sandbox-check.py
+      - name: apksim serve with ART, as a browser tab uses it
+        if: ${{ !cancelled() }}
+        run: python3 scripts/art-serve-check.py
       - name: ART workers, reporting and observer isolation
         if: ${{ !cancelled() }}
         run: |
@@ -1041,6 +1044,8 @@ jobs:
         run: |
           python3 scripts/art_plugin_check.py
           python3 scripts/art-automation-check.py --compose-apks testapks/composeapp/app/build/outputs/apk
+          python3 scripts/picker-check.py art testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
+          python3 scripts/engine-answers-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
           python3 scripts/art-issues.py --engine apksim
           python3 scripts/art-issues.py --engine art
       - name: Native loader check

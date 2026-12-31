@@ -25,7 +25,7 @@ parse() {
   while [[ $# -gt 0 ]]; do
     [[ "$1" == --* ]] || die "expected an --option, got '$1'"
     case "$1" in
-      --help|--config|--no-defaults|--plugin|--webview|--allow-native|--translate-arm64) die "$1 cannot be saved" ;;
+      --help|--config|--no-defaults|--plugin|--webview|--allow-native|--no-native|--translate-arm64) die "$1 cannot be saved" ;;
       --ez)
         [[ -n "$NAME" && "$NAME" != defaults ]] || die "--ez goes under a name with --engine art, not in the defaults"
         [[ $# -ge 3 && -n "$2" && "$2" != -* && "$2" != *[[:space:]]* ]] || die "expected --ez KEY true|false"

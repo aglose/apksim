@@ -853,4 +853,49 @@ art_tools filters discovery and the handlers also check requests. Cursor, write 
 history, recordings and Compose internals are unavailable. The server still uses a separate
 control token and a private output directory. ART takes the remainder of a `shot` command
 as its path, so screenshots also work under `Library/Application Support`. The default
-engine still requires a path without whitespace. This does not enable ART in serve or beam.
+engine still requires a path without whitespace.
+
+## `apksim serve --engine art`
+
+A session's instance is the same for `Session` on both engines: one control port, the same commands, the same watch
+connections. What makes them so is shared source, compiled into both jars (`scripts/build-art.sh` lists it), not a copy:
+- `FrameStream` (`stream`) paces, encodes and sends frames. An `Engine` gives it the pictures: `StreamEngine` for the default
+  engine (Host, Android's own encoders), `ScreenStream` for ART. ART's draws the system bars in Java2D over the app's
+  frame, shows a placeholder at Home and on the lock screen, and takes the navigation buttons' touches. H.264 comes from
+  `libh264enc`, JPEG from the JDK's encoder, which takes 15 ms a phone frame where the default engine's takes 4: about 60 fps in a
+  tab without H.264, 120 with it.
+- `AudioTap` and `OpusTap` (`audiowatch`). ART's mixer gives each track's own samples as it takes them, 10 ms at a time.
+  While more samples are queued, `OpusTap` gives the mixer up to the page's 120 ms to catch up (`BUFFERED_US`). The usual
+  40 ms wait put a padded packet in the middle of a playing clip when the mixer woke late. With the mixer held for 80 ms
+  after its first packet, packet three was timed 21 ms after the first instead of 40. `OpusTapCheck` uses a simulated clock
+  to check the wait and the return to 40 ms once the queue drains. A pause, stop or flush still ends the stream at once.
+  One playing of a loaded clip is a track of its own, released at its end.
+- `HostLinks` (`hostwatch`): `Launches` offers a web link that no activity of the app takes. The app stays in front.
+  With nobody watching, ART shows its "no app for this" prompt as before; it cannot open the Mac's browser from its sandbox.
+- `GuestInspector` (`netwatch`) is ART's own, with the default engine's lines and rules. A watcher that stops reading for
+  600 rows is closed. An app that starts again in the process keeps its watchers, rules and exchanges (`adopt`). A forward
+  rule goes through the shared `ForwardSend`, so its target never sees the headers recordings redact and its redirects are
+  the app's to follow. A control line may be 32 MB (a set of rules with bodies); 64 KB until a client has shown its token.
+- `CommandLog`: the instance logs the commands it ran, which a rejoined tab and the log readers go by.
+`SignIn` is ART's `autofill`: it fills what a tab sends (`autofill fill`), not a saved sign-in file.
+An uncaught exception is logged as Android logs it (`FATAL EXCEPTION`, `Process:`), which is how a session knows a crash.
+A shader's colors stay in one buffer from frame to frame: a new one each time (5.8 MB) took the instance to 1.1 GB.
+
+`scripts/art-serve-check.py` (Mac, in `mac-native`) runs the default engine's own serve checks against it: links, skins, the inspector,
+sound, stream. Not done: a warm standby for the next session.
+
+## `apksim beam --engine art`
+
+The running agent alone chooses ART. `Catalog.SERVE_ONLY` still refuses a page's `--engine`, and a catalog entry's
+engine stays on the server. Only loopback pages can ask. The prompt offers one launch because an offline grant must
+not give the site an online launch later. Uploads and cache hits use the same origin and single-use grants as before.
+`/beam/hello` and the session's `i` report `engine: art`. Unsupported starts are refused before asking or taking data.
+
+The launcher skips both engines' standbys and reaches the same beam profile and fail-closed checks as a default launch.
+It also denies all outbound connections and access to slots, build caches and output. The tab's control and stream
+connections come in. ART announces the control port after Application.onCreate, so `Session` verifies its listener
+against the cold child's PID before connecting. It ignores slot and process-restart log markers. ART restarts its
+guest in-process. Its slot images cannot be exchanged with beam's directories, so no slot is opened, saved or moved.
+The app has no window or native libraries. No recorder, shell (ART has no limited shell), device bridge, inspector
+or relay. `scripts/beam-check.py testapks/keyboard-fixture/keyboard-fixture.apk --only art` checks the local protocol,
+input, launch isolation, sandbox refusals and cleanup.

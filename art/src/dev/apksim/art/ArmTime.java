@@ -7,7 +7,6 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
-import java.time.format.TextStyle;
 import java.time.temporal.IsoFields;
 import java.util.Locale;
 import java.util.TimeZone;
@@ -47,6 +46,110 @@ final class ArmTime {
         .plusMinutes(field(tm, 1)).plusSeconds(field(tm, 0));
   }
 
+  // nl_item numbers in Android's langinfo.h. The C locale has English names and no grouping.
+  private static final String[] ITEMS = {
+      "", "UTF-8", "%F %T %z", "%F", "%T", "%I:%M:%S %p", "AM", "PM",
+      "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+      "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+      "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+      "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+  };
+
+  private static String item(int id) {
+    return switch (id) {
+      case 51 -> ".";
+      case 53 -> "^[yY]";
+      case 54 -> "^[nN]";
+      default -> id >= 0 && id < ITEMS.length ? ITEMS[id] : "";
+    };
+  }
+
+  // Parse only fields the pattern names. A successful result points at the first unconsumed byte.
+  private long parse(long start, String pattern, long tm) {
+    String in = mem.string(start);
+    int at = parse(in, 0, pattern, tm);
+    return at < 0 ? 0 : start + in.substring(0, at).getBytes(StandardCharsets.UTF_8).length;
+  }
+
+  private int parse(String in, int at, String pattern, long tm) {
+    for (int i = 0; i < pattern.length(); i++) {
+      char c = pattern.charAt(i);
+      if (ArmFormat.space(c)) {
+        while (at < in.length() && ArmFormat.space(in.charAt(at))) at++;
+        continue;
+      }
+      if (c != '%') {
+        if (at == in.length() || in.charAt(at++) != c) return -1;
+        continue;
+      }
+      if (++i == pattern.length()) return -1;
+      c = pattern.charAt(i);
+      if (c == '%') {
+        if (at == in.length() || in.charAt(at++) != '%') return -1;
+        continue;
+      }
+      while (at < in.length() && ArmFormat.space(in.charAt(at))) at++;
+      if (c == 'n' || c == 't') continue;
+      String composite = switch (c) {
+        case 'c' -> "%a %b %e %H:%M:%S %Y";
+        case 'D', 'x' -> "%m/%d/%y";
+        case 'F' -> "%Y-%m-%d";
+        case 'R' -> "%H:%M";
+        case 'T', 'X' -> "%H:%M:%S";
+        default -> null;
+      };
+      if (composite != null) {
+        at = parse(in, at, composite, tm);
+        if (at < 0) return -1;
+        continue;
+      }
+      if ("aAbBh".indexOf(c) >= 0) {
+        boolean day = c == 'a' || c == 'A';
+        int first = day ? 8 : 22, count = day ? 7 : 12, k = 0;
+        while (k < count * 2 && !in.regionMatches(true, at, ITEMS[first + k], 0, ITEMS[first + k].length())) k++;
+        if (k == count * 2) return -1;
+        at += ITEMS[first + k].length();
+        mem.write(tm + (day ? 24 : 16), 4, k % count);
+        continue;
+      }
+      int field = switch (c) {
+        case 'S' -> 0;
+        case 'M' -> 1;
+        case 'H', 'k' -> 2;
+        case 'd', 'e' -> 3;
+        case 'm' -> 4;
+        case 'Y', 'y' -> 5;
+        case 'w' -> 6;
+        case 'j' -> 7;
+        default -> -1;
+      };
+      if (field < 0) return -1;
+      int max = switch (field) {
+        case 0 -> 60;
+        case 1 -> 59;
+        case 2 -> 23;
+        case 3 -> 31;
+        case 4 -> 12;
+        case 5 -> c == 'Y' ? 9999 : 99;
+        case 6 -> 6;
+        default -> 366;
+      };
+      int value = 0, begin = at;
+      for (int digits = max; digits > 0 && at < in.length(); digits /= 10) {
+        int d = in.charAt(at) - '0';
+        if (d < 0 || d > 9) break;
+        value = value * 10 + d;
+        at++;
+      }
+      if (at == begin || value > max || value == 0 && (field == 3 || field == 4 || field == 7)) return -1;
+      if (field == 4 || field == 7) value--;
+      if (c == 'Y') value -= 1900;
+      if (c == 'y' && value < 69) value += 100;
+      mem.write(tm + 4L * field, 4, value);
+    }
+    return at;
+  }
+
   private String format(String pattern, long tm) {
     LocalDateTime t = get(tm);
     int weekday = field(tm, 6), hour12 = (t.getHour() + 11) % 12 + 1;
@@ -59,42 +162,42 @@ final class ArmTime {
       boolean plain = c == '-';
       while ("_-0^#EO".indexOf(c) >= 0 && i + 1 < pattern.length()) c = pattern.charAt(++i);
       switch (c) {
-        case 'a' -> out.append(t.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.US));
-        case 'A' -> out.append(t.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.US));
-        case 'b', 'h' -> out.append(t.getMonth().getDisplayName(TextStyle.SHORT, Locale.US));
-        case 'B' -> out.append(t.getMonth().getDisplayName(TextStyle.FULL, Locale.US));
+        case 'a' -> out.append(item(15 + weekday));
+        case 'A' -> out.append(item(8 + weekday));
+        case 'b', 'h' -> out.append(item(34 + t.getMonthValue() - 1));
+        case 'B' -> out.append(item(22 + t.getMonthValue() - 1));
         case 'c' -> out.append(format("%a %b %e %H:%M:%S %Y", tm));
-        case 'C' -> out.append("%02d".formatted(t.getYear() / 100));
-        case 'd' -> out.append(plain ? "" + t.getDayOfMonth() : "%02d".formatted(t.getDayOfMonth()));
+        case 'C' -> out.append(String.format(Locale.ROOT, "%02d", t.getYear() / 100));
+        case 'd' -> out.append(plain ? "" + t.getDayOfMonth() : String.format(Locale.ROOT, "%02d", t.getDayOfMonth()));
         case 'D', 'x' -> out.append(format("%m/%d/%y", tm));
-        case 'e' -> out.append("%2d".formatted(t.getDayOfMonth()));
+        case 'e' -> out.append(String.format(Locale.ROOT, "%2d", t.getDayOfMonth()));
         case 'F' -> out.append(format("%Y-%m-%d", tm));
-        case 'g' -> out.append("%02d".formatted(t.get(IsoFields.WEEK_BASED_YEAR) % 100));
+        case 'g' -> out.append(String.format(Locale.ROOT, "%02d", t.get(IsoFields.WEEK_BASED_YEAR) % 100));
         case 'G' -> out.append(t.get(IsoFields.WEEK_BASED_YEAR));
-        case 'H' -> out.append(plain ? "" + t.getHour() : "%02d".formatted(t.getHour()));
-        case 'I' -> out.append(plain ? "" + hour12 : "%02d".formatted(hour12));
-        case 'j' -> out.append("%03d".formatted(t.getDayOfYear()));
-        case 'k' -> out.append("%2d".formatted(t.getHour()));
-        case 'l' -> out.append("%2d".formatted(hour12));
-        case 'm' -> out.append(plain ? "" + t.getMonthValue() : "%02d".formatted(t.getMonthValue()));
-        case 'M' -> out.append("%02d".formatted(t.getMinute()));
+        case 'H' -> out.append(plain ? "" + t.getHour() : String.format(Locale.ROOT, "%02d", t.getHour()));
+        case 'I' -> out.append(plain ? "" + hour12 : String.format(Locale.ROOT, "%02d", hour12));
+        case 'j' -> out.append(String.format(Locale.ROOT, "%03d", t.getDayOfYear()));
+        case 'k' -> out.append(String.format(Locale.ROOT, "%2d", t.getHour()));
+        case 'l' -> out.append(String.format(Locale.ROOT, "%2d", hour12));
+        case 'm' -> out.append(plain ? "" + t.getMonthValue() : String.format(Locale.ROOT, "%02d", t.getMonthValue()));
+        case 'M' -> out.append(String.format(Locale.ROOT, "%02d", t.getMinute()));
         case 'n' -> out.append('\n');
         case 'p' -> out.append(t.getHour() < 12 ? "AM" : "PM");
         case 'P' -> out.append(t.getHour() < 12 ? "am" : "pm");
         case 'r' -> out.append(format("%I:%M:%S %p", tm));
         case 'R' -> out.append(format("%H:%M", tm));
         case 's' -> out.append(t.toEpochSecond(ZoneOffset.ofTotalSeconds((int) offset)));
-        case 'S' -> out.append("%02d".formatted(t.getSecond()));
+        case 'S' -> out.append(String.format(Locale.ROOT, "%02d", t.getSecond()));
         case 't' -> out.append('\t');
         case 'T', 'X' -> out.append(format("%H:%M:%S", tm));
         case 'u' -> out.append(t.getDayOfWeek().getValue());
-        case 'U' -> out.append("%02d".formatted((t.getDayOfYear() + 6 - weekday) / 7));
-        case 'V' -> out.append("%02d".formatted(t.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)));
+        case 'U' -> out.append(String.format(Locale.ROOT, "%02d", (t.getDayOfYear() + 6 - weekday) / 7));
+        case 'V' -> out.append(String.format(Locale.ROOT, "%02d", t.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)));
         case 'w' -> out.append(weekday);
-        case 'W' -> out.append("%02d".formatted((t.getDayOfYear() + 6 - (weekday + 6) % 7) / 7));
-        case 'y' -> out.append("%02d".formatted(Math.floorMod(t.getYear(), 100)));
+        case 'W' -> out.append(String.format(Locale.ROOT, "%02d", (t.getDayOfYear() + 6 - (weekday + 6) % 7) / 7));
+        case 'y' -> out.append(String.format(Locale.ROOT, "%02d", Math.floorMod(t.getYear(), 100)));
         case 'Y' -> out.append(t.getYear());
-        case 'z' -> out.append(offset < 0 ? '-' : '+').append("%04d".formatted(Math.abs(offset) / 3600 * 100 + Math.abs(offset) / 60 % 60));
+        case 'z' -> out.append(offset < 0 ? '-' : '+').append(String.format(Locale.ROOT, "%04d", Math.abs(offset) / 3600 * 100 + Math.abs(offset) / 60 % 60));
         case 'Z' -> out.append(label == 0 ? "" : mem.string(label, 64));
         case '%' -> out.append('%');
         default -> throw new UnsupportedOperationException("ARM64 strftime %" + c);
@@ -116,6 +219,75 @@ final class ArmTime {
         }
       }
     } finally { if (interrupted) Thread.currentThread().interrupt(); }
+  }
+
+  static int threadClock(int tid) { return (~tid << 3) | 6; }
+
+  long now(int id) {
+    if (id < 0 && (id & 7) == 6) {
+      int tid = ~id >>> 3;
+      if (tid == rt.vm.threads.tid()) return ArmLooper.clock(3);
+      GuestThreads.State thread = rt.vm.threads.findByTid(tid);
+      return thread == null ? -1 : ArtProc.threadCpuNanos(thread);
+    }
+    return switch (id) {
+      case 0, 1, 2, 3, 4, 5, 6, 7, 9 -> ArmLooper.clock(id);
+      default -> -1;
+    };
+  }
+
+  // Linux POSIX timers without notifications. Only queries observe expiration, so
+  // they need no host timer or helper thread. CPU timers stay with their creator's clock.
+  private static final class Timer {
+    final int clock;
+    long due, interval;
+    Timer(int clock) { this.clock = clock; }
+    long remaining(long now) {
+      if (due == 0) return 0;
+      if (due > now) return due - now;
+      return interval == 0 ? 0 : interval - (now - due) % interval;
+    }
+  }
+  private final java.util.Map<Integer, Timer> timers = new java.util.HashMap<>();
+
+  synchronized long timer(int syscall, long[] x) {
+    int id = (int) x[0];
+    if (syscall == 107) { // timer_create
+      if (x[2] == 0) return -14;
+      if (x[1] == 0 || mem.read(x[1] + 12, 4) != 1) return -95; // SIGEV_NONE only
+      if (id == 3) id = threadClock(rt.vm.threads.tid());
+      if (now(id) < 0) return -22;
+      if (timers.size() >= 1024) return -11;
+      int key = 0;
+      while (timers.containsKey(key)) key++;
+      mem.write(x[2], 4, key);
+      timers.put(key, new Timer(id));
+      return 0;
+    }
+    Timer t = timers.get(id);
+    if (t == null) return -22;
+    if (syscall == 111) { timers.remove(id); return 0; }
+    long now = now(t.clock);
+    if (now < 0) return -22;
+    long interval = 0, due = 0, old = x[1];
+    if (syscall == 110) { // timer_settime
+      if (x[2] == 0) return -14;
+      if ((x[1] & ~1L) != 0) return -22;
+      interval = libc.looper.timespec(x[2]);
+      due = libc.looper.timespec(x[2] + 16);
+      if (interval < 0 || due < 0) return -22;
+      if (due != 0 && x[1] == 0) due += Math.min(now, Long.MAX_VALUE - due);
+      old = x[3];
+    } else if (old == 0) return -14;
+    if (old != 0) {
+      libc.looper.putTime(old, t.interval);
+      libc.looper.putTime(old + 16, t.remaining(now));
+    }
+    if (syscall == 110) {
+      t.interval = interval;
+      t.due = due;
+    }
+    return 0;
   }
 
   ArmImport bind(String name) {
@@ -143,7 +315,18 @@ final class ArmTime {
         sleep(ns);
         return 0;
       };
+      case "clock_gettime", "clock_getres" -> (cpu, s) -> {
+        long ns = now((int) cpu.x[0]);
+        if (ns < 0) { libc.errno(cpu, 22); return -1; }
+        boolean resolution = name.equals("clock_getres");
+        if (!resolution && cpu.x[1] == 0) { libc.errno(cpu, 14); return -1; }
+        if (cpu.x[1] != 0) libc.looper.putTime(cpu.x[1], resolution ? 1 : ns);
+        return 0;
+      };
       case "clock_nanosleep" -> (cpu, s) -> {
+        int clock = (int) cpu.x[0];
+        if (clock == 3 || clock == threadClock(s.tid)) return 22;
+        if (clock < 0) return now(clock) < 0 ? 22 : 95;
         long ns = libc.looper.timespec(cpu.x[2]);
         if (ns < 0) return 22;
         sleep((cpu.x[1] & 1) != 0 ? ns - ArmLooper.clock((int) cpu.x[0]) : ns);
@@ -166,6 +349,8 @@ final class ArmTime {
         put(cpu.x[0], time);
         return time.toEpochSecond();
       };
+      case "nl_langinfo", "nl_langinfo_l" -> (cpu, s) -> libc.literal(item((int) cpu.x[0]));
+      case "strptime", "strptime_l" -> (cpu, s) -> parse(cpu.x[0], m.string(cpu.x[1], 4096), cpu.x[2]);
       case "strftime", "strftime_l" -> (cpu, s) -> {
         byte[] text = format(m.string(cpu.x[2], 4096), cpu.x[3]).getBytes(StandardCharsets.UTF_8);
         if (text.length >= cpu.x[1]) return 0;

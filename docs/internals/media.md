@@ -50,6 +50,16 @@ Flush drops outstanding buffers and queued pictures. No secure, async, encoder o
 Run MediaSamplesTest both with APKSIM_ART_FFMPEG unset and with a trusted FFmpeg path to check
 discovery, errors, playback pixels, seek and completion, extractor-to-codec output and buffer ownership.
 
+For both decoder backends, `MediaCodec.releaseOutputBuffer` sends the frame, time and format rotation
+to `GuestSurface.video`. A view fits the picture to its buffer after a clockwise quarter turn, half turn
+or three-quarter turn. MediaSync uses the output Surface directly. An encoder fits the unturned frame
+to its input size. An ImageReader and a standalone SurfaceTexture get the unturned frame at its decoded
+size. Drawing through lockCanvas used to shrink it to their default size. The reader keeps its defaults
+for the next producer and uses each frame's dimensions for its planes and hardware buffer. The texture
+matrix still has only the vertical flip. `MediaCodecsTest` checks rotations, MediaSync, encoder input
+and YUV luma. `SurfaceProducerTest` checks PRIVATE images and timestamps. `SurfaceMovieTest` exercises
+the same delivery on hosts without a decoder, including a negative rotation and odd chroma stride.
+
 ART audio uses one `AudioMixer` per guest. The guest submits accepted AudioTrack writes, decodes
 SoundPool samples on load (the completion callback is posted), and feeds MediaPlayer from its
 extractor in order. The queue targets 1.25 seconds at normal speed or 262,144 frames, whichever
@@ -646,6 +656,21 @@ Without `--mic` (issue 1013): `AudioRecordProbeTest` in the test app records the
 and holds the acceptance test above.
 
 ## Camera
+On ART, `LegacyCamera` gives `android.hardware.Camera` the same devices as Camera2. `Camera` owns the
+permission check, availability, source, 30 fps thread, counters and reset. `CameraParameters` copies
+the string map on get and set, checking sizes against the launch options before allocating a buffer.
+`CameraFrames` supplies sensor-oriented NV21 and JPEG (rotation in EXIF). Only the displayed preview
+takes `setDisplayOrientation` and front mirroring. A texture's producer belongs to the camera, a
+holder's Surface stays with the app. Preview posts at most one callback at a time to the opening
+looper (main if absent). Changing callbacks, stopping or releasing invalidates queued frames.
+A still replaces the next preview frame. The shutter callback precedes the JPEG, where the app can
+restart preview. The focus callback reports success unless cancelled. No optical controls, RAW or
+postview data, face detection or legacy recorder handoff. Both engines keep the camera busy when Camera2 takes
+over from a legacy client. The old client gets an error and releasing its handle leaves the new owner
+alone. The default engine uses `ShadowSimLegacyCamera` (control-commands.md, "camera"). `art/test`'s CameraTest checks permissions, availability, a black frame on
+`camera off`, a holder, disconnect and reset. `scripts/art-check.py` runs the legacy-camera fixture
+with two small sizes for buffered, one-shot and ordinary preview, texture delivery and JPEG decode.
+
 `--camera fake` (`Cameras`, issue 219; `fake=IMAGE` for a still image, resolved like any path) declares
 android.hardware.camera, camera.any and camera.front and lists two cameras in CameraManager, as an emulator: "0" back
 (sensor 90) and "1" front (270), LIMITED, in YUV_420_888, JPEG and PRIVATE at 30 fps: 1920x1080, 1440x1080, 1280x720,
@@ -749,3 +774,7 @@ the app opens one, WebRTC only in APKs that have it, network hooks one static re
   for one longer than the track's buffer was after they had been heard (`selftest long-write`, in ci-smoke's timing leg). On the Linux image the tracks run on `video/VirtualOut`, a clock with no sound device (issue 545): the head moves at the track's rate from `play()`, writes take what fits the buffer and a blocking one waits for room, so the tap and a player's pacing see the Mac's timing; running instances only (test runs and `--audio off` keep Robolectric's); `-Dapksim.virtualAudio=true` uses it on a Mac; `scripts/check-virtual-out.sh` (CI). The image's AAC/MP3 decoders are libavcodec's (issue 548), so a player's compressed audio reaches the tap too.
 - `Cameras`, `camera/` (`FakeCamera`, `Scene`, `ShadowSimCameraCaptureSession`, `ShadowSimImageReader`,
   `ShadowSimCameraManager`): the simulated cameras (`--camera fake`, see "Camera").
+
+When a backend is absent, FLAC and VP8 encoder handles can report their names, as can a FLAC decoder.
+They reject configuration and stay out of MediaCodecList. Unavailable VP8 decoders still fail at creation
+so players can fall back. See `MediaCodecParityTest` and `FrameworkNativesTest`.

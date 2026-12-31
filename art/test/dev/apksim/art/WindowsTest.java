@@ -98,6 +98,34 @@ public final class WindowsTest {
     frame();
   }
 
+  /** Change a floating window's background and then let it wrap its content again. */
+  private static void dialogContent() {
+    Obj dialog = vm.construct("Landroid/app/Dialog;", "(Landroid/content/Context;)V", activity);
+    Object window = vm.call(dialog, "getWindow", "()Landroid/view/Window;");
+    Obj content = text("one line");
+    vm.call(dialog, "requestWindowFeature", "(I)Z", 1);
+    vm.call(dialog, "setContentView", "(" + VIEW + ")V", content);
+    String drawable = "Landroid/graphics/drawable/Drawable;";
+    Obj plain = Drawables.vmColor(vm, 0xffffffff);
+    Obj inset = vm.construct("Landroid/graphics/drawable/InsetDrawable;", "(" + drawable + "I)V", plain, 12);
+    vm.call(window, "setBackgroundDrawable", "(" + drawable + ")V", inset);
+    vm.call(window, "setLayout", "(II)V", 320, 240);
+    vm.call(dialog, "show", "()V");
+    frame();
+    Widget child = (Widget) content.data;
+    expect(296, child.width);
+    expect(216, child.height);
+    vm.call(window, "setBackgroundDrawable", "(" + drawable + ")V", Drawables.vmColor(vm, 0xff000000));
+    frame();
+    expect(320, child.width);
+    expect(240, child.height);
+    vm.call(window, "setLayout", "(II)V", 320, Lp.WRAP);
+    frame();
+    expect(true, child.height > 0 && child.height < 240);
+    expect(child.height, child.attachedWin().height);
+    vm.call(dialog, "dismiss", "()V");
+  }
+
   private static void transformAtLayout() {
     List<Integer> sizes = new ArrayList<>(), layouts = new ArrayList<>();
     Obj peer = vm.allocate(VIEW);
@@ -182,7 +210,15 @@ public final class WindowsTest {
     expect("5000,300 200x100", place(floating));
 
     refused("already been added", () -> vm.call(manager, "addView", add, floating, at));
-    refused("BadToken", () -> vm.call(manager, "addView", add, text("orphan"), panel(10, 10, 1000, 8, null, 0, 0)));
+    // Only the activity's own manager can supply the missing parent window token.
+    expect(manager, vm.call(activity, "getWindowManager", "()" + WINDOWS));
+    Obj childView = text("child"), childParams = panel(10, 10, 1000, 8, null, 0, 0);
+    vm.call(manager, "addView", add, childView, childParams);
+    expect(token, ((Lp.Window) childParams.data).token);
+    vm.call(manager, "removeViewImmediate", "(" + VIEW + ")V", childView);
+    Object global = vm.framework.context.instance(WINDOWS);
+    refused("BadToken", () -> vm.call(global, "addView", add, text("orphan"), panel(10, 10, 1000, 8, null, 0, 0)));
+    refused("BadToken", () -> vm.call(manager, "addView", add, text("invalid"), panel(10, 10, 1000, 8, vm.allocate("Landroid/os/Binder;"), 0, 0)));
     refused("BadToken", () -> vm.call(manager, "addView", add, text("overlay"), panel(10, 10, 2038, 8, null, 0, 0)));
     vm.call(manager, "removeViewImmediate", "(" + VIEW + ")V", floating);
     expect(0, vm.call(floating, "isAttachedToWindow", "()Z"));
@@ -337,6 +373,11 @@ public final class WindowsTest {
     UiAutomation.virtualVisibility(siblings);
     expect(0, vm.call(icon, "isVisibleToUser", "()Z"));
     expect(List.of(icon), vm.call(tree, "findAccessibilityNodeInfosByText", find, "target"));
+    // Direct lookups include invisible descendants. Resource names match exactly, unlike text.
+    Beans.set(icon, "viewIdResourceName", "fixture:id/target");
+    expect(List.of(icon), vm.call(tree, "findAccessibilityNodeInfosByViewId", find, "fixture:id/target"));
+    expect(List.of(), vm.call(tree, "findAccessibilityNodeInfosByViewId", find, "target"));
+    expect(List.of(), vm.call(tree, "findAccessibilityNodeInfosByViewId", find, "fixture:id/Target"));
     String event = "Landroid/view/accessibility/AccessibilityEvent;";
     String filterType = "Landroid/app/UiAutomation$AccessibilityEventFilter;";
     String execute = "(Ljava/lang/Runnable;" + filterType + "J)" + event;
@@ -437,11 +478,15 @@ public final class WindowsTest {
     app.resume(screen);
     frame();
     expect(null, screen.window.win);
+    Object manager = vm.call(peer, "getWindowManager", "()" + WINDOWS);
+    Runnable panel = () -> vm.call(manager, "addView", "(" + VIEW + PARAMS + ")V", text("no parent"), panel(10, 10, 1000, 8, null, 0, 0));
+    refused("BadToken", panel);
     vm.call(peer, "setVisible", "(Z)V", 1);
     frame();
     expect(true, screen.window.win != null && screen.window.win.visible && screen.window.win.attached());
     expect(screen.window.win, app.windows.top());
     app.destroy(screen);
+    refused("BadToken", panel);
   }
 
   public static void main(String[] args) throws Exception {
@@ -450,6 +495,7 @@ public final class WindowsTest {
     vm.framework.launch("Landroid/app/Activity;");
     activity = vm.framework.stack.element().activity;
     windows();
+    dialogContent();
     surfaceControl();
     transformAtLayout();
     hiddenBars();

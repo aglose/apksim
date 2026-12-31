@@ -18,12 +18,22 @@ public final class NativeTest {
         zip.putNextEntry(new ZipEntry(item.getName()));
         try (var in = source.getInputStream(item)) { in.transferTo(zip); }
       }
+      // A host build can ship alongside Android libraries. Only explicit host selection may use it.
+      if (entry.startsWith("assets/")) {
+        zip.putNextEntry(new ZipEntry("lib/arm64-v8a/libother.so"));
+        zip.write(0);
+      }
       zip.putNextEntry(new ZipEntry(entry));
       Files.copy(lib, zip);
     }
     Apk data = Apk.read(apk);
     Vm vm = new Vm(data.files(), data.manifest().packageName());
-    if (enabled) vm.natives.enable(apk);
+    if (entry.startsWith("assets/")) {
+      var automatic = new GuestNatives(vm);
+      automatic.enable(apk, GuestNatives.Mode.ARM64);
+      expect(true, automatic.translates());
+    }
+    if (enabled) vm.natives.enable(apk, GuestNatives.Mode.ALLOW_HOST);
     return vm;
   }
 
@@ -73,7 +83,7 @@ public final class NativeTest {
     }
     Apk data = Apk.read(apk);
     Vm vm = new Vm(data.files(), data.manifest().packageName());
-    vm.natives.enable(apk);
+    vm.natives.enable(apk, GuestNatives.Mode.ALLOW_HOST);
     Object file = vm.construct("Ldev/apksim/composeapp/FdFixture;");
     Path path = Files.writeString(scratch.resolve("test file"), "reading");
     int fd = (int) vm.call(file, "open", "(Ljava/lang/String;)I", path.toAbsolutePath().toString());

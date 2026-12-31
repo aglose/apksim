@@ -1,12 +1,14 @@
 package dev.apksim.composeapp
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import android.view.Gravity
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -21,6 +23,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -36,7 +39,7 @@ import java.util.concurrent.atomic.AtomicLong
  * LIMITED camera guarantees two of those. On apksim it needs `--camera fake`.
  *
  * `?capture=file` and `?capture=thumbnail` ask the camera app for a photo instead (ACTION_IMAGE_CAPTURE with EXTRA_OUTPUT,
- * and without): "capture: file 1080x1920, a picture", "capture: thumbnail 90x160, a picture", "capture: cancelled" or
+ * and without), and `?capture=chooser` through a chooser of camera apps: "capture: file 1080x1920, a picture", "capture: thumbnail 90x160, a picture", "capture: cancelled" or
  * "capture: SecurityException".
  */
 class CameraActivity : ComponentActivity() {
@@ -54,6 +57,10 @@ class CameraActivity : ComponentActivity() {
   }
 
   private val takeThumbnail = registerForActivityResult(ActivityResultContracts.TakePicturePreview()) { captured("thumbnail", it) }
+
+  private val takeByChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    captured("chooser", it.data?.let { data -> IntentCompat.getParcelableExtra(data, "data", Bitmap::class.java) })
+  }
 
   private fun captured(what: String, photo: Bitmap?) {
     if (photo == null) {
@@ -89,7 +96,12 @@ class CameraActivity : ComponentActivity() {
       if (savedInstanceState != null) return  // the answer comes to the activity that was recreated
       File(cacheDir, "photo.jpg").delete()
       try {
-        if (capture == "file") takePhoto.launch(Uri.parse("content://$packageName.shared/photo.jpg")) else takeThumbnail.launch(null)
+        when (capture) {
+          "file" -> takePhoto.launch(Uri.parse("content://$packageName.shared/photo.jpg"))
+          "own" -> startActivity(Intent(this, SecondActivity::class.java).setAction(MediaStore.ACTION_IMAGE_CAPTURE))
+          "chooser" -> takeByChooser.launch(Intent.createChooser(Intent(MediaStore.ACTION_IMAGE_CAPTURE), "Take a photo with"))
+          else -> takeThumbnail.launch(null)
+        }
       } catch (_: SecurityException) {
         status.text = "capture: SecurityException"
       }

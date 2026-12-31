@@ -8,8 +8,9 @@ import java.util.List;
 
 /**
  * Starting activities: which of the app's activities takes an intent, and which screen of the stack is reused.
- * Nothing else is installed, so an intent for another app fails as on a phone without that app. The screens every
- * phone has (Settings, the document picker, the share sheet) open a notice that says this device has none.
+ * PeerApps checks other installed APKs under apksim os. Files and photos are
+ * chosen in {@link Pickers}, what is shared goes to the log, and the other screens that every phone has (Settings)
+ * open a notice that says this device has none.
  */
 final class Launches {
   private static final int SINGLE_TOP = 0x20000000, NEW_TASK = 0x10000000, CLEAR_TOP = 0x04000000, FORWARD = 0x02000000;
@@ -21,24 +22,35 @@ final class Launches {
   static void start(Vm vm, Obj caller, Obj peer, int request) {
     if (peer == null) throw new Vm.Thrown(new NullPointerException("intent"));
     Obj intent = Intents.copy(peer);
-    Intents i = Intents.of(intent);
     Screen from = screen(caller);
     if (caller != null && vm.instrumentation != null && vm.instrumentation.intercept(vm, from, intent, request)) return;
-    if (AccessPrompts.permission(vm, i) != null || system(i)) {
+    // A chooser with one app to choose from goes to it.
+    Obj inner = Intents.of(intent).component == null ? chosen(Intents.of(intent)) : null;
+    boolean picks = inner != null && SystemApps.activity(vm, Intents.of(inner)) != null && !Pickers.denied(vm, Intents.of(inner));
+    if (picks) intent = Intents.copy(inner);
+    Intents i = Intents.of(intent);
+    if (picks || AccessPrompts.permission(vm, i) != null || system(i)) { // to the picker also where the app could be chosen itself
       vm.framework.pending.add(new Framework.Start(intent, null, request, from));
       vm.wakeMain();
       return;
     }
     var found = Packages.resolve(vm, intent, Kind.ACTIVITY, i.component == null ? 0x10000 : 0);
+    if (found.isEmpty() && vm.framework.peers != null && vm.framework.peers.start(intent, from, request, caller != null)) return;
     if (found.isEmpty() && from != null && request >= 0 && vm.framework.plugins != null
         && !vm.framework.context.pkg.equals(i.component == null ? i.packageName : i.component.pkg())) {
       Framework.Result result = vm.framework.plugins.activity(intent, request);
       if (result != null) {
-        vm.framework.loopers.postMain(() -> vm.framework.answer(from, result));
+        vm.framework.postAnswer(from, result);
         return;
       }
     }
-    if (found.isEmpty() && page(i)) { // every phone has a browser: the app goes on, and the prompt says that there is none here
+    if (found.isEmpty() && shared(vm, i)) { // a chooser tells nobody what became of it
+      if (from != null && request >= 0) vm.framework.postAnswer(from, new Framework.Result(request, 0, null));
+      return;
+    }
+    if (found.isEmpty() && Camera.capture(vm, i) && Pickers.denied(vm, i))
+      throw new Vm.Thrown(new SecurityException("Permission Denial: starting " + i + " with revoked permission " + Pickers.CAMERA));
+    if (found.isEmpty() && (page(i) || SystemApps.activity(vm, i) != null)) { // every phone has a browser: the app goes on, and the prompt says that there is none here
       vm.framework.pending.add(new Framework.Start(intent, null, request, from));
       vm.wakeMain();
       return;
@@ -75,6 +87,52 @@ final class Launches {
     return null;
   }
 
+  /** What a chooser is to choose an app for. */
+  private static Obj chosen(Intents i) {
+    return "android.intent.action.CHOOSER".equals(i.action) && i.extras != null
+        && Vm.ref(Extras.values(Extras.peer(i.extras)).get("android.intent.extra.INTENT")) instanceof Obj o && o.data instanceof Intents ? o : null;
+  }
+
+  /** A share sheet, or a share to whichever app takes it: the log has what was shared, as there is no app to give it to. */
+  private static boolean shared(Vm vm, Intents i) {
+    if (i.component != null || i.packageName != null || i.action == null) return false;
+    boolean chooser = i.action.equals("android.intent.action.CHOOSER");
+    Obj inner = chosen(i);
+    Intents what = !chooser ? i : inner == null ? null : Intents.of(inner);
+    if (what == null || !"android.intent.action.SEND".equals(what.action) && !"android.intent.action.SEND_MULTIPLE".equals(what.action)) {
+      if (chooser) System.err.println("[apksim] art: no app to choose from for " + what);
+      return chooser;
+    }
+    java.util.Map<String, Object> extras = what.extras == null ? java.util.Map.of() : Extras.values(Extras.peer(what.extras));
+    java.util.StringJoiner said = new java.util.StringJoiner(" ");
+    for (String name : List.of("SUBJECT", "TEXT")) if (extras.get("android.intent.extra." + name) != null) said.add(vm.text(extras.get("android.intent.extra." + name)).replace('\n', ' '));
+    if (extras.get("android.intent.extra.STREAM") != null) said.add(vm.text(extras.get("android.intent.extra.STREAM")));
+    System.err.println("[apksim] shared: " + said);
+    return true;
+  }
+
+  /** Whether a tab of `apksim serve` was told of this web link, with the sign-in's way back to the app where it has one. */
+  private static boolean handedOver(Vm vm, Intents i) {
+    if (i.data == null || !page(i)) return false;
+    String url = i.data.toString();
+    int colon = url.indexOf(':');
+    return dev.apksim.HostLinks.handOver(url.substring(0, colon).toLowerCase(java.util.Locale.ROOT) + url.substring(colon), wayBack(vm, i.data));
+  }
+
+  /** The link's `redirect_uri` (or `redirect_url`) when one of the app's own browsable filters takes it, else null. */
+  private static String wayBack(Vm vm, GuestUri link) {
+    for (String key : List.of("redirect_uri", "redirect_url")) {
+      String value = link.parameter(key);
+      if (value == null || value.isEmpty()) continue;
+      GuestUri back = new GuestUri(value);
+      if (back.scheme() == null || back.scheme().equalsIgnoreCase("http") || back.scheme().equalsIgnoreCase("https") && back.host() == null) return null;
+      Obj probe = Intents.link(back);
+      Intents.of(probe).categories = new java.util.LinkedHashSet<>(List.of("android.intent.category.BROWSABLE"));
+      return Packages.resolve(vm, probe, Kind.ACTIVITY, 0).isEmpty() ? null : value;
+    }
+    return null;
+  }
+
   private static boolean page(Intents i) {
     if (i.component == null && i.packageName == null && "android.provider.action.QUICK_CONTACT".equals(i.action)) return true; // and a contacts app
     return i.component == null && i.packageName == null && "android.intent.action.VIEW".equals(i.action) && i.data != null
@@ -89,9 +147,7 @@ final class Launches {
     if (i.packageName != null) return false;
     if (i.action.startsWith("android.settings.")) return true;
     return switch (i.action) {
-      case "android.intent.action.CHOOSER", "android.intent.action.GET_CONTENT", "android.intent.action.OPEN_DOCUMENT",
-          "android.intent.action.CREATE_DOCUMENT", "android.intent.action.OPEN_DOCUMENT_TREE", "android.provider.action.PICK_IMAGES",
-          "android.intent.action.RINGTONE_PICKER", "android.app.role.action.REQUEST_ROLE" -> true;
+      case "android.intent.action.RINGTONE_PICKER", "android.app.role.action.REQUEST_ROLE" -> true;
       default -> false;
     };
   }
@@ -124,6 +180,8 @@ final class Launches {
     Intents i = Intents.of(start.intent());
     String access = AccessPrompts.permission(vm, i);
     if (access != null) { fw.prompts.leave(screen -> fw.prompts.specialAccess(screen, access, start.request())); return; }
+    if (start.info() == null && SystemApps.activity(vm, i) != null) { Pickers.of(vm).ask(start); return; }
+    if (start.info() == null && handedOver(vm, i)) return; // the app goes on, as beside a browser's window
     if (start.info() == null) { fw.prompts.leave(screen -> fw.prompts.absent(screen, i.action, start.request())); return; }
     Info info = start.info();
     Info declared = info.target() == null ? info : fw.manifest.component(Kind.ACTIVITY, info.target());
@@ -131,7 +189,7 @@ final class Launches {
     int mode = declared == null ? 0 : declared.launchMode(), flags = i.flags;
     Screen top = fw.stack.peek();
     if (top != null && (flags & NO_USER_ACTION) == 0 && top.resumed) top.leaving = true;
-    boolean reuse = start.request() < 0 && top != null;
+    boolean reuse = start.request() < 0 && start.peerToken() == 0 && top != null;
     if (reuse && (flags & CLEAR_TASK) != 0 && (flags & NEW_TASK) != 0) {
       // ActivityScenario's helpers are the test package's, whose task is another: neither start clears the other's.
       boolean test = ofTest(fw, name);
@@ -173,6 +231,8 @@ final class Launches {
       Screen now = fw.stack.element();
       now.request = start.from().request;
       now.caller = start.from().caller;
+      now.peerToken = start.from().peerToken;
+      start.from().peerToken = 0;
       start.from().request = -1;
     }
     if ((flags & NO_HISTORY) != 0 && fw.stack.peek() != null) fw.stack.element().noHistory = true;

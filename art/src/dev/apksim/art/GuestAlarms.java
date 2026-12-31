@@ -11,7 +11,8 @@ final class GuestAlarms {
   private static final long MINUTE = 60_000;
 
   private record Clock(long trigger, Obj show) {}
-  private record Alarm(Obj task, Obj clock) {}
+  private record Details(String tag, long window, int flags) {}
+  private record Alarm(Obj task, Obj clock, int type, long trigger, long every, Details details) {}
 
   private final Map<Object, Alarm> scheduled = new LinkedHashMap<>();
   private final Vm vm;
@@ -40,8 +41,11 @@ final class GuestAlarms {
     return manifest.requests("android.permission.SCHEDULE_EXACT_ALARM");
   }
 
-  private synchronized void schedule(Object target, int type, long trigger, long every, Obj clock, Object queue, boolean executor) {
+  private synchronized void schedule(Object target, int type, long trigger, long every, Obj clock, Object queue, boolean executor,
+      Details details) {
     if (type < 0 || type > 3) throw new Vm.Thrown(new IllegalArgumentException("Invalid alarm type " + type));
+    if (scheduled.size() >= 500)
+      throw new Vm.Thrown(new IllegalStateException("Maximum limit of concurrent alarms 500 reached for uid " + Processes.uid(vm)));
     cancel(target);
     long now = type < 2 ? System.currentTimeMillis() : vm.framework.now();
     Obj[] task = new Obj[1];
@@ -50,7 +54,11 @@ final class GuestAlarms {
         Alarm alarm = scheduled.get(key(target));
         if (alarm == null || alarm.task != task[0]) return;
         if (every <= 0) scheduled.remove(key(target));
-        else vm.framework.loopers.post(task[0], task[0], every);
+        else {
+          long next = (type < 2 ? System.currentTimeMillis() : vm.framework.now()) + every;
+          scheduled.put(key(target), new Alarm(task[0], clock, type, next, every, details));
+          vm.framework.loopers.post(task[0], task[0], every);
+        }
       }
       if (target instanceof Obj o && o.data instanceof PendingIntents.Token) PendingIntents.of(vm).send(o, 0, null, null, null, false);
       else {
@@ -59,8 +67,24 @@ final class GuestAlarms {
         else Tasks.post(vm, queue, tell);
       }
     });
-    scheduled.put(key(target), new Alarm(task[0], clock));
+    scheduled.put(key(target), new Alarm(task[0], clock, type, trigger, every, details));
     vm.framework.loopers.post(task[0], task[0], Math.max(0, trigger - now));
+  }
+
+  synchronized String describe() {
+    java.util.StringJoiner all = new java.util.StringJoiner(" ; ");
+    for (Alarm a : scheduled.values()) all.add("type " + a.type + " at " + a.trigger + (a.every > 0 ? " every " + a.every + " ms" : ""));
+    return all.toString();
+  }
+
+  synchronized String dumpsys() {
+    StringBuilder out = new StringBuilder("Pending alarms:\n");
+    for (Alarm a : scheduled.values()) {
+      out.append("  ").append(vm.framework.context.pkg).append(" type=").append(a.type).append(" when=").append(a.trigger);
+      if (a.details.tag != null) out.append(" tag=").append(a.details.tag);
+      out.append(" window=").append(a.details.window).append(" flags=0x").append(Integer.toHexString(a.details.flags)).append('\n');
+    }
+    return out.toString();
   }
 
   private synchronized Obj nextClock() {
@@ -91,6 +115,7 @@ final class GuestAlarms {
         default -> Platform.MISSING;
       };
     }
+    int flags = method.contains("AndAllowWhileIdle(") ? 4 : 0;
     switch (method) {
       case "canScheduleExactAlarms()Z" -> { return all.exact() ? 1 : 0; }
       case "getNextAlarmClock()" + INFO -> { return all.nextClock(); }
@@ -107,21 +132,29 @@ final class GuestAlarms {
       case "setAlarmClock(" + INFO + P + ")V" -> {
         all.requireExact();
         Obj info = (Obj) a[0];
-        all.schedule(pending(a[1]), 0, ((Clock) info.data).trigger, 0, info, null, false);
+        all.schedule(pending(a[1]), 0, ((Clock) info.data).trigger, 0, info, null, false, new Details(null, 0, 0));
       }
       case "setExact(IJ" + P + ")V", "setExactAndAllowWhileIdle(IJ" + P + ")V" -> {
         all.requireExact();
-        all.schedule(pending(a[2]), (int) a[0], (long) a[1], 0, null, null, false);
+        all.schedule(pending(a[2]), (int) a[0], (long) a[1], 0, null, null, false, new Details(null, 0, flags));
+      }
+      case "setExactAndAllowWhileIdle(IJ" + S + "Ljava/util/concurrent/Executor;" + LISTENER + ")V" -> {
+        if (a[2] == null || a[3] == null || a[4] == null) throw new Vm.Thrown(new NullPointerException());
+        all.schedule(a[4], (int) a[0], (long) a[1], 0, null, a[3], true, new Details((String) a[2], 0, flags));
       }
       // Inexact alarms may run any time in their window. This one runs them at its start.
-      case "set(IJ" + P + ")V", "setAndAllowWhileIdle(IJ" + P + ")V" -> all.schedule(pending(a[2]), (int) a[0], (long) a[1], 0, null, null, false);
-      case "setWindow(IJJ" + P + ")V" -> all.schedule(pending(a[3]), (int) a[0], (long) a[1], 0, null, null, false);
+      case "set(IJ" + P + ")V", "setAndAllowWhileIdle(IJ" + P + ")V" ->
+          all.schedule(pending(a[2]), (int) a[0], (long) a[1], 0, null, null, false, new Details(null, -1, flags));
+      case "setWindow(IJJ" + P + ")V" ->
+          all.schedule(pending(a[3]), (int) a[0], (long) a[1], 0, null, null, false, new Details(null, (long) a[2], 0));
       case "setRepeating(IJJ" + P + ")V", "setInexactRepeating(IJJ" + P + ")V" ->
-          all.schedule(pending(a[3]), (int) a[0], (long) a[1], Math.max(MINUTE, (long) a[2]), null, null, false);
+          all.schedule(pending(a[3]), (int) a[0], (long) a[1], Math.max(MINUTE, (long) a[2]), null, null, false, new Details(null, -1, 0));
       case "set(IJ" + S + LISTENER + "Landroid/os/Handler;)V", "setExact(IJ" + S + LISTENER + "Landroid/os/Handler;)V" ->
-          all.schedule(a[3], (int) a[0], (long) a[1], 0, null, a[4], false);
-      case "setWindow(IJJ" + S + LISTENER + "Landroid/os/Handler;)V" -> all.schedule(a[4], (int) a[0], (long) a[1], 0, null, a[5], false);
-      case "setWindow(IJJ" + S + "Ljava/util/concurrent/Executor;" + LISTENER + ")V" -> all.schedule(a[5], (int) a[0], (long) a[1], 0, null, a[4], true);
+          all.schedule(a[3], (int) a[0], (long) a[1], 0, null, a[4], false, new Details((String) a[2], method.startsWith("setExact(") ? 0 : -1, 0));
+      case "setWindow(IJJ" + S + LISTENER + "Landroid/os/Handler;)V" ->
+          all.schedule(a[4], (int) a[0], (long) a[1], 0, null, a[5], false, new Details((String) a[3], (long) a[2], 0));
+      case "setWindow(IJJ" + S + "Ljava/util/concurrent/Executor;" + LISTENER + ")V" ->
+          all.schedule(a[5], (int) a[0], (long) a[1], 0, null, a[4], true, new Details((String) a[3], (long) a[2], 0));
       default -> { return Platform.MISSING; } // setTime and setTimeZone need permissions no app is granted
     }
     return null;

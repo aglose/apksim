@@ -106,13 +106,36 @@ final class GuestLoaders {
       return;
     }
     if (loader == app) {
-      try (InputStream in = vm.resources.classResource(path)) { if (in != null) out.add(GuestNet.apkUrl(vm, path)); }
+      apkResources(path, out);
       return;
     }
     Own own = (Own) loader.data;
     if (own.dex != null && own.dex.delegateLast) own.dex.resources(vm, path, out);
     if (!local && own.parent instanceof Obj parent) resources(parent, path, false, out);
     if (own.dex != null && !own.dex.delegateLast) own.dex.resources(vm, path, out);
+  }
+
+  /** The test APK of a test run, which shares the app's class loader. Null when the app tests itself. */
+  private Resources testApk() {
+    Resources test = vm.instrumentation == null ? null : vm.instrumentation.test;
+    return test == null || test.path.equals(vm.framework.context.sourceDir()) ? null : test;
+  }
+
+  /** A Java resource of the test APK, which is first on a test process's class path, or of the app. */
+  private InputStream apkResource(String path) {
+    Resources test = testApk();
+    InputStream in = test == null ? null : test.classResource(path);
+    return in == null ? vm.resources.classResource(path) : in;
+  }
+
+  void apkResources(String path, List<URL> out) throws IOException {
+    Resources test = testApk();
+    if (test != null) try (InputStream in = test.classResource(path)) {
+      if (in != null) out.add(GuestNet.apkUrl(vm, test.path, path));
+    }
+    try (InputStream in = vm.resources.classResource(path)) {
+      if (in != null) out.add(GuestNet.apkUrl(vm, vm.framework.context.sourceDir(), path));
+    }
   }
 
   private URL resource(Obj loader, String path, boolean local) throws IOException {
@@ -163,7 +186,7 @@ final class GuestLoaders {
       case "findLoadedClass(Ljava/lang/String;)Ljava/lang/Class;": return null;
       case "getSystemResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;":
       case "getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;":
-        if (self == app && appPath == null) return vm.resources.classResource((String) a[0]);
+        if (self == app && appPath == null) return apkResource((String) a[0]);
         URL stream = resource(self, (String) a[0], false);
         return stream == null ? null : stream.openStream();
       case "getResources(Ljava/lang/String;)Ljava/util/Enumeration;":
@@ -196,6 +219,10 @@ final class GuestLoaders {
           String lib = "lib/" + vm.natives.abi() + "/" + file;
           try (InputStream in = vm.resources.classResource(lib)) {
             if (in != null) return vm.framework.context.sourceDir() + "!/" + lib;
+          }
+          Resources test = testApk();
+          if (test != null) try (InputStream in = test.classResource(lib)) {
+            if (in != null) return test.path + "!/" + lib;
           }
           if (ArmElf.systemLibrary(file)) return "/system/lib64/" + file;
           return null;
@@ -273,9 +300,19 @@ final class GuestLoaders {
     return null;
   }
 
+  /**
+   * Classes a program made and defines in the app's own loader (Mockito's mocks) are the app's from then on. False when
+   * one of them has a name the APK has too: those stay apart.
+   */
+  boolean define(GuestDex.Input input) {
+    for (var file : input.files) for (int i = 0; i < file.classDefsSize; i++) if (vm.inApk(file.className(i))) return false;
+    vm.appendPath(input.files);
+    return true;
+  }
+
   GuestDex attach(Obj loader, GuestDex.Input input) {
     Own own = (Own) loader.data;
-    return attach(loader, own.parent, input, false);
+    return attach(loader, loader == app ? app : own.parent, input, false);
   }
 
   private GuestDex attach(Obj loader, Object parent, GuestDex.Input input, boolean last) {

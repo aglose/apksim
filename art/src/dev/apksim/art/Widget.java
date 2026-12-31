@@ -80,6 +80,7 @@ class Widget extends Traits implements Hosts.Peer {
   void init(Obj context, Obj set, int attr) { init(context, set, attr, 0); }
   void init(Obj context, Obj set, int attr, int style) {
     if (context == null) throw new Vm.Thrown(new NullPointerException("context"));
+    StrictModes.context(vm, context, false, "View");
     this.context = context;
     Contexts.within(vm, context, () -> { styled(set, attr, style); return null; });
   }
@@ -1225,7 +1226,6 @@ class Widget extends Traits implements Hosts.Peer {
   /** How a parent has a view drawn. A group that does not draw itself passes straight to its children, unless it has a background. */
   final void vRender(Obj canvas) {
     if (!skipDraw || backgroundDrawable != null || foregroundDrawable != null) { vDraw(canvas); return; }
-    drawDirty = childDirty = false;
     vDispatchDraw(canvas);
     if (overlay != null) ((Overlay) overlay.data).draw(canvas);
   }
@@ -1233,7 +1233,6 @@ class Widget extends Traits implements Hosts.Peer {
 
   /** Draw background, content, children and decorations at the view's own origin. */
   void draw(Obj canvas) {
-    drawDirty = childDirty = false;
     GuestCanvas c = (GuestCanvas) canvas.data;
     background(c);
     FadingEdges.around(this, c, () -> {
@@ -1606,7 +1605,17 @@ class Widget extends Traits implements Hosts.Peer {
   boolean performClick() { boolean heard = listener(); happened(1); return heard; }
   boolean performLongClick() {
     happened(2);
-    if (longClick != null && (int) vm.call(longClick, "onLongClick", "(Landroid/view/View;)Z", peer) != 0) return true;
+    Object listener = longClick;
+    boolean handled = listener != null && (int) vm.call(listener, "onLongClick", "(Landroid/view/View;)Z", peer) != 0;
+    if (!handled && !defaultLongClick()) return false;
+    if (!handled || !vm.hasMethod(listener, "onLongClickUseDefaultHapticFeedback", "(Landroid/view/View;)Z")
+        || (int) vm.call(listener, "onLongClickUseDefaultHapticFeedback", "(Landroid/view/View;)Z", peer) != 0) {
+      if (has("performHapticFeedback", "(I)Z")) up("performHapticFeedback", "(I)Z", 0); // LONG_PRESS
+      else performHapticFeedback(0);
+    }
+    return true;
+  }
+  boolean defaultLongClick() {
     if (showContextMenu()) return true;
     return tooltip != null && Tooltips.show(this);
   }
@@ -1647,11 +1656,11 @@ class Widget extends Traits implements Hosts.Peer {
             if (tapCheck != check) return;
             prepressed = false;
             press(x, y);
-            checkLongPress(400);
-          }, 100);
+            checkLongPress(Scrollers.Config.getLongPressTimeout() - Scrollers.Config.getTapTimeout());
+          }, Scrollers.Config.getTapTimeout());
         } else {
           press(e.x(), e.y());
-          checkLongPress(500);
+          checkLongPress(Scrollers.Config.getLongPressTimeout());
         }
       }
       case 1 -> {
@@ -1665,7 +1674,7 @@ class Widget extends Traits implements Hosts.Peer {
             if (!took && clickable) vm.framework.loopers.postMain(() -> { if (attached || click != null) vClick(); });
           }
           boolean brief = prepressed;
-          vm.framework.loopers.postMain(() -> vPressed(false), brief ? 64 : 0);
+          vm.framework.loopers.postMain(() -> vPressed(false), brief ? Scrollers.Config.getPressedStateDuration() : 0);
           tapCheck = null;
           prepressed = false;
         }
@@ -1750,7 +1759,7 @@ class Widget extends Traits implements Hosts.Peer {
     if (!enabled) return true;
     if (e.repeat == 0 && (clickable || longClickable)) {
       vPressed(true);
-      if (longClickable) checkLongPress(500);
+      if (longClickable) checkLongPress(Scrollers.Config.getLongPressTimeout());
       return true;
     }
     return false;

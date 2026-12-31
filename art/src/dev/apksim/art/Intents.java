@@ -377,12 +377,15 @@ final class Intents {
       case "resolveActivity(Landroid/content/pm/PackageManager;)" + COMPONENT -> {
         if (intent.component != null) return Component.peer(intent.component);
         var found = Packages.resolve(vm, self, dev.apksim.ArtManifest.Kind.ACTIVITY, 0x10000); // MATCH_DEFAULT_ONLY
-        if (found.isEmpty()) return Camera.capture(vm, intent) ? Component.peer(Camera.APP) : null;
+        if (found.isEmpty()) return Component.peer(SystemApps.activity(vm, intent));
         return Component.peer(new Component(vm.framework.context.pkg, found.get(0).info().name()));
       }
       case "resolveActivityInfo(Landroid/content/pm/PackageManager;I)Landroid/content/pm/ActivityInfo;" -> {
         var found = Packages.resolve(vm, self, dev.apksim.ArtManifest.Kind.ACTIVITY, 0x10000);
-        if (found.isEmpty()) return Camera.capture(vm, intent) ? Camera.activityInfo(vm) : null;
+        if (found.isEmpty()) {
+          Component system = SystemApps.activity(vm, intent);
+          return system == null ? null : SystemApps.activityInfo(vm, system);
+        }
         return Packages.info(vm, found.get(0).info(), (int) a[1]);
       }
       case "toUri(I)" + S -> { return intent.uri((int) a[0]); }

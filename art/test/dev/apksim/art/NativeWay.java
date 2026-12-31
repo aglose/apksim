@@ -12,7 +12,7 @@ final class NativeWay {
       vm.natives.moveSharedData = true;
       vm.natives.skipLibraries(java.util.List.of("pagefixturefar"));
     }
-    vm.natives.enable(apk, !NATIVE);
+    vm.natives.enable(apk, NATIVE ? GuestNatives.Mode.ARM64 : GuestNatives.Mode.INTERPRET);
     // A fallback would pass every check without having tested anything.
     if ((vm.natives.armRuntime().host != null) != NATIVE) throw new AssertionError("ARM64 libraries do not run the way this test asks for");
   }

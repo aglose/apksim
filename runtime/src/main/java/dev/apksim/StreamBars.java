@@ -20,9 +20,6 @@ import java.time.LocalTime;
 final class StreamBars {
   private StreamBars() {}
 
-  /** For a width x height display: the strip along its top and the one along its bottom (null: that bar is not drawn). */
-  record Overlay(int width, int height, byte[] top, byte[] bottom) {}
-
   private static volatile String drawnKey;  // what the overlay was drawn for (null: draw it again)
 
   /** A stream with bars joined: the next update draws them, even if nothing changed since the last one. */
@@ -48,7 +45,7 @@ final class StreamBars {
     if (navPx > 0 && navPx <= height) {
       bottom = strip(width, navPx, density, c -> nav(c, width / density, navPx / density, darkNav, buttons));
     }
-    FrameStream.setBars(new Overlay(width, height, top, bottom));
+    FrameStream.setBars(new FrameStream.Overlay(width, height, top, bottom));
   }
 
   /** Left edge of the clock in dp (occupies 16..56 dp, shifted 8 dp past an overlapping cutout). */
@@ -136,17 +133,5 @@ final class StreamBars {
     c.drawCircle(w * 0.5f, y, s * 0.25f, p);
     x = w * 0.7f;
     c.drawRoundRect(new RectF(x - s * 0.21f, y - s * 0.21f, x + s * 0.21f, y + s * 0.21f), s * 0.05f, s * 0.05f, p);
-  }
-
-  /** Lays a strip of premultiplied pixels over the opaque frame's bytes from offset. */
-  static void blend(byte[] frame, int offset, byte[] strip) {
-    for (int i = 0; i < strip.length; i += 4) {
-      int a = strip[i + 3] & 0xFF;
-      if (a == 0) continue;
-      for (int k = 0; k < 3; k++) {
-        int under = frame[offset + i + k] & 0xFF;
-        frame[offset + i + k] = (byte) Math.min(255, (strip[i + k] & 0xFF) + (under * (255 - a) + 127) / 255);
-      }
-    }
   }
 }

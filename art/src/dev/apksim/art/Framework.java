@@ -33,7 +33,10 @@ final class Framework {
   static final String FRAME = "Landroid/widget/FrameLayout;";
 
   /** What to start: null info for a system screen, or without a manifest. */
-  record Start(Obj intent, ArtManifest.Info info, int request, Screen from) {}
+  record Start(Obj intent, ArtManifest.Info info, int request, Screen from, int peerToken) {
+    Start(Obj intent, ArtManifest.Info info, int request, Screen from) { this(intent, info, request, from, 0); }
+  }
+  PeerApps peers;
   int lastTaskId;
   final ArrayDeque<Start> pending = new ArrayDeque<>();
   final ArrayDeque<Screen> closing = new ArrayDeque<>();
@@ -197,7 +200,9 @@ final class Framework {
     }
   }
 
-  void stop(Screen s) {
+  void stop(Screen s) { stop(s, true); }
+
+  private void stop(Screen s, boolean saveState) {
     if (s.started) {
       if (s.remote != null) {
         if (!s.remoteEnded) vm.processes.screen(s, "stop", null, 0, 0);
@@ -208,7 +213,7 @@ final class Framework {
       boolean early = targetSdk() < 28;
       if (early) save(s);
       s.lifecycle.run("Stop", null);
-      if (!early) save(s);
+      if (!early && saveState) save(s);
       s.shown(false);
       s.started = false;
     }
@@ -278,6 +283,7 @@ final class Framework {
     screen.info = info;
     screen.request = launch.request;
     screen.caller = launch.from;
+    screen.peerToken = launch.peerToken;
     screen.retained = retained;
     screen.lifecycle.kept = kept;
     lastStarted = screen;
@@ -288,7 +294,7 @@ final class Framework {
       vm.processes.launch(screen);
     } else {
       if (vm.processes != null) screen.processId = replaced == null ? vm.processes.creatingScreen : replaced.processId;
-      vm.call(activity, "attachBaseContext", "(Landroid/content/Context;)V", vm.allocate("Landroid/content/Context;"));
+      vm.call(activity, "attachBaseContext", "(Landroid/content/Context;)V", Contexts.activityBase(vm));
       screen.lifecycle.run("Create", saved);
       if (!screen.finishing) {
         screen.lifecycle.run("Start", null);
@@ -300,7 +306,10 @@ final class Framework {
     }
     if (old != null && !screen.finishing && !screen.translucent() && (manifest == null || !manifest.dialog(target))) {
       // An opaque window also covers activities left visible below a floating one.
-      for (Screen below : List.copyOf(stack)) if (below != screen && below.started) stop(below);
+      // Instrumentation can temporarily cover the target to stop or finish it. It remains in
+      // memory, so defer a post-stop state capture until a replacement actually needs it.
+      boolean temporary = launch.from == null && Launches.ofTest(this, name);
+      for (Screen below : List.copyOf(stack)) if (below != screen && below.started) stop(below, !temporary);
     }
     dirty = true;
     if (tv) windows.touchMode = false;
@@ -319,7 +328,10 @@ final class Framework {
       Start entry = pending.removeFirst();
       pending.addLast(entry.from == old ? new Start(entry.intent, entry.info, entry.request, next) : entry);
     }
+    next.resultKey = old.resultKey;
     next.noHistory = old.noHistory;
+    next.peerToken = old.peerToken;
+    if (peers != null) peers.replace(old, next);
     prompts.replace(old, next);
   }
 
@@ -337,6 +349,7 @@ final class Framework {
     boolean covered = stack.element() != screen, visible = screen.started;
     pause(screen);
     stop(screen);
+    if (screen.saved == null) save(screen); // stopped under an instrumentation window
     Obj saved = screen.saved;
     Object retained = screen.forgotten ? null : vm.call(screen.activity, "onRetainNonConfigurationInstance", "()Ljava/lang/Object;");
     Object kept = screen.forgotten ? null : screen.lifecycle.keep();
@@ -357,6 +370,17 @@ final class Framework {
       if (!screen.lifecycle.result(r.request, r.code, r.data)) vm.call(screen.activity, "onActivityResult", "(IILandroid/content/Intent;)V", r.request, r.code, r.data);
     }
   }
+
+  /** A caller on another thread may already have the old screen when it is replaced. Resolve it only on the main thread. */
+  void postAnswer(Screen to, Result result) {
+    loopers.postMain(() -> {
+      for (Screen screen : stack) if (screen.resultKey == to.resultKey) {
+        answer(screen, result);
+        return;
+      }
+    });
+  }
+
   /** A result that comes while its activity may be the one in front, which is paused to hear it. */
   void answer(Screen screen, Result result) {
     if (screen.finishing || !stack.contains(screen)) return;
@@ -409,6 +433,7 @@ final class Framework {
       screen.closeWindows();
       if (Camera.enabled(vm)) Camera.of(vm).destroy(screen);
     }
+    if (peers != null) peers.finished(screen);
     prompts.finished(screen);
     if (stack.isEmpty() && launcher.enabled()) launcher.showDefault();
   }
@@ -800,14 +825,6 @@ final class Framework {
           ? (Obj) vm.call(self, "getTheme", "()" + Themes.THEME) : null;
       return Colors.load(vm, (int) a[0], theme);
     }
-    if (owner.equals("Landroid/graphics/HardwareRenderer;")) {
-      if (method.equals("isDrawingEnabled()Z")) return bit(drawingEnabled);
-      if (method.equals("setDrawingEnabled(Z)V")) {
-        drawingEnabled = (int) a[0] != 0;
-        if (drawingEnabled) surfacePosted();
-        return null;
-      }
-    }
     if (self != null && self.data instanceof GuestSurface surface) return surface.invoke(self, method, a);
     if (Themes.handles(owner, method)) return Themes.invoke(vm, owner, method, self, a);
     if (vm.resources.handles(owner, method, self, a)) {
@@ -840,7 +857,7 @@ final class Framework {
       }
     }
     if (owner.equals("Landroid/util/Log;") && method.equals("isLoggable(Ljava/lang/String;I)Z"))
-      return bit(logs && (int) a[1] >= 4);
+      return bit(ArtProps.of(vm).isLoggable((String) Interpreter.identity(a[0]), (int) a[1], 4));
     if (owner.equals("Landroid/util/Log;") && method.equals("getStackTraceString(Ljava/lang/Throwable;)Ljava/lang/String;"))
       return stackTrace(a[0]);
     if (owner.equals("Landroid/util/Log;") && (name.matches("[vdiwe]") || name.equals("wtf") || name.equals("println")) && a.length >= 2) {

@@ -106,8 +106,7 @@ def mcp_sets(launcher):
 
 
 # Session.java's adds that only one of serve and beam makes (a `serve.beam` branch), by the line they are on today.
-ONLY_SERVE = {"--headless",        # ~422: `serve.beam ? --window hidden : --headless`
-              "--rec-window",      # ~440: `serve.allowRec && !serve.beam`
+ONLY_SERVE = {"--rec-window",      # ~440: `serve.allowRec && !serve.beam`
               "--rec-crash-dir"}   # ~456: `if (!serve.beam)`
 ONLY_BEAM = {"--window",           # ~422
              "--jvm",              # ~445: the beam build cache

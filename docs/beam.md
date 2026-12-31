@@ -8,6 +8,24 @@ simulator window when either is resized.
 
 This page is the plan: what "seamless" has to mean, the design, then phases with what finishes each.
 
+## Local pages with ART
+
+On a Mac, run `apksim beam --engine art` for **trusted APKs only**. In another terminal run
+`apksim serve --allow-beam --apps APP.apk`, open its localhost page and choose **On this Mac**.
+In a source checkout build both engines first (`scripts/build.sh` and `scripts/build-art.sh`).
+The agent's owner chooses the engine. A page cannot change it. Without the option the agent runs
+the default engine described below. The option applies to the running agent only, not `beam install` or `beam run`.
+
+- Only pages on `localhost`, `127.0.0.1` or `[::1]` can start a session. Existing site trust applies.
+  A new permission prompt grants just one launch. The page uploads the APK if the agent lacks the build.
+  The usual build retention and session logs apply. The agent does not fetch a URL for the page.
+- The app runs headless in the beam sandbox. The tab gets the screen and controls. Each launch starts
+  fresh, with no APK native libraries and no outbound connections, even to allowed loopback ports.
+  There is no tab relay, network inspector, adb, shell, device session, file transfer or recording.
+- App data stays in memory. There is no **Keep**, saved or moved data, or **Show in Simulator**.
+  To move from the server, uncheck **With its data** first. The app starts again on the Mac.
+  Apps that require native libraries or a backend may fail. The agent never retries with a different engine.
+
 ## Status (2026-11-08)
 
 | Phase | State |

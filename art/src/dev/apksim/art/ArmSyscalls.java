@@ -16,7 +16,8 @@ final class ArmSyscalls {
         43 statfs 44 fstatfs 45 truncate 46 ftruncate 48 faccessat 49 chdir 50 fchdir 52 fchmod 53 fchmodat 55 fchown
         56 openat 57 close 59 pipe2 62 lseek 63 read 64 write 65 readv 66 writev 67 pread64 68 pwrite64 71 sendfile
         73 ppoll 78 readlinkat 79 fstatat 80 fstat 82 fsync 83 fdatasync 85 timerfd_create 86 timerfd_settime
-        87 timerfd_gettime 88 utimensat 101 nanosleep 114 clock_getres 115 clock_nanosleep 129 kill 131 tgkill
+        87 timerfd_gettime 88 utimensat 101 nanosleep 113 clock_gettime 114 clock_getres 115 clock_nanosleep
+        118 sched_setparam 119 sched_setscheduler 120 sched_getscheduler 121 sched_getparam 127 sched_rr_get_interval 129 kill 131 tgkill
         132 sigaltstack 135 sigprocmask 140 setpriority 141 getpriority 153 times 156 getsid 160 uname 163 getrlimit 164 setrlimit
         165 getrusage 166 umask 167 prctl 169 gettimeofday 173 getppid 179 sysinfo 198 socket 199 socketpair 200 bind
         201 listen 202 accept 203 connect 204 getsockname 205 getpeername 206 sendto 207 recvfrom 208 setsockopt
@@ -43,15 +44,17 @@ final class ArmSyscalls {
       case 93 -> throw new UnsupportedOperationException("ARM64 system call exit of one thread");
       case 94 -> { return library("exit", cpu, s); }
       case 61 -> { return libc.files.entries((int) x[0], x[1], x[2]); }
+      case 107, 108, 110, 111 -> { return libc.time.timer((int) number, x); }
       case 130 -> { x[2] = x[1]; x[1] = x[0]; return library("tgkill", cpu, s); }
       case 134 -> { return action(cpu, s); }
-      case 261 -> { return limits(cpu, s); }
+      case 261 -> { return library("prlimit64", cpu, s); }
       case 276 -> { return (int) x[4] != 0 ? -22 : library("renameat", cpu, s); }
       default -> {}
     }
     String name = NAMES.get((int) number);
     if (name == null) return libc.syscall(number, x);
     long buffer = x[0], result = library(name, cpu, s);
+    if (number == 115) return -result; // clock_nanosleep returns the error number directly
     if (number == 141 && result > -38) return 20 - result; // from 1 for the most urgent, so never an error
     // The kernel counts the bytes of the path, the C library gives the buffer back.
     return number == 17 && result == buffer ? rt.mem.string(buffer, 4096).getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 1 : result;
@@ -90,15 +93,5 @@ final class ArmSyscalls {
       }
       return result;
     } finally { mem.free(own); }
-  }
-
-  private long limits(ArmCpu cpu, ArmRuntime.State s) {
-    long[] x = cpu.x;
-    long pid = x[0], resource = x[1], set = x[2], old = x[3];
-    if (pid != 0 && pid != ProcessHandle.current().pid()) return -1;
-    long result = 0;
-    if (old != 0) { x[0] = resource; x[1] = old; result = library("getrlimit", cpu, s); }
-    if (result == 0 && set != 0) { x[0] = resource; x[1] = set; result = library("setrlimit", cpu, s); }
-    return result;
   }
 }

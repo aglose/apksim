@@ -1386,6 +1386,13 @@ final class Lists {
     }
     @Override boolean onGenericMotionEvent(Motion e) { return e.masked() == 8 && move(Math.round(-e.scrollY * 128)) != 0; }
     @Override boolean onKeyDown(int code, Keys e) {
+      if ((code == 122 || code == 123) && e.hasNoModifiers()) { // MOVE_HOME and MOVE_END
+        int n = count(), step = code == 122 ? 1 : -1;
+        for (int i = step > 0 ? 0 : n - 1; i >= 0 && i < n; i += step) if (usable(i)) {
+          select(i);
+          return true;
+        }
+      }
       int step = switch (code) { case 19 -> -columns; case 20 -> columns; case 21 -> grid ? -1 : 0; case 22 -> grid ? 1 : 0; default -> 0; };
       if (step != 0 && count() > 0) {
         int next = selectedPosition < 0 ? first : selectedPosition + step;

@@ -278,20 +278,8 @@ final class GuestHttp {
       vm.net.record(e, null, rule.id, addedMs, false, null);
       return new Reply(rule.status, statusText(rule.status), List.copyOf(hs), "HEAD".equalsIgnoreCase(method) ? new byte[0] : rule.body);
     }
-    String targetUrl = url;
-    boolean forwarded = false;
-    if (rule != null && rule.forward != null) {
-      forwarded = true;
-      targetUrl = rule.rebase ? GuestInspector.rebaseUrl(rule.forward, url) : rule.forward;
-      if (targetUrl == null) {
-        byte[] msg = "invalid rebase path".getBytes(StandardCharsets.UTF_8);
-        List<Header> hs = List.of(new Header("Content-Type", "text/plain"), new Header("Content-Length", String.valueOf(msg.length)));
-        HarFile.Entry e = makeEntry(wallStart, 0, method, url, reqHeaders, reqBody, 502, "Bad Gateway", hs, msg, false);
-        vm.net.record(e, null, rule.id, addedMs, true, null);
-        return new Reply(502, "Bad Gateway", hs, msg);
-      }
-    }
-    LiveResult res = executeLive(vm, method, targetUrl, reqHeaders, reqBody, customFactory, customVerifier,
+    if (rule != null && rule.forward != null) return forward(vm, rule, method, url, reqHeaders, reqBody, wallStart, addedMs);
+    LiveResult res = executeLive(vm, method, url, reqHeaders, reqBody, customFactory, customVerifier,
         connectTimeout, readTimeout, followRedirects);
     if (outCerts != null && outCerts.length > 0) outCerts[0] = res.certs;
     if (outCipher != null && outCipher.length > 0) outCipher[0] = res.cipherSuite;
@@ -317,8 +305,69 @@ final class GuestHttp {
       }
     }
     HarFile.Entry e = makeEntry(wallStart, res.elapsedMs, method, url, reqHeaders, reqBody, res.status, res.reason, outHeaders, recordBody, recordGzip);
-    vm.net.record(e, res.certs, rule != null ? rule.id : 0, addedMs, forwarded, patchOutcome);
+    vm.net.record(e, res.certs, rule != null ? rule.id : 0, addedMs, false, patchOutcome);
     return new Reply(res.status, res.reason, List.copyOf(outHeaders), wireBody);
+  }
+
+  private static final java.util.Set<String> HOP_HEADERS = java.util.Set.of("host", "content-length", "connection", "keep-alive",
+      "transfer-encoding", "te", "trailer", "upgrade", "expect", "http2-settings");
+  private static final int FORWARD_BODY_MAX = 16 * 1024 * 1024;
+
+  /**
+   * A forward rule's answer, as the default engine's (`NetEngine.answerForward`): the target gets the method, the body and
+   * the headers but the connection's own and the ones recordings redact, with `X-Apksim-Original-Url` naming where the app
+   * sent it. One that cannot be reached is a 502 with the reason. Redirects are the app's to follow.
+   */
+  private static Reply forward(Vm vm, GuestInspector.Rule rule, String method, String url, List<Header> reqHeaders,
+                               byte[] reqBody, long wallStart, long addedMs) throws IOException {
+    long t0 = System.nanoTime();
+    int status;
+    byte[] body;
+    List<Header> headers = new ArrayList<>();
+    try {
+      if (reqBody != null && reqBody.length > FORWARD_BODY_MAX)
+        throw new IOException("a request body over " + FORWARD_BODY_MAX + " bytes is not forwarded");
+      String target = rule.rebase ? GuestInspector.rebaseUrl(rule.forward, url) : rule.forward;
+      if (target == null) throw new IOException("the app's path cannot be added to a rebase target (dot segments, empty segments, ';', '\\' or an encoded '.', '/' or '\\')");
+      List<String[]> sent = new ArrayList<>();
+      java.util.Set<String> redacted = vm.net.redact();
+      for (Header h : reqHeaders == null ? List.<Header>of() : reqHeaders) {
+        String n = h.name().toLowerCase(Locale.ROOT);
+        if (HOP_HEADERS.contains(n) || n.startsWith("proxy-") || n.startsWith("x-apksim-") || redacted.contains(n)) continue;
+        sent.add(new String[] {h.name(), h.value()});
+      }
+      sent.add(new String[] {"X-Apksim-Original-Url", url});
+      var r = dev.apksim.net.ForwardSend.send(method, target, sent, reqBody == null || reqBody.length == 0 ? null : reqBody, FORWARD_BODY_MAX);
+      status = r.status();
+      body = r.body();
+      boolean head = method.equalsIgnoreCase("HEAD");
+      for (String[] h : r.headers()) {
+        String n = h[0].toLowerCase(Locale.ROOT);
+        // A HEAD's Content-Length is the size a GET would have.
+        boolean size = head && n.equals("content-length");
+        if (!size && (HOP_HEADERS.contains(n) || n.startsWith(":") || n.startsWith("proxy-") || n.equals("x-apksim-rule"))) continue;
+        headers.add(new Header(h[0], h[1]));
+      }
+      if (!head && status != 204 && status != 304) headers.add(new Header("Content-Length", String.valueOf(body.length)));
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new InterruptedIOException("interrupted while forwarding");
+    } catch (IOException | RuntimeException e) {
+      String error = ("forward to " + rule.forward + " failed: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()))
+          .replaceAll("[^\\x20-\\x7e]", " ");
+      status = 502;
+      body = (error + "\n").getBytes(StandardCharsets.UTF_8);
+      headers.clear();
+      headers.add(new Header("Content-Type", "text/plain; charset=utf-8"));
+      headers.add(new Header("X-Apksim-Error", error));
+      headers.add(new Header("Content-Length", String.valueOf(body.length)));
+      System.err.println("[apksim] network inspector: rule " + rule.id + ": " + error);
+    }
+    headers.add(new Header("X-Apksim-Rule", String.valueOf(rule.id)));
+    List<Header> out = List.copyOf(headers);
+    vm.net.record(makeEntry(wallStart, (System.nanoTime() - t0) / 1_000_000L, method, url, reqHeaders, reqBody, status,
+        statusText(status), out, body, false), null, rule.id, addedMs, true, null);
+    return new Reply(status, statusText(status), out, method.equalsIgnoreCase("HEAD") ? new byte[0] : body);
   }
 
   private static HarFile.Entry makeEntry(long wallStart, long ms, String method, String url, List<Header> reqHeaders,
@@ -606,8 +655,8 @@ final class GuestHttp {
       byte[] reqBody = out.toByteArray();
       boolean follow = c.getInstanceFollowRedirects() && HttpURLConnection.getFollowRedirects();
       GuestInspector.Rule rule = vm.net.inspector.match(method, urlStr);
-      // Buffer only when an inspector rule mocks or patches the body; stream everything else live.
-      if (rule != null && (rule.status > 0 || rule.patching)) {
+      // Buffer only when an inspector rule answers or patches the body; stream everything else live.
+      if (rule != null && (rule.answers() || rule.patching)) {
         Certificate[][] certHolder = new Certificate[1][];
         String[] cipherHolder = new String[1];
         Reply reply = dispatchLive(vm, method, urlStr, reqHeaders, reqBody, sf, hv,
@@ -626,24 +675,7 @@ final class GuestHttp {
         try { Thread.sleep(rule.latencyMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new InterruptedIOException(); }
         addedMs = rule.latencyMs;
       }
-      String targetUrl = urlStr;
-      boolean forwarded = false;
-      if (rule != null && rule.forward != null) {
-        forwarded = true;
-        targetUrl = rule.rebase ? GuestInspector.rebaseUrl(rule.forward, urlStr) : rule.forward;
-        if (targetUrl == null) {
-          byte[] msg = "invalid rebase path".getBytes(StandardCharsets.UTF_8);
-          List<Header> hs = List.of(new Header("Content-Type", "text/plain"), new Header("Content-Length", String.valueOf(msg.length)));
-          HarFile.Entry e = makeEntry(wallStart, 0, method, urlStr, reqHeaders, reqBody, 502, "Bad Gateway", hs, msg, false);
-          vm.net.record(e, null, rule.id, addedMs, true, null);
-          status = 502;
-          reason = "Bad Gateway";
-          respHeaders = hs;
-          in = new ByteArrayInputStream(msg);
-          return;
-        }
-      }
-      Opened opened = openLive(vm, method, targetUrl, reqHeaders, reqBody, sf, hv,
+      Opened opened = openLive(vm, method, urlStr, reqHeaders, reqBody, sf, hv,
           c.getConnectTimeout(), c.getReadTimeout(), follow);
       status = opened.status;
       reason = opened.reason;
@@ -654,7 +686,7 @@ final class GuestHttp {
         try { opened.wire.close(); } catch (IOException ignored) {}
         HarFile.Entry e = makeEntry(wallStart, (System.nanoTime() - opened.t0) / 1_000_000L, method, urlStr,
             reqHeaders, reqBody, status, reason, respHeaders, new byte[0], false);
-        vm.net.record(e, certs, rule != null ? rule.id : 0, addedMs, forwarded, null);
+        vm.net.record(e, certs, rule != null ? rule.id : 0, addedMs, false, null);
         in = new ByteArrayInputStream(new byte[0]);
       } else {
         if (status >= 500) vm.net.noteFailure(method + " " + urlStr + ": " + status);
@@ -662,7 +694,7 @@ final class GuestHttp {
             : opened.contentLength >= 0 ? new LimitedInputStream(opened.bin, opened.contentLength)
             : opened.bin;
         tee = new TeeStream(bodyStream, opened.wire, vm, wallStart, opened.t0,
-            rule != null ? rule.id : 0, addedMs, forwarded, method, urlStr, reqHeaders, reqBody,
+            rule != null ? rule.id : 0, addedMs, false, method, urlStr, reqHeaders, reqBody,
             status, reason, respHeaders, opened.gzip, certs);
         in = tee;
       }

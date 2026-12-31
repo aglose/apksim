@@ -13,7 +13,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * An app's ARM64 libraries run by the Mac's own processor (`--allow-native` on Apple Silicon): the default engine's ELF
+ * An app's ARM64 libraries run by the Mac's own processor (on Apple Silicon): the default engine's ELF
  * loader and C library, under this engine's JNI. ArmRuntime is the same for both ways: a call from native code arrives as
  * a trap with the caller's registers, whether an interpreted branch or a stub of artbridge.c brought it. What differs is
  * here, in ArmMemory (addresses are the process's) and in HostImports (which functions are the native C library's).

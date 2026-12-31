@@ -27,15 +27,38 @@ final class ArtProps {
   }
 
   private void put(String name, String value) {
-    if (value.isEmpty()) values.remove(name);
-    else values.put(name, value);
+    // Clearing a property leaves a native prop_info with an empty value. Java and getprop apply defaults on read.
+    values.put(name, value);
   }
 
   String get(Vm vm, String key) {
     if (key == null) return null;
     String v = values.get(key);
     if (v != null) return v;
+    if (key.equals("ro.product.locale")) return Locale.US.toLanguageTag();
+    if (key.equals("persist.sys.locale")) return vm.resources.system().toLanguageTag();
     return vm.framework.context.buildProperties.get(key);
+  }
+
+  /** A log.tag level changes isLoggable only. Logcat still records lines below it. */
+  boolean isLoggable(String tag, int priority, int fallback) {
+    if (values.isEmpty()) return priority >= fallback;
+    for (String key : new String[]{"log.tag." + tag, "persist.log.tag." + tag, "log.tag", "persist.log.tag"}) {
+      String value = values.get(key);
+      if (value == null || value.isEmpty()) continue;
+      int level = switch (Character.toUpperCase(value.charAt(0))) {
+        case 'V' -> 2;
+        case 'D' -> 3;
+        case 'I' -> 4;
+        case 'W' -> 5;
+        case 'E' -> 6;
+        case 'F', 'A' -> 7;
+        case 'S' -> Integer.MAX_VALUE;
+        default -> -1;
+      };
+      if (level >= 0) return priority >= level;
+    }
+    return priority >= fallback;
   }
 
   Map<String, String> all() {
@@ -50,7 +73,7 @@ final class ArtProps {
         String existing = values.get(name);
         if (existing == null) existing = vm.framework.context.buildProperties.get(name);
         if (existing == null) existing = defaults.get(name);
-        if (existing != null && !existing.isEmpty()) {
+        if (existing != null) {
           throw new IllegalArgumentException("a ro. property is set once, and " + name + " has a value (at a launch: --prop)");
         }
       }

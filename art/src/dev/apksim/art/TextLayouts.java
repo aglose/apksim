@@ -342,7 +342,10 @@ final class TextLayouts {
   }
 
   private float room(int line, int margin) { return Math.max(0, spec.width - margin - indent(spec.indents, line) - indent(spec.rightIndents, line)); }
-  private float hyphen() { return Shaping.width("\u2010", 0, 1, (Ink) spec.paint.data); }
+  private float hyphen() {
+    Ink ink = (Ink) spec.paint.data;
+    return Shaping.width(PaintText.hyphen(ink), 0, 1, ink);
+  }
 
   /** The last alignment span over any of a line's text decides. */
   private String align(List<GuestText.Span> spans, int start, int end) {

@@ -5,19 +5,64 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Standalone DEX interpreter
 
-The optional [JNI path](../art-jni.md) starts only with `--engine art --allow-native`. `GuestNatives`
-selects one ABI per VM. On macOS and x64 Linux and Windows, APKs with ARM64 libraries and no matching host build use
-`ArmRuntime`, as do launches with `--translate-arm64`. On an Apple silicon Mac that runtime runs the code on the
-processor when it can ("The ART engine" below). The rest of this section is about the interpreter. `ArmElf` streams ELF segments into `ArmMemory`, resolves dependencies and
+The [JNI path](../art-jni.md) of the ART engine selects one ABI per VM. `Main.chooseNative` chooses a `GuestNatives.Mode`
+once per launch, including instrumentation. `OFF` keeps libraries out (`--no-native`, or no ARM64 library by default).
+An APK with ARM64 libraries gets `ARM64` inside the sandbox on an Apple silicon Mac, where `HostArm` runs them on the
+processor when it can. Elsewhere, for replay or with `--translate-arm64`, it gets `INTERPRET`. Both use `ArmRuntime`
+even if the APK also has a matching host JNI build. Only `--allow-native` without `--translate-arm64` gives
+`ALLOW_HOST`, where `GuestNatives.enable` looks for a host build or a Linux library first. A fresh guest after an app
+restart reuses the mode. Declared processes receive the original native options and choose for themselves.
+The rest of this section is about the interpreter. `ArmElf` streams ELF segments into `ArmMemory`, resolves dependencies and
 relocations, installs static TLS and runs constructors. `ArmCpu` and `ArmSimd` decode AArch64 in place.
 `ArmJni` maps guest table calls to DEX objects and callbacks. `ArmLibc` handles selected Bionic calls.
 Guest addresses never become host pointers. The interpreter handles guest file descriptors, file
 status after unlink, local socket pairs, a subset of pthread synchronization and NEON shift-accumulate
 instructions. A translated bundled SQLite driver executed opens, prepares and steps on macOS.
-These paths have no external networking. Their EGL contexts are on the GPU where ANGLE is (rendering.md "ART on the GPU").
+Guest sockets follow the network options. Loopback within the VM still works offline. EGL contexts are on the GPU
+where ANGLE is (rendering.md "ART on the GPU").
+
+`ArmWalk` uses `GuestFiles` for `fts_*`, `ftw`, `nftw` and `glob`. The guest reads Android LP64 structures
+and supplies the comparator and callbacks. The walk keeps each parent entry through its second visit and updates
+all live entries when their shared path buffer moves. A walk that changes directory sets the base of relative
+native file calls in this VM and restores it on close. A chain of short names passed to `mkdirat` can make a
+directory key up to 16,384 characters long, even though a single name passed to a system call must fit in PATH_MAX.
+The guest has one device. Checked with the sample's `ftsWalksAsAndroids`, `ftsListsAFolderOfTheDevice` and
+`nftwAndFtwWalkAsAndroids`. `ArmLibcTest` checks glob separately because the sample's combined test also calls
+`popen`, which the engine refuses. No alternate glob directory functions, tilde or nested brace expansion.
+
+For the APK's own libraries, `ArmElf.loadFile` looks up an exact filename first. A bare `dlopen` or
+`DT_NEEDED` may also use the first loaded image with that SONAME. Neither a path nor a Java load
+aliases a different APK entry by SONAME. `RTLD_NOLOAD` stops before opening the ZIP, and a versioned
+name that is missing from the ZIP needs a preload by filename. Relocations search earlier global
+libraries in the same namespace before the load's breadth-first group. A handle still sees its own
+group. `RTLD_NEXT` looks past the caller in the global list, then in its dependencies. Libraries
+linked with `-z global` and app libraries opened with `RTLD_GLOBAL` enter that list. The child's
+file lookup stays in `GuestDexNative`. Checked with the sample's SONAME, scope and OnLoad fixtures.
+
+`ArmJni` follows the UTF rules of `jnistrings.h` below, including a terminating zero for an empty
+UTF region. Bounds errors leave a pending guest exception and the buffer untouched.
+`ArmStrings` uses strict UTF-8 for libc, with eight-byte conversion states for partial input or
+the remaining UTF-16 surrogate. The implicit states occupy TLS bytes 216–255 after the thread's
+`struct tm`. `__get_h_errno` uses the int after `errno` in the interpreter. Native execution keeps
+the shim's resolver error. `ArmJniTest`, `ArmCRuntimeTest` and the sample's UTF and libc fixtures
+cover these calls, GNU `strerror_r` truncation, regex errors and Android's `pathconf` numbers.
+
+The interpreter keeps Android's C locale in guest memory. `ArmTime` uses bionic's `nl_item` numbers
+and English names for `nl_langinfo`, `strftime` and the date and 24-hour fields of `strptime`.
+`ArmStrings` compares wide strings by code point, folds case one character at a time and approximates
+column widths for common East Asian and emoji blocks. `ArmLibc` supplies the signal name and text
+tables and uses the same guest lookup for `dlvsym` as for `dlsym` (the version is ignored).
+
+`ArmFormat` reads a byte or a four-byte character at a time from the format. A wide call measures
+width, precision and `%n` in code points. A narrow printf's `%ls` stops before a partial UTF-8
+character. `ArmStreams` keeps a wide scanf's delimiter in the guest stream even across buffer
+fills. `freopen` replaces the guest descriptor and buffer at the same FILE address. Checked by
+`ArmCRuntimeTest` and the sample's locale and scanf fixtures. The variadic fixture gets through
+wide formatting and scanning but still needs `gzopen`.
+
 `native/artmetal.m` (`libartmetal.dylib`, built by `build-native.sh`) is the ART engine's Metal renderer, called through
-`java.lang.foreign`. `native/vulkanprobe.c` is in no build: `scripts/art-vulkan-probe.sh` compiles it. Host JNI remains incompatible
-with `--no-network`. An explicit `--translate-arm64` prevents host fallback. Worker shutdown frees the thread's stack and TLS.
+`java.lang.foreign`. `native/vulkanprobe.c` is in no build: `scripts/art-vulkan-probe.sh` compiles it. The Mac sandbox enforces
+`--no-network` for host JNI too. Outside it, `Main` refuses host JNI with `--no-network`. Worker shutdown frees the thread's stack and TLS.
 
 `ArmWindow` keeps a native producer's requested buffer size separate from the consumer's. A zero pair
 restores the surface dimensions. The lock reports the chosen format and stride. On post, `GuestSurface`
@@ -101,8 +146,8 @@ belong to the default engine (its JNI bridge, windows, GL, assets, audio). `artb
 
 `HostArm.prepare` decides before any code runs. It extracts the libraries and asks `elf_refuses` about each: the page layout,
 with a dry run of `--move-shared-data` on a scratch copy, and a Go build ID. One refusal and the whole app is interpreted, with
-the reason in the log. `--translate-arm64` never gets here, and neither do `--no-network` and `--network replay`: a native
-library could connect past the engine. Child DEX loaders keep the interpreter's path and its three options.
+the reason in the log. `--translate-arm64` and `--network replay` never get here. With `--no-network` a library may
+still run on the processor inside the Mac sandbox. Outside it, an offline launch uses the interpreter.
 
 The way is a property of the VM, so a check can hold both to the same answers: `NativeWay.enable` in the Java tests
 follows `-Dapksim.art.test.native=true` and fails if the libraries ran the other way.
@@ -115,7 +160,7 @@ Not done: Go, the app's own signal handlers, `MADV_DONTNEED` on .bss, unmapping 
 
 ### ARM64 libraries loaded by a child DEX loader
 
-Only with `--allow-native --translate-arm64 --no-network`, a guest DEX loader can
+With offline ARM64 interpretation (`--translate-arm64 --no-network`), a guest DEX loader can
 also load ARM64 libraries from the guest filesystem. `DexLinks` keeps the caller for
 `System` and `Runtime` load calls from a child. `GuestDexNative` looks up a library in
 that loader's path or accepts a guest absolute path. An archive member must be an
@@ -135,10 +180,25 @@ APK members, repeated loads, nested calls and path-sensitive `dlopen` with RTLD_
 A child's dependency cannot fall back to an application-private library or import
 the application's global ELF group. Native libraries stay mapped for the VM's lifetime.
 
+### ARM64 loopers and native frames
+
+`ArmLooper` gives a Java looper its native handle on first use. A pthread without one needs
+`ALooper_prepare`. Pipe, socket-pair, eventfd and timerfd callbacks run on the owning Java
+queue or in `ALooper_pollOnce`. Each registration checks readiness again at dispatch and a
+zero return removes only that registration. Closing or replacing an fd cancels queued work.
+Guest network sockets and inotify still need an explicit native poll.
+
+`ArmChoreographer` uses the same looper handle. Each frame takes the callbacks due on the
+guest's monotonic clock before calling out, so a callback can post for the next frame. Java
+uptime can skip ahead in tests, so a Java tick checks the native deadline again. A polling
+pthread waits for that deadline alongside its fds. There is one display mode and one timeline.
+`NativeLoaderTest` checks a pthread, the main thread and a HandlerThread. `ArmLibcTest`
+covers cancellation, duplicate timer descriptors and a Java looper inside a native poll.
+
 ### NativeActivity in the standalone interpreter
 
 `Apk.read` accepts a no-DEX package declaring `android:hasCode="false"` and
-`android.app.NativeActivity`. Launch still requires native opt-in and the ARM64 interpreter.
+`android.app.NativeActivity`. It uses the same ARM64 selection as an app with DEX code.
 `NativeActivity` uses the activity's `android.app.lib_name` and `android.app.func_name`
 metadata (defaults `main` and `ANativeActivity_onCreate`). The 80-byte NDK struct,
 128-byte callback table, paths, asset manager and saved-state buffers live in guest memory.
@@ -156,8 +216,8 @@ can poll the queue and a command pipe together, by identifier or callback. An ev
 until finishEvent or disposal. Unhandled keys go back to the activity. There is no IME pre-dispatch
 or batched history. At 1024 queued or unfinished events further input goes to normal Java dispatch.
 
-`NativeActivityTest` first checks refusal without opt-in, then runs the no-DEX fixture under
-ARM64 interpretation. It checks startup fields, low-memory and configuration calls back
+`NativeActivityTest` first checks refusal with libraries disabled, then runs the no-DEX fixture
+through `NativeWay`. It checks startup fields, low-memory and configuration calls back
 through JNI, content and focus, a recreation with three saved bytes and the final finish.
 
 ## Code notes
@@ -1437,3 +1497,12 @@ In a wrapped shim `__builtin_return_address(0)` is `_esync_ret`, not the library
 `s_mmap` and `s_mprotect` do for the refusal of issue 1289, goes through `behind_esync`
 (`NativeLoaderTest.mprotectDoesNotStripExecuteFromActiveCodePages`). Not done: a crash inside a wrapped libc function has
 `_esync_ret` in its native frames where the library's function was, so the crash summary may not name that library.
+
+### ART guest limits and thread clocks
+
+The ARM64 interpreter shares one resource-limit table between getrlimit, prlimit and proc. Portable
+thread IDs fit the signed Linux clock encoding. CPU time can be queried for another live guest thread.
+Pipe owner metadata follows duplicate descriptors. The scheduler answers refer to the guest only.
+POSIX timers support SIGEV_NONE, with expiry computed on query. Signal delivery and guest-supplied
+pthread stacks remain unsupported, and the worker cap remains 512. Checked with `ArmLibcTest`,
+`ThreadTest` and the resource and clock cases of `NativeLoaderTest`.

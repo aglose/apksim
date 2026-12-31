@@ -74,12 +74,16 @@ final class Utils {
 
   static float complex(int data) { return (data & 0xffffff00) * RADIX[data >> 4 & 3]; }
 
+  private static float pixels(Vm vm, float value, int unit, Object metrics) {
+    if (unit == 2) return Resources.Units.font(value, metric(vm, metrics, "density"), metric(vm, metrics, "scaledDensity"), false);
+    return value * scale(vm, unit, metrics);
+  }
+
   /** Pixels of one unit on a display. */
   private static float scale(Vm vm, int unit, Object metrics) {
     return switch (unit) {
       case 0 -> 1;
       case 1 -> metric(vm, metrics, "density");
-      case 2 -> metric(vm, metrics, "scaledDensity");
       case 3 -> metric(vm, metrics, "xdpi") * (1f / 72);
       case 4 -> metric(vm, metrics, "xdpi");
       case 5 -> metric(vm, metrics, "xdpi") * (1f / 25.4f);
@@ -106,9 +110,9 @@ final class Utils {
       return switch (name) {
         case "complexToFloat" -> bits(complex(data));
         case "complexToFraction" -> bits(complex(data) * real(a[(data & 15) == 1 ? 2 : 1]));
-        case "complexToDimension" -> bits(complex(data) * scale(vm, data & 15, a[1]));
-        case "complexToDimensionPixelOffset" -> (int) (complex(data) * scale(vm, data & 15, a[1]));
-        case "complexToDimensionPixelSize" -> size(complex(data) * scale(vm, data & 15, a[1]));
+        case "complexToDimension" -> bits(pixels(vm, complex(data), data & 15, a[1]));
+        case "complexToDimensionPixelOffset" -> (int) (pixels(vm, complex(data), data & 15, a[1]));
+        case "complexToDimensionPixelSize" -> size(pixels(vm, complex(data), data & 15, a[1]));
         default -> Platform.MISSING;
       };
     }
@@ -116,9 +120,10 @@ final class Utils {
       case "applyDimension(IF" + METRICS + ")F", "convertDimensionToPixels(IF" + METRICS + ")F" -> { 
         // Points and millimetres are multiplied in this order on a phone, which shows in the last digit.
         if ((int) a[0] == 3 || (int) a[0] == 5) return bits(real(a[1]) * metric(vm, a[2], "xdpi") * (1f / ((int) a[0] == 3 ? 72 : 25.4f)));
-        return bits(real(a[1]) * scale(vm, (int) a[0], a[2]));
+        return bits(pixels(vm, real(a[1]), (int) a[0], a[2]));
       }
       case "deriveDimension(IF" + METRICS + ")F", "convertPixelsToDimension(IF" + METRICS + ")F" -> {
+        if ((int) a[0] == 2) return bits(Resources.Units.font(real(a[1]), metric(vm, a[2], "density"), metric(vm, a[2], "scaledDensity"), true));
         float one = scale(vm, (int) a[0], a[2]);
         return bits(real(a[1]) == 0 || one == 0 ? 0 : real(a[1]) / one);
       }
@@ -130,7 +135,7 @@ final class Utils {
     return switch (method) {
       case "getFraction(FF)F" -> bits(complex(data) * real(a[(data & 15) == 1 ? 1 : 0]));
       case "getFloat()F" -> data;
-      case "getDimension(" + METRICS + ")F" -> bits(complex(data) * scale(vm, data & 15, a[0]));
+      case "getDimension(" + METRICS + ")F" -> bits(pixels(vm, complex(data), data & 15, a[0]));
       case "getComplexUnit()I" -> data & 15;
       case "isColorType()Z" -> type >= 28 && type <= 31 ? 1 : 0;
       case "setTo(" + U + "TypedValue;)V" -> { self.fields.clear(); self.fields.putAll(((Obj) a[0]).fields); yield null; }

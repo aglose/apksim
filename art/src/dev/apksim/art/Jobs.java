@@ -135,11 +135,35 @@ final class Jobs {
       default -> {
         if (a.length != 1 || !name.startsWith("set") || !method.endsWith(")" + BUILDER)) return Platform.MISSING;
         Beans.set(self, name.substring(3), a[0]);
-        if (name.equals("setRequiredNetwork")) Beans.set(self, "RequiredNetworkType", a[0] == null ? 0 : 1);
-        if (name.equals("setRequiredNetworkType")) Beans.set(self, "RequiredNetwork", null);
+        if (name.equals("setRequiredNetwork")) Beans.set(self, "RequiredNetworkType", networkType(a[0]));
+        if (name.equals("setRequiredNetworkType")) Beans.set(self, "RequiredNetwork", requiredNetwork((int) a[0]));
       }
     }
     return self;
+  }
+
+  /** Translate the older NETWORK_TYPE_* constants into the request both the scheduler and the app see. */
+  private Obj requiredNetwork(int type) {
+    if (type == 0) return null;
+    String builder = "Landroid/net/NetworkRequest$Builder;";
+    Obj request = vm.construct(builder);
+    vm.call(request, "addCapability", "(I)" + builder, 12); // INTERNET
+    vm.call(request, "addCapability", "(I)" + builder, 16); // VALIDATED
+    vm.call(request, "removeCapability", "(I)" + builder, 15); // NOT_VPN
+    vm.call(request, "removeCapability", "(I)" + builder, 13); // NOT_RESTRICTED
+    switch (type) {
+      case 2 -> vm.call(request, "addCapability", "(I)" + builder, 11); // NOT_METERED
+      case 3 -> vm.call(request, "addCapability", "(I)" + builder, 18); // NOT_ROAMING
+      case 4 -> vm.call(request, "addTransportType", "(I)" + builder, 0); // CELLULAR
+    }
+    return (Obj) vm.call(request, "build", "()Landroid/net/NetworkRequest;");
+  }
+
+  private int networkType(Object request) {
+    if (request == null) return 0;
+    if ((int) vm.call(request, "hasCapability", "(I)Z", 11) != 0) return 2;
+    if ((int) vm.call(request, "hasCapability", "(I)Z", 18) != 0) return 3;
+    return (int) vm.call(request, "hasTransport", "(I)Z", 0) != 0 ? 4 : 1;
   }
 
   private Obj build(Obj self) {
@@ -221,7 +245,8 @@ final class Jobs {
       old.work.add(item);
       return 1;
     }
-    if (old == null && pending.size() >= 150)
+    // JobScheduler checks the count before scheduling, including a replacement, across namespaces.
+    if (pending.size() > 150)
       throw new Vm.Thrown(new IllegalStateException("Apps may not schedule more than 150 distinct jobs"));
     cancel(key);
     Job job = new Job(key, info);
@@ -250,7 +275,7 @@ final class Jobs {
     var radios = Connectivity.radios(vm);
     for (String transport : new String[]{"WIFI", "MOBILE"}) {
       boolean wifi = transport.equals("WIFI");
-      if (wifi ? !radios.wifi() || type == 4 : !radios.mobile() || type == 2) continue;
+      if (wifi ? !radios.wifi() : !radios.mobile()) continue;
       Obj candidate = (Obj) vm.callField(Connectivity.MANAGER, transport, Connectivity.NETWORK);
       if (request == null) return candidate;
       String capabilities = "Landroid/net/NetworkCapabilities;";

@@ -227,7 +227,7 @@ final class ArtProc {
     String name = tid == pid ? comm(Processes.name(vm)) : comm(st.name);
     return switch (file) {
       case "comm" -> (name + "\n").getBytes(StandardCharsets.UTF_8);
-      case "stat" -> procStat(vm, tid, name, procLevel ? processCpuTicks() : threadCpuTicks(st),
+      case "stat" -> procStat(vm, tid, name, procLevel ? processCpuTicks() : threadCpuNanos(st) / 10_000_000L,
           tid == pid ? Processes.of(vm).started() / 10L : 0L).getBytes(StandardCharsets.UTF_8);
       case "status" -> procStatus(vm, pid, tid, name).getBytes(StandardCharsets.UTF_8);
       default -> null;
@@ -240,13 +240,13 @@ final class ArtProc {
   }
 
   @SuppressWarnings("deprecation")
-  private static long threadCpuTicks(GuestThreads.State st) {
+  static long threadCpuNanos(GuestThreads.State st) {
     Thread h = st.host;
     if (h == null) return 0L;
     ThreadMXBean mx = ManagementFactory.getThreadMXBean();
     if (!mx.isThreadCpuTimeSupported()) return 0L;
     long ns = mx.getThreadCpuTime(h.getId());
-    return ns < 0 ? 0L : ns / 10_000_000L;
+    return Math.max(0, ns);
   }
 
   private static long rssKb() {
@@ -312,29 +312,32 @@ final class ArtProc {
     return out.toString();
   }
 
+  // Linux resource numbers are the indices here. Native getrlimit and /proc share the table.
+  record Limit(String name, long soft, long hard, String unit) {
+    private static String value(long n) { return n == -1 ? "unlimited" : Long.toString(n); }
+  }
+  static final List<Limit> LIMITS = List.of(
+      new Limit("Max cpu time", -1, -1, "seconds"),
+      new Limit("Max file size", -1, -1, "bytes"),
+      new Limit("Max data size", -1, -1, "bytes"),
+      new Limit("Max stack size", 8L << 20, -1, "bytes"),
+      new Limit("Max core file size", 0, -1, "bytes"),
+      new Limit("Max resident set", -1, -1, "bytes"),
+      new Limit("Max processes", 4096, 4096, "processes"),
+      new Limit("Max open files", FdNumbers.LIMIT, FdNumbers.LIMIT, "files"),
+      new Limit("Max locked memory", 65536, 65536, "bytes"),
+      new Limit("Max address space", -1, -1, "bytes"),
+      new Limit("Max file locks", -1, -1, "locks"),
+      new Limit("Max pending signals", 4096, 4096, "signals"),
+      new Limit("Max msgqueue size", 819200, 819200, "bytes"),
+      new Limit("Max nice priority", 0, 0, ""),
+      new Limit("Max realtime priority", 0, 0, ""),
+      new Limit("Max realtime timeout", -1, -1, "us"));
+
   private static String limits() {
-    String[][] rows = {
-        {"Max cpu time", "unlimited", "unlimited", "seconds"},
-        {"Max file size", "unlimited", "unlimited", "bytes"},
-        {"Max data size", "unlimited", "unlimited", "bytes"},
-        {"Max stack size", "8388608", "unlimited", "bytes"},
-        {"Max core file size", "0", "unlimited", "bytes"},
-        {"Max resident set", "unlimited", "unlimited", "bytes"},
-        {"Max processes", "4096", "4096", "processes"},
-        {"Max open files", "1024", "4096", "files"},
-        {"Max locked memory", "65536", "65536", "bytes"},
-        {"Max address space", "unlimited", "unlimited", "bytes"},
-        {"Max file locks", "unlimited", "unlimited", "locks"},
-        {"Max pending signals", "4096", "4096", "signals"},
-        {"Max msgqueue size", "819200", "819200", "bytes"},
-        {"Max nice priority", "0", "0", ""},
-        {"Max realtime priority", "0", "0", ""},
-        {"Max realtime timeout", "unlimited", "unlimited", "us"},
-    };
     StringBuilder sb = new StringBuilder("Limit                     Soft Limit           Hard Limit           Units     \n");
-    for (String[] r : rows) {
-      sb.append(String.format(Locale.ROOT, "%-26s%-21s%-21s%-10s\n", r[0], r[1], r[2], r[3]));
-    }
+    for (Limit r : LIMITS)
+      sb.append(String.format(Locale.ROOT, "%-26s%-21s%-21s%-10s\n", r.name, Limit.value(r.soft), Limit.value(r.hard), r.unit));
     return sb.toString();
   }
 

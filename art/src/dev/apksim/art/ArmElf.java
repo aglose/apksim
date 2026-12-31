@@ -54,8 +54,11 @@ class ArmElf {
     return (n + alignment - 1) & -alignment;
   }
 
-  private static Image find(List<Image> images, String file) {
-    for (Image im : images) if (im.scope == null && (file.equals(im.file) || file.equals(im.soname))) return im;
+  // An APK entry is a file identity. Only a bare dependency or dlopen name may
+  // also refer to a loaded library's SONAME, oldest first on duplicates.
+  private static Image find(List<Image> images, String file, boolean bare) {
+    for (Image im : images) if (im.scope == null && file.equals(im.file)) return im;
+    if (bare) for (Image im : images) if (im.scope == null && file.equals(im.soname)) return im;
     return null;
   }
 
@@ -167,7 +170,7 @@ class ArmElf {
     return 0;
   }
 
-  /** RTLD_NEXT: search loaded libraries after the caller's image. */
+  /** RTLD_NEXT: later global libraries, then the caller's dependencies in breadth-first order. */
   long symbolNext(long callerPc, String name, GuestDexNative scope) {
     Image caller = image(callerPc);
     List<Image> images = loaded;
@@ -176,19 +179,11 @@ class ArmElf {
     for (Image im : images) {
       if (im.scope != scope) continue;
       if (im == caller) { past = true; continue; }
-      if (past) after.add(im);
+      if (past && im.global) after.add(im);
     }
     long found = lookup(after, name);
     if (found != 0) return found;
-    if (caller != null) {
-      List<Image> deps = new ArrayList<>();
-      boolean seen = false;
-      for (Image im : caller.group) {
-        if (im == caller) { seen = true; continue; }
-        if (seen) deps.add(im);
-      }
-      return lookup(deps, name);
-    }
+    if (caller != null && caller.scope == scope) return lookup(caller.group.subList(1, caller.group.size()), name);
     return 0;
   }
 
@@ -211,9 +206,18 @@ class ArmElf {
   synchronized long load(String name) {
     String file = name.startsWith("lib") && name.contains(".so") ? name : "lib" + name + ".so";
     if (SYSTEM.contains(file)) return systemHandle(file);
-    Image old = find(loaded, file);
-    if (old != null) return old.base;
-    return mapGroup(file, null, null);
+    return loadFile(file, false, 0);
+  }
+
+  synchronized long loadFile(String file, boolean bare, int flags) {
+    Image old = find(loaded, file, bare);
+    boolean global = (flags & 0x100) != 0; // RTLD_GLOBAL
+    if (old != null) {
+      if (global) old.global = true;
+      return old.base;
+    }
+    if ((flags & 4) != 0) throw new UnsatisfiedLinkError(file + " is not loaded"); // RTLD_NOLOAD
+    return mapGroup(file, null, null, global);
   }
 
   synchronized long loadChild(GuestDexNative scope, GuestDexNative.Entry entry, boolean noLoad) {
@@ -223,10 +227,10 @@ class ArmElf {
       if (noLoad) return 0;
       throw new UnsatisfiedLinkError(entry.file() + " already opened by ClassLoader");
     }
-    return noLoad ? 0 : mapGroup(entry.file(), scope, entry);
+    return noLoad ? 0 : mapGroup(entry.file(), scope, entry, false);
   }
 
-  private long mapGroup(String file, GuestDexNative scope, GuestDexNative.Entry entry) {
+  private long mapGroup(String file, GuestDexNative scope, GuestDexNative.Entry entry, boolean global) {
     long mark = next;
     int tlsMark = tlsEnd;
     List<Image> before = loaded;
@@ -239,7 +243,13 @@ class ArmElf {
         root = discover(zip, file, fresh, order);
       }
       for (Image im : fresh) im.group = im.scope();
-      for (Image im : order) im.link(root.group);
+      if (global) root.global = true;
+      // A handle still searches just the library and its dependencies. Relocations
+      // see the namespace's earlier global definitions before the whole local group.
+      List<Image> search = new ArrayList<>();
+      for (Image im : before) if (im.scope == scope && im.global) search.add(im);
+      search.addAll(root.group);
+      for (Image im : order) im.link(search);
       List<Image> images = new ArrayList<>(before);
       images.addAll(fresh);
       loaded = List.copyOf(images);
@@ -293,24 +303,20 @@ class ArmElf {
   }
 
   private Image discover(ZipFile zip, String file, List<Image> fresh, List<Image> order) throws IOException {
-    Image known = find(loaded, file);
-    if (known == null) known = find(fresh, file);
-    if (known != null) return known;
+    if (!fresh.isEmpty()) { // DT_NEEDED. loadFile has already checked the root.
+      Image known = find(loaded, file, true);
+      if (known == null) known = find(fresh, file, true);
+      if (known != null) return known;
+    }
     check(loaded.size() + fresh.size() < 128, "too many ARM64 libraries");
     check(file.matches("[a-zA-Z0-9_+.-]{1,240}\\.so(?:\\.[0-9.]+)?"), "invalid library name");
     var entry = zip.getEntry(PREFIX + file);
-    // Android packaging can strip a version suffix from a dependency's SONAME.
-    if (entry == null && file.contains(".so.")) {
-      entry = zip.getEntry(PREFIX + file.substring(0, file.indexOf(".so.") + 3));
-    }
     if (entry == null) throw new IllegalArgumentException("missing " + PREFIX + file);
-    String actual = entry.getName().substring(PREFIX.length());
-    Image im = new Image(actual, next);
+    Image im = new Image(file, next);
     fresh.add(im);
     try (Source source = new Source(zip, entry, files)) {
       im.map(source);
     }
-    check(actual.equals(file) || file.equals(im.soname), "wrong SONAME for " + file);
     for (String dependency : im.needed) {
       if (!SYSTEM.contains(dependency)) im.deps.add(discover(zip, dependency, fresh, order));
     }
@@ -394,6 +400,7 @@ class ArmElf {
     GuestDexNative scope;
     GuestDexNative.Entry child;
     String soname;
+    volatile boolean global;
     long span, roStart, roEnd, strings, stringSize, symbols;
     int symbolCount, tlsOffset, headerCount;
     long headers;
@@ -494,6 +501,7 @@ class ArmElf {
       strings = addr(tag(5), stringSize);
       for (long index : names) needed.add(text(index));
       if (tag(14) != 0) soname = text(tag(14));
+      global = (tag(0x6ffffffb) & 2) != 0; // DT_FLAGS_1, DF_1_GLOBAL
       symbolCount = countSymbols();
       symbols = addr(tag(6), symbolCount * 24L);
     }

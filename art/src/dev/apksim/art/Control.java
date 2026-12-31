@@ -35,11 +35,12 @@ final class Control implements AutoCloseable {
     return request;
   }
 
-  volatile AudioFeed audio;
+  /** The running app's: an app that starts again brings another. */
+  volatile GuestInspector inspector;
   volatile Microphone microphone;  // null without --mic
+  final ScreenStream stream = new ScreenStream(this);
 
   void restarted() {
-    if (audio != null) audio.close();
     if (microphone != null) microphone.close();
     for (Request request : pending) {
       String prefix = request.line.startsWith("checked ") ? "failed " : "";
@@ -103,12 +104,15 @@ final class Control implements AutoCloseable {
     t.start();
   }
 
-  static String read(Reader in) throws IOException {
+  /** The longest line: a set of rules with bodies (`inspect rule set`) is megabytes, a client yet to show its token sends little. */
+  private static final int LINE_MAX = 32 << 20, FIRST_LINE_MAX = 65536;
+
+  private static String read(Reader in, int max) throws IOException {
     StringBuilder b = new StringBuilder();
     for (int c; (c = in.read()) != -1;) {
       if (c == '\n') return b.toString();
       if (c != '\r') b.append((char) c);
-      if (b.length() > 65536) break;
+      if (b.length() > max) break;
     }
     return null;
   }
@@ -117,7 +121,7 @@ final class Control implements AutoCloseable {
     try (s; var in = new BufferedReader(new InputStreamReader(s.getInputStream(), UTF_8));
          var out = new PrintWriter(s.getOutputStream(), true, UTF_8)) {
       boolean first = true;
-      for (String line; (line = read(in)) != null;) {
+      for (String line; (line = read(in, first && token != null ? FIRST_LINE_MAX : LINE_MAX)) != null;) {
         if (first) {
           first = false;
           if (line.matches("\\s*\\S+\\s+\\S+\\s+HTTP/\\d.*")) return;
@@ -128,8 +132,8 @@ final class Control implements AutoCloseable {
           }
           if (auth) { out.println("ok"); continue; }
         }
-        if (line.equals("audiowatch") && audio != null) {
-          audio.serve(s, in, out);
+        if (line.equals("audiowatch") || line.startsWith("audiowatch ")) { // the app's sound: PCM, or Opus where it is asked for
+          dev.apksim.video.AudioTap.serve(line.split("\\s+"), in, out);
           return;
         }
         if (line.equals("micwatch")) {
@@ -140,6 +144,27 @@ final class Control implements AutoCloseable {
           }
           mic.serve(s, in, out);
           return;
+        }
+        if (line.equals("surfacewatch") || line.startsWith("surfacewatch ")) {
+          if (dev.apksim.SharedSurface.serve(line.strip().split("\\s+"), s, in, out, stream::redraw)) return;
+          continue;
+        }
+        if (line.equals("stream") || line.startsWith("stream ")) {
+          s.setTcpNoDelay(true);
+          dev.apksim.FrameStream.serve(line.strip().split("\\s+"), s.getInputStream(), s.getOutputStream(), out);
+          return;
+        }
+        if (line.equals("netwatch") && inspector != null) { // the network inspector's events
+          inspector.watch(s, in, out);
+          return;
+        }
+        if (line.equals("hostwatch")) { // hears of the web links the app opens outside itself
+          dev.apksim.HostLinks.serve(in, out);
+          return;
+        }
+        if (line.startsWith("vsync ")) { // a tab's display pace: frames keep to this engine's own
+          out.println("ok");
+          continue;
         }
         Request r = new Request(line);
         requests.put(r);
@@ -159,7 +184,6 @@ final class Control implements AutoCloseable {
 
   @Override public void close() throws IOException {
     if (server != null) server.close();
-    if (audio != null) audio.close();
     if (microphone != null) microphone.close();
   }
 }

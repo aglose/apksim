@@ -77,7 +77,7 @@ final class Surfaces {
     /** A Surface whose frames this view shows. */
     void produce(Obj peer) {
       GuestSurface s = new GuestSurface(vm, bufferW, bufferH, this);
-      s.producer(peer, () -> producers.remove(s));
+      s.producer(peer, texture, () -> producers.remove(s));
       producers.add(s);
     }
     @Override public void accept(BufferedImage frame, long timestamp) { posted(frame, null); }

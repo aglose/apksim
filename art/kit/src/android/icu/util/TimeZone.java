@@ -24,6 +24,20 @@ public abstract class TimeZone implements Serializable, Cloneable {
     java.util.TimeZone z = java.util.TimeZone.getTimeZone(id);
     return z.getID().equals("GMT") && !id.equals("GMT") && !id.equals("Etc/GMT") ? UNKNOWN_ZONE : new Zone(z);
   }
+  private static native String canonical(String id);
+  public static String getCanonicalID(String id) { return getCanonicalID(id, null); }
+  public static String getCanonicalID(String id, boolean[] system) {
+    if (system != null) system[0] = false;
+    if (id == null || id.isEmpty()) return null;
+    if (id.equals(UNKNOWN_ZONE_ID)) return id;
+    String known = canonical(id);
+    if (known != null) {
+      if (system != null) system[0] = true;
+      return known;
+    }
+    String custom = java.util.TimeZone.getTimeZone(id).getID();
+    return custom.equals("GMT") ? null : custom;
+  }
   public static TimeZone getTimeZone(String id, int type) { return getTimeZone(id); }
   public static TimeZone getFrozenTimeZone(String id) { return getTimeZone(id); }
   public static TimeZone getDefault() { return new Zone(java.util.TimeZone.getDefault()); }

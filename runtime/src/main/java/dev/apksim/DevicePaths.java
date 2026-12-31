@@ -246,25 +246,11 @@ public final class DevicePaths {
    */
   private static String tzdata() {
     try {
-      Path zones = Path.of("/usr/share/zoneinfo").toRealPath();
-      Path said = zones.resolve("+VERSION");  // a Mac's; else the first line of tzdata.zi, "# version 2025b"
-      if (!Files.isRegularFile(said)) said = zones.resolve("tzdata.zi");
-      String version = "";
-      long time = Files.getLastModifiedTime(zones).toMillis();
-      if (Files.isRegularFile(said)) {
-        time = Files.getLastModifiedTime(said).toMillis();
-        try (java.io.BufferedReader in = Files.newBufferedReader(said, java.nio.charset.StandardCharsets.ISO_8859_1)) {
-          String line = in.readLine();
-          if (line != null) version = line.replace("# version", "").strip();
-        }
-      }
-      // The header has room for just this; a host that does not say has the zones of about the JVM's version.
-      if (!version.matches("[0-9]{4}[a-z]")) version = java.time.zone.ZoneRulesProvider.getVersions("UTC").lastKey();
-      if (!version.matches("[0-9]{4}[a-z]")) version = "2000a";
-      String name = "tzdata-1-" + version + "-" + Long.toHexString(time);
+      ZoneData zones = ZoneData.system();
+      String name = "tzdata-1-" + zones.version() + "-" + Long.toHexString(zones.time());
       Path kept = Path.of(System.getProperty("apksim.cache"), name);
       if (Files.isRegularFile(kept)) return kept.toAbsolutePath().toString();
-      byte[] all = tzdata(zones, version);
+      byte[] all = zones.bytes();
       if (all == null) return null;
       try {
         return writeTzdata(all, kept);
@@ -275,37 +261,6 @@ public final class DevicePaths {
       System.err.println("[apksim] no time zones for native code: " + e);
       return null;
     }
-  }
-
-  /**
-   * The zone files under [zones] as Android's tzdata (bionic's libc/tzcode/bionic.cpp): "tzdata2025b" and a NUL, where the
-   * index, the data and the end are, then for each zone, by name, its name in 40 bytes, where its data starts in the
-   * data, its length and a 0, then the data. Numbers are big-endian. Null when there are no zones.
-   */
-  private static byte[] tzdata(Path zones, String version) throws java.io.IOException {
-    java.util.TreeMap<String, byte[]> files = new java.util.TreeMap<>();
-    try (java.util.stream.Stream<Path> walk = Files.walk(zones)) {
-      for (Path f : (Iterable<Path>) walk::iterator) {
-        String id = zones.relativize(f).toString();
-        // Links to the host's own zone, and the zones once more, in POSIX's time and with leap seconds, in a folder each.
-        if (id.equals("localtime") || id.equals("posixrules") || id.startsWith("posix/") || id.startsWith("right/")) continue;
-        if (id.length() >= 40 || !Files.isRegularFile(f)) continue;
-        byte[] b = Files.readAllBytes(f);
-        if (b.length > 44 && b[0] == 'T' && b[1] == 'Z' && b[2] == 'i' && b[3] == 'f') files.put(id, b);
-      }
-    }
-    if (files.isEmpty()) return null;
-    int index = 24, data = index + 52 * files.size(), end = data;
-    for (byte[] b : files.values()) end += b.length;
-    java.nio.ByteBuffer out = java.nio.ByteBuffer.allocate(end);
-    out.put(("tzdata" + version + "\0").getBytes(java.nio.charset.StandardCharsets.US_ASCII)).putInt(index).putInt(data).putInt(end);
-    int at = 0;
-    for (java.util.Map.Entry<String, byte[]> e : files.entrySet()) {
-      out.put(java.util.Arrays.copyOf(e.getKey().getBytes(java.nio.charset.StandardCharsets.US_ASCII), 40)).putInt(at).putInt(e.getValue().length).putInt(0);
-      at += e.getValue().length;
-    }
-    for (byte[] b : files.values()) out.put(b);
-    return out.array();
   }
 
   private static String writeTzdata(byte[] all, Path file) throws java.io.IOException {
