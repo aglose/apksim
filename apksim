@@ -2210,6 +2210,7 @@ fi
 if [[ -n "${APKSIM_SANDBOX_TEST:-}" ]]; then exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" /bin/sh -c "$APKSIM_SANDBOX_TEST"; fi
 if [[ -n "$BEAM_ART" ]]; then
   # Only the ART jar and its own options. Close inherited descriptors as in a local ART launch.
+  has_script beam art-sandbox.sh
   source "$ROOT/scripts/art-sandbox.sh"
   cd /
   art_exec "${SANDBOX[@]}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "@$ROOT/art/jvm.options" \

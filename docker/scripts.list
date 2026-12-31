@@ -6,6 +6,8 @@ appmap-font-OFL.txt
 appmap.html
 appmap.py
 appmap.woff2
+art-jdk.sh
+art_jdk.py
 baseline-profile.py
 capacity.py
 compat-stubs.tsv
