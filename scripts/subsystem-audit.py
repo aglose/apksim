@@ -62,6 +62,7 @@ STATUS = {
     'native-activity': ('partial', '', 'NativeActivity lifecycle, ANativeWindow surface callbacks and ANativeActivity_* helpers work: AInputQueue, AConfiguration_* and Vulkan are missing'),
     'car-apps': ('partial', 'car show', 'a host for Car App Library templates and maps; no microphone, car hardware, CarConnection or android.car.Car (docs/internals/car-apps.md)'),
     'xr-headset': ('partial', '--device xr, xr', 'Home and Full Space panels, planes, anchors and head pose of Jetpack XR; no 3D models, environments, hands or eyes (docs/internals/xr.md)'),
+    'ai-glasses': ('partial', '--glasses, --device glasses, glasses', 'a second display, touchpad, battery and camera button for Jetpack Projected; no microphone, speakers or camera pictures (docs/internals/glasses.md)'),
 }
 
 # Detection rules. Each rule: kind 't' (a type a class refers to: new-instance, const-class, check-cast, the owner
@@ -126,6 +127,7 @@ RULES = {
     'native-activity': [('t', r'^Landroid/app/NativeActivity$')],
     'car-apps': [('t', r'^Landroidx/car/app/'), ('a', r'^androidx\.car\.app\.CarAppService$')],
     'xr-headset': [('t', r'^Landroidx/xr/(runtime|scenecore|compose|arcore)/')],
+    'ai-glasses': [('t', r'^Landroidx/xr/(projected|glimmer)/')],
 }
 RULES_C = {k: [(kind, re.compile(rx)) for kind, rx in v] for k, v in RULES.items()}
 CODE_KINDS = 'tmsn'   # what code, as opposed to the manifest, can refer to

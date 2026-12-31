@@ -79,6 +79,7 @@ frame callback that posts itself again for as long as it lives, as performance S
   installed.
   Its `car` module (`dev.apksim.car`) is a Car App Library app with no launcher activity (car-apps.md); CI uses its R8 build, `./gradlew :car:assembleMinified`.
   Its `xr` module (`dev.apksim.xrfixture`) is an app for a headset, with SceneCore and with Compose for XR (xr.md); CI uses its R8 build, `./gradlew :xr:assembleMinified`.
+  Its `glasses` module (`dev.apksim.glassesfixture`) is a phone app with a screen on AI glasses, of Jetpack Projected and Jetpack Compose Glimmer (glasses.md); CI uses its R8 build, `./gradlew :glasses:assembleMinified`.
   Its `webrtc` module (`dev.apksim.webrtc`, stream-webrtc-android) is an app of its own because the test app must stay
   without org.webrtc (media.md "Video"): one peer connection sends another H.264 (`ClipEncoder`, a Java encoder that
   hands out the frames of `pattern.h264`, as libwebrtc has no software H.264), or `webrtc://whep?url=URL` plays a WHEP

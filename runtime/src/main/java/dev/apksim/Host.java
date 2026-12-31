@@ -545,7 +545,7 @@ public class Host {
    */
   static boolean recreate(org.robolectric.android.controller.ActivityController<?> c) {
     Host h = current;
-    return h != null && h.controls != null && h.controls.recreate(c);
+    return h != null && h.controls != null && (h.controls.recreate(c) || Device.glassesConnected && Glasses.recreate(c));
   }
 
   /**
@@ -994,6 +994,11 @@ public class Host {
         List<View> roots = rootViews();
         hideLateWindows(roots);  // before anything draws or takes input this turn
         syncWindowPositions(roots);
+        if (Device.glassesConnected) {
+          List<View> there = Glasses.windows();
+          syncWindowPositions(there);
+          Glasses.frame(there, hw);
+        }
         // A frame is drawn at a vsync (the Choreographer's, which this turn ran) or when none is pending (a window dirtied
         // outside a traversal: a TextureView's picture). Not on a turn between: input dispatched at a turn's start
         // dirties the window at once, and drawing it then drew a frame the pending vsync drew again (a slow drag drew
@@ -1624,6 +1629,7 @@ public class Host {
         destroyActivity(done);
       }
     });
+    if (Device.glassesConnected) Glasses.empty(null);
     controls.results().clear();
     controls.permissions().clear();
     if (replacement != null) endReplacement().fail("error: dropped by a restart");
@@ -2633,7 +2639,7 @@ public class Host {
     }
     // The activity's other windows (dialogs, popups) go with it, as the window manager hides an app token's windows.
     // Only those hidden here are shown again: a dialog the app hid (Dialog.hide) stays hidden.
-    for (View r : rootViews()) {
+    for (View r : windowsOf(a)) {
       if (r == decor || TestActivities.activityOf(r) != a) continue;
       setSecondaryWindowVisible(r, visible);
     }
@@ -2698,6 +2704,11 @@ public class Host {
       // after the hide, which a dialog on another looper does itself, later.
       setSecondaryWindowVisible(r, false, true);
     }
+  }
+
+  /** The windows of the display the activity is on. */
+  private static List<View> windowsOf(Activity a) {
+    return Device.glassesConnected && Glasses.has(a) ? Glasses.windows() : rootViews();
   }
 
   private static void setChildWindowVisible(View r, boolean visible) {
@@ -2986,11 +2997,11 @@ public class Host {
   }
 
   /** FLAG_ACTIVITY_NO_HISTORY on the intent that started it, or android:noHistory in the manifest. */
-  private boolean noHistory(Activity a) {
+  static boolean noHistory(Activity a) {
     Intent started = a.getIntent();  // null once an app calls setIntent(null)
     if (started != null && (started.getFlags() & Intent.FLAG_ACTIVITY_NO_HISTORY) != 0) return true;
     // A guest's secondary activities are local to its manifest, outside the global PackageManager.
-    if (desktop != null) {
+    if (current != null && current.desktop != null) {
       ActivityInfo info = ReflectionHelpers.getField(a, "mActivityInfo");
       return info != null && (info.flags & ActivityInfo.FLAG_NO_HISTORY) != 0;
     }
@@ -3219,7 +3230,7 @@ public class Host {
       }
       Intent next = start.intent;
       ComponentName c = next.getComponent();
-      ActivityController<? extends Activity> asking = ask.by;
+      ActivityController<? extends Activity> asking = Device.glassesConnected ? Glasses.asking(next, ask.by) : ask.by;
       Activity requester = asking == null ? null : asking.get();
       boolean forResult = requester != null && start.requestCode >= 0;
       ActivityResults.Request request = forResult ? new ActivityResults.Request(asking, next, start.requestCode, ask.target) : null;
@@ -3271,6 +3282,11 @@ public class Host {
         }
         continue;
       }
+      if (Device.glassesConnected && token == 0 && Glasses.takes(next, start.options)) {
+        ActivityController<? extends Activity> made = Glasses.start(c.getClassName(), next, forResult);
+        if (forResult) results.started(made, request);
+        continue;
+      }
       // (One started for another app's result is a new activity: an onNewIntent would lose its token.)
       if (!forResult && token == 0 && deliverToRunning(c.getClassName(), next)) continue;
       Activity under = stack.isEmpty() ? null : stack.peek().get();  // not always the requester: see Asked
@@ -3282,11 +3298,12 @@ public class Host {
       // The task's earlier activities finish (issue 892), and a no-history one (a splash, a sign-in screen) once an
       // opaque start covers it, as a device finishes it on stop: the loops below stop and destroy them.
       Activity top = stack.peek().get();
-      // (The one that asked, too: a see-through one asked for with this one, of no history itself, may be between them.)
+      // (The one that asked, too: a see-through one asked for with this one, of no history itself, may be between them. Not one on
+      // the glasses, which keeps its place there.)
       List<Activity> left = new ArrayList<>();
       if (!top.isFinishing()) {
         if (under != null && under != top && !under.isFinishing() && noHistory(under)) left.add(under);
-        if (requester != null && requester != top && requester != under && !requester.isFinishing() && noHistory(requester)) left.add(requester);
+        if (asking == ask.by && requester != null && requester != top && requester != under && !requester.isFinishing() && noHistory(requester)) left.add(requester);
       }
       boolean leaves = !left.isEmpty();
       // Whether one of another process covers it is known with its picture: it may take another theme as it is made.
@@ -3615,6 +3632,7 @@ public class Host {
       arrange(new ArrayList<>(stack), controls.away());
       if (desktop != null) desktop.changed = true;
     }
+    if (Device.glassesConnected) Glasses.update(results);
   }
 
   /** In the other process: DONE's stand-in hears of its end once it is paused, as the caller resumes then, and before its onDestroy, which may end the process. */
@@ -3657,6 +3675,10 @@ public class Host {
    * on a device, where the device's own screens are drawn; behind the still picture nothing is.
    */
   static void windowAdded(View root) {
+    if (Device.glassesConnected && Glasses.owns(root)) {
+      Glasses.added(root);
+      return;
+    }
     Host h = current;
     if (h == null || h.controls == null || !h.controls.homeShown()) return;
     Activity a = TestActivities.activityOf(root);
@@ -3699,6 +3721,7 @@ public class Host {
       xrFront();
       added = dev.apksim.xr.XrScene.withPanels(added);
     }
+    if (Device.glassesConnected) added = Glasses.phone(added);
     return stackSubWindows(added);
   }
 
@@ -3789,7 +3812,7 @@ public class Host {
     Activity activity = c.get();
     c.destroy();
     WindowManagerGlobal wmg = WindowManagerGlobal.getInstance();
-    for (View v : rootViews()) {
+    for (View v : windowsOf(activity)) {
       android.content.Context ctx = v.getContext();
       while (ctx instanceof android.content.ContextWrapper w && ctx != activity) ctx = w.getBaseContext();
       if (ctx != activity) continue;
@@ -4148,7 +4171,8 @@ public class Host {
     return topBackCallback(keyTarget(rootViews()));
   }
 
-  private OnBackInvokedCallback topBackCallback(View target) {
+  /** The window's own, or null: an app without predictive back gets the key. */
+  static OnBackInvokedCallback topBackCallback(View target) {
     if (target == null) return null;
     ViewRootImpl root = target.getViewRootImpl();
     if (root == null) return null;
@@ -4196,6 +4220,11 @@ public class Host {
   /** The headset's space looks otherwise: the loop, which may sleep, draws it. */
   public static void xrChanged() {
     wake();
+  }
+
+  /** Whether the view is on the display of AI glasses, which the phone's frames do not draw. */
+  public static boolean onGlasses(View view) {
+    return Device.glassesConnected && Glasses.owns(view.getRootView());
   }
 
   /** {@link Device#headset}, for the headset's own classes. */
@@ -4601,7 +4630,7 @@ public class Host {
    * A key event to its window, unless leaving touch mode used it up (TouchMode.key: a device's early input stage). One
    * that no view takes then moves the focus. Not a pasted one (sendChar): an IME's text moves nothing.
    */
-  private static void sendKeyEvent(View root, KeyEvent k) {
+  static void sendKeyEvent(View root, KeyEvent k) {
     withPkgStatic(packageOfView(root), () -> {
       if (TouchMode.key(root, k) || root.dispatchKeyEvent(k)) return;
       if (k.getAction() == KeyEvent.ACTION_DOWN && (k.getFlags() & KeyEvent.FLAG_KEEP_TOUCH_MODE) == 0) moveFocus(root, k);
@@ -4891,6 +4920,10 @@ public class Host {
   static void recordIfRunning(View root) {
     Host h = current;
     if (h == null || h.controls == null || root == null || !Looper.getMainLooper().isCurrentThread()) return;
+    if (Device.glassesConnected && Glasses.owns(root)) {
+      if (root.isDirty() && HwRenderer.drawn(root)) Glasses.drawn(root, h.hw);
+      return;
+    }
     if (h.controls.hidden() || !root.isDirty() || !HwRenderer.drawn(root)) return;
     long start = System.nanoTime();
     withPkgStatic(packageOfView(root), () -> {
@@ -4927,6 +4960,7 @@ public class Host {
   /** Where a window of this size goes: its gravity and offsets on the display. */
   private int[] position(View root, int rw, int rh) {
     if (Device.headset() && dev.apksim.xr.XrScene.panel(root)) return new int[2];
+    if (Device.glassesConnected && Glasses.owns(root)) return Glasses.position(root, rw, rh);
     int x = 0;
     int y = 0;
     if (root.getLayoutParams() instanceof WindowManager.LayoutParams appLp) {
@@ -5589,6 +5623,10 @@ public class Host {
       case "back" -> pendingScript.add(new SimWindow.Event(SimWindow.BACK, 0, 0, 0));
       case "backgesture" -> {
         return backGesture(a);
+      }
+      // glasses [...]: AI glasses connected to the phone, their touchpad, and what is on their display (Glasses.USAGE).
+      case "glasses" -> {
+        return Glasses.command(app, hw, controls.results(), a);
       }
       case "pinch" -> {
         // pinch CX CY FROM TO [ms]: two fingers FROM px apart, moving to TO px apart around CX,CY (zoom in: TO > FROM).

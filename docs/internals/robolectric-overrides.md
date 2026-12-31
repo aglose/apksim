@@ -296,7 +296,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`throwException`, `subscriptionList`), and `ShadowTelecomManager` (`accounts`). Re-check those field names at every
   Robolectric upgrade (`PermissionGuardsTest`, `Target28Test`).
 - `org.robolectric.android.controller.ActivityController` (apksim's copy of Robolectric 4.18.1's, ahead of it on the
-  class path), seven changes. First, a configuration change that recreates an activity no longer calls `System.gc()`.
+  class path), eight changes. First, a configuration change that recreates an activity no longer calls `System.gc()`.
   Robolectric collects there after destroying the old activity (its activities share one base context, and
   it wants AppCompat's weak per-context caches flushed so tests do not depend on when a collection last ran): a full
   stop-the-world collection inside every rotation, appearance, locale or font-scale change, for each activity of the
@@ -323,8 +323,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   was added: that dialog is above the window (`Host.stackSubWindows`, `DialogFocusTest`). Sixth, `stop` and `configurationChange`
   call `performStop` with preserveWindow false for a taken surface. The framework then stops the window and
   dispatches `surfaceDestroyed` before `onStop`. Other windows keep the old behaviour. Seventh, a headset's activity
-  that is made again is told to `XrScene` (`madeAgain`, xr.md): it is in the space of the one before. At an upgrade,
-  re-apply all seven (the comment at the top of the file lists them).
+  that is made again is told to `XrScene` (`madeAgain`, xr.md): it is in the space of the one before. Eighth, an
+  activity that was started on another display is made again there (`stayOn`, glasses.md). At an upgrade,
+  re-apply all eight (the comment at the top of the file lists them).
 - `org.robolectric.res.android.CppAssetManager2` (apksim's copy of Robolectric 4.18.1's, ahead of it on the class
   path) and `ResourceHits`: two hook lines (`GetResource`, and `GetBag(int, List)` before its cache) record every
   resource id the framework resolves, for the `deps resources` command and `crawl.py --record-deps`. Off unless

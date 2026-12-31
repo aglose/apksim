@@ -168,6 +168,7 @@ final class DeviceControls {
   /** Launch options (--appearance, --locale, --font-scale), applied before the first activity starts. */
   static void applyLaunchOptions() {
     String appearance = System.getProperty("apksim.appearance");
+    if (appearance == null && Device.current().glasses()) appearance = "dark";
     if (appearance != null) overlayQualifiers(nightQualifier(appearance));
     String locale = System.getProperty("apksim.locale");
     if (locale != null) applyLocale(locale);
@@ -1782,7 +1783,7 @@ final class DeviceControls {
     }
     // A folding device has a hinge-angle sensor: to or from one is another set of sensors and features too.
     if (!now.kind().equals(was.kind()) || Fold.spec(now) != Fold.spec(was)) SystemFeatures.deviceChanged(app, now);  // a TV has no touchscreen, has leanback...
-    if (now.tv() != was.tv()) TouchMode.deviceChanged(now);
+    if (TouchMode.focusOnly(now) != TouchMode.focusOnly(was)) TouchMode.deviceChanged(now);
     DeviceIdentity.deviceChanged(was, now);
     applySystemUi(now);
     android.util.DisplayMetrics m = app.getResources().getDisplayMetrics();
@@ -1938,6 +1939,7 @@ final class DeviceControls {
     }
     ActivityController<? extends Activity> top = stack.peek();
     if (top != null && hiddenBy == null) top.pause().stop();
+    if (Device.glassesConnected) Glasses.empty(results);  // with the phone's stopped: who waits for one's result hears of it once made again
     for (ActivityController<? extends Activity> c : old) Host.destroyActivity(c);
     stack.clear();
     // The system keeps the task through its process's death: the new activities are in it, with its id (AppTasks).
@@ -1961,6 +1963,7 @@ final class DeviceControls {
       }
     });
     Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);  // those a see-through top shows, too
+    if (hiddenBy == null && !stack.isEmpty()) results.deliverHeld(stack.peek());
     return "ok, " + old.size() + " activit" + (old.size() == 1 ? "y" : "ies") + " rebuilt from saved state";
   }
 

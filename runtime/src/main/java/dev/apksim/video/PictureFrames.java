@@ -46,6 +46,8 @@ public final class PictureFrames {
 
   /** What [view] draws for [picture] on [canvas]: a bitmap that takes the next pictures, or the picture. */
   static Bitmap toDraw(TextureView view, Canvas canvas, Bitmap picture) {
+    // The glasses' display draws the same display lists itself, without the copies the phone's frames make.
+    if (Host.onGlasses(view)) return picture;
     if (!HwuiPatch.pictures() || !(canvas instanceof RecordingCanvas)
         || ReflectionHelpers.getField(canvas, "mNode") != ReflectionHelpers.getField(view, "mRenderNode")) return picture;
     Kept k = KEPT.computeIfAbsent(view, v -> new Kept());

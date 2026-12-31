@@ -75,4 +75,3 @@ metre and the room are this device's own.
 - The mouse wheel, `uiautomator dump`, the inspector and the screen reader take a panel's own coordinates, not the
   screen's; UiAutomator in a test run has not been tried.
 - A dialog over a main panel that the app resized is placed as on the whole display.
-- Projected apps on AI glasses.

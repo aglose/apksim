@@ -65,10 +65,15 @@ final class TouchMode {
       // focusable view focus at launch, and again whenever a window gained focus with none. Decided again now.
       ReflectionHelpers.setStaticField(ViewRootImpl.class, "sCompatibilityDone", false);
       Boolean carried = TestActivities.testRun() ? last : null;
-      force(carried != null ? carried : !Device.peek().tv());  // a window the Application added itself hears of it too
+      force(carried != null ? carried : !focusOnly(Device.peek()));  // a window the Application added itself hears of it too
     } catch (Throwable t) {
       System.err.println("[apksim] touch mode not set: " + t);
     }
+  }
+
+  /** A TV or AI glasses: no screen to touch. */
+  static boolean focusOnly(Device d) {
+    return d.tv() || d.glasses();
   }
 
   static boolean get() {
@@ -79,7 +84,7 @@ final class TouchMode {
   static void deviceChanged(Device now) {
     if (!on()) return;
     try {
-      force(!now.tv());
+      force(!focusOnly(now));
     } catch (RuntimeException e) {
       gaveUp(e);
     }
@@ -123,6 +128,7 @@ final class TouchMode {
     global(inTouch);
     List<ViewRootImpl> roots = new ArrayList<>(ReflectionHelpers.<List<ViewRootImpl>>getField(WindowManagerGlobal.getInstance(), "mRoots"));
     for (ViewRootImpl vri : roots) {
+      if (Device.glassesConnected && vri.getView() != null && Glasses.owns(vri.getView())) continue;  // another display's, never touched
       // A window added but not laid out yet (its views not attached, so no view finds this ViewRootImpl) takes the
       // mode the window manager answered when it was added, at its first traversal: a popup shown and a key at once
       // left it in touch mode. It takes the display's now instead.

@@ -23,6 +23,7 @@ title: "Android device profiles and launch options"
 | `watch` (also `wear`), `watch-small`, `watch-large` | 227 × 227, 192 × 192, 240 × 240 | Wear OS: a round screen, watch UI mode, no system bars (below) |
 | `auto` | 1920 × 1080 at 160 dpi | Android Automotive's landscape head unit: car UI mode, the `android.hardware.type.automotive` feature, no phone system bars. An app of the Car App Library shows its screens with [`car show`](automation.md). There are no car services (`CarService`, vehicle properties), so an app that needs them runs but gets none |
 | `xr` | 1024 × 640 at 320 dpi | An Android XR headset's Home Space. Apps built with Jetpack XR can go to Full Space, where their panels stand in a room; the [`xr` command](automation.md) turns the view, moves the head and the panels. No 3D models or environments, hands or eyes |
+| `glasses` | 450 × 394 at 160 dpi | The screen of AI glasses alone, for a Jetpack Compose Glimmer screen: no touchscreen, a D-pad and a touchpad (the [`glasses` command](automation.md)). It launches dark, unless `--appearance light`; switching a running app to it keeps the appearance it has. `--glasses` instead connects glasses to a phone, for an app of Jetpack Projected |
 | `WxH[@density]` | custom | For example `1024x768@1.5` |
 
 **Folding phones** (`pixel-10-pro-fold`, `galaxy-z-fold7`, `galaxy-z-flip7`, `galaxy-z-trifold`):
@@ -212,6 +213,7 @@ Finder (opt-in). Details: [saved options](https://github.com/aglose/apksim/blob/
 | `--activity PKG/.Act\|.Act\|CLASS` | Start this activity instead of the manifest's first launcher one, as `am start -n` would |
 | `--no-activity` | Start the app's process with no activity: what an app of services alone runs as |
 | `--launcher` | Leaving the app shows a home screen with its icons and shortcuts, or on a watch a watch face and the list of its apps |
+| `--glasses` | Connects AI glasses to the phone, with a display of their own, for an app of Jetpack Projected; the [`glasses` command](automation.md) drives them (not in test runs) |
 | `--processes one\|declared` | `declared` runs the app's `android:process` activities, services, receivers and providers in processes of their own ([limits](limitations.md#processes-of-their-own)); `one`, the default, runs them in the app's |
 | `--peer OTHER.apk` | Another app on this app's device, in its PackageManager from its first line (repeatable) |
 | `--engine apksim\|art\|droidsim` | [`art`](art.md) runs the experimental DEX interpreter for trusted APKs. The Apple Silicon macOS package includes it. Robolectric remains the default. `droidsim` runs the app in the simulator of Google's Android CLI, which you install yourself, with the options and control commands it has an equivalent for ([Google's droidsim as the engine](droidsim-engine.md)) |

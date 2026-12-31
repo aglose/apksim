@@ -561,6 +561,7 @@ public final class ReplayPlan {
       }
     }
     if (Boolean.TRUE.equals(d.get("launcher"))) o.add("--launcher");
+    if (Boolean.TRUE.equals(d.get("glasses"))) o.add("--glasses");
     if (d.get("animScale") != null && num(d.get("animScale"), 1f) != 1f) {
       o.add("--anim-scale");
       o.add(trim(num(d.get("animScale"), 1f)));

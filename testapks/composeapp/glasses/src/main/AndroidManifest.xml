@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:icon="@drawable/ic_glasses" android:label="Glasses fixture"
+      android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <activity android:name=".PhoneActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <activity android:name=".ListActivity" android:exported="true" android:launchMode="singleTop"
+        android:requiredDisplayCategory="xr_projected" />
+    <activity android:name=".DetailActivity" android:exported="false" android:requiredDisplayCategory="xr_projected" />
+  </application>
+</manifest>

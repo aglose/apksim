@@ -102,7 +102,8 @@ public record Device(String name, String kind, int widthDp, int heightDp, float 
 
   /** Phones, foldables and tablets have a status bar and gesture navigation; desktop and TV have neither. */
   boolean systemBars() {
-    return !kind.equals("desktop") && !kind.equals("tv") && !kind.equals("watch") && !kind.equals("auto") && !kind.equals("xr");
+    return !kind.equals("desktop") && !kind.equals("tv") && !kind.equals("watch") && !kind.equals("auto") && !kind.equals("xr")
+        && !kind.equals("glasses");
   }
 
   /** A Wear OS watch: round screen, UI_MODE_TYPE_WATCH, no system bars of its own. */
@@ -119,6 +120,14 @@ public record Device(String name, String kind, int widthDp, int heightDp, float 
   public static boolean headset() {
     return peek().xr();
   }
+
+  /** AI glasses' own screen, dark at launch and with a D-pad and a touchpad to focus on it, no touch ({@link Glasses}). */
+  boolean glasses() {
+    return kind.equals("glasses");
+  }
+
+  /** Whether glasses are connected to the phone (--glasses). Here, so that asking loads nothing of {@link Glasses}. */
+  static volatile boolean glassesConnected;
 
   /** Android Automotive: a landscape head unit, UI_MODE_TYPE_CAR, no phone system bars. */
   boolean auto() {
@@ -175,8 +184,8 @@ public record Device(String name, String kind, int widthDp, int heightDp, float 
     if (auto()) out.add("car");
     if (night != null) out.add(night);
     out.add(density == 2f ? "xhdpi" : Math.round(density * 160) + "dpi");
-    out.add(tv() ? "notouch" : "finger");
-    out.add(tv() ? "dpad" : "nonav");
+    out.add(tv() || glasses() ? "notouch" : "finger");
+    out.add(tv() || glasses() ? "dpad" : "nonav");
     return String.join("-", out);
   }
 

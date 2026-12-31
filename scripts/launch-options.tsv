@@ -42,6 +42,7 @@ option	value	cli	serve	beam	mcp	note
 --font-scale	value	yes	yes	yes	yes	as a session option on serve and beam
 --forward-link	flag	yes	no: the beam agent's own	server-only	no: the beam agent's own	
 --fresh	flag	yes	server-only	server-only	server-only	
+--glasses	flag	yes	no: not tried there; the glasses' screen is only seen by `glasses shot`	no: not tried there; the glasses' screen is only seen by `glasses shot`	no: not tried there; the glasses' screen is only seen by `glasses shot`	AI glasses connected to the phone (docs/internals/glasses.md)
 --gles	value	yes	no: undecided	no: undecided	no: undecided	
 --header	value	yes	no: serve passes download headers in POST /api/apps	no: beam never downloads from CLI URLs	no: carries credentials	
 --header-file	value	yes	no: internal, a warm launch's client passes it for --header	no: internal, reads a host file	no: internal, reads a host file	

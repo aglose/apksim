@@ -158,7 +158,8 @@ runs:
           gradlew :app:assembleDebug :app:assembleDebugAndroidTest :uiserver:assembleDebug :peer:assembleDebug \
             :probe:assembleDebug :webrtc:assembleDebug \
             :car:assembleMinified -x :car:lintVitalMinified \
-            :xr:assembleMinified -x :xr:lintVitalMinified
+            :xr:assembleMinified -x :xr:lintVitalMinified \
+            :glasses:assembleMinified -x :glasses:lintVitalMinified
           [ "$TARGET_28" != true ] || gradlew -Papksim.targetSdk=28 :app:assembleDebug :app:assembleDebugAndroidTest
         }
         pids=() names=()

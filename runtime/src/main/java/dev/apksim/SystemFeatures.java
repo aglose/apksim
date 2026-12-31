@@ -123,6 +123,7 @@ final class SystemFeatures {
       for (String f : HANDHELD) want.put(f, true);
       if (d.kind().equals("desktop")) want.put("android.hardware.type.pc", true);
       if (d.auto()) want.put("android.hardware.type.automotive", true);
+      if (d.glasses()) for (String f : HANDHELD) if (f.startsWith("android.hardware.touchscreen")) want.put(f, false);
       if (d.xr()) for (String f : HEADSET) want.put(f, true);
     }
     for (String f : Sensors.ALL_FEATURES) want.put(f, false);

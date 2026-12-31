@@ -2301,6 +2301,7 @@ public final class TestActivities {
           && RuntimeEnvironment.getApplication().getPackageManager().resolveActivity(intent, 0) == null) {
         throw new android.content.ActivityNotFoundException("No Activity found to handle " + intent);
       }
+      if (Device.glassesConnected) Glasses.asked(intent, who);  // before Host can take the start
       Cameras.checkCapturePermission(who, intent);
       Instrumentation.ActivityResult r = Main.HAS_PLUGINS && testRun()
           ? ServicePlugins.afterMonitors(self, () -> super.execStartActivity(who, contextThread, token, target, intent, requestCode, options),
@@ -2322,6 +2323,7 @@ public final class TestActivities {
     protected Instrumentation.ActivityResult execStartActivity(Context who, IBinder contextThread, IBinder token,
         String target, Intent asked, int requestCode, Bundle options) {
       Intent intent = sent(asked);
+      if (Device.glassesConnected) Glasses.asked(intent, who);  // before Host can take the start
       Cameras.checkCapturePermission(who, intent);
       Activity from = who instanceof Activity a ? a : null;
       if (Main.HAS_PLUGINS && !testRun() && ServicePlugins.startActivity(who, from, target, intent, requestCode)) return null;

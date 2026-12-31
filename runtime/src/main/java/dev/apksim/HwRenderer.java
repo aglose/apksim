@@ -236,7 +236,7 @@ final class HwRenderer {
   /** Recordings of a window under way. */
   private int recording;
 
-  private RenderNode recordNow(View root) {
+  RenderNode recordNow(View root) {
     dev.apksim.gpu.TrackedRuntimeShader.recording();
     DrawingTime.stamp(root);  // legacy view Animations read AttachInfo.mDrawingTime
     recording++;
@@ -253,7 +253,7 @@ final class HwRenderer {
    * that ran since): its views would draw twice a frame, and an animation that steps in onDraw run at twice its speed.
    * That change has the next traversal, as on a device. Except one that took a view's display list ({@link #lost}).
    */
-  private RenderNode recording(View root) {
+  RenderNode recording(View root) {
     RenderNode node = recorded.get(root);
     if (node != null && node.hasDisplayList() && node.getWidth() == root.getWidth() && node.getHeight() == root.getHeight()) return node;
     return recordNow(root);
@@ -343,6 +343,17 @@ final class HwRenderer {
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException(e);
     }
+  }
+
+  /** The windows were drawn as they were recorded, by the glasses' renderer. */
+  void shown(List<View> roots) {
+    recorded.keySet().removeAll(roots);
+  }
+
+  /** The window's own, at once: one of the glasses' display, which no frame of this renderer shows ({@link Glasses#drawn}). */
+  ArrayList<Runnable> commits(View root) {
+    captureCommits(root);
+    return recordedCommits.remove(root);
   }
 
   ArrayList<Runnable> takeCommits(List<View> roots) {

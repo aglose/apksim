@@ -612,6 +612,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.camera.ShadowSimCameraManager")) dev.apksim.camera.ShadowSimCameraManager.reset();
       if (isLoaded(loader, "dev.apksim.ExternalBinders")) ExternalBinders.clear();
       if (isLoaded(loader, "dev.apksim.xr.XrNatives")) dev.apksim.xr.XrNatives.clear();
+      if (isLoaded(loader, "dev.apksim.Glasses")) Glasses.reset();
       if (isLoaded(loader, "dev.apksim.xr.XrScene")) dev.apksim.xr.XrScene.clear();
       if (isLoaded(loader, "dev.apksim.DesktopIpc") && DesktopIpc.active) DesktopIpc.unregisterAll();
       if (Main.HAS_PLUGINS) ServicePlugins.closeAll();
