@@ -105,6 +105,7 @@ final class Platform {
     if (owner.startsWith(Camera.P) && !CameraKeys.handles(owner)) return Camera.call(vm, owner, method, self, args);
     if (owner.startsWith(HealthConnect.H)) return HealthConnect.call(vm, owner, method, self, args);
     return switch (owner) {
+      case Recovery.TYPE -> Recovery.call(vm, method, args);
       case "Landroid/os/Trace;" -> ArtTracer.call(vm, method, args);
       case Motion.PROPERTIES -> Motion.properties(method, self, args);
       case Compat.CHANGES, Compat.COMPAT -> Compat.call(vm, method, args);

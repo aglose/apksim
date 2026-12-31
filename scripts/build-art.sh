@@ -10,10 +10,12 @@ mkdir -p work
 scratch="$(mktemp -d work/art-build.XXXXXXXX)"
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/classes"
-# The ARM64 interpreter's memory and a standby's last shutdown hook use the JDK's own classes. --release hides them, so
+# Guest memory, the standby shutdown hook and update verification use the JDK's own classes. --release hides them, so
 # those files are built apart.
 "${jdk:+$jdk/bin/}javac" -J-XX:TieredStopAtLevel=1 -source 17 -target 17 -Xlint:-options -encoding UTF-8 \
-  --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -d "$scratch/classes" art/raw/*.java
+  --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED \
+  --add-exports java.base/sun.security.pkcs=ALL-UNNAMED --add-exports java.base/sun.security.x509=ALL-UNNAMED \
+  --add-exports java.base/sun.nio.ch=ALL-UNNAMED -d "$scratch/classes" art/raw/*.java
 "${jdk:+$jdk/bin/}javac" -J-XX:TieredStopAtLevel=1 --release 17 -encoding UTF-8 -classpath "$scratch/classes" -d "$scratch/classes" \
   @art/src/runtime-sources.args art/src/dev/apksim/{,art/,net/,video/,webview/}*.java \
   art/src/org/apache/harmony/xml/{,parsers/,dom/}*.java
@@ -24,7 +26,7 @@ if [[ "$version" =~ javac[[:space:]]+([0-9]+) && "${BASH_REMATCH[1]}" -ge 22 ]];
 else
   echo "JDK 22+ needed for SQLite support, building without SQLite." >&2
 fi
-echo "Add-Exports: java.base/jdk.internal.misc java.base/jdk.internal.access" > "$scratch/manifest"
+echo "Add-Exports: java.base/jdk.internal.misc java.base/jdk.internal.access java.base/sun.security.pkcs java.base/sun.security.x509 java.base/sun.nio.ch" > "$scratch/manifest"
 # The platform's files one by one, so that the engine reads those an app uses and holds none.
 cp -R art/res/. "$scratch/classes/"
 cp runtime/src/main/resources/dev/apksim/compat-table.tsv "$scratch/classes/dev/apksim/compat-table.tsv"

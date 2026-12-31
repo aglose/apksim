@@ -9,17 +9,31 @@ import java.nio.file.Path;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.zip.ZipFile;
 
 /**
  * The certificates an APK names as its signers: the v3 or v2 signing block, else the v1 signature file. They are
  * read, not verified. The app sees the same bytes as after an install, which already checked them on a phone.
+ * {@link VerifiedApk} is the one that checks a file.
  */
 final class Signing {
   private static final int V2 = 0x7109871a, V3 = 0xf05368c0, V31 = 0x1b93ad61;
 
   private Signing() {}
+
+  /** What a SigningInfo tells. {@code past} has every certificate of a rotated key, oldest first, and is null for another. */
+  record Details(int scheme, List<byte[]> signers, List<byte[]> past) {
+    /** The same signers, in any order. */
+    boolean matches(Details other) { return signers.size() == other.signers.size() && set(signers).equals(set(other.signers)); }
+    private static Set<ByteBuffer> set(List<byte[]> all) {
+      Set<ByteBuffer> set = new HashSet<>();
+      for (byte[] each : all) set.add(ByteBuffer.wrap(each));
+      return set;
+    }
+  }
 
   static List<byte[]> certificates(Path apk) {
     try {

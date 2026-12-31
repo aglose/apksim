@@ -3,6 +3,24 @@
 Agent reference notes, moved out of AGENTS.md so they are read only when needed. A section another doc or a
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
+## ART package verification
+
+`VerifiedApk` uses Google's `com.android.tools.build:apksig:9.1.1` in a private class loader.
+The resource in `art/res/dev/apksim/art/apksig.jar` is the unmodified Google Maven artifact.
+`scripts/art-check.py` checks its SHA-256, then runs `VerifiedApkTest` on the sample's fixtures.
+The caller chooses the minimum scheme. A verified v1 signature can satisfy a v1 query even when
+the target SDK would require v2 at install. The adb installer still uses the SDK verifier.
+`Signing` reads installed package metadata and cannot establish whether a file is authentic.
+
+`Recovery` streams the signed part of a guest update through `RecoveryBlock`. Both the first
+certificate and the actual signer must have trusted public keys. The JDK provides the PKCS #7
+parser and signature implementation. `RecoveryTest` checks listener exceptions, cancellation,
+key usage and large packages. The sample's `RecoverySystemTest` exercises the Android entry point.
+
+`HostChannel` opens the backing file shared by a guest file's descriptors. On OpenJDK it disables
+interrupt-driven closure of this internal channel. A cancelled verification must leave other readers
+of the file working, even after unlink. `GuestFilesTest` checks the interrupt flag and later reads.
+
 ## ART guest programs
 
 `GuestSystem` gives `GuestProgram` the parent PATH for the initial lookup. A builder inherits the

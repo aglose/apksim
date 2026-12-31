@@ -658,11 +658,59 @@ final class Parcels implements AutoCloseable {
         p.writeInt(Geometry.get(self, "bottom"));
       }
       case Framework.ABS_STATE, Framework.BASE_STATE -> p.writeParcelable(vm, self.data, flags);
+      case SIGNING -> {
+        Signing.Details info = Packages.details(vm, self);
+        p.writeInt(info.scheme());
+        p.writeCertificates(info.signers());
+        p.writeCertificates(info.past());
+      }
       default -> {
         Object copy = Extras.copy(self);
         p.writeObject(copy == self && !Binders.shared(owner) ? own(vm, owner, self) : copy);
       }
     }
+  }
+
+  private static final String SIGNING = "Landroid/content/pm/SigningInfo;";
+
+  private void writeCertificates(List<byte[]> all) {
+    writeInt(all == null ? -1 : all.size());
+    if (all != null) for (byte[] each : all) writeRawBytes(each);
+  }
+
+  // A short read of a normal Parcel integer returns zero. Here zero is an actual value (an unsigned package).
+  private int signingInt() {
+    int at = take(4);
+    if (at < 0) throw bad("truncated SigningInfo");
+    return data.getInt(at);
+  }
+
+  private List<byte[]> readCertificates(boolean history) {
+    int count = signingInt();
+    if (history && count == -1) return null;
+    // Each entry needs a length and at least one padded word. Never allocate from the declared count.
+    if (count < 0 || count > available() / 8) throw bad("invalid SigningInfo certificate count");
+    List<byte[]> all = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      byte[] certificate = readBytes();
+      if (certificate == null || certificate.length == 0) throw bad("invalid SigningInfo certificate");
+      try { Signing.key(certificate); } // getPublicKeys expects an encoded X.509 certificate
+      catch (IllegalStateException e) { throw bad("invalid SigningInfo certificate"); }
+      all.add(certificate);
+    }
+    return all;
+  }
+
+  private Obj readSigningInfo(Vm vm) {
+    int scheme = signingInt();
+    if (scheme < 0 || scheme > 4) throw bad("invalid SigningInfo scheme");
+    List<byte[]> signers = readCertificates(false), past = readCertificates(true);
+    if ((scheme == 0) != signers.isEmpty()) throw bad("invalid SigningInfo signers");
+    if (past != null && (scheme < 3 || signers.size() != 1 || past.size() < 2
+        || !Arrays.equals(past.get(past.size() - 1), signers.get(0)))) throw bad("invalid SigningInfo history");
+    Obj info = vm.allocate(SIGNING);
+    info.data = new Signing.Details(scheme, signers, past);
+    return info;
   }
 
   private static void writeIntent(Vm vm, Obj self, Parcels p) {
@@ -915,6 +963,7 @@ final class Parcels implements AutoCloseable {
           Beans.make(vm, type, "usage", readInt(), "contentType", readInt(), "flags", readInt());
       case "Landroid/graphics/Rect;" -> Geometry.rect(vm, readInt(), readInt(), readInt(), readInt());
       case Framework.ABS_STATE, Framework.BASE_STATE -> state(vm, vm.allocate(type));
+      case SIGNING -> readSigningInfo(vm);
       default -> readObject(vm);
     };
   }

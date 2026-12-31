@@ -34,13 +34,14 @@ $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'art/src') -Recurse -Fi
              Select-Object -ExpandProperty FullName)
 New-Item -ItemType Directory -Force -Path $classes | Out-Null
 try {
-  # The ARM64 interpreter's memory and a standby's last shutdown hook use the JDK's own classes. --release hides them, so
+  # Guest memory, the standby shutdown hook and update verification use the JDK's own classes. --release hides them, so
   # those files are built apart.
   $raw = Get-ChildItem -LiteralPath (Join-Path $root 'art/raw') -Filter '*.java' -File | Select-Object -ExpandProperty FullName
   & $javac '-J-XX:TieredStopAtLevel=1' -source 17 -target 17 '-Xlint:-options' -encoding UTF-8 --add-exports 'java.base/jdk.internal.misc=ALL-UNNAMED' `
     --add-exports 'java.base/jdk.internal.access=ALL-UNNAMED' `
-    -d $classes @raw
-  if ($LASTEXITCODE -ne 0) { throw 'Compilation of the guest memory accessors failed.' }
+    --add-exports 'java.base/sun.security.pkcs=ALL-UNNAMED' --add-exports 'java.base/sun.security.x509=ALL-UNNAMED' `
+    --add-exports 'java.base/sun.nio.ch=ALL-UNNAMED' -d $classes @raw
+  if ($LASTEXITCODE -ne 0) { throw 'Compilation of the JDK adapters failed.' }
   # The full list of source paths can exceed CreateProcess's 32K limit. javac treats
   # backslashes inside quotes as escapes. Keep the checkout path out of the file so
   # a non-ASCII home directory works even with JDK 17's system code page.
@@ -62,7 +63,7 @@ try {
     Write-Host 'JDK 22+ needed for SQLite support, building without SQLite.'
   }
   $manifest = Join-Path $scratch 'manifest'
-  Set-Content -LiteralPath $manifest -Encoding ascii -Value 'Add-Exports: java.base/jdk.internal.misc java.base/jdk.internal.access'
+  Set-Content -LiteralPath $manifest -Encoding ascii -Value 'Add-Exports: java.base/jdk.internal.misc java.base/jdk.internal.access java.base/sun.security.pkcs java.base/sun.security.x509 java.base/sun.nio.ch'
   # The platform's files one by one, so that the engine reads those an app uses and holds none.
   Copy-Item -Path (Join-Path $root 'art/res/*') -Destination $classes -Recurse -Force
   Copy-Item -Path (Join-Path $root 'runtime/src/main/resources/dev/apksim/compat-table.tsv') -Destination (Join-Path $classes 'dev/apksim/compat-table.tsv') -Force

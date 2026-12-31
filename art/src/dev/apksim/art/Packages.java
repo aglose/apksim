@@ -339,6 +339,43 @@ final class Packages {
     return certificates;
   }
 
+  /** Of a verified file, of a plugin's package (its certificates alone), or by default of the app itself. */
+  @SuppressWarnings("unchecked")
+  static Signing.Details details(Vm vm, Obj info) {
+    if (info.data instanceof Signing.Details known) return known;
+    if (info.data instanceof List<?> list) return new Signing.Details(2, (List<byte[]>) list, null);
+    java.nio.file.Path apk = vm.resources.apk();
+    return new Signing.Details(apk == null ? 0 : Signing.scheme(apk), of(vm).certificates(), null);
+  }
+
+  /** PackageManager.getVerifiedSigningInfo: checks the whole file, the app's own APK too. */
+  private static Obj verified(Vm vm, String path, int atLeast) {
+    java.nio.file.Path apk = vm.resources.archive(path), copy = null;
+    try {
+      try {
+        if (apk == null) {
+          copy = java.nio.file.Files.createTempFile("apksim-art-", ".apk"); // so that nothing changes it meanwhile
+          try (java.io.InputStream in = vm.storage.contents(path)) {
+            java.nio.file.Files.copy(in, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+          }
+        }
+        Obj info = vm.allocate(P + "SigningInfo;");
+        info.data = VerifiedApk.verify(apk == null ? copy : apk, path, atLeast, ArtManifest.DEVICE_SDK);
+        return info;
+      } catch (java.io.IOException e) {
+        throw new VerifiedApk.Refused(VerifiedApk.NO_CERTIFICATES, "Failed to collect certificates from " + path, e);
+      } finally {
+        if (copy != null) copy.toFile().delete();
+      }
+    } catch (VerifiedApk.Refused e) {
+      String type = P + "SigningInfoException;";
+      Obj error = vm.allocate(type);
+      Errors.call(vm, type, "<init>(" + S + "Ljava/lang/Throwable;)V", error, new Object[]{e.getMessage(), e.getCause()});
+      Beans.set(error, "code", e.code);
+      throw new Vm.Thrown(error);
+    }
+  }
+
   static Object signatures(Vm vm, List<byte[]> all) {
     if (all == null || all.isEmpty()) return null;
     Object array = Interpreter.newArray(vm, "[" + P + "Signature;", all.size());
@@ -469,14 +506,17 @@ final class Packages {
       }
       case "Signature" -> { return signature(method, self, a); }
       case "SigningInfo" -> {
-        @SuppressWarnings("unchecked")
-        List<byte[]> certs = self != null && self.data instanceof List<?> list ? (List<byte[]>) list : of(vm).certificates();
+        if (self == null) return Platform.MISSING;
+        Signing.Details info = details(vm, self);
+        List<byte[]> certs = info.signers();
         return switch (method) {
           case "getApkContentsSigners()[" + P + "Signature;" -> signatures(vm, certs);
-          case "getSigningCertificateHistory()[" + P + "Signature;" -> certs.size() > 1 ? null : signatures(vm, certs);
+          case "getSigningCertificateHistory()[" + P + "Signature;" -> certs.size() > 1 ? null : signatures(vm, info.past() == null ? certs : info.past());
           case "hasMultipleSigners()Z" -> certs.size() > 1 ? 1 : 0;
-          case "hasPastSigningCertificates()Z" -> 0;
-          case "getSchemeVersion()I" -> self != null && self.data instanceof List<?> ? 2 : vm.resources.apk() == null ? 0 : Signing.scheme(vm.resources.apk());
+          case "hasPastSigningCertificates()Z" -> info.past() == null ? 0 : 1;
+          case "getSchemeVersion()I" -> info.scheme();
+          case "signersMatchExactly(" + P + "SigningInfo;)Z" -> info.matches(details(vm, (Obj) java.util.Objects.requireNonNull(a[0]))) ? 1 : 0;
+          case "describeContents()I" -> 0;
           case "getPublicKeys()Ljava/util/Collection;" -> {
             Object signers = signatures(vm, certs);
             List<Object> keys = new ArrayList<>();
@@ -486,6 +526,7 @@ final class Packages {
           default -> Platform.MISSING;
         };
       }
+      case "SigningInfoException" -> { return self != null && method.equals("getCode()I") ? Beans.value(self, "code", "I") : Platform.MISSING; }
       case "PackageItemInfo", "ComponentInfo", "ResolveInfo", "ApplicationInfo" -> { return loaded(vm, type, method, self, a); }
     }
     return Platform.MISSING;
@@ -750,6 +791,9 @@ final class Packages {
         if (c1.size() != c2.size()) return -3;
         for (byte[] signer : c1) if (c2.stream().noneMatch(other -> java.util.Arrays.equals(signer, other))) return -3;
         return 0;
+      }
+      case "getVerifiedSigningInfo(" + S + "I)" + P + "SigningInfo;" -> {
+        return VerifiedApk.available() ? verified(vm, java.util.Objects.requireNonNull((String) a[0]), (int) a[1]) : Platform.MISSING;
       }
       case "hasSigningCertificate(" + S + "[BI)Z", "hasSigningCertificate(I[BI)Z" -> {
         int input = (int) a[2];
