@@ -4,6 +4,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import org.junit.After
@@ -63,6 +64,78 @@ class OsEnvTest {
       Os.setenv("ANDROID_STORAGE", "/storage", true)
     }
     assertEquals("/storage", Os.getenv("ANDROID_STORAGE"))
+  }
+
+  /** A device's PATH however the app asks, and no su of the host's in its folders. */
+  @Test
+  fun pathIsTheDevices() {
+    val path = System.getenv("PATH")!!
+    assertTrue(path, path.split(":").contains("/system/bin"))
+    assertFalse(path, path.split(":").any { it.startsWith("/usr") || it == "/bin" })
+    assertEquals(path, System.getenv()["PATH"])
+    assertEquals(path, Os.getenv("PATH"))
+    assertEquals(path, EnvFixture.getenv("PATH"))
+    val read: (String) -> String? = System::getenv
+    assertEquals(path, read("PATH"))
+    assertFalse(path.split(":").any { File(it, "su").exists() })
+  }
+
+  /** Nor for a `which` the app runs. */
+  @Test
+  fun aProgramFindsNoSuOfTheHosts() {
+    fun output(p: Process) = p.inputStream.bufferedReader().readText().trim().also { p.waitFor() }
+    val runtime = Runtime.getRuntime()
+    assertEquals("", output(runtime.exec("which su")))
+    assertEquals("", output(runtime.exec(arrayOf("which", "su"))))
+    assertEquals("", output(ProcessBuilder("which", "su").start()))
+    val longer = ProcessBuilder("which", "su")
+    longer.environment()["PATH"] += ":/mine"
+    assertEquals("", output(longer.start()))
+    // One the app gives stays, and a shell still finds its commands.
+    assertEquals("PATH=/mine", output(runtime.exec(arrayOf("/usr/bin/env"), arrayOf("PATH=/mine"))))
+    assertEquals("x", output(runtime.exec(arrayOf("sh", "-c", "echo x | cat"))))
+  }
+
+  /** A program gets the app's PATH as it is now; one that finds others (a shell) still does with a PATH built on it. */
+  @Test
+  fun programsGetTheAppsPath() {
+    fun output(p: Process) = p.inputStream.bufferedReader().readText().trim().also { p.waitFor() }
+    val runtime = Runtime.getRuntime()
+    val path = System.getenv("PATH")!!
+    val longer = "/mine:$path"
+    val shell = listOf("sh", "-c", "echo x | cat")
+    try {
+      Os.setenv("PATH", longer, true)
+      assertEquals(longer, output(runtime.exec("printenv PATH")))
+      assertEquals(longer, output(ProcessBuilder("printenv", "PATH").start()))
+      assertEquals("x", output(runtime.exec(shell.toTypedArray())))
+    } finally {
+      Os.setenv("PATH", path, true)
+    }
+    assertEquals("x", output(runtime.exec(shell.toTypedArray(), arrayOf("PATH=$longer"))))
+    assertEquals("x", output(runtime.exec(arrayOf("env") + shell)))
+    assertEquals("x", output(runtime.exec(arrayOf("nice") + shell)))
+
+    // The builder is the app's: a start leaves its environment alone, and the next command gets what suits it.
+    val builder = ProcessBuilder("printenv", "PATH")
+    val before = HashMap(builder.environment())
+    assertEquals(path, before["PATH"])
+    assertEquals(path, output(builder.start()))
+    assertEquals(before, HashMap(builder.environment()))
+    assertEquals("x", output(builder.command(shell).start()))
+    builder.environment()["PATH"] = longer
+    assertEquals("x", output(builder.start()))
+    assertEquals(longer, builder.environment()["PATH"])
+  }
+
+  /** As on a device, System.getenv sees what Os.setenv set. */
+  @Test
+  fun systemGetenvReadsTheSameEnvironment() {
+    val key = track("APKSIM_OS_ENV_TEST_SYSTEM")
+    assertNull(System.getenv(key))
+    Os.setenv(key, "one", true)
+    assertEquals("one", System.getenv(key))
+    assertEquals("one", System.getenv()[key])
   }
 
   @Test

@@ -3637,6 +3637,11 @@ final class MethodTranslator implements Opcodes {
           "(Ljava/lang/Runtime;I)V", false);
       return;
     }
+    if (appProgram(ownerName, m.name())) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppPrograms", m.name(), opcode == INVOKESTATIC ? m.descriptor()
+          : "(L" + ownerName + ";" + m.descriptor().substring(1), false);
+      return;
+    }
     if (clock(opcode, ownerName, m)) return;
     if (opcode == INVOKESPECIAL && "<init>".equals(m.name()) && "(Z)V".equals(m.descriptor())
         && "androidx/compose/foundation/text/input/internal/CursorAnimationState".equals(ownerName)) {
@@ -3777,6 +3782,16 @@ final class MethodTranslator implements Opcodes {
     mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), itf);
   }
 
+  /** Whether a call reads the environment or starts a program: the app's has a device's PATH (dev.apksim.AppPrograms). */
+  private static boolean appProgram(String owner, String name) {
+    return switch (owner) {
+      case "java/lang/System" -> "getenv".equals(name);
+      case "java/lang/Runtime" -> "exec".equals(name);
+      case "java/lang/ProcessBuilder" -> "environment".equals(name) || "start".equals(name);
+      default -> false;
+    };
+  }
+
   /** The reflective calls ArtAccess checks first, as owner.name+descriptor. */
   private static final Set<String> ART_ACCESS = artAccess();
 
@@ -3911,6 +3926,10 @@ final class MethodTranslator implements Opcodes {
         return new Handle(H_INVOKESTATIC, "dev/apksim/Exits", "exit".equals(m.name()) ? "runtimeExit" : "runtimeHalt",
             "(Ljava/lang/Runtime;I)V", false);
       }
+    }
+    if ((kind == 4 || kind == 5) && appProgram(o, m.name())) {
+      return new Handle(H_INVOKESTATIC, "dev/apksim/AppPrograms", m.name(),
+          kind == 4 ? m.descriptor() : "(L" + o + ";" + m.descriptor().substring(1), false);
     }
     return new Handle(tag, o, m.name(), m.descriptor(), kind == 8 || (kind != 6 && isInterface.test(o)));
   }
