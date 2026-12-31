@@ -1,7 +1,6 @@
 package dev.apksim.art;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -17,11 +16,12 @@ final class ArtSysfs {
   static ArtSysfs of(Vm vm) { return vm.state(ArtSysfs.class, v -> new ArtSysfs()); }
 
   static String normalize(String path) {
-    if (path == null || !path.startsWith("/sys/") || path.indexOf('\0') >= 0 || path.endsWith("/")) {
+    if (path == null || path.length() > GuestFiles.MAX_PATH || !path.startsWith("/sys/")
+        || path.indexOf('\0') >= 0 || path.endsWith("/")) {
       throw new IllegalArgumentException("the path must be a file under /sys/");
     }
-    String key = Path.of(path).normalize().toString().replace('\\', '/');
-    if (!key.startsWith("/sys/") || key.equals("/sys/")) {
+    String key = GuestFiles.real(path);
+    if (!key.startsWith("/sys/")) {
       throw new IllegalArgumentException("the path must be a file under /sys/");
     }
     return key;

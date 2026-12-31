@@ -18,7 +18,8 @@ final class GuestFiles {
   /** All files together. Contents above SPILL live in unnamed host temporary files, not on the Java heap. */
   static final int LIMIT = 1 << 30;
   private static final int SPILL = 1 << 20;
-  private static final int MAX_ENTRIES = 100_000, MAX_PATH = 4096;
+  private static final int MAX_ENTRIES = 100_000;
+  static final int MAX_PATH = 4096;
   // PATH_MAX bounds the name passed in a single call. A chain of mkdirat/openat calls with short
   // names can reach a deeper directory. Bound the assembled map key separately (also in saved slots).
   private static final int MAX_DIRECTORY_KEY = 16384;

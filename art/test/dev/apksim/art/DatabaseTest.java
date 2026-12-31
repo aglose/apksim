@@ -1,6 +1,7 @@
 package dev.apksim.art;
 
 import java.util.*;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.*;
 
@@ -58,7 +59,31 @@ public final class DatabaseTest {
     }
   }
 
+  private static void deepDirectory() throws Exception {
+    Path root = Files.createTempDirectory("art-sqlite");
+    try {
+      Path dir = Files.createDirectories(root.resolve("a".repeat(130)).resolve("b".repeat(130)));
+      Path main = Files.createFile(dir.resolve("main.db")), other = Files.createFile(dir.resolve("other.db"));
+      Vm vm = new Vm(List.of(), "guest");
+      try (var databases = vm.framework.database; var threads = vm.threads) {
+        databases.new Db(vm, "main.db", main, 0, null).use(false, c -> {
+          expect(c.one("PRAGMA journal_mode=wal", new Object[0], true), "wal");
+          c.execute("CREATE TABLE t(x)");
+          c.attach(other.toString(), "other");
+          c.execute("CREATE TABLE other.t(x)");
+          return null;
+        });
+      }
+      expect(Files.size(main) > 0 && Files.size(other) > 0, true);
+    } finally {
+      try (var files = Files.walk(root)) {
+        for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    if (java.io.File.separatorChar == '\\') deepDirectory();
     if (args.length != 0) transactions(Path.of(args[0]));
     try (Database.Connection db = Database.connect()) {
       db.run("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT UNIQUE, number REAL, content BLOB)");

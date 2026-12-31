@@ -138,11 +138,28 @@ final class Sqlite implements Database.Connection {
   private volatile MemorySegment db = NULL;
   private final LinkedHashMap<String, Prepared> statements = new LinkedHashMap<>(16, 0.75f, true);
 
+  /** Only host files allocated by Database reach here. Allow for journal suffixes before reaching MAX_PATH. */
+  private static String filename(String file) {
+    if (java.io.File.separatorChar != '\\') return file;
+    String path = Path.of(file).toAbsolutePath().normalize().toString();
+    if (path.length() < 248) return file;
+    return path.startsWith("\\\\") ? "\\\\?\\UNC\\" + path.substring(2) : "\\\\?\\" + path;
+  }
+
+  /** The prefix lifts Windows' limit. Some builds also have a VFS with a larger filename buffer. */
+  private static MemorySegment vfs(Arena arena, String path) throws Throwable {
+    if (java.io.File.separatorChar != '\\' || !path.startsWith("\\\\?\\")) return NULL;
+    MemorySegment name = arena.allocateFrom("win32-longpath");
+    MemorySegment found = (MemorySegment) fn("vfs_find", ADDRESS, ADDRESS).invokeExact(name);
+    return found.equals(NULL) ? NULL : name;
+  }
+
   /** @param file the host file, or null for a database in memory */
   Sqlite(String file, int flags) {
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment handle = arena.allocate(ADDRESS);
-      int code = (int) OPEN.invokeExact(arena.allocateFrom(file == null ? ":memory:" : file), handle, flags, NULL);
+      String path = file == null ? ":memory:" : filename(file);
+      int code = (int) OPEN.invokeExact(arena.allocateFrom(path), handle, flags, vfs(arena, path));
       db = handle.get(ADDRESS, 0);
       if (db.equals(NULL)) throw new Database.Error(7, "SQLite allocation failed");
       check(code, null);
@@ -323,7 +340,7 @@ final class Sqlite implements Database.Connection {
   @Override public synchronized void attach(String file, String name) {
     try {
       check((int) AUTHORIZE.invokeExact(db, POLICY, MemorySegment.ofAddress(1)), null);
-      try { execute("ATTACH DATABASE ? AS " + name, file); }
+      try { execute("ATTACH DATABASE ? AS " + name, filename(file)); }
       finally { check((int) AUTHORIZE.invokeExact(db, POLICY, NULL), null); }
     } catch (Throwable t) { throw failure(t); }
   }

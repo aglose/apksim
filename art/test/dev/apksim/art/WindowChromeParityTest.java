@@ -137,6 +137,12 @@ public final class WindowChromeParityTest {
       check(sysfs.command("/sys/class/power_supply/battery/temp").startsWith("error:"), "cleared entry");
       check(sysfs.command("/etc/passwd 1").startsWith("error:"), "non-/sys path rejected");
       check(sysfs.command("/sys/../etc/passwd 1").startsWith("error:"), "traversal rejected");
+      sysfs.seed(List.of("/sys/class/leds/./red:status/brightness=7"));
+      expect("7\n", new String(vm.storage.read("/sys/class/leds/red:status/brightness"), StandardCharsets.UTF_8));
+      expect("ok", sysfs.command("/sys/devices/a\\b 1"));
+      expect("1\n", new String(vm.storage.read("/sys/devices/a\\b"), StandardCharsets.UTF_8));
+      check(sysfs.command("/sys/devices/a/b").startsWith("error:"), "backslash is part of the name");
+      check(sysfs.command("/sys/" + "a".repeat(GuestFiles.MAX_PATH) + " 1").startsWith("error:"), "overlong path");
     }
   }
 

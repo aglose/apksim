@@ -418,6 +418,18 @@ live changes. DataSlotTest covers both restarts, repeated opens, corrupt images 
 - Checked by `ResourcesUpgradeTest` and `ThemesUpgradeTest`, and by 16 apps' first screens against the build before.
 - Not done: overlays, `ResourcesLoader`, the layout as a value's source (`getSourceResourceId` answers the default for an attribute of the tag).
 
+## Guest paths on ART
+
+`ArtSysfs` uses `GuestFiles.real` and `FileOperations` checks the normalized guest NIO path against
+the app's own data directory. Windows host paths rejected colons in LED names, treated backslashes
+as separators and matched package names regardless of case (`WindowChromeParityTest`, `GuestFilesTest`).
+
+On Windows, `Sqlite` gives the system library extended paths for long private filenames, including
+attachments. With Windows SQLite 3.43.2 a 254-character path opened but the first write in WAL
+mode failed with SQLITE_CANTOPEN. The prefix leaves room for journal names, and the optional
+`win32-longpath` VFS allows longer names still.
+`DatabaseTest` writes both databases under a temporary directory longer than 260 characters.
+
 ## Data slots in the standalone DEX interpreter
 
 `--engine art --data-slots NAME` takes the first unlocked `NAME-N` starting at zero. `DataSlot`

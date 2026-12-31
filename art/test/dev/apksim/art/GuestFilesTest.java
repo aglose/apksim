@@ -134,6 +134,23 @@ public final class GuestFilesTest {
     expect(2, restored.resolveAt(dir, false).errno());
   }
 
+  private static int enqueue(Vm vm, String path) {
+    String op = "Landroid/os/storage/operations/";
+    var source = Beans.make(vm, op + "sources/AppDataFileSource;", "file", vm.storage.file(path));
+    var request = Beans.make(vm, op + "FileOperationRequest;", "source", source, "target", vm.allocate(op + "targets/PccTarget;"));
+    var result = (Vm.Obj) vm.call(vm.allocate(FileOperations.MANAGER), "enqueueOperation",
+        "(" + op + "FileOperationRequest;)" + op + "FileOperationEnqueueResult;", request);
+    return (int) Beans.value(result, "errorCode", "I");
+  }
+
+  private static void fileOperations() {
+    Vm vm = new Vm(List.of(), "guest");
+    expect(3, enqueue(vm, "/data/user/0/GUEST/files/a"));
+    expect(3, enqueue(vm, "/data/user/0/guest/../other/a"));
+    expect(3, enqueue(vm, "/data/user/0/guest\\files/a"));
+    expect(-1, enqueue(vm, "/data/user/0/guest/files/a:b"));
+  }
+
   private static void quota() {
     Vm vm = new Vm(List.of(), "guest");
     String desc = "(Ljava/lang/String;Ljava/lang/String;)V";
@@ -191,6 +208,7 @@ public final class GuestFilesTest {
   public static void main(String[] args) throws Exception {
     isolation();
     deepDirectories();
+    fileOperations();
     quota();
     if (args.length == 1) kotlin(Path.of(args[0]));
     silence();

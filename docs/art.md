@@ -585,12 +585,15 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
 - `java.io`, `java.nio.file`, `android.system.Os` and `ParcelFileDescriptor` share one set of files with modes,
   symbolic links, FIFOs, pipes, in-VM `mmap`/`SharedMemory`, Linux `inotify` (for translated ARM64 code) and
   the `/proc` and `/sys` files apps read. `Os` sockets and `FileStore` are refused with their name.
+  On Windows, guest paths still use Android's case and separators. For example,
+  `--sysfs /sys/class/leds/red:status/brightness=7` keeps the colon in the LED name.
 - `ZipFile` and `JarFile` open the installed APKs and the app's own files. `JarFile` uses the JDK's
   signature checks. Read a signed entry to its end before asking for its signers. A relative resource
   URL can name another entry with `../` or a section of the same entry with `#`.
 - SQLite is the host's own library through `java.lang.foreign`, so it needs a JDK 22 or newer. Transactions,
   write-ahead logging, cursor windows, triggers, bound types and Android's exceptions work as Room and SQLDelight use
   them. Functions written in Java for SQL and `SQLiteRawStatement` do not.
+  On Windows, SQLite can open its temporary files even when their paths exceed 260 characters.
 - Android's security providers answer under their names with the JDK's algorithms. An app can add, remove and reorder
   providers, its own Bouncy Castle or Conscrypt among them, and that changes nothing outside the app. The host JDK
   still applies its provider checks. On Windows, Oracle JDK 22.0.2 refused the fixture's unsigned cipher provider. The Android key
