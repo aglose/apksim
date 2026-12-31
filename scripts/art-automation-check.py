@@ -168,9 +168,14 @@ def mcp(folder):
     # The installed Mac state folder is under Library/Application Support.
     state = folder / "Application Support" / "apksim"
     state.mkdir(parents=True, exist_ok=True)
-    run = subprocess.run(["./apksim", "mcp", "--engine", "art", "--apps", KEYBOARD.parent],
-                         env=dict(os.environ, APKSIM_HOME=str(state)), text=True, input=data, stdout=subprocess.PIPE,
-                         timeout=90, check=True)
+    # Both the request batch (with long checkout paths) and the first reply can exceed a
+    # pipe's capacity. Feed the requests from a file so the parent only has to drain stdout.
+    with tempfile.TemporaryFile(dir=folder, mode="w+", encoding="utf-8") as requests_file:
+        requests_file.write(data)
+        requests_file.seek(0)
+        run = subprocess.run(["./apksim", "mcp", "--engine", "art", "--apps", KEYBOARD.parent],
+                             env=dict(os.environ, APKSIM_HOME=str(state)), text=True, stdin=requests_file,
+                             stdout=subprocess.PIPE, timeout=90, check=True)
     replies = [json.loads(row) for row in run.stdout.splitlines()]
     if len(replies) != len(requests):
         raise AssertionError("missing MCP replies")
