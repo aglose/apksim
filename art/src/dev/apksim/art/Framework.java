@@ -601,7 +601,8 @@ final class Framework {
     long end = nowNanos() + Math.min(ms, Long.MAX_VALUE / 4_000_000L) * 1_000_000L;
     if (vm.threads.isMain()) skip(end - nowNanos());
     else if (InstrumentationApi.isTester(vm) && !polls()) {
-      while (nowNanos() < end) {
+      boolean interrupted = Thread.interrupted(); // which ends no SystemClock.sleep
+      try { while (nowNanos() < end) {
         Object moved = InstrumentationApi.main(vm, () -> {
           boolean held = loopers.held();
           if (!held && !finished()) turn();
@@ -611,7 +612,8 @@ final class Framework {
         }, end - nowNanos());
         if (moved == null) return; // The main thread was busy all the time, perhaps with waiting for this one.
         if (!(boolean) moved) java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
-      }
+        interrupted |= Thread.interrupted();
+      } } finally { if (interrupted) Thread.currentThread().interrupt(); }
     } else loopers.sleepUntil(end);
   }
   private boolean polls() {

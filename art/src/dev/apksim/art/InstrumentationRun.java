@@ -587,6 +587,8 @@ final class InstrumentationRun {
         keptListeners = null;
       }
       boolean lasting = keep && !suite.shared();
+      // Not for a class with fixtures, whose tests belong together, nor for what records or replays a run.
+      boolean rerun = !suite.shared() && deps == null && manager == null && environment.replay() == null && options.childFlags == null;
       List<Method> runnable = suite.methods.stream().filter(m -> !suite.ignores(m)).toList();
       Vm vm = kept;
       TestListeners listeners = keptListeners;
@@ -719,7 +721,7 @@ final class InstrumentationRun {
           }
         } finally {
           last |= lasting && code == -2; // what runs next starts afresh
-          boolean repeats = lasting && !retried && code == -2 && (used || guest.framework.skipped());
+          boolean repeats = false, reports = listeners != null;
           if (deps != null && suite.shared() && last && ready) deps.defer(method.reported(suite), method.name);
           // Teardown can still fail or leave an unmatched request. Settle the outcome while the
           // guest can still deliver testFailure before testFinished and JUnit's final Result.
@@ -746,11 +748,12 @@ final class InstrumentationRun {
               code = -2;
               trace = (trace == null ? "" : trace + "\n") + missed;
             }
+            repeats = rerun && !retried && code == -2 && (used || guest.framework.skipped());
             if (listeners != null) {
               TestListeners told = listeners;
               Throwable cause = failure;
               // A test that runs again: a report must not have it failed.
-              boolean ignored = code == -3, assumption = code == -4 || repeats, finish = started, close = last;
+              boolean ignored = code == -3, assumption = code == -4 || repeats, finish = started, close = last, ended = method == end && !repeats;
               finishCallbacks(guest, told, () -> {
                 if (ignored) told.ignored(described);
                 else {
@@ -758,7 +761,7 @@ final class InstrumentationRun {
                   if (finish) told.finished(described);
                 }
                 if (close) {
-                  if (method == end && !repeats) trailing.forEach(told::ignored);
+                  if (ended) trailing.forEach(told::ignored);
                   told.runFinished();
                 }
               });
@@ -780,7 +783,8 @@ final class InstrumentationRun {
             }
           }
           guest.framework.windows.flushMovie();
-          again = lasting && !retried && code == -2 && (used || guest.framework.skipped());
+          // Listeners have heard how it went, unless there are none: then a failed teardown counts too.
+          again = repeats || !reports && rerun && !retried && code == -2 && (used || guest.framework.skipped());
           TestMovies movies = guest.movies;
           guest.movies = null;
           if (movies != null) movies.finish(code == -2 && !again);

@@ -39,8 +39,8 @@ class LeftBehindTest {
     assertTrue(done.get())
   }
 
-  /** The main thread waits for the test's, which sleeps. */
-  @Test(timeout = 20_000)
+  /** The main thread waits for the test's, which sleeps. Without a timeout of its own, for which JUnit would use another thread. */
+  @Test
   fun aSleepEndsWhileTheMainThreadWaitsForIt() {
     val slept = java.util.concurrent.CountDownLatch(1)
     val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -48,6 +48,23 @@ class LeftBehindTest {
     SystemClock.sleep(300)
     slept.countDown()
     InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+  }
+
+  @Test
+  fun anInterruptedThreadSleepsAllTheSame() {
+    Thread.currentThread().interrupt()
+    val before = SystemClock.uptimeMillis()
+    SystemClock.sleep(200)
+    assertTrue(Thread.interrupted())
+    assertTrue(SystemClock.uptimeMillis() - before >= 200)
+  }
+
+  /** With -e failsOnPurpose true: the app crashes on its main thread, in what was still running when the sleep was over. */
+  @Test
+  fun aCrashDuringASleepFailsTheTest() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("failsOnPurpose") == "true")
+    android.os.Handler(android.os.Looper.getMainLooper()).post { Thread.sleep(300); error("late crash") }
+    SystemClock.sleep(50)
   }
 
   /** With -e failsOnPurpose true: tried twice, told once. */

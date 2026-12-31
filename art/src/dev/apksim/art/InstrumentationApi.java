@@ -288,6 +288,7 @@ final class InstrumentationApi {
         if (task != null) task.run();
       }
       await(completion);
+      vm.threads.checkFailure(); // of what the test did not wait for
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("interrupted during instrumentation", e);
@@ -311,19 +312,44 @@ final class InstrumentationApi {
     return await(task);
   }
 
-  /** As main, but null when the main thread has not come to it within this time. */
+  /**
+   * As main, but null when the main thread has not finished it within this time. What it has not begun by then does not run;
+   * what it is in the middle of goes on, and an exception from there is the app's failure. An interrupt is kept for afterwards.
+   */
   static Object main(Vm vm, Supplier<Object> action, long nanos) {
-    FutureTask<Object> task = new FutureTask<>(action::get);
+    var stage = new java.util.concurrent.atomic.AtomicReference<>(Stage.WAITS);
+    FutureTask<Object> task = new FutureTask<>(() -> {
+      if (!stage.compareAndSet(Stage.WAITS, Stage.RUNS)) return null;
+      try {
+        Object result = action.get();
+        stage.compareAndSet(Stage.RUNS, Stage.OVER);
+        return result;
+      } catch (RuntimeException | Error e) {
+        if (!stage.compareAndSet(Stage.RUNS, Stage.OVER)) vm.threads.fail(e);
+        throw e;
+      }
+    });
     vm.instrumentation.requests.add(task);
-    try { task.get(Math.max(0, nanos), TimeUnit.NANOSECONDS); }
-    catch (java.util.concurrent.TimeoutException e) {
-      task.cancel(false);
-      return null;
-    } catch (ExecutionException | InterruptedException e) {
-      if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+    long end = System.nanoTime() + Math.max(0, nanos);
+    boolean interrupted = false;
+    try {
+      while (true) try {
+        task.get(Math.max(0, end - System.nanoTime()), TimeUnit.NANOSECONDS);
+        break;
+      } catch (InterruptedException e) {
+        interrupted = true;
+      } catch (java.util.concurrent.TimeoutException e) {
+        if (stage.compareAndSet(Stage.WAITS, Stage.LEFT) || stage.compareAndSet(Stage.RUNS, Stage.LEFT)) return null;
+        break; // it has just ended
+      } catch (ExecutionException e) {
+        break;
+      }
+      return await(task);
+    } finally {
+      if (interrupted) Thread.currentThread().interrupt();
     }
-    return await(task);
   }
+  private enum Stage { WAITS, RUNS, OVER, LEFT }
 
   static Object await(Future<?> task) {
     try { return task.get(); }
