@@ -111,6 +111,8 @@ and the app. A bridge method runs as the guest and can exercise the app's permis
 remain open; `WebViewPageTest`, `WebViewInputTest`, `WebViewNavigationTest`, `WebViewTreeTest`,
 `WebViewFilesTest`, `WebViewInterceptTest`, `WebViewLocalhostTest`, and `WebViewNetworkTest` all
 pass on macOS ART (wired in `scripts/art-guest-check.py` under `--webview` and `--online-webview`).
+Of `WebViewDialogsTest` five tests do. The others need the framework's own dialog, or that a load cancels an open one and
+the page behind an error page asks nobody, which this engine does not do yet.
 
 `BrowserProviderTest` checks frame ownership and bridge filtering without native code. `WebViewTest`
 runs with `APKSIM_TEST_ART_WEBVIEW=1` in scripts/art-check.py. On Mac the guest page, input, script

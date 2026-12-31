@@ -834,7 +834,11 @@ def suite(args, check):
                                     "eachViewAsksItsOwnClient anotherSitesAnswerNeedsItsWord whatIsPostedCanBeAnswered "
                                     "aVideoIsTheAppsToo aPartOfAnAnswer aPartTheAppSaysItself theOlderMethodIsAskedToo "
                                     "aClientThatComesLaterIsAsked thePageThereIsAskedAboutToo aTextsLinkIsAskedAbout "
-                                    "filesAreAskedAbout",
+                                    "filesAreAskedAbout aMethodWhoseClassComesLaterIsThereThen",
+        }, flags=("--webview", "on", "-e", "webview", "true"))
+        check("WebView dialogs", {
+            "WebViewDialogsTest": "theAppsChromeClientAnswers withoutAChromeClientEachIsCancelled aPageThatAsksAsItLoads "
+                                  "aDestroyedViewsDialogIsOver aMoveWithinThePageKeepsItsDialogs",
         }, flags=("--webview", "on", "-e", "webview", "true"))
         check("WebView input (touch and frames)", {
             "WebViewInputTest": "aTapIsATouchAndAClick onlyATouchIsAUserActivation aPageThatTakesTheTouchHasNoClick "
