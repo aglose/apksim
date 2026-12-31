@@ -35,7 +35,9 @@ For the full set of tests, use Temurin 25 and set `JAVA_HOME` and `APKSIM_JDK` t
 before building. This combination passed on Windows 10 x64 with Windows PowerShell 5.1. Oracle JDK 22.0.2
 ran the interpreter but rejected the test app's unsigned cipher provider.
 
-PowerShell passes local paths directly to the ART launcher. Test APKs, local service plugins
+PowerShell passes local paths directly to the ART launcher. Use an APK filename the system code page
+can represent. On Windows with code page 1252, JDKs 17 and 22 replaced Japanese characters in
+an APK argument with question marks. Test APKs, local service plugins
 and the loopback adb device work without starting a container. Use trusted code only.
 
 ```powershell
@@ -57,8 +59,13 @@ python scripts/throughput.py $app $test --arms 'one shards-2 workers-2' '--' --e
 ```
 
 Windows supports one suite at a time with workers, shards or `--isolate -j N`. Use `--xml` for results.
-The runner's shared `APKSIM_JOBS` budget, `--suites`, bundles, recordings and coverage require Unix file locks.
-Throughput measures elapsed time and compares test outcomes. CPU, peak memory and system load are unavailable.
+Use dedicated local folders for `--bundles`, `--record-dir` and `--coverage`. Keep the XML report,
+bundles and recordings on one drive so the report can link to them. Coverage needs its own folder.
+The shared `APKSIM_JOBS` budget and `--suites` still require Unix.
+
+`throughput.py` measures elapsed time and compares test outcomes. When Windows lets it create
+a job for the runner and its children, it also reports CPU time and peak private committed memory.
+These counters include short-lived Java processes. Working-set totals and system load are unavailable.
 
 Run `python scripts/art-check.py` for the headless checks. On Windows it uses Windows PowerShell by default.
 Pass `--windows pwsh` to check the PowerShell 7 launcher instead.
@@ -66,8 +73,9 @@ Pass `--windows pwsh` to check the PowerShell 7 launcher instead.
 Rebuild after changing the interpreter. Use Windows paths, quoting spaces as usual. The first launch opens
 a Swing window on a desktop. Click to tap, type in the focused field and press Esc for Back. For the last command,
 run `python scripts\drive.py 7400 nodes stats quit` in another terminal. The `footprintMb` value is the Java
-process's working set in MiB. An explicit `stats` query uses `tasklist`, then PowerShell if necessary.
-It reports `-1` if neither can read the working set. Windows PowerShell 5.1 and PowerShell 7 can both launch the engine.
+process's working set in MiB. On 64-bit Windows with a JDK 22+ build and runtime, the first
+`stats` query loads the Windows memory API. Older JDKs and failed queries use `tasklist`, then PowerShell.
+The value is `-1` if all methods fail. Windows PowerShell 5.1 and PowerShell 7 can both launch the engine.
 Use `--control PORT` directly. The wrapper's `control`, `instrument` and `serve` subcommands belong to Docker.
 A local engine error ends the launch without falling back to the image.
 

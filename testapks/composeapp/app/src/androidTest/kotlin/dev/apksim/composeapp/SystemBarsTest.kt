@@ -16,6 +16,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/** Both apksim engines expose the bars command to instrumentation. */
+internal val canSetSystemBars: Boolean
+  get() = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
+
 /**
  * System bars as a device has them (apksim's `bars` command, SystemBars.java): a bar the device lacks gives no inset, one
  * it has gives 24 dp, and the app hiding the bars (WindowInsetsController, the legacy flags) takes their insets away.
@@ -26,7 +30,6 @@ import org.junit.runner.RunWith
 class SystemBarsTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val bar = Math.round(24 * instrumentation.targetContext.resources.displayMetrics.density)
-  private val onApksim = Build.FINGERPRINT == "robolectric" || Build.FINGERPRINT.startsWith("apksim/standalone/")
 
   private fun shell(command: String): String {
     val pfd = instrumentation.uiAutomation.executeShellCommand(command)
@@ -47,12 +50,12 @@ class SystemBarsTest {
 
   @Before
   fun onlyOnApksim() {
-    assumeTrue("system bars are set with apksim's `bars` command", onApksim)
+    assumeTrue("system bars are set with apksim's `bars` command", canSetSystemBars)
   }
 
   @After
   fun noBars() {
-    if (onApksim) shell("apksim bars status off nav off")
+    if (canSetSystemBars) shell("apksim bars status off nav off")
   }
 
   @Test

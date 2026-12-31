@@ -73,6 +73,7 @@ import dev.apksim.composeapp.NotifyActivity
 import dev.apksim.composeapp.SensorsActivity
 import dev.apksim.composeapp.SystemBarsActivity
 import dev.apksim.composeapp.TimeZoneActivity
+import dev.apksim.composeapp.canSetSystemBars
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
@@ -711,9 +712,9 @@ class ServicesUpgradeTest {
 
   @Test
   fun hidingAndShowingTheBarsMovesTheInsetsOnScreen() {
-    if (onApksim) shell("apksim bars status on nav gesture")
-    val confirmed = if (onApksim) null else shell("settings get secure immersive_mode_confirmations")
-    if (!onApksim) shell("settings put secure immersive_mode_confirmations confirmed")
+    if (canSetSystemBars) shell("apksim bars status on nav gesture")
+    val confirmed = if (canSetSystemBars) null else shell("settings get secure immersive_mode_confirmations")
+    if (!canSetSystemBars) shell("settings put secure immersive_mode_confirmations confirmed")
     try {
       ActivityScenario.launch(SystemBarsActivity::class.java).use { s ->
         var shown = ""
@@ -733,7 +734,7 @@ class ServicesUpgradeTest {
         s.waitForLine(shown.replace(Regex("status=\\d+"), "status=0"))
       }
     } finally {
-      if (onApksim) shell("apksim bars status off nav off")
+      if (canSetSystemBars) shell("apksim bars status off nav off")
       else if (confirmed == "null") shell("settings delete secure immersive_mode_confirmations")
       else shell("settings put secure immersive_mode_confirmations $confirmed")
     }
@@ -859,7 +860,7 @@ class ServicesUpgradeTest {
   @Test
   fun anAppOfTarget35OrLaterIsDrawnEdgeToEdge() {
     assumeTrue(context.applicationInfo.targetSdkVersion >= 35)
-    if (onApksim) shell("apksim bars status on nav gesture")
+    if (canSetSystemBars) shell("apksim bars status on nav gesture")
     try {
       ActivityScenario.launch(ComponentActivity::class.java).use { s ->
         lateinit var content: View
@@ -879,7 +880,7 @@ class ServicesUpgradeTest {
         }
       }
     } finally {
-      if (onApksim) shell("apksim bars status off nav off")
+      if (canSetSystemBars) shell("apksim bars status off nav off")
     }
   }
 

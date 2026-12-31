@@ -643,10 +643,14 @@ final class ArmFiles {
         if (open != null && open.source != null && open.source.length() < 0) return 0;
         synchronized (rt.vm.storage) {
           long size = file == null ? open.source.length() : (long) rt.vm.call(file, "length", "()J");
+          // Guest files are dense. The only implicit hole begins at EOF.
+          if ((c == 3 || c == 4) && (b < 0 || b >= size)) return error(cpu, 6); // ENXIO
           long at = switch ((int) c) {
             case 0 -> b;
             case 1 -> b + (file == null ? open.position : (long) rt.vm.call(file, "getFilePointer", "()J"));
             case 2 -> b + size;
+            case 3 -> b; // SEEK_DATA
+            case 4 -> size; // SEEK_HOLE
             default -> -1;
           };
           if (at < 0) return error(cpu, 22);
@@ -729,15 +733,21 @@ final class ArmFiles {
         finally { close((int) fd); }
       }
       case "mkstemp": case "mkstemps": case "mkostemp": {
-        String template = mem.string(a, 1024);
-        int at = template.lastIndexOf("XXXXXX");
-        if (at < 0) return error(cpu, 22);
+        int length = (int) mem.find(a, 0, 4096);
+        if (length == 4096) return error(cpu, 36);
+        int suffix = name.equals("mkstemps") ? (int) b : 0;
+        if (suffix < 0 || suffix > length - 6) return error(cpu, 22);
+        int at = length - suffix - 6; // The suffix length counts bytes, including in UTF-8 names.
+        byte[] template = mem.get(a, length);
+        for (int i = at; i < at + 6; i++) if (template[i] != 'X') return error(cpu, 22);
+        int flags = name.equals("mkostemp") ? (int) b & ~3 : 0;
         for (int i = 0; i < 100; i++) {
-          String path = template.substring(0, at) + Integer.toString(60_466_176 + (int) (Math.random() * 0x3fffffff), 36) + template.substring(at + 6);
-          Vm.Obj file = rt.vm.storage.file(path);
-          if ((int) rt.vm.call(file, "exists", "()Z") != 0) continue;
-          long fd = open(cpu, file, 0xc2);
-          if (fd >= 0) mem.put(a, path.getBytes(StandardCharsets.UTF_8));
+          byte[] digits = Integer.toString(60_466_176 + (int) (Math.random() * 0x3fffffff), 36).getBytes(StandardCharsets.US_ASCII);
+          System.arraycopy(digits, 0, template, at, 6);
+          Vm.Obj file = rt.vm.storage.file(new String(template, StandardCharsets.UTF_8));
+          long fd = open(cpu, file, 0xc2 | flags); // O_RDWR | O_CREAT | O_EXCL
+          if (fd >= 0) mem.put(a + at, digits);
+          else if (mem.read(cpu.tls + 96, 4) == 17) continue;
           return fd;
         }
         return error(cpu, 17);

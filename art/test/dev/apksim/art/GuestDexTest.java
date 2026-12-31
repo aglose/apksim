@@ -94,6 +94,34 @@ public final class GuestDexTest {
       String third = load(vm, duplicate, type).descriptor();
       vm.natives.loadChild(third, "sensor", false);
       if ((int) vm.callStatic(third, "batch", "(I)I", 5) != 30) throw new AssertionError("separate JNI");
+
+      // The DEX and the library search path can refer to different APKs. Searching the
+      // latter must neither define its classes nor borrow a loaded library from the former.
+      write(vm, "natives.apk", plugin);
+      String libs = DIR + "natives.apk!/lib/arm64-v8a";
+      write(vm, "broken.apk", new byte[]{0});
+      Obj separate = vm.construct(DEX, init, path, null, DIR + "broken.apk!/lib/arm64-v8a:" + libs, vm.loaders.app());
+      String find = "(" + STRING + ")" + STRING;
+      if (!(libs + "/libsensor.so").equals(vm.call(separate, "findLibrary", find, "sensor")))
+        throw new AssertionError("library archive independent of DEX path");
+      if (vm.call(separate, "findLibrary", find, "missing") != null) throw new AssertionError("missing library");
+      String fourth = load(vm, separate, type).descriptor();
+      if (fourth.equals(owner) || vm.loaders.defining(fourth) != separate) throw new AssertionError("child identity");
+      vm.natives.loadChild(fourth, "sensor", false);
+      if ((int) vm.callStatic(fourth, "batch", "(I)I", 4) != 24) throw new AssertionError("independent dependency");
+
+      // An in-memory loader has no DEX path to index. The APK on its library
+      // path supplies the ELF member but must not contribute its DEX classes.
+      try (var zip = new ZipFile(installed.toFile())) {
+        ByteBuffer dex = ByteBuffer.wrap(zip.getInputStream(zip.getEntry("classes.dex")).readAllBytes());
+        Obj memory = vm.construct(MEMORY, "([Ljava/nio/ByteBuffer;" + STRING + LOADER + ")V",
+            new ByteBuffer[]{dex}, libs, vm.loaders.app());
+        exercise(vm, memory);
+        absent(vm, memory, type);
+        if (!(libs + "/libsensor.so").equals(vm.call(memory, "findLibrary", find, "sensor")))
+          throw new AssertionError("in-memory loader's library path");
+        denied(() -> vm.natives.loadChild(load(vm, memory, FACTS).descriptor(), "sensor", false));
+      }
       vm.natives.detach();
     }
   }

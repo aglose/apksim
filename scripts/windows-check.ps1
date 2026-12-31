@@ -10,11 +10,11 @@
   folders outside the current one are mounted read-only, `serve` mounts the current folder read-only, the wrapper itself
   is mounted read-only inside a writable one, a port given in apksim's own form (--port, --control) is the one port, and
   options the wrapper sets for itself (--bind, --token, --control-bind) are refused. Each case can fail: a wrong
-  expectation makes the script exit 1.
+  expectation makes the script exit 1. On Windows with a JDK, a Java probe checks the local launch before art.jar is built.
   Run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-check.ps1   (or pwsh -File ...)
 #>
 $ErrorActionPreference = 'Stop'
-$Script = (Resolve-Path (Join-Path $PSScriptRoot '..\apksim.ps1')).ProviderPath
+$Script = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\apksim.ps1')).ProviderPath
 $Temp = [IO.Path]::GetTempPath()
 if ($IsMacOS) {
   # A child process sees the physical working directory (/private/var when TMPDIR starts with /var).
@@ -221,6 +221,8 @@ Invoke-Case 'no wrapper mount when it is outside the current folder' @('app.apk'
 Invoke-Case 'extra named --engine does not start a local process' `
   @('instrument', 'app.apk', 'test.apk', '-e', '--engine', 'art') `
   @('-e', '--engine', 'art') { param($g) Test-Entrypoint $g }
+Invoke-Case 'intent extra named --engine stays in Docker' @('--headless', '--es', '--engine', 'art', 'app.apk') `
+  @('--headless', '--es', '--engine', 'art', '/work/app.apk')
 Invoke-Refused 'control cannot launch translated native code' `
   @('control', '--engine', 'art', '--allow-native', 'app.apk') '*plain launch*'
 Invoke-Refused 'control subcommand with local engine' @('control', '--engine', 'art', 'app.apk') '*plain launch*'
@@ -232,6 +234,52 @@ if ($r.Code -ne 2 -or $r.Output -notlike '*build-art.ps1*' -or (Test-Path $Log))
   Write-Host "FAIL unbuilt engine: exit $($r.Code), docker called: $(Test-Path $Log)`n  $($r.Output.Trim())"
   $fails++
 } else { Write-Host 'ok   unbuilt local engine never falls back to Docker' }
+
+# 9. Source-file mode makes Java report the remaining arguments, including the unexpanded native
+# options file, without a built engine. Keep the Unicode directory name out of java.exe's ANSI argv.
+if ($env:OS -eq 'Windows_NT' -and (Get-Command java.exe -ErrorAction SilentlyContinue)) {
+  $dir = Join-Path $Work ('apps [1] ' + [char]0x65e5)
+  New-Item -ItemType Directory -Path $dir, "$Cwd\art", "$Cwd\work" | Out-Null
+  Set-Content -LiteralPath "$Cwd\work\art.jar" -Value ''
+  Set-Content -LiteralPath "$Cwd\art\jvm.options" -Encoding ascii -Value '-XX:TieredStopAtLevel=1', 'Probe.java'
+  Set-Content -LiteralPath "$dir\Probe.java" -Encoding ascii -Value @'
+import java.nio.file.*;
+class Probe {
+  public static void main(String[] args) throws Exception {
+    Files.write(Path.of("argv.txt"), java.util.List.of(args));
+  }
+}
+'@
+  Copy-Item -LiteralPath "$PSScriptRoot\..\testapks\arm64-fixture\arm64-fixture.apk" -Destination "$dir\arm [2].apk"
+  Push-Location -LiteralPath $dir
+  $r = Invoke-Script @('--engine', 'art', '--headless', '--es', 'value', '--no-native', 'arm [2].apk') $Copy
+  Pop-Location
+  $argv = "$dir\argv.txt"
+  if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $argv) -or
+      (Get-Content -LiteralPath $argv -Encoding UTF8) -cnotcontains "@$Cwd\art\jvm-native.options") {
+    Write-Host "FAIL implicit ARM64 from a literal working directory: $($r.Output)"
+    $fails++
+  } else { Write-Host 'ok   implicit ARM64 from a literal working directory' }
+
+  # Supply the values inside the child so the parent shell cannot drop or unquote them first.
+  $env:APKSIM_TEST_DIR = $dir
+  $env:APKSIM_TEST_TEXT = 'say "two words" and \"more\"'
+  Push-Location -LiteralPath $Work
+  $r = Invoke-CommandLine @'
+Set-Location -LiteralPath $env:APKSIM_TEST_DIR
+& ..\cwd\apksim.ps1 --engine art --headless --no-native --es x --allow-native --es y $env:APKSIM_TEST_TEXT --es z '' --es path 'a b\' 'arm [2].apk'
+exit $LASTEXITCODE
+'@
+  Pop-Location
+  $got = @(Get-Content -LiteralPath $argv -Encoding UTF8 -ErrorAction SilentlyContinue)
+  $tail = @('--engine', 'art', '--headless', '--no-native', '--es', 'x', '--allow-native',
+            '--es', 'y', $env:APKSIM_TEST_TEXT, '--es', 'z', '', '--es', 'path', 'a b\', 'arm [2].apk')
+  if ($r.Code -ne 0 -or $got -ccontains "@$Cwd\art\jvm-native.options" -or
+      ($got[-$tail.Count..-1] -join "|") -cne ($tail -join "|")) {
+    Write-Host "FAIL local argument boundaries: $($r.Output) $($got -join ' | ')"
+    $fails++
+  } else { Write-Host 'ok   local argument boundaries' }
+}
 
 Remove-Item -Recurse -Force $Work
 if ($fails) { Write-Host "$fails failed"; exit 1 }

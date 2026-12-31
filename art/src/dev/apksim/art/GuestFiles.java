@@ -314,8 +314,8 @@ final class GuestFiles {
   private static final class Zones {
     static final byte[] bytes = load();
     private static byte[] load() {
-      try { return dev.apksim.ZoneData.system().bytes(); }
-      catch (IOException | UncheckedIOException | SecurityException unavailable) { return null; } // no zoneinfo on e.g. Windows
+      try { return File.separatorChar == '\\' ? JdkZones.bytes() : dev.apksim.ZoneData.system().bytes(); }
+      catch (IOException | UncheckedIOException | SecurityException unavailable) { return null; }
     }
   }
 

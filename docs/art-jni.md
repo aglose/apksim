@@ -132,6 +132,8 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
   Condition variables and semaphores support realtime and monotonic deadlines. Threads can use
   an app-supplied guest stack (16 KiB to 8 MiB) and run cleanup handlers on `pthread_exit`.
   Native and Java workers share the [512-thread limit](art.md).
+  `TMPDIR` names the app's private cache. `mkostemp` honors append and close-on-exec flags.
+  For a regular guest file, `SEEK_DATA` sees data through the last byte and `SEEK_HOLE` finds EOF.
   `gzopen` reads and writes regular guest files, including `gzprintf` and `gzvprintf`.
   Gzip seeking and descriptor adoption are unavailable. Long double square root and rounding
   to a long use all 113 bits of precision. Parsing long doubles still uses double precision.
@@ -161,7 +163,8 @@ The limit is 384 MiB of guest memory per VM.
 For an app that loads an APK or DEX from its private files, use
 `--translate-arm64 --no-network`. The interpreter resolves the child's library
 search path inside guest storage. It reads ARM64 libraries from private files or from the
-`lib/arm64-v8a` entries of a guest APK. No guest path goes to a host dynamic loader. The
+`lib/arm64-v8a` entries of a guest APK. A library APK can be separate from the DEX path,
+including for an in-memory loader. It contributes no classes. No guest path goes to a host dynamic loader. The
 interpreter limits an archive or library to 64 MiB. The loader owns its JNI registrations
 and dependency lookup. The same file cannot be loaded by a second class loader.
 

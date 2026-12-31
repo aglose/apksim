@@ -38,7 +38,7 @@ class DisplayDetailsTest {
 
   @After
   fun asBefore() {
-    if (onApksim) shell("apksim bars status off nav off")
+    if (canSetSystemBars) shell("apksim bars status off nav off")
   }
 
   /** A watch's display is not turned. CI runs this one with `--device watch`; on any other it is skipped. */
@@ -52,7 +52,7 @@ class DisplayDetailsTest {
   /** The bars WindowMetrics has are the window's own: none, both, buttons, and hidden by the app. */
   @Test
   fun windowMetricsHaveTheWindowsBars() {
-    assumeTrue("bars are set with apksim's `bars` command", onApksim)
+    assumeTrue("bars are set with apksim's `bars` command", canSetSystemBars)
     ActivityScenario.launch(SystemBarsActivity::class.java).use { scenario ->
       fun check(what: String) {
         instrumentation.waitForIdleSync()

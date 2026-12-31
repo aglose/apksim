@@ -6,7 +6,8 @@ amount of memory. Usage: throughput-check.py
 Checked: the arms and their order, what a run's numbers are made of (CPU of the grandchildren, peak memory of all
 processes at once, wall time without the wrapper's wait), the results that differ by arm, the JSON, pooling two files,
 bad arguments, a run with no results or only part of the suite, tests that pass only when run again alone, a
-signal (nothing is left running), containers (a stand-in `docker`), and the cgroup limits' files."""
+signal (nothing is left running), containers (a stand-in `docker`), and the cgroup limits' files.
+On Windows check the XML comparisons and job accounting with a stand-in runner and its short-lived child."""
 import glob, json, math, os, shlex, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -127,6 +128,44 @@ def reports(tmp):
         run("--compare-xml", base, bad, status=1)
         run("--compare-xml", bad, base, status=1)
     run("--compare-xml", base, status=2)
+
+
+def windows(tmp):
+    import ctypes
+    import throughput as t
+    from unittest.mock import patch
+
+    # All the work is in a grandchild that exits before the runner. A failed test must survive either path.
+    child = """import time
+held = bytearray(48 << 20)
+end = time.process_time() + 0.125
+while time.process_time() < end:
+    pass"""
+    runner = """import os, subprocess, sys
+assert os.environ['APKSIM_TIMINGS'] == 'off' and not sys.stdin.read()
+subprocess.run([sys.executable, '-c', sys.argv[1]], check=True)
+with open(sys.argv[2], 'x') as f:
+    f.write('<testsuite><testcase classname="C" name="m"><failure/></testcase></testsuite>')
+sys.exit(7)"""
+
+    def measure():
+        xml = os.path.join(tmp, "test results.xml")
+        spec = dict(cmd=[sys.executable, "-c", runner, child, xml], log=os.path.join(tmp, "run.log"), xml=xml)
+        r = t.measure(spec)
+        assert r["status"] == 7 and r["tests"] == 1 and r["not_passed"] == {"C#m": "failed"}, r
+        assert r["rss_mb"] is None and r["processes"] is None and r["others_cores"] is None, r
+        os.remove(xml)
+        return r
+
+    r = measure()
+    assert r["cpu_s"] >= 0.12 and r["private_mb"] > r["largest_mb"] >= 48, r
+    # A host can forbid nesting. Do not query its job or re-run the test on assignment failure.
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.AssignProcessToJobObject = lambda *args: False
+    with patch.object(ctypes, "WinDLL", return_value=kernel):
+        fallback = measure()
+    assert fallback["outcomes_sha256"] == r["outcomes_sha256"]
+    assert all(fallback[k] is None for k in ("cpu_s", "private_mb", "largest_mb")), fallback
 
 
 def workers(tmp):
@@ -325,7 +364,8 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["--fake-docker"]:
         fake_docker()
     else:
-        for check in (limits, comparable, reports, workers, errors, retries, signals, containers, grid):
+        checks = (limits, comparable, reports, workers, errors, retries, signals, containers, grid)
+        for check in (comparable, reports, windows) if os.name == "nt" else checks:
             with tempfile.TemporaryDirectory(prefix="throughput-check-") as tmp:
                 t0 = time.time()
                 check(tmp)

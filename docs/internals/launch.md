@@ -298,7 +298,10 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   Between two swipes (nothing drawn for 150 ms) 16 MiB of garbage are collected without the two seconds of quiet.
   IdleTrimTest covers a burst after a 200 ms pause, the steady animation rate, the cooldown and swipes.
   One such app kept 80 MB for 31 MB of live objects, another 162 MB for 100. `Scratch.clear` is needed because a soft reference used since the last
-  collection survives the next. `Stats` follows the units of `Host`. On Windows, `tasklist /FO CSV` reports
+  collection survives the next. `Stats` follows the units of `Host`. On 64-bit Windows a JDK 22+ build loads `WindowsStats` on
+  the first request. It reads the current process's working set with `K32GetProcessMemoryInfo`.
+  On Windows 10 x64, JDK 22, 54 repeated calls to `Stats.read` matched the process reading to the MiB.
+  Median time was 0.33 ms after a first call of about 80 ms. The fallback `tasklist /FO CSV` reports
   the working set in KiB for the requested PID. If the query fails or its units or grouping are unfamiliar,
   PowerShell reads WorkingSet64 for the same PID. Each helper gets up to three seconds.
   On Windows 10, 24 interleaved pairs on the keyboard fixture took a median 140 ms per `stats` command,

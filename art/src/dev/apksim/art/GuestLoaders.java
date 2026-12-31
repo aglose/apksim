@@ -242,6 +242,7 @@ final class GuestLoaders {
       if (zip >= 0) {
         if (own.dex != null && own.dex.input.resources.getOrDefault(candidate.substring(zip + 2), List.of())
             .contains(candidate.substring(0, zip))) return candidate;
+        if (GuestDexNative.hasMember(vm.storage, candidate)) return candidate;
       } else {
         GuestFiles.Info info = vm.storage.info(candidate);
         if (info != null && !info.folder()) return candidate;

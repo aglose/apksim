@@ -43,6 +43,11 @@ public record ZoneData(Path zones, String version, long time) {
         if (b.length > 44 && b[0] == 'T' && b[1] == 'Z' && b[2] == 'i' && b[3] == 'f') files.put(id, b);
       }
     }
+    return pack(version, files);
+  }
+
+  /** The same Android index for ART's JDK-generated TZif files on Windows. */
+  public static byte[] pack(String version, java.util.TreeMap<String, byte[]> files) {
     if (files.isEmpty()) return null;
     int index = 24, data = index + 52 * files.size(), end = data;
     for (byte[] b : files.values()) end += b.length;

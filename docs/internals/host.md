@@ -642,7 +642,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - WindowMetrics' insets (`currentWindowMetrics.windowInsets`, `maximumWindowMetrics`) have the same bars and the skin's cutout
   as the window's root insets, hidden bars too (`ShadowSimWindowMetricsController`, `SystemBars.into`): Robolectric's window
   manager leaves them empty from API 33 on. Made only when an app asks for the insets; other displays have none. A test
-  run has no bars, so none there either (`DisplayDetailsTest`).
+  run starts with no bars. On ART, `Configs` takes visibility from the activity's own window while
+  preserving the sizes for `getInsetsIgnoringVisibility`. An application manager has no window from which
+  to take visibility. `DisplayDetailsTest` sets the bars on both engines and `WindowsTest` checks both managers.
 - The default display's DisplayInfo (`org.robolectric.shadows.ShadowSimDisplayManagerGlobal`, in Robolectric's package
   because `addDisplay` and `changeDisplay` are package-private): mode id 1 (0 means "no preference" in
   `preferredDisplayModeId`), HDR capabilities with no HDR type, type INTERNAL, FLAG_SECURE, FLAG_SUPPORTS_PROTECTED_BUFFERS and

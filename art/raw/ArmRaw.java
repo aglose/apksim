@@ -10,17 +10,24 @@ import jdk.internal.misc.Unsafe;
  */
 final class ArmRaw {
   static final Unsafe U = Unsafe.getUnsafe();
-  private static final long BASE = Unsafe.ARRAY_BYTE_BASE_OFFSET;
+  private static final long BASE, LONGS;
 
   static {
     if (java.nio.ByteOrder.nativeOrder() != java.nio.ByteOrder.LITTLE_ENDIAN)
       throw new UnsupportedOperationException("ARM64 interpretation needs a little-endian host");
+    // JDK 25 widened these fields and arrayBaseOffset's return type from int to long.
+    // Field.getLong accepts both, even when a different JDK built the jar.
+    try {
+      BASE = Unsafe.class.getField("ARRAY_BYTE_BASE_OFFSET").getLong(null);
+      LONGS = Unsafe.class.getField("ARRAY_LONG_BASE_OFFSET").getLong(null);
+    } catch (ReflectiveOperationException e) {
+      throw new ExceptionInInitializerError(e);
+    }
   }
 
   private ArmRaw() {}
 
   // Where a register is in its array, for translated code.
-  private static final long LONGS = Unsafe.ARRAY_LONG_BASE_OFFSET;
   static long slot(int n) { return LONGS + 8L * n; }
 
   // The offset is a guest address without its page number. It stays a long, which saves C1 some conversions.

@@ -27,6 +27,15 @@ mask at map time for `mprotect`, even after close. The array may begin before th
 the checked path with the array offset. No fixed placement or partial unmap for these views.
 Checked by `ArmLibcTest` (offset aliases and page protection) and `NativeLoaderTest`'s three shared memory tests.
 
+`ArmRaw` reads the two array offsets once with `Field.getLong`. JDK 25 widened the fields from int
+to long. Binding either field type directly broke the jar when run on the other JDK. The ARM64 fixture
+passed on Windows with 22 and 25 as either the compiler or the runtime.
+
+`TMPDIR` starts at the guest's cache, as does `java.io.tmpdir`. Changing the variable leaves the property alone.
+`ArmFiles` counts a `mkstemps` suffix in bytes, uses exclusive creation and passes through `mkostemp` flags.
+Guest files have no internal holes. Seeking data or a hole at or past EOF gives ENXIO.
+Checked with `GuestFilesTest`, `ArmCRuntimeTest` and the sample's file transfer and errno tests.
+
 The interpreter's `getdents64` and `readdir` include both dot entries. They take inode and type
 from guest metadata without opening files or following links. Entries synthesized outside the tree
 can have `DT_UNKNOWN`. The four character devices supply Linux poll masks, with only read readiness
@@ -197,7 +206,8 @@ With offline ARM64 interpretation (`--translate-arm64 --no-network`), a guest DE
 also load ARM64 libraries from the guest filesystem. `DexLinks` keeps the caller for
 `System` and `Runtime` load calls from a child. `GuestDexNative` looks up a library in
 that loader's path or accepts a guest absolute path. An archive member must be an
-exact `lib/arm64-v8a/libNAME.so` entry. Both files and archives use only guest storage,
+exact `lib/arm64-v8a/libNAME.so` entry. For an archive outside the DEX path, `findLibrary`
+checks the member with the same bounded reader without adding the archive's classes. Both files and archives use only guest storage,
 with a 64 MiB input limit. There is no host JNI fallback for the child.
 
 The ARM interpreter shares the VM's memory budget across namespaces. The linker

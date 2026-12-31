@@ -20,6 +20,17 @@ public final class StatsTest {
     check(row.replace("98,304 K", "N/A"), -1);
     check(row.replace("98,304 K", "0 K"), -1);
     check("INFO: No tasks are running which match the specified criteria.", -1);
+    if (System.getProperty("os.name").startsWith("Windows")) liveWorkingSet();
+  }
+
+  private static void liveWorkingSet() {
+    String stats = Stats.read(1, 2, 3);
+    if (!stats.contains(" pid=" + ProcessHandle.current().pid() + " ") || !stats.matches(".* footprintMb=[1-9]\\d* .*"))
+      throw new AssertionError(stats);
+    // A working tasklist must not hide a broken native binding on a Win64 JDK 22+ build.
+    if (Runtime.version().feature() >= 22 && "64".equals(System.getProperty("sun.arch.data.model"))
+        && Stats.class.getResource("WindowsStats.class") != null && Stats.Windows.WORKING_SET_MB.getAsLong() <= 0)
+      throw new AssertionError("no working set from K32GetProcessMemoryInfo");
   }
 
   private static void check(String output, long expected) {

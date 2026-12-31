@@ -176,7 +176,9 @@ live changes. DataSlotTest covers both restarts, repeated opens, corrupt images 
   on Linux the kernel answers them, so its `time` does not find the file there. On a Mac they come through the shim (`rawsyscalls.c`), where the first on either path
   calls into Java from a stack of 128 KB; no Go library was tried.
   `ZoneData` reads the version and packs the file for both engines. ART's `GuestFiles` installs both paths on first lookup
-  with the same read-only bytes across guests, outside their data slots. Without a host zoneinfo tree the files are absent.
+  with the same read-only bytes across guests, outside their data slots. On Windows, `JdkZones` makes both TZif blocks from the JDK's zone rules for 1800–2100.
+  It also checks standard offsets every five days for DST changes with no wall clock change.
+  Two standard changes in that interval can be missed. `JdkZonesTest` checks both blocks and the aliases.
   `TimeZoneFileTest` checks the index, TZif offsets, aliases and write protection. The default engine does not map the parent
   folders. Neither engine supplies `tzlookup.xml` or `/data/misc/zoneinfo` updates.
 - In ART the kit's `android.text.format.Time` uses `ZoneRules` for each conversion. An explicit DST flag selects one side of

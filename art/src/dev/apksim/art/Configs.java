@@ -503,16 +503,20 @@ final class Configs {
     }
   }
 
-  private Obj bounds() {
+  private Obj bounds(Obj manager) {
     Obj rect = vm.allocate(RECT), made = vm.allocate(BOUNDS);
     ArtSystemBars sys = ArtSystemBars.of(vm);
     ArtSkin skin = ArtSkin.of(vm);
     int top = sys.statusPx(vm.framework), bottom = sys.navPx(vm.framework);
+    // An activity's manager sees its window's visibility. Keep the physical sizes for getInsetsIgnoringVisibility.
+    Win window = manager.data instanceof AddedWindows.LocalManager local ? local.parent().win : null;
+    int hidden = (top == 0 || window != null && window.statusHidden() ? 1 : 0)
+        | (bottom == 0 || window != null && window.navHidden() ? 2 : 0);
     Obj[] corners = {skin.roundedCornerObj(vm.framework, 0), skin.roundedCornerObj(vm.framework, 1),
         skin.roundedCornerObj(vm.framework, 2), skin.roundedCornerObj(vm.framework, 3)};
     vm.call(rect, "<init>", "(IIII)V", 0, 0, vm.framework.width, vm.framework.height);
     vm.call(made, "<init>", "(" + RECT + "Landroid/view/WindowInsets;F)V", rect,
-        Insets.window(top, bottom, 0, (top == 0 ? 1 : 0) | (bottom == 0 ? 2 : 0),
+        Insets.window(top, bottom, 0, hidden,
             top == 0 && bottom == 0 ? 0 : vm.framework.width, new int[]{vm.framework.width, vm.framework.height},
             skin.cutoutObj(vm.framework), corners),
         Float.floatToIntBits(vm.framework.dpi / 160f));
@@ -522,7 +526,7 @@ final class Configs {
   private Object windows(String method, Obj self, Object[] a) {
     return switch (method) {
       case "getDefaultDisplay()" + DISPLAY -> vm.framework.context.instance(DISPLAY);
-      case "getCurrentWindowMetrics()" + BOUNDS, "getMaximumWindowMetrics()" + BOUNDS -> bounds();
+      case "getCurrentWindowMetrics()" + BOUNDS, "getMaximumWindowMetrics()" + BOUNDS -> bounds(self);
       case "isCrossWindowBlurEnabled()Z" -> 1;
       default -> AddedWindows.invoke(vm, self, method, a);
     };

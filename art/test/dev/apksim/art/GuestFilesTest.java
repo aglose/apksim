@@ -116,6 +116,26 @@ public final class GuestFilesTest {
     expect(0, other.call(other.storage.file("/sdcard/one"), "exists", "()Z"));
   }
 
+  private static void temporaryDirectory() {
+    Vm vm = new Vm(List.of(), "guest");
+    String system = "Ljava/lang/System;", os = "Landroid/system/Os;", getenv = "(Ljava/lang/String;)Ljava/lang/String;";
+    String cache = "/data/user/0/guest/cache";
+    expect(cache, vm.callStatic(system, "getenv", getenv, "TMPDIR"));
+    expect(1, vm.call(vm.storage.file(cache), "isDirectory", "()Z"));
+    expect(cache, vm.callStatic(system, "getProperty", getenv, "java.io.tmpdir"));
+    expect(1, vm.call(vm.storage.file(cache + "/temporary"), "mkdir", "()Z"));
+    expect(0, vm.call(vm.storage.file("/tmp"), "mkdir", "()Z"));
+
+    vm.callStatic(os, "setenv", "(Ljava/lang/String;Ljava/lang/String;Z)V", "TMPDIR", "/sdcard", 1);
+    expect("/sdcard", vm.callStatic(system, "getenv", getenv, "TMPDIR"));
+    expect(cache, vm.callStatic(system, "getProperty", getenv, "java.io.tmpdir"));
+    vm.callStatic(os, "unsetenv", "(Ljava/lang/String;)V", "TMPDIR");
+    expect(null, vm.callStatic(system, "getenv", getenv, "TMPDIR"));
+    Vm other = new Vm(List.of(), "second");
+    expect("/data/user/0/second/cache", other.callStatic(os, "getenv", getenv, "TMPDIR"));
+    expect(0, other.call(other.storage.file(cache), "exists", "()Z"));
+  }
+
   private static void deepDirectories() throws IOException {
     GuestFiles files = new Vm(List.of(), "guest").storage;
     String dir = files.tempDir(), name = "x".repeat(200);
@@ -207,6 +227,7 @@ public final class GuestFilesTest {
 
   public static void main(String[] args) throws Exception {
     isolation();
+    temporaryDirectory();
     deepDirectories();
     fileOperations();
     quota();

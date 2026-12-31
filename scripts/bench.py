@@ -10,7 +10,7 @@ seconds apart. Both are measured unless --cold or --warm is given.
 `stats` footprintMb (the physical footprint, as `footprint PID` shows it) before quitting; with warm launches, the
 standby's footprint too. With --engine art on a Mac, warm launches need --headless, or APKSIM_ART_WINDOW_STANDBY=1
 for a window; otherwise a window measures cold ones. On Windows, where every launch is cold, the benchmark
-starts the jar directly so a waiting PowerShell process is not needed per launch. ARM64 APKs containing Flutter or
+starts the jar directly and measures the JVM's working set in MiB. ARM64 APKs containing Flutter or
 an Android JS bundle also run cold only. Asking for --warm explicitly on a cold-only APK fails.
 --no-native disables APK libraries. --allow-native permits host JNI for a trusted ART APK and omits --no-network unless requested.
 Add --translate-arm64 to force ARM64 interpretation and keep --no-network. Any failed launch makes the benchmark exit nonzero.
@@ -25,6 +25,7 @@ import os, re, socket, statistics, subprocess, sys, threading, time, zipfile
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 argv = sys.argv[1:]
 cores = os.cpu_count() or 1
+LAUNCH_TIMEOUT = 120
 
 
 def option(name):
@@ -72,6 +73,9 @@ headless = "--headless" in argv
 if engine == "art" and os.name == "nt":
     if "--warm" in argv:
         sys.exit("ART launches on Windows are cold only")
+    # A redirected report can use a code page that cannot represent every APK name.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
     argv.append("--cold")
 modes = [m for m in ("cold", "warm") if "--" + m in argv] or ["cold", "warm"]
 if len(args) < 2 or not args[0].isdigit() or int(args[0]) < 1:
@@ -116,7 +120,8 @@ def launch_plan(apk):
 def ctl(port, cmd):
     with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
         s.sendall((cmd + "\n").encode())
-        return s.makefile().readline().strip()
+        with s.makefile(encoding="utf-8", errors="replace") as reply:
+            return reply.readline().strip()
 
 
 def footprint_mb(pid):
@@ -129,39 +134,62 @@ def footprint_mb(pid):
 def launch_mem(launch_cmd, apk, env):
     """One launch, held 5 s past its first frame: (window ms, first frame ms, footprint MB)."""
     p = subprocess.Popen(launch_cmd + ["--headless", "--control", "auto", apk], stderr=subprocess.PIPE,
-                         stdout=subprocess.DEVNULL, text=True, env=env)
+                         stdout=subprocess.DEVNULL, encoding="utf-8", errors="replace", env=env)
     marks = {}
     first_frame = threading.Event()
+    tail = ""
 
     def drain():
         # Read stderr for the whole launch: a pipe left full would block the app's logging, and `stats` or `quit` with it.
-        for line in p.stderr:
-            for key, pattern in (("port", r"control port (\d+)"), ("window", r"window-open\s+(\d+) ms"),
-                                 ("frame", r"first-frame\s+(\d+) ms")):
-                if key not in marks and (m := re.search(pattern, line)):
-                    marks[key] = int(m[1])
-            if "frame" in marks:
-                first_frame.set()
-        first_frame.set()  # the process ended without one
+        nonlocal tail
+        try:
+            with p.stderr:
+                for line in p.stderr:
+                    tail = (tail + line)[-500:]
+                    for key, pattern in (("port", r"\[apksim\] control port (\d+)"), ("window", r"window-open\s+(\d+) ms"),
+                                         ("frame", r"first-frame\s+(\d+) ms")):
+                        if key not in marks and (m := re.search(pattern, line)):
+                            marks[key] = int(m[1])
+                    if "frame" in marks:
+                        first_frame.set()
+        finally:
+            first_frame.set()  # the process ended without one
 
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
     fp = None
+    error = None
     try:
-        first_frame.wait(120)
-        if "port" in marks and "frame" in marks:
+        if not first_frame.wait(LAUNCH_TIMEOUT):
+            error = f"no first frame within {LAUNCH_TIMEOUT} s"
+        elif "port" not in marks or "frame" not in marks:
+            error = "missing control port or first frame"
+        else:
             time.sleep(5)
-            fp = int(re.search(r"footprintMb=(-?\d+)", ctl(marks["port"], "stats"))[1])
-            ctl(marks["port"], "quit")
-            p.wait(10)
-    except (OSError, subprocess.TimeoutExpired, TypeError):
-        pass
+            if p.poll() is not None:
+                error = "exited before stats"
+            else:
+                stats = ctl(marks["port"], "stats")
+                if m := re.search(r"(?:^|\s)footprintMb=(\d+)(?:\s|$)", stats):
+                    fp = int(m[1])
+                else:
+                    error = f"no footprint in stats: {stats[:200]}"
+    except OSError as exc:
+        error = str(exc)
     finally:
+        # Even a failed stats request should let the JVM run its exit hooks.
+        if "port" in marks and p.poll() is None:
+            try:
+                ctl(marks["port"], "quit")
+                p.wait(10)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                error = error or str(exc)
         if p.poll() is None:
             p.kill()
         p.wait()
         reader.join(5)
-    if p.returncode or fp is None or fp < 0:
+    if error or p.returncode or fp is None:
+        print(f"launch exited {p.returncode}: {error or 'failed after stats'}: {tail.strip()}", file=sys.stderr)
         return None, None, None
     return marks.get("window"), marks.get("frame"), fp
 
@@ -238,7 +266,9 @@ def launch(launch_cmd, flags, apk, mode, load):
             w, f, fp = launch_mem(launch_cmd, apk, env)
         else:
             cmd = launch_cmd + ["--exit-after-first-frame"] + (["--headless"] if headless else []) + [apk]
-            p = subprocess.run(cmd, capture_output=True, text=True, env=env)
+            # ART writes UTF-8 even when redirected on a Windows host with a different code page.
+            p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding="utf-8",
+                               errors="replace", env=env, timeout=LAUNCH_TIMEOUT)
             if p.returncode:
                 print(f"launch exited {p.returncode}: {p.stderr.strip()[-500:]}", file=sys.stderr)
                 return None
@@ -264,7 +294,14 @@ for apk in args[1:]:
         window, frame, fps, standbys = ({c: [] for c in conditions} for _ in range(4))
         for _ in range(runs):
             for load in conditions:
-                got = launch(launch_cmd, flags, apk, mode, load)
+                try:
+                    got = launch(launch_cmd, flags, apk, mode, load)
+                except subprocess.TimeoutExpired as exc:
+                    print(f"launch timed out after {exc.timeout} s", file=sys.stderr)
+                    break
+                except OSError as exc:
+                    print(f"cannot launch {launch_cmd[0]}: {exc}", file=sys.stderr)
+                    break
                 if got is None:
                     break
                 w, f, fp, standby = got
@@ -287,7 +324,8 @@ for apk in args[1:]:
             if load and frame[0] and statistics.median(frame[0]):
                 line += f"   {statistics.median(frame[load]) / statistics.median(frame[0]):.2f}x quiet"
             if fps[load]:
-                line += f"   footprint median {statistics.median(fps[load]):.0f} MB"
+                unit = "MiB" if os.name == "nt" else "MB"
+                line += f"   footprint median {statistics.median(fps[load]):.0f} {unit}"
             if standbys[load]:
                 line += f"   standby {statistics.median(standbys[load]):.0f} MB"
             print(line)

@@ -303,6 +303,39 @@ public final class WindowsTest {
     }
   }
 
+  private static void metricsVisibility() {
+    Object window = vm.call(activity, "getWindow", "()Landroid/view/Window;");
+    Object controller = vm.call(window, "getInsetsController", "()Landroid/view/WindowInsetsController;");
+    Object manager = vm.call(activity, "getWindowManager", "()" + WINDOWS);
+    for (int mask : new int[]{1, 2, 3, 0}) {
+      vm.call(controller, "show", "(I)V", 3);
+      vm.call(controller, "hide", "(I)V", mask);
+      frame();
+      for (String query : List.of("getCurrentWindowMetrics", "getMaximumWindowMetrics")) {
+        Object metrics = vm.call(manager, query, "()" + Configs.BOUNDS);
+        Obj insets = (Obj) vm.call(metrics, "getWindowInsets", "()" + INSETS);
+        expect((mask & 1) == 0 ? 1 : 0, vm.call(insets, "isVisible", "(I)Z", 1));
+        expect((mask & 2) == 0 ? 1 : 0, vm.call(insets, "isVisible", "(I)Z", 2));
+        expect((mask & 1) == 0 ? 48 : 0, Insets.type(insets, 1)[1]);
+        expect((mask & 2) == 0 ? 48 : 0, Insets.type(insets, 2)[3]);
+        int[] stable = Rects.get((Obj) vm.call(insets, "getInsetsIgnoringVisibility", "(I)Landroid/graphics/Insets;", 3));
+        expect(48, stable[1]);
+        expect(48, stable[3]);
+      }
+    }
+    vm.call(window, "addFlags", "(I)V", 0x400);
+    frame();
+    Obj global = vm.framework.context.instance(WINDOWS);
+    for (Object m : List.of(manager, global)) {
+      Object metrics = vm.call(m, "getCurrentWindowMetrics", "()" + Configs.BOUNDS);
+      Obj insets = (Obj) vm.call(metrics, "getWindowInsets", "()" + INSETS);
+      expect(m == manager ? 0 : 48, Insets.type(insets, 1)[1]);
+      expect(48, Insets.type(insets, 2)[3]);
+    }
+    vm.call(window, "clearFlags", "(I)V", 0x400);
+    frame();
+  }
+
   private static void hover() {
     List<Integer> seen = new ArrayList<>();
     Obj target = text("target"), listener = new Obj("Landroid/view/View$OnHoverListener;");
@@ -597,6 +630,7 @@ public final class WindowsTest {
     hostedView();
     transformAtLayout();
     hiddenBars();
+    metricsVisibility();
     hover();
     keys();
     gestures();

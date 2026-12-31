@@ -168,6 +168,9 @@ final class Vm {
     path = links;
     natives = new GuestNatives(this);
     storage = new GuestFiles(this, packageName);
+    // Native libraries looking for temporary storage cannot write to /tmp. Give
+    // them the same guest cache as java.io.tmpdir before libc copies the environment.
+    system.changed("TMPDIR", storage.tempDir());
     framework = new Framework(this, packageName);
   }
 

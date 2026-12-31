@@ -40,7 +40,9 @@ process is not a child of this script: the CPU time is then the whole machine's 
 when the Docker engine is in a VM), so measure on an otherwise idle engine; the memory is that of the containers
 started meanwhile on Linux, and not measured elsewhere. Better: run this script inside one container, as instrument.py
 is run there (docs/parallel.md "Measuring a machine").
-Windows: use -- --engine art -- --headless --no-network for local APKs. Only wall time and test results are measured.
+Windows: use -- --engine art -- --headless --no-network for local APKs. A Windows job counts CPU time and peak
+private committed memory (the whole job and the largest process), including short-lived children. When the host
+disallows a nested job only wall time and test results are available. RSS, process counts and system load are unavailable.
 Exits 1 when a run gave no results or ran no test. A suite's own failures are reported, not an error. On Unix SIGINT, SIGTERM and
 SIGHUP end the run under way with all its processes first."""
 import argparse, ctypes, hashlib, json, os, platform, shlex, signal, statistics, subprocess, sys, tempfile, threading, time
@@ -419,16 +421,73 @@ def measure(spec):
     return results(spec, out)
 
 
+def windows_job(kernel):
+    """A new unnamed job per run. Never query a null job handle: that would measure the host's enclosing job."""
+    from ctypes import c_size_t, c_uint32, c_uint64
+
+    class ExtendedLimits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("times", c_uint64 * 2), ("flags", c_uint32), ("working_set", c_size_t * 2),
+                    ("active", c_uint32), ("affinity", c_size_t), ("classes", c_uint32 * 2),
+                    ("io", c_uint64 * 6), ("limits", c_size_t * 2), ("peak_process", c_size_t), ("peak_job", c_size_t)]
+
+    kernel.CreateJobObjectW.restype = ctypes.c_void_p
+    job = ctypes.c_void_p(kernel.CreateJobObjectW(None, None))
+    limits = ExtendedLimits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: no orphan JVM on interruption
+    if job and not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+        kernel.CloseHandle(job)
+        job = None
+    return job, limits
+
+
+def windows_run(cmd, env, null, log, out):
+    """Popen closes the primary thread handle. Keep it to assign the runner before it can start even its first JVM."""
+    try:
+        import _winapi, msvcrt
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        job, limits = windows_job(kernel)
+    except (AttributeError, ImportError, OSError):
+        job = None
+    if not job:
+        return subprocess.run(cmd, stdin=null, stdout=log, stderr=subprocess.STDOUT, env=env).returncode
+    try:
+        handles = [msvcrt.get_osfhandle(f.fileno()) for f in (null, log)]
+        for h in handles:
+            os.set_handle_inheritable(h, True)
+        si = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESTDHANDLES, hStdInput=handles[0],
+                                    hStdOutput=handles[1], hStdError=handles[1], lpAttributeList={"handle_list": handles})
+        process, thread, _, _ = _winapi.CreateProcess(None, subprocess.list2cmdline(cmd), None, None, True,
+                                                     4, env, None, si)  # CREATE_SUSPENDED
+        try:
+            assigned = kernel.AssignProcessToJobObject(job, ctypes.c_void_p(process))
+            if kernel.ResumeThread(ctypes.c_void_p(thread)) == -1:
+                raise ctypes.WinError(ctypes.get_last_error())
+            _winapi.WaitForSingleObject(process, _winapi.INFINITE)
+            status = _winapi.GetExitCodeProcess(process)
+        except BaseException:
+            _winapi.TerminateProcess(process, 1)
+            raise
+        finally:
+            _winapi.CloseHandle(thread)
+            _winapi.CloseHandle(process)
+        if assigned:  # An enclosing job may forbid nesting. Still run once, leaving missing counters blank.
+            times = (ctypes.c_uint64 * 6)()  # BasicAccountingInformation starts with user and kernel 100 ns ticks
+            if kernel.QueryInformationJobObject(job, 1, times, ctypes.sizeof(times), None):
+                out["cpu_s"] = round((times[0] + times[1]) / 10_000_000, 3)
+            if kernel.QueryInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits), None):
+                out.update(private_mb=round(limits.peak_job / MB), largest_mb=round(limits.peak_process / MB))
+        return status
+    finally:
+        kernel.CloseHandle(job)
+
+
 def measure_windows(spec):
-    # The console sends Ctrl-C to the runner too. No Unix wait4, load average or process sampler.
-    with open(spec["log"], "wb") as log:
+    out = dict(cores=usable_cores(), cpu_s=None, others_cores=None, rss_mb=None, private_mb=None, largest_mb=None,
+               processes=None, load_before=None, load_after=None)
+    with open(os.devnull, "rb") as null, open(spec["log"], "wb") as log:
         start = time.monotonic()
-        p = subprocess.run(spec["cmd"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                           env=dict(os.environ, APKSIM_TIMINGS="off"))
-        wall = time.monotonic() - start
-    return results(spec, dict(wall_s=round(wall, 3), status=p.returncode, cores=usable_cores(), cpu_s=None,
-                              others_cores=None, rss_mb=None, private_mb=None, largest_mb=None, processes=None,
-                              load_before=None, load_after=None))
+        out["status"] = windows_run(spec["cmd"], dict(os.environ, APKSIM_TIMINGS="off"), null, log, out)
+        out["wall_s"] = round(time.monotonic() - start, 3)
+    return results(spec, out)
 
 
 def results(spec, out):
@@ -609,6 +668,12 @@ def seconds(n):
     return f"{n:.2f}" if n < 10 else f"{n:.0f}"
 
 
+def cpu_seconds(n):
+    if n is None:
+        return "-"
+    return seconds(n) if os.name == "nt" else f"{n:.0f}"
+
+
 def rows(summary):
     def num(v, form, scale=1):
         return "-" if v is None else format(v / scale, form)
@@ -618,7 +683,7 @@ def rows(summary):
             continue
         busy = "-" if s["cores_busy"] is None else f"{s['cores_busy']:.1f} ({100 * s['cores_busy'] / s['cores']:.0f}%)"
         yield [arm, f"{seconds(s['wall_s'])} ({seconds(s['wall_min'])}-{seconds(s['wall_max'])})", num(s["tests_per_min"], ".0f"),
-               num(s["cpu_s"], ".0f"), num(s["cpu_s_per_test"], ".3f"), busy,
+               cpu_seconds(s["cpu_s"]), num(s["cpu_s_per_test"], ".3f"), busy,
                f"{num(s['rss_mb'], '.1f', 1024)} / {num(s['private_mb'], '.1f', 1024)}", num(s["processes"], ".0f"),
                span(s["failed"]), span(s["retried"]) if s["retried"] else "-", span(s["skipped"]), num(s["others_cores"], ".1f")]
 
@@ -664,7 +729,7 @@ def notes(doc, summary):
         if near:
             cheap = min(near, key=lambda a: good[a]["cpu_s"])
             line += (f"; least CPU within 10% of it: {cheap} ({seconds(good[cheap]['wall_s'])} s, "
-                     f"{good[cheap]['cpu_s']:.0f} CPU-s)" if cheap != fast else ", and the least CPU within 10% of it")
+                     f"{cpu_seconds(good[cheap]['cpu_s'])} CPU-s)" if cheap != fast else ", and the least CPU within 10% of it")
         out.append(line)
     elif len(good) == 1 and len(summary) > 1:
         out.append(f"only {next(iter(good))} matched the baseline without failures or retries")
@@ -672,7 +737,7 @@ def notes(doc, summary):
     if doc.get("warm_up") and "error" not in doc["warm_up"]:
         w = doc["warm_up"]
         out.append(f"the unmeasured first run (one process): {seconds(w['wall_s'])} s"
-                   + (f", {w['cpu_s']:.0f} CPU-s" if w["cpu_s"] is not None else ""))
+                   + (f", {cpu_seconds(w['cpu_s'])} CPU-s" if w["cpu_s"] is not None else ""))
     loads = [x for r in doc["runs"] for x in (r["load_before"], r["load_after"]) if x is not None]
     if loads:
         out.append(f"load average at the runs' starts and ends: {min(loads):.1f}-{max(loads):.1f}")
@@ -823,7 +888,7 @@ def main():
             else:
                 kinds = list(got["not_passed"].values())
                 print(f"{label} {name}: {got['wall_s']:.1f} s, "
-                      + ("" if got["cpu_s"] is None else f"{got['cpu_s']:.0f} CPU-s, ")
+                      + ("" if got["cpu_s"] is None else f"{cpu_seconds(got['cpu_s'])} CPU-s, ")
                       + f"{got['tests']} tests, {kinds.count('failed')} failed, "
                       + (f"{len(got['retried'])} retried alone, " if got["retried"] else "") + f"{kinds.count('skipped')} skipped"
                       + ("" if got["load_before"] is None else f", load {got['load_before']}-{got['load_after']}")

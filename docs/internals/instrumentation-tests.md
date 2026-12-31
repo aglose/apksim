@@ -18,10 +18,13 @@ On Windows, `instrument.py --engine art` starts Java with `art_jdk.windows_launc
 JVM directly without a SIGQUIT dump. Even a cold process takes its `-e` pairs on ART's UTF-8 pooled input
 when there are any. Windows Java replaced a selector's non-ANSI characters with question marks, and
 CreateProcess limits the whole command line to 32K. An idle pool member still gets empty input to retire.
-`suitetimes.py` locks byte zero of the timing lock file with msvcrt. The shared job queue and directory
-cleanup still require Unix. Run `python scripts/art-automation-check.py` for the manifest fixture, including
+`suitetimes.py` locks byte zero of the timing lock file with msvcrt. The shared job queue still requires Unix.
+On Windows an exclusive delete-on-close file locks each output root. Directory handles prevent renames
+during the walk. `art-output-check.py` checks reuse, interruption, retries and links to recordings. Run `python scripts/art-automation-check.py` for the manifest fixture, including
 shards, isolated tests, workers and dependency selection. Windows skips the default engine and MCP.
-`throughput.py` compares the same XML outcomes there and times the runner without Unix resource counters.
+`throughput.py` starts the Windows runner suspended to add it to a new job before its first child runs.
+The job reports CPU and peak private committed memory. If job assignment is unavailable, elapsed time
+and XML comparisons still work. `throughput-check.py` exercises a short-lived descendant.
 
 For grouped and worker retries, instrument.py renames the previous ART failure bundle
 within its class directory. A complete replacement or a passing retry retires the old

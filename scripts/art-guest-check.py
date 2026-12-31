@@ -729,6 +729,12 @@ def suite(args, check):
             check(f"ELF loader and C library, natively ({at // 40 + 1})", part, **NATIVE)
     ways = [(" (interpreted ARM64)", INTERPRETED)] + ([(" (native ARM64)", NATIVE)] if args.native_arm64 else [])
     if args.descriptors:
+        check("Offline child loader libraries", {
+            "DexLoadingTest": (
+                "aLoadersLibraryPathIsLookedIn aLibraryInsideTheApkIsLoaded aLibraryIsLoadedByItsPath "
+                "aLibraryNotOnTheLoadersPathIsNotFound oneLoaderHasALibraryAtATime "
+                "aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses aPluginsPathDlopenDistinguishesDirectories"),
+        }, **INTERPRETED)
         for way, how in ways:
             check("Guest descriptor ownership" + way, {
                 "DescriptorOwnershipTest": (

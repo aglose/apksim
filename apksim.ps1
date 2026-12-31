@@ -52,12 +52,29 @@ $LiteralOptions = @(
 )
 
 # The local engine takes Windows paths as typed. Decide before probing Docker or changing any arguments.
-# A literal pattern or an instrumentation extra named --engine must never select a local process.
+# An option's value must not select the local engine or change its native heap.
+$localArt = $native = $noNative = $false
 for ($i = 0; $i + 1 -lt $args.Count; $i++) {
   $a = [string]$args[$i]
-  if ($a -cin '-e','--ez','--network') { $i += 2; continue }
-  if ($a -cin '--instrument','--plugin','--ble','--webview','--location','--font-scale','--data-slots','--data-file','--sdcard-file','--adb','--control','--control-token-file','--timeout' -or $LiteralOptions -ccontains $a -or $OutputOptions -ccontains $a) { $i++; continue }
-  if ($a -cne '--engine' -or $args[$i + 1] -cne 'art') { continue }
+  if ($a -cin '-e','--es','--ez','--network') { $i += 2; continue }
+  if ($a -ceq '--engine') {
+    if ($args[++$i] -ceq 'art') { $localArt = $true }
+    continue
+  }
+  if ($a -cin '--allow-native','--translate-arm64') { $native = $true; continue }
+  if ($a -ceq '--no-native') { $noNative = $true; continue }
+  if ($LiteralOptions -ccontains $a -or $OutputOptions -ccontains $a -or $a -cin @(
+    '--instrument','--plugin','--ble','--webview','--location','--font-scale','--data-slots','--data-file','--sdcard-file',
+    '--adb','--control','--control-token-file','--timeout','--device-profile','--jvm','--network-trust','--network-inspect-rules',
+    '--network-unmatched','--network-replay-mark','--network-replay-timing','--wifi','--cellular','--wifi-signal','--header',
+    '--header-file','--watchface-apk','--bundles','--record-dir','--record-size','--record-fps','--coverage','--test-outputs',
+    '--setting','--health','--network-replay','--network-record','--camera','--camera-sizes','--mic','--audio','--build',
+    '--prop','--sysfs','--fold','--status-bar','--nav-bar','--skin','--device-kind','--window-x','--serial','--clock',
+    '--anim-scale','--broadcast','--peer','--processes','--process','--anr-timeout','--debug','--precise-waits','--max-fps',
+    '--gles','--renderer','--trace','--rec','--rec-window','--rec-checkpoint','--rec-crash-dir','--rec-crash-id','--ui-inspect'
+  )) { $i++ }
+}
+if ($localArt) {
   if ($args[0] -in 'serve','control','instrument','pull','shell') {
     [Console]::Error.WriteLine('--engine art requires a plain launch. Use --control PORT for the control channel.')
     exit 2
@@ -76,6 +93,11 @@ for ($i = 0; $i + 1 -lt $args.Count; $i++) {
     [Console]::Error.WriteLine('--engine art needs a JDK 17 or newer. Set JAVA_HOME or put java on PATH.')
     exit 2
   }
+  # powershell.exe -File treats brackets in its starting directory as wildcards. It can land in a
+  # sibling or in PSHOME. A prompt or a calling script may have deliberately changed location.
+  if ($PSVersionTable.PSEdition -eq 'Desktop' -and -not $MyInvocation.Line -and [Environment]::CurrentDirectory.Contains('[')) {
+    Set-Location -LiteralPath ([Environment]::CurrentDirectory)
+  }
   $ErrorActionPreference = 'Continue'   # Windows PowerShell may report stderr output as an error
   $state = if ($env:APKSIM_HOME) { $env:APKSIM_HOME } elseif ($env:LOCALAPPDATA) {
     [IO.Path]::Combine($env:LOCALAPPDATA, 'apksim')
@@ -87,10 +109,9 @@ for ($i = 0; $i + 1 -lt $args.Count; $i++) {
   # An APK's ARM64 libraries need no option (Main.chooseNative), and a larger heap. The JVM's optimizing compiler pays
   # where native code draws every frame (Flutter), or compiles a bundle of plain JavaScript (React Native without Hermes
   # bytecode, which starts with c6 1f bc 03).
-  $native = ($args -ccontains '--allow-native') -or ($args -ccontains '--translate-arm64')
   $heavy = $false
   $apk = $null
-  if ($args[-1] -and $args -cnotcontains '--no-native') {
+  if ($args[-1] -and -not $noNative) {
     # Resolve relative to PowerShell's current folder, which can differ from the process's.
     try { $apk = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath([string]$args[-1]) }
     catch [System.Management.Automation.SessionStateException] { }  # e.g. a missing drive. Let Java report the bad path.
@@ -111,7 +132,7 @@ for ($i = 0; $i + 1 -lt $args.Count; $i++) {
       }
       $heavy = [bool]$zip.GetEntry('lib/arm64-v8a/libflutter.so')
       $bundle = $zip.GetEntry('assets/index.android.bundle')
-      if ($native -and -not $heavy -and $bundle) {
+      if ($native -and -not $heavy -and $bundle -and $bundle.Length -gt 0) {
         $in = $bundle.Open()
         try { $heavy = $in.ReadByte() -ne 0xc6 -or $in.ReadByte() -ne 0x1f -or $in.ReadByte() -ne 0xbc -or $in.ReadByte() -ne 0x03 }
         finally { $in.Dispose() }
@@ -122,7 +143,20 @@ for ($i = 0; $i + 1 -lt $args.Count; $i++) {
       if ($zip) { $zip.Dispose() }
     }
   }
-  if ($native) {
+  # Windows PowerShell's native binder drops empty strings and treats literal quotes as syntax.
+  # Quote these arguments ourselves. java.exe reads doubled quotes as one, and backslashes
+  # immediately before a quote (including the closing one) must also be doubled.
+  if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    foreach ($list in $vm, $args) {
+      for ($i = 0; $i -lt $list.Count; $i++) {
+        $s = [string]$list[$i]
+        if ($s -match '^$|^--%$|"|\s.*\\$') {
+          $list[$i] = '"' + (($s -replace '(\\*)"', '$1$1""') -replace '(\\+)$', '$1$1') + '"'
+        }
+      }
+    }
+  }
+  if ($native -and -not $noNative) {
     $vm += '@' + (Join-Path $PSScriptRoot 'art/jvm-native.options')
     if ($heavy) { $vm += '@' + (Join-Path $PSScriptRoot 'art/jvm-c2.options') }
     # A loaded DLL stays locked until java.exe exits, past the JVM's deleteOnExit hook.

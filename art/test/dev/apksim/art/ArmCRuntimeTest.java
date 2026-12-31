@@ -28,6 +28,7 @@ final class ArmCRuntimeTest {
       test.joined();
       test.forwarded();
       test.kernel();
+      test.temporaryFiles();
       test.less();
       test.mapped();
       test.datagrams();
@@ -527,6 +528,32 @@ final class ArmCRuntimeTest {
     check(0, system(232, two, 8192, out));
     check(0, call("munmap", two, 8192));
     check(-12, system(232, two, 8192, out)); // ENOMEM: how Go tests that an address is free
+  }
+
+  private void temporaryFiles() {
+    String stem = rt.vm.storage.tempDir() + "/file-XXXXXX";
+    long path = text(stem);
+    long fd = call("mkostemp", path, 0x80400); // O_CLOEXEC | O_APPEND
+    check(1, call("fcntl", fd, 1));
+    check(0x402, call("fcntl", fd, 3));
+    check(1, call("write", fd, "a", 1));
+    check(0, call("lseek", fd, 0, 0));
+    check(1, call("write", fd, "b", 1));
+    check(0, call("lseek", fd, 0, 3)); // SEEK_DATA
+    check(2, call("lseek", fd, 0, 4)); // SEEK_HOLE
+    fails(6, call("lseek", fd, 2, 3)); // ENXIO at EOF
+    fails(6, call("lseek", fd, 3, 4));
+    check(2, call("lseek", fd, 0, 1));
+    check(0, call("close", fd));
+    check(0, call("unlink", path));
+    fails(22, call("mkstemp", stem + ".tmp"));
+    fails(22, call("mkstemps", stem, -1));
+    fails(22, call("mkstemps", stem + ".tmp", 3));
+    path = text(stem + ".é");
+    fd = call("mkstemps", path, 3); // suffix size in bytes
+    check(true, mem.string(path, 4096).endsWith(".é"));
+    check(0, call("close", fd));
+    check(0, call("unlink", path));
   }
 
   /** Functions that few libraries use. */

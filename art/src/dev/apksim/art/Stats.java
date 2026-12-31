@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 /** The same units as Host's stats. Count the entire process, including the interpreter and renderer. */
@@ -23,7 +24,7 @@ final class Stats {
         + " cpuMs=" + cpu + " pid=" + self.pid() + " engine=art classes=" + classes + " instructions=" + instructions;
   }
 
-  // No platform libraries in the standalone jar. Query the OS only on an explicit stats request.
+  // Query the OS only on an explicit stats request.
   private static long footprintMb(long pid) {
     String os = System.getProperty("os.name");
     try {
@@ -34,6 +35,8 @@ final class Stats {
           }
         }
       } else if (os.startsWith("Windows")) {
+        long workingSet = Windows.WORKING_SET_MB.getAsLong();
+        if (workingSet > 0) return workingSet;
         Path system = Path.of(System.getenv("SystemRoot"), "System32");
         try {
           long size = tasklistMb(query(system.resolve("tasklist.exe").toString(),
@@ -66,6 +69,19 @@ final class Stats {
       // Keep stats available when the host denies or cannot report memory use.
     }
     return -1;
+  }
+
+  // Even cpuMillis() at startup must not load the foreign API. Cache the binding, never the reading.
+  static final class Windows {
+    static final LongSupplier WORKING_SET_MB = load();
+
+    private static LongSupplier load() {
+      try {
+        return (LongSupplier) Class.forName("dev.apksim.art.WindowsStats").getDeclaredConstructor().newInstance();
+      } catch (ReflectiveOperationException | LinkageError | RuntimeException ignored) {
+        return () -> -1; // Built or running on JDK 17-21, or native access is unavailable.
+      }
+    }
   }
 
   // tasklist's last CSV field is the working set in KiB, with localized separators and unit.
