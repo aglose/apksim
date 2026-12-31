@@ -340,12 +340,18 @@ final class Parcels implements AutoCloseable {
   static Frozen freezeObject(Vm vm, Object value) { return freeze(vm, value); }
   static Object thawObject(Vm vm, Frozen f) { return thaw(vm, f); }
 
+  private static final String MARSHALL_BINDER = "Tried to marshall a Parcel that contained Binder objects.";
+  private static final String MARSHALL_FD = "Tried to marshall a Parcel that contained file descriptors.";
+
   private byte[] marshall(Vm vm) {
     byte[] own = rawBytes();
     if (objects.isEmpty()) return own;
     Parcels tail = new Parcels();
     for (var e : objects.entrySet()) {
-      if (width(e.getKey()) == FLAT) throw bad("Tried to marshall a Parcel that contained Binder objects or file descriptors.");
+      // A binder slot can carry a token whose guest class does not implement IBinder.
+      int tag = data.getInt(e.getKey());
+      if (tag == HANDLE) throw bad(MARSHALL_BINDER);
+      if (tag == FD) throw bad(MARSHALL_FD);
       Frozen f = freeze(vm, e.getValue());
       tail.writeInt(e.getKey());
       tail.writeInt(f.kind);
@@ -362,8 +368,8 @@ final class Parcels implements AutoCloseable {
     if (value instanceof Frozen f) return f;
     if (value instanceof Held h) value = h.descriptor;
     String type = vm.type(value);
-    if (vm.assignable(type, Binders.IBINDER)) throw new Vm.Thrown(new RuntimeException("Tried to marshall a Parcel that contained Binder objects."));
-    if (type.equals(Descriptors.PFD)) throw new Vm.Thrown(new RuntimeException("Tried to marshall a Parcel that contained file descriptors."));
+    if (vm.assignable(type, Binders.IBINDER)) throw bad(MARSHALL_BINDER);
+    if (type.equals(Descriptors.PFD)) throw bad(MARSHALL_FD);
     Parcels p = new Parcels();
     if (type.equals("Landroid/util/Size;")) { p.writeInt(0); p.writeInt((int) vm.call(value, "getWidth", "()I")); p.writeInt((int) vm.call(value, "getHeight", "()I")); return p.frozen(vm, SIZE); }
     if (type.equals("Landroid/util/SizeF;")) { p.writeInt(1); p.writeInt((int) vm.call(value, "getWidth", "()F")); p.writeInt((int) vm.call(value, "getHeight", "()F")); return p.frozen(vm, SIZE); }

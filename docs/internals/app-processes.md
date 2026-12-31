@@ -192,7 +192,9 @@ dump and listening ports for both cases.
   objects (including typed `ParcelFileDescriptor`s). Only a whole slot with its side entry carries
   a reference through `appendFrom` or Binder. Truncating the slot releases the entry, even if the same
   bytes later become visible again. `ParcelDescriptorTest` checks mixed descriptor transfers and failed
-  overwrites. `ParcelRoundTripTest` checks a binder list and a binder value across processes.
+  overwrites. Marshalling a live slot fails with the error for its tag, even when a binder token
+  stands for a pending intent. Raw and typed descriptors give the same descriptor error.
+  `ParcelRoundTripTest` checks a binder list and a binder value across processes.
 - **Calls.** `ArtBinders` keeps guest handles and proxies over `BinderLink`. With nested calls enabled, a callback in a
   synchronous call chain runs on the waiting thread, so it can take a monitor that thread holds. `linkToDeath` connects
   even for a proxy that has never been called. The recipient gets the dead proxy if it implements `binderDied(IBinder)`.

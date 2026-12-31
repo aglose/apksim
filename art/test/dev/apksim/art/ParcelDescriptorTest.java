@@ -22,12 +22,24 @@ public final class ParcelDescriptorTest {
     if (!((Descriptors.Fd) file.data).closed) throw new AssertionError("parcel retained a descriptor");
   }
 
+  private static void cannotMarshall(Vm vm, Obj peer, String kind) {
+    try {
+      vm.call(peer, "marshall", "()[B");
+      throw new AssertionError("marshalled " + kind);
+    } catch (Vm.Thrown e) {
+      String message = "Tried to marshall a Parcel that contained " + kind + ".";
+      if (!(e.value instanceof RuntimeException error) || !message.equals(error.getMessage()))
+        throw new AssertionError("expected " + message + ", got " + e.value);
+    }
+  }
+
   /** Raw descriptors have protected slots even alongside the engine's compact typed descriptors. */
   private static void raw(Vm sender, Vm receiver, Obj original) throws Exception {
     Object fd = sender.call(original, "getFileDescriptor", "()" + Descriptors.JAVA);
     try (Parcels sent = new Parcels(); Parcels received = new Parcels()) {
       Obj peer = Parcels.peer(sender, sent);
       sender.call(peer, "writeFileDescriptor", "(" + Descriptors.JAVA + ")V", fd);
+      cannotMarshall(sender, peer, "file descriptors");
       Parcels.write(sender, Descriptors.PFD, original, sent, 0);
       sent.writeInt(42);
       sent.setPosition(0);
@@ -65,6 +77,7 @@ public final class ParcelDescriptorTest {
     Obj peer = Parcels.peer(vm, p);
     Parcels.write(vm, Descriptors.PFD, original, p, 0);
     Parcels.write(vm, Descriptors.PFD, original, p, 0);
+    cannotMarshall(vm, peer, "file descriptors");
     Obj first = ((Parcels.Held) p.sideObjects().get(0)).descriptor();
     Obj second = ((Parcels.Held) p.sideObjects().get(4)).descriptor();
     vm.call(peer, "setDataSize", "(I)V", 4);
@@ -292,6 +305,7 @@ public final class ParcelDescriptorTest {
       Obj pending = PendingIntents.of(vm).fromRemote("activity", 1, intents, 0);
       try (Parcels p = new Parcels()) {
         p.writeBinder(pending);
+        cannotMarshall(vm, Parcels.peer(vm, p), "Binder objects");
         byte[] bytes = vm.processes.binders.encode(p);
         // A completed first intent owns one reader duplicate until the whole token succeeds.
         expectLimit(vm, original, 1021 - intents.length, () -> {
