@@ -148,12 +148,20 @@ class ArmElf {
   }
 
   /** /proc/self/maps */
-  String maps() {
+  String maps(GuestFiles storage) {
     StringBuilder out = new StringBuilder();
-    for (Image im : loaded) for (var m : im.mapped.entrySet()) {
-      int access = mem.access(m.getKey());
-      out.append("%012x-%012x %s%s%sp 00000000 fd:00 1 %s\n".formatted(m.getKey() & -4096, m.getKey() + m.getValue() + 4095 & -4096,
-          (access & ArmMemory.READ) != 0 ? "r" : "-", (access & ArmMemory.WRITE) != 0 ? "w" : "-", (access & 1) != 0 ? "x" : "-", im.path()));
+    for (Image im : loaded) {
+      GuestFiles.Entry file = im.child == null ? storage.library(im.file) : null;
+      for (var m : im.mapped.entrySet()) {
+        long at = m.getKey(), start = at & -4096L;
+        Segment segment = m.getValue();
+        long end = align(at + segment.size, 4096);
+        long backed = segment.length == 0 ? start : align(at + segment.length, 4096);
+        int access = mem.access(at);
+        String perms = ((access & ArmMemory.READ) != 0 ? "r" : "-") + ((access & ArmMemory.WRITE) != 0 ? "w" : "-")
+            + ((access & ArmMemory.EXEC) != 0 ? "x" : "-");
+        ArmApkLibraries.segment(out, start, end, perms, segment.offset & -4096L, backed, file, im.path());
+      }
     }
     return out.toString();
   }
@@ -409,11 +417,13 @@ class ArmElf {
     @Override public void close() throws IOException { in.close(); }
   }
 
+  private record Segment(int size, int offset, int length) {}
+
   private final class Image {
     final long base;
     final long generation = ++serial;
     final String file;
-    final Map<Long, Integer> mapped = new LinkedHashMap<>();
+    final Map<Long, Segment> mapped = new LinkedHashMap<>();
     final List<String> needed = new ArrayList<>();
     final List<Image> deps = new ArrayList<>();
     final Map<Integer, Long> tags = new HashMap<>();
@@ -429,7 +439,7 @@ class ArmElf {
 
     Image(String file, long base) { this.file = file; this.base = base; }
 
-    void unmap() { mapped.forEach(mem::unmap); }
+    void unmap() { mapped.forEach((at, segment) -> mem.unmap(at, segment.size)); }
 
     String path() { return child != null ? child.path() : install == null ? file : install + "!/" + PREFIX + file; }
 
@@ -484,7 +494,7 @@ class ArmElf {
             if ((flags & 2) == 0 && length >= 4 * ArmMemory.PAGE)
               mem.map(base + va, source.backing(), offset, length, size, flags & 5);
             else mem.map(base + va, source.read(offset, length, length), size, flags & 7);
-            mapped.put(base + va, size);
+            mapped.put(base + va, new Segment(size, offset, length));
             if (filled >= 0) fill(filled, base + va & -4096L, before, flags);
             filled = base + va + size + 4095 & -4096L;
             before = flags;
@@ -539,7 +549,7 @@ class ArmElf {
         long start = side == 0 ? from : middle, end = side == 0 ? middle : to;
         if (start == end) continue;
         mem.protect(start, end, (side == 0 ? before : after) & (ArmMemory.READ | ArmMemory.WRITE));
-        mapped.put(start, (int) (end - start));
+        mapped.put(start, new Segment((int) (end - start), 0, 0));
       }
     }
 

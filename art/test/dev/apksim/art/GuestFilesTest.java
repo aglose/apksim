@@ -40,7 +40,7 @@ public final class GuestFilesTest {
         "(Ljava/io/File;Ljava/nio/charset/Charset;ILjava/lang/Object;)Ljava/lang/String;", f, null, 1, null));
   }
 
-  /** A compressed library larger than what is kept in memory, read from the installed app's folder. */
+  /** Both compression methods, including reads across the last page of a large APK entry. */
   private static void library() throws Exception {
     Path from = Path.of("testapks/arm64-fixture/arm64-fixture.apk"), apk = java.nio.file.Files.createTempFile("library", ".apk");
     try {
@@ -54,17 +54,41 @@ public final class GuestFilesTest {
         }
         out.putNextEntry(new java.util.zip.ZipEntry("lib/arm64-v8a/libbig.so"));
         out.write(big);
+        var stored = new java.util.zip.ZipEntry("lib/arm64-v8a/libstored.so");
+        var crc = new java.util.zip.CRC32();
+        crc.update(big);
+        stored.setMethod(java.util.zip.ZipEntry.STORED);
+        stored.setSize(big.length);
+        stored.setCrc(crc.getValue());
+        out.putNextEntry(stored);
+        out.write(big);
+        for (String other : List.of("lib/arm64-v8a/sub/libnested.so", "lib/x86_64/libother.so", "lib/arm64-v8a/data.txt")) {
+          out.putNextEntry(new java.util.zip.ZipEntry(other));
+          out.write(42);
+        }
       }
       Vm vm = new Vm(List.of(), "guest");
       vm.resources.configure(apk, "en-US");
       NativeWay.enable(vm, from);
-      String source = vm.framework.context.sourceDir(), path = source.substring(0, source.lastIndexOf('/')) + "/lib/arm64/libbig.so";
-      Object file = create(vm, FILE, "(Ljava/lang/String;)V", path);
-      expect((long) big.length, vm.call(file, "length", "()J"));
-      Object input = create(vm, RAF, "(Ljava/io/File;Ljava/lang/String;)V", file, "r");
-      vm.call(input, "seek", "(J)V", 1L << 20);
-      expect(7, vm.call(input, "read", "()I"));
-      vm.call(input, "close", "()V");
+      String source = vm.framework.context.sourceDir(), dir = source.substring(0, source.lastIndexOf('/')) + "/lib/arm64";
+      long free = vm.storage.freeBlocks();
+      expect(List.of("libbig.so", "libstored.so"), List.of(vm.storage.children(dir)));
+      for (String name : vm.storage.children(dir)) {
+        String path = dir + "/" + name;
+        Object file = create(vm, FILE, "(Ljava/lang/String;)V", path);
+        expect((long) big.length, vm.call(file, "length", "()J"));
+        expect(0, vm.call(file, "canWrite", "()Z"));
+        fails(FileNotFoundException.class, () -> create(vm, OUT, "(Ljava/io/File;)V", file));
+        Object input = create(vm, RAF, "(Ljava/io/File;Ljava/lang/String;)V", file, "r");
+        vm.call(input, "seek", "(J)V", 1L << 20);
+        byte[] tail = new byte[10];
+        expect(5, vm.call(input, "read", "([BII)I", tail, 2, 8));
+        expect(7, (int) tail[2]);
+        expect(-1, vm.call(input, "read", "()I"));
+        vm.call(input, "close", "()V");
+        expect(true, java.util.Arrays.equals(big, vm.storage.read(path)));
+      }
+      expect(free, vm.storage.freeBlocks());
     } finally { java.nio.file.Files.delete(apk); }
   }
 
@@ -171,6 +195,31 @@ public final class GuestFilesTest {
     expect(-1, enqueue(vm, "/data/user/0/guest/files/a:b"));
   }
 
+  /** An interrupt belongs to one caller. The spilled file must outlive it, even after unlink. */
+  private static void interruptedSpill() throws IOException {
+    Vm vm = new Vm(List.of(), "guest");
+    String path = vm.storage.tempDir() + "/large";
+    int at = 1 << 20;
+    try (var threads = vm.threads;
+         var first = vm.storage.cursor(path, true, false, true);
+         var second = vm.storage.cursor(path, false, false, false)) {
+      first.write(at, new byte[]{42}, 0, 1);
+      expect(1, vm.call(vm.storage.file(path), "delete", "()Z"));
+      byte[] value = new byte[1];
+      Thread.currentThread().interrupt();
+      try {
+        expect(1, first.read(at, value, 0, 1));
+        expect(42, (int) value[0]);
+        first.write(at, new byte[]{73}, 0, 1);
+        expect(true, Thread.currentThread().isInterrupted());
+      } finally {
+        Thread.interrupted();
+      }
+      expect(1, second.read(at, value, 0, 1));
+      expect(73, (int) value[0]);
+    }
+  }
+
   private static void quota() {
     Vm vm = new Vm(List.of(), "guest");
     String desc = "(Ljava/lang/String;Ljava/lang/String;)V";
@@ -231,6 +280,7 @@ public final class GuestFilesTest {
     deepDirectories();
     fileOperations();
     quota();
+    interruptedSpill();
     if (args.length == 1) kotlin(Path.of(args[0]));
     silence();
     library();

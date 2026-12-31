@@ -66,7 +66,7 @@ def main():
         tests = Path("art/test/dev/apksim/art")
         subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", jar, "-d", tmp,
                         tests / "ArmApkTest.java", tests / "ArmElfTest.java", tests / "ReleaseViewsTest.java",
-                        tests / "ReleaseInteractionTest.java"], check=True)
+                        tests / "ReleaseInteractionTest.java", tests / "NativeWay.java"], check=True)
         base = [java, "@art/jvm.options", "@art/jvm-native.options", "@art/jvm-c2.options", "-Djava.awt.headless=true"]
         probe = [*base, "-cp", os.pathsep.join([str(jar), tmp])]
         subprocess.run([*probe, "dev.apksim.art.ArmElfTest", *paths.values()], check=True, timeout=120)

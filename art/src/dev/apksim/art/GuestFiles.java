@@ -188,7 +188,7 @@ final class GuestFiles {
     final List<GuestChannel.Lock> locks = new ArrayList<>();
     long modified = System.currentTimeMillis(), created = modified;
     long id;
-    String entry; // an APK entry not read yet
+    ArmApkLibraries.Library library;
     java.nio.file.Path host; // spill is this SQLite file, which the library opens by name
     boolean fixed; // part of the installation, not of the app's quota
     int mode; // who may do what, as chmod sets it
@@ -215,7 +215,7 @@ final class GuestFiles {
       }
       if (capacity > SPILL) {
         java.nio.file.Path temp = java.nio.file.Files.createTempFile("apksim-art-", ".data");
-        spill = java.nio.channels.FileChannel.open(temp, java.nio.file.StandardOpenOption.READ,
+        spill = HostChannel.open(temp, java.nio.file.StandardOpenOption.READ,
             java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.DELETE_ON_CLOSE);
         write(0, bytes, 0, size);
         bytes = null;
@@ -223,6 +223,7 @@ final class GuestFiles {
     }
 
     void read(int at, byte[] to, int from, int count) throws IOException {
+      if (library != null) { library.read(at, to, from, count); return; }
       if (spill == null) { System.arraycopy(bytes, at, to, from, count); return; }
       var buffer = java.nio.ByteBuffer.wrap(to, from, count);
       while (buffer.hasRemaining()) {
@@ -490,18 +491,6 @@ final class GuestFiles {
         n.modified = java.nio.file.Files.getLastModifiedTime(n.host).toMillis();
       } catch (IOException e) { throw new UncheckedIOException(e); }
     }
-    if (n != null && n.entry != null) {
-      try {
-        byte[] all;
-        try (InputStream in = vm.resources.classResource(n.entry)) { all = in.readAllBytes(); }
-        n.entry = null;
-        n.bytes = EMPTY;
-        n.size = 0; // the length was known before the content
-        n.grow(all.length);
-        n.size = all.length;
-        n.write(0, all, 0, all.length);
-      } catch (IOException e) { throw new UncheckedIOException(e); }
-    }
     return n;
   }
 
@@ -518,7 +507,7 @@ final class GuestFiles {
       Node n = new Node(false);
       n.size = Math.toIntExact(key.size);
       n.modified = key.modified;
-      n.spill = java.nio.channels.FileChannel.open(file);
+      n.spill = HostChannel.open(file);
       n.bytes = null;
       n.handles = 1; // never released
       n.fixed = true;
@@ -531,7 +520,18 @@ final class GuestFiles {
     } catch (IOException | ArithmeticException e) { return null; }
   }
 
-  /** The installed app's own folder: its APK and, when the APK stores them compressed, its extracted libraries. */
+  private String libraryDir;
+
+  /** Give /proc/self/maps the same path and inode as stat and open. */
+  synchronized Entry library(String file) {
+    install("/data/app");
+    if (libraryDir == null) return null;
+    String path = libraryDir + "/" + file;
+    Node n = tree.get(path);
+    return n == null || n.library == null ? null : new Entry(n.id, path, n.size, n.modified, n.allocated());
+  }
+
+  /** The installed app's own folder, including read-only views of its ABI's APK entries. */
   private void install(String path) {
     if (installed || !path.startsWith("/data/a") || vm.framework == null || vm.resources.apk() == null) return;
     installed = true;
@@ -539,23 +539,29 @@ final class GuestFiles {
     try {
       for (String p = folder; p != null; p = parent(p)) if (!tree.containsKey(p)) tree.put(p, new Node(true));
       Node base = new Node(true);
-      base.spill = java.nio.channels.FileChannel.open(vm.resources.apk());
+      base.spill = HostChannel.open(vm.resources.apk());
       base.size = Math.toIntExact(base.spill.size());
       base.handles = 1; // never released
       base.fixed = true;
       tree.put(apk, base);
-      String abi = vm.natives.abi(), prefix = "lib/" + abi + "/", target = folder + "/lib/" + (abi.equals("arm64-v8a") ? "arm64" : abi);
+      String abi = vm.natives.abi(), prefix = "lib/" + abi + "/";
+      libraryDir = folder + "/lib/" + (abi.equals("arm64-v8a") ? "arm64" : abi);
       tree.put(folder + "/lib", new Node(true));
-      tree.put(target, new Node(true));
-      List<java.util.zip.ZipEntry> packed;
-      try (var zip = new java.util.zip.ZipFile(vm.resources.archive(apk).toFile())) { packed = zip.stream().map(java.util.zip.ZipEntry::new).toList(); }
-      for (var e : packed) {
-        if (!e.getName().startsWith(prefix) || !e.getName().endsWith(".so") || e.getMethod() == java.util.zip.ZipEntry.STORED) continue;
-        Node library = new Node(false);
-        library.entry = e.getName();
-        library.size = (int) e.getSize();
-        library.fixed = true;
-        tree.put(target + "/" + e.getName().substring(prefix.length()), library);
+      tree.put(libraryDir, new Node(true));
+      ApkIndex index = vm.resources.files();
+      long total = 0;
+      for (String name : index.list(prefix)) {
+        if (tree.size() >= MAX_ENTRIES) break;
+        ApkIndex.Entry e = ArmApkLibraries.entry(index, prefix, name, base.size);
+        if (e == null || e.size() > LIMIT - total) continue;
+        total += e.size();
+        Node node = new Node(false);
+        node.library = new ArmApkLibraries.Library(index, e, total);
+        node.id = ++nextId;
+        node.mode = 0555;
+        node.size = (int) e.size();
+        node.fixed = true;
+        tree.put(libraryDir + "/" + name, node);
       }
     } catch (IOException | ArithmeticException e) { throw new Vm.Thrown(new IOException("installed APK", e)); }
   }
@@ -675,7 +681,7 @@ final class GuestFiles {
       n.read(0, all, 0, n.size);
       java.nio.file.Files.write(host, all);
       if (n.spill != null) n.spill.close();
-      n.spill = java.nio.channels.FileChannel.open(host, java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE);
+      n.spill = HostChannel.open(host, java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE);
       n.bytes = null;
       return n.host = host;
     } catch (IOException e) { throw new UncheckedIOException(e); }

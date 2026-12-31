@@ -279,13 +279,16 @@ final class HostArm implements ArmHost.Calls {
       String known = host.bridge.where(address);
       return known == null ? "0x" + Long.toHexString(address) : known;
     }
-    @Override String maps() {
+    @Override String maps(GuestFiles storage) {
       StringBuilder out = new StringBuilder();
       for (String line : host.bridge.maps().split("\n")) {
         String[] f = line.split(" ");
-        if (f.length != 4) continue;
-        out.append("%012x-%012x %sp 00000000 fd:00 1 %s\n".formatted(Long.parseUnsignedLong(f[0], 16), Long.parseUnsignedLong(f[1], 16), f[2],
-            install == null ? f[3] : install + "!/" + PREFIX + f[3]));
+        if (f.length != 6 && f.length != 4) continue; // older bridges lack the file offset and end
+        long start = Long.parseUnsignedLong(f[0], 16), end = Long.parseUnsignedLong(f[1], 16);
+        long offset = f.length == 6 ? Long.parseUnsignedLong(f[4], 16) : 0;
+        long backed = f.length == 6 ? Long.parseUnsignedLong(f[5], 16) : end;
+        ArmApkLibraries.segment(out, start, end, f[2], offset, backed, storage.library(f[3]),
+            install == null ? f[3] : install + "!/" + PREFIX + f[3]);
       }
       return out.toString();
     }

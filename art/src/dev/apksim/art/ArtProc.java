@@ -396,7 +396,7 @@ final class ArtProc {
   static String maps(Vm vm, boolean smaps) {
     StringBuilder out = new StringBuilder();
     ArmRuntime arm = vm.natives.started();
-    String elfMaps = arm != null ? arm.elf.maps() + arm.libc.maps.snapshot() : "";
+    String elfMaps = arm != null ? arm.elf.maps(vm.storage) + arm.libc.maps.snapshot() : "";
     if (!elfMaps.isEmpty()) {
       List<String> lines = new ArrayList<>();
       for (String line : elfMaps.split("\n")) if (!line.isEmpty()) lines.add(line);

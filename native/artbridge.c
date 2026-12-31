@@ -504,7 +504,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_art_HostBridge_where0(JNIEnv *env, jcl
   return (*env)->NewStringUTF(env, text);
 }
 
-// For /proc/self/maps: a line of "start end rwx name" for each segment.
+// For /proc/self/maps: a line of "start end rwx name offset fileEnd" for each segment.
 JNIEXPORT jstring JNICALL Java_dev_apksim_art_HostBridge_maps0(JNIEnv *env, jclass c) {
   typedef struct { uint32_t type, flags; uint64_t offset, vaddr, paddr, filesz, memsz, align; } Phdr;
   size_t room = 65536, n = 0;
@@ -521,8 +521,9 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_art_HostBridge_maps0(JNIEnv *env, jcla
         out = more, room *= 2;
       }
       uintptr_t from = (m->base + ph[i].vaddr) & ~4095UL, to = (m->base + ph[i].vaddr + ph[i].memsz + 4095) & ~4095UL;
-      n += (size_t)snprintf(out + n, room - n, "%lx %lx %c%c%c %.127s\n", from, to, ph[i].flags & 4 ? 'r' : '-',
-                            ph[i].flags & 2 ? 'w' : '-', ph[i].flags & 1 ? 'x' : '-', m->name);
+      uintptr_t backed = ph[i].filesz ? (m->base + ph[i].vaddr + ph[i].filesz + 4095) & ~4095UL : from;
+      n += (size_t)snprintf(out + n, room - n, "%lx %lx %c%c%c %.127s %lx %lx\n", from, to, ph[i].flags & 4 ? 'r' : '-',
+                            ph[i].flags & 2 ? 'w' : '-', ph[i].flags & 1 ? 'x' : '-', m->name, (uintptr_t)ph[i].offset & ~4095UL, backed);
     }
   }
   jstring r = (*env)->NewStringUTF(env, out);
