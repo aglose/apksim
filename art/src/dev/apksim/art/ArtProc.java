@@ -83,11 +83,24 @@ final class ArtProc {
         if (arm == null) return null;
         synchronized (arm.libc.looper) {
           ArmLooper.Pipe pipe = arm.libc.looper.pipe(num);
-          return pipe == null || pipe.mode == 2 ? null : "pipe:[" + num + "]";
+          if (pipe != null && pipe.mode != 2) {
+            // Both ends and every dup refer to the same pipe, even after one end closes.
+            return "pipe:[" + System.identityHashCode(pipe.mode == 1 ? pipe.peer : pipe) + "]";
+          }
+          Object socket = pipe != null ? pipe : arm.libc.looper.net.sockets.get(num);
+          return socket == null ? null : "socket:[" + System.identityHashCode(socket) + "]";
         }
       }
       if (fd.closed) return null;
-      if (fd.file != null) return fd.path;
+      if (fd.file != null && fd.file.data instanceof GuestFiles.Cursor cursor) {
+        synchronized (vm.storage) {
+          GuestFiles.Node node = cursor.node();
+          if (node != null) {
+            String name = node.currentPath == null ? fd.path : node.currentPath;
+            return node.links == 0 ? name + " (deleted)" : name;
+          }
+        }
+      }
       if (fd.input != null) return "pipe:[" + num + "]";
       if (fd.socket != null) return "socket:[" + num + "]";
       return fd.path;

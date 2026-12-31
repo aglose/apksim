@@ -1,7 +1,9 @@
 package dev.apksim.art;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.locks.LockSupport;
@@ -47,9 +49,7 @@ final class ArmSync {
         long left = deadline == Long.MAX_VALUE ? Long.MAX_VALUE : deadline - System.nanoTime();
         if (left <= 0) return -110;
         if (rt.vm.threads.closed) throw new CancellationException("guest VM has closed");
-        int depth = mem.idle.pause();
-        try { LockSupport.parkNanos(this, Math.min(left, 100_000_000)); }
-        finally { mem.idle.resume(depth); }
+        park(left);
         if (Thread.interrupted()) interrupted = true; // Java's interrupt is not a signal
         if (!w.woken && rt.vm.threads.isMain()) rt.vm.threads.checkFailure();
       }
@@ -76,13 +76,120 @@ final class ArmSync {
     return n;
   }
 
+  private void park(long left) {
+    int depth = mem.idle.pause();
+    try { LockSupport.parkNanos(this, Math.min(left, 100_000_000)); }
+    finally { mem.idle.resume(depth); }
+  }
+
+  // The owner is in guest memory. Only a contended PI word needs a queue. As on
+  // the Mac shim, waiters are FIFO and no host thread changes priority.
+  private static final int LOCK_PI = 6, UNLOCK_PI = 7, TRYLOCK_PI = 8, LOCK_PI2 = 13;
+  private static final int WAITERS = 0x80000000, OWNER_DIED = 0x40000000, TID_MASK = 0x3fffffff;
+  private static final class PiWaiter {
+    final Thread thread = Thread.currentThread();
+    final int tid;
+    volatile boolean acquired;
+    PiWaiter(int tid) { this.tid = tid; }
+  }
+  private static final class PiQueue {
+    int owner;
+    final ArrayDeque<PiWaiter> waiting = new ArrayDeque<>();
+    PiQueue(int owner) { this.owner = owner; }
+  }
+  private final HashMap<Object, PiQueue> pi = new HashMap<>();
+
+  // With pi held, publish the new owner before waking it. Even the last
+  // waiter must unlock by syscall, as the kernel leaves WAITERS set.
+  private boolean handoff(long address, int word, Object key, PiQueue queue, boolean died) {
+    PiWaiter next = queue == null ? null : queue.waiting.getFirst();
+    int to = next == null ? 0 : next.tid | WAITERS | (died ? OWNER_DIED : 0);
+    if ((int) mem.cas(address, 4, word, to) != word) return false;
+    if (next != null) {
+      queue.owner = next.tid;
+      queue.waiting.removeFirst();
+      if (queue.waiting.isEmpty()) pi.remove(key);
+      next.acquired = true;
+      if (!died) LockSupport.unpark(next.thread);
+    }
+    return true;
+  }
+
+  private int piFutex(long address, int op, int command, long timeout, int self) {
+    if (rt.host != null || (op & 256) != 0 && command != LOCK_PI2) return -38;
+    // LOCK_PI takes an absolute realtime deadline. LOCK_PI2 defaults to monotonic.
+    int clock = command == LOCK_PI || (op & 256) != 0 ? 0 : 1;
+    long until = command == LOCK_PI || command == LOCK_PI2 ? deadline(timeout, clock) : Long.MAX_VALUE;
+    if (until == -1) return -22;
+    Object key = mem.futexKey(address, (op & 128) != 0);
+    PiQueue queue;
+    PiWaiter waiter;
+    synchronized (pi) {
+      queue = pi.get(key);
+      for (;;) {
+        int word = (int) mem.acquire(address, 4), owner = word & TID_MASK;
+        if (queue != null && (queue.owner != owner || (word & WAITERS) == 0)) return -22;
+        if (command == UNLOCK_PI) { // including a lock taken by guest compare-and-swap
+          if (owner != self) return -1;
+          if (handoff(address, word, key, queue, false)) return 0;
+          continue;
+        }
+        if (owner == self) return -35;
+        if (owner == 0) {
+          if ((int) mem.cas(address, 4, word, self | (word & OWNER_DIED)) == word) return 0;
+          continue;
+        }
+        // Make a fast-path unlock fail even if this caller gives up.
+        if ((int) mem.cas(address, 4, word, word | WAITERS) != word) continue;
+        if (queue == null && rt.signals.pthread(owner) == 0) return -3;
+        if (command == TRYLOCK_PI) return -11;
+        if (queue == null) pi.put(key, queue = new PiQueue(owner));
+        waiter = new PiWaiter(self);
+        queue.waiting.addLast(waiter);
+        break;
+      }
+    }
+
+    boolean interrupted = false;
+    try {
+      while (!waiter.acquired) {
+        long left = until == Long.MAX_VALUE ? Long.MAX_VALUE : until - System.nanoTime();
+        if (left <= 0) break;
+        if (rt.vm.threads.closed) throw new CancellationException("guest VM has closed");
+        park(left);
+        if (Thread.interrupted()) interrupted = true;
+        if (waiter.acquired) break;
+        if (rt.vm.threads.isMain()) rt.vm.threads.checkFailure();
+        synchronized (pi) {
+          if (waiter.acquired) break;
+          int word = (int) mem.acquire(address, 4);
+          if ((word & TID_MASK) != queue.owner || (word & WAITERS) == 0) return -22;
+          // A departed owner leaves the lock to the oldest queued waiter.
+          if (queue.waiting.peekFirst() == waiter && rt.signals.pthread(queue.owner) == 0)
+            handoff(address, word, key, queue, true);
+        }
+      }
+    } finally {
+      // A timeout races the unlock. Whichever removes this waiter first wins.
+      if (!waiter.acquired) synchronized (pi) {
+        if (queue.waiting.remove(waiter) && queue.waiting.isEmpty()) pi.remove(key);
+      }
+      if (interrupted) waiter.thread.interrupt();
+    }
+    return waiter.acquired ? 0 : -110;
+  }
+
   // WAIT, WAKE, REQUEUE, CMP_REQUEUE and the BITSET forms. A requeue wakes everyone, which is always allowed.
-  long futex(long address, int op, int value, long timeout, int mask) {
+  long futex(long address, int op, int value, long timeout, int mask, int self) {
     if ((address & 3) != 0) return -22;
     int command = op & ~(128 | 256);
     if (command != 9 && command != 10) mask = -1;
     if (mask == 0) return -22;
     switch (command) {
+      case LOCK_PI, UNLOCK_PI, TRYLOCK_PI, LOCK_PI2: {
+        try { return piFutex(address, op, command, timeout, self); }
+        catch (ArmMemory.Fault fault) { return -14; }
+      }
       case 1, 10: return wake(address, value, mask);
       case 3, 4: return wake(address, Integer.MAX_VALUE, -1);
       case 0, 9: {

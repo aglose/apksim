@@ -576,6 +576,15 @@ final class ArmCRuntimeTest {
     call("__FD_SET_chk", in, sets, 128);
     check(1, call("pselect", in + 1, sets, 0, 0, 0, 0));
     check(1, call("__FD_ISSET_chk", in, sets, 128));
+    // A readable pipe keeps this finite even if a bad timespec is mistaken for a null pointer.
+    mem.write(out, 4, in);
+    mem.write(out + 4, 2, 1);
+    mem.write(time + 8, 8, 1_000_000_000);
+    fails(22, call("ppoll", out, 1, time, 0));
+    mem.write(time + 8, 8, 0);
+    mem.write(time, 8, -1);
+    fails(22, call("__ppoll64_chk", out, 1, time, 0, 8));
+    check(1, call("ppoll", out, 1, 0, 0));
     call("close", in);
     fails(9, call("select", in + 1, sets, 0, 0, 0));
 
@@ -691,6 +700,16 @@ final class ArmCRuntimeTest {
     check(40001, Short.toUnsignedInt(Short.reverseBytes((short) mem.read(from + 2, 2))));
     check(0, call("recvfrom", right, out, 16, 0, from, length)); // an empty datagram is one
     fails(11, call("recvfrom", right, out, 16, 0, from, length));
+    // The checked call inserts the buffer size before flags and the destination address.
+    check(3, call("__sendto_chk", left, "two", 3, 4, 0, address(40002), 16));
+    check(3, call("recvfrom", right, out, 16, 0, from, length));
+    check(0, call("memcmp", out, "two", 3));
+    try {
+      call("__sendto_chk", left, "two", 3, 2, 0, address(40002), 16);
+      throw new AssertionError("send past the buffer");
+    } catch (IllegalArgumentException expected) {
+      check("ARM64 transfer exceeds buffer", expected.getMessage());
+    }
     call("close", left);
     call("close", right);
   }

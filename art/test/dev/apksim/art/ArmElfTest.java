@@ -114,6 +114,32 @@ public final class ArmElfTest {
     fault(() -> mem.get(low, across));
   }
 
+  private static void bss() {
+    ArmMemory mem = new ArmMemory();
+    ArmMaps maps = new ArmMaps(mem);
+    long base = ArmMemory.IMAGE_START;
+    int rw = ArmMemory.READ | ArmMemory.WRITE;
+    // The file ends in zeros part way through the second page. Neither file page is anonymous.
+    mem.map(base + 32, new byte[4096], 5 * 4096 - 32, rw);
+    for (int i = 1; i <= 5; i++) mem.write(base + i * 4096 - 1, 1, i);
+    mem.protect(base + 8192, base + 12288, ArmMemory.READ);
+    if (maps.drop(base + 1, 16384) || maps.drop(base, Long.MAX_VALUE)) throw new AssertionError();
+    eq(3, mem.read(base + 12287, 1));
+    if (!maps.drop(base, 12289)) throw new AssertionError();
+    eq(1, mem.read(base + 4095, 1));
+    eq(2, mem.read(base + 8191, 1));
+    eq(0, mem.read(base + 12287, 1));
+    fault(() -> mem.write(base + 12287, 1, 1));
+    eq(0, mem.read(base + 16383, 1));
+    eq(5, mem.read(base + 20479, 1));
+    // A failed library load can give the same address back to a file-backed segment.
+    mem.unmap(base + 32, 5 * 4096 - 32);
+    mem.map(base, new byte[5 * 4096], 5 * 4096, rw);
+    mem.write(base + 16383, 1, 7);
+    maps.drop(base, 5 * 4096);
+    eq(7, mem.read(base + 16383, 1));
+  }
+
   private static void trim() throws Exception {
     Vm vm = new Vm(List.of(), "fixture");
     vm.natives.enable(Path.of("testapks/arm64-fixture/arm64-fixture.apk"), GuestNatives.Mode.INTERPRET);
@@ -366,6 +392,7 @@ public final class ArmElfTest {
 
   public static void main(String[] args) throws Exception {
     memory();
+    bss();
     trim();
     constructor();
     compressed();

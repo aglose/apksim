@@ -20,7 +20,6 @@ final class ArmStreams {
     int position, limit;
     int pushed = -1;
     boolean end, error;
-    final StringBuilder line = new StringBuilder(); // of stdout or stderr
     Stream(int fd, boolean append) { this.fd = fd; this.append = append; }
   }
 
@@ -41,7 +40,6 @@ final class ArmStreams {
 
   private int fill(ArmCpu cpu, Stream s) {
     if (s.position < s.limit) return s.limit - s.position;
-    if (s.fd == 0) { s.end = true; return 0; }
     if (s.buffer == 0) s.buffer = mem.allocate(8192);
     long n = rt.libc.read(cpu, s.fd, s.buffer, 8192);
     s.position = 0;
@@ -89,7 +87,6 @@ final class ArmStreams {
   }
 
   private long write(ArmCpu cpu, Stream s, long from, long count) {
-    if (s.fd == 1 || s.fd == 2) { print(s, new String(mem.get(from, ArmLibc.size(count)), StandardCharsets.UTF_8)); return count; }
     settle(cpu, s);
     long done = 0;
     while (done < count) {
@@ -108,15 +105,6 @@ final class ArmStreams {
       return write(cpu, stream(file), at, bytes.length) == bytes.length ? bytes.length : -1;
     } finally { mem.free(at); }
   }
-
-  // Android drops an app's stdout and stderr. Here they help to see what a library complains about.
-  private synchronized void print(Stream s, String text) {
-    s.line.append(text);
-    for (int end; (end = s.line.indexOf("\n")) >= 0; s.line.delete(0, end + 1))
-      System.err.println((s.fd == 1 ? "[stdout] " : "[stderr] ") + s.line.substring(0, end));
-  }
-
-  void output(int fd, byte[] bytes) { print(streams.get(standard + fd * SIZE), new String(bytes, StandardCharsets.UTF_8)); }
 
   private long open(int fd, boolean append) {
     long file = mem.allocate(SIZE);
@@ -306,7 +294,7 @@ final class ArmStreams {
         String mode = m.string(cpu.x[1], 16);
         int flags = flags(mode);
         if (old.buffer != 0) m.free(old.buffer);
-        if (old.fd > 2) rt.libc.close(cpu, old.fd);
+        rt.libc.close(cpu, old.fd);
         long fd = flags < 0 ? -1 : rt.libc.open(cpu, cpu.x[0], flags);
         if (fd < 0) {
           if (flags < 0) rt.libc.errno(cpu, 22);
@@ -322,7 +310,6 @@ final class ArmStreams {
         Stream f = streams.remove(cpu.x[0]);
         if (f == null) { rt.libc.errno(cpu, 9); return -1; }
         if (f.buffer != 0) m.free(f.buffer);
-        if (f.fd <= 2) return 0;
         if (!standard(cpu.x[0])) m.free(cpu.x[0]);
         return rt.libc.close(cpu, f.fd);
       };
@@ -351,9 +338,9 @@ final class ArmStreams {
       case "getline" -> (cpu, s) -> line(cpu, cpu.x[0], cpu.x[1], '\n', cpu.x[2]);
       case "getdelim" -> (cpu, s) -> line(cpu, cpu.x[0], cpu.x[1], (int) cpu.x[2], cpu.x[3]);
       case "fputs", "fputs_unlocked" -> (cpu, s) -> { write(cpu, stream(cpu.x[1]), cpu.x[0], m.find(cpu.x[0], 0, Long.MAX_VALUE)); return 1; };
-      case "puts" -> (cpu, s) -> { print(streams.get(standard + SIZE), m.string(cpu.x[0]) + "\n"); return 1; };
+      case "puts" -> (cpu, s) -> { return write(cpu, standard + SIZE, (m.string(cpu.x[0]) + "\n").getBytes(StandardCharsets.UTF_8)) < 0 ? -1 : 1; };
       case "fputc", "putc", "putc_unlocked" -> (cpu, s) -> write(cpu, cpu.x[1], new byte[]{(byte) cpu.x[0]}) < 0 ? -1 : cpu.x[0] & 255;
-      case "putchar" -> (cpu, s) -> { print(streams.get(standard + SIZE), String.valueOf((char) (cpu.x[0] & 255))); return cpu.x[0] & 255; };
+      case "putchar" -> (cpu, s) -> { return write(cpu, standard + SIZE, new byte[]{(byte) cpu.x[0]}) < 0 ? -1 : cpu.x[0] & 255; };
       case "fputwc", "putwc" -> (cpu, s) -> {
         write(cpu, cpu.x[1], Character.toString((int) cpu.x[0]).getBytes(StandardCharsets.UTF_8));
         return cpu.x[0];
@@ -370,7 +357,7 @@ final class ArmStreams {
       };
       case "perror" -> (cpu, s) -> {
         String text = cpu.x[0] == 0 ? "" : m.string(cpu.x[0]) + ": ";
-        print(streams.get(standard + 2 * SIZE), text + ArmLibc.errorText((int) m.read(cpu.tls + 96, 4)) + "\n");
+        write(cpu, standard + 2 * SIZE, (text + ArmLibc.errorText((int) m.read(cpu.tls + 96, 4)) + "\n").getBytes(StandardCharsets.UTF_8));
         return 0;
       };
       case "fseek", "fseeko", "fseeko64" -> (cpu, s) -> {

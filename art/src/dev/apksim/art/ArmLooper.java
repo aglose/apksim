@@ -729,7 +729,12 @@ final class ArmLooper {
         return 0;
       }
       case "poll": case "__poll_chk": return poll(a, b & 0xffffffffL, (int) c < 0 ? -1 : (int) c * 1_000_000L, tls);
-      case "ppoll": return poll(a, b & 0xffffffffL, c == 0 ? -1 : timespec(c), tls);
+      case "ppoll": {
+        // Only a null timeout means wait forever. timespec also returns -1 for invalid input.
+        long timeout = c == 0 ? -1 : timespec(c);
+        if (c != 0 && timeout < 0) return error(tls, 22);
+        return poll(a, b & 0xffffffffL, timeout, tls);
+      }
       case "timerfd_gettime": {
         Timer t = timers.get((int) a);
         if (t == null) return error(tls, 9);

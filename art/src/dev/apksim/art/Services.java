@@ -38,6 +38,7 @@ final class Services {
     final List<Link> links = new ArrayList<>();
     final Map<String, Object> active = new LinkedHashMap<>();
     List<ServicePlugins.Endpoint> external;
+    JsSandbox sandbox;
   }
 
   private final Vm vm;
@@ -233,6 +234,26 @@ final class Services {
         return true;
       }
     }
+    Component component = Intents.of(peer).component;
+    if (JsSandbox.COMPONENT.equals(component)) {
+      var engine = JsSandbox.engine();
+      if (engine == null) return refused(connection);
+      Client client;
+      synchronized (this) {
+        client = clients.computeIfAbsent(connection, k -> new Client());
+        if (client.sandbox != null) return true;
+        client.sandbox = new JsSandbox(vm, engine, () -> Tasks.execute(vm, executor, () -> {
+          synchronized (this) { if (clients.get(connection) != client) return; }
+          vm.call(connection, "onServiceDisconnected", "(" + Component.TYPE + ")V", Component.peer(component));
+        }));
+      }
+      Tasks.execute(vm, executor, () -> {
+        synchronized (this) { if (clients.get(connection) != client) return; }
+        vm.call(connection, "onServiceConnected", "(" + Component.TYPE + BINDER + ")V",
+            Component.peer(component), client.sandbox.binder);
+      });
+      return true;
+    }
     Obj wearBinder = ArtWearTiles.systemBinder(vm, peer);
     if (wearBinder != null) {
       Obj name = Component.peer(new Component("com.google.android.wearable.app", "dev.apksim.TileUpdates"));
@@ -346,6 +367,7 @@ final class Services {
   }
 
   private void unbindClient(Client client) {
+    if (client.sandbox != null) client.sandbox.close();
     if (client.external != null) {
       for (ServicePlugins.Endpoint ext : List.copyOf(client.external)) {
         try { ext.onUnbind(); }

@@ -376,6 +376,11 @@ public final class FrameworkCompatibilityTest {
     String flags = "Landroid/content/pm/PackageManager$PackageInfoFlags;";
     Object value = vm.callStatic(flags, "of", "(J)" + flags, 1L << 38);
     expect(1L << 38, vm.call(value, "getValue", "()J"));
+    Object pm = vm.call(app, "getPackageManager", "()" + Packages.PM);
+    byte[] digest = new byte[32];
+    expect(0, vm.call(pm, "hasSigningCertificate", "(Ljava/lang/String;[BI)Z", "fixture", digest, 1));
+    rejects(IllegalArgumentException.class, () -> vm.call(pm, "hasSigningCertificate", "(Ljava/lang/String;[BI)Z", "fixture", digest, -1));
+    rejects(IllegalArgumentException.class, () -> vm.call(pm, "hasSigningCertificate", "(I[BI)Z", 10000, digest, 2));
     String strict = "Landroid/os/StrictMode;", policy = "Landroid/os/StrictMode$ThreadPolicy;";
     Object saved = vm.callStatic(strict, "allowThreadDiskWrites", "()" + policy);
     vm.callStatic(strict, "setThreadPolicy", "(" + policy + ")V", saved);

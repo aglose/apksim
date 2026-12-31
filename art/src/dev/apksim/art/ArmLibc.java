@@ -167,7 +167,6 @@ final class ArmLibc {
   long syscall(long number, long[] x) {
     long a = x[0], b = x[1], c = x[2];
     return switch ((int) number) {
-      case 98 -> sync.futex(a, (int) b, (int) c, x[3], (int) x[5]);
       case 123 -> affinity((int) a, b, c);
       case 124 -> { Thread.yield(); yield 0; }
       case 168 -> { // getcpu: as sched_getcpu, CPU 0 on the guest's only NUMA node
@@ -356,7 +355,6 @@ final class ArmLibc {
   long read(ArmCpu cpu, int fd, long to, long count) { return transfer(cpu, fd, to, count, true); }
 
   long write(ArmCpu cpu, int fd, long from, long count) {
-    if (fd == 1 || fd == 2) { streams.output(fd, mem.get(from, size(count))); return count; }
     return transfer(cpu, fd, from, count, false);
   }
 
@@ -821,7 +819,8 @@ final class ArmLibc {
       case "getpid", "getpgrp", "getpgid", "getsid" -> (cpu, s) -> ProcessHandle.current().pid();
       case "getppid" -> (cpu, s) -> 1;
       case "gettid" -> (cpu, s) -> s.tid;
-      case "getuid", "getgid", "geteuid", "getegid" -> (cpu, s) -> 10000;
+      // setfsuid and setfsgid return the previous ID even if refused. The guest identity never changes.
+      case "getuid", "getgid", "geteuid", "getegid", "setfsuid", "setfsgid" -> (cpu, s) -> 10000;
       case "setuid", "setgid", "seteuid", "setegid" -> (cpu, s) -> (int) cpu.x[0] == 10000 ? 0 : fail(cpu, 1);
       case "setgroups", "setpgid", "setsid", "chroot", "mount", "umount2" -> (cpu, s) -> fail(cpu, 1);
       // Android lets an app set the nice value of its threads. It is recorded, and the host's scheduler left alone.
@@ -976,6 +975,7 @@ final class ArmLibc {
       case "close" -> (cpu, s) -> close(cpu, (int) cpu.x[0]);
       case "dup", "dup2", "dup3" -> (cpu, s) -> {
         int from = (int) cpu.x[0], to = name.equals("dup") ? -1 : (int) cpu.x[1];
+        if (!name.equals("dup") && (to < 0 || to >= FdNumbers.LIMIT)) return fail(cpu, 9);
         if (name.equals("dup3")) {
           if (from == to || (cpu.x[2] & ~0x80000L) != 0) return fail(cpu, 22);
         }

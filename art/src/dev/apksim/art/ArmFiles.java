@@ -19,6 +19,19 @@ final class ArmFiles {
     default int pollMask() { return DEFAULT_POLLMASK; }
     int read(long position, byte[] into, int offset, int count) throws java.io.IOException;
   }
+  /** Keep the console on the open file description. A library can save it and put a pipe over 1 or 2. */
+  private static final class Standard implements Source {
+    final int fd;
+    final StringBuilder line = new StringBuilder();
+    Standard(int fd) { this.fd = fd; }
+    public long length() { return -1; }
+    public int read(long position, byte[] into, int offset, int count) { return 0; }
+    void output(byte[] bytes) {
+      line.append(new String(bytes, StandardCharsets.UTF_8));
+      for (int end; (end = line.indexOf("\n")) >= 0; line.delete(0, end + 1))
+        System.err.println((fd == 1 ? "[stdout] " : "[stderr] ") + line.substring(0, end));
+    }
+  }
   static final class Open {
     final Vm.Obj file;
     final Source source;
@@ -111,6 +124,7 @@ final class ArmFiles {
     walk = new ArmWalk(rt);
     numbers = FdNumbers.of(rt.vm);
     descriptors = Descriptors.of(rt.vm);
+    for (int i = 0; i < 3; i++) sources.put(i, new Open(null, new Standard(i), i == 0 ? 0 : 1));
   }
 
   boolean close(int fd) {
@@ -183,7 +197,10 @@ final class ArmFiles {
       Open open = opened(fd);
       if (open != null && (open.flags & 3) == (read ? 1 : 0)) return error(cpu, 9);
       if (open != null && open.source != null) {
-        if (!read) return length; // only /dev/null and its like open for writing
+        if (!read) {
+          if (open.source instanceof Standard console) console.output(mem.get(ptr, ArmLibc.size(length)));
+          return length; // other writable devices discard the bytes
+        }
         long from = positioned ? offset : open.position;
         byte[] buf = new byte[(int) Math.min(length, 1 << 20)];
         int n;

@@ -111,16 +111,19 @@ final class GuestSystem {
     exit.accept(status);
   }
 
-  /** An app sandbox has no permission to run most binaries, and this engine has none to offer. */
-  private static IOException refused(List<?> command) {
-    if (command.isEmpty()) throw new IndexOutOfBoundsException("empty command");
-    System.err.println("[apksim] art: refused to start the process " + command.get(0));
-    return new IOException("Cannot run program \"" + command.get(0) + "\": error=13, Permission denied");
-  }
-
-  private static List<?> command(Object arg) {
-    if (arg instanceof Object[] parts) return Arrays.asList(parts);
-    return List.of(((String) arg).trim().split("\\s+"));
+  private Obj exec(Object[] args) throws IOException {
+    if ("".equals(args[0])) throw new IllegalArgumentException("Empty command");
+    List<?> line = args[0] instanceof Object[] parts ? Arrays.asList(parts) : List.of(((String) args[0]).trim().split("\\s+"));
+    Map<String, String> env = null;
+    if (args.length > 1 && args[1] != null) {
+      env = new LinkedHashMap<>();
+      for (Object entry : (Object[]) args[1]) {
+        String pair = (String) Interpreter.identity(entry);
+        int equal = pair.indexOf('=');
+        if (equal > 0) env.put(pair.substring(0, equal), pair.substring(equal + 1));
+      }
+    }
+    return GuestProgram.start(vm, line, env, args.length > 2 ? args[2] : null);
   }
 
   static void install(HostHooks.Table t) {
@@ -200,7 +203,8 @@ final class GuestSystem {
     });
     for (String args : new String[]{"Ljava/lang/String;", "[Ljava/lang/String;"})
       for (String more : new String[]{"", "[Ljava/lang/String;", "[Ljava/lang/String;Ljava/io/File;"})
-        t.on(RUNTIME, "exec(" + args + more + ")Ljava/lang/Process;", (vm, self, a) -> { throw refused(command(a[0])); });
+        t.on(RUNTIME, "exec(" + args + more + ")Ljava/lang/Process;", (vm, self, a) -> vm.system.exec(a));
+    GuestProgram.install(t);
 
     // The builder is plain data until start().
     t.on(BUILDER, "<init>([Ljava/lang/String;)V", (vm, self, a) -> {
@@ -212,19 +216,26 @@ final class GuestSystem {
       ((Command) ((Obj) self).data).line = new ArrayList<>(Arrays.asList((Object[]) a[0])); return self; });
     t.on(BUILDER, "command(Ljava/util/List;)Ljava/lang/ProcessBuilder;", (vm, self, a) -> {
       ((Command) ((Obj) self).data).line = (List<?>) vm.bridge.toHost(a[0], List.class); return self; });
-    t.on(BUILDER, "environment()Ljava/util/Map;", (vm, self, a) -> ((Command) ((Obj) self).data).environment);
+    t.on(BUILDER, "environment()Ljava/util/Map;", (vm, self, a) -> {
+      Command command = (Command) ((Obj) self).data;
+      if (command.environment == null) command.environment = vm.system.variables();
+      return command.environment;
+    });
     t.on(BUILDER, "directory()Ljava/io/File;", (vm, self, a) -> ((Command) ((Obj) self).data).directory);
     t.on(BUILDER, "directory(Ljava/io/File;)Ljava/lang/ProcessBuilder;", (vm, self, a) -> {
       ((Command) ((Obj) self).data).directory = a[0]; return self; });
     t.on(BUILDER, "redirectErrorStream(Z)Ljava/lang/ProcessBuilder;", (vm, self, a) -> {
       ((Command) ((Obj) self).data).merged = (int) a[0]; return self; });
     t.on(BUILDER, "redirectErrorStream()Z", (vm, self, a) -> ((Command) ((Obj) self).data).merged);
-    t.on(BUILDER, "start()Ljava/lang/Process;", (vm, self, a) -> { throw refused(((Command) ((Obj) self).data).line); });
+    t.on(BUILDER, "start()Ljava/lang/Process;", (vm, self, a) -> {
+      Command command = (Command) ((Obj) self).data;
+      return GuestProgram.start(vm, command.line, command.environment, command.directory);
+    });
   }
 
   private static final class Command implements Bridge.Internal {
     List<?> line;
-    final Map<String, String> environment = new HashMap<>(ENV);
+    Map<String, String> environment; // inherit at start until the app asks for its own copy
     Object directory;
     int merged;
     Command(List<?> line) { this.line = line; }

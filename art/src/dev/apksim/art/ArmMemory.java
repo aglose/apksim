@@ -45,6 +45,8 @@ final class ArmMemory {
 
   private final Page[][] pages = new Page[(int) (SPACE >>> SHIFT + 9)][];
   private final TreeMap<Long, Long> shared = new TreeMap<>();
+  // Fully anonymous pages of each ELF segment, keyed by its exclusive end for rollback.
+  private final TreeMap<Long, Long> bss = new TreeMap<>();
   private long mapped;
   private int committed; // bytes
   final ArmIdle idle = new ArmIdle(this);
@@ -780,6 +782,15 @@ final class ArmMemory {
     return base;
   }
 
+  // A MAP_SHARED word can be reached through different mappings and page offsets.
+  // Only shared mappings keep their backing array across an idle trim.
+  private record SharedWord(byte[] bytes, long offset) {}
+  Object futexKey(long address, boolean privateWord) {
+    if (privateWord) return address;
+    Page p = page(address);
+    return p != null && p.maxProt >= 0 ? new SharedWord(p.data, address - p.base) : new SharedWord(null, address);
+  }
+
   /** A translated mapping of a guest array. Each view has its own page permissions and lifetime. */
   synchronized long mapShared(byte[] bytes, int offset, int size, int access, int maxProt) {
     java.util.Objects.checkFromIndexSize(offset, size, bytes.length);
@@ -823,15 +834,15 @@ final class ArmMemory {
     int length = bytes.length;
     while (length > 0 && bytes[length - 1] == 0) length--; // leave a zero tail uncommitted
     int count = length;
-    map(address, size, access, () -> put(address, bytes, 0, count));
+    map(address, bytes.length, size, access, () -> put(address, bytes, 0, count));
   }
 
   /** The same, from a file that stays: its bytes are read page by page as they are used. */
   synchronized void map(long address, Backing file, long offset, int length, int size, int access) {
-    map(address, size, access, () -> load(address, length, file, offset));
+    map(address, length, size, access, () -> load(address, length, file, offset));
   }
 
-  private void map(long address, int size, int access, Runnable fill) {
+  private void map(long address, int length, int size, int access, Runnable fill) {
     long start = address & -4096, end = address + size + 4095 & -4096L;
     if (start < IMAGE_START || end > IMAGE_END) throw fault("invalid mapping", address);
     if (mapped + size > LIMIT) throw new IllegalArgumentException("ARM64 guest memory limit exceeded");
@@ -839,11 +850,34 @@ final class ArmMemory {
     protect(start, end, READ | WRITE);
     fill.run();
     protect(start, end, access);
+    // Use p_filesz, including trailing zeros. Its last partial page still belongs to the file.
+    long anonymous = length == 0 ? start : address + length + 4095 & -4096L;
+    if (anonymous < end) bss.put(end, anonymous);
+  }
+
+  /** MADV_DONTNEED on a library can span file pages and anonymous pages in the same 64 KiB array. */
+  boolean dropBss(long start, long end) {
+    synchronized (blocks) { // a guest may have made some of the data executable. Take this lock first, as in fetch.
+      synchronized (this) {
+        if (!mapped(start, end)) return false;
+        for (var range : bss.tailMap(start, false).entrySet()) {
+          if (range.getValue() >= end) break;
+          long from = Math.max(start, range.getValue()), to = Math.min(end, range.getKey());
+          blocks.discard(from, to);
+          discard(from, to, true);
+        }
+        return true;
+      }
+    }
   }
 
   void unmap(long address, int size) {
-    blocks.discard(address & -4096, address + size + 4095 & -4096L);
-    discard(address & -4096, address + size + 4095 & -4096L, false);
+    long start = address & -4096, end = address + size + 4095 & -4096L;
+    blocks.discard(start, end);
+    synchronized (this) {
+      bss.remove(end);
+      discard(start, end, false);
+    }
   }
 
   // For CPU microtests. Only the ELF loader maps executable code in a running app.

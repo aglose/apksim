@@ -4,6 +4,8 @@ import dev.apksim.art.Vm.Obj;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /** WebView controller state is local to each guest. No browser package is required to run this check. */
 public final class WebControllersTest {
@@ -17,11 +19,68 @@ public final class WebControllersTest {
     return vm.call(workers, "getServiceWorkerWebSettings", "()Landroid/webkit/ServiceWorkerWebSettings;");
   }
 
-  public static void main(String[] args) {
+  private static final String JS = "org.chromium.android_webview.js_sandbox.common.IJsSandbox";
+  private static Parcels transact(Vm vm, Obj binder, String type, int code, String script, Obj callback) {
+    Obj data = Parcels.peer(vm, new Parcels()), reply = Parcels.peer(vm, new Parcels());
+    vm.call(data, "writeInterfaceToken", "(Ljava/lang/String;)V", JS + type);
+    if (script != null) {
+      Parcels.of(data).writeString(script);
+      Parcels.of(data).writeBinder(callback);
+    }
+    check((int) vm.call(binder, "transact", "(I" + Parcels.TYPE + Parcels.TYPE + "I)Z", code, data, reply, 0) == 1);
+    Parcels.of(reply).readExceptionCheck(vm);
+    return Parcels.of(reply);
+  }
+
+  private static void sandbox(Vm vm) throws InterruptedException {
+    Obj provider = Web.getCurrentWebViewPackage(vm);
+    long code = (long) vm.call(provider, "getLongVersionCode", "()J");
+    check(code == (int) Beans.value(provider, "versionCode", "I"));
+    var intent = Intents.explicit((String) Beans.value(provider, "packageName", "L"),
+        "org.chromium.android_webview.js_sandbox.service.JsSandboxService0");
+    Obj connection = new Obj("Landroid/content/ServiceConnection;");
+    var connected = new java.util.ArrayList<Obj>();
+    connection.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.startsWith("onServiceConnected("); }
+      public Object call(Vm guest, String key, Object[] words) { connected.add((Obj) words[2]); return null; }
+    };
+    Services services = Services.of(vm);
+    boolean bound = services.bind(intent, connection, 1, null);
+    check(bound == (code > 1) && bound == (JsSandbox.engine() != null));
+    services.unbind(connection);
+    if (bound) check(services.bind(intent, connection, 1, null));
+    while (vm.framework.loopers.dispatchNanos(vm.framework.nowNanos(), false)) {}
+    check(connected.size() == (bound ? 1 : 0)); // unbinding cancelled the first callback
+    if (!bound) return;
+    Obj service = connected.get(0);
+    String[] features = transact(vm, service, "Service", 2, null, null).readStrings(vm);
+    check(List.of(features).equals(List.of("ISOLATE_TERMINATION")));
+    Obj isolate = transact(vm, service, "Service", 1, null, null).readBinder(vm);
+    var answers = new LinkedBlockingQueue<String>();
+    Obj callback = Binders.host(vm, JS + "IsolateCallback", (what, data, reply, flags) -> {
+      vm.call(data, "enforceInterface", "(Ljava/lang/String;)V", JS + "IsolateCallback");
+      if (what == 2) check(Parcels.of(data).readInt() == 0);
+      answers.add(what + " " + Parcels.of(data).readString());
+      return true;
+    });
+    for (String script : List.of("var x = '🌍'; x", "throw new Error('oops')", "x + '!'"))
+      transact(vm, isolate, "Isolate", 1, script, callback);
+    check("1 🌍".equals(answers.poll(5, TimeUnit.SECONDS)));
+    check(String.valueOf(answers.poll(5, TimeUnit.SECONDS)).startsWith("2 Uncaught Error: oops"));
+    check("1 🌍!".equals(answers.poll(5, TimeUnit.SECONDS)));
+    transact(vm, isolate, "Isolate", 1, "while (true) {}", callback);
+    services.unbind(connection);
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (vm.threads.active() && System.nanoTime() < end) Thread.sleep(5);
+    check(!vm.threads.active() && answers.isEmpty());
+  }
+
+  public static void main(String[] args) throws Exception {
     Vm vm = new Vm(List.of(), "fixture");
     check((Web.getCurrentWebViewPackage(vm) != null) == dev.apksim.webview.Mac.installed());
     vm.nativeWebView = true;
     check(Web.getCurrentWebViewPackage(vm) != null);
+    sandbox(vm);
     vm.call(settings(vm), "setCacheMode", "(I)V", 2);
     check((int) vm.call(settings(vm), "getCacheMode", "()I") == 2);
     Vm fresh = new Vm(List.of(), "fixture");

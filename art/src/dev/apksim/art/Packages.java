@@ -31,12 +31,14 @@ final class Packages {
 
   static boolean hasWebView(Vm vm) { return vm.nativeWebView || dev.apksim.webview.Mac.installed(); }
 
-  /** Identify our installed adapter without claiming a Chromium version or browser features. */
+  /** AndroidX uses the version code to decide whether to bind the JavaScript sandbox. */
   static Obj webView(Vm vm, boolean appOnly) {
     Obj app = Beans.make(vm, P + "ApplicationInfo;", "packageName", WEBVIEW, "enabled", 1,
         "uid", WEBVIEW_UID, "name", "apksim WebView", "flags", 1, "storageUuid", INTERNAL);
-    return appOnly ? app : Beans.make(vm, P + "PackageInfo;", "packageName", WEBVIEW,
-        "versionName", "1.0-apksim", "versionCode", 1, "longVersionCode", 1L, "applicationInfo", app);
+    if (appOnly) return app;
+    int code = JsSandbox.engine() == null ? 1 : 672310233; // same compatibility level as InstallState.standInWebView
+    return Beans.make(vm, P + "PackageInfo;", "packageName", WEBVIEW,
+        "versionName", "1.0-apksim", "versionCode", code, "longVersionCode", (long) code, "applicationInfo", app);
   }
 
   /** What this device has: a touch screen on a phone, a remote on a TV, and WebView's absence is not hidden. */
@@ -750,12 +752,13 @@ final class Packages {
         return 0;
       }
       case "hasSigningCertificate(" + S + "[BI)Z", "hasSigningCertificate(I[BI)Z" -> {
-        if ((int) a[2] != 0 && (int) a[2] != 1) return 0;
+        int input = (int) a[2];
+        if (input != 0 && input != 1) throw new Vm.Thrown(new IllegalArgumentException("Unknown certificate type " + input));
         List<byte[]> certs = packages.signers(a[0]);
         if (certs == null) return 0;
         for (byte[] certificate : certs) {
           byte[] held = certificate;
-          if ((int) a[2] == 1) {
+          if (input == 1) {
             try { held = java.security.MessageDigest.getInstance("SHA-256").digest(certificate); }
             catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
           }

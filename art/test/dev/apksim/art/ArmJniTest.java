@@ -162,7 +162,10 @@ public final class ArmJniTest {
       check(expected.getMessage().contains("PopLocalFrame"));
     }
     check(rt.function(ArmRuntime.JNI + 4 * 4) == 0x10006);
+    long handle = rt.state().threadId;
+    check(rt.peerOf(handle) == vm.threads.current());
     vm.threads.close();
+    check(rt.peerOf(handle) == null);
     check(rt.mem.used() == before);
     ArmLibcTest.run(apk);
     strings(rt, refs, cpu);

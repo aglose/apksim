@@ -12,7 +12,7 @@ final class ArmPosix {
   private static final Map<String, String> SAME = new HashMap<>();
   static {
     for (String pair : ("__getcwd_chk getcwd __memchr_chk memchr __mempcpy_chk mempcpy __memrchr_chk memrchr __ppoll_chk ppoll __ppoll64_chk ppoll "
-        + "ppoll64 ppoll __pwrite64_chk pwrite64 __readlinkat_chk readlinkat __sendto_chk sendto __umask_chk umask fallocate64 fallocate "
+        + "ppoll64 ppoll __pwrite64_chk pwrite64 __readlinkat_chk readlinkat __umask_chk umask fallocate64 fallocate "
         + "posix_fallocate64 posix_fallocate fstatvfs64 fstatvfs sigaddset64 sigaddset sigemptyset64 sigemptyset sigfillset64 sigfillset "
         + "sigismember64 sigismember sigpending64 sigpending").replaceAll("(\\S+ \\S+) ", "$1\n").split("\n")) {
       String[] names = pair.split(" ");
@@ -44,6 +44,11 @@ final class ArmPosix {
     if (same != null) return libc.bind(same);
     return switch (name) {
       case "select", "pselect", "pselect64" -> (cpu, s) -> select(cpu, s, !name.equals("select"));
+      case "__sendto_chk" -> (cpu, s) -> {
+        long[] x = cpu.x;
+        if (Long.compareUnsigned(x[2], x[3]) > 0) throw new IllegalArgumentException("ARM64 transfer exceeds buffer");
+        return library("sendto", cpu, s, x[0], x[1], x[2], x[4], x[5], x[6]);
+      };
       case "__FD_SET_chk", "__FD_CLR_chk", "__FD_ISSET_chk" -> (cpu, s) -> {
         int fd = (int) cpu.x[0];
         if (fd < 0 || fd >= 1024 || cpu.x[2] < 128) throw new IllegalArgumentException(name + ": file descriptor " + fd + " outside the set");
@@ -97,7 +102,9 @@ final class ArmPosix {
         return 0;
       };
       case "getresuid", "getresgid" -> (cpu, s) -> {
-        for (int i = 0; i < 3; i++) mem.write(cpu.x[i], 4, 10000);
+        try {
+          for (int i = 0; i < 3; i++) mem.write(cpu.x[i], 4, 10000);
+        } catch (ArmMemory.Fault badAddress) { return fail(mem, cpu, 14); }
         return 0;
       };
       case "getpwuid" -> (cpu, s) -> {

@@ -124,11 +124,13 @@ final class ArmMaps {
     return true;
   }
 
-  /** MADV_DONTNEED: the pages stay mapped and read as zero. */
+  /** MADV_DONTNEED: anonymous pages stay mapped and read as zero. */
   synchronized boolean drop(long base, long length) {
     if (mem.host != null) return true;
-    if ((base & 4095) != 0 || length < 0 || base < LOW || length > HIGH - base) return false;
-    mem.discard(base, base + pages(length), true);
+    if ((base & 4095) != 0 || length < 0 || base < ArmMemory.IMAGE_START || length > HIGH - base) return false;
+    long end = base + pages(length);
+    if (base < LOW) return end <= ArmMemory.IMAGE_END && mem.dropBss(base, end);
+    mem.discard(base, end, true);
     return true;
   }
 }

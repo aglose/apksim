@@ -245,6 +245,15 @@ final class ArmLibcTest {
   }
 
   private void process(long out) {
+    check(0, call("syscall", 147, -1, 10000, -1));
+    check(-1, call("syscall", 149, -1, 0, -1));
+    check(1, mem.read(call("__errno"), 4));
+    check(10000, call("syscall", 151, 0));
+    check(10000, call("setfsgid", -1));
+    check(0, call("syscall", 150, out, out + 4, out + 8));
+    for (int i = 0; i < 3; i++) check(10000, mem.read(out + i * 4, 4));
+    check(-1, call("syscall", 148, 0, out, out));
+    check(14, mem.read(call("__errno"), 4));
     int cpus = (int) call("sysconf", 0x61);
     int bytes = 8 * ((cpus + 63) / 64);
     long mask = mem.allocate(bytes + 8);
@@ -588,6 +597,16 @@ final class ArmLibcTest {
     check(0, call("pipe", ends));
     check(first + 1, mem.read(ends, 4)); // the number that was closed
     check(first + 3, mem.read(ends + 4, 4));
+    long saved = call("dup", 2);
+    check(first + 4, saved);
+    check(-1, call("dup2", 2, -1));
+    check(2, call("dup2", first + 3, 2));
+    check(-1, call("dup2", 999, 2)); // a bad source leaves stderr redirected
+    check(3, call("write", 2, path, 3));
+    check(2, call("dup2", saved, 2));
+    check(0, call("close", saved));
+    check(3, call("read", first + 1, set, 16));
+    check(mem.read(path, 2), mem.read(set, 2));
     check(200, call("dup2", first + 1, 200));
     check(201, call("fcntl", first, 0, 200));
     check(3, call("write", first + 3, path, 3));
@@ -722,10 +741,40 @@ final class ArmLibcTest {
     check(before, mem.used());
   }
 
+  private void piFutexes(long word) throws Exception {
+    long past = word + 8, errno = call("__errno");
+    mem.fill(word, 24, 0);
+    check(-1, call("syscall", 98, word + 1, 134, 0, 0));
+    check(22, mem.read(errno, 4));
+    check(-1, call("syscall", 98, 0, 134, 0, 0));
+    check(14, mem.read(errno, 4));
+    check(-1, call("syscall", 98, word, 134, 0, 1));
+    check(14, mem.read(errno, 4));
+    check(0, call("syscall", 98, word, 134, 0, past)); // free even after the deadline
+    check(state.tid, mem.read(word, 4));
+    check(-1, call("syscall", 98, word, 136, 0, 0));
+    check(35, mem.read(errno, 4));
+
+    Thread other = rt.vm.threads.serviceWorker("apksim-pi-test", () -> {
+      int tid = rt.state().tid;
+      check(-1, rt.libc.sync.futex(word, 135, 0, 0, 0, tid)); // not the owner
+      check(-11, rt.libc.sync.futex(word, 136, 0, 0, 0, tid));
+      check(-110, rt.libc.sync.futex(word, 141, 0, past, 0, tid)); // LOCK_PI2
+    });
+    other.start();
+    other.join(5000);
+    if (other.isAlive()) throw new AssertionError("PI lock ignored deadline");
+    rt.vm.threads.checkFailure();
+    check(0x80000000L | state.tid, mem.read(word, 4));
+    check(0, call("syscall", 98, word, 135, 0, 0)); // no handoff to the expired waiter
+    check(0, mem.read(word, 4));
+  }
+
   private void run() throws Exception {
     edges();
     aligned();
     long out = mem.allocate(128);
+    if (rt.host == null) piFutexes(out);
     limitsAndClocks(out);
     process(out);
     masksAndLocks(out);

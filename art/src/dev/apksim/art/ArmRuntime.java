@@ -154,6 +154,8 @@ final class ArmRuntime {
       if (!vm.threads.closed) libc.sync.finish(s);
       libc.looper.detach(s.tls);
       signals.finished(s);
+      // Only ArmThreads keeps a completed joinable thread, until pthread_join or pthread_detach.
+      attachedPeers.remove(s.threadId);
       mem.free(s.tls);
       for (long frame : s.frames) mem.free(frame);
       attached.remove(Thread.currentThread());

@@ -20,7 +20,9 @@ final class ArmSyscalls {
         73 ppoll 78 readlinkat 79 fstatat 80 fstat 82 fsync 83 fdatasync 85 timerfd_create 86 timerfd_settime
         87 timerfd_gettime 88 utimensat 101 nanosleep 113 clock_gettime 114 clock_getres 115 clock_nanosleep
         118 sched_setparam 119 sched_setscheduler 120 sched_getscheduler 121 sched_getparam 127 sched_rr_get_interval 129 kill 131 tgkill
-        132 sigaltstack 135 sigprocmask 140 setpriority 141 getpriority 153 times 156 getsid 160 uname 163 getrlimit 164 setrlimit
+        132 sigaltstack 135 sigprocmask 140 setpriority 141 getpriority
+        143 setregid 144 setgid 145 setreuid 146 setuid 147 setresuid 148 getresuid 149 setresgid 150 getresgid 151 setfsuid 152 setfsgid
+        153 times 156 getsid 160 uname 163 getrlimit 164 setrlimit
         165 getrusage 166 umask 167 prctl 169 gettimeofday 173 getppid 179 sysinfo 198 socket 199 socketpair 200 bind
         201 listen 202 accept 203 connect 204 getsockname 205 getpeername 206 sendto 207 recvfrom 208 setsockopt
         209 getsockopt 210 shutdown 211 sendmsg 212 recvmsg 216 mremap 222 mmap 227 msync 228 mlock 229 munlock
@@ -46,6 +48,7 @@ final class ArmSyscalls {
       case 93 -> throw new UnsupportedOperationException("ARM64 system call exit of one thread");
       case 94 -> { return library("exit", cpu, s); }
       case 61 -> { return libc.files.entries((int) x[0], x[1], x[2]); }
+      case 98 -> { return libc.sync.futex(x[0], (int) x[1], (int) x[2], x[3], (int) x[5], s.tid); }
       case 107, 108, 110, 111 -> { return libc.time.timer((int) number, x); }
       case 130 -> { x[2] = x[1]; x[1] = x[0]; return library("tgkill", cpu, s); }
       case 134 -> { return action(cpu, s); }
