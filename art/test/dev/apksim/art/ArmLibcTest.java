@@ -650,6 +650,42 @@ final class ArmLibcTest {
     if (loops.dispatch(rt.vm.framework.now())) throw new AssertionError("pollOnce left its frame queued");
   }
 
+  private void threadAttributes(long out) {
+    long attr = out + 16, time = out + 80;
+    check(0, call("pthread_condattr_init", attr));
+    check(0, call("pthread_condattr_setclock", attr, 1));
+    check(0, call("pthread_condattr_getclock", attr, out));
+    check(1, mem.read(out, 4));
+    check(0, call("pthread_condattr_destroy", attr));
+
+    check(0, call("sem_init", attr, 0, 1));
+    mem.write(time + 8, 8, 1_000_000_000);
+    check(-1, call("sem_clockwait", attr, 3, time));
+    check(22, mem.read(state.tls + 96, 4));
+    check(0, call("sem_clockwait", attr, 1, time)); // take an available permit even with a bad deadline
+    check(-1, call("sem_clockwait", attr, 1, time));
+    check(22, mem.read(state.tls + 96, 4));
+    mem.fill(time, 16, 0);
+    check(-1, call("sem_clockwait", attr, 0, time));
+    check(110, mem.read(state.tls + 96, 4));
+    check(0, call("sem_destroy", attr));
+
+    // Return the initial sp. Joining must free TLS but leave the caller's stack allocated.
+    long sp = mem.executable(new byte[]{(byte) 0xe0, 3, 0, (byte) 0x91, (byte) 0xc0, 3, 0x5f, (byte) 0xd6});
+    int size = 32 << 10, before = mem.used();
+    long stack = mem.allocate(size);
+    check(0, call("pthread_attr_init", attr));
+    check(0, call("pthread_attr_setstack", attr, ArmMemory.SPACE - 16, size));
+    check(22, call("pthread_create", out, attr, sp, 0));
+    check(0, call("pthread_attr_setstack", attr, stack, size));
+    check(0, call("pthread_create", out, attr, sp, 0));
+    check(0, call("pthread_attr_destroy", attr));
+    check(0, call("pthread_join", mem.read(out, 8), out + 8));
+    check(stack + size, mem.read(out + 8, 8));
+    mem.free(stack);
+    check(before, mem.used());
+  }
+
   private void run() throws Exception {
     edges();
     aligned();
@@ -657,6 +693,7 @@ final class ArmLibcTest {
     limitsAndClocks(out);
     process(out);
     masksAndLocks(out);
+    if (rt.host == null) threadAttributes(out);
     nativeFiles(out);
     glob(out);
     sharedDescriptors(out);

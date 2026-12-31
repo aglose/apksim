@@ -71,12 +71,17 @@ final class ArmThreads {
 
   private long create(long out, long attr, long function, long arg, long signalMask) {
     if (workers.size() >= 1024) return 11;
+    long stack = attr == 0 ? 0 : rt.mem.read(attr + 16, 8);
+    long base = attr == 0 ? 0 : rt.mem.read(attr + 8, 8);
+    if (base != 0) {
+      if (stack < 16384 || stack > 8 << 20 || base < 65536 || base > ArmMemory.SPACE - stack
+          || !rt.mem.mapped(base, base + stack)) return 22;
+    } else stack = stack == 0 ? ArmRuntime.STACK : Math.max(65536, Math.min(stack, 8 << 20));
     Worker w = new Worker();
     w.detached = attr != 0 && (rt.mem.read(attr, 4) & 1) != 0;
     GuestThreads threads = rt.vm.threads;
     threads.init(w.peer, null, null);
-    long stack = attr == 0 ? 0 : rt.mem.read(attr + 16, 8);
-    ArmRuntime.State state = rt.new State(stack == 0 ? ArmRuntime.STACK : (int) Math.max(65536, Math.min(stack, 8 << 20)));
+    ArmRuntime.State state = rt.new State(base, (int) stack);
     state.signalMask = signalMask;
     state.nativeThread = true;
     state.child = rt.state().child; // dlopen stays in the creating namespace
@@ -97,7 +102,8 @@ final class ArmThreads {
       });
       workers.put(id, w);
       rt.signals.started(state);
-      w.thread.start();
+      try { w.thread.start(); }
+      catch (OutOfMemoryError limit) { return 11; } // pthread_create reports EAGAIN at the VM's worker limit
       started = true;
       return 0;
     } catch (RejectedExecutionException e) { return 11; }
@@ -133,7 +139,7 @@ final class ArmThreads {
         rt.mem.put(b, new byte[56]);
         Worker current = workers.get(a);
         if (current != null && current.detached) rt.mem.write(b, 4, 1);
-        rt.mem.write(b + 8, 8, tls + ArmRuntime.TLS);
+        rt.mem.write(b + 8, 8, state.stackBase);
         rt.mem.write(b + 16, 8, state.stack);
         return 0;
       case "pthread_attr_getguardsize": rt.mem.write(b, 8, 4096); return 0;
@@ -142,7 +148,7 @@ final class ArmThreads {
         rt.mem.write(b, 8, size == 0 ? ArmRuntime.STACK : size);
         return 0;
       }
-      case "pthread_exit": throw new Exit(a);
+      case "pthread_exit": rt.libc.sync.cleanup(state); throw new Exit(a);
       // Every guest thread runs under the default policy, whatever the app asks the scheduler for.
       case "pthread_getschedparam": rt.mem.write(b, 4, 0); rt.mem.write(c, 4, 0); return 0;
       case "pthread_setschedparam": return b == 0 ? 0 : 1;
@@ -168,7 +174,7 @@ final class ArmThreads {
         rt.mem.write(c, 8, rt.mem.read(a + 16, 8));
         return 0;
       case "pthread_attr_setstack":
-        if (c < 16384) return 22;
+        if (b == 0 || c < 16384) return 22;
         rt.mem.write(a + 8, 8, b);
         rt.mem.write(a + 16, 8, c);
         return 0;
@@ -218,7 +224,8 @@ final class ArmThreads {
         if (b != 0 || Long.compareUnsigned(c, 0x3fffffffL) > 0) return fail(tls, 22);
         semaphores.put(a, new Semaphore((int) c));
         return 0;
-      case "sem_wait": case "sem_trywait": case "sem_post": case "sem_destroy": case "sem_getvalue": case "sem_timedwait": {
+      case "sem_wait": case "sem_trywait": case "sem_post": case "sem_destroy": case "sem_getvalue":
+      case "sem_timedwait": case "sem_timedwait_monotonic_np": case "sem_clockwait": {
         Semaphore s = semaphores.get(a);
         if (s == null) return fail(tls, 22);
         if (name.equals("sem_destroy")) semaphores.remove(a);
@@ -228,14 +235,17 @@ final class ArmThreads {
         }
         else if (name.equals("sem_getvalue")) rt.mem.write(b, 4, s.availablePermits());
         else if (name.equals("sem_trywait")) return s.tryAcquire() ? 0 : fail(tls, 11);
-        else if (name.equals("sem_timedwait")) try {
-          if (s.tryAcquire()) return 0;
-          long ns = rt.libc.looper.timespec(b);
-          if (ns < 0) return fail(tls, 22);
-          return s.tryAcquire(ns - ArmLooper.clock(0), TimeUnit.NANOSECONDS) ? 0 : fail(tls, 110);
+        else if (name.equals("sem_wait")) try {
+          while (!s.tryAcquire(100, TimeUnit.MILLISECONDS)) rt.vm.threads.checkFailure();
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); return fail(tls, 4); }
         else try {
-          while (!s.tryAcquire(100, TimeUnit.MILLISECONDS)) rt.vm.threads.checkFailure();
+          boolean explicit = name.equals("sem_clockwait");
+          int clock = explicit ? (int) b : name.equals("sem_timedwait_monotonic_np") ? 1 : 0;
+          if (clock != 0 && clock != 1) return fail(tls, 22);
+          if (s.tryAcquire()) return 0;
+          long ns = rt.libc.looper.timespec(explicit ? c : b);
+          if (ns < 0) return fail(tls, 22);
+          return s.tryAcquire(ns - ArmLooper.clock(clock), TimeUnit.NANOSECONDS) ? 0 : fail(tls, 110);
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); return fail(tls, 4); }
         return 0;
       }

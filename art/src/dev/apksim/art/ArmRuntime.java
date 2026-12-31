@@ -40,7 +40,7 @@ final class ArmRuntime {
 
   final class State {
     final int stack;
-    final long tls;
+    final long tls, stackBase;
     // Handles outlive native stacks until pthread_join or pthread_detach.
     final long threadId = threadIds.incrementAndGet(), env;
     final ArmJni.Refs refs = jni.new Refs();
@@ -48,6 +48,7 @@ final class ArmRuntime {
     int tid;
     volatile ArmCpu current;
     GuestDexNative child; // defining loader of the innermost JNI call, null for the app
+    long cleanup; // top __pthread_cleanup_t in this thread's guest frames
     long[] specific = new long[16];
     List<long[]> atExit; // C++ thread_local destructors: function, object
     long locale = -1; // LC_GLOBAL_LOCALE
@@ -67,10 +68,14 @@ final class ArmRuntime {
       return frames.get(depth);
     }
 
-    State() { this(STACK); }
-    State(int stack) {
+    long stackTop() { return stackBase + stack & -16L; }
+
+    State() { this(0, STACK); }
+    State(long base, int stack) {
       this.stack = stack;
-      tls = mem.allocate(host != null ? 256 : TLS + stack); // native code has its thread's own stack and TLS
+      // Freeing TLS on detach must leave a stack supplied by pthread_attr_setstack with the app.
+      tls = mem.allocate(host != null ? 256 : base == 0 ? TLS + stack : TLS);
+      stackBase = base == 0 ? tls + TLS : base;
       if (host != null) mem.fill(tls, 256, 0);
       env = tls + 128;
       mem.write(tls, 8, tls);
@@ -169,6 +174,10 @@ final class ArmRuntime {
       Long known = traps.get(name);
       if (known != null) return known;
       long address = libc.dataSymbol(name);
+      // These NDK imports are pointer variables, not functions. A missing value is a null
+      // pointer in a guest cell, never the address of a trap. Keep it out of dlsym.
+      if (address == 0 && (name.startsWith("AMEDIAFORMAT_KEY_") || name.startsWith("SL_IID_") || name.startsWith("XA_IID_")))
+        address = mem.allocate(8);
       if (address == 0) {
         address = IMPORTS + 4L * imports.size();
         if (address >= SVC) throw new UnsatisfiedLinkError("ARM64 import limit");
@@ -238,6 +247,18 @@ final class ArmRuntime {
   /** A thread the libraries made ends with an exception that nothing of theirs handles. */
   void died(Throwable error) { vm.threads.died(error); }
 
+  // Optional media constructors return a null handle on failure (native/ndk_returns.h).
+  // Only direct imports get this fallback. A probe through dlsym must still fail.
+  private ArmImport missingImport(String name) {
+    return switch (name) {
+      case "AMediaFormat_new", "AMediaExtractor_new", "AMediaMuxer_new", "AMediaDataSource_new", "AMediaDataSource_newUri",
+          "AMediaCodec_createCodecByName", "AMediaCodec_createDecoderByType", "AMediaCodec_createEncoderByType",
+          "AMediaCodecCryptoInfo_new", "AMediaCrypto_new", "AMediaDrm_createByUUID" ->
+          (cpu, state) -> { libc.errno(cpu, 38); return 0; };
+      default -> throw new UnsupportedOperationException("ARM64 unsupported import " + name);
+    };
+  }
+
   void answer(ArmCpu cpu, State s, long pc) {
     if (pc == SVC) {
       long x1 = cpu.x[1], x2 = cpu.x[2]; // a system call changes x0 only
@@ -252,7 +273,7 @@ final class ArmRuntime {
       ArmImport call = slot.call;
       if (call == null) {
         call = libc.bind(slot.name);
-        if (call == null) throw new UnsupportedOperationException("ARM64 unsupported import " + slot.name);
+        if (call == null) call = missingImport(slot.name);
         slot.call = call;
       }
       cpu.x[0] = call.call(cpu, s);
@@ -452,8 +473,8 @@ final class ArmRuntime {
     if (state.depth >= 512) throw new StackOverflowError("ARM64 callback depth");
     ArmCpu cpu = state.cpu();
     long frame = host != null ? state.frame() : 0;
-    long top = host != null ? HostArm.stack(frame) : parent == null ? state.tls + TLS + state.stack : parent.x[31] - 256 & -16;
-    if (host == null) if (top < state.tls + TLS + 4096 || top > state.tls + TLS + state.stack) throw new StackOverflowError("ARM64 stack");
+    long top = host != null ? HostArm.stack(frame) : parent == null ? state.stackTop() : parent.x[31] - 256 & -16;
+    if (host == null && (top < state.stackBase + 4096 || top > state.stackTop())) throw new StackOverflowError("ARM64 stack");
     cpu.x[31] = top;
     cpu.depth = parent == null ? 0 : parent.depth; // they share a Java stack
     elf.initTls(cpu.tls);

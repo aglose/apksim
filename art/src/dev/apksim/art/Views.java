@@ -116,6 +116,9 @@ final class Views {
     Hosts.host(w + "GridView;", Lists.Rows.class);
     Hosts.host(w + "Toolbar;", Bars.class);
     Hosts.host(w + "ActionMenuView;", Bars.Actions.class);
+    Hosts.host(SurfaceHosts.TYPE, SurfaceHosts.class);
+    Hosts.host(SurfaceHosts.PARAMS, SurfaceHosts.Params.class);
+    Hosts.host(SurfaceHosts.PACKAGE, SurfaceHosts.Package.class);
     Hosts.host(v + "SurfaceView;", Surfaces.Surface.class);
     Hosts.host(v + "TextureView;", Surfaces.Texture.class);
     Hosts.host("Landroid/opengl/GLSurfaceView;", Surfaces.Surface.class);

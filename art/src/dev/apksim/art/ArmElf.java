@@ -22,6 +22,27 @@ class ArmElf {
       "libGLESv3.so", "libmediandk.so", "libOpenSLES.so", "libaaudio.so", "libvulkan.so", "libstdc++.so",
       "libnativewindow.so", "libcamera2ndk.so", "libOpenMAXAL.so");
   static boolean systemLibrary(String name) { return SYSTEM.contains(name); }
+  static Set<String> systemLibraries() { return SYSTEM; }
+
+  /** What a dependency scanner sees for the guest's built-in libraries. No code, sections or DT_NEEDED.
+   * The linker resolves their names to system handles without mapping these bytes. */
+  static byte[] systemStub(String name) {
+    byte[] soname = name.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    int dynamic = 64 + 2 * 56, strings = dynamic + 4 * 16, size = strings + soname.length + 2;
+    ByteBuffer b = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
+    b.putInt(0x464c457f).put((byte) 2).put((byte) 1).put((byte) 1); // ELF64, little endian
+    b.position(16).putShort((short) 3).putShort((short) 183).putInt(1); // ET_DYN, AArch64
+    b.putLong(32, 64);
+    b.position(52).putShort((short) 64).putShort((short) 56).putShort((short) 2);
+    b.position(64).putInt(1).putInt(4).putLong(0).putLong(0).putLong(0); // read-only PT_LOAD
+    b.putLong(size).putLong(size).putLong(4096);
+    b.putInt(2).putInt(4).putLong(dynamic).putLong(dynamic).putLong(dynamic); // PT_DYNAMIC
+    b.putLong(strings - dynamic).putLong(strings - dynamic).putLong(8);
+    b.putLong(5).putLong(strings).putLong(10).putLong(size - strings); // DT_STRTAB, DT_STRSZ
+    b.putLong(14).putLong(1).putLong(0).putLong(0); // DT_SONAME, DT_NULL
+    b.put((byte) 0).put(soname).put((byte) 0);
+    return b.array();
+  }
 
   private final ArmMemory mem;
   private final Path apk;

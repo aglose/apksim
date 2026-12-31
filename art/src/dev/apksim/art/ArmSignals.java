@@ -137,7 +137,7 @@ final class ArmSignals {
     if (handler == 0) throw new IllegalStateException("ARM64 signal " + signal + " to a thread without a handler for it");
     ArmMemory mem = rt.mem;
     boolean own = (flags & 0x08000000) != 0 && target.signalStack[0] != 0 && target.signalStack[1] != 2; // SA_ONSTACK
-    long sp = at == null ? target.tls + ArmRuntime.TLS + target.stack : at.x[31];
+    long sp = at == null ? target.stackTop() : at.x[31];
     long context = (own ? target.signalStack[0] + target.signalStack[2] : sp) - 4560 & -16, info = context - 128;
     mem.fill(info, 128 + 464 + 528 + 16, 0);
     mem.write(info, 4, signal);

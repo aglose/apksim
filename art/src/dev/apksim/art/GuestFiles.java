@@ -313,6 +313,22 @@ final class GuestFiles {
     }
   }
 
+  private void installSystemLibraries() {
+    if (!vm.natives.translates() || tree.containsKey("/system/lib64")) return;
+    Node dir = new Node(true);
+    dir.mode = 0555;
+    dir.fixed = true;
+    tree.put("/system/lib64", dir);
+    for (String name : ArmElf.systemLibraries()) {
+      Node file = new Node(false);
+      file.mode = 0444;
+      file.fixed = true;
+      file.bytes = ArmElf.systemStub(name);
+      file.size = file.bytes.length;
+      tree.put("/system/lib64/" + name, file);
+    }
+  }
+
   private boolean zonesLoaded;
 
   private void installZones() {
@@ -427,6 +443,7 @@ final class GuestFiles {
 
   private Node rawNode(String path) {
     install(path);
+    if (path.equals("/system/lib64")) installSystemLibraries();
     cacerts(path);
     if (!zonesLoaded && (path.equals("/system/usr") || path.equals("/apex/com.android.tzdata"))) installZones();
     ProcessFiles there = away(path);
@@ -975,6 +992,7 @@ final class GuestFiles {
       if (virt != null) return virt;
     }
     install(resolved + "/");
+    if (resolved.equals("/system")) installSystemLibraries();
     cacerts(resolved + "/");
     if (!zonesLoaded && (resolved.equals("/system") || resolved.equals("/apex"))) installZones();
     if (!isDir(resolved)) return null;
@@ -1098,13 +1116,9 @@ final class GuestFiles {
     String p = pathOf(receiver);
     String path = p.isEmpty() ? "" : canonical(p);
     Node n = node(path);
-    // Direct APK loaders probe system dependencies with File.exists before
-    // allowing the guest dynamic linker to resolve them implicitly.
-    if (n == null && (key.equals("exists()Z") || key.equals("isFile()Z"))) {
-      if (path.equals(vm.framework.context.sourceDir())) return 1; // even when only DEX files were loaded
-      if (vm.natives.translates() && path.startsWith("/system/lib64/")
-          && ArmElf.systemLibrary(path.substring("/system/lib64/".length()))) return 1;
-    }
+    // The APK still exists for a guest launched from DEX files alone.
+    if (n == null && (key.equals("exists()Z") || key.equals("isFile()Z"))
+        && path.equals(vm.framework.context.sourceDir())) return 1;
     return switch (key) {
       case "getPath()Ljava/lang/String;", "toString()Ljava/lang/String;" -> p;
       case "getName()Ljava/lang/String;" -> p.substring(p.lastIndexOf('/') + 1);

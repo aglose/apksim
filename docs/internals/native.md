@@ -1503,6 +1503,16 @@ In a wrapped shim `__builtin_return_address(0)` is `_esync_ret`, not the library
 The ARM64 interpreter shares one resource-limit table between getrlimit, prlimit and proc. Portable
 thread IDs fit the signed Linux clock encoding. CPU time can be queried for another live guest thread.
 Pipe owner metadata follows duplicate descriptors. The scheduler answers refer to the guest only.
-POSIX timers support SIGEV_NONE, with expiry computed on query. Signal delivery and guest-supplied
-pthread stacks remain unsupported, and the worker cap remains 512. Checked with `ArmLibcTest`,
-`ThreadTest` and the resource and clock cases of `NativeLoaderTest`.
+POSIX timers support SIGEV_NONE, with expiry computed on query. They do not deliver signals.
+Checked with `ArmLibcTest`, `ThreadTest` and the resource and clock cases of `NativeLoaderTest`.
+
+`ArmSync` reads bit 1 of the first word of a condition variable for CLOCK_MONOTONIC, including
+static initializers. `ArmThreads` also uses the guest's clock for monotonic and explicit-clock
+semaphore waits. On `pthread_exit`, the thread runs its cleanup handlers in reverse order while
+their guest stack frames are still there. Key destructors follow. Checked with the condition,
+semaphore and thread-exit cases of `NativeLoaderTest`.
+
+A stack supplied with `pthread_attr_setstack` stays in guest memory. Only TLS belongs to the
+interpreter in that case. `ArmLibcTest` checks the initial stack pointer and that the caller can
+free the stack after joining. `threadAttributesReachTheThread` gets through that part but asks
+for 600 simultaneous detached threads. At the VM's 512-worker limit `pthread_create` returns EAGAIN.

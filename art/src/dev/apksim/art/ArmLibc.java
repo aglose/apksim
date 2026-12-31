@@ -896,7 +896,8 @@ final class ArmLibc {
           "pthread_getattr_np", "pthread_attr_getstack", "pthread_attr_setstack", "pthread_attr_getguardsize", "pthread_attr_setschedpolicy",
           "pthread_attr_setschedparam", "pthread_attr_setscope", "pthread_create", "pthread_join", "pthread_detach", "pthread_exit",
           "pthread_gettid_np", "pthread_setname_np", "pthread_getname_np", "pthread_getschedparam", "pthread_setschedparam",
-          "pthread_getcpuclockid", "sem_init", "sem_wait", "sem_trywait", "sem_timedwait", "sem_post", "sem_destroy", "sem_getvalue" ->
+          "pthread_getcpuclockid", "sem_init", "sem_wait", "sem_trywait", "sem_timedwait", "sem_timedwait_monotonic_np",
+          "sem_clockwait", "sem_post", "sem_destroy", "sem_getvalue" ->
           (cpu, s) -> threads.call(name, cpu.x, s);
 
       case "read", "__read_chk" -> (cpu, s) -> {

@@ -104,10 +104,22 @@ final class Win {
   void rootVisibilitySet() { hiddenRoot = false; }
   boolean hiddenByWindow() { return hiddenRoot && root.visibility == 4 && attached(); }
   boolean attached() { return !first && !removed; }
-  void requestLayout() { layoutRequested = true; fw.invalidate(); }
+  boolean windowless;
+  private boolean queued;
+  void requestLayout() {
+    layoutRequested = true;
+    if (!windowless) { fw.invalidate(); return; }
+    // A surface package has no display window to drive traversal. Coalesce on its own looper.
+    if (queued || removed) return;
+    queued = true;
+    fw.loopers.post(looper, Loopers.task(() -> {
+      queued = false;
+      if (!removed && (first || layoutRequested || insetsDirty)) traverse(null);
+    }), 0);
+  }
   /** The layout parameters are new. */
   void changed() { insets = null; insetsDirty = true; fw.windows.refocus(); requestLayout(); }
-  void systemUi() { insetsDirty = true; fw.invalidate(); }
+  void systemUi() { insetsDirty = true; if (windowless) requestLayout(); else fw.invalidate(); }
   void hide(int types, boolean hide) {
     int next = hide ? hidden | types : hidden & ~types;
     if (next == hidden) return;
@@ -134,6 +146,7 @@ final class Win {
   }
 
   Obj insets() {
+    if (windowless) return Insets.window(0, 0, 0, 3, 0, new int[]{width, height});
     int curIme = focused || lastIme > 0 ? fw.imeInset() : 0;
     if (insets == null || curIme != cachedIme) {
       cachedIme = curIme;

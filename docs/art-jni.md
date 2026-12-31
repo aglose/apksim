@@ -125,6 +125,9 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
 - **C library**: memory, strings, stdio, formats, math, time, threads, mutexes, condition variables, semaphores, barriers, TLS,
   `epoll`, `poll`, `select`, timers, event and memory files, `mmap`, `dlopen`, signals between threads, zlib, and system calls made
   directly with `svc`. Guest pointers address memory of the VM only, and no system call reaches the host's kernel.
+  Condition variables and semaphores support realtime and monotonic deadlines. Threads can use
+  an app-supplied guest stack (16 KiB to 8 MiB) and run cleanup handlers on `pthread_exit`.
+  Native and Java workers share the [512-thread limit](art.md).
   `fts`, `ftw`, `nftw` and `glob` walk guest storage. Glob supports wildcards and simple brace alternatives.
   It lacks tilde expansion and alternate directory functions.
   `inotify` and extended attributes answer with an error, and there are no other processes or terminals.

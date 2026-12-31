@@ -580,6 +580,26 @@ public final class GraphicsTest {
     check(!buffer.valid() && !buffer.painted(), "release frees texture producer pixels");
     vm.call(texture, "setDefaultBufferSize", "(II)V", 17, 9);
     check(!buffer.valid(), "texture resize cannot revive a released producer");
+    // The APK can count retained producers only on the default engine. Here keep each
+    // replaced producer long enough to check that readFromParcel released it.
+    Vm.Obj other = vm.construct(Textures.TYPE, "(Z)V", 0);
+    Vm.Obj receiver = vm.construct(GuestSurface.SURFACE, "(" + Textures.TYPE + ")V", other);
+    Vm.Obj sender = vm.construct(GuestSurface.SURFACE, "(" + Textures.TYPE + ")V", texture);
+    try (Parcels parcel = new Parcels()) {
+      Vm.Obj peer = Parcels.peer(vm, parcel);
+      vm.call(sender, "writeToParcel", "(" + Parcels.TYPE + "I)V", peer, 1); // PARCELABLE_WRITE_RETURN_VALUE
+      check((int) vm.call(sender, "isValid", "()Z") == 0, "returning a Surface releases the sender");
+      for (int i = 0; i < 2; i++) {
+        GuestSurface previous = (GuestSurface) receiver.data;
+        parcel.setPosition(0);
+        vm.call(receiver, "readFromParcel", "(" + Parcels.TYPE + ")V", peer);
+        check(!previous.valid() && previous.texture() == null, "readFromParcel retires the previous producer");
+      }
+    }
+    GuestSurface received = (GuestSurface) receiver.data;
+    check(received.valid() && received.texture() == texture, "the received producer survives parcel recycling");
+    vm.call(receiver, "release", "()V");
+    vm.call(other, "release", "()V");
     Object target = gl.call("eglCreateWindowSurface", surface, d, configs[1], texture, null, 0);
     check((int) gl.call("eglQuerySurface", "Z", d, target, 0x3057, out, 0) == 1 && out[0] == 17,
         "standalone SurfaceTexture width");

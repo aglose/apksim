@@ -46,6 +46,45 @@ public final class WindowsTest {
   private static final String CONTROL = "Landroid/view/AttachedSurfaceControl;";
   private static Object control(Object owner) { return vm.call(owner, "getRootSurfaceControl", "()" + CONTROL); }
 
+  private static void hostedView() {
+    String type = SurfaceHosts.TYPE, pkg = SurfaceHosts.PACKAGE, attrs = SurfaceHosts.PARAMS;
+    String ctor = "(" + Contexts.TYPE + Configs.DISPLAY + "Landroid/os/IBinder;)V";
+    Object display = vm.call(activity, "getDisplay", "()" + Configs.DISPLAY);
+    Obj host = vm.construct(type, ctor, activity, display, vm.construct("Landroid/os/Binder;"));
+    Obj parent = vm.construct("Landroid/widget/FrameLayout;", "(" + Contexts.TYPE + ")V", activity);
+    Obj child = text("hosted");
+    vm.call(parent, "addView", "(" + VIEW + "II)V", child, -1, -1);
+    Win active = vm.framework.windows.active;
+    int windows = vm.framework.windows.all.size();
+    vm.call(host, "setView", "(" + VIEW + "II)V", parent, 320, 80);
+    Object handle = vm.call(host, "getSurfacePackage", "()" + pkg);
+    Obj duplicate = vm.construct(pkg, "(" + pkg + ")V", handle);
+    vm.call(handle, "release", "()V");
+    frame();
+    expect(parent, vm.call(host, "getView", "()" + VIEW));
+    expect(1, vm.call(child, "isAttachedToWindow", "()Z"));
+    expect(320, vm.call(child, "getWidth", "()I"));
+    expect(80, vm.call(child, "getHeight", "()I"));
+    expect(windows, vm.framework.windows.all.size());
+    expect(active, vm.framework.windows.active);
+    expect(null, vm.framework.windows.of(parent));
+    Obj params = vm.construct(attrs, "(IIZ)V", 140, 90, 0);
+    vm.call(host, "relayout", "(" + attrs + ")V", params);
+    frame();
+    expect(140, vm.call(child, "getWidth", "()I"));
+    expect(90, vm.call(child, "getHeight", "()I"));
+    vm.call(child, "setLayoutParams", "(" + PARAMS + ")V", vm.construct("Landroid/widget/FrameLayout$LayoutParams;", "(II)V", 32, 20));
+    frame();
+    expect(32, vm.call(child, "getWidth", "()I"));
+    vm.call(host, "relayout", "(II)V", 200, 200);
+    vm.call(host, "release", "()V");
+    vm.call(duplicate, "release", "()V");
+    frame();
+    expect(0, vm.call(child, "isAttachedToWindow", "()Z"));
+    expect(null, vm.call(parent, "getParent", "()Landroid/view/ViewParent;"));
+    expect(null, vm.call(host, "getView", "()" + VIEW));
+  }
+
   private static void surfaceControl() {
     Obj dialog = vm.construct("Landroid/app/Dialog;", "(Landroid/content/Context;I)V", activity, 16974382);
     Object window = vm.call(dialog, "getWindow", "()Landroid/view/Window;");
@@ -497,6 +536,7 @@ public final class WindowsTest {
     windows();
     dialogContent();
     surfaceControl();
+    hostedView();
     transformAtLayout();
     hiddenBars();
     hover();

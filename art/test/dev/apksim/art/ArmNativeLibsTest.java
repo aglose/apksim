@@ -21,8 +21,11 @@ final class ArmNativeLibsTest {
   static void run(Path apk) throws Exception {
     Vm vm = new Vm(List.of(), "test.libs");
     try (var threads = vm.threads) {
+      if (vm.storage.present("/system/lib64/libz.so")) throw new AssertionError("system library before native mode");
       NativeWay.enable(vm, apk);
       ArmNativeLibsTest test = new ArmNativeLibsTest(vm);
+      test.systemLibraries();
+      test.missingImports();
       test.zlib();
       test.bitmaps();
       test.buffers();
@@ -55,6 +58,50 @@ final class ArmNativeLibsTest {
     long at = mem.allocate(bytes.length + 1);
     mem.put(at, bytes);
     return at;
+  }
+
+  private void systemLibraries() throws Exception {
+    String dir = "/system/lib64";
+    if (!Arrays.asList(vm.storage.children("/system")).contains("lib64")) throw new AssertionError("lib64");
+    String[] names = vm.storage.children(dir);
+    if (!java.util.Set.of(names).equals(ArmElf.systemLibraries())) throw new AssertionError(Arrays.toString(names));
+    for (String name : names) {
+      String path = dir + "/" + name;
+      byte[] bytes = vm.storage.read(path);
+      var b = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+      check(0x464c457f, b.getInt(0));
+      check(183, b.getShort(18)); // AArch64
+      int second = Math.toIntExact(b.getLong(32)) + b.getShort(54);
+      check(2, b.getInt(second)); // PT_DYNAMIC
+      int dynamic = Math.toIntExact(b.getLong(second + 8));
+      check(5, b.getLong(dynamic)); // DT_STRTAB
+      check(14, b.getLong(dynamic + 32)); // DT_SONAME
+      int offset = Math.toIntExact(b.getLong(dynamic + 8) + b.getLong(dynamic + 40));
+      String soname = new String(bytes, offset, name.length(), java.nio.charset.StandardCharsets.US_ASCII);
+      if (!name.equals(soname) || bytes[offset + name.length()] != 0) throw new AssertionError(soname);
+      if (vm.storage.remove(path) || vm.storage.mayWrite(path)) throw new AssertionError(path);
+    }
+    if (vm.storage.present(dir + "/unknown.so")) throw new AssertionError("unknown library");
+    try (var out = vm.storage.new Cursor(dir + "/libc.so", true, false, false)) {
+      throw new AssertionError("opened a system library for writing");
+    } catch (java.io.FileNotFoundException expected) {
+      if (!expected.getMessage().contains("EACCES")) throw expected;
+    }
+  }
+
+  private void missingImports() {
+    if (rt.host != null) return; // Only the interpreter calls these import traps.
+    for (String name : List.of("AMEDIAFORMAT_KEY_WIDTH", "SL_IID_ENGINE", "XA_IID_PLAY")) {
+      long cell = rt.resolve(name);
+      check(0, mem.read(cell, 8));
+      check(cell, rt.resolve(name));
+      check(0, rt.system(name));
+    }
+    for (String name : List.of("AMediaFormat_new", "AMediaExtractor_new")) {
+      check(0, rt.function(rt.resolve(name)));
+      check(38, mem.read(state.tls + 96, 4)); // ENOSYS
+      check(0, rt.system(name));
+    }
   }
 
   /** Run a stream over the input, both sides in steps. Returns the output, and the input bytes used in used[0]. */

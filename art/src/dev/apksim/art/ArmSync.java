@@ -160,7 +160,8 @@ final class ArmSync {
     return at < 0 ? Long.MAX_VALUE : at;
   }
 
-  // pthread_cond_t: the clock, then a sequence number and how many wait on it.
+  // pthread_cond_t: bit 0 is process-shared, bit 1 selects CLOCK_MONOTONIC (including Bionic's
+  // static initializer). The next two words hold our sequence number and how many wait on it.
   private int await(long condition, long mutex, int self, long time, int clock) {
     if ((int) mem.read(mutex + 8, 4) != self) return 1;
     long deadline = deadline(time, clock);
@@ -181,6 +182,17 @@ final class ArmSync {
     if (mem.acquire(condition + 8, 4) == 0) return;
     add(condition + 4, 1);
     wake(condition + 4, count, -1);
+  }
+
+  // Bionic links the caller's cleanup records in guest memory. Run the callbacks before pthread_exit
+  // unwinds the frames that contain the records and, often, their arguments.
+  private void pop(ArmRuntime.State s, long record, boolean execute) {
+    s.cleanup = mem.read(record, 8);
+    if (execute) rt.function(mem.read(record + 8, 8), mem.read(record + 16, 8));
+  }
+
+  void cleanup(ArmRuntime.State s) {
+    while (s.cleanup != 0 && !rt.vm.threads.closed) pop(s, s.cleanup, true);
   }
 
   // Thread-specific data. A key keeps its number once deleted.
@@ -244,16 +256,17 @@ final class ArmSync {
         m.write(cpu.x[0], 4, cpu.x[1]);
         return 0;
       };
+      case "pthread_condattr_getclock" -> (cpu, s) -> { m.write(cpu.x[1], 4, m.read(cpu.x[0], 4)); return 0; };
       case "pthread_cond_init" -> (cpu, s) -> {
         m.fill(cpu.x[0], 48, 0);
-        if (cpu.x[1] != 0) m.write(cpu.x[0], 4, m.read(cpu.x[1], 4));
+        if (cpu.x[1] != 0) m.write(cpu.x[0], 4, m.read(cpu.x[1], 4) << 1);
         return 0;
       };
       case "pthread_cond_destroy" -> (cpu, s) -> { m.read(cpu.x[0], 4); return 0; };
       case "pthread_cond_signal" -> (cpu, s) -> { signal(cpu.x[0], 1); return 0; };
       case "pthread_cond_broadcast" -> (cpu, s) -> { signal(cpu.x[0], Integer.MAX_VALUE); return 0; };
       case "pthread_cond_wait" -> (cpu, s) -> await(cpu.x[0], cpu.x[1], s.tid, 0, 0);
-      case "pthread_cond_timedwait" -> (cpu, s) -> await(cpu.x[0], cpu.x[1], s.tid, cpu.x[2], (int) m.read(cpu.x[0], 4) & 1);
+      case "pthread_cond_timedwait" -> (cpu, s) -> await(cpu.x[0], cpu.x[1], s.tid, cpu.x[2], (int) m.read(cpu.x[0], 4) >>> 1 & 1);
       case "pthread_cond_clockwait" -> (cpu, s) -> await(cpu.x[0], cpu.x[1], s.tid, cpu.x[3], (int) cpu.x[2]);
       case "pthread_cond_timedwait_monotonic_np" -> (cpu, s) -> await(cpu.x[0], cpu.x[1], s.tid, cpu.x[2], 1);
 
@@ -275,6 +288,15 @@ final class ArmSync {
           return 0;
         }
       };
+      case "__pthread_cleanup_push" -> (cpu, s) -> {
+        long record = cpu.x[0];
+        m.write(record, 8, s.cleanup);
+        m.write(record + 8, 8, cpu.x[1]);
+        m.write(record + 16, 8, cpu.x[2]);
+        s.cleanup = record;
+        return 0;
+      };
+      case "__pthread_cleanup_pop" -> (cpu, s) -> { pop(s, cpu.x[0], (int) cpu.x[1] != 0); return 0; };
       case "pthread_key_create" -> (cpu, s) -> {
         synchronized (destructors) {
           if (destructors.size() >= 4096) return 11;
