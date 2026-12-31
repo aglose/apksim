@@ -82,7 +82,14 @@ public final class GuestFilesTest {
         Object input = create(vm, RAF, "(Ljava/io/File;Ljava/lang/String;)V", file, "r");
         vm.call(input, "seek", "(J)V", 1L << 20);
         byte[] tail = new byte[10];
-        expect(5, vm.call(input, "read", "([BII)I", tail, 2, 8));
+        // First read materializes the mapping, including a temporary file for a large compressed library.
+        Thread.currentThread().interrupt();
+        try {
+          expect(5, vm.call(input, "read", "([BII)I", tail, 2, 8));
+          expect(true, Thread.currentThread().isInterrupted());
+        } finally {
+          Thread.interrupted();
+        }
         expect(7, (int) tail[2]);
         expect(-1, vm.call(input, "read", "()I"));
         vm.call(input, "close", "()V");

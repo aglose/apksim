@@ -84,7 +84,7 @@ final class ApkIndex {
         return ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
       }
       java.nio.file.Path file = java.nio.file.Files.createTempFile("apksim-art-", ".bin");
-      try (FileChannel out = FileChannel.open(file, java.nio.file.StandardOpenOption.READ,
+      try (FileChannel out = HostChannel.open(file, java.nio.file.StandardOpenOption.READ,
           java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.DELETE_ON_CLOSE)) {
         byte[] buf = new byte[256 * 1024];
         long pos = e.offset, left = size;
@@ -125,7 +125,7 @@ final class ApkIndex {
         return ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN);
       }
       java.nio.file.Path file = java.nio.file.Files.createTempFile("apksim-art-", ".bin");
-      try (FileChannel out = FileChannel.open(file, java.nio.file.StandardOpenOption.READ,
+      try (FileChannel out = HostChannel.open(file, java.nio.file.StandardOpenOption.READ,
           java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.DELETE_ON_CLOSE)) {
         byte[] buf = new byte[64 * 1024];
         int written = 0;
@@ -192,7 +192,7 @@ final class ApkIndex {
 
   private interface Use<T> { T of(Directory d) throws IOException; }
 
-  /** An interrupt closes a channel for every thread that reads it, and an app interrupts its workers at any time. */
+  /** A fallback for providers where HostChannel cannot prevent an interrupt closing the shared channel. */
   private <T> T retry(Use<T> use) throws IOException {
     boolean interrupted = false;
     try {
@@ -221,7 +221,7 @@ final class ApkIndex {
 
   private Directory open() throws IOException {
     long modified = apk.toFile().lastModified();
-    FileChannel file = FileChannel.open(apk);
+    FileChannel file = HostChannel.open(apk);
     boolean done = false;
     try {
       long length = file.size();
