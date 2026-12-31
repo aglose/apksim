@@ -325,6 +325,8 @@ open and streaming devices, frames, images, drops, outputs, then `manager: idLis
 
 `mic [synthetic|file PATH|off]` (`Microphone`, media.md "Microphone": what the simulated microphone hears; alone, its
 state). An error without `--mic`. In test runs too, until the next test's setup.
+`micwatch` (`MicFeed`): this connection is told `mic recording` and `mic idle` and sends what the microphone hears, `pcm RATE BASE64`
+and `end`. An error without `--mic`; ART has it too.
 
 `touch down X Y` starts a contact. While held, `touch second-down X Y [ID]` adds another finger in the same window (ID: its
 pointer id, 1 to 31, 1 when left out; one at a time). `touch move X Y [ID X Y]...` moves the first finger, and those named

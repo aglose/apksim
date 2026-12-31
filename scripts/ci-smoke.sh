@@ -1455,6 +1455,10 @@ device_net_cache_crossapp() {
   cp "$ROOT/testapks/sound-fixture/sound-fixture.apk" "$OUT/sound-fixture.apk"
   docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
     /checks/sound-check.py apksim
+  # The microphone hears what a program sends over the control port.
+  cp "$ROOT/testapks/mic-fixture/mic-fixture.apk" "$OUT/mic-fixture.apk"
+  docker run --rm --init --platform "$PLATFORM" -v "$OUT:/work" -v "$ROOT/scripts:/checks:ro" --entrypoint python3 "$IMAGE" \
+    /checks/mic-check.py --engine apksim apksim
   # Cross-app activities and services (docs/multi-app.md phases 3 and 4): the test app and the peer fixture, each in an
   # instance of its own, with crossapp-check.py as their system process: package visibility, a result across apps, a
   # refused activity, a pending result across a task switch that must arrive once; the peer's AIDL service bound and

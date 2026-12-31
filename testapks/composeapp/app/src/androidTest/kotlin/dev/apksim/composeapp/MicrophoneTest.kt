@@ -180,6 +180,27 @@ class MicrophoneTest {
     assertTrue(shell("apksim mic").contains("mic: off"))
   }
 
+  /** Also when the app reads as far as the first switch only after the second. */
+  @Test
+  fun eachSwitchIsHeardFromWhenItWasMade() {
+    shell("apksim mic off")
+    record(16_000, AudioFormat.CHANNEL_IN_MONO) { r ->
+      Thread.sleep(150)
+      shell("apksim mic synthetic")
+      val before = ShortArray(1_600)
+      assertEquals(1_600, r.read(before, 0, 1_600))
+      assertTrue(before.all { it == 0.toShort() })
+      Thread.sleep(150)
+      shell("apksim mic off")
+      val rest = ShortArray(16_000)
+      assertEquals(16_000, r.read(rest, 0, 16_000))
+      val from = rest.indexOfFirst { it != 0.toShort() }
+      assertTrue("heard from frame $from", from >= 700)
+      assertArrayEquals(AudioRecordProbeTest.generateSyntheticPcm(2_000), rest.copyOfRange(from, from + 2_000))
+      assertTrue("still heard after it was off", rest.takeLast(1_000).all { it == 0.toShort() })
+    }
+  }
+
   private fun hear(file: ByteArray) {
     wav.writeBytes(file)
     val answer = shell("apksim mic file ${wav.path}")

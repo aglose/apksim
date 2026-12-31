@@ -461,7 +461,7 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   Pass `--camera fake` or `--camera fake=IMAGE` (with optional `--camera-sizes`) for simulated back and
   front Camera2 devices (30 fps frames to `ImageReader`, `SurfaceTexture`, previews and encoder surfaces,
   controlled with `camera` commands; under the macOS sandbox `camera image PATH` only reads files allowed
-  by the launch profile). Pass `--mic synthetic` or `--mic FILE.wav` (and `mic` commands) for a simulated
+  by the launch profile). Pass `--mic synthetic`, `--mic live` or `--mic FILE.wav` (and `mic` commands, or a program's sound over `micwatch`) for a simulated
   microphone (`PackageManager.FEATURE_MICROPHONE`, `AudioRecord`, `Visualizer`); `--audio on|mute|off`
   controls playback. On Apple Silicon Macs, windowed `--audio on` plays `AudioTrack`, `SoundPool` and
   `MediaPlayer` through the default speaker. Headless and muted runs stay silent. Off also disables

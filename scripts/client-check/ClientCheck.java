@@ -154,7 +154,7 @@ public class ClientCheck {
     Path apk = Path.of("no.apk");
     try (ApksimInstance app = ApksimLaunch.of(fake("ok"), apk).output(line -> { throw new AssertionError(line); }).start()) {
       check("a listener's error does not stop the output being read", app.command("noise").equals("ok"), "no answer");
-      for (String feed : List.of("stream 80", " netwatch", "hostwatch", "audiowatch")) {
+      for (String feed : List.of("stream 80", " netwatch", "hostwatch", "audiowatch", "micwatch")) {
         try {
           check("refuses a feed", false, app.command(feed));
         } catch (IllegalArgumentException e) {

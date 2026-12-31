@@ -36,9 +36,11 @@ final class Control implements AutoCloseable {
   }
 
   volatile AudioFeed audio;
+  volatile Microphone microphone;  // null without --mic
 
   void restarted() {
     if (audio != null) audio.close();
+    if (microphone != null) microphone.close();
     for (Request request : pending) {
       String prefix = request.line.startsWith("checked ") ? "failed " : "";
       request.answer.complete(prefix + "error: app restarted");
@@ -130,6 +132,15 @@ final class Control implements AutoCloseable {
           audio.serve(s, in, out);
           return;
         }
+        if (line.equals("micwatch")) {
+          Microphone mic = microphone;
+          if (mic == null) {
+            out.println("error: no microphone (launch with --mic synthetic, live or FILE.wav)");
+            continue;
+          }
+          mic.serve(s, in, out);
+          return;
+        }
         Request r = new Request(line);
         requests.put(r);
         try {
@@ -149,5 +160,6 @@ final class Control implements AutoCloseable {
   @Override public void close() throws IOException {
     if (server != null) server.close();
     if (audio != null) audio.close();
+    if (microphone != null) microphone.close();
   }
 }

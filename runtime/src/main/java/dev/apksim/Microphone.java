@@ -1,18 +1,20 @@
 package dev.apksim;
 
 import android.media.AudioFormat;
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * The simulated microphone (`--mic off|synthetic|FILE.wav`, -Dapksim.mic; issue 1013). With anything but {@code off} the
+ * The simulated microphone (`--mic off|synthetic|live|FILE.wav`, -Dapksim.mic; issue 1013). With anything but {@code off} the
  * device declares android.hardware.microphone (SystemFeatures), AudioManager lists a built-in microphone (AudioDevices)
  * and AudioRecord ({@link ShadowSimAudioRecord}) hears the input at the pace of a real one: a pattern of whole numbers a
- * test can compute, or a WAV file. Off (the default) changes nothing. The `mic` command switches the input while the
- * app runs. The host's microphone is never opened.
+ * test can compute, a WAV file, or what a program sends ({@link MicFeed}; {@code live} is silence until then). Off (the
+ * default) changes nothing. The `mic` command switches the input while the app runs. The host's microphone is never opened.
  */
 final class Microphone {
   private Microphone() {}
@@ -25,13 +27,35 @@ final class Microphone {
     short at(long frame, int rate);
   }
 
+  /** An input, and when it was put in front of the microphone. Leads to the [next] one, for a recorder that is still behind. */
+  private static final class Source {
+    final Input input;
+    final long since;
+    volatile Source next;
+
+    Source(Input input, long since) {
+      this.input = input;
+      this.since = since;
+    }
+
+    /** This one and those after it until now, apart from what comes later: a stopped recorder would keep every WAV file to come. */
+    Source untilNow() {
+      Source first = new Source(input, since), last = first;
+      for (Source s = next; s != null; s = s.next) last = last.next = new Source(s.input, s.since);
+      return first;
+    }
+  }
+
   /** Apart, as every launch asks {@link #present} and most have no microphone. */
   private static final class Now {
     static final Input SILENCE = (frame, rate) -> 0;
     static final Input SYNTHETIC = (frame, rate) -> synthetic(frame);
-    static volatile Input input = SILENCE;
+    static volatile Source source = new Source(SILENCE, System.nanoTime());
     static volatile String name = "off";
+    static final MicFeed FEED = new MicFeed();
   }
+
+  private static final String NONE = "error: no microphone (launch with --mic synthetic, live or FILE.wav)";
 
   /** The launch's choice: whether the device has a microphone at all. */
   static boolean present() {
@@ -45,6 +69,7 @@ final class Microphone {
     String v = System.getProperty("apksim.mic");
     String error = null;
     if (v.equals("synthetic")) set(Now.SYNTHETIC, "synthetic");
+    else if (v.equals("live")) set(Now.SILENCE, "live");
     else error = file(v);
     if (error == null) return;
     System.err.println("[apksim] mic: " + error.substring("error: ".length()) + "; it hears silence");
@@ -53,10 +78,10 @@ final class Microphone {
 
   /** `mic [synthetic|file PATH|off]`: what the microphone hears, or (alone) its state. */
   static String command(String[] a) {
-    if (!present()) return Answers.failed("error: no microphone (launch with --mic synthetic or --mic FILE.wav)");
+    if (!present()) return Answers.failed(NONE);
     switch (a.length > 1 ? a[1] : "") {
       case "" -> {
-        return "mic: " + Now.name;
+        return state();
       }
       case "synthetic" -> set(Now.SYNTHETIC, "synthetic");
       case "off" -> set(Now.SILENCE, "off");
@@ -69,11 +94,27 @@ final class Microphone {
         return Answers.failed("usage: mic [synthetic|file PATH|off]");
       }
     }
-    return "mic: " + Now.name;
+    return state();
   }
 
-  private static void set(Input in, String as) {
-    Now.input = in;
+  private static String state() {
+    return "mic: " + Now.name + (Now.FEED.heard() ? ", but hears what a program sends (micwatch)" : "");
+  }
+
+  /** `micwatch`: this connection feeds the microphone until it ends. False when the device has none. */
+  static boolean serve(BufferedReader in, PrintWriter out) {
+    if (!present()) {
+      out.println(NONE);
+      return false;
+    }
+    Now.FEED.serve(in::readLine, out);
+    return true;
+  }
+
+  private static synchronized void set(Input in, String as) {
+    Source next = new Source(in, System.nanoTime());
+    Now.source.next = next;
+    Now.source = next;
     Now.name = as;
   }
 
@@ -150,7 +191,9 @@ final class Microphone {
   /**
    * One AudioRecord's hearing. A frame is there once it would have been heard, counted from startRecording() in real
    * time, and none is lost: an app that reads late gets everything, where a device's buffer would have run over. Each
-   * startRecording() hears the input from its beginning, and so does a recording during which the input is switched.
+   * startRecording() hears the input from its beginning, and a recording during which the input is switched hears
+   * the new one's beginning from then on, also when it is read later. What a
+   * program sends has no beginning: it is heard as it comes, over the input, which goes on under it.
    */
   static final class Capture {
     private final int rate;
@@ -161,7 +204,7 @@ final class Microphone {
     private long startedAt;
     private long stoppedAt;
     private long frames;  // read since startRecording()
-    private Input heard;
+    private Source heard;
     private long heardFrom;  // the frame at which [heard] began
 
     Capture(int rate, int channels, int encoding) {
@@ -173,17 +216,20 @@ final class Microphone {
     synchronized void start() {
       if (running) return;
       running = true;
+      Now.FEED.recording(this, true);
       recording++;
       startedAt = System.nanoTime();
       frames = heardFrom = 0;
-      heard = null;
+      heard = Now.source;
     }
 
     /** Ends a blocked read too, with what there was. */
     synchronized void stop() {
       if (!running) return;
       running = false;
+      Now.FEED.recording(this, false);
       stoppedAt = System.nanoTime();
+      heard = heard.untilNow();
       notifyAll();
     }
 
@@ -191,13 +237,17 @@ final class Microphone {
     synchronized int read(ByteBuffer out, int bytes, boolean blocking) {
       int frameBytes = channels * (floats ? 4 : 2);
       int n = await(bytes / frameBytes, blocking);
-      Input now = Now.input;
-      if (now != heard) {
-        heard = now;
-        heardFrom = frames;
+      short[] sound = new short[n];
+      for (int i = 0; i < n; i++) {
+        long f = frames + i;
+        // Each switch from when it was made, which a read may be behind.
+        for (Source next; (next = heard.next) != null && (next.since - startedAt) / 1000 * rate / 1_000_000 <= f; heardFrom = f) heard = next;
+        sound[i] = heard.input.at(f - heardFrom, rate);
       }
-      for (int i = 0, at = 0; i < n; i++, frames++) {
-        short s = now.at(frames - heardFrom, rate);
+      Now.FEED.over(sound, n, startedAt, frames, rate);
+      frames += n;
+      for (int i = 0, at = 0; i < n; i++) {
+        short s = sound[i];
         for (int c = 0; c < channels; c++, at += floats ? 4 : 2) {
           if (floats) out.putFloat(at, s / 32768f);
           else out.putShort(at, s);
@@ -208,7 +258,8 @@ final class Microphone {
 
     private long ready() {
       if (startedAt == 0) return 0;
-      long nanos = (running ? System.nanoTime() : stoppedAt) - startedAt;
+      // Once stopped it awaits no late piece.
+      long nanos = (running ? Now.FEED.until(System.nanoTime()) : stoppedAt) - startedAt;
       return nanos / 1_000_000_000L * rate + nanos % 1_000_000_000L * rate / 1_000_000_000L - frames;
     }
 

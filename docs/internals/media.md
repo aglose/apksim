@@ -71,13 +71,14 @@ than the track buffer reaches listeners in order while the writer is still waiti
 `AudioMediaParityTest` checks a 57,600-frame ramp, the MediaSync startup lock and overdue player
 events. Pass the debug composeapp APK to also check decoded asset and raw resource playback.
 `SoundTest` supplies a host output snapshot, including an empty list, and checks routing.
-`AudioMediaParityTest` plays back synthetic and WAV recordings after switching the mic off.
+`AudioMediaParityTest` plays back synthetic and WAV recordings after switching the mic off, and one of what a program
+sent over `micwatch`.
 
 On macOS ARM64, ART also exposes `MediaCodec` video/audio encoders and decoders (`MacCodecs` / `MediaCodecPeer`),
 persistent encoder input surfaces (`MediaCodec.createPersistentInputSurface`, `setInputSurface`), and `MediaRecorder`
 (MP4/3GP muxing of surface video via H.264 `MediaCodec` + timed AAC-LC audio via `MediaMuxer`, plus Camera2 recorder
-surfaces). Across platforms, ART implements the simulated microphone (`--mic off|synthetic|FILE.wav`, `mic` control
-and `adb shell apksim mic` commands, `AudioRecord`, `PackageManager.FEATURE_MICROPHONE`), `--audio on|mute|off`,
+surfaces). Across platforms, ART implements the simulated microphone (`--mic off|synthetic|live|FILE.wav`, `mic` control
+and `adb shell apksim mic` commands, `micwatch` below, `AudioRecord`, `PackageManager.FEATURE_MICROPHONE`), `--audio on|mute|off`,
 `android.media.audiofx.Visualizer`, `MediaSync` / `SyncParams` / `MediaTimestamp` / `MediaPlayer` `PlaybackParams`
 and HTTP/WAV data sources, and writable `GuestMedia` (`MediaStore` insert/query/update/delete/scan/generation and
 `apksim.pushed` xattr ownership). Checked by `AudioMediaParityTest` and the `Media*`, `MicrophoneTest`,
@@ -590,7 +591,7 @@ to its handler (the main thread's without one), as a device; Robolectric called 
 adds through Robolectric's shadow are still told from inside its call, not on the handler.
 
 ## Microphone
-`--mic off|synthetic|FILE.wav` (`Microphone`, `ShadowSimAudioRecord`; -Dapksim.mic, warm launches too) declares
+`--mic off|synthetic|live|FILE.wav` (`Microphone`, `ShadowSimAudioRecord`; -Dapksim.mic, warm launches too) declares
 android.hardware.microphone and lists a built-in microphone in `getDevices`. AudioRecord then hears `synthetic`, a pattern
 of whole numbers a test computes for itself, or a 16-bit PCM WAV file: its channels mixed into one, resampled by linear
 interpolation to the recorder's rate, heard once and followed by silence. The Mac sandbox keeps the runtime from reading
@@ -603,13 +604,35 @@ follow real time, counted from startRecording(), also in a test run, whose simul
 blocking read lasts as long as its sound and `stop()` ends it (with 0 when the next startRecording() is there first), a
 non-blocking one answers what there is, and a ByteBuffer that is not direct gets 0. Nothing is lost
 when an app reads late, where a device's buffer runs over, so a slow machine hears the same samples. Each
-startRecording() begins the input again. Robolectric's `ShadowAudioRecord` is final, so `ShadowSimAudioRecord` stands in its
+startRecording() begins the input again, and a switch is heard from when it was made, however late the app reads. Robolectric's `ShadowAudioRecord` is final, so `ShadowSimAudioRecord` stands in its
 place and asks it for its source: one set with `setSource` wins, and without `--mic` everything is as below.
 
 Checked: `AudioRecordProbeTest#syntheticMicrophoneEndToEndAcceptance` and `MicrophoneTest` (`-e mic synthetic -- --mic
 synthetic`; ci-tests.sh). Not done: `MediaRecorder` (its AAC track is still silence, getMaxAmplitude 0) and AAudio or
 OpenSL ES input, `SpeechRecognizer`, `getTimestamp`, marker and period callbacks, `getRoutedDevice`, `getMicrophones`, a
 permission revoked while recording.
+
+`micwatch` (`MicFeed`, both engines) makes a control connection the microphone's source, for a program with a sound of its
+own: a test, or a page or window that has the person's microphone. apksim never opens that one itself, so asking the
+person is the program's part. It is told `mic recording` and `mic idle` (the state now first), so it can ask only when an
+app records, and sends `pcm RATE BASE64`: 16-bit little-endian PCM of one channel, at 8 to 192 kHz. From the first such line until `end`, or until it
+hangs up, AudioRecord and ART's MediaRecorder hear that instead of `--mic`'s input, which goes on under it; what was sent before the end is still heard. `--mic live` is silence until then. The
+program that sent last wins, and what an earlier one had sent ahead is dropped. A wrong line is answered with `error: micwatch: ...`; right ones get no
+answer. ART ends a connection whose line is longer than 64 KB, so send tenths of a second.
+
+Pieces are heard one after the other from the moment the first came. A recorder that has caught up waits for a late piece,
+half a second at most; then it gets silence for what is missing, and the next piece is heard from when it comes. Pieces that a stall
+held back and that then come at once keep their own pace, so the sound stays that much later until `end`. Ten seconds are
+kept for an app that reads late, and what comes more than ten seconds ahead is dropped. A recorder at a lower rate hears the mean of
+the samples between two of its own, so a voice at 48 kHz aliases less at 16. ART's MediaRecorder leaves what a
+late piece may still fill for its next turn, and takes what there is when it pauses or stops. It hears in real time: when a test run skips Android's clock ahead, what is missing at the end is silence, or goes on with `--mic`'s input when no program is heard. The `restart` command makes the activities again in the same process on both engines: the connection stays, and so does what it sent. An app that restarts itself (`Restarts`, ART's `AppRestarts`) gets a new process or guest, which ends the feed, as the app's end does: the program connects again. `apksim serve`
+does not pass it on to a tab.
+
+Checked: `scripts/mic-check.py` on each engine: testapks/mic-fixture's 16 kHz AudioRecord hears 700 Hz sent at 44.1 kHz, without a
+gap where a piece came 0.3 s late; a second program takes over, also from one that sent seconds ahead; `end` and a lost connection give the
+microphone back; refused without `--mic`. ART's MediaRecorder: `AudioMediaParityTest`, on a Mac. Not done: the default engine's MediaRecorder,
+which still records silence and gives no `mic recording`; an app's other processes (`android:process`), each of which has a
+microphone of its own that no feed reaches; a call for it in the JVM client.
 
 Without `--mic` (issue 1013): `AudioRecordProbeTest` in the test app records the no-input baseline
 (`FEATURE_MICROPHONE` is false, `GET_DEVICES_INPUTS` is empty, `AudioRecord` falls through to Robolectric's

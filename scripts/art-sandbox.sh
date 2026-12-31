@@ -67,7 +67,7 @@ art_sandbox() {
       -Dapksim.camera=fake=*) files+=("${e#*=fake=}") ;;
       -Dapksim.mic=*)
         case "${e#*=}" in
-          off|synthetic) ;;
+          off|synthetic|live) ;;
           *) files+=("${e#*=}") ;;
         esac ;;
       -Dapksim.deviceProfile.*=*) files+=("${e#*=}") ;;

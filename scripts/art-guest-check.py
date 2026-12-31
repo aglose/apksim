@@ -647,7 +647,8 @@ def suite(args, check):
             "aFileIsHeardOnceThenSilence channelsAreMixedAndCopied aFileIsResampledToTheRecordersRate "
             "floatsBytesAndDirectBuffersHoldTheSameSound readsKeepTheMicrophonesPace "
             "stopEndsABlockedReadAndStartBeginsAgain startRightAfterStopDoesNotKeepABlockedRead "
-            "aBufferThatIsNotDirectGetsNothing offIsSilenceAndABadFileChangesNothing"),
+            "aBufferThatIsNotDirectGetsNothing offIsSilenceAndABadFileChangesNothing "
+            "eachSwitchIsHeardFromWhenItWasMade"),
         "AudioRecordProbeTest": (
             "syntheticPatternAssertionRejectsSilenceAndWrongPatterns "
             "syntheticMicrophoneEndToEndAcceptance"),

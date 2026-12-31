@@ -1,19 +1,25 @@
 package dev.apksim.art;
 
+import dev.apksim.MicFeed;
 import dev.apksim.video.MacCodecs;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.Reader;
+import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Simulated microphone (`--mic off|synthetic|FILE.wav`) and AudioRecord PCM capture.
+ * Simulated microphone (`--mic off|synthetic|live|FILE.wav`) and AudioRecord PCM capture. A program's own sound comes
+ * over `micwatch` ({@link MicFeed}); `live` is silence until then.
  * The host's microphone is never opened.
  */
-final class Microphone {
+final class Microphone implements AutoCloseable {
   static final String FEATURE = "android.hardware.microphone";
   private static final long MAX_BYTES = 256L << 20;
   private static final int SETUP_INVALID_FORMAT = -18, SETUP_NATIVE_INIT_FAILED = -20;
@@ -35,16 +41,40 @@ final class Microphone {
     short at(long frame, int rate);
   }
 
+  /** An input, and when it was put in front of the microphone. Leads to the [next] one, for a recorder that is still behind. */
+  private static final class Source {
+    final Input input;
+    final long since;
+    volatile Source next;
+
+    Source(Input input, long since) {
+      this.input = input;
+      this.since = since;
+    }
+
+    /** This one and those after it until now, apart from what comes later: a stopped recorder would keep every WAV file to come. */
+    Source untilNow() {
+      Source first = new Source(input, since), last = first;
+      for (Source s = next; s != null; s = s.next) last = last.next = new Source(s.input, s.since);
+      return first;
+    }
+  }
+
   private static final Input SILENCE = (frame, rate) -> 0;
   private static final Input SYNTHETIC = (frame, rate) -> synthetic(frame);
 
-  private volatile Input input = SILENCE;
+  private volatile Source source = new Source(SILENCE, System.nanoTime());
   private volatile String name = "off";
+  private final MicFeed feed = new MicFeed();
+  private final CopyOnWriteArrayList<Socket> programs = new CopyOnWriteArrayList<>();  // on `micwatch`
+  private volatile boolean closed;
 
   private Microphone(Vm vm) {
     String mode = vm.framework.context.identity.mic().mode();
     if (mode.equals("synthetic")) {
       set(SYNTHETIC, "synthetic");
+    } else if (mode.equals("live")) {
+      set(SILENCE, "live");
     } else if (!mode.equals("off")) {
       String error = loadHostFile(mode);
       if (error != null) {
@@ -58,14 +88,31 @@ final class Microphone {
     return vm.state(Microphone.class, Microphone::new);
   }
 
+  /** `micwatch`: the connection feeds the microphone until it ends, or the app does. */
+  void serve(Socket socket, Reader in, PrintWriter out) {
+    programs.add(socket);
+    try {
+      if (closed) out.println("error: micwatch: the app is restarting");
+      else feed.serve(() -> Control.read(in), out);
+    } finally {
+      programs.remove(socket);
+    }
+  }
+
+  @Override public void close() {
+    closed = true;
+    for (Socket program : programs) {
+      try { program.close(); } catch (IOException ignored) {}
+    }
+  }
+
   private final java.util.Set<Recording> recordings = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
 
   private synchronized void set(Input in, String as) {
-    for (Recording r : recordings) {
-      if (!r.paused) r.capture(r.elapsed + (System.nanoTime() - r.start) / 1000);
-      r.origin = r.frames;
-    }
-    input = in;
+    for (Recording r : recordings) r.turn(in);
+    Source next = new Source(in, System.nanoTime());
+    source.next = next;
+    source = next;
     name = as;
   }
 
@@ -97,7 +144,7 @@ final class Microphone {
 
   String command(String arg) {
     String trimmed = arg == null ? "" : arg.trim();
-    if (trimmed.isEmpty()) return "mic: " + name;
+    if (trimmed.isEmpty()) return "mic: " + name + (feed.heard() ? ", but hears what a program sends (micwatch)" : "");
     if (trimmed.equals("synthetic")) {
       set(SYNTHETIC, "synthetic");
       return "mic: " + name;
@@ -170,12 +217,18 @@ final class Microphone {
     }
   }
 
+  private record Turn(long at, Input to) {}
+
   /** Synthetic and WAV inputs are deterministic. Consume each interval up to a source change,
    * pause or stop, even if the guest main looper was blocked for the entire recording. */
   private final class Recording {
     final MacCodecs encoder;
     final int channels, rate;
-    long frames, origin, elapsed, start = System.nanoTime();
+    /** What it hears from [origin] on, then what it turns to at later frames: those that a program is behind with are captured later. */
+    Input input = source.input;
+    final java.util.ArrayDeque<Turn> turns = new java.util.ArrayDeque<>();
+    long frames, origin;
+    long began = System.nanoTime(); // where the recording's time 0 lies, as if it had not paused
     boolean paused, drained;
 
     Recording(int rate, int channels, int bitrate) {
@@ -186,13 +239,43 @@ final class Microphone {
       encoder.poll(); // MediaRecorder has already supplied the AudioSpecificConfig to the muxer.
     }
 
-    void capture(long us) {
-      long end = us * rate / 1_000_000;
+    /** The microphone hears [to] from now on. */
+    void turn(Input to) {
+      long at = frames;
+      if (!paused) {
+        long us = (System.nanoTime() - began) / 1000;
+        capture(us, false);
+        at = Math.max(frames, us * rate / 1_000_000);
+      }
+      while (!turns.isEmpty() && turns.peekLast().at >= at) turns.removeLast(); // never heard, as when paused
+      turns.add(new Turn(at, to));
+    }
+
+    private short hear(long frame) {
+      while (!turns.isEmpty() && turns.peek().at <= frame) {
+        origin = turns.peek().at;
+        input = turns.poll().to;
+      }
+      return input.at(frame - origin, rate);
+    }
+
+    /** Up to [us] of the recording, as far as real time has come. Unless that is [all], what a program may still send is left for later. */
+    void capture(long us, boolean all) {
+      long now = System.nanoTime();
+      record(Math.min(us, ((all ? now : feed.until(now)) - began) / 1000) * rate / 1_000_000, true);
+      // Android's clock may have skipped ahead. No program spoke then.
+      if (all) record(us * rate / 1_000_000, false);
+    }
+
+    private void record(long end, boolean real) {
       while (frames < end) {
         int count = (int) Math.min(1024, end - frames);
         ByteBuffer pcm = ByteBuffer.allocate(count * channels * 2).order(ByteOrder.LITTLE_ENDIAN);
-        for (int i = 0; i < count; i++) {
-          short sample = input.at(frames + i - origin, rate);
+        short[] sound = new short[count];
+        for (int i = 0; i < count; i++) sound[i] = hear(frames + i);
+        if (real) feed.over(sound, count, began, frames, rate);
+        else if (feed.heard()) java.util.Arrays.fill(sound, (short) 0);
+        for (short sample : sound) {
           for (int c = 0; c < channels; c++) pcm.putShort(sample);
         }
         encoder.queue(pcm.array(), frames * 1_000_000 / rate, 0);
@@ -221,6 +304,7 @@ final class Microphone {
               && (int) a[1] <= 48000 && MacCodecs.supported("audio/mp4a-latm", true)) {
             r = new Recording((int) a[1], (int) a[2], (int) a[3]);
             recordings.add(r);
+            feed.recording(r, true);
             self.data = r;
             return 1;
           }
@@ -228,16 +312,16 @@ final class Microphone {
         }
         case "captureMic(JZ)V" -> {
           if (r != null) {
-            r.elapsed = (long) a[1];
-            if (!r.paused) r.capture(r.elapsed);
+            if (r.paused) r.began = System.nanoTime() - (long) a[1] * 1000;
+            else r.capture((long) a[1], (int) a[3] != 0);
             r.paused = (int) a[3] != 0;
-            r.start = System.nanoTime();
           }
         }
         case "nextAac(Z)[B" -> { return r == null ? null : r.next((int) a[1] != 0); }
         case "closeMic()V" -> {
           if (r != null) {
             recordings.remove(r);
+            feed.recording(r, false);
             r.encoder.close();
             self.data = null;
           }
@@ -254,7 +338,7 @@ final class Microphone {
     private boolean running;
     private int recording;
     private long startedAt, stoppedAt, frames, heardFrom;
-    private Input heard;
+    private Source heard;
 
     Capture(int rate, int channels, int encoding) {
       this.rate = rate;
@@ -265,16 +349,19 @@ final class Microphone {
     synchronized void start() {
       if (running) return;
       running = true;
+      feed.recording(this, true);
       recording++;
       startedAt = System.nanoTime();
       frames = heardFrom = 0;
-      heard = null;
+      heard = source;
     }
 
     synchronized void stop() {
       if (!running) return;
       running = false;
+      feed.recording(this, false);
       stoppedAt = System.nanoTime();
+      heard = heard.untilNow();
       notifyAll();
     }
 
@@ -285,13 +372,17 @@ final class Microphone {
     synchronized int read(ByteBuffer out, int bytes, boolean blocking) {
       int frameBytes = channels * (floats ? 4 : 2);
       int n = await(bytes / frameBytes, blocking);
-      Input now = input;
-      if (now != heard) {
-        heard = now;
-        heardFrom = frames;
+      short[] sound = new short[n];
+      for (int i = 0; i < n; i++) {
+        long f = frames + i;
+        // Each switch from when it was made, which a read may be behind.
+        for (Source next; (next = heard.next) != null && (next.since - startedAt) / 1000 * rate / 1_000_000 <= f; heardFrom = f) heard = next;
+        sound[i] = heard.input.at(f - heardFrom, rate);
       }
-      for (int i = 0, at = 0; i < n; i++, frames++) {
-        short s = now.at(frames - heardFrom, rate);
+      feed.over(sound, n, startedAt, frames, rate);
+      frames += n;
+      for (int i = 0, at = 0; i < n; i++) {
+        short s = sound[i];
         for (int c = 0; c < channels; c++, at += floats ? 4 : 2) {
           if (floats) out.putFloat(at, s / 32768f);
           else out.putShort(at, s);
@@ -302,7 +393,8 @@ final class Microphone {
 
     private long ready() {
       if (startedAt == 0) return 0;
-      long nanos = (running ? System.nanoTime() : stoppedAt) - startedAt;
+      // Once stopped it awaits no late piece.
+      long nanos = (running ? feed.until(System.nanoTime()) : stoppedAt) - startedAt;
       return nanos / 1_000_000_000L * rate + nanos % 1_000_000_000L * rate / 1_000_000_000L - frames;
     }
 

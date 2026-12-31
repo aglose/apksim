@@ -181,6 +181,11 @@ final class Control {
           out.println(answer(decision, Answers.isFailed(decision), checked));
           continue;
         }
+        if (args[0].equals("micwatch")) {
+          // micwatch: this connection is told when the app records and feeds its microphone, `pcm RATE BASE64` (MicFeed).
+          if (!Microphone.serve(in, out)) continue;  // refused: still a control connection
+          return;
+        }
         if (args[0].equals("tabshell")) {
           // tabshell: an adb shell line from a browser tab (TabShell), run here: its commands wait for Host's loop.
           String reply = TabShell.run(args);

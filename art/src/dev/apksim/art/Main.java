@@ -871,6 +871,7 @@ public final class Main {
     vm.framework.gaps.on = !gapsFail;
     environment.initialize(vm, profile);
     if (port >= 0) control.audio = AudioFeed.of(vm);
+    if (port >= 0 && !mic.equals("off")) control.microphone = Microphone.of(vm);
     if (adbPort >= 0) AdbListeners.enable(vm);
     // One process runs one app. Its library formats and compares with the app's locale.
     java.util.Locale.setDefault(vm.resources.locale());
