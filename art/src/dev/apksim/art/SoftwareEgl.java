@@ -420,7 +420,7 @@ final class SoftwareEgl {
     long now = System.nanoTime(), due = s.shown + s.interval * vm.framework.frameNanos();
     if (s.window == null || !s.window.watched || s.interval == 0 || s.shown == 0 || due <= now) { s.shown = now; return; }
     s.shown = due;
-    for (; now < due && !Thread.currentThread().isInterrupted(); now = System.nanoTime()) java.util.concurrent.locks.LockSupport.parkNanos(due - now);
+    for (; now < due && !Thread.currentThread().isInterrupted(); now = System.nanoTime()) Pacing.park(due - now);
   }
 
   private synchronized Object locked(Vm vm, String name, String type, Object[] a) {

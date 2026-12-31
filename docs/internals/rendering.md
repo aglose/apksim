@@ -297,6 +297,15 @@ wait for the swap interval, outside the EGL lock. `FramePacingTest` and `LooperT
 the scheduling grid with a test clock. `-Dapksim.art.benchFrames=true` also samples live throughput.
 `ArmNativeLibsTest` compares timestamps across Java, ARM64 and Choreographer.
 
+On Windows with HotSpot 17–23, an 8 ms queue poll or park can take 15.6 ms. For waits
+under 40 ms, `Pacing` uses steps of 1–9 ms with the finer timer of `Object.wait` (the main
+loop) or `Thread.sleep` (EGL swaps and idle traversal). `Control.WindowsQueue` wakes the
+main loop on both put and offer. It checks for queued work under the monitor before waiting
+so an arrival between poll and wait cannot be lost. Long waits still block on the queue.
+On Windows 10 x64, JDK 22, three alternating headless launches per build of `shadow-fixture`
+gave 64.8 then 120.0 fps and p95 intervals of 15.6 then 9.0 ms (medians, `frames` after
+700 ms then again after 3 s). These are guest UI frames. JDK 25 already kept pace.
+
 ## Code notes
 - The host draws into its own surface. An ordinary hardware window has no valid ViewRootImpl surface on which to
   submit its frame commit callbacks. Before each main-looper hardware window's `dispatchOnDraw`,

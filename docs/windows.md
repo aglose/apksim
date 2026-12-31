@@ -94,6 +94,10 @@ checkout with the same JVM settings and arguments, using a different control por
 java "@art\jvm.options" -jar work\art.jar --engine art --headless --control 7400 app.apk
 ```
 
+Use `frames` twice during an animation to measure [guest frame timing](art.md#frames-per-second).
+On Windows with JDK 17–23 the interpreter uses short, finer-grained waits so the default
+120 Hz pace can fit between Windows timer ticks. Headless figures exclude window painting.
+
 Measure cold starts and the working set five seconds after the first frame with the same direct Java launch.
 
 ```powershell

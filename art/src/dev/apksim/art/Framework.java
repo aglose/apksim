@@ -545,7 +545,7 @@ final class Framework {
     if (skipsIdle) skip(nextFrameNs - nowNanos());
     while ((left = nextFrameNs - nowNanos()) > 0) {
       if (Thread.currentThread().isInterrupted()) return;
-      java.util.concurrent.locks.LockSupport.parkNanos(Pacing.step(left));
+      Pacing.park(Pacing.step(left));
     }
     turn();
   }

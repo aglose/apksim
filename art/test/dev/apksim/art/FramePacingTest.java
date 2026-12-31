@@ -223,6 +223,17 @@ public final class FramePacingTest {
 
   public static void main(String[] args) throws Exception {
     pace();
+    try (Control control = new Control(-1, null)) {
+      long frame = 8_333_333L, start = System.nanoTime();
+      check(control.poll(frame) == null && System.nanoTime() - start >= frame, "early frame");
+      var input = new Control.Request("ping");
+      control.requests.add(input);
+      check(control.poll(frame) == input, "input lost during a frame wait");
+      input.answer().complete("pong");
+      Thread.currentThread().interrupt();
+      Pacing.park(frame);
+      check(Thread.interrupted(), "frame wait swallowed an interrupt");
+    }
     Path file = Path.of("testapks/graphics-fixture/graphics-fixture.apk");
     postedLayouts(file);
     var apk = Apk.read(file);
@@ -242,6 +253,10 @@ public final class FramePacingTest {
     live.resources.configure(file, "en-US");
     live.framework.manifest = apk.manifest();
     live.framework.launch("Landroid/app/Activity;");
+    try (Control control = new Control(-1, null)) { benchmark(live, control); }
+  }
+
+  private static void benchmark(Vm live, Control control) throws InterruptedException {
     int startFrames = live.framework.frames();
     long t0 = System.nanoTime(), tEnd = t0 + 500_000_000L;
     int wakes = 0;
@@ -250,7 +265,7 @@ public final class FramePacingTest {
       live.framework.turn();
       live.framework.invalidate(); // simulates a view requesting the next frame during draw
       long waitNs = live.framework.nextDelayNanos();
-      if (waitNs > 0) java.util.concurrent.locks.LockSupport.parkNanos(waitNs);
+      if (waitNs > 0) control.poll(waitNs);
       wakes++;
     }
     int liveFrames = live.framework.frames() - startFrames;

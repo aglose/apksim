@@ -14,7 +14,19 @@ final class Control implements AutoCloseable {
     Request(String line) { this(line, false); }
     Request(String line, boolean window) { this(line, new CompletableFuture<>(), new CountDownLatch(1), window); }
   }
-  final BlockingQueue<Request> requests = new ArrayBlockingQueue<>(64);
+  // A short Object.wait uses the finer timer on older Windows JDKs. Wake it for input
+  // and guest messages. Never hold this monitor across a put into a full queue.
+  private static final class WindowsQueue extends ArrayBlockingQueue<Request> {
+    WindowsQueue() { super(64); }
+    private synchronized void wake() { notifyAll(); }
+    @Override public void put(Request r) throws InterruptedException { super.put(r); wake(); }
+    @Override public boolean offer(Request r) {
+      if (!super.offer(r)) return false;
+      wake();
+      return true;
+    }
+  }
+  final BlockingQueue<Request> requests = Pacing.COARSE_TIMER ? new WindowsQueue() : new ArrayBlockingQueue<>(64);
   // A restart keeps the socket. End waits already removed from the queue, including settle
   // and late accessibility trees, so a driver can send its next command to the new guest.
   private final java.util.Set<Request> pending = ConcurrentHashMap.newKeySet();
@@ -22,8 +34,12 @@ final class Control implements AutoCloseable {
   private Request take(long until) throws InterruptedException {
     for (;;) {
       long left = until - System.nanoTime();
-      Request request = requests.poll(Pacing.step(left), TimeUnit.NANOSECONDS);
+      long sleep = Pacing.windowsSleepMillis(left);
+      Request request = requests.poll(sleep > 0 ? 0 : Pacing.step(left), TimeUnit.NANOSECONDS);
       if (request != null || left <= 0) return request;
+      if (sleep > 0) synchronized (requests) {
+        if (requests.isEmpty()) requests.wait(sleep);
+      }
     }
   }
 
