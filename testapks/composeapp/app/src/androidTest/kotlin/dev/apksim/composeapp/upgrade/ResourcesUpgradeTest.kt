@@ -18,6 +18,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -399,6 +400,61 @@ class ResourcesUpgradeTest {
       assertEquals(60 to 58, frame.width to frame.height)
       assertEquals(4 to 8, child.left to child.top)
     }
+  }
+
+  /** The sides of a nine patch from mdpi are twice as wide in a window too: the 7th pixel is still its side. */
+  @Test
+  fun aNinePatchIsScaledInAWindowToo() {
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+      lateinit var view: View
+      scenario.onActivity { activity ->
+        view = View(activity).apply { background = phone.getDrawable(R.drawable.upg_patch) }
+        activity.setContentView(FrameLayout(activity).apply { addView(view, FrameLayout.LayoutParams(124, 64, Gravity.CENTER)) })
+      }
+      scenario.awaitShown(RED, "the side", atX = 6.5f / 124) { view }
+      scenario.awaitShown(BLUE, "the middle", atX = 12.5f / 124) { view }
+    }
+  }
+
+  /** Two APKs with another picture under the same name and path, read in turn. */
+  @Test
+  fun picturesOfTwoApksWithOnePathAreTold() {
+    val app = instrumentation.targetContext
+    repeat(2) {
+      assertColor(RED, app.getDrawable(AppR.drawable.upg_shared)!!.drawn(8, 8).getPixel(4, 4), "the app's")
+      assertColor(BLUE, phone.getDrawable(R.drawable.upg_shared)!!.drawn(8, 8).getPixel(4, 4), "the test APK's")
+    }
+  }
+
+  @Test
+  fun assetsAreListedFromTheRootAndFromAFolder() {
+    for (assets in listOf(phone.assets, instrumentation.context.assets)) {
+      val root = assets.list("")!!.toList()
+      assertTrue("$root", root.containsAll(listOf("signing", "test_fixture.json")))
+      assertTrue("unsigned.apk" in assets.list("signing")!!)
+      assertEquals(0, assets.list("missing")!!.size)
+    }
+  }
+
+  /** While a layout of the test APK is inflated, the app's own context answers from the app, and the test APK's as before. */
+  @Test
+  fun theAppsContextIsAskedWhileAnotherApksLayoutIsInflated() {
+    val app = instrumentation.targetContext
+    val name = app.getString(AppR.string.app_name)
+    val seen = mutableListOf<String>()
+    instrumentation.runOnMainSync {
+      val context = uiContext(app, res, R.style.UpgTheme)
+      val inflater = LayoutInflater.from(context).cloneInContext(context)
+      inflater.factory = LayoutInflater.Factory { _, _, _ ->
+        seen += app.getString(AppR.string.app_name)
+        seen += app.resources.getString(AppR.string.app_name)
+        seen += context.getString(R.string.upg_precedence)
+        null
+      }
+      inflater.inflate(R.layout.upg_badges, null)
+    }
+    assertTrue("the factory was asked", seen.isNotEmpty())
+    assertEquals(setOf(name, "default"), seen.toSet())
   }
 
   /** A font family whose A is a block half an em wide, and a whole one in bold: the text's width says which was used. */

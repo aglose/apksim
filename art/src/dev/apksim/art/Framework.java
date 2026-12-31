@@ -612,11 +612,13 @@ final class Framework {
 
   private Object inScope(String owner, MethodKey called, Object receiver, Object[] a) {
     Resources.Scope scope = vm.resources.scoped && receiver instanceof Obj self ? Contexts.scope(vm, self, called.name) : null;
-    if (scope == null) return answer(owner, called, receiver, a);
-    Resources.Entered before = vm.resources.enter(scope);
+    if (scope == null && !(vm.resources.scoped && receiver instanceof Obj self && vm.resources.entered() && Contexts.host(vm, self, called.name)))
+      return answer(owner, called, receiver, a);
+    Resources.Entered before = scope == null ? vm.resources.enterOwn() : vm.resources.enter(scope);
     try {
       Object result = answer(owner, called, receiver, a);
-      if (result instanceof Obj made && (made.type.equals(Themes.THEME) || made.type.equals(Themes.ARRAY))) Contexts.keep(made, scope);
+      if (result instanceof Obj made && (made.type.equals(Themes.ARRAY) || made.type.equals(Themes.THEME) && Contexts.owns((Obj) receiver, called.name, made)))
+        Contexts.keep(made, scope);
       return result;
     } finally {
       vm.resources.leave(before);

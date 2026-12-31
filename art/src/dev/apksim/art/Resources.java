@@ -17,6 +17,7 @@ final class Resources {
   private Source own = new Source(null, null, 0);
   /** What apps added, in the order of the bases of their string indexes. */
   private final List<Source> added = new java.util.concurrent.CopyOnWriteArrayList<>();
+  private final Map<String, Source> named = new HashMap<>(); // by path: what the file there last was
   /** The name the app knows the APK by, when that is not the installed app's. */
   String path;
   private final Vm.Obj assets = new Vm.Obj(ASSETS);
@@ -54,6 +55,8 @@ final class Resources {
     private Table table;
     private boolean read;
     String name, stamp; // null: the installed app's
+    private long content; // a checksum: a file that is written again with the same bytes is the same APK
+    private Source same; // under another name or stamp, whose table this one shares
 
     Source(Path apk, ApkIndex files, int base) {
       this.apk = apk;
@@ -64,6 +67,7 @@ final class Resources {
     String path() { return name != null ? name : path != null ? path : vm.framework.context.sourceDir(); }
 
     synchronized Table table() {
+      if (same != null) return same.table();
       if (read || files == null) return table;
       try {
         ApkIndex.Entry entry = files.entry("resources.arsc");
@@ -89,30 +93,64 @@ final class Resources {
   /** {@code addAssetPath}: the cookie of the APK, or 0 when there is none. */
   private int add(Assets to, String name) {
     if (name == null) throw new Vm.Thrown(new NullPointerException("path"));
+    synchronized (added) { return addOnly(to, name); } // a table's base is its place in the list
+  }
+
+  private int addOnly(Assets to, String name) {
     for (Source s : to.sources) if (s.path().equals(name)) return 2 + to.sources.indexOf(s);
     Source found = name.equals(own.path()) ? own : null;
     String stamp = vm.storage.stamp(name);
-    for (Source s : added) if (found == null && s.path().equals(name) && java.util.Objects.equals(s.stamp, stamp)) found = s;
+    Source last = named.get(name);
+    if (found == null && last != null && java.util.Objects.equals(last.stamp, stamp)) found = last;
     if (found == null) {
       Resources test = vm.instrumentation == null ? null : vm.instrumentation.test;
-      int base = Table.PLATFORM + (added.size() + 1 << 24);
-      if (base < 0) throw new UnsupportedOperationException("more than 62 APKs with resources");
       try {
-        if (test != null && name.equals(test.own.path())) found = new Source(test.own.apk, test.own.files, base);
+        if (test != null && name.equals(test.own.path())) added.add(found = new Source(test.own.apk, test.own.files, nextBase()));
         else {
           Path copy = vm.storage.archive(name);
           if (copy == null) return 0;
-          ApkIndex index = new ApkIndex(copy);
-          index.entry("resources.arsc"); // fails when it is no APK
-          found = new Source(copy, index, base);
+          long content = checksum(copy);
+          Source had = null;
+          for (Source s : added) if (s.content == content) had = s;
+          if (had != null) {
+            java.nio.file.Files.deleteIfExists(copy);
+            found = new Source(had.apk, had.files, had.base);
+            found.same = had;
+          } else {
+            ApkIndex index;
+            try {
+              index = new ApkIndex(copy);
+              index.entry("resources.arsc"); // fails when it is no APK
+            } catch (IOException notAnApk) {
+              java.nio.file.Files.deleteIfExists(copy);
+              throw notAnApk;
+            }
+            added.add(found = new Source(copy, index, nextBase()));
+            found.content = content;
+          }
         }
       } catch (IOException notAnApk) { return 0; }
       found.name = name;
       found.stamp = stamp;
-      added.add(found);
+      named.put(name, found);
     }
     to.sources.add(found);
     return 1 + to.sources.size(); // the first is the platform's
+  }
+
+  private int nextBase() {
+    int base = Table.PLATFORM + (added.size() + 1 << 24);
+    if (base < 0) throw new UnsupportedOperationException("more than 62 different APKs with resources");
+    return base;
+  }
+
+  private static long checksum(Path file) throws IOException {
+    var sum = new java.util.zip.CRC32();
+    try (var in = java.nio.file.Files.newInputStream(file)) {
+      byte[] part = new byte[1 << 16];
+      for (int n; (n = in.read(part)) > 0; ) sum.update(part, 0, n);
+    }
+    return java.nio.file.Files.size(file) << 32 | sum.getValue();
   }
 
   private Table app() { return own.table(); }
@@ -231,6 +269,9 @@ final class Resources {
     to.enter();
     return before;
   }
+
+  /** Whether the calling thread is about resources other than the app's own. */
+  boolean entered() { return scope.get() != null; }
 
   /** The app's own resources, whatever is in force. */
   Entered enterOwn() {
@@ -546,7 +587,7 @@ final class Resources {
     try {
       if (!list) return entry(holder("assets/" + path), "assets/", path);
       Assets set = set();
-      String folder = "assets/" + path + (path.endsWith("/") ? "" : "/");
+      String folder = "assets/" + path + (path.isEmpty() || path.endsWith("/") ? "" : "/");
       if (set == null) {
         check(own, path);
         return own.files.list(folder);

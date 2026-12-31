@@ -81,7 +81,11 @@ class Widget extends Traits implements Hosts.Peer {
   void init(Obj context, Obj set, int attr, int style) {
     if (context == null) throw new Vm.Thrown(new NullPointerException("context"));
     this.context = context;
-    Attrs a = new Attrs(vm, context, set, attr, style);
+    Contexts.within(vm, context, () -> { styled(set, attr, style); return null; });
+  }
+
+  private void styled(Obj set, int attr, int style) {
+    Attrs a = new Attrs(vm, (Obj) context, set, attr, style);
     noInvalidate = true;
     styled(a);
     ViewAttributes.apply(this, a);

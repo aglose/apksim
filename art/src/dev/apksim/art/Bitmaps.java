@@ -728,7 +728,11 @@ final class Bitmaps {
   }
 
   static void patch(GuestCanvas canvas, BufferedImage image, Patch patch, Rectangle2D into, GuestCanvas.Ink ink) {
-    double unit = density(image) > 0 && canvas.density() > 0 ? (double) canvas.density() / density(image) : 1;
+    patch(canvas, image, patch, into, ink, density(image) > 0 && canvas.density() > 0 ? (double) canvas.density() / density(image) : 1);
+  }
+
+  /** The unit is how large a pixel of the parts that do not stretch becomes. */
+  static void patch(GuestCanvas canvas, BufferedImage image, Patch patch, Rectangle2D into, GuestCanvas.Ink ink, double unit) {
     double[][] x = Patch.cells(patch.x, image.getWidth(), into.getWidth(), unit), y = Patch.cells(patch.y, image.getHeight(), into.getHeight(), unit);
     for (int j = 0; j + 1 < y[0].length; j++) for (int i = 0; i + 1 < x[0].length; i++) {
       double w = x[0][i + 1] - x[0][i], h = y[0][j + 1] - y[0][j], dw = x[1][i + 1] - x[1][i], dh = y[1][j + 1] - y[1][j];

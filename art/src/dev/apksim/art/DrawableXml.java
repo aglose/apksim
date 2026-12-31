@@ -218,7 +218,7 @@ final class DrawableXml {
       return new DrawableXml(vm, theme, tag, id, depth).make();
     }
     Map<String, SoftReference<Obj>> cache = vm.state(Decoded.class, k -> new Decoded()).bitmaps;
-    String key = Resources.units().dpi() + (id >>> 24 == 1 ? "p" : "a") + path; // another configuration may choose another file
+    String key = Resources.units().dpi() + ":" + v.data(); // the string names the APK, and another configuration may choose another file
     SoftReference<Obj> held = cache.get(key);
     Obj bitmap = held == null ? null : held.get();
     if (bitmap == null || bitmap.data instanceof Bitmaps.Gone) {

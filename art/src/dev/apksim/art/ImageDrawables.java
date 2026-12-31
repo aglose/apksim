@@ -250,7 +250,8 @@ final class ImageDrawables {
         m.scale(-1, 1);
         c.concat(m);
       }
-      Bitmaps.patch(c, Bitmaps.image(bitmap), patch, rect(), ink);
+      if (target == 0) Bitmaps.patch(c, Bitmaps.image(bitmap), patch, rect(), ink);
+      else Bitmaps.patch(c, Bitmaps.image(bitmap), patch, rect(), ink, scale());
       c.restore();
     }
     @Override boolean mirrored() { return mirror; }

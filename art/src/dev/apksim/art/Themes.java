@@ -9,7 +9,7 @@ final class Themes {
   static final String THEME = "Landroid/content/res/Resources$Theme;";
   static final String ARRAY = "Landroid/content/res/TypedArray;";
   static final String VALUE = "Landroid/util/TypedValue;";
-  private static final String KEY = "@theme";
+  static final String KEY = "@theme";
   /** A style, or the values that it left in a theme copied to resources without it. */
   private record Applied(int style, boolean force, Map<Integer, Value> fixed) {
     Map<Integer, Value> values(Resources resources) { return fixed != null ? fixed : resources.style(style); }

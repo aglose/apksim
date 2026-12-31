@@ -33,9 +33,10 @@ final class Contexts {
 
   /** Runs with a context's resources in force: for the calls of a view or a dialog that take a resource's ID. */
   static <T> T within(Vm vm, Obj context, java.util.function.Supplier<T> body) {
-    Resources.Scope scope = vm.resources.scoped && context != null ? scope(vm, context, "getText") : null;
-    if (scope == null) return body.get();
-    Resources.Entered before = vm.resources.enter(scope);
+    if (!vm.resources.scoped || context == null) return body.get();
+    Resources.Scope scope = scope(vm, context, "getText");
+    if (scope == null && !vm.resources.entered()) return body.get();
+    Resources.Entered before = scope == null ? vm.resources.enterOwn() : vm.resources.enter(scope);
     try { return body.get(); } finally { vm.resources.leave(before); }
   }
 
@@ -43,6 +44,7 @@ final class Contexts {
   static Resources.Scope scope(Vm vm, Obj self, String name) {
     if (self.data instanceof Resources.Scope scope) return scope;
     if (self.data instanceof Resources.Assets set) return vm.resources.scope(set);
+    if (self.data instanceof Themes theme) return theme.scope;
     if (self.data instanceof Layouts inflater) return inflater.context == null ? null : scope(vm, inflater.context, name.startsWith("<") ? name : "getTheme");
     Resources.Scope given = READS.contains(name) ? overridden(vm, self, name) : null;
     if (given != null) return given;
@@ -71,6 +73,16 @@ final class Contexts {
       } finally { if (before == null) ASKED.remove(); else ASKED.set(before); }
     }
     return null;
+  }
+
+  /** Of an object without a scope: whether this call reads the app's own resources, also while others are in force. */
+  static boolean host(Vm vm, Obj self, String name) {
+    return self.type.equals(RES) || self.type.equals(Resources.ASSETS) || self.data instanceof Layouts || READS.contains(name) && vm.isInstance(self, TYPE);
+  }
+
+  /** A plain wrapper answers with its base's theme, which stays the base's. */
+  static boolean owns(Obj self, String name, Obj theme) {
+    return name.equals("newTheme") || self.fields != null && self.fields.get(Themes.KEY) == theme;
   }
 
   /** A theme or an array read from it keeps the configuration it came from. */
