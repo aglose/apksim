@@ -1041,16 +1041,17 @@ through JNI, content and focus, a recreation with three saved bytes and the fina
     a thread writes them (`refill`; a burst once left its rest pending until another signal came). It starts when a signal finds no room, and ends once
     there is room and all are in, or the descriptor is closed.
     So a read that does not wait can find it empty for a moment (EAGAIN) with the rest still to come, which makes it readable again.
-    A forked child starts with nothing pending, as on Linux, so it does not write its parent's there too, but it shares the pipe: a descriptor from before the fork gives it the parent's unread
-    signals, and the parent the child's, where on Linux each reads its own; and a `read` of less than 128 bytes
-    takes part of a record where Linux says EINVAL.
+    A forked child starts with nothing pending, as on Linux, and a descriptor from before the fork reads each one's own signals: the child
+    puts a new, empty pipe in its place, by all its numbers (`own_pipe`; once they shared it, and a signal of the child's reached the parent). An
+    `epoll` from before the fork still watches the parent's, as Linux's does (on a Mac it is a kqueue, which a child does not get). Different from Linux: a new set given to the descriptor is only for the process that gives it, and
+    a child that has no descriptors left for a pipe goes on sharing. A `read` of less than 128 bytes takes part of a record where Linux says EINVAL.
   - System calls: the Mac's `syscall()` and raw `svc` go here too (74, 137, 138, 240 besides those of before). On Linux
     `syscall()` is a shim for these alone, which keeps a library's `rt_sigprocmask` from the JVM's thread; a raw `svc` (Go's) is still the kernel's
     there, and does change the host's mask. A `how` there is none of, by which libunwind asks whether memory can be read, is answered as before.
   - Not done: handlers do not run; a signal from outside (the kernel's SIGCHLD, a timer's, another process's) is never seen; the masks of `ppoll`,
     `pselect` and `epoll_pwait` (on Linux the kernel's, for the length of the call); EINTR; `sigsuspend` (it returns after a handler, so it is refused, on Linux too now) and
     the old BSD calls (`sigblock`, `sigpause`...); `killpg`.
-  - Tests: `signalfixture.c` / `NativeLoaderTest.signalMasksAreKeptByThread`, `aBlockedSignalWaitsUntilItIsTaken`, `signalfdReadsBlockedSignals`, `aForkedChildHasNoSignalsOfItsParents` (Linux only),
+  - Tests: `signalfixture.c` / `NativeLoaderTest.signalMasksAreKeptByThread`, `aBlockedSignalWaitsUntilItIsTaken`, `signalfdReadsBlockedSignals`, `aForkedChildHasNoSignalsOfItsParents` (Linux only; on a Mac `signalfork.c`, from `native-loader-check.sh`),
     `aSignalToTheProcessWaitsForItsSender`, `javaRunsOnAThreadThatBlocksEverySignal`. Written from the kernel's and ART's sources, not compared with a device.
 
 ## Libraries that make their own system calls

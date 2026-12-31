@@ -415,7 +415,26 @@ static const char *forked(void) {
   if (child < 0 || waitpid(child, &status, 0) != child) FAIL("fork: errno %d", errno);
   if (WIFSIGNALED(status)) FAIL("signal %d, which a forked child blocks, ended it", WTERMSIG(status));
   if (WEXITSTATUS(status) || waiting(SIGALRM) != 1) FAIL("a signal unread before a fork: %d in the child, or gone here", WEXITSTATUS(status));
-  close(unread);
+
+  // What each sends itself is read by that one alone, through the descriptor from before the fork, by either of its numbers.
+  int second = fcntl(unread, F_DUPFD_CLOEXEC, 0);
+  struct signalfd_siginfo one;
+  fcntl(unread, F_SETFL, O_NONBLOCK);  // of both numbers
+  child = fork();
+  if (!child) {
+    struct pollfd old[2] = {{unread, POLLIN, 0}, {second, POLLIN, 0}};
+    if (poll(old, 2, 0)) _exit(1);  // the parent's own
+    if (fcntl(unread, F_GETFD) || fcntl(second, F_GETFD) != FD_CLOEXEC || !(fcntl(unread, F_GETFL) & fcntl(second, F_GETFL) & O_NONBLOCK)) _exit(2);
+    if (raise(SIGALRM) || poll(old, 2, 0) != 2) _exit(3);
+    if (read(second, &one, sizeof one) != sizeof one || one.ssi_pid != (uint32_t)getpid() || waiting(SIGALRM)) _exit(4);
+    _exit(signalfd64(second, &alarm, 0) != second ? 5 : 0);  // still a signalfd
+  }
+  if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status)) FAIL("fork: errno %d", errno);
+  if (WEXITSTATUS(status)) FAIL("a descriptor from before a fork: %d in the child", WEXITSTATUS(status));
+  struct pollfd left = {unread, POLLIN, 0};
+  if (read(unread, &one, sizeof one) != sizeof one || one.ssi_signo != SIGALRM || one.ssi_pid != (uint32_t)getpid()) FAIL("the parent's signal after a fork");
+  if (poll(&left, 1, 0) || waiting(SIGALRM)) FAIL("a forked child's signal in its parent's descriptor");
+  close(second), close(unread);
 
   // Nor does a thread of the parent's wait in it, which would come before the child's own descriptor.
   taken = sent_all = 0;

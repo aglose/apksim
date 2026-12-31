@@ -5,6 +5,7 @@
 // raw_handler); its masks are kept here, for each thread, and a signal it sends to itself while it is blocked is pending
 // here, until it is unblocked or taken (sigtimedwait and its kin, signalfd). docs/internals/native.md "Signals".
 // Bionic's sigset_t is 8 bytes (glibc's 128, macOS's 4), and the signals' numbers in this file are Linux's.
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -220,10 +221,61 @@ typedef struct SignalFd {
 } SignalFd;
 static SignalFd *signal_fds;
 
-// Nothing is pending in a child, and what its parent queued must not go into the descriptor they share a second time.
+// The two ends of a descriptor's pipe, the one that is written to with its flags and its room.
+static int two_ends(int p[2]) {
+  if (pipe(p)) return -1;
+  if (fcntl(p[1], F_SETFD, FD_CLOEXEC) || fcntl(p[1], F_SETFL, O_NONBLOCK)) {
+    int e = errno;
+    close(p[0]), close(p[1]);
+    errno = e;
+    return -1;
+  }
+#ifdef __APPLE__
+  fcntl(p[1], F_SETNOSIGPIPE, 1);  // the JVM ignores it on both, once it is up
+#else
+  fcntl(p[1], F_SETPIPE_SZ, (int)(sizeof ((SignalFd *)0)->sent / sizeof ((SignalFd *)0)->sent[0] * sizeof(ARecord)));  // more with large pages, and refill would not wait
+#endif
+  return 0;
+}
+// A descriptor from before a fork reads the signals of whoever reads it, so the child gets a pipe of its own, empty, by
+// the same numbers. With no descriptor left for one it goes on sharing its parent's.
+static void own_pipe(SignalFd *f) {
+#ifdef __APPLE__
+  DIR *numbers = opendir("/dev/fd");
+#else
+  DIR *numbers = opendir("/proc/self/fd");
+#endif
+  int p[2];
+  if (!numbers) return;
+  if (two_ends(p)) {
+    closedir(numbers);
+    return;
+  }
+  struct stat s, mine;
+  int found = 0;
+  fstat(p[0], &mine);
+  for (struct dirent *e; (e = readdir(numbers));) {
+    int n = atoi(e->d_name), flags, close_on_exec;
+    if (e->d_name[0] == '.' || n == f->end || fstat(n, &s) || !S_ISFIFO(s.st_mode) || s.st_ino != f->ino || s.st_dev != f->dev) continue;
+    flags = fcntl(n, F_GETFL), close_on_exec = fcntl(n, F_GETFD);
+    if (!found++) fcntl(p[0], F_SETFL, flags & O_NONBLOCK);
+    dup2(p[0], n), fcntl(n, F_SETFD, close_on_exec);
+  }
+  closedir(numbers);
+  if (found) {
+    dup2(p[1], f->end), fcntl(f->end, F_SETFD, FD_CLOEXEC);
+    f->ino = mine.st_ino, f->dev = mine.st_dev;
+  }
+  close(p[0]), close(p[1]);
+}
+
+// Nothing is pending in a child.
 static void in_child(void) {
   for (Thread *t = threads; t; t = t->next) t->pending = NULL, t->waiting = 0;  // the waiting ones are the parent's
-  for (SignalFd *f = signal_fds; f; f = f->next) f->watched = 0, f->count = 0;  // its thread is the parent's, and so are the records not read yet
+  for (SignalFd *f = signal_fds; f; f = f->next) {
+    f->watched = 0, f->count = 0;  // its thread is the parent's, and so are the records not read yet
+    own_pipe(f);
+  }
   to_process = NULL, queued = 0;
   Thread *t = pthread_getspecific(key);
   if (t) t->tid = own_tid();  // another number than in the parent, by which tgkill finds it
@@ -524,19 +576,13 @@ static int s_signalfd(int fd, const uint64_t *set, int flags) {
   } else {
     int p[2];
     if (!(f = calloc(1, sizeof *f))) return fail(ENOMEM);
-    if (pipe(p)) return free(f), fail(errno);
+    if (two_ends(p)) return free(f), fail(errno);
     fd = p[0], f->end = p[1];
-    if (fstat(fd, &s) || (flags & 02000000 && fcntl(fd, F_SETFD, FD_CLOEXEC)) || (flags & 04000 && fcntl(fd, F_SETFL, O_NONBLOCK))
-        || fcntl(f->end, F_SETFD, FD_CLOEXEC) || fcntl(f->end, F_SETFL, O_NONBLOCK)) {
+    if (fstat(fd, &s) || (flags & 02000000 && fcntl(fd, F_SETFD, FD_CLOEXEC)) || (flags & 04000 && fcntl(fd, F_SETFL, O_NONBLOCK))) {
       int e = errno;
       close(fd), close(f->end), free(f);
       return fail(e);
     }
-#ifdef __APPLE__
-    fcntl(f->end, F_SETNOSIGPIPE, 1);  // the JVM ignores it on both, once it is up
-#else
-    fcntl(f->end, F_SETPIPE_SZ, (int)(sizeof f->sent / sizeof f->sent[0] * sizeof(ARecord)));  // more with large pages, and refill would not wait
-#endif
     f->dev = s.st_dev, f->ino = s.st_ino, f->set = *set & ~NEVER;
     enter();
     f->next = signal_fds, signal_fds = f;
