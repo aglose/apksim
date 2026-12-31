@@ -12,7 +12,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/resource.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -389,6 +391,36 @@ static const char *process(void) {
 }
 const char *check_process_signals(void) { return on_a_thread(process); }
 
+// In a process of its own, whose limit this lowers: a child that cannot replace one of the descriptor's numbers replaces
+// none, whether that is its only number (0) or it has one below as well (1). 2: only the shim's end is above the limit.
+static int beyond_the_limit(int which) {
+  sigset64_t alarm = set_of(SIGALRM, 0);
+  struct rlimit limit;
+  struct signalfd_siginfo one;
+  struct stat mine, other;
+  int room[] = {dup(0), dup(0), dup(0)};  // below them, for the child's pipe
+  int low = signalfd64(-1, &alarm, SFD_NONBLOCK), high = fcntl(low, F_DUPFD_CLOEXEC, 1000), above = high, status;
+  for (int i = 0; i < 3; i++) close(room[i]);
+  if (low < 0 || high < 0 || getrlimit(RLIMIT_NOFILE, &limit) || fstat(low, &mine)) return 10;
+  if (which == 0) close(low), low = -1;
+  if (which == 2) {
+    close(high), high = -1;
+    for (above = low + 1; above < 1000 && (fstat(above, &other) || other.st_ino != mine.st_ino || other.st_dev != mine.st_dev);) above++;
+  }
+  limit.rlim_cur = (rlim_t)above;
+  if (setrlimit(RLIMIT_NOFILE, &limit)) return 11;
+  pid_t child = fork();
+  if (!child) {
+    struct pollfd old[2] = {{low, POLLIN, 0}, {high, POLLIN, 0}};
+    int any = low < 0 ? high : low;
+    if (raise(SIGALRM) || poll(old, 2, 0) != (low >= 0) + (high >= 0)) _exit(1);
+    if ((low >= 0 && fcntl(low, F_GETFD)) || (high >= 0 && fcntl(high, F_GETFD) != FD_CLOEXEC) || !(fcntl(any, F_GETFL) & O_NONBLOCK)) _exit(2);
+    if ((low >= 0 && signalfd64(low, &alarm, 0) != low) || (high >= 0 && signalfd64(high, &alarm, 0) != high)) _exit(3);
+    _exit(read(any, &one, sizeof one) != sizeof one || one.ssi_pid != (uint32_t)getpid() || poll(old, 2, 0) ? 4 : 0);
+  }
+  return child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status) ? 12 : WEXITSTATUS(status);
+}
+
 static const char *forked(void) {
   sigset64_t alarm = set_of(SIGALRM, 0), all;
   sigfillset64(&all);
@@ -435,6 +467,12 @@ static const char *forked(void) {
   if (read(unread, &one, sizeof one) != sizeof one || one.ssi_signo != SIGALRM || one.ssi_pid != (uint32_t)getpid()) FAIL("the parent's signal after a fork");
   if (poll(&left, 1, 0) || waiting(SIGALRM)) FAIL("a forked child's signal in its parent's descriptor");
   close(second), close(unread);
+  for (int which = 0; which < 3; which++) {
+    child = fork();
+    if (!child) _exit(beyond_the_limit(which));
+    if (child < 0 || waitpid(child, &status, 0) != child || !WIFEXITED(status)) FAIL("fork: errno %d", errno);
+    if (WEXITSTATUS(status)) FAIL("a number above the limit (%d): %d in the child", which, WEXITSTATUS(status));
+  }
 
   // Nor does a thread of the parent's wait in it, which would come before the child's own descriptor.
   taken = sent_all = 0;

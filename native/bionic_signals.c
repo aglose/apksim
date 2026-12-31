@@ -237,36 +237,53 @@ static int two_ends(int p[2]) {
 #endif
   return 0;
 }
+// Puts `by` in the place of every number of the pipe `of`, but for two, and leaves each its close-on-exec. The number that
+// could not be replaced, where it stops, or -1. flags: of the pipe, untouched if it has no number.
+static int put(int by, DIR *numbers, const struct stat *of, int but, int or, int *flags) {
+  struct stat s;
+  rewinddir(numbers);
+  for (struct dirent *e; (e = readdir(numbers));) {
+    int n = atoi(e->d_name), close_on_exec;
+    if (e->d_name[0] == '.' || n == but || n == or || fstat(n, &s) || !S_ISFIFO(s.st_mode) || s.st_ino != of->st_ino || s.st_dev != of->st_dev) continue;
+    *flags = fcntl(n, F_GETFL), close_on_exec = fcntl(n, F_GETFD);
+    if (dup2(by, n) < 0) return n;  // above a limit that was lowered since
+    fcntl(n, F_SETFD, close_on_exec);
+  }
+  return -1;
+}
 // A descriptor from before a fork reads the signals of whoever reads it, so the child gets a pipe of its own, empty, by
-// the same numbers. With no descriptor left for one it goes on sharing its parent's.
+// the same numbers: by all of them or none. With no descriptor left for one, or a number that cannot be replaced, it goes
+// on sharing its parent's.
 static void own_pipe(SignalFd *f) {
 #ifdef __APPLE__
   DIR *numbers = opendir("/dev/fd");
 #else
   DIR *numbers = opendir("/proc/self/fd");
 #endif
-  int p[2];
+  int p[2], flags = -1, ignored;
   if (!numbers) return;
   if (two_ends(p)) {
     closedir(numbers);
     return;
   }
-  struct stat s, mine;
-  int found = 0;
+  struct stat old = {.st_dev = f->dev, .st_ino = f->ino}, mine;
   fstat(p[0], &mine);
-  for (struct dirent *e; (e = readdir(numbers));) {
-    int n = atoi(e->d_name), flags, close_on_exec;
-    if (e->d_name[0] == '.' || n == f->end || fstat(n, &s) || !S_ISFIFO(s.st_mode) || s.st_ino != f->ino || s.st_dev != f->dev) continue;
-    flags = fcntl(n, F_GETFL), close_on_exec = fcntl(n, F_GETFD);
-    if (!found++) fcntl(p[0], F_SETFL, flags & O_NONBLOCK);
-    dup2(p[0], n), fcntl(n, F_SETFD, close_on_exec);
+  int left = put(p[0], numbers, &old, f->end, -1, &flags);
+  if (left >= 0) {
+    put(left, numbers, &mine, p[0], p[1], &ignored);  // back, from the one that still is the parent's
+  } else if (flags != -1) {
+    fcntl(p[0], F_SETFL, flags & O_NONBLOCK);  // of all its numbers
+    f->ino = mine.st_ino, f->dev = mine.st_dev;
+    if (dup2(p[1], f->end) >= 0) {
+      fcntl(f->end, F_SETFD, FD_CLOEXEC);
+    } else {  // its number is nobody's business but ours
+      close(f->end);
+      f->end = p[1], p[1] = -1;
+    }
   }
   closedir(numbers);
-  if (found) {
-    dup2(p[1], f->end), fcntl(f->end, F_SETFD, FD_CLOEXEC);
-    f->ino = mine.st_ino, f->dev = mine.st_dev;
-  }
-  close(p[0]), close(p[1]);
+  close(p[0]);
+  if (p[1] >= 0) close(p[1]);
 }
 
 // Nothing is pending in a child.
