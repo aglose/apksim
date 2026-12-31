@@ -504,9 +504,10 @@ static const char *asked_about(const char *state, long long since, int code, cha
 }
 
 static volatile pid_t offered;
-static void pass_on(int sig) {
-  // The terminal's own (Ctrl-C) reach the launch by themselves.
-  if (offered > 0 && sig != SIGINT && sig != SIGQUIT) kill(offered, sig);
+static void pass_on(int sig, siginfo_t *info, void *context) {
+  (void) context;
+  // The terminal's own (Ctrl-C) reach the launch by themselves, and name no sender.
+  if (offered > 0 && ((sig != SIGINT && sig != SIGQUIT) || info->si_pid > 0)) kill(offered, sig);
 }
 
 static int offer(int argc, char **argv) {
@@ -545,8 +546,8 @@ static int offer(int argc, char **argv) {
   if (life[0] >= 0) close(life[0]), fcntl(life[1], F_SETFD, FD_CLOEXEC);
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
-  sa.sa_handler = pass_on;
-  sa.sa_flags = SA_RESTART;
+  sa.sa_sigaction = pass_on;
+  sa.sa_flags = SA_RESTART | SA_SIGINFO;
   struct sigaction old[PASSED];
   for (int i = 0; i < PASSED; i++) {
     sigaction(passed[i], NULL, &old[i]);
@@ -566,7 +567,8 @@ static int offer(int argc, char **argv) {
   for (int i = 0; i < PASSED; i++) sigaction(passed[i], &old[i], NULL);
   int code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
   char other[32];
-  const char *record = code != 0 ? asked_about(state, since, code, other, sizeof other) : NULL;
+  // In the background nobody can answer: reading would stop this process.
+  const char *record = code != 0 && tcgetpgrp(0) == getpgrp() ? asked_about(state, since, code, other, sizeof other) : NULL;
   if (record) {
     tcflush(0, TCIFLUSH);  // keys meant for the app are no answers
     char codes[16];

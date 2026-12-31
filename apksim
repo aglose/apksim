@@ -467,20 +467,24 @@ EOF
   --after-crash)
     [[ $# -ge 4 ]] || exit 2
     ENDED="$2" RECORD="$3" OTHER="$4"; shift 4
+    if [[ "$RECORD" == art.txt ]]; then APKSIM_TRIED="${APKSIM_TRIED:-} art"; else APKSIM_TRIED="${APKSIM_TRIED:-} default"; fi
+    export APKSIM_TRIED
     [[ " ${APKSIM_TRIED:-} " != *" $OTHER "* ]] || OTHER=none
     find_java
     SAID=0
     "$JAVA" -XX:+UseSerialGC -Xmx64m -XX:TieredStopAtLevel=1 -cp "$ROOT/work/apksim.jar" dev.apksim.CrashReport after "$STATE" "$("$ROOT/apksim" --version)" "$RECORD" "$OTHER" || SAID=$?
     [[ "$SAID" == 75 ]] || exit "$ENDED"
-    # The same launch without the engine it named, if any. Each engine is offered once.
+    # The same launch, without the engine it named if any. One typed wins over a saved one.
     AGAIN=()
     while [[ $# -gt 1 ]]; do
       if [[ "$1" == --engine ]]; then shift 2; else AGAIN+=("$1"); shift; fi
     done
     AGAIN+=("$@")
-    if [[ "$OTHER" == art ]]; then APKSIM_TRIED="${APKSIM_TRIED:-} default"; AGAIN=(--engine art "${AGAIN[@]}")
-    else APKSIM_TRIED="${APKSIM_TRIED:-} art"; fi
-    export APKSIM_TRIED
+    if [[ "$OTHER" == art ]]; then
+      # The default engine ran the app's native libraries. ART asks for a word.
+      if [[ $# -eq 1 && -f "$1" ]] && tail -c 4000000 "$1" | LC_ALL=C grep -qa 'lib/arm64-v8a/'; then AGAIN=(--allow-native "${AGAIN[@]}"); fi
+      AGAIN=(--engine art "${AGAIN[@]}")
+    else AGAIN=(--engine apksim "${AGAIN[@]}"); fi
     exec "$ROOT/apksim" "${AGAIN[@]}" ;;
   # APKs in a browser tab (docs/serve.md): an HTTP server that starts an instance per tab. Runs on a plain JVM below.
   serve) refuse_engine "$@"; SERVE=1; shift ;;
@@ -729,15 +733,6 @@ if [[ "${1:-}" == --stop-standbys ]]; then
   exit 0
 fi
 ORIG=("$@")
-# A person at a terminal is asked after a crash that is likely apksim's (docs/crash-reports.md): this launch then runs again
-# under `apksim-client offer`, which outlives it, as a process of its own (folders and sockets are named by its PID).
-# Scripts, tests, CI, headless launches, serve and beam only get the lines on stderr. APKSIM_ASK=0: never.
-if [[ -t 0 && -t 1 && -t 2 && $# -ge 1 && -x "$CLIENT" && "${APKSIM_ASK:-1}" != 0 && ! -e "$STATE/crash-questions-off" &&
-      -z "${CI:-}${APKSIM_OFFERED:-}${APKSIM_BEAM_SANDBOX:-}${APKSIM_RELAUNCH:-}${APKSIM_RESTART:-}${APKSIM_SANDBOX_TEST:-}${APKSIM_SANDBOXED:-}${STANDBY_SOCK:-}${SERVE:-}" ]]; then
-  # (/dev/fd/N, of a process substitution, cannot be read twice.)
-  OFFER_NOT=' (--headless|--instrument|--timeout|--exit-after-first-frame|--prepare[a-z-]*|--replay[a-z-]*|--engine droidsim) |/dev/fd/'
-  if [[ ! " $* " =~ $OFFER_NOT ]]; then exec "$CLIENT" offer "$ROOT/apksim" "$STATE" $# "$@" "$ROOT/apksim" "$@"; fi
-fi
 EXTRA=()
 PROPS=()
 PLUGIN_COUNT=0
@@ -805,6 +800,21 @@ if [[ -z "${SERVE:-}" && -z "$STANDBY_SOCK" && $# -ge 1 ]]; then
   done
   TYPED_ARGS=${#REST[@]}
   set -- ${CONF_ARGS[@]+"${CONF_ARGS[@]}"} ${REST[@]+"${REST[@]}"}
+fi
+# A person at a terminal is asked after a crash that is likely apksim's (docs/crash-reports.md): this launch then runs again
+# under `apksim-client offer`, which outlives it, as a process of its own (folders and sockets are named by its PID).
+# Here, where the saved options are known and nothing has a name of this process yet.
+# Scripts, tests, CI, headless launches, serve and beam only get the lines on stderr. APKSIM_ASK=0: never.
+if [[ -t 0 && -t 1 && -t 2 && $# -ge 1 && -x "$CLIENT" && "${APKSIM_ASK:-1}" != 0 && ! -e "$STATE/crash-questions-off" &&
+      -z "${CI:-}${APKSIM_OFFERED:-}${APKSIM_BEAM_SANDBOX:-}${APKSIM_RELAUNCH:-}${APKSIM_RESTART:-}${APKSIM_SANDBOX_TEST:-}${APKSIM_SANDBOXED:-}${STANDBY_SOCK:-}${SERVE:-}" ]]; then
+  # /dev/fd/N, of a process substitution, cannot be read twice. A --header is a secret, which a process that stays would show to `ps`.
+  OFFER_NOT=' (--headless|--instrument|--timeout|--exit-after-first-frame|--prepare[a-z-]*|--replay[a-z-]*|--engine droidsim|--header) |/dev/fd/'
+  if [[ ! " $* " =~ $OFFER_NOT ]]; then
+    # The default engine refuses the options that only ART has: it is not offered then.
+    OFFER_ART=' --(allow-native|translate-arm64|renderer|webview|plugin[a-z-]*|watchface-apk|es|ez) '
+    if [[ " $* " =~ $OFFER_ART ]]; then export APKSIM_TRIED="${APKSIM_TRIED:-} default"; fi
+    exec "$CLIENT" offer "$ROOT/apksim" "$STATE" ${#ORIG[@]} "${ORIG[@]}" "$ROOT/apksim" "${ORIG[@]}"
+  fi
 fi
 # A team's default device: the profile in $APKSIM_DEVICE_PROFILE (set and empty: none), else
 # ~/.config/apksim/device.json when it exists (website/docs/devices-and-launch-options.md "Device profiles"). Its options

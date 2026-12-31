@@ -103,7 +103,7 @@ def static(tmp):
     # What stands for a launch: every start of the launcher that would run an app runs $APP with the launch's arguments.
     with open(LAUNCHER) as f:
         text = f.read()
-    mark = "# `apksim --prepare APP.apk TEST.apk`"
+    mark = "# A team's default device: the profile in $APKSIM_DEVICE_PROFILE"
     check("the launcher has the place where a launch begins", text.count(mark) == 1)
     with open(root + "/apksim", "w") as f:
         f.write(text.replace(mark, 'if [[ -n "${APKSIM_OFFERED:-}" || -n "${PLAIN:-}" ]]; then exec /bin/sh -c "$APP" app "$@"; fi\n' + mark))
@@ -145,6 +145,17 @@ def static(tmp):
     t = run(record(tmp, "art", likely="app", other="default") + "exit 10", "--engine", "art", "a.apk")
     check("from ART only the default engine is offered when the crash is the app's own", t.answer(DEFAULT, "") and t.end() == 10 and REPORT not in t.out, t.out)
 
+    os.makedirs(tmp + "/config/configs", exist_ok=True)
+    for name, text in (("quiet", "--headless\n"), ("art", "--engine art\n"), ("native", "--engine art\n--renderer software\n")):
+        with open(f"{tmp}/config/configs/{name}.conf", "w") as f:
+            f.write(text)
+    art_only = 'echo "ran: $*"; case "$*" in *"--engine art"*"--engine apksim"*|*"--engine apksim"*) exit 0;; esac; ' + record(tmp, "art", likely="app", other="default") + "exit 10"
+    t = run(art_only, "--config", "art", "a.apk")
+    check("the default engine is tried although a saved file names ART", t.answer(DEFAULT, "y") and t.end() == 0 and "--engine apksim" in t.out, t.out)
+    for args in (("--config", "native", "a.apk"), ("--engine", "art", "--allow-native", "a.apk")):
+        t = run(art_only, *args)
+        check(f"it is not offered with {args[-2]}, which it lacks", t.end() == 10 and DEFAULT not in t.out, t.out)
+
     quiet = {"the app's own crash": record(tmp, likely="app", other="none") + "exit 10",
              "a record of another status": record(tmp, code=134) + "exit 10",
              "an old record": record(tmp) + f"touch -t 202001010000 {tmp}/state/cache/crashes/default.txt; exit 10",
@@ -153,7 +164,8 @@ def static(tmp):
     for what, app in quiet.items():
         t = run(app)
         check(f"nothing is asked after {what}", t.end() == 10 and "[apksim]" not in t.out, t.out)
-    for what, args, more in (("--headless", ("--headless", "a.apk"), {}), ("--instrument", ("--instrument", "t.apk", "a.apk"), {}),
+    for what, args, more in (("--headless", ("--headless", "a.apk"), {}), ("a saved --headless", ("--config", "quiet", "a.apk"), {}),
+                             ("--header, a secret", ("--header", "Authorization: x", "a.apk"), {}), ("--instrument", ("--instrument", "t.apk", "a.apk"), {}),
                              ("CI", ("a.apk",), {"CI": "true"}), ("APKSIM_ASK=0", ("a.apk",), {"APKSIM_ASK": "0"})):
         t = run('[ -z "$APKSIM_OFFERED" ] || echo wrapped; ' + crash, *args, PLAIN="1", **more)
         check(f"nor with {what}", t.end() == 10 and "wrapped" not in t.out and "[apksim]" not in t.out, t.out)
@@ -172,6 +184,10 @@ def static(tmp):
         t.until("ready", 20)
         os.kill(t.pid, sig)
         check(f"{sig.name} reaches the launch", t.end(20) == 5 and "got it" in t.out, t.out)
+    t = run("trap 'echo got it; exit 6' INT; echo ready; while :; do sleep 0.1; done")
+    t.until("ready", 20)
+    os.kill(t.pid, signal.SIGINT)
+    check("SIGINT from a program reaches the launch", t.end(20) == 6 and "got it" in t.out, t.out)
     t = run("trap 'echo got it; exit 6' INT; echo ready; while :; do sleep 0.1; done")
     t.until("ready", 20)
     os.write(t.fd, b"\x03")
@@ -204,12 +220,12 @@ def static(tmp):
     with open(scratch + "/elf-modules", "w") as f:
         f.write("0x100001000 0x1000 lib/arm64-v8a/libsecret.so\n")
     with open(scratch + "/elf-called", "w") as f:
-        f.write("foo_bar\n")
+        f.write("getrandom\n")
     p = subprocess.run([launcher, "--crash-summary", scratch + "/hs.log", "134"], env=env, stderr=subprocess.PIPE, text=True)
     check("a native crash says so on stderr", "[apksim] exit 134: native crash: SIGSEGV in lib/arm64-v8a/libsecret.so" in p.stderr, p.stderr)
     p = subprocess.run([launcher, "report", "--print"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    check("and its report leaves out the library's name", p.returncode == 0 and "native crash: SIGSEGV in <library of the app>" in p.stdout
-          and "foo_bar" in p.stdout and "secret" not in p.stdout and os.listdir(os.path.join(tmp, "state/cache/crashes")) == ["native.txt"], p.stdout)
+    check("and its report leaves out the library's name", p.returncode == 0 and "native crash: SIGSEGV in ?" in p.stdout
+          and "getrandom" in p.stdout and "secret" not in p.stdout and os.listdir(os.path.join(tmp, "state/cache/crashes")) == ["native.txt"], p.stdout)
 
 
 def real(tmp, apk):

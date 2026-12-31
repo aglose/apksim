@@ -36,7 +36,7 @@ After the exit line of any run, `[apksim] known gaps in this run: ...` lists wha
 manifest declarations it ignores, and WebView pages, SMS or recordings the app asked for
 ([Limitations](https://apksim.dev/latest/limitations/#what-apksim-says-about-it)).
 
-When an app ends before its first frame for a reason that is likely apksim's (a missing class or method, or a native crash
+When an app ends for a reason that is likely apksim's (a missing class or method, or, before the first frame, a native crash
 after a missing function), one more line suggests another engine: `--engine art`, or Google's simulator, `--engine droidsim`, for a native library
 ([crash reports](crash-reports.md)). A run with `--engine droidsim`
 ends with droidsim's statuses, not these ([droidsim as the engine](droidsim-engine.md)).

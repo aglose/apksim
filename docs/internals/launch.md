@@ -326,7 +326,7 @@ docs/droidsim-engine.md is the user's page. `--engine droidsim` hands the whole 
   engine to try it becomes `apksim --after-crash`, which asks (`CrashReport`, a plain JVM outside the sandbox) and
   starts the launch again with the other engine. `APKSIM_TRIED` holds what has crashed, so each is offered once.
   An app can write the records: they are read without following links, and shown without control characters. The report
-  keeps names by an allowlist of packages (`CrashReport.PUBLIC`) and messages only of the runtime's own exceptions.
+  keeps names by an allowlist of packages (`CrashReport.PUBLIC`), and of messages the words in `CrashReport.WORDS`.
   `scripts/crash-offer-check.py` checks all of it on a pseudo-terminal; `--apk APK` with an app that needs ART.
   It costs such a launch about 7 ms (the launcher's start, once more); scripts' and headless launches pay one test.
   Not done: a library's `abort()` (`crashnotes.c`) leaves no record, and a launch from Finder has no terminal to ask in.

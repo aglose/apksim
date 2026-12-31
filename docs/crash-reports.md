@@ -23,12 +23,12 @@ When you launched the app from a terminal, `apksim` also asks:
 
 - Enter means no. Then `apksim` ends with the crash's [exit status](exit-statuses.md), as without the questions.
 - Yes to the second one starts the same launch with [`--engine art`](art.md). The engines do not share app data, and ART does not
-  take every option: it says which one it refuses. After a crash on ART the default engine is offered. Each engine is offered once.
+  take every option: it says which one it refuses. After a crash on ART the default engine is offered. Each engine is offered once, and the default one not for a launch with options that only ART has.
 - `never` ends the questions for good. The file `crash-questions-off` in apksim's state folder remembers it: delete it to be asked again.
   `APKSIM_ASK=0` in the environment turns them off for one launch.
 
 Nobody is asked, and nothing waits, when input or output is not a terminal, with `--headless`, `--instrument`, `--timeout`,
-`--exit-after-first-frame` or `--engine droidsim`, when `CI` is set, or in `apksim serve` and `beam`.
+`--exit-after-first-frame`, `--header` or `--engine droidsim` (typed or saved), when `CI` is set, or in `apksim serve` and `beam`.
 
 ## The report
 
@@ -40,12 +40,11 @@ there, and it is public only once you submit it with your own GitHub account.
 The report has the apksim version, your macOS version and chip, the engine, the exit status and the stack trace. Before you see
 it, `apksim` leaves out:
 
-- the app's package, classes, methods and libraries: its frames become `(3 frames of the app)`;
-- the messages of exceptions, which can quote anything, except those the runtime words itself (`NoSuchMethodError` and its kind);
-- web and mail addresses, IP addresses, file paths and long keys.
+- the app's frames, which become `(3 frames of the app)`;
+- every word of a message that is not on a short list of the runtime's own words, or the name of something in Android, Java,
+  Kotlin or a widely used library. Each becomes `?`: names of the app's classes, fields, functions and libraries, text, addresses, file paths and keys.
 
-Names of Android, Java, Kotlin and widely used libraries stay, as they say where it went wrong. Read the report before you submit
-it: a rule can miss something that you know is private.
+Read the report before you submit it: a rule can miss something that you know is private.
 
 The crash itself, with everything in it, stays on your computer in `cache/crashes/` of apksim's state folder. The next crash on the same engine replaces it.
 

@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
  * through a link, and shown without control characters.
  *
  * <p>Nothing is sent from here. A report is a prefilled form of a public GitHub issue in the person's own browser, with
- * their own account, and all of it is shown first. {@link #clean} keeps only names that are public anyway.
+ * their own account, and all of it is shown first. {@link #clean} keeps only names and words that are public anyway.
  *
  * <pre>
  *   CrashReport report STATE VERSION [--print]                    apksim report
@@ -117,7 +117,7 @@ final class CrashReport {
 
   static Crash parse(String text) {
     // A terminal obeys control characters, and a bidirectional override shows a text other than it is.
-    text = text.replace("\r", "").replaceAll("[\\p{Cntrl}\\p{Cf}&&[^\\n\\t]]", "?");
+    text = text.replace("\r", "").replaceAll("[\\p{Cc}\\p{Cf}&&[^\\n\\t]]", "?");
     int end = text.indexOf("\n\n");
     Map<String, String> head = new LinkedHashMap<>();
     for (String line : (end < 0 ? text : text.substring(0, end)).split("\n")) {
@@ -141,7 +141,7 @@ final class CrashReport {
       + "|image_processing_util_jni|c|m|dl|log|android|z|EGL|GLESv[123]\\w*|vulkan|jnigraphics|mediandk|jvm|OpenSLES|aaudio|system_\\w+)\\.(?:so|dylib)");
 
   /** The trace with the app's own names, and what its messages may hold, taken out. */
-  static String clean(String trace, String pkg) {
+  static String clean(String trace) {
     StringBuilder out = new StringBuilder();
     int app = 0;
     for (String line : trace.split("\n")) {
@@ -157,60 +157,62 @@ final class CrashReport {
       if (frame) out.append("\tat ").append(f.group(1)).append('.').append(f.group(2)).append('(')
           .append(f.group(3).matches("[\\w$]+\\.(?:java|kt)(?::\\d+)?") ? f.group(3) : "").append(")\n");
       else if (line.matches("\\s*\\.\\.\\. \\d+ more\\s*")) out.append("\t").append(line.strip()).append('\n');
-      else out.append(message(line, pkg)).append('\n');
+      else out.append(message(line)).append('\n');
     }
     if (app > 0) out.append("\t(").append(app).append(app == 1 ? " frame" : " frames").append(" of the app)\n");
     return out.toString();
   }
 
-  /** Whose messages are the runtime's own words: names of classes and methods, numbers. Others are the app's, and may quote anything. */
-  private static final Pattern STRUCTURAL = Pattern.compile("java\\.lang\\.(?:\\w*Error|ClassNotFoundException|NullPointerException"
-      + "|ClassCastException|(?:Array|String)?IndexOutOfBoundsException|NegativeArraySizeException|ArrayStoreException|UnsupportedOperationException)");
   private static final Pattern THROWN = Pattern.compile("(\\s*(?:(?:Caused by|Suppressed): )?)([\\w.$]+)(?:: (.*))?");
 
-  private static String message(String line, String pkg) {
-    // "[apksim] ..." is a native crash's summary, in apksim's words.
-    if (line.startsWith("[apksim]")) return names(line, pkg);
+  private static String message(String line) {
+    // "[apksim] ..." is a native crash's summary, in apksim's words, or an app's text that looks like it.
+    if (line.startsWith("[apksim] ")) return "[apksim]" + line.substring(8).replaceFirst("\\S.*", "") + words(line.substring(9).strip());
     Matcher t = THROWN.matcher(line);
     if (!t.matches() || t.group(2).indexOf('.') < 0) return "(a line of a message left out)";
     String type = t.group(2);
-    String head = t.group(1) + (PUBLIC.matcher(type + ".").matches() ? type : "<exception of the app>");
-    if (t.group(3) == null) return head;
-    boolean own = STRUCTURAL.matcher(type).matches() && !type.equals("java.lang.AssertionError") && !type.equals("java.lang.Error");
-    return head + ": " + (own ? names(t.group(3), pkg) : "(message left out)");
+    String head = t.group(1) + (PUBLIC.matcher(type + ".").matches() ? type : "(an exception of the app)");
+    return t.group(3) == null ? head : head + ": " + words(t.group(3));
   }
 
-  private static final Pattern PRIVATE = Pattern.compile("(?<url>\\w[\\w+.-]*://\\S+)|(?<mail>[\\w.+-]+@[\\w-]+\\.[\\w.-]+)"
-      + "|(?<ip>\\b\\d{1,3}(?:\\.\\d{1,3}){3}\\b)|(?<path>(?<![\\w.$)>])/[^\\s\"',;:()]+(?: [^\\s\"',;:()/]*/[^\\s\"',;:()]*)*)|(?<lib>(?:[\\w.-]+/)*(?<file>lib[\\w.+-]+\\.(?:so|dylib)))"
-      + "|(?<name>\\[*L?[A-Za-z_$][\\w$-]*(?:[./][A-Za-z_$][\\w$-]*)+;?)");
+  /** What the messages of the JVM's own errors, ART's and apksim's crash summary are made of. No name of anything. */
+  private static final java.util.Set<String> WORDS = java.util.Set.of(("a an access accessed already and any app argument arguments array as at attempt attempted attempting bad because been before "
+      + "being boolean bounds by byte bytes called cannot cast caught change changed char class classes clinit code constructor could declared did "
+      + "are crash frames direct does double enter error exception exit expected failed failure fault field final first float for found frame from function functions get "
+      + "has have here implement implementation implemented implementing implements import imports in incompatible index init initialize inherited instance "
+      + "int interface internal invoke invoked is it its java last length library load loaded loader local long member method missing module modifiers name "
+      + "named native negative no non not nothing null object of on one one, only or out overflow overridden package private protected public range read "
+      + "receiver reference refused register resolve resolution return returned short signature size stack static store string super superclass "
+      + "synchronized that the this throw throws to tried type types unable unnamed unsupported use value verifier verify version virtual void was were "
+      + "which while with without zero this() si_signo si_code si_addr sigsegv sigbus sigabrt sigill sigfpe sigtrap sigsys segv_maperr segv_accerr "
+      + "bus_adrerr bus_adraln ill_illopc trap_brkpt").split(" "));
+  /** A function of Android's C library or NDK, as opposed to one of the app: what a native crash is mostly about. */
+  private static final Pattern NDK = Pattern.compile("(?:__?[a-z]\\w*|A[A-Z][A-Za-z]+_\\w+|(?:egl|gl|vk|sl)[A-Z]\\w*|(?:pthread|sem|posix|mbs|wcs|hb|jpeg)_\\w+|[a-z][a-z0-9]{2,15})");
+  private static final Pattern TOKEN = Pattern.compile("[^\\s\"'`(),;:=\\[\\]{}<>]+");
 
-  /** Text of apksim's or the runtime's with every name that is not public replaced. */
-  private static String names(String text, String pkg) {
-    if (!pkg.isEmpty()) text = text.replace(pkg, "app.package").replace(pkg.replace('.', '/'), "app/package");
-    Matcher m = PRIVATE.matcher(text);
+  /** The text with each word that is not known to be public as "?": names of an app, and what it says, are many, and these few. */
+  private static String words(String text) {
+    boolean functions = text.startsWith("missing functions native code called") || text.contains("nothing here implements: ");
+    int list = functions ? text.lastIndexOf(": ") : text.length();
+    text = text.replaceAll("\\[*L([a-z][\\w$]*(?:/[\\w$]+)+);(?:\\.|->)?", "$1/");  // Lcom/x/Y;.name
+    Matcher m = TOKEN.matcher(text);
     StringBuilder out = new StringBuilder();
     while (m.find()) {
-      String with;
-      if (m.group("url") != null) with = "<address>";
-      else if (m.group("mail") != null) with = "<mail address>";
-      else if (m.group("ip") != null) with = "<IP address>";
-      else if (m.group("path") != null) with = "<path>";
-      else if (m.group("lib") != null) with = LIBRARY.matcher(m.group("file")).matches() ? m.group("lib") : "<library of the app>";
-      else {
-        String name = m.group("name"), dotted = name.replaceFirst("^\\[*L?(?=[a-z]+/)|^\\[+L", "").replace('/', '.').replace(";", "");
-        with = PUBLIC.matcher(dotted + ".").matches() || dotted.matches("[\\w$]+\\.(?:java|kt|md)") ? name : "<class of the app>";
-      }
-      m.appendReplacement(out, Matcher.quoteReplacement(with));
+      String word = m.group().replaceFirst("(?<=\\w)[.!?]+$", "");
+      boolean known = WORDS.contains(word.toLowerCase(java.util.Locale.ROOT)) || word.matches("[-+*/%&|.!?]+|-?\\d{1,5}|local\\d+|\\+?0x[0-9a-fA-F]{1,16}|[A-Z]")
+          || PUBLIC.matcher(word.replace('/', '.') + ".").matches() && word.matches("[\\w.$/]+")
+          || LIBRARY.matcher(word.replaceFirst("\\+0x[0-9a-fA-F]+$", "").replaceFirst("^(?:lib/[\\w-]+/|/usr/lib/(?:system/)?)", "")).matches()
+          || functions && m.start() > list && NDK.matcher(word).matches();
+      m.appendReplacement(out, known ? Matcher.quoteReplacement(m.group()) : "?");
     }
     m.appendTail(out);
-    // Keys and tokens have digits among their letters; a C++ symbol or a method name of that length has few.
-    return out.toString().replaceAll("\\b(?=[\\w-]*\\d[\\w-]*\\d[\\w-]*\\d)(?!0x)[A-Za-z0-9_-]{24,}\\b", "<left out>");
+    return out.toString().replaceAll("\\?(?:[\\s,]+\\?)+", "?");
   }
 
   // ---------------------------------------------------------------- the issue
 
   static Map<String, String> fields(Crash crash, String version, String host) {
-    String clean = clean(crash.trace(), crash.of("package"));
+    String clean = clean(crash.trace());
     boolean art = crash.of("engine").equals("art"), nativeCrash = crash.of("engine").equals("native");
     // The last cause is what went wrong; those around it say where it was noticed.
     String root = clean.substring(Math.max(0, clean.lastIndexOf("\nCaused by: ") + 1));
@@ -226,7 +228,7 @@ final class CrashReport {
     fields.put("host", host);
     fields.put("engine", art ? "ART, and the default was not tried" : "Default, and ART was not tried");
     fields.put("what", "The app ended with exit " + crash.of("exit").replaceAll("\\D", "") + (nativeCrash ? ", in native code" : "")
-        + ".\n\nWhat I did before it:\n\nOn a device:\n\n(Prefilled by `apksim report`. The app's own names and messages are left out.)");
+        + ".\n\nWhat I did before it:\n\nOn a device:\n\n(Prefilled by `apksim report`. A ? stands for a name or a word left out.)");
     fields.put("exit", clean);
     return fields;
   }
