@@ -490,6 +490,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - `ShadowSimMagnifier` leaves the floating lens hidden. Android's two-coordinate `show` calls the four-coordinate
   overload, which the shadow skips. Without a compositor the popup's buffer queue returns a null surface, so
   dismissing it after a failed pixel copy used to crash text selection. Checked by `apksim://exit?kind=magnifier`.
+- `ShadowSimWindowlessWindowManager`: a view in a `SurfaceControlViewHost` is added as a window with no input channel, as
+  Robolectric's session has none to give; adding it used to end the app ("Adding window failed"). The view is attached
+  and laid out, but gets no touches, and nothing composites its surface package into another surface.
+  Checked by `SurfaceControlViewHostTest`.
 - `ShadowFastRipple`: forces the SOLID ripple with software animation. The patterned ripple's per-pixel shader
   cost ~15 ms a frame, and its render-thread animation never finished, because there is no native looper.
 - `ShadowUiThreadVectorAnimations` (running instances only): an AnimatedVectorDrawable (a framework indeterminate
