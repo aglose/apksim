@@ -85,6 +85,13 @@ A checkpoint is what a replay starts from:
 - the device as the app sees it: display size, density, font scale, Robolectric's qualifier string (size, density,
   orientation, night mode, locale) and the `config` command's text.
 
+The default engine preserves the focused activity editor's selection if the app replaces
+its text buffer with identical text and resets the caret to zero on resume. This includes
+the original window during capture and an `EditText` restored by Android during replay.
+It skips password fields. A deliberate move to zero *while replacing the buffer with the
+same text* is indistinguishable from that reset. Custom editors and fields with no saved
+selection may still lose their position.
+
 Saving instance state works as it does on Android when the user leaves for a moment and comes back. The visible
 activities are paused and stopped, every activity saves its state, and they are restarted and resumed, all in one turn
 of the main thread, so no frame shows it. Afterwards the stack is put back as after any other return to the app

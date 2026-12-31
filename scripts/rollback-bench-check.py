@@ -79,8 +79,6 @@ class FakeServer:
                 assert key == "desc=NEXT"
                 self.text = {"Main View": "View", "View": "Share -> Markor",
                              "Share -> Markor": "To-Do", "To-Do": "QuickNote"}[self.text]
-        elif key == "MOVE_END":
-            self.at_start = False
         elif key == "=":
             self.text = {"7×6": "42", "7×8": "56"}.get(self.text, "Error")
         else:
@@ -119,7 +117,6 @@ class RollbackCheck(unittest.TestCase):
         for digit in ("6", "8"):
             self.assertIn(["fresh", "7", "×", digit, "=", "+"], sessions)
             self.assertIn(["restore", digit, "=", "+"], sessions)
-            self.assertIn(["restore", "MOVE_END", digit, "=", "+"], sessions)
         for row in trial["rows"]:
             self.assertTrue(row["prefix"]["matched"])
             self.assertEqual(bench.passed(row), row["mode"] != "restore")
@@ -131,7 +128,7 @@ class RollbackCheck(unittest.TestCase):
         self.assertFalse(report["matched"])
         summary = report["tasks"][bench.CALC]["summary"]
         self.assertEqual(summary["restore"]["passed"], 0)
-        self.assertEqual(summary["move-end"]["same_png_series"], 2)
+        self.assertEqual(summary["restore"]["same_png_series"], 0)
         self.assertIsNone(summary["fresh"]["median_footprint_mib"])
 
     def test_both_directions_and_pixel_only_difference(self):

@@ -18,6 +18,14 @@ class EditTextActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     val field = EditText(this).apply { hint = "Type here"; requestFocus() }
+    if (intent.data?.getQueryParameter("resume") != null) {
+      field.id = android.R.id.edit  // Android saves the text and selection under this ID.
+      if (savedInstanceState == null) {
+        field.setText("abcd")
+        field.setSelection(1, 3)
+      }
+      refresh = savedInstanceState != null
+    }
     val strip = intent.data?.getQueryParameter("strip")?.toIntOrNull()
     val parent = if (strip == null) LinearLayout(this) else object : LinearLayout(this) {
       // Like a virtual editor reporting its full rectangle inside a partly scrolled viewport.
@@ -55,6 +63,24 @@ class EditTextActivity : Activity() {
         show()
       }
     }
+  }
+
+  // Rebinding the same string resets the selection. A different string or an
+  // explicit cursor move must keep the app's selection, even at offset zero.
+  private var refresh = false
+
+  override fun onResume() {
+    super.onResume()
+    val mode = intent.data?.getQueryParameter("resume") ?: return
+    if (refresh) {
+      val field = findViewById<EditText>(android.R.id.edit)
+      when (mode) {
+        "rebind" -> field.setText(field.text.toString())
+        "change" -> field.setText("wxyz")
+        "move" -> field.setSelection(0)
+      }
+    }
+    refresh = true
   }
 
   private var dialog: Dialog? = null

@@ -172,6 +172,21 @@ try:
     check(c.ok("checkpoints") == "none" and c.tool("restore", checkpoint="c1")[1].get("isError"),
           "dropped checkpoint cannot be restored")
     check("saved: 1" in c.ok("nodes"), "dropping leaves the running branch alone")
+
+    # Selection covers bc in abcd. Rebinding the same text on resume resets it
+    # to 0. A deliberate move or a new value should keep the app's caret.
+    for mode, expected in [("rebind", "azd"), ("move", "zabcd"), ("change", "zwxyz")]:
+        c.ok("open_url", url="apksim://edittext?resume=" + mode)
+        check('"abcd" hint="Type here" field' in c.ok("nodes"), mode + " editor is ready")
+        cid = c.ok("checkpoint").split()[1]
+        c.ok("type", text="z")
+        check(f'"{expected}" hint="Type here" field' in c.ok("nodes"), mode + " selection after capture")
+        restored = c.ok("restore", checkpoint=cid).split()[1]
+        c.ok("type", text="z", instance=restored)
+        check(f'"{expected}" hint="Type here" field' in c.ok("nodes", instance=restored), mode + " selection after restore")
+        c.ok("quit", instance=restored)
+        c.ok("drop_checkpoint", checkpoint=cid)
+        c.ok("back")
 finally:
     p.stdin.close()
     p.wait(30)

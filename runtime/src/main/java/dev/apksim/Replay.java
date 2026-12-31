@@ -343,7 +343,7 @@ final class Replay {
     if ("true".equals(plan.getProperty("journey"))) {
       journey = new Journey(out.resolve("journey.json"), app.getResources().getDisplayMetrics().density, manifest, plan.getProperty("bundle"));
     }
-    int count = restoreStack(app, stack, state, notes);
+    int count = restoreStack(app, stack, state, notes, true);
     String how = count + " activit" + (count == 1 ? "y" : "ies") + " from checkpoint #" + str(checkpoint.get("id"))
         + ", " + items.size() + " input events and commands, network " + plan.getProperty("network")
         + ", compare " + (movie == null ? "none (no screen channel)" : compareMode);
@@ -352,6 +352,12 @@ final class Replay {
 
   static int restoreStack(android.app.Application app, ArrayDeque<ActivityController<? extends Activity>> stack,
       byte[] encoded, List<String> notes) throws Exception {
+    // A normal task restart should keep whatever selection the app chooses on resume.
+    return restoreStack(app, stack, encoded, notes, false);
+  }
+
+  private static int restoreStack(android.app.Application app, ArrayDeque<ActivityController<? extends Activity>> stack,
+      byte[] encoded, List<String> notes, boolean checkpoint) throws Exception {
     String pkg = app.getPackageName();
     ClassLoader loader = app.getClassLoader();
     List<String> names = new ArrayList<>();
@@ -408,17 +414,21 @@ final class Replay {
       }
     }
     Crashes.app(() -> {
+      FlightRecorder.EditorSelection selection = null;
       for (int i = 0; i < names.size(); i++) {
         Class<? extends Activity> cls = Class.forName(names.get(i), true, Host.class.getClassLoader()).asSubclass(Activity.class);
         Bundle b = states.get(i);
         ActivityController<? extends Activity> c = Robolectric.buildActivity(cls, intents.get(i));
         if (b != null) c.create(b).start().restoreInstanceState(b).postCreate(b);
         else c.create().start().postCreate(null);
-        if (i == names.size() - 1) c.resume().visible();
-        else c.stop();
+        if (i == names.size() - 1) {
+          if (checkpoint && b != null) selection = FlightRecorder.EditorSelection.capture(c.get());
+          c.resume().visible();
+        } else c.stop();
         stack.push(c);
       }
       Host.arrange(new ArrayList<>(stack), false);
+      if (selection != null) selection.restore();
       return null;
     });
     return names.size();

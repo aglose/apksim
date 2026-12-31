@@ -9,9 +9,11 @@ import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Parcel;
 import android.os.SystemClock;
+import android.text.Editable;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.TextView;
 import dev.apksim.net.Net;
 import dev.apksim.rec.JsonLine;
@@ -637,6 +639,30 @@ final class FlightRecorder {
     return pw;
   }
 
+  // An onResume that binds the same text again gives EditText a new buffer with
+  // the caret at zero. Keep the range only across this checkpoint's lifecycle
+  // callbacks. On replay Android supplies the starting range from saved state.
+  record EditorSelection(View decor, EditText field, Editable buffer, String text, int start, int end) {
+    static EditorSelection capture(Activity activity) {
+      View decor = activity.getWindow() == null ? null : activity.getWindow().peekDecorView();
+      if (decor == null || !(decor.findFocus() instanceof EditText field) || password(field)) return null;
+      int start = field.getSelectionStart(), end = field.getSelectionEnd();
+      if (start < 0 || end < 0 || (start == 0 && end == 0)) return null;
+      Editable buffer = field.getText();
+      if (start > buffer.length() || end > buffer.length()) return null;
+      return new EditorSelection(decor, field, buffer, buffer.toString(), start, end);
+    }
+
+    void restore() {
+      // Replay can still be waiting for the first layout. Check the focused
+      // view in the original window even before it is attached.
+      if (decor.findFocus() != field || password(field)) return;
+      Editable current = field.getText();
+      if (current != buffer && field.getSelectionStart() == 0 && field.getSelectionEnd() == 0
+          && text.contentEquals(current)) field.setSelection(start, end);
+    }
+  }
+
   private static boolean password(TextView tv) {
     return tv.getTransformationMethod() instanceof PasswordTransformationMethod || password(tv.getInputType());
   }
@@ -952,6 +978,7 @@ final class FlightRecorder {
       int[] before = new int[topFirst.size()];
       for (int i = 0; i < topFirst.size(); i++) before[i] = Host.state(topFirst.get(i).get());
       Crashes.app(() -> {
+        EditorSelection selection = EditorSelection.capture(topFirst.get(0).get());
         try {
           // Down first (top first, as a device pauses and stops), every one saves (bottom first), then back up.
           for (ActivityController<? extends Activity> c : topFirst) Host.moveTo(c, 0);
@@ -961,6 +988,7 @@ final class FlightRecorder {
           // Put the stack as a device has it after coming back (windows shown and touchable again, in order), or
           // touches may not reach the views once a checkpoint has run (issue 320). Backgrounded stays so.
           Host.arrange(topFirst, controls.away());
+          if (selection != null) selection.restore();
         }
       });
       ActivityController<? extends Activity> top = stack.peek();

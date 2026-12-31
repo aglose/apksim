@@ -83,11 +83,13 @@ leaves the source running and the checkpoint available to retry.
 channels are on. **The app sees a stop and resume.** SQLite, files, settings, the recorded device
 configuration and activity saved state carry over to the extent that Android and
 [replay](replay.md) can restore them. An app may discard unsaved edits or refresh content on resume.
-Verify the next action as well as the visible text. In OpenCalc, saving `7×` moved the caret to
-the start on both the source and its restores. When the intended insertion point is the end,
-send `{"tool":"key","arguments":{"instance":"a2","key":"MOVE_END"}}` before the next digit.
-Use the ID of whichever instance you are continuing, including `a1` for the source.
-See the [branch comparison](agent-priorities.md#p2-decision).
+
+If an app sets the same text again on resume, the default engine keeps the selection
+in the focused activity `EditText` when the new buffer starts at offset zero. This
+applies to the source and to a branch where Android restored the field and selection.
+Continue typing at the saved position. A key that moves to the end would discard a
+selection. See the [branch comparison](agent-priorities.md#p2-decision).
+
 Restore reuses the original launch policy for permissions, camera, system bars, keyboard,
 build properties and other launch settings absent from the recording. It leaves saved device
 configuration and app files in place instead of reseeding them. Individual grants and revocations

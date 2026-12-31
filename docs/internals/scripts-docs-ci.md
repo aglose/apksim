@@ -752,7 +752,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   step names and a known failing assertion before reporting a median (docs/corpus.md).
   `interaction-bench-check.py` exercises the driver offline in the quick checks.
   `rollback-bench.py` compares both suffixes from a fresh prefix with a manual MCP checkpoint and
-  separate restores, including the OpenCalc MOVE_END control (docs/agent-priorities.md).
+  separate restores, without a cursor correction before the next digit (docs/agent-priorities.md).
   It records each PNG, exact positive and negative checks, ready time and idle footprint. A missing
   control invalidates the comparison. `rollback-bench-check.py` exercises it offline. The corresponding
   ART test, `RollbackTest` in `art-check.py`, restricts the guest to primitive DEX operations on

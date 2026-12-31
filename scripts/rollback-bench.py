@@ -145,7 +145,7 @@ def trial(server, apk, app, folder, n):
     call(server, "quit", instance=src.id)
     rows = []
     for branch in branches:
-        modes = ["fresh", "restore", "move-end"] if editor else ["fresh", "restore"]
+        modes = ["fresh", "restore"]
         for mode in modes[::1 if n % 2 else -1]:
             tag = mode + "-" + branch
             start = time.monotonic()
@@ -154,8 +154,6 @@ def trial(server, apk, app, folder, n):
             else:
                 reply = call(server, "restore", checkpoint=cid)
                 i = server.get({"instance": reply.split()[1]})
-                if mode == "move-end":
-                    call(server, "key", key="MOVE_END", instance=i.id)
             ms = elapsed(start)
             pre = observe(server, i, expected, wrong, editor, folder, tag)
             steps = continuation(server, i, editor, branch, folder, tag)

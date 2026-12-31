@@ -4,6 +4,10 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## The test app
+- `apksim://edittext?resume=rebind|change|move` selects the middle of abcd in an editor with
+  a stable ID. On subsequent resumes it rebinds the same string, replaces it with wxyz or
+  explicitly moves the caret to zero. `mcp-check.py` types a character after checkpoint and
+  restore to check which range is replaced.
 - `apksim://edittext?strip=N` reports an N-pixel scroll viewport above a focused field that still reports
   its full bounds. `mcp-check.py` checks reads, waits and clear at zero, four and five pixels. With
   `?move=clear|letter|line` a text watcher advances to a second editor on clear, the first character or

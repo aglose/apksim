@@ -75,33 +75,29 @@ They do not establish a speed ranking or a regression threshold.
 
 ## P2 decision
 
-**Keep Android saved state for general branching.** Check the next action after restore.
-In OpenCalc, a single editor key recovered all six failed restored continuations.
-Markor needed no intervention.
-The small DEX experiment shows what it takes to save the caret exactly. It cannot run
-either APK or restore an Android process.
+**Keep Android saved state for general branching.** OpenCalc exposed a cursor reset that
+could be fixed around the checkpoint callbacks. The small DEX experiment below models
+the lost state. It cannot run either APK or restore an Android process.
 
 ### What changed at capture
 
-In OpenCalc, tap **7** and **×**, then checkpoint. The field still says `7×` on both the
-original and restored screens. The caret moved to the start. **6** now inserts `67×`
-and **8** inserts `87×`. Both fail at **=**. In all three trials, the source had already
-changed by the time the checkpoint returned. Both restores matched the source's
-*post-capture* PNG exactly. No checkpoint reported a serialization warning.
+Previously, after tapping **7** and **×** in OpenCalc and taking a checkpoint, the field
+still said `7×`. The next digit went to the start. Both `67×` and `87×` failed at **=**.
+In three trials all six restores failed. Each matched the original screen *after*
+capture. The original had also lost the caret position.
 
 The initial before and after screenshots differed in 1,176 pixels, all in two caret positions.
-A separate control waited two seconds with the app open, then continued with **6** and **=**.
-It reached 42 twice. Going Home for the same interval and resuming, without saving anything,
-reproduced the shift twice. The stop and resume that capture triggers are sufficient to
-explain the failure. A snapshot taken before any lifecycle callbacks would likely
-preserve the caret. We did not test that on an APK. The observed failure has a
-task-specific remedy, so it does not yet justify building a whole-process snapshot.
+Waiting two seconds with the app open and then continuing produced 42 twice. Going Home
+and resuming after the same interval without a checkpoint reproduced the shift twice.
+A trace showed `MainActivity.onResume` setting the same text again. Android initialized
+the new buffer with its caret at zero.
 
-When the task specifically requires appending, send [MOVE_END](mcp.md#branch-from-the-same-screen)
-before continuing on the source or a restore. Two additional source trials with the
-key, one per digit, matched the uninterrupted results and screenshots. Forcing this
-for every editor could destroy an intentional selection. The runtime leaves that
-decision to the caller.
+Capture now remembers the focused editor's selection across that cycle. Replay reads
+the range Android just restored before resuming the activity. In both cases the engine
+reapplies it only if the same editor still has focus, its buffer changed, the text is
+identical and the new selection is collapsed at zero. A middle selection stays a middle
+selection. No extra key or change to the recording format is needed. Normal Home and
+resume still run the app's own behavior.
 
 ### Repeat the comparison
 
@@ -120,34 +116,27 @@ a wrong value, such as 43 for 42. Markor starts at **To-Do** and either advances
 the expected label and rejects the previous one.
 
 `results.json` separates `complete` from `matched`. A failed fresh control prevents a
-complete report. A completed comparison exits nonzero on a diverging continuation, as
-expected for OpenCalc here. Inspect the screenshots alongside the assertions. The PNG
-column counts entire sequences byte-identical to the corresponding fresh run, including
-the starting screen. A pixel change alone does not establish a task failure.
+complete report. A diverging continuation exits nonzero. Inspect the screenshots
+alongside the assertions. The PNG column counts entire sequences byte-identical to
+the corresponding fresh run, including the starting screen. A pixel change alone
+does not establish a task failure.
 
-On macOS arm64, 2026-12-31, the median time to reach the branch point and the median
-process footprint after each continuation were as follows.
+On macOS arm64, 2026-12-31, three rounds with the cursor fix gave these results.
 
 | App and route | Task passed | Same PNG sequence | Ready | Idle footprint |
 | --- | ---: | ---: | ---: | ---: |
-| OpenCalc, repeat prefix | 6/6 | 6/6 | 3,742 ms | 104.5 MiB |
-| OpenCalc, restore | 0/6 | 0/6 | 2,915 ms | 99 MiB |
-| OpenCalc, restore then MOVE_END | 6/6 | 6/6 | 2,770 ms | 105 MiB |
-| Markor, repeat prefix | 6/6 | 6/6 | 4,667 ms | 131 MiB |
-| Markor, restore | 6/6 | 6/6 | 3,015 ms | 127 MiB |
+| OpenCalc, repeat prefix | 6/6 | 6/6 | 3.81 s | 108.5 MiB |
+| OpenCalc, restore | 6/6 | 6/6 | 2.76 s | 106.0 MiB |
+| Markor, repeat prefix | 6/6 | 6/6 | 3.84 s | 154.5 MiB |
+| Markor, restore | 6/6 | 6/6 | 2.31 s | 128.5 MiB |
 
-We collected the three rounds before adding the summary step to the runner. We applied
-the final summary code to those raw trials. One more round with the finished runner
-reproduced the pass and failure pattern. The two-second controls and the source key
-checks were separate runs outside this command.
+For each app, the source also passed all three continuations after capture. Its
+screenshots immediately before and after each checkpoint were identical.
 
 For a fresh run, ready time includes launch, prefix actions and a label check after
-each action. For a restore it includes the restore and the optional key.
-The checkpoint itself took a median 109 ms for OpenCalc and 729 ms for Markor.
-Footprint comes from `stats` after 3.2 seconds idle. The host was shared and busy.
-Separate readings of `sysctl -n kern.memorystatus_vm_pressure_level` varied between 1 and 2.
-These are descriptive samples. In particular, the extra key cannot be credited with
-a speedup. The restored OpenCalc failures also end on a different screen.
+each action. For a restore it covers restoring the checkpoint. Times and footprints
+are medians. Footprint comes from `stats` after 3.2 seconds idle. The host was shared
+and busy. These samples do not establish a speed ranking.
 
 ### How much state does the interpreter need?
 

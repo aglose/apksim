@@ -11,6 +11,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   clone of the data folder), and `rec save` to a `.apkrec` zip; a crash saves one by itself (`Crashes.terminate`).
   A zero-second save selects the newest checkpoint. The MCP server uses this after a manual checkpoint
   with no need to turn channels on. A positive window can pick an earlier checkpoint for replay.
+  `FlightRecorder.EditorSelection` holds the focused activity EditText and its range in memory
+  across the checkpoint callbacks. Replay captures it after Android restores the top activity's
+  instance state and before resume. Both check focus in the same decor after `Host.arrange`
+  (replay can still be waiting for attachment). An unchanged string in a replacement Editable
+  with both offsets at zero gets its old range back. A same-buffer move, changed text, another
+  focused field and password fields are excluded. No extra text goes into the recording.
+  The replay path for restarting a task skips this repair. See `scripts/rollback-bench.py`
+  and the `apksim://edittext` cases in `scripts/mcp-check.py`.
   A checkpoint cycles the visible activities through onStop/onStart as a quick Home and back would: the one way
   recording shows in the app, so one nobody asked for by name is taken only with the app at rest
   (`FlightRecorder.atRest`: no input for 1.5 s, fewer than 5 frames drawn, or video/camera/WebRTC pictures published, in them, no request under way as far as
