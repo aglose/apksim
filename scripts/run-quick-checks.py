@@ -39,6 +39,7 @@ CHECKS = [
     ("Subsystem audit", [sys.executable, "scripts/subsystem-audit-check.py"]),
     ("Crash reports and the questions after a crash", [sys.executable, "scripts/crash-offer-check.py"]),
     ("Known gaps", [sys.executable, "scripts/known-gaps-check.py", "--static"]),
+    ("interaction benchmarks", [sys.executable, "scripts/interaction-bench-check.py"]),
     ("journey.py check", [sys.executable, "scripts/journey-start-check.py"]),
     ("Smoke reports", [sys.executable, "scripts/smoke-check.py"]),
     ("Android journey comparison", [sys.executable, "scripts/device-parity-check.py"]),

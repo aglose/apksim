@@ -470,6 +470,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `external-binders-check.sh [APK] [APKSIM_ROOT]` (runs `selftest external-binders` and `dev.apksim.ExternalBindersIsolationTest` in one JVM under `SimRunner`: lazy allocation, synthetic package merge, multi-service & rebind tokens, and instrumentation teardown isolation; in `ci-smoke.sh` app leg),
   `fused-location-pilot-check.sh [APK] [TEST_APK]` (manual source-checkout check for `--experimental-gms-location` #1011; not in `ci-smoke.sh` since the Docker image does not stage `work/experimental/`: out-of-JAR check, disabled baseline, fine/coarse-only/date-line/revoked/cleared/fresh-launch fixes, and `FusedLocationInstrumentTest` under `--instrument`),
   `permission-request-check.py PORT` (runtime permission requests of a framework Fragment and of an activity on `apksim://permissions`: noticed, asked in order, answered once, and across `recreate`, `process-death` and `restart`; ci-smoke's app leg),
+  `mcp-check.py` also restores a checkpoint twice, checking saved and transient state, isolation,
+  instance limits and deletion. `mcp-state-check.py` covers bundle contents and changed APKs.
   `mcp-check.py` (both MCP protocol eras, a test-app journey including a double tap and replacing a multiline note, viewport and focus checks, a stand-in that reveals a target between taps and counts settles, the agent controls across an app restart, process death with an unsaved draft and a saved back stack, errors and timeouts.
   `--bench` runs the server in process to count `Instance.cmd` calls without storing arguments.
   It measures each ComposeApp action and full screen read separately, docs/mcp.md),
@@ -746,6 +748,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `gen-gles-shadows.py` (writes `gl/ShadowSimGLES20/30` and `gles_jni/GLImpl`), `jdi/Trace.java` and `jdi/Ret.java` (breakpoints and return
   values over JDWP), `jdi/HoldLoop.java` (holds Host's loop where an idle sleep may go on, for `timer-check.py --hold-loop`), `jdi/Paste.java` (Cmd+V in a headless instance, for `flutter-check.py text_pasted`), `translate-class.java` (one class's translation, for javap), `translate-all.java` (every class of
   an APK: time per pass and a hash per class, to profile the translator and check a change leaves output identical),
+  `interaction-bench.py` times reviewed journeys on either engine or both. It checks the JUnit
+  step names and a known failing assertion before reporting a median (docs/corpus.md).
+  `interaction-bench-check.py` exercises the driver offline in the quick checks.
   `corpus.py` + `corpus.json` + `link-check.java` (the app corpus, offline half, docs/corpus.md: 50 open-source APKs
   by URL and SHA-256, never run; each class translated, the translated output's every invoke resolved as HotSpot would
   at its first run (IncompatibleClassChangeError, NoSuchMethodError, IllegalAccessError, AbstractMethodError: the shape

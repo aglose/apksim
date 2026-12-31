@@ -1476,11 +1476,13 @@ final class FlightRecorder {
 
   /** `crash`: the stack trace of a crash being saved (synchronously, in this thread), else null (a worker writes). */
   private String save(long seconds, String file, String crash) throws Exception {
-    if (!anyOn() && !anyKept()) {
+    // A manual checkpoint can stand alone, even with no channels on. A zero-length
+    // window selects the newest one, including when two were taken in the same second.
+    if (!anyOn() && !anyKept() && !(seconds == 0 && !checkpoints.isEmpty())) {
       return Answers.failed("error: the flight recorder is off: rec on [CHANNEL...], or launch with --rec all");
     }
     long to = System.currentTimeMillis();
-    long from = to - Math.max(1, seconds) * 1000;
+    long from = to - Math.max(0, seconds) * 1000;
     Path out;
     if (file != null) {
       out = Storage.absolute(file);

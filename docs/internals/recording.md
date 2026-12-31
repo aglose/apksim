@@ -9,6 +9,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `runCommand`, logcat, net through the network tap (`Net.capture`: passive, see "Network"), SQLite through
   translator hooks to `rec.Db`, screen frames from the raster thread), checkpoints (stack intents + saved state, a
   clone of the data folder), and `rec save` to a `.apkrec` zip; a crash saves one by itself (`Crashes.terminate`).
+  A zero-second save selects the newest checkpoint. The MCP server uses this after a manual checkpoint
+  with no need to turn channels on. A positive window can pick an earlier checkpoint for replay.
   A checkpoint cycles the visible activities through onStop/onStart as a quick Home and back would: the one way
   recording shows in the app, so one nobody asked for by name is taken only with the app at rest
   (`FlightRecorder.atRest`: no input for 1.5 s, fewer than 5 frames drawn, or video/camera/WebRTC pictures published, in them, no request under way as far as

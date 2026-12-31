@@ -191,6 +191,35 @@ or different failed steps yield **Mixed**. CI uses `--report out/corpus-run.json
 atomically after each task. Journey failures leave the launch comparison unchanged. If collection
 stops early, completed pairs remain in the report and unfinished tasks provide no evidence. See [the dashboard guide](compatibility-plan.md) for publication rules.
 
+### Time the same interactions on both engines
+
+From a built macOS or Linux checkout, select public APKs you trust. The command downloads and verifies the pinned builds
+using the usual corpus cache and runs every reviewed journey for those apps locally. Build the experimental
+interpreter with `scripts/build-art.sh` first, or pass `--engine apksim` to run only the default engine.
+Use `--engine art` for just the interpreter.
+
+```bash
+python3 scripts/interaction-bench.py --only opencalculator,markor --engine both --runs 3 --json work/interactions.json
+```
+
+Each attempt uses a fresh state directory, a new process, a headless phone in en-US and no network, saved
+defaults or autofill. The engine order reverses each round. The app has a 100-second limit and the whole attempt,
+including launch, has 120 seconds. Each target or check gets five seconds by default (`--timeout`).
+A separate negative control adds an impossible text check to the final step in a temporary copy,
+replacing the fourth check if all four slots are taken.
+Only that specific failure counts as detection. A missing target, a crash or a false pass invalidates the timing.
+
+The JSON report records APK and journey hashes, host, available launcher, driver and JAR hashes, outcomes
+and the first failed step. `step_ms` includes target lookup, action, settling and assertions. Skipped steps
+after a failure have zero duration. `wall_ms` includes startup and shutdown. A driver timeout gives
+`driver_exit` 124. The runner sums each regular run’s step times and reports their median in `median_ms`.
+It stays null unless every run passed and the control was detected.
+Check `complete` before comparing reports saved during a run. Exit 1 means at least one result was unverified.
+The report omits app logs and screen text.
+
+This measures the time a script spends completing a particular task. It includes waiting for the UI to settle.
+For a separate Android reference see the [OpenCalc comparison](device-parity.md).
+
 ### Failure kinds
 
 Every `fail` and `frame+exit` row has a `kind`, the answer to whose problem it is, read from its failure line (and, for

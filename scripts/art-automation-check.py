@@ -176,7 +176,8 @@ def mcp(folder):
         if reply["id"] != i or reply.get("error") or bool(reply["result"].get("isError")) != (i in (2, len(requests))):
             raise AssertionError((i, str(reply)[:300]))
     tools = {tool["name"] for tool in replies[0]["result"]["tools"]}
-    if not {"launch", "inspect", "device"} <= tools or tools & {"claim", "events", "cursor", "record"}:
+    if not {"launch", "inspect", "device"} <= tools or tools & {
+            "claim", "events", "cursor", "record", "checkpoint", "checkpoints", "restore", "drop_checkpoint"}:
         raise AssertionError(tools)
     for i, expected in [(2, "not allowed"), (3, "not checked"), (5, "tést 入"), (6, "EditText"), (7, "path:"),
                         (len(requests), "bad value for --locale")]:

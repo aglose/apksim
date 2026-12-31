@@ -230,6 +230,11 @@ def run(out, env):
         time.sleep(1.5)
         s = d("rec save 60 bundles/cleared.apkrec")
         check(s.startswith("saving "), f"save after clear: {s}")
+        # The normal one-second window would select the older of these two.
+        d("rec checkpoint now")
+        latest = d("rec checkpoint now").split()[1]
+        saved = d("rec save 0 bundles/latest.apkrec")
+        check(saved.endswith("from checkpoint " + latest + ")"), "save 0 selects the newest checkpoint")
         print("== save, then quit at once")
         s = d("rec save 60 bundles/quit.apkrec")
         d("quit")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check MCP state against a changing screen without a JVM or APK."""
-import base64, json, os, tempfile, unittest
+import base64, io, json, os, tempfile, unittest, zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -59,6 +59,44 @@ class StateCheck(unittest.TestCase):
             self.replies["ui-tree mcp"] = self.replies["ui-tree mcp"].replace("Add", "Done")
             return "ok"
         return self.replies[cmd]  # any unexpected commands fail
+
+    def test_checkpoint_bundle(self):
+        buf = io.BytesIO()
+        digest = "a" * 64
+        manifest = dict(format="apksim-flight-recording/1", apkSha256=digest, package="example.app",
+                        checkpoint=dict(id=3, device=dict(launcher="ignored")), extra="ignored")
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("manifest.json", json.dumps(manifest))
+            z.writestr("checkpoint/state.bin", b"state")
+            z.writestr("checkpoint/data.zip", b"data")
+            z.writestr("input.jsonl", b"input")
+            z.writestr("network.har", b"responses")
+        seen, clean = mcp.checkpoint_bundle(buf.getvalue(), 3)
+        self.assertEqual(seen, digest)
+        with zipfile.ZipFile(io.BytesIO(clean)) as z:
+            self.assertEqual(set(z.namelist()), {"manifest.json", "checkpoint/state.bin",
+                                                "checkpoint/data.zip", "network.har"})
+            self.assertEqual(json.loads(z.read("network.har"))["log"]["entries"], [])
+            kept = json.loads(z.read("manifest.json"))
+            self.assertNotIn("extra", kept)
+            self.assertEqual(kept["checkpoint"]["device"], {})
+            self.assertEqual(z.read("checkpoint/state.bin"), b"state")
+            self.assertEqual(z.read("checkpoint/data.zip"), b"data")
+        with self.assertRaisesRegex(mcp.Fail, "unexpected checkpoint"):
+            mcp.checkpoint_bundle(buf.getvalue(), 4)
+        with patch.object(mcp, "CHECKPOINT_BYTES", 10), self.assertRaisesRegex(mcp.Fail, "exceeds"):
+            mcp.checkpoint_bundle(buf.getvalue(), 3)
+
+    def test_restore_rechecks_apk(self):
+        apk = self.root.resolve() / "changed.apk"
+        apk.write_bytes(b"changed")
+        self.server.apps = [str(apk.parent)]
+        self.server.checkpoints["c1"] = ("a1", str(apk), "a" * 64, b"")
+        with self.assertRaisesRegex(mcp.Fail, "unchanged APK"):
+            self.server.t_restore({"checkpoint": "c1"})
+        self.server.apps = []
+        with self.assertRaisesRegex(mcp.Fail, "allowed folders"):
+            self.server.t_restore({"checkpoint": "c1"})
 
     def test_text_and_refs(self):
         tool = next(t for t in mcp.tool_list() if t["name"] == "state")

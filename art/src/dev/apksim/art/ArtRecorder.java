@@ -603,7 +603,7 @@ final class ArtRecorder {
     String fileArg = null;
     for (int i = 1; i < a.length; i++) {
       if (i == 1 && a[i].matches("[0-9]+")) {
-        sec = Math.max(1, Math.min(3600, Integer.parseInt(a[i])));
+        sec = Math.min(3600, Integer.parseInt(a[i]));
       } else if (fileArg == null) {
         fileArg = a[i];
       } else {

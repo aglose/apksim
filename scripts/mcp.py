@@ -8,7 +8,7 @@ Protocol: revision 2026-07-28 (per-request _meta, server/discover, no handshake)
 2025-11-25 and 2025-06-18 (initialize), told apart by the first request, as the specification's compatibility rules say.
 Nothing but JSON-RPC goes to stdout.
 """
-import argparse, atexit, stat, tempfile, base64, collections, json, os, re, shutil, signal, socket, subprocess, sys, threading, time, zlib
+import argparse, atexit, stat, tempfile, base64, collections, hashlib, io, json, os, re, shutil, signal, socket, subprocess, sys, threading, time, zipfile, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
@@ -43,6 +43,8 @@ DEVICE = {"appearance": r"dark|light|toggle", "locale": r"[A-Za-z]{2,3}([-_][A-Z
           "device": r"phone|foldable|tablet|desktop|tv|watch|watch-small|watch-large|pixel-10-pro-fold|galaxy-s25|galaxy-s25-plus|galaxy-s25-ultra|galaxy-a56|galaxy-z-fold7|galaxy-z-flip7|galaxy-z-trifold|[0-9]+x[0-9]+(@[0-9]+(\.[0-9]+)?)?", "lock": r"", "unlock": r"",
           "home": r"", "resume": r"", "recreate": r"", "process-death": r""}
 KEYS = re.compile(r"^[A-Za-z0-9_]{1,24}$")
+MAX_CHECKPOINTS = 8
+CHECKPOINT_BYTES = 64 << 20
 ANSWER_LINES = 30  # most changed nodes an action's answer lists before pointing at `nodes`
 
 
@@ -422,7 +424,8 @@ def png_scale(data, maxdim):
 class Instance:
     def __init__(self, iid, proc, apk, engine="apksim"):
         self.engine = engine
-        self.id, self.proc, self.apk = iid, proc, apk
+        self.id, self.proc, self.apk = iid, proc, os.path.basename(apk)
+        self.apk_path = apk
         self.port = None
         self.sock = self.rf = None
         self.stderr = collections.deque(maxlen=4000)
@@ -584,12 +587,17 @@ class Dir:
         self.path = path
         self.fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 
-    def read(self, name):
+    def read(self, name, limit=None):
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.fd)
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 raise Fail("%s is not a regular file" % name)
-            return f.read()
+            if limit is None:
+                return f.read()
+            data = f.read(limit + 1)
+            if len(data) > limit:
+                raise Fail("checkpoint exceeds 64 MiB")
+            return data
 
     def write(self, name, data):
         tmp = "%s.tmp-%d" % (name, os.getpid())
@@ -616,6 +624,41 @@ class Dir:
         return st.st_size if stat.S_ISREG(st.st_mode) else 0
 
 
+def checkpoint_bundle(data, number):
+    """Copy only the requested activity state and data. The recorder writes in app-accessible
+    scratch space. Never give the launcher an arbitrary archive, APK path, HAR or input journal."""
+    buf = io.BytesIO()
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z, zipfile.ZipFile(buf, "w") as out:
+            if z.getinfo("manifest.json").file_size > 4 << 20:
+                raise Fail("checkpoint manifest too large")
+            m = json.loads(z.read("manifest.json"))
+            cp = m["checkpoint"]
+            if cp["id"] != number or m["format"] != "apksim-flight-recording/1":
+                raise Fail("unexpected checkpoint in recorder output")
+            if not re.fullmatch(r"[a-f0-9]{64}", m.get("apkSha256") or ""):
+                raise Fail("checkpoint lacks its APK digest")
+            # ReplayPlan turns these two free-form device fields into launcher arguments.
+            device = cp["device"]
+            for value in [device.get("timezone", "")] + device.get("features", []):
+                if not isinstance(value, str) or value.startswith("--") or any(ord(c) < 32 for c in value):
+                    raise Fail("bad checkpoint device option")
+            device.pop("launcher", None)
+            manifest = {k: m[k] for k in ("format", "package", "apkSha256", "checkpoint")}
+            out.writestr("manifest.json", json.dumps(manifest, allow_nan=False))
+            # Replay without a HAR would send requests live. Do not reuse any recorded responses.
+            out.writestr("network.har", b'{"log":{"version":"1.2","entries":[]}}')
+            for entry in ("checkpoint/state.bin", "checkpoint/data.zip"):
+                if z.getinfo(entry).file_size + buf.tell() > CHECKPOINT_BYTES:
+                    raise Fail("checkpoint exceeds 64 MiB")
+                out.writestr(entry, z.read(entry))
+    except (zipfile.BadZipFile, TypeError, KeyError, ValueError, AttributeError, RuntimeError, zlib.error) as e:
+        raise Fail("invalid checkpoint recording: %s" % e)
+    if buf.tell() > CHECKPOINT_BYTES:  # include the zip directory
+        raise Fail("checkpoint exceeds 64 MiB")
+    return m["apkSha256"], buf.getvalue()
+
+
 class Server:
     def __init__(self, args):
         self.apps = [os.path.realpath(os.path.expanduser(a)) for a in args.apps]
@@ -634,6 +677,8 @@ class Server:
         self.max, self.window = args.max, args.window
         self.apksim = args.apksim or os.path.join(ROOT, "apksim")
         self.inst = {}
+        self.checkpoints = {}
+        self.next_checkpoint = 1
         self.n = 0
         self.tools = art_tools() if self.engine == "art" else TOOLS
 
@@ -725,12 +770,19 @@ class Server:
         return h + "\n" + "\n".join(lines)
 
     # --- tools
-    def t_launch(self, a):
-        apk = os.path.realpath(os.path.expanduser(a.get("apk", "")))
+    def allowed_apk(self, path):
+        apk = os.path.realpath(os.path.expanduser(path))
         if not any(apk == d or apk.startswith(d + os.sep) for d in self.apps) or not os.path.isfile(apk):
             raise Fail("apk must be a file under the allowed folders: " + ", ".join(self.apps))
+        return apk
+
+    def check_capacity(self):
         if sum(1 for v in self.inst.values() if v.alive()) >= self.max:
             raise Fail("at most %d instances: quit one" % self.max)
+
+    def t_launch(self, a):
+        apk = self.allowed_apk(a.get("apk", ""))
+        self.check_capacity()
         opts = a.get("options", [])
         if not isinstance(opts, list) or not all(isinstance(o, str) for o in opts):
             raise Fail("options is a list of strings")
@@ -771,16 +823,27 @@ class Server:
                     o, " ".join(sorted(LAUNCH_OPTIONS)), " ".join(sorted(LAUNCH_FLAGS))))
             k += 1
         cmd.append(apk)
+        return self.start(cmd, apk, a.get("window") and self.window)
+
+    def start(self, cmd, apk, window=False, restored=None):
         env = dict(os.environ, APKSIM_LOGCAT="1", APKSIM_NO_DEFAULTS="1")
         self.n += 1
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
                              env=env, start_new_session=True)
-        i = Instance("a%d" % self.n, p, os.path.basename(apk), self.engine)
+        i = Instance("a%d" % self.n, p, apk, self.engine)
         self.inst[i.id] = i
         try:
-            if a.get("window") and self.window:
+            if window:
                 i.cursor = "on"
             i.connect()
+            if restored:
+                while True:
+                    status = self.act(i, "replay")
+                    if status.startswith("replay: matched;"):
+                        break
+                    if not status.startswith(("replay: starting;", "replay: running;")):
+                        raise Fail("restore failed: " + status)
+                    time.sleep(0.05)
             r = i.cmd("settle 20000 300")
             if i.engine == "art":
                 m = re.search(r"mBounds=Rect\(0, 0 - (\d+), (\d+)\)", i.cmd("config"))
@@ -789,11 +852,12 @@ class Server:
             i.tree.update(self.nodes(i))
             shown = [line(n) for n in i.tree.nodes if label(n) or n["click"]]
             act = i.last_activity
-        except Fail:
+        except Exception:
             i.close()
             raise
         return "launched %s (%s, %.1fs)%s | %s\n%s" % (i.id, i.apk, time.time() - i.started,
-                                                     ("" if r.startswith("settled") else " (not settled)")
+                                                     (" restored from " + restored if restored else "")
+                                                     + ("" if r.startswith("settled") else " (not settled)")
                                                      + (" (app in background: call resume)" if "app in background" in r else ""), act,
                                                      "\n".join(shown[:ANSWER_LINES]))
 
@@ -1381,6 +1445,83 @@ class Server:
         i = self.get(a)
         return i.cmd("activity")
 
+    def t_checkpoint(self, a):
+        if set(a) - {"instance"}:
+            raise Fail("pass only instance")
+        i = self.get(a)
+        if len(self.checkpoints) >= MAX_CHECKPOINTS:
+            raise Fail("at most %d checkpoints: use drop_checkpoint first" % MAX_CHECKPOINTS)
+        self.drawn(i)
+        answer = self.act(i, "rec checkpoint now")
+        match = re.match(r"checkpoint #(\d+) ", answer)
+        if not match:
+            raise Fail("checkpoint failed: " + answer)
+        number = match[1]
+        name = "cp-%s-%d.apkrec" % (i.id, time.time_ns())
+        path = os.path.abspath(os.path.join(self.scratch, name))
+        try:
+            saving = self.act(i, "rec save 0 " + path)
+            if not saving.startswith("saving " + path + " (") or not saving.endswith(", from checkpoint #" + number + ")"):
+                raise Fail("recorder did not select the requested checkpoint")
+            while True:
+                status = self.act(i, "rec").partition(" | last save: ")[2]
+                if re.fullmatch(re.escape(path) + r": \d+ KB in \d+ ms", status):
+                    break
+                if status != path + ": writing":
+                    raise Fail("checkpoint save failed or was superseded")
+                time.sleep(0.05)
+            data = self.scratchdir.read(name, CHECKPOINT_BYTES)
+        finally:
+            self.scratchdir.unlink(name)
+        digest, bundle = checkpoint_bundle(data, int(number))
+        cid = "c%d" % self.next_checkpoint
+        self.next_checkpoint += 1
+        self.checkpoints[cid] = (i.id, i.apk_path, digest, bundle)
+        return "checkpoint %s from %s (%s, %d KB), %s" % (cid, i.id, i.apk, len(bundle) // 1024, answer)
+
+    def t_checkpoints(self, a):
+        if a:
+            raise Fail("checkpoints takes no arguments")
+        return "\n".join("%s from %s (%s)" % (cid, src, os.path.basename(apk))
+                         for cid, (src, apk, _, _) in self.checkpoints.items()) or "none"
+
+    def checkpoint_id(self, a):
+        cid = a.get("checkpoint")
+        if not isinstance(cid, str) or cid not in self.checkpoints:
+            raise Fail("unknown checkpoint: call checkpoints to list saved IDs")
+        if set(a) != {"checkpoint"}:
+            raise Fail("pass only checkpoint")
+        return cid
+
+    def t_drop_checkpoint(self, a):
+        cid = self.checkpoint_id(a)
+        del self.checkpoints[cid]
+        return "dropped " + cid
+
+    def t_restore(self, a):
+        cid = self.checkpoint_id(a)
+        self.check_capacity()
+        _, path, digest, bundle = self.checkpoints[cid]
+        apk = self.allowed_apk(path)
+        sha = hashlib.sha256()
+        with open(apk, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                remaining = left()
+                if remaining is not None and remaining <= 0:
+                    raise Fail("restore timed out checking the APK")
+                sha.update(chunk)
+        if apk != path or sha.hexdigest() != digest:
+            raise Fail("restore needs the original, unchanged APK")
+        # The guest can write STATE and the system temp folder on a Mac. Hand ReplayPlan a fresh
+        # copy in the server owner's home, outside the guest's writable directories.
+        private = os.path.expanduser("~") if sys.platform == "darwin" else None
+        with tempfile.NamedTemporaryFile(dir=private, prefix=".mcp-", suffix=".apkrec") as f:
+            f.write(bundle)
+            f.flush()
+            cmd = [self.apksim, "replay", "--input", "none", "--compare", "none", "--secrets", "off",
+                   "--headless", "--no-network", "--control", "auto", "--apk", apk, f.name]
+            return self.start(cmd, apk, restored=cid)
+
     def t_record(self, a):
         i = self.get(a)
         act = a.get("action", "status")
@@ -1490,6 +1631,13 @@ TOOLS = [
          "depth": INT, "text": STR, "max_lines": INT, "x": INT, "y": INT, "value": {"type": "string", "enum": ["on", "off", "reset"]}})),
     ("logcat", "Tail of the app's log.", S({"lines": INT, "filter": STR})),
     ("activity", "The top activity.", S()),
+    ("checkpoint", "Save activity state and app data for branching. Runs lifecycle callbacks. No heap snapshot.", S()),
+    ("checkpoints", "List saved checkpoint IDs for this server session.",
+     {"type": "object", "properties": {}, "additionalProperties": False}),
+    ("restore", "Launch a new headless instance from a checkpoint with empty HTTP replay. Repeat to branch independently.",
+     {"type": "object", "properties": {"checkpoint": STR}, "required": ["checkpoint"], "additionalProperties": False}),
+    ("drop_checkpoint", "Discard a checkpoint. Running instances are unaffected.",
+     {"type": "object", "properties": {"checkpoint": STR}, "required": ["checkpoint"], "additionalProperties": False}),
     ("record", "Flight recorder: start, stop, status, or save a .apkrec bundle to the output folder (for replay).", S(
         {"action": {"type": "string", "enum": ["start", "stop", "save", "status"]}, "name": STR}, ["action"])),
 ]
@@ -1508,7 +1656,7 @@ TOOLS.append(("steps", "Run actions in order on one instance. Stops on failure a
               S({"steps": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"oneOf": step_schemas}}}, ["steps"])))
 
 # Tools that only read: hints for clients that ask before acting.
-READ_ONLY = {"events", "instances", "state", "nodes", "screenshot", "logcat", "activity"}  # not inspect: names on composes the screen again
+READ_ONLY = {"checkpoints", "events", "instances", "state", "nodes", "screenshot", "logcat", "activity"}  # not inspect: names on composes the screen again
 
 
 ART_OPTIONS = {"--appearance", "--font-scale", "--soft-keyboard", "--device", "--activity", "--locale", "--permissions", "--data-file", "--sdcard-file"}
@@ -1520,7 +1668,7 @@ def art_tools():
     import copy
     tools = []
     for name, desc, schema in copy.deepcopy(TOOLS):
-        if name in ("cursor", "claim", "events", "record", "state"):  # state needs `ui rev`
+        if name in ("cursor", "claim", "events", "record", "state", "checkpoint", "checkpoints", "restore", "drop_checkpoint"):
             continue
         props = schema["properties"]
         if name == "launch":
@@ -1627,7 +1775,7 @@ def main():
                 if not fn:
                     err(rid, -32602, "unknown tool " + str(name))
                     continue
-                DEADLINE[0] = time.time() + LIMITS["launch" if name == "launch" else "call"]
+                DEADLINE[0] = time.time() + LIMITS["launch" if name in ("launch", "restore") else "call"]
                 try:
                     r = srv.action(name, a) if name in ACTIONS else fn(a)
                     content = r if isinstance(r, list) else [{"type": "text", "text": r}]

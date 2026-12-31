@@ -822,6 +822,18 @@ combined read on the test app.
   `RelaySocket` while the relay is on (the factory's own socket for any other address), `URL.openConnection` a
   `RelayConnection`; the instance's `relaywatch` control connection is the link to `Session`. `scripts/check-tab-relay.sh` (CI).
 
+## Branching in local MCP
+
+On the default engine, `checkpoint` asks for a manual checkpoint, saves a zero-second window and
+checks that the recorder selected the same ID. The server keeps up to eight bundles (64 MiB each).
+It retains activity state, data and the manifest needed by replay. It replaces the HAR with an
+empty one and drops journal input. A restore checks the original allowed APK path and digest
+and launches a fresh headless replay under the normal instance cap. The private replay file lasts
+through launch. The checkpoint remains available after the source quits. `drop_checkpoint` forgets
+the server copy. See [the tool sequence](../mcp.md#branch-from-the-same-screen).
+ART records activity names in state.bin and cannot consume this saved-state replay, so the four
+tools stay out of its tool list.
+
 ## Local MCP with ART
 
 The server owner opts in with `apksim mcp --engine art --apps DIR`. The launcher forces offline

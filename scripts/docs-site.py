@@ -99,6 +99,7 @@ DOCS_HIDDEN = {
     "ios-simulator-parity.md",
     "corpus.md",
     "compatibility-plan.md",
+    "agent-priorities.md",
     "workflow-plan.md",
     "crawl-deps-spike.md",
     "plan.md",

@@ -33,6 +33,9 @@ rec save [SECONDS] [FILE]        save the last SECONDS (default: the window) to 
 rec clear                        forget everything kept (adb's own logcat and a --network record file stay)
 ```
 
+Use `rec checkpoint now` followed by `rec save 0` to select the newest checkpoint, even if you took
+several in the past second. This also works with the channels off. Saving alone does not take a checkpoint.
+
 `rec save` answers at once with the file name. A worker thread writes the file, and `rec status` reports when it is
 done (`last save: FILE: 107 KB in 32 ms`). Each save writes its own part file and moves it into place when it is
 complete; a default name is reserved at once as an empty file (so two saves in the same second, even from two

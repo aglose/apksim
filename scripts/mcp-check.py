@@ -141,6 +141,41 @@ check(len(c.rpc("tools/list")["result"]["tools"]) > 10, "legacy tools/list")
 p.stdin.close()
 p.wait(20)
 
+# A branch restores saved state, loses process-only state and leaves its source alone.
+p = start()
+c = Client(p, True)
+try:
+    check(c.ok("checkpoints") == "none", "a new server has no checkpoints")
+    c.ok("launch", apk=apk)
+    c.ok("open_url", url="apksim://faults")
+    c.ok("tap", text="Add to saved")
+    c.ok("tap", text="Add to count")
+    check(c.ok("checkpoint").startswith("checkpoint c1 from a1 "), "checkpoint without starting a recording")
+    check(c.ok("record").startswith("rec: off"), "a checkpoint leaves the recorder off")
+    c.ok("tap", text="Add to saved")
+    check("c1 from a1" in c.ok("checkpoints"), "saved checkpoint listed")
+    for bad in ({"checkpoint": "../c1"}, {"checkpoint": "c1", "apk": apk}):
+        check(c.tool("restore", **bad)[1].get("isError"), "restore takes only a checkpoint ID")
+    restored = c.ok("restore", checkpoint="c1")
+    check("launched a2 " in restored and "restored from c1" in restored, "restore identifies the new branch")
+    branch = c.ok("nodes", instance="a2")
+    check("saved: 1" in branch and "count: 0" in branch, "branch restored saveable state only")
+    check(c.tool("restore", checkpoint="c1")[1].get("isError"), "restore respects the live instance limit")
+    c.ok("tap", instance="a2", text="Add to count")
+    check("saved: 2" in c.ok("nodes", instance="a1"), "source still has its later state")
+    c.ok("quit", instance="a1")
+    c.ok("restore", checkpoint="c1")
+    check("count: 1" in c.ok("nodes", instance="a2") and "count: 0" in c.ok("nodes", instance="a3"),
+          "independent branches after the source exits")
+    c.ok("quit", instance="a2")
+    c.ok("drop_checkpoint", checkpoint="c1")
+    check(c.ok("checkpoints") == "none" and c.tool("restore", checkpoint="c1")[1].get("isError"),
+          "dropped checkpoint cannot be restored")
+    check("saved: 1" in c.ok("nodes"), "dropping leaves the running branch alone")
+finally:
+    p.stdin.close()
+    p.wait(30)
+
 # --- modern era
 p = start()
 c = Client(p, True)

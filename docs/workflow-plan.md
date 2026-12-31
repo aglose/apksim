@@ -1,5 +1,7 @@
 # What apksim can learn from CapDroid and Peach
 
+For the BloodSim comparison and the next steps for agents, see [agent priorities](agent-priorities.md).
+
 **Decision.** Make it easy to answer three questions in order. Did my APK open on each device? What was actually
 on the screen? Did the same task pass on Android? The first changes below connect the existing control channel,
 UI inspector and test reports. They leave the simulator, APK format, window defaults and frame loop alone.
