@@ -244,11 +244,12 @@ class Isolation(unittest.TestCase):
         saves = 0
         state = None
         checkpoints = ["first"]
+        rest_stage = False
         stages = []
         cwd = None
 
         def start(cmd, stdout, env=os.environ, **kwargs):
-            nonlocal state, cwd
+            nonlocal state, cwd, rest_stage
             if cmd[0] == sys.executable:
                 stdout.write("ready 1234\n")
             else:
@@ -259,6 +260,7 @@ class Isolation(unittest.TestCase):
                 self.assertTrue(cwd.is_dir())
                 state = self.launch_state(env)
                 stages.append(state)
+                rest_stage = "--rec-checkpoint" in cmd and cmd[cmd.index("--rec") + 1] == "input"
                 if len(stages) == 1:
                     bundle(state / "screenshots/earlier-crash.apkrec", manifest)
                 if "input,logcat,screen" in cmd:
@@ -289,7 +291,7 @@ class Isolation(unittest.TestCase):
                 bundle(path, manifest)
                 info = "no checkpoint" if saves == 2 else "from checkpoint #1"
                 return f"saving {path} ({cmd.split()[2]} s, {info})"
-            if cmd == "tap 130 1690" and saves == 5:
+            if cmd == "tap 130 1690" and rest_stage:
                 checkpoints.append("periodic")
             if cmd == "tap 300 1690" and "periodic" in checkpoints:
                 checkpoints.append("before input")
@@ -318,7 +320,7 @@ class Isolation(unittest.TestCase):
         self.assertTrue(old.exists())
         if mode != "missing":
             self.assertTrue(peer.exists())
-        for name in ("window", "cleared", "quit", "2", "3"):
+        for name in ("window", "cleared", "latest", "quit", "2", "3"):
             self.assertTrue((self.out / "bundles" / (name + ".apkrec")).is_file(), name)
         files = list((self.out / "bundles").glob("*-crash.apkrec"))
         self.assertEqual([p.name for p in files], ["test-crash.apkrec"] if mode == "good" else [])
