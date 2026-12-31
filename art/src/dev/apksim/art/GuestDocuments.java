@@ -335,15 +335,21 @@ final class GuestDocuments {
     return in != null && (self instanceof Obj o ? vm.bridge.peer(o) : self) instanceof org.xml.sax.XMLFilter filter ? opened(vm, filter, in) : opened(vm, in);
   }
 
-  /** For a reader: one the app wrote gets the address as it is, and one it derived from a filter does when nothing is there. */
+  /** For a reader: one the app wrote gets the address as it is. One it derived from a filter may answer an address itself, so
+   * where nothing is there it hears of that only by reading. Without a stream the JDK's reader would open the Mac's own file. */
   private static org.xml.sax.InputSource opened(Vm vm, org.xml.sax.XMLReader reader, org.xml.sax.InputSource in) throws IOException {
     boolean app = false;
     for (; reader instanceof org.xml.sax.XMLFilter f; reader = f.getParent()) app |= reader instanceof HostPeer;
     if (reader instanceof HostPeer) return in;
     try { return opened(vm, in); }
     catch (IOException e) {
-      if (app) return in;
-      throw e;
+      if (!app) throw e;
+      var none = new org.xml.sax.InputSource(new InputStream() {
+        @Override public int read() throws IOException { throw e; }
+      });
+      none.setSystemId(in.getSystemId());
+      none.setPublicId(in.getPublicId());
+      return none;
     }
   }
 

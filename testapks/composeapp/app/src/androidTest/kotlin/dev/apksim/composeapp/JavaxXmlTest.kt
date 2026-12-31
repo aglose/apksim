@@ -1,10 +1,12 @@
 package dev.apksim.composeapp
 
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.StringReader
 import java.io.StringWriter
 import java.net.InetAddress
@@ -641,5 +643,19 @@ class JavaxXmlTest {
     Pass().parse("urn:orders")
     assertEquals(List(6) { "urn:orders" }, asked)
     assertEquals("<a>orders</a>", out.toString())
+  }
+
+  /** A filter that only listens leaves the reading to the parser, which finds no file of the computer it runs on. */
+  @Test
+  fun aFilterFindsNoFileThatThePhoneLacks() {
+    class Listens : XMLFilterImpl(reader())
+    val typed: XMLReader = Listens()
+    // The default engine's file: URLs still open the computer's own /etc.
+    val computers = if (Build.FINGERPRINT.startsWith("apksim/standalone/")) listOf("file:///etc/shells", "/etc/shells") else listOf()
+    for (address in computers + "file:///no/such.xml") {
+      assertThrows(address, IOException::class.java) { Listens().parse(address) }
+      assertThrows(address, IOException::class.java) { Listens().parse(InputSource(address)) }
+      assertThrows(address, IOException::class.java) { typed.parse(address) }
+    }
   }
 }

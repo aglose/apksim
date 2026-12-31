@@ -99,7 +99,8 @@ def attempt_group(cmd, cwd, env, name, expected):
     try:
         run = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, errors="replace", timeout=135)
     except subprocess.TimeoutExpired as e:
-        return f"{name}: no end after {e.timeout} s", ""
+        said = [(part or b"").decode(errors="replace")[-12000:] for part in (e.stdout, e.stderr)]
+        return f"{name}: no end after {e.timeout} s\n" + "\n".join(said), said[1]
     if env is not None and "[apksim] experimental art engine" not in run.stderr:
         raise AssertionError(f"{name}: installed ART did not start\n{run.stderr[-1000:]}")
     results, _, unfinished = instrument.parse_all(run.stdout)
