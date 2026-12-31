@@ -317,7 +317,8 @@ returns whether `recalled()` would then plan the same run, so that the block at 
 `size_run` does not use them: it runs before the listing, and a record of ten tests would size the whole suite. "alone"
 figures are the test's own seconds (`PHASES`, or the report's for a plain process that ran one test), and `ALONE_SECONDS`
 is added where a process of its own is planned. Runs with probes or movies do not update the record.
-`flake-hunt.py` passes `--timings off` and `throughput.py` sets `APKSIM_TIMINGS=off` for each run. The package names come from
+`flake-hunt.py` passes `--timings off` and `throughput.py` sets `APKSIM_TIMINGS=off` for each run.
+`workers-check.py` passes `--timings off` too: it compares results, and a cut by time can part a class's dependent tests. The package names come from
 `subsystem-audit.py`'s manifest reader (5-13 ms for both APKs). `instrument-check.py remembered` checks all of it.
 
 Several suites (`scripts/suites.py`; docs/parallel.md "Several suites in one run"): `instrument.py --suites FILE` hands
