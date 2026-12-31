@@ -14,6 +14,12 @@ argument `open` in a fresh JVM to check fallback without loading ANGLE. The `ren
 reads a published status string while ANGLE initializes. Waiting for its initialization lock on
 the app thread tripped the five-second watchdog in a packaged GL frame fixture.
 
+Validate a swap under the display lock before waiting for GPU readback. The current binding
+keeps the pixels alive while the lock is released. Destroying the surface during that wait
+lets the admitted swap post once, skips resizing and rebinding it, and rejects the next swap
+with `EGL_BAD_SURFACE`. Reading back before validation lost a frame and made the concurrent
+destroy case in `NativeEglTest` depend on scheduling.
+
 The attached `WinRoot` also implements AttachedSurfaceControl. Rotation hints update before layout
 callbacks read the new dimensions. A non-modal panel watching outside touches gets one event on
 the initial press, even for a hole in its custom region.

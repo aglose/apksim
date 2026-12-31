@@ -394,20 +394,27 @@ final class SoftwareEgl {
     if (!pending.isEmpty() || !doomed.isEmpty()) collect();
   }
 
-  private record Post(int[] pixels, int width, int height, boolean fixed, long time) {}
+  private record Post(int[] pixels, int width, int height, boolean fixed, long time, Binding readback) {}
 
   Object call(Vm vm, String name, String type, Object[] a) {
     if (!name.equals("eglGetError")) errors.get()[0] = SUCCESS;
     if (name.equals("eglReleaseThread")) { releaseThread(); return 1; }
-    Binding b = name.equals("eglSwapBuffers") ? binding() : null;
-    Gles.Context gpu = b == null || a[1] != b.draw ? null : ((Context) b.context.data).gpu;
-    // The GPU's picture, before the display is locked: this waits for it.
-    if (gpu != null && ((Surface) b.draw.data).window != null && !gpu.read((Surface) b.draw.data)) return fail(vm, type, CONTEXT_LOST);
     Object out = locked(vm, name, type, a);
-    if (gpu != null && out instanceof Post && !gpu.bind((Surface) b.draw.data, (Surface) b.read.data)) return fail(vm, type, BAD_ALLOC); // the window's new size
     if (out instanceof Post post) {
-      // A listener may destroy this very surface. Notify it outside the display lock.
       Surface s = (Surface) ((Obj) a[1]).data;
+      if (post.readback != null) {
+        // The swap began with a live surface. Its current binding keeps the buffer alive
+        // through readback, even if another thread destroys the surface while we wait.
+        Gles.Context gpu = ((Context) post.readback.context.data).gpu;
+        if (!gpu.read(s)) return fail(vm, type, CONTEXT_LOST);
+        boolean next;
+        synchronized (this) {
+          next = rgba != null && live(a[1], Surface.class);
+          if (next && !s.resizeWindow()) return fail(vm, type, BAD_ALLOC);
+        }
+        if (next && !gpu.bind(s, (Surface) post.readback.read.data)) return fail(vm, type, BAD_ALLOC);
+      }
+      // A listener may destroy this very surface. Notify it outside the display lock.
       s.window.post(post.pixels, post.width, post.height, post.width, post.time, s.pictures, post.fixed);
       pace(vm, s);
       return 1;
@@ -643,9 +650,11 @@ final class SoftwareEgl {
             // Closing an ImageReader abandons its queue. The EGL producer can still finish its swaps.
             if (!s.window.valid()) return s.window.imageReader() ? 1
                 : fail(vm, type, s.window.activityWindow() ? BAD_SURFACE : BAD_NATIVE_WINDOW);
+            boolean readback = active != null && active.draw == a[1] && ((Context) active.context.data).gpu != null;
             Post post = new Post(s.pixels, s.width, s.height, s.fixed,
-                s.presentationTime == null ? (s.window.isEncoder() ? System.nanoTime() : vm.framework.nowNanos()) : s.presentationTime);
-            if (!s.resizeWindow()) return fail(vm, type, BAD_ALLOC);
+                s.presentationTime == null ? (s.window.isEncoder() ? System.nanoTime() : vm.framework.nowNanos()) : s.presentationTime,
+                readback ? active : null);
+            if (!readback && !s.resizeWindow()) return fail(vm, type, BAD_ALLOC);
             return post;
           }
           return 1;
