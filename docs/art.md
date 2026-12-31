@@ -743,7 +743,7 @@ frame and the highest reading during a series of swipes:
 | A large debug build (Compose, 91 MB of DEX) | 131 / 138 MB | 311 / 209 MB |
 
 ART executes about 28% more instructions than the default engine while the sample scrolls, and 37% fewer in the large debug build.
-Launching the two largest apps takes it about 60% more, on background threads: the first frame comes no later.
+Launching the two largest apps takes it about 60% more, though the first frame comes no later.
 
 The build also writes `work/art.jsa`, the engine's own classes in the form the JDK maps (36 MB on disk), and `work/art.options`,
 which the launchers pass to the JVM. It saves about 10 MB for each app and starts it earlier. It fits only the JDK that built it.
