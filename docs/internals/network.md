@@ -248,7 +248,8 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   `NetworkInterface` and native `getifaddrs` calls, which still see only the loopback.
   `--engine art` needs none of this: its Wi-Fi is simulated whatever the host has, and it takes no proxy for its JVM.
   A WebView's pages go through that proxy too: `PageProxy.connected` asks it for the host with a CONNECT, by name, for
-  https and (`http.proxyHost`) for http, not for this machine nor for `http.nonProxyHosts`. Before, the page proxy looked
+  https and (`http.proxyHost`) for http, not for this machine (its own addresses too) nor for `http.nonProxyHosts`. A tunnel
+  the page has not spoken on yet goes by its port: 80 is http, any other https. Before, the page proxy looked
   the name up itself, which nothing in such a sandbox answers (`net::ERR_NAME_NOT_RESOLVED`). What the proxy refuses is
   `ERR_CONNECTION_REFUSED`. Checked: `check-page-proxy.sh` (live) and, by hand, a sign-in page on Linux x64 in a sandbox
   with no interface. Not done: `socksProxyHost`, a proxy with a password, a proxy that takes no CONNECT for port 80. `network

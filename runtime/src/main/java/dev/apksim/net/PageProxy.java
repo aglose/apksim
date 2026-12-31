@@ -693,7 +693,7 @@ public final class PageProxy {
     }
     Socket raw;
     try {
-      raw = connected(c, way);
+      raw = connected(c, way, null);
     } catch (IOException e) {
       refuse(c, String.valueOf(e.getMessage()));
       return;
@@ -731,8 +731,11 @@ public final class PageProxy {
     pipe(c, c.client, raw, first);
   }
 
-  /** A connection to where `way` leads, or why there is none, which {@link #failure} has then. */
-  private Socket connected(Conn c, Way way) throws IOException {
+  /**
+   * A connection to where `way` leads, or why there is none, which {@link #failure} has then. `tls`: whether TLS will be
+   * spoken on it, null before the page has said anything.
+   */
+  private Socket connected(Conn c, Way way, Boolean tls) throws IOException {
     String host = way.host;
     int port = way.port;
     boolean local = host.equals("localhost") || host.endsWith(".localhost");
@@ -760,7 +763,7 @@ public final class PageProxy {
     c.within(setupMs);
     c.reaching = true;
     try {
-      InetSocketAddress through = local || answered ? null : jvmProxy(way);
+      InetSocketAddress through = local || answered ? null : jvmProxy(way, tls);
       if (through != null) {
         // The proxy may be on this machine, which stays in reach.
         if (Net.offline()) throw new ConnectException("failed to connect to " + host + " (port " + port + "): connect failed: ENETUNREACH (Network is unreachable)");
@@ -801,7 +804,7 @@ public final class PageProxy {
     if (!nameable && mayRelay(c.socks, way.route)) {
       Socket raw;
       try {
-        raw = connected(c, way);
+        raw = connected(c, way, true);
       } catch (IOException e) {
         c.reset();
         return;
@@ -830,7 +833,7 @@ public final class PageProxy {
       }
       Thread.ofVirtual().name("apksim-webview-conn").start(() -> watch(c));
     }
-    Socket raw = connected(c, way);
+    Socket raw = connected(c, way, way.tls);
     Socket up = way.tls ? verified(c, raw, way, "http/1.1") : raw;
     c.due = 0;
     succeeded(c, way.host, way.port);
@@ -923,12 +926,13 @@ public final class PageProxy {
    * The proxy this JVM was given for such a request (`--jvm -Dhttps.proxyHost=...`, `http.` for one in the clear), or null:
    * the app's own requests go through it, and in a sandbox it may be the only way out, where no name can be looked up.
    */
-  private static InetSocketAddress jvmProxy(Way way) {
+  static InetSocketAddress jvmProxy(Way way, Boolean tls) throws IOException {
     // A tunnel's first bytes, which say whether it is TLS, come after the server is connected to: till then the port says.
-    String p = way.tls || way.port != 80 ? "https" : "http", host = System.getProperty(p + ".proxyHost", "");
-    if (host.isEmpty() && !way.tls && way.port != 80 && way.port != 443) host = System.getProperty((p = "http") + ".proxyHost", "");
-    if (host.isEmpty() || way.literal != null && (way.literal.isLoopbackAddress() || way.literal.isAnyLocalAddress())) return null;
+    String p = (tls != null ? tls : way.port != 80) ? "https" : "http", host = System.getProperty(p + ".proxyHost", "");
+    if (host.isEmpty() && tls == null && way.port != 80 && way.port != 443) host = System.getProperty((p = "http") + ".proxyHost", "");
+    if (host.isEmpty() || way.literal != null && thisMac(way.literal)) return null;
     for (String not : System.getProperty("http.nonProxyHosts", "").toLowerCase(Locale.ROOT).split("\\|")) {  // for both, as in the JDK
+      not = not.replaceAll("^\\[|\\]$", "");  // an IPv6 address, which `way` has without them
       if (!not.isEmpty() && way.host.matches(java.util.regex.Pattern.quote(not).replace("*", "\\E.*\\Q"))) return null;
     }
     return new InetSocketAddress(host, Integer.getInteger(p + ".proxyPort", p.equals("https") ? 443 : 80));

@@ -184,7 +184,7 @@ final class PageProxyCheck {
         return;
       }
       out.write("HTTP/1.1 200 OK\r\nVia: it\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
-      try (Socket up = new Socket(InetAddress.getLoopbackAddress(), to.endsWith(":80") ? plain : proxied)) {
+      try (Socket up = new Socket(InetAddress.getLoopbackAddress(), to.startsWith("clear.") ? plain : proxied)) {
         Thread back = new Thread(() -> {
           try {
             up.getInputStream().transferTo(out);
@@ -201,7 +201,7 @@ final class PageProxyCheck {
       asks.serve(s, in, out);
     });
     String[] options = {"https.proxyHost", "https.proxyPort", "http.proxyHost", "http.proxyPort", "http.nonProxyHosts"};
-    String[] values = {"127.0.0.1", "" + upstream, "127.0.0.1", "" + inClear, "*.direct.test|x.test"};
+    String[] values = {"127.0.0.1", "" + upstream, "127.0.0.1", "" + inClear, "*.direct.test|x.test|[2001:db8::1]|[2001:db8:1:*"};
     for (int i = 0; i < options.length; i++) System.setProperty(options[i], values[i]);
     try {
       same("200 HTTP_1_1 /p", () -> get(page, "https://proxied.test/p"), "a page's https through it, by name");
@@ -215,8 +215,16 @@ final class PageProxyCheck {
       same("200 HTTP_1_1 /p", () -> get(page, "https://h1.localhost:" + h1 + "/p"), "not for this machine");
       check(got(() -> get(page, "https://a.direct.test/p")).contains("Exception"), "nor for a host of http.nonProxyHosts");
       check(asked.size() == 4, "which it never heard of: " + asked);
+      check(jvmProxy("2001:db8::1") == null && jvmProxy("2001:db8:1::5") == null && jvmProxy("2001:db8::2") != null, "an IPv6 address there has brackets");
+      InetAddress own = NetworkInterface.networkInterfaces().flatMap(NetworkInterface::inetAddresses)
+          .filter(a -> a instanceof Inet4Address && !a.isLoopbackAddress()).findFirst().orElse(null);
+      if (own != null) check(jvmProxy(own.getHostAddress()) == null, "nor for this machine's address in its network");
+      asked.clear();
+      same("200 /p", () -> fetched("http://clear.test:8080/p"), "http on another port");
+      check(asked.equals(List.of("in the clear:", "clear.test:8080")), "goes through the proxy for http: " + asked);
+      asked.clear();
       Net.command(new String[] {"network", "offline"});
-      check(got(() -> get(page, "https://proxied.test/off")).contains("Exception") && asked.size() == 4, "offline neither is asked");
+      check(got(() -> get(page, "https://proxied.test/off")).contains("Exception") && asked.isEmpty(), "offline neither is asked");
       Net.command(new String[] {"network", "online"});
       same("200 HTTP_1_1 /on", () -> get(page, "https://proxied.test/on"), "and online again it is");
     } finally {
@@ -786,6 +794,10 @@ final class PageProxyCheck {
     URI u = URI.create(url);
     PageProxy.Failure f = proxy.failure(u.getAuthority().replaceAll(":\\d+$", ""), u.getPort() < 0 ? 1 : u.getPort(), since);
     check(have.contains("Exception") && (want == null || f != null && f.reason() == want), what + ": " + have.replace(NO_LOOKUP, "x...") + ", " + (f == null ? null : f.reason()));
+  }
+
+  private static InetSocketAddress jvmProxy(String address) throws IOException {
+    return PageProxy.jvmProxy(new PageProxy.Way(address, 443, true, Net.route(address), PageProxy.literal(address)), true);
   }
 
   private static void fetched() throws Exception {
