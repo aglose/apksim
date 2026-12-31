@@ -1038,6 +1038,7 @@ public final class Main {
           if (held == null) r = control.poll(waitNs);
           else Thread.sleep(Math.min(Math.max(1L, waitNs / 1_000_000L), 5L)); // the commands behind it wait too
           if (r == null) continue;
+          anr.turn(false); // cancelling a gesture during a handoff can call the app
           if (held == null && control.handled(r, app)) continue;
           String line = r.line();
           if (r.window() && app.behind.away && !app.launcher.isShown()) line = "resume"; // a click on the home screen's place
@@ -1059,7 +1060,6 @@ public final class Main {
             int sp = line.indexOf(' ');
             String verb = sp < 0 ? line : line.substring(0, sp);
             boolean hostCmd = ArtWatchdog.hostOwned(verb);
-            anr.turn(false);
             if (hostCmd) anr.hold();
             try { result = answer(vm, line); }
             catch (IOException | InvalidPathException e) { result = "error: " + e.getMessage(); }

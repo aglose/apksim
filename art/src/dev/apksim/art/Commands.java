@@ -19,6 +19,7 @@ final class Commands {
   private final TreeMap<Integer, float[]> fingers = new TreeMap<>();
 
   private final BackGesture gesture;
+  private Screen remoteGesture;
   Commands(Framework fw) {
     this.fw = fw;
     vm = fw.vm;
@@ -157,7 +158,11 @@ final class Commands {
   void cancelInput() {
     if (down >= 0) touch(new String[]{"cancel", "0", "0"});
     fw.launcher.touch(new String[]{"cancel", "0", "0"});
-    gesture.cancel();
+    gesture.handoff();
+    Screen child = remoteGesture;
+    remoteGesture = null;
+    if (child != null && !child.remoteEnded && fw.stack.contains(child))
+      vm.processes.control(child, "backgesture", "backgesture cancel");
   }
 
   /** A press held and moved step by step by the caller. */
@@ -282,7 +287,13 @@ final class Commands {
     if (fw.behind.refuses(verb)) return "error: the app is behind the home screen (resume brings it back)";
     if (s != null && s.remote != null && !s.remoteEnded && !launcherHandles(verb, arg)) {
       String remote = vm.processes.control(s, verb, line);
-      if (remote != null) return remote;
+      if (remote != null) {
+        if (verb.equals("backgesture")) {
+          if (remote.startsWith("target=")) remoteGesture = remote.endsWith("animated=1") ? s : null;
+          else if (arg.equals("cancel") || arg.equals("commit")) remoteGesture = null;
+        }
+        return remote;
+      }
     }
     if (vm.recorder != null) {
       if (verb.equals("tap") || verb.equals("tap-text") || verb.equals("swipe") || verb.equals("drag")
