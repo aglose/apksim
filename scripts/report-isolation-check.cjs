@@ -245,6 +245,8 @@ function makeTab({ token = "", embed = false, beamUrl = "http://127.0.0.1:41321"
     versionButton() {},
     inWindow() {},
     dropHold() {},
+    down: false, move: null, wheelAt: null, wheel: 0,
+    keys: { blur() {} }, resetKeys() {},
     offerAppDevice: () => Promise.resolve(),
     fit() {},
     fillFrame() {},

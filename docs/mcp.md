@@ -163,7 +163,9 @@ too. Neither an agent’s forced claim nor a browser takeover can displace a Mac
 
 Taking or returning human control cancels queued script input, including the rest of a string
 being typed, and interrupts an active drag. Keys already delivered to the app stay delivered.
-This coordinates control clients. It does not block adb or undo work sent to another process.
+External adb clients can keep sending commands. The handoff clears the shared queue, including
+pending adb input and commands waiting for input to finish. A running shell script can submit
+more input later. Work sent to another process cannot be recalled.
 
 A browser uses `claim human` on a persistent control socket. It receives `ok` after the handoff
 and can send `claim release` or disconnect to give control back. `claim source` reports `free`,

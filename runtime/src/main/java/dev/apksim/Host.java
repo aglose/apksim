@@ -2245,8 +2245,6 @@ public class Host {
     if (gridHz() < 120) postInputFrames = 4;
   }
 
-  private boolean contact;
-
   /** Called on the dispatch thread before acknowledging a change of human ownership. */
   private void cancelQueuedInput() {
     if (replacement != null) endReplacement().fail("error: typing interrupted by an input handoff");
@@ -2256,7 +2254,7 @@ public class Host {
     drag = null;
     pendingHighSurrogate = 0;
     committingRun = null;
-    if (contact) dispatch(new SimWindow.Event(SimWindow.CANCEL, 0, 0, 0));
+    if (touchTarget != null) dispatch(new SimWindow.Event(SimWindow.CANCEL, 0, 0, 0));
     SimWindow.cursor(null);
   }
 
@@ -3834,8 +3832,6 @@ public class Host {
   /** {@code now}: the event's time, which is not the clock's for a swipe's ({@link Drag#swipe}) and the window's ({@link WindowTimes}), whose missed moves go with it. */
   private boolean dispatch(SimWindow.Event e, long now, List<Due> missed) {
     settledTreeRev = -1;
-    if (e.type() == SimWindow.DOWN) contact = true;
-    if (e.type() == SimWindow.UP || e.type() == SimWindow.CANCEL) contact = false;
     FlightRecorder.input(e, now, missed);
     if (Updates.stopAsked && !focusedStack().isEmpty() && e.type() != SimWindow.MOVE && e.type() != SimWindow.UP) Updates.stopAsked = false;  // the app is in use again
     // Show taps: drawn above the app, the event goes on unchanged. A move of a further finger that is not down goes nowhere (below).

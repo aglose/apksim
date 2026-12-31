@@ -100,6 +100,7 @@ final class WriteLease {
   synchronized void handoff(Client client, boolean take) {
     client.id = null;
     change(take ? client : null);
+    client.ticket = generation;  // disconnect may enqueue release before the next command
   }
 
   private void change(Client next) {

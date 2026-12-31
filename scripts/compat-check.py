@@ -381,7 +381,16 @@ def check_inputs(apk, tmp, launcher):
     assert any(f["check"] == "dependencies" and f["status"] == "likely blocker" for f in report["findings"]), report
     cached(report, "miss")
     cached(report, "hit")
+    # Neither a bad directory nor a failed rename should hide a blocker.
+    result = run("--json", "--check", "--cache", path, path)
+    assert result.returncode == 3 and json.loads(result.stdout) == report and "could not cache" in result.stderr, result
     entry, = cache.glob("*.json")
+    entry.unlink()
+    entry.mkdir()
+    result = run("--json", "--check", "--profile", "--cache", cache, path)
+    assert result.returncode == 3 and json.loads(result.stdout) == report, result
+    assert json.loads(result.stderr)["cache"] == "write-error" and list(cache.iterdir()) == [entry], result
+    entry.rmdir()
     entry.write_text("{}")
     cached(report, "miss")
     cached(report, "hit")

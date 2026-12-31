@@ -170,8 +170,9 @@ processing the cache. It excludes Python startup and printing the report.
 
 `--cache DIR` saves reports for repeated checks. A hit still reads the whole APK to check its
 SHA-256. A changed APK, scanner, loader tables, host ABI or OpenGL ES selection gets a fresh
-scan. The profile's `cache` field is `off`, `miss` or `hit`. On a hit, all three analysis times
-are zero. `--check` applies the same exit codes on a hit.
+scan. The profile's `cache` field is normally `off`, `miss` or `hit`. On a hit, all three analysis
+times are zero. If saving fails, a warning goes to stderr (in the profile with `cache` set to
+`write-error` when profiling). The report and `--check` exit code stay the same in either case.
 
 Use a private directory you trust. Its reports contain app names, library and method details
 and may include local paths. Other writers could change a verdict. Caching is off by default.

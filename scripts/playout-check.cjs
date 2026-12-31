@@ -20,7 +20,7 @@ function tab(codec, rtt, enabled = true) {
     now: () => time, performance: {now: () => time}, window: {},
     document: {hidden: false, addEventListener(name, fn) { change = fn; }},
     params: new URLSearchParams(enabled ? "" : "playout=0"),
-    ws: {viewportSent: "0 0"}, ended: false, onHome: false, overlay() {}, opusSock: null,
+    ws: {viewportSent: "0 0"}, ended: false, onHome: false, overlay() {}, showOwner() {}, opusSock: null,
     canvas: {}, fit() {}, fillFrame() {}, getMacArm() {},
     frameW: 64, frameH: 64, streamW: 0, streamH: 0, clearTimeout, setInterval() {},
     send(msg) { assert.equal(msg, "ack"); acks++; },

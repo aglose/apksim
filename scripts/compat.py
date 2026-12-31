@@ -400,8 +400,10 @@ def cache_key(apk, abi, gles):
     if packed.exists():
         files.append(packed)
     else:
-        native = HERE.parent / "native"
-        files.extend([HERE / "native-census.tsv", *sorted(native.glob("*.c"))])
+        # Source trees derive the tables from the census and shim sources (so-imports.py).
+        root = HERE.parent
+        native = root / "native"
+        files.extend([root / "scripts/native-census.tsv", *sorted(native.glob("*.c"))])
         if sys.platform != "darwin":
             files.append(native / "linux/bionic_linux.c")
     stamps = [(p.name, hashlib.sha256(p.read_bytes()).hexdigest()) for p in files]
@@ -438,12 +440,21 @@ def scan(path, abi=ABI, cache=None, timings=None):
             if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
                 raise ValueError("APK changed during the scan")
             if timings["cache"] == "miss":
-                dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                payload = json.dumps(result, sort_keys=True)
-                checksum = hashlib.sha256((key + payload).encode()).hexdigest()
-                with tempfile.NamedTemporaryFile(mode="w", dir=dest.parent, delete=False) as tmp:
-                    json.dump(dict(checksum=checksum, report=payload), tmp)
-                os.replace(tmp.name, dest)
+                tmp = None
+                try:
+                    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    payload = json.dumps(result, sort_keys=True)
+                    checksum = hashlib.sha256((key + payload).encode()).hexdigest()
+                    with tempfile.NamedTemporaryFile(mode="w", dir=dest.parent, delete=False) as tmp:
+                        json.dump(dict(checksum=checksum, report=payload), tmp)
+                    os.replace(tmp.name, dest)
+                except OSError as exc:
+                    timings.update(cache="write-error", warning=f"could not cache report: {exc}")
+                    if tmp is not None:
+                        try:
+                            os.unlink(tmp.name)
+                        except OSError:
+                            pass
     timings["total_ms"] = round((time.perf_counter() - start) * 1000, 3)
     return result
 
@@ -552,6 +563,8 @@ def main():
         result = scan(args.apk, cache=args.cache, timings=timings)
         if args.profile:
             print(json.dumps(timings, sort_keys=True), file=sys.stderr)
+        elif "warning" in timings:
+            print(printable(timings["warning"]), file=sys.stderr)
     except (OSError, ValueError, IndexError, KeyError, struct.error, zipfile.BadZipFile, zlib.error, RuntimeError) as exc:
         p.error(printable(str(exc)))
     if args.json:

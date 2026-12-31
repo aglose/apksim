@@ -263,7 +263,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim use [X.Y.Z|latest|default]   switch this Mac to a release, older or newer (a web app's pinned version)
        apksim gles [status|install|remove]   the OpenGL ES library Flutter apps draw with on a Mac (ANGLE, from Google)
        apksim maestro [--prop NAME=VALUE]... APP.apk FLOW.yaml   run Maestro headless with cold restarts and clearState
-       apksim compat [--json] [--check] APP.apk   check compatibility without launching the app (--check: exit 3 on a likely blocker)
+       apksim compat [--json] [--check] [--cache DIR] [--profile] APP.apk   check compatibility without launching the app (--check: exit 3 on a likely blocker)
        apksim report [--print]             the last crash as a GitHub issue: shown first, without the app's names (docs/crash-reports.md)
        apksim smoke APP.apk... [--devices phone,tablet] [--expect SELECTOR] [--layout] [--out DIR]
        apksim layout PORT --out FILE.html   explore the screen and UI tree in one offline file

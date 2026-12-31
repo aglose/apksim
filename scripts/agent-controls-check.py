@@ -62,6 +62,11 @@ assert a("claim use " + old).startswith("error:") and a("tap 130 1690").startswi
 assert b("tap 130 1690") == "ok"
 until(b, "nodes", "FAB clicks: 0")
 assert a("claim").startswith("ok ") and a("claim release") == "ok"
+# Disconnect without any intervening command (even a status poll).
+tab = client()
+assert tab("claim human") == "ok"
+tab.close()
+until(b, "claim source", "free")
 # Dropping a human connection releases it and discards any remaining gesture.
 tab = client()
 assert tab("claim human") == "ok"
@@ -70,6 +75,18 @@ assert tab("tap 733 1533") == "ok"
 tab.close()
 until(b, "claim source", "free")
 assert b("settle 10000").startswith("settled") and "FAB clicks: 0" in b("nodes")
+# Wait for the app to receive the second finger, then check that it sees
+# CANCEL and no new DOWN from the tap that was queued behind the pinch.
+assert a("open apksim://touches").startswith("opening")
+until(b, "nodes", "touch pad")
+assert a("pinch 400 700 100 300 5000") == "ok"
+assert a("tap 733 1533") == "ok"
+until(b, "nodes", "POINTER_DOWN")
+assert b("claim human") == "ok"
+assert b("settle 10000").startswith("settled")
+events = b("nodes")
+assert "CANCEL" in events and "UP " not in events and "; DOWN " not in events, events
+assert b("claim release") == "ok"
 assert a("restart").startswith("ok")
 assert a("settle 15000").startswith("settled")
 before = a("nodes")

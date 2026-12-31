@@ -164,7 +164,10 @@ must claim again. Closing the tab releases its hold even if the session survives
 The Mac window can take priority. If the card reads **Mac window**, return to shared control
 from its Device menu first. View-only links cannot take control. The gate applies to the
 simulator control channel. It does not distinguish a script driving the same browser tab
-from the person using it, or govern adb, physical devices or app code.
+from the person using it. The **adb shell** card and `window.apksimShell` use a separate
+control connection and pause until input is shared again. External adb clients can keep
+sending commands. A handoff drops any adb input still in the shared queue, but a running
+shell command can submit more input later.
 
 On the controlling WebSocket send `input status`, `input take` or `input release`. Wait for
 `d {"inputOwner":"owned","handoff":true}` before assuming control. A status reply sets

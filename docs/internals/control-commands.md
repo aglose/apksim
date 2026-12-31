@@ -777,7 +777,8 @@ forget it; a damaged file counts as none. `scripts/check-launch-locale.sh` check
   On each human handoff the main thread advances the write generation. It rejects socket writes
   admitted under an older generation, interrupts a replacement, fails commands deferred behind
   input and discards pending script keys, taps and drags. A finger already down gets CANCEL.
-  The gate cannot undo work already dispatched to app code or to another process.
+  The queue includes adb input and deferred shell commands. A running adb script can still
+  submit later commands. The gate cannot undo work already dispatched to app code or to another process.
 - `events on|off`, `events [SEQUENCE]` (alias `what-happened`) (`AgentEvents`, docs/mcp.md).
   Host samples its existing roots for a focused application window over the activity, the top activity and
   ShadowToast's count. Weak references keep no previous screen alive. DeviceControls, Permissions, SoftKeyboard

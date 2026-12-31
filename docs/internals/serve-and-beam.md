@@ -198,7 +198,8 @@ when it gets stats. `Session.inputOwner` sends `claim source` on the same socket
 A take or release goes first so the page only enables input after Host has dealt with the change.
 The page drops pending wheel, pointer and text composition work. A held or detached session reuses
 the control connection, so `nextTab` queues release before any new tab can write. This also covers
-a tab closing while its claim is in flight. Viewers have their own read-only protocol. See
+a tab closing while its claim is in flight. The shell uses a separate control connection, so
+the tab disables the card and rejects shell calls until input is shared. Viewers have their own read-only protocol. See
 `scripts/shell-page-check.py`, `serve-check.py --rejoin-only` and `share-check.py`.
 
 Shared sessions (docs/serve.md "Shared sessions"): with `--allow-share` (off by default) a session's tab is told a key

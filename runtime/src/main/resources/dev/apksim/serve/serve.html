@@ -252,6 +252,7 @@ body.viewer #screen { cursor: default; }
     <div class="card" id="shellCard" hidden>
       <h2>adb shell</h2>
       <div class="row"><input id="shellLine" type="text" placeholder="am start -n PKG/.Activity" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="adb shell command"><button id="shellRun" style="flex:0">Run</button></div>
+      <div class="hint" id="shellPaused" hidden>Return to shared input to use the shell.</div>
       <div class="hint" id="shellHint"></div>
       <pre id="shellOut" hidden></pre>
     </div>
@@ -795,6 +796,10 @@ function showOwner(next, handoff) {
   if (switchingInput || next === null || (owner !== next && (owner || next !== "free"))) discardInput();
   switchingInput = false;
   owner = next;
+  // The shell uses its own control connection, even for the tab holding input.
+  const paused = owner !== null && owner !== "free";
+  $("shellLine").disabled = $("shellRun").disabled = paused;
+  $("shellPaused").hidden = !paused;
   $("inputRow").hidden = !owner;
   $("inputOwner").textContent = ({ free: "Input shared", busy: "Another client", mac: "Mac window", owned: "You control input" })[owner] || "";
   $("takeInput").textContent = owner === "owned" ? "Release control" : "Take control";
@@ -821,6 +826,7 @@ let shellSeq = 0, adbPort = 0;
 function shell(line) {
   return new Promise((resolve, reject) => {
     if (!(ws && ws.readyState === 1 && !ended)) { reject(new Error("no session")); return; }
+    if (owner && owner !== "free") { reject(new Error($("shellPaused").textContent)); return; }
     const id = "s" + ++shellSeq;
     shellWaiting.set(id, resolve);
     ws.send("shell " + id + " " + String(line).replace(/[\u0000-\u001f\u007f]+/g, " ").trim());

@@ -69,6 +69,13 @@ try:
         cdp.ev(s, "document.getElementById('takeInput').click(); true")
         check(until(lambda: cdp.ev(s, "document.getElementById('inputOwner').textContent") == expected, 10),
               "input handoff confirmed: " + expected)
+        if expected == "You control input":
+            check(cdp.ev(s, "document.getElementById('shellRun').disabled && document.getElementById('shellLine').disabled"
+                         " && !document.getElementById('shellPaused').hidden"), "shell explains separate connection")
+            cdp.ev(s, "window.__paused = null; window.apksimShell('pwd').then(() => window.__paused = 'ran',"
+                      " e => window.__paused = e.message); true")
+            check(until(lambda: cdp.ev(s, "window.__paused"), 5) == "Return to shared input to use the shell.",
+                  "shell API explains pause")
     hint = cdp.ev(s, "document.getElementById('shellHint').textContent")
     check("am start" in hint and "settings" in hint, f"its hint says what may run ({hint})")
 
