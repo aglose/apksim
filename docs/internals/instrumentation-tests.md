@@ -1082,7 +1082,27 @@ loses events after the 1,024-event prefix reports overflow if nothing matched in
 `Text.editKey` uses the text locale's word iterator for Ctrl with Left or Right. Shift keeps the
 selection anchor. The JDK and Android ICU can choose different boundaries.
 
-**ART: a guest for each test, and nothing left of it.** A run on ART makes a new `Vm` for each test in one process, so whatever
+**ART: tests share an app, and one that fails there gets its own.** `InstrumentationRun` keeps the guest from test to test and
+class to class: starting an app for each took over half of a large app's run. After each test `leave` closes its activities; a guest is
+replaced when that fails, when a heap pool is over half full after a collection, and for a class with class fixtures
+(their static state starts and ends with the class). What an earlier test left behind must fail no test, so a failure in a
+used guest is not told: the test runs again in a new one ("failed in an app that had run other tests: again in its own"). A test
+that passes only because of an earlier one is not found, as on a phone. A guest for each test stays with `-e apksimFreshApp true`,
+with dependency records, service plugins, a network replay and declared processes. The sample's 2,090 tests have the same results
+either way, with 5 run again, for 236 CPU seconds instead of 362.
+
+**ART: the test clock skips idle time** (`Framework.skipsIdle`, off with `--realtime-clock` and with declared processes, which share
+an uptime). Uptime is `System.nanoTime` plus what was skipped, so it runs on by itself and jumps only where a test waits:
+`TestLooperManager.next` (Espresso and Compose) goes to the next message if that is due within a second (their own timeouts lie
+further ahead), a frame that a test on the main thread waits for is due at once, and `SystemClock.sleep` on the test's thread goes from one
+due thing to the next, on any looper, until its time is over. A sleep on the main thread skips all of it; any other thread waits for
+the time to come. UiAutomator's own polls (`WaitMixin`, `UiObject`) sleep for real, since they wait for the app's workers
+(`UiaEngineTest#aWaitGivesAWorkerTheTimeItNeeds`). While the test's thread computes or sits in a latch, time is real: an
+animation does not run ahead of it. `SkippedTimeTest`, both engines; `BleTest`'s 40 s wait takes 5 s.
+With both, a large app's three suites went from 73, 243 and 437 s to 36, 44 and 187 s (the default engine: 9, 20 and 76 s; what
+is left is the engine's own work in a new process, not waiting).
+
+**ART: nothing left of a finished guest.** A run makes many `Vm`s in one process, so whatever
 keeps a finished one fills the heap: the sample's suite ran out about every 110 tests, and its process started again. Four
 things kept them. Compiled methods were `ClassOption.STRONG` hidden classes, which live as long as the engine and whose constants
 name the guest (`CallShapes.lasting` is false in a test run, as it was in a standby). The main thread's `GuestStack` frames

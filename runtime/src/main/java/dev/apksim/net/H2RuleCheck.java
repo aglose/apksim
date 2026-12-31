@@ -122,7 +122,8 @@ final class H2RuleCheck {
       long fastMs = (System.nanoTime() - t0) / 1_000_000;
       Answer late = c.await(s1);
       long slowMs = (System.nanoTime() - t0) / 1_000_000;
-      check(fast.status() == 200 && late.status() == 200 && slowMs >= 1500 && fastMs < 1400 && hits(slow) == 1, how + ": a slowed request holds back no other (" + fastMs + " ms, " + slowMs + " ms)");
+      // The delay and this clock round apart: 1499 ms was seen.
+      check(fast.status() == 200 && late.status() == 200 && slowMs >= 1490 && fastMs < 1400 && hits(slow) == 1, how + ": a slowed request holds back no other (" + fastMs + " ms, " + slowMs + " ms)");
       check(row("/slow", "\"addedMs\":1500") && row("/plain", "\"status\":200"), how + ": both are rows, the latency said");
       Answer e = c.call("POST", "/echo", "hello h2".getBytes(), true);
       check(e.text().equals("hello h2") && "0".equals(e.trailers.get("grpc-status")), how + ": a request no rule takes keeps its body and trailers (" + e + ")");

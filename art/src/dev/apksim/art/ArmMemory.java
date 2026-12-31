@@ -379,8 +379,13 @@ final class ArmMemory {
     synchronized (aliases) { for (Alias a : aliases) sync(a); }
   }
 
-  private static void sync(Alias a) {
-    byte[] now = new byte[(int) Math.min(PAGE, a.bytes.length)];
+  /** Native code's side, while it is compared. This runs twice for each call between Java and native code while a
+   * database's index is mapped, and a new buffer each time was three quarters of all that such an app allocated. */
+  private byte[] now;
+
+  /** With {@code aliases} held. */
+  private void sync(Alias a) {
+    if (now == null) now = new byte[(int) PAGE];
     for (int at = 0; at < a.bytes.length; at += PAGE) {
       int n = Math.min(PAGE, a.bytes.length - at);
       ArmRaw.get(a.address + at, now, 0, n);

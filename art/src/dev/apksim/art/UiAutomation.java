@@ -43,7 +43,7 @@ final class UiAutomation implements Dynamic.Target {
     if (target == null && automation.waits.isEmpty()) return;
     Obj copy = Beans.copy(vm, event, EVENT);
     if (((int) Beans.value(copy, "eventType", "I") & (int) Beans.value(automation.service, "eventTypes", "I")) == 0) return;
-    automation.lastEvent = System.nanoTime();
+    automation.lastEvent = vm.framework.nowNanos();
     if (Beans.value(copy, "source", Framework.VIEW) instanceof Obj obj && obj.data instanceof Widget w) {
       Win win = w.attachedWin();
       if (win != null) Beans.set(copy, "windowId", System.identityHashCode(win));
@@ -325,10 +325,10 @@ final class UiAutomation implements Dynamic.Target {
   @Override public Object call(Vm vm, String key, Object[] words) {
     if (key.equals(EXECUTE)) return execute(vm, words[1], words[2], (long) words[3]);
     if (key.equals("waitForIdle(JJ)V")) {
-      long start = System.nanoTime(), quiet = (long) words[1], limit = (long) words[3];
-      while ((System.nanoTime() - lastEvent) / 1_000_000L < quiet) {
-        if ((System.nanoTime() - start) / 1_000_000L >= limit) throw new Vm.Thrown(new java.util.concurrent.TimeoutException());
-        try { Thread.sleep(5); }
+      long start = vm.framework.nowNanos(), quiet = (long) words[1], limit = (long) words[3];
+      while ((vm.framework.nowNanos() - lastEvent) / 1_000_000L < quiet) {
+        if ((vm.framework.nowNanos() - start) / 1_000_000L >= limit) throw new Vm.Thrown(new java.util.concurrent.TimeoutException());
+        try { vm.framework.sleep(5); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new Vm.Thrown(e); }
       }
     }
@@ -393,7 +393,7 @@ final class UiAutomation implements Dynamic.Target {
         // Both overloads dispatch the real event. Sync drains pending input work even if
         // waitForAnimations is false. There is no separate window animation controller.
         boolean delivered = TestInput.inject(vm.framework, (Obj) words[1], false);
-        if (delivered) lastEvent = System.nanoTime();
+        if (delivered) lastEvent = vm.framework.nowNanos();
         if ((int) words[2] != 0) InstrumentationApi.idle(vm);
         return delivered ? 1 : 0;
       }

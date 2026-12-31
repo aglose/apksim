@@ -2,12 +2,15 @@ package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.PriorityQueue;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Predicate;
 
 /** Handler, Looper, Message and MessageQueue. Each looper thread has its own timer queue. The framework drains the
@@ -55,6 +58,32 @@ final class Loopers {
   }
 
   private final Loop main;
+  /** Every other looper's queue, to be woken when the clock moves. */
+  private final Set<Loop> others = Collections.newSetFromMap(new WeakHashMap<>());
+  private final Object sleepers = new Object();
+  // Espresso takes a message this close for work that it waits for. Its own timeouts lie seconds ahead.
+  private static final long SKIP_NS = 1_000_000_000L;
+
+  private List<Loop> others() { synchronized (others) { return List.copyOf(others); } }
+
+  void clockMoved() {
+    synchronized (sleepers) { sleepers.notifyAll(); }
+    for (Loop loop : others()) synchronized (loop) { loop.notifyAll(); }
+  }
+
+  void sleepUntil(long ns) throws InterruptedException {
+    synchronized (sleepers) {
+      for (long left; (left = ns - vm.framework.nowNanos()) > 0;) sleepers.wait(left / 1_000_000L, (int) (left % 1_000_000L));
+    }
+  }
+
+  long othersDelayNanos(long nowNs) {
+    long least = Long.MAX_VALUE;
+    for (Loop loop : others()) synchronized (loop) {
+      if (!loop.quit && !loop.posts.isEmpty()) least = Math.min(least, Math.max(0, loop.posts.peek().dueNs - nowNs));
+    }
+    return least;
+  }
   private final Vm vm;
   private final Obj executor = new Obj("Ljava/util/concurrent/Executor;");
 
@@ -177,7 +206,9 @@ final class Loopers {
           case "next()" + MESSAGE -> {
             while (!main.dueNanos(vm.framework.nowNanos())) {
               if (main.quit || acquired != this) return null;
-              long waitNs = Math.max(1_000_000L, main.delayNanos(vm.framework.nowNanos()));
+              long nextNs = main.delayNanos(vm.framework.nowNanos());
+              if (vm.framework.skipsIdle && nextNs <= SKIP_NS && !main.posts.isEmpty()) { vm.framework.skip(nextNs); continue; }
+              long waitNs = Math.max(1_000_000L, nextNs);
               try { main.wait(waitNs / 1_000_000L, (int) (waitNs % 1_000_000L)); }
               catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new Vm.Thrown(e); }
             }
@@ -272,6 +303,7 @@ final class Loopers {
   }
 
   private void loop(Loop loop) {
+    synchronized (others) { others.add(loop); }
     while (!vm.threads.closed) {
       Post post = null;
       synchronized (loop) {

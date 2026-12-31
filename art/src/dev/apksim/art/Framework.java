@@ -46,7 +46,10 @@ final class Framework {
   /** A pre-draw listener has cancelled the last frame, as Flutter's does until its engine has drawn. It is tried again at the next one. */
   boolean held;
   // Share System.nanoTime() with guest java.lang.System and translated CLOCK_MONOTONIC.
-  private final LongSupplier wallClock = () -> System.nanoTime() / 1_000_000L;
+  private final LongSupplier wallClock = () -> nowNanos() / 1_000_000L;
+  /** A test run's clock skips time in which the app has nothing to do. The guest's System.nanoTime does not. */
+  boolean skipsIdle;
+  private final java.util.concurrent.atomic.AtomicLong skippedNs = new java.util.concurrent.atomic.AtomicLong();
   final int displayHz = 120;
   volatile int maxFps = displayHz;
   private long lastFrameNs = Long.MIN_VALUE, nextFrameNs = Long.MIN_VALUE;
@@ -468,8 +471,7 @@ final class Framework {
     return delayNs <= 0 ? 0 : (delayNs + 999_999L) / 1_000_000L;
   }
 
-  /** Destroys every activity on the stack and starts the launcher (or deep link) fresh. */
-  String restartFresh(String url) {
+  void closeAll() {
     launcher.leave();
     behind.away = false;
     behind.locked = false;
@@ -480,6 +482,11 @@ final class Framework {
       top.finishing = true;
       destroy(top);
     }
+  }
+
+  /** Destroys every activity on the stack and starts the launcher (or deep link) fresh. */
+  String restartFresh(String url) {
+    closeAll();
     if (url != null && !url.isBlank()) {
       String r = AdbShell.view(this, url.trim());
       if (r.startsWith("error:")) return r;
@@ -510,6 +517,7 @@ final class Framework {
     turn();
     if (inFrame || clock != wallClock || before != frames || !dirty || stack.isEmpty()) return;
     long left;
+    if (skipsIdle) skip(nextFrameNs - nowNanos());
     while ((left = nextFrameNs - nowNanos()) > 0) {
       if (Thread.currentThread().isInterrupted()) return;
       java.util.concurrent.locks.LockSupport.parkNanos(Pacing.step(left));
@@ -574,7 +582,46 @@ final class Framework {
   LongSupplier clock = wallClock;
   boolean usesWallClock() { return clock == wallClock; }
   long now() { return clock.getAsLong(); }
-  long nowNanos() { return clock == wallClock ? System.nanoTime() : clock.getAsLong() * 1_000_000L; }
+  long nowNanos() { return clock == wallClock ? System.nanoTime() + skippedNs.get() : clock.getAsLong() * 1_000_000L; }
+
+  void skip(long ns) {
+    if (ns <= 0) return;
+    skippedNs.addAndGet(ns);
+    loopers.clockMoved();
+  }
+
+  /** SystemClock.sleep. The test's thread skips from one thing due to the next, so all of them run at their time;
+   * the main thread, which nothing can run on meanwhile, skips it all. Any other thread waits for the time to come.
+   * So does UiAutomator between two looks at the screen: it waits for the app, whose workers need real time. */
+  void sleep(long ms) throws InterruptedException {
+    if (!skipsIdle || clock != wallClock) { Thread.sleep(ms); return; }
+    long end = nowNanos() + Math.min(ms, Long.MAX_VALUE / 4_000_000L) * 1_000_000L;
+    if (vm.threads.isMain()) skip(end - nowNanos());
+    else if (InstrumentationApi.isTester(vm) && !polls()) {
+      while (nowNanos() < end) {
+        if (Thread.interrupted()) throw new InterruptedException();
+        boolean moved = (boolean) InstrumentationApi.main(vm, () -> {
+          boolean held = loopers.held();
+          if (!held && !finished()) turn();
+          long left = end - nowNanos(), next = held ? left : Math.min(left, Math.min(nextDelayNanos(), loopers.othersDelayNanos(nowNanos())));
+          skip(next);
+          return next > 0;
+        });
+        if (!moved) java.util.concurrent.locks.LockSupport.parkNanos(100_000L);
+      }
+    } else loopers.sleepUntil(end);
+  }
+  private boolean polls() {
+    for (StackTraceElement at : vm.stack.trace(Thread.currentThread())) {
+      String type = at.getClassName();
+      if (!type.startsWith("androidx.test.uiautomator.")) continue;
+      type = type.substring(26);
+      if (type.equals("WaitMixin") || type.equals("UiObject") && at.getMethodName().startsWith("wait")
+          || type.equals("UiObject") && at.getMethodName().equals("findAccessibilityNodeInfo")) return true;
+    }
+    return false;
+  }
+
   static View view(Object peer) { return (View) ((Obj) peer).data; }
   static int bit(boolean value) { return value ? 1 : 0; }
   static String text(Object value) { return Objects.toString(Vm.ref(value), ""); }
@@ -850,7 +897,7 @@ final class Framework {
       case "Landroid/os/SystemClock;" -> {
         if (method.equals("sleep(J)V")) {
           try {
-            Thread.sleep(Math.max(0, (long) a[0]));
+            sleep(Math.max(0, (long) a[0]));
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
           }

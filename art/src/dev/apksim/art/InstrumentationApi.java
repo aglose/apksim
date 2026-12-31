@@ -20,6 +20,8 @@ final class InstrumentationApi {
   private Obj activityMonitor, applicationMonitor, intentMonitor;
   private final Obj testContext = new Obj("Landroid/content/Context;");
   private Obj arguments;
+  private volatile Thread tester;
+  static boolean isTester(Vm vm) { return vm.instrumentation != null && vm.instrumentation.tester == Thread.currentThread(); }
   private final BlockingQueue<FutureTask<Object>> requests = new LinkedBlockingQueue<>();
   private ExecutorService tests;
   final ArtManifest manifest;
@@ -180,6 +182,8 @@ final class InstrumentationApi {
     if (owner.equals("Lorg/junit/Assert;") || owner.equals("Lorg/junit/Assume;")) return assertion(vm, k, args);
     switch (k.text()) {
       case "<init>()V" -> { return null; }
+      case "equals(Ljava/lang/Object;)Z" -> { return receiver == args[0] ? 1 : 0; }
+      case "hashCode()I" -> { return Header.hash(receiver); }
       case "addMonitor(" + MONITOR + ")V" -> { monitors.add((Obj) args[0]); return null; }
       case "removeMonitor(" + MONITOR + ")V" -> { monitors.remove(args[0]); return null; }
       case "onStartActivity(Landroid/content/Intent;)" + RESULT -> { return null; } // no interception by default
@@ -252,6 +256,7 @@ final class InstrumentationApi {
       api.tests = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "apksim-art-instrumentation");
         t.setDaemon(true);
+        api.tester = t;
         return t;
       });
       vm.threads.track(api.tests);

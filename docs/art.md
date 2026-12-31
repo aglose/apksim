@@ -60,14 +60,20 @@ select one. The interpreter runs guest DEX, including JUnit 4 rules, parameteriz
 custom runners. For test APKs without JUnit in their DEX, the built-in runner supports one public
 static `@ClassRule` field declared as `ExternalResource`. Other rules require bundled JUnit.
 Discovery alone does not exercise a test. Unsupported calls and failed assertions
-fail the run. A fresh guest normally starts for each method. Tests with class fixtures can share a guest.
+fail the run. Tests share one app process, with its data, as on a phone. A test that fails in an app which has run
+other tests runs again in an app of its own, and only that result counts (the log says so). A class with class fixtures
+gets a process for itself. `-e apksimFreshApp true` gives every test its own.
+
+A test run's clock skips time in which the app has nothing to do, as on the default engine: `SystemClock.sleep(30_000)`
+takes no time, and the timers due meanwhile run in order. `System.nanoTime`, `Thread.sleep`, network and media stay real.
+`--realtime-clock` turns the skipping off.
 The main looper can be driven by Espresso. UiAutomator can inspect views and virtual
 nodes, rotate the display, set text and send keys and gestures. Espresso can inject Back while it drives
 the main looper. UiAutomation can capture the display and returns null if a secure window is visible.
 Gaps remain in AndroidX test APIs and accessibility events. Instrumentation takes seed files but
 does not write to a persistent slot.
 
-Each fresh test guest inherits `--timezone`, `--clock` and `--anim-scale`. Launch broadcasts run after application
+Each test guest inherits `--timezone`, `--clock` and `--anim-scale`. Launch broadcasts run after application
 startup. A bundle's `repro.sh` uses the recorded options and skips new defaults. On macOS an ignored saved
 `--no-sandbox` stays ignored during replay.
 
@@ -81,7 +87,8 @@ ART instrumentation supports the following reporting and scheduling options.
   Output files go under `DIR/googletest/test_outputfiles`. The default root is `cache/test-outputs`
   in the state folder. Use a dedicated directory without symbolic links.
 - JUnit run listeners named by `-e listener` or added by the runner's `onCreate`. Each guest is a run of its own,
-  so a listener usually hears a run start and finish around every test, as under Android Test Orchestrator.
+  and a listener hears a new run start when a test gets an app of its own. The first try of a test that runs again is told as
+  an assumption failure.
   A missing or throwing listener cancels the run with `INSTRUMENTATION_CODE: 0` and a diagnostic.
   Tests keep their individual results.
 - `--record-deps FILE` and `--affected-by FILE` for [affected tests](affected-tests.md). Record
