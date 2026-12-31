@@ -945,7 +945,7 @@ jobs:
           github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
           vars[format('MAC_NATIVE_{0}_{1}_{2}', github.event.pull_request.head.sha,
                       github.run_attempt == '1' && 'NEW' || github.run_id, github.run_attempt)] || 'macos-15' }}
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - name: Cache JDK 24

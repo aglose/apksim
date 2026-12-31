@@ -1087,8 +1087,8 @@ keeps a finished one fills the heap: the sample's suite ran out about every 110 
 things kept them. Compiled methods were `ClassOption.STRONG` hidden classes, which live as long as the engine and whose constants
 name the guest (`CallShapes.lasting` is false in a test run, as it was in a standby). The main thread's `GuestStack` frames
 were in a thread local (weak now). The JDK's cleaner has a single-thread executor until its `shutdown()` is called, which
-`shutdownNow()` is not. After 100 tests 32 to 43 MB are in use, where 60 tests had left 329 MB, and the suite went from 20
-minutes with four shards to under 3. To find the next one: a heap dump shows no path to a guest that only a
+`shutdownNow()` is not. After 100 tests 32 to 43 MB are in use, where 60 tests had left 329 MB, and no process ends
+early any more (15 did, in 20 minutes with four shards; eight shards now take under 3). To find the next one: a heap dump shows no path to a guest that only a
 class holds (its loader, class data and compiled code are not in it), so compare `GC.class_histogram`'s `dev.apksim.art.Vm`
 with what the dump reaches. `scripts/art-suite-check.py` fails when a process dies.
 

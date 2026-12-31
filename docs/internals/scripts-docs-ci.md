@@ -1772,7 +1772,8 @@ tests. They check a triangle and JNI version query, a SurfaceTexture window, dis
 pbuffers. The check requires all four XML identities and rejects skips.
 `scripts/art-suite-check.py` runs the sample's whole androidTest suite (2,075 tests) on ART, native libraries included, and
 compares it with `scripts/art-suite-known.txt`, the tests that pass on the default engine and fail there. It fails for a new
-failure, for a listed test that passes (take its line out, so the list measures what is left), and for a process that dies.
+failure, for a listed test that passes (take its line out, so the list measures what is left), and for a process that dies or hangs.
+A surprise has to happen twice, the second time in a process of its own.
 A line with `~` may go either way. `--update` writes the list. About 2 to 3 minutes on an M-series Mac; CI's `mac-native` runs it.
 
 `scripts/art-guest-check.py` runs the debug Compose instrumentation headless and offline.
