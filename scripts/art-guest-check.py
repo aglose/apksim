@@ -874,16 +874,17 @@ def suite(args, check):
                                 "aFingerHoldsWhatTheOneBeforeWouldFling aSwipeIsNoUserActivation "
                                 "aParentMayTakeTheFinger aPageWithoutScripts",
         }, flags=("--webview", "offline", "--soft-keyboard", "-e", "webview", "true"))
-        check("WebView input (keys and IME)", {
+        check("WebView input (keys and fields)", {
             "WebViewInputTest": "keysTypeInTheField aPageThatTakesAKeyHasNoText whatThePageHasNoUseForComesBack "
                                 "tabLeavesThePageAtItsEnd theFieldSaysWhatItTakes aFieldOrItsFormSaysWhatIsCapital "
-                                "aFieldIsWhatItsTypeSays aPasswordThatIsShownIsOneStill "
-                                "theKeyboardComesWithTheFocusNotWithAChange anInputMethodEditsTheField "
-                                "nextIsTheFieldTheTabKeyGoesTo anInputMethodDeletesAroundTheCursor "
-                                "thePageHasTheLastWord theKeyboardComesAndGoesWithTheField "
-                                "theKeyboardOfAnotherViewStays theViewsFocusIsThePages theClipboardIsTheDevices "
-                                "aSelectIsADialog aTapIsDrawnOnceItIsSettled aTapIsDrawnInThePageAfterOneThatEnded "
-                                "aPageThatNeverAnswersHoldsNobodyUp",
+                                "aFieldIsWhatItsTypeSays aPasswordThatIsShownIsOneStill nextIsTheFieldTheTabKeyGoesTo "
+                                "thePageHasTheLastWord theViewsFocusIsThePages",
+        }, flags=("--webview", "offline", "--soft-keyboard", "-e", "webview", "true"))
+        check("WebView input (keyboard, clipboard and dialogs)", {
+            "WebViewInputTest": "theKeyboardComesWithTheFocusNotWithAChange anInputMethodEditsTheField "
+                                "anInputMethodDeletesAroundTheCursor theKeyboardComesAndGoesWithTheField "
+                                "theKeyboardOfAnotherViewStays theClipboardIsTheDevices aSelectIsADialog "
+                                "aTapIsDrawnOnceItIsSettled aTapIsDrawnInThePageAfterOneThatEnded aPageThatNeverAnswersHoldsNobodyUp",
         }, flags=("--webview", "offline", "--soft-keyboard", "-e", "webview", "true"))
         webview_navigation(check)
     if getattr(args, "online_webview", False):

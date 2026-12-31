@@ -240,6 +240,8 @@ final class InstrumentationApi {
    * instrumentation thread has no Looper. It may block waiting for an activity, binder or view callback. */
   static void test(Vm vm, Runnable body) { test(vm, body, 0); }
 
+  private static final FutureTask<Object> WAKE = new FutureTask<>(() -> null);
+
   /** {@code finishSeconds}: how long the body may still run after a failure on the app's thread. */
   static void test(Vm vm, Runnable body, int finishSeconds) {
     // Standalone fixtures linked against the simulator's small assertion API share the UI thread,
@@ -254,6 +256,12 @@ final class InstrumentationApi {
       });
       vm.threads.track(api.tests);
     }
+    // What another thread posts to the main queue ends the wait below, as a request does.
+    Runnable before = vm.wakeup;
+    vm.wakeup = () -> {
+      before.run();
+      if (api.requests.isEmpty()) api.requests.add(WAKE);
+    };
     Future<?> completion = api.tests.submit(body);
     try {
       Framework app = vm.framework;
@@ -279,6 +287,7 @@ final class InstrumentationApi {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("interrupted during instrumentation", e);
     } finally {
+      vm.wakeup = before;
       if (finishSeconds != 0 && !completion.isDone()) try {
         completion.get(finishSeconds, TimeUnit.SECONDS);
       } catch (ExecutionException | java.util.concurrent.TimeoutException e) {
