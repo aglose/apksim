@@ -222,6 +222,8 @@ belong to the default engine (its JNI bridge, windows, GL, assets, audio). `artb
 - **Threads** attach as daemons at their first call and detach in a key destructor. Thread ids are `0x3fffffff - id` in both ways:
   a PI futex keeps its owner in 30 bits.
 - **Signals:** `bionic_signals.c` remembers handlers and answers `sigaction`, as in the default engine. HotSpot's own are the ones installed.
+  Native ARM64 uses that same library for `sigpending`, `sigwait`, `sigwaitinfo`, `sigtimedwait` and their 64 forms. The
+  interpreter has its own queue and cannot see a signal that native `raise` or `pthread_kill` left pending.
 - **Shared mappings** of guest files are `ArmMemory.Alias`: the Java array, a native copy and a snapshot, merged by
   `sync()` at each call boundary. Only bytes that differ from the snapshot move, so both sides can write to one page.
   All of a mapping is read then, so unmapping or protecting a part of one succeeds and changes nothing (`in_shared`).

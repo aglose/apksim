@@ -319,6 +319,12 @@ final class ArmSignalsTest {
   }
 
   private void run() {
+    // Native libraries must query and drain the same pending signals that raise and pthread_kill queue.
+    for (String name : List.of("raise", "pthread_kill", "sigpending", "sigpending64", "sigwait", "sigwait64",
+        "sigwaitinfo", "sigwaitinfo64", "sigtimedwait", "sigtimedwait64")) {
+      if (HostImports.of(name, rt.libc) != HostImports.Kind.NATIVE || HostImports.either(name, rt.libc))
+        throw new AssertionError(name + " must use bionic's signal queue");
+    }
     alternateStack();
     if (rt.host == null) {
       blockedSignals();

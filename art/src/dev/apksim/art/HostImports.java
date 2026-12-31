@@ -21,6 +21,7 @@ final class HostImports {
       sched_get_priority_max sched_get_priority_min sched_getcpu sched_getscheduler sched_setscheduler getpid gettid
       setpriority getpriority getrusage getcpu process_vm_readv process_vm_writev sysconf getpagesize getauxval syscall prctl sigaction sigaction64 signal bsd_signal sysv_signal
       sigfillset sigemptyset sigaddset sigdelset sigismember sigprocmask sigprocmask64 pthread_sigmask pthread_sigmask64
+      sigpending sigpending64 sigwait sigwait64 sigwaitinfo sigwaitinfo64 sigtimedwait sigtimedwait64
       sigaltstack raise kill tgkill pthread_kill sigsuspend sigsuspend64 __libc_current_sigrtmin __libc_current_sigrtmax
       __ctype_get_mb_cur_max newlocale duplocale uselocale freelocale setlocale localeconv dlopen android_dlopen_ext dlsym
       dlvsym dlclose dlerror dladdr dl_iterate_phdr __apksim_tlsdesc __cxa_atexit __cxa_finalize __register_atfork atexit
