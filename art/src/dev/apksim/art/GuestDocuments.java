@@ -205,7 +205,7 @@ final class GuestDocuments {
         return f;
       });
       // Android's parsers include nothing.
-      t.on(owner, "setXIncludeAware(Z)V", (vm, self, a) -> { throw new UnsupportedOperationException("This parser does not support specification \"Unknown\" version \"0.0\""); });
+      t.on(owner, "setXIncludeAware(Z)V", (vm, self, a) -> { throw new Vm.Thrown(new UnsupportedOperationException("This parser does not support specification \"Unknown\" version \"0.0\"")); });
     }
     // Android's knows no attribute. The JDK's can name a schema to fetch.
     t.on(dom, "setAttribute(" + STRING + "Ljava/lang/Object;)V", (vm, self, a) -> { throw new IllegalArgumentException((String) a[0]); });
@@ -216,7 +216,7 @@ final class GuestDocuments {
       if (Objects.requireNonNull(a[0]).equals(XMLConstants.W3C_XML_SCHEMA_NS_URI) && vm.definition(xerces) != null) return vm.construct(xerces);
       throw new IllegalArgumentException((String) a[0]);
     });
-    t.on(schema, "newDefaultInstance()" + schema, (vm, self, a) -> { throw new UnsupportedOperationException("SchemaFactory"); });
+    t.on(schema, "newDefaultInstance()" + schema, (vm, self, a) -> { throw new Vm.Thrown(new UnsupportedOperationException("SchemaFactory")); });
     t.on(schema, "newInstance(" + STRING + STRING + "Ljava/lang/ClassLoader;)" + schema, (vm, self, a) -> {
       String name = a[1] == null ? null : "L" + ((String) a[1]).replace('.', '/') + ";";
       if (a[0] == null) throw new NullPointerException();
@@ -247,14 +247,12 @@ final class GuestDocuments {
       t.on(parser, "parse(" + input + handler + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{opened(vm, a[0]), a[1]}));
     }
     Core.Op readDocument = Core.library(org.xml.sax.XMLReader.class, reader, "parse", "(" + input + ")V");
-    t.on(reader, "parse(" + input + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, a[0])}));
-    t.on(reader, "parse(" + STRING + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, new org.xml.sax.InputSource((String) a[0]))}));
+    t.on(reader, "parse(" + input + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, self, a[0])}));
+    t.on(reader, "parse(" + STRING + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, self, new org.xml.sax.InputSource((String) a[0]))}));
     // A filter and the old kind of parser take an address too. An app's class may answer either call.
     for (String owner : new String[]{"Lorg/xml/sax/helpers/XMLFilterImpl;", "Lorg/xml/sax/helpers/ParserAdapter;", "Lorg/xml/sax/helpers/XMLReaderAdapter;", "Lorg/xml/sax/Parser;"}) {
       Core.Op library = Core.library(HostApi.type(owner), owner, "parse", "(" + input + ")V");
-      t.on(owner, "parse(" + input + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{
-          vm.bridge.toHost(self, Object.class) instanceof org.xml.sax.XMLFilter f && a[0] != null
-              ? opened(vm, f, (org.xml.sax.InputSource) vm.bridge.toHost(a[0], org.xml.sax.InputSource.class)) : opened(vm, a[0])}));
+      t.on(owner, "parse(" + input + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{opened(vm, self, a[0])}));
       t.on(owner, "parse(" + STRING + ")V", (vm, self, a) -> vm.call(self, "parse", "(" + input + ")V", new org.xml.sax.InputSource((String) a[0])));
     }
     // So do a stylesheet and what it is run over.
@@ -330,6 +328,11 @@ final class GuestDocuments {
       return f.newDocumentBuilder().parse(opened(vm, java.util.Objects.requireNonNull(given)));
     } catch (NullPointerException | Vm.Thrown e) { throw e; }
     catch (Exception e) { throw new javax.xml.xpath.XPathExpressionException(e); }
+  }
+
+  private static org.xml.sax.InputSource opened(Vm vm, Object self, Object given) throws IOException {
+    var in = (org.xml.sax.InputSource) vm.bridge.toHost(given, org.xml.sax.InputSource.class);
+    return in != null && (self instanceof Obj o ? vm.bridge.peer(o) : self) instanceof org.xml.sax.XMLFilter filter ? opened(vm, filter, in) : opened(vm, in);
   }
 
   /** For a reader: one the app wrote gets the address as it is, and one it derived from a filter does when nothing is there. */

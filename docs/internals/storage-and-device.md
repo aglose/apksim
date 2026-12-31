@@ -503,7 +503,8 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   properties in `art/jvm.options` refuse what a document or stylesheet names.
 - **What has only an address** (an `InputSource`, `StreamSource` or `StreamResult`, also from an app's `URIResolver`) keeps it until it is
   read or written, and is then opened through the app's storage and network (`opened`, `source`, `result`), so network replay
-  sees it. A reader the app wrote gets the address as it is, whatever its scheme.
+  sees it. A reader the app wrote gets the address as it is, whatever its scheme. A filter it
+  wrote over one of the JDK's gets an opened stream where the address leads to one. What `TransformerHandler.setResult` opens is not closed.
 - **`SchemaFactory`** finds nothing, as on Android, unless the app brings Xerces. The default engine's works.
 - `android.sax` is the kit's.
 

@@ -50,6 +50,7 @@ import org.xml.sax.HandlerBase
 import org.xml.sax.InputSource
 import org.xml.sax.SAXNotRecognizedException
 import org.xml.sax.SAXParseException
+import org.xml.sax.XMLReader
 import org.xml.sax.helpers.DefaultHandler
 import org.xml.sax.helpers.XMLFilterImpl
 
@@ -607,6 +608,14 @@ class JavaxXmlTest {
     }
   }
 
+  /** Libraries harden a factory with what it may refuse, and go on. */
+  @Test
+  fun aRefusedSettingIsAnExceptionTheAppCatches() {
+    assertThrows(UnsupportedOperationException::class.java) { SAXParserFactory.newInstance().isXIncludeAware = false }
+    assertThrows(UnsupportedOperationException::class.java) { DocumentBuilderFactory.newInstance().isXIncludeAware = false }
+    assertThrows(IllegalArgumentException::class.java) { DocumentBuilderFactory.newInstance().setAttribute("urn:none", "") }
+  }
+
   private fun reader() = SAXParserFactory.newInstance().apply { isNamespaceAware = true }.newSAXParser().xmlReader
 
   /** An app's own reader or filter is handed the address as it is, whatever scheme that has. */
@@ -625,7 +634,12 @@ class JavaxXmlTest {
     TransformerFactory.newInstance().newTransformer().apply { setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes") }
       .transform(SAXSource(Orders(), InputSource("urn:orders")), StreamResult(out))
     XMLFilterImpl(Orders()).parse(InputSource("urn:orders"))
-    assertEquals(List(3) { "urn:orders" }, asked)
+    val typed: XMLReader = XMLFilterImpl(Orders())
+    typed.parse(InputSource("urn:orders"))
+    class Pass : XMLFilterImpl(Orders())
+    Pass().parse(InputSource("urn:orders"))
+    Pass().parse("urn:orders")
+    assertEquals(List(6) { "urn:orders" }, asked)
     assertEquals("<a>orders</a>", out.toString())
   }
 }
