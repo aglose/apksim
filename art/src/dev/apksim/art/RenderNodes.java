@@ -50,7 +50,6 @@ final class RenderNodes {
       if (drawing) throw new IllegalStateException("render node draws itself");
       drawing = true;
       int count = c.save();
-      float before = c.fade(1);
       try {
         c.concat(AffineTransform.getTranslateInstance(left, top));
         Mat m = matrix();
@@ -73,7 +72,6 @@ final class RenderNodes {
         c.play(ops);
       } finally {
         while (c.saveCount() > count) c.restore();
-        c.unfade(before);
         drawing = false;
       }
     }

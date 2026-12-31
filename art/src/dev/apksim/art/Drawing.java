@@ -96,7 +96,8 @@ final class Drawing {
       if (dry) w.drawDirty = w.childDirty = false;
       return more;
     }
-    if (paint(w, c, moving, null) && more && !dry) vm.framework.invalidate();
+    if (dry) c.nested(w, moving);
+    else if (paint(w, c, moving, null) && more) vm.framework.invalidate();
     return more;
   }
 
@@ -109,11 +110,9 @@ final class Drawing {
 
   private static boolean paint(Widget w, GuestCanvas c, Animations.Transform moving, MovieFrames.Picture replay) {
     Vm vm = w.vm;
-    boolean dry = c.dry;
     float alpha = Math.max(0, Math.min(1, w.alphaF * w.transitionAlpha * (moving == null ? 1 : moving.alpha)));
-    if (alpha <= 0 && !dry) return false;
+    if (alpha <= 0) return false;
     int count = c.save();
-    float before = c.fade(1);
     try {
       AffineTransform place = AffineTransform.getTranslateInstance(w.l, w.t);
       if (moving != null) place.concatenate(moving.matrix);
@@ -121,16 +120,16 @@ final class Drawing {
       c.concat(place);
       Rectangle bounds = new Rectangle(0, 0, w.width, w.height);
       boolean clip = !(w.parent instanceof Group p) || p.clipChildren;
-      if (!dry && clip && c.rejects(bounds) && w.getZ() == 0) return false;
+      if (clip && c.rejects(bounds) && w.getZ() == 0) return false;
       Shape outline = null;
       float solid = 1;
-      if (replay == null && w.outlineProvider != null && (w.clipOutline || w.getZ() > 0) && !dry) {
+      if (replay == null && w.outlineProvider != null && (w.clipOutline || w.getZ() > 0)) {
         Obj edge = vm.construct(Paths.OUTLINE);
         vm.call(w.outlineProvider, "getOutline", "(Landroid/view/View;" + Paths.OUTLINE + ")V", w.peer, edge);
         outline = edge.data instanceof Shape s ? s : null;
         solid = Gfx.f(vm.call(edge, "getAlpha", "()F"));
       }
-      if (!dry && w.getZ() > 0 && outline != null && solid > 0 && w.reveal == null) c.shadow(outline, w.getZ(), w.ambientShadow, w.spotShadow, alpha * solid);
+      if (w.getZ() > 0 && outline != null && solid > 0 && w.reveal == null) c.shadow(outline, w.getZ(), w.ambientShadow, w.spotShadow, alpha * solid);
       if (clip) c.clip(bounds, "INTERSECT");
       if (w.clipBounds != null) {
         int[] r = Rects.get(w.clipBounds);
@@ -139,18 +138,15 @@ final class Drawing {
       if (w.reveal != null) c.clip(w.reveal, "INTERSECT");
       if (w.clipOutline && outline != null) c.clip(outline, "INTERSECT");
       // A view with a layer paints into an image of its own size, so a blend mode it paints with sees only its own pixels.
-      if (!dry && (w.renderEffect != null || w.layerType != 0 || alpha < 1 && w.overlapping)) {
+      if (w.renderEffect != null || w.layerType != 0 || alpha < 1 && w.overlapping) {
         GuestCanvas.Ink ink = w.layerPaint == null ? new GuestCanvas.Ink() : new GuestCanvas.Ink(GuestCanvas.ink(w.layerPaint));
         ink.color = Math.round((w.layerPaint == null ? 255 : ink.color >>> 24) * alpha) << 24;
         c.saveLayer(clip || w.layerType != 0 ? bounds : null, ink, w.renderEffect == null ? null : Effects.effect(w.renderEffect));
-      } else if (!dry) c.fade(alpha);
+      } else c.fade(alpha);
       if ((w.scrollX | w.scrollY) != 0) c.concat(AffineTransform.getTranslateInstance(-w.scrollX, -w.scrollY));
       if (replay != null) replay.play(c);
-      else c.nested(w.width, w.height, () -> c.render(w, moving));
-    } finally {
-      while (c.saveCount() > count) c.restore();
-      c.unfade(before);
-    }
+      else c.nested(w, moving);
+    } finally { while (c.saveCount() > count) c.restore(); }
     return true;
   }
 

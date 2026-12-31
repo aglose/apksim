@@ -57,6 +57,13 @@ another frame use live drawing. Mutable bitmap and shader sources can still chan
 `RenderingUpgradeTest` checks sibling invalidation, transform-only updates and both alpha
 paths. `DrawingTest` covers repeated path stamps and an animated vector without a callback.
 
+During dry traversal `GuestCanvas.nested` starts each view with its own viewport and scroll.
+An ancestor clip used to make `getClipBounds` and `quickReject` omit content that could scroll
+into sight without another `onDraw`. Playback applies ancestor clips and transforms.
+`fade` records a relative alpha factor and restore reinstates the previous one, so a
+non-overlapping child fades per draw even through a Picture or RenderNode. `MovieFramesTest`
+checks a scrolled chart, an initially hidden chart, overlapping draws and an opaque sibling.
+
 `GraphicsTest` in `scripts/art-check.py` launches the unmodified shadow and picture fixtures. It checks
 pixels of all twelve cards, movement and reversal at fixed times, matching path and round rectangle
 shadows, and a texture's colors before and after ticks, scrolling, removal, resize and bitmap capture.

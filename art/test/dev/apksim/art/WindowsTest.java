@@ -528,7 +528,65 @@ public final class WindowsTest {
     refused("BadToken", panel);
   }
 
+  /** A hosted tree has no display traversal to retry a canceled draw or consume an invalidate. */
+  private static void hostedDraw(boolean hold) {
+    Vm test = new Vm(List.of(), "fixture");
+    test.networkAllowed = test.network = false;
+    Framework fw = test.framework;
+    long[] time = {1000};
+    fw.clock = () -> time[0];
+    fw.launch("Landroid/app/Activity;");
+    Obj context = fw.stack.element().activity;
+    Obj host = test.construct(SurfaceHosts.TYPE, "(" + Contexts.TYPE + Configs.DISPLAY + "Landroid/os/IBinder;)V",
+        context, test.call(context, "getDisplay", "()" + Configs.DISPLAY), null);
+    Group panel = Views.make(test, "Landroid/widget/FrameLayout;", context, Group.class);
+    int[] draws = {0}, passes = {0};
+    Widget child = new Widget(test, test.allocate(VIEW)) {
+      @Override void onDraw(Obj canvas) {
+        if (++draws[0] == 2) invalidate(); // next frame, not the same turn
+      }
+    };
+    child.init(context);
+    panel.addView(child, Views.frame(test, 40, 20));
+    Obj listener = new Obj("Landroid/view/ViewTreeObserver$OnPreDrawListener;");
+    listener.data = new Dynamic.Target() {
+      public boolean matches(String key) { return key.equals("onPreDraw()Z"); }
+      public Object call(Vm vm, String key, Object[] words) { return ++passes[0] == 1 && hold ? 0 : 1; }
+    };
+    ((Observers) panel.getViewTreeObserver().data).addOnPreDrawListener(listener);
+    test.call(host, "setView", "(" + VIEW + "II)V", panel.peer, 40, 20);
+    fw.tick();
+    expect(hold ? 0 : 1, draws[0]);
+    if (hold) {
+      time[0] += 20;
+      fw.tick();
+      expect(1, draws[0]);
+    }
+    child.invalidate();
+    child.invalidate();
+    time[0] += 20;
+    fw.tick();
+    expect(2, draws[0]);
+    time[0] += 20;
+    fw.tick();
+    expect(3, draws[0]);
+    expect(hold ? 4 : 3, passes[0]);
+    panel.invalidate();
+    time[0] += 20;
+    fw.tick();
+    expect(hold ? 5 : 4, passes[0]);
+    expect(3, draws[0]); // the child was clean
+    child.invalidate();
+    test.call(host, "release", "()V");
+    time[0] += 20;
+    fw.tick();
+    expect(3, draws[0]);
+    expect(false, child.attached);
+  }
+
   public static void main(String[] args) throws Exception {
+    hostedDraw(false);
+    hostedDraw(true);
     vm = new Vm(List.of(), "fixture");
     vm.networkAllowed = vm.network = false;
     vm.framework.launch("Landroid/app/Activity;");

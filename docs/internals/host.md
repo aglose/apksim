@@ -494,7 +494,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Robolectric's session has none to give; adding it used to end the app ("Adding window failed"). The view is attached
   and laid out, but gets no touches, and nothing composites its surface package into another surface.
   On ART, `SurfaceHosts` attaches a `Win` on the creating looper. It stays out of the window stack, so it cannot
-  take focus or appear in screenshots. Relayout updates its root and release detaches it. A local surface package
+  take focus or appear in screenshots. Since no display traversal reaches this root, an invalidation reaching it
+  or a canceled pre-draw queues a traversal one frame later on that looper. `WindowsTest` checks coalescing,
+  invalidation during drawing and release before the retry. Relayout updates its root and release detaches it. A local surface package
   holds its own reference to the host. Releasing the package leaves the host alive.
   Checked by `SurfaceControlViewHostTest` and ART's `WindowsTest`.
 - `ShadowFastRipple`: forces the SOLID ripple with software animation. The patterned ripple's per-pixel shader

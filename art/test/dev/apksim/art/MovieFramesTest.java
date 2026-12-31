@@ -141,7 +141,101 @@ public final class MovieFramesTest {
     return seen;
   }
 
+  // Enter the same retained callback as a guest onDraw override. Only draw visible rows.
+  private static final class Chart extends Box.Frame implements Dynamic.Target {
+    int draws;
+    Chart(Vm vm, Obj context) {
+      super(vm, vm.allocate("Landroid/widget/FrameLayout;"));
+      init(context);
+      setWillNotDraw(false);
+    }
+    @Override void onDraw(Obj canvas) { ((GuestCanvas) canvas.data).onDraw(this); }
+    @Override public boolean matches(String key) { return key.equals("onDraw" + CANVAS); }
+    @Override public Object call(Vm vm, String key, Object[] words) {
+      GuestCanvas c = (GuestCanvas) ((Obj) words[1]).data;
+      draws++;
+      Rectangle clip = c.clipBounds();
+      for (int y = clip.y; y < clip.y + clip.height; y += 20) {
+        Rectangle row = new Rectangle(0, y, width, 20);
+        if (!c.rejects(row)) c.draw(row, new GuestCanvas.Ink(y < 60 ? RED : BLUE));
+      }
+      return null;
+    }
+  }
+
+  private static void retainedScroll() {
+    Vm vm = new Vm(List.of(), "fixture");
+    vm.networkAllowed = vm.network = false;
+    Framework fw = vm.framework;
+    fw.launch("Landroid/app/Activity;");
+    Screen screen = fw.stack.element();
+    Group panel = Views.make(vm, "Landroid/widget/FrameLayout;", screen.activity, Group.class);
+    panel.setBackgroundColor(GREEN);
+    Chart chart = new Chart(vm, screen.activity);
+    chart.scrollTo(0, 20);
+    panel.addView(chart, Views.frame(vm, 40, 100));
+    Chart below = new Chart(vm, screen.activity);
+    Lp.Frame lp = Views.frame(vm, 40, 40);
+    lp.topMargin = 100;
+    panel.addView(below, lp);
+    Lp.Window params = Lp.make(vm, "Landroid/view/WindowManager$LayoutParams;", Lp.Window.class);
+    params.init(40, 40, 20, 500, 1000, 8, -3);
+    Win win = fw.windows.add(panel, params, screen);
+    fw.windows.frame();
+    BufferedImage before = fw.render();
+    pixel(before, win.x + 10, win.y + 10, RED);
+    panel.scrollTo(0, 60);
+    fw.windows.frame();
+    BufferedImage after = fw.render();
+    pixel(after, win.x + 10, win.y + 30, BLUE);
+    pixel(after, win.x + 10, win.y + 41, before.getRGB(win.x + 10, win.y + 41));
+    panel.scrollTo(0, 100);
+    fw.windows.frame();
+    pixel(fw.render(), win.x + 10, win.y + 10, RED);
+    check(chart.draws == 1 && below.draws == 1, "scroll redrew a clean chart");
+    fw.windows.remove(win);
+  }
+
+  private static void recordedAlpha() {
+    Vm vm = new Vm(List.of(), "fixture");
+    vm.networkAllowed = vm.network = false;
+    vm.framework.launch("Landroid/app/Activity;");
+    Obj activity = vm.framework.stack.element().activity;
+    Group panel = Views.make(vm, "Landroid/widget/FrameLayout;", activity, Group.class);
+    panel.setBackgroundColor(0xffffffff);
+    Group faded = Views.make(vm, "Landroid/widget/FrameLayout;", activity, Group.class);
+    faded.forceHasOverlappingRendering(false);
+    faded.setAlpha(.5f);
+    faded.setBackgroundColor(RED);
+    Widget front = Views.make(vm, Framework.VIEW, activity, Widget.class);
+    front.setBackgroundColor(BLUE);
+    faded.addView(front, Views.frame(vm, 20, 20));
+    panel.addView(faded, Views.frame(vm, 40, 20));
+    Widget sibling = Views.make(vm, Framework.VIEW, activity, Widget.class);
+    sibling.setBackgroundColor(GREEN);
+    panel.addView(sibling, Views.frame(vm, 20, 20, 5));
+    panel.measure(Widget.EXACTLY | 60, Widget.EXACTLY | 20);
+    panel.layout(0, 0, 60, 20);
+    Obj picture = vm.construct(RenderNodes.PICTURE);
+    Obj canvas = (Obj) vm.call(picture, "beginRecording", "(II)" + GuestCanvas.TYPE, 60, 20);
+    panel.draw(canvas);
+    vm.call(picture, "endRecording", "()V");
+    Obj node = vm.construct(RenderNodes.NODE, "(Ljava/lang/String;)V", "panel");
+    vm.call(node, "setPosition", "(IIII)Z", 0, 0, 60, 20);
+    panel.draw((Obj) vm.call(node, "beginRecording", "()" + RenderNodes.CANVAS));
+    vm.call(node, "endRecording", "()V");
+    BufferedImage image = GuestCanvas.buffer(60, 20);
+    try (GuestCanvas c = GuestCanvas.window(image)) { c.node((RenderNodes.Node) node.data); }
+    for (BufferedImage result : List.of(RenderNodes.render(vm, picture, 60, 20), image)) {
+      pixel(result, 30, 10, 0xffff7f7f);
+      pixel(result, 10, 10, 0xff7f3fbf); // both draws fade, including where they overlap
+      pixel(result, 50, 10, GREEN); // the sibling is opaque
+    }
+  }
+
   public static void main(String[] args) {
+    retainedScroll();
+    recordedAlpha();
     var plain = run(false);
     var recorded = run(true);
     check(plain.contains("step") && plain.contains("scroll") && plain.equals(recorded), plain + " vs " + recorded);

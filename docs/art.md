@@ -281,8 +281,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   loss whatever quality is asked. In software, `RuntimeShader` compiles the AGSL language to JVM code that runs on all processor
   cores. A costly shader over the whole screen (several layers of noise) takes about a tenth of a second a frame. Every XML drawable is supported, including ripples, adaptive icons and animated vectors.
 - Window captures reuse a custom View's last drawn content across changes to its position,
-  rotation, scale or alpha. Call `invalidate()` when its drawing changes. Views that report
-  no overlapping content apply alpha to each draw unless they have a layer or render effect.
+  rotation, scale or alpha. A parent can scroll a clean child into sight without another
+  `onDraw`. Call `invalidate()` when its drawing changes. Views that report no overlapping
+  content apply alpha to each draw, including in a Picture or RenderNode, unless they have
+  a layer or render effect.
   Platform widgets, live drawables and very large recordings can still redraw during capture.
 - Software bitmap drawing converts between sRGB, its linear and extended variants, Display P3,
   BT.709, BT.2020 and Adobe RGB. `ImageDecoder` applies the target space before post-processing
@@ -352,7 +354,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   background padding. A non-modal dialog with `FLAG_WATCH_OUTSIDE_TOUCH` gets one outside event
   when a touch lands behind it. A panel needs a parent window token.
   Overlays above other apps are refused, as without the permission on a phone.
-- `SurfaceControlViewHost` attaches, lays out and resizes a view on its own looper. The view receives no input.
+- `SurfaceControlViewHost` attaches, lays out and resizes a view on its own looper. It schedules
+  another draw after an invalidation or a canceled pre-draw. The view receives no input.
   Embedding its surface in another surface and passing the surface package between processes are unsupported.
 - The built-in keyboard offers one layout for the device locale. A focused window can have an active
   input method without a text editor. Dialogs can request the soft keyboard before they open.

@@ -1142,6 +1142,7 @@ class Widget extends Traits implements Hosts.Peer {
     if (noInvalidate) return;
     drawDirty = true;
     if (parent instanceof Widget p) p.childDirty();
+    else if (attachedTo != null) attachedTo.requestDraw();
     vm.framework.invalidate();
     tellParents(this);
   }
@@ -1153,7 +1154,10 @@ class Widget extends Traits implements Hosts.Peer {
     }
   }
   final void childDirty() {
-    for (View v = this; v instanceof Widget w && !w.childDirty; v = v.parent) w.childDirty = true;
+    for (View v = this; v instanceof Widget w && !w.childDirty; v = v.parent) {
+      w.childDirty = true;
+      if (w.attachedTo != null) w.attachedTo.requestDraw();
+    }
   }
   void invalidate(int l, int t, int r, int b) { invalidate(); }
   void invalidate(Obj rect) { invalidate(); }

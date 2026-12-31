@@ -64,13 +64,13 @@ final class GuestCanvas implements AutoCloseable {
     Mat matrix;      // canvas coordinates of this buffer, without the base transform
     Rectangle clip;  // device pixels
     Soft soft;
+    float outerAlpha; // modulation before this save or layer
     // Set on the state that a layer returns to.
     BufferedImage layer;
     Graphics2D outer;
     BufferedImage outerTarget;
     Mat outerBase;
     int layerX, layerY;
-    float outerAlpha;
     Ink layerInk;
     Effects.Effect effect;
     int mark; // the GPU's layers before this one
@@ -336,6 +336,7 @@ final class GuestCanvas implements AutoCloseable {
     if (log != null) log.add(GuestCanvas::save);
     saved.push(state);
     state = state.copy();
+    state.outerAlpha = alpha;
     return saved.size();
   }
 
@@ -345,12 +346,12 @@ final class GuestCanvas implements AutoCloseable {
     if (log != null) log.add(GuestCanvas::restore);
     State done = state;
     state = saved.pop();
+    alpha = done.outerAlpha;
     if (done.layer == null) return;
     if (g != null) g.dispose();
     g = done.outer;
     target = done.outerTarget;
     base = done.outerBase;
-    alpha = done.outerAlpha;
     BufferedImage image = done.layer;
     int x = done.layerX, y = done.layerY;
     if (done.effect != null) {
@@ -380,6 +381,7 @@ final class GuestCanvas implements AutoCloseable {
       log.add(c -> c.saveLayer(bounds, copy, effect));
       saved.push(state);
       state = state.copy();
+      state.outerAlpha = alpha;
       if (bounds != null) state.clip = state.clip.intersection(outset(total().bounds(bounds)));
       return saved.size();
     }
@@ -466,7 +468,7 @@ final class GuestCanvas implements AutoCloseable {
   }
 
   /** Hand this canvas to a view of its own size: it sees no outer saves, and setMatrix starts from here. */
-  void nested(int w, int h, Runnable run) {
+  void nested(Widget view, Animations.Transform moving) {
     live();
     ArrayDeque<State> outer = saved;
     Mat before = origin;
@@ -474,10 +476,18 @@ final class GuestCanvas implements AutoCloseable {
     save();
     State mine = saved.peek();
     saved = new ArrayDeque<>();
+    width = view.width;
+    height = view.height;
+    if (dry) {
+      // A clean child's list can scroll or move into sight later. Cull in its own
+      // viewport, with its own scroll. Ancestor transforms and clips apply at playback.
+      state.matrix = new Mat();
+      state.matrix.translate(-view.scrollX, -view.scrollY);
+      state.clip = new Rectangle(0, 0, width, height);
+      state.soft = null;
+    }
     origin = new Mat(state.matrix);
-    width = w;
-    height = h;
-    try { run.run(); }
+    try { render(view, moving); }
     finally {
       if (state != null) {
         while (!saved.isEmpty()) restore();
@@ -1304,13 +1314,12 @@ final class GuestCanvas implements AutoCloseable {
 
   Rectangle deviceClip() { return state.clip; }
 
-  /** Multiply the alpha of everything drawn from here on, and answer what it was. */
-  float fade(float by) {
-    float before = alpha;
+  /** Modulate each draw until restore. Record the factor so playback inherits the destination's alpha. */
+  void fade(float by) {
+    if (by == 1) return;
+    if (log != null) log.add(c -> c.fade(by));
     alpha *= by;
-    return before;
   }
-  void unfade(float before) { alpha = before; }
 
   // ---- render nodes ----
 

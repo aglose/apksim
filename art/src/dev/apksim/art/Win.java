@@ -109,13 +109,22 @@ final class Win {
   void requestLayout() {
     layoutRequested = true;
     if (!windowless) { fw.invalidate(); return; }
-    // A surface package has no display window to drive traversal. Coalesce on its own looper.
+    queueTraversal(false);
+  }
+  void requestDraw() {
+    if (windowless && !first) queueTraversal(true);
+  }
+  // A surface package has no display window to drive traversal. Defer redraws by a
+  // frame so an invalidating onDraw or a held pre-draw cannot spin its looper.
+  private void queueTraversal(boolean nextFrame) {
     if (queued || removed) return;
     queued = true;
-    fw.loopers.post(looper, Loopers.task(() -> {
+    Obj task = Loopers.task(() -> {
       queued = false;
-      if (!removed && (first || layoutRequested || insetsDirty)) traverse(null);
-    }), 0);
+      if (!removed && (nextFrame || first || layoutRequested || insetsDirty || root.drawDirty || root.childDirty)) traverse(null);
+    });
+    if (nextFrame) fw.loopers.postAtNanos(looper, task, fw.nowNanos() + fw.frameNanos(), true);
+    else fw.loopers.post(looper, task, 0);
   }
   /** The layout parameters are new. */
   void changed() { insets = null; insetsDirty = true; fw.windows.refocus(); requestLayout(); }
@@ -263,7 +272,11 @@ final class Win {
     if (scrolled) { scrolled = false; observers().scrolled(); }
     boolean skip = observers().dispatchOnPreDraw();
     if (layoutRequested) { fw.invalidate(); return; }
-    if (skip) { fw.held = true; return; } // tried again at the next frame
+    if (skip) {
+      if (windowless) requestDraw();
+      else fw.held = true;
+      return;
+    }
     if (!fw.drawingEnabled) return;
     observers().dispatchOnDraw();
     Drawing.refresh(root, movie);
