@@ -108,10 +108,10 @@ Choose the command for your host. On Windows, run the last two commands separate
 runs inside the container, without the Windows PowerShell wrapper or any published ports.
 
 ```sh
-python3 scripts/first-use.py --route macos --version 0.111.0 --json work/first-mac.json
-python3 scripts/first-use.py --route linux --version 0.111.0 --json work/first-linux.json
-python scripts/first-use.py --route windows-art --version 0.111.0 --json work/first-art.json
-python scripts/first-use.py --route docker --version 0.111.0 --json work/first-docker.json
+python3 scripts/first-use.py --route macos --version 0.112.0 --json work/first-mac.json
+python3 scripts/first-use.py --route linux --version 0.112.0 --json work/first-linux.json
+python scripts/first-use.py --route windows-art --version 0.112.0 --json work/first-art.json
+python scripts/first-use.py --route docker --version 0.112.0 --json work/first-docker.json
 ```
 
 The [First useful screen workflow](https://github.com/aglose/apksim/actions/workflows/first-use.yml)

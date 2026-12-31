@@ -6,11 +6,11 @@ process, so your program shares no class path with the app or with apksim's runt
 
 ## Get the jar
 
-Each release after 0.111.0 has the jar among its [downloads](https://github.com/aglose/apksim/releases), and lists it in the
-release's `SHA256SUMS`. For 0.111.0 and older, build it (below).
+Starting with 0.112.0, each [release](https://github.com/aglose/apksim/releases) includes `apksim-launcher.jar` and its
+checksum in `SHA256SUMS`. For 0.111.0 and older, build the jar from source (below).
 
 ```bash
-V=VERSION   # a release after 0.111.0: the one `apksim --version` prints
+V=0.112.0   # Match the version printed by `apksim --version`.
 URL=https://github.com/aglose/apksim/releases/download/v$V
 curl -fLO "$URL/apksim-launcher.jar" && curl -fLO "$URL/SHA256SUMS"
 grep ' apksim-launcher.jar$' SHA256SUMS | shasum -a 256 -c -   # sha256sum -c - on Linux
