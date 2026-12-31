@@ -25,6 +25,11 @@ on:
       - 'runtime/src/main/java/dev/apksim/dex/HiddenApiShape.java'
       - 'scripts/build-art.ps1'
       - 'scripts/art-check.py'
+      - 'scripts/bench.py'
+      - 'scripts/bench-check.py'
+      - 'scripts/art-output-check.py'
+      - 'scripts/instrument.py'
+      - 'scripts/workers.py'
       - 'scripts/art_plugin_check.py'
       - 'scripts/service-plugin/**'
       - 'examples/service-plugin/**'
@@ -58,6 +63,11 @@ on:
       - 'runtime/src/main/java/dev/apksim/dex/HiddenApiShape.java'
       - 'scripts/build-art.ps1'
       - 'scripts/art-check.py'
+      - 'scripts/bench.py'
+      - 'scripts/bench-check.py'
+      - 'scripts/art-output-check.py'
+      - 'scripts/instrument.py'
+      - 'scripts/workers.py'
       - 'scripts/art_plugin_check.py'
       - 'scripts/service-plugin/**'
       - 'examples/service-plugin/**'
@@ -116,6 +126,10 @@ jobs:
           $env:JAVA_HOME = if ('${{ matrix.shell }}' -eq 'pwsh') { $env:JAVA_HOME_25_X64 } else { $env:JAVA_HOME_17_X64 }
           $env:APKSIM_JDK = $env:JAVA_HOME
           & ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-art.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/bench-check.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/art-output-check.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/art-ready-check.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

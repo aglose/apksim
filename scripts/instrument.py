@@ -1249,9 +1249,9 @@ def output_directory(name, parent=None, lock=False):
     publication by rename. Instead create a lock file exclusively, deleted on close even after a crash."""
     if os.name == "nt":
         path = os.path.join(parent, name) if parent else os.path.abspath(name)
-        # FILE_SHARE_READ | FILE_SHARE_WRITE, without FILE_SHARE_DELETE.
+        # FILE_LIST_DIRECTORY makes the share restrictions apply. Share reads and writes but not delete.
         flags = 0x02000000 | 0x00200000  # FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
-        handle = _winapi.CreateFile(path, 0, 3, 0, _winapi.OPEN_EXISTING, flags, 0)
+        handle = _winapi.CreateFile(path, 1, 3, 0, _winapi.OPEN_EXISTING, flags, 0)
         try:
             if output_link(path) or not os.path.isdir(path):
                 raise ValueError(f"expected an ordinary directory: {path}")
@@ -1449,7 +1449,8 @@ def finish_outputs(outputs, results):
         try:
             entries, digest = output_tree(fd, kinds, tests, retained=retained)
             if entries or output_names(fd):  # even if all that remains is an unfinished coverage write
-                with os.fdopen(output_op(os.open, fd, OUTPUT_RECEIPT, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as f:
+                flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+                with os.fdopen(output_op(os.open, fd, OUTPUT_RECEIPT, flags, 0o600), "wb") as f:
                     f.write(digest)
         except (OSError, ValueError) as e:
             print(f"cannot mark {folder} for reuse: {e}. Choose a new directory next time", file=sys.stderr)

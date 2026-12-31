@@ -283,7 +283,7 @@ function Resolve-ManagedOptions([string]$cmd, [string[]]$list) {
   $keep = New-Object System.Collections.Generic.List[string]
   for ($i = 0; $i -lt $list.Count; $i++) {
     $a = $list[$i]
-    if ($a -cin '-e','--ez') {   # both operands are literal: a key or value is not an option of ours
+    if ($a -cin '-e','--es','--ez') {   # both operands are literal: a key or value is not an option of ours
       $keep.Add($a)
       for ($k = 0; $k -lt 2 -and $i + 1 -lt $list.Count; $k++) { $keep.Add($list[++$i]) }
       continue
@@ -314,7 +314,7 @@ function Convert-Arguments([string[]]$list) {
   $out = New-Object System.Collections.Generic.List[string]
   for ($i = 0; $i -lt $list.Count; $i++) {
     $a = $list[$i]
-    if ($a -cin '-e','--ez') {
+    if ($a -cin '-e','--es','--ez') {
       $out.Add($a)
       for ($k = 0; $k -lt 2 -and $i + 1 -lt $list.Count; $k++) { $out.Add($list[++$i]) }
       continue

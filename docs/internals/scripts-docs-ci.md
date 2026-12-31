@@ -1809,6 +1809,9 @@ counts its shares, on either engine (about 30 s). It starts its own headless ins
 and ci-smoke.sh runs the longer list on the default engine.
 scripts/engine-answers-check.py APP.apk sends the same control commands to both engines and compares the
 answers. Add a command there when ART learns it. What may differ is listed at its top.
+scripts/art-output-check.py runs headless ART fixtures on the Mac and Windows to check output directory
+locking, receipt reuse, failure retries and coverage reports. The Windows wrapper job also runs
+scripts/bench-check.py for log decoding, timeouts and shutdown.
 scripts/art-automation-check.py compares JUnit XML
 test identities with the default engine for whole, isolated and sharded ART runs, then drives
 the offline MCP server over stdio. With --compose-apks pointing to the sample's outputs/apk

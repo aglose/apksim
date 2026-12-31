@@ -464,7 +464,10 @@ def windows_run(cmd, env, null, log, out):
             _winapi.WaitForSingleObject(process, _winapi.INFINITE)
             status = _winapi.GetExitCodeProcess(process)
         except BaseException:
-            _winapi.TerminateProcess(process, 1)
+            try:
+                _winapi.TerminateProcess(process, 1)
+            except OSError:
+                pass  # Ctrl-C can already have stopped the child. Preserve the original exception.
             raise
         finally:
             _winapi.CloseHandle(thread)

@@ -1043,6 +1043,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 scripts/art_plugin_check.py
+          python3 scripts/art-output-check.py
           python3 scripts/art-automation-check.py --compose-apks testapks/composeapp/app/build/outputs/apk
           python3 scripts/picker-check.py art testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
           python3 scripts/engine-answers-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk

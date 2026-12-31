@@ -816,7 +816,7 @@ def notes(results, bundles, xml):
         before = sorted((v[2:], t) for t, v in PLACED.items() if v[:2] == at[:2] and v[3] < at[3])
         command = f"instrument.py APP.apk TEST.apk --replay-worker {xml or 'XML'} '{c}#{m}'"
         if (c, m) in bundles:
-            with open(os.path.join(bundles[(c, m)], "worker.txt"), "w") as f:
+            with open(os.path.join(bundles[(c, m)], "worker.txt"), "w", encoding="utf-8") as f:
                 f.write(f"{c}#{m} ran as test {at[3]} of process {at[1]} of worker {at[0]}. repro.sh runs it alone; after the "
                         f"same tests in one process:\n  {command}\n(XML: that run's --xml, and the run's own options)\n\n"
                         "The tests before it, in order:\n" + "".join(f"{bc}#{bm}\n" for _, (bc, bm) in before))

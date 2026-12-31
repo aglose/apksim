@@ -115,6 +115,8 @@ function Get-Volumes($g) { for ($i = 0; $i -lt $g.Count; $i++) { if ($g[$i] -eq 
 # 1. -e, -v and -- are not taken by PowerShell (the folder `class` is there: -e's key is not a path)
 Invoke-Case 'instrument keeps -e' @('instrument', 'app.apk', 'test.apk', '-e', 'class', 'a.B#m') `
   @('img:test', '/work/app.apk', '/work/test.apk', '-e', 'class', 'a.B#m')
+Invoke-Case 'string extra keeps literal directory' @('--es', 'name', 'class', 'app.apk') `
+  @('img:test', '--es', 'name', 'class', '/work/app.apk')
 Invoke-Case 'keeps -v and -d' @('app.apk', '-v', '-d') @('img:test', '/work/app.apk', '-v', '-d')
 Invoke-Case 'keeps --' @('instrument', 'app.apk', 'test.apk', '--', '--device', 'tablet') `
   @('img:test', '/work/app.apk', '/work/test.apk', '--', '--device', 'tablet')
@@ -237,7 +239,10 @@ if ($r.Code -ne 2 -or $r.Output -notlike '*build-art.ps1*' -or (Test-Path $Log))
 
 # 9. Source-file mode makes Java report the remaining arguments, including the unexpanded native
 # options file, without a built engine. Keep the Unicode directory name out of java.exe's ANSI argv.
-if ($env:OS -eq 'Windows_NT' -and (Get-Command java.exe -ErrorAction SilentlyContinue)) {
+$probeJdk = if ($env:APKSIM_JDK) { $env:APKSIM_JDK } else { $env:JAVA_HOME }
+$probeJava = if ($probeJdk) { [IO.Path]::Combine($probeJdk, 'bin', 'java.exe') } else { 'java.exe' }
+$probeExe = Get-Command $probeJava -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($env:OS -eq 'Windows_NT' -and $probeExe -and $probeExe.FileVersionInfo.FileMajorPart -ge 17) {
   $dir = Join-Path $Work ('apps [1] ' + [char]0x65e5)
   New-Item -ItemType Directory -Path $dir, "$Cwd\art", "$Cwd\work" | Out-Null
   Set-Content -LiteralPath "$Cwd\work\art.jar" -Value ''

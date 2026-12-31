@@ -66,7 +66,8 @@ with instrument.output_directory(sys.argv[1], lock=True):
     extra.write_text("keep")
     assert "cannot reuse" in run(2, *options) and extra.read_text() == "keep" and failure.exists()
     extra.unlink()
-    os.link(failure, extra)
+    # Linking a tracked file changes its ctime even after unlink, invalidating the receipt on Unix.
+    os.link(interrupted / "index.html", extra)
     assert "unexpected" in run(2, *options) and failure.exists()
     extra.unlink()
     run(0, *options, "-e", "fixture", "given")
@@ -75,6 +76,13 @@ with instrument.output_directory(sys.argv[1], lock=True):
     assert "nested" in run(2, "--bundles", out, "--coverage", out / "nested")
     if os.name == "nt":
         import _winapi
+        with ins.output_directory(interrupted.name, str(root)):
+            try:
+                interrupted.rename(root / "renamed")
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError("renamed an open output directory")
         link = root / "junction"
         _winapi.CreateJunction(str(cov), str(link))
         assert "symlink" in run(2, "--coverage", link)
