@@ -293,9 +293,9 @@ modes_device() {
   # Enrolled fingerprint
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-biometrics.xml -e biometrics enrolled \
-    -e class dev.apksim.composeapp.BiometricsTest#anEnrolledFingerprintMeansASecureLock,dev.apksim.composeapp.BiometricsTest#theConfirmCredentialIntentOfASecureLockCanBeStarted \
+    -e class dev.apksim.composeapp.BiometricsTest#anEnrolledFingerprintMeansASecureLock,dev.apksim.composeapp.BiometricsTest#theConfirmCredentialIntentOfASecureLockCanBeStarted,dev.apksim.composeapp.BiometricsTest#identityCheckIsNotActive,dev.apksim.composeapp.BiometricsTest#aPromptForIdentityCheckAloneIsRefused \
     -- --biometrics enrolled
-  python3 scripts/ci-no-skips.py tests/junit-biometrics.xml 2
+  python3 scripts/ci-no-skips.py tests/junit-biometrics.xml 4
   # Device identity & settings
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-identity.xml -e class dev.apksim.composeapp.DeviceIdentityTest,dev.apksim.composeapp.SlotStateTest \

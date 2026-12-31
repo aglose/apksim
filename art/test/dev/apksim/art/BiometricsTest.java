@@ -128,8 +128,11 @@ public final class BiometricsTest {
     // androidx.biometric asks for Identity Check alone to find out whether it is on.
     expect(20, vm.call(manager, "canAuthenticate", "(I)I", IDENTITY_CHECK));
     expect(0, vm.call(manager, "canAuthenticate", "(I)I", IDENTITY_CHECK | STRONG));
+    // The type a device throws, and the only one androidx.biometric catches when it asks for a new bit.
     try { vm.call(manager, "canAuthenticate", "(I)I", 0x100000); throw new AssertionError("unknown authenticator accepted"); }
-    catch (Vm.Thrown e) { if (!(e.value instanceof IllegalArgumentException)) throw e; }
+    catch (Vm.Thrown e) { if (!(e.value instanceof SecurityException)) throw e; }
+    ask(IDENTITY_CHECK, null);
+    events("error 20");
     expect(1, vm.call(guard, "isKeyguardSecure", "()Z"));
     expect("Use fingerprint", vm.call(labels, "getButtonLabel", "()Ljava/lang/CharSequence;"));
     expect("Touch the fingerprint sensor", vm.call(labels, "getPromptMessage", "()Ljava/lang/CharSequence;"));

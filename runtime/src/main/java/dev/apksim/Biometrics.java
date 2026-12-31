@@ -21,8 +21,12 @@ final class Biometrics {
 
   private Biometrics() {}
 
-  static synchronized void request(String title, BiometricPrompt.CryptoObject crypto, CancellationSignal cancel, Executor executor,
-      BiometricPrompt.AuthenticationCallback callback) {
+  static synchronized void request(String title, int authenticators, BiometricPrompt.CryptoObject crypto, CancellationSignal cancel,
+      Executor executor, BiometricPrompt.AuthenticationCallback callback) {
+    if (authenticators == BiometricManager.Authenticators.IDENTITY_CHECK) {
+      executor.execute(() -> callback.onAuthenticationError(BiometricPrompt.BIOMETRIC_ERROR_IDENTITY_CHECK_NOT_ACTIVE, "Identity Check is not active"));
+      return;
+    }
     if (!enrolled) {
       executor.execute(() -> callback.onAuthenticationError(BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS, "No fingerprints enrolled"));
       return;

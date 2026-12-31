@@ -2,11 +2,16 @@ package dev.apksim.composeapp
 
 import android.app.KeyguardManager
 import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
+import android.os.CancellationSignal
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.Executor
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -55,6 +60,23 @@ class BiometricsTest {
     val identityCheck = 1 shl 16 // newer than the SDK this is compiled with
     assertEquals(20, manager.canAuthenticate(identityCheck))
     assertEquals(canAuthenticate, manager.canAuthenticate(identityCheck or BiometricManager.Authenticators.BIOMETRIC_STRONG))
+  }
+
+  @Test fun aPromptForIdentityCheckAloneIsRefused() {
+    assumeTrue(Build.VERSION.SDK_INT >= 36)
+    val answer = LinkedBlockingQueue<Int>()
+    val executor = Executor { it.run() }
+    ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+      scenario.onActivity {
+        BiometricPrompt.Builder(it).setTitle("Unlock").setAllowedAuthenticators(1 shl 16)
+          .setNegativeButton("Back", executor) { _, _ -> answer.add(-1) }.build()
+          .authenticate(CancellationSignal(), executor, object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationError(code: Int, message: CharSequence?) { answer.add(code) }
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) { answer.add(0) }
+          })
+      }
+      assertEquals(20, answer.poll(5, TimeUnit.SECONDS))
+    }
   }
 
   @Test fun noSecureLockMeansNoFingerprint() {

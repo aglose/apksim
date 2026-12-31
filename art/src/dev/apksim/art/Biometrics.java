@@ -42,7 +42,7 @@ final class Biometrics {
     mask &= ~IDENTITY_CHECK;
     int biometric = mask & ~CREDENTIAL;
     if (mask == 0 || biometric != 0 && biometric != STRONG && biometric != WEAK)
-      throw new Vm.Thrown(new IllegalArgumentException("Unsupported authenticators: " + mask));
+      throw new Vm.Thrown(new SecurityException("Invalid authenticator configuration"));
     return mask;
   }
 

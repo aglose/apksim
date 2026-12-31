@@ -375,10 +375,11 @@ def suite(args, check):
     }, declared=True)
 
     check("Biometrics without enrollment", {
-        "BiometricsTest": "noSecureLockMeansNoFingerprint",
+        "BiometricsTest": "noSecureLockMeansNoFingerprint identityCheckIsNotActive aPromptForIdentityCheckAloneIsRefused",
     })
     check("Biometrics with enrollment", {
-        "BiometricsTest": "anEnrolledFingerprintMeansASecureLock theConfirmCredentialIntentOfASecureLockCanBeStarted",
+        "BiometricsTest": "anEnrolledFingerprintMeansASecureLock theConfirmCredentialIntentOfASecureLockCanBeStarted "
+                          "identityCheckIsNotActive aPromptForIdentityCheckAloneIsRefused",
     }, flags=("--biometrics", "enrolled", "-e", "biometrics", "enrolled"))
     check("Device identity at launch", {
         "DeviceIdentityTest": (
