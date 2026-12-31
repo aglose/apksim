@@ -35,18 +35,26 @@ Use only a trusted binary and media. Set the variable when running scripts/art-a
 with --compose-apks to require three additional AndroidX tests, including a rotated sequence across
 two key frames. The class also has two tests restricted to Robolectric by their own assumptions.
 
+When the native Opus decoder is missing, `PipeOpus` probes the configured FFmpeg with one silent
+packet. Each active decoder keeps a process for prediction across packets, with a limit of eight
+processes. One packet goes into each Ogg page. The decoder reads the corresponding number of
+48 kHz PCM samples with a five-second timeout. The guest receives neither a process nor a pipe.
+`MediaCodecParityTest` checks Ogg and WebM playback, codec delay and seek preroll.
+
 ART MediaPlayer presents local video to a Surface on a Handler, using the extractor's presentation
 index and batches of at most eight frames scaled to fit within 640 by 640. VideoView uses this player.
 Prepare checks the first frame, including when no Surface is attached. Decoding
 can block the looper. Seeking selects the nearest picture without distinguishing sync modes.
 
-With the decoder configured, MediaCodecList exposes the two synchronous Surface decoders that
+With the decoder configured, MediaCodecList exposes the two Surface decoders that
 MediaCodec can create by name or MIME type (AVC and HEVC). Encoded samples are bounded to
 2 MiB per input buffer and 512 pictures or 32 MiB per group. A key frame or EOS closes a group.
 Dequeue decodes batches in presentation order, pairing sorted timestamps with reordered pixels.
 A rendered buffer posts the caller's nanosecond timestamp to ImageReader or SurfaceTexture. The
 boolean overload uses the sample presentation time converted to nanoseconds.
-Flush drops outstanding buffers and queued pictures. No secure, async, encoder or raw output mode.
+Flush drops outstanding buffers and queued pictures. On both backends a callback decoder waits for
+another start before returning input buffers. A synchronous decoder resumes without another start.
+The FFmpeg video path has no secure mode, encoder or raw output mode.
 Run MediaSamplesTest both with APKSIM_ART_FFMPEG unset and with a trusted FFmpeg path to check
 discovery, errors, playback pixels, seek and completion, extractor-to-codec output and buffer ownership.
 

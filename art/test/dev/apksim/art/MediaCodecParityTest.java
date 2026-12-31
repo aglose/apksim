@@ -644,6 +644,47 @@ public final class MediaCodecParityTest {
     }
   }
 
+  private static void opusPipe() {
+    if (!MacCodecs.supported("audio/opus", false)) return;
+    try (MacCodecs decoder = MacCodecs.open("audio/opus", false, 0, 0, 0, 0, 0, 0, 0, 48000, 1, false, null, null, 960, false)) {
+      if (!decoder.getClass().getSimpleName().equals("PipeOpus")) return;
+      // A rejected packet must neither stall the pipe nor consume the first frame's pre-skip.
+      for (byte[] bad : new byte[][]{
+          new byte[255 * 255], {3}, {3, 0}, {3, 63}, {1, 0}, {2, 1}, {2, -1}, {3, 65, -1}, {3, -126, 2, 1}}) {
+        try {
+          decoder.queue(bad, 0, 0);
+          throw new AssertionError("Accepted a malformed Opus packet of size " + bad.length);
+        } catch (IllegalArgumentException expected) {}
+      }
+      byte[] silence = {(byte) 0xf8, -1, -2};
+      decoder.queue(silence, 1000, 0);
+      expect(null, decoder.poll());
+      long pts = 21000;
+      // Two 20 ms frames with equal sizes, a length field, padding or variable lengths.
+      for (byte[] pair : new byte[][]{
+          {(byte) 0xf9, -1, -2, -1, -2}, {(byte) 0xfa, 2, -1, -2, -1, -2},
+          {(byte) 0xfb, 0x42, 1, -1, -2, -1, -2, 0}, {(byte) 0xfb, (byte) 0x82, 2, -1, -2, -1, -2}}) {
+        decoder.queue(pair, pts, 0);
+        expect(3840, decoder.poll().bytes().length);
+        pts += 40000;
+      }
+      decoder.queue(silence, pts, 4);
+      MacCodecs.Packet block = decoder.poll();
+      expect(pts, block.time());
+      expect(1920, block.bytes().length);
+      expect(0, block.flags());
+      MacCodecs.Packet eos = decoder.poll();
+      expect(4, eos.flags());
+      expect(0, eos.bytes().length);
+      expect(null, decoder.poll(-1));
+      check(!decoder.room(), "Opus decoder accepted input after EOS");
+      try {
+        decoder.queue(silence, pts + 20000, 0);
+        throw new AssertionError("Queued an Opus packet after EOS");
+      } catch (IllegalStateException expected) {}
+    }
+  }
+
   private static boolean nonZeroBytes(byte[] data) {
     int min = 255, max = 0;
     for (int i = 0; i < data.length; i += 17) {
@@ -755,6 +796,7 @@ public final class MediaCodecParityTest {
     asyncSurfaceEncode(vm);
     aacRoundTrip(vm);
     hevcVp9OpusDecode(vm);
+    opusPipe();
     errorPaths(vm);
     System.out.println("MediaCodec parity checks passed");
   }

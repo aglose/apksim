@@ -105,7 +105,7 @@ public final class FrameReader {
     data.write(bytes);
   }
 
-  private static ProcessBuilder command(String exe, String... args) {
+  static ProcessBuilder command(String exe, String... args) {
     ProcessBuilder builder = new ProcessBuilder(exe);
     java.util.Collections.addAll(builder.command(), args);
     builder.directory(Path.of(exe).getParent().toFile());

@@ -413,11 +413,11 @@ public final class MediaCodec {
 
   public void flush() {
     requireState(EXECUTING);
+    asyncFlushed = callback != null; // Both backends wait for start() before returning input slots.
     clearBuffers();
     if (nativeCodec) {
       open(inputFormat, mimeType, encoder, colorFormat);
       for (int i = 0; i < queuedConfigs.size(); i++) submit(queuedConfigs.get(i), 0L, BUFFER_FLAG_CODEC_CONFIG);
-      if (callback != null) asyncFlushed = true;
     } else {
       end = null;
       groups.clear();

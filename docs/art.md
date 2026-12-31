@@ -532,7 +532,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   On Apple Silicon Macs, `MediaCodecList` and `MediaCodec` use VideoToolbox and AudioToolbox directly
   (no FFmpeg required) for H.264 decode and encode (buffer, `Surface` and persistent `Surface` input, sync
   and async callbacks), HEVC decode, VP9 decode, AAC decode and encode, and Opus decode. On Linux and
-  Windows, optional FFmpeg enables software H.264 and HEVC `Surface` decoding. A `TextureView` or
+  Windows, optional FFmpeg enables software H.264 and HEVC `Surface` decoding and mono or stereo
+  Opus decoding when the configured executable passes the decoder probe. After `flush()`,
+  asynchronous decoders need a new `start()` before input callbacks resume. A `TextureView` or
   `SurfaceView` shows the decoder's rotation, including through `MediaSync`. An `ImageReader` or
   standalone `SurfaceTexture` receives the unrotated pixels at the decoded size. The texture matrix
   does not include the rotation. `MediaRecorder` records
@@ -596,6 +598,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   the `/proc` and `/sys` files apps read. `Os` sockets and `FileStore` are refused with their name.
   On Windows, guest paths still use Android's case and separators. For example,
   `--sysfs /sys/class/leds/red:status/brightness=7` keeps the colon in the LED name.
+- `PackageManager.getVerifiedSigningInfo` checks APK signatures with Android's bundled `apksig`
+  library and reports signing history for rotated keys. It supports v1 through v3. An external
+  v4 signature is unavailable. `RecoverySystem.verifyPackage` checks an update against a supplied
+  certificate ZIP and reports progress. The guest has no default OTA trust store and cannot install an update.
 - `ZipFile` and `JarFile` open the installed APKs and the app's own files. `JarFile` uses the JDK's
   signature checks. Read a signed entry to its end before asking for its signers. A relative resource
   URL can name another entry with `../` or a section of the same entry with `#`.

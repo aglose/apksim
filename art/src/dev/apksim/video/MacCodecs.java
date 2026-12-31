@@ -62,7 +62,7 @@ public abstract class MacCodecs implements AutoCloseable {
   public static boolean supported(String mime, boolean encoder) {
     if (mime.equals("audio/mp4a-latm")) return encoder ? Support.AAC_ENCODE : Support.AAC;
     if (mime.equals("audio/mpeg")) return !encoder && Support.MP3;
-    if (mime.equals("audio/opus")) return !encoder && Support.OPUS;
+    if (mime.equals("audio/opus")) return !encoder && (Support.OPUS || PipeOpus.available());
     if (encoder) return mime.equals("video/avc") && Support.ENCODE;
     int type = videoType(mime);
     return type >= 0 && Support.VIDEO_TYPES[type];
@@ -146,6 +146,7 @@ public abstract class MacCodecs implements AutoCloseable {
     if (videoType(mime) < 0) {
       if (rate < 8000 || rate > 96000 || channels < 1 || channels > 2) throw new IllegalArgumentException("Audio format");
       if (!encoder && mime.equals("audio/opus") && severalStreams(config)) throw new IllegalArgumentException("Opus of several streams");
+      if (mime.equals("audio/opus") && !Support.OPUS) return new PipeOpus(channels, config, skip);
       return new Audio(mime.equals("audio/opus") ? 2 : mime.equals("audio/mpeg") ? 1 : 0, encoder, rate, channels, bitrate, floats, config, skip);
     }
     if (width < 1 || height < 1 || width > 4096 || height > 4096 || (long) width * height > 4096 * 2160)

@@ -37,8 +37,8 @@ Oracle JDK 22.0.2 ran the interpreter but rejected the test app's unsigned ciphe
 
 For video playback and thumbnails, set `$env:APKSIM_ART_FFMPEG` to the full path of a trusted,
 current FFmpeg executable before launch. The H.264 checks need raw H.264 input and rawvideo output.
-Some builds omit these formats. This enables [video decoding](art.md), while the Mac's hardware
-video encoder, audio codecs, PDF renderer and WebKit provider remain unavailable on Windows.
+Some builds omit these formats. FFmpeg can also decode mono and stereo Opus if the startup
+probe succeeds. H.264 encoding, AAC codecs and the WebKit provider remain unavailable on Windows.
 
 PowerShell passes local paths directly to the ART launcher. Use an APK filename the system code page
 can represent. On Windows with code page 1252, JDKs 17 and 22 replaced Japanese characters in
