@@ -33,8 +33,9 @@ round still needs `fork`.
 its result. The first 256 detached interpreted pthreads use platform threads when slots are available.
 On JDK 21+ additional ones use virtual threads with stable guest TIDs. They can park without tying
 up a carrier. Busy loops on all carriers can still starve other overflow workers. Their per-thread
-CPU clocks read zero and their EGL contexts use software because a native context belongs to one
-OS thread. `ArmDetachedTest` checks a busy group, 600 simultaneous pthreads, the combined cap of
+CPU clocks read zero. New unshared EGL contexts use software. Binding an existing GPU context
+fails with `EGL_BAD_ACCESS` and sharing one fails with `EGL_BAD_ALLOC` because the native context
+belongs to one OS thread. `ArmDetachedTest` checks a busy group, 600 simultaneous pthreads, the combined cap of
 1,024 and the Java 17 fallback. Platform workers and timers still share a limit of 512.
 
 `ArmDns` handles a single IN address question. Localhost and unmapped .invalid names stay in the VM.
@@ -78,7 +79,8 @@ entries outside the looper monitor. `ArmUnixTest` checks these lifetimes and the
 cases exercise transfer and batching through JNI. There is no cycle collector for sockets held only
 by each other's messages. A bound socket held only in a message loses its name until receipt.
 Inotify watches stay active during transfer. Epoll sets in transit lose a closed number's watch
-even if another number still names the open file. A full receiving table reports `MSG_CTRUNC`.
+even if another number still names the open file. A full receiving table reports `MSG_CTRUNC`,
+including when 1,024 signal descriptors are already open.
 Closing a Java wrapper drains unread rights outside the looper monitor so a waiting reader sees EOF.
 
 `ArmStreams.popen` uses the same in-memory `GuestProgram` parser as the Java process API. Only

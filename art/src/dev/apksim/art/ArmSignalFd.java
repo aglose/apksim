@@ -32,6 +32,8 @@ final class ArmSignalFd {
 
   private ArmLooper looper() { return rt.libc.looper; } // made after this
 
+  boolean full() { return numbers.size() >= 1024; }
+
   /** signalfd4: a new descriptor for -1, else another set for the one there is. */
   long open(int fd, long mask, int flags, long tls) {
     long set;
@@ -45,7 +47,7 @@ final class ArmSignalFd {
       changed();
       return fd;
     }
-    if (numbers.size() >= 1024) return looper().error(tls, 24);
+    if (full()) return looper().error(tls, 24);
     Open open = new Open();
     open.set = set;
     open.nonblocking = (flags & NONBLOCK) != 0;

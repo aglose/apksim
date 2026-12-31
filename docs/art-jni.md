@@ -144,7 +144,8 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
   The interpreter supports PI futex lock, trylock, unlock and requeue within one VM, including
   shared aliases. Waiters acquire in FIFO order. Host priorities do not change. There is no
   cross-process locking. On JDK 21 and later, detached interpreted pthreads beyond 256 or the available
-  platform slots use virtual threads. These use software EGL and report zero per-thread CPU time.
+  platform slots use virtual threads. These report zero per-thread CPU time and create new unshared
+  EGL contexts in software. They cannot bind or share an existing GPU context.
   CPU-bound overflow threads can starve other overflow threads.
   The guest allows up to 1,024 workers and timers combined, including at most 512 platform workers and timers.
   The `android_res_*` functions can resolve a single address question through a pollable guest

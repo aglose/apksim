@@ -863,6 +863,7 @@ final class ArmLooper {
           // As many of a kind as the call that makes one allows. An inotify counts once, however many numbers it has.
           Map<Integer, ?> kind = poll != null ? polls : socket != null ? net.sockets : pipe != null ? pipes
               : counter != null ? counters : timer != null ? timers : null;
+          if (signals != null && signalfds.full()) return -24;
           if (kind != null && kind.size() >= (poll != null ? 128 : 1024)) return -24;
           int to = rt.libc.files.numbers.open();
           if (to < 0) return to;

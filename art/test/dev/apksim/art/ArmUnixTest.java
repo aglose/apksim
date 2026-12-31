@@ -585,8 +585,9 @@ public final class ArmUnixTest {
 
   /** A receiver at its limit gets MSG_CTRUNC and no number. */
   private void limits() {
-    String[] kinds = {"eventfd", "timerfd_create", "epoll_create1", "pipe", "socket"};
+    String[] kinds = {"eventfd", "timerfd_create", "epoll_create1", "pipe", "socket", "signalfd64"};
     for (String kind : kinds) {
+      if (kind.equals("signalfd64") && NativeWay.NATIVE) continue; // native bionic has no guest signal descriptor
       long[] s = pair(kind.equals("socket") ? STREAM | NONBLOCK : DGRAM | NONBLOCK), held = kind.equals("pipe") ? pipe() : null;
       long one = held != null ? held[1] : make(kind);
       send(s[0], "f", one);
@@ -625,6 +626,7 @@ public final class ArmUnixTest {
       }
       case "socket" -> call("socket", 1, DGRAM, 0);
       case "timerfd_create" -> call(kind, 1, 0);
+      case "signalfd64" -> call(kind, -1, data, NONBLOCK);
       default -> call(kind, 0, 0);
     };
   }
