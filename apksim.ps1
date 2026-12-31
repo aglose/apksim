@@ -70,7 +70,8 @@ for ($i = 0; $i + 1 -lt $args.Count; $i++) {
     exit 2
   }
   $java = if ($env:OS -eq 'Windows_NT') { 'java.exe' } else { 'java' }
-  if ($env:JAVA_HOME) { $java = [IO.Path]::Combine($env:JAVA_HOME, 'bin', $java) }
+  $jdk = if ($env:APKSIM_JDK) { $env:APKSIM_JDK } else { $env:JAVA_HOME }
+  if ($jdk) { $java = [IO.Path]::Combine($jdk, 'bin', $java) }
   if (-not (Get-Command $java -CommandType Application -ErrorAction SilentlyContinue)) {
     [Console]::Error.WriteLine('--engine art needs a JDK 17 or newer. Set JAVA_HOME or put java on PATH.')
     exit 2

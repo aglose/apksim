@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -16,7 +17,7 @@ import java.util.jar.JarFile;
  * Run by the build: writes the engine's and the JDK's classes, as this JVM lays them out, to a file beside the jar.
  * Launches map that file (a CDS archive) in place of reading, linking and keeping each class themselves. The options
  * for it are in art.options, which both launchers pass when it is there. The archive only fits the jar and the JVM that
- * made it. Any other JVM ignores it without a word and runs as before.
+ * made it. A different JVM may warn and fall back to loading classes from the jar.
  */
 final class ClassArchive {
   /**
@@ -56,13 +57,23 @@ final class ClassArchive {
       if (System.getProperty("os.name").startsWith("Mac")) dump.add(0, "-XX:SharedBaseAddress=" + MAC_BASE);
       run(options, dump);
       if (!Files.isRegularFile(made)) throw new IOException("the JVM wrote no class archive");
+      allowRemoval(archive);
       Files.move(made, archive, StandardCopyOption.REPLACE_EXISTING);
-      Files.write(launch, List.of("-XX:ArchiveRelocationMode=0", argument("-XX:SharedArchiveFile=" + archive)), Charset.defaultCharset());
+      // The Windows launcher reads @files in the system code page even when the JVM defaults to UTF-8.
+      Charset encoding = File.separatorChar == '\\' ? Charset.forName(System.getProperty("native.encoding")) : Charset.defaultCharset();
+      Files.write(launch, List.of("-XX:ArchiveRelocationMode=0", argument("-XX:SharedArchiveFile=" + archive)), encoding);
       System.out.println("Built " + archive + " (" + (Files.size(archive) >> 20) + " MB)");
     } finally {
-      Files.deleteIfExists(made);
       Files.deleteIfExists(list);
+      allowRemoval(made);
+      Files.deleteIfExists(made);
     }
+  }
+
+  /** HotSpot marks its dump read-only. Windows then refuses both replacement and cleanup after a failed move. */
+  private static void allowRemoval(Path file) throws IOException {
+    if (File.separatorChar == '\\' && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+      Files.setAttribute(file, "dos:readonly", false, LinkOption.NOFOLLOW_LINKS);
   }
 
   /** Comments, classes of other loaders and those the list gives by number cannot be named in another run's list. */

@@ -15,9 +15,11 @@ The experimental [`--engine art` interpreter](art.md) runs DEX directly in a Win
 It has a limited Android API and runs without Docker, WSL, the Android CLI or Robolectric.
 Use trusted APKs only. The process has your Windows account's access to files and the network.
 
-Use one HotSpot JDK 17 or newer. If multiple JDKs are on `PATH`, an older `jar.exe` can fail
-after compilation. Set `$env:JAVA_HOME` to the chosen JDK directory for this PowerShell session
-so the compiler, packager and launcher all use it. From the source checkout run
+Use one HotSpot JDK 17 or newer to compile, package and launch ART so Java can reuse the class
+archive. The PowerShell scripts check `$env:APKSIM_JDK` first, then `$env:JAVA_HOME`, then `PATH`.
+If you have several JDKs on `PATH`, set `$env:JAVA_HOME` to the chosen JDK directory for this session
+and make sure `$env:APKSIM_JDK` is unset or points to the same directory. This avoids mixing tools
+such as a newer compiler and an older `jar.exe`. From the source checkout run
 
 ```powershell
 .\scripts\build-art.ps1

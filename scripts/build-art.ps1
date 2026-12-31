@@ -5,10 +5,19 @@ $suffix = if ($env:OS -eq 'Windows_NT') { '.exe' } else { '' }
 $javac = "javac$suffix"
 $jar = "jar$suffix"
 $java = "java$suffix"
-if ($env:JAVA_HOME) {
-  $javac = Join-Path $env:JAVA_HOME "bin/$javac"
-  $jar = Join-Path $env:JAVA_HOME "bin/$jar"
-  $java = Join-Path $env:JAVA_HOME "bin/$java"
+$jdk = if ($env:APKSIM_JDK) { $env:APKSIM_JDK } else { $env:JAVA_HOME }
+if (-not $jdk -and (Get-Command $javac -CommandType Application -ErrorAction SilentlyContinue)) {
+  # Oracle's javapath can supply javac and java but leave jar pointing at an older JDK.
+  # Settings go to stderr, which Windows PowerShell treats as errors when redirected.
+  $settings = & { $ErrorActionPreference = 'Continue'; & $javac '-J-XshowSettings:properties' -version 2>&1 }
+  foreach ($line in $settings) {
+    if ($line -match '^\s*java\.home = (.+)$') { $jdk = $Matches[1]; break }
+  }
+}
+if ($jdk) {
+  $javac = Join-Path $jdk "bin/$javac"
+  $jar = Join-Path $jdk "bin/$jar"
+  $java = Join-Path $jdk "bin/$java"
 }
 foreach ($tool in $javac, $jar, $java) {
   if (-not (Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)) {
@@ -27,9 +36,10 @@ New-Item -ItemType Directory -Force -Path $classes | Out-Null
 try {
   # The ARM64 interpreter's memory and a standby's last shutdown hook use the JDK's own classes. --release hides them, so
   # those files are built apart.
-  & $javac -source 17 -target 17 '-Xlint:-options' -encoding UTF-8 --add-exports 'java.base/jdk.internal.misc=ALL-UNNAMED' `
+  $raw = Get-ChildItem -LiteralPath (Join-Path $root 'art/raw') -Filter '*.java' -File | Select-Object -ExpandProperty FullName
+  & $javac '-J-XX:TieredStopAtLevel=1' -source 17 -target 17 '-Xlint:-options' -encoding UTF-8 --add-exports 'java.base/jdk.internal.misc=ALL-UNNAMED' `
     --add-exports 'java.base/jdk.internal.access=ALL-UNNAMED' `
-    -d $classes (Join-Path $root 'art/raw/ArmRaw.java') (Join-Path $root 'art/raw/LastHook.java') (Join-Path $root 'art/raw/Header.java')
+    -d $classes @raw
   if ($LASTEXITCODE -ne 0) { throw 'Compilation of the guest memory accessors failed.' }
   # The full list of source paths can exceed CreateProcess's 32K limit. javac treats
   # backslashes inside quotes as escapes. Keep the checkout path out of the file so
@@ -39,15 +49,15 @@ try {
     Set-Content -LiteralPath $list -Encoding ascii
   Push-Location -LiteralPath $root
   try {
-    & $javac --release 17 -encoding UTF-8 -classpath $classes -d $classes '@art/src/runtime-sources.args' "@$list"
+    & $javac '-J-XX:TieredStopAtLevel=1' --release 17 -encoding UTF-8 -classpath $classes -d $classes '@art/src/runtime-sources.args' "@$list"
   } finally {
     Pop-Location
   }
   if ($LASTEXITCODE -ne 0) { throw 'Compilation of the local DEX interpreter failed.' }
   if ((& $javac -version) -match 'javac\s+(\d+)' -and [int]$Matches[1] -ge 22) {
-    $sqlite = Join-Path $root 'art/ffm/Sqlite.java'
-    & $javac --release 22 -encoding UTF-8 -classpath $classes -d $classes $sqlite
-    if ($LASTEXITCODE -ne 0) { throw 'Compilation of the SQLite adapter failed.' }
+    $ffm = Get-ChildItem -LiteralPath (Join-Path $root 'art/ffm') -Filter '*.java' -File | Select-Object -ExpandProperty FullName
+    & $javac '-J-XX:TieredStopAtLevel=1' --release 22 -encoding UTF-8 -classpath $classes -d $classes @ffm
+    if ($LASTEXITCODE -ne 0) { throw 'Compilation of the foreign API adapters failed.' }
   } else {
     Write-Host 'JDK 22+ needed for SQLite support, building without SQLite.'
   }
@@ -86,7 +96,7 @@ try {
   $pluginSources = foreach ($dir in 'art/plugin', 'runtime/src/main/java/dev/apksim/plugin', 'art/kit/src/org/json') {
     Get-ChildItem -LiteralPath (Join-Path $root $dir) -Recurse -Filter '*.java' -File | Select-Object -ExpandProperty FullName
   }
-  & $javac --release 17 -encoding UTF-8 -cp $classes -d $adapter @pluginSources
+  & $javac '-J-XX:TieredStopAtLevel=1' --release 17 -encoding UTF-8 -cp $classes -d $adapter @pluginSources
   if ($LASTEXITCODE -ne 0) { throw 'Compilation of the service plugin adapter failed.' }
   $bridge = Join-Path $scratch 'art-plugin.jar'
   $api = Join-Path $scratch 'art-plugin-api.jar'
