@@ -9,6 +9,8 @@ import java.util.prefs.Preferences;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.*;
 import javax.xml.transform.TransformerFactory;
+import javax.xml.xpath.XPath;
+import javax.xml.xpath.XPathExpression;
 
 /**
  * Library calls that open a file or a resource by name on their own: printers and scanners over a file, XML
@@ -217,6 +219,23 @@ final class GuestDocuments {
             a[0] instanceof String uri ? GuestNet.url(vm, null, uri).openStream() : vm.storage.open(path(vm, a[0])), a[1]}));
       }
     }
+    // A document that has only an address is opened as the app would, not as this process can.
+    String input = "Lorg/xml/sax/InputSource;", reader = "Lorg/xml/sax/XMLReader;", expression = "Ljavax/xml/xpath/XPathExpression;", xpath = "Ljavax/xml/xpath/XPath;";
+    t.on(builder, "parse(" + input + document, (vm, self, a) -> ((DocumentBuilder) vm.bridge.toHost(self, DocumentBuilder.class)).parse(opened(vm, a[0])));
+    for (String handler : new String[]{"Lorg/xml/sax/helpers/DefaultHandler;", "Lorg/xml/sax/HandlerBase;"}) {
+      Core.Op library = Core.library(SAXParser.class, parser, "parse", "(" + input + handler + ")V");
+      t.on(parser, "parse(" + input + handler + ")V", (vm, self, a) -> library.call(vm, self, new Object[]{opened(vm, a[0]), a[1]}));
+    }
+    Core.Op readDocument = Core.library(org.xml.sax.XMLReader.class, reader, "parse", "(" + input + ")V");
+    t.on(reader, "parse(" + input + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, a[0])}));
+    t.on(reader, "parse(" + STRING + ")V", (vm, self, a) -> readDocument.call(vm, self, new Object[]{opened(vm, new org.xml.sax.InputSource((String) a[0]))}));
+    // XPath makes a parser of its own for a source, and that one fetches what the document refers to.
+    t.on(xpath, "evaluate(" + STRING + input + ")" + STRING, (vm, self, a) -> ((XPath) vm.bridge.toHost(self, XPath.class)).evaluate((String) a[0], read(vm, a[1])));
+    t.on(xpath, "evaluate(" + STRING + input + "Ljavax/xml/namespace/QName;)Ljava/lang/Object;", (vm, self, a) ->
+        ((XPath) vm.bridge.toHost(self, XPath.class)).evaluate((String) a[0], read(vm, a[1]), (javax.xml.namespace.QName) vm.bridge.toHost(a[2], javax.xml.namespace.QName.class)));
+    t.on(expression, "evaluate(" + input + ")" + STRING, (vm, self, a) -> ((XPathExpression) vm.bridge.toHost(self, XPathExpression.class)).evaluate(read(vm, a[0])));
+    t.on(expression, "evaluate(" + input + "Ljavax/xml/namespace/QName;)Ljava/lang/Object;", (vm, self, a) ->
+        ((XPathExpression) vm.bridge.toHost(self, XPathExpression.class)).evaluate(read(vm, a[0]), (javax.xml.namespace.QName) vm.bridge.toHost(a[1], javax.xml.namespace.QName.class)));
     String source = "Ljavax/xml/transform/stream/StreamSource;", result = "Ljavax/xml/transform/stream/StreamResult;";
     Core.Op read = Core.library(HostApi.type(source), source, "<init>", "(" + IN + ")V"), write = Core.library(HostApi.type(result), result, "<init>", "(" + OUT + ")V");
     t.on(source, "<init>(" + FILE + ")V", (vm, self, a) -> read.call(vm, self, new Object[]{vm.storage.open(path(vm, a[0]))}));
@@ -229,6 +248,27 @@ final class GuestDocuments {
 
   private static final String[] EXTERNAL = {"http://xml.org/sax/features/external-general-entities",
       "http://xml.org/sax/features/external-parameter-entities", "http://apache.org/xml/features/nonvalidating/load-external-dtd"};
+  private static org.xml.sax.InputSource opened(Vm vm, Object given) throws Exception {
+    var in = (org.xml.sax.InputSource) vm.bridge.toHost(given, org.xml.sax.InputSource.class);
+    if (in == null || in.getCharacterStream() != null || in.getByteStream() != null || in.getSystemId() == null) return in;
+    var out = new org.xml.sax.InputSource(GuestNet.url(vm, null, in.getSystemId()).openStream());
+    out.setSystemId(in.getSystemId());
+    out.setPublicId(in.getPublicId());
+    out.setEncoding(in.getEncoding());
+    return out;
+  }
+
+  /** A document for XPath, which keeps namespaces. */
+  private static org.w3c.dom.Document read(Vm vm, Object given) throws javax.xml.xpath.XPathExpressionException {
+    try {
+      DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+      f.setNamespaceAware(true);
+      for (String feature : EXTERNAL) f.setFeature(feature, false);
+      return f.newDocumentBuilder().parse(opened(vm, java.util.Objects.requireNonNull(given)));
+    } catch (NullPointerException | Vm.Thrown e) { throw e; }
+    catch (Exception e) { throw new javax.xml.xpath.XPathExpressionException(e); }
+  }
+
   private static SAXParserFactory saxFactory() throws Exception {
     SAXParserFactory f = SAXParserFactory.newInstance();
     for (String feature : EXTERNAL) f.setFeature(feature, false);

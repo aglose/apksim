@@ -24,6 +24,7 @@
 -XX:-ShowCodeDetailsInExceptionMessages
 --enable-native-access=ALL-UNNAMED
 --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED
+-Djavax.xml.accessExternalDTD=
 -Dfile.encoding=UTF-8
 -Dstdout.encoding=UTF-8
 -Dstderr.encoding=UTF-8
