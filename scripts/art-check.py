@@ -274,6 +274,34 @@ def launch(command, apk, tmp, *, idle=0, cycles=0, home=False):
             if not idle:
                 send("auth " + secret, "ok")
                 send("checked ping", "ok pong")
+                lease = send("claim", "ok ").split()[1]
+                send("touch down 10 10", "ok")
+                with socket.create_connection(endpoint, 10) as tab, tab.makefile("rw", encoding="utf-8") as other:
+                    def ask(line, expected):
+                        other.write(line + "\n")
+                        other.flush()
+                        reply = other.readline().strip()
+                        check(reply == expected, (line, expected, reply))
+
+                    ask("auth " + secret, "ok")
+                    ask("claim source", "busy")
+                    ask("checked claim human", "ok ok")
+                    ask("claim source", "owned")
+                    send("checked tap 10 10", "failed error: write lease")
+                    send("claim --force", "error: write lease")
+                    send("ping", "pong")
+                    ask("touch down 10 10", "ok")  # the old gesture was cancelled
+                end = time.monotonic() + 5
+                while send("claim status", "") != "free":
+                    check(time.monotonic() < end, "disconnected tab still holds input")
+                    time.sleep(0.02)
+                send("claim use " + lease, "error:")
+                send("tap 10 10", "error: lease lost")
+                send("claim", "ok ")
+                send("touch down 10 10", "ok")
+                send("touch cancel 10 10", "ok")
+                send("claim release", "ok")
+                check(lease not in log.read_text(errors="replace"), "control log contains lease ID")
                 if "--network-profile" in command:
                     send("network online", "error: --no-network")
                 send("checked unsupported", "failed ")

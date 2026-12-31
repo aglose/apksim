@@ -270,6 +270,10 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   on recreation. Touch listeners can receive taps, drags and two-finger pinches. When a view group
   splits a gesture among children, each receives the history of its own pointers in local coordinates.
   Gesture controls deliver a short event sequence without replaying every intermediate position.
+- Control clients can use `claim` to reserve writes. A browser tab can take control with
+  `claim human`. Its hold ends on release or disconnect. Other clients can still inspect the screen.
+  ART finishes the current command before handing over, then cancels any touch or back gesture still
+  in progress. The native window and adb operate independently of these socket claims.
 - On Apple Silicon, `--renderer auto` starts the window canvas in software. When live frames
   repeatedly take too long to draw, it prepares Metal in the background. Use `--renderer metal`
   to request GPU drawing immediately or `--renderer software` for the reference renderer.

@@ -123,6 +123,8 @@ final class ScreenStream implements FrameStream.Engine {
     } catch (NumberFormatException bad) { return line; }
   }
 
+  void cancelInput() { button = null; }
+
   private String button; // that the finger went down on, "" beside them
 
   /**

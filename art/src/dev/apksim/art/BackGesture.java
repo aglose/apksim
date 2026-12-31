@@ -74,7 +74,7 @@ final class BackGesture {
     return "ok";
   }
 
-  private void cancel() {
+  void cancel() {
     Object to = callback;
     callback = null;
     if (to != null) fw.vm.call(to, "onBackCancelled", "()V");

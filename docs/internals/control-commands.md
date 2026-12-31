@@ -822,6 +822,11 @@ forget it; a damaged file counts as none. `scripts/check-launch-locale.sh` check
   input and discards pending script keys, taps and drags. A finger already down gets CANCEL.
   The queue includes adb input and deferred shell commands. A running adb script can still
   submit later commands. The gate cannot undo work already dispatched to app code or to another process.
+- ART shares `WriteLease`. Its control socket answers status and automation requests before logging
+  or recording. The guest thread rejects stale writes, applies human handoffs and cancels active
+  gestures before acknowledging them. ART executes typing and swipes synchronously. A handoff
+  waits for that command to return. `art-check.py` exercises two authenticated clients and disconnect
+  with a finger down. The stream leg of `art-serve-check.py` checks release across tab rejoins.
 - `events on|off`, `events [SEQUENCE]` (alias `what-happened`) (`AgentEvents`, docs/mcp.md).
   Host samples its existing roots for a focused application window over the activity, the top activity and
   ShadowToast's count. Weak references keep no previous screen alive. DeviceControls, Permissions, SoftKeyboard

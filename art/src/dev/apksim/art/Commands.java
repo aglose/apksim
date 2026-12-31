@@ -154,6 +154,12 @@ final class Commands {
     down = -1;
   }
 
+  void cancelInput() {
+    if (down >= 0) touch(new String[]{"cancel", "0", "0"});
+    fw.launcher.touch(new String[]{"cancel", "0", "0"});
+    gesture.cancel();
+  }
+
   /** A press held and moved step by step by the caller. */
   private String touch(String[] a) {
     try {

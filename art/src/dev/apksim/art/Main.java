@@ -1038,6 +1038,7 @@ public final class Main {
           if (held == null) r = control.poll(waitNs);
           else Thread.sleep(Math.min(Math.max(1L, waitNs / 1_000_000L), 5L)); // the commands behind it wait too
           if (r == null) continue;
+          if (held == null && control.handled(r, app)) continue;
           String line = r.line();
           if (r.window() && app.behind.away && !app.launcher.isShown()) line = "resume"; // a click on the home screen's place
           else line = control.stream.input(app, line);

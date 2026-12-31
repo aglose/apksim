@@ -3,7 +3,7 @@ package dev.apksim;
 import java.util.UUID;
 
 /** Cooperative writer exclusion at control command admission. A lease survives a short-lived ctl.py connection. */
-final class WriteLease {
+public final class WriteLease {
   static final long IDLE = 600_000_000_000L;
   private String owner;
   private long last;
@@ -13,13 +13,13 @@ final class WriteLease {
   private long generation = 1;
 
   /** One per authenticated connection. The private lease ID never enters the command log. */
-  static final class Client {
+  public static final class Client {
     private String id;
     private long claimed, ticket;
   }
 
   /** null admits the command. Human handoffs finish on Host before acknowledging the new owner. */
-  synchronized String admit(Client client, String[] a) {
+  public synchronized String admit(Client client, String[] a) {
     return admit(client, a, System.nanoTime());
   }
 
@@ -82,11 +82,11 @@ final class WriteLease {
     return human == MAC ? 3 : human != null ? 2 : owner != null ? 1 : 0;
   }
 
-  synchronized boolean holding(Client client) {
+  public synchronized boolean holding(Client client) {
     return human == client;
   }
 
-  boolean stale(Client client) {
+  public boolean stale(Client client) {
     return client.ticket != 0 && client.ticket != generation;
   }
 
@@ -97,7 +97,7 @@ final class WriteLease {
   }
 
   /** Only a browser taking or releasing control gets here. The caller first rejects stale commands. */
-  synchronized void handoff(Client client, boolean take) {
+  public synchronized void handoff(Client client, boolean take) {
     client.id = null;
     change(take ? client : null);
     client.ticket = generation;  // disconnect may enqueue release before the next command
