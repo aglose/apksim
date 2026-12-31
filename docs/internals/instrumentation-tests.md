@@ -1082,6 +1082,16 @@ loses events after the 1,024-event prefix reports overflow if nothing matched in
 `Text.editKey` uses the text locale's word iterator for Ctrl with Left or Right. Shift keeps the
 selection anchor. The JDK and Android ICU can choose different boundaries.
 
+**ART: a guest for each test, and nothing left of it.** A run on ART makes a new `Vm` for each test in one process, so whatever
+keeps a finished one fills the heap: the sample's suite ran out about every 110 tests, and its process started again. Three
+things kept them. Compiled methods were `ClassOption.STRONG` hidden classes, which live as long as the engine and whose constants
+name the guest (`CallShapes.lasting` is false in a test run, as it was in a standby). The main thread's `GuestStack` frames
+were in a thread local (weak now). The JDK's cleaner has a single-thread executor until its `shutdown()` is called, which
+`shutdownNow()` is not. After 100 tests 32 to 43 MB are in use, where 60 tests had left 329 MB, and the suite went from 20
+minutes with four shards to under 3. To find the next one: a heap dump shows no path to a guest that only a
+class holds (its loader, class data and compiled code are not in it), so compare `GC.class_histogram`'s `dev.apksim.art.Vm`
+with what the dump reaches. `scripts/art-suite-check.py` fails when a process dies.
+
 With the debug Compose APKs built, `python3 scripts/art-guest-check.py` checks the identity and
 outcome of each selected AndroidX test and verifies a child process starts for the remote provider.
 On Apple Silicon use `--graphics --descriptors --webview` for translated GLES, file ownership and offline WebKit

@@ -1005,6 +1005,9 @@ jobs:
       - name: ART runs an ARM64-only APK's libraries on the processor
         if: ${{ !cancelled() }}
         run: python3 scripts/art-arm64-check.py
+      - name: ART runs the sample's whole test suite, against the list of what fails there
+        if: ${{ !cancelled() }}
+        run: python3 scripts/art-suite-check.py
       - name: ART WebView file and navigation callbacks
         if: ${{ !cancelled() }}
         run: python3 scripts/art-guest-check.py --webview-callbacks-only

@@ -166,7 +166,11 @@ final class GuestThreads implements AutoCloseable {
     vm.jit.close();
     List<ExecutorService> snapshot;
     synchronized (pools) { snapshot = List.copyOf(pools); }
-    for (var pool : snapshot) pool.shutdownNow();
+    for (var pool : snapshot) {
+      pool.shutdownNow();
+      // The JDK's cleaner has one of a single thread, and by its thread factory this guest, until shutdown() itself is called.
+      pool.shutdown();
+    }
     List<Thread> threads;
     synchronized (live) {
       for (Timer timer : timers) timer.cancel();

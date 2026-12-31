@@ -412,6 +412,7 @@ final class InstrumentationRun {
     files.addAll(tests.files());
 
     PrintStream out = System.out;
+    CallShapes.lasting = false; // a guest for each test: what one compiled goes with it
     InputStream protocolIn = null;
     if (options.pooled || options.testWorker) {
       protocolIn = new BufferedInputStream(System.in);

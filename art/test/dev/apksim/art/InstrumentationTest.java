@@ -197,6 +197,12 @@ public final class InstrumentationTest {
         denied(vm, "%2e%2e/escape");
         denied(vm, "nested/%2e%2e/escape");
         denied(vm, "nested%5cescape");
+        denied(vm, "nested/%2e%2e");
+        if (java.io.File.separatorChar == '/') {
+          String parameterized = "started/ExampleTest%23adds%5B0%3A%201%2C%202%5D.txt";
+          ((OutputStream) Descriptors.hostStream(vm, open(vm, parameterized, "w"), true)).close();
+          if (!Files.exists(files.resolve("started/ExampleTest#adds[0: 1, 2].txt"))) throw new AssertionError("a parameterized test's file");
+        }
         try (OutputStream stream = (OutputStream) Descriptors.hostStream(vm, open(vm, "nested/out", "w"), true)) {
           stream.write(65);
         }

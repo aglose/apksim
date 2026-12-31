@@ -89,7 +89,7 @@ final class ArmEmitter {
       byte[] bytes = attempt();
       if (bytes == null) continue;
       try {
-        ArmBlocks.Code code = (ArmBlocks.Code) MethodHandles.lookup().defineHiddenClass(bytes, true, MethodHandles.Lookup.ClassOption.STRONG).lookupClass()
+        ArmBlocks.Code code = (ArmBlocks.Code) MethodHandles.lookup().defineHiddenClass(bytes, true, CallShapes.options()).lookupClass()
             .getDeclaredConstructor().newInstance();
         code.links = links.toArray(new ArmBlocks.Entry[0]);
         return code;

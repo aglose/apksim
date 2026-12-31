@@ -10,6 +10,12 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 final class TestFiles {
   private TestFiles() {}
 
+  /** A file or folder may have this name here. A parameterized test's has a colon ("adds[0: 1, 2].txt"), which Windows cannot store. */
+  static boolean named(String name) {
+    if (name.isBlank() || name.equals(".") || name.equals("..") || name.contains("\\")) return false;
+    return java.io.File.separatorChar == '/' || !(name.endsWith(".") || name.endsWith(" ") || name.contains(":"));
+  }
+
   static Path directory(Path root, Path relative, boolean create) throws IOException {
     Path dir = root.toAbsolutePath().normalize();
     if (create) Files.createDirectories(dir);
@@ -18,8 +24,7 @@ final class TestFiles {
     if (relative.getRoot() != null) throw new IOException("absolute test path");
     for (Path part : relative) {
       String name = part.toString();
-      if (name.isBlank() || name.endsWith(".") || name.endsWith(" ") || name.contains(":") || name.contains("\\"))
-        throw new IOException("invalid output directory " + name);
+      if (!named(name)) throw new IOException("invalid output directory " + name);
       Path child = dir.resolve(part);
       if (create) try {
         Files.createDirectory(child);

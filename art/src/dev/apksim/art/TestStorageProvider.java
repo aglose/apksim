@@ -73,9 +73,8 @@ final class TestStorageProvider {
     String rel = raw == null ? "" : raw.replaceFirst("^/+", "");
     int parsed = Descriptors.parse(mode);
     try {
-      if (rel.isBlank() || rel.contains("\\") || rel.contains(":") || rel.endsWith("/") || rel.endsWith(".") || rel.endsWith(" "))
-        throw new IOException("invalid test storage name");
       Path path = Path.of("googletest", folder).resolve(rel);
+      if (rel.isBlank() || rel.endsWith("/") || !TestFiles.named(path.getFileName().toString())) throw new IOException("invalid test storage name");
       Path parent = TestFiles.directory(root(vm), path.getParent(), !mode.equals("r"));
       return Descriptors.openHostFile(vm, parent.resolve(path.getFileName()), parsed);
     } catch (IOException | InvalidPathException e) {

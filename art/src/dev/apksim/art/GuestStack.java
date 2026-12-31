@@ -2,6 +2,7 @@ package dev.apksim.art;
 
 import dev.apksim.art.Vm.Obj;
 import java.io.PrintWriter;
+import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -50,10 +51,11 @@ final class GuestStack {
   private static final String INTERPRETER = Interpreter.class.getName(), HOST_CODE = HostCode.class.getName();
   private static final Set<String> REFLECTION = Set.of("java.lang.reflect.Method", "java.lang.reflect.Constructor");
   private final Map<Thread, Frames> threads = Collections.synchronizedMap(new WeakHashMap<>());
-  private final ThreadLocal<Frames> current = ThreadLocal.withInitial(() -> {
+  // Weak: a thread that outlives this guest, as a test run's main thread does, would keep it by its frames. The map above has them.
+  private final ThreadLocal<WeakReference<Frames>> current = ThreadLocal.withInitial(() -> {
     Frames made = new Frames();
     threads.put(Thread.currentThread(), made);
-    return made;
+    return new WeakReference<>(made);
   });
   /** The frames of the thread that asked last, usually the main one: a thread local is slow in C1's code, for every call. */
   private record Recent(Thread thread, Frames frames) {}
@@ -61,7 +63,7 @@ final class GuestStack {
   Frames current() {
     Thread now = Thread.currentThread();
     Recent r = recent;
-    if (r == null || r.thread != now) recent = r = new Recent(now, current.get());
+    if (r == null || r.thread != now) recent = r = new Recent(now, current.get().get());
     return r.frames;
   }
 
