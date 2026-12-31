@@ -70,6 +70,20 @@ final class ArmRuntime {
 
     long stackTop() { return stackBase + stack & -16L; }
 
+    boolean onSignalStack(long sp) {
+      long base = signalStack[0], size = signalStack[2];
+      return signalStack[1] != 2 && base > 0 && size > 0 && size <= ArmMemory.SPACE - base
+          && sp > base && sp <= base + size;
+    }
+
+    /** SA_ONSTACK switches stacks only once. Nested handlers continue below the interrupted SP. */
+    long signalTop(long sp, int flags) {
+      if ((flags & 0x08000000) == 0 || signalStack[1] == 2 || onSignalStack(sp)) return sp;
+      long top = signalStack[0] + signalStack[2];
+      if (!onSignalStack(top)) throw ArmMemory.fault("invalid signal stack", signalStack[0]);
+      return top;
+    }
+
     State() { this(0, STACK); }
     State(long base, int stack) {
       this.stack = stack;
@@ -451,7 +465,7 @@ final class ArmRuntime {
   private record Call(Object type, String signature, boolean critical) {}
 
   private int executeOnLoad(long address, Vm.Thrown[] pendingOut) {
-    return (int) executeInternal(address, true, null, null, pendingOut);
+    return (int) executeInternal(address, true, null, null, pendingOut, 0);
   }
 
   long function(long address, long... args) {
@@ -466,18 +480,30 @@ final class ArmRuntime {
   }
 
   private Object execute(long address, boolean onLoad, Call method, Object[] words, long... args) {
-    return executeInternal(address, onLoad, method, words, null, args);
+    return executeInternal(address, onLoad, method, words, null, 0, args);
   }
 
-  private Object executeInternal(long address, boolean onLoad, Call method, Object[] words, Vm.Thrown[] onLoadPending, long... args) {
+  void signalHandler(long handler, int flags, long... args) {
+    mem.idle.enter();
+    try { executeInternal(handler, false, null, null, null, flags, args); }
+    finally { mem.idle.leave(); }
+  }
+
+  private Object executeInternal(long address, boolean onLoad, Call method, Object[] words, Vm.Thrown[] onLoadPending,
+                                 int signalFlags, long... args) {
     State state = state();
     ArmCpu parent = state.current;
     if (state.depth >= 512) throw new StackOverflowError("ARM64 callback depth");
     ArmCpu cpu = state.cpu();
     long frame = host != null ? state.frame() : 0;
-    long top = host != null ? HostArm.stack(frame) : parent == null ? state.stackTop() : parent.x[31] - 256 & -16;
-    if (host == null && (top < state.stackBase + 4096 || top > state.stackTop())) throw new StackOverflowError("ARM64 stack");
-    cpu.x[31] = top;
+    if (host != null) cpu.x[31] = HostArm.stack(frame);
+    else {
+      long sp = state.signalTop(parent == null ? state.stackTop() : parent.x[31], signalFlags);
+      long top = parent == null ? sp & -16L : sp - 256 & -16L;
+      if ((top < state.stackBase + 4096 || top > state.stackTop()) && !state.onSignalStack(top))
+        throw new StackOverflowError("ARM64 stack");
+      cpu.x[31] = top;
+    }
     cpu.depth = parent == null ? 0 : parent.depth; // they share a Java stack
     elf.initTls(cpu.tls);
     ArmJni.Refs refs = state.refs;

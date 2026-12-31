@@ -85,12 +85,15 @@ final class ArmSync {
   // The owner is in guest memory. Only a contended PI word needs a queue. As on
   // the Mac shim, waiters are FIFO and no host thread changes priority.
   private static final int LOCK_PI = 6, UNLOCK_PI = 7, TRYLOCK_PI = 8, LOCK_PI2 = 13;
+  private static final int WAIT_REQUEUE_PI = 11, CMP_REQUEUE_PI = 12;
   private static final int WAITERS = 0x80000000, OWNER_DIED = 0x40000000, TID_MASK = 0x3fffffff;
   private static final class PiWaiter {
     final Thread thread = Thread.currentThread();
     final int tid;
+    final Object target;
+    PiQueue queue; // null while waiting on the condition word
     volatile boolean acquired;
-    PiWaiter(int tid) { this.tid = tid; }
+    PiWaiter(int tid, Object target) { this.tid = tid; this.target = target; }
   }
   private static final class PiQueue {
     int owner;
@@ -98,6 +101,8 @@ final class ArmSync {
     PiQueue(int owner) { this.owner = owner; }
   }
   private final HashMap<Object, PiQueue> pi = new HashMap<>();
+  // Guard both maps with pi, so a timeout or an unlock sees either side of a move, never a gap.
+  private final HashMap<Object, ArrayDeque<PiWaiter>> conditions = new HashMap<>();
 
   // With pi held, publish the new owner before waking it. Even the last
   // waiter must unlock by syscall, as the kernel leaves WAITERS set.
@@ -144,12 +149,17 @@ final class ArmSync {
         if (queue == null && rt.signals.pthread(owner) == 0) return -3;
         if (command == TRYLOCK_PI) return -11;
         if (queue == null) pi.put(key, queue = new PiQueue(owner));
-        waiter = new PiWaiter(self);
+        waiter = new PiWaiter(self, key);
+        waiter.queue = queue;
         queue.waiting.addLast(waiter);
         break;
       }
     }
 
+    return waitForPi(address, waiter, null, until);
+  }
+
+  private int waitForPi(long address, PiWaiter waiter, Object source, long until) {
     boolean interrupted = false;
     try {
       while (!waiter.acquired) {
@@ -162,27 +172,99 @@ final class ArmSync {
         if (rt.vm.threads.isMain()) rt.vm.threads.checkFailure();
         synchronized (pi) {
           if (waiter.acquired) break;
+          PiQueue queue = waiter.queue;
+          if (queue == null) continue;
           int word = (int) mem.acquire(address, 4);
           if ((word & TID_MASK) != queue.owner || (word & WAITERS) == 0) return -22;
           // A departed owner leaves the lock to the oldest queued waiter.
           if (queue.waiting.peekFirst() == waiter && rt.signals.pthread(queue.owner) == 0)
-            handoff(address, word, key, queue, true);
+            handoff(address, word, waiter.target, queue, true);
         }
       }
     } finally {
       // A timeout races the unlock. Whichever removes this waiter first wins.
       if (!waiter.acquired) synchronized (pi) {
-        if (queue.waiting.remove(waiter) && queue.waiting.isEmpty()) pi.remove(key);
+        if (!waiter.acquired) {
+          PiQueue queue = waiter.queue;
+          if (queue != null) {
+            if (queue.waiting.remove(waiter) && queue.waiting.isEmpty()) pi.remove(waiter.target);
+          } else {
+            var waiting = conditions.get(source);
+            waiting.remove(waiter);
+            if (waiting.isEmpty()) conditions.remove(source);
+          }
+        }
       }
       if (interrupted) waiter.thread.interrupt();
     }
     return waiter.acquired ? 0 : -110;
   }
 
+  private int requeuePi(long address, int op, int command, int value, long arg, long lock, int compare, int self) {
+    boolean wait = command == WAIT_REQUEUE_PI;
+    if (rt.host != null || !wait && (op & 256) != 0) return -38;
+    if ((lock & 3) != 0 || !wait && (value != 1 || (int) arg < 0)) return -22;
+    if (lock == 0) return -14;
+    boolean local = (op & 128) != 0;
+    Object source = mem.futexKey(address, local), target = mem.futexKey(lock, local);
+    if (source.equals(target)) return -22;
+    if (wait) {
+      // One absolute deadline covers the condition and the subsequent wait for the lock.
+      long until = deadline(arg, (op & 256) == 0 ? 1 : 0);
+      if (until == -1) return -22;
+      PiWaiter waiter = new PiWaiter(self, target);
+      synchronized (pi) {
+        if ((int) mem.acquire(address, 4) != value) return -11;
+        conditions.computeIfAbsent(source, k -> new ArrayDeque<>()).addLast(waiter);
+      }
+      return waitForPi(lock, waiter, source, until);
+    }
+    synchronized (pi) {
+      if ((int) mem.acquire(address, 4) != compare) return -11;
+      var waiting = conditions.get(source);
+      if (waiting == null) return 0;
+      int count = (int) Math.min(waiting.size(), 1L + (int) arg);
+      PiQueue queue = pi.get(target);
+      for (;;) {
+        int word = (int) mem.acquire(lock, 4), owner = word & TID_MASK;
+        if (queue != null && (queue.owner != owner || (word & WAITERS) == 0)) return -22;
+        int checked = 0;
+        for (PiWaiter w : waiting) {
+          if (!target.equals(w.target)) return -22;
+          if (owner == w.tid) return -35;
+          if (++checked == count) break;
+        }
+        if (owner != 0 && queue == null && rt.signals.pthread(owner) == 0) return -3;
+        // On a free lock the first waiter acquires it here, even before it runs again.
+        // Otherwise all selected waiters join the existing FIFO, including the first.
+        int to = owner == 0 ? waiting.getFirst().tid | (word & OWNER_DIED) : word;
+        if (owner != 0 || (int) arg != 0) to |= WAITERS;
+        if ((int) mem.cas(lock, 4, word, to) != word) continue;
+        if (owner == 0) {
+          PiWaiter first = waiting.removeFirst();
+          first.acquired = true;
+          LockSupport.unpark(first.thread);
+        }
+        for (int i = owner == 0 ? 1 : 0; i < count; i++) {
+          if (queue == null) pi.put(target, queue = new PiQueue(to & TID_MASK));
+          PiWaiter w = waiting.removeFirst();
+          w.queue = queue;
+          queue.waiting.addLast(w);
+        }
+        if (waiting.isEmpty()) conditions.remove(source);
+        return count;
+      }
+    }
+  }
+
   // WAIT, WAKE, REQUEUE, CMP_REQUEUE and the BITSET forms. A requeue wakes everyone, which is always allowed.
-  long futex(long address, int op, int value, long timeout, int mask, int self) {
+  long futex(long address, int op, int value, long timeout, long second, int mask, int self) {
     if ((address & 3) != 0) return -22;
     int command = op & ~(128 | 256);
+    if (command == WAIT_REQUEUE_PI || command == CMP_REQUEUE_PI) {
+      try { return requeuePi(address, op, command, value, timeout, second, mask, self); }
+      catch (ArmMemory.Fault fault) { return -14; }
+    }
     if (command != 9 && command != 10) mask = -1;
     if (mask == 0) return -22;
     switch (command) {

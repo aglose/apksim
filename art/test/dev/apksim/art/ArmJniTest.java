@@ -84,6 +84,8 @@ public final class ArmJniTest {
   }
 
   public static void main(String[] args) throws Exception {
+    if (NativeWay.NATIVE)
+      throw new IllegalArgumentException("ArmJniTest uses interpreter-only executable fixtures. Use HostArmTest for native ARM64.");
     Path apk = Path.of("testapks/arm64-fixture/arm64-fixture.apk");
     Vm vm = new Vm(List.of(), "test.jni");
     vm.natives.enable(apk, GuestNatives.Mode.INTERPRET);
@@ -170,8 +172,10 @@ public final class ArmJniTest {
     ArmLibcTest.run(apk);
     strings(rt, refs, cpu);
     ArmCRuntimeTest.run(apk);
+    ArmDnsTest.run(apk);
     ArmNativeLibsTest.run(apk);
     ArmSignalsTest.run(apk);
+    ArmPiRequeueTest.run(apk);
     System.out.println("ARM64 JNI checks passed");
   }
 }

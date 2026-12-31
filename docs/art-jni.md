@@ -14,6 +14,11 @@ no access to the computer. Three options change that:
 `--no-network` holds for native code in the sandbox. Without the sandbox the launcher refuses `--allow-native` with it, unless
 you also pass `--translate-arm64`, which keeps all APK libraries in the interpreter even when a host build is present.
 
+The app can list and read its ABI's shared libraries in `ApplicationInfo.nativeLibraryDir`,
+including libraries stored uncompressed in the APK. A device can leave this directory empty
+for uncompressed libraries. The guest files are read-only and use no app storage quota.
+The directory supports up to 256 MiB per library and 1 GiB in total.
+
 An APK's own ARM64 libraries run in one of two ways:
 
 | | Runs the code | Access to the host | Where |
@@ -129,13 +134,19 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
   directly with `svc`. Guest pointers address memory of the VM only, and no system call reaches the host's kernel.
   A timer or an asynchronous pipe can signal a specific guest thread. Blocked standard signals
   coalesce. Thread-directed real-time signals queue in order. A guest can inspect pending signals
-  and wait for a signal with or without a timeout. There is no `signalfd`, process-wide delivery
-  or SIGEV_THREAD callback.
+  and wait for a signal with or without a timeout. `signalfd` and `signalfd64` read blocked signals,
+  also through `poll`, `select` and `epoll`. A thread sees its own signals in the descriptor. The main
+  looper cannot watch one. There is no process-wide delivery or SIGEV_THREAD callback.
   Condition variables and semaphores support realtime and monotonic deadlines. Threads can use
   an app-supplied guest stack (16 KiB to 8 MiB) and run cleanup handlers on `pthread_exit`.
-  The interpreter supports PI futex lock, trylock and unlock within one VM, including shared
-  aliases. Waiters acquire in FIFO order. Host priorities do not change. Cross-process locking
-  and PI requeue are unsupported.
+  An `SA_ONSTACK` handler uses the registered alternate stack. A nested handler continues below
+  the interrupted stack pointer. A thread cannot replace an alternate stack while using it.
+  The interpreter supports PI futex lock, trylock, unlock and requeue within one VM, including
+  shared aliases. Waiters acquire in FIFO order. Host priorities do not change. There is no
+  cross-process locking. On JDK 21 and later, detached interpreted pthreads use virtual threads.
+  The guest allows up to 1,024 workers and timers combined, including at most 512 platform workers and timers.
+  The `android_res_*` functions can resolve a single address question through a pollable guest
+  descriptor. Network selection, resolver flags and general DNS packet forwarding are unavailable.
   `MADV_DONTNEED` clears whole anonymous pages of a library's `.bss` and preserves its file pages.
   Libraries can redirect standard descriptors with `dup2`. Android log messages still go to the
   simulator log. Raw calls to change user and group IDs only accept the guest's own identity
@@ -184,7 +195,10 @@ interpreter limits an archive or library to 64 MiB. The loader owns its JNI regi
 and dependency lookup. The same file cannot be loaded by a second class loader.
 
 The Compose sample tests include two loaders with the same class names, nested callbacks
-from JNI_OnLoad, and a lookup of an already loaded library. Hidden shared-library APIs,
+from JNI_OnLoad, and a lookup of an already loaded library. After building both sample APKs, run
+`python3 scripts/art-guest-check.py --offline-child-only` to check all seven cases in this mode.
+The full suite keeps its default launch policy and reports those refusals separately.
+Hidden shared-library APIs,
 dependencies on the app's private libraries and process-wide ELF symbol groups are gaps.
 
 ### Flutter, React Native and Go

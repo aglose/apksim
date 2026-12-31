@@ -513,7 +513,7 @@ final class ArmLibc {
     long info = mem.allocate(128 + 4560);
     try {
       mem.write(info, 4, signal);
-      rt.function(handler, signal, (flags & 4) != 0 ? info : 0, (flags & 4) != 0 ? info + 128 : 0);
+      rt.signalHandler(handler, flags, signal, (flags & 4) != 0 ? info : 0, (flags & 4) != 0 ? info + 128 : 0);
     } finally { mem.free(info); }
     return 0;
   }
@@ -914,7 +914,9 @@ final class ArmLibc {
       case "sigprocmask", "sigprocmask64", "pthread_sigmask", "pthread_sigmask64" -> (cpu, s) -> mask(cpu, s, name);
       case "sigaltstack" -> (cpu, s) -> {
         long set = cpu.x[0], old = cpu.x[1], sp = 0, size = 0;
+        boolean active = rt.host == null && s.onSignalStack(cpu.x[31]);
         if (set != 0) { // Read and validate before writing old, which can be the same stack_t.
+          if (active) return fail(cpu, 1); // EPERM: the stack is in use
           int flags = (int) m.read(set + 8, 4);
           if ((flags & ~3) != 0) return fail(cpu, 22); // SS_ONSTACK | SS_DISABLE
           if ((flags & 2) == 0) {
@@ -925,7 +927,7 @@ final class ArmLibc {
         }
         if (old != 0) {
           m.write(old, 8, s.signalStack[0]);
-          m.write(old + 8, 4, s.signalStack[1]);
+          m.write(old + 8, 4, active ? 1 : s.signalStack[1]);
           m.write(old + 16, 8, s.signalStack[2]);
         }
         if (set != 0) {
@@ -1029,7 +1031,7 @@ final class ArmLibc {
         }
         long fd = files.duplicate(from, to, 0);
         if (fd >= 0) return fd;
-        return looper.duplicate(from, to, 0, cpu.tls);
+        return looper.duplicate(from, to, 0, cpu.tls, name.equals("dup3") && cpu.x[2] != 0);
       };
       case "fcntl", "fcntl64" -> (cpu, s) -> {
         int fd = (int) cpu.x[0];
@@ -1117,6 +1119,9 @@ final class ArmLibc {
           "ALooper_removeFd", "socketpair", "eventfd", "epoll_create", "epoll_create1", "epoll_ctl", "epoll_wait", "epoll_pwait",
           "pipe", "pipe2", "poll", "ppoll", "__poll_chk", "timerfd_create", "timerfd_settime",
           "timerfd_gettime" -> (cpu, s) -> looper.call(name, cpu.x, cpu.tls);
+      case "android_getaddrinfofornetwork" -> (cpu, s) -> looper.net.lookup(cpu.x[1], cpu.x[2], cpu.x[3], cpu.x[4]);
+      case "android_res_nquery", "android_res_nsend", "android_res_nresult", "android_res_cancel" ->
+          (cpu, s) -> ArmDns.call(rt, name, cpu.x);
       case "socket", "bind", "listen", "accept", "accept4", "connect", "getsockname", "getpeername", "shutdown", "setsockopt",
           "getsockopt", "send", "sendto", "sendmsg", "sendmmsg", "recv", "recvfrom", "__recvfrom_chk", "recvmsg", "recvmmsg",
           "getaddrinfo", "freeaddrinfo", "getnameinfo", "gai_strerror", "getifaddrs", "freeifaddrs", "gethostname",

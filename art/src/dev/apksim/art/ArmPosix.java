@@ -98,6 +98,11 @@ final class ArmPosix {
       case "inotify_add_watch" -> (cpu, s) -> libc.looper.inotify.addWatch((int) cpu.x[0], mem.string(cpu.x[1], 4096), (int) cpu.x[2], cpu.tls);
       case "inotify_rm_watch" -> (cpu, s) -> libc.looper.inotify.rmWatch((int) cpu.x[0], (int) cpu.x[1], cpu.tls);
 
+      // Natively run code keeps its signals in the C library, where this queue does not see them.
+      case "signalfd", "signalfd64" -> rt.host != null ? null : (cpu, s) -> {
+        synchronized (libc.looper) { return rt.signals.descriptors.open((int) cpu.x[0], cpu.x[1], (int) cpu.x[2], cpu.tls); }
+      };
+
       case "tcgetattr", "tcsetattr", "tcgetpgrp", "tcsetpgrp", "unlockpt", "grantpt" -> (cpu, s) -> {
         int fd = (int) cpu.x[0];
         boolean valid = fd >= 0 && (fd <= 2 || libc.files.regular(fd) || libc.files.directory(fd) || libc.looper.known(fd));

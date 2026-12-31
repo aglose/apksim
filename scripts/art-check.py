@@ -5,6 +5,7 @@ Run scripts/build-art.sh or scripts/build-art.ps1 first. --compare N needs a wor
 """
 import argparse
 import gzip
+import hashlib
 import http.server
 import json
 import os
@@ -115,6 +116,10 @@ def font_test_env(tmp):
 
 def test_jar(tmp):
     with zipfile.ZipFile(JAR) as jar:
+        # The standalone build must use the reviewed Google Maven artifact, even without an SDK.
+        apksig = jar.read("dev/apksim/art/apksig.jar")
+        check(hashlib.sha256(apksig).hexdigest() == "562cd0a88890960d2ece48e116c61f12872222f1dcc306890799382bc019b201",
+              "expected com.android.tools.build:apksig:9.1.1")
         sqlite = "dev/apksim/art/Sqlite.class" in jar.namelist()
         angle = sys.platform == "darwin" and "dev/apksim/art/Angle.class" in jar.namelist()
         # Android exposes these XML implementation names through the public JAXP factories.
@@ -130,7 +135,8 @@ def test_jar(tmp):
     java, javac = art_jdk.tool("java"), art_jdk.tool("javac")
     sources = list((ROOT / "art/test").rglob("*.java"))
     subprocess.run([javac, "--release", "17", "-encoding", "UTF-8", "-cp", JAR, "-d", tmp, *sources], check=True)
-    tests = ["ArmCpuTest", "ArmLoopTest", "ArmHotTest", "ArmCallsTest", "ArmElfTest", "ArmJniTest", "StartupApiTest", "FrameworkCompatibilityTest", "InterpreterTest", "RollbackTest", "VmTest", "FrameworkTest", "GuestFilesTest", "JdkZonesTest", "ResourcesTest", "ThreadTest", "GraphicsTest", "EglMappingTest", "TextTest"]
+    tests = ["ArmCpuTest", "ArmLoopTest", "ArmHotTest", "ArmCallsTest", "ArmElfTest", "ArmJniTest", "StartupApiTest", "FrameworkCompatibilityTest", "InterpreterTest", "RollbackTest", "VmTest", "FrameworkTest", "GuestFilesTest", "JdkZonesTest", "ResourcesTest", "ThreadTest", "ArmDetachedTest", "ArmSignalFdTest", "GraphicsTest", "EglMappingTest", "TextTest"]
+    tests += ["RecoveryTest", "VerifiedApkTest"]
     tests += ["RegionTest", "IdleTrimTest", "HeapPagesTest", "ClassArchiveTest", "StatsTest"]
     tests += ["ArtMovieTest", "MovieFramesTest", "SurfaceMovieTest"]
     tests.append("FontsTest")

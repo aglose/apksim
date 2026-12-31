@@ -24,8 +24,21 @@ where ANGLE is (rendering.md "ART on the GPU").
 In the interpreter, `ArmSyscalls` passes the calling guest TID into `ArmSync` for PI locks. Private keys
 use the guest address. Shared keys use the backing and offset so different mappings contend. A contended
 unlock installs the next owner before waking it. Waiters check for a departed owner while parked. There
-is no host priority donation, cross-VM handoff or PI requeue. `ArmRuntime` releases the attachment after
-TLS and signal cleanup. Only a joinable pthread retains its result. The worker cap still applies.
+is no host priority donation or cross-VM handoff. `WAIT_REQUEUE_PI` and `CMP_REQUEUE_PI` move a waiter
+from the condition to the target lock under the same monitor. One deadline covers both queues.
+`ArmPiRequeueTest` checks shared aliases, timeouts, FIFO order and owner exit. The sample's shared
+round still needs `fork`.
+
+`ArmRuntime` releases the attachment after TLS and signal cleanup. Only a joinable pthread retains
+its result. On JDK 21+ an initially detached interpreted pthread can park without occupying a platform
+thread. `GuestThreads` assigns a stable guest TID before starting it. Per-thread CPU time for these
+workers is unavailable. `ArmDetachedTest` checks the combined cap of 1,024 and the Java 17 fallback.
+Platform workers and timers still share a limit of 512.
+
+`ArmDns` handles a single IN address question. Localhost and unmapped .invalid names stay in the VM.
+A bounded executor uses `GuestNet.addresses` for external A, AAAA and address-only ANY queries.
+Closing the descriptor discards late replies. A running JDK lookup may still complete. `ArmDnsTest`
+checks readiness, cancellation, mapped addresses, malformed questions and the offline policy.
 `ArmMemory` tracks the anonymous pages beyond the last file page of each ELF segment for
 `MADV_DONTNEED`, including rollback on load failure.
 
@@ -34,8 +47,9 @@ C streams use the same descriptor lookup as raw writes. Android logging stays se
 the open node for rename and deletion, and one pipe identity for both ends. The ID syscalls reuse the
 guest's Bionic checks. An invalid `ppoll` timespec fails before waiting, even if a descriptor is ready.
 `sigaltstack` validates flags and the ARM64 minimum of 5,120 bytes before writing the previous state,
-including when the caller reuses one structure. This covers registration. Nested signal delivery still
-needs separate work. Bionic's fortified `sendto` puts the buffer size before the flags. `ArmCRuntimeTest`, `ArmLibcTest`,
+including when the caller reuses one structure. `ArmRuntime.State.signalTop` selects the alternate
+stack on first entry and preserves the interrupted pointer on nested delivery. While active, the
+stack reports `SS_ONSTACK` and changes fail with `EPERM`. Bionic's fortified `sendto` puts the buffer size before the flags. `ArmCRuntimeTest`, `ArmLibcTest`,
 `ArmElfTest` and the sample's `NativeLoaderTest` cover these paths.
 
 `ArmSignals` starts Java threads with SIGQUIT, SIGUSR1 and SIGPIPE blocked. Pthreads inherit
@@ -44,6 +58,16 @@ signals queue per number. Synchronous waits consume the selected events without 
 handlers. An ignored signal outside the wait set does not interrupt the wait. An exit releases
 undelivered entries from the guest's 8,192-event quota. No host signal mask changes.
 `ArmSignalsTest` checks inheritance, coalescing, timeouts and delivery order.
+
+`ArmSignalFd` is signalfd over those same queues. A descriptor is a set and `O_NONBLOCK`, shared by its duplicates,
+and holds no signals. Reads and polls look at the calling thread's queue, found by its TLS because a handler can run
+on another host thread. So `sigtimedwait` can still take what a descriptor shows, and closing one loses nothing.
+`ArmSignals.send` wakes the looper's monitor after it lets go of the inbox's lock (the order is looper, then inbox).
+Different from Linux: a signal the thread does not block goes to its handler and never to the descriptor, and a read
+goes on after a handler where Linux can answer EINTR. `ALooper_addFd` works for a thread that polls, not on the main
+looper. `fstat` and `/proc/self/fd` do not know the descriptor. Natively run libraries do not have it: their
+signals are in `bionic_signals.c`, their descriptors here. Checked with `ArmSignalFdTest` and
+`NativeLoaderTest.signalfdReadsBlockedSignals`.
 
 `ArmStreams.popen` uses the same in-memory `GuestProgram` parser as the Java process API. Only
 `r` and `re` are accepted. The writer is closed before returning the read pipe. `pclose` returns
@@ -106,6 +130,13 @@ When ARM64 translation is active, `GuestFiles` lists the built-in libraries unde
 the name directly. There is no executable code in those files. For direct imports, `ArmRuntime` supplies null
 cells for absent media format keys and OpenSL and OpenMAX interface IDs. The optional NDK media constructors
 in `missingImport` return null with ENOSYS. These fallbacks stay invisible to `dlsym` (`ArmNativeLibsTest`).
+
+`GuestFiles` exposes the selected ABI's direct `.so` entries under `ApplicationInfo.nativeLibraryDir`.
+`ArmApkLibraries` uses `ApkIndex.mapEntry` on first read, with a 256 MiB limit per library and
+1 GiB total. Stored entries need no extraction on Unix. The files are read-only and outside
+the data slot. In both ARM64 modes, maps and smaps give file-backed pages the guest path, inode
+and page offset. Whole zero-fill pages are anonymous. Checked by `GuestFilesTest` and the sample's
+unwinder copy, library path and proc tests. The unwinder fixture's signal loop is x86-64 only.
 
 For the APK's own libraries, `ArmElf.loadFile` looks up an exact filename first. A bare `dlopen` or
 `DT_NEEDED` may also use the first loaded image with that SONAME. Neither a path nor a Java load

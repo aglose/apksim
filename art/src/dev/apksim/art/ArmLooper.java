@@ -32,7 +32,7 @@ final class ArmLooper {
     final long data;
     Watch(int events, long data) { this.events = events; this.data = data; }
   }
-  static final class Pipe {
+  static class Pipe {
     final byte[] queue = new byte[65536];
     Pipe peer;
     boolean shut; // shutdown(SHUT_WR): the peer reads what is left, then the end
@@ -78,6 +78,7 @@ final class ArmLooper {
   }
   final ArmSockets net;
   final ArmInotify inotify;
+  private final ArmSignalFd signalfds;
   private final Map<Long, Long> workers = new HashMap<>();  // the looper of each thread
   private final Map<Long, Integer> loopers = new HashMap<>(); // their references
   private final java.util.Set<Long> wakes = new java.util.HashSet<>();
@@ -144,7 +145,7 @@ final class ArmLooper {
 
   // Both ends and all duplicates of a pipe can change readiness in one transfer. A timer
   // that was read or reset needs a new deadline on every queue watching it.
-  private void changed(Timer reset) {
+  void changed(Timer reset) {
     notifyAll();
     if (listeners.isEmpty()) return;
     for (Long id : queues.keySet()) {
@@ -174,8 +175,9 @@ final class ArmLooper {
   }
 
   // A worker can call ALooper_pollOnce itself even when it has a Java queue.
-  // Network sockets and inotify have no transition hook for automatic Java dispatch.
-  private boolean pollOnly(int fd) { return net.sockets.containsKey(fd) || inotify.contains(fd); }
+  // Network sockets and inotify have no transition hook for automatic Java dispatch. What a signalfd
+  // has depends on the thread that asks.
+  private boolean pollOnly(int fd) { return net.sockets.containsKey(fd) || inotify.contains(fd) || signalfds.contains(fd); }
 
   private final class Listener implements Runnable {
     final long owner, callback, data;
@@ -194,8 +196,8 @@ final class ArmLooper {
       task = queue == null || callback == 0 ? null : Loopers.task(this);
     }
 
-    int events(long[] delay) {
-      int bits = ready(fd, delay);
+    int events(long[] delay, long tls) {
+      int bits = ready(fd, delay, tls);
       // POLLIN, POLLOUT, POLLERR and POLLHUP -> ALOOPER_EVENT_*.
       return ((bits & 1) | (bits & 28) >> 1) & (mask | 12);
     }
@@ -209,7 +211,7 @@ final class ArmLooper {
       if (task == null || posted) return;
       Timer timer = timers.get(fd);
       if (timer == null) {
-        if (events(null) != 0) posted = loops.post(queue, task, 0) != 0;
+        if (events(null, 0) != 0) posted = loops.post(queue, task, 0) != 0;
       } else if (timer.due != 0) {
         long delay = Math.max(0, timer.due - clock(timer.clock));
         posted = loops.post(queue, task, delay / 1_000_000 + (delay % 1_000_000 == 0 ? 0 : 1)) != 0;
@@ -229,7 +231,7 @@ final class ArmLooper {
         // A timer can have been rearmed after this task was taken from the queue.
         if (timers.containsKey(fd)) cancel();
         else posted = false;
-        bits = events(null);
+        bits = events(null, 0); // 0: a signalfd, the only one to ask, never gets here
         if (bits == 0) { schedule(); return; }
       }
       invoke(bits);
@@ -250,6 +252,7 @@ final class ArmLooper {
     frames = new ArmChoreographer(rt, this);
     net = new ArmSockets(rt, this);
     inotify = new ArmInotify(rt, this);
+    signalfds = rt.signals.descriptors;
     loops = rt.vm.framework.loopers;
   }
 
@@ -310,6 +313,13 @@ final class ArmLooper {
 
   Pipe pipe(int fd) { return pipes.get(fd); }
 
+  synchronized int addPipe(Pipe end) {
+    if (pipes.size() >= 1024) return -24; // EMFILE
+    int fd = newFd();
+    pipes.put(fd, end);
+    return fd;
+  }
+
   /** A wait on one of the engine's own threads. False once the VM has ended. */
   boolean idle() {
     if (rt.vm.threads.closed) return false;
@@ -362,6 +372,7 @@ final class ArmLooper {
   synchronized long transfer(int fd, long ptr, long length, boolean read, long tls) {
     if (read && inotify.contains(fd)) return inotify.read(fd, ptr, length, tls);
     if (inotify.contains(fd)) return error(tls, 22);
+    if (signalfds.contains(fd)) return read ? signalfds.read(fd, ptr, length, tls) : error(tls, 22);
     if (read && timers.containsKey(fd)) return expired(fd, ptr, length, tls);
     Counter counter = counters.get(fd);
     if (counter != null) return event(fd, counter, ptr, length, read, tls);
@@ -407,8 +418,9 @@ final class ArmLooper {
   }
 
   /** poll(2) events that are true now, or 0. A timer that is still to fire shortens the wait. */
-  private int ready(int fd, long[] wait) {
+  private int ready(int fd, long[] wait, long tls) {
     if (inotify.contains(fd)) return inotify.ready(fd);
+    if (signalfds.contains(fd)) return signalfds.ready(fd, tls);
     Counter counter = counters.get(fd);
     if (counter != null) return (counter.value != 0 ? 1 : 0) | (counter.value != -2L ? 4 : 0);
     Pipe p = pipes.get(fd);
@@ -430,6 +442,7 @@ final class ArmLooper {
    */
   private long stamp(int fd) {
     if (inotify.contains(fd)) return (long) inotify.arrived(fd) << 32;
+    if (signalfds.contains(fd)) return (long) signalfds.arrived() << 32;
     Counter counter = counters.get(fd);
     if (counter != null) return (long) counter.arrived << 32;
     Timer t = timers.get(fd);
@@ -440,7 +453,7 @@ final class ArmLooper {
     return (long) arrived << 32 | (p == null ? 0 : p.freed & 0xffffffffL);
   }
 
-  boolean known(int fd) { return net.sockets.containsKey(fd) || pipes.containsKey(fd) || timers.containsKey(fd) || counters.containsKey(fd) || inotify.contains(fd); }
+  boolean known(int fd) { return net.sockets.containsKey(fd) || pipes.containsKey(fd) || timers.containsKey(fd) || counters.containsKey(fd) || inotify.contains(fd) || signalfds.contains(fd); }
 
   synchronized int available(int fd) {
     if (inotify.contains(fd)) return inotify.available(fd);
@@ -462,7 +475,7 @@ final class ArmLooper {
       int n = 0;
       for (var item : watches.entrySet()) {
         Watch watch = item.getValue();
-        int events = ready(item.getKey(), wait) & (watch.events | 24);
+        int events = ready(item.getKey(), wait, tls) & (watch.events | 24);
         if ((watch.events & 1 << 31) != 0) { // EPOLLET: only what became ready since the last time
           long stamp = stamp(item.getKey()), news = stamp ^ watch.stamp;
           int fresh = events & (~watch.seen | (news >>> 32 != 0 ? 1 : 0) | ((int) news != 0 ? 4 : 0));
@@ -492,7 +505,7 @@ final class ArmLooper {
       for (int i = 0; i < count; i++) {
         long at = list + 8L * i;
         int fd = (int) rt.mem.read(at, 4), wanted = (int) rt.mem.read(at + 4, 2);
-        int events = fd < 0 ? 0 : known(fd) ? ready(fd, wait) & (wanted | 24)
+        int events = fd < 0 ? 0 : known(fd) ? ready(fd, wait, tls) & (wanted | 24)
             : rt.libc.files.poll(fd, wanted);
         rt.mem.write(at + 6, 2, events);
         if (events != 0) n++;
@@ -563,7 +576,7 @@ final class ArmLooper {
         if (watching != null) {
           long[] delay = {wait};
           for (Listener l : watching.values()) {
-            events = l.events(delay);
+            events = l.events(delay, tls);
             if (events == 0) continue;
             if (l.callback == 0) {
               if (outFd != 0) rt.mem.write(outFd, 4, l.fd);
@@ -646,8 +659,10 @@ final class ArmLooper {
       case "fcntl": {
         // Duplicates share the open descriptor, including the epoll interest set.
         if (b == 0 || b == 1030) {
-          return (int) c < 0 || c >= FdNumbers.LIMIT ? error(tls, 22) : duplicate((int) a, -1, (int) c, tls);
+          if ((int) c < 0 || c >= FdNumbers.LIMIT) return error(tls, 22);
+          return duplicate((int) a, -1, (int) c, tls, b == 1030);
         }
+        if (signalfds.contains((int) a)) return signalfds.fcntl((int) a, b, c, tls);
         if (inotify.contains((int) a)) return inotify.fcntl((int) a, b, c, tls);
         Pipe pipeFd = pipes.get((int) a);
         if (pipeFd != null && (b == 1 || b == 2)) {
@@ -773,10 +788,10 @@ final class ArmLooper {
   }
 
   synchronized boolean close(int fd) {
-    if (inotify.contains(fd)) {
+    if (inotify.contains(fd) || signalfds.contains(fd)) {
       for (var watches : polls.values()) watches.remove(fd);
       for (long id : listeners.keySet()) unlisten(id, fd);
-      inotify.close(fd);
+      if (!inotify.close(fd)) signalfds.close(fd);
       notifyAll();
       rt.libc.files.numbers.free(fd);
       return true;
@@ -801,7 +816,9 @@ final class ArmLooper {
   }
 
   /** dup, dup2 to a number, and F_DUPFD from a number on. The copies share what is open, including an epoll interest set. */
-  long duplicate(int source, int to, int from, long tls) {
+  long duplicate(int source, int to, int from, long tls) { return duplicate(source, to, from, tls, false); }
+
+  long duplicate(int source, int to, int from, long tls, boolean cloexec) {
     if (to >= FdNumbers.LIMIT) return error(tls, 9);
     // Close any pre-existing target fd before taking the looper monitor to keep lock ordering
     // (GuestFiles -> ArmLooper) consistent with inotify callbacks.
@@ -820,6 +837,7 @@ final class ArmLooper {
       else numbers.claim(to);
       if (polls.containsKey(source)) polls.put(to, polls.get(source));
       else if (inotify.contains(source)) inotify.instances.put(to, inotify.instances.get(source));
+      else if (signalfds.contains(source)) signalfds.duplicate(source, to, cloexec);
       else if (socket != null) { socket.refs++; net.sockets.put(to, socket); }
       else if (pipes.containsKey(source)) { pipes.get(source).refs++; pipes.put(to, pipes.get(source)); }
       else if (counters.containsKey(source)) counters.put(to, counters.get(source));

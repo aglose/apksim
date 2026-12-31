@@ -879,7 +879,7 @@ final class ArmSockets {
     };
   }
 
-  private long lookup(long node, long service, long hints, long result) {
+  long lookup(long node, long service, long hints, long result) {
     int flags = hints == 0 ? 0 : (int) mem.read(hints, 4), family = hints == 0 ? 0 : (int) mem.read(hints + 4, 4),
         type = hints == 0 ? 0 : (int) mem.read(hints + 8, 4), protocol = hints == 0 ? 0 : (int) mem.read(hints + 12, 4);
     if (family != 0 && family != V4 && family != V6) return 5;
@@ -906,7 +906,8 @@ final class ArmSockets {
       else if (host.equalsIgnoreCase("localhost") || host.equalsIgnoreCase("ip6-localhost")) {
         if (family != V6) found.add(LOOPBACK);
         if (family != V4) found.add(loop6());
-      } else if (!rt.vm.network) return 7;
+      } else if (!rt.vm.network || rt.vm.framework.manifest != null
+          && rt.vm.framework.context.permission("android.permission.INTERNET") != 0) return 7;
       else if (rt.vm.net.routeForHost(host) != null) {
         byte[] synthetic = rt.vm.net.routeForHost(host).syntheticIp();
         if (family == V6) {

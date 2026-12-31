@@ -4,6 +4,9 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Layout notes
+- The ART job runs `scripts/art-guest-check.py --offline-child-only` after the sample suite.
+  The default launch refuses child JNI. The separate run requires all seven method names to pass with
+  `--translate-arm64 --no-network`. The installed release uses the same group under `--descriptors`.
 - [Android parity](../device-parity.md) uses `scripts/device-parity.py` from a checkout. The OpenCalc APK
   and five steps are hash-pinned. Two fresh starts and two deliberately wrong fourth assertions are required
   on each side. A missing Android reference or an emulator without explicit opt-in leaves parity unassessed.

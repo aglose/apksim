@@ -70,7 +70,7 @@ final class ArmThreads {
   ArmThreads(ArmRuntime rt) { this.rt = rt; }
 
   private long create(long out, long attr, long function, long arg, long signalMask) {
-    if (workers.size() >= 1024) return 11;
+    if (workers.size() >= GuestThreads.MAX_TOTAL) return 11;
     long stack = attr == 0 ? 0 : rt.mem.read(attr + 16, 8);
     long base = attr == 0 ? 0 : rt.mem.read(attr + 8, 8);
     if (base != 0) {
@@ -89,7 +89,7 @@ final class ArmThreads {
     boolean started = false;
     try {
       rt.mem.write(out, 8, id);
-      w.thread = threads.worker(w.peer, () -> {
+      Runnable task = () -> {
         rt.attach(state);
         try { w.result = rt.function(function, arg); }
         catch (Exit e) { w.result = e.value; }
@@ -99,10 +99,15 @@ final class ArmThreads {
             if (w.detached) workers.remove(id, w);
           }
         }
-      });
+      };
+      boolean detached = w.detached && rt.host == null;
+      if (!detached) w.thread = threads.worker(w.peer, task);
       workers.put(id, w);
       rt.signals.started(state);
-      try { w.thread.start(); }
+      try {
+        if (detached) threads.startDetached(w.peer, task);
+        else w.thread.start();
+      }
       catch (OutOfMemoryError limit) { return 11; } // pthread_create reports EAGAIN at the VM's worker limit
       started = true;
       return 0;

@@ -45,10 +45,15 @@ final class ArmSyscalls {
         if ((flags & 0x10000) == 0) return -13; // another process, which fork() refuses the same way
         throw new UnsupportedOperationException("ARM64 system call clone: threads come from pthread_create");
       }
+      case 74 -> { // signalfd4, which has the size of the mask before the flags
+        if (x[2] != 8) return -22;
+        x[2] = x[3];
+        return library("signalfd", cpu, s);
+      }
       case 93 -> throw new UnsupportedOperationException("ARM64 system call exit of one thread");
       case 94 -> { return library("exit", cpu, s); }
       case 61 -> { return libc.files.entries((int) x[0], x[1], x[2]); }
-      case 98 -> { return libc.sync.futex(x[0], (int) x[1], (int) x[2], x[3], (int) x[5], s.tid); }
+      case 98 -> { return libc.sync.futex(x[0], (int) x[1], (int) x[2], x[3], x[4], (int) x[5], s.tid); }
       case 107, 108, 110, 111 -> { return libc.time.timer((int) number, x); }
       case 130 -> { x[2] = x[1]; x[1] = x[0]; return library("tgkill", cpu, s); }
       case 134 -> { return action(cpu, s); }

@@ -204,6 +204,62 @@ final class ArmSignalsTest {
     check(0, mem.read(ss, 8));
     check(2, mem.read(ss + 8, 4));
     check(0, mem.read(ss + 16, 8));
+
+    if (rt.host != null) return;
+    long alt = mem.allocate(32768), seen = mem.allocate(48), action = mem.allocate(32);
+    mem.write(ss, 8, alt);
+    mem.write(ss + 8, 4, 0);
+    mem.write(ss + 16, 8, 32768);
+    check(0, call("sigaltstack", ss, 0));
+    mem.write(ss + 8, 4, 2); // try to disable from inside the handler
+    put(0xa9be7bfd); // stp x29, x30, [sp, #-32]!
+    constant(9, seen);
+    put(0x910003ea, 0xf900012a); // mov x10, sp; str x10, [x9]
+    constant(0, 0);
+    constant(1, seen + 24);
+    library("sigaltstack");
+    constant(0, ss);
+    constant(1, 0);
+    library("sigaltstack");
+    constant(9, seen);
+    put(0xf9000520); // str x0, [x9, #8]
+    library("__errno");
+    constant(9, seen);
+    put(0xb940000a, 0xb900112a); // ldr w10, [x0]; str w10, [x9, #16]
+    put(0xa8c27bfd, 0xd65f03c0); // ldp x29, x30, [sp], #32; ret
+    mem.write(action, 4, 0x08000000); // SA_ONSTACK
+    mem.write(action + 8, 8, function());
+    check(0, call("sigaction", GO, action, 0));
+    check(0, rt.function(rt.system("raise"), GO));
+    long first = mem.read(seen, 8);
+    if (first <= alt || first > alt + 32768 || (first & 15) != 0)
+      throw new AssertionError("raise missed the alternate stack");
+    check(alt, mem.read(seen + 24, 8));
+    check(1, mem.read(seen + 32, 4)); // SS_ONSTACK
+    check(32768, mem.read(seen + 40, 8));
+    check(-1, mem.read(seen + 8, 8));
+    check(1, mem.read(seen + 16, 4)); // EPERM
+
+    // A second signal interrupts a handler with live frames in the upper half of the stack.
+    cpu.state = state;
+    cpu.x[31] = alt + 16384;
+    rt.signals.enter(state);
+    try {
+      check(0, rt.signals.send(state.threadId, GO, null));
+      rt.signals.here(cpu, 0);
+    } finally { rt.signals.leave(state); }
+    long nested = mem.read(seen, 8);
+    if (nested <= alt || nested >= alt + 16384 || (nested & 15) != 0)
+      throw new AssertionError("nested delivery restarted at the top");
+    check(alt + 16384, cpu.x[31]);
+    cpu.x[31] = state.stackTop();
+    check(mem.read(action + 8, 8), call("signal", GO, 0));
+    check(0, call("sigaltstack", 0, seen));
+    check(0, mem.read(seen + 8, 4)); // off the alternate stack again
+    check(0, call("sigaltstack", ss, 0));
+    mem.free(alt);
+    mem.free(seen);
+    mem.free(action);
   }
 
   private void blockedSignals() {

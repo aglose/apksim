@@ -784,9 +784,9 @@ final class ArmLibcTest {
 
     Thread other = rt.vm.threads.serviceWorker("apksim-pi-test", () -> {
       int tid = rt.state().tid;
-      check(-1, rt.libc.sync.futex(word, 135, 0, 0, 0, tid)); // not the owner
-      check(-11, rt.libc.sync.futex(word, 136, 0, 0, 0, tid));
-      check(-110, rt.libc.sync.futex(word, 141, 0, past, 0, tid)); // LOCK_PI2
+      check(-1, rt.libc.sync.futex(word, 135, 0, 0, 0, 0, tid)); // not the owner
+      check(-11, rt.libc.sync.futex(word, 136, 0, 0, 0, 0, tid));
+      check(-110, rt.libc.sync.futex(word, 141, 0, past, 0, 0, tid)); // LOCK_PI2
     });
     other.start();
     other.join(5000);

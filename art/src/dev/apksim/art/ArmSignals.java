@@ -21,13 +21,21 @@ final class ArmSignals {
   /** Where a thread is: in guest code, elsewhere, or elsewhere while a handler runs in its place. */
   private static final int GUEST = 0, OUT = 1, HANDLED = 2;
 
-  interface Event { void write(ArmMemory mem, long info); }
+  interface Event {
+    void write(ArmMemory mem, long info);
+    /** The same in a struct signalfd_siginfo, whose layout is another one. */
+    void record(ByteBuffer out);
+  }
   record ThreadEvent(int code, long value) implements Event {
     public void write(ArmMemory mem, long info) {
       mem.write(info + 8, 4, code);
       mem.write(info + 16, 4, ProcessHandle.current().pid());
       mem.write(info + 20, 4, 10000);
       mem.write(info + 24, 8, value);
+    }
+    public void record(ByteBuffer out) {
+      out.putInt(8, code).putInt(12, (int) ProcessHandle.current().pid()).putInt(16, 10000);
+      out.putInt(44, (int) value).putLong(48, value);
     }
   }
   private static final Event TKILL = new ThreadEvent(-6, 0);
@@ -38,6 +46,9 @@ final class ArmSignals {
       mem.write(info + 20, 4, overrun);
       mem.write(info + 24, 8, value);
     }
+    public void record(ByteBuffer out) {
+      out.putInt(8, -2).putInt(24, id).putInt(32, overrun).putInt(44, (int) value).putLong(48, value);
+    }
   }
   record PipeEvent(int fd, boolean input) implements Event {
     public void write(ArmMemory mem, long info) {
@@ -45,6 +56,7 @@ final class ArmSignals {
       mem.write(info + 16, 8, input ? 0x41 : 0x104); // readable or writable
       mem.write(info + 24, 4, fd);
     }
+    public void record(ByteBuffer out) { out.putInt(8, input ? 1 : 2).putInt(20, fd).putInt(28, input ? 0x41 : 0x104); }
   }
 
   static final class Inbox {
@@ -56,12 +68,16 @@ final class ArmSignals {
   }
 
   final ArmRuntime rt;
+  final ArmSignalFd descriptors;
   private final AtomicInteger queued = new AtomicInteger();
   private final ConcurrentHashMap<Long, ArmRuntime.State> live = new ConcurrentHashMap<>();
   // Until the first signal between threads the phases are plain stores, which cost a system call nothing.
   private volatile boolean on;
 
-  ArmSignals(ArmRuntime rt) { this.rt = rt; }
+  ArmSignals(ArmRuntime rt) {
+    this.rt = rt;
+    descriptors = new ArmSignalFd(rt);
+  }
 
   void started(ArmRuntime.State state) { live.put(state.threadId, state); }
   void finished(ArmRuntime.State state) {
@@ -115,6 +131,32 @@ final class ArmSignals {
     return 0;
   }
 
+  /** The thread with this TLS, which a handler on another host thread has as well. */
+  ArmRuntime.State thread(long tls) {
+    for (ArmRuntime.State s : live.values()) if (s.tls == tls) return s;
+    return null;
+  }
+
+  /** What waits for this thread to unblock it. A signalfd shows these alone: any other is its handler's. */
+  static long blocked(ArmRuntime.State state) { return state.inbox.pending & state.signalMask; }
+
+  /** Takes the first blocked signal of a set as a struct signalfd_siginfo. Null if there is none. */
+  byte[] record(ArmRuntime.State state, long set) {
+    Inbox box = state.inbox;
+    int signal;
+    Event event;
+    synchronized (box) {
+      long matching = blocked(state) & set;
+      if (matching == 0) return null;
+      signal = Long.numberOfTrailingZeros(matching) + 1;
+      event = take(box, signal);
+    }
+    ByteBuffer out = ByteBuffer.allocate(ArmSignalFd.RECORD).order(ByteOrder.LITTLE_ENDIAN);
+    out.putInt(0, signal);
+    event.record(out);
+    return out.array();
+  }
+
   /** pthread_kill and tgkill of another thread. Returns an errno. */
   int send(long thread, int tid, int signal) {
     return send(thread == 0 ? pthread(tid) : thread, signal, null);
@@ -131,6 +173,7 @@ final class ArmSignals {
       try { TimeUnit.MILLISECONDS.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
     Inbox box = target.inbox;
+    boolean added = false, waits;
     synchronized (box) {
       if (rt.vm.threads.closed || live.get(thread) != target) return 3;
       long bit = 1L << signal - 1;
@@ -143,11 +186,14 @@ final class ArmSignals {
         if (box.events == null) box.events = new HashMap<>();
         box.events.computeIfAbsent(signal, n -> new ArrayDeque<>()).add(event == null ? TKILL : event);
         box.pending |= bit;
+        added = true;
       }
       box.notifyAll();
-      if (box.waiting != 0) return 0;
+      waits = box.waiting != 0;
     }
-    kick(target);
+    // Without the inbox's lock: a reader takes it while it holds the looper's.
+    if (added) descriptors.sent();
+    if (!waits) kick(target);
     return 0;
   }
 
@@ -285,9 +331,8 @@ final class ArmSignals {
     if (ignored(signal, handler)) return pc;
     if (handler == 0) throw new IllegalStateException("ARM64 signal " + signal + " to a thread without a handler for it");
     ArmMemory mem = rt.mem;
-    boolean own = (flags & 0x08000000) != 0 && target.signalStack[0] != 0 && target.signalStack[1] != 2; // SA_ONSTACK
     long sp = at == null ? target.stackTop() : at.x[31];
-    long context = (own ? target.signalStack[0] + target.signalStack[2] : sp) - 4560 & -16, info = context - 128;
+    long context = target.signalTop(sp, flags) - 4560 & -16, info = context - 128;
     mem.fill(info, 128 + 464 + 528 + 16, 0);
     mem.write(info, 4, signal);
     if (fault != null) {

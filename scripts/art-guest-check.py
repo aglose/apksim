@@ -194,7 +194,20 @@ def webview_navigation(check):
     }, flags=("--webview", "on", "-e", "webview", "true"))
 
 
+def offline_child_libraries(check):
+    # Child JNI requires both translation and an offline launch. run_group supplies --no-network.
+    check("Offline child loader libraries", {
+        "DexLoadingTest": (
+            "aLoadersLibraryPathIsLookedIn aLibraryInsideTheApkIsLoaded aLibraryIsLoadedByItsPath "
+            "aLibraryNotOnTheLoadersPathIsNotFound oneLoaderHasALibraryAtATime "
+            "aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses aPluginsPathDlopenDistinguishesDirectories"),
+    }, flags=("--translate-arm64",))
+
+
 def suite(args, check):
+    if getattr(args, "offline_child_only", False):
+        offline_child_libraries(check)
+        return
     if getattr(args, "webview_callbacks_only", False):
         webview_files(check)
         webview_navigation(check)
@@ -729,12 +742,7 @@ def suite(args, check):
             check(f"ELF loader and C library, natively ({at // 40 + 1})", part, **NATIVE)
     ways = [(" (interpreted ARM64)", INTERPRETED)] + ([(" (native ARM64)", NATIVE)] if args.native_arm64 else [])
     if args.descriptors:
-        check("Offline child loader libraries", {
-            "DexLoadingTest": (
-                "aLoadersLibraryPathIsLookedIn aLibraryInsideTheApkIsLoaded aLibraryIsLoadedByItsPath "
-                "aLibraryNotOnTheLoadersPathIsNotFound oneLoaderHasALibraryAtATime "
-                "aNativeMethodCalledByJniOnLoadFindsItsOwnLoadersClasses aPluginsPathDlopenDistinguishesDirectories"),
-        }, **INTERPRETED)
+        offline_child_libraries(check)
         for way, how in ways:
             check("Guest descriptor ownership" + way, {
                 "DescriptorOwnershipTest": (
@@ -951,6 +959,8 @@ def suite(args, check):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline-child-only", action="store_true",
+                        help="run just the child DEX loader JNI checks with translated ARM64 and no network")
     parser.add_argument("--descriptors", action="store_true", help="exercise guest Java and translated ARM64 file ownership")
     parser.add_argument("--graphics", action="store_true", help="translate the trusted sample's ARM64 GLES library")
     parser.add_argument("--native-arm64", action="store_true",
