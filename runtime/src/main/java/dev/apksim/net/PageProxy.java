@@ -764,21 +764,14 @@ public final class PageProxy {
     c.reaching = true;
     try {
       InetSocketAddress through = local || answered ? null : jvmProxy(way, tls);
-      if (through != null) {
-        // The proxy may be on this machine, which stays in reach.
-        if (Net.offline()) throw new ConnectException("failed to connect to " + host + " (port " + port + "): connect failed: ENETUNREACH (Network is unreachable)");
-        Socket raw = tunnel(c, through, way);
-        c.reaching = false;
-        return raw;
-      }
       List<InetSocketAddress> at = new ArrayList<>();
-      // Neither is looked up: the first is this Mac by definition, the engine knows where the second goes.
+      // Neither is looked up: the first is this Mac by definition, the engine or the proxy knows where the second goes.
       if (local) {
         at.add(new InetSocketAddress(InetAddress.getByAddress(host, new byte[] {127, 0, 0, 1}), port));
         if (c.here) at.add(new InetSocketAddress(InetAddress.getByAddress(host, new byte[] {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}), port));  // some servers have that one alone
-      } else if (answered) at.add(InetSocketAddress.createUnresolved(host, port));
+      } else if (answered || through != null) at.add(InetSocketAddress.createUnresolved(host, port));
       else for (InetAddress a : way.literal != null ? new InetAddress[] {way.literal} : InetAddress.getAllByName(host)) at.add(new InetSocketAddress(a, port));
-      Socket raw = reach(c, at);
+      Socket raw = reach(c, at, through);
       c.reaching = false;
       return raw;
     } catch (IOException e) {
@@ -904,14 +897,15 @@ public final class PageProxy {
     }
   }
 
-  /** Connects to the first of a host's addresses that answers. */
-  private static Socket reach(Conn c, List<InetSocketAddress> at) throws IOException {
+  /** Connects to the first of a host's addresses that answers; by way of `through`, if not null. */
+  private static Socket reach(Conn c, List<InetSocketAddress> at, InetSocketAddress through) throws IOException {
     IOException why = null;
     for (int i = 0; i < at.size(); i++) {
       Socket s = Net.createSocket(SocketFactory.getDefault());
       c.adopt(s);
       try {
-        Net.connect(s, at.get(i), i + 1 < at.size() ? 10_000 : 30_000);
+        if (through != null) Net.connectThrough(s, at.get(i), 30_000, through);
+        else Net.connect(s, at.get(i), i + 1 < at.size() ? 10_000 : 30_000);
         s.setTcpNoDelay(true);
         return s;
       } catch (IOException e) {
@@ -936,25 +930,6 @@ public final class PageProxy {
       if (!not.isEmpty() && way.host.matches(java.util.regex.Pattern.quote(not).replace("*", "\\E.*\\Q"))) return null;
     }
     return new InetSocketAddress(host, Integer.getInteger(p + ".proxyPort", p.equals("https") ? 443 : 80));
-  }
-
-  /** A connection to where `way` leads by a CONNECT to `through`, which looks the name up. */
-  private static Socket tunnel(Conn c, InetSocketAddress through, Way way) throws IOException {
-    Socket s = reach(c, List.of(through));
-    try {
-      String to = (way.literal instanceof java.net.Inet6Address ? "[" + way.literal.getHostAddress() + "]" : way.host) + ":" + way.port;
-      s.getOutputStream().write(("CONNECT " + to + " HTTP/1.1\r\nHost: " + to + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
-      InputStream in = s.getInputStream();
-      String status = Net.readLine(in);
-      if (status == null) throw new SocketException("the proxy " + through + " closed the connection");
-      if (!status.matches("HTTP/1\\.[01] 2\\d\\d.*")) throw new ConnectException("the proxy " + through + " did not connect to " + to + ": " + status);
-      int lines = 0;
-      for (String l; (l = Net.readLine(in)) != null && !l.isEmpty(); ) if (++lines > 100) throw new SocketException("the proxy's answer has no end");
-      return s;
-    } catch (IOException e) {
-      quiet(s);
-      throw e;
-    }
   }
 
   /** Whether a connection may be carried without anything here reading it. Never on Linux SOCKS5, where WebKit ignores TLS errors and relies on this proxy to verify certificates. */

@@ -50,7 +50,7 @@ import javax.net.ssl.X509TrustManager;
 /**
  * The page proxy without WebKit or Android (issue 916, scripts/check-page-proxy.sh): {@link PageProxy} driven by the
  * JDK's HTTP client and by plain sockets, as WebKit drives it, against servers on this machine. A client "of the page"
- * takes a certificate by its key alone, as WebKit's caller will. Seven runs, each a process of its own as an app is:
+ * takes a certificate by its key alone, as WebKit's caller will. Eight runs, each a process of its own as an app is:
  *
  * <ul>
  * <li>`live`: nothing on. `-Dapksim.netCheckLoopback=true` makes loopback count as remote, so NAME.localhost is a
@@ -58,6 +58,8 @@ import javax.net.ssl.X509TrustManager;
  * <li>`record DIR` and `replay DIR`: what the first run records answers the second, where no server runs.
  * <li>`asked` and `answered`: with an app that answers requests itself, and one without the INTERNET permission too.
  * <li>`fetched`: {@link PageFetch}, for requests that come here without a connection of the page's.
+ * <li>`proxied DIR`: with a proxy of the JVM's on this machine, loopback being loopback: rules, conditions, offline and a
+ *     recording go by the host a page asks for.
  * <li>`nonetwork`: as under --no-network, loopback being loopback.
  * </ul>
  */
@@ -125,6 +127,7 @@ final class PageProxyCheck {
       case "record" -> record(Path.of(args[1]));
       case "replay" -> replay(Path.of(args[1]));
       case "nonetwork" -> noNetwork();
+      case "proxied" -> proxied(Path.of(args[1]));
       case "asked" -> asked();
       case "answered" -> answered();
       case "fetched" -> fetched();
@@ -628,6 +631,78 @@ final class PageProxyCheck {
     check(got(() -> get(page, a + "/new")).startsWith("599 "), "a request the recording lacks");
     Net.fetched = Net.recording;
     same("HTTP/1.1 502 Bad Gateway BLOCKED", () -> refused("shop.test", 443), "with --network-unmatched fetch: it would be looked up, so not without a network");
+  }
+
+  private static void proxied(Path dir) throws Exception {
+    System.setProperty("apksim.network", "record:" + dir.resolve("proxied.har"));
+    System.setProperty("apksim.networkInspect", "true");
+    Net.configure();
+    proxy = PageProxy.start(false, false, h -> false);
+    int plain = serve(PageProxyCheck::http1), secure = tls(servers, "proxied.test", null, PageProxyCheck::http1);
+    List<String> asked = Collections.synchronizedList(new ArrayList<>());
+    int upstream = serve((s, in, out) -> {
+      String to = Net.readLine(in).split(" ")[1];
+      while (!Net.readLine(in).isEmpty()) {}
+      asked.add(to);
+      if (to.startsWith("gone.")) {
+        out.write("HTTP/1.1 502 Bad Gateway\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+        return;
+      }
+      out.write("HTTP/1.1 200 OK\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+      try (Socket up = new Socket(InetAddress.getLoopbackAddress(), to.endsWith(":80") ? plain : secure)) {
+        Thread.ofVirtual().start(() -> {
+          try (s) {
+            up.getInputStream().transferTo(out);
+          } catch (IOException e) {
+            // over
+          }
+        });
+        in.transferTo(up.getOutputStream());
+      }
+    });
+    for (String p : new String[] {"https", "http"}) {
+      System.setProperty(p + ".proxyHost", "127.0.0.1");
+      System.setProperty(p + ".proxyPort", "" + upstream);
+    }
+    String site = "https://proxied.test";
+    same("200 HTTP_1_1 /first", () -> get(page(proxy.leafKey()), site + "/first"), "through the proxy");
+
+    System.out.println("== a rule");
+    String stands = Base64.getEncoder().encodeToString("ruled".getBytes());
+    Net.command(new String[] {"network", "rule", "add", "GET", site + "/r*", "201", "0", "text/plain", stands});
+    Net.command(new String[] {"network", "rule", "add", "GET", "https://gone.test/*", "202", "0", "text/plain", stands});
+    HttpClient page = page(proxy.leafKey());
+    same("201 HTTP_1_1 ruled", () -> get(page, site + "/r"), "answers in place of the server");
+    asked.clear();
+    same("200 HTTP_1_1 /other", () -> get(page(proxy.leafKey()), site + "/other"), "what it does not take reaches the server");
+    check(asked.equals(List.of("proxied.test:443")), "through the proxy, by name: " + asked);
+    same("202 HTTP_1_1 ruled", () -> get(page, "https://gone.test/x"), "a rule for a host the proxy does not reach");
+    Net.command(new String[] {"network", "rule", "clear"});
+
+    System.out.println("== conditions");
+    try (Socket s = socksTunnel("proxied.test", 80, proxy.user(), proxy.password())) {
+      same("200 /a", () -> http(s, "/a"), "an open connection");
+      Net.command(new String[] {"network", "offline"});
+      check(got(() -> "" + s.getInputStream().read()).matches("-1|.*reset.*"), "closes as the network goes");
+    }
+    asked.clear();
+    check(got(() -> get(page(proxy.leafKey()), site + "/off")).contains("Exception") && asked.isEmpty(), "offline the proxy is not asked");
+    Net.command(new String[] {"network", "latency", "300"});
+    long t = System.nanoTime();
+    same("200 HTTP_1_1 /lagging", () -> get(page(proxy.leafKey()), site + "/lagging"), "a slow network");
+    long ms = (System.nanoTime() - t) / 1_000_000;
+    check(ms >= 300 && asked.equals(List.of("proxied.test:443")), "is slow, and through the proxy: " + ms + " ms, " + asked);
+    try (Socket s = socksTunnel("proxied.test", 80, proxy.user(), proxy.password())) {
+      same("200 /a", () -> http(s, "/a"), "an open one there");
+      Net.command(new String[] {"network", "offline"});
+      check(got(() -> "" + s.getInputStream().read()).matches("-1|.*reset.*"), "closes too");
+    }
+    Net.command(new String[] {"network", "online"});
+    same("200 HTTP_1_1 /on", () -> get(page(proxy.leafKey()), site + "/on"), "and online again");
+    Net.flush();
+    String har = Files.readString(dir.resolve("proxied.har"));
+    for (String p : new String[] {"/first", "/other", "/on"}) check(har.contains(site + p + "\""), p + " is in the recording");
+    check(!Net.command(new String[] {"network", "failures"}).contains("DNS lookup"), "no name was looked up here");
   }
 
   private static void noNetwork() throws Exception {

@@ -247,14 +247,15 @@ its certificate). Any option turns it on; without one, the hooks cost one static
   tests failed before. With neither an interface nor a proxy there is still no network, as before. Not done: the app's own
   `NetworkInterface` and native `getifaddrs` calls, which still see only the loopback.
   `--engine art` needs none of this: its Wi-Fi is simulated whatever the host has, and it takes no proxy for its JVM.
-  A WebView's pages go through that proxy too: `PageProxy.connected` asks it for the host with a CONNECT, by name, for
+  A WebView's pages go through that proxy too: `Net.connectThrough` asks it for the host with a CONNECT, by name, for
   https and (`http.proxyHost`) for http, not for this machine (its own addresses too) nor for `http.nonProxyHosts`. A tunnel
   the page has not spoken on yet goes by its port: 80 is http, any other https. Before, the page proxy looked
   the name up itself, which nothing in such a sandbox answers (`net::ERR_NAME_NOT_RESOLVED`). What the proxy refuses is
-  `ERR_CONNECTION_REFUSED`. Checked: `check-page-proxy.sh` (live) and, by hand, a sign-in page on Linux x64 in a sandbox
-  with no interface. Not done: `socksProxyHost`, a proxy with a password, a proxy that takes no CONNECT for port 80. `network
-  offline` refuses such a page's new connections but leaves its open ones; `network 3g`, `record` and inspector rules do
-  not reach it.
+  `ERR_CONNECTION_REFUSED`. Rules, conditions, offline and recording go by the page's host, not by the proxy's, which may be
+  on this machine; the engine is told the proxy too and looks no name up (`NetEngine.Conn.proxy`). Checked: `check-page-proxy.sh` (live, proxied) and, by hand, a sign-in page on Linux x64 in a sandbox
+  with no interface. Not done: `socksProxyHost`, a proxy with a password, a proxy that takes no CONNECT for port 80. The app's
+  own requests are as before: an HTTP client that connects to a proxy on this machine (OkHttp) makes a loopback
+  connection, which rules, conditions and offline leave alone.
 - WifiManager as a connected API 31+ device's (`SimWifi`; issue 96's actual cause): getMaxSignalLevel() 4 and
   calculateSignalLevel(rssi) on RssiUtil's default thresholds (-88/-77/-66/-55), the static
   calculateSignalLevel(rssi, n) by the classic -100..-55 formula, getConnectionInfo at -50 dBm, 5180 MHz, 866 Mbps while

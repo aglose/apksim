@@ -134,6 +134,8 @@ public final class Net {
    * that host must drop, since the engine never saw them.
    */
   private static final Map<Socket, String> direct = Collections.synchronizedMap(new WeakHashMap<>());
+  /** Those of them that go through a proxy ({@link #connectThrough}): remote, though the proxy may be on this machine. */
+  private static final java.util.Set<Socket> throughProxy = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
   /** App TLS factories on their way to the engine (FakeTlsSocket's hello names one by its token). */
   private static final Map<String, SSLSocketFactory> lentTls = new java.util.concurrent.ConcurrentHashMap<>();
   private static final java.util.concurrent.atomic.AtomicLong tlsTokens = new java.util.concurrent.atomic.AtomicLong();
@@ -694,7 +696,7 @@ public final class Net {
         Socket s = d.getKey();
         if (s == null) continue;
         InetAddress to = s.getInetAddress();
-        if (to != null && (to.isLoopbackAddress() || to.isAnyLocalAddress()) && !loopbackToo) continue;
+        if (to != null && (to.isLoopbackAddress() || to.isAnyLocalAddress()) && !loopbackToo && !throughProxy.contains(s)) continue;
         if (!which.test(d.getValue())) continue;
         if (!s.isClosed()) drop.add(s);
         it.remove();
@@ -906,14 +908,49 @@ public final class Net {
     String host = hostOf(isa);
     NetFailures.Attempt counted = NetFailures.attempt(host, isa.getPort(), isa.getAddress());
     try {
-      connectOut(s, raw, isa, host, timeout, counted);
+      connectOut(s, raw, isa, host, timeout, counted, null);
     } finally {
       NetFailures.failed(counted, null);  // ended some other way; done already otherwise
     }
   }
 
-  /** {@link #connect} past loopback: directly, or through the engine; [counted] is what `network failures` hears of it. */
-  private static void connectOut(Socket s, Socket raw, InetSocketAddress isa, String host, int timeout, NetFailures.Attempt counted) throws IOException {
+  /**
+   * {@link #connect} to a remote `to` by a CONNECT to `proxy`, which looks the name up: what decides about the connection
+   * (offline, conditions, rules, recording) goes by `to`, wherever the proxy is.
+   */
+  static void connectThrough(Socket s, InetSocketAddress to, int timeout, InetSocketAddress proxy) throws IOException {
+    String host = hostOf(to);
+    NetFailures.Attempt counted = NetFailures.attempt(host, to.getPort(), to.getAddress());
+    try {
+      connectOut(s, s instanceof RelaySocket rs ? rs.real() : s, to, host, timeout, counted, proxy);
+    } finally {
+      NetFailures.failed(counted, null);
+    }
+  }
+
+  /** Connects `s` to `proxy` and asks it for `host`; closed when that fails. */
+  static void tunnel(Socket s, InetSocketAddress proxy, String host, int port, int timeout) throws IOException {
+    try {
+      s.connect(proxy, timeout);
+      int before = s.getSoTimeout();
+      s.setSoTimeout(timeout);
+      String to = (host.indexOf(':') >= 0 ? "[" + host + "]" : host) + ":" + port;
+      s.getOutputStream().write(("CONNECT " + to + " HTTP/1.1\r\nHost: " + to + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+      InputStream in = s.getInputStream();
+      String status = readLine(in);
+      if (status == null) throw new java.net.SocketException("the proxy " + proxy + " closed the connection");
+      if (!status.matches("HTTP/1\\.[01] 2\\d\\d.*")) throw new ConnectException("the proxy " + proxy + " did not connect to " + to + ": " + status);
+      int lines = 0;
+      for (String l; (l = readLine(in)) != null && !l.isEmpty(); ) if (++lines > 100) throw new java.net.SocketException("the proxy's answer has no end");
+      s.setSoTimeout(before);
+    } catch (IOException e) {
+      s.close();
+      throw e;
+    }
+  }
+
+  /** {@link #connect} past loopback: directly, or through the engine; [counted] is what `network failures` hears of it; [proxy]: the one it goes through, or null. */
+  private static void connectOut(Socket s, Socket raw, InetSocketAddress isa, String host, int timeout, NetFailures.Attempt counted, InetSocketAddress proxy) throws IOException {
     Conditions c = conditions;
     String where = host + (isa.isUnresolved() ? "" : "/" + isa.getAddress().getHostAddress()) + " (port " + isa.getPort() + ")";
     if (c.offline()) throw failed(counted, new ConnectException("failed to connect to " + where + ": connect failed: ENETUNREACH (Network is unreachable)"));
@@ -945,12 +982,16 @@ public final class Net {
       boolean chosen = route(host) == Route.DIRECT;  // not direct only for want of a way to the engine
       long t0 = System.nanoTime();
       try {
-        raw.connect(isa, timeout);
+        if (proxy == null) raw.connect(isa, timeout);
+        else {
+          tunnel(raw, proxy, host, isa.getPort(), timeout);
+          throughProxy.add(s);
+        }
         NetFailures.connected(counted);
       } catch (IOException e) {
         Tap.connectFailed(host, isa.getPort(), e);
         // An unresolved address's failed lookup was counted as it was made (NetResolver): one request, one failure.
-        if (!(isa.isUnresolved() && e instanceof UnknownHostException)) NetFailures.failed(counted, host + ":" + isa.getPort() + " connect failed: " + e);
+        if (!(proxy == null && isa.isUnresolved() && e instanceof UnknownHostException)) NetFailures.failed(counted, host + ":" + isa.getPort() + " connect failed: " + e);
         throw e;
       }
       if (Tap.on) Tap.connected(s, host, isa.getPort(), (System.nanoTime() - t0) / 1_000_000);
@@ -977,10 +1018,11 @@ public final class Net {
     try {
       OutputStream out = s.getOutputStream();
       // The host name (for TLS and recording), the address the app chose (custom DNS, one of several), if any, and
-      // whether the engine answers this connection itself or only carries it.
+      // whether the engine answers this connection itself or only carries it, and the proxy it goes through, if any.
       String ip = isa.isUnresolved() || NetResolver.hostFor(isa.getAddress().getHostAddress()) != null
           ? "-" : isa.getAddress().getHostAddress();
-      out.write(("APKSIM " + host + " " + isa.getPort() + " " + left + " " + ip + " " + (route == Route.MITM ? "answer" : "relay") + "\r\n")
+      out.write(("APKSIM " + host + " " + isa.getPort() + " " + left + " " + ip + " " + (route == Route.MITM ? "answer" : "relay")
+          + (proxy == null ? "" : " " + proxy.getHostString() + " " + proxy.getPort()) + "\r\n")
           .getBytes(StandardCharsets.ISO_8859_1));
       out.flush();
       s.setSoTimeout(left > 0 ? left + 1000 : 0);

@@ -1,8 +1,8 @@
 #!/bin/bash
 # The proxy a WebView's pages reach the network through (issue 916, docs/internals/network.md "The page proxy"),
 # without WebKit or Android: dev.apksim.net.PageProxyCheck drives it with the JDK's HTTP client and plain sockets
-# against servers on this machine. Seven processes: nothing on, recording and rules, replaying that recording with the
-# servers gone, --no-network, an app that answers requests itself (shouldInterceptRequest), one without the INTERNET permission too, and requests that reach us without a connection of the page's (PageFetch). Needs work/apksim.jar (scripts/build.sh). Exits 1 on any failure.
+# against servers on this machine. Eight processes: nothing on, recording and rules, replaying that recording with the
+# servers gone, a proxy of the JVM's, --no-network, an app that answers requests itself (shouldInterceptRequest), one without the INTERNET permission too, and requests that reach us without a connection of the page's (PageFetch). Needs work/apksim.jar (scripts/build.sh). Exits 1 on any failure.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/scripts/jdk.sh"
@@ -19,6 +19,7 @@ run() {  # MODE [JVM OPTION...]
 run live -Dapksim.netCheckLoopback=true
 run record -Dapksim.netCheckLoopback=true
 run replay -Dapksim.netCheckLoopback=true
+run proxied
 run nonetwork
 run asked -Dapksim.netCheckLoopback=true
 run answered -Dapksim.netCheckLoopback=true

@@ -266,6 +266,8 @@ final class NetEngine {
     String host = "?";
     /** The address the app chose for host (its own DNS, one of several), or null to look host up here. */
     String address;
+    /** The proxy the server is reached through (Net.connectThrough), which looks the host up, or null. */
+    InetSocketAddress proxy;
     /** The name TLS is for: FakeTlsSocket's, else the destination's. */
     String tlsHost;
     int port;
@@ -331,6 +333,7 @@ final class NetEngine {
         port = Integer.parseInt(p[2]);
         if (p.length > 3 && Integer.parseInt(p[3]) > 0) timeout = Integer.parseInt(p[3]);
         if (p.length > 4 && !p[4].equals("-")) address = p[4];
+        if (p.length > 7) proxy = new InetSocketAddress(p[6], Integer.parseInt(p[7]));
         answered = Net.mode == Net.Mode.REPLAY || p.length > 5 && p[5].equals("answer");
         String err = inspected(connectUpstream());
         cout.write((err != null ? err : "OK\r\n").getBytes(StandardCharsets.ISO_8859_1));
@@ -631,7 +634,7 @@ final class NetEngine {
       }
       // The placeholder a failed lookup was given (the inspector, while a rule answers): nothing is there to connect to, and
       // a connect to 198.18/15 would wait out the whole timeout. The failure is the lookup's, at once.
-      if (NetResolver.lookupFailed(host, address)) {
+      if (proxy == null && NetResolver.lookupFailed(host, address)) {
         return Net.errorReply(new java.net.UnknownHostException("Unable to resolve host \"" + host + "\": No address associated with hostname"));
       }
       long t0 = System.nanoTime();
@@ -658,6 +661,12 @@ final class NetEngine {
      * works (issue 447). A mapped host or a name that has no other address fails as before.
      */
     private Socket connectAny() throws IOException {
+      if (proxy != null) {
+        Socket s = new Socket();
+        s.setTcpNoDelay(true);
+        Net.tunnel(s, proxy, host, port, timeout);
+        return s;
+      }
       InetSocketAddress first = target(host, address, port);
       try {
         return connectTo(first);
