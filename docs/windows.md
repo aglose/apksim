@@ -40,6 +40,12 @@ current FFmpeg executable before launch. The H.264 checks need raw H.264 input a
 Some builds omit these formats. FFmpeg can also decode mono and stereo Opus if the startup
 probe succeeds. H.264 encoding, AAC codecs and the WebKit provider remain unavailable on Windows.
 
+On 64-bit Windows, build and run with JDK 22 or newer to use `PdfRenderer` and `PdfRendererPreV`.
+They use Windows.Data.Pdf, including for password-protected files. A document can be up to 64 MiB.
+Up to 256 documents can be open at once, with 256 MiB of input in total. Large zooms can lose
+detail. Windows chooses which annotations to show, reports no form type here and uses the default
+print scaling. Empty crop boxes and rotations other than quarter turns can differ from Android.
+
 PowerShell passes local paths directly to the ART launcher. Use an APK filename the system code page
 can represent. On Windows with code page 1252, JDKs 17 and 22 replaced Japanese characters in
 an APK argument with question marks. Test APKs, local service plugins

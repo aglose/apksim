@@ -515,10 +515,19 @@ system's PDFKit. The framework's own Java does the rest: the exceptions, the def
   shapes or ink, and only fields for print.
 
 On ART `PdfRenderer`, `PdfRendererPreV` and their parameters are the kit's (`PdfFile` has what both share) and `PdfPages` calls the
-same `libpdf.dylib`, so both engines draw a page alike. A guest's file is no file of the process, so its bytes go over, and a page is
+same `libpdf.dylib` on macOS, so both engines draw a page alike. A guest's file is no file of the process, so its bytes go over, and a page is
 drawn on the bitmap's own pixels. A document the app forgets to close is freed when it is collected.
 
-Checked: `PdfRendererTest`, on PDFs it writes (needs `-e pdf true` in apksim, `mac-native` in CI), also
+On 64-bit Windows the ART backend is `art/ffm/WindowsPdf.java`, loaded reflectively so a JDK 17 build can
+still run. One daemon in a COM multithreaded apartment owns the WinRT streams, documents and pages,
+including releases from the cleaner. The document registry caps input at 64 MiB per file, 256 MiB and
+256 documents in total. It renders a transparent page through Windows.Data.Pdf, then clips and applies
+the requested affine transform over the bitmap's premultiplied pixels. Raster size is limited to 8192 per
+side, 16,777,216 pixels and 80 MiB encoded. Windows picks annotation visibility and exposes no form type
+or print scaling preference through this API. The standalone adapter matched 12 of 15 page geometries
+on Windows 10 x64. Degenerate crop boxes and odd rotations can differ.
+
+Checked on macOS: `PdfRendererTest`, on PDFs it writes (needs `-e pdf true` in apksim, `mac-native` in CI), also
 in the beam sandbox. 400 documents opened, drawn and closed in one process left its memory level; a 7-page document's page at
 twice its size took 4-10 ms, the first ~70 ms. The behaviour is from AOSP's sources, not compared with an emulator.
 
