@@ -90,6 +90,10 @@ class LeftBehindTest {
 /** The tests of a class with fixtures belong together and none runs again, so no time is skipped for them. */
 @RunWith(AndroidJUnit4::class)
 class LeftBehindFixtureTest {
+  // Not in the fixture: an assumption there would leave the default engine's run without a result for the test.
+  @Before
+  fun onArt() = assumeTrue(Build.FINGERPRINT.startsWith("apksim/standalone/"))
+
   @Test
   fun aPollGetsTheTimeThatItsWorkerNeeds() {
     val done = AtomicBoolean()
@@ -99,7 +103,7 @@ class LeftBehindFixtureTest {
   }
 
   companion object {
-    @BeforeClass @JvmStatic fun once() = assumeTrue(Build.FINGERPRINT.startsWith("apksim/standalone/"))
+    @BeforeClass @JvmStatic fun once() = Unit
   }
 }
 
