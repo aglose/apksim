@@ -497,7 +497,8 @@ final class InstrumentationRun {
 
   private static void finishCallbacks(Vm guest, TestListeners listeners, Runnable callbacks) {
     try {
-      InstrumentationApi.test(guest, callbacks);
+      // The app may still fail on its own thread here. The guest closes then, and a listener half way through would fail too.
+      InstrumentationApi.test(guest, callbacks, 10);
     } finally {
       // JUnit already has this test's outcome. Drain new misses before a shared guest starts its next test.
       String missed = HarReplay.takeUnmatched(guest);

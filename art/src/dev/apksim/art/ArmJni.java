@@ -388,7 +388,13 @@ final class ArmJni {
       Object made = message == null && ArmMembers.find(vm, type, "<init>", "()V", false, false) != null
           ? vm.construct(type, "()V") : vm.construct(type, "(Ljava/lang/String;)V", message);
       return made;
-    } catch (Vm.Thrown failed) { return failed.value; }
+    } catch (Vm.Thrown failed) {
+      return failed.value;
+    } catch (UnsupportedOperationException e) {
+      // As ART: a type without such a constructor is not made, and that is what is thrown.
+      if (!(type + ".<init>(Ljava/lang/String;)V").equals(e.getMessage())) throw e;
+      return new NoSuchMethodError("no non-static method \"" + type + ".<init>(Ljava/lang/String;)V\"");
+    }
   }
 
   long call(int slot, ArmCpu cpu, Refs refs) {

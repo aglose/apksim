@@ -231,7 +231,10 @@ final class InstrumentationApi {
 
   /** The app, its lifecycle and its UI queue stay on the VM's primary thread. Unlike the app, the
    * instrumentation thread has no Looper. It may block waiting for an activity, binder or view callback. */
-  static void test(Vm vm, Runnable body) {
+  static void test(Vm vm, Runnable body) { test(vm, body, 0); }
+
+  /** {@code finishSeconds}: how long the body may still run after a failure on the app's thread. */
+  static void test(Vm vm, Runnable body, int finishSeconds) {
     // Standalone fixtures linked against the simulator's small assertion API share the UI thread,
     // as on the default runtime. AndroidX and a packaged JUnit have a separate instrumentation thread.
     if (vm.definition(GuestJUnit.BLOCK) == null) { body.run(); return; }
@@ -264,6 +267,13 @@ final class InstrumentationApi {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("interrupted during instrumentation", e);
     } finally {
+      if (finishSeconds != 0 && !completion.isDone()) try {
+        completion.get(finishSeconds, TimeUnit.SECONDS);
+      } catch (ExecutionException | java.util.concurrent.TimeoutException e) {
+        // The failure on the app's thread is the one to tell.
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
       if (!completion.isDone()) completion.cancel(true);
     }
   }

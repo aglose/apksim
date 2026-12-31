@@ -902,7 +902,8 @@ def incomplete(r, results, test=None):
     if getattr(r, "timed_out", None):
         return timeout_note(r)
     if ENGINE == "art" and r.returncode and r.stdout.rstrip().endswith("INSTRUMENTATION_CODE: 0"):
-        return "apksim instrumentation cancelled by a runner or listener failure"
+        why = re.search(r"^\[apksim\] ((?:listener|JUnit Result)\b.* failed.*)", r.stderr or "", re.M)
+        return "apksim instrumentation cancelled by a runner or listener failure" + (f": {why[1][:300]}" if why else "")
     if "INSTRUMENTATION_CODE: " not in r.stdout:
         return f"apksim exited ({r.returncode}) before the run finished"
     # A test that started and never ended, whatever the count says (a class-level failure, in @BeforeClass or
