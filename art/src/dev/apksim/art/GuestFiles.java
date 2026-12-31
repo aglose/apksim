@@ -43,6 +43,10 @@ final class GuestFiles {
     hosts.size = hosts.bytes.length;
     hosts.fixed = true;
     tree.put("/etc/hosts", hosts);
+    Node fonts = new Node(true);
+    fonts.fixed = true;
+    fonts.mode = 0555;
+    tree.put("/system/fonts", fonts);
     // The system's folders are there too. What is in them is not listed.
     for (String root : new String[]{data, external, "/system", "/dev", "/proc", "/sys", "/etc"}) {
       for (String p = root; p != null; p = parent(p)) tree.put(p, new Node(true));
@@ -418,7 +422,7 @@ final class GuestFiles {
     Node made = new Node(false);
     made.bytes = data;
     made.size = data.length;
-    made.mode = 0444;
+    made.mode = path.equals(ArtProc.EXECUTABLE) ? 0555 : 0444;
     made.id = 0x7fff_0100L + (path.hashCode() & 0xffffL);
     return made;
   }
@@ -981,7 +985,8 @@ final class GuestFiles {
 
   synchronized String[] walkChildren(String path) {
     Resolved r = resolveAt(path, true);
-    return r.errno == 0 && r.node.folder() && may(r.path, r.node, 4) ? listResolved(r.path) : null;
+    if (r.errno != 0 || !r.node.folder() || !may(r.path, r.node, 4)) return null;
+    return r.path.equals("/system/fonts") ? ArmFonts.bundledNames() : listResolved(r.path);
   }
 
   private String[] list(String path) { return listResolved(resolvePath(path)); }
@@ -1230,7 +1235,9 @@ final class GuestFiles {
         || path.equals("/proc/self") || path.startsWith("/proc/self/")
         || path.equals("/proc/" + Processes.pid()) || path.startsWith("/proc/" + Processes.pid() + "/");
     boolean shared = path != null && (path.equals(EXTERNAL) || path.startsWith(EXTERNAL + "/"));
-    int mode = shared ? n.folder() ? 0770 : 0660 : own ? n.mode : n.folder() ? 0755 : path.endsWith(".so") ? 0755 : 0644;
+    int mode = shared ? n.folder() ? 0770 : 0660
+        : own || ArtProc.EXECUTABLE.equals(path) ? n.mode
+        : n.folder() || path.endsWith(".so") ? 0755 : 0644;
     int kind = n.target != null ? 0120000 : n.fifo ? 0010000 : n.folder() ? 0040000 : 0100000;
     int links = n.links == 0 ? 0 : n.folder() ? 2 : n.links;
     return new Info(n.folder(), n.size, n.modified, n.created, n.id, mode, own, kind, links);
@@ -1248,9 +1255,10 @@ final class GuestFiles {
     notifyInotify(ArmInotify.IN_ATTRIB, n, key);
     return true;
   }
-  private boolean may(String path, Node n, int bit) {
+  synchronized boolean may(String path, Node n, int bits) {
     Info i = describe(path, n);
-    return (i.mode & (i.own || path.equals(EXTERNAL) ? bit << 6 : bit)) != 0;
+    int mask = i.own || path.equals(EXTERNAL) ? bits << 6 : bits;
+    return (i.mode & mask) == mask;
   }
   synchronized String[] children(String path) { return list(canonical(name(path).path)); }
   synchronized boolean create(String path, boolean folder) { return create(path, folder, false); }

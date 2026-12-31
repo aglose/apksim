@@ -11,6 +11,8 @@ import java.util.*;
  * host paths or host processes.
  */
 final class ArtProc {
+  static final String EXECUTABLE = "/system/bin/app_process64";
+  private static final String CPU = "/sys/devices/system/cpu";
   private static final byte[] ELF_HEADER = new byte[64];
   static {
     ELF_HEADER[0] = 0x7f; ELF_HEADER[1] = 'E'; ELF_HEADER[2] = 'L'; ELF_HEADER[3] = 'F';
@@ -71,12 +73,20 @@ final class ArtProc {
     String idSeg = rest.substring(0, slash);
     if (!isProcId(vm, idSeg)) return null;
     String sub = rest.substring(slash + 1);
-    if (sub.equals("exe")) return "/system/bin/app_process64";
+    if (sub.equals("exe")) return EXECUTABLE;
     if (sub.startsWith("fd/")) {
       int num = parseTid(sub.substring(3));
       if (num < 0) return null;
       Descriptors.Fd fd = Descriptors.of(vm).get(num);
-      if (fd == null || fd.closed) return null;
+      if (fd == null) {
+        ArmRuntime arm = vm.natives.started();
+        if (arm == null) return null;
+        synchronized (arm.libc.looper) {
+          ArmLooper.Pipe pipe = arm.libc.looper.pipe(num);
+          return pipe == null || pipe.mode == 2 ? null : "pipe:[" + num + "]";
+        }
+      }
+      if (fd.closed) return null;
       if (fd.file != null) return fd.path;
       if (fd.input != null) return "pipe:[" + num + "]";
       if (fd.socket != null) return "socket:[" + num + "]";
@@ -85,15 +95,32 @@ final class ArtProc {
     return null;
   }
 
+  private static int cpuIndex(String dir) {
+    if (!dir.startsWith(CPU + "/cpu")) return -1;
+    String suffix = dir.substring((CPU + "/cpu").length());
+    if (suffix.length() > 1 && suffix.charAt(0) == '0') return -1;
+    int index = parseTid(suffix);
+    return index < Runtime.getRuntime().availableProcessors() ? index : -1;
+  }
+
+  private static String cpuList(int count) { return count == 1 ? "0\n" : "0-" + (count - 1) + "\n"; }
+
+  // One package, one thread per core. Linux has both the original sibling names and the newer aliases.
+  private static Map<String, String> topology(int cpu) {
+    String own = cpu + "\n", all = cpuList(Runtime.getRuntime().availableProcessors());
+    return Map.of("physical_package_id", "0\n", "core_id", own, "core_siblings_list", all,
+        "package_cpus_list", all, "thread_siblings_list", own, "core_cpus_list", own);
+  }
+
+  private static int topologyCpu(String dir) {
+    return dir.endsWith("/topology") ? cpuIndex(dir.substring(0, dir.length() - "/topology".length())) : -1;
+  }
+
   /** Returns true if path is a virtual directory in /proc, /sys, or /system/bin. */
   static boolean isDir(Vm vm, String path) {
     if (path.equals("/proc") || path.equals("/system/bin")) return true;
     if (path.equals("/sys") || path.equals("/sys/devices") || path.equals("/sys/devices/system")
-        || path.equals("/sys/devices/system/cpu")) return true;
-    if (path.matches("/sys/devices/system/cpu/cpu\\d+")) {
-      int cpuIdx = parseTid(path.substring("/sys/devices/system/cpu/cpu".length()));
-      return cpuIdx >= 0 && cpuIdx < Runtime.getRuntime().availableProcessors();
-    }
+        || path.equals(CPU) || cpuIndex(path) >= 0 || topologyCpu(path) >= 0) return true;
     if (ArtSysfs.of(vm).isDir(path)) return true;
     String p = resolvePrefix(vm, path);
     if (!p.startsWith("/proc/")) return false;
@@ -123,10 +150,14 @@ final class ArtProc {
       if (path.equals("/sys")) names.add("devices");
       else if (path.equals("/sys/devices")) names.add("system");
       else if (path.equals("/sys/devices/system")) names.add("cpu");
-      else if (path.equals("/sys/devices/system/cpu")) {
+      else if (path.equals(CPU)) {
         int cores = Runtime.getRuntime().availableProcessors();
         for (int i = 0; i < cores; i++) names.add("cpu" + i);
-        names.add("possible"); names.add("present"); names.add("online"); names.add("kernel_max");
+        Collections.addAll(names, "possible", "present", "online", "offline", "kernel_max");
+      } else if (cpuIndex(path) >= 0) names.add("topology");
+      else {
+        int cpu = topologyCpu(path);
+        if (cpu >= 0) names.addAll(topology(cpu).keySet());
       }
       return names.isEmpty() && !isDir(vm, path) ? null : names.toArray(new String[0]);
     }
@@ -162,18 +193,22 @@ final class ArtProc {
 
   /** Returns the bytes of a virtual file, or null if absent (or a directory / fd symlink). */
   static byte[] read(Vm vm, String path) {
-    if (path.equals("/system/bin/app_process64")) return ELF_HEADER.clone();
+    if (path.equals(EXECUTABLE)) return ELF_HEADER.clone();
     if (path.startsWith("/sys/")) {
       byte[] custom = ArtSysfs.of(vm).bytes(path);
       if (custom != null) return custom;
       int cores = Runtime.getRuntime().availableProcessors();
-      return switch (path) {
-        case "/sys/devices/system/cpu/possible", "/sys/devices/system/cpu/present", "/sys/devices/system/cpu/online" ->
-            (cores == 1 ? "0\n" : "0-" + (cores - 1) + "\n").getBytes(StandardCharsets.UTF_8);
-        case "/sys/devices/system/cpu/kernel_max" ->
-            ((cores - 1) + "\n").getBytes(StandardCharsets.UTF_8);
-        default -> null;
+      String value = switch (path) {
+        case CPU + "/possible", CPU + "/present", CPU + "/online" -> cpuList(cores);
+        case CPU + "/offline" -> "\n";
+        case CPU + "/kernel_max" -> (cores - 1) + "\n";
+        default -> {
+          int slash = path.lastIndexOf('/');
+          int cpu = topologyCpu(path.substring(0, slash));
+          yield cpu < 0 ? null : topology(cpu).get(path.substring(slash + 1));
+        }
       };
+      return value == null ? null : value.getBytes(StandardCharsets.UTF_8);
     }
     if (path.equals("/proc/meminfo")) return meminfo().getBytes(StandardCharsets.UTF_8);
     if (path.equals("/proc/cpuinfo")) return cpuinfo().getBytes(StandardCharsets.UTF_8);

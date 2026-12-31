@@ -169,6 +169,13 @@ final class ArmLibc {
       case 98 -> sync.futex(a, (int) b, (int) c, x[3], (int) x[5]);
       case 123 -> affinity((int) a, b, c);
       case 124 -> { Thread.yield(); yield 0; }
+      case 168 -> { // getcpu: as sched_getcpu, CPU 0 on the guest's only NUMA node
+        try {
+          if (a != 0) mem.write(a, 4, 0);
+          if (b != 0) mem.write(b, 4, 0);
+          yield 0;
+        } catch (ArmMemory.Fault fault) { yield -14; }
+      }
       case 172 -> ProcessHandle.current().pid();
       case 174, 175, 176, 177 -> 10000;
       case 178 -> rt.vm.threads.tid();

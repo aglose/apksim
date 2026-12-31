@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Bionic file and directory descriptors and read-only streams backed by this VM's private GuestFiles. */
 final class ArmFiles {
   // Guest process metadata only. Never inspect the host JVM's /proc entries.
-  private static final byte[] EXECUTABLE = "/system/bin/app_process64".getBytes(StandardCharsets.UTF_8);
+  private static final byte[] EXECUTABLE = ArtProc.EXECUTABLE.getBytes(StandardCharsets.UTF_8);
   private final ArmRuntime rt;
   private final ArmMemory mem;
   private final Map<Long, Directory> directories = new ConcurrentHashMap<>();
@@ -54,7 +54,7 @@ final class ArmFiles {
     if (path == null) return regular(fd) ? -20 : -9;
     Directory at = reading.get(fd);
     if (at == null || at.path != path) {
-      String[] names = path.length() > 4096 ? rt.vm.storage.walkChildren(path) : rt.vm.storage.children(path);
+      String[] names = rt.vm.storage.walkChildren(path);
       if (names == null) return -2;
       reading.put(fd, at = new Directory(path, names));
     }
@@ -442,9 +442,7 @@ final class ArmFiles {
         if (name.equals("access") || name.equals("faccessat")) {
           if (!exists) return error(cpu, target.errno());
           if ((c & ~7) != 0) return error(cpu, 22);
-          if (!dir && (c & 1) != 0 || (c & 2) != 0 && (int) rt.vm.call(rt.vm.storage.file(path), "canWrite", "()Z") == 0)
-            return error(cpu, 13);
-          return 0;
+          return rt.vm.storage.may(target.path(), target.node(), (int) c) ? 0 : error(cpu, 13);
         }
         if (!dir && (c & 0x4000) == 0) {
           if (path.length() > 4096) return error(cpu, 36);
@@ -459,6 +457,18 @@ final class ArmFiles {
             }
           }
           if (target.errno() == 36 || target.errno() == 20 || target.errno() == 40) return error(cpu, target.errno());
+          // A proc link to a pipe names a guest endpoint, not a path in the storage tree.
+          if (exists && target.path().startsWith("/proc/") && target.node().symlink()
+              && target.node().target.startsWith("pipe:[")) {
+            int fd = Integer.parseInt(target.path().substring(target.path().lastIndexOf('/') + 1));
+            ArmLooper looper = rt.libc.looper;
+            synchronized (looper) {
+              ArmLooper.Pipe pipe = looper.pipe(fd);
+              if (pipe == null || pipe.mode == 2) return error(cpu, 2);
+              if (pipe.mode != (c & 3)) return error(cpu, 13);
+              return looper.duplicate(fd, -1, 0, cpu.tls);
+            }
+          }
           return open(cpu, rt.vm.storage.file(path), (int) c);
         }
         if (!dir) return error(cpu, exists ? 20 : 2);
@@ -471,7 +481,7 @@ final class ArmFiles {
       case "opendir": case "fdopendir": {
         String path = name.equals("opendir") ? at(-100, a) : dirFds.get((int) a);
         if (path == null) { mem.write(cpu.tls + 96, 4, 9); return 0; }
-        String[] names = path.length() > 4096 ? rt.vm.storage.walkChildren(path) : rt.vm.storage.children(path);
+        String[] names = rt.vm.storage.walkChildren(path);
         if (names == null) { mem.write(cpu.tls + 96, 4, 2); return 0; }
         if (directories.size() >= 1024) { mem.write(cpu.tls + 96, 4, 24); return 0; }
         long handle = mem.allocate(304);

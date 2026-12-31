@@ -39,7 +39,11 @@ final class ArmFonts {
   private void own(String family, String file) { fonts.put(file, new Font(family, 400, false, file, null)); }
 
   private synchronized Map<String, Font> fonts() {
-    if (fonts != null) return fonts;
+    if (fonts == null) populate(true);
+    return fonts;
+  }
+
+  private void populate(boolean fallback) {
     fonts = new LinkedHashMap<>();
     for (String own : new String[]{"sans-serif 100 Roboto-Thin", "sans-serif 300 Roboto-Light", "sans-serif 400 Roboto-Regular", "sans-serif 500 Roboto-Medium",
         "sans-serif 700 Roboto-Bold", "sans-serif 900 Roboto-Black", "sans-serif 400 Roboto-Italic", "sans-serif 500 Roboto-MediumItalic", "sans-serif 700 Roboto-BoldItalic",
@@ -51,13 +55,17 @@ final class ArmFonts {
     // Each more a family without a name: the text engine looks for missing characters there, in this order.
     own(".symbols", "NotoSansSymbols-Regular-Subsetted.ttf");
     own(".signs", "NotoSansCJK-Signs.ttf");
-    add(".cjk", 400, false, "NotoSansCJK-Regular.ttc", "Arial Unicode.ttf", "msyh.ttc", "NotoSansCJK-Regular.ttc", "DejaVuSans.ttf");
+    if (fallback) add(".cjk", 400, false, "NotoSansCJK-Regular.ttc", "Arial Unicode.ttf", "msyh.ttc", "NotoSansCJK-Regular.ttc", "DejaVuSans.ttf");
     own(".emoji", Emoji.FILE);
     own(".symbols2", "NotoSansSymbols-Regular-Subsetted2.ttf");
-    return fonts;
   }
 
-  String[] names() { return fonts().keySet().toArray(String[]::new); }
+  // Enumerate the bundled Android fonts without probing the host for rendering fallbacks.
+  static String[] bundledNames() {
+    ArmFonts bundled = new ArmFonts();
+    bundled.populate(false);
+    return bundled.fonts.keySet().toArray(String[]::new);
+  }
 
   private String xml() {
     StringBuilder out = new StringBuilder("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<familyset version=\"23\">\n");

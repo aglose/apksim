@@ -62,16 +62,6 @@ final class ArmSystemFiles {
     };
   }
 
-  private static String cpus() { return "0-" + (Runtime.getRuntime().availableProcessors() - 1) + "\n"; }
-
-  private String cpuinfo() {
-    StringBuilder out = new StringBuilder();
-    for (int i = 0; i < Runtime.getRuntime().availableProcessors(); i++)
-      out.append("processor\t: ").append(i).append("\nBogoMIPS\t: 38.40\nFeatures\t: fp asimd aes pmull sha1 sha2 crc32 atomics\n")
-          .append("CPU implementer\t: 0x41\nCPU architecture: 8\nCPU variant\t: 0x1\nCPU part\t: 0xd0b\nCPU revision\t: 0\n\n");
-    return out.toString();
-  }
-
   private String meminfo() {
     long total = 7600L << 10, free = 3800L << 10;
     return "MemTotal:       %8d kB\nMemFree:        %8d kB\nMemAvailable:   %8d kB\nBuffers:        %8d kB\nCached:         %8d kB\nSwapTotal:      %8d kB\nSwapFree:       %8d kB\n"
@@ -93,24 +83,21 @@ final class ArmSystemFiles {
   }
 
   ArmFiles.Source open(String path) {
-    if (path.startsWith("/sys/")) {
-      String sysfs = ArtSysfs.of(rt.vm).text(path);
-      if (sysfs != null) return text(() -> sysfs);
+    if (path.startsWith("/sys/") || path.equals("/proc/cpuinfo")) {
+      byte[] data = ArtProc.read(rt.vm, path);
+      return data == null ? null : made(() -> data);
     }
     if (path.startsWith("/proc/" + ProcessHandle.current().pid() + "/")) path = "/proc/self" + path.substring(path.indexOf('/', 6));
     return switch (path) {
       case "/dev/null" -> device(false, false);
       case "/dev/zero" -> device(true, false);
       case "/dev/urandom", "/dev/random" -> device(false, true);
-      case "/proc/cpuinfo" -> text(this::cpuinfo);
       case "/proc/meminfo" -> text(this::meminfo);
       case "/proc/self/maps" -> text(rt.elf::maps);
       case "/proc/self/cmdline" -> text(() -> rt.packageName() + "\0");
       case "/proc/self/status" -> text(this::status);
       case "/proc/self/auxv" -> auxiliary();
       case "/proc/self/cgroup" -> text(() -> "0::/\n");
-      case "/sys/devices/system/cpu/possible", "/sys/devices/system/cpu/present", "/sys/devices/system/cpu/online" ->
-          text(ArmSystemFiles::cpus);
       default -> path.equals(rt.vm.framework.context.sourceDir()) ? installed() : rt.fonts.open(path);
     };
   }
