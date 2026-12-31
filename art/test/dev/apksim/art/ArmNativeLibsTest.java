@@ -438,7 +438,8 @@ final class ArmNativeLibsTest {
     long attribute = mem.allocate(24);
     mem.fill(attribute, 24, 0x55);
     call("glGetActiveAttrib", 1, 0, 8, attribute, attribute + 4, attribute + 8, attribute + 12);
-    check(0x55555555, mem.read(attribute + 20, 4)); // no current context
+    // No current context. Neither the three outputs nor the name or its guard may change.
+    for (int offset = 0; offset < 24; offset += 4) check(0x55555555, mem.read(attribute + offset, 4));
     check(0, call("glGetError"));
     long draw = call("eglGetProcAddress", copy("glDrawArrays\0".getBytes()));
     if (draw == 0 || draw != rt.system("glDrawArrays")) throw new AssertionError("glDrawArrays at " + draw);
