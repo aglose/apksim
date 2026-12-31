@@ -23,6 +23,8 @@ final class InstrumentationApi {
   private volatile Thread tester;
   static boolean isTester(Vm vm) { return vm.instrumentation != null && vm.instrumentation.tester == Thread.currentThread(); }
   private final BlockingQueue<FutureTask<Object>> requests = new LinkedBlockingQueue<>();
+  /** Puts the permissions back that the run started with (Permissions.keep). */
+  Runnable grants;
   private ExecutorService tests;
   final ArtManifest manifest;
   final Resources test;

@@ -116,6 +116,21 @@ final class Permissions {
     LEVELS.keySet().stream().filter(this::runtime).sorted().forEach(granted::add);
   }
 
+  /** Puts back what is granted and refused now. */
+  synchronized Runnable keep() {
+    var had = List.copyOf(granted);
+    var no = Map.copyOf(refusals);
+    var simulated = Map.copyOf(overrides);
+    return () -> {
+      synchronized (this) {
+        setGranted(had);
+        refusals.putAll(no);
+        overrides.clear();
+        overrides.putAll(simulated);
+      }
+    };
+  }
+
   synchronized void setGranted(List<String> names) {
     granted.clear();
     if (names != null) for (String name : names) if (!name.isEmpty()) granted.add(name);

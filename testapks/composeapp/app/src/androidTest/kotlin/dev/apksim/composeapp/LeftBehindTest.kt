@@ -131,3 +131,22 @@ class LeftBehindIgnoredTest {
   @Test
   fun cRunsAllTheSame() = Unit
 }
+
+/** What a test was granted is gone at the next, in either order. A phone keeps it for the run: the second skips itself there. */
+@RunWith(AndroidJUnit4::class)
+class LeftBehindGrantTest {
+  private fun grant() {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val permission = android.Manifest.permission.RECORD_AUDIO
+    val app = instrumentation.targetContext
+    assumeTrue(app.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_DENIED)
+    instrumentation.uiAutomation.grantRuntimePermission(app.packageName, permission)
+    assertEquals(android.content.pm.PackageManager.PERMISSION_GRANTED, app.checkSelfPermission(permission))
+  }
+
+  @Test
+  fun one() = grant()
+
+  @Test
+  fun theOther() = grant()
+}

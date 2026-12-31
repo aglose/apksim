@@ -60,7 +60,7 @@ select one. The interpreter runs guest DEX, including JUnit 4 rules, parameteriz
 custom runners. For test APKs without JUnit in their DEX, the built-in runner supports one public
 static `@ClassRule` field declared as `ExternalResource`. Other rules require bundled JUnit.
 Discovery alone does not exercise a test. Unsupported calls and failed assertions
-fail the run. Tests share one app process, with its data, as on a phone. A test that fails in an app which has run
+fail the run. Tests share one app process, with its data, as on a phone. Each starts with the permissions the run started with. A test that fails in an app which has run
 other tests, or after skipped time (below), runs once more in an app of its own and in real time, and only that result counts (the log says so). That is not done for a class with class
 fixtures, or with `--replay`, dependency records or service plugins. A class with class fixtures
 gets a process for itself. `-e apksimFreshApp true` gives every test its own.

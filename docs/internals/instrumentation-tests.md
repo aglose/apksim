@@ -1088,7 +1088,9 @@ replaced when that fails, when a heap pool is over half full after a collection,
 (their static state starts and ends with the class). `LeftBehindTest` covers both kinds and a test that always fails. What an earlier test left behind must fail no test, so a failure in a
 used guest is not told: the test runs once more in a new one ("failed after other tests or skipped time: again in an app of its
 own, in real time"). The same goes for a failure after skipped time (below), which a worker thread may have needed. A test
-that passes only because of an earlier one is not found, as on a phone. A guest for each test stays with `-e apksimFreshApp true`,
+that passes only because of an earlier one is not found, as on a phone. Runtime
+permissions go back to what they were before the first test (`Permissions.keep`), as on the default engine: a test that asks for
+one that an earlier test was given would skip itself, and a skipped test is not run again. A guest for each test stays with `-e apksimFreshApp true`,
 with dependency records, service plugins, a network replay and declared processes. The sample's 2,090 tests have the same results
 either way, with 5 run again, for 236 CPU seconds instead of 362.
 

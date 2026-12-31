@@ -519,6 +519,7 @@ final class InstrumentationRun {
       if (!guest.framework.finished()) guest.framework.closeAll();
       for (int i = 0; i < 64 && guest.framework.loopers.dispatch(guest.framework.now()); i++) {} // what closing posted is this test's
       guest.threads.checkFailure();
+      guest.instrumentation.grants.run(); // a test that asks whether it has a permission would skip itself
     } catch (RuntimeException | AssertionError e) {
       System.err.println("[apksim] closing the app after a test: " + trace(guest, e));
       return false;
@@ -676,6 +677,7 @@ final class InstrumentationRun {
             vm.natives.moveSharedData = options.moveSharedData;
             if (allowNative) vm.natives.enable(apk, translateArm);
             vm.instrumentation.start(vm, runner, manifest.application());
+            vm.instrumentation.grants = app.context.permissions.keep();
             for (String b : environment.broadcasts()) Broadcasts.sendShell(vm, b);
             InstrumentationApi.idle(vm);
             TestListeners[] made = new TestListeners[1];

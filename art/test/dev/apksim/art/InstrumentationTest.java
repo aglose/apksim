@@ -358,6 +358,8 @@ public final class InstrumentationTest {
     String twice = run(1, app, tests, Map.of("class", pkg + "LeftBehindTest", "failsOnPurpose", "true"));
     if (!new HashSet<>(results(twice, -2, 3)).equals(Set.of("failsOnPurpose", "aCrashDuringASleepFailsTheTest", "aCrashDuringASleepIsNotTheTestsToCatch")) || !twice.contains("Tests run: 8,  Failures: 3")) throw new AssertionError(twice);
 
+    // What one test was granted is not the next one's, which would skip itself.
+    results(run(0, app, tests, Map.of("class", pkg + "LeftBehindGrantTest")), 0, 2);
     // Without a second run there is no skipped time that a worker may have needed.
     results(run(0, app, tests, Map.of("class", pkg + "LeftBehindFixtureTest")), 0, 1);
     // A crash that a test leaves behind ends no run, at an ignored test either.
