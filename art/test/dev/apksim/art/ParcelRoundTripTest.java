@@ -140,6 +140,13 @@ public final class ParcelRoundTripTest {
           expect(copy.rawSize() < 24 ? 0 : 24, copy.position());
         }
       }
+      vm.call(parcel, "recycle", "()V");
+      try {
+        vm.callStatic(PendingIntents.TYPE, "readPendingIntentOrNullFromParcel", read, parcel);
+        throw new AssertionError("read a recycled Parcel");
+      } catch (Vm.Thrown error) {
+        if (!(error.value instanceof IllegalStateException)) throw error;
+      }
     }
   }
 
