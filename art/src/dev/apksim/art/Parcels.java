@@ -271,6 +271,16 @@ final class Parcels implements AutoCloseable {
     writeInt(binder == null ? 0 : STABILITY);
   }
 
+  Obj readPendingIntent(Vm vm) {
+    // A peer that copies only the first int of a live token gets zero, not a binder.
+    // Inspect the tag directly: readInt() would also return zero for a protected live slot.
+    if (available() >= 4 && data.getInt(position) == 0 && !guarded(position, position + 4)) {
+      position += 4;
+      return null;
+    }
+    return readBinder(vm);
+  }
+
   Obj readBinder(Vm vm) {
     if (available() < FLAT) return null;
     int at = position;

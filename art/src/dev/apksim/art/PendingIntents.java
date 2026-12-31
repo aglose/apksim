@@ -134,7 +134,7 @@ final class PendingIntents {
           yield all.token(name, (int) a[1], Arrays.copyOf(intents, intents.length, Obj[].class), (int) a[3], a.length > 4 ? a[4] : null);
         }
         case "writePendingIntentOrNullToParcel" -> vm.call(a[1], "writeStrongBinder", "(Landroid/os/IBinder;)V", a[0]);
-        case "readPendingIntentOrNullFromParcel" -> vm.call(a[0], "readStrongBinder", "()Landroid/os/IBinder;");
+        case "readPendingIntentOrNullFromParcel" -> Parcels.of(a[0]).readPendingIntent(vm);
         default -> Platform.MISSING;
       };
     }

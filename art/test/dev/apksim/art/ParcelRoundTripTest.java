@@ -112,6 +112,37 @@ public final class ParcelRoundTripTest {
     expect(List.of(11, 13), Beans.list(to, ids).stream().map(Interpreter::identity).toList());
   }
 
+  private static void pendingIntents(Vm vm) {
+    String read = "(" + Parcels.TYPE + ")" + PendingIntents.TYPE;
+    Obj token = PendingIntents.of(vm).fromRemote("getBroadcast", 1, new Obj[]{Intents.peer(new Intents())}, 0);
+    try (Parcels full = new Parcels()) {
+      Obj parcel = Parcels.peer(vm, full);
+      for (Obj value : new Obj[]{token, null}) {
+        vm.callStatic(PendingIntents.TYPE, "writePendingIntentOrNullToParcel",
+            "(" + PendingIntents.TYPE + Parcels.TYPE + ")V", value, parcel);
+      }
+      full.setPosition(0);
+      expect(token, vm.callStatic(PendingIntents.TYPE, "readPendingIntentOrNullFromParcel", read, parcel));
+      expect(28, full.position());
+      expect(null, vm.callStatic(PendingIntents.TYPE, "readPendingIntentOrNullFromParcel", read, parcel));
+      expect(56, full.position());
+      for (String tail : List.of("what follows", "x")) {
+        try (Parcels copy = new Parcels()) {
+          full.setPosition(0);
+          copy.writeInt(full.readInt()); // A peer copied only the token's first word.
+          copy.writeString(tail);
+          copy.setPosition(0);
+          expect(null, vm.callStatic(PendingIntents.TYPE, "readPendingIntentOrNullFromParcel", read, Parcels.peer(vm, copy)));
+          expect(4, copy.position());
+          expect(tail, copy.readString());
+          copy.setPosition(0);
+          expect(null, copy.readBinder(vm));
+          expect(copy.rawSize() < 24 ? 0 : 24, copy.position());
+        }
+      }
+    }
+  }
+
   private static void binders(Vm from, Vm to) throws Exception {
     Obj binder = from.construct(Binders.BINDER);
     try (Parcels out = new Parcels(); Parcels in = new Parcels()) {
@@ -145,6 +176,7 @@ public final class ParcelRoundTripTest {
       to.processes = remote;
       roundTrip(from, to);
       binders(from, to);
+      pendingIntents(from);
     }
     System.out.println("ParcelRoundTripTest passed");
   }
