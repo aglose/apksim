@@ -35,17 +35,19 @@ final class Stats {
         }
       } else if (os.startsWith("Windows")) {
         Path system = Path.of(System.getenv("SystemRoot"), "System32");
-        Path shell = system.resolve("WindowsPowerShell/v1.0/powershell.exe");
         try {
-          String bytes = query(shell.toString(), "-NoProfile", "-NonInteractive", "-Command",
-              "[System.Diagnostics.Process]::GetProcessById(" + pid + ").WorkingSet64");
-          long size = Long.parseLong(bytes.trim()) >> 20;
+          long size = tasklistMb(query(system.resolve("tasklist.exe").toString(),
+              "/FI", "PID eq " + pid, "/FO", "CSV", "/NH"), pid);
           if (size > 0) return size;
-        } catch (IOException | NumberFormatException ignored) {
-          // Cold PowerShell startup can exceed the helper deadline. Ask Windows directly below.
+        } catch (IOException | SecurityException ignored) {
+          // tasklist may be unavailable.
         }
-        return tasklistMb(query(system.resolve("tasklist.exe").toString(),
-            "/FI", "PID eq " + pid, "/FO", "CSV", "/NH"), pid);
+        // Starting PowerShell is slower, but WorkingSet64 needs no localized number or unit.
+        Path shell = system.resolve("WindowsPowerShell/v1.0/powershell.exe");
+        String bytes = query(shell.toString(), "-NoProfile", "-NonInteractive", "-Command",
+            "[System.Diagnostics.Process]::GetProcessById(" + pid + ").WorkingSet64");
+        long size = Long.parseLong(bytes.trim()) >> 20;
+        if (size > 0) return size;
       } else if (os.equals("Mac OS X")) {
         String output = query("/usr/bin/footprint", Long.toString(pid));
         var m = Pattern.compile("Footprint: ([\\d.]+) (KB|MB|GB)").matcher(output);
@@ -70,8 +72,13 @@ final class Stats {
   static long tasklistMb(String output, long pid) {
     for (String row : output.lines().toList()) {
       String[] fields = row.split("\",\"", -1);
-      if (fields.length != 5 || !fields[1].equals(Long.toString(pid))) continue;
-      String digits = fields[4].replaceAll("[^0-9]", "");
+      if (fields.length != 5 || !row.startsWith("\"") || !fields[1].equals(Long.toString(pid))) continue;
+      // A non-breaking space in the console code page can decode as U+FFFD in UTF-8.
+      // Only discard separators between groups of digits in a recognized KiB field.
+      var memory = Pattern.compile("([0-9]+(?:[,.'\\p{Zs}\ufffd][0-9]{3})*)[\\p{Zs}\ufffd]+(?i:K[Bo]?)\"")
+          .matcher(fields[4]);
+      if (!memory.matches()) continue;
+      String digits = memory.group(1).replaceAll("[^0-9]", "");
       try {
         long size = Long.parseLong(digits) >> 10;
         if (size > 0) return size;

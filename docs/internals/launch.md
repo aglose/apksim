@@ -298,9 +298,11 @@ are on the default engine's path. Rebuild with `scripts/build-art.sh` or `script
   Between two swipes (nothing drawn for 150 ms) 16 MiB of garbage are collected without the two seconds of quiet.
   IdleTrimTest covers a burst after a 200 ms pause, the steady animation rate, the cooldown and swipes.
   One such app kept 80 MB for 31 MB of live objects, another 162 MB for 100. `Scratch.clear` is needed because a soft reference used since the last
-  collection survives the next. `Stats` follows the units of `Host`. On Windows, if the PowerShell working-set
-  query times out or returns no usable value, it reads the same PID's working set in KiB from
-  `tasklist /FO CSV`. `StatsTest` checks localized separators, units and PID matching. See scripts-docs-ci.md
+  collection survives the next. `Stats` follows the units of `Host`. On Windows, `tasklist /FO CSV` reports
+  the working set in KiB for the requested PID. If the query fails or its units or grouping are unfamiliar,
+  PowerShell reads WorkingSet64 for the same PID. Each helper gets up to three seconds.
+  On Windows 10, 24 interleaved pairs on the keyboard fixture took a median 140 ms per `stats` command,
+  down from 197 ms with PowerShell first. `StatsTest` checks separators, units and PID matching. See scripts-docs-ci.md
   for headless checks and measurements.
 
 ### Other engines (`--engine droidsim`)

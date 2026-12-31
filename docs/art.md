@@ -804,7 +804,7 @@ and a plugin, with and without the sandbox.
 `stats` includes `frames`, `heapUsedMb`, `footprintMb`, `cpuMs`, `pid`, `engine=art`, loaded DEX classes and
 executed instructions. Heap and footprint are in MiB. The footprint covers the Java process, including native
 graphics allocations. It uses Linux RSS, macOS physical footprint or the Windows working set. On Windows,
-if PowerShell cannot report the working set, ART asks `tasklist` for the same process. An unavailable
+ART asks `tasklist` for the working set and falls back to PowerShell if needed. An unavailable
 reading is -1. A separate shell used to start the process is outside this figure.
 The ART display reports 120 Hz. Use `--max-fps N` at launch or `maxfps N` over control to cap
 redraws, frame callbacks and visible EGL swaps at 1 to 120 fps. The default is 120. Actual

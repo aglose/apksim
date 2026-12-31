@@ -50,8 +50,8 @@ Pass `--windows pwsh` to check the PowerShell 7 launcher instead.
 Rebuild after changing the interpreter. Use Windows paths, quoting spaces as usual. The first launch opens
 a Swing window on a desktop. Click to tap, type in the focused field and press Esc for Back. For the last command,
 run `python scripts\drive.py 7400 nodes stats quit` in another terminal. The `footprintMb` value is the Java
-process's working set in MiB. An explicit `stats` query starts Windows PowerShell briefly to read that value
-and reports `-1` when it cannot be read. Windows PowerShell 5.1 and PowerShell 7 can both launch the engine.
+process's working set in MiB. An explicit `stats` query uses `tasklist`, then PowerShell if necessary.
+It reports `-1` if neither can read the working set. Windows PowerShell 5.1 and PowerShell 7 can both launch the engine.
 Use `--control PORT` directly. The wrapper's `control`, `instrument` and `serve` subcommands belong to Docker.
 A local engine error ends the launch without falling back to the image.
 
