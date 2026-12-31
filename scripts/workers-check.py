@@ -35,7 +35,10 @@ def run(a, name, out_local, out_seen, options, env=None):
     """One instrument.py run: (exit status, {(class, method): (result, where it ran, failure text, bundle)}, its XML)."""
     xml = os.path.join(out_local, name + ".xml")
     cmd = [sys.executable, os.path.join(HERE, "instrument.py"), a.app, a.test, "--xml", xml, "-e", "failOnPurpose", "true",
-           "-e", "crashOnPurpose", "true", "--bundles", os.path.join(out_seen, name + "-bundles"), "--test-timeout", "300"] + options
+           "-e", "crashOnPurpose", "true", "--bundles", os.path.join(out_seen, name + "-bundles"), "--test-timeout", "300",
+           # Without this --workers plans by the run before's times, which can cut a class whose later test needs the
+           # earlier one in its process (LeftOpenActivityTest), so its result would change with the machine's speed.
+           "--timings", "off"] + options
     if a.apksim:
         cmd += ["--apksim", a.apksim, "--bundles-local", os.path.join(out_local, name + "-bundles")]
     if a.engine != "apksim":
