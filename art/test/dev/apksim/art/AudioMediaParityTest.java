@@ -809,8 +809,9 @@ public final class AudioMediaParityTest {
       while (audible.get() < 50 && System.nanoTime() < deadline) Thread.sleep(10);
       Thread.sleep(100);
       System.out.println("a clip begun behind a late mixer: " + silent + " blocks before it, " + audible + " of it");
-      // The mixer makes up at least the 300 ms before the start without the clip, then mixes all 500 ms of it.
-      check(silent.get() >= 20 && audible.get() >= 49 && audible.get() <= 51,
+      // The mixer makes up time from before the start without the clip (300 ms headless, 90 ms when audible),
+      // then mixes all 500 ms of it.
+      check(silent.get() >= 5 && audible.get() >= 49 && audible.get() <= 51,
           "a clip begun behind a late mixer: " + silent + " blocks before it, " + audible + " of it");
     } finally {
       for (Object player : players) vm.call(player, "release", "()V");
