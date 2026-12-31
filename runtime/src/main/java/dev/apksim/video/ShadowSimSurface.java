@@ -342,14 +342,60 @@ public class ShadowSimSurface extends ShadowNativeSurface {
     return !ours(handle) && or(() -> ShadowNativeSurface.nativeIsConsumerRunningBehind(handle), false);
   }
 
+  /** Before one of our textures in a parcel, where the native code would write the Surface's buffer queue. */
+  private static final int OURS = 0x53_49_4d_53;
+  /** Beside it: a parcel read in another process of the app or in another app, whose textures are others, gives an invalid Surface. */
+  private static final long PROCESS = new java.security.SecureRandom().nextLong();
+  /** The textures whose Surfaces were written to a parcel: a Surface may be released before its copy is read. */
+  private static final java.util.Map<SurfaceTexture, Long> SENT = new java.util.WeakHashMap<>();
+  private static long lastSent;
+
+  /** The texture's number in a parcel, or 0 for none. */
+  private static long sent(SurfaceTexture texture) {
+    if (texture == null) return 0;
+    synchronized (SENT) {
+      return SENT.computeIfAbsent(texture, t -> ++lastSent);
+    }
+  }
+
+  private static SurfaceTexture sent(long number) {
+    synchronized (SENT) {
+      for (java.util.Map.Entry<SurfaceTexture, Long> e : SENT.entrySet()) if (e.getValue() == number) return e.getKey();
+    }
+    return null;
+  }
+
+  /**
+   * One of ours stays what it was, as a Surface sent to a service on a device does: a handle of the copy's own, for the same
+   * texture. The Surface read into lets go of what it had ({@code handle}): Surface.readFromParcel leaves that to this method.
+   */
   @Implementation
   protected static long nativeReadFromParcel(long handle, Parcel parcel) {
-    return ShadowNativeSurface.nativeReadFromParcel(ours(handle) ? 0 : handle, parcel);
+    int at = parcel.dataPosition();
+    if (parcel.dataAvail() >= 20 && parcel.readInt() == OURS) {
+      long process = parcel.readLong(), number = parcel.readLong();
+      SurfaceTexture texture = process == PROCESS ? sent(number) : null;
+      nativeRelease(handle);
+      return texture == null ? 0 : nativeCreateFromSurfaceTexture(texture);
+    }
+    parcel.setDataPosition(at);
+    if (ours(handle)) {
+      nativeRelease(handle);
+      handle = 0;
+    }
+    return ShadowNativeSurface.nativeReadFromParcel(handle, parcel);
   }
 
   @Implementation
   protected static void nativeWriteToParcel(long handle, Parcel parcel) {
-    ShadowNativeSurface.nativeWriteToParcel(ours(handle) ? 0 : handle, parcel);
+    if (!ours(handle)) {
+      ShadowNativeSurface.nativeWriteToParcel(handle, parcel);
+      return;
+    }
+    parcel.writeInt(OURS);
+    parcel.writeLong(PROCESS);
+    java.lang.ref.WeakReference<SurfaceTexture> t = TEXTURES.get(handle);
+    parcel.writeLong(sent(t == null ? null : t.get()));
   }
 
   @Implementation

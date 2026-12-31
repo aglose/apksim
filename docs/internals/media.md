@@ -134,6 +134,9 @@ fake camera): an app's ImageReader, or a SurfaceTexture, shown by a view (`Video
   Canvas or a cached HWUI context can draw. `SurfaceTarget.disconnectedWindow` also guards the software buffer
   and HWUI raster allocations. Only a taken texture needs an attached view. A standalone texture can still
   use its 1x1 default (native.md, issue 1144).
+- *Parcels*: the Surface of a SurfaceTexture is written as the texture's number and read as a new Surface of the same texture, also once the first
+  one is released (an AIDL return value). It was read as an invalid one. Another process of the app or another app still reads an invalid one, as it has none of
+  this one's textures. An ImageReader's was right already.
 - *Checks*: `SurfaceProducerTest` (every producer into a reader and a SurfaceTexture), `SurfaceCanvasTest`, `CameraTest`, and `scripts/native-gl-check.py` for
   the holder's canvases, as a test run has Robolectric's holder.
 - *Not done*: a producer never waits for a free buffer (an encoder's Surface excepted: "Encoders", *Room*); `ImageWriter`; YUV `HardwareBuffer`s; a hardware Bitmap is an immutable ARGB_8888 one.

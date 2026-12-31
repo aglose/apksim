@@ -359,6 +359,88 @@ class SurfaceProducerTest {
     parcel.recycle()
   }
 
+  /** As a Surface sent to a service in the same process: the copy draws into the same texture, and has an end of its own. */
+  @Test fun aSurfaceTexturesSurfaceStaysValidThroughAParcel() {
+    val texture = SurfaceTexture(false)
+    texture.setDefaultBufferSize(W, H)
+    val frames = AtomicInteger()
+    texture.setOnFrameAvailableListener({ frames.incrementAndGet() }, handler)
+    val surface = Surface(texture)
+    val parcel = Parcel.obtain()
+    val copy = try {
+      surface.writeToParcel(parcel, 0)
+      parcel.writeInt(7)  // what follows is read from where the Surface ends
+      parcel.setDataPosition(0)
+      Surface.CREATOR.createFromParcel(parcel).also { assertEquals(7, parcel.readInt()) }
+    } finally {
+      parcel.recycle()
+    }
+    assertTrue("the copy is valid", copy.isValid)
+    software(copy, Color.BLUE)
+    waitFor("the copy's frame") { frames.get() == 1 }
+    copy.release()
+    assertTrue("the first is as it was", surface.isValid)
+    software(surface, Color.GREEN)
+    surface.release()
+    texture.release()
+  }
+
+  /** As a Surface a service returns: the framework releases the first as soon as it is written. */
+  @Test fun aSurfaceReturnedThroughAParcelStaysValid() {
+    val texture = SurfaceTexture(false)
+    texture.setDefaultBufferSize(W, H)
+    val frames = AtomicInteger()
+    texture.setOnFrameAvailableListener({ frames.incrementAndGet() }, handler)
+    val surface = Surface(texture)
+    val parcel = Parcel.obtain()
+    val copy = try {
+      surface.writeToParcel(parcel, android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
+      assertFalse("the first is released", surface.isValid)
+      parcel.setDataPosition(0)
+      Surface.CREATOR.createFromParcel(parcel)
+    } finally {
+      parcel.recycle()
+    }
+    assertTrue("the copy is valid", copy.isValid)
+    software(copy, Color.BLUE)
+    waitFor("the copy's frame") { frames.get() == 1 }
+    copy.release()
+    texture.release()
+  }
+
+  /** Reading a parcel into a Surface that has a texture lets go of that one, as nothing else will. */
+  @Test fun aSurfaceReadIntoAnotherReplacesIt() {
+    val textures = List(2) { SurfaceTexture(false).apply { setDefaultBufferSize(W, H) } }
+    val frames = List(2) { AtomicInteger() }
+    textures.forEachIndexed { i, texture -> texture.setOnFrameAvailableListener({ frames[i].incrementAndGet() }, handler) }
+    val (sent, read) = textures.map { Surface(it) }
+    val parcel = Parcel.obtain()
+    val before = apksimsHandles(read)
+    try {
+      sent.writeToParcel(parcel, 0)
+      repeat(3) {
+        parcel.setDataPosition(0)
+        read.readFromParcel(parcel)
+      }
+    } finally {
+      parcel.recycle()
+    }
+    assertEquals("the handles kept", before, apksimsHandles(read))
+    software(read, Color.BLUE)
+    waitFor("a frame for the texture that was sent") { frames[0].get() == 1 }
+    assertEquals("frames for the texture it had", 0, frames[1].get())
+    read.release()
+    sent.release()
+    textures.forEach { it.release() }
+  }
+
+  /** How many Surfaces made from a texture apksim's default engine keeps, or 0 elsewhere. */
+  private fun apksimsHandles(surface: Surface): Int {
+    val shadow = runCatching { Surface::class.java.getDeclaredField("__robo_data__") }.getOrNull() ?: return 0
+    val handles = shadow.get(surface).javaClass.getDeclaredField("TEXTURES").apply { isAccessible = true }
+    return (handles.get(null) as Map<*, *>).size
+  }
+
   @Test fun aCanvasDrawsIntoASurfaceTexture() {
     val texture = SurfaceTexture(false)
     val events = AtomicInteger()
