@@ -818,7 +818,9 @@ Measured on one Mac (macOS 26.1, 2026-12-22), 822x1782:
 On ART, `Packages.webView` advertises a compatible version only with the Mac adapter and executable
 helper. `Services` owns a `dev.apksim.art.JsSandbox` per binding. It exposes string evaluation and isolate
 termination. Each isolate queues scripts serially, starts the packaged helper on demand with a cleared
-environment and closes its input on shutdown. Unbinding closes all isolates in that binding. The ART
+environment and closes its input on shutdown. Unbinding closes all isolates in that binding.
+A helper exit at the 1 GiB limit disconnects the binding. ART does not deliver the default engine's
+`MEMORY_LIMIT_EXCEEDED` callback to each pending evaluation. The ART
 `WebControllersTest` checks state and teardown. The rest of this section describes the default engine.
 
 `JavaScriptSandbox.isSupported()` looks only at the WebView package's version, which `InstallState.standInWebView` gives, and then binds

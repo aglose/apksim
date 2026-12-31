@@ -66,6 +66,27 @@ final class GuestProgram implements Bridge.Internal {
     throw refused(word);
   }
 
+  /** Find the optional pipe. Refuse shell syntax we cannot interpret before the tokenizer drops quotes. */
+  private static int literalPipe(String script) throws IOException {
+    char quote = 0;
+    int pipe = -1;
+    for (int i = 0; i < script.length(); i++) {
+      char c = script.charAt(i);
+      if (c == '\n' || c == '\r') throw refused("sh");
+      if (quote != 0 && c == quote) { quote = 0; continue; }
+      if (quote == '\'') continue;
+      if ("$`\\".indexOf(c) >= 0) throw refused("sh");
+      if (quote != 0) continue;
+      if (c == '\'' || c == '"') quote = c;
+      else if ("*?[]{}()#~".indexOf(c) >= 0) throw refused("sh");
+      else if (c == '|') {
+        if (pipe >= 0) throw refused("sh");
+        pipe = i;
+      }
+    }
+    return pipe;
+  }
+
   private static GuestProgram run(Vm vm, List<String> line, String path, Map<String, String> env, String cwd) throws IOException {
     boolean shell = false, pipe = false;
     while (!line.isEmpty()) {
@@ -89,7 +110,7 @@ final class GuestProgram implements Bridge.Internal {
           if (shell || line.size() != 2 || !line.get(0).equals("-c")) throw refused(name);
           shell = true;
           String script = line.get(1);
-          int bar = script.lastIndexOf('|');
+          int bar = literalPipe(script);
           if (bar >= 0 && script.substring(bar + 1).trim().equals("cat")) {
             program("cat", path);
             script = script.substring(0, bar);

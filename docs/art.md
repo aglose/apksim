@@ -679,7 +679,8 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   With a data slot, saved cookies survive a restart. DOM storage lasts for the current guest.
 - AndroidX `JavaScriptSandbox` can evaluate strings on a Mac with the WebKit adapter and the
   `apksim-jsengine` helper installed. Each isolate keeps its own state until closed. File descriptor
-  evaluation is unavailable. Check `isSupported()` before connecting.
+  evaluation is unavailable. If the helper exceeds its memory limit, the client sees a service
+  disconnect without a per-script memory error. Check `isSupported()` before connecting.
 - `Runtime.exec` and `ProcessBuilder` can run `printenv`, `which` and `echo` in memory using the guest
   environment. Limited forms of `env`, `nice` and `sh -c` wrap these commands. They never start a host
   shell or look up host programs. Other commands can fail with permission denied.

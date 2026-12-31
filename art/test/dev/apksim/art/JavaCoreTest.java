@@ -57,7 +57,10 @@ public final class JavaCoreTest {
       if (vm.call(env, "get", "(Ljava/lang/Object;)Ljava/lang/Object;", "A") != null) throw new AssertionError("changed builder");
       for (String wrapper : List.of("env", "nice"))
         result(vm, vm.call(vm.runtime, "exec", array, (Object) new String[]{wrapper, "sh", "-c", "echo example | cat"}), 0, "example\n");
-      for (String[] line : List.of(new String[]{"/usr/bin/printenv"}, new String[]{"sh", "-c", "cat /etc/passwd"},
+      result(vm, vm.call(vm.runtime, "exec", array, (Object) new String[]{"sh", "-c", "echo '$PATH * | cat'"}), 0, "$PATH * | cat\n");
+      for (String[] line : List.of(new String[]{"sh", "-c", "echo $PATH"}, new String[]{"sh", "-c", "echo \"$PATH\""},
+          new String[]{"sh", "-c", "echo *"}, new String[]{"sh", "-c", "echo a\necho b"}, new String[]{"sh", "-c", "echo a # b"},
+          new String[]{"sh", "-c", "echo (a)"}, new String[]{"/usr/bin/printenv"}, new String[]{"sh", "-c", "cat /etc/passwd"},
           new String[]{"env", "su"}, new String[]{"sh", "-c", "echo hi; id"})) {
         try {
           vm.call(vm.runtime, "exec", array, (Object) line);
