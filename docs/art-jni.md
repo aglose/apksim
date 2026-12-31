@@ -130,6 +130,9 @@ Shared buffers stay resident. The guest's allocation limit is unchanged.
   Condition variables and semaphores support realtime and monotonic deadlines. Threads can use
   an app-supplied guest stack (16 KiB to 8 MiB) and run cleanup handlers on `pthread_exit`.
   Native and Java workers share the [512-thread limit](art.md).
+  `gzopen` reads and writes regular guest files, including `gzprintf` and `gzvprintf`.
+  Gzip seeking and descriptor adoption are unavailable. Long double square root and rounding
+  to a long use all 113 bits of precision. Parsing long doubles still uses double precision.
   `fts`, `ftw`, `nftw` and `glob` walk guest storage. Glob supports wildcards and simple brace alternatives.
   It lacks tilde expansion and alternate directory functions.
   `inotify` and extended attributes answer with an error, and there are no other processes or terminals.

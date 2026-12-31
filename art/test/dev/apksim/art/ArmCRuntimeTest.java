@@ -21,6 +21,7 @@ final class ArmCRuntimeTest {
       test.text();
       test.wide();
       test.numbers();
+      test.gzip();
       test.time();
       test.environment();
       test.streams();
@@ -207,6 +208,92 @@ final class ArmCRuntimeTest {
     check(1024.0, Double.longBitsToDouble(cpu.v[0]));
     call("fmod", -7.0, 3.0);
     check(-1.0, Double.longBitsToDouble(cpu.v[0]));
+
+    // One quad ULP below 1/2 must not round via double, where it becomes exactly 1/2.
+    cpu.hi[0] = 0x3ffdffffffffffffL;
+    cpu.v[0] = -1;
+    check(0, call("llroundl"));
+    cpu.hi[0] = 0xc03e000000000000L;
+    cpu.v[0] = 0;
+    check(Long.MIN_VALUE, call("lroundl"));
+    check(0, call("feclearexcept", 31));
+    cpu.hi[0] = 0x7fff000000000000L;
+    cpu.v[0] = 7;
+    call("sqrtl");
+    check(0x7fff800000000000L, cpu.hi[0]);
+    check(7, cpu.v[0]);
+    check(1, call("fetestexcept", 31));
+    check(0, call("feholdexcept", out));
+    check(0, call("fetestexcept", 31));
+    cpu.hi[0] = 0;
+    cpu.v[0] = 1; // least positive subnormal has an exact square root
+    call("sqrtl");
+    check(0x1fc8000000000000L, cpu.hi[0]);
+    check(0, cpu.v[0]);
+    check(0, call("fetestexcept", 31));
+    for (int mode = 0; mode < 4; mode++) {
+      check(0, call("fesetround", mode));
+      cpu.hi[0] = 0x3ffeffffffffffffL;
+      cpu.v[0] = -2;
+      call("sqrtl");
+      check(0x3ffeffffffffffffL, cpu.hi[0]);
+      check(mode < 2 ? -1 : -2, cpu.v[0]);
+      check(16, call("fetestexcept", 31));
+    }
+    check(0, call("fesetenv", out));
+    check(0, call("fegetround"));
+    check(1, call("fetestexcept", 31));
+    check(0, call("fesetenv", rt.libc.dataSymbol("__fe_dfl_env")));
+    check(0, call("fetestexcept", 31));
+  }
+
+  private void gzip() throws Exception {
+    check(HostImports.Kind.ENGINE, HostImports.of("gzopen", rt.libc));
+    String path = rt.vm.storage.tempDir() + "/log.gz";
+    check(0, call("gzopen", path, "rb"));
+    fails(2, call("execl", path, path, 0));
+    long gz = call("gzopen", path, "wb6");
+    check(4, call("gzprintf", gz, "%d:%.0f!", 7, 2.0));
+    byte[] data = new byte[70000];
+    new java.util.Random(49).nextBytes(data);
+    long buffer = mem.allocate(data.length);
+    mem.put(buffer, data);
+    check(data.length, call("gzwrite", gz, buffer, data.length));
+    check(0, call("gzclose", gz));
+    fails(13, call("execv", path, 0));
+    try (var input = new java.util.zip.GZIPInputStream(rt.vm.storage.contents(path))) {
+      check("7:2!", new String(input.readNBytes(4), StandardCharsets.UTF_8));
+      check(true, java.util.Arrays.equals(data, input.readAllBytes()));
+    }
+    gz = call("gzopen64", path, "ab");
+    check(101, call("gzputc", gz, 101));
+    check(2, call("gzwrite", gz, "nd", 2));
+    check(0, call("gzclose_w", gz));
+    gz = call("gzopen", path, "rb");
+    check(0, call("unlink", path));
+    check(4, call("gzread", gz, out, 4));
+    check(4, call("gztell", gz));
+    check(data.length, call("gzread", gz, buffer, data.length));
+    check(true, java.util.Arrays.equals(data, mem.get(buffer, data.length)));
+    check(0, call("gzeof", gz));
+    check(101, call("gzgetc", gz));
+    check(2, call("gzread", gz, out, 4));
+    check(1, call("gzeof", gz));
+    check(0, call("gzclose_r", gz));
+    mem.free(buffer);
+
+    // A plain file is transparent. An invalid gzip header remains a read error on retry.
+    try (var file = rt.vm.storage.create(path)) { file.write(65); }
+    gz = call("gzopen", path, "r");
+    check(65, call("gzgetc", gz));
+    check(-1, call("gzgetc", gz));
+    check(0, call("gzclose", gz));
+    try (var file = rt.vm.storage.create(path)) { file.write(new byte[]{31, (byte) 139, 0, 1, 2, 3}); }
+    gz = call("gzopen", path, "r");
+    check(-1, call("gzread", gz, out, 4));
+    check(-1, call("gzread", gz, out, 4));
+    check(0, call("gzclose", gz));
+    check(0, call("unlink", path));
   }
 
   private void time() {

@@ -112,6 +112,17 @@ public final class ArmCpuTest {
     eq(24, x[5]);
     eq(7, x[6]);
 
+    // MSR FPCR,X0, FRINTI D1,D0, FRINTX D2,D0, MRS X3,FPSR. Change mode on the same code.
+    long round = code(0xd51b4400, 0x1e67c001, 0x1e674002, 0xd53b4423);
+    cpu.v[0] = Double.doubleToLongBits(-1.25);
+    for (int mode = 3; mode >= 0; mode--) {
+      x[0] = mode << 22;
+      cpu.run(round, UNEXPECTED);
+      eq(Double.doubleToLongBits(mode == 2 ? -2 : -1), cpu.v[1]);
+      eq(cpu.v[1], cpu.v[2]);
+      eq(16, x[3]);
+    }
+
     x[0] = mem.allocate(32);
     for (int i = 0; i < 4; i++) mem.write(x[0] + i * 4, 4, i - 2);
     x[1] = 1;

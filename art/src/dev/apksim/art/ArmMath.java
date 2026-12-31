@@ -1,5 +1,6 @@
 package dev.apksim.art;
 
+import java.math.BigInteger;
 import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoubleUnaryOperator;
 
@@ -93,6 +94,59 @@ final class ArmMath {
     return x < 0 ? -r : r;
   }
 
+  // AArch64 long double is binary128 in Q0. Keep all 113 bits, even for inputs near a long boundary.
+  private static final long FRACTION = (1L << 48) - 1, QUIET = 1L << 47;
+
+  private static BigInteger significand(long high, long low, boolean normal) {
+    long top = high & FRACTION;
+    if (normal) top |= 1L << 48;
+    return BigInteger.valueOf(top).shiftLeft(64).add(BigInteger.valueOf(low >>> 1).shiftLeft(1))
+        .add(BigInteger.valueOf(low & 1));
+  }
+
+  private static long roundQuad(long high, long low) {
+    int exponent = (int) (high >>> 48 & 0x7fff) - 16383;
+    if (exponent < -1) return 0;
+    if (exponent > 63) return Long.MAX_VALUE; // bionic's out-of-range result, including NaN
+    BigInteger twice = significand(high, low, true).shiftRight(111 - exponent);
+    BigInteger rounded = twice.add(BigInteger.ONE).shiftRight(1); // ties away from zero
+    if (high < 0) rounded = rounded.negate();
+    return rounded.bitLength() <= 63 ? rounded.longValue() : Long.MAX_VALUE;
+  }
+
+  private static long sqrtQuad(ArmCpu cpu) {
+    long high = cpu.hi[0], low = cpu.v[0];
+    int exponent = (int) (high >>> 48 & 0x7fff);
+    if (exponent == 0x7fff && ((high & FRACTION) | low) != 0) {
+      if ((high & QUIET) == 0) cpu.fpsr |= 1; // invalid for a signaling NaN
+      cpu.hi[0] |= QUIET;
+    } else if (((high & Long.MAX_VALUE) | low) == 0) {
+      return cpu.x[0]; // preserve signed zero
+    } else if (high < 0) {
+      cpu.fpsr |= 1;
+      cpu.hi[0] = 0x7fff800000000000L;
+      cpu.v[0] = 0;
+    } else if (exponent != 0x7fff) { // +infinity stays unchanged
+      BigInteger m = significand(high, low, exponent != 0);
+      int shift = 113 - m.bitLength(); // normalize subnormals
+      int e = Math.max(1, exponent) - 16383 - shift;
+      // Scale the radicand so its root has 113 bits. For integer n = r*r + rem,
+      // sqrt(n) exceeds r + 1/2 exactly when rem > r. A tie is impossible.
+      BigInteger[] parts = m.shiftLeft(shift + 112 + (e & 1)).sqrtAndRemainder();
+      BigInteger root = parts[0];
+      if (parts[1].signum() != 0) {
+        cpu.fpsr |= 16;
+        if (cpu.rounding() == 1 || cpu.rounding() == 0 && parts[1].compareTo(root) > 0)
+          root = root.add(BigInteger.ONE);
+      }
+      int biased = (e >> 1) + 16383;
+      if (root.bitLength() > 113) { root = root.shiftRight(1); biased++; }
+      cpu.hi[0] = (long) biased << 48 | root.shiftRight(64).longValue() & FRACTION;
+      cpu.v[0] = root.longValue();
+    }
+    return cpu.x[0];
+  }
+
   static ArmImport bind(String name) {
     boolean single = name.endsWith("f") && !name.equals("modf") && !name.equals("erf");
     String base = single ? name.substring(0, name.length() - 1) : name;
@@ -109,6 +163,8 @@ final class ArmMath {
       };
     return switch (base) {
       case "sqrt" -> one(single, Math::sqrt);
+      case "sqrtl" -> (cpu, s) -> sqrtQuad(cpu);
+      case "lroundl", "llroundl" -> (cpu, s) -> roundQuad(cpu.hi[0], cpu.v[0]);
       case "cbrt" -> one(single, Math::cbrt);
       case "exp" -> one(single, Math::exp);
       case "exp2" -> one(single, ArmMath::exp2);
@@ -137,7 +193,7 @@ final class ArmMath {
       case "ceil" -> one(single, Math::ceil);
       case "trunc" -> one(single, ArmOps::toward);
       case "round" -> one(single, ArmOps::away);
-      case "rint", "nearbyint" -> one(single, Math::rint);
+      case "rint", "nearbyint" -> (cpu, s) -> result(cpu, cpu.round(arg(cpu, 0, single), base.equals("rint")), single);
       case "logb" -> one(single, a -> a == 0 ? Double.NEGATIVE_INFINITY : Double.isInfinite(a) ? Double.POSITIVE_INFINITY : (double) exponent(a));
       case "pow" -> two(single, (a, b) -> a == 1 || b == 0 || Math.abs(a) == 1 && Double.isInfinite(b) ? 1 : Math.pow(a, b));
       case "fmod" -> two(single, (a, b) -> a % b);
@@ -178,14 +234,28 @@ final class ArmMath {
         cpu.mem.write(cpu.x[1], single ? 4 : 8, single ? Float.floatToRawIntBits((float) cos) : Double.doubleToRawLongBits(cos));
         return cpu.x[0];
       };
-      case "lrint", "llrint" -> (cpu, s) -> (long) Math.rint(arg(cpu, 0, single));
+      case "lrint", "llrint" -> (cpu, s) -> (long) cpu.round(arg(cpu, 0, single), true);
       case "lround", "llround" -> (cpu, s) -> (long) ArmOps.away(arg(cpu, 0, single));
-      // Rounding modes and exception flags stay at their defaults, which is also all a phone's libm reports to
-      // code that never changed them.
-      case "fegetround", "feclearexcept", "fetestexcept" -> (cpu, s) -> 0;
-      case "fesetround" -> (cpu, s) -> (int) cpu.x[0] == 0 ? 0 : 1;
-      case "fegetenv", "feholdexcept" -> (cpu, s) -> { cpu.mem.write(cpu.x[0], 8, 0); return 0; };
-      case "fesetenv" -> (cpu, s) -> 0;
+      case "fegetround" -> (cpu, s) -> cpu.rounding();
+      case "fesetround" -> (cpu, s) -> {
+        int mode = (int) cpu.x[0];
+        if ((mode & ~3) != 0) return -1;
+        cpu.fpcr = cpu.fpcr & ~(3 << 22) | mode << 22;
+        return 0;
+      };
+      case "feclearexcept" -> (cpu, s) -> { cpu.fpsr &= ~((int) cpu.x[0] & 31); return 0; };
+      case "fetestexcept" -> (cpu, s) -> cpu.fpsr & (int) cpu.x[0] & 31;
+      case "fegetenv", "feholdexcept" -> (cpu, s) -> {
+        cpu.mem.write(cpu.x[0], 4, cpu.fpcr);
+        cpu.mem.write(cpu.x[0] + 4, 4, cpu.fpsr);
+        if (base.equals("feholdexcept")) { cpu.fpcr &= ~(31 << 8); cpu.fpsr &= ~31; }
+        return 0;
+      };
+      case "fesetenv" -> (cpu, s) -> {
+        cpu.fpcr = (int) cpu.mem.read(cpu.x[0], 4);
+        cpu.fpsr = (int) cpu.mem.read(cpu.x[0] + 4, 4);
+        return 0;
+      };
       default -> null;
     };
   }

@@ -151,7 +151,7 @@ final class ArmSimd {
       double result = switch (op) {
         case 3 -> Math.sqrt(a);
         case 4, 5 -> a; // FCVT
-        case 14, 15 -> Math.rint(a);
+        case 14, 15 -> c.round(a, op == 14); // FRINTX, FRINTI
         case 8, 9, 10, 11, 12 -> ArmOps.round(a, op - 8);
         default -> throw c.unsupported(i);
       };
@@ -630,7 +630,7 @@ final class ArmSimd {
     }
     return switch (op) {
       case 24 -> { if (u && second) throw c.unsupported(i); yield raw(ArmOps.round(a, u ? 4 : second ? 1 : 0), wide); }
-      case 25 -> raw(u ? Math.rint(a) : ArmOps.round(a, second ? 3 : 2), wide);
+      case 25 -> raw(u ? c.round(a, !second) : ArmOps.round(a, second ? 3 : 2), wide);
       case 26 -> toInteger(ArmOps.round(a, second ? 1 : 0), bits, u);
       case 27 -> toInteger(second ? a : Math.floor(a), bits, u);
       case 28 -> {

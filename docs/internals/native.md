@@ -63,8 +63,17 @@ tables and uses the same guest lookup for `dlvsym` as for `dlsym` (the version i
 width, precision and `%n` in code points. A narrow printf's `%ls` stops before a partial UTF-8
 character. `ArmStreams` keeps a wide scanf's delimiter in the guest stream even across buffer
 fills. `freopen` replaces the guest descriptor and buffer at the same FILE address. Checked by
-`ArmCRuntimeTest` and the sample's locale and scanf fixtures. The variadic fixture gets through
-wide formatting and scanning but still needs `gzopen`.
+`ArmCRuntimeTest` and the sample's locale, scanf and variadic fixtures. `ArmZlib.bindFile` keeps
+gzip handles out of `ArmLibc.pure` so they always use guest descriptors. The JDK gzip streams
+wrap a regular guest file's cursor. The descriptor owns the cursor across duplicates. The
+`exec` family reports guest lookup errors for explicit paths and never starts a process.
+
+`ArmMath` rounds Android's binary128 `lroundl` and `llroundl` directly from Q0. For `sqrtl`,
+the integer square root and its remainder decide the last bit, even for subnormals.
+`fesetround`, `nearbyint`, `rint`, FRINTI and FRINTX share the CPU's FPCR. FPSR records
+invalid and inexact results of `sqrtl` and inexact integer rounding where requested.
+Other floating-point arithmetic still uses Java rounding. Checked with `ArmCpuTest`,
+`ArmCRuntimeTest` and the sample's numbers fixture.
 
 `native/artmetal.m` (`libartmetal.dylib`, built by `build-native.sh`) is the ART engine's Metal renderer, called through
 `java.lang.foreign`. `native/vulkanprobe.c` is in no build: `scripts/art-vulkan-probe.sh` compiles it. The Mac sandbox enforces

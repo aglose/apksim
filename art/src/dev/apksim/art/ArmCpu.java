@@ -27,7 +27,7 @@ final class ArmCpu {
   long jump;
   private long pc, exclusiveValue, exclusiveHigh;
   private int exclusiveBytes;
-  private int fpcr, fpsr;
+  int fpcr, fpsr;
   private Trap trap;
   /**
    * Guest calls that translated code made as Java calls. Such a call may come back somewhere else (longjmp, a C++
@@ -41,6 +41,14 @@ final class ArmCpu {
   boolean exact;
 
   ArmCpu(ArmMemory mem) { this.mem = mem; }
+
+  int rounding() { return fpcr >>> 22 & 3; }
+
+  double round(double value, boolean exact) {
+    double rounded = ArmOps.round(value, rounding());
+    if (exact && rounded != value && Double.isFinite(value)) fpsr |= 16; // IXC
+    return rounded;
+  }
 
   /** Where this frame last was: exact for interpreted code, the start of the piece for translated code. */
   long at() { return pc; }

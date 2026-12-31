@@ -1,9 +1,17 @@
 package dev.apksim.art;
 
+import java.io.FilterOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.PushbackInputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 import java.util.zip.Inflater;
 
 /** libz over the JDK's own deflate. The guest sees zlib's z_stream; the state behind it stays in Java. */
@@ -142,6 +150,152 @@ final class ArmZlib {
       case "uncompress", "uncompress2", "compress", "compress2" -> (cpu, s) -> once(name, cpu);
       default -> null;
     };
+  }
+
+  // File calls must stay out of ArmLibc.pure: even a native library needs the VM's descriptors.
+  private final Map<Long, Gzip> files = new ConcurrentHashMap<>();
+
+  private static final class Compressed extends GZIPOutputStream {
+    Compressed(OutputStream sink, String mode) throws IOException {
+      super(sink, 8192);
+      for (char c : mode.toCharArray()) if (c >= '0' && c <= '9') def.setLevel(c - '0');
+    }
+  }
+
+  private static final class Gzip {
+    final int fd;
+    final GuestFiles.Cursor cursor;
+    InputStream input;
+    OutputStream output;
+    boolean eof, failed;
+    long position;
+
+    Gzip(int fd, GuestFiles.Cursor cursor) { this.fd = fd; this.cursor = cursor; }
+
+    // zlib also reads plain files. Probe only on first read, when a corrupt header is a read error.
+    InputStream reader() throws IOException {
+      if (input == null) {
+        var source = new PushbackInputStream(cursor.input, 2) {
+          @Override public void close() {} // the descriptor owns the cursor, including duplicates
+        };
+        byte[] head = source.readNBytes(2);
+        source.unread(head);
+        input = head.length == 2 && head[0] == 31 && head[1] == (byte) 139 ? new GZIPInputStream(source) : source;
+      }
+      return input;
+    }
+
+    void writer(String mode) throws IOException {
+      OutputStream sink = new FilterOutputStream(cursor.output) {
+        @Override public void write(byte[] bytes, int off, int n) throws IOException { out.write(bytes, off, n); }
+        @Override public void close() {} // as for reader()
+      };
+      output = mode.contains("T") ? sink : new Compressed(sink, mode);
+    }
+  }
+
+  private long gzopen(ArmCpu cpu) {
+    String mode = mem.string(cpu.x[1], 64);
+    int flags = ArmStreams.flags(mode);
+    if (flags < 0 || mode.contains("+") || mode.startsWith("r") && mode.contains("T")) {
+      libc.errno(cpu, 22);
+      return 0;
+    }
+    int fd = (int) libc.open(cpu, cpu.x[0], flags);
+    if (fd < 0) return 0;
+    long handle = 0;
+    try {
+      Vm.Obj file = libc.files.descriptor(fd);
+      if (file == null || !(file.data instanceof GuestFiles.Cursor cursor)) { libc.errno(cpu, 22); return 0; }
+      Gzip gz = new Gzip(fd, cursor);
+      if (!mode.startsWith("r")) gz.writer(mode);
+      handle = mem.allocate(24); // gzFile_s: have, next, pos. No bytes are exposed for the getc macro.
+      mem.fill(handle, 24, 0);
+      files.put(handle, gz);
+      return handle;
+    } catch (IOException e) { libc.errno(cpu, 5); return 0; }
+    finally { if (handle == 0) libc.closeQuietly(fd); }
+  }
+
+  ArmImport bindFile(String name) {
+    return switch (name) {
+      case "gzopen", "gzopen64" -> (cpu, s) -> gzopen(cpu);
+      case "gzread", "gzwrite", "gzprintf", "gzvprintf", "gzclose", "gzclose_r", "gzclose_w",
+          "gzeof", "gztell", "gztell64", "gzgetc", "gzgetc_", "gzputc" -> (cpu, s) -> gzip(cpu, name);
+      default -> null;
+    };
+  }
+
+  private long gzip(ArmCpu cpu, String name) {
+    long handle = cpu.x[0];
+    Gzip gz = files.get(handle);
+    int error = switch (name) {
+      case "gzread", "gzgetc", "gzgetc_", "gzputc", "gztell", "gztell64" -> -1;
+      case "gzwrite", "gzeof" -> 0;
+      default -> STREAM;
+    };
+    if (gz == null) return error;
+    synchronized (gz) {
+      if (files.get(handle) != gz) return error;
+      boolean read = gz.output == null;
+      try {
+        switch (name) {
+          case "gzclose", "gzclose_r", "gzclose_w" -> {
+            if (!name.equals("gzclose") && name.endsWith("_r") != read) return STREAM;
+            files.remove(handle);
+            try {
+              if (gz.output != null) gz.output.close();
+              if (gz.input != null) gz.input.close();
+            } finally {
+              Vm.Obj file = libc.files.descriptor(gz.fd);
+              if (file != null && file.data == gz.cursor) libc.closeQuietly(gz.fd);
+              mem.free(handle);
+            }
+            return OK;
+          }
+          case "gzeof" -> { return gz.eof ? 1 : 0; }
+          case "gztell", "gztell64" -> { return gz.position; }
+        }
+        if (gz.failed || read != (name.equals("gzread") || name.startsWith("gzgetc"))) return error;
+        int done = 0;
+        if (name.startsWith("gzgetc") || name.equals("gzputc")) {
+          int value = read ? gz.reader().read() : (int) cpu.x[1] & 255;
+          if (value < 0) { gz.eof = true; return -1; }
+          if (!read) gz.output.write(value);
+          mem.write(handle + 16, 8, ++gz.position);
+          return value;
+        } else if (name.equals("gzprintf") || name.equals("gzvprintf")) {
+          ArmArgs args = name.equals("gzprintf") ? new ArmArgs(cpu, 2) : new ArmArgs(mem, cpu.x[2]);
+          byte[] bytes = ArmFormat.print(mem, cpu.x[1], args, (int) mem.read(cpu.tls + 96, 4));
+          if (bytes.length >= 8192) return BUF;
+          gz.output.write(bytes);
+          done = bytes.length;
+        } else {
+          int length = (int) cpu.x[2];
+          if (length < 0) return error;
+          byte[] part = new byte[Math.min(CHUNK, length)];
+          while (done < length) {
+            int n = Math.min(part.length, length - done);
+            if (read) {
+              n = gz.reader().read(part, 0, n);
+              if (n < 0) { gz.eof = true; break; }
+              mem.put(cpu.x[1] + done, part, 0, n);
+            } else {
+              mem.get(cpu.x[1] + done, part, 0, n);
+              gz.output.write(part, 0, n);
+            }
+            done += n;
+          }
+        }
+        gz.position += done;
+        mem.write(handle + 16, 8, gz.position);
+        return done;
+      } catch (IOException e) {
+        gz.failed = true;
+        libc.errno(cpu, 5);
+        return name.equals("gzwrite") ? 0 : -1;
+      }
+    }
   }
 
   private static long bound(long size) { return size + (size >> 12) + (size >> 14) + (size >> 25) + 13; }

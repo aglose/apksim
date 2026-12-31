@@ -1665,9 +1665,15 @@ final class ArmEmitter {
         case 3 -> { fp(n, wide); unary(wide, () -> a.call("java/lang/Math", "sqrt", "(D)D")); setFp(d, wide); }
         case 4 -> { if (!wide) return false; fp(n, true); a.op(D2F); setFp(d, false); }
         case 5 -> { if (wide) return false; fp(n, false); a.op(F2D); setFp(d, true); }
-        case 8, 9, 10, 11, 12, 14, 15 -> {
+        case 14, 15 -> { // FRINTX, FRINTI take their mode from the running CPU.
+          a.local(ALOAD, L_CPU);
           fp(n, wide);
-          unary(wide, () -> rounding(op == 14 || op == 15 ? 0 : op - 8));
+          unary(wide, () -> { a.push(op == 14 ? 1 : 0); a.virtual(CPU, "round", "(DZ)D"); });
+          setFp(d, wide);
+        }
+        case 8, 9, 10, 11, 12 -> {
+          fp(n, wide);
+          unary(wide, () -> rounding(op - 8));
           setFp(d, wide);
         }
         default -> { return false; }
@@ -1995,9 +2001,10 @@ final class ArmEmitter {
       case 24, 25, 26, 27, 28 -> { // FRINT* and FCVT* to integers, single precision
         boolean second = size >= 2;
         if ((size & 1) != 0 || op == 24 && u && second || op == 28 && second) return false;
+        if (op == 25 && u) return false; // FRINTX, FRINTI use FPCR and FPSR in ArmSimd.
         int mode = switch (op) { // see ArmOps.round
           case 24 -> u ? 4 : second ? 1 : 0;
-          case 25 -> u ? 0 : second ? 3 : 2;
+          case 25 -> second ? 3 : 2;
           case 26 -> second ? 1 : 0;
           case 27 -> second ? 3 : 2;
           default -> 4;

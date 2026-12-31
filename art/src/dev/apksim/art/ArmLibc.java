@@ -89,7 +89,7 @@ final class ArmLibc {
   boolean data(String name) {
     return switch (name) {
       case "sys_siglist", "sys_signame", "stdin", "stdout", "stderr", "__sF", "environ", "_ctype_", "timezone", "daylight", "tzname", "in6addr_any",
-          "in6addr_loopback", "__progname" -> true;
+          "in6addr_loopback", "__progname", "__fe_dfl_env" -> true;
       default -> false;
     };
   }
@@ -117,6 +117,7 @@ final class ArmLibc {
         environCell = cell;
         syncEnviron();
       }
+      case "__fe_dfl_env" -> mem.write(cell, 8, 0); // FPCR and FPSR at process start
       case "_ctype_" -> mem.write(cell, 8, text.classes());
       case "__progname" -> mem.write(cell, 8, literal(rt.packageName()));
       case "tzname" -> { mem.write(cell, 8, literal(time.zone(false))); mem.write(cell + 8, 8, literal(time.zone(true))); }
@@ -611,6 +612,7 @@ final class ArmLibc {
     if (f == null) f = looper.frames.bind(name);
     if (f == null) f = gl.bind(name);
     if (f == null) f = zlib.bind(name);
+    if (f == null) f = zlib.bindFile(name);
     if (f == null) f = bitmaps.bind(name);
     if (f == null) f = posix.bind(name);
     return f;
@@ -733,7 +735,14 @@ final class ArmLibc {
       };
       // Static destructors and fork handlers run when a process ends or forks. Neither happens inside this VM.
       case "__cxa_atexit", "__cxa_finalize", "__register_atfork", "atexit", "pthread_atfork", "at_quick_exit" -> (cpu, s) -> 0;
-      case "fork", "vfork", "execve", "execvp", "execv", "execl", "execlp", "popen", "posix_spawn", "posix_spawnp" -> (cpu, s) ->
+      case "execve", "execvp", "execv", "execl", "execlp", "execle", "execvpe" -> (cpu, s) -> {
+        // Preserve guest lookup errors for explicit paths. Even an existing file never runs.
+        if (cpu.x[0] == 0) return fail(cpu, 14);
+        if ((name.equals("execvp") || name.equals("execlp") || name.equals("execvpe"))
+            && !m.string(cpu.x[0], 4096).contains("/")) return fail(cpu, 13);
+        return files.call("access", cpu, cpu.x[0], 0, 0) < 0 ? -1 : fail(cpu, 13);
+      };
+      case "fork", "vfork", "popen", "posix_spawn", "posix_spawnp" -> (cpu, s) ->
           name.startsWith("posix") ? 13 : name.equals("popen") ? fail(cpu, 13) + 1 : fail(cpu, 13); // no other process is allowed
       case "pclose", "waitpid", "wait", "wait4", "waitid" -> (cpu, s) -> fail(cpu, 10); // ECHILD
       case "system" -> (cpu, s) -> cpu.x[0] == 0 ? 0 : fail(cpu, 13);
@@ -1154,7 +1163,7 @@ final class ArmLibc {
           if (convention == 0) {
             convention = m.allocate(96);
             for (int i = 0; i < 10; i++) m.write(convention + 8L * i, 8, literal(i == 0 ? "." : ""));
-            m.fill(convention + 80, 14, 127);
+            m.fill(convention + 80, 14, 255); // CHAR_MAX for Android arm64 (unsigned char)
           }
           return convention;
         }
