@@ -31,9 +31,14 @@ such as a newer compiler and an older `jar.exe`. From the source checkout run
 For the Compose sample's home screen, build and run with JDK 22+ so the
 [SQLite adapter](art.md) can use Windows' system SQLite library. The core interpreter needs JDK 17+.
 
-For the full set of tests, use Temurin 25 and set `JAVA_HOME` and `APKSIM_JDK` to the same JDK directory
-before building. This combination passed on Windows 10 x64 with Windows PowerShell 5.1. Oracle JDK 22.0.2
-ran the interpreter but rejected the test app's unsigned cipher provider.
+For the sample tests, set `JAVA_HOME` and `APKSIM_JDK` to the same Temurin 25 directory before building.
+On Windows 10 x64 with Windows PowerShell 5.1 the keystore tests passed with Temurin 25.
+Oracle JDK 22.0.2 ran the interpreter but rejected the test app's unsigned cipher provider.
+
+For video playback and thumbnails, set `$env:APKSIM_ART_FFMPEG` to the full path of a trusted,
+current FFmpeg executable before launch. The H.264 checks need raw H.264 input and rawvideo output.
+Some builds omit these formats. This enables [video decoding](art.md), while the Mac's hardware
+video encoder, audio codecs, PDF renderer and WebKit provider remain unavailable on Windows.
 
 PowerShell passes local paths directly to the ART launcher. Use an APK filename the system code page
 can represent. On Windows with code page 1252, JDKs 17 and 22 replaced Japanese characters in
@@ -45,7 +50,7 @@ and the loopback adb device work without starting a container. Use trusted code 
 .\apksim.ps1 --engine art --no-network --headless --plugin SERVICE.jar --adb auto APP.apk
 ```
 
-These are separate launches. The offline WebKit bridge requires macOS. See the
+These are separate launches. See the
 [interpreter limits](art.md) before relying on an Android test API or a plugin.
 
 For a local suite, Python starts Java directly. Give the app first, then its test APK.
