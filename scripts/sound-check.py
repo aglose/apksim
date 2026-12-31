@@ -218,6 +218,9 @@ def ways(d):
     check("a player's next sound ends the one before", abs(before - 1300) < 60 and abs(hz - 500) < 30 and length < 0.4,
           f"{before:.0f} Hz, then {hz:.0f} Hz, {length:.2f} s of sound in 0.3 s")
     d.heard(5)
+    d.play("kept")
+    m, held = said(log, r"kept: (-?\d+) MB stay", 8), said(log, r"kept: (-?\d+) MB at its end", 1)
+    check("a player that is reset and kept lets go of its sound", m and held and int(held[1]) > 20 and int(m[1]) < 10, f"{m and m[1]} MB of {held and held[1]}")
     d.play("next")
     first, second = d.heard(0.5)[0], d.heard(3, 1.3)
     check("setNextMediaPlayer", abs(first - 1100) < 60 and abs(second[0] - 600) < 20 and second[1] > 5000, f"{first:.0f} Hz, then {second[0]:.0f} Hz")

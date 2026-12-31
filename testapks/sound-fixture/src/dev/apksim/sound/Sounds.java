@@ -32,7 +32,7 @@ import java.nio.ByteOrder;
 public class Sounds extends Activity {
   private static final String[] WAYS = {
     "wav", "mp3", "ogg", "opus", "m4a", "movie", "webm", "loop", "pause", "resume", "seek", "speed", "quiet", "stop", "next", "early",
-    "seek-fast", "slow", "source", "source-twice", "source-late", "source-stuck", "again", "beat", "late", "hole", "cut", "seek-end", "call",
+    "seek-fast", "slow", "source", "source-twice", "source-late", "source-stuck", "again", "kept", "beat", "late", "hole", "cut", "seek-end", "call",
     "effect", "effect-mp3", "effects-loop", "effects-pause", "effects-resume", "effects-stop", "fast", "effects-steal",
     "effects-beat", "effects-opus", "effects-mp4", "effects-hole", "effects-slot", "effects-oldest", "effects-clock", "effects-late", "effects-big", "effects-gone", "effects-mix"
   };
@@ -117,6 +117,7 @@ public class Sounds extends Activity {
       }
       case "source-stuck" -> stuck();
       case "again" -> again();
+      case "kept" -> kept();
       case "beat" -> play(R.raw.beat, true, 1f);
       case "late" -> play(R.raw.late, false, 1f);
       case "hole" -> play(R.raw.hole, false, 1f);
@@ -387,16 +388,24 @@ public class Sounds extends Activity {
     }, 1100);
   }
 
-  /** A sound that goes on after its file's stated end of 1 s, and the next one in the same player as soon as that has come. */
-  private void again() {
-    if (player != null) player.release();
-    player = new MediaPlayer();
+  /** A sound that goes on after its file's stated end of 1 s. */
+  private byte[] longer() throws IOException {
     try (InputStream in = getResources().openRawResource(R.raw.webm)) {
       byte[] all = in.readAllBytes();
       int at = 0;
       while (all[at] != 0x44 || all[at + 1] != (byte) 0x89) at++;  // Duration
       if (all[at + 2] == (byte) 0x88) ByteBuffer.wrap(all).putDouble(at + 3, 1000);
       else ByteBuffer.wrap(all).putFloat(at + 3, 1000);
+      return all;
+    }
+  }
+
+  /** A sound that goes on after its file's stated end of 1 s, and the next one in the same player as soon as that has come. */
+  private void again() {
+    if (player != null) player.release();
+    player = new MediaPlayer();
+    try {
+      byte[] all = longer();
       player.setDataSource(new MediaDataSource() {
         @Override public long getSize() { return all.length; }
         @Override public void close() {}
@@ -425,6 +434,30 @@ public class Sounds extends Activity {
     } catch (IOException e) {
       say("" + e);
     }
+  }
+
+  /** A sound that goes on after its end, with 32 MB behind it in a file with no name, which is read into memory: what stays of it in a player that is reset and kept. */
+  private void kept() {
+    if (player != null) player.release();
+    File file = new File(getCacheDir(), "kept.webm");
+    long before = used();
+    player = new MediaPlayer();
+    try (java.io.RandomAccessFile all = new java.io.RandomAccessFile(file, "rw")) {
+      all.write(longer());
+      all.setLength(32 << 20);
+      file.delete();
+      player.setDataSource(all.getFD());
+      player.prepare();
+    } catch (IOException e) {
+      say("" + e);
+      return;
+    }
+    player.setOnCompletionListener(p -> {
+      say("kept: " + (used() - before >> 20) + " MB at its end");
+      p.reset();
+      handler.postDelayed(() -> say("kept: " + (used() - before >> 20) + " MB stay"), 1500);
+    });
+    player.start();
   }
 
   /** The app's own reader; [twice] is one so slow that a pause and a start come while it reads. */

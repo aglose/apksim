@@ -123,12 +123,12 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   }
 
   private void silence() {
-    if (sound != null && sound.close()) tail = sound;
+    if (sound != null && sound.close()) tail = new java.lang.ref.WeakReference<>(sound);
     sound = null;
   }
 
-  /** A sound that was let go of at its end, and may still be heard for a moment. */
-  private MediaSound tail;
+  /** A sound that was let go of at its end, and may still be heard for a moment. Its own thread holds it until then: a player that is kept does not. */
+  private java.lang.ref.WeakReference<MediaSound> tail;
 
   private final MediaSound.Player heard = new MediaSound.Player() {
     @Override public long positionMs() { return getCurrentPositionRaw(); }
@@ -185,7 +185,8 @@ public class ShadowSimMediaPlayer extends ShadowMediaPlayer {
   @Override
   public void doStart() {
     super.doStart();
-    if (tail != null) tail.pause();  // reset at its end, and already playing something else
+    MediaSound old = tail == null ? null : tail.get();
+    if (old != null) old.pause();  // reset at its end, and already playing something else
     tail = null;
     if (sound != null) sound.play(getCurrentPositionRaw());
   }
