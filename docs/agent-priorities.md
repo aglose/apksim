@@ -18,8 +18,9 @@ then restore its ID twice to explore different paths. Each branch gets a separat
 and data slot. A checkpoint lasts for the server session. Drop it when finished.
 
 - Acceptance test — save a counter, change it, restore the old value and confirm the source kept
-  its newer value. Quit the source and fork again. The branches must be independent. Refuse a
-  changed APK, a deleted ID or a launch beyond the instance limit. Run
+  its newer value. Quit the source and fork again. A second test renames a SQLite row, forks
+  and reopens the source list to check that branch writes stayed local. Refuse a changed APK,
+  a deleted ID or a launch beyond the instance limit. Run
   [mcp-check.py](../scripts/mcp-check.py) and [mcp-state-check.py](../scripts/mcp-state-check.py).
 - Fidelity boundary — capture invokes lifecycle callbacks. Files and Android saved state can
   survive. Unsaved memory, running threads and outside effects cannot be rewound. A restored
@@ -54,8 +55,9 @@ They do not establish a speed ranking or a regression threshold.
 - These tests cover arithmetic and onboarding. They say nothing about editing a note, general app
   compatibility or JUnit discovery inside an instrumentation APK. Keep the normal instrumentation
   checks alongside the journey tests.
-- **Still open for Android parity.** Use the [device comparison](device-parity.md) to capture
-  OpenCalc at the same checkpoints and compare the displayed expression, result and key placement.
+- **Still open for Android parity.** The [device comparison](device-parity.md) with `--capture` on
+  the default engine showed 42 on screen both times the control asked for 43. Compare those
+  screenshots with the same step on Android, including the result and key placement.
   The [API 36 emulator run](../scripts/journeys/opencalculator/README.md) checked the task.
   No matching Android screenshot pair or physical-device result is claimed here. Collect a
   corresponding Markor reference before extending that claim to onboarding.

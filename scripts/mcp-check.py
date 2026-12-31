@@ -280,8 +280,20 @@ check('"Roman vacation"' in t and "Italian" in t, "rename a trip: the answer sho
 # Three "Rename" icons share a label: a selector that names them all is refused with each one; their test tags tell them apart.
 t, res = c.tool("tap", selector="desc=Rename")
 check(res.get("isError") and "3 nodes match" in t and "#rename-2" in t, "an ambiguous selector names its matches, taps none: " + t)
+# The SQLite database must come from the checkpoint even if the source keeps writing.
+c.ok("checkpoint")
 t = c.ok("tap", selector="desc=Rename resId=rename-0")
 check('"Roman vacation" -> "Italian vacation"' in t, "the first trip's icon by its tag renames it back")
+c.ok("restore", checkpoint="c1")
+check("Roman vacation" in c.ok("nodes", instance="a2"), "checkpoint restores the renamed database row")
+c.ok("tap", instance="a2", selector="resId=rename-1")
+# Read the source database again, rather than its remembered list.
+c.ok("tap", instance="a1", text="Home")
+c.ok("tap", instance="a1", text="Trips")
+check("Tokyo weekend" not in c.ok("nodes", instance="a2") and "Tokyo weekend" in c.ok("nodes", instance="a1"),
+      "database writes in the branch leave the source alone")
+c.ok("quit", instance="a2")
+c.ok("drop_checkpoint", checkpoint="c1")
 # After leaving and returning to Trips, re-query Rename nodes and act on a fresh unique selector (#1024).
 c.ok("tap", text="Home")
 c.ok("tap", text="Trips")
