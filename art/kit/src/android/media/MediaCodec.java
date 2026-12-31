@@ -29,7 +29,7 @@ public final class MediaCodec {
       PARAMETER_KEY_SUSPEND_TIME = "drop-start-time-us", PARAMETER_KEY_TUNNEL_PEEK = "tunnel-peek",
       PARAMETER_KEY_VIDEO_BITRATE = "video-bitrate";
 
-  private static final int UNINITIALIZED = 0, CONFIGURED = 1, EXECUTING = 2, RELEASED = 3;
+  private static final int UNINITIALIZED = 0, CONFIGURED = 1, EXECUTING = 2, RELEASED = 3, FLUSH_FAILED = 4;
   private static final int INPUT_COUNT = 4, OUTPUT_COUNT = 8;
 
   static native int backend(String mime, boolean encoder);
@@ -38,6 +38,7 @@ public final class MediaCodec {
   private static native int[][] decode(boolean hevc, byte[] bytes, int width, int height, int start, int count);
   private static native boolean renderFrame(Surface surface, int[] pixels, int width, int height, int rotation, long timestampNs);
   private native void open(MediaFormat format, String mime, boolean encoder, int color);
+  private native boolean hasSession();
   private native void dispose();
   private native boolean room();
   private native void submit(byte[] data, long pts, int flags);
@@ -175,7 +176,7 @@ public final class MediaCodec {
 
   public void setCallback(Callback cb) { setCallback(cb, null); }
   public void setCallback(Callback cb, Handler handler) {
-    if (state == RELEASED || state == EXECUTING) throw new IllegalStateException();
+    if (state == RELEASED || state == EXECUTING || state == FLUSH_FAILED) throw new IllegalStateException();
     callback = cb;
     callbackHandler = cb == null ? null : handler != null ? handler
         : Looper.myLooper() != null ? new Handler(Looper.myLooper())
@@ -412,11 +413,24 @@ public final class MediaCodec {
   }
 
   public void flush() {
-    requireState(EXECUTING);
+    if (state != FLUSH_FAILED) requireState(EXECUTING);
+    if (nativeCodec) {
+      try {
+        open(inputFormat, mimeType, encoder, colorFormat);
+      } catch (RuntimeException failed) {
+        // Some backends must retire the old decoder before opening its replacement.
+        // Keep the configuration for another flush, but never lend buffers to a dead session.
+        if (!hasSession()) {
+          state = FLUSH_FAILED;
+          clearBuffers();
+        }
+        throw failed;
+      }
+    }
+    state = EXECUTING;
     asyncFlushed = callback != null; // Both backends wait for start() before returning input slots.
     clearBuffers();
     if (nativeCodec) {
-      open(inputFormat, mimeType, encoder, colorFormat);
       for (int i = 0; i < queuedConfigs.size(); i++) submit(queuedConfigs.get(i), 0L, BUFFER_FLAG_CODEC_CONFIG);
     } else {
       end = null;
@@ -426,7 +440,7 @@ public final class MediaCodec {
     }
   }
 
-  public void stop() { requireState(EXECUTING); reset(); }
+  public void stop() { if (state != FLUSH_FAILED) requireState(EXECUTING); reset(); }
 
   public void reset() {
     if (state == RELEASED) throw new IllegalStateException();

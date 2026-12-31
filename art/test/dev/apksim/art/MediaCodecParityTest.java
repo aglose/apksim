@@ -644,7 +644,20 @@ public final class MediaCodecParityTest {
     }
   }
 
-  private static void opusPipe(Vm vm) {
+  private static MacCodecs occupyDrainedSlot() throws InterruptedException {
+    // EOS stops the process. Its slot becomes available when the OS reports the exit.
+    long until = System.nanoTime() + 5_000_000_000L;
+    for (;;) {
+      try {
+        return MacCodecs.open("audio/opus", false, 0, 0, 0, 0, 0, 0, 0, 48000, 1, false, null, null, 0, false);
+      } catch (IllegalStateException busy) {
+        if (System.nanoTime() >= until) throw busy;
+        Thread.sleep(10);
+      }
+    }
+  }
+
+  private static void opusPipe(Vm vm) throws InterruptedException {
     boolean required = Boolean.getBoolean("apksim.test.requirePipeOpus");
     if (!MacCodecs.supported("audio/opus", false)) {
       check(!required, "the configured FFmpeg did not pass the libopus probe");
@@ -694,8 +707,11 @@ public final class MediaCodecParityTest {
     // Flush at the session limit must replace the old decoder without asking for a ninth slot.
     var decoders = new ArrayList<Object>();
     try {
-      Object format = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/opus", 48000, 1);
       for (int i = 0; i < 8; i++) {
+        Object format = vm.callStatic(FORMAT, "createAudioFormat", "(Ljava/lang/String;II)" + FORMAT, "audio/opus", 48000, 1);
+        // Only a seek reads csd-2. A bad preroll buffer fails before the old decoder closes.
+        if (i == 7) vm.call(format, "setByteBuffer", "(Ljava/lang/String;Ljava/nio/ByteBuffer;)V",
+            "csd-2", ByteBuffer.allocate((2 << 20) + 1));
         Object dec = vm.callStatic(CODEC, "createDecoderByType", "(Ljava/lang/String;)" + CODEC, "audio/opus");
         decoders.add(dec);
         vm.call(dec, "configure", "(" + FORMAT + "Landroid/view/Surface;Landroid/media/MediaCrypto;I)V", format, null, null, 0);
@@ -715,6 +731,18 @@ public final class MediaCodecParityTest {
         expect(80000L + i * 20000L, out.get(i).ptsUs);
         expect(1920, out.get(i).bytes.length);
       }
+      // Another codec has taken the drained slot. A failed replacement must stop buffer
+      // traffic until flush succeeds again, without losing the configuration for the retry.
+      try (var busy = occupyDrainedSlot()) {
+        fails(IllegalStateException.class, () -> vm.call(dec, "flush", "()V"));
+        fails(IllegalStateException.class, () -> vm.call(dec, "dequeueInputBuffer", "(J)I", 0L));
+        fails(IllegalStateException.class, () -> vm.call(dec, "dequeueOutputBuffer", "(" + INFO + "J)I", vm.construct(INFO), 0L));
+      }
+      vm.call(dec, "flush", "()V");
+      expect(3, feedAndDrain(vm, dec, packets, false).size());
+      Object usable = decoders.get(7);
+      fails(IllegalArgumentException.class, () -> vm.call(usable, "flush", "()V"));
+      expect(7, feedAndDrain(vm, usable, packets, false).size());
     } finally {
       for (Object dec : decoders) vm.call(dec, "release", "()V");
     }

@@ -535,7 +535,9 @@ The same APK also has a View-based screen at `--activity SecondActivity` and a t
   and async callbacks), HEVC decode, VP9 decode, AAC decode and encode, and Opus decode. On Linux and
   Windows, optional FFmpeg enables software H.264 and HEVC `Surface` decoding and mono or stereo
   Opus decoding when the configured executable includes libopus and passes the decoder probe. After `flush()`,
-  asynchronous decoders need a new `start()` before input callbacks resume. A `TextureView` or
+  asynchronous decoders need a new `start()` before input callbacks resume. If a replacement Opus
+  decoder cannot acquire one of the eight process slots, retry `flush()` when a slot becomes free
+  or reset the codec. A `TextureView` or
   `SurfaceView` shows the decoder's rotation, including through `MediaSync`. An `ImageReader` or
   standalone `SurfaceTexture` receives the unrotated pixels at the decoded size. The texture matrix
   does not include the rotation. `MediaRecorder` records
